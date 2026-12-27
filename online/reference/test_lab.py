@@ -85,7 +85,7 @@ class LabTests(unittest.TestCase):
             if command == "create":
                 self.created.append(args)
                 self.steps.append(next(arg for arg in args if arg in {
-                    lab.COMPILER, lab.PG_IMAGE, lab.REDIS_IMAGE, lab.IMAGE, "local"}))
+                    lab.COMPILER, lab.PG_IMAGE, lab.REDIS_IMAGE, lab.IMAGE, lab.HOSTED, "local"}))
                 return next(ids)
             if command == "rm":
                 self.steps.append("removed")
@@ -114,23 +114,46 @@ class LabTests(unittest.TestCase):
                  "CREATE DATABASE pocketrealm_parity TEMPLATE pocketrealm_parity_fixture;", "CHECKPOINT;"]
         storage = {"kind": "disk", "filesystem": "ext4", "fsync": "on"}
         first = {"name": "original", "commit": lab.schema.PINNED_COMMIT, "image": "sha256:image",
-                 "settings": {"NODE_ENV": "production", "LOG_LEVEL": "error", "A": "b"}}
+                 "settings": {"NODE_ENV": "production", "LOG_LEVEL": "error", "DATABASE_URL": lab.DATABASE + lab.POOL, "A": "b"}}
         second = {"name": "candidate", "program": "candidate", "sha256": self.sha256, "image": "sha256:image",
                   "settings": {"WORKERS": "2"}, "arguments": []}
         begin = "CREATE DATABASE pocketrealm_parity_fixture TEMPLATE pocketrealm_parity;"
         _, postgres, redis, client, *own = [str(n) * 64 for n in range(1, 7)]
         use = [{"server": server, "redis": redis, "postgresql": postgres, "client": client} for server in own]
         self.assertEqual(self.steps[self.steps.index(begin):], [
-            begin, *fresh, lab.IMAGE, {"server": first, "storage": storage}, use[0], "removed", "stopped",
+            begin, *fresh, lab.HOSTED, {"server": first, "storage": storage}, use[0], "removed", "stopped",
             *fresh, "local", {"server": second, "storage": storage}, use[1], "removed", "stopped", *["removed"] * 3])
         run = subprocess.Popen.call_args.args[0]
         self.assertEqual(run[-3:], ["bench", "--live", "10"])
         self.assertIn(f"DATABASE_URL={lab.DATABASE}_fixture", run)
-        for create, extra in [(self.created[-2], "A=b"), (self.created[-1], "WORKERS=2")]:
-            self.assertIn("DATABASE_URL=" + lab.DATABASE, create)
+        for create, extra, pool in [(self.created[-2], "A=b", lab.POOL), (self.created[-1], "WORKERS=2", "")]:
+            self.assertIn("DATABASE_URL=" + lab.DATABASE + pool, create)
             self.assertIn(extra, create)
             # Both servers keep their own defaults. Only a recording turns the workers of the original off.
             self.assertFalse([arg for arg in create if "ACTIVITY_WORKER" in arg or "RANKING" in arg])
+            self.assertFalse({"--cpus", "--memory"} & set(create))
+        self.assertIn("max_connections=200", self.created[1][-1])
+
+    def test_a_small_machine_is_the_same_for_both_servers(self):
+        self.assertEqual(self.bench(*self.native, "--cpus", "0.5", "--memory", "512", "--original-image", "local"), 0,
+                         self.stderr.getvalue())
+        self.assertIn("local", self.created[-2])
+        size = ["--cpus", "0.5", "--memory", "512m", "--memory-swap", "512m"]
+        limited = [create for create in self.created if {"--cpus", "--memory"} & set(create)]
+        # PostgreSQL, Redis and the client keep the whole machine.
+        self.assertEqual(limited, self.created[-2:])
+        for create in limited:
+            self.assertEqual(create[create.index("--cpus"):][:6], tuple(size))
+        replies = [step for step in self.steps if isinstance(step, dict) and "storage" in step]
+        self.assertEqual([(reply["server"]["name"], reply["machine"]) for reply in replies],
+                         [(name, {"cpus": 0.5, "memoryMiB": 512}) for name in ("original", "candidate")])
+        for option, wrong in [("--cpus", "0"), ("--cpus", "-1"), ("--cpus", "nan"), ("--memory", "0"), ("--memory", "1.5"),
+                              ("--original-image", ""), ("--original-image", "--privileged")]:
+            with self.subTest(option=option, wrong=wrong), self.assertRaises(SystemExit):
+                self.bench(*self.native, option, wrong)
+        for option in (["--cpus", "1"], ["--memory", "512"], ["--original-image", "local"]):
+            with self.subTest(option=option), self.assertRaises(SystemExit):
+                lab.main([*self.native, *option, "replay", "journey"])
 
     def test_counters_of_containers(self):
         self.client.stdout = io.BytesIO(b"usage_usec 1500 anon 4096\n")

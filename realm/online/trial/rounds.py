@@ -433,12 +433,11 @@ def raid_race(program):
 
 @contextmanager
 def held(rows_of):
-    """Somebody else keeps these rows until all orders of the block have reached the board."""
+    """Somebody else keeps these rows during the block."""
     holder = Session()
     try:
         holder.ask(f"BEGIN; SELECT 1 FROM {rows_of} FOR NO KEY UPDATE;")
         yield
-        time.sleep(0.5)
     finally:
         holder.ask("ROLLBACK;")
         holder.close()
@@ -469,9 +468,9 @@ def twice(program):
         sql(f"UPDATE guild_members SET role='officer' WHERE player_id='{b}'")
         for room, second in enumerate((a, b), 1):
             with held("guild_expeditions"):
-                orders = [pool.submit(s.ask, "POST", path, a, {})]
+                orders = [s.arrive(pool, "POST", path, a, {})]
                 waits()
-                orders += [pool.submit(s.ask, "POST", path, who, {}) for who in (second, stranger)]
+                orders += [s.arrive(pool, "POST", path, who, {}) for who in (second, stranger)]
                 # The COMMIT of the first order never arrives. Its own repeat is not too late.
                 proxy.plan = "before"
             answers = [order.result()[:2] for order in orders]
@@ -494,9 +493,9 @@ def behind(program, clock):
         with held(f"players WHERE id='{b}'"):
             sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01'")
             if not clock:
-                pool.submit(s.ask, "GET", path, a)
+                s.arrive(pool, "GET", path, a)
             waits()
-            order = pool.submit(s.ask, "POST", path + "/force-round", a, {})
+            order = s.arrive(pool, "POST", path + "/force-round", a, {})
         one_round(order)
     print(f"  the round of {'the clock' if clock else 'his own page'} was reported to the order behind it, not repeated")
 
@@ -510,14 +509,13 @@ def during(program):
         warm_visit(s, a, b, fixed=False)
         sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01'")
         proxy.plan = "late"
-        page = pool.submit(s.ask, "GET", path, b)
+        page = s.arrive(pool, "GET", path, b)
         waits()
         assert proxy.plan is None
         # Another change of the same officer keeps his order on the board until the COMMIT is there.
-        change = pool.submit(s.ask, "PATCH", path + "/target", a, {"targetMobId": None})
+        change = s.arrive(pool, "PATCH", path + "/target", a, {"targetMobId": None})
         waits(2)
-        order = pool.submit(s.ask, "POST", path + "/force-round", a, {})
-        time.sleep(0.3)
+        order = s.arrive(pool, "POST", path + "/force-round", a, {})
         assert sql("SELECT round_number FROM guild_expeditions") == [["0"]], "the order came too late for this trial"
         one_round(order)
         assert page.result()[0] == change.result()[0] == 200
@@ -530,14 +528,40 @@ def beside(program):
     with server(program, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
         a, _, _, _ = login(s)
         with held("guild_expeditions"):
-            change = pool.submit(s.ask, "PATCH", path + "/target", a, {"targetMobId": None})
+            change = s.arrive(pool, "PATCH", path + "/target", a, {"targetMobId": None})
             waits()
-            order = pool.submit(s.ask, "POST", path + "/force-round", a, {})
+            order = s.arrive(pool, "POST", path + "/force-round", a, {})
         one_round(order)
         assert change.result()[0] == 200
         status, result, _ = s.ask("POST", path + "/force-round", a, {})
         assert status == 200 and result["roundNumber"] == 2, (status, result)
     print("  an order behind a harmless change and an order after an answer both played")
+
+
+def refused_first(first):
+    """The guild's row stays locked for longer than a statement waits, so nothing of this order is saved."""
+    status, body, _ = first.result()
+    assert (status, body["error"]["code"]) == (503, "BUSY"), (status, body)
+
+
+def undone(program, command):
+    """The first order clears the room and fails at the reward. For the second one nothing has happened yet."""
+    path = before_step("conquest", "clear-room-1")["requests"][0]["url"].removesuffix("/auto-resolve")
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
+        a, b, _, _ = login(s)
+        warm_visit(s, a, b, fixed=False)
+        sql(f"UPDATE guild_members SET role='officer' WHERE player_id='{b}'")
+        with held("guilds"):
+            first = s.arrive(pool, "POST", path + "/auto-resolve", a, {})
+            waits()
+            second = s.arrive(pool, "POST", path + "/" + command, b, {})
+            refused_first(first)
+        if command == "force-round":
+            one_round(second)
+        else:
+            status, body, _ = second.result()
+            assert status == 200 and body["outcome"] == "cleared" and sql("SELECT xp FROM guilds") == [["25"]], (status, body)
+    print(f"  {command} played the room that a rolled back order had cleared before it")
 
 
 def waiting_order(program, command, seen):
@@ -796,9 +820,9 @@ def signup_twice(program):
             sql(f"UPDATE players SET current_zone_id=(SELECT current_zone_id FROM players WHERE id='{a}') WHERE id='{c}'")
             put(c, 1000, last="TIMESTAMP '2099-01-01'")
             with held("boss_encounters"):
-                orders = [pool.submit(s.ask, "POST", path, c, {})]
+                orders = [s.arrive(pool, "POST", path, c, {})]
                 waits()
-                orders.append(pool.submit(s.ask, "POST", path, c, {}))
+                orders.append(s.arrive(pool, "POST", path, c, {}))
             answers = [order.result()[:2] for order in orders]
             assert all(status == 200 and body["participant"]["roundNumber"] == 1 for status, body in answers), answers
             assert sql("SELECT round_number,jsonb_array_length(round_summaries) FROM boss_encounters") == [["1", "1"]]
@@ -808,6 +832,31 @@ def signup_twice(program):
     finally:
         sql("DROP TRIGGER deadline ON boss_participants; DROP FUNCTION rattle.deadline()")
     print("  a double click across the deadline paid for one round, the next signup for the next one")
+
+
+def signup_undone(program):
+    """Somebody who has fought in the last round signs up twice, and the first order fails at the guild's row."""
+    path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"] + "/signup"
+    who = sql("SELECT player_id FROM boss_participants ORDER BY player_id")[0][0]
+    sql(f"""UPDATE boss_encounters SET current_hp=max_hp,round_number=1,next_round_at=TIMESTAMP '2099-01-01';
+        DELETE FROM guild_members WHERE player_id='{who}';
+        INSERT INTO guilds(id,name,tag,leader_id) VALUES('signup','Signup','SIGN','{who}');
+        INSERT INTO guild_members(guild_id,player_id,role) VALUES('signup','{who}','leader')""")
+    put(who, 1000, last="TIMESTAMP '2099-01-01'")
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
+        login(s)
+        warm_visit(s, who, fixed=False)
+        with held("guilds"):
+            first = s.arrive(pool, "POST", path, who, {})
+            waits()
+            second = s.arrive(pool, "POST", path, who, {})
+            refused_first(first)
+            assert turns(who) == 1000, turns(who)
+        status, body, _ = second.result()
+        assert status == 200 and body["participant"]["roundNumber"] == 2, (status, body)
+        places = f"SELECT round_number FROM boss_participants WHERE player_id='{who}' ORDER BY round_number"
+        assert turns(who) == 800 and sql(places) == [["1"], ["2"]], (turns(who), sql(places))
+    print("  a signup behind a rolled back one paid once and got the next round")
 
 
 def history(program):
@@ -1062,7 +1111,8 @@ TESTS = {
     "takeover": takeover,
     "reset_locks": reset_locks,
     "twice": twice, "behind_clock": lambda p: behind(p, True), "behind_page": lambda p: behind(p, False),
-    "during": during, "beside": beside, "signup_twice": signup_twice,
+    "during": during, "beside": beside, "signup_twice": signup_twice, "signup_undone": signup_undone,
+    "undone_auto": lambda p: undone(p, "auto-resolve"), "undone_force": lambda p: undone(p, "force-round"),
     "waiting_auto": lambda p: waiting_order(p, "auto-resolve", "playing"),
     "waiting_force": lambda p: waiting_order(p, "force-round", "playing"),
     "starting_auto": lambda p: waiting_order(p, "auto-resolve", "recruiting"),

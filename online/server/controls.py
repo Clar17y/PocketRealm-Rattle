@@ -156,8 +156,8 @@ def trial_edits():
         changed = helper.change(name, text)
         if name == "works/src/act.rt":
             # Enqueue the letter before knowing whether the write commits.
-            changed = helper.replace(changed, "self.delivery = Some(Box::new(enqueue));",
-                                     "if " + helper.switch("letter") + " { enqueue(); } else { self.delivery = Some(Box::new(enqueue)); }")
+            keep = "self.ends.delivery = Some(Box::new(enqueue));"
+            changed = helper.replace(changed, keep, "if " + helper.switch("letter") + " { enqueue(); } else { " + keep + " }")
         yield name, changed
     # The same contract both earns a payment and causes a level change. Exercise the
     # two independent observations in settle.rise before the real statements run.
@@ -174,13 +174,13 @@ def harmless(targets):
 
 def plan():
     proofs = [f"{crate}/{key}" for crate, key, _, _ in mutations()]
-    cases = {fault: case for fault, (case, _) in trial_faults().CASES.items()}
+    cases = {script: {fault: case for fault, (case, _) in faults.items()} for script, faults in trial_faults().CASES.items()}
     switches = re.findall(r'== Some\("(\w+)"\)', "\n".join(text for _, text in trial_edits()))
     settlement = ["twice", "reverse"]
-    if not set(cases).union(settlement, {"letter"}).issubset(switches):
+    if not {"letter"}.union(settlement, *cases.values()).issubset(switches):
         raise ValueError("missing runtime fault switch")
-    return {"proof": proofs, "harmless": harmless(dict(packages())),
-            "check.py": {**cases, "stale": "order"}, "mail.py": ["letter"], "settle.py": settlement,
+    cases["check.py"]["stale"] = "order"
+    return {"proof": proofs, "harmless": harmless(dict(packages())), **cases, "mail.py": ["letter"], "settle.py": settlement,
             "storm.py": sorted(dictionary("storm.py", "faults"))}
 
 

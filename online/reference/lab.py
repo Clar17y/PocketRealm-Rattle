@@ -23,6 +23,7 @@ from online.sandbox import CommandError, PG_IMAGE, REDIS_IMAGE, Services, contai
 
 HERE = Path(__file__).resolve().parent
 IMAGE = f"pocketrealm-reference:{schema.PINNED_COMMIT[:8]}"
+HOSTED = f"pocketrealm-hosted:{schema.PINNED_COMMIT[:8]}"
 DATABASE = "postgresql://postgres@127.0.0.1:5432/" + schema.TARGET_DATABASE
 SECONDS = "1781697600"
 COMPILER = "swift:6.2-noble"
@@ -31,6 +32,8 @@ SERVER_ENV = {"DATABASE_URL": DATABASE, "REDIS_URL": "redis://127.0.0.1:6379/0",
 ORIGINAL_ENV = {"DIRECT_DATABASE_URL": DATABASE, "RESEND_API_KEY": "re_local_fixture",
                 "EMAIL_FROM": "no-reply@example.invalid", "APP_URL": "http://127.0.0.1:3002"}
 ORIGINAL_SETTINGS = {"NODE_ENV": "production", "LOG_LEVEL": "error"}
+# The connections that the original's deployment guide asks for. Prisma would derive them from the processors.
+POOL = "?connection_limit=20&pool_timeout=15"
 PG_DATA = "/var/lib/postgresql/data"
 PG_SAFE = ("fsync", "synchronous_commit", "full_page_writes")
 # Answers each line with the first counters of its own container. It uses no other program,
@@ -64,8 +67,9 @@ def build(docker, game):
             archive.extractall(folder, members=files, filter="data")
         lock = json.loads((Path(folder) / "package-lock.json").read_bytes())
         check_lock(lock["packages"])
-        subprocess.run([*docker, "build", "--pull=false", "-f", HERE / "Dockerfile",
-                        "-t", IMAGE, folder], check=True)
+        # The second image takes its files from the first.
+        for recipe, image in [("Dockerfile", IMAGE), ("Dockerfile.hosted", HOSTED)]:
+            subprocess.run([*docker, "build", "--pull=false", "-f", HERE / recipe, "-t", image, folder], check=True)
 
 
 def compile_clock(docker):
@@ -139,9 +143,21 @@ def settings(items):
     return env
 
 
+def machine(opt):
+    """What a hosted machine gives to the server alone. The database has its own machine there."""
+    return {name: value for name, value in (("cpus", opt.cpus), ("memoryMiB", opt.memory)) if value is not None}
+
+
+def limits(opt):
+    args = ["--cpus", f"{opt.cpus:g}"] if opt.cpus else []
+    # The same number again for memory and swap together forbids swap.
+    return args + (["--memory", f"{opt.memory}m", "--memory-swap", f"{opt.memory}m"] if opt.memory else [])
+
+
 def original(opt):
-    env = {**ORIGINAL_SETTINGS, **settings(opt.original_env)}
-    return Server(IMAGE, ["--entrypoint", "node"], ["--require", "/tmp/determinism.cjs", "apps/api/dist/index.js"],
+    env = {**ORIGINAL_SETTINGS, "DATABASE_URL": DATABASE + POOL, **settings(opt.original_env)}
+    return Server(opt.original_image or HOSTED, [*limits(opt), "--entrypoint", "node"],
+                  ["--require", "/tmp/determinism.cjs", "apps/api/dist/index.js"],
                   {"determinism.cjs": (HERE / "determinism.cjs").read_bytes()}, {**ORIGINAL_ENV, **env},
                   "/health/ready", {"name": "original", "commit": schema.PINNED_COMMIT, "settings": env})
 
@@ -152,7 +168,7 @@ def candidate(opt):
             program[16:18] not in (b"\x02\0", b"\x03\0") or program[18:20] != b"\x3e\0"):
         raise ValueError("--server requires a Linux x86-64 executable")
     env = settings(opt.server_env)
-    return Server(opt.server_image or COMPILER, ["--user", "65534:65534", "--entrypoint", "/tmp/candidate"],
+    return Server(opt.server_image or COMPILER, [*limits(opt), "--user", "65534:65534", "--entrypoint", "/tmp/candidate"],
                   opt.server_arg, {"candidate": program}, env, "/health/live",
                   {"name": "candidate", "program": opt.server.name, "sha256": hashlib.sha256(program).hexdigest(),
                    "settings": env, "arguments": opt.server_arg})
@@ -225,6 +241,8 @@ def sandbox(docker, game, opt):
             "--entrypoint", "sh",
         ], ["-ec", unpack + "export LD_PRELOAD=/tmp/time.so; exec docker-entrypoint.sh postgres "
             "-c listen_addresses=127.0.0.1 -c timezone=UTC -c jit=off" +
+            # Room for the pools of the original's main thread and its four workers.
+            (" -c max_connections=200" if opt.action == "bench" else "") +
             "".join(f" -c {name}=on" for name in PG_SAFE)]))
         loopback = "container:" + pg
         # The allocator's own thread computes its waiting time from the fixed clock. It would
@@ -306,10 +324,10 @@ def counters(docker, containers):
         yield use
 
 
-def run_trials(service, node, clock, run, servers, kind):
+def run_trials(service, node, clock, run, servers, kind, machine):
     """Give the client a fresh server for each trial, on its own copy of the prepared data."""
     docker = service.docker
-    surroundings = storage(service, kind)
+    surroundings = {"storage": storage(service, kind), **({"machine": machine} if machine else {})}
     database = schema.TARGET_DATABASE
 
     def admin(*statements):
@@ -334,7 +352,7 @@ def run_trials(service, node, clock, run, servers, kind):
                 with started(service, node, clock, server) as cid, counters(docker, {
                         "server": cid, "redis": service.redis, "postgresql": service.postgres, "client": node}) as use:
                     image = _run(*docker, "inspect", "--format", "{{.Image}}", cid)
-                    reply({"server": {**server.about, "image": image}, "storage": surroundings})
+                    reply({"server": {**server.about, "image": image}, **surroundings})
                     while (line := client.stdout.readline()) == b"use\n":
                         check_running(docker, cid)
                         reply(use())
@@ -391,6 +409,11 @@ def launch(argv):
                         help="setting of the original in bench")
     parser.add_argument("--storage", choices=["memory", "disk"],
                         help="where PostgreSQL keeps its data in bench (default memory)")
+    parser.add_argument("--original-image", metavar="IMAGE",
+                        help="image with the original's files in /game for bench (default: " + HOSTED + ")")
+    parser.add_argument("--cpus", type=float, metavar="N",
+                        help="processors that a server may use in bench, as on a small hosted machine (default all)")
+    parser.add_argument("--memory", type=int, metavar="MIB", help="memory that it may use there (default all)")
     parser.add_argument("action", choices=["build", "record", "replay", "bench", "audit", "test"])
     opt, args = parser.parse_known_args(argv)
     external = any(arg.split("=", 1)[0] in {"--url", "--database", "--redis"} for arg in args)
@@ -401,8 +424,12 @@ def launch(argv):
             parser.error("invalid --server-image")
     elif opt.server_image is not None or opt.server_env or opt.server_arg:
         parser.error("candidate options require --server")
-    if (opt.storage or opt.original_env) and (external or opt.action != "bench"):
-        parser.error("--storage and --original-env require private bench")
+    if (opt.storage or opt.original_env or opt.original_image is not None or machine(opt)) and (external or opt.action != "bench"):
+        parser.error("--storage, --cpus, --memory, --original-image and --original-env require private bench")
+    if opt.original_image is not None and (not opt.original_image or opt.original_image.startswith("-")):
+        parser.error("invalid --original-image")
+    if opt.cpus is not None and not 0.01 <= opt.cpus <= 1000 or opt.memory is not None and opt.memory < 64:
+        parser.error("--cpus requires a number of processors, --memory at least 64 MiB")
     if opt.action == "bench" and not opt.output:
         parser.error("bench requires --output DIR, the published results stay as they are")
     if args and opt.action in {"audit", "build"}:
@@ -461,7 +488,7 @@ def launch(argv):
         if trials:
             code = None
             try:
-                code = run_trials(service, node, clock, run, servers, opt.storage or "memory")
+                code = run_trials(service, node, clock, run, servers, opt.storage or "memory", machine(opt))
             finally:
                 if "--people" in kinds and code != 0:
                     # A server may break down under many people. The finished steps stay usable.

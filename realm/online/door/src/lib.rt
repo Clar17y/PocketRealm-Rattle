@@ -8,7 +8,7 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
-pub use clients::{Bell, Door, Event, Limits, Ticket};
+pub use clients::{files, Bell, Door, Event, Limits, Ticket};
 pub use onlinewords::{Method, Request};
 
 /// A JSON answer, or the raw polling packet for Socket.IO.

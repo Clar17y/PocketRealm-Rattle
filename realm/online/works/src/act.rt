@@ -58,11 +58,23 @@ impl Draw {
     }
 }
 
-// An attempt owns the letter until COMMIT or its receipt proves it was saved.
-type Delivery = Option<Box<dyn FnOnce() + Send>>;
+/// Who has to hear how the transaction ends. An attempt owns both until COMMIT or its receipt tells.
+#[derive(Default)]
+struct Ends {
+    /// For a success that is saved.
+    delivery: Option<Box<dyn FnOnce() + Send>>,
+    /// For changes that are certainly gone.
+    undone: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Ends {
+    fn undone(&mut self) {
+        if let Some(tell) = self.undone.take() { tell(); }
+    }
+}
 
 pub struct Tx<'a> {
-    delivery: Delivery,
+    ends: Ends,
     base: &'a mut Base,
     pub now: u64,
     pub rng: Draw,
@@ -73,8 +85,16 @@ pub struct Tx<'a> {
 
 impl Tx<'_> {
     pub fn after_commit(&mut self, enqueue: impl FnOnce() + Send + 'static) -> Work<()> {
-        if self.delivery.is_some() { return Err(Fault::BadRow); }
-        self.delivery = Some(Box::new(enqueue));
+        if self.ends.delivery.is_some() { return Err(Fault::BadRow); }
+        self.ends.delivery = Some(Box::new(enqueue));
+        Ok(())
+    }
+
+    /// Calls this once nothing of this transaction can have been saved. If it is dropped instead, the changes
+    /// are saved or could be.
+    pub fn if_undone(&mut self, tell: impl FnOnce() + Send + 'static) -> Work<()> {
+        if self.ends.undone.is_some() { return Err(Fault::BadRow); }
+        self.ends.undone = Some(Box::new(tell));
         Ok(())
     }
 
@@ -192,7 +212,7 @@ fn sorted<T: Ord>(mut items: Vec<T>) -> Vec<T> {
     items
 }
 
-fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>, Delivery)> {
+fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>, Ends)> {
     let mut players = act.players().to_vec();
     let mut roots = Vec::new();
     let mut guilds = Vec::new();
@@ -205,7 +225,7 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
             let plan = act.locks(base, clock())?;
             roots = sorted(plan.roots);
             if !lock(base, &roots, plan.due)? {
-                return Ok((Done { status: 204, ..Done::default() }, None, None));
+                return Ok((Done { status: 204, ..Done::default() }, None, Ends::default()));
             }
             players.extend(act.roster(base, &roots)?);
             players = sorted(players);
@@ -217,14 +237,18 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
             if !guilds.is_empty() { base.ask(GUILDS, &[&guilds])?; }
         }
     }
-    let mut tx = Tx { delivery: None, base, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
-    let mut done = act.run(&mut tx)?;
-    if receipt.is_none() || (done.status >= 300 && !done.save_refusal) {
+    let mut tx = Tx { ends: Ends::default(), base, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
+    let result = act.run(&mut tx);
+    let mut ends = tx.ends;
+    let saves = receipt.is_some() && result.as_ref().is_ok_and(|done| done.status < 300 || done.save_refusal);
+    if !saves { ends.undone(); }
+    let mut done = result?;
+    if !saves {
         done.live.clear();
         receipt = None;
     }
-    let delivery = if done.status < 300 && receipt.is_some() { tx.delivery } else { None };
-    Ok((done, receipt, delivery))
+    if done.status >= 300 { ends.delivery = None; }
+    Ok((done, receipt, ends))
 }
 
 fn reply(error: &Trouble) -> Reply {
@@ -253,8 +277,8 @@ pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &
     result
 }
 
-fn committed(done: Done, delivery: Delivery) -> Result<Done, Failure> {
-    if let Some(enqueue) = delivery { enqueue(); }
+fn committed(done: Done, ends: Ends) -> Result<Done, Failure> {
+    if let Some(enqueue) = ends.delivery { enqueue(); }
     Ok(done)
 }
 
@@ -283,11 +307,11 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
                 if mode != Mode::One { undo(base); }
                 return Ok(done);
             }
-            Ok((done, Some(number), delivery)) => match open.ask(COMMIT, &[]) {
-                Ok(_) => return committed(done, delivery),
+            Ok((done, Some(number), ends)) => match open.ask(COMMIT, &[]) {
+                Ok(_) => return committed(done, ends),
                 Err(error) => {
                     failure = Failure::new(Why::Busy, state(&error), open.last());
-                    (Step::Commit, reply(&error), Some((done, number, delivery)))
+                    (Step::Commit, reply(&error), Some((done, number, ends)))
                 }
             },
             Err(fault) => {
@@ -303,10 +327,11 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
         if said == Reply::Lost { *base = None; }
         undo(base);
         let mut next = after(step, said, tries);
-        if next == Next::Ask {
-            let Some((done, number, delivery)) = saved else { return Err(Failure { why: Why::Unknown, ..failure }) };
-            next = settle(source, &number, tries, end);
-            if next == Next::Saved { return committed(done, delivery); }
+        if let Some((done, number, mut ends)) = saved {
+            if next == Next::Ask { next = settle(source, &number, tries, end); }
+            if next == Next::Saved { return committed(done, ends); }
+            // A question that stays open leaves the changes possible.
+            if next != Next::Ask { ends.undone(); }
         }
         match next {
             Next::Again => {

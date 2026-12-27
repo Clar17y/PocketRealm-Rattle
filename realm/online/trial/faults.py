@@ -9,19 +9,25 @@ import re
 import subprocess
 import sys
 
-# The trial that sees each fault, and the words of its failure. Any other failure shows nothing about the fault.
+# By script the trial that sees each fault, and the words of its failure. Any other failure shows nothing about the fault.
+# The trials of rounds.py come last, because they load another starting state.
 CASES = {
-    "unlocked": ("alone", r"AssertionError\(\[200, 200\]\)"),
-    "bank": ("mixed", r"AssertionError\(\{'previousTurns': 1000, .*\}\)"),
-    "repeat": ("lost", r"AssertionError\(\('after', 99\d, 2\)\)"),
-    "assume": ("lost", r"AssertionError\(\('before', 1000, 0\)\)"),
-    "early": ("lost", r"AssertionError\(\('late', 99\d, 2\)\)"),
-    "busy": ("strangers", r"AssertionError\([1-9]\d*\.\d+\)"),
-    "deadlock": ("circle", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}, \d+\.\d+\)\)"),
-    # If the last worker is late, it still calls one other. The first server ends then, the second has more sleepers.
-    "wake": ("farewell", r"TimeoutExpired\(\['\./bin/faulty'\], (10|5)\)"),
-    "stop": ("farewell", r"(RemoteDisconnected|ConnectionResetError)\(.*\)"),
-    "visit": ("traces", r"AssertionError\(\[\['f'\]\]\)"),
+    "check.py": {
+        "unlocked": ("alone", r"AssertionError\(\[200, 200\]\)"),
+        "bank": ("mixed", r"AssertionError\(\{'previousTurns': 1000, .*\}\)"),
+        "repeat": ("lost", r"AssertionError\(\('after', 99\d, 2\)\)"),
+        "assume": ("lost", r"AssertionError\(\('before', 1000, 0\)\)"),
+        "early": ("lost", r"AssertionError\(\('late', 99\d, 2\)\)"),
+        "busy": ("strangers", r"AssertionError\([1-9]\d*\.\d+\)"),
+        "deadlock": ("circle", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}, \d+\.\d+\)\)"),
+        # If the last worker is late, it still calls one other. The first server ends then, the second has more sleepers.
+        "wake": ("farewell", r"TimeoutExpired\(\['\./bin/faulty'\], (10|5)\)"),
+        "stop": ("farewell", r"(RemoteDisconnected|ConnectionResetError)\(.*\)"),
+        "visit": ("traces", r"AssertionError\(\[\['f'\]\]\)"),
+    },
+    "rounds.py": {
+        "undone": ("undone_auto", r"AssertionError\(\(409, \{.*'CONCURRENT_MODIFICATION'.*\}\)\)"),
+    },
 }
 
 
@@ -46,6 +52,8 @@ def change(path, text):
         settle = "settle(source, &number, tries, end)"
         text = replace(text, settle, "if " + switch("repeat") + " { Next::Again } else if " + switch("assume") +
                        " { Next::Saved } else { " + settle + " }")
+        text = replace(text, "if let Some(tell) = self.undone.take() { tell(); }",
+                       "if let Some(tell) = self.undone.take() { if !(" + switch("undone") + ") { tell(); } }")
         text = replace(text, "open.ask(FIND,", "open.ask(if " + switch("early") +
                        ' { "SELECT 1 WHERE NOT EXISTS (SELECT action FROM rattle.receipts WHERE action = $1::uuid)" } else { FIND },')
         return replace(text, '"40001" | "40P01" => Reply::Clash,',
@@ -67,23 +75,24 @@ def change(path, text):
 
 
 def check():
-    # First require the same binary, with all faults off, to pass the selected checks.
-    def run(which, *cases):
-        return subprocess.run([sys.executable, "-B", "check.py", "./bin/faulty", *cases],
+    def run(script, which, *cases):
+        return subprocess.run([sys.executable, "-B", script, "./bin/faulty", *cases],
                               env=dict(os.environ, TRIAL_FAULT=which), text=True, capture_output=True, timeout=160)
 
-    healthy = run("", *sorted({case for case, _ in CASES.values()}))
-    if healthy.returncode:
-        raise SystemExit(healthy.stdout + healthy.stderr)
     missed = []
-    for fault, (case, failure) in CASES.items():
-        result = run(fault, case)
-        said = re.findall("^FAILED .*$", result.stdout, re.M)
-        if result.returncode != 1 or len(said) != 1 or not re.fullmatch(f"FAILED {case}: {failure}", said[0]):
-            missed.append(fault)
-            print(result.stdout, result.stderr)
-        else:
-            print(f"{fault} detected by {case}", flush=True)
+    for script, faults in CASES.items():
+        # First require the same binary, with all faults off, to pass the selected trials.
+        healthy = run(script, "", *sorted({case for case, _ in faults.values()}))
+        if healthy.returncode:
+            raise SystemExit(healthy.stdout + healthy.stderr)
+        for fault, (case, failure) in faults.items():
+            result = run(script, fault, case)
+            said = re.findall("^FAILED .*$", result.stdout, re.M)
+            if result.returncode != 1 or len(said) != 1 or not re.fullmatch(f"FAILED {case}: {failure}", said[0]):
+                missed.append(fault)
+                print(result.stdout, result.stderr)
+            else:
+                print(f"{fault} detected by {case}", flush=True)
     if missed:
         raise SystemExit(f"Undetected or incomplete: {missed}")
 

@@ -152,6 +152,15 @@ pub struct Door {
 
 fn number(result: isize) -> io::Result<u32> { u32::try_from(result).map_err(|_| io::Error::from_raw_os_error((-result) as i32)) }
 
+/// How many files and sockets the system lets this process open. The standard library can only look.
+pub fn files() -> Option<usize> {
+    let mut limits = [0u8; 16];
+    // This process, RLIMIT_NOFILE, no new limit.
+    if linux::prlimit64(0, 7, 0, &mut limits) != 0 { return None; }
+    let [a, b, c, d, e, f, g, h, ..] = limits;
+    usize::try_from(u64::from_le_bytes([a, b, c, d, e, f, g, h])).ok()
+}
+
 fn owned(descriptor: u32) -> OwnedFd {
     // The system has just made it, and nobody else has it.
     unsafe { OwnedFd::from_raw_fd(descriptor as i32) }

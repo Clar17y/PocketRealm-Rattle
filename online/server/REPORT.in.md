@@ -29,6 +29,8 @@ They cannot establish SQL effects, thread scheduling, network delivery or agreem
 The [lab](../reference/README.md) replays @@ROUTES@@ routes across @@SUITES@@ suites and @@STEPS@@ steps.
 It checks parsed replies, selected headers, changes to public rows and messages in order on each
 socket. It misses writes that cancel within a step and activity after its observation window.
+The replay uses `standstill`, the same server with a fixed clock and no timers, and sets `RANKING_SECONDS=0`,
+so every ranking is calculated for its request. By default the server keeps a ranking for 60 seconds.
 Further probes compare early refusals, routing, live messages, emails, game mail, friendships and
 player combat with the original's code.
 
@@ -38,8 +40,11 @@ It skips @@STATE@@ requests that need state and @@UNREADABLE@@ handled before fi
 The other probes check @@LIVE@@ live cases, @@LETTERS@@ email bodies,
 @@MAIL@@ game mail cases, @@FRIENDS@@ friendship cases and @@PVP@@ player combat cases.
 
-How often each step ran until it passed: @@STEP_RUNS@@.
+Runs of each step with exactly these inputs: @@STEP_RUNS@@.
 A run that failed or was stopped keeps its numbered log, and the record of the step has its digest.
+Every change of an input starts the count again, so runs of earlier versions are not in it.
+Texts and the [measured speed](../reference/measurements/README.md) are no inputs. The check of this report and
+the tests read again what they need from a text.
 
 ### Trials and faults
 
@@ -157,6 +162,9 @@ That run used an earlier build without proofs. The release script does not run t
 - Unknown addresses under `/admin` return @@UNKNOWN_ROUTE@@ for everyone. The original checks access
   first and returned @@DENIED@@ for a signed-in player without the role.
 - After `session:revoked`, the WebSocket closes with code @@CLOSE@@. The original sent no code.
+- A ranking that the server has [kept](../../realm/online/parts/awards/CONTRACT.md) can be up to 60 seconds old by
+  default. The own rank is always new, so for that long the website can mark a neighbour's row as the player's own.
+  The [trial of kept pages](../../realm/online/trial/awards_kept.py) covers their age and when they are dropped.
 - [Equipment slots](../../realm/online/parts/goods/CONTRACT.md) follow physical row order.
   The original does not specify an order. Updating a slot can move it.
 
@@ -208,7 +216,7 @@ bash scripts/verify-server.sh sources replay
 
 The steps are `sources prove compare trials replay faults records`. `SERVER_JOBS` sets how many build steps
 run at a time, three by default. With `SERVER_WORK` naming an existing folder outside `/mnt` the build results stay
-there, and another run repeats only what a change touches. Build dependencies are fetched
+in its subfolder `pocketrealm-verify`, and another run repeats only what a change touches. Build dependencies are fetched
 before isolation. Programs run with private loopback and no host home. Each replay gets a fresh server,
 including draining and degraded. `sources` also tests the comparison and checks the generated files.
 Every run of a step has a numbered log in `ordered/server`, in a folder named after the inputs.

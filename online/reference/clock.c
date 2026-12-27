@@ -1,4 +1,4 @@
-/* Linux x86_64/aarch64 test fixture for musl. Leave interval timers and
+/* Linux x86_64/aarch64 test fixture for musl and glibc. Leave interval timers and
  * PostgreSQL's postmaster alone. Prisma's query engine uses CLOCK_REALTIME,
  * V8 and PostgreSQL 16 also use gettimeofday. No changes to the game schema. */
 #include <dlfcn.h>

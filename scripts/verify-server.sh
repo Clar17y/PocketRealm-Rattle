@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run from any directory. Only the preparation of dependencies can use the network.
 # SERVER_JOBS is the number of build steps at a time, 3 by default. One proof can use 12 threads and 20 GiB.
-# SERVER_WORK names an existing folder for the work. It is kept, so another run repeats only the proofs that a change touches.
+# SERVER_WORK names an existing folder. Its subfolder pocketrealm-verify keeps the work, so another run repeats only the
+# proofs that a change touches.
 set -euo pipefail
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -25,17 +26,23 @@ cleanup() {
 record() { python3 -B "$server/record.py" "$@"; }
 closed() { python3 -B "$server/closed.py" "$@"; }
 
+workplace() {
+    if [[ -n ${SERVER_WORK:-} ]]; then
+        box=$(realpath -e -- "$SERVER_WORK")/pocketrealm-verify
+        mkdir -p -- "$box"
+        box=$(realpath -e -- "$box")
+        discard "$box"/{tree,run,bin,bazelisk,postgres}
+    else
+        box=$(mktemp -d "$out/work.XXXXXXXX")
+    fi
+}
+
 prepare() {
     [[ -z $box ]] || return 0
     source scripts/common.sh
     check_compiler
     check_node
-    if [[ -n ${SERVER_WORK:-} ]]; then
-        box=$(realpath -e -- "$SERVER_WORK")
-        discard "$box"/{tree,run,bin,bazelisk,postgres}
-    else
-        box=$(mktemp -d "$out/work.XXXXXXXX")
-    fi
+    workplace
     tree=$box/tree
     mkdir -p "$tree" "$box/run/bin" "$box/bin"
     # A separate tree, without the caller's Git metadata, home or credentials.
@@ -111,7 +118,10 @@ sys.stdout.buffer.write(bootstrap(Path("game")))' > "$box/run/schema.sql"
     local rule file
     while read -r rule; do
         for file in "$tree/bazel-bin/${rule%/*}"/*; do
-            if [[ -f $file && -x $file && ${file##*/} != *.* ]]; then cp -L "$file" "$box/run/bin/"; fi
+            # A kept folder can still hold the program of a target that has gone.
+            if [[ -f $file && -x $file && ${file##*/} != *.* ]] && grep -qF "\"${file##*/}\"" "$rule"; then
+                cp -L "$file" "$box/run/bin/"
+            fi
         done
     done < <(find realm/online -path '*/trials/BUILD.bazel')
     # rustc in the PATH can be a launcher that needs the caller's home.

@@ -20,7 +20,7 @@ The reviews and the log of those runs are unpublished.
 ## When the checks run
 
 The [hosting instructions](../../online/HOSTING.md) run [foreign.py](../../checks/foreign.py) before Bazel.
-The image build runs it again on the supplied sources before packaging the prebuilt executable.
+The image build packages the prebuilt executable and cannot check its sources.
 The release script calls the same check through [steps.py](../../../online/server/steps.py) before compilation.
 Running Bazel alone skips it.
 
