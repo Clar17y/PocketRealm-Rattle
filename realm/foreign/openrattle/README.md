@@ -38,7 +38,7 @@ and references to those packages in the source. The [report](../../../online/ser
 |---|---|---|
 | [`base/src/lib.rt`](../../online/base/src/lib.rt) | `postgres` | Database sessions, queries and certificate roots |
 | [`mail/src/transport.rt`](../../online/mail/src/transport.rt) | `tls`, `x509` | Encrypted mail delivery and server certificate checks |
-| [`parts/entry/src/links.rt`](../../online/parts/entry/src/links.rt) | `crypto` | Random verification and password reset links |
+| [`parts/entry/src/links.rt`](../../online/parts/entry/src/links.rt) | `crypto` | Random verification and password reset links and letter keys |
 | [`parts/entry/src/lib.rt`](../../online/parts/entry/src/lib.rt) | `crypto` | Random password salts |
 | [`parts/entry/src/identity.rt`](../../online/parts/entry/src/identity.rt) | `crypto` | Random identifier in refresh tokens |
 | [`live/bridge/src/lib.rt`](../../online/live/bridge/src/lib.rt) | `crypto` | Random live session and socket IDs |
