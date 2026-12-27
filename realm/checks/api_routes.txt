@@ -46,7 +46,7 @@ GET /api/v1/auth/characters auth::get_characters Empty
 POST /api/v1/auth/forgot-password auth::forgot_password Email body=services/authRouteService.forgotPassword
 POST /api/v1/auth/join-season auth::join_season Username body=services/authRouteService.joinSeason
 POST /api/v1/auth/login auth::login Credentials body=services/authRouteService.login
-POST /api/v1/auth/logout auth::post_logout Logout
+POST /api/v1/auth/logout auth::post_logout Logout body=services/authRouteService.refresh
 POST /api/v1/auth/refresh auth::refresh Refresh body=services/authRouteService.refresh
 POST /api/v1/auth/register auth::register Register body=services/authRouteService.register
 POST /api/v1/auth/resend-verification auth::post_resend_verification Empty

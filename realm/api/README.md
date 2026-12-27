@@ -22,7 +22,8 @@ The [recording comparison](../checks/api_replay.mjs) checks the methods, paths a
 status and JSON of early refusals, and checks which route and typed input continue. Run it with
 `node realm/checks/api_replay.mjs PROBE online/reference/recordings [GAME]`. GAME defaults to the local game
 repository under `game/`. Use only disposable fixtures. The probe returns converted values to the comparison
-through a private pipe and can include test credentials. The contract lists the boundary and mutation checks. The [unit tests](src/tests.rt)
+through a private pipe and can include test credentials. The contract lists the boundary and mutation checks.
+The [unit tests](src/tests.rt)
 also inspect parsed values, including nested objects, duplicate keys and numeric conversions.
 All 966 early refusals matched in the recorded requests. These checks sample agreement with the original implementation.
 

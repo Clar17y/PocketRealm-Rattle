@@ -47,10 +47,12 @@ function snake(key) { return key.replace(/[A-Z]/g, c => '_' + c.toLowerCase()); 
 function converted({variant, groups}, request) {
   const value = {};
   for (const [key, raw] of Object.entries(request.params)) value[snake(key)] = raw;
-  for (const [where, spec] of Object.entries(groups)) Object.assign(value, expected(spec, request[where]));
-  // These handlers use query strings or an optional token directly, without a Zod object.
-  const {body, query} = request;
-  if (variant === 'Logout' && body.refreshToken) value.refresh_token = body.refreshToken;
+  for (const [where, spec] of Object.entries(groups)) {
+    Object.assign(value, expected(spec, request[where] ?? {}));
+  }
+  // Logout uses refreshSchema.safeParse and ignores the token when parsing fails.
+  if (variant === 'Logout' && !value.refresh_token) delete value.refresh_token;
+  const {query} = request;
   if (variant === 'ItemFilter') {
     if (query.search) value.search = query.search;
     if (query.type) value.kind = query.type;
@@ -99,7 +101,8 @@ export function boundaries(route) {
   function add(label, request, error) {
     const target = path.replace(/:(\w+)/g, (_, key) => request.params[key] ?? '');
     const query = new URLSearchParams(request.query).toString();
-    const body = Buffer.from(JSON.stringify(request.body)).toString('hex');
+    const body = request.body === undefined ? '-' : Buffer.from(JSON.stringify(request.body)).toString('hex');
+    if (variant === 'Logout' && error === invalid) error = undefined;
     rows.push({label: method + ' ' + path + ' ' + label, path, variant, error,
       line: [method, target + (query ? '?' + query : ''), 'admin', body, 'schema'].join('\t'),
       value: error ? undefined : converted(route, request)});
@@ -113,6 +116,7 @@ export function boundaries(route) {
     add('prospecting only', other);
   }
   for (const [where, spec] of Object.entries(groups)) {
+    if (spec.defaultEmpty) add(where + ' absent', {...base, [where]: undefined});
     const minimal = structuredClone(base);
     for (const [key, field] of Object.entries(spec.fields)) if (!required(field)) delete minimal[where][key];
     const needsOne = where === 'body' && ['Settings', 'UpdateTicket'].includes(variant);
@@ -187,9 +191,6 @@ export function boundaries(route) {
   };
   if (extras[variant]) add('query', {...base, query: extras[variant]});
   if (variant === 'Crowns') add('zero', {...base, query: {limit: '0'}});
-  if (variant === 'Logout') {
-    for (const refreshToken of ['', 'test']) add('token', {...base, body: {refreshToken}});
-  }
   if (variant === 'SpawnEvent') {
     for (const templateIndex of [67, 68]) add('template ' + templateIndex,
       {...base, body: {...base.body, templateIndex}}, templateIndex === 68 ? 'INVALID_TEMPLATE' : undefined);

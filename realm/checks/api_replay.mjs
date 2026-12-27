@@ -93,6 +93,7 @@ const generated = plan.flatMap(boundaries);
 const coverage = {
   bounds: generated.filter(row => row.label.endsWith(' inside')).length,
   omitted: generated.filter(row => row.label.endsWith(' omitted')).length,
+  objectDefaults: plan.flatMap(route => Object.values(route.groups)).filter(spec => spec.defaultEmpty).length,
   defaults: plan.flatMap(route => Object.values(route.groups)).flatMap(group => Object.values(group.fields))
     .filter(field => Object.hasOwn(field, 'default')).length,
 };

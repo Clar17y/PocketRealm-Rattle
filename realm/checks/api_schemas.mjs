@@ -138,7 +138,7 @@ function schema(file, name) {
   if (text.startsWith('z.enum(')) return {type: 'enum', choices: choices(group(text.slice(6))[0][0])};
   assert(text.startsWith('z.object('), file + '.' + name);
   const [[body], tail] = group(text.slice(8));
-  return {type: 'object', fields: fields(file, body), strict: tail.startsWith('.strict()')};
+  return {type: 'object', fields: fields(file, body), strict: tail.startsWith('.strict()'), defaultEmpty: tail.startsWith('.default({})')};
 }
 
 export function routes() {

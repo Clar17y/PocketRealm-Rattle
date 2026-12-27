@@ -46,8 +46,10 @@ It handles the declaration forms at that pin without executing application code 
 refinements and catalog cases are explicit. A new pin requires checking those mappings again.
 
 The [generated requests](../checks/api_boundaries.mjs) compare typed values after conversion and rejection
-status and code. The 1,569 cases cover 238 routes, 286 field omissions, 29 field defaults and 186 bounds,
-including repeated uses of shared schemas. Probe the inclusive endpoint and the next disallowed value, using a
+status and code. The 1,573 cases cover 238 routes, 287 field omissions, 29 field defaults, two object defaults
+and 187 bounds, including repeated uses of shared schemas. Logout uses the refresh schema with
+safeParse, so a missing or invalid token disappears from its typed arguments.
+Probe the inclusive endpoint and the next disallowed value, using a
 step for multiples and adjacent binary64 values for decimal limits. For a zero-length array minimum no shorter
 array exists, so use a non-array. A passing schema can still give a distinct catalog refusal.
 
