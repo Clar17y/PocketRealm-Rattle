@@ -18,7 +18,8 @@ CASES = {
     "early": ("lost", r"AssertionError\(\('late', 99\d, 2\)\)"),
     "busy": ("strangers", r"AssertionError\([1-9]\d*\.\d+\)"),
     "deadlock": ("circle", r"AssertionError\(\(500, \{.*'INTERNAL_ERROR'.*\}, \d+\.\d+\)\)"),
-    "wake": ("farewell", r"TimeoutExpired\(\['\./bin/faulty'\], 10\)"),
+    # If the last worker is late, it still calls one other. The first server ends then, the second has more sleepers.
+    "wake": ("farewell", r"TimeoutExpired\(\['\./bin/faulty'\], (10|5)\)"),
     "stop": ("farewell", r"(RemoteDisconnected|ConnectionResetError)\(.*\)"),
     "visit": ("traces", r"AssertionError\(\[\['f'\]\]\)"),
 }
