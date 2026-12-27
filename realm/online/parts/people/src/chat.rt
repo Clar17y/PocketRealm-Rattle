@@ -17,7 +17,7 @@ const SELECT_PLAYER_ZONE: &str = "SELECT current_zone_id FROM players WHERE id =
 const SELECT_PLAYER_GUILD: &str = "SELECT guild_id FROM guild_members WHERE player_id = $1::text";
 const SELECT_ACTIVE_TITLE: &str = "SELECT active_title FROM players WHERE id = $1::text";
 const CHECK_CHAT_RATE_LIMIT: &str = "SELECT 1 FROM chat_messages \
-    WHERE player_id = $1::text AND channel_type = $2::text AND message_type = 'player' \
+    WHERE player_id = $1::text AND channel_type = $2::text AND channel_id = $4::text AND message_type = 'player' \
       AND created_at > (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
       + ($3::bigint % 86400000) * INTERVAL '1 ms') \
     LIMIT 1";
@@ -168,7 +168,7 @@ impl Act for LiveChatAct {
         }
         let cutoff = i64::try_from(rate_limit_cutoff(tx.now, chat_rate_limit_ms(channel_type)))
             .map_err(|_| Fault::BadRow)?;
-        let recent = tx.ask(CHECK_CHAT_RATE_LIMIT, &[&self.actor.player, &channel_type, &cutoff])?;
+        let recent = tx.ask(CHECK_CHAT_RATE_LIMIT, &[&self.actor.player, &channel_type, &cutoff, &channel_id])?;
         if !recent.is_empty() {
             emit_socket(&mut live, &self.socket, "chat:error", &object! {
                 "code": "RATE_LIMITED",
