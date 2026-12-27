@@ -25,8 +25,12 @@ The answer has them all.
 
 ## Rooms
 
-List sites after decay. The filters and the list have a query each, as in the original: sites of the same
-moment come in the order in which PostgreSQL finds them. Starting manual play resumes a stored room or snapshots its party,
+List sites after decay. Each filter keeps the first occurrence of each ID, then sorts by name.
+The filters and the list have a query each. Sites of the same moment come in the order in which PostgreSQL finds them.
+Decay and the room preview keep slot order. The next enemy and the party entering combat use role order
+(ordinary, elite, mini-boss), then slot. A target still names its original slot. After a chest grant the
+locked site is deleted by player and site ID, even if decay changed its occupants.
+Starting manual play resumes a stored room or snapshots its party,
 equipment, guild combat bonuses, pools and supplies. Snapshot mob HP and XP from the same
 prefix, event and role calculation as the preview. Refresh the template at each round. A private snapshot expires
 after 84 hours. Only a terminal round charges turns. Automatic play first discards manual state.
@@ -35,9 +39,9 @@ enemies. A clear grants XP for newly defeated slots and either advances or grant
 
 Two simultaneous orders for a site pay once. The original can pay twice. In the recording `recovery`, `resolve-twice`,
 it answers the first order with 500 and settles the second. Here either order can win. An automatic order
-admitted while another settlement for that player and site is pending waits on the board.
-It sees a deleted site as missing (404) or a surviving site as unavailable (409) so it cannot
-buy the next room. A later order can proceed. This overlap check is local to the single server
+admitted while another automatic order or a manual round for that player and site is pending waits on the board.
+It sees a deleted site as missing (404) or a surviving site as unavailable (409), even when the manual round
+settled nothing. The refused order pays nothing. A later order can proceed. This overlap check is local to the single server
 and does not deduplicate requests made after a previous response was lost. An absent manual
 session clears the lockout. A terminal refusal can remove the session without paying for a room.
 

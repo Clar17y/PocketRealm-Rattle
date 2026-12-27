@@ -86,6 +86,29 @@ def adjacent(s):
     print("simultaneous orders settled only room one, a later order settled room two")
 
 
+def pending_round(s):
+    who, path = site(544, 2)
+    assert s.ask("POST", path + "start-room", who, {})[0] == 200
+    holder = Session()
+    with ThreadPoolExecutor(2) as pool:
+        try:
+            assert holder.ask(f"BEGIN; SELECT player_id FROM rattle.room_fights WHERE player_id='{who}' FOR UPDATE;") == [who]
+            manual = pool.submit(s.ask, "POST", path + "round", who, {})
+            waits()
+            auto = pool.submit(s.ask, "POST", path + "auto-resolve", who, {})
+            time.sleep(0.2)
+            assert not manual.done() and not auto.done()
+        finally:
+            holder.close()
+        assert manual.result()[1]["outcome"] == "ongoing"
+        status, reply, _ = auto.result()
+        assert status == 409 and reply["error"]["code"] == "ENCOUNTER_SITE_UNAVAILABLE", reply
+    assert turns(who) == 1000
+    assert s.ask("POST", path + "auto-resolve", who, {})[1]["outcome"] == "site_cleared"
+    settled(who, 2)
+    print("auto during an ongoing manual round refused without payment, retry settled once")
+
+
 def manual(s):
     who, path = site(523, 2)
     def post(action):
@@ -264,9 +287,50 @@ def views(s):
     print("sites are read without a write until one decays")
 
 
+def ranks(s):
+    """Slot zero goes last in combat, but remains first for decay."""
+    for i, role in enumerate(("elite", "mini_boss"), 541):
+        who, path = site(i, 3, power=1)
+        sql(f"""UPDATE encounter_sites SET mobs=jsonb_set(jsonb_set(mobs,'{{mobs,0,role}}','"{role}"'),
+            '{{mobs,2,prefix}}','"tough"') WHERE player_id='{who}'""")
+        preview = s.ask("GET", "/api/v1/combat/sites", who)[1]["encounterSites"][0]
+        assert preview["nextMobRole"] == "trash" and [m["slot"] for m in preview["currentRoomMobs"]] == [0, 1, 2]
+        status, start, _ = s.ask("POST", path + "start-room", who, {})
+        assert status == 200, start
+        status, reply, _ = s.ask("POST", path + "round", who, {"action": "template", "targetMobSlot": 1},
+                                 headers={"x-request-id": player(3004)})
+        assert status == 200 and reply["outcome"] == "ongoing", reply
+        phases = reply["roundLog"]["phases"]
+        attack = phases["playerAttacks"][0]
+        assert attack["targetMobId"] == "encounter-mob-1" and attack["hitRollValue"] > attack["hitChance"], attack
+        assert turns(who) == 1000
+        status, auto, _ = s.ask("POST", path + "auto-resolve", who, {}, headers={"x-request-id": player(3004)})
+        assert status == 200, auto
+        expected = ["encounter-mob-1", "encounter-mob-2", "encounter-mob-0"]
+        for entries in (start["mobs"], phases["mobActions"], auto["initialMobs"]):
+            assert [m["mobId"] for m in entries] == expected, (role, entries)
+        assert attack["splashCascade"][0]["targetMobName"] == "Tough Field Mouse", attack
+        assert turns(who) == 850
+        print(role, "slot order in preview, ranked start, targeted miss, jump, reply and automatic party")
+
+
+def expired_room(s):
+    """Decay changes the row while a survivor behind the cursor keeps the site alive."""
+    who, path = site(543, 2, rooms=2)
+    sql(f"""UPDATE encounter_sites SET discovered_at={NOW}-interval '4 hours',current_room=2,
+        mobs=jsonb_set(jsonb_set(mobs,'{{mobs,2,status}}','"defeated"'),'{{mobs,3,status}}','"defeated"')
+        WHERE player_id='{who}'""")
+    status, reply, _ = s.ask("POST", path + "start-room", who, {})
+    assert status == 200 and reply["siteAutoCleared"], (status, reply)
+    assert sql(f"SELECT id FROM encounter_sites WHERE player_id='{who}'") == []
+    assert s.ask("POST", path + "start-room", who, {})[0] == 404
+    assert turns(who) == 1000
+    print("chest settled once after decay rewrote the site")
+
+
 def order(s):
     """Compare the ordered keys of the site, manual response and JSONB history."""
-    who, path = site(534)
+    who, path = site(545)
     site_row = s.ask("GET", "/api/v1/combat/sites", who)[1]["encounterSites"][0]
     assert s.ask("POST", path + "start-room", who, {})[0] == 200
     for _ in range(100):
@@ -303,7 +367,8 @@ def routes(names):
     prepare()
     proxy = Proxy()
     with server("./standstill", proxy.url, WORKERS=4) as s:
-        for test in (contest, adjacent, manual, lost, plans, refusals, views, wounded, exhausted, order, wilds):
+        for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, views, wounded, exhausted,
+                     order, ranks, expired_room, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
 
