@@ -205,14 +205,13 @@ impl Rounds {
 
 pub fn pools(tx: &mut Tx<'_>, player: &str) -> Work<(i32, i32)> {
     let stats = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes;
-    let levels = onlinepools::Levels {
-        melee: onlinegrowth::skill_level(tx, player, "melee")?,
-        ranged: onlinegrowth::skill_level(tx, player, "ranged")?,
-        magic: onlinegrowth::skill_level(tx, player, "magic")?,
-        evasion: stats.evasion as i32,
-    };
-    let resources = onlinepools::resources(tx, player, Some(levels))?.ok_or(Fault::BadRow)?;
-    Ok((resources.stamina.max as i32, resources.mana.max as i32))
+    // The expedition uses the Evasion attribute (including zero), not the ordinary resource skill.
+    let melee = onlinegrowth::skill_level(tx, player, "melee")?.clamp(1, 100) as u32;
+    let ranged = onlinegrowth::skill_level(tx, player, "ranged")?.clamp(1, 100) as u32;
+    let magic = onlinegrowth::skill_level(tx, player, "magic")?.clamp(1, 100) as u32;
+    let stamina = resources::read_pool(1, melee, ranged, stats.evasion.min(160), 0, 0, 0, 0);
+    let mana = resources::read_pool(2, magic, 0, 0, 0, 0, 0, 0);
+    Ok((stamina.maximum as i32, mana.maximum as i32))
 }
 
 pub fn cooldown(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<()> {

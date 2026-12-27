@@ -21,6 +21,7 @@ rattle_library(
         "//realm/raidfight:raidfight",
         "//realm/raids:raids",
         "//realm/wilds:wilds",
+        "//resources:resources",
         "@rattle//library/std",
     ],
 )
