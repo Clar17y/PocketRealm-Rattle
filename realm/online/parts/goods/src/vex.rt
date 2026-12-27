@@ -263,7 +263,7 @@ pub(super) fn total_owned_by_template(tx: &mut Tx<'_>, player: &str, template_id
         "SELECT COALESCE(SUM(quantity), 0)::bigint FROM public.items WHERE owner_id=$1::text AND template_id=$2::text",
         &[&player, &template_id],
     )?;
-    Ok(rows.get(0).and_then(|r| rowbase::big(r, 0).ok().flatten()).unwrap_or(0))
+    rowbase::big(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)
 }
 
 impl Goods {

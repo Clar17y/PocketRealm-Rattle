@@ -176,7 +176,7 @@ impl Act for BagGearCheck {
         assert!(upd.get("inventoryAdded").is_some());
         assert!(upd.get("inventoryUpdated").is_some());
 
-        Ok(Done { status: 200, body: format!("ok {}", self.now_ms), ..Done::default() })
+        Ok(Done { status: 200, body: format!("ok {}", self.now_ms), headers: Vec::new(), live: Vec::new(), save_refusal: false })
     }
 }
 
