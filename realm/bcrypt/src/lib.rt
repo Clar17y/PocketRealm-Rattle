@@ -1,0 +1,123 @@
+//! bcrypt as the original's accounts use it: versions 2a and 2b of Provos and Mazières.
+
+mod pi;
+#[cfg(test)]
+mod tests;
+mod text;
+
+use pi::PI;
+pub use text::{hash, matches};
+
+/// Blowfish's 18 subkeys and behind them its four tables of 256 words.
+type State = [u32; 1042];
+type Block = (u32, u32);
+
+/// Each byte of `x`, from the highest down, takes a word of its own table.
+#[total]
+fn mixed(state: &State, x: u32) -> u32
+    ensures exact { result ≡ specs.mixed state.now x }
+{
+    let first = state[18 + (x / 0x100_0000) as usize].wrapping_add(state[274 + (x / 0x1_0000 % 256) as usize]);
+    (first ^ state[530 + (x / 256 % 256) as usize]).wrapping_add(state[786 + (x % 256) as usize])
+}
+
+/// Blowfish.
+#[total]
+fn enciphered(state: &State, block: Block) -> Block
+    ensures exact { result ≡ specs.enciphered state.now block }
+{
+    let (mut left, mut right) = block;
+    for i in 0..16usize {
+        let half = left ^ state[i];
+        left = right ^ mixed(state, half);
+        right = half;
+    }
+    (right ^ state[17], left ^ state[16])
+}
+
+/// Mixes the key into the subkeys. Then the state is replaced from its start by what it enciphers itself to.
+#[total]
+fn expand(state: &mut State, key: &[u32; 18], salt: &[u32; 4])
+    ensures exact { state.new ≡ specs.expanded salt.now key.now state.old }
+{
+    for i in 0..18usize {
+        state[i] ^= key[i];
+    }
+    let mut block = (0, 0);
+    for i in 0..521usize {
+        block = enciphered(state, (block.0 ^ salt[2 * i % 4], block.1 ^ salt[2 * i % 4 + 1]));
+        state[2 * i] = block.0;
+        state[2 * i + 1] = block.1;
+    }
+}
+
+#[total]
+fn byte_at(bytes: &[u8], k: usize) -> u8
+    requires some { 0 < length bytes.now }
+    ensures exact { result ≡ specs.byte_at bytes.now k }
+{
+    bytes[k % bytes.len()]
+}
+
+/// The bytes over and over, as words from the high byte down.
+#[total]
+fn repeated<const N: usize>(bytes: &[u8]) -> [u32; N]
+    requires some { 0 < length bytes.now }
+    requires few { N ≤ 18 }
+    ensures exact { result ≡ specs.repeated N 0 bytes.now }
+{
+    let mut words = [0; N];
+    for i in 0..N {
+        let (a, b) = (byte_at(bytes, 4 * i), byte_at(bytes, 4 * i + 1));
+        let (c, d) = (byte_at(bytes, 4 * i + 2), byte_at(bytes, 4 * i + 3));
+        words[i] = u32::from_be_bytes([a, b, c, d]);
+    }
+    words
+}
+
+/// The password ends in a zero byte, and of both together 72 bytes count. Each step of the cost doubles the time.
+#[total]
+fn final_state(password: &[u8], salt: &[u8; 16], cost: u32) -> State
+    requires short { length password.now < 2 ^ 50 }
+    requires cost { cost ≤ 31 }
+    ensures exact { result ≡ specs.final_state password.now salt.now cost }
+{
+    let mut key = password.to_vec();
+    key.push(0);
+    let key = repeated(&key);
+    let mut state = PI;
+    expand(&mut state, &key, &repeated(salt));
+    let salt = repeated(salt);
+    for _turn in 0..1u64 << cost {
+        expand(&mut state, &key, &[0; 4]);
+        expand(&mut state, &salt, &[0; 4]);
+    }
+    state
+}
+
+#[total]
+fn push_block(out: &mut Vec<u8>, state: &State, block: Block)
+    ensures exact { out.new ≡ out.old ++ specs.bytes_of (specs.often 64 state.now block) }
+{
+    let mut block = block;
+    for _turn in 0..64usize {
+        block = enciphered(state, block);
+    }
+    out.extend_from_slice(&block.0.to_be_bytes());
+    out.extend_from_slice(&block.1.to_be_bytes());
+}
+
+#[total]
+fn digest(password: &[u8], salt: &[u8; 16], cost: u32) -> Vec<u8>
+    requires short { length password.now < 2 ^ 50 }
+    requires cost { cost ≤ 31 }
+    ensures exact { result ≡ specs.digest password.now salt.now cost }
+{
+    let state = final_state(password, salt, cost);
+    let mut bytes = Vec::new();
+    // "OrpheanBeholderScryDoubt"
+    push_block(&mut bytes, &state, (0x4f72_7068, 0x6561_6e42));
+    push_block(&mut bytes, &state, (0x6568_6f6c, 0x6465_7253));
+    push_block(&mut bytes, &state, (0x6372_7944, 0x6f75_6274));
+    bytes
+}

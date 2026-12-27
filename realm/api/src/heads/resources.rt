@@ -1,0 +1,23 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn get_resources(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn get_estimate(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let kind = query.at("type").one_of(&["stamina", "mana"]);
+    let turns = query.at("turns").coerced().positive().get();
+    query.end()?;
+    Ok(Input::Rest { kind, turns })
+}
+
+pub fn post_resources_rest(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let kind = body.at("type").one_of(&["stamina", "mana"]);
+    let turns = body.at("turns").whole().positive().get();
+    body.end()?;
+    Ok(Input::Rest { kind, turns })
+}

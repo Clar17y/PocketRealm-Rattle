@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "jwt",
+    deps = [
+        "//realm/accounts:accounts",
+        "//realm/base64:base64",
+        "//realm/digest:digest",
+        "//realm/json:json",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "jwt_test",
+    size = "small",
+    crate = ":jwt",
+)

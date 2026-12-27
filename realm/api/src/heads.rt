@@ -1,0 +1,101 @@
+//! Request fields grouped by route.
+
+use crate::{Call, Input, Refusal, check::Fields};
+use json::Json;
+
+pub type Checked = Result<Input, Refusal>;
+
+const SKILLS: &[&str] = &["melee", "ranged", "magic"];
+
+pub mod achievements;
+pub mod admin;
+pub mod auth;
+pub mod bestiary;
+pub mod boss;
+pub mod casino;
+pub mod chat;
+pub mod combat;
+pub mod crafting;
+pub mod equipment;
+pub mod events;
+pub mod expedition;
+pub mod friends;
+pub mod game;
+pub mod gathering;
+pub mod guild;
+pub mod health;
+pub mod hp;
+pub mod inventory;
+pub mod leaderboard;
+pub mod player;
+pub mod premium;
+pub mod pvp;
+pub mod quests;
+pub mod resources;
+pub mod seasons;
+pub mod shop;
+pub mod skillpoints;
+pub mod support;
+pub mod templates;
+pub mod training;
+pub mod travel;
+pub mod turns;
+pub mod vex;
+
+const ATTRIBUTES: &[&str] = &["vitality", "strength", "dexterity", "intelligence", "luck", "evasion"];
+
+fn string(value: &Json, key: &str) -> Option<String> {
+    match value.get(key) {
+        Some(Json::Text(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// Unconstrained path parameters are already strings from the router.
+fn address(call: &Call, key: &str) -> String {
+    string(&call.address, key).unwrap_or_default()
+}
+
+fn raw_id(call: &Call) -> Checked {
+    Ok(Input::Id { id: address(call, "id") })
+}
+
+fn checked_id(call: &Call) -> Checked {
+    Ok(Input::Id { id: uuid(call)? })
+}
+
+fn pagination(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let page = query.at("page").given().map(|it| it.coerced().least(1).get()).unwrap_or(1.0);
+    let page_size = query.at("pageSize").given().map(|it| it.coerced().least(1).most(50).get()).unwrap_or(10.0);
+    query.end()?;
+    Ok(Input::Pagination { page, page_size })
+}
+
+fn target(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let target_id = body.at("targetId").text().uuid().get();
+    body.end()?;
+    Ok(Input::Target { target_id })
+}
+
+fn uuid(call: &Call) -> Result<String, Refusal> {
+    let mut address = Fields::new(&call.address);
+    let id = address.at("id").text().uuid().get();
+    address.end()?;
+    Ok(id)
+}
+
+fn item(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let item_id = body.at("itemId").text().uuid().get();
+    body.end()?;
+    Ok(Input::Item { item_id })
+}
+
+fn item_batch(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let item_ids = body.at("itemIds").list(1, 50, |item| item.text().uuid().get());
+    body.end()?;
+    Ok(Input::Items { item_ids })
+}

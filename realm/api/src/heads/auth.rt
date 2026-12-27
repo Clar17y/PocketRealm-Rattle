@@ -1,0 +1,108 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+// Strength is checked only after every schema issue has been reported.
+fn strength(password: &str) -> Result<(), crate::Refusal> {
+    if crate::common::WORDS.contains(&password.to_lowercase().as_str()) {
+        let message = "That password is too common — please choose something less guessable";
+        return Err(crate::refusal(400, "WEAK_PASSWORD", message));
+    }
+    Ok(())
+}
+
+pub fn change_email(call: &Call) -> Checked {
+    credentials(call)
+}
+
+fn credentials(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let email = body.at("email").text().email().get();
+    let password = body.at("password").text().get();
+    body.end()?;
+    Ok(Input::Credentials { email, password })
+}
+
+pub fn change_password(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let current_password = body.at("currentPassword").text().get();
+    let new_password = body.at("newPassword").text().least(10).most(100).get();
+    body.end()?;
+    strength(&new_password)?;
+    Ok(Input::ChangePassword { current_password, new_password })
+}
+
+pub fn get_characters(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn forgot_password(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let email = body.at("email").text().email().get();
+    body.end()?;
+    Ok(Input::Email { email })
+}
+
+pub fn join_season(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let username = body.at("username").text().least(3).most(32).like(crate::text::is_name, "Invalid").get();
+    body.end()?;
+    Ok(Input::Username { username })
+}
+
+pub fn login(call: &Call) -> Checked {
+    credentials(call)
+}
+
+pub fn post_logout(call: &Call) -> Checked {
+    let refresh_token = super::string(&call.body, "refreshToken").filter(|s| !s.is_empty());
+    Ok(Input::Logout { refresh_token })
+}
+
+pub fn refresh(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let refresh_token = body.at("refreshToken").text().least(1).get();
+    body.end()?;
+    Ok(Input::Refresh { refresh_token })
+}
+
+pub fn register(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let username = body.at("username").text().least(3).most(32).like(crate::text::is_name, "Invalid").get();
+    let email = body.at("email").text().email().get();
+    let password = body.at("password").text().least(10).most(100).get();
+    body.end()?;
+    strength(&password)?;
+    Ok(Input::Register { username, email, password })
+}
+
+pub fn post_resend_verification(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn reset_password(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let token = body.at("token").text().least(1).get();
+    let password = body.at("password").text().least(10).most(100).get();
+    body.end()?;
+    strength(&password)?;
+    Ok(Input::ResetPassword { token, password })
+}
+
+pub fn get_season_archives(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_switch_player(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let player_id = body.at("playerId").player_id();
+    body.end()?;
+    Ok(Input::SwitchPlayer { player_id })
+}
+
+pub fn verify_email(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let token = body.at("token").text().least(1).get();
+    body.end()?;
+    Ok(Input::Token { token })
+}

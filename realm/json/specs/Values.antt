@@ -1,0 +1,180 @@
+-- The text of a whole value, without blanks. A list and an object keep their order.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.json.specs use null, number, text
+from Rattle.json.types use
+    Flag, List as Items, Null, Number, Object, Text, tree-Json as Json,
+    tree-Json-Object-pair-list as Json-Object-pair-list,
+    tree-Json-Object-pair-list-cons as Json-Object-pair-list-cons,
+    tree-Json-Object-pair-list-nil as Json-Object-pair-list-nil, tree-Json-Object-pair-make as Json-Object-pair-make,
+    tree-Json-list as Json-list, tree-Json-list-cons as Json-list-cons, tree-Json-list-nil as Json-list-nil
+from Rattle.core.specs.Traits.Cmp use IsPartialEquivalence, Equal, Less, Greater, text_cmp
+from std.Path use refl, ◌≡◌
+from RattleGenerated.Prelude use ⊤
+from RattleIeee.Compare use eq
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use binary64, fin, up, down, Float
+from RattleIntegers.Integer use pos
+from native.Nat use mul_right_comm, mul-le-mul_right, add-mul
+from Prim.Native.Nat use ◌*◌, ◌<◌, ◌+◌, ◌≤◌
+from std.Bool use ◌&&◌, Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from RattleOwnership.References use RefValue
+
+abbrev pub comma : (is_first : Bool) → List ℕ
+comma is_first = cond is_first [] [ 44 ]
+
+abbrev mutual
+  pub written : Json → List ℕ
+  written Null = null
+  written (Flag is_true) = cond is_true [ 116, 114, 117, 101 ] [ 102, 97, 108, 115, 101 ]
+  written (Number it) = number (to_bits it)
+  written (Text it) = text it
+  written (Items it) = 91 ∷ items true it ++ [ 93 ]
+  written (Object it) = 123 ∷ members true it ++ [ 125 ]
+
+  pub items : (is_first : Bool) → Json-list → List ℕ
+  items _ Json-list-nil = []
+  items is_first (Json-list-cons it rest) = comma is_first ++ written it ++ items false rest
+
+  pub members : (is_first : Bool) → Json-Object-pair-list → List ℕ
+  members _ Json-Object-pair-list-nil = []
+  members is_first (Json-Object-pair-list-cons (Json-Object-pair-make name it) rest) =
+      comma is_first ++ text name ++ 58 ∷ written it ++ members false rest
+
+-- Structural comparison keeps member order, including repeated names.
+abbrev pub same_text : List ℕ → List ℕ → Bool
+same_text a b = elim (text_cmp a b) [ Less ↦ false | Equal ↦ true | Greater ↦ false ]
+
+-- Each matching member replaces the previous answer, including when its value is null.
+abbrev pub lookup : List ℕ → Option Json → Json-Object-pair-list → Option Json
+lookup _ found Json-Object-pair-list-nil = found
+lookup name found (Json-Object-pair-list-cons (Json-Object-pair-make key value) rest) =
+    lookup name (cond (same_text key name) (some value) found) rest
+
+abbrev pub get : Json → List ℕ → Option Json
+get (Object members) name = lookup name none members
+get _ _ = none
+
+abbrev pub pointed : Option (RefValue Json) → Option Json
+pointed (some value) = some value.now
+pointed none = none
+
+abbrev mutual
+  pub same : Json → Json → Bool
+  same Null Null = true
+  same (Flag x) (Flag y) = cond x y (cond y false true)
+  same (Number x) (Number y) = eq x y
+  same (Text x) (Text y) = same_text x y
+  same (Items x) (Items y) = same_items x y
+  same (Object x) (Object y) = same_members x y
+  same _ _ = false
+
+  pub same_items : Json-list → Json-list → Bool
+  same_items Json-list-nil Json-list-nil = true
+  same_items (Json-list-cons x xs) (Json-list-cons y ys) = same x y && same_items xs ys
+  same_items _ _ = false
+
+  pub same_members : Json-Object-pair-list → Json-Object-pair-list → Bool
+  same_members Json-Object-pair-list-nil Json-Object-pair-list-nil = true
+  same_members (Json-Object-pair-list-cons (Json-Object-pair-make a x) xs)
+      (Json-Object-pair-list-cons (Json-Object-pair-make b y) ys) =
+    same_text a b && same x y && same_members xs ys
+  same_members _ _ = false
+
+-- A whole number becomes the nearest float, and of two equally near the even one.
+abbrev pub nearest : ℕ → Float
+nearest n = of_int binary64 (pos n)
+
+-- As many items as values, in the same order, each made from its value.
+abbrev pub Each : {A B : Type 0} → (A → B → Type 0) → List A → List B → Type 0
+Each _ [] [] = ⊤
+Each gives (value ∷ values) (item ∷ items) = gives value item × Each gives values items
+Each _ _ _ = ⊥
+
+-- A text compares equal precisely when its byte lists agree.
+text_equal : (a b : List ℕ) → same_text a b ≡ true → a ≡ b
+text_equal [] [] _ = refl
+text_equal (x ∷ xs) (y ∷ ys) equal = grind only (equal, text_equal xs ys (grind only equal))
+text_equal [] (_ ∷ _) equal = grind only equal
+text_equal (_ ∷ _) [] equal = grind only equal
+
+text_self : (a : List ℕ) → same_text a a ≡ true
+text_self [] = refl
+text_self (x ∷ xs) = grind only (text_self xs)
+
+mutual
+  symmetric : (x y : Json) → same x y ≡ true → same y x ≡ true
+  symmetric (Items a) (Items b) equal = items_sym a b equal
+  symmetric (Object a) (Object b) equal = members_sym a b equal
+  symmetric (Text a) (Text b) equal = grind only (text_equal a b equal, text_self a)
+  symmetric (Number a) (Number b) equal = grind only equal
+  symmetric _ _ equal = grind only equal
+
+  items_sym : (a b : Json-list) → same_items a b ≡ true → same_items b a ≡ true
+  items_sym (Json-list-cons x xs) (Json-list-cons y ys) equal =
+    grind only (symmetric x y (grind only equal), items_sym xs ys (grind only equal))
+  items_sym _ _ equal = grind only equal
+
+  members_sym : (a b : Json-Object-pair-list) → same_members a b ≡ true → same_members b a ≡ true
+  members_sym (Json-Object-pair-list-cons (Json-Object-pair-make k x) xs)
+      (Json-Object-pair-list-cons (Json-Object-pair-make l y) ys) equal =
+    grind only (text_equal k l (grind only equal), text_self k,
+      symmetric x y (grind only equal), members_sym xs ys (grind only equal))
+  members_sym _ _ equal = grind only equal
+
+-- The exponents give positive denominators. Cancel the middle one when
+-- chaining two comparisons, keeping the common sign unless both sides are zero.
+cancel : (x y d : ℕ) → 0 < d → x * d ≡ y * d → x ≡ y
+cancel x y d positive same =
+    let smaller = λ (h : x + 1 ≤ y). mul-le-mul_right d h in
+    let larger = λ (h : y + 1 ≤ x). mul-le-mul_right d h in
+    grind only (positive, same, smaller, larger, add-mul x 1 d, add-mul y 1 d)
+
+eq_trans : (a b c : Float) → eq a b ≡ true → eq b c ≡ true → eq a c ≡ true
+eq_trans (fin sa x i) (fin sb y j) (fin sc z k) first last =
+    let a = x * up i in
+    let b = y * up j in
+    let c = z * up k in
+    let p = down i in
+    let q = down j in
+    let r = down k in
+    let step : a * q ≡ b * p = grind only first in
+    let next : b * r ≡ c * q = grind only last in
+    let pos : 0 < q = grind only in
+    let scaled : a * r * q ≡ c * p * q =
+      grind only (step, next, mul_right_comm a r q, mul_right_comm b p r, mul_right_comm c p q) in
+    let equal = cancel (a * r) (c * p) q pos scaled in
+    let zero_left = λ (h : a * q ≡ 0). cancel a 0 q pos (grind only h) in
+    let zero_right = λ (h : c * q ≡ 0). cancel c 0 q pos (grind only h) in
+    grind only (first, last, equal, zero_left, zero_right)
+eq_trans _ _ _ first last = grind only (first, last)
+
+mutual
+  transitive : (x y z : Json) → same x y ≡ true → same y z ≡ true → same x z ≡ true
+  transitive (Items a) (Items b) (Items c) first last = items_trans a b c first last
+  transitive (Object a) (Object b) (Object c) first last = members_trans a b c first last
+  transitive (Text a) (Text b) (Text c) first last = grind only (text_equal a b first, last)
+  transitive (Number a) (Number b) (Number c) first last = eq_trans a b c first last
+  transitive _ _ _ first last = grind only (first, last)
+
+  items_trans : (a b c : Json-list)
+      → same_items a b ≡ true → same_items b c ≡ true → same_items a c ≡ true
+  items_trans (Json-list-cons x xs) (Json-list-cons y ys) (Json-list-cons z zs) first last =
+    grind only (transitive x y z (grind only first) (grind only last),
+      items_trans xs ys zs (grind only first) (grind only last))
+  items_trans _ _ _ first last = grind only (first, last)
+
+  members_trans : (a b c : Json-Object-pair-list)
+      → same_members a b ≡ true → same_members b c ≡ true → same_members a c ≡ true
+  members_trans (Json-Object-pair-list-cons (Json-Object-pair-make k x) xs)
+      (Json-Object-pair-list-cons (Json-Object-pair-make l y) ys)
+      (Json-Object-pair-list-cons (Json-Object-pair-make m z) zs) first last =
+    grind only (text_equal k l (grind only first), last, transitive x y z (grind only first) (grind only last),
+      members_trans xs ys zs (grind only first) (grind only last))
+  members_trans _ _ _ first last = grind only (first, last)
+
+pub laws : IsPartialEquivalence same
+laws = record { symm = λ x y. grind only (symmetric x y, symmetric y x); trans = transitive; }

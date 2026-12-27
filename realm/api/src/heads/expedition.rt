@@ -1,0 +1,86 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn get_expedition_active(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn get_cooldowns(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn get_expedition_history(call: &Call) -> Checked {
+    super::pagination(call)
+}
+
+pub fn post_launch(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let tier = body.at("tier").whole().least(1).most(3).get();
+    body.end()?;
+    Ok(Input::Launch { tier })
+}
+
+pub fn get_expedition_shop(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn post_shop_purchase(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let item_id = body.at("itemId").text().get();
+    body.end()?;
+    const ITEMS: &[&str] = &[
+        "vanguard_head", "vanguard_chest", "vanguard_gloves", "vanguard_legs", "vanguard_boots",
+        "sharpshooter_head", "sharpshooter_chest", "sharpshooter_gloves", "sharpshooter_legs",
+        "sharpshooter_boots", "arcanist_head", "arcanist_chest", "arcanist_gloves", "arcanist_legs",
+        "arcanist_boots",
+    ];
+    if !ITEMS.contains(&item_id.as_str()) {
+        return Err(crate::refusal(400, "INVALID_ITEM", "Invalid shop item"));
+    }
+    Ok(Input::Item { item_id })
+}
+
+pub fn get_expedition_id(call: &Call) -> Checked {
+    super::checked_id(call)
+}
+
+pub fn post_id_abandon(call: &Call) -> Checked {
+    super::checked_id(call)
+}
+
+pub fn post_id_auto_resolve(call: &Call) -> Checked {
+    super::checked_id(call)
+}
+
+pub fn post_id_force_round(call: &Call) -> Checked {
+    super::checked_id(call)
+}
+
+pub fn post_id_force_start(call: &Call) -> Checked {
+    super::checked_id(call)
+}
+
+pub fn patch_id_heal_target(call: &Call) -> Checked {
+    let id = super::uuid(call)?;
+    let mut body = Fields::new(&call.body);
+    let heal_target_player_id = body.at("healTargetPlayerId").filled().map(|it| it.text().uuid().get());
+    body.end()?;
+    Ok(Input::Heal { id, heal_target_player_id })
+}
+
+pub fn post_id_recover(call: &Call) -> Checked {
+    super::checked_id(call)
+}
+
+pub fn post_expedition_id_signup(call: &Call) -> Checked {
+    super::checked_id(call)
+}
+
+pub fn patch_id_target(call: &Call) -> Checked {
+    let id = super::uuid(call)?;
+    let mut body = Fields::new(&call.body);
+    let target_mob_id = body.at("targetMobId").filled().map(|it| it.text().get());
+    body.end()?;
+    Ok(Input::TargetMob { id, target_mob_id })
+}

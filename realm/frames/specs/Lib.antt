@@ -1,0 +1,18 @@
+-- RFC 6455 sections 5.2, 5.3 and 7.4. The extensions bits are always zero.
+from Prim.Native.Nat use bit_xor, ℕ
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+
+abbrev pub unmask : ℕ → ℕ → ℕ
+unmask key byte = bit_xor byte key
+
+abbrev pub extra : ℕ → ℕ
+extra tag = cond (ltb tag 126) 0 (cond (ltb tag 127) 2 8)
+
+abbrev pub permitted : ℕ → Bool
+permitted code =
+    cond (ltb code 1000) false
+      (cond (ltb code 1004) true
+        (cond (ltb code 1007) false
+          (cond (ltb code 1015) true
+            (cond (ltb code 3000) false (ltb code 5000)))))

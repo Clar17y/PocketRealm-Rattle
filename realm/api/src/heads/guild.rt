@@ -1,0 +1,194 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn get_guild(_call: &Call) -> Checked {
+    Ok(Input::Empty)
+}
+
+pub fn found_guild(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let name = body.at("name").text().least(3).most(32).trim().get();
+    let tag = body.at("tag").text().least(2).most(4).trim().get().to_uppercase();
+    let description = body.at("description").given().map(|it| it.filled().map(|it| it.text().most(200).trim().get()));
+    body.end()?;
+    // The service measures both fields again after trimming and uppercasing.
+    if !(3..=32).contains(&crate::check::units(&name)) {
+        return Err(crate::refusal(400, "INVALID_NAME", "Guild name must be 3-32 characters"));
+    }
+    if !(2..=4).contains(&crate::check::units(&tag)) {
+        return Err(crate::refusal(400, "INVALID_TAG", "Guild tag must be 2-4 characters"));
+    }
+    Ok(Input::FoundGuild { name, tag, description })
+}
+
+pub fn get_search(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let search = query.at("query").given().map(|it| it.text().most(64).get());
+    let page = query.at("page").given().map(|it| it.coerced().least(1).get()).unwrap_or(1.0);
+    query.end()?;
+    Ok(Input::GuildSearch { search, page })
+}
+
+pub fn delete_guild_id(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn get_guild_id(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn change_guild(call: &Call) -> Checked {
+    let id = super::address(call, "id");
+    let mut body = Fields::new(&call.body);
+    let recruitment_mode = body.at("recruitmentMode").given().map(|it| it.one_of(&["open", "request_to_join", "closed"]));
+    let min_level_requirement = body.at("minLevelRequirement").given().map(|it| it.whole().least(0).most(100).get());
+    let tax_rate = body.at("taxRate").given().map(|it| it.whole().least(0).most(20).get());
+    let description = body.at("description").given().map(|it| it.filled().map(|it| it.text().most(200).trim().get()));
+    body.end()?;
+    Ok(Input::ChangeGuild { id, recruitment_mode, min_level_requirement, tax_rate, description })
+}
+
+pub fn get_id_contracts(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn post_id_demote(call: &Call) -> Checked {
+    member(call)
+}
+
+fn member(call: &Call) -> Checked {
+    let id = super::address(call, "id");
+    let mut body = Fields::new(&call.body);
+    let target_id = body.at("targetId").text().uuid().get();
+    body.end()?;
+    Ok(Input::GuildTarget { id, target_id })
+}
+
+pub fn post_id_join(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn post_id_kick(call: &Call) -> Checked {
+    member(call)
+}
+
+pub fn post_id_leave(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn get_id_log(call: &Call) -> Checked {
+    let id = super::address(call, "id");
+    let mut query = Fields::new(&call.query);
+    let page = query.at("page").given().map(|it| it.coerced().least(1).get()).unwrap_or(1.0);
+    query.end()?;
+    Ok(Input::GuildLog { id, page })
+}
+
+pub fn get_id_projects(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn post_id_projects_start(call: &Call) -> Checked {
+    let id = super::address(call, "id");
+    let mut body = Fields::new(&call.body);
+    let project_key = body.at("projectKey").text().least(1).get();
+    body.end()?;
+    const PROJECTS: &[&str] = &[
+        "guild_forge", "war_room", "scout_network", "advanced_forge", "barracks", "cartographers_lodge",
+        "apothecary", "master_workshop", "raid_hall", "explorers_guild",
+    ];
+    if !PROJECTS.contains(&project_key.as_str()) {
+        return Err(crate::refusal(400, "INVALID_PROJECT", "Unknown project key"));
+    }
+    Ok(Input::Project { id, project_key })
+}
+
+pub fn contribute_materials(call: &Call) -> Checked {
+    let id = super::address(call, "id");
+    let project_id = super::address(call, "projectId");
+    let mut body = Fields::new(&call.body);
+    let template_id = body.at("templateId").text().uuid().get();
+    let quantity = body.at("quantity").whole().positive().get();
+    body.end()?;
+    Ok(Input::ContributeMaterials { id, project_id, template_id, quantity })
+}
+
+pub fn contribute_turns(call: &Call) -> Checked {
+    let id = super::address(call, "id");
+    let project_id = super::address(call, "projectId");
+    let mut body = Fields::new(&call.body);
+    let amount = body.at("amount").whole().positive().get();
+    let source = body.at("source").given().map(|it| it.one_of(&["player", "guild"])).unwrap_or(String::from("player"));
+    body.end()?;
+    Ok(Input::ContributeTurns { id, project_id, amount, source })
+}
+
+pub fn post_id_promote(call: &Call) -> Checked {
+    member(call)
+}
+
+pub fn post_id_request(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn get_id_requests(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn post_id_requests_request_id_accept(call: &Call) -> Checked {
+    membership_request(call)
+}
+
+fn membership_request(call: &Call) -> Checked {
+    let id = super::address(call, "id");
+    let request_id = super::address(call, "requestId");
+    Ok(Input::GuildRequest { id, request_id })
+}
+
+pub fn post_id_requests_request_id_reject(call: &Call) -> Checked {
+    membership_request(call)
+}
+
+pub fn get_id_specialization(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn respec_path(call: &Call) -> Checked {
+    specialization(call)
+}
+
+fn specialization(call: &Call) -> Checked {
+    let id = super::address(call, "id");
+    let mut body = Fields::new(&call.body);
+    let path = body.at("path").one_of(&["warfare", "industry", "discovery"]);
+    body.end()?;
+    Ok(Input::Path { id, path })
+}
+
+pub fn choose_path(call: &Call) -> Checked {
+    specialization(call)
+}
+
+pub fn post_id_transfer(call: &Call) -> Checked {
+    member(call)
+}
+
+pub fn get_id_upgrades(call: &Call) -> Checked {
+    super::raw_id(call)
+}
+
+pub fn post_id_upgrades_activate(call: &Call) -> Checked {
+    let id = super::address(call, "id");
+    let mut body = Fields::new(&call.body);
+    let upgrade_key = body.at("upgradeKey").text().least(1).get();
+    let tier = body.at("tier").whole().positive().get();
+    body.end()?;
+    if !matches!(upgrade_key.as_str(), "xp_boost" | "gathering_yield" | "crafting_fortune" | "warriors_might" | "iron_skin") {
+        return Err(crate::refusal(400, "INVALID_UPGRADE", "Unknown upgrade type"));
+    }
+    if tier != 1.0 && tier != 10.0 && tier != 25.0 {
+        return Err(crate::refusal(400, "INVALID_TIER", "Invalid upgrade tier"));
+    }
+    Ok(Input::Upgrade { id, upgrade_key, tier })
+}

@@ -1,0 +1,392 @@
+//! Every route that the website or an administrator uses, one line each: the method, the address, what has to hold
+//! before the route's own function runs, in the original's order, and that function.
+
+use json::Json;
+
+use crate::heads::{self, Checked};
+use crate::{Call, Input, Refusal, Sender, refusal};
+use Guard::*;
+use Method::*;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+/// How often one sender may use the routes that share a limiter.
+pub struct Limiter {
+    pub name: &'static str,
+    pub most: u32,
+    pub seconds: u32,
+    pub message: &'static str,
+}
+
+const fn limiter(name: &'static str, most: u32, seconds: u32, message: &'static str) -> Limiter {
+    Limiter { name, most, seconds, message }
+}
+
+const OFTEN: &str = "Too many requests, please try again later";
+/// Asked before each address under `/api/v1/`.
+pub const ALL: Limiter = limiter("api", 120, 60, OFTEN);
+const REGISTER: Limiter = limiter("register", 5, 900, "Too many registration attempts, please try again later");
+const LOGIN: Limiter = limiter("login", 10, 900, "Too many login attempts, please try again later");
+const CONFIRMATION_MAIL: Limiter =
+    limiter("resend-verification", 3, 3600, "Too many verification requests, please try again later");
+const RESET_MAIL: Limiter =
+    limiter("forgot-password", 5, 3600, "Too many password reset requests, please try again later");
+const PVP: Limiter = limiter("pvp", 10, 60, OFTEN);
+const COMBAT: Limiter = limiter("combat", 30, 60, OFTEN);
+const CRAFTING: Limiter = limiter("crafting", 20, 60, OFTEN);
+const EXPLORATION: Limiter = limiter("exploration", 30, 60, OFTEN);
+const CASINO: Limiter = limiter("casino", 30, 60, OFTEN);
+const PAYMENTS: Limiter = limiter("premium-webhook", 60, 60, OFTEN);
+
+pub enum Guard {
+    SignedIn,
+    /// The season of the player still runs.
+    Season,
+    Admin,
+    Limit(Limiter),
+}
+
+impl Guard {
+    /// Seasons and limiters need the database and the time, so they aren't asked here yet.
+    fn check(&self, call: &Call) -> Result<(), Refusal> {
+        match (self, call.sender) {
+            (SignedIn, Sender::Nobody) => {
+                Err(refusal(401, "UNAUTHORIZED", "Missing or invalid authorization header"))
+            }
+            (SignedIn, Sender::Unknown) => Err(refusal(401, "INVALID_TOKEN", "Invalid or expired token")),
+            (Admin, Sender::Player) => Err(refusal(403, "FORBIDDEN", "Admin access required")),
+            _ => Ok(()),
+        }
+    }
+}
+
+pub struct Route {
+    pub method: Method,
+    pub path: &'static str,
+    pub guards: &'static [Guard],
+    /// The original looks at the state before it refuses the fields. The part gets `Input::Refused`.
+    pub state_first: bool,
+    head: Head,
+}
+
+macro_rules! marked {
+    () => { false };
+    (state_first) => { true };
+}
+
+// A direct call keeps each handler's panic guarantee. Generate the table and dispatch together.
+macro_rules! routes {
+    ($($(#[$mark:ident])? row($method:ident, $path:literal, $guards:expr, heads::$group:ident::$name:ident),)*) => {
+        #[allow(non_camel_case_types)]
+        enum Head {
+            $($name,)*
+        }
+
+        /// The first line that fits counts, so a fixed part stands before a variable one.
+        pub const ROUTES: &[Route] = &[
+            $(Route { method: $method, path: $path, guards: $guards, state_first: marked!($($mark)?), head: Head::$name },)*
+        ];
+
+        impl Head {
+            fn check(&self, call: &Call) -> Checked {
+                match self {
+                    $(Head::$name => heads::$group::$name(call),)*
+                }
+            }
+        }
+    };
+}
+
+routes! {
+    row(Get, "/api/v1/achievements", &[SignedIn], heads::achievements::get_achievements),
+    row(Get, "/api/v1/achievements/title", &[SignedIn], heads::achievements::get_title),
+    row(Put, "/api/v1/achievements/title", &[SignedIn], heads::achievements::put_title),
+    row(Get, "/api/v1/achievements/unclaimed-count", &[SignedIn], heads::achievements::get_unclaimed_count),
+    row(Post, "/api/v1/achievements/:id/claim", &[SignedIn], heads::achievements::post_achievements_id_claim),
+    row(Get, "/api/v1/admin/analytics/balance", &[SignedIn, Admin], heads::admin::get_analytics_balance),
+    row(Get, "/api/v1/admin/analytics/latency", &[SignedIn, Admin], heads::admin::get_analytics_latency),
+    row(Get, "/api/v1/admin/analytics/latency/actions", &[SignedIn, Admin], heads::admin::get_analytics_latency_actions),
+    row(Post, "/api/v1/admin/boss/spawn", &[SignedIn, Admin], heads::admin::post_boss_spawn),
+    row(Post, "/api/v1/admin/encounter/spawn", &[SignedIn, Admin], heads::admin::post_encounter_spawn),
+    row(Get, "/api/v1/admin/events/active", &[SignedIn, Admin], heads::admin::get_events_active),
+    row(Post, "/api/v1/admin/events/spawn", &[SignedIn, Admin], heads::admin::post_events_spawn),
+    row(Get, "/api/v1/admin/events/templates", &[SignedIn, Admin], heads::admin::get_events_templates),
+    row(Post, "/api/v1/admin/events/:id/cancel", &[SignedIn, Admin], heads::admin::post_events_id_cancel),
+    row(Post, "/api/v1/admin/expedition/fill", &[SignedIn, Admin], heads::admin::post_expedition_fill),
+    row(Post, "/api/v1/admin/expedition/reset-cooldowns", &[SignedIn, Admin], heads::admin::post_expedition_reset_cooldowns),
+    row(Post, "/api/v1/admin/guild/treasury", &[SignedIn, Admin], heads::admin::post_guild_treasury),
+    row(Post, "/api/v1/admin/items/grant", &[SignedIn, Admin], heads::admin::post_items_grant),
+    row(Get, "/api/v1/admin/items/templates", &[SignedIn, Admin], heads::admin::get_items_templates),
+    row(Get, "/api/v1/admin/mob-families", &[SignedIn, Admin], heads::admin::get_mob_families),
+    row(Get, "/api/v1/admin/mobs", &[SignedIn, Admin], heads::admin::get_mobs),
+    row(Post, "/api/v1/admin/player/attributes", &[SignedIn, Admin], heads::admin::post_player_attributes),
+    row(Post, "/api/v1/admin/player/level", &[SignedIn, Admin], heads::admin::post_player_level),
+    row(Post, "/api/v1/admin/player/xp", &[SignedIn, Admin], heads::admin::post_player_xp),
+    row(Post, "/api/v1/admin/premium/grant", &[SignedIn, Admin], heads::admin::post_premium_grant),
+    row(Get, "/api/v1/admin/resource-nodes", &[SignedIn, Admin], heads::admin::get_resource_nodes),
+    row(Post, "/api/v1/admin/resource-nodes/spawn", &[SignedIn, Admin], heads::admin::post_resource_nodes_spawn),
+    row(Get, "/api/v1/admin/scheduler-status", &[SignedIn, Admin], heads::admin::get_scheduler_status),
+    row(Get, "/api/v1/admin/seasons", &[SignedIn, Admin], heads::admin::get_seasons),
+    row(Post, "/api/v1/admin/seasons", &[SignedIn, Admin], heads::admin::post_seasons),
+    row(Post, "/api/v1/admin/seasons/:id/activate", &[SignedIn, Admin], heads::admin::post_seasons_id_activate),
+    row(Post, "/api/v1/admin/seasons/:id/bootstrap", &[SignedIn, Admin], heads::admin::post_seasons_id_bootstrap),
+    row(Post, "/api/v1/admin/seasons/:id/end", &[SignedIn, Admin], heads::admin::post_seasons_id_end),
+    row(Post, "/api/v1/admin/seasons/:id/evaluate-rewards", &[SignedIn, Admin], heads::admin::post_seasons_id_evaluate_rewards),
+    row(Post, "/api/v1/admin/seasons/:id/merge", &[SignedIn, Admin], heads::admin::post_seasons_id_merge),
+    row(Post, "/api/v1/admin/set-skill-level", &[SignedIn, Admin], heads::admin::post_set_skill_level),
+    row(Post, "/api/v1/admin/set-skill-levels", &[SignedIn, Admin], heads::admin::post_set_skill_levels),
+    row(Post, "/api/v1/admin/tokens/grant", &[SignedIn, Admin], heads::admin::post_tokens_grant),
+    row(Post, "/api/v1/admin/turns/grant", &[SignedIn, Admin], heads::admin::post_turns_grant),
+    row(Get, "/api/v1/admin/zones", &[SignedIn, Admin], heads::admin::get_zones),
+    row(Post, "/api/v1/admin/zones/discover-all", &[SignedIn, Admin], heads::admin::post_zones_discover_all),
+    row(Post, "/api/v1/admin/zones/teleport", &[SignedIn, Admin], heads::admin::post_zones_teleport),
+    row(Post, "/api/v1/auth/change-email", &[SignedIn], heads::auth::change_email),
+    row(Post, "/api/v1/auth/change-password", &[SignedIn], heads::auth::change_password),
+    row(Get, "/api/v1/auth/characters", &[SignedIn], heads::auth::get_characters),
+    row(Post, "/api/v1/auth/forgot-password", &[Limit(RESET_MAIL)], heads::auth::forgot_password),
+    row(Post, "/api/v1/auth/join-season", &[SignedIn], heads::auth::join_season),
+    row(Post, "/api/v1/auth/login", &[Limit(LOGIN)], heads::auth::login),
+    row(Post, "/api/v1/auth/logout", &[], heads::auth::post_logout),
+    row(Post, "/api/v1/auth/refresh", &[], heads::auth::refresh),
+    row(Post, "/api/v1/auth/register", &[Limit(REGISTER)], heads::auth::register),
+    row(Post, "/api/v1/auth/resend-verification", &[SignedIn, Limit(CONFIRMATION_MAIL)], heads::auth::post_resend_verification),
+    row(Post, "/api/v1/auth/reset-password", &[], heads::auth::reset_password),
+    row(Get, "/api/v1/auth/season-archives", &[SignedIn], heads::auth::get_season_archives),
+    row(Post, "/api/v1/auth/switch-player", &[SignedIn], heads::auth::post_switch_player),
+    row(Post, "/api/v1/auth/verify-email", &[], heads::auth::verify_email),
+    row(Get, "/api/v1/bestiary", &[SignedIn], heads::bestiary::get_bestiary),
+    row(Get, "/api/v1/bestiary/bosses", &[SignedIn], heads::bestiary::get_bosses),
+    row(Get, "/api/v1/bestiary/expeditions", &[SignedIn], heads::bestiary::get_expeditions),
+    row(Get, "/api/v1/boss/active", &[SignedIn], heads::boss::get_boss_active),
+    row(Get, "/api/v1/boss/history", &[SignedIn], heads::boss::get_boss_history),
+    #[state_first]
+    row(Get, "/api/v1/boss/:id", &[SignedIn], heads::boss::get_boss_id),
+    row(Get, "/api/v1/boss/:id/round/:num", &[SignedIn], heads::boss::get_id_round_num),
+    #[state_first]
+    row(Post, "/api/v1/boss/:id/signup", &[SignedIn, Season], heads::boss::post_boss_id_signup),
+    row(Post, "/api/v1/casino/exchange", &[SignedIn, Season, Limit(CASINO)], heads::casino::exchange_turns),
+    row(Post, "/api/v1/casino/roulette/bet", &[SignedIn, Season, Limit(CASINO)], heads::casino::bet),
+    row(Get, "/api/v1/casino/roulette/history", &[SignedIn], heads::casino::get_roulette_history),
+    row(Get, "/api/v1/casino/roulette/round", &[SignedIn], heads::casino::get_roulette_round),
+    row(Get, "/api/v1/casino/roulette/stats", &[SignedIn], heads::casino::get_roulette_stats),
+    row(Get, "/api/v1/chat/activity/npc-reaction", &[SignedIn], heads::chat::get_activity_npc_reaction),
+    row(Get, "/api/v1/chat/history", &[SignedIn], heads::chat::get_chat_history),
+    row(Get, "/api/v1/combat/logs", &[SignedIn, Season], heads::combat::get_logs),
+    row(Get, "/api/v1/combat/logs/:id", &[SignedIn, Season], heads::combat::get_logs_id),
+    row(Get, "/api/v1/combat/logs/:id/fights", &[SignedIn, Season], heads::combat::get_logs_id_fights),
+    row(Get, "/api/v1/combat/sites", &[SignedIn], heads::combat::get_sites),
+    row(Post, "/api/v1/combat/sites/abandon", &[SignedIn, Season], heads::combat::post_sites_abandon),
+    row(Post, "/api/v1/combat/sites/:id/abandon", &[SignedIn, Season], heads::combat::post_sites_id_abandon),
+    row(Post, "/api/v1/combat/sites/:id/auto-resolve", &[SignedIn, Season], heads::combat::post_sites_id_auto_resolve),
+    row(Post, "/api/v1/combat/sites/:id/round", &[SignedIn, Season], heads::combat::post_sites_id_round),
+    row(Post, "/api/v1/combat/sites/:id/start-room", &[SignedIn, Season], heads::combat::post_sites_id_start_room),
+    #[state_first]
+    row(Post, "/api/v1/combat/start", &[SignedIn, Season, Limit(COMBAT)], heads::travel::fight),
+    row(Post, "/api/v1/crafting/craft", &[SignedIn, Limit(CRAFTING), Season], heads::crafting::post_craft),
+    row(Post, "/api/v1/crafting/forge/reroll", &[SignedIn, Limit(CRAFTING), Season], heads::crafting::post_forge_reroll),
+    row(Post, "/api/v1/crafting/forge/upgrade", &[SignedIn, Limit(CRAFTING), Season], heads::crafting::post_forge_upgrade),
+    row(Get, "/api/v1/crafting/recipes", &[SignedIn], heads::crafting::get_recipes),
+    row(Post, "/api/v1/crafting/salvage", &[SignedIn, Limit(CRAFTING), Season], heads::crafting::post_salvage),
+    row(Post, "/api/v1/crafting/salvage/batch", &[SignedIn, Limit(CRAFTING), Season], heads::crafting::post_salvage_batch),
+    row(Post, "/api/v1/equipment/equip", &[SignedIn], heads::equipment::post_equip),
+    row(Post, "/api/v1/equipment/init", &[SignedIn], heads::equipment::post_init),
+    row(Post, "/api/v1/equipment/unequip", &[SignedIn], heads::equipment::post_unequip),
+    row(Get, "/api/v1/events", &[SignedIn], heads::events::get_events),
+    row(Get, "/api/v1/events/zone/:zoneId", &[SignedIn], heads::events::get_zone_zone_id),
+    row(Get, "/api/v1/events/:id", &[SignedIn], heads::events::get_events_id),
+    row(Get, "/api/v1/expedition/active", &[SignedIn], heads::expedition::get_expedition_active),
+    row(Get, "/api/v1/expedition/cooldowns", &[SignedIn], heads::expedition::get_cooldowns),
+    #[state_first]
+    row(Get, "/api/v1/expedition/history", &[SignedIn], heads::expedition::get_expedition_history),
+    row(Post, "/api/v1/expedition/launch", &[SignedIn, Season], heads::expedition::post_launch),
+    row(Get, "/api/v1/expedition/shop", &[SignedIn], heads::expedition::get_expedition_shop),
+    row(Post, "/api/v1/expedition/shop/purchase", &[SignedIn, Season], heads::expedition::post_shop_purchase),
+    row(Get, "/api/v1/expedition/:id", &[SignedIn], heads::expedition::get_expedition_id),
+    row(Post, "/api/v1/expedition/:id/abandon", &[SignedIn, Season], heads::expedition::post_id_abandon),
+    row(Post, "/api/v1/expedition/:id/auto-resolve", &[SignedIn, Season], heads::expedition::post_id_auto_resolve),
+    row(Post, "/api/v1/expedition/:id/force-round", &[SignedIn, Season], heads::expedition::post_id_force_round),
+    row(Post, "/api/v1/expedition/:id/force-start", &[SignedIn, Season], heads::expedition::post_id_force_start),
+    row(Patch, "/api/v1/expedition/:id/heal-target", &[SignedIn, Season], heads::expedition::patch_id_heal_target),
+    row(Post, "/api/v1/expedition/:id/recover", &[SignedIn, Season], heads::expedition::post_id_recover),
+    row(Post, "/api/v1/expedition/:id/signup", &[SignedIn, Season], heads::expedition::post_expedition_id_signup),
+    row(Patch, "/api/v1/expedition/:id/target", &[SignedIn, Season], heads::expedition::patch_id_target),
+    row(Get, "/api/v1/exploration/estimate", &[SignedIn, Limit(EXPLORATION)], heads::travel::estimate_exploration),
+    #[state_first]
+    row(Post, "/api/v1/exploration/start", &[SignedIn, Limit(EXPLORATION), Season], heads::travel::explore),
+    row(Get, "/api/v1/friends", &[SignedIn], heads::friends::get_friends),
+    row(Get, "/api/v1/friends/block", &[SignedIn], heads::friends::get_block),
+    row(Post, "/api/v1/friends/block", &[SignedIn], heads::friends::post_block),
+    row(Delete, "/api/v1/friends/block/:id", &[SignedIn], heads::friends::delete_block_id),
+    row(Post, "/api/v1/friends/mail", &[SignedIn], heads::friends::post_mail),
+    row(Get, "/api/v1/friends/mail/inbox", &[SignedIn], heads::friends::get_mail_inbox),
+    row(Get, "/api/v1/friends/mail/sent", &[SignedIn], heads::friends::get_mail_sent),
+    row(Get, "/api/v1/friends/mail/unread-count", &[SignedIn], heads::friends::get_mail_unread_count),
+    row(Delete, "/api/v1/friends/mail/:id", &[SignedIn], heads::friends::delete_mail_id),
+    row(Get, "/api/v1/friends/mail/:id", &[SignedIn], heads::friends::get_mail_id),
+    row(Post, "/api/v1/friends/request", &[SignedIn], heads::friends::post_request),
+    row(Post, "/api/v1/friends/request/search", &[SignedIn], heads::friends::post_request_search),
+    row(Get, "/api/v1/friends/requests/incoming", &[SignedIn], heads::friends::get_requests_incoming),
+    row(Get, "/api/v1/friends/requests/outgoing", &[SignedIn], heads::friends::get_requests_outgoing),
+    row(Post, "/api/v1/friends/requests/:id/accept", &[SignedIn], heads::friends::post_requests_id_accept),
+    row(Post, "/api/v1/friends/requests/:id/decline", &[SignedIn], heads::friends::post_requests_id_decline),
+    row(Delete, "/api/v1/friends/:id", &[SignedIn], heads::friends::delete_friends_id),
+    row(Get, "/api/v1/friends/:id/profile", &[SignedIn], heads::friends::get_id_profile),
+    row(Post, "/api/v1/friends/:id/spar", &[SignedIn], heads::friends::post_id_spar),
+    row(Get, "/api/v1/game/bootstrap", &[SignedIn], heads::game::get_bootstrap),
+    row(Post, "/api/v1/gathering/mine", &[SignedIn, Season], heads::gathering::post_mine),
+    row(Get, "/api/v1/gathering/nodes", &[SignedIn], heads::gathering::get_nodes),
+    row(Get, "/api/v1/guild", &[SignedIn], heads::guild::get_guild),
+    row(Post, "/api/v1/guild", &[SignedIn], heads::guild::found_guild),
+    row(Get, "/api/v1/guild/search", &[SignedIn], heads::guild::get_search),
+    row(Delete, "/api/v1/guild/:id", &[SignedIn], heads::guild::delete_guild_id),
+    row(Get, "/api/v1/guild/:id", &[SignedIn], heads::guild::get_guild_id),
+    row(Patch, "/api/v1/guild/:id", &[SignedIn], heads::guild::change_guild),
+    row(Get, "/api/v1/guild/:id/contracts", &[SignedIn], heads::guild::get_id_contracts),
+    row(Post, "/api/v1/guild/:id/demote", &[SignedIn], heads::guild::post_id_demote),
+    row(Post, "/api/v1/guild/:id/join", &[SignedIn], heads::guild::post_id_join),
+    row(Post, "/api/v1/guild/:id/kick", &[SignedIn], heads::guild::post_id_kick),
+    row(Post, "/api/v1/guild/:id/leave", &[SignedIn], heads::guild::post_id_leave),
+    #[state_first]
+    row(Get, "/api/v1/guild/:id/log", &[SignedIn], heads::guild::get_id_log),
+    row(Get, "/api/v1/guild/:id/projects", &[SignedIn], heads::guild::get_id_projects),
+    row(Post, "/api/v1/guild/:id/projects/start", &[SignedIn], heads::guild::post_id_projects_start),
+    row(Post, "/api/v1/guild/:id/projects/:projectId/contribute/materials", &[SignedIn], heads::guild::contribute_materials),
+    row(Post, "/api/v1/guild/:id/projects/:projectId/contribute/turns", &[SignedIn], heads::guild::contribute_turns),
+    row(Post, "/api/v1/guild/:id/promote", &[SignedIn], heads::guild::post_id_promote),
+    row(Post, "/api/v1/guild/:id/request", &[SignedIn], heads::guild::post_id_request),
+    row(Get, "/api/v1/guild/:id/requests", &[SignedIn], heads::guild::get_id_requests),
+    row(Post, "/api/v1/guild/:id/requests/:requestId/accept", &[SignedIn], heads::guild::post_id_requests_request_id_accept),
+    row(Post, "/api/v1/guild/:id/requests/:requestId/reject", &[SignedIn], heads::guild::post_id_requests_request_id_reject),
+    row(Get, "/api/v1/guild/:id/specialization", &[SignedIn], heads::guild::get_id_specialization),
+    row(Post, "/api/v1/guild/:id/specialization/respec", &[SignedIn], heads::guild::respec_path),
+    row(Post, "/api/v1/guild/:id/specialization/select", &[SignedIn], heads::guild::choose_path),
+    row(Post, "/api/v1/guild/:id/transfer", &[SignedIn], heads::guild::post_id_transfer),
+    row(Get, "/api/v1/guild/:id/upgrades", &[SignedIn], heads::guild::get_id_upgrades),
+    row(Post, "/api/v1/guild/:id/upgrades/activate", &[SignedIn], heads::guild::post_id_upgrades_activate),
+    row(Get, "/api/v1/hp", &[SignedIn], heads::hp::get_hp),
+    row(Post, "/api/v1/hp/recover", &[SignedIn, Season], heads::hp::post_recover),
+    row(Post, "/api/v1/hp/rest", &[SignedIn, Season], heads::hp::post_hp_rest),
+    row(Get, "/api/v1/hp/rest/estimate", &[SignedIn], heads::hp::get_rest_estimate),
+    row(Get, "/api/v1/inventory", &[SignedIn], heads::inventory::get_inventory),
+    row(Post, "/api/v1/inventory/loot/claim", &[SignedIn], heads::inventory::post_loot_claim),
+    row(Get, "/api/v1/inventory/loot/:sessionId", &[SignedIn], heads::inventory::get_loot_session_id),
+    row(Post, "/api/v1/inventory/repair", &[SignedIn], heads::inventory::post_repair),
+    row(Post, "/api/v1/inventory/repair-equipped", &[SignedIn], heads::inventory::post_repair_equipped),
+    row(Post, "/api/v1/inventory/sell", &[SignedIn], heads::inventory::post_sell),
+    row(Post, "/api/v1/inventory/sell/bulk", &[SignedIn], heads::inventory::post_sell_bulk),
+    row(Get, "/api/v1/inventory/stash", &[SignedIn], heads::inventory::get_stash),
+    row(Post, "/api/v1/inventory/stash/deposit", &[SignedIn], heads::inventory::post_stash_deposit),
+    row(Post, "/api/v1/inventory/stash/deposit/batch", &[SignedIn], heads::inventory::post_stash_deposit_batch),
+    row(Post, "/api/v1/inventory/stash/withdraw", &[SignedIn], heads::inventory::post_stash_withdraw),
+    row(Post, "/api/v1/inventory/stash/withdraw/batch", &[SignedIn], heads::inventory::post_stash_withdraw_batch),
+    row(Post, "/api/v1/inventory/use", &[SignedIn], heads::inventory::post_use),
+    row(Delete, "/api/v1/inventory/:id", &[SignedIn], heads::inventory::delete_inventory_id),
+    row(Get, "/api/v1/leaderboard/categories", &[], heads::leaderboard::get_categories),
+    row(Get, "/api/v1/leaderboard/crowns", &[], heads::leaderboard::get_crowns),
+    row(Get, "/api/v1/leaderboard/public-summary", &[], heads::leaderboard::get_public_summary),
+    row(Get, "/api/v1/leaderboard/:category", &[], heads::leaderboard::get_category),
+    row(Get, "/api/v1/player", &[SignedIn], heads::player::get_player),
+    row(Get, "/api/v1/player/attributes", &[SignedIn], heads::player::get_attributes),
+    row(Post, "/api/v1/player/attributes", &[SignedIn], heads::player::spend_attribute_points),
+    row(Get, "/api/v1/player/buffs", &[SignedIn], heads::player::get_buffs),
+    row(Get, "/api/v1/player/equipment", &[SignedIn], heads::player::get_equipment),
+    row(Patch, "/api/v1/player/settings", &[SignedIn], heads::player::change_settings),
+    row(Get, "/api/v1/player/skills", &[SignedIn], heads::player::get_skills),
+    row(Post, "/api/v1/player/starter-weapon", &[SignedIn], heads::player::claim_starter_weapon),
+    row(Patch, "/api/v1/player/tutorial", &[SignedIn], heads::player::advance_tutorial),
+    row(Get, "/api/v1/premium/status", &[SignedIn], heads::premium::get_status),
+    #[state_first]
+    row(Post, "/api/v1/pvp/challenge", &[SignedIn, Limit(PVP), Season], heads::pvp::post_challenge),
+    row(Get, "/api/v1/pvp/history", &[SignedIn, Limit(PVP)], heads::pvp::get_pvp_history),
+    row(Get, "/api/v1/pvp/history/:matchId", &[SignedIn, Limit(PVP)], heads::pvp::get_history_match_id),
+    row(Get, "/api/v1/pvp/ladder", &[SignedIn, Limit(PVP)], heads::pvp::get_ladder),
+    row(Get, "/api/v1/pvp/notifications", &[SignedIn, Limit(PVP)], heads::pvp::get_notifications),
+    row(Get, "/api/v1/pvp/notifications/count", &[SignedIn, Limit(PVP)], heads::pvp::get_notifications_count),
+    row(Post, "/api/v1/pvp/notifications/read", &[SignedIn, Limit(PVP)], heads::pvp::post_notifications_read),
+    row(Get, "/api/v1/pvp/notifications/scouts", &[SignedIn, Limit(PVP)], heads::pvp::get_notifications_scouts),
+    row(Get, "/api/v1/pvp/notifications/scouts/count", &[SignedIn, Limit(PVP)], heads::pvp::get_notifications_scouts_count),
+    row(Post, "/api/v1/pvp/notifications/scouts/read", &[SignedIn, Limit(PVP)], heads::pvp::post_notifications_scouts_read),
+    row(Get, "/api/v1/pvp/rating", &[SignedIn, Limit(PVP)], heads::pvp::get_rating),
+    #[state_first]
+    row(Post, "/api/v1/pvp/scout", &[SignedIn, Limit(PVP), Season], heads::pvp::post_scout),
+    row(Get, "/api/v1/quests", &[SignedIn], heads::quests::get_quests),
+    row(Post, "/api/v1/quests/bonus", &[SignedIn, Season], heads::quests::post_bonus),
+    row(Post, "/api/v1/quests/:id/claim", &[SignedIn, Season], heads::quests::post_quests_id_claim),
+    row(Post, "/api/v1/quests/:id/reroll", &[SignedIn, Season], heads::quests::post_id_reroll),
+    row(Get, "/api/v1/resources", &[SignedIn], heads::resources::get_resources),
+    row(Get, "/api/v1/resources/estimate", &[SignedIn], heads::resources::get_estimate),
+    row(Post, "/api/v1/resources/rest", &[SignedIn, Season], heads::resources::post_resources_rest),
+    row(Get, "/api/v1/seasons/active", &[], heads::seasons::get_seasons_active),
+    row(Get, "/api/v1/seasons/archives", &[], heads::seasons::get_archives),
+    row(Get, "/api/v1/seasons/:id/hall-of-fame", &[], heads::seasons::get_id_hall_of_fame),
+    row(Get, "/api/v1/shop", &[SignedIn], heads::shop::get_shop),
+    row(Post, "/api/v1/shop/purchase/:itemId", &[SignedIn, Season], heads::shop::post_purchase_item_id),
+    row(Get, "/api/v1/skillpoints", &[SignedIn], heads::skillpoints::get_skillpoints),
+    row(Post, "/api/v1/skillpoints/allocate", &[SignedIn], heads::skillpoints::post_allocate),
+    row(Post, "/api/v1/skillpoints/respec", &[SignedIn], heads::skillpoints::post_respec),
+    row(Get, "/api/v1/support/tickets", &[SignedIn, Admin], heads::support::list_tickets),
+    row(Post, "/api/v1/support/tickets", &[SignedIn], heads::support::open_ticket),
+    row(Get, "/api/v1/support/tickets/export", &[SignedIn, Admin], heads::support::export_tickets),
+    row(Patch, "/api/v1/support/tickets/:publicId", &[SignedIn, Admin], heads::support::change_ticket),
+    row(Get, "/api/v1/templates", &[SignedIn], heads::templates::get_templates),
+    row(Post, "/api/v1/templates", &[SignedIn], heads::templates::create_template),
+    row(Get, "/api/v1/templates/active", &[SignedIn], heads::templates::get_templates_active),
+    row(Delete, "/api/v1/templates/:id", &[SignedIn], heads::templates::delete_templates_id),
+    row(Patch, "/api/v1/templates/:id", &[SignedIn], heads::templates::change_template),
+    row(Post, "/api/v1/templates/:id/activate", &[SignedIn], heads::templates::post_id_activate),
+    row(Get, "/api/v1/training/cooldown", &[SignedIn], heads::training::get_cooldown),
+    #[state_first]
+    row(Post, "/api/v1/training/fight", &[SignedIn, Season], heads::training::post_fight),
+    row(Get, "/api/v1/turns", &[SignedIn], heads::turns::get_turns),
+    row(Get, "/api/v1/vex/exchanges", &[SignedIn], heads::vex::get_exchanges),
+    row(Post, "/api/v1/vex/exchanges/:exchangeKey/purchase", &[SignedIn, Season], heads::vex::post_exchanges_exchange_key_purchase),
+    row(Get, "/api/v1/zones", &[SignedIn], heads::travel::get_travel),
+    row(Post, "/api/v1/zones/travel", &[SignedIn, Season], heads::travel::travel),
+    row(Get, "/health", &[], heads::health::get_health),
+    row(Get, "/health/live", &[], heads::health::get_live),
+    row(Get, "/health/ready", &[], heads::health::get_ready),
+}
+
+/// The variable parts of an address by their names, if it has this form.
+fn fit(form: &str, path: &str) -> Option<Json> {
+    let mut address = Vec::new();
+    let mut parts = path.split('/');
+    for wanted in form.split('/') {
+        let part = parts.next()?;
+        match wanted.strip_prefix(':') {
+            Some(name) if !part.is_empty() => address.push((String::from(name), Json::from(part))),
+            None if wanted == part => {}
+            _ => return None,
+        }
+    }
+    if parts.next().is_none() { Some(Json::Object(address)) } else { None }
+}
+
+pub fn find(method: Method, path: &str) -> Option<(&'static Route, Json)> {
+    for route in ROUTES {
+        if route.method == method {
+            if let Some(address) = fit(route.path, path) {
+                return Some((route, address));
+            }
+        }
+    }
+    None
+}
+
+/// What is decided before the rules. `Ok` means that they are asked.
+pub fn check(route: &Route, call: &Call) -> Checked {
+    for guard in route.guards {
+        guard.check(call)?;
+    }
+    match route.head.check(call) {
+        Err(refusal) if route.state_first => Ok(Input::Refused(refusal)),
+        checked => checked,
+    }
+}

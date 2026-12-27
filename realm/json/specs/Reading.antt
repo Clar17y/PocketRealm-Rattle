@@ -1,0 +1,209 @@
+-- Reading after RFC 8259. Each part takes what is left of the text. It gives what stands there and what is left then,
+-- and `none` if the text can't be JSON.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Numbers.FloatText use binary64, float_of
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.types use
+    Flag, List as Items, Null, Number, Object, Text, tree-Json as Json,
+    tree-Json-Object-pair-list-back as Json-Object-pair-list-back, tree-Json-list-back as Json-list-back
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub Read : Type 0 → Type 0
+Read A = Option (A × List ℕ)
+
+abbrev pub with : {A B : Type 0} → Option A → (A → Option B) → Option B
+with none _ = none
+with (some it) next = next it
+
+-- What a function gave, with the rest of the text as a slice.
+abbrev pub Gives : {A : Type 0} → Option (A × RefValue (List ℕ)) → Read A → Type 0
+Gives (some it) expected = expected ≡ some (it.0, it.1.now)
+Gives none expected = expected ≡ none
+
+abbrev pub Leaves : Option (RefValue (List ℕ)) → Option (List ℕ) → Type 0
+Leaves (some rest) expected = expected ≡ some rest.now
+Leaves none expected = expected ≡ none
+
+-- What it read is appended to `old`.
+abbrev pub Adds :
+    (old new : List ℕ) → Option (RefValue (List ℕ)) → Read (List ℕ) → Type 0
+Adds old new (some rest) expected =
+    (added : List ℕ) × (expected ≡ some (added, rest.now)) × (new ≡ old ++ added)
+Adds _ _ none expected = expected ≡ none
+
+abbrev pub AreAscii : List ℕ → Type 0
+AreAscii [] = Unit {0}
+AreAscii (byte ∷ rest) = byte < 128 × AreAscii rest
+
+abbrev pub Passes : (text rest : List ℕ) → Type 0
+Passes text rest = (front : List ℕ) × AreAscii front × (text ≡ front ++ rest)
+
+abbrev pub starts : (word text : List ℕ) → Bool
+starts [] _ = true
+starts (_ ∷ _) [] = false
+starts (letter ∷ word) (byte ∷ text) = eqb byte letter && starts word text
+
+abbrev pub is_blank : (byte : ℕ) → Bool
+is_blank byte = eqb byte 32 || eqb byte 9 || eqb byte 10 || eqb byte 13
+
+abbrev pub trimmed : List ℕ → List ℕ
+trimmed [] = []
+trimmed (byte ∷ rest) = cond (is_blank byte) (trimmed rest) (byte ∷ rest)
+
+-- ---- Numbers
+
+abbrev pub is_digit : (byte : ℕ) → Bool
+is_digit byte = leb 48 byte && leb byte 57
+
+abbrev pub after_digits : List ℕ → List ℕ
+after_digits [] = []
+after_digits (byte ∷ rest) = cond (is_digit byte) (after_digits rest) (byte ∷ rest)
+
+-- At least one digit has to stand there.
+abbrev pub after_some_digits : List ℕ → Option (List ℕ)
+after_some_digits [] = none
+after_some_digits (byte ∷ rest) = cond (is_digit byte) (some (after_digits rest)) none
+
+-- A zero ends the whole part, so `01` isn't a number.
+abbrev pub after_whole : List ℕ → Option (List ℕ)
+after_whole text = cond (starts [ 48 ] text) (some (drop 1 text)) (after_some_digits text)
+
+abbrev pub after_fraction : List ℕ → Option (List ℕ)
+after_fraction text = cond (starts [ 46 ] text) (after_some_digits (drop 1 text)) (some text)
+
+abbrev pub without_sign : List ℕ → List ℕ
+without_sign text = cond (starts [ 43 ] text || starts [ 45 ] text) (drop 1 text) text
+
+abbrev pub after_exponent : List ℕ → Option (List ℕ)
+after_exponent text =
+    cond (starts [ 101 ] text || starts [ 69 ] text) (after_some_digits (without_sign (drop 1 text))) (some text)
+
+abbrev pub after_number : List ℕ → Option (List ℕ)
+after_number text =
+    with (after_whole (cond (starts [ 45 ] text) (drop 1 text) text)) (λ rest.
+      with (after_fraction rest) after_exponent)
+
+-- The nearest float, which is an infinity if the number is too large.
+abbrev pub number : List ℕ → Read Json
+number text = with (after_number text) (λ rest.
+  with (float_of binary64 (take (length text - length rest) text)) (λ it. some (Number it, rest)))
+
+-- ---- Texts
+
+abbrev pub hex_value : (byte : ℕ) → Option ℕ
+hex_value byte =
+    cond (is_digit byte) (some (byte - 48)) (
+      cond (leb 97 byte && leb byte 102) (some (byte - 87)) (
+        cond (leb 65 byte && leb byte 70) (some (byte - 55)) none))
+
+-- Four digits.
+abbrev pub unit : List ℕ → Read ℕ
+unit (a ∷ b ∷ c ∷ d ∷ rest) =
+    with (hex_value a) (λ a. with (hex_value b) (λ b. with (hex_value c) (λ c. with (hex_value d) (λ d.
+      some (((a * 16 + b) * 16 + c) * 16 + d, rest)))))
+unit _ = none
+
+-- The letter after `\u`. One above 65,535 is written as two halves, and a half alone is no letter.
+abbrev pub letter : List ℕ → Read (List ℕ)
+letter text = with (unit text) (λ first.
+  cond (eqb (first.0 / 1024) 54)
+    (cond (starts [ 92, 117 ] first.1) (with (unit (drop 2 first.1)) (λ second.
+      cond (eqb (second.0 / 1024) 55)
+        (some (encode (65536 + first.0 % 1024 * 1024 + second.0 % 1024), second.1)) none)) none)
+    (cond (eqb (first.0 / 1024) 55) none (some (encode first.0, first.1))))
+
+abbrev pub plain_escape : (kind : ℕ) → Option ℕ
+plain_escape kind =
+    cond (eqb kind 34 || eqb kind 92 || eqb kind 47) (some kind) (
+      cond (eqb kind 98) (some 8) (
+        cond (eqb kind 102) (some 12) (
+          cond (eqb kind 110) (some 10) (
+            cond (eqb kind 114) (some 13) (cond (eqb kind 116) (some 9) none)))))
+
+abbrev pub escape : List ℕ → Read (List ℕ)
+escape [] = none
+escape (kind ∷ rest) =
+    cond (eqb kind 117) (letter rest) (with (plain_escape kind) (λ byte. some ([ byte ], rest)))
+
+-- Up to the closing quote. Each step takes a byte or more, so the length of the text is fuel enough.
+abbrev pub content : (fuel : ℕ) → List ℕ → Read (List ℕ)
+content zero _ = none
+content (suc _) [] = none
+content (suc fuel) (byte ∷ rest) =
+    cond (eqb byte 34) (some ([], rest)) (
+      cond (eqb byte 92)
+        (with (escape rest) (λ it. with (content fuel it.1) (λ more. some (it.0 ++ more.0, more.1)))) (
+        cond (ltb byte 32) none (with (content fuel rest) (λ more. some (byte ∷ more.0, more.1)))))
+
+abbrev pub text : List ℕ → Read (List ℕ)
+text bytes = with (content (length bytes) bytes) (λ it. cond (is_utf8 it.0) (some it) none)
+
+-- A name, a colon and what `next` reads behind it.
+abbrev pub named : (next : List ℕ → Read Json) → List ℕ → Read (List ℕ × Json)
+named next bytes =
+    cond (starts [ 34 ] (trimmed bytes)) (with (text (drop 1 (trimmed bytes))) (λ name.
+      cond (starts [ 58 ] (trimmed name.1)) (with (next (drop 1 (trimmed name.1))) (λ it.
+        some ((name.0, it.0), it.1))) none)) none
+
+-- ---- Values. `depth` more lists and objects may stand around each other.
+
+abbrev mutual
+  pub value : (fuel depth : ℕ) → List ℕ → Read Json
+  value zero _ _ = none
+  value (suc fuel) depth bytes =
+      let bytes = trimmed bytes in
+      cond (starts [ 34 ] bytes) (with (text (drop 1 bytes)) (λ it. some (Text it.0, it.1))) (
+        cond (starts [ 91 ] bytes) (list fuel depth (drop 1 bytes)) (
+          cond (starts [ 123 ] bytes) (object fuel depth (drop 1 bytes)) (
+            cond (starts [ 110, 117, 108, 108 ] bytes) (some (Null, drop 4 bytes)) (
+              cond (starts [ 116, 114, 117, 101 ] bytes) (some (Flag true, drop 4 bytes)) (
+                cond (starts [ 102, 97, 108, 115, 101 ] bytes) (some (Flag false, drop 5 bytes))
+                  (number bytes))))))
+
+  -- From behind the opening bracket.
+  pub list : (fuel depth : ℕ) → List ℕ → Read Json
+  list zero _ _ = none
+  list (suc _) zero _ = none
+  list (suc fuel) (suc depth) bytes =
+      cond (starts [ 93 ] (trimmed bytes)) (some (Items (Json-list-back []), drop 1 (trimmed bytes)))
+        (with (items fuel depth bytes) (λ it. some (Items (Json-list-back it.0), it.1)))
+
+  -- An item, and more behind a comma.
+  pub items : (fuel depth : ℕ) → List ℕ → Read (List Json)
+  items zero _ _ = none
+  items (suc fuel) depth bytes = with (value fuel depth bytes) (λ it.
+    let rest = trimmed it.1 in
+    cond (starts [ 93 ] rest) (some ([ it.0 ], drop 1 rest)) (
+      cond (starts [ 44 ] rest)
+        (with (items fuel depth (drop 1 rest)) (λ more. some (it.0 ∷ more.0, more.1))) none))
+
+  pub object : (fuel depth : ℕ) → List ℕ → Read Json
+  object zero _ _ = none
+  object (suc _) zero _ = none
+  object (suc fuel) (suc depth) bytes =
+      cond (starts [ 125 ] (trimmed bytes)) (some (Object (Json-Object-pair-list-back []), drop 1 (trimmed bytes)))
+        (with (members fuel depth bytes) (λ it. some (Object (Json-Object-pair-list-back it.0), it.1)))
+
+  pub members : (fuel depth : ℕ) → List ℕ → Read (List (List ℕ × Json))
+  members zero _ _ = none
+  members (suc fuel) depth bytes = with (named (value fuel depth) bytes) (λ it.
+    let rest = trimmed it.1 in
+    cond (starts [ 125 ] rest) (some ([ it.0 ], drop 1 rest)) (
+      cond (starts [ 44 ] rest)
+        (with (members fuel depth (drop 1 rest)) (λ more. some (it.0 ∷ more.0, more.1))) none))
+
+abbrev pub member : (fuel depth : ℕ) → List ℕ → Read (List ℕ × Json)
+member fuel depth = named (value fuel depth)
+
+-- A bracket takes three steps: the value, what stands behind the bracket, and the first item. So this fuel is enough.
+abbrev pub read : List ℕ → Option Json
+read bytes = with (value (3 * length bytes + 1) 32 bytes) (λ it.
+  elim (trimmed it.1) [ [] ↦ some it.0 | _ ∷ _ ↦ none ])

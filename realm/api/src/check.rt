@@ -1,0 +1,524 @@
+//! The fields of a body, a query or an address. They are checked in the order and refused with the words of zod 3,
+//! which the original uses. `z.number().int().min(1).optional()` becomes
+//! `.given().map(|it| it.whole().least(1).get())`.
+//!
+//! A wrong field doesn't stop the check, because the original names them all. It then has a harmless value, and
+//! `Fields::end` refuses the request.
+
+use core::num::MaybeNan;
+use json::Json;
+
+use crate::text::{is_date_time, is_email, is_url, is_uuid, trimmed};
+use crate::{Refusal, refusal};
+
+/// The fields of one object.
+#[derive(Drop)]
+pub struct Fields<'a> {
+    value: &'a Json,
+    path: String,
+    asked: Vec<&'static str>,
+    problems: Vec<String>,
+    /// Something had the wrong type. The original then skips the rules that look at several fields.
+    is_broken: bool,
+}
+
+fn wrong_type(expected: &str, value: Option<&Json>) -> String {
+    let kind = match value {
+        None => return String::from("Required"),
+        Some(Json::Null) => "null",
+        Some(Json::Flag(_)) => "boolean",
+        Some(Json::Number(number)) if number.is_nan() => "nan",
+        Some(Json::Number(_)) => "number",
+        Some(Json::Text(_)) => "string",
+        Some(Json::List(_)) => "array",
+        Some(Json::Object(_)) => "object",
+    };
+    format!("Expected {expected}, received {kind}")
+}
+
+/// JavaScript enumerates array indices first. Duplicate keys keep the first position but the last value.
+fn members_in_order(members: &[(String, Json)]) -> Vec<(usize, &String, &Json)> {
+    let mut entries: Vec<_> = members.iter().enumerate().map(|(i, (k, v))| (i, k, v)).collect();
+    entries.sort_by(|a, b| a.1.cmp(b.1));
+    let mut unique: Vec<(usize, &String, &Json)> = Vec::new();
+    for (i, key, value) in entries {
+        if let Some(last) = unique.last_mut() {
+            if last.1 == key {
+                last.2 = value;
+                continue;
+            }
+        }
+        unique.push((i, key, value));
+    }
+    unique.sort_by_key(|(i, key, _)| (index_of(key), *i));
+    unique
+}
+
+fn index_of(key: &str) -> u32 {
+    if (key.len() > 1 && key.starts_with('0')) || !key.bytes().all(|b| b.is_ascii_digit()) {
+        return u32::MAX;
+    }
+    key.parse().unwrap_or(u32::MAX)
+}
+
+/// A failed limit leaves a value for refinements. A failed type check does not.
+#[total]
+fn refinement(broken: bool, failed: bool) -> bool
+    ensures exact { result ≡ specs.refinement broken failed }
+{
+    !broken && failed
+}
+
+impl<'a> Fields<'a> {
+    pub fn new(value: &'a Json) -> Fields<'a> {
+        Fields::within(value, String::new())
+    }
+
+    fn within(value: &'a Json, path: String) -> Fields<'a> {
+        let is_object = matches!(value, Json::Object(_));
+        let mut fields = Fields { value, path, asked: Vec::new(), problems: Vec::new(), is_broken: !is_object };
+        if !is_object {
+            let problem = wrong_type("object", Some(value));
+            fields.note("", &problem);
+        }
+        fields
+    }
+
+    fn path_of(&self, name: &str) -> String {
+        if self.path.is_empty() || name.is_empty() {
+            format!("{}{name}", self.path)
+        } else {
+            format!("{}.{name}", self.path)
+        }
+    }
+
+    fn note(&mut self, name: &str, problem: &str) {
+        let path = self.path_of(name);
+        self.problems.push(format!("{path}: {problem}"));
+    }
+
+    pub fn at<'c>(&'c mut self, name: &'static str) -> Field<'c, 'a> {
+        self.asked.push(name);
+        let is_silent = !matches!(self.value, Json::Object(_));
+        Field { value: self.value.get(name), path: self.path_of(name), is_silent, fields: self }
+    }
+
+    /// A rule about several fields. An empty name stands for the whole object.
+    pub fn refuse_if(&mut self, is_wrong: bool, name: &str, problem: &str) {
+        if refinement(self.is_broken, is_wrong) {
+            self.note(name, problem);
+        }
+    }
+
+    /// `strict()`: a name that nobody asked for is a problem. Call it behind the last field.
+    pub fn nothing_else(&mut self) {
+        let Json::Object(members) = self.value else {
+            return;
+        };
+        let mut unknown: Vec<String> = Vec::new();
+        for (_, name, _) in members_in_order(members) {
+            let quoted = format!("'{name}'");
+            if !self.asked.iter().any(|asked| *asked == name.as_str()) {
+                unknown.push(quoted);
+            }
+        }
+        if !unknown.is_empty() {
+            self.note("", &format!("Unrecognized key(s) in object: {}", unknown.join(", ")));
+        }
+    }
+
+    /// Whether any field of this object is there.
+    pub fn is_empty(&self) -> bool {
+        !self.asked.iter().any(|name| self.value.get(name).is_some())
+    }
+
+    pub fn end(self) -> Result<(), Refusal> {
+        if self.problems.is_empty() {
+            Ok(())
+        } else {
+            Err(refusal(400, "VALIDATION_ERROR", &self.problems.join("; ")))
+        }
+    }
+}
+
+/// One field and its place.
+#[derive(Drop)]
+pub struct Field<'c, 'a> {
+    fields: &'c mut Fields<'a>,
+    value: Option<&'a Json>,
+    path: String,
+    is_silent: bool,
+}
+
+impl<'c, 'a> Field<'c, 'a> {
+    /// `optional()`: nothing if the field is missing.
+    pub fn given(self) -> Option<Field<'c, 'a>> {
+        if self.value.is_some() { Some(self) } else { None }
+    }
+
+    /// `nullable()`: nothing if the field is null.
+    pub fn filled(self) -> Option<Field<'c, 'a>> {
+        if matches!(self.value, Some(Json::Null)) { None } else { Some(self) }
+    }
+
+    fn note(&mut self, problem: &str) {
+        if !self.is_silent {
+            self.fields.problems.push(format!("{}: {problem}", self.path));
+        }
+    }
+
+    fn break_off(&mut self, problem: &str) {
+        self.note(problem);
+        self.fields.is_broken = true;
+    }
+
+    pub fn flag(self) -> bool {
+        let mut place = self;
+        match place.value {
+            Some(Json::Flag(value)) => *value,
+            other => {
+                place.break_off(&wrong_type("boolean", other));
+                false
+            }
+        }
+    }
+
+    pub fn text(self) -> Text<'c, 'a> {
+        let mut place = self;
+        let value = match place.value {
+            Some(Json::Text(text)) => Some(text.clone()),
+            other => {
+                place.break_off(&wrong_type("string", other));
+                None
+            }
+        };
+        Text { place, value }
+    }
+
+    fn number(self, value: Option<&Json>) -> Number<'c, 'a> {
+        let mut place = self;
+        let value = match value {
+            Some(Json::Number(number)) if !number.is_nan() => Some(*number),
+            other => {
+                place.break_off(&wrong_type("number", other));
+                None
+            }
+        };
+        Number { place, value }
+    }
+
+    pub fn decimal(self) -> Number<'c, 'a> {
+        let value = self.value;
+        self.number(value)
+    }
+
+    fn integer(self, value: Option<&Json>) -> Number<'c, 'a> {
+        let mut number = self.number(value);
+        number.check(|value| value.is_finite() && value.trunc() == value, "Expected integer, received float");
+        number
+    }
+
+    /// `z.number().int()`
+    pub fn whole(self) -> Number<'c, 'a> {
+        let value = self.value;
+        self.integer(value)
+    }
+
+    /// Zod applies JavaScript Number before validating the integer.
+    pub fn coerced(self) -> Number<'c, 'a> {
+        let value = match self.value {
+            Some(Json::Null) => 0.0,
+            Some(Json::Flag(true)) => 1.0,
+            Some(Json::Flag(false)) => 0.0,
+            Some(Json::Number(number)) => *number,
+            Some(Json::Text(text)) => number_of(text),
+            Some(Json::List(list)) => list_number(list),
+            _ => f64::NAN,
+        };
+        self.integer(Some(&Json::Number(value)))
+    }
+
+    /// Keep the accepted spelling, so the caller needs no copy of the enum table.
+    pub fn one_of(self, names: &[&str]) -> String {
+        let mut place = self;
+        let problem = match place.value {
+            Some(Json::Text(text)) if names.contains(&text.as_str()) => return text.clone(),
+            Some(Json::Text(text)) => bad_choice(names, text),
+            other => wrong_type(&choices(names), other),
+        };
+        place.break_off(&problem);
+        String::new()
+    }
+
+    pub fn attribute(self, names: &[&str]) -> String {
+        let mut place = self;
+        if let Some(Json::Text(text)) = place.value {
+            if names.contains(&text.as_str()) {
+                return text.clone();
+            }
+        }
+        place.break_off("Invalid attribute type");
+        String::new()
+    }
+
+    /// uuid().or(string().min(1)) keeps the first dirty branch when both fail.
+    pub fn player_id(self) -> String {
+        let mut place = self;
+        match place.value {
+            Some(Json::Text(text)) if !text.is_empty() => return text.clone(),
+            Some(Json::Text(_)) => place.note("Invalid uuid"),
+            _ => place.break_off("Invalid input"),
+        }
+        String::new()
+    }
+
+    /// A record checks each key before its value. An empty choice list allows every key.
+    pub fn record<T: Drop>(self, names: &[&str], read: impl FnMut(Field<'_, 'a>) -> T + Drop + Unconditional) -> Vec<(String, T)> {
+        let (mut place, mut read) = (self, read);
+        let mut values = Vec::new();
+        let Some(Json::Object(members)) = place.value else {
+            place.break_off(&wrong_type("object", place.value));
+            return values;
+        };
+        for (_, name, item) in members_in_order(members) {
+            let path = format!("{}.{name}", place.path);
+            if !names.is_empty() && !names.contains(&name.as_str()) {
+                place.fields.problems.push(format!("{path}: {}", bad_choice(names, name)));
+                place.fields.is_broken = true;
+            }
+            let value = read(Field { fields: &mut *place.fields, value: Some(item), path, is_silent: false });
+            if name.as_str() != "__proto__" {
+                values.push((name.clone(), value));
+            }
+        }
+        values
+    }
+
+    pub fn list<T>(self, least: usize, most: usize, read: impl FnMut(Field<'_, 'a>) -> T + Drop + Unconditional) -> Vec<T> {
+        let (mut place, mut read) = (self, read);
+        let mut values = Vec::new();
+        let Some(Json::List(items)) = place.value else {
+            let problem = wrong_type("array", place.value);
+            place.break_off(&problem);
+            return values;
+        };
+        if items.len() < least {
+            place.note(&format!("Array must contain at least {least} element(s)"));
+        }
+        if items.len() > most {
+            place.note(&format!("Array must contain at most {most} element(s)"));
+        }
+        for (i, item) in items.iter().enumerate() {
+            let path = format!("{}.{i}", place.path);
+            let is_silent = place.is_silent;
+            values.push(read(Field { fields: &mut *place.fields, value: Some(item), path, is_silent }));
+        }
+        values
+    }
+
+    pub fn objects<T: Drop>(self, least: usize, most: usize, read: impl Fn(&mut Fields<'a>) -> T + Drop + Unconditional) -> Vec<T> {
+        let mut values = Vec::new();
+        for item in self.list(least, most, |item| item.object(&read)) {
+            if let Some(value) = item {
+                values.push(value);
+            }
+        }
+        values
+    }
+
+    pub fn object<T>(self, read: impl FnOnce(&mut Fields<'a>) -> T + Drop + Unconditional) -> Option<T> {
+        let mut place = self;
+        let Some(value) = place.value else {
+            place.break_off("Required");
+            return None;
+        };
+        let mut inner = Fields::within(value, place.path.clone());
+        let result = read(&mut inner);
+        if inner.is_broken {
+            place.fields.is_broken = true;
+        }
+        place.fields.problems.append(&mut inner.problems);
+        Some(result)
+    }
+}
+
+/// A text of the original counts its length in UTF-16.
+pub(crate) fn units(text: &str) -> usize {
+    text.chars().fold(0usize, |n, letter| n.saturating_add(letter.len_utf16()))
+}
+
+#[derive(Drop)]
+pub struct Text<'c, 'a> {
+    place: Field<'c, 'a>,
+    value: Option<String>,
+}
+
+impl<'c, 'a> Text<'c, 'a> {
+    /// `regex(…)` and the like, with its message.
+    pub fn like(self, is_like: impl FnOnce(&str) -> bool + Drop + Unconditional, problem: &str) -> Text<'c, 'a> {
+        let mut text = self;
+        if text.value.as_ref().is_some_and(|value| !is_like(value)) {
+            text.place.note(problem);
+        }
+        text
+    }
+
+    pub fn least(self, count: usize) -> Text<'c, 'a> {
+        self.like(|text| units(text) >= count, &format!("String must contain at least {count} character(s)"))
+    }
+
+    pub fn most(self, count: usize) -> Text<'c, 'a> {
+        self.like(|text| units(text) <= count, &format!("String must contain at most {count} character(s)"))
+    }
+
+    /// What comes behind sees the trimmed text, what stands before does not.
+    pub fn trim(self) -> Text<'c, 'a> {
+        let mut text = self;
+        text.value = text.value.map(|value| String::from(trimmed(&value)));
+        text
+    }
+
+    pub fn lower(self) -> Text<'c, 'a> {
+        let mut text = self;
+        text.value = text.value.map(|value| value.to_lowercase());
+        text
+    }
+
+    pub fn issue(&mut self, problem: &str) {
+        if self.value.is_some() {
+            self.place.note(problem);
+        }
+    }
+
+    pub fn value(&self) -> &str {
+        self.value.as_deref().unwrap_or("")
+    }
+
+    pub fn uuid(self) -> Text<'c, 'a> {
+        self.like(is_uuid, "Invalid uuid")
+    }
+
+    pub fn email(self) -> Text<'c, 'a> {
+        self.like(is_email, "Invalid email")
+    }
+
+    pub fn url(self) -> Text<'c, 'a> {
+        self.like(is_url, "Invalid url")
+    }
+
+    pub fn date_time(self) -> Text<'c, 'a> {
+        self.like(is_date_time, "Invalid datetime")
+    }
+
+    pub fn get(self) -> String {
+        self.value.unwrap_or_default()
+    }
+}
+
+#[derive(Drop)]
+pub struct Number<'c, 'a> {
+    place: Field<'c, 'a>,
+    value: Option<f64>,
+}
+
+impl<'c, 'a> Number<'c, 'a> {
+    fn check(&mut self, is_fine: impl FnOnce(f64) -> bool + Drop + Unconditional, problem: &str) {
+        if self.value.is_some_and(|value| !is_fine(value)) {
+            self.place.note(problem);
+        }
+    }
+
+    pub fn minimum(self, limit: f64) -> Number<'c, 'a> {
+        let mut number = self;
+        number.check(|value| value >= limit, &format!("Number must be greater than or equal to {limit}"));
+        number
+    }
+
+    pub fn least(self, limit: i32) -> Number<'c, 'a> {
+        let mut number = self;
+        number.check(|value| value >= limit as f64, &format!("Number must be greater than or equal to {limit}"));
+        number
+    }
+
+    pub fn most(self, limit: i32) -> Number<'c, 'a> {
+        let mut number = self;
+        number.check(|value| value <= limit as f64, &format!("Number must be less than or equal to {limit}"));
+        number
+    }
+
+    pub fn positive(self) -> Number<'c, 'a> {
+        let mut number = self;
+        number.check(|value| value > 0.0, "Number must be greater than 0");
+        number
+    }
+
+    /// A rule of the original's own, so its text is another one than zod's.
+    pub fn multiple_of(self, step: i32) -> Number<'c, 'a> {
+        let mut number = self;
+        // A zero step or infinite value gives a NaN remainder and fails the check.
+        let divides = |value: f64| {
+            let rest = MaybeNan::new(value) % MaybeNan::new(step as f64);
+            f64::from_bits(rest.to_bits()) == 0.0
+        };
+        number.check(divides, &format!("Must be a multiple of {step}"));
+        number
+    }
+
+    pub fn get(self) -> f64 {
+        self.value.unwrap_or(0.0)
+    }
+}
+
+fn choices(names: &[&str]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("'{name}'")).collect();
+    quoted.join(" | ")
+}
+
+fn bad_choice(names: &[&str], value: &str) -> String {
+    format!("Invalid enum value. Expected {}, received '{value}'", choices(names))
+}
+
+/// An array converts via its comma-joined string. Only singletons and empty arrays can produce numbers.
+fn list_number(list: &[Json]) -> f64 {
+    let mut items = list;
+    loop {
+        match items {
+            [] | [Json::Null] => return 0.0,
+            [Json::List(inner)] => items = inner,
+            [Json::Number(number)] => return *number,
+            [Json::Text(text)] => return number_of(text),
+            _ => return f64::NAN,
+        }
+    }
+}
+
+fn number_of(text: &str) -> f64 {
+    let text = trimmed(text);
+    match text {
+        "" => return 0.0,
+        "Infinity" | "+Infinity" => return f64::INFINITY,
+        "-Infinity" => return f64::NEG_INFINITY,
+        _ => {}
+    }
+    let radix = match text.get(..2) {
+        Some("0x" | "0X") => 16,
+        Some("0o" | "0O") => 8,
+        Some("0b" | "0B") => 2,
+        _ => 0,
+    };
+    if radix != 0 {
+        let mut number: MaybeNan<f64> = 0.0;
+        let mut any = false;
+        for letter in text.chars().skip(2) {
+            let Some(digit) = letter.to_digit(radix) else { return f64::NAN; };
+            number = number * MaybeNan::new(radix as f64) + MaybeNan::new(digit as f64);
+            any = true;
+        }
+        return if any { f64::from_bits(number.to_bits()) } else { f64::NAN };
+    }
+    if text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'.' | b'+' | b'-' | b'e' | b'E')) {
+        text.parse().unwrap_or(f64::NAN)
+    } else {
+        f64::NAN
+    }
+}

@@ -1,0 +1,77 @@
+//! What is decided about a request before the rules of the game are asked: which route it means, whether its sender may
+//! use that, and whether its fields are in order.
+
+#![never_panics]
+
+pub mod check;
+mod common;
+mod heads;
+pub mod input;
+pub use input::Input;
+pub mod routes;
+#[cfg(test)]
+mod tests;
+pub mod text;
+
+use json::{Json, object};
+
+/// Why a request isn't carried out, in the original's words.
+#[derive(Clone, Drop, PartialEq)]
+pub struct Refusal {
+    pub status: u16,
+    pub code: &'static str,
+    pub message: String,
+    pub with_request_id: bool,
+}
+
+pub fn refusal(status: u16, code: &'static str, message: &str) -> Refusal {
+    Refusal { status, code, message: String::from(message), with_request_id: true }
+}
+
+/// A route responding directly bypasses the error middleware.
+fn direct(code: &'static str, message: &str) -> Refusal {
+    Refusal { status: 400, code, message: String::from(message), with_request_id: false }
+}
+
+impl Refusal {
+    pub fn body(&self, request_id: &str) -> Json {
+        if !self.with_request_id {
+            return object! { "error": object! { "message": self.message.as_str(), "code": self.code } };
+        }
+        object! {
+            "error": object! {
+                "message": self.message.as_str(),
+                "code": self.code,
+                "requestId": request_id,
+            },
+        }
+    }
+}
+
+/// Who sent the request.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Sender {
+    /// Without `Authorization: Bearer`.
+    Nobody,
+    /// The token is broken, too old or signed with another key.
+    Unknown,
+    Player,
+    Admin,
+}
+
+/// One request. The rules of the game will get more: the claims of the token, the time, the draws and the transaction.
+#[derive(Drop)]
+pub struct Call {
+    pub sender: Sender,
+    /// The values of `:id` and the like in the address, by their names.
+    pub address: Json,
+    pub query: Json,
+    pub body: Json,
+}
+
+/// A status from 200 on and what is written.
+#[derive(Drop, PartialEq)]
+pub struct Reply {
+    pub status: u16,
+    pub body: Json,
+}
