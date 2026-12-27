@@ -111,6 +111,22 @@ test('rows written while the first sockets connect are differences and stop a re
     /delayed\/opening: late change in players key {"id":1}/)
 })
 
+test('the first messages may arrive late, but not changed', async () => {
+  const users = { a: { id: 'a'.repeat(36) } }
+  const step = { name: 'first', requests: [{ url: '/player' }], responses: [{ status: 200, headers: {} }], rows: [], messages: {} }
+  const run = online => {
+    const clients = {
+      messages: {}, close() {}, play: async () => ({ status: 200, headers: {} }),
+      connect() { setTimeout(() => { clients.messages.a = [['chat:presence', online]] }, 1500) },
+    }
+    return replaySteps({ suite: 'slow', steps: [step], opening: { a: [['chat:presence', 4]] } },
+      { tables: [], snapshot: async () => ({}) }, users, clients)
+  }
+  const [equal, changed] = await Promise.all([run(4), run(5)])
+  assert.deepEqual(equal, [])
+  assert.deepEqual(changed.map(d => [d.case, d.path, d.actual]), [['opening', '/connect/a/0/1', 5]])
+})
+
 test('a snapshot after cache-only setup is a fixture observation', async () => {
   const clients = { messages: {}, close() {}, play: assert.fail }
   let ready = false

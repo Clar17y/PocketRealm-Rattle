@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises'
 import { Clients, connectAll } from './session.mjs'
 import { applyRows, delta, load, rowKey } from './storage.mjs'
 import { Comparator, differences, pointer } from './compare.mjs'
@@ -69,6 +70,8 @@ export async function replaySteps({ suite, steps, opening }, store, users, clien
     // competing write can leave a row absent from the recorded setup delta.
     const independent = ['versions', 'versions-missing'].includes(suite) ? structuredClone(initial) : null
     await connectAll(clients, users)
+    // On a busy machine the first messages may need longer than in the recording.
+    for (let i = 0; i < 20 && differences(opening, clients.messages, '/connect').length; ++i) await wait(100)
     for (const diff of differences(opening, takeMessages(clients), '/connect')) report(diff)
     for (const step of steps) {
       stepName = step.name
