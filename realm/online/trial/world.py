@@ -79,6 +79,14 @@ def tutorial(who, gained=0):
     """)
 
 
+def trip(one, number, turns):
+    """The number decides the dice, and the address too, because each address has 30 trips a minute."""
+    status, data, _ = one.ask("POST", "/api/v1/exploration/start", A, {"zoneId": ZONE, "turns": turns},
+                              headers={"x-request-id": player(1000 + number), "x-forwarded-for": f"192.0.2.{number % 250}"})
+    assert status == 200, (status, data.get("error", {}).get("code"))
+    return data
+
+
 def together(one, request):
     group = (A, A, B, B)
     barrier = threading.Barrier(len(group), timeout=20)
@@ -196,6 +204,95 @@ def locked():
     print("A lockout before wrong fields, and a lost site left by a refusal passed")
 
 
+def beaten():
+    """Every end of a lost ambush. Only a knockout costs recovery and leads home. Only a hurt monster is remembered."""
+    meadow()
+    tutorial(A)
+    home = player(242)
+    sql(f"""
+        INSERT INTO zones(id,name,zone_type,travel_cost,is_starter) VALUES ('{home}','Haven','town',1,true);
+        UPDATE mob_templates SET hp=1000,accuracy=100 WHERE id='{MOUSE}';
+    """)
+    ends, wounds, before = set(), set(), False
+    with server("./standstill", WORKERS=2) as one:
+        for i in range(90):
+            blow = 20 if i % 3 else 100
+            sql(f"""UPDATE players SET tutorial_step=6,current_hp=100,last_hp_regen_at={NOW},gold=1000,is_recovering=false,
+                    recovery_cost=NULL,current_zone_id='{ZONE}' WHERE id='{A}';
+                    UPDATE mob_templates SET damage_min={blow},damage_max={blow} WHERE id='{MOUSE}';
+                    DELETE FROM activity_logs WHERE player_id='{A}'""")
+            data = trip(one, i, 100)
+            event, = data["events"]
+            flee = event["details"]["fleeResult"]
+            fallen = flee["outcome"] == "knockout"
+            assert event["type"] == "ambush_defeat" and data["aborted"] and data["refundedTurns"] == 50
+            assert (flee["remainingHp"] == 0) == (flee["recoveryCost"] is not None) == fallen, flee
+            assert ("respawnedTo" in data) == fallen and data.get("respawnedTo", {}).get("townId", home) == home
+            row, = sql(f"SELECT current_hp,1000-gold,is_recovering,coalesce(recovery_cost,0),current_zone_id FROM players WHERE id='{A}'")
+            assert row == [str(flee["remainingHp"]), str(flee["goldLost"]), "t" if fallen else "f", str(flee["recoveryCost"] or 0),
+                           home if fallen else ZONE], (row, flee)
+            (left,), = sql(f"""SELECT result->'log'->-1->>'combatantBHpAfter' FROM activity_logs
+                               WHERE player_id='{A}' AND result->>'source'='exploration_ambush'""")
+            mob = sql(f"SELECT current_hp,max_hp,damaged_at={NOW} FROM persisted_mobs WHERE player_id='{A}'")
+            hurt = left != "1000"
+            assert mob == ([[left, "1000", "t"]] if hurt else []), (mob, left)
+            ends.add(flee["outcome"])
+            wounds.add((before, hurt))
+            before = hurt
+            if len(ends) == 3 and wounds >= {(False, True), (True, True), (True, False)}:
+                break
+        else:
+            raise AssertionError((ends, wounds))
+    print("Knockout, wounded and clean escape, and a monster that keeps its wounds until the next fight passed")
+
+
+def found():
+    """A long trip wakes a boss or starts an event of its zone, with the rows and messages that belong to it."""
+    meadow()
+    sql(f"""
+        INSERT INTO zones(id,name,zone_type,travel_cost) VALUES ('lair','Lair','wild',1);
+        INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large) VALUES ('wolves','Wolves','Den','Den','Den');
+        INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward,is_boss,boss_base_hp)
+        VALUES ('alpha','Alpha Wolf','lair',50,1,1,1,1,1,1,true,900),('wolf','Wolf','lair',5,1,1,1,1,1,1,false,NULL);
+        INSERT INTO mob_family_members(mob_family_id,mob_template_id,role) VALUES ('wolves','alpha','boss'),('wolves','wolf','trash');
+        INSERT INTO zone_mob_families(zone_id,mob_family_id,min_size,max_size) VALUES ('{ZONE}','wolves','small','small');
+        INSERT INTO world_events(id,type,zone_id,title,description,effect_type,effect_value,started_at,status,created_by)
+        VALUES ('ran','mob','lair','Past','Past','hp_up',0,{NOW},'expired','system');
+    """)
+    seen = {}
+    with server("./standstill", WORKERS=2) as one:
+        for i in range(800):
+            if i % 4 == 0:
+                put(A, 10000, last=NOW)
+            events = [e for e in trip(one, i, 2500)["events"] if e["type"] == "event_discovery"]
+            if not events:
+                continue
+            event, = events
+            details = event["details"]
+            row, = sql(f"""SELECT title,description,type,created_by,status,zone_id,extract(epoch FROM expires_at-started_at)::int
+                           FROM world_events WHERE id='{details["eventId"]}'""")
+            chat = sql("SELECT channel_id,message FROM chat_messages WHERE message_type='system' ORDER BY 1")
+            title, about = row[:2]
+            assert details["eventTitle"] == title and row[3:6] == ["player_discovery", "active", ZONE], row
+            if row[2] == "boss":
+                assert title == "Alpha Wolf Awakens" and about == "A powerful Alpha Wolf has appeared in Meadow!" and row[6] == "", row
+                assert details["bossMobName"] == "Alpha Wolf" and event["description"] == (
+                    f"You discovered a boss: **{title}** \u2014 a powerful Alpha Wolf has appeared in Meadow!")
+                raid = sql("SELECT id,event_id,mob_template_id,current_hp,max_hp,base_hp,status,round_number FROM boss_encounters")
+                assert raid == [[details["bossEncounterId"], details["eventId"], "alpha", "900", "900", "900", "waiting", "0"]], raid
+                assert chat == [["world", f"A boss has appeared in Meadow: {title}!"],
+                                [f"zone:{ZONE}", "Alpha Wolf has awakened! Rally adventurers to defeat it."]], chat
+            else:
+                assert row[6] == "21600" and event["description"] == f"You triggered a world event: **{title}** \u2014 {about}", row
+                assert chat == [["world", f"New event in Meadow: {title} \u2014 {about}"]], chat
+            seen[row[2] == "boss"] = i
+            sql("DELETE FROM world_events WHERE id<>'ran'; DELETE FROM chat_messages")
+            if len(seen) == 2:
+                break
+    assert len(seen) == 2, seen
+    print("A boss and an event found on the way passed, trips", seen)
+
+
 def journey():
     """Check guided combat at the daily cap, then a paid road knockout and its recovery guard."""
     meadow()
@@ -275,7 +372,8 @@ def tax():
 
 
 if __name__ == "__main__":
-    trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked, "journey": journey, "tax": tax}
+    trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked,
+              "beaten": beaten, "found": found, "journey": journey, "tax": tax}
     if len(sys.argv) != 2 or sys.argv[1] not in trials:
-        raise SystemExit("world.py ground|nodes|mining|lost|locked|journey|tax")
+        raise SystemExit("world.py " + "|".join(trials))
     trials[sys.argv[1]]()

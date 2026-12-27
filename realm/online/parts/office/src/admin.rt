@@ -3,7 +3,7 @@
 //! Admin premium grants, balance analytics, and API latency snapshots & reporting.
 
 use super::*;
-use rows::{Record, api_latency_snapshots, premium_purchases};
+use rows::{Record, api_latency_snapshots};
 use rows::api_latency_snapshots::ApiLatencySnapshot;
 use rows::premium_purchases::PremiumPurchase;
 use std::collections::BTreeMap;
@@ -83,7 +83,7 @@ fn merge_histograms(rows: &[&ApiLatencySnapshot]) -> [u64; 11] {
 
 fn error_rate(request_count: i64, client_errors: i64, server_errors: i64) -> f64 {
     if request_count <= 0 { return 0.0; }
-    round_to((client_errors + server_errors) as f64 / request_count as f64, 4)
+    round_to(client_errors.saturating_add(server_errors) as f64 / request_count as f64, 4)
 }
 
 fn floor_bucket(ms: i64, bucket_secs: i64) -> i64 {
@@ -92,7 +92,6 @@ fn floor_bucket(ms: i64, bucket_secs: i64) -> i64 {
     ms.div_euclid(size).saturating_mul(size)
 }
 
-// ── In-memory request latency accumulator (for live runtime) ────────────────
 
 #[derive(Default)]
 struct SampleBucket {
@@ -113,9 +112,7 @@ pub fn record_latency(method: &str, route: &str, status: u16, duration_ms: u32) 
         return;
     }
     let entry = map.entry((action.to_string(), method.to_string(), route.to_string())).or_default();
-    if entry.durations_ms.len() < 10_000 {
-        entry.durations_ms.push(duration_ms);
-    }
+    entry.durations_ms.push(duration_ms.min(i32::MAX as u32));
     if status >= 500 {
         entry.server_err = entry.server_err.saturating_add(1);
     } else if status >= 400 {
@@ -164,7 +161,7 @@ impl Act for FlushLatency {
             let max_ms = i32::try_from(sorted.last().copied().unwrap_or(0)).unwrap_or(0);
             let avg_ms = round_to(sum as f64 / sorted.len() as f64, 2);
             let pct = |p: u32| -> i32 {
-                let rank = ((u128::from(p) * sorted.len() as u128 + 99) / 100) as usize;
+                let rank = (u128::from(p).saturating_mul(sorted.len() as u128).saturating_add(99) / 100) as usize;
                 let idx = rank.saturating_sub(1).min(sorted.len().saturating_sub(1));
                 i32::try_from(sorted.get(idx).copied().unwrap_or(0)).unwrap_or(0)
             };
@@ -202,13 +199,14 @@ impl Act for FlushLatency {
                 memory_usage_mb: 0.0,
                 ..Default::default()
             };
-            let _ = row.create(tx, &[]);
+            row.create(tx, &[])?;
         }
-        Ok(Done { status: 204, ..Done::default() })
+        tx.ask("DELETE FROM api_latency_snapshots WHERE bucket_start < TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'
+                - INTERVAL '30 days'", &[&bucket_start])?;
+        Ok(no_content(Vec::new()))
     }
 }
 
-// ── Route implementations ───────────────────────────────────────────────────
 
 impl Office {
     pub(super) fn grant_premium(&self, tx: &mut Tx<'_>, input: &GrantPremium) -> Work<Done> {
@@ -508,12 +506,12 @@ impl Office {
             let step = row.get_i32(0).map_err(|_| Fault::BadRow)?.unwrap_or(0);
             let count = row.get_i64(1).map_err(|_| Fault::BadRow)?.unwrap_or(0);
             append(&mut by_step, &step.to_string(), Json::Number(count as f64));
-            if step >= TUTORIAL_COMPLETED { completed += count; }
-            else if step == TUTORIAL_SKIPPED { skipped += count; }
-            else if step == 0 { not_started += count; }
-            else { in_progress += count; }
+            if step >= TUTORIAL_COMPLETED { completed = completed.saturating_add(count); }
+            else if step == TUTORIAL_SKIPPED { skipped = skipped.saturating_add(count); }
+            else if step == 0 { not_started = not_started.saturating_add(count); }
+            else { in_progress = in_progress.saturating_add(count); }
         }
-        let tut_total = completed + skipped + in_progress + not_started;
+        let tut_total = completed.saturating_add(skipped).saturating_add(in_progress).saturating_add(not_started);
         let tutorial = object! {
             "completed": completed as f64,
             "skipped": skipped as f64,
@@ -652,9 +650,9 @@ impl Office {
         }
         let mut summaries: Vec<(u32, Json)> = Vec::with_capacity(by_action.len());
         for (action, group) in &by_action {
-            let req_count: i64 = group.iter().map(|r| i64::from(r.request_count)).sum();
-            let cli_err: i64 = group.iter().map(|r| i64::from(r.client_error_count)).sum();
-            let srv_err: i64 = group.iter().map(|r| i64::from(r.server_error_count)).sum();
+            let req_count: i64 = group.iter().map(|r| i64::from(r.request_count)).fold(0i64, i64::saturating_add);
+            let cli_err: i64 = group.iter().map(|r| i64::from(r.client_error_count)).fold(0i64, i64::saturating_add);
+            let srv_err: i64 = group.iter().map(|r| i64::from(r.server_error_count)).fold(0i64, i64::saturating_add);
             let weighted_avg = if req_count == 0 {
                 0.0
             } else {
@@ -687,9 +685,9 @@ impl Office {
         }
         let mut series = Vec::with_capacity(by_bucket.len());
         for ((bstart, action), group) in &by_bucket {
-            let req_count: i64 = group.iter().map(|r| i64::from(r.request_count)).sum();
-            let cli_err: i64 = group.iter().map(|r| i64::from(r.client_error_count)).sum();
-            let srv_err: i64 = group.iter().map(|r| i64::from(r.server_error_count)).sum();
+            let req_count: i64 = group.iter().map(|r| i64::from(r.request_count)).fold(0i64, i64::saturating_add);
+            let cli_err: i64 = group.iter().map(|r| i64::from(r.client_error_count)).fold(0i64, i64::saturating_add);
+            let srv_err: i64 = group.iter().map(|r| i64::from(r.server_error_count)).fold(0i64, i64::saturating_add);
             let weighted_avg = if req_count == 0 {
                 0.0
             } else {

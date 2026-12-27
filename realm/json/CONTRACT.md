@@ -56,6 +56,8 @@ with 219,054 bytes took 0.76 to 0.81 and 1.12 to 1.19 milliseconds, `GET /api/v1
 0.24 and 0.30 to 0.32.
 
 This was the proved probe as a dev build, which the server's programs are at present too, on a desktop with
-16 processors and a load of 12 to 14 from other work. The numbers are about this crate alone. They leave out
-building the value from rows, compression and the network, and they say nothing about the original's speed.
+16 processors and a load of 12 to 14 from other work. A fourth series under a load of 34 took nearly twice as
+long: 1.82 and 2.50 milliseconds for the largest answer, with single runs of up to 28 milliseconds among the three.
+The numbers are about this crate alone. They leave out building the value from rows, compression and the network,
+and they say nothing about the original's speed.
 A release build was not measured. No proof covers time.
