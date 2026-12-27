@@ -23,7 +23,8 @@ On Linux without Docker, install the CA bundle on the host. Keep the binary and 
 
 Use PostgreSQL 16 with PL/pgSQL enabled, TLS 1.3, password login and a trusted certificate. Choose Neon's direct hostname
 without `-pooler` for long-lived sessions. Allow connections for workers, password threads and maintenance.
-Timers query even an idle world.
+Timers query even an idle world. Transaction pooling is unsupported, even with `KEPT_STATEMENTS=0`.
+That setting disables statement caching. Each connection sets timeouts and the UTC time zone once per session.
 
 In the original PocketRealm checkout at `49b2bb4e` with Node 22+, set Prisma's `DATABASE_URL` and
 `DIRECT_DATABASE_URL` to the direct URL. Run `npm ci`, `npm run db:generate`, then
