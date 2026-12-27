@@ -1,7 +1,5 @@
 # A Bestiary that shows only what was earned
 
-This is a draft. The Bestiary kernel and probe have passed their proof build. The HTTP records are provisional until the joined game repeats them with proofs. Release measurements remain open.
-
 [Player guide](../README.md) · [Contract](../CONTRACT.md) · [Rules](../src/lib.rt) · [Order and texts](../src/guide.rt) · [Pages](../../app/src/bestiary_page.rt) · [Shared knowledge](../../app/src/known.rt)
 
 ## One place for what a character knows
@@ -40,7 +38,7 @@ The proved rules cover the state of a tile, seven fields on a creature's page, t
 
 The [recorded comparison](bestiary_replay.json) checks the order of the list, names, descriptions and factors of the variants, and their spells. These rely on comparison and tests. The driver also rejects an altered answer and a truncated one.
 
-The checker rejected all 20 [deliberate faults](../../checks/controls.py) for the expected clauses and accepted a rewrite with the same meaning. Release timings and binary sizes remain open.
+The checker rejected all 20 [deliberate faults](../../checks/controls.py) for the expected clauses, 15 of them with a printed counterexample, and accepted a rewrite with the same meaning. The [report on the seasons](../../seasons/results/REPORT.md#measured-cost) describes the build, its size and the full check, which repeated the comparison and the played game of the table with the released program. The times of the pages are [below](#measured-cost).
 
 ## Read over HTTP
 
@@ -73,6 +71,24 @@ The [earlier character campaign](arrival_compare.json) visits the empty encounte
 - Drops show their quantity and tier. Below three victories the page says how many are needed, where the original shows nothing.
 - Focused Mana Potion shares the Mana Potion picture because the roster has no separate sprite for it.
 - Pages show the present numbers. A browser of the original can keep an answer for five minutes.
+
+## Measured cost
+
+[First run](timing.json) · [Repeat](repeat.json) · [Workload](../../checks/bestiary_bench.py)
+
+| Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
+|---|---:|---:|---:|---:|---:|
+| List of creatures, 2 members (ms) | 40 | 0.4365 | 0.5865 | 0.4408 | 0.5583 |
+| List of creatures, 8 members (ms) | 160 | 0.4300 | 0.6347 | 0.4361 | 0.5501 |
+| List of creatures, 32 members (ms) | 640 | 0.4381 | 0.5537 | 0.4366 | 0.5440 |
+| One creature, 2 members (ms) | 40 | 0.3958 | 0.4963 | 0.4004 | 0.5071 |
+| One creature, 8 members (ms) | 160 | 0.3826 | 0.5278 | 0.3824 | 0.5038 |
+| One creature, 32 members (ms) | 640 | 0.3835 | 0.5403 | 0.3804 | 0.4938 |
+| Variants, 2 members (ms) | 40 | 0.3806 | 0.4954 | 0.3951 | 0.4950 |
+| Variants, 8 members (ms) | 160 | 0.3837 | 0.4728 | 0.3889 | 0.4771 |
+| Variants, 32 members (ms) | 640 | 0.3919 | 0.5187 | 0.3899 | 0.4954 |
+
+We took these times with the second of the two builds. No other build or test used the machine then, and the game and its driver ran on processors 14 and 15. Each member of a group of 2, 8 or 32 has beaten every creature in every form, so each page shows all it can. Each opens the list, one creature and the variants 20 times. These are local requests, one after another. They say nothing about a public server.
 
 ## Limits
 

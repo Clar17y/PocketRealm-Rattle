@@ -128,8 +128,6 @@ Two shields from Vex have no description in the original, so their cards have no
 
 ## How we tested this
 
-The page comparison includes playable salvage. The stored HTTP readings and character path still describe the earlier pages. New measurements of both are open.
-
 | Recorded check | Coverage |
 |---|---|
 | [Comparison with the original](wiki_replay.json) | The index and 34 pages with 72 tables of 513 rows and 174 lines of text that hold a number |
@@ -152,11 +150,17 @@ Every page of the game has a link to the wiki in its footer, the list of charact
 
 The wiki has no formal rules of its own. The compiler checks its arithmetic, its access to lists and the conditions of every function it calls, such as the range of a level. The rules behind the numbers are proved in their own libraries. That a page shows the right number in the right place rests on the unit tests and the comparison, not on a proof.
 
-Two rules moved into functions of their own so that a page can ask for them: the [chance of a cache for Champions](../../land/src/lib.rt) and [which special moves are magic](../../siteplay/src/round.rt). The proofs of both libraries passed again. All 35 of their deliberate faults were refused, and a harmless edit in each library was accepted. Ten more functions only became public.
+Two rules moved into functions of their own so that a page can ask for them: the [chance of a cache for Champions](../../land/src/lib.rt) and [which special moves are magic](../../siteplay/src/round.rt). The proofs of both libraries passed again. All 40 of their deliberate faults were refused, and a harmless edit in each library was accepted. Ten more functions only became public.
 
 ## Measured cost
 
-The figures of the build follow with the release.
+This area was released together with ten others. They share one program, one build and one full check. The [report on the seasons](../../seasons/results/REPORT.md#measured-cost) names them. All 319 new deliberate faults were refused, 210 of them with a printed counterexample. These are the new faults of the whole release. The wiki has no formal rules of its own.
+
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/2f9708266b5e7b236d260957f03269ed55730c9c) and its tests took 1,374.41 seconds with the existing compiler and cache and reached 27,985,560 KiB. Other work may have shared the machine at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/7cd8d2b5ba4aa90f2d8775b553954e4f18158d92) took 9.57 seconds, with every test program from the cache, and gave the same binary. Between the two, only documents, records and their tests and checks changed. All 1666 tests across 78 targets passed, including 848 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 7,115,240-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 1427 inputs and the four records above.
+
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 67 parts and ran up to 4 at once. They finished in 9,145.29 seconds. Added together, the parts ran for 32,811.55 seconds. The largest process reached 2,557,732 KiB. Together they rejected all 1101 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The part with everything except the deliberate faults stopped in its first run, because a request of one comparison got no answer within five seconds on the busy machine. It passed when we ran it again with the same executable. The times include both runs. The comparison of the binaries, the use of the cache, the limit of 4 and the cost of each part come from logs that we do not publish.
+
+We did not time these pages. These figures leave out the time spent on investigation, test fixtures, review and repairs.
 
 ## Limits
 

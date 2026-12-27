@@ -1,6 +1,6 @@
 # Token shop checks
 
-Draft. [Player guide](../README.md) · [Rules and sources](../CONTRACT.md) · [Purchases](../src/lib.rt) · [Saved record](../../app/src/wares.rt)
+[Player guide](../README.md) · [Rules and sources](../CONTRACT.md) · [Purchases](../src/lib.rt) · [Saved record](../../app/src/wares.rt)
 
 ## Behaviour inherited from the original
 
@@ -37,10 +37,10 @@ The [HTTP campaign](../../checks/shop_restart.py) uses private save folders and 
 | [Private games](shop_restart.json) | 28 purchases, 5 interruptions and 2 members buying concurrently |
 | Last shield charge | 1 of 3 ambushes covered on one journey |
 
-Combat Power alone left every fight unchanged. Adding Iron Skin changed some fight records. The shop proofs refused the deliberate faults. The application and its tests passed with proofs. Repeating the HTTP campaign with the proved program gave the same record byte for byte.
+Combat Power alone left every fight unchanged. Adding Iron Skin changed some fight records. The checker refused all 18 [deliberate faults](../../checks/controls.py) in the rules of the shop, 11 of them with a printed counterexample. The application and its tests passed with proofs. Repeating the HTTP campaign with the proved program gave the same record byte for byte.
 
 All earlier campaigns matched their stored records with the same proved program. The [earlier token campaign](../../checks/token_restart.py) now checks the original offers within the larger catalogue. For products that were previously unavailable it checks short balances and missing or unexpected targets. The [new campaign](../../checks/shop_restart.py) exercises successful purchases as well.
 
-## Evidence still open
+## Build and full check
 
-The release build and timing figures remain open.
+The token shop was released together with ten other areas. The [report on the seasons](../../seasons/results/REPORT.md#measured-cost) describes their common build, its tests and the full check. We did not time these pages.

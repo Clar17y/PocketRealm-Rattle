@@ -2,9 +2,9 @@
 
 [Player guide](../README.md) · [Contract and sources](../CONTRACT.md) · [Rules](../src/lib.rt) · [Saved file](../../app/src/chat_store.rt) · [Pages](../../app/src/chat_page.rt)
 
-## Draft results
+## Results
 
-The chat rules, dialogue and local save tests passed with proofs. The [comparison](chat_replay.json) with the pinned game passed, including ordinary dialogue. The whole-game proof and confirmation of the HTTP records with the proved program are open. The HTTP rows below describe the campaign inputs and checks.
+The chat rules, dialogue and local save tests passed with proofs. The [comparison](chat_replay.json) with the pinned game passed, including ordinary dialogue. The full check repeated the comparison and all played games below with the released, proved program. The [report on the seasons](../../seasons/results/REPORT.md#measured-cost) describes the build. We did not time these pages.
 
 The [fault checks](../../checks/controls.py) accepted a rewrite with the same meaning and refused all 50 deliberate faults for the expected clauses. The checker printed counterexamples for 43 of them. These checks cover the rules for access, sending, history, activity and dialogue. The file format and the pages have separate tests.
 

@@ -73,11 +73,11 @@ These are readings of the pinned source. The table above lists what we also ran.
 
 ## Measured cost
 
-Four areas were released together. They share one program, one build and one full check. The other three areas are the casino, the trophy exchange and the zone events.
+We measured this area again when [eleven others](../../seasons/results/REPORT.md#measured-cost) were released, because its contract and two of its records had changed. The [first measurement](https://github.com/Clar17y/PocketRealm-Rattle/tree/8b707e3d99868806cb949c8be4d37c0feb2f9a63/realm/accounts/results/REPORT.md#measured-cost) belongs to an earlier program.
 
-Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/078a20c834fbecd4ee990aec7f3e1f1d50b0c900) and its tests took 296.51 seconds with the existing compiler and cache and reached 11,089,692 KiB. No other build ran at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/5532619652eabd4b50cf123b57d611c8b01245af) took 7.78 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all three comparisons and game runs above.
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/2f9708266b5e7b236d260957f03269ed55730c9c) and its tests took 1,374.41 seconds with the existing compiler and cache and reached 27,985,560 KiB. Other work may have shared the machine at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/7cd8d2b5ba4aa90f2d8775b553954e4f18158d92) took 9.57 seconds, with every test program from the cache, and gave the same binary. Between the two, only documents, records and their tests and checks changed. All 1666 tests across 78 targets passed, including 848 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 7,115,240-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 1427 inputs and the three records above.
 
-We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 4 at once. They finished in 2,634.65 seconds. Added together, the parts ran for 10,470.69 seconds. The largest process reached 2,558,284 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 4 and the cost of each part come from logs that we do not publish.
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 67 parts and ran up to 4 at once. They finished in 9,145.29 seconds. Added together, the parts ran for 32,811.55 seconds. The largest process reached 2,557,732 KiB. Together they rejected all 1101 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The part with everything except the deliberate faults stopped in its first run, because a request of one comparison got no answer within five seconds on the busy machine. It passed when we ran it again with the same executable. The times include both runs. The comparison of the binaries, the use of the cache, the conditions of the timings, the limit of 4 and the cost of each part come from logs that we do not publish.
 
 These figures leave out the time spent on investigation, test fixtures, review and repairs.
 
@@ -85,13 +85,13 @@ These figures leave out the time spent on investigation, test fixtures, review a
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
-| Create an account (ms) | 20 | 358.9412 | 371.7014 | 357.7536 | 364.3735 |
-| Sign in (ms) | 20 | 356.2158 | 370.3175 | 353.1617 | 359.5722 |
-| Wrong password (ms) | 20 | 352.3443 | 363.6542 | 353.3543 | 362.4498 |
-| Unknown name (ms) | 20 | 352.2494 | 377.3559 | 354.4817 | 368.4760 |
-| Page of a signed-in player (ms) | 200 | 0.3799 | 0.5134 | 0.3727 | 0.4710 |
+| Create an account (ms) | 20 | 358.8370 | 370.5713 | 355.7446 | 368.6030 |
+| Sign in (ms) | 20 | 349.2759 | 357.8805 | 351.1170 | 359.7240 |
+| Wrong password (ms) | 20 | 350.5720 | 358.8920 | 353.2718 | 364.9675 |
+| Unknown name (ms) | 20 | 350.4073 | 359.4806 | 351.7008 | 367.3055 |
+| Page of a signed-in player (ms) | 200 | 0.4319 | 0.5771 | 0.4307 | 0.5274 |
 
-In each run, five new groups of four members create their accounts. For each member somebody also tries an unknown name and a wrong password. Then the member signs in and opens the first page of the game ten times. These are local requests, one after another. They say nothing about a public server.
+We took these times with the second of the two builds. No other build or test used the machine then, and the game and its driver ran on processors 14 and 15. In each run, five new groups of four members create their accounts. For each member somebody also tries an unknown name and a wrong password. Then the member signs in and opens the first page of the game ten times. These are local requests, one after another. They say nothing about a public server.
 
 ## Limits
 

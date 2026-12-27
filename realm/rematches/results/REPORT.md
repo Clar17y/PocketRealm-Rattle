@@ -1,7 +1,5 @@
 # Training against the creatures of the bestiary
 
-Draft. Release build times, peak memory, total tests and fault counts remain open.
-
 [Player guide](../README.md) · [Contract](../../siteplay/CONTRACT.md#training-against-known-creatures-added-25-december-2026) · [Rules](../../siteplay/src/lib.rt) · [Page and report](../../app/src/training_page.rt) · [Saved record](../../app/src/training.rt) · [What a fighter brings](../../app/src/fighter.rt)
 
 Training uses the hunt rules. It costs no turns, gives no loot and leaves the character's health, stamina and mana unchanged. The save records the fighter, the opponent and the seed before the first draw. The game uses them to replay the fight each time the player opens the report. Even if the player sells the equipment, the report stays the same. Site rooms use the same format for the fighter.
@@ -46,6 +44,16 @@ In a group a permanent character and a seasonal character hunt and return to tow
 - The fight uses up random words, so a hunt afterwards does not repeat its luck.
 - A variant that won an ambush counts as seen locally. Training offers it once the character has beaten the species. The borrowed practice fighter shares the same cooldown.
 
+## Measured cost
+
+This area was released together with ten others. They share one program, one build and one full check. The [report on the seasons](../../seasons/results/REPORT.md#measured-cost) names them. All 5 new deliberate faults were refused, 2 of them with a printed counterexample. They are in the rules for training, which belong to the site rooms.
+
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/2f9708266b5e7b236d260957f03269ed55730c9c) and its tests took 1,374.41 seconds with the existing compiler and cache and reached 27,985,560 KiB. Other work may have shared the machine at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/7cd8d2b5ba4aa90f2d8775b553954e4f18158d92) took 9.57 seconds, with every test program from the cache, and gave the same binary. Between the two, only documents, records and their tests and checks changed. All 1666 tests across 78 targets passed, including 848 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 7,115,240-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 1427 inputs and the two records above.
+
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 67 parts and ran up to 4 at once. They finished in 9,145.29 seconds. Added together, the parts ran for 32,811.55 seconds. The largest process reached 2,557,732 KiB. Together they rejected all 1101 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The part with everything except the deliberate faults stopped in its first run, because a request of one comparison got no answer within five seconds on the busy machine. It passed when we ran it again with the same executable. The times include both runs. The comparison of the binaries, the use of the cache, the limit of 4 and the cost of each part come from logs that we do not publish.
+
+These figures leave out the time spent on investigation, test fixtures, review and repairs.
+
 ## Limits
 
-The comparison calls the original service with stand-ins for the database, Redis, authentication, form validation, the season guard, the plan and the character's stats. It does not run the original web page. The native page groups choices by zone. A single request returns the result and a round history, so there is no timed playback to skip. The cooldown page links to the report and reloads when the wait ends. The local form uses numeric identifiers and a revision. A repeated fight during the cooldown returns HTTP 409 here and 429 in the original. Page timings remain open.
+The comparison calls the original service with stand-ins for the database, Redis, authentication, form validation, the season guard, the plan and the character's stats. It does not run the original web page. The native page groups choices by zone. A single request returns the result and a round history, so there is no timed playback to skip. The cooldown page links to the report and reloads when the wait ends. The local form uses numeric identifiers and a revision. A repeated fight during the cooldown returns HTTP 409 here and 429 in the original. We did not time these pages.
