@@ -30,7 +30,8 @@ The [HTTP campaign](../../checks/shop_restart.py) uses private save folders and 
 
 | Recorded check | Coverage |
 |---|---|
-| [Original services](shop_replay.json) | 1,376 cases including 91 purchases and refusals, 672 uses and 240 grants |
+| [Original services](shop_replay.json) | 1,377 cases including 91 purchases and refusals, 672 uses and 240 grants |
+| Grants under XP Boost alone | 10,000,001, each found again from what it paid |
 | Combat | 48 fights with 1,940 draws, 6 fights changed by Iron Skin |
 | Altered replies | 2 rejected by the comparison |
 | [Private games](shop_restart.json) | 28 purchases, 5 interruptions and 2 members buying concurrently |

@@ -101,4 +101,4 @@ The text above stays as it was agreed. This section adds to "Evidence".
 
 A saved report holds what was paid, and the game also needs the amount before the scroll. A guild can add a bonus of its own now. So the game [searches](../app/src/guild_log.rt) for the amount that both together raise to the payment, raises it once more and refuses the save if the result differs. This search is tested, not proved.
 
-The proved inverse covers the scroll alone, and only [tests](src/tests.rt) use it. The proof says that its answer is always right. That it finds every amount is not proved. The unit tests show it for nine.
+The proved inverse covers the scroll alone, and the game does not ask it. The proof says that its answer is always right, and that it finds every amount to which the scroll adds exactly a tenth, rounded down. The [comparison](../checks/shop_replay.mjs) shows that the original adds just that to each amount up to ten million.

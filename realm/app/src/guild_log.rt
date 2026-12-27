@@ -498,18 +498,23 @@ mod tests {
         for percent in [0, 1, 2, 5, 15, 33, 50, 100] {
             let mut b = Boon::NONE;
             b.bonus[XP as usize].project = percent;
-            let mut reached = [false; 900];
-            for xp in 0..450 {
-                let paid = b.trained(xp);
-                reached[paid as usize] = true;
-                let found = b.award(paid, 450).unwrap();
-                assert!(found <= xp && b.trained(found) == paid);
-                // Not more than the fight gave.
-                assert_eq!(b.award(paid, found), Some(found));
-                assert!(found == 0 || b.award(paid, found - 1).is_none());
-            }
-            for paid in 0..b.trained(449) {
-                assert_eq!(b.award(paid, 450).is_some(), reached[paid as usize], "{paid} with {percent}");
+            for scroll in [false, true] {
+                let trained = |xp| guildworks::trained(xp, b.value(XP), if scroll { shop::XP_PERCENT } else { 0 });
+                let award = |paid, most| b.original(paid, most, scroll);
+                let mut reached = [false; 1000];
+                for xp in 0..450 {
+                    let paid = trained(xp);
+                    assert!(scroll || (b.trained(xp), b.award(paid, 450)) == (paid, award(paid, 450)));
+                    reached[paid as usize] = true;
+                    let found = award(paid, 450).unwrap();
+                    assert!(found <= xp && trained(found) == paid);
+                    // Not more than the fight gave.
+                    assert_eq!(award(paid, found), Some(found));
+                    assert!(found == 0 || award(paid, found - 1).is_none());
+                }
+                for paid in 0..trained(449) {
+                    assert_eq!(award(paid, 450).is_some(), reached[paid as usize], "{paid} with {percent} and {scroll}");
+                }
             }
         }
     }

@@ -225,4 +225,5 @@ The text above stays as it was agreed. Where an entry here differs, it replaces 
 
 - **Which copies stay.** The copy of the day and the six newest others, seven in all. That differs from "the newest seven" only after the clock was set back. The copy of the day then has an earlier date than others. It stays all the same, and the oldest of the others goes.
 - **When an event begins.** Only an event with a target or everywhere begins on the minute of the land's last check, because nothing but the clock brings such an event. Every other event begins at the moment of the host's order, because a journey can find one at any time.
+- **Duplicates in a pasted list.** `duplicateTicketIds` must be a list of report ids. The original leaves out anything else without a word and applies the rest of the line. Here the whole list is refused, and the answer names the decision.
 - **Moving a member.** Teleport is also refused while the member is on a guild expedition that has begun (`EXPEDITION_LOCKED`), as walking is. Taking a teleport back follows the same rule and the one about a shared fight (`SIGNED_UP`).

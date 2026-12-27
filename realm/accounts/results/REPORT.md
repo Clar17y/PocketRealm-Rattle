@@ -42,7 +42,7 @@ All 35 new deliberate faults were refused, 20 of them with a printed counterexam
 | [Sessions](account_replay.json) | 144 ages and pauses on both sides of the two limits |
 | [Settings](account_replay.json) | 6,168 values through the original's settings route, and its database defaults |
 | [Warnings](account_replay.json) | All 30 pairs of rarity and threshold, and 5,950 pairs of current and maximum health up to 1,037 |
-| [Quick rest](account_replay.json) | 74,470 calls of the original's button |
+| [Quick rest](account_replay.json) | 74,470 calls of the original's button, 13,359 of them with a guild tax of up to 20 percent |
 | [Hash functions](digest_replay.json) | 2,327 rows against OpenSSL, among them 6 published vectors and one password with a million rounds |
 | [Private games](account_restart.json) | At least 316 replies and 288 copies of save files searched for every password, code and cookie |
 | [Damaged files](account_restart.json) | 12 altered account files, all refused |

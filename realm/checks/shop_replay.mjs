@@ -133,6 +133,14 @@ for (const [category,skill] of ['melee','mining','refining','weaponsmithing'].en
   }
 }
 
+// Under the scroll alone the original gives exactly a tenth more, rounded down.
+// The probe does the same for each of these grants and finds it again.
+const most = 10000000;
+for (let xp = 0; xp <= most; xp++) {
+  if (ts.raised(xp,0,ts.items[5].buffValue) !== xp + Math.floor(xp/10)) throw Error('not a tenth more: '+xp);
+}
+add('SWEEP',[most],[most+1]);
+
 const bits = n => new BigUint64Array(Float64Array.of(n).buffer)[0];
 for (const offer of [1,30,90,300]) for (const level of [1,2,10,100]) {
   for (const champion of [0,1]) for (const event of [1,1.5]) {
@@ -187,4 +195,4 @@ for (const mode of [hunt14,ambush,boosted,beset]) {
 }
 assert.ok(changed > 0);
 const combat = compare(fighter,fights);
-console.log(JSON.stringify({revision,compared,negativeControls:compared ? ['rules','combat'] : [],source_sha256:ts.source_sha256,coverage,rules,combat,changed,draws},null,2));
+console.log(JSON.stringify({revision,compared,negativeControls:compared ? ['rules','combat'] : [],source_sha256:ts.source_sha256,coverage,raised:most+1,rules,combat,changed,draws},null,2));
