@@ -134,7 +134,9 @@ function schema(file, name) {
     const uuid = declaration(file, name).split('.parse(')[0];
     return {type: 'object', fields: {id: field(file, uuid)}};
   }
-  const text = declaration(file, name);
+  const text = file === 'notifications' && name === 'unsubscribeSchema'
+    ? source(file).match(/const \{ endpoint \} = (z\.object\(.*?\))\.parse/)[1]
+    : declaration(file, name);
   if (text.startsWith('z.enum(')) return {type: 'enum', choices: choices(group(text.slice(6))[0][0])};
   assert(text.startsWith('z.object('), file + '.' + name);
   const [[body], tail] = group(text.slice(8));

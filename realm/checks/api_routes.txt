@@ -236,3 +236,11 @@ POST /api/v1/zones/travel travel::travel Zone body=services/zoneRoutesService.tr
 GET /health health::get_health Empty
 GET /health/live health::get_live Empty
 GET /health/ready health::get_ready Empty
+GET /api/v1/notifications/status outside::status Empty
+POST /api/v1/notifications/subscribe outside::subscribe Subscribe body=notifications.subscribe
+DELETE /api/v1/notifications/unsubscribe outside::unsubscribe Unsubscribe body=notifications.unsubscribe
+GET /api/v1/premium/purchases outside::purchases Empty
+POST /api/v1/premium/checkout outside::checkout Empty
+POST /api/v1/premium/confirm outside::confirm Confirm body=premium.confirmCheckout
+GET /api/v1/discord/link outside::linked Empty
+POST /api/v1/discord/link outside::link Discord body=services/discordSchemas.claimDiscordLinkCode
