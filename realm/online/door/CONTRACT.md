@@ -53,9 +53,11 @@ A well-framed JSON request over 102400 bytes gets the recorded 500. Polling has 
 2. Accept only a UUID-shaped request ID, otherwise use system randomness. Preserve this ID
    in the answer and in errors generated here. An entropy failure stops admission.
 3. Count /api/v1 and its children with the global policy except the original payment webhook
-   and the trial-only turns/spend action. Like the original this assumes **one trusted proxy**
-   which appends the real peer to X-Forwarded-For. Direct exposure permits IP spoofing.
-   Use the rightmost valid address position or fall back to the peer. Group IPv6 at /56.
+   and the trial-only turns/spend action. TRUST_PROXY says how many **trusted proxies** there are in a row,
+   by default one as in the original. Each appends its real peer to X-Forwarded-For, in the same line or in a
+   new one. Take that many addresses from the right, or all if there are fewer, and use the leftmost of them.
+   Fall back to the peer if it is not an address. Direct exposure and too high a number permit IP spoofing.
+   Group IPv6 at /56.
    Door::set_clock sets the limiter clock in milliseconds for a deterministic replay.
 4. JSON must be an object or array when nonempty. Invalid input gives 500 INTERNAL_ERROR.
    The health reads precede JSON. For a missing or different media type the application

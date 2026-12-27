@@ -62,7 +62,7 @@ def settings():
         ("JWT_SECRT", "private-marker"), ("DATABSE_URL", "private-marker"), ("WORKRES", "private-marker"),
         ("PORRT", "private-marker"), ("PORT", "65536"), ("WORKERS", "0"), ("PASSWORD_THREADS", "65"),
         ("PLACES", "0"), ("KEPT_STATEMENTS", "-1"), ("LIVE_OPENINGS", "0"), ("PER_ADDRESS", "0"), ("CONNECTIONS", "7"),
-        ("NODE_ENV", "prod"), ("CORS_ORIGINS", "*"), ("TRUST_PROXY", "0"), ("ACCESS_TOKEN_TTL_MINUTES", "7m"),
+        ("NODE_ENV", "prod"), ("CORS_ORIGINS", "*"), ("TRUST_PROXY", "0"), ("TRUST_PROXY", "9"), ("ACCESS_TOKEN_TTL_MINUTES", "7m"),
         ("HOST", "localhost")
     ]:
         try:
@@ -79,15 +79,17 @@ def settings():
     refused("WORKERS needs a whole number, at least 1, at most 256.", WORKERS="257")
     refused("PLACES needs a whole number, at least 1.", PLACES="many")
     assert not failed, failed
-    chosen = port()
-    with hosted(PORT=chosen) as app:
-        assert app.port == chosen
-        # A proxy has appended the real address after any untrusted prefix.
-        def request(prefix, client):
-            return app.ask("GET", "/api/v1/turns", headers={"X-Forwarded-For": f"192.0.2.{prefix}, 198.51.100.{client}"})[0]
-        for i in range(120):
-            assert request(i, 1) == 401
-        assert request(120, 1) == 429 and request(120, 2) == 401
+    for proxies, first in [("1", ""), ("2", ", 203.0.113.7")]:
+        chosen = port()
+        with hosted(PORT=chosen, TRUST_PROXY=proxies) as app:
+            assert app.port == chosen
+            # The first proxy has appended the real address after any untrusted text, the second one that of the first.
+            def request(prefix, client):
+                forwarded = {"X-Forwarded-For": f"192.0.2.{prefix}, 198.51.100.{client}{first}"}
+                return app.ask("GET", "/api/v1/turns", headers=forwarded)[0]
+            for i in range(120):
+                assert request(i, 1) == 401
+            assert request(120, 1) == 429 and request(120, 2) == 401
     print("rejected unsafe settings without disclosing their values")
 
 
@@ -105,6 +107,23 @@ def unreachable():
     without("The database refuses this user or password.", netloc=f"{DB.username}:private-marker@{place}")
     without("There is no database of this name.", path="/private-marker")
     without("The database there has no encryption.", query="sslmode=require&sslrootcert=/tmp/stranger.crt")
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        without("There was no answer in time.", netloc=f"{DB.username}:{DB.password}@{DB.hostname}:{silent.getsockname()[1]}")
+    with socket.create_server(("127.0.0.1", 0)) as web, ThreadPoolExecutor(1) as pool:
+        def website():
+            for _ in ("the server", "the check"):
+                with web.accept()[0] as visitor:
+                    visitor.recv(1000)
+                    visitor.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+        both = pool.submit(website)
+        without("Its host and port answer, but not as PostgreSQL does.",
+                netloc=f"{DB.username}:{DB.password}@{DB.hostname}:{web.getsockname()[1]}")
+        both.result()
+    sql("CREATE ROLE outsider NOLOGIN PASSWORD 'private-marker';")
+    try:
+        without("The database doesn't let this user in. The role needs LOGIN,", netloc=f"outsider:private-marker@{place}")
+    finally:
+        sql("DROP ROLE outsider;")
     print("a database that can't be reached is refused with the reason and without a value")
 
 
