@@ -6,8 +6,8 @@ Live messages leave with the action. What an action owes to the guild is settled
 A refusal and a lost fight owe nothing. A cleared room counts its victims for the contracts without a point for the guild.
 
 Wrong fields of a fight or a practice fight count after the activity: inside a site or an expedition the player hears
-about that, and a lock on a site that is gone is cleared. The list of sites is a plain read. It becomes a write only
-when a monster has left meanwhile.
+about that, and the lock on a site that is gone or lies in another zone is cleared. The list of sites is a plain read.
+It becomes a write only when a monster has left meanwhile.
 
 ## Fights
 
@@ -32,7 +32,8 @@ after 84 hours. Only a terminal round charges turns. Automatic play first discar
 Both paths use siteplay. Manual defeat leaves kills unrecorded. Automatic defeat records fallen
 enemies. A clear grants XP for newly defeated slots and either advances or grants a chest.
 
-Two simultaneous orders for a site pay once. The original can pay twice. An automatic order
+Two simultaneous orders for a site pay once. The original can pay twice. In the recording `recovery`, `resolve-twice`,
+it answers the first order with 500 and settles the second. Here the first is settled. An automatic order
 admitted while another settlement for that player and site is pending waits on the board.
 It sees a deleted site as missing (404) or a surviving site as unavailable (409) so it cannot
 buy the next room. A later order can proceed. This overlap check is local to the single server
