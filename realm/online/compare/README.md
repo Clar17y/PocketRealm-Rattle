@@ -48,3 +48,16 @@ compare pvp_replay.mjs gamepvp
 ```
 
 For each comparison require exit 0 and a JSON result with `compared` set to `true`.
+
+## Response field order
+
+Run `python -B realm/online/compare/order.py ORIGINAL CANDIDATE` on two website capture directories.
+Each holds the journey and group record.jsonl files and the optional knock.json requests.
+The check compares the relative order of names on the listed routes, including nested objects.
+It skips truncated 400,000-byte captures and material totals keyed by item ID.
+It fails on a reversed pair with consistent order on both sides or a missing route.
+It does not check values, row order or fields absent from either side. Use replay for those.
+
+For live checks against the disposable database use `try order.py ./online`,
+`try battle.py routes order` and `try world.py order`. The equipment update map uses the
+website's alphabetical slot order. The list from GET /player/equipment keeps the database row order.

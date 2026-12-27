@@ -12,13 +12,13 @@ const SKILLS: &str = "SELECT json_build_object('id', id, 'skillType', skill_type
 
 // Full template list until shared/fighters provides the view of inactive templates too.
 const COMBAT: &str = "SELECT json_build_object('id', t.id, 'playerId', t.player_id, 'name', t.name, 'isActive', t.is_active, \
-    'createdAt', to_char(t.created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
-    'updatedAt', to_char(t.updated_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
-    'slots', coalesce((SELECT json_agg(jsonb_strip_nulls(jsonb_build_object('id', s.id, 'sortOrder', s.sort_order, \
-    'actionId', s.action_id, 'condition', CASE WHEN s.condition_type IS NOT NULL THEN jsonb_build_object('type', s.condition_type, \
+    'slots', coalesce((SELECT json_agg(json_strip_nulls(json_build_object('id', s.id, 'sortOrder', s.sort_order, \
+    'actionId', s.action_id, 'condition', CASE WHEN s.condition_type IS NOT NULL THEN json_build_object('type', s.condition_type, \
     'resource', s.resource, 'threshold', s.threshold, 'effectName', s.effect_name) END, \
     'thenActionId', CASE WHEN s.condition_type IS NOT NULL THEN s.then_action_id END)) ORDER BY s.sort_order) \
-    FROM combat_template_slots s WHERE s.template_id = t.id), '[]'::json))::text \
+    FROM combat_template_slots s WHERE s.template_id = t.id), '[]'::json), \
+    'createdAt', to_char(t.created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'updatedAt', to_char(t.updated_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
     FROM combat_templates t WHERE t.player_id = $1 ORDER BY t.created_at";
 
 fn zone_events(tx: &mut Tx<'_>, current: Option<&str>) -> Work<Json> {

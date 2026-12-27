@@ -3,52 +3,19 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌/◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.accounts.specs use same
-from Rattle.base64.specs use written, AreDifferent
+from Rattle.base64.specs use written, AreDifferent, encoded_size, unique
 from Rattle.core.specs.Lemmas.Auto use with_elements
 use Rattle.jwt.crate.needs as needs
 from Rattle.digest.specs use
     absorb, block_key, compress, constants, hmac, initial, masked, padding, sha256, slid, steps, sums, to_bytes, to_words
 from RattleDenotation.Sha256 use rounds
 from Rattle.jwt.specs use alphabet, header, start, signed, claim_bytes
-from native.Bool use eqb
-from native.List use length, get_elem?, get_or, take, drop, length-append, take_left, drop_left
-from std.Bool use Bool, cond, true, false, ◌&&◌
+from native.List use length, get_or, take, drop, length-append, take_left, drop_left
+from std.Bool use true
 from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, append-nil
-from std.Option use some
 from std.Path use refl, ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (with_elements, append_assoc, append-nil)
-
--- The encoded length accounts for each possible final group.
-encoded_size : (bytes : List ℕ) → length (written alphabet bytes) ≡ (4 * length bytes + 2) / 3
-encoded_size [] = refl
-encoded_size (_ ∷ []) = refl
-encoded_size (_ ∷ _ ∷ []) = refl
-encoded_size (_ ∷ _ ∷ _ ∷ more) = omega only (encoded_size more)
-
--- Check the alphabet once and use the result at any two indices.
-abbrev absent : ℕ → List ℕ → Bool
-absent _ [] = true
-absent x (y ∷ rest) = cond (eqb x y) false (absent x rest)
-
-abbrev distinct : List ℕ → Bool
-distinct [] = true
-distinct (x ∷ rest) = absent x rest && distinct rest
-
-not_found : (x : ℕ) (rest : List ℕ) (i : ℕ) → absent x rest ≡ true → get_elem? rest i ≡ some x → zero ≡ 1
-not_found _ [] _ _ found = grind only found
-not_found _ (_ ∷ _) zero away found = grind only (away, found)
-not_found x (_ ∷ rest) (suc i) away found = not_found x rest i (grind only away) found
-
-unique : (letters : List ℕ) → distinct letters ≡ true → AreDifferent letters
-unique [] _ _ _ _ found _ = grind only found
-unique (_ ∷ _) _ zero zero _ _ _ = refl
-unique (x ∷ rest) ok zero (suc j) byte a b =
-    grind only (not_found x rest j (grind only ok) (grind only (a, b)))
-unique (x ∷ rest) ok (suc i) zero byte a b =
-    grind only (not_found x rest i (grind only ok) (grind only (a, b)))
-unique (_ ∷ rest) ok (suc i) (suc j) byte a b =
-    grind only (unique rest (grind only ok) i j byte a b)
 
 different : AreDifferent alphabet
 different = unique alphabet refl
@@ -106,7 +73,7 @@ digest_size message =
 
 signature_size : (key message : List ℕ) → length (written alphabet (hmac key message)) ≡ 43
 signature_size key message =
-    encoded_size (hmac key message)
+    encoded_size alphabet (hmac key message)
       ∙ ap (λ n. (4 * n + 2) / 3) (digest_size (masked 92 (block_key key) ++ sha256 (masked 54 (block_key key) ++ message)))
 
 -- With a fixed header and signature length, even the empty payload has an unambiguous slice.
@@ -145,7 +112,7 @@ signed-hmac-signature-requires-clause-sizes known =
     let joined : known.deref.result.now ≡ prefix ++ written alphabet bytes = grind (with_elements, append_assoc) in
     let first : length prefix ≡ 37 = refl in
     (grind, omega only (known.requires.short, ap length joined, length-append prefix (written alphabet bytes),
-      first, encoded_size bytes))
+      first, encoded_size alphabet bytes))
 
 pub payload-returns-in_err-checked_sub-clause-complete {𝓁} : needs.payload-returns-in_err-checked_sub-clause-complete-goal {𝓁}
 payload-returns-in_err-checked_sub-clause-complete known bytes _ valid =
@@ -170,7 +137,7 @@ pub payload-signed-requires-clause-short {𝓁} : needs.payload-signed-requires-
 payload-signed-requires-clause-short known =
     let bytes = known.in_ok-payload.field-0 in
     let got : written alphabet bytes ≡ known.in_ok-letters.field-0.now = grind in
-    grind (with_elements, got, encoded_size bytes)
+    grind (with_elements, got, encoded_size alphabet bytes)
 
 pub payload-returns-clause-sound {𝓁} : needs.payload-returns-clause-sound-goal {𝓁}
 payload-returns-clause-sound known =

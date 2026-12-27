@@ -147,29 +147,25 @@ pub fn render(f: &Fight, a: &Fighter, b: &Fighter, who: &str, target: &str, styl
     let entries = f.log.iter().map(|e| line(e, who, target)).collect::<Work<Vec<_>>>()?;
     let log = onlinefighters::map_log(&entries)?;
     let outcome = match f.outcome { pvp::WIN => "victory", pvp::LOSS => "defeat", _ => "draw" };
-    let mut combat = object! {
-        "outcome": outcome, "combatantAMaxHp": a.hp, "combatantBMaxHp": b.hp,
-        "combatantAMaxStamina": a.stamina, "combatantBMaxStamina": b.stamina,
-        "combatantAMaxMana": a.mana, "combatantBMaxMana": b.mana, "log": Json::List(log)
-    };
     if let Some([hp, stamina, mana]) = spar {
-        put(&mut combat, "attackerStartHp", hp);
-        put(&mut combat, "attackerStartStamina", stamina);
-        put(&mut combat, "attackerStartMana", mana);
-    } else {
-        let [left, right] = f.hp;
-        let [stamina, energy] = f.stamina;
-        let [mana, magic] = f.mana;
-        put(&mut combat, "combatantAHpRemaining", left);
-        put(&mut combat, "combatantBHpRemaining", right);
-        put(&mut combat, "combatantAStaminaRemaining", f64::from_bits(stamina.to_bits()));
-        put(&mut combat, "combatantBStaminaRemaining", f64::from_bits(energy.to_bits()));
-        put(&mut combat, "combatantAManaRemaining", f64::from_bits(mana.to_bits()));
-        put(&mut combat, "combatantBManaRemaining", f64::from_bits(magic.to_bits()));
-        put(&mut combat, "potionsConsumed", Json::List(Vec::new()));
-        put(&mut combat, "totalRounds", f.rounds);
-        put(&mut combat, "damageByScalingStat", totals(f, style, false));
-        put(&mut combat, "resourceCostByScalingStat", totals(f, style, true));
+        return Ok(object! {
+            "outcome": outcome, "combatantAMaxHp": a.hp, "combatantBMaxHp": b.hp,
+            "combatantAMaxStamina": a.stamina, "combatantBMaxStamina": b.stamina,
+            "combatantAMaxMana": a.mana, "combatantBMaxMana": b.mana,
+            "attackerStartHp": hp, "attackerStartStamina": stamina, "attackerStartMana": mana, "log": Json::List(log)
+        });
     }
-    Ok(combat)
+    let [left, right] = f.hp;
+    let [stamina, energy] = f.stamina;
+    let [mana, magic] = f.mana;
+    Ok(object! {
+        "outcome": outcome, "log": Json::List(log), "combatantAMaxHp": a.hp, "combatantBMaxHp": b.hp,
+        "combatantAHpRemaining": left, "combatantBHpRemaining": right,
+        "combatantAMaxStamina": a.stamina, "combatantBMaxStamina": b.stamina,
+        "combatantAStaminaRemaining": f64::from_bits(stamina.to_bits()), "combatantBStaminaRemaining": f64::from_bits(energy.to_bits()),
+        "combatantAMaxMana": a.mana, "combatantBMaxMana": b.mana,
+        "combatantAManaRemaining": f64::from_bits(mana.to_bits()), "combatantBManaRemaining": f64::from_bits(magic.to_bits()),
+        "potionsConsumed": Json::List(Vec::new()), "totalRounds": f.rounds,
+        "damageByScalingStat": totals(f, style, false), "resourceCostByScalingStat": totals(f, style, true)
+    })
 }

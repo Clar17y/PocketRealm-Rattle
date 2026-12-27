@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, bit_xor, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
-from Rattle.base64.specs use written, AreDifferent
+from Rattle.base64.specs use written, AreDifferent, encoded_size, unique
 from Rattle.core.contracts use cmp-impl-PartialEq-for-A-2-members, cmp-scalars-impl-PartialEq-for-u8-members
 from Rattle.core.specs.Lemmas.Auto use with_elements
 use Rattle.bcrypt.crate.needs as needs
@@ -12,8 +12,7 @@ from Rattle.bcrypt.specs.Pi use pi_words
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from native.Nat use pow-le-pow_right
 from RattleLanguage.Target use address_space
-from native.Bool use eqb
-from std.Bool use Bool, cond, true, false, ◌&&◌
+from std.Bool use Bool, true
 from std.Option use some
 from native.List use get_elem?, drop, length-append, take_left, take_of_length-le, get_elem?-eq-get_or, replicate, get_or, length, take, set
 from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
@@ -179,37 +178,6 @@ text-written-returns-clause-exact known =
 pub text-hash-returns-clause-exact {𝓁} : needs.text-hash-returns-clause-exact-goal {𝓁}
 text-hash-returns-clause-exact known = known.written.ensures.exact
 
--- The encoded length accounts for each possible final group.
-encoded_size : (bytes : List ℕ) → length (written alphabet bytes) ≡ (4 * length bytes + 2) / 3
-encoded_size [] = refl
-encoded_size (_ ∷ []) = refl
-encoded_size (_ ∷ _ ∷ []) = refl
-encoded_size (_ ∷ _ ∷ _ ∷ more) = omega only (encoded_size more)
-
--- Check the alphabet once and use the result at any two indices.
-abbrev absent : ℕ → List ℕ → Bool
-absent _ [] = true
-absent x (y ∷ rest) = cond (eqb x y) false (absent x rest)
-
-abbrev distinct : List ℕ → Bool
-distinct [] = true
-distinct (x ∷ rest) = absent x rest && distinct rest
-
-not_found : (x : ℕ) (rest : List ℕ) (i : ℕ) → absent x rest ≡ true → get_elem? rest i ≡ some x → zero ≡ 1
-not_found _ [] _ _ found = grind only found
-not_found _ (_ ∷ _) zero away found = grind only (away, found)
-not_found x (_ ∷ rest) (suc i) away found = not_found x rest i (grind only away) found
-
-unique : (letters : List ℕ) → distinct letters ≡ true → AreDifferent letters
-unique [] _ _ _ _ found _ = grind only found
-unique (_ ∷ _) _ zero zero _ _ _ = refl
-unique (x ∷ rest) ok zero (suc j) byte a b =
-    grind only (not_found x rest j (grind only ok) (grind only (a, b)))
-unique (x ∷ rest) ok (suc i) zero byte a b =
-    grind only (not_found x rest i (grind only ok) (grind only (a, b)))
-unique (_ ∷ rest) ok (suc i) (suc j) byte a b =
-    grind only (unique rest (grind only ok) i j byte a b)
-
 different : AreDifferent alphabet
 different = unique alphabet refl
 
@@ -218,7 +186,7 @@ salt_text : (salt tail : List ℕ) → length salt ≡ 16 →
     take 22 (written alphabet salt ++ tail) ≡ written alphabet salt
 salt_text salt tail size =
     let body = written alphabet salt in
-    let width : 22 ≡ length body = omega only (encoded_size salt, size) in
+    let width : 22 ≡ length body = omega only (encoded_size alphabet salt, size) in
     ap (λ n. take n (body ++ tail)) width ∙ take_left body tail
 
 -- A stored hash always has both cost digits and the complete salt, regardless of its digest.
@@ -226,7 +194,7 @@ has_prefix : (v cost : ℕ) (password salt : List ℕ) → length salt ≡ 16 �
     29 ≤ length (stored v password salt cost)
 has_prefix v cost password salt size =
     let tail = written alphabet (take 23 (digest password salt cost)) in
-    omega only (length-append (written alphabet salt) tail, encoded_size salt, size)
+    omega only (length-append (written alphabet salt) tail, encoded_size alphabet salt, size)
 
 salt_slice : (v cost : ℕ) (password salt : List ℕ) → length salt ≡ 16 →
     take 22 (drop 7 (stored v password salt cost)) ≡ written alphabet salt

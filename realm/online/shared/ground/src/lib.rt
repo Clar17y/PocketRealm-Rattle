@@ -108,8 +108,8 @@ pub fn parse_mobs(raw: &Json) -> Work<Vec<Mob>> {
 pub fn serialize(mobs: &[Mob]) -> Json {
     let items: Vec<Json> = mobs.iter().map(|m| {
         let status = match m.status { Status::Alive => "alive", Status::Defeated => "defeated", Status::Decayed => "decayed" };
-        json::object! { "slot": f64::from(m.slot), "mobTemplateId": m.template_id.as_str(), "role": m.role.as_str(),
-            "prefix": m.prefix.as_deref(), "status": status, "room": f64::from(m.room) }
+        json::object! { "role": m.role.as_str(), "room": f64::from(m.room), "slot": f64::from(m.slot),
+            "prefix": m.prefix.as_deref(), "status": status, "mobTemplateId": m.template_id.as_str() }
     }).collect();
     json::object! { "mobs": items }
 }

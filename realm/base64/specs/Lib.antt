@@ -1,10 +1,12 @@
 -- Section 4 of RFC 4648 without padding, for any alphabet of 64 letters.
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
-from native.List use get_elem?, get_or
+from Prim.Native.Nat use ℕ, zero, suc, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, cond, true, false, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Option use some
-from std.Path use ◌≡◌
+from std.Path use refl, ◌≡◌
 
 abbrev pub letter : (letters : List ℕ) (value : ℕ) → ℕ
 letter letters value = get_or letters (value % 64) 0
@@ -24,3 +26,34 @@ AreDifferent letters =
 
 abbrev pub AreBytes : List ℕ → Type 0
 AreBytes bytes = (i byte : ℕ) → get_elem? bytes i ≡ some byte → byte < 256
+
+-- The encoded length accounts for each possible final group.
+pub encoded_size : (alphabet bytes : List ℕ) → length (written alphabet bytes) ≡ (4 * length bytes + 2) / 3
+encoded_size _ [] = refl
+encoded_size alphabet (_ ∷ []) = refl
+encoded_size alphabet (_ ∷ _ ∷ []) = refl
+encoded_size alphabet (_ ∷ _ ∷ _ ∷ more) = omega only (encoded_size alphabet more)
+
+-- Check the alphabet once and use the result at any two indices.
+abbrev pub absent : ℕ → List ℕ → Bool
+absent _ [] = true
+absent x (y ∷ rest) = cond (eqb x y) false (absent x rest)
+
+abbrev pub distinct : List ℕ → Bool
+distinct [] = true
+distinct (x ∷ rest) = absent x rest && distinct rest
+
+not_found : (x : ℕ) (rest : List ℕ) (i : ℕ) → absent x rest ≡ true → get_elem? rest i ≡ some x → zero ≡ 1
+not_found _ [] _ _ found = grind only found
+not_found _ (_ ∷ _) zero away found = grind only (away, found)
+not_found x (_ ∷ rest) (suc i) away found = not_found x rest i (grind only away) found
+
+pub unique : (letters : List ℕ) → distinct letters ≡ true → AreDifferent letters
+unique [] _ _ _ _ found _ = grind only found
+unique (_ ∷ _) _ zero zero _ _ _ = refl
+unique (x ∷ rest) ok zero (suc j) byte a b =
+    grind only (not_found x rest j (grind only ok) (grind only (a, b)))
+unique (x ∷ rest) ok (suc i) zero byte a b =
+    grind only (not_found x rest i (grind only ok) (grind only (a, b)))
+unique (_ ∷ rest) ok (suc i) (suc j) byte a b =
+    grind only (unique rest (grind only ok) i j byte a b)

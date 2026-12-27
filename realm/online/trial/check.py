@@ -10,7 +10,7 @@ from __future__ import annotations
 import base64
 import gzip
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import hmac
 import http.client
@@ -1123,6 +1123,24 @@ def polling(s, sid=None, data=None):
         c.close()
 
 
+def polling_cache(program):
+    path = "/socket.io/?EIO=4&transport=polling"
+    with server(program) as s:
+        def request(method, suffix="", data=None, status=200):
+            with closing(http.client.HTTPConnection("127.0.0.1", s.port, timeout=6)) as c:
+                c.request(method, path + suffix, data, {"content-type": "text/plain"})
+                r = c.getresponse()
+                assert r.status == status, r.status
+                assert r.headers.get_all("cache-control") == ["no-store"], (method, status, r.getheader("cache-control"))
+                return r.read().decode()
+
+        sid = "&sid=" + json.loads(request("GET")[1:])["sid"]
+        assert request("POST", sid, "40" + json.dumps({"token": token(player(1))})) == "ok"
+        assert request("GET", sid).startswith("40")
+        request("GET", "&sid=unknown", status=400)
+        request("OPTIONS", status=204)
+
+
 def session(program):
     """A refused request leaves the same socket usable. Only successful deletion revokes it."""
     with newcomer(program, "SocketOwner") as (s, who, refresh, _):
@@ -1301,6 +1319,10 @@ def latency(program):
     assert sql(report) == []
     try:
         with server(program, ONLINE_TRIAL=0) as s:
+            devices = [signed_in(s, player(i), accountId=f"account-{i}") for i in (1, 1, 2)]
+            leaving = signed_in(s, player(3), accountId="account-3")
+            assert polling(s, leaving, "41") == "ok"
+            polling(s)  # Engine.IO open without a Socket.IO sign-in
             path = "/api/v1/inventory"
             assert s.ask("DELETE", path + "/unmatched-item")[0] == 401
             assert s.ask("GET", path, player(1))[0] == 200
@@ -1310,9 +1332,19 @@ def latency(program):
             finally:
                 sql("ALTER TABLE player_equipment RENAME COLUMN trial_hidden TO item_id")
             end = time.monotonic() + 75
+            pong = time.monotonic() + 30
             while time.monotonic() < end and sql(report) != expected:
+                if time.monotonic() >= pong:
+                    for sid in devices:
+                        assert polling(s, sid, "3") == "ok"
+                    pong = time.monotonic() + 30
                 time.sleep(1)
             assert sql(report) == expected, sql(report)
+            gauges = sql("""SELECT DISTINCT active_connections, connected_players, event_loop_lag_ms,
+                            memory_usage_mb > 0 AND memory_usage_mb = round(memory_usage_mb::numeric, 2)::float8
+                            FROM api_latency_snapshots""")
+            assert gauges == [["3", "2", "0", "t"]], gauges
+            print("latency gauges", gauges)
     finally:
         sql("DELETE FROM api_latency_snapshots WHERE action='inventory.action'")
 
@@ -1457,7 +1489,7 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, session,
+         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, polling_cache, session,
          presence, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
 

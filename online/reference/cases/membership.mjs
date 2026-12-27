@@ -7,8 +7,8 @@ export default async function ({ db, users, call, refuse, now, missing }) {
 
   // ── Setup: Guild 1 (a leader, b member) & Guild 2 (c leader); d has no guild ──
 
-  await setTurns(a, 100000);
-  await setTurns(c, 100000);
+  await setTurns(a, 60000);
+  await setTurns(c, 60000);
 
   const guild1 = await call('membership-create-g1-a', 'a', 'POST /guild', {
     name: 'Parity Alpha',
@@ -140,6 +140,7 @@ export default async function ({ db, users, call, refuse, now, missing }) {
   await db.guildJoinRequest.update({ where: { id: reqD2.id }, data: { status: 'pending' } });
 
   // Fill g1 to maxMembers (level 1 => 10 members; currently has a + b = 2, need 8 more)
+  // Synthetic roster entries omit starter gear, skills, bank and discoveries.
   const fillerAccounts = await createSyntheticAccounts(db, 'guild-fill', 8);
   const fillerPlayers = [];
   try {

@@ -2,10 +2,6 @@ use super::Checked;
 use crate::{Call, Input};
 use crate::check::Fields;
 
-pub fn get_inventory(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
 pub fn post_loot_claim(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let session_id = body.at("sessionId").text().uuid().get();
@@ -21,52 +17,12 @@ pub fn get_loot_session_id(call: &Call) -> Checked {
     Ok(Input::Session { session_id })
 }
 
-pub fn post_repair(call: &Call) -> Checked {
-    super::item(call)
-}
-
-pub fn post_repair_equipped(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn post_sell(call: &Call) -> Checked {
-    stack(call)
-}
-
-fn stack(call: &Call) -> Checked {
+pub fn stack(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let item_id = body.at("itemId").text().uuid().get();
     let quantity = body.at("quantity").given().map(|it| it.coerced().positive().get());
     body.end()?;
     Ok(Input::Stack { item_id, quantity })
-}
-
-pub fn post_sell_bulk(call: &Call) -> Checked {
-    super::item_batch(call)
-}
-
-pub fn get_stash(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn post_stash_deposit(call: &Call) -> Checked {
-    stack(call)
-}
-
-pub fn post_stash_deposit_batch(call: &Call) -> Checked {
-    super::item_batch(call)
-}
-
-pub fn post_stash_withdraw(call: &Call) -> Checked {
-    stack(call)
-}
-
-pub fn post_stash_withdraw_batch(call: &Call) -> Checked {
-    super::item_batch(call)
-}
-
-pub fn post_use(call: &Call) -> Checked {
-    super::item(call)
 }
 
 pub fn delete_inventory_id(call: &Call) -> Checked {

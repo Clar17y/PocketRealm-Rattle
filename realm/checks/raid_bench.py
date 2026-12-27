@@ -59,7 +59,7 @@ def filled(app, names):
             supply(save)
             with patch.object(party, "NOW", now), party.server(app, save, RESUMED, names) as live:
                 leader, *others = everybody(live, save, names)
-                page = ask(leader, LAUNCH, leader.fields(runs[-1], tier=1, confirm=1))
+                page = ask(leader, LAUNCH, leader.fields(runs[-1], guild=1, tier=1, confirm=1))
                 runs.append(int(re.search(rb'name="run" value="([0-9]+)"', page)[1]))
                 # The oldest rounds lose their moves first, and then they are gone.
                 if b"no longer kept" in expect(leader.request(f"/expeditions/{runs[1]}/1"), (200, 404)):

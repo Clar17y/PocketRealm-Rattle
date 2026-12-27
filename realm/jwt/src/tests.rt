@@ -35,11 +35,14 @@ fn the_original_s_tokens_come_out_the_same() {
     assert_eq!(String::from_utf8(issue(&traveller(None), NOW, 900, KEY)).unwrap(), ACCESS);
     assert_eq!(String::from_utf8(issue(&refresh, NOW, 2_592_000, KEY)).unwrap(), REFRESH);
     assert!(check(ACCESS.as_bytes(), NOW, KEY) == Some(traveller(None)));
+    assert!(check_with_exp(REFRESH.as_bytes(), NOW, KEY) == Some((refresh.clone(), seconds(NOW + 2_592_000))));
     assert!(check(REFRESH.as_bytes(), NOW, KEY) == Some(refresh));
 }
 
 #[test]
 fn a_token_ends_at_its_second() {
+    assert!(check_with_exp(ACCESS.as_bytes(), NOW + 899, KEY) == Some((traveller(None), seconds(NOW + 900))));
+    assert!(check_with_exp(ACCESS.as_bytes(), NOW + 900, KEY).is_none());
     assert!(check(ACCESS.as_bytes(), NOW + 899, KEY).is_some());
     assert!(check(ACCESS.as_bytes(), NOW + 900, KEY).is_none());
 }

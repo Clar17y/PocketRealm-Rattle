@@ -12,7 +12,8 @@ milliseconds. The bridge measures its own elapsed time with Instant.
    failed lookups with a missing membership so the next lookup can run.
 4. Call apply for application answers and committed events in order. Wake the
    owner thread when these arrive.
-5. After draining effects, forward each list returned by take_online to the friends service,
+5. After draining effects, use the signed-in socket count and distinct player list from take_online for latency metrics,
+   forward the list to the friends service,
    including an empty list when the last player leaves.
 
 Give new at most Limits::streams of the door as the number of sessions, so that an

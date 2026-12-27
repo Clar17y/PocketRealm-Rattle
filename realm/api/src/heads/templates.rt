@@ -28,24 +28,12 @@ fn read_slot(slot: &mut Fields) -> Slot {
     Slot { sort_order, action_id, condition, then_action_id }
 }
 
-pub fn get_templates(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
 pub fn create_template(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let name = body.at("name").text().least(1).most(64).get();
     let slots = body.at("slots").objects(1, usize::MAX, read_slot);
     body.end()?;
     Ok(Input::CreateTemplate { name, slots })
-}
-
-pub fn get_templates_active(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn delete_templates_id(call: &Call) -> Checked {
-    super::raw_id(call)
 }
 
 pub fn change_template(call: &Call) -> Checked {
@@ -56,8 +44,4 @@ pub fn change_template(call: &Call) -> Checked {
         .map(|it| it.objects(1, usize::MAX, read_slot));
     body.end()?;
     Ok(Input::EditTemplate { id, name, slots })
-}
-
-pub fn post_id_activate(call: &Call) -> Checked {
-    super::raw_id(call)
 }

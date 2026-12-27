@@ -113,7 +113,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   await call('expedition-get-recruiting', 'a', `GET /expedition/${exp1Id}`);
   await call('expedition-get-nonmember-refusal', 'd', `GET /expedition/${exp1Id}`);
 
-  // ── 3. Recruiting phase: signup refusals, race, force-start ──────────────
+  // ── 3. Recruiting phase: signup refusals, signups, force-start ──────────────
 
   await call('expedition-force-start-no-participants-refusal', 'a', `POST /expedition/${exp1Id}/force-start`);
   await call('expedition-signup-missing-refusal', 'a', `POST /expedition/${missing}/signup`);
@@ -131,11 +131,9 @@ export default async function ({ db, users, call, race, now, missing }) {
   await call('expedition-signup-insufficient-turns-refusal', 'c', `POST /expedition/${exp1Id}/signup`);
   await setTurns(c, 10000);
 
-  // Concurrent signup race
-  await race('expedition-signup-concurrent-ab', [
-    ['a', `POST /expedition/${exp1Id}/signup`],
-    ['b', `POST /expedition/${exp1Id}/signup`],
-  ]);
+  // Force-start and combat read members without an explicit order.
+  await call('expedition-signup-a', 'a', `POST /expedition/${exp1Id}/signup`, undefined, { expected: '200' })
+  await call('expedition-signup-b', 'b', `POST /expedition/${exp1Id}/signup`, undefined, { expected: '200' })
   await call('expedition-signup-c', 'c', `POST /expedition/${exp1Id}/signup`);
   await call('expedition-signup-duplicate-refusal', 'a', `POST /expedition/${exp1Id}/signup`);
 
@@ -265,4 +263,13 @@ export default async function ({ db, users, call, race, now, missing }) {
   await call('expedition-auto-resolve-member-refusal', 'c', `POST /expedition/${exp2Id}/auto-resolve`);
   await call('expedition-auto-resolve-nonmember-refusal', 'd', `POST /expedition/${exp2Id}/auto-resolve`);
   await call('expedition-auto-resolve-officer-success', 'b', `POST /expedition/${exp2Id}/auto-resolve`);
+
+  // The wipe reopens recruitment. No fight uses the order of these signups.
+  const signups = await race('expedition-signup-concurrent-ab', [
+    ['a', `POST /expedition/${exp2Id}/signup`],
+    ['b', `POST /expedition/${exp2Id}/signup`],
+  ])
+  if (signups[0]?.member?.playerId !== a.id || signups[1]?.member?.playerId !== b.id)
+    throw Error('Expected both signups after the expedition wipe')
+  await call('expedition-abandon-after-signups', 'a', `POST /expedition/${exp2Id}/abandon`, undefined, { expected: '200' })
 }

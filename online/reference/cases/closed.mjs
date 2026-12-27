@@ -4,6 +4,7 @@ export default async function ({ db, call, users, cache, now, missing, emit }) {
   const { a } = users
   const endpoint = 'POST /casino/roulette/bet'
   const bet = { amount: 10, betType: 'red', betValue: 'red' }
+  // Synthetic missing zone for the NO_ZONE guards.
   await db.player.update({ where: { id: a.id }, data: { currentZoneId: null } })
   await call('exchange-no-zone', 'a', 'POST /casino/exchange', { turns: 1 })
   await call('bet-no-zone', 'a', endpoint, bet)
