@@ -4,6 +4,7 @@
 
 mod entry;
 mod log;
+mod link;
 mod messages;
 mod chat;
 mod passwords;
@@ -103,6 +104,10 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         let Some(source) = offline.and_then(|a| Source::new(&a, options)) else { return complain("Invalid outage fixture.") };
         source
     } else { source };
+    let mail = match onlinemail::Sender::start(only.is_some()) {
+        Ok(mail) => mail,
+        Err(message) => return complain(message),
+    };
     let Ok(listener) = TcpListener::bind((host, port)) else { return complain("Cannot listen on HOST and PORT.") };
     let Ok(mut door) = Door::open(listener, limits) else { return complain("The door doesn't open.") };
     if only.is_some() { door.set_clock(clock.clone()); }
@@ -118,6 +123,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     thread::spawn(move || if signals.wait().is_ok() { told.store(true, Ordering::SeqCst); waker.ring(); });
 
     let mut game = Game {
+        mail: mail.as_ref().map(onlinemail::Sender::mailbox),
         board: board.clone(), secret: secret.into_bytes(), seed, trial,
         ttl,
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
@@ -141,6 +147,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         if end.is_none() && stop.load(Ordering::SeqCst) {
             say("Stopping.");
             game.stopping = true;
+            if let Some(mail) = &mail { mail.stop(); }
             door.shut();
             // Whoever only listens goes first. Everybody else still gets an answer.
             live.stop(&mut door, &mut requests, clock());
@@ -227,9 +234,11 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             // No request can come to the board any more, from its first byte to its last check.
             if !door.under_way() { board.close(); }
             // The workers are done, and everybody has the answer.
-            if (workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
+            let sent = mail.as_ref().map_or(true, onlinemail::Sender::finished);
+            if (sent && workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
         }
     }
+    if let Some(mail) = &mail { mail.report(); }
     if workers.finished() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
@@ -294,9 +303,13 @@ pub fn command() -> Option<ExitCode> {
     let mut args = env::args().skip(1);
     let mode = args.next()?;
     Some(match (mode.as_str(), args.next()) {
+        ("link", Some(kind)) => match (args.next(), args.next()) {
+            (Some(name), None) => link::run(&kind, name),
+            _ => complain("Use online link verify NAME or online link reset NAME."),
+        },
         ("check", None) => check::run(),
         ("health", None) if health().unwrap_or(false) => ExitCode::SUCCESS,
         ("health", None) => ExitCode::from(1),
-        _ => complain("Usage: online [check|health]"),
+        _ => complain("Usage: online [check|health|link verify NAME|link reset NAME]"),
     })
 }

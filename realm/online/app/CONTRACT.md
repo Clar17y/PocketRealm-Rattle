@@ -9,7 +9,7 @@ and answers after it has looked at the state. If no part takes such a request, t
 Only an ended season is refused with 403. Every other state than active is 503, like a missing season.
 A query that nobody can decode keeps its raw text. A path segment like that is a 500.
 Exactly one registration owns each route. The app handles health and dispatches the other
-sixteen entry routes to the accounts crate. Each remaining route goes to one part. A registered
+twenty-four entry routes to the accounts crate. Each remaining route goes to one part. A registered
 part that returns no action still gives a 404 or the deferred refusal.
 
 A visit writes the time of the last activity at most once a minute per player, for each route with a
@@ -17,8 +17,10 @@ sign-in and for the rankings if somebody has signed in. It comes behind the requ
 it can happen twice without harm it has no receipt. A failed update clears its reservation.
 After each successful sign-in or refresh the server checks for expired events. It looks for new events
 at most once a minute for all players.
-The answer about a forgotten password goes out before the work, so its time tells nothing about the
-address. A failure of the work is only in the log. The production seed comes from system randomness.
+With mail enabled the answer about a forgotten password goes out before the work, so its time tells
+nothing about the address. A failure of the work is only in the log. Without RESEND_API_KEY the server
+refuses resend and forgot-password with 503 EMAIL_NOT_CONFIGURED before any visit or account lookup.
+The production seed comes from system randomness.
 Only standstill uses the request ID as seed and a fixed clock for the door and actions.
 
 PASSWORD_THREADS (default 2) prepare at most 32 outstanding password jobs, and 8 of these places
@@ -76,7 +78,8 @@ No line has a path, a header, a body, a message or a value. The write blocks if 
 SIGTERM and SIGINT close the listener and end all live sessions at once, a waiting poll with its last
 packet. The board closes when no request is on its way any more, from its first byte to its last check, so
 everybody who has asked gets an answer. The process ends when the workers are done and the answers are
-written, after 20 seconds at the latest.
+written, after 20 seconds at the latest. The [mail sender](../mail/CONTRACT.md) drops waiting letters
+and shares this deadline with the other workers for its current delivery.
 
 ## In the comparison
 
@@ -110,6 +113,9 @@ fixture with an ephemeral port keeps the development defaults and original lifet
 The comparison executable accepts the passwordless local replay database.
 
 ## Operator commands
+
+The [account commands](../parts/entry/CONTRACT.md#email-links) `online link verify NAME` and
+`online link reset NAME` print a private link after commit. The reset command also confirms the address.
 
 Only the live executable accepts commands. The health command connects to the configured
 listener and checks the HTTP status of GET /health/live. The check command needs the database
