@@ -242,17 +242,22 @@ pub fn spawn_boss(tx: &mut Tx<'_>, admin_id: &str, mob_template_id: &str, zone_i
     }))
 }
 
+// Match the worker's root order both when planning and under the guild lock.
+pub const FINISHED: &str = "SELECT e.id FROM guild_expeditions e JOIN guild_members m ON m.guild_id=e.guild_id
+    WHERE m.player_id=$1::text AND e.status IN ('completed','failed') ORDER BY e.id COLLATE \"C\"";
+
 /// POST /api/v1/admin/expedition/reset-cooldowns
 pub fn reset_expedition_cooldowns(tx: &mut Tx<'_>, admin_id: &str, request_id: &str) -> Work<Done> {
-    let mem = tx.ask("SELECT guild_id FROM guild_members WHERE player_id=$1::text", &[&admin_id])?;
-    let Some(row) = mem.get(0) else {
+    let Some(guild_id) = tx.guilds.first().cloned() else {
         return Ok(refused(&api::refusal(400, "NOT_IN_GUILD", "You must be in a guild"), request_id));
     };
-    let guild_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let rows = tx.ask(FINISHED, &[&admin_id])?;
+    let ids = rows.iter().map(|row| rowbase::text(row, 0)?.ok_or(Fault::BadRow)).collect::<Work<Vec<_>>>()?;
+    let planned = tx.roots.iter().filter_map(|root| match root { onlineworks::Root::Run(id) => Some(id), _ => None });
+    if planned.ne(ids.iter()) { return Err(Fault::Replan); }
     let res = tx.ask(
-        "UPDATE guild_expeditions SET completed_at = TIMESTAMP '2000-01-01 00:00:00' \
-         WHERE guild_id=$1::text AND status IN ('completed', 'failed')",
-        &[&guild_id],
+        "UPDATE guild_expeditions SET completed_at = TIMESTAMP '2000-01-01 00:00:00' WHERE id=ANY($1::text[])",
+        &[&ids],
     )?;
     let count = res.rows_affected().unwrap_or(0) as u32;
     onlineprogress::admin_audit(tx, admin_id, "reset_expedition_cooldowns", &object! {

@@ -248,8 +248,11 @@ impl Act for Rounds {
             roots.push(Root::Run(attempt.id.clone()));
         }
         if matches!(self.action, Action::Fill | Action::Reset) {
-            let rows = db.ask("SELECT e.id FROM guild_expeditions e JOIN guild_members m ON m.guild_id=e.guild_id
-                WHERE m.player_id=$1::text AND e.status='recruiting'", &[&self.player])?;
+            let query = if matches!(self.action, Action::Reset) { admin::FINISHED } else {
+                "SELECT e.id FROM guild_expeditions e JOIN guild_members m ON m.guild_id=e.guild_id
+                    WHERE m.player_id=$1::text AND e.status='recruiting'"
+            };
+            let rows = db.ask(query, &[&self.player])?;
             for row in &rows {
                 roots.push(Root::Run(rowbase::text(row, 0)?.ok_or(onlineworks::Fault::BadRow)?));
             }
@@ -258,7 +261,7 @@ impl Act for Rounds {
     }
 
     fn roster(&self, db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
-        if matches!(self.action, Action::Events(_) | Action::SpawnClock) { return Ok(Vec::new()); }
+        if matches!(self.action, Action::Events(_) | Action::SpawnClock | Action::Reset) { return Ok(Vec::new()); }
         let ids: Vec<String> = roots.iter().filter_map(|r| match r { Root::Run(id) => Some(id.clone()), _ => None }).collect();
         if ids.is_empty() { return boss_resolve::boss_roster(db, roots); }
         let rows = db.ask("SELECT player_id FROM guild_expedition_members WHERE expedition_id=ANY($1::text[])", &[&ids])?;

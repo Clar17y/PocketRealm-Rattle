@@ -7,12 +7,18 @@ use onlineworks::{Done, Fault, Root, Tx, Work};
 use rows::guild_expeditions::GuildExpedition as Run;
 use std::cell::Cell;
 
-// Remember the room requested before waiting for the run lock. A clock tick may win the race.
+#[derive(Clone, Copy)]
+enum Seen {
+    Missing,
+    Inactive,
+    Running { wipes: i32, room: i32, round: i32 },
+}
+
 // Retain the observation through transaction retries so a retry cannot claim the next room.
 pub struct Attempt {
     pub id: String,
     auto: bool,
-    observed: Cell<Option<(i32, i32, i32)>>,
+    observed: Cell<Option<Seen>>,
 }
 
 impl Attempt {
@@ -22,12 +28,17 @@ impl Attempt {
 
     pub fn observe(&self, db: &mut Base) -> Work<()> {
         if self.observed.get().is_some() { return Ok(()); }
-        let rows = db.ask("SELECT wipe_count,current_room,round_number FROM guild_expeditions
-            WHERE id=$1::text AND status='in_progress'", &[&self.id])?;
-        if let Some(row) = rows.get(0) {
-            let number = |at| rowbase::int(row, at)?.ok_or(Fault::BadRow);
-            self.observed.set(Some((number(0)?, number(1)?, number(2)?)));
-        }
+        let rows = db.ask("SELECT status,wipe_count,current_room,round_number FROM guild_expeditions
+            WHERE id=$1::text", &[&self.id])?;
+        let seen = match rows.get(0) {
+            None => Seen::Missing,
+            Some(row) if rowbase::text(row, 0)?.as_deref() != Some("in_progress") => Seen::Inactive,
+            Some(row) => {
+                let number = |at| rowbase::int(row, at)?.ok_or(Fault::BadRow);
+                Seen::Running { wipes: number(1)?, room: number(2)?, round: number(3)? }
+            }
+        };
+        self.observed.set(Some(seen));
         Ok(())
     }
 }
@@ -121,19 +132,19 @@ impl Rounds {
     pub fn forced(&self, tx: &mut Tx<'_>, attempt: &Attempt) -> Work<Done> {
         let id = attempt.id.as_str();
         let auto = attempt.auto;
+        let seen = attempt.observed.get().ok_or(Fault::BadRow)?;
+        if matches!(seen, Seen::Missing) { return Ok(self.absent()); }
         let Some(mut e) = expedition::find(tx, id)? else { return Ok(self.absent()) };
         if let Some(refusal) = self.authority(tx, &e)? { return Ok(refusal); }
-        if let Some(seen) = attempt.observed.get() {
-            if seen != (e.wipe_count, e.current_room, e.round_number) || e.status != "in_progress" {
-                if !auto { return Ok(progress(&e)); }
-                if seen.2 == 0 {
-                    return Ok(self.fail(409, "CONCURRENT_MODIFICATION", "Room was modified by another process"));
-                }
-            }
-        }
-        if e.status != "in_progress" { return Ok(self.fail(400, "NOT_ACTIVE", "Expedition is not active")); }
-        if auto && e.round_number != 0 {
+        let Seen::Running { wipes, room, round } = seen else {
+            return Ok(self.fail(400, "NOT_ACTIVE", "Expedition is not active"));
+        };
+        if auto && round != 0 {
             return Ok(self.fail(400, "ROUND_IN_PROGRESS", "Room already has rounds resolved \u{2014} cannot auto-resolve"));
+        }
+        if e.status != "in_progress" || (wipes, room, round) != (e.wipe_count, e.current_room, e.round_number) {
+            if !auto { return Ok(progress(&e)); }
+            return Ok(self.fail(409, "CONCURRENT_MODIFICATION", "Room was modified by another process"));
         }
         if auto { tx.ask("UPDATE guild_expeditions SET next_round_at=NULL WHERE id=$1::text", &[&id])?; }
         let mut credits = Credits::default();
