@@ -156,6 +156,11 @@ def check_api():
 
 def expected(name):
     goal = "returns-clause-exact"
+    # A different claim can also change which early return is taken.
+    if name == "wrong-expiry-field":
+        return ["returns-else-get-clause-exact", "returns-then-seconds-end-clause-exact", goal], []
+    if name == "wrong-name":
+        return ["returns-in_err-field-3-clause-exact", goal], []
     if name == "accept-spare-bits":
         goal = "returns-clause-sound"
     if name == "missing-last-index":
