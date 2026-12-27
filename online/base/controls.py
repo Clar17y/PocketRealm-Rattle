@@ -170,9 +170,9 @@ def expected(name):
     if name == "one-round-short":
         goal = "loop-_turn-init"
     if name == "nonfinite-as-zero":
-        goal = "returns-else-digits-clause-exact"
+        goal = "returns-else-digits_of-clause-exact"
     examples = {"allow-reserved-close", "exclude-first-private", "line-break",
-                "refine-broken", "ignore-failure"}
+                "refine-broken", "ignore-failure", "wrong-selection"}
     return [goal], [goal] if name in examples else []
 
 
