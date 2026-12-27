@@ -70,9 +70,12 @@ def token(who: str, secret: str = SECRET, **more) -> str:
 
 
 def sql(text: str) -> list[list[str]]:
-    done = subprocess.run([*PSQL, "-F", "\t"], input=text.encode(), capture_output=True, timeout=60)
+    # No error shows the command, which has the password.
+    try:
+        done = subprocess.run([*PSQL, "-F", "\t"], input=text.encode(), capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired as late:
+        raise subprocess.TimeoutExpired("psql", late.timeout) from None
     if done.returncode:
-        # Without the command, which has the password.
         raise RuntimeError(done.stderr.decode())
     return [line.split("\t") for line in done.stdout.decode().splitlines()]
 

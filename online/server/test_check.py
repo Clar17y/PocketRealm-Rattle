@@ -3,9 +3,11 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import traceback
 import unittest
 from unittest.mock import Mock, patch
 
@@ -13,7 +15,7 @@ import check
 import controls
 import exercise
 import record
-from steps import RECOVERY, RESULTS, STEPS, digest, expected, named, read, stated, trial_cases, trials
+from steps import REALM, RECOVERY, RESULTS, STEPS, digest, expected, named, read, stated, trial_cases, trials
 
 
 def storm_log(players=40, seed=51):
@@ -256,6 +258,30 @@ class Records(unittest.TestCase):
         a["path"] = b["path"]
         with self.assertRaisesRegex(ValueError, "exceptions changed"):
             run()
+
+    def test_a_reference_quotes_its_contract(self):
+        group = next(g for g in expected() if g["reference"].startswith("works/"))
+        for words in ("", ", ", ", one board key runs at a time", ", no such words"):
+            changed = [{**group, "reference": "works/CONTRACT.md" + words}]
+            with self.subTest(words=words), patch("steps.read", return_value=changed), \
+                    self.assertRaisesRegex(ValueError, "does not say"):
+                expected()
+
+    def test_a_slow_statement_hides_the_password(self):
+        with patch.dict(exercise.os.environ, DATABASE_URL="postgres://trial:private-marker@db.invalid/trial"):
+            sql = runpy.run_path(str(REALM / "online/trial/check.py"))["sql"]
+
+        def slow(command, timeout, **more):
+            self.assertIn("private-marker", str(command))
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        with patch.object(subprocess, "run", slow):
+            try:
+                sql("SELECT pg_sleep(61)")
+            except subprocess.TimeoutExpired as error:
+                shown = repr(error) + traceback.format_exc()
+        self.assertIn("60", shown)
+        self.assertNotIn("private-marker", shown)
 
     def test_shared_read_quota_and_trial_writes(self):
         samples = [dict(kind=kind, clients=10, workers=8, requests=20, statuses={"200": 20}) for kind in ("read", "write")]
