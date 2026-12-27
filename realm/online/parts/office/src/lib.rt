@@ -29,6 +29,7 @@ enum Action {
     SeasonPage(Page),
     NewSeason(rows::seasons::Season),
     ChangeSeason(String, Change),
+    Merge(merge::Portion),
     CreateTicket(support::CreateTicket),
     PatchTicket(support::PatchTicket),
     ListTickets(support::ListTickets),
@@ -66,6 +67,12 @@ pub fn handles(route: &Route) -> bool {
 pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
+    route_since(route, input, claims, id, seed, std::time::Instant::now())
+}
+
+pub fn route_since(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32, since: std::time::Instant)
+    -> Result<Option<Box<dyn Act + Send>>, Refusal>
+{
     let mut players = Vec::new();
     let action = match (route.method, route.path, input) {
         (Method::Get, "/api/v1/admin/seasons", Input::Empty) => Action::SeasonPage(Page::List),
@@ -75,13 +82,14 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/admin/seasons", Input::Season { name, starts_at, ends_at, constant_overrides, features }) => {
             Action::NewSeason(season::new_season(name, starts_at, ends_at, constant_overrides, features))
         }
+        (Method::Post, "/api/v1/admin/seasons/:id/merge", Input::Id { id }) =>
+            Action::Merge(merge::Portion::new(id.clone(), since)),
         (Method::Post, path, Input::Id { id }) => {
             let change = match path {
                 "/api/v1/admin/seasons/:id/bootstrap" => Change::Bootstrap,
                 "/api/v1/admin/seasons/:id/activate" => Change::Activate,
-                "/api/v1/admin/seasons/:id/end" => Change::End,
-                "/api/v1/admin/seasons/:id/evaluate-rewards" => Change::Evaluate,
-                "/api/v1/admin/seasons/:id/merge" => Change::Merge(std::time::Instant::now()),
+                "/api/v1/admin/seasons/:id/end" => Change::End(since),
+                "/api/v1/admin/seasons/:id/evaluate-rewards" => Change::Evaluate(since),
                 _ => return Ok(None),
             };
             Action::ChangeSeason(id.clone(), change)
@@ -219,8 +227,18 @@ impl Office {
 impl Act for Office {
     fn players(&self) -> &[String] { &self.players }
 
+    fn shared_keys(&self) -> Vec<String> {
+        // Evaluation and merge can also freeze a legacy season. Use the same key as live and weekly rankings.
+        match self.action {
+            Action::ChangeSeason(_, Change::End(_) | Change::Evaluate(_)) | Action::Merge(_) =>
+                vec!["awards/rankings".to_string()],
+            _ => Vec::new(),
+        }
+    }
+
     fn mode(&self) -> Mode {
         match self.action {
+            Action::Merge(_) => Mode::One,
             Action::SeasonPage(Page::List) => Mode::Snapshot,
             Action::SeasonPage(_)
             | Action::ListTickets(_)
@@ -243,7 +261,7 @@ impl Act for Office {
 
     fn locks(&self, db: &mut Base, as_of: u64) -> Work<Locks> {
         match self.action {
-            Action::ChangeSeason(ref id, change) => season::locks(db, id, change),
+            Action::ChangeSeason(ref id, change) => season::locks(id, change),
             Action::RouletteBet(_) => casino::bet_locks(db, as_of),
             Action::RouletteRound => casino::wheel_locks(db, false, as_of),
             _ => Ok(Locks::default()),
@@ -252,8 +270,19 @@ impl Act for Office {
 
     fn roster(&self, db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
         match self.action {
-            Action::ChangeSeason(ref id, Change::Merge(_)) => merge::opening(db, id, self.claims.as_ref().ok_or(Fault::BadRow)?),
-            Action::ChangeSeason(ref id, Change::Evaluate) => season::roster(db, id),
+            Action::ChangeSeason(_, _) | Action::NewSeason(_) | Action::GrantPremium(_) => {
+                let mut ids = match &self.action {
+                    Action::ChangeSeason(id, Change::Evaluate(_)) => season::roster(db, id)?,
+                    _ => Vec::new(),
+                };
+                let admin = self.claims.as_ref().ok_or(Fault::BadRow)?;
+                if let Some(season) = &admin.season {
+                    for row in &db.ask(merge::PREVIOUS_SENDER, &[season, &admin.account, &admin.player])? {
+                        ids.push(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
+                    }
+                }
+                Ok(ids)
+            }
             Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_roster(db, roots, &self.players),
             _ => Ok(self.players.clone()),
         }
@@ -261,6 +290,7 @@ impl Act for Office {
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         match &self.action {
+            Action::Merge(portion) => portion.run(tx, self),
             Action::SeasonPage(page) => season::page(tx, page),
             Action::NewSeason(input) => self.create_season(tx, input),
             Action::ChangeSeason(id, change) => self.change_season(tx, id, *change),
@@ -326,6 +356,19 @@ mod tests {
         let values = Some(vec![("growth".to_string(), fields)]);
         let row = season::new_season("Season", "", "", &values, &None);
         assert_eq!(row.constant_overrides.as_deref(), Some(r#"{"growth":{"rate":0.1503123329021037}}"#));
+    }
+
+    #[test]
+    fn season_snapshots_queue_with_rankings() {
+        let since = std::time::Instant::now();
+        for action in [
+            Action::ChangeSeason("s".into(), Change::End(since)),
+            Action::ChangeSeason("s".into(), Change::Evaluate(since)),
+            Action::Merge(merge::Portion::new("s".into(), since)),
+        ] {
+            let request = Office { claims: None, players: Vec::new(), request: String::new(), seed: 0, action };
+            assert_eq!(request.shared_keys(), vec!["awards/rankings".to_string()]);
+        }
     }
 
     #[test]
