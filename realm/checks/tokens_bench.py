@@ -192,11 +192,13 @@ def verify(response, plan, mode):
         card, = (part.split("</article>")[0] for part in html.split("<article")[1:] if 'id="scroll-3"' in part)
         once(card, "<b>35 tokens</b>", "Forge Luck Scroll</h3>")
         if mode == "shop":
-            once(card, "Review purchase · 35 tokens · Forge Luck Scroll",
-                 "You will have <b>3 tokens left</b>", "<button>Confirm Forge Luck Scroll · 35 tokens</button>")
+            own = "Review purchase · 35 tokens · Forge Luck Scroll", "<button>Confirm Forge Luck Scroll · 35 tokens</button>"
+            once(card, "You will have <b>3 tokens left</b>")
             offer(named.Page(card), base + BUY, plan.buy)
         else:
-            once(card, f"Active · {uses} charges left</strong>")
+            own = f"Active · {uses} charges left</strong>",
+        once(card, *own)
+        once(html, *own)  # No other product may show them, although two have the same price.
     else:
         page = named.scoped(response, plan.name, rev)
         forge(page, plan, mode)

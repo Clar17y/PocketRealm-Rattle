@@ -66,6 +66,7 @@ class Offline(Entrance):
         self.clock = self.reads = self.launches = self.gathers = 0
         self.files = {}
         self.private = set()
+        self.leak = self.names[0] if fault == "public name" else ""
 
     def write(self, path, raw):
         inode = self.files.get(path, (0,))[0] + 1
@@ -224,7 +225,7 @@ class Workload(unittest.TestCase):
             self.assertEqual(steps[2].rows[12], (rank, NAMES[26], 1, xp))
 
     def test_request_faults(self):
-        faults = {"shared token": "separate credentials", "old token": "fresh restart", "old scope": "fresh restart",
+        faults = {"public name": "public login", "shared token": "separate credentials", "old token": "fresh restart", "old scope": "fresh restart",
                   "no commit": "atomic replacement", "old save": "atomic replacement",
                   "sibling": "unrelated or refused write",
                   "read write": "read changed saves", "restart rewrite": "read changed saves",

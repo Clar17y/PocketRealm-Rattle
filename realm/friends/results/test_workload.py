@@ -234,7 +234,8 @@ class Workload(unittest.TestCase):
 
         html = '<section id="rankings"><b>Cedar</b></section><section class="tiles" id="features"></section>'
         visit(html)
-        for leak in ("Cedar" + html, html + "Cedar", html.replace("rankings", "other")):
+        gap = html.replace("</section><section", "</section>Cedar<section")
+        for leak in ("Cedar" + html, gap, html + "Cedar", html.replace("rankings", "other")):
             with self.assertRaisesRegex(AssertionError, "unexpected player"):
                 visit(leak)
 

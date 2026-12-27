@@ -79,7 +79,7 @@ def schedule():
 
 def unranked(html):
     """The first page without its rankings, where every visitor can read the names of the group."""
-    return re.sub(r'<section id="rankings".*?(?=<section class="tiles" id="features">)', "", html, flags=re.S)
+    return re.sub(r'<section id="rankings".*?</section>(?=<section class="tiles" id="features">)', "", html, flags=re.S)
 
 
 def record(responses, headers, page, client=None, *, peer=None):

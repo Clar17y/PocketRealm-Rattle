@@ -1,4 +1,6 @@
-"""Time Forest Edge journeys and exact read-only replays in private Linux games."""
+"""Time Forest Edge journeys and exact read-only replays in private Linux games.
+
+The digests and journeys leave out the list of fights in front of a save. hunt_compare.py checks that list."""
 from hashlib import sha256
 import json
 from math import ceil
@@ -352,7 +354,7 @@ def group(binary, assets, number):
                     for path, form, expected in campaign.prepare():
                         step = request(port, path, form)
                         check(path, re.findall(r"<span>Save (\d+)</span>", ok(step)), [str(form["rev"] + 1)])
-                        compare_bytes(before_history(save.read_bytes()), expected)
+                        compare_bytes(save.read_bytes(), expected)
                         responses.update(step[1])
             elapsed = perf_counter_ns() - start
             peak = peak_kib(proc.pid)
