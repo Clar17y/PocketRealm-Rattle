@@ -66,7 +66,7 @@ pub(super) fn list(tx: &mut Tx<'_>, player: &str, q: &Query) -> Work<Done> {
         logs.push(object! {
             "logId": field(0)?, "createdAt": date(row)?, "zoneId": field(2)?, "zoneName": field(3)?,
             "mobTemplateId": field(4)?, "mobName": field(5)?, "mobDisplayName": field(6)?, "outcome": field(7)?,
-            "source": field(8)?, "xpGained": number(9)?, "roundCount": number(10)?, "fightCount": number(11)?,
+            "source": field(8)?, "roundCount": number(10)?, "xpGained": number(9)?, "fightCount": number(11)?,
             "encounterSiteId": field(12)?, "mobFamilyName": field(13)?, "siteName": field(14)?,
             "siteRoom": number(15)?, "siteTotalRooms": number(16)?, "siteMode": field(17)?,
         });
@@ -106,7 +106,9 @@ fn enrich(tx: &mut Tx<'_>, reward: &mut Json) -> Work<()> {
     });
     for item in items.iter_mut() {
         if let Json::Object(fields) = item {
-            fields.retain(|(k, _)| matches!(k.as_str(), "itemTemplateId" | "quantity" | "itemName" | "rarity"));
+            let keys = ["itemTemplateId", "quantity", "rarity", "itemName"];
+            fields.retain(|(k, _)| keys.contains(&k.as_str()));
+            fields.sort_by_key(|(k, _)| keys.iter().position(|name| *name == k.as_str()));
         }
     }
     settle::names(tx, items)
