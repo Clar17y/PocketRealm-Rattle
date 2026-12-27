@@ -104,7 +104,17 @@ class Records(unittest.TestCase):
         text = check.render(self.base, {})
         check.check_report(text, self.base, {})
         with self.assertRaisesRegex(ValueError, "report differs"):
-            check.check_report(text.replace("56 suites", "55 suites"), self.base, {})
+            n = len(self.base["suites"])
+            check.check_report(text.replace(f"{n} suites", f"{n - 1} suites"), self.base, {})
+
+    def test_new_recording_is_required_only_for_the_release(self):
+        current = check.totals_for(self.base)
+        self.assertIn("ranks", current)
+        self.assertNotIn("ranks", record.earlier_series(current))
+        with patch("steps.ARCHIVES") as archives:
+            archives.glob.return_value = [p for p in record.ARCHIVES.glob("*.json.gz") if p.name != "ranks.json.gz"]
+            with self.assertRaisesRegex(ValueError, "ranks"):
+                record.catalogue(expected())
 
     def test_missing_suite(self):
         self.assertEqual(len(record.replay(self.lines, self.groups, self.suites)), 2)
@@ -148,33 +158,28 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceptions changed"):
             run()
 
-    def test_only_the_named_item_pairs_can_trade_places(self):
-        for step in (*record.ITEM_PAIRS, "unrelated"):
-            with self.subTest(step=step):
-                rows = [dict(suite="versions", case=step, path=f"/{step}/rows/{i}", expected={"$absent": True},
-                             actual=dict(table="items", before=dict(id=i, quantity=1), after=None)) for i in (1, 2)]
-                fields = [dict(named.observation(row), path=f"/rows/{i}") for i, row in enumerate(rows, 1)]
-                groups = [dict(suite="versions", step=step, fields=fields, reference="test", reason="test")]
+    def test_item_order_uses_the_shared_row_comparison(self):
+        step = "crafting-forge-reroll-no-turns-retry-3"
+        rows = [dict(suite="versions", case=step, path=f"/{step}/rows/{i}", expected={"$absent": True},
+                     actual=dict(table="items", before=dict(id=i, quantity=1), after=None)) for i in (1, 2)]
+        fields = [dict(named.observation(row), path=f"/rows/{i}") for i, row in enumerate(rows, 1)]
+        groups = [dict(suite="versions", step=step, fields=fields, reference="test", reason="test")]
 
-                def run():
-                    lines = ["versions 1 steps, 2 differences in 1 case", *map(json.dumps, rows)]
-                    return record.replay(lines, groups, {"versions": {"steps": 1}})["versions"]
+        def run():
+            lines = ["versions 1 steps, 2 differences in 1 case", *map(json.dumps, rows)]
+            return record.replay(lines, groups, {"versions": {"steps": 1}})
 
-                self.assertNotIn("reversed_items", run())
-                a, b = rows
-                a["path"], b["path"] = b["path"], a["path"]
-                if step == "unrelated":
-                    with self.assertRaisesRegex(ValueError, "unnamed"):
-                        run()
-                    continue
-                self.assertEqual(run()["reversed_items"], [step])
-                a["actual"]["before"]["quantity"] = 2
-                with self.assertRaisesRegex(ValueError, "unnamed"):
-                    run()
-                a["actual"]["before"]["quantity"] = 1
-                a["path"] = b["path"]
-                with self.assertRaisesRegex(ValueError, "unnamed"):
-                    run()
+        original = run()
+        a, b = rows
+        a["path"], b["path"] = b["path"], a["path"]
+        self.assertEqual(run(), original)
+        a["actual"]["before"]["quantity"] = 2
+        with self.assertRaisesRegex(ValueError, "exceptions changed"):
+            run()
+        a["actual"]["before"]["quantity"] = 1
+        a["path"] = b["path"]
+        with self.assertRaisesRegex(ValueError, "exceptions changed"):
+            run()
 
     def test_shared_read_quota_and_trial_writes(self):
         samples = [dict(kind=kind, clients=10, workers=8, requests=20, statuses={"200": 20}) for kind in ("read", "write")]

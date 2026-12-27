@@ -30,7 +30,7 @@ The API probe checks @@API@@ early refusals, @@ROUTED@@ routing decisions and @@
 It skips @@STATE@@ requests that need state and @@UNREADABLE@@ handled before field validation.
 The other probes check @@LIVE@@ live cases, @@LETTERS@@ email bodies,
 @@MAIL@@ game mail cases, @@FRIENDS@@ friendship cases and @@PVP@@ player combat cases. The [lab](../reference/README.md) replays
-246 routes across 56 suites and 2745 steps. @@EQUAL@@ steps match completely.
+246 routes across 57 suites and 2749 steps. @@EQUAL@@ steps match completely.
 It checks parsed replies, selected headers, changes to public rows and messages in order on each
 socket. It misses writes that cancel within a step and activity after its observation window.
 
@@ -107,14 +107,13 @@ Requests for the same player wait for each other. Private PostgreSQL rows replac
 ### Named replay differences
 
 The [earlier runs](results/observations.json) combine the original series on `14eb5756` with the
-outside suite on `eccc3c82`. The older series had 799 guards. The release check requires all 820.
+outside suite on `eccc3c82`. The older series had 799 guards and predates `ranks`.
+The release check requires `ranks` and all 820 guards.
 The [exact list](differences.json) covers 1048 fields at 78 steps. Each entry pins a
 field path, both values or their digests, and row identity where applicable. The checker rejects
 extra, missing or repeated observations. Another race winner needs investigation even if totals match.
-In `versions`, the extra item rows for `crafting-forge-reroll-no-turns-retry-3` and
-`crafting-forge-upgrade-no-turns-retry-3` can appear in either order. The [lab](../reference/compare.mjs)
-appends unmatched rows in snapshot order. Only the two named item positions may trade places in
-each of those steps. Both complete row changes must match. Replies and live events keep their order.
+Within a step and table, the [checker](../../realm/online/compare/named.py) matches row changes
+one to one because database snapshot order can vary. Row contents, replies and live event order still matter.
 
 The table describes the earlier runs. In `seasons` the two characters tie in every recorded category.
 [Standings](../../realm/online/parts/office/src/rewards.rt) break ties by descending player ID.
@@ -235,7 +234,7 @@ The foreign libraries disable their own build-time proofs. Their correctness and
 
 Use the [repository toolchain](../../README.md) on Linux x86-64, Python 3.12 and unprivileged user namespaces,
 a merged `/usr`, system Rust and OpenSSL, Docker and the [local reference images](../reference/README.md).
-Build the compiler and reference image first. If the checkout predates the outside suite,
+Build the compiler and reference image first. If the checkout predates the ranks suite,
 set `SERVER_REFERENCE` to the complete matching `online/reference` directory before any step. Use an ordinary user, a clean checkout and a filesystem
 outside `/mnt`. Run from the repository root.
 
