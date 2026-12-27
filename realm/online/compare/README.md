@@ -32,3 +32,17 @@ Exit 0 means a one-to-one match for the suites present, including suites with ze
 differences. Exit 1 reports unnamed, repeated or unused fields. Exit 2 indicates
 invalid rules, a read problem or an incomplete replay. A passing subset says
 nothing about suites outside that replay.
+
+## Game mail and PvP
+
+The lab stages executables from online trial packages. The [trial target](trials/BUILD.bazel)
+copies the two game probes under distinct names. The separate email renderer uses `mail-probe`.
+Run these service requests in order on the same revision.
+
+```text
+proved //realm/online/compare/trials:game_probes
+compare mail_replay.mjs gamemail
+compare pvp_replay.mjs gamepvp
+```
+
+For each comparison require exit 0 and a JSON result with `compared` set to `true`.
