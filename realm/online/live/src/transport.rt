@@ -34,6 +34,8 @@ impl Link {
 #[derive(Drop)]
 pub(crate) struct Session {
     pub sid: String,
+    pub address: u128,
+    refusals: u8,
     pub socket: String,
     pub rooms: Rooms,
     pub link: Option<Link>,
@@ -66,14 +68,14 @@ fn fits(used: usize, more: usize) -> bool
 }
 
 impl Session {
-    pub fn open(ticket: Ticket, websocket: bool, sid: String, socket: String, ctx: &mut Context) -> Self {
+    pub fn open(ticket: Ticket, address: u128, websocket: bool, sid: String, socket: String, ctx: &mut Context) -> Self {
         let upgrades: Vec<&str> = if websocket { vec![] } else { vec!["websocket"] };
         let open = Packet::Open(object! {
             "sid": sid.clone(), "upgrades": upgrades, "pingInterval": INTERVAL,
             "pingTimeout": TIMEOUT, "maxPayload": MAX as u64,
         });
         let mut session = Self {
-            sid, socket, rooms: Rooms::new(), done: false, polling: !websocket,
+            sid, socket, address, refusals: 0, rooms: Rooms::new(), done: false, polling: !websocket,
             link: if websocket { Some(Link::new(ticket, EARLY, ctx)) } else { None },
             get: if websocket { None } else { Some(ticket) }, post: None,
             pending: Vec::new(), queued: 0, ping: ctx.time.elapsed.saturating_add(delay(false)),
@@ -157,6 +159,10 @@ impl Session {
     pub fn disconnect(&mut self, ctx: &mut Context) {
         if self.done || self.closing.is_some() { return; }
         self.queue(&Packet::Disconnect, ctx);
+        self.finish(ctx);
+    }
+
+    fn finish(&mut self, ctx: &mut Context) {
         if self.polling { self.queue(&Packet::Close, ctx); }
         self.detach(ctx);
         self.end_link(&1000u16.to_be_bytes(), ctx);
@@ -207,7 +213,17 @@ impl Session {
                 self.awaiting = false;
                 self.ping = ctx.time.elapsed.saturating_add(delay(false));
             }
-            Packet::Connect(auth) if self.rooms.actor.is_none() => self.rooms.connect(&self.socket, auth, ctx),
+            Packet::Connect(auth) if self.rooms.actor.is_none() => {
+                self.rooms.connect(&self.socket, auth, ctx);
+                if self.rooms.actor.is_none() {
+                    self.refusals = self.refusals.saturating_add(1);
+                    if self.refusals >= 3 {
+                        self.drain_chat(ctx);
+                        self.finish(ctx);
+                        return;
+                    }
+                }
+            }
             Packet::Event(name, args) if self.rooms.actor.is_some() => self.rooms.event(&self.socket, name, args, ctx),
             Packet::Close | Packet::Disconnect => self.abort(1000, ctx),
             _ => self.abort(1002, ctx),
@@ -253,7 +269,7 @@ impl Session {
                 ctx.effects.push(Effect::Reply(ticket, 200, b"ok".to_vec()));
                 for packet in packets {
                     self.packet(packet, ctx);
-                    if self.done { break; }
+                    if self.done || self.closing.is_some() { break; }
                 }
             }
             _ => {
