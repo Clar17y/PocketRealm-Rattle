@@ -104,6 +104,8 @@ In a separate [ranking trial](results/scale-sample.json) the public summary took
 On `@@SAMPLE_COMMIT@@`, [two runs](results/storm-sample.json) used @@SAMPLE_PLAYERS@@ players and seed @@SEED@@.
 The first failed with two `503 BUSY` expedition reads in @@SAMPLE@@ requests. The repeat passed
 @@REPEAT@@ requests. Both detected all @@CAUGHT@@ deliberate SQL faults. The retry does not erase the failure.
+The refused reads took @@REFUSED@@ seconds, which fits the limit of three seconds for a lock on a due round that somebody
+else holds, and since `e8a8c4b7` such a page shows what is saved instead (`kept` in [`rounds.py`](../../realm/online/trial/rounds.py)).
 
 Earlier [storm runs](../../realm/online/trial/STORM.md) on `e427410f` included two process kills per run.
 An older build returned busy errors at 200 players. Repeating a seed does not repeat thread timing.
