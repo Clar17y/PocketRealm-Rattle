@@ -5,6 +5,9 @@
 This part handles 31 method and route pairs. The application authenticates the caller, checks the season
 and guards administrator actions. A malformed boss detail or signup still checks for due rounds before
 returning its validation error. Expedition history checks guild membership before pagination.
+It counts terminal runs and reads one page of summaries in the same snapshot. Room data and logs stay
+in the database. Scheduler status counts open deadlines as pending timers. The database is the only
+timer list, so there is no separate key list or drift.
 
 The public jobs `due_boss_job`, `due_expedition_job` and `spawn_job` run through the same board and
 transactions as requests. A clock skips a busy root. A page read starts in a snapshot and retries as a
