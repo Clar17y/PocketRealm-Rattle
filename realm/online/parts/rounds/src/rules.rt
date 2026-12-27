@@ -15,3 +15,11 @@ pub fn pools(melee: u32, ranged: u32, magic: u32, evasion: u32) -> (u32, u32) {
     let mana = resources::read_pool(2, level(magic), 0, 0, 0, 0, 0, 0);
     (stamina.maximum, mana.maximum)
 }
+
+/// A full or overfull round may still change an existing signup, but never debit a new one.
+#[total]
+pub fn vacancies(capacity: u64, count: u64) -> u64
+    ensures exact { result ≡ specs.vacancies capacity count }
+{
+    capacity.saturating_sub(count)
+}
