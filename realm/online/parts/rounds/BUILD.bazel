@@ -2,6 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinerounds",
+    const_eval = True,
     deps = [
         "//damage:damage",
         "//realm/bossfight:bossfight",

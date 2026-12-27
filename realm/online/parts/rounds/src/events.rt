@@ -51,3 +51,20 @@ pub fn page(tx: &mut Tx<'_>, skip: &std::cell::Cell<bool>) -> Work<Done> {
     done.live = live;
     Ok(done)
 }
+
+// The background clock runs on startup and every minute. The slot serializes the hourly sweep.
+// A restart must also sweep if the previous process set a deadline less than an hour ago.
+pub fn background(tx: &mut Tx<'_>) -> Work<Done> {
+    static START: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let now = tx.now;
+    let boot = *START.get_or_init(|| now);
+    const HOUR: u64 = 3_600_000;
+    if tx.ask("SELECT 1 FROM rattle.cooldowns WHERE subject='accounts:premium'
+        AND until_ms>$1::bigint AND until_ms>=$2::bigint", &[&now, &boot.saturating_add(HOUR)])?.is_empty() {
+        tx.ask("UPDATE accounts SET is_premium=false WHERE is_premium
+            AND premium_expires_at<=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'", &[&now])?;
+        tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms) VALUES('accounts:premium',$1::bigint)
+            ON CONFLICT(subject) DO UPDATE SET until_ms=excluded.until_ms", &[&now.saturating_add(HOUR)])?;
+    }
+    tick(tx)
+}

@@ -696,6 +696,29 @@ def backlog(program, boss):
     print(f"  {table} 25 transactions, 200 players, 200 pages, slowest {max(times):.3f}s")
 
 
+def champion(program):
+    rows.load(rows.tables())
+    expired, future, permanent = (r[0] for r in sql("SELECT id FROM accounts ORDER BY id LIMIT 3"))
+    sql(f"""UPDATE accounts SET is_premium=true,premium_expires_at=CASE id
+            WHEN '{expired}' THEN TIMESTAMP '2001-01-01' WHEN '{future}' THEN TIMESTAMP '2099-01-01' END
+            WHERE id IN ('{expired}','{future}','{permanent}')""")
+    with server(program, ONLINE_TRIAL=0):
+        soon(f"SELECT is_premium FROM accounts WHERE id='{expired}'", [["f"]])
+        assert sql(f"SELECT count(*) FROM accounts WHERE id IN ('{future}','{permanent}') AND is_premium") == [["2"]]
+        # A fresh process must sweep again even with an existing deadline.
+        sql(f"UPDATE accounts SET is_premium=true WHERE id='{expired}'")
+    with server(program, ONLINE_TRIAL=0):
+        soon(f"SELECT is_premium FROM accounts WHERE id='{expired}'", [["f"]])
+        assert sql(f"SELECT count(*) FROM accounts WHERE id IN ('{future}','{permanent}') AND is_premium") == [["2"]]
+    sql(f"""UPDATE accounts SET premium_expires_at=now() AT TIME ZONE 'UTC'+interval '30 minutes',is_premium=true
+            WHERE id='{expired}'""")
+    tick("hour")
+    assert sql(f"SELECT is_premium FROM accounts WHERE id='{expired}'") == [["f"]]
+    assert sql(f"SELECT count(*) FROM accounts WHERE id IN ('{future}','{permanent}') AND is_premium") == [["2"]]
+    sql("DELETE FROM rattle.cooldowns WHERE subject IN ('accounts:premium','events:scheduler','events:boss')")
+    print("  boot, restart and the exact hourly boundary cleared only expired Champion time")
+
+
 def event_failure(program):
     rows.load(rows.tables())
     sql("""DELETE FROM rattle.cooldowns WHERE subject='events:scheduler';
@@ -712,7 +735,7 @@ def event_failure(program):
 
 
 TESTS = {
-    "event_failure": event_failure,
+    "event_failure": event_failure, "champion": champion,
     "bad_run": lambda p: isolated(p, False), "bad_boss": lambda p: isolated(p, True),
     "busy_run": lambda p: locked(p, False), "busy_boss": lambda p: locked(p, True),
     "many_runs": lambda p: backlog(p, False), "many_bosses": lambda p: backlog(p, True),
