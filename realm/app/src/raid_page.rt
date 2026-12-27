@@ -249,7 +249,7 @@ impl Scene<'_> {
                 raids::least_level(tier), amount(raids::cost(tier) as u64), LEAST, expedition::layout(tier - 1).size);
             match self.obstacle(tier, ended) {
                 Some(text) => { let _ = write!(out, "<p>{}</p>", text); }
-                None => button(out, "launch", &[("rev", self.state.latest(self.guild())), ("tier", tier)],
+                None => button(out, "launch", &[("rev", self.state.latest(self.guild())), ("guild", self.guild()), ("tier", tier)],
                     "Launch this expedition? Treasury will be deducted immediately.", "Launch"),
             }
             out.push_str("</section>");
@@ -480,9 +480,9 @@ impl Scene<'_> {
                 let item = i * SLOTS.len() + slot;
                 let (piece, stats) = PIECES[item];
                 let price = raids::price(slot as u32);
-                let _ = write!(out, "<li><strong>{} {}</strong> · {} · {} tokens<br>{}", set, piece, place, price, stats);
+                let _ = write!(out, "<li><strong>{} {}</strong> · {} · {} tokens<br>{}<br>", set, piece, place, price, stats);
                 if tokens >= price { page::gear_form(out, self.g.version, "/play/expedition-buy", "item", item as u32, "Purchase"); }
-                else { out.push_str("<br>Not enough tokens"); }
+                else { out.push_str("Not enough tokens"); }
                 out.push_str("</li>");
             }
             out.push_str("</ul></section>");

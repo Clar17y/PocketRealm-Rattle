@@ -111,6 +111,15 @@ fn contracts_wait_for_the_draw_and_pay_once() {
 }
 
 #[test]
+fn the_clock_cannot_reverse_a_project() {
+    for delta in [1_000, 86_400_000] {
+        assert_eq!(completion(MONDAY, MONDAY - delta), MONDAY);
+        assert_eq!(completion(MONDAY, MONDAY + delta), MONDAY + delta);
+    }
+    assert_eq!(completion(MONDAY, MONDAY), MONDAY);
+}
+
+#[test]
 fn the_last_material_completes_a_project() {
     let mut h = group();
     assert_eq!(act(&mut h, 1, MONDAY, Act::Start { project: 0 }), 0);

@@ -17,13 +17,16 @@ fn published_values() {
         assert_eq!(read_base64(expected.as_bytes(), &URL).unwrap(), bytes.as_bytes());
     }
     assert_eq!(text(&[0xfb, 0xff, 0xfe]), "-__-");
+    let mut out = Vec::new();
+    push_base64(&mut out, &[0xfb, 0xff, 0xfe], &STANDARD);
+    assert_eq!(out.as_slice(), b"+//+");
 }
 
 #[test]
 fn every_length_comes_back() {
     for n in 0..70 {
         let bytes: Vec<u8> = (0..n).map(|i| (i * 37 + 200) as u8).collect();
-        for letters in [&URL, &BCRYPT] {
+        for letters in [&STANDARD, &URL, &BCRYPT] {
             let mut out = Vec::new();
             push_base64(&mut out, &bytes, letters);
             assert_eq!(out.len(), (n * 8 + 5) / 6);

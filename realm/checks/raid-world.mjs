@@ -292,7 +292,7 @@ const orders = {
 
 // The shared record, field by field as realm/app/src/raid_store.rt writes it.
 function decode(bytes) {
-  let at = 0;
+  let at = 0, kit;
   const take = (size,get) => { const value = bytes[get](at); at += size; return value; };
   const byte = () => take(1,'readUInt8'), short = () => take(2,'readUInt16LE'), word = () => take(4,'readUInt32LE');
   const long = () => Number(take(8,'readBigUInt64LE')), signed = () => Number(take(8,'readBigInt64LE'));
@@ -315,7 +315,10 @@ function decode(bytes) {
   const mate = () => {
     const m = {actor:byte(),caps:list(3,small),pools:list(3,small),target:small(),ally:small(),turn:small(),signed:long(),
       threat:signed()/2,room:[long(),signed()],total:[long(),signed()],active:effects(),kit:null};
-    if (byte()) m.kit = {stats:list(6,small),levels:list(3,small),mask:small(),broken:small(),worn:list(12,small),bonus:[real(),real()]};
+    const present = byte();
+    if (present === 1) kit ??= at - 1;
+    assert.ok(present === 0 || present === 1, 'invalid kit flag');
+    if (present) m.kit = {stats:list(6,small),levels:list(3,small),mask:small(),broken:small(),worn:list(12,small),bonus:[real(),real()]};
     return m;
   };
   const run = () => ({id:word(),guild:word(),seed:word(),tier:byte(),theme:byte(),by:byte(),status:byte(),room:byte(),wipes:byte(),
@@ -328,7 +331,7 @@ function decode(bytes) {
   record.marks = record.names.map(word);
   record.runs = list(short(),run);
   assert.equal(at,bytes.length,'the whole file');
-  return record;
+  return {native:record,kit};
 }
 
 // The entries that the original wrote for these lines of a native log.
@@ -354,7 +357,7 @@ function chronicle(guild,{treasury,xp,lines,whole}) {
 }
 
 function agree({record,created,names,characters,guilds}) {
-  const native = decode(Buffer.from(record,'base64'));
+  const {native,kit} = decode(Buffer.from(record,'base64'));
   assert.deepEqual([native.magic,native.created,native.names,native.pending],['PRX1',created,names,0]);
   assert.deepEqual([native.revision,native.updated,native.seed],[revision,updated,word]);
   assert.deepEqual(native.marks,people.map(p => p.mark));
@@ -398,7 +401,7 @@ function agree({record,created,names,characters,guilds}) {
   });
   guilds.forEach((g,i) => chronicle(i+1,g));
   counted.agreed++;
-  return {code:'OK'};
+  return {code:'OK',kit};
 }
 
 // What the original says about the last expedition of a guild, for a driver

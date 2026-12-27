@@ -2,22 +2,6 @@ use super::Checked;
 use crate::{Call, Input};
 use crate::check::Fields;
 
-pub fn get_friends(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn get_block(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn post_block(call: &Call) -> Checked {
-    super::target(call)
-}
-
-pub fn delete_block_id(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
 pub fn post_mail(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let recipient_id = body.at("recipientId").text().uuid().get();
@@ -27,35 +11,11 @@ pub fn post_mail(call: &Call) -> Checked {
     Ok(Input::Mail { recipient_id, subject, message })
 }
 
-pub fn get_mail_inbox(call: &Call) -> Checked {
-    mail_page(call)
-}
-
-fn mail_page(call: &Call) -> Checked {
+pub fn mail_page(call: &Call) -> Checked {
     let mut query = Fields::new(&call.query);
-    let page = query.at("page").given().map(|it| it.coerced().least(1).get()).unwrap_or(1.0);
+    let page = super::page(&mut query);
     query.end()?;
     Ok(Input::Page { page })
-}
-
-pub fn get_mail_sent(call: &Call) -> Checked {
-    mail_page(call)
-}
-
-pub fn get_mail_unread_count(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn delete_mail_id(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn get_mail_id(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn post_request(call: &Call) -> Checked {
-    super::target(call)
 }
 
 pub fn post_request_search(call: &Call) -> Checked {
@@ -63,32 +23,4 @@ pub fn post_request_search(call: &Call) -> Checked {
     let username = body.at("username").text().least(1).most(32).get();
     body.end()?;
     Ok(Input::Username { username })
-}
-
-pub fn get_requests_incoming(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn get_requests_outgoing(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn post_requests_id_accept(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn post_requests_id_decline(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn delete_friends_id(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn get_id_profile(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn post_id_spar(call: &Call) -> Checked {
-    super::raw_id(call)
 }

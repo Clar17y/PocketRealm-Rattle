@@ -72,6 +72,11 @@ for (const n of [0, 1, 125, 126, 127, 255, 256, 65535, 65536, 1000000, 1000001])
   test(wire, 1000000, [1, 2, 3, 4, 5, 6]);
   if (n) test(wire, n - 1);
 }
+for (const op of [136, 137, 138]) for (const n of [5, 124, 125]) {
+  const text = Buffer.alloc(n, 97);
+  if (op === 136) text.writeUInt16BE(1000);
+  test(frame(op, text));
+}
 for (const code of [0, 999, ...Array.from({length: 17}, (_, i) => 1000 + i), 2999, 3000, 4999, 5000, 65535]) {
   for (const reason of [[], [255], [0xc2, 0xab]]) test(frame(136, [code >> 8, code & 255, ...reason]));
 }

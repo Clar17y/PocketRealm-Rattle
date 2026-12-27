@@ -15,10 +15,6 @@ pub fn post_equip(call: &Call) -> Checked {
     Ok(Input::Equip { item_id, slot })
 }
 
-pub fn post_init(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
 pub fn post_unequip(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let slot = body.at("slot").one_of(SLOTS);

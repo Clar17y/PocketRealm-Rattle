@@ -5,6 +5,7 @@
     "DELETE /api/v1/friends/mail/:id",
     "DELETE /api/v1/guild/:id",
     "DELETE /api/v1/inventory/:id",
+    "DELETE /api/v1/notifications/unsubscribe",
     "DELETE /api/v1/templates/:id",
     "GET /api/v1/achievements",
     "GET /api/v1/achievements/title",
@@ -40,6 +41,7 @@
     "GET /api/v1/combat/logs/:id/fights",
     "GET /api/v1/combat/sites",
     "GET /api/v1/crafting/recipes",
+    "GET /api/v1/discord/link",
     "GET /api/v1/events",
     "GET /api/v1/events/:id",
     "GET /api/v1/events/zone/:zoneId",
@@ -78,11 +80,13 @@
     "GET /api/v1/leaderboard/categories",
     "GET /api/v1/leaderboard/crowns",
     "GET /api/v1/leaderboard/public-summary",
+    "GET /api/v1/notifications/status",
     "GET /api/v1/player",
     "GET /api/v1/player/attributes",
     "GET /api/v1/player/buffs",
     "GET /api/v1/player/equipment",
     "GET /api/v1/player/skills",
+    "GET /api/v1/premium/purchases",
     "GET /api/v1/premium/status",
     "GET /api/v1/pvp/history",
     "GET /api/v1/pvp/history/:matchId",
@@ -170,6 +174,7 @@
     "POST /api/v1/crafting/forge/upgrade",
     "POST /api/v1/crafting/salvage",
     "POST /api/v1/crafting/salvage/batch",
+    "POST /api/v1/discord/link",
     "POST /api/v1/equipment/equip",
     "POST /api/v1/equipment/init",
     "POST /api/v1/equipment/unequip",
@@ -218,8 +223,11 @@
     "POST /api/v1/inventory/stash/withdraw",
     "POST /api/v1/inventory/stash/withdraw/batch",
     "POST /api/v1/inventory/use",
+    "POST /api/v1/notifications/subscribe",
     "POST /api/v1/player/attributes",
     "POST /api/v1/player/starter-weapon",
+    "POST /api/v1/premium/checkout",
+    "POST /api/v1/premium/confirm",
     "POST /api/v1/pvp/challenge",
     "POST /api/v1/pvp/notifications/read",
     "POST /api/v1/pvp/notifications/scouts/read",
@@ -241,11 +249,9 @@
   ],
   "excluded": {
     "DELETE /api/v1/discord/link": "Discord",
-    "DELETE /api/v1/notifications/unsubscribe": "push",
     "GET /api/v1/admin/premium/purchases/:playerId": "payments",
     "GET /api/v1/discord/duels/:duelId/replay": "Discord",
     "GET /api/v1/discord/items/lookup": "Discord",
-    "GET /api/v1/discord/link": "Discord",
     "GET /api/v1/discord/links/unsynced": "Discord",
     "GET /api/v1/discord/mobs/lookup": "Discord",
     "GET /api/v1/discord/notifications/pending": "Discord",
@@ -258,12 +264,9 @@
     "GET /api/v1/discord/users/:discordUserId/skills": "Discord",
     "GET /api/v1/discord/users/:discordUserId/turns": "Discord",
     "GET /api/v1/discord/wiki/search": "Discord",
-    "GET /api/v1/notifications/status": "push",
-    "GET /api/v1/premium/purchases": "payments",
     "POST /api/v1/discord/duels": "Discord",
     "POST /api/v1/discord/duels/:duelId/message": "Discord",
     "POST /api/v1/discord/duels/:duelId/resolve": "Discord",
-    "POST /api/v1/discord/link": "Discord",
     "POST /api/v1/discord/link-codes": "Discord",
     "POST /api/v1/discord/links/:id/synced": "Discord",
     "POST /api/v1/discord/notifications/ack": "Discord",
@@ -276,9 +279,6 @@
     "POST /api/v1/discord/xp/adjustments": "Discord",
     "POST /api/v1/discord/xp/messages": "Discord",
     "POST /api/v1/discord/xp/role-sync": "Discord",
-    "POST /api/v1/notifications/subscribe": "push",
-    "POST /api/v1/premium/checkout": "payments",
-    "POST /api/v1/premium/confirm": "payments",
     "POST /api/v1/premium/webhook/stripe": "payments"
   },
   "guards": {
@@ -295,6 +295,9 @@
       "authenticate"
     ],
     "DELETE /api/v1/inventory/:id": [
+      "authenticate"
+    ],
+    "DELETE /api/v1/notifications/unsubscribe": [
       "authenticate"
     ],
     "DELETE /api/v1/templates/:id": [
@@ -417,6 +420,9 @@
     "GET /api/v1/crafting/recipes": [
       "authenticate"
     ],
+    "GET /api/v1/discord/link": [
+      "authenticate"
+    ],
     "GET /api/v1/events": [
       "authenticate"
     ],
@@ -523,6 +529,9 @@
     "GET /api/v1/leaderboard/categories": [],
     "GET /api/v1/leaderboard/crowns": [],
     "GET /api/v1/leaderboard/public-summary": [],
+    "GET /api/v1/notifications/status": [
+      "authenticate"
+    ],
     "GET /api/v1/player": [
       "authenticate"
     ],
@@ -536,6 +545,9 @@
       "authenticate"
     ],
     "GET /api/v1/player/skills": [
+      "authenticate"
+    ],
+    "GET /api/v1/premium/purchases": [
       "authenticate"
     ],
     "GET /api/v1/premium/status": [
@@ -817,6 +829,9 @@
       "authenticate",
       "requireActiveSeason"
     ],
+    "POST /api/v1/discord/link": [
+      "authenticate"
+    ],
     "POST /api/v1/equipment/equip": [
       "authenticate"
     ],
@@ -973,10 +988,19 @@
     "POST /api/v1/inventory/use": [
       "authenticate"
     ],
+    "POST /api/v1/notifications/subscribe": [
+      "authenticate"
+    ],
     "POST /api/v1/player/attributes": [
       "authenticate"
     ],
     "POST /api/v1/player/starter-weapon": [
+      "authenticate"
+    ],
+    "POST /api/v1/premium/checkout": [
+      "authenticate"
+    ],
+    "POST /api/v1/premium/confirm": [
       "authenticate"
     ],
     "POST /api/v1/pvp/challenge": [

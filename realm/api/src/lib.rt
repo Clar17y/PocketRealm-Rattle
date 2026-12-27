@@ -48,6 +48,14 @@ impl Refusal {
     }
 }
 
+/// A failed limit leaves a value for refinements. A failed type check does not.
+#[total]
+fn refinement(broken: bool, failed: bool) -> bool
+    ensures exact { result ≡ specs.refinement broken failed }
+{
+    !broken && failed
+}
+
 /// Who sent the request.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Sender {
@@ -56,6 +64,8 @@ pub enum Sender {
     /// The token is broken, too old or signed with another key.
     Unknown,
     Player,
+    /// The account has this role now. For its administrator's routes the original reads it from the database each
+    /// time, because the role in a token may have been taken away since. So never decide this by the token alone.
     Admin,
 }
 

@@ -215,6 +215,11 @@ class Story:
             return
         guilds = [self.chronicle(LEADERS[i]) for i in range(len(self.guilds))]
         require(self.same(self.path(RAIDS).read_bytes(), self.people(), guilds), "files as the original's tables")
+        if not self.counts["kit controls"] and "kit" in self.original.answer:
+            wrong = bytearray(self.path(RAIDS).read_bytes())
+            wrong[self.original.answer["kit"]] ^= 2
+            require(not self.same(wrong, self.people(), guilds), "a kit flag of three is refused")
+            self.counts["kit controls"] += 1
         self.counts["compared"] += 1
 
     def forms(self, actor, verb):
@@ -248,8 +253,9 @@ class Story:
         self.agree()
         if verb in VERBS and self.rng.random() < .15:
             run, tier = what.get("run", 0), what.get("tier", 0)
-            command = dict(launch=(0, actor, tier, 0), join=(1, actor, run, 0), start=(2, run, 1, 0), round=(3, run, 0, 0),
-                           sweep=(4, run, 0, 0), abandon=(5, run, 0, 0))[verb]
+            guild = self.seats[actor-1]["guild"]
+            command = dict(launch=(0, actor, tier, guild), join=(1, actor, run, guild), start=(2, run, 1, 0),
+                           round=(3, run, 0, 0), sweep=(4, run, 0, 0), abandon=(5, run, 0, 0))[verb]
             self.interrupt(before, was, command)
         return True
 
@@ -262,7 +268,7 @@ class Story:
         own = self.seats[actor-1]["guild"]
         v = self.view(guild or own or 1)
         if verb == "launch":
-            fields = dict(rev=self.view(own)["id"] if own else 0, tier=1, confirm=1)
+            fields = dict(rev=self.view(own)["id"] if own else 0, guild=own, tier=1, confirm=1)
         else:
             begun = v["status"] == RUNNING
             place = begun << 31 | v["wipes"] << 29 | v["room"] << 26 | (v["round"] if begun else 0) if v["id"] else 0
@@ -541,7 +547,7 @@ def run(app, campaigns=CAMPAIGNS):
         finally:
             original.proc.kill()
     seen = original.answer["counted"]
-    return dict(sorted(counts.items()), campaigns=len(campaigns), rounds=seen["rounds"], bonuses=seen["bonuses"])
+    return dict(sorted(counts.items()), campaigns=len(campaigns), rounds=seen["rounds"], bonuses=seen["bonuses"], keys=seen["keys"])
 
 
 if __name__ == "__main__":
