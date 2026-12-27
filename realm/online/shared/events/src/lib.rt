@@ -39,7 +39,7 @@ use rows::{Record, world_events::WorldEvent};
 /// worldEventService.ts:61,71. Expiry is settled by the scheduler, never by these reads.
 pub fn active(tx: &mut Tx<'_>, zone: Option<&str>) -> Work<Vec<Event>> {
     let select = rows::world_events::TABLE.select()
-        + " WHERE status='active' AND zone_id IS NOT DISTINCT FROM $1::text ORDER BY started_at DESC";
+        + " WHERE status='active' AND zone_id IS NOT DISTINCT FROM $1::text ORDER BY world_events.started_at DESC";
     let events = tx.ask(&select, &[&zone])?;
     let zone_name = match zone {
         Some(id) if events.len() > 0 => {
