@@ -3,6 +3,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "onlinefighters",
     deps = [
+        "//escape:escape",
         "//realm/json:json",
         "//realm/shares:shares",
         "//realm/rotations:rotations",
@@ -12,6 +13,7 @@ rattle_library(
         "//realm/online/shared/growth:onlinegrowth",
         "//realm/online/shared/gear:onlinegear",
         "//realm/online/shared/pools:onlinepools",
+        "//realm/online/shared/settle:onlinesettle",
         "//realm/online/shared/tax:onlinetax",
         "//realm/online/shared/bag:onlinebag",
         "//realm/online/works:onlineworks",
