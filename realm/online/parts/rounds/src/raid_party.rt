@@ -126,7 +126,6 @@ pub fn load(tx: &mut Tx<'_>, party: &[Member], foes: &[Foe], room: u32, first: b
     let mut names = Vec::new();
     let mut fighters = Vec::new();
     let mut supplies = Vec::new();
-    crate::raid_stats::install(tx)?;
     for m in party {
         let row = tx.ask("SELECT username FROM players WHERE id=$1::text", &[&m.player_id])?;
         names.push((m.player_id.clone(), rowbase::text(row.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?));

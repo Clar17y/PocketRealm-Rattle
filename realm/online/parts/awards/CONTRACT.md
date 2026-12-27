@@ -8,6 +8,8 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
 - `GET /quests` uses a read-only snapshot for a current board. A missing state or overdue reset starts
   the action again under the player lock. UTC midnight expires open dailies and resets the bonus and
   reroll allowance. Monday also replaces the weekly quest. Skipping several days issues one batch.
+  Daily assignments use rising millisecond timestamps in reverse display order. A new weekly
+  in the same reset has the earliest time. The batch fits before the next UTC midnight. Reads use descending time and bytewise ID.
 - `quests::open` selects the three dailies from the player's unlocks. Its level input is limited to
   1 through 100, preserving the reward bracket. Only the shuffle, prizes and optional prefix consume
   draws on an ordinary day. A weekly reset then draws one template and its prize.
@@ -23,7 +25,8 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
 - The achievements list and unclaimed count use the badge catalog and the 55 metrics from
   `onlineprogress`. Secret details stay hidden until unlocked. A claim must identify a known,
   unlocked and unclaimed badge. Its claim marker, points, turns and legendary item are atomic.
-  A title can be cleared or set to an unlocked badge with a title reward.
+  A nonempty title must be an unlocked badge with a title reward. An empty string and null
+  are stored and returned distinctly. A clear with no player fails with HTTP 500.
 - The shop checks the enabled item, balance, weekly and lifetime limits, and active buffs before
   applying an effect. Travel checks recovery, expedition and bag load. Rerolling a guild contract
   requires the locked guild and an officer or leader. Prestige purchases use achievement notifications.
@@ -32,46 +35,51 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
 
 ## Rankings and weekly crowns
 
-- Category boards use descending score and descending bytewise ID within the requested realm.
-  All 28 categories, including guilds, use the same definitions for display and snapshots.
-  Pages contain up to 25 entries and can center on the viewer. Only the viewer's own category
-  rank includes the private ID and admin flag. Lifetime collectors exclude bots and sort by total,
-  gold, silver, bronze and then username. The public summary shows up to three collectors and the
-  permanent realm's leaders for XP, kills, PvP rating and casino profit.
-- The host needs to call `onlineawards::weekly(now_ms)` each minute and submit the returned action
-  through the board. Only the trial drives it here. The window is Monday 00:00 through 00:01 UTC.
-  A single advisory slot serializes jobs. Permanent and active seasonal baselines go into
-  `rattle.week_scores`. The job creates this private table on first use and retains two weeks. A marker covers empty realms
-  and prevents another job from replacing the same baseline.
+- All 28 categories share their score definitions between display and snapshots. Category ranks
+  sort by score then bytewise ID, both descending. Collectors exclude bots and sort by total,
+  gold, silver and bronze descending, then username and player ID in ascending byte order.
+  Byte order can differ from locale order for mixed case or accents.
+- SQL ranks the requested board, counts it and selects at most 25 entries plus the viewer if
+  outside that page. Centered pages use the same bounds as the pure rule. Only the viewer's
+  own category rank contains the private ID and administrator flag. The public summary shows
+  up to three collectors and the permanent leaders for weekly XP, kills, PvP rating and casino profit.
+  Requests read current SQL data with no process cache and can be fresher than Redis. Refresh
+  timestamps use the request clock. An empty summary has a null timestamp.
+- Install `rattle.week_jobs` and `rattle.week_scores` from `trial/receipts.sql`. Once per minute
+  submit `weekly_tick(now_ms)` to the board. On success submit the actions from `weekly_pieces(&done)`
+  one at a time, continuing past failures. Deliver their live messages after commit. The trial drives
+  this sequence. Production scheduling belongs to the host.
+- Only ticks in the first two minutes of Monday UTC can register work. The first registration
+  fixes the permanent and active seasonal realms and all categories, including empty ones.
+  Later ticks in the same week can resume uncompleted pieces after a rollback or restart.
+  One advisory slot serializes writers. Each piece saves its current scores, crowns, badge
+  changes and completion count in one transaction. A completed piece keeps its original snapshot.
+  Each successful piece also deletes up to 20,000 scores older than the preceding Monday.
 - Weekly ranks require a matching baseline and a positive gain. Character and skill level boards
-  compare XP. For each non-guild category and realm the job scans the first 500 entries, removes
-  bots and awards at most five crowns at competition ranks one through three. Tied winners share
-  the rank. The job locks tentative winners, rechecks the set and retries if another player is needed.
-  Newly inserted crowns trigger group badge checks and one world message for the whole batch.
-- Rankings read current SQL data. They can reflect changes sooner than the original Redis cache.
-  Refresh timestamps use the request clock. An empty public summary has a null timestamp.
-  Collector names use bytewise comparison, which can differ from locale ordering for mixed case
-  or accented names. No weekly baseline means no weekly entries or payouts.
+  compare XP. The job scans the first 500 gains before removing bots and awards at most five
+  crowns at competition ranks one through three. Ties share the rank. Guilds receive no crowns.
+  The job locks tentative winners and requests a retry if a new winner appears while locking.
+  Only inserted crowns trigger group badge checks. The final piece writes a single world message
+  when the week earned any crowns. A lost COMMIT reply uses the ordinary receipt protocol.
 
 ## Checks
 
-The pure rules specify the exact bonus and the centered page start. The database adapter, HTTP
-mapping, clock dispatch and SQL are outside those proofs. Unit tests cover route ownership, clock
-boundaries, page limits, bonus arithmetic and reroll terms across level brackets.
-`trial/awards.py` checks progress, simultaneous claims and resets, multi-player balances, tied
-rankings, seasonal crown limits, duplicate jobs and three connection failures at COMMIT.
+The pure rules specify the exact bonus and centered page start. SQL, HTTP, recovery and clock
+dispatch lie outside those proofs. Unit tests exercise routes, clock boundaries, page limits and
+the minimum and maximum rewards generated at each level bracket.
+
+- `trial/awards.py` covers progress, concurrent claims and resets, balances, titles, seasonal ties,
+  duplicate jobs and three lost COMMIT cases on purchases.
+- `trial/awards_review.py` checks transfer size, tied collectors, partial failure, late recovery with
+  a lost COMMIT reply, two processes, cleanup and closed admission.
+- `trial/awards_scale.py` checks 28 scores, private and centered ranks, summary and weekly jobs
+  on 20,000 characters.
 
 ## Replay boundaries
 
-The recordings include other parts of the server. Keep these differences visible in comparisons.
-
-- In `overview`, rounds has no handler for the event list, so the expected event is absent
-  on the subsequent detail read. Neither request reads the rankings.
-- In `questing`, battle omits “Tough” from two initial monster names and the corresponding logs.
-  Two exploration results assign loot templates and quantities to new item IDs in a different
-  order. Four crafting responses return the same item IDs in a different inventory order.
-  Two Arena challenges return 500 and roll back, leaving their expected quest and badge rows
-  absent. The progress trial exercises the defender's two wins and damage separately.
-  It does not establish where the Arena transaction fails.
-- In `tavern`, the app waits for zone membership before delivering discovery chat. Two personal
-  badge events reach the same player first. Only message order differs.
+- The reference clock gives every newly generated quest the same timestamp. The three daily
+  assignments use successive milliseconds so their times differ from the frozen clock.
+- In `questing`, two exploration responses assign the loot templates and quantities to
+  different new item IDs. In `tavern`, personal badge events arrive before the earlier
+  zone discovery chat while the app resolves membership. These differences concern
+  inventory assignment and message delivery outside this part.

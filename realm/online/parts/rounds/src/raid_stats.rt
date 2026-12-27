@@ -7,20 +7,7 @@ use json::{Json, object};
 use onlineworks::{Fault, Tx, Work};
 use raidfight::Fighter;
 
-const INSTALL: i64 = 73_829_106;
-
-pub fn install(tx: &mut Tx<'_>) -> Work<()> {
-    let found = tx.ask("SELECT to_regclass('rattle.expedition_fights') IS NOT NULL", &[])?;
-    if rowbase::flag(found.get(0).ok_or(Fault::BadRow)?, 0)? == Some(true) { return Ok(()); }
-    tx.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[&INSTALL])?;
-    tx.ask("CREATE TABLE IF NOT EXISTS rattle.expedition_fights (
-        expedition_id text NOT NULL, player_id text NOT NULL, room integer NOT NULL,
-        expires_ms bigint NOT NULL, state jsonb NOT NULL, PRIMARY KEY (expedition_id, player_id))", &[])?;
-    Ok(())
-}
-
 pub fn clear(tx: &mut Tx<'_>, run: &str) -> Work<()> {
-    install(tx)?;
     tx.ask("DELETE FROM rattle.expedition_fights WHERE expedition_id=$1::text", &[&run])?;
     Ok(())
 }

@@ -9,7 +9,7 @@ mod rules;
 mod shop;
 mod weekly;
 
-pub use weekly::weekly;
+pub use weekly::{weekly, weekly_tick, weekly_pieces};
 
 use api::routes::{Method, Route};
 use api::{Input, Refusal};

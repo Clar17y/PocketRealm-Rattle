@@ -878,7 +878,8 @@ def admission(program):
 
 def startup(program):
     for table, column in [("rattle.receipts", "action"), ("rattle.attempts", "tries"), ("rattle.cooldowns", "until_ms"),
-                          ("rattle.room_fights", "state"), ("rattle.expedition_fights", "room"), ("turn_banks", "regen_progress")]:
+                          ("rattle.room_fights", "state"), ("rattle.expedition_fights", "room"),
+                          ("rattle.roulette_phase", "phase"), ("rattle.season_board", "place"), ("turn_banks", "regen_progress")]:
         sql(f"ALTER TABLE {table} RENAME COLUMN {column} TO trial_hidden;")
         try:
             env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0"}
@@ -1176,17 +1177,50 @@ def forgotten(program):
 
 
 def periodic(program):
-    """The production clock expires an event without a request from a player."""
+    """The production clock expires an event and settles a round without a request from a player."""
     sql("""INSERT INTO world_events(id, type, title, description, effect_type, effect_value, started_at, expires_at)
            VALUES ('clock', 'mob', 'Clock', 'Trial', 'damage_up', 0.1,
-                   now() - interval '2 minutes', now() - interval '1 minute');""")
+                   now() - interval '2 minutes', now() - interval '1 minute');
+           INSERT INTO roulette_rounds(id, started_at) VALUES ('clock', now() AT TIME ZONE 'UTC' - interval '61 seconds');""")
     try:
         with server(program, ONLINE_TRIAL=0):
             soon("SELECT status FROM world_events WHERE id='clock';", [["expired"]])
             assert sql("SELECT count(*) FROM chat_messages WHERE message='Event ended: Clock in the world';") == [["1"]]
+            soon("SELECT result BETWEEN 0 AND 36 AND resolved_at IS NOT NULL FROM roulette_rounds WHERE id='clock'", [["t"]])
+            round_state = "SELECT result, resolved_at FROM roulette_rounds WHERE id='clock'"
+            paid = sql(round_state)
+            time.sleep(1.2)
+            assert sql(round_state) == paid
     finally:
         sql("""DELETE FROM world_events WHERE id='clock';
+               DELETE FROM rattle.roulette_phase WHERE round_id='clock';
+               DELETE FROM roulette_rounds WHERE id='clock';
                DELETE FROM chat_messages WHERE message='Event ended: Clock in the world';""")
+
+
+def latency(program):
+    """One sample per final response, even across the minute boundary. Store the pattern, never the submitted ID."""
+    report = """SELECT method, route, sum(request_count), sum(success_count), sum(client_error_count), sum(server_error_count)
+                FROM api_latency_snapshots GROUP BY method, route ORDER BY method, route"""
+    expected = [["DELETE", "/api/v1/inventory/:id", "1", "0", "1", "0"],
+                ["GET", "/api/v1/inventory", "2", "1", "0", "1"]]
+    assert sql(report) == []
+    try:
+        with server(program, ONLINE_TRIAL=0) as s:
+            path = "/api/v1/inventory"
+            assert s.ask("DELETE", path + "/unmatched-item")[0] == 401
+            assert s.ask("GET", path, player(1))[0] == 200
+            sql("ALTER TABLE player_equipment RENAME COLUMN item_id TO trial_hidden")
+            try:
+                assert s.ask("GET", path, player(1))[0] == 500
+            finally:
+                sql("ALTER TABLE player_equipment RENAME COLUMN trial_hidden TO item_id")
+            end = time.monotonic() + 75
+            while time.monotonic() < end and sql(report) != expected:
+                time.sleep(1)
+            assert sql(report) == expected, sql(report)
+    finally:
+        sql("DELETE FROM api_latency_snapshots WHERE action='inventory.action'")
 
 
 def runs(program):
@@ -1317,7 +1351,7 @@ def lockout(program):
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
          empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session,
-         presence, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic)
+         presence, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
 
 def main() -> None:

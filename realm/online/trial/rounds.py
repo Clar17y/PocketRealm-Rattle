@@ -11,7 +11,7 @@ import sys
 import traceback
 
 from concurrent.futures import ThreadPoolExecutor
-from check import Proxy, Session, put, receipts, server, sql, token, turns, waits
+from check import Proxy, Session, put, receipts, server, soon, sql, token, turns, waits
 import rows
 
 
@@ -20,9 +20,7 @@ def events(_program):
     rows.load(names)
     player_id = sql("SELECT id FROM players ORDER BY id LIMIT 1;")[0][0]
     zone_id = sql("SELECT id FROM zones WHERE zone_type = 'wild' ORDER BY id LIMIT 1;")[0][0]
-    # Older trial databases predate the private cooldown table.
-    sql("""CREATE TABLE IF NOT EXISTS rattle.cooldowns(subject text PRIMARY KEY, until_ms bigint NOT NULL);
-        DELETE FROM rattle.cooldowns WHERE subject IN ('events:scheduler','events:boss');""")
+    sql("DELETE FROM rattle.cooldowns WHERE subject IN ('events:scheduler','events:boss')")
     # Point the player at a nonexistent encounter site so check_activity must clear it.
     sql(f"UPDATE players SET active_encounter_site_id = '00000000-0000-4000-8000-00000000dead' WHERE id = '{player_id}';")
     run = subprocess.run(["./bin/events_trial", player_id, zone_id], capture_output=True, text=True, timeout=60)
@@ -394,6 +392,20 @@ def snapshot(program):
     print("  room stats held across equipment change, plan refreshed, expired snapshot reloaded and abandonment cleaned up")
 
 
+def periodic(program):
+    # No player request drives these two transitions.
+    before_step("bossfall", "finish-wolf-1-resolve")
+    sql("UPDATE boss_encounters SET current_hp=1,max_hp=1000000,next_round_at=TIMESTAMP '2001-01-01'")
+    with server(program, ONLINE_TRIAL=0):
+        soon("SELECT count(*) FROM boss_encounters WHERE status='defeated' AND round_number=1", [["1"]])
+        assert sql("SELECT count(*) FROM chat_activities WHERE event_type='boss_defeat'") == [["2"]]
+    before_step("conquest", "clear-room-1")
+    sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01'")
+    with server(program, ONLINE_TRIAL=0):
+        soon("SELECT round_number,jsonb_array_length(round_summaries) FROM guild_expeditions", [["1", "1"]])
+    print("  production scheduler resolved boss and raid without player requests")
+
+
 def tick(kind):
     result = subprocess.run(["./bin/rounds_clock", kind], capture_output=True, text=True, timeout=35)
     assert result.returncode == 0, result.stderr
@@ -532,7 +544,7 @@ def boss_race(program):
 
 TESTS = {
     "events": events, "shop": shop, "expedition": expedition, "admin": admin, "round": round_view, "recover": recover,
-    "boss": boss_race, "fall": boss_fall, "raid": raid_race, "final": final_room, "snapshot": snapshot, "clocks": clocks,
+    "boss": boss_race, "fall": boss_fall, "raid": raid_race, "final": final_room, "snapshot": snapshot, "clocks": clocks, "periodic": periodic,
 }
 
 

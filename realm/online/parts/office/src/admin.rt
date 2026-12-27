@@ -3,7 +3,7 @@
 //! Admin premium grants, balance analytics, and API latency snapshots & reporting.
 
 use super::*;
-use rows::{Record, api_latency_snapshots};
+use rows::Record;
 use rows::api_latency_snapshots::ApiLatencySnapshot;
 use rows::premium_purchases::PremiumPurchase;
 use std::collections::BTreeMap;
@@ -246,6 +246,35 @@ impl Act for FlushLatency {
 }
 
 
+// One response per validated period. Never hold the process lock while querying the database.
+static BALANCES: Mutex<Option<BTreeMap<String, (u64, Done)>>> = Mutex::new(None);
+
+const LATENCY: &str = r#"
+WITH samples AS MATERIALIZED (
+    SELECT action, date_bin($3::bigint * interval '1 second', bucket_start, timestamp 'epoch') AS step,
+           request_count, client_error_count, server_error_count, avg_ms,
+           connected_players, active_connections, event_loop_lag_ms, memory_usage_mb,
+           CASE WHEN duration_histogram->'upperBoundsMs' = $4::text::jsonb->'upperBoundsMs'
+                AND jsonb_typeof(duration_histogram->'counts') = 'array'
+                AND duration_histogram->'counts'->10 IS NOT NULL AND duration_histogram->'counts'->11 IS NULL
+                AND NOT jsonb_path_exists(duration_histogram, '$.counts[*] ? (@.type() != "number" || @ < 0)')
+                THEN duration_histogram->'counts' END AS h
+    FROM api_latency_snapshots
+    WHERE bucket_start >= timestamp 'epoch' + $1::bigint * interval '1 ms'
+      AND ($2::text IS NULL OR action = $2::text)
+)
+SELECT action, (extract(epoch FROM step)*1000)::bigint,
+       sum(request_count), sum(client_error_count), sum(server_error_count), sum(avg_ms*request_count)::float8,
+       avg(connected_players)::float8, avg(active_connections)::float8, avg(event_loop_lag_ms)::float8, avg(memory_usage_mb)::float8,
+       coalesce(sum(trunc((h->>0)::numeric)),0)::bigint, coalesce(sum(trunc((h->>1)::numeric)),0)::bigint,
+       coalesce(sum(trunc((h->>2)::numeric)),0)::bigint, coalesce(sum(trunc((h->>3)::numeric)),0)::bigint,
+       coalesce(sum(trunc((h->>4)::numeric)),0)::bigint, coalesce(sum(trunc((h->>5)::numeric)),0)::bigint,
+       coalesce(sum(trunc((h->>6)::numeric)),0)::bigint, coalesce(sum(trunc((h->>7)::numeric)),0)::bigint,
+       coalesce(sum(trunc((h->>8)::numeric)),0)::bigint, coalesce(sum(trunc((h->>9)::numeric)),0)::bigint,
+       coalesce(sum(trunc((h->>10)::numeric)),0)::bigint
+FROM samples GROUP BY GROUPING SETS ((action,step),(action)) ORDER BY step,action COLLATE "C"
+"#;
+
 impl Office {
     pub(super) fn grant_premium(&self, tx: &mut Tx<'_>, input: &GrantPremium) -> Work<Done> {
         let sender = self.claims.as_ref().ok_or(Fault::BadRow)?;
@@ -340,6 +369,11 @@ impl Office {
     pub(super) fn analytics_balance(&self, tx: &mut Tx<'_>, period: &str) -> Work<Done> {
         let period_ms = pure::balance_period_ms(period).ok_or(Fault::BadRow)?;
         let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        if let Ok(cache) = BALANCES.lock() {
+            if let Some((when, answer)) = cache.as_ref().and_then(|entries| entries.get(period)) {
+                if tx.now >= *when && tx.now.saturating_sub(*when) < 600_000 { return Ok(answer.clone()); }
+            }
+        }
         let cutoff = now_ms.saturating_sub(period_ms);
         let day_ago = now_ms.saturating_sub(MS_PER_DAY);
 
@@ -648,7 +682,7 @@ impl Office {
             "deaths": deaths,
         };
 
-        Ok(json(200, &object! {
+        let answer = json(200, &object! {
             "period": period,
             "generatedAt": iso(tx.now),
             "activePlayers": active_players as f64,
@@ -661,89 +695,55 @@ impl Office {
             "xpEfficiency": xp_eff,
             "progressionVelocity": prog_vel,
             "zoneActivity": zone_act,
-        }))
+        });
+        if let Ok(mut cache) = BALANCES.lock() {
+            cache.get_or_insert_with(BTreeMap::new).insert(period.to_string(), (tx.now, answer.clone()));
+        }
+        Ok(answer)
     }
 
     pub(super) fn analytics_latency(&self, tx: &mut Tx<'_>, input: &LatencyQuery) -> Work<Done> {
         let (period_ms, bucket_secs) = pure::latency_period(&input.period).ok_or(Fault::BadRow)?;
         let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
         let since = now_ms.saturating_sub(period_ms);
-        let query = format!(
-            "{} WHERE bucket_start >= (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
-             + ($1::bigint % 86400000) * INTERVAL '1 ms') \
-             AND ($2::text IS NULL OR action = $2::text) \
-             ORDER BY bucket_start ASC, action ASC",
-            api_latency_snapshots::TABLE.select()
-        );
-        let rows = tx.ask(&query, &[&since, &input.action])?;
-        let mut snaps = Vec::with_capacity(rows.len());
+        let expected = histogram_json(&[0; 11]);
+        let rows = tx.ask(LATENCY, &[&since, &input.action, &bucket_secs, &expected])?;
+        let mut summaries = Vec::new();
+        let mut series = Vec::new();
         for row in &rows {
-            snaps.push(ApiLatencySnapshot::read(row)?);
-        }
-
-        // Build per-action summaries sorted by p95Ms DESC.
-        let mut by_action: BTreeMap<&str, Vec<&ApiLatencySnapshot>> = BTreeMap::new();
-        for snap in &snaps {
-            by_action.entry(snap.action.as_str()).or_default().push(snap);
-        }
-        let mut summaries: Vec<(u32, Json)> = Vec::with_capacity(by_action.len());
-        for (action, group) in &by_action {
-            let req_count: i64 = group.iter().map(|r| i64::from(r.request_count)).fold(0i64, i64::saturating_add);
-            let cli_err: i64 = group.iter().map(|r| i64::from(r.client_error_count)).fold(0i64, i64::saturating_add);
-            let srv_err: i64 = group.iter().map(|r| i64::from(r.server_error_count)).fold(0i64, i64::saturating_add);
-            let hist = merge_histograms(group);
-            let p50 = pure::estimate_percentile(&hist, 50);
-            let p90 = pure::estimate_percentile(&hist, 90);
+            let action = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            let step = rowbase::big(row, 1)?;
+            let count = rowbase::big(row, 2)?.ok_or(Fault::BadRow)?;
+            let client = rowbase::big(row, 3)?.ok_or(Fault::BadRow)?;
+            let server = rowbase::big(row, 4)?.ok_or(Fault::BadRow)?;
+            let duration = rowbase::real(row, 5)?.ok_or(Fault::BadRow)?;
+            let mut hist = [0u64; 11];
+            for (i, n) in hist.iter_mut().enumerate() {
+                *n = rowbase::big(row, i.saturating_add(10))?.ok_or(Fault::BadRow)?.max(0) as u64;
+            }
             let p95 = pure::estimate_percentile(&hist, 95);
-            let p99 = pure::estimate_percentile(&hist, 99);
-            summaries.push((p95, object! {
-                "action": *action,
-                "requestCount": req_count as f64,
-                "avgMs": weighted_mean(group, req_count),
-                "p50Ms": p50,
-                "p90Ms": p90,
-                "p95Ms": p95,
-                "p99Ms": p99,
-                "errorRate": error_rate(req_count, cli_err, srv_err),
-            }));
-        }
-        summaries.sort_by(|a, b| b.0.cmp(&a.0));
-        let actions: Vec<Json> = summaries.into_iter().map(|(_, j)| j).collect();
-
-        // Build series rows grouped by (bucketStartMs, action), ordered ascending.
-        let mut by_bucket: BTreeMap<(i64, &str), Vec<&ApiLatencySnapshot>> = BTreeMap::new();
-        for snap in &snaps {
-            let bstart = floor_bucket(snap.bucket_start, bucket_secs);
-            by_bucket.entry((bstart, snap.action.as_str())).or_default().push(snap);
-        }
-        let mut series = Vec::with_capacity(by_bucket.len());
-        for ((bstart, action), group) in &by_bucket {
-            let req_count: i64 = group.iter().map(|r| i64::from(r.request_count)).fold(0i64, i64::saturating_add);
-            let cli_err: i64 = group.iter().map(|r| i64::from(r.client_error_count)).fold(0i64, i64::saturating_add);
-            let srv_err: i64 = group.iter().map(|r| i64::from(r.server_error_count)).fold(0i64, i64::saturating_add);
-            let hist = merge_histograms(group);
-            let n = group.len() as f64;
-            let avg_i = |sum: f64| if n > 0.0 { round_to(sum / n, 2) } else { 0.0 };
-            let connected: f64 = group.iter().map(|r| f64::from(r.connected_players)).sum();
-            let active_conn: f64 = group.iter().map(|r| f64::from(r.active_connections)).sum();
-            let lag: f64 = group.iter().map(|r| r.event_loop_lag_ms).sum();
-            let mem: f64 = group.iter().map(|r| r.memory_usage_mb).sum();
-            series.push(object! {
-                "bucketStart": date(*bstart)?,
-                "action": *action,
-                "requestCount": req_count as f64,
-                "avgMs": weighted_mean(group, req_count),
+            let mut point = object! {
+                "action": action,
+                "requestCount": count as f64,
+                "avgMs": if count > 0 { round_to(duration / count as f64, 2) } else { 0.0 },
                 "p50Ms": pure::estimate_percentile(&hist, 50),
                 "p90Ms": pure::estimate_percentile(&hist, 90),
-                "p95Ms": pure::estimate_percentile(&hist, 95),
+                "p95Ms": p95,
                 "p99Ms": pure::estimate_percentile(&hist, 99),
-                "errorRate": error_rate(req_count, cli_err, srv_err),
-                "connectedPlayers": avg_i(connected),
-                "activeConnections": avg_i(active_conn),
-                "eventLoopLagMs": avg_i(lag),
-                "memoryUsageMb": avg_i(mem),
-            });
+                "errorRate": error_rate(count, client, server),
+            };
+            if let Some(ms) = step {
+                append(&mut point, "bucketStart", Json::Text(date(ms)?));
+                for (index, key) in [(6, "connectedPlayers"), (7, "activeConnections"), (8, "eventLoopLagMs"), (9, "memoryUsageMb")] {
+                    append(&mut point, key, Json::Number(round_to(rowbase::real(row, index)?.ok_or(Fault::BadRow)?, 2)));
+                }
+                series.push(point);
+            } else {
+                summaries.push((p95, point));
+            }
         }
+        summaries.sort_by(|a, b| b.0.cmp(&a.0));
+        let actions = summaries.into_iter().map(|(_, point)| point).collect();
 
         Ok(json(200, &object! {
             "period": input.period.as_str(),

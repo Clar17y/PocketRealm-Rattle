@@ -51,6 +51,13 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
         base.ask("CREATE TABLE IF NOT EXISTS rattle.expedition_fights (expedition_id text NOT NULL, player_id text NOT NULL, \
             room integer NOT NULL, expires_ms bigint NOT NULL, state jsonb NOT NULL, PRIMARY KEY (expedition_id, player_id))", &[])
             .map_err(|_| "Cannot prepare expedition fights.")?;
+        base.ask("CREATE TABLE IF NOT EXISTS rattle.roulette_phase (singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), \
+            round_id text NOT NULL, phase text NOT NULL)", &[]).map_err(|_| "Cannot prepare roulette phases.")?;
+        // Replay truncates only public tables. Its private fixture cannot reference seasons across that boundary.
+        base.ask("CREATE TABLE IF NOT EXISTS rattle.season_board (season_id text NOT NULL, \
+            category text NOT NULL, place bigint NOT NULL, player_id text NOT NULL, account_id text NOT NULL, username text NOT NULL, \
+            score bigint NOT NULL, PRIMARY KEY (season_id, player_id, category), UNIQUE (season_id, category, place))", &[])
+            .map_err(|_| "Cannot prepare season standings.")?;
     }
     base.ask("SELECT subject, until_ms, tries FROM rattle.attempts LIMIT 0", &[])
         .map_err(|_| "Check rattle.attempts. Apply trial/receipts.sql.")?;
@@ -62,6 +69,11 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
     base.ask("EXPLAIN INSERT INTO rattle.expedition_fights (expedition_id, player_id, room, expires_ms, state) \
         VALUES ('', '', 0, 0, '{}'::jsonb) ON CONFLICT (expedition_id, player_id) DO NOTHING", &[])
         .map_err(|_| "Check rattle.expedition_fights. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.roulette_phase (round_id, phase) VALUES ('', '') ON CONFLICT (singleton) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.roulette_phase. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.season_board (season_id, category, place, player_id, account_id, username, score) \
+        VALUES ('', '', 1, '', '', '', 0) ON CONFLICT (season_id, player_id, category) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.season_board. Apply trial/receipts.sql.")?;
     base.ask("EXPLAIN INSERT INTO rattle.receipts(action) VALUES (gen_random_uuid()) \
         ON CONFLICT(action) DO NOTHING RETURNING action, made", &[]).map_err(|_| receipts)?;
     let differences = rows::check(&mut base).map_err(|_| "Cannot check the game tables.")?;
@@ -122,13 +134,14 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
         visits: Default::default(), visitor: None,
     };
+    let production = only.is_none() && !trial;
     let _timer = if only.is_none() {
         let mut slots = schedule::Schedule::default();
         let (publish, bell) = (publish.clone(), bell.clone());
         Some(board.periodic(clock.clone(), move |board, now| {
             slots.tick(board, now, |slot| {
                 // The contention trials count their own writes and deliberately cut connections at COMMIT.
-                if !trial { schedule::periodic(board, &publish, &bell, slot, seed); }
+                if production { schedule::periodic(board, &publish, &bell, slot, now, seed); }
             });
         }))
     } else { None };
@@ -168,7 +181,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     continue;
                 };
                 let matched = game.find(&request);
-                let trace = Trace::new(id, request.method, matched.as_ref().map(|(route, _)| *route));
+                let trace = Trace::new(id, request.method, matched.as_ref().map(|(route, _)| *route), production.then_some(since));
                 let route = game.route(&request, matched, &trace, clock(), &mut door, ticket);
                 (ticket, since, trace, route)
             } else { break };
@@ -239,7 +252,6 @@ fn full() -> Failure { Failure::new(Why::Busy, "full", "") }
 fn late() -> Failure { Failure::new(Why::Busy, "late", "") }
 
 fn tell(bell: &Bell, ticket: Ticket, result: Result<Done, Failure>, trace: Trace, publish: &mpsc::Sender<Vec<onlineworks::Live>>) {
-    if let Err(failure) = &result { trace.failed(failure); }
     let id = trace.id.clone();
     match result {
         Ok(done) => {
@@ -248,13 +260,17 @@ fn tell(bell: &Bell, ticket: Ticket, result: Result<Done, Failure>, trace: Trace
             done.deliver(|response| bell.answer(ticket, answer(response, id, None)), |event| batch.push(event));
             messages::send(publish, bell, batch);
         }
-        Err(Failure { why: Why::Busy, .. }) => bell.answer(ticket, busy(id)),
         Err(failure) => {
-            let why = match failure.why {
-                Why::Unknown => api::refusal(500, "RESULT_UNKNOWN", "The result is unknown"),
-                _ => entry::internal(),
+            let response = match failure.why {
+                Why::Busy => busy(id),
+                Why::Unknown => {
+                    let why = api::refusal(500, "RESULT_UNKNOWN", "The result is unknown");
+                    answer(onlineparts::refused(&why, &id), id, None)
+                }
+                Why::Broken => answer(onlineparts::refused(&entry::internal(), &id), id, None),
             };
-            bell.answer(ticket, answer(onlineparts::refused(&why, &id), id, None));
+            trace.answered(response.status, &response.body, Some(&failure));
+            bell.answer(ticket, response);
         }
     }
 }

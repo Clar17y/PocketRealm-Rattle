@@ -32,6 +32,7 @@ separately. A password request goes to the preparation queue first and returns t
 as every other write. Socket actions also use the board. Send a committed event to a room, an
 individual socket or a session revocation target through `Done.live`.
 
-Apply the original migrations and [private receipts, counters, cooldowns and room fights](trial/receipts.sql) before starting the server.
+Apply the original migrations and [private tables](trial/receipts.sql) before starting the server.
+For an existing installation, add any missing tables, including `rattle.roulette_phase` and `rattle.season_board`.
 The comparison program accepts only the disposable database. The prototype spend endpoint requires that
 database and `ONLINE_TRIAL=1`. It exists for the contention and recovery trials.
