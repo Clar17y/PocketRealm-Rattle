@@ -96,7 +96,10 @@ impl Board {
         keys.dedup();
         let mut waiting = self.waiting.lock().unwrap();
         if !waiting.open || waiting.jobs.len() >= self.settings.places
-            || own.iter().any(|key| waiting.keys.iter().filter(|keys| keys.contains(key)).count() >= most) { return Err(Full); }
+            || (most < self.settings.places &&
+                own.iter().any(|key| waiting.keys.iter().filter(|keys| keys.contains(key)).take(most).count() >= most)) {
+            return Err(Full);
+        }
         waiting.keys.push(keys.clone());
         waiting.jobs.push_back(Job { act, keys, since, tell: Box::new(tell) });
         drop(waiting);
@@ -141,10 +144,20 @@ impl Board {
         let mut waiting = self.waiting.lock().unwrap();
         // Resumed requests can be older than jobs ahead of them.
         let now = Instant::now();
-        while let Some(i) = waiting.jobs.iter().position(|job| now.saturating_duration_since(job.since) >= self.settings.patience) {
-            waiting.keys.remove(i);
-            late.extend(waiting.jobs.remove(i));
-        }
+        let Waiting { jobs, keys, .. } = &mut *waiting;
+        let expired = |job: &Job| now.saturating_duration_since(job.since) >= self.settings.patience;
+        if !jobs.iter().any(expired) { return; }
+        // Rotate the jobs once while compacting the matching keys in place.
+        keys.retain(|_| {
+            let Some(job) = jobs.pop_front() else { return false };
+            if expired(&job) {
+                late.push(job);
+                false
+            } else {
+                jobs.push_back(job);
+                true
+            }
+        });
         drop(waiting);
         // Somebody may have waited only for one of these.
         if !late.is_empty() { self.news.notify_one(); }

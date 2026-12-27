@@ -166,6 +166,59 @@ pub(super) fn wheel_roster(db: &mut Base, roots: &[Root], base_players: &[String
     Ok(out)
 }
 
+// Players and banks are already locked. A returned peak is the only reason to check a badge.
+// Preserve first winning wager order and the catalogue order within a player's messages.
+const CREDIT: &str = "
+WITH winners AS MATERIALIZED (
+    SELECT id,amount,seq FROM jsonb_to_recordset($1::text::jsonb) AS w(id text,amount bigint,seq integer)
+), paid AS (
+    UPDATE players p SET gold=least(2147483647,p.gold::bigint+w.amount)::integer
+    FROM winners w WHERE p.id=w.id RETURNING p.id,p.gold
+), peaks AS (
+    INSERT INTO player_stats AS s(player_id,peak_gold_held,updated_at)
+    SELECT id,gold,TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms' FROM paid
+    ON CONFLICT(player_id) DO UPDATE SET peak_gold_held=excluded.peak_gold_held
+    WHERE s.peak_gold_held<excluded.peak_gold_held RETURNING player_id,peak_gold_held
+), definitions AS (
+    SELECT id,threshold,seq FROM jsonb_to_recordset($3::text::jsonb) AS d(id text,threshold integer,seq integer)
+), unlocked AS (
+    INSERT INTO player_achievements(player_id,achievement_id,unlocked_at)
+    SELECT p.player_id,d.id,TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms'
+    FROM peaks p JOIN definitions d ON p.peak_gold_held>=d.threshold
+    ON CONFLICT(player_id,achievement_id) DO NOTHING RETURNING player_id,achievement_id
+)
+SELECT u.player_id,d.seq FROM unlocked u JOIN definitions d ON d.id=u.achievement_id
+JOIN winners w ON w.id=u.player_id ORDER BY w.seq,d.seq";
+
+fn credit(tx: &mut Tx<'_>, order: &[String], amounts: &BTreeMap<String, i64>, now: i64, live: &mut Vec<Live>) -> Work<()> {
+    let mut winners = Vec::with_capacity(order.len());
+    for (i, id) in order.iter().enumerate() {
+        let amount = amounts.get(id).ok_or(Fault::BadRow)?;
+        winners.push(object! { "id": id.as_str(), "amount": amount.to_string(), "seq": i as f64 });
+    }
+    let metric = onlineprogress::stat_metric("peakGoldHeld").ok_or(Fault::BadRow)?;
+    let mut defs = Vec::new();
+    for i in 0..badges::COUNT {
+        let Some(d) = badges::definition(i) else { continue };
+        if d.metric == metric {
+            defs.push(object! { "id": d.id, "threshold": f64::from(d.threshold), "seq": f64::from(i) });
+        }
+    }
+    let rows = tx.ask(CREDIT, &[&encode(&Json::List(winners)), &now, &encode(&Json::List(defs))])?;
+    let mut grants: Vec<(String, Vec<onlineprogress::Achievement>)> = Vec::new();
+    for row in &rows {
+        let player = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let index = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+        let d = badges::definition(u32::try_from(index).map_err(|_| Fault::BadRow)?).ok_or(Fault::BadRow)?;
+        if grants.last().map(|pair| &pair.0) != Some(&player) { grants.push((player, Vec::new())); }
+        let (_, items) = grants.last_mut().ok_or(Fault::BadRow)?;
+        items.push(onlineprogress::Achievement {
+            id: d.id.to_string(), title: d.title.to_string(), category: d.category.to_string(),
+        });
+    }
+    onlineprogress::announce(tx, &grants, live)
+}
+
 /// Settle an expired unresolved roulette round once under lock.
 /// Called by both HTTP handlers and the periodic clock thread.
 fn settle_round(tx: &mut Tx<'_>, round: &RouletteRound, live: &mut Vec<Live>) -> Work<i32> {
@@ -242,20 +295,6 @@ fn settle_round(tx: &mut Tx<'_>, round: &RouletteRound, live: &mut Vec<Live>) ->
         WHERE b.round_id=$1::text AND b.id=paid.id", &[&round.id, &encode(&Json::List(payouts))])?;
     if saved.rows_affected() != u64::try_from(bet_rows.len()).ok() { return Err(Fault::Replan); }
 
-    let mut new_gold_by_winner: Vec<(String, i32)> = Vec::new();
-    for pid in &winner_order {
-        let total = winner_totals.get(pid).copied().unwrap_or(0);
-        if total <= 0 { continue; }
-        let rows = tx.ask(
-            "UPDATE players SET gold = least(2147483647, gold::bigint + $2::bigint)::integer \
-             WHERE id = $1::text RETURNING gold",
-            &[pid, &total],
-        )?;
-        if let Some(gold) = rows.get(0).and_then(|r| r.get_i32(0).ok().flatten()) {
-            new_gold_by_winner.push((pid.clone(), gold));
-        }
-    }
-
     live.push(Live {
         to: Target::Room("chat:casino".to_string()),
         event: "casino:result".to_string(),
@@ -266,8 +305,8 @@ fn settle_round(tx: &mut Tx<'_>, round: &RouletteRound, live: &mut Vec<Live>) ->
         }),
     });
 
-    for (pid, gold) in new_gold_by_winner {
-        update_peak_gold(tx, &pid, gold, live)?;
+    if !winner_order.is_empty() {
+        credit(tx, &winner_order, &winner_totals, now_ms, live)?;
     }
 
     Ok(spin_i32)

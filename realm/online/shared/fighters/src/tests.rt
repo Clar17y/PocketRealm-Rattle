@@ -54,4 +54,6 @@ fn a_plan_brings_its_own_actions() {
     let actions = wire::usable(&["cleave".to_string()], &plan).unwrap();
     assert!(["defend", "cleave", "power_strike", "fire_bolt"].iter().all(|id| actions.get(id).is_some()));
     assert!(actions.get("meteor_strike").is_none());
+    let other = wire::usable(&[], &[]).unwrap();
+    assert!(other.get("defend").is_some() && other.get("cleave").is_none() && other.get("power_strike").is_none());
 }

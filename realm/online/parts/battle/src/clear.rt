@@ -61,7 +61,6 @@ fn track(tx: &mut Tx<'_>, player: &str, killed: &[Option<String>]) -> Work<Vec<J
     if killed.is_empty() { return Ok(Vec::new()); }
     let mut meta = Metadata::default();
     let mut result = track(tx, player, "kill_count", killed.len() as u32, &meta)?;
-    result.extend(track(tx, player, "kill_family", killed.len() as u32, &meta)?);
     let mut counts = Vec::<(&str, u32)>::new();
     for prefix in killed.iter().flatten() {
         if let Some((_, n)) = counts.iter_mut().find(|(key, _)| *key == prefix.as_str()) { *n = n.saturating_add(1); }

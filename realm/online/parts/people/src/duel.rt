@@ -8,11 +8,6 @@ use onlinesettle::Dues;
 use onlineworks::{Done, Fault, Tx, Work};
 use rows::{Record, friend_mails, pvp_matches, pvp_ratings::PvpRating, pvp_scout_logs};
 
-fn debit(tx: &mut Tx<'_>, player: &str, amount: u32, req: &str) -> Work<Option<Done>> {
-    if amount == 0 { return Err(Fault::BadRow); }
-    Ok(onlineturns::checked_change(tx, player, amount, false)?.err().map(|r| refused(&r, req)))
-}
-
 struct Player {
     name: String,
     level: u32,
@@ -83,16 +78,16 @@ pub fn spar(tx: &mut Tx<'_>, actor: &str, name: &str, id: &str, req: &str) -> Wo
     }
     let other = player(tx, &target)?.ok_or(Fault::BadRow)?;
     if !tx.players.contains(&target) { return Err(Fault::Replan); }
-    if let Some(stop) = debit(tx, actor, pvp::SPAR, req)? { return Ok(stop); }
+    if let Err(r) = onlinepools::debit(tx, actor, pvp::SPAR)? { return Ok(refused(&r, req)); }
     let bout = Bout::prepare(tx, actor, &target, name, &other.name, hp.current)?;
     let (fight, combat, winner) = bout.play(tx, true)?;
     let [left, right] = fight.hp;
     let body = if fight.outcome == pvp::WIN {
         format!("{name} beat you in a friendly spar! They ended on {left} HP.")
     } else { format!("{name} lost to you in a friendly spar! You showed them who's boss.") };
+    let (sender_id, recipient_id) = crate::friends::accounts(tx, actor, &target)?.ok_or(Fault::BadRow)?;
     friend_mails::FriendMail {
-        sender_id: onlinenews::player_account(tx, actor)?.ok_or(Fault::BadRow)?,
-        recipient_id: onlinenews::player_account(tx, &target)?.ok_or(Fault::BadRow)?,
+        sender_id, recipient_id,
         subject: "Friendly Spar Result".into(), body: onlinenews::sanitize_user_text(&body), is_system: true, ..Default::default()
     }.create(tx, &[friend_mails::IS_SYSTEM])?;
     Ok(json(200, &object! {
@@ -115,11 +110,14 @@ fn power(tx: &mut Tx<'_>, player: &str) -> Work<f64> {
 }
 
 fn scout(tx: &mut Tx<'_>, actor: &str, target: &str, level: u32, req: &str) -> Work<Done> {
-    if let Some(stop) = debit(tx, actor, pvp::SCOUT, req)? { return Ok(stop); }
-    let gear = tx.ask("SELECT t.weight_class FROM player_equipment e JOIN items i ON e.item_id=i.id
-        JOIN item_templates t ON t.id=i.template_id WHERE e.player_id=$1 AND e.slot='chest'", &[&target])?;
-    let armor = match gear.get(0) { Some(row) => rowbase::text(row, 0)?, None => None };
-    let style = fighters::main_hand(tx, target)?;
+    if let Err(r) = onlinepools::debit(tx, actor, pvp::SCOUT)? { return Ok(refused(&r, req)); }
+    let gear = tx.ask("SELECT max(t.weight_class) FILTER (WHERE e.slot='chest'),
+        max(t.required_skill) FILTER (WHERE e.slot='main_hand' AND t.required_skill IN ('melee','ranged','magic'))
+        FROM player_equipment e JOIN items i ON e.item_id=i.id JOIN item_templates t ON t.id=i.template_id
+        WHERE e.player_id=$1::text AND e.slot IN ('chest','main_hand')", &[&target])?;
+    let row = gear.get(0).ok_or(Fault::BadRow)?;
+    let armor = rowbase::text(row, 0)?;
+    let style = rowbase::text(row, 1)?;
     let template = fighters::active_template(tx, target)?;
     let plan: Vec<_> = template.iter().map(|s| rotations::plain(rotations::lookup(&s.action_id))).collect();
     let [offensive, defensive, supportive] = pvp::breakdown(&plan);
@@ -209,7 +207,7 @@ fn attempt(tx: &mut Tx<'_>, actor: &str, name: &str, scout_only: bool, target: &
         return Ok(keep(err_done(req, 409, "OUT_OF_BRACKET", "Target moved outside your rating bracket")));
     }
     let price = pvp::price(revenge);
-    if let Some(stop) = debit(tx, actor, price, req)? { return Ok(keep(stop)); }
+    if let Err(r) = onlinepools::debit(tx, actor, price)? { return Ok(keep(refused(&r, req))); }
     challenge(tx, &bout, &a, &b, me.admin, &other, revenge)
 }
 

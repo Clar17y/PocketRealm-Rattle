@@ -77,10 +77,10 @@ impl Request {
         let (guild, cooldowns) = guild::read(tx, id)?;
         let events = zone_events(tx, current.as_deref())?;
         let combat = object! { "templates": list(tx.ask(COMBAT, &[&id])?)? };
+        let buffs = onlinebag::updates(tx, id, &[onlinebag::Field::Buffs])?;
         Ok(json(200, &object! {
             "turns": turns, "player": player, "skills": skills, "zones": map, "inventory": inventory, "equipment": equipment,
-            "hp": hp, "resources": resources, "skillPoints": talents,
-            "buffs": onlinebag::updates(tx, id, &[onlinebag::Field::Buffs])?, "expeditionCooldowns": cooldowns,
+            "hp": hp, "resources": resources, "skillPoints": talents, "buffs": buffs, "expeditionCooldowns": cooldowns,
             "zoneEvents": events, "crafting": crafting, "templates": combat, "guild": guild
         }))
     }
