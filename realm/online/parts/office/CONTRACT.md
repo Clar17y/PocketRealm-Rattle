@@ -115,13 +115,17 @@ gauges and histogram buckets in SQL by action and by time step. Large scans stil
 deadline, and the result must fit the driver limit of 100,000 grouped rows.
 
 `record_latency` takes a method, route pattern,
-status and elapsed milliseconds for an eligible request. `flush_latency(now)` returns a worker action
+status and elapsed milliseconds for an eligible request. `flush_latency(now, sessions, players, memory_mb)` returns a worker action
 for a nonempty minute. A shared slot serializes flushes. The first snapshot stores exact sample
 percentiles. Further batches for the same minute, action, method and route add to that snapshot.
 Both merged snapshots and reports estimate percentiles from the combined histogram and weight
 means by request count. Replay supplies snapshots. It cannot measure wall time, demonstrate
-a live app callback, or establish the accuracy of process metrics. New snapshots use zero for
-connection counts, event loop lag and memory until the host supplies those measurements.
+a live app callback, or establish the accuracy of process metrics. Each flush samples signed-in sockets and distinct players together.
+Memory is process RSS in MiB rounded to hundredths (Linux x86-64 statm, zero if unavailable),
+in place of the original JavaScript heap measurement. There is no JavaScript event loop so lag stays zero.
+Repeated flushes retain the peak of each gauge.
+
+GET /admin/premium/purchases/:playerId is outside the server with payments. No website page calls it.
 
 ## Comparison limits
 

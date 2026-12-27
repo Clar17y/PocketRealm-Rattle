@@ -10,7 +10,7 @@ impl Hero {
 
     pub(super) fn admin(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let player = &self.player;
-        let (details, mut reply) = match &self.action {
+        let (details, reply) = match &self.action {
             Action::SetSkills(names, level, multiple) => {
                 if *level > 100 { return Err(Fault::BadRow); }
                 let xp = progression::threshold(*level);
@@ -37,8 +37,10 @@ impl Hero {
                 let mut details = object! { "action": action, "level": *level };
                 append(&mut details, key, value.clone());
                 let updates = updates(tx, player, &[Field::Skills, Field::Resources])?;
-                let mut response = object! { "level": *level, "stateUpdates": updates };
+                let mut response = object! { "success": true };
                 append(&mut response, key, value);
+                append(&mut response, "level", (*level).into());
+                append(&mut response, "stateUpdates", updates);
                 (details, response)
             }
             Action::SetAttributes(balance, attributes) => {
@@ -68,7 +70,7 @@ impl Hero {
                     WHERE id=$1::text", &[player, &data, &p.attribute_points])?;
                 let mut updates = updates(tx, player, &[Field::Hp, Field::Resources])?;
                 append(&mut updates, "characterProgression", profile::progression(&p, false));
-                (audit, object! { "attributes": merged, "attributePoints": p.attribute_points as f64, "stateUpdates": updates })
+                (audit, object! { "success": true, "attributes": merged, "attributePoints": p.attribute_points as f64, "stateUpdates": updates })
             }
             Action::Level(_) | Action::Xp(_) => {
                 let mut p = growth::progression(tx, player)?.ok_or(Fault::BadRow)?;
@@ -92,16 +94,15 @@ impl Hero {
                 let updates = object! { "characterProgression": profile::progression(&p, false) };
                 if let Action::Xp(amount) = self.action {
                     (object! { "action": "grant_xp", "amount": amount, "newLevel": level, "levelUps": gained as f64 },
-                        object! { "characterXp": xp as f64, "characterLevel": level, "levelUps": gained as f64, "stateUpdates": updates })
+                        object! { "success": true, "characterXp": xp as f64, "characterLevel": level, "levelUps": gained as f64, "stateUpdates": updates })
                 } else {
                     (object! { "action": "set_level", "level": level },
-                        object! { "level": level, "characterXp": xp as f64, "stateUpdates": updates })
+                        object! { "success": true, "level": level, "characterXp": xp as f64, "stateUpdates": updates })
                 }
             }
             _ => return Err(Fault::BadRow),
         };
         log(tx, player, "admin_action", 0, &details)?;
-        append(&mut reply, "success", true.into());
         Ok(json(200, &reply))
     }
 }
