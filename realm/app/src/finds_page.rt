@@ -257,7 +257,7 @@ pub fn whereabouts(g: &Game, p: &Place, now: u64) -> Outcome<String> {
     Ok(format!("{}/{}", List::Places(p.resource.skill, Some(p.resource.zone)).address(), before / journeys::ROWS as u32 + 1))
 }
 
-fn place_card(out: &mut String, g: &Game, v: &View, p: &Place, full: bool, asked: Option<u32>) -> Outcome<()> {
+fn place_card(out: &mut String, g: &Game, v: &View, p: &Place, full: bool, asked: Option<u32>, now: u64) -> Outcome<()> {
     let r = &p.resource;
     let here = r.zone == world::zone(g);
     let marks: Marks = g.events.here(r.zone)?;
@@ -275,7 +275,7 @@ fn place_card(out: &mut String, g: &Game, v: &View, p: &Place, full: bool, asked
         let _ = write!(out, r#"<a href="/map#place-{}">Travel to {}</a></article>"#, r.zone, atlas::name(r.zone));
         return Ok(());
     }
-    if let Some(why) = page::withheld(g, v, r, unit, full) {
+    if let Some(why) = page::withheld(g, v, r, unit, full, now) {
         out.push_str(&why);
         out.push_str("</article>");
         return Ok(());
@@ -313,8 +313,9 @@ pub fn gathering(out: &mut String, g: &Game, v: &View, path: &str, now: u64, ful
     page::scene(out, world::zone(g), page::here(g), "Gathering", true);
     let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/explore">Explore</a><a href="/skills">Skills ›</a></div>
 <h2><img alt="" src="/{}.webp">{} level {} · Places · {}</h2>
-<p>{} turns available. Each action costs {} turns unless a world event changes it.</p>"#, page::here(g), icon, name,
-        field::level(g.field.skills[skill as usize].xp), rows.len(), amount(v.turns), g.guild.boon().price(30));
+<p>{} turns available.</p>"#, page::here(g), icon, name,
+        field::level(g.field.skills[skill as usize].xp), rows.len(), amount(v.turns));
+    event_page::gather_prices(out, &g.guild.boon());
     filter(out, "Skill", &[0, 1, 2].map(|s| (List::Places(s, zone), page::skill(s).1)), list);
     let zones = offers(rows.iter().map(|p| p.resource.zone), zone, atlas::name);
     filter(out, "Zone", &zones.iter().map(|o| (List::Places(skill, o.0), o.1)).collect::<Vec<_>>(), list);
@@ -322,7 +323,7 @@ pub fn gathering(out: &mut String, g: &Game, v: &View, path: &str, now: u64, ful
     if shown.is_empty() { out.push_str("<p>No resource nodes match these filters.</p>"); }
     for p in shown {
         let own = match draft { Some(estimates::Draft::Gather(forest, id, turns)) if (forest, id) == (p.forest, p.id) => Some(turns), _ => None };
-        place_card(out, g, v, p, full, own)?;
+        place_card(out, g, v, p, full, own, now)?;
     }
     pager(out, &list.address(), page, pages);
     out.push_str("</section>");

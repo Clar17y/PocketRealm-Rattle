@@ -367,7 +367,7 @@ def review_form(port, order, name=None):
     check("listed identity", prefix+selected in read("/forge").links, True)
     page = read(selected)
     path = prefix+order.path
-    expected = {k: str(v) for k, v in body.items()}
+    expected = named.priced(body)
     forms = [[(a["name"], a["value"]) for a in controls] for action, controls in page.forms if action == path]
     check("one matching confirmation", forms.count(list(expected.items())), 1)
     check("price", f'<b>{order.result["cost"]:,} turns</b>' in page.html, True)

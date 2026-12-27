@@ -59,6 +59,16 @@ pub fn active(out: &mut String, marks: &Marks, past: bool) {
     }
 }
 
+/// A spending limit buys whole actions. The single price is not a batch rate.
+pub fn gather_prices(out: &mut String, boon: &Boon) {
+    if boon.tax == 0 {
+        out.push_str("<p>Each action costs 30 turns unless a world event changes it.</p>");
+    } else {
+        let _ = write!(out, "<p>Guild tax {}% · Without event changes, {} turns for one action or {} turns for 3. Tax is rounded up once on the combined cost.</p>",
+            boon.tax, boon.price(30), boon.price(90));
+    }
+}
+
 /// The turns for one gathering action with guild tax, and what the events do to it.
 pub fn gathering(marks: &Marks, item: u32, boon: &Boon) -> (u32, String) {
     let one: MaybeNan<f64> = MaybeNan::new(1.0);
@@ -66,6 +76,9 @@ pub fn gathering(marks: &Marks, item: u32, boon: &Boon) -> (u32, String) {
     let percent = |x: MaybeNan<f64>| -> u32 { FloatCast::cast((x - one) * MaybeNan::new(100.0) + MaybeNan::new(0.5)) };
     let cost = boon.price(marks.price(item));
     let hint = if factor > one { format!(" · Yield (+{}% event)", percent(factor)) }
+        else if factor < one && boon.tax != 0 {
+            format!(" · {} turns for one action or {} for 3 (+{}% turn cost)", cost, boon.price(3 * marks.price(item)), percent(one / factor))
+        }
         else if factor < one { format!(" · {} turns per action (+{}% turn cost)", cost, percent(one / factor)) }
         else { String::new() };
     (cost, hint)
@@ -228,7 +241,7 @@ mod tests {
         assert_eq!(gathering(&poor, 0, &Boon::NONE), (40, " · 40 turns per action (+33% turn cost)".to_string()));
         // Guild tax comes on top of what the event makes of the cost.
         let taxed = Boon { tax:10, ..Boon::NONE };
-        assert_eq!(gathering(&poor, 0, &taxed), (45, " · 45 turns per action (+33% turn cost)".to_string()));
+        assert_eq!(gathering(&poor, 0, &taxed), (45, " · 45 turns for one action or 134 for 3 (+33% turn cost)".to_string()));
         assert!(triggered(0).contains("<b>Bountiful Harvest</b>"));
     }
 }

@@ -8,7 +8,6 @@ import re
 import sys
 from threading import Barrier
 
-from chat_records import CHAT
 from compare import canonical, instance, request
 from controlled import controlled
 import event_restart as events
@@ -264,9 +263,10 @@ def interruption(app, counts, digest):
             page = a.page(a.request(EXPLORE, form)).html
             require("You triggered a world event" in page and "Prospecting for" in page, "focused find")
         after = {p.name: row[2] for p, row in party.saves(save).items()}
-    require({p for p in after if folder.get(p) != after[p]} == {events.EVENTS, events.FINDER, CHAT}, "two files and a notice")
-    # The notice follows in a write of its own. A restart does not invent a lost one.
-    decided = folder | {name: after[name] for name in (events.EVENTS, events.FINDER)}
+    require({p for p in after.keys() | folder.keys() if folder.get(p) != after.get(p)}
+            == {events.EVENTS, events.FINDER, events.CHAT}, "two files and a notice")
+    # The World notice follows the event decision. Recovery only finishes the decision.
+    decided = folder | {p: after[p] for p in (events.EVENTS, events.FINDER)}
     pending = events.events_file(events.QUIET, (1, 2500 | (32 << 16), 1, NOW, folder[events.FINDER]))
     with controlled(app[0]) as (command, hand):
         hand.clock(NOW)

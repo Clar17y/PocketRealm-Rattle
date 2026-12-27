@@ -18,16 +18,27 @@ pub const TRADES: [(&str, &str); 9] = [
 ];
 
 /// A stackable result can start with the largest batch.
-pub fn craft_form(out: &mut String, g: &Game, recipe: u32, name: &str, max: u32, stackable: bool) {
+pub fn craft_form(out: &mut String, g: &Game, limit: production::Budget, recipe: u32, name: &str, max: u32, stackable: bool) -> Outcome<()> {
     let batch = if stackable && g.settings.get(accounts::FULL_BATCH) == 1 { max } else { 1 };
+    let cost = production::preview(g, limit, recipe, batch)?.cost;
     let _ = write!(out, r#"<form method="post" action="/play/craft">
+<span>Batch of {} · {} turns</span>
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="recipe" value="{}">
 <label>Batch · Max {}<input type="number" name="quantity" aria-label="Batch size for {}" min="1" max="{}" value="{}" required></label>
-<button aria-label="Craft {}">Craft</button></form>"#, g.version, recipe, amount(max as u64), name, max, batch, name);
+<button aria-label="Craft {}">Craft</button></form>"#, batch, cost, g.version, recipe, amount(max as u64), name, max, batch, name);
+    Ok(())
+}
+
+pub fn batch_note(out: &mut String, g: &Game) {
+    let tax = g.guild.tax();
+    if tax != 0 {
+        let _ = write!(out, "<p>Guild tax {}% · The total shown is for the starting quantity. For another quantity, divide the combined base turns by {}% and round up once.</p>", tax, 100 - tax);
+    }
 }
 
 fn reason(code: &str) -> Option<&'static str> {
     Some(match code {
+        "EXPEDITION_LOCKED" | "ENCOUNTER_SITE_LOCKED" => page::reason(code, "/play/craft"),
         "IS_RECOVERING" => "Recover at camp first",
         "OVER_ENCUMBERED" => "Backpack over capacity",
         "NO_CRAFTING_FACILITY" => "No forge here · Return to town",
@@ -79,9 +90,9 @@ fn card(out: &mut String, g: &Game, limit: production::Budget, r: artisan::Recip
     let _ = write!(out, r#"<article class="panel" id="recipe-{}"><div class="result">
 <img loading="lazy" alt="" src="/{}.webp"><div><small>{}</small><h3>{}</h3></div></div>
 <p>{} level {} · Yours {}</p><p>Forge · {}</p>
-<p>{} turns · {} base XP each</p>"#, r.id, escape_html(icon),
+<p>{} turns · {} base XP each{}</p>"#, r.id, escape_html(icon),
         if equipment { "Equipment" } else { "Stackable" }, name, trade, r.required, level,
-        station, g.guild.boon().price(r.turns), r.xp);
+        station, r.turns, r.xp, if g.guild.tax() == 0 { "" } else { " before tax" });
     if equipment {
         if r.advanced {
             let family = family.ok_or("INVALID_STATE")?;
@@ -118,7 +129,7 @@ fn card(out: &mut String, g: &Game, limit: production::Budget, r: artisan::Recip
     }
     out.push_str("</ul>");
     match offer(g, limit, r.id, high) {
-        Ok(max) => craft_form(out, g, r.id, &name, max, r.equipment == 0),
+        Ok(max) => craft_form(out, g, limit, r.id, &name, max, r.equipment == 0)?,
         Err(code) => {
             let message = reason(code).ok_or(code)?;
             let _ = write!(out, r#"<p class="refusal">{}</p>"#, message);
@@ -152,7 +163,8 @@ pub fn render(out: &mut String, g: &Game, v: &camp::View, path: &str, time: u64,
         let active = if selected == Some(i) { " aria-current=\"page\"" } else { "" };
         let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, link, active, name);
     }
-    out.push_str("</div><p>Amounts are per item. Crafting takes the oldest ingredients first from your backpack and stash. Results go into your backpack.</p>");
+    out.push_str("</div><p>Ingredients and base rewards are per item. Crafting takes the oldest ingredients first from your backpack and stash. Results go into your backpack.</p>");
+    batch_note(out, g);
     out.push_str(r#"<input id="ready" type="checkbox"><label for="ready">Show only recipes I can craft now</label>"#);
     let limit = production::budget(time, v, space);
     for ids in [0..artisan::STACKS, artisan::STACKS..artisan::COUNT] {

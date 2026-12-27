@@ -366,7 +366,8 @@ pub fn confirm<'a>(name: Option<&str>, path: &'a str, form: Option<&'a str>, see
     -> Outcome<(&'a str, Option<&'a str>)> {
     let Some(page) = path.strip_prefix(HINT).filter(|p| p.starts_with('/')) else { return Ok((path, form)) };
     let Some(body) = form.filter(|_| crate::Server::game_path(page)) else { return Err("NOT_FOUND") };
-    let values = crate::api::fields(characters::submitted(name, body)?, &["rev", "hint"])?;
+    let (fields, _) = characters::fields(characters::submitted(name, body)?)?;
+    let values = crate::api::fields(&fields, &["rev", "hint"])?;
     match values[1] {
         news::MARK => *seen = news::confirm(*seen),
         id if (id as usize) < HINTS.len() => *seen |= 1 << id,

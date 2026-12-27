@@ -118,7 +118,7 @@ fn rest(g: &Game, v: &View, time: u64) -> Outcome<u64> {
     let pools = [camp::hp_info(&g.hero, time)?, camp::stamina_info(&g.hero, time)?, camp::mana_info(&g.hero, time)?];
     let [hp, stamina, mana] = pools.map(|p| Need { missing:p.maximum.saturating_sub(p.current), rate:p.per_turn });
     if g.hero.recovery > 0 || g.version == u32::MAX || (hp.missing | stamina.missing | mana.missing) == 0 { return Ok(0); }
-    Ok(accounts::quick_rest(g.settings.get(REST_PERCENT), hp, stamina, mana, v.turns))
+    Ok(accounts::quick_rest(g.settings.get(REST_PERCENT), hp, stamina, mana, g.guild.tax(), v.turns))
 }
 
 pub fn quick_rest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {

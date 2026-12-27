@@ -79,7 +79,7 @@ def verify_weapons(response, start):
     check("revision", re.findall(r"<span>Save (\d+)</span>", page), [str(start.rev)])
     check("starter forms", page.count(f'action="{CLAIM}"'), 3)
     choices = re.findall(
-        rf'action="{CLAIM}">\s*<input type="hidden" name="rev" value="(\d+)">'
+        rf'action="{CLAIM}">\s*<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="terms" value="0-0-0">'
         r'<input type="hidden" name="style" value="(\d+)">\s*<button>Choose ([^<]+)</button>', page)
     check("starter choices", choices, [(str(start.rev), str(i), name) for i, name in enumerate(NAMES)])
 
@@ -121,7 +121,7 @@ def verify_action(response, action, plan):
     check("gear cards", re.findall(r'id="gear-(\d+)"', page), [str(plan.item)])
     check("main hand vacancy", page.count('/catalog#slot-1">Main hand</a></small> Empty'), int(not worn))
     controls = re.findall(
-        r'action="/play/(equip|unequip)">\s*<input type="hidden" name="rev" value="(\d+)">'
+        r'action="/play/(equip|unequip)">\s*<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="terms" value="0-0-0">'
         r'<input type="hidden" name="(item|slot)" value="(\d+)">\s*<button>([^<]+)</button>', page)
     expected = ("unequip", str(plan.rev), "slot", "101", f"Remove #{plan.item}") if worn else (
         "equip", str(plan.rev), "item", str(plan.item), f"Equip #{plan.item}")

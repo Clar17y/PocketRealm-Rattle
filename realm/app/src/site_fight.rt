@@ -374,6 +374,17 @@ mod tests {
     }
 
     #[test]
+    fn prices_no_gathering_offer_during_a_room() {
+        let g = act(&edge(5), Action::SiteStart(true, 3), NOW);
+        let saved = Game::decode(&g.encode(), NOW).unwrap();
+        let gone = act(&saved, Action::Abandon(3), NOW);
+        for path in ["/", "/gathering"] {
+            assert!(!render(&saved, path, NOW, None).unwrap().contains("/play/gather"));
+            assert!(render(&gone, path, NOW, None).unwrap().contains("/play/gather"));
+        }
+    }
+
+    #[test]
     fn a_fight_in_progress_locks_what_the_original_locks() {
         let g = act(&edge(5), Action::SiteStart(true, 3), NOW);
         for action in [Action::Travel(0), Action::Explore(100, 1), Action::Fight(0), Action::Gather(0, 30),

@@ -217,7 +217,7 @@ def inspect_shop(response, name, rev, state):
             check("charges", f"Active · {uses} charge" in card, True)
         if not state["offers"][str(item)]:
             path, form = purchase(name, rev, item)
-            expected.append((path, [(k, str(v)) for k, v in form.items()]))
+            expected.append((path, list(named.priced(form).items())))
     offered = named.Page(named.unguided(page.html)).forms
     actual = [(path, [(a["name"], a["value"]) for a in fields]) for path, fields in offered
               if any(a["name"] == "item" and int(a["value"]) in COST for a in fields)]
@@ -237,7 +237,7 @@ def quote(port, post, order):
     path, form = post
     page = named.Page(ok(request(port, f'/forge/{form["item"]}')))
     forms = [[(a["name"], a["value"]) for a in controls] for p, controls in page.forms if p == path]
-    check("one Forge confirmation", forms.count([(k, str(v)) for k, v in form.items()]), 1)
+    check("one Forge confirmation", forms.count(list(named.priced(form).items())), 1)
     check("quoted turns", f'<b>{order["cost"]:,} turns</b>' in page.html, True)
     if path == forge.UP:
         check("quoted chance", f'{100*order["chance"]:.1f}% success' in page.html, True)

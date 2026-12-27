@@ -117,6 +117,18 @@ def directory(port, names):
           (True, "[A-Za-z0-9_]{3,32}", "off"))
 
 
+def priced(form, *, explore=False):
+    """Expected field order in a solo campaign with no bonuses or tax."""
+    result = {}
+    for name, value in form.items():
+        if explore and name == "turns":
+            result["focus"] = "0"
+        result[name] = str(value)
+        if name == "rev":
+            result["terms"] = "0-0-0"
+    return result
+
+
 def scoped(response, name, rev):
     page = Page(ok(response))
     prefix = f"/c/{name}/"
@@ -129,7 +141,8 @@ def scoped(response, name, rev):
         check(path, path.startswith(prefix + "play/"), True)
         check(path, [(a["name"], a.get("value"), a.get("type")) for a in fields[:2]],
               [("player", name, "hidden"), ("rev", str(rev), "hidden")])
-        check("duplicate scope", any(a["name"] in ("player", "rev") for a in fields[2:]), False)
+        check("terms after revision", (fields[2]["name"], fields[2]["type"]), ("terms", "hidden"))
+        check("duplicate scope", any(a["name"] in ("player", "rev", "terms") for a in fields[3:]), False)
     return page
 
 
@@ -213,7 +226,11 @@ def unread(port, path, form, target):
 def create_all(port, save):
     with untouched(save):
         directory(port, [])
-        error(request(port, "/c/Missing/"), 404, "NOT_FOUND")
+        for path, form in (("/", None), ("/api/v1/player/attributes", None),
+                           ("/play/allocate", dict(player="Missing", rev=1, attribute=1, points=1))):
+            reply = request(port, "/c/Missing"+path, form)
+            error(reply, 404, "PLAYER_NOT_FOUND")
+            check("missing player", b"Player not found" in reply[1], True)
         for path in ("/c/ab/", "/c/A-B/", f"/c/{LONG}a/"):
             check(path, request(port, path)[0], 404)
         # Enter in the address bar after an action asks for its page.

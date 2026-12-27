@@ -54,8 +54,7 @@ def exercise(binary, assets):
             with resume(binary, assets, root, NOW) as port:
                 ok(request(port, route, fields))
                 saved = target.read_bytes()
-                older = before_history(saved)
-                check("new history", older.startswith(b"PR20 ") and len(saved) <= LIMIT, True)
+                check("new history", before_history(saved).startswith(b"PR20 ") and len(saved) <= LIMIT, True)
                 page = ok(request(port, path))
             with resume(binary, assets, root, NOW) as port, preserved(target):
                 check("journal after restart", ok(request(port, path)), page)
@@ -63,8 +62,8 @@ def exercise(binary, assets):
                 compare_bytes(target.read_bytes(), saved)
                 if owner:
                     compare_bytes(root.read_bytes(), ROOT)
-            after.update(older)
-            longest = max(longest, len(older))
+            after.update(saved)
+            longest = max(longest, len(saved))
             fights = page.count('<details class="ambush">')
             counts["journeys"] += 1
             counts["named"] += int(bool(owner))

@@ -358,7 +358,7 @@ def character(binary, assets, steps):
             path = prefix + CRAFT
             fields, = [{f["name"]: f["value"] for f in controls}
                        for action, controls in page.forms if action == path]
-            check("named order", fields, dict(player=name, rev="4", recipe="74", quantity="1"))
+            check("named order", fields, named.priced(dict(player=name, rev=4, recipe=74, quantity=1)))
             with named.untouched(save):
                 error(request(port, path, dict(fields, player=named.SECOND)), 400, "WRONG_CHARACTER")
             receipt(named.scoped(request(port, path, fields), name, 5), craft, prefix)

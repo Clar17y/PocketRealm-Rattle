@@ -149,8 +149,10 @@ class Game:
             if action == client.base+JOIN and reply is None:
                 f = self.party.fight()
                 hidden = client.fields(**self.fields(actor))
-                require([(c["name"], c["value"]) for c in controls] ==
-                        [(key, str(value)) for key, value in hidden.items()] + [("auto", "1")], "sign-up form")
+                expected = [(key, str(value)) for key, value in hidden.items()] + [("auto", "1")]
+                require(controls[3]["type"] == "hidden" and controls[3]["value"], "current terms")
+                expected.insert(3, ("terms", controls[3]["value"]))
+                require([(c["name"], c["value"]) for c in controls] == expected, "sign-up form")
                 require(("checked" in controls[-1]) == (place(f, actor) == 2), "current choice")
         return unescape(html)
 

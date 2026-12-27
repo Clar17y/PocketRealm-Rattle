@@ -453,6 +453,15 @@ impl Party {
 
     /// The pages and actions of one character, after the jobs.
     pub fn visit(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32) -> Outcome<String> {
+        let terms = |party: &Party| characters::terms(&party.guilds.tie(actor, time).boon,
+            party.land(), party.standings[actor as usize - 1].zone);
+        let fields = fields.map(|body| characters::checked(body, || terms(self))).transpose()?;
+        let html = self.visit_page(save, actor, path, fields.as_deref(), time, hints)?;
+        if !html.contains(r#"name="rev""#) { return Ok(html); }
+        Ok(characters::scoped_with(html, None, Some(&terms(self)?)))
+    }
+
+    fn visit_page(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32) -> Outcome<String> {
         let key = member_key(actor);
         let slot = actor as usize - 1;
         let (mut g, raw) = self.character(save, actor, time)?;
@@ -482,14 +491,14 @@ impl Party {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.shared.intact(save, Shared::Encounters)?;
             let html = bestiary_page::render(&g, path, self.bosses.state.members[slot].seen)?;
-            return Ok(Server::finish(html, &g, path, time, *hints));
+            return Server::finish(html, &g, path, time, *hints);
         }
         if path == "/casino" || path == casino_page::WAIT {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.shared.intact(save, Shared::Casino)?;
             let view = if path == casino_page::WAIT { casino_page::View::Wait } else { casino_page::View::Table };
             // Both views confirm hints on the table. The wait address belongs only to a group.
-            let html = Server::finish(casino_page::render(&g, &self.hall(actor), time, view)?, &g, "/casino", time, *hints);
+            let html = Server::finish(casino_page::render(&g, &self.hall(actor), time, view)?, &g, "/casino", time, *hints)?;
             return Ok(self.speak(actor, &g, "/casino", None, time, html));
         }
         if path == "/expeditions" || path.starts_with("/expeditions/") {

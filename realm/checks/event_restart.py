@@ -153,6 +153,7 @@ def journeys(app, texts):
                     outcome = 0
                     if record:
                         head = before_history(raw).split(b" PR", 1)[0].split()
+                        check("event record", head[0], b"PR29")
                         outcome = int(head[-2])
                         count = int(head[4])
                         check("nothing else started", count, record[2] + (outcome == 2))

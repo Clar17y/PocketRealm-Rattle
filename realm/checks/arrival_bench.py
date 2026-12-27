@@ -121,10 +121,10 @@ def verify_page(response, plan, mode):
     choices = () if paid else NAMES
     check("allocation actions", re.findall(r'action="([^"]*/play/allocate)"', page), [path + PLAY]*len(choices))
     check("allocation fields", re.findall(r'<(?:input|select) [^>]*name="([^"]+)"', page),
-          ["player", "rev", "attribute", "points"]*len(choices))
+          ["player", "rev", "terms", "attribute", "points"]*len(choices))
     controls = re.findall(
         r'<form method="post" action="[^"]*/play/allocate">\s*<input type="hidden" name="player" value="(\w+)">'
-        r'<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="attribute" value="(\d+)">\s*'
+        r'<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="terms" value="0-0-0"><input type="hidden" name="attribute" value="(\d+)">\s*'
         r'<label>Points to spend on (\w+)<select name="points" required>', page)
     check("allocation controls", controls, [(plan.name, "1", str(i), name) for i, name in enumerate(choices)])
     check("spend options", re.findall(r'<option value="(\d+)">([^<]+)</option>', page),

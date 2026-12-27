@@ -233,6 +233,7 @@ def audit(raw, at):
 
 def offered(page, attempt):
     path, args = attempt
+    args = named.priced(args)
     forms = re.findall(r"<form\b.*?</form>", page.html, re.S)
     check("parsed forms", len(forms), len(page.forms))
     matches = []
@@ -314,10 +315,12 @@ def controls(games, bad, plan):
         check("bounded save", len(raw) <= LIMIT and raw.endswith(b"\n") and raw.count(b"\n") == 1, True)
 
     html = ('<form method="post" action="/play/achievement-claim"><input type="hidden" name="rev" value="9">'
+            '<input type="hidden" name="terms" value="0-0-0">'
             '<input type="hidden" name="achievement" value="54"><button>Claim gear</button></form>')
     attempt = form("", 9, CLAIM, achievement=AWARD)
     offered(named.Page(html), attempt)
-    for wrong in (html*2, html.replace('"9"', '"8"'), html.replace("54", "57"), html.replace("gear", "points")):
+    for wrong in (html*2, html.replace('"9"', '"8"'), html.replace("0-0-0", "5-0-0"),
+                  html.replace("54", "57"), html.replace("gear", "points")):
         must_detect("wrong form", offered, named.Page(wrong), attempt)
     title, item = plan["name"], tracked(1, KIND, 5)
     message = f"Reward claimed · Legendary {title} #{item}"

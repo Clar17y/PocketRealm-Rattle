@@ -136,8 +136,9 @@ def offers(html, rev):
     for action, fields in named.Page(html).forms:
         if action != CRAFT:
             continue
-        check("craft controls", [a["name"] for a in fields], ["rev", "recipe", "quantity"])
-        r, item, batch = fields
+        check("craft controls", [a["name"] for a in fields], ["rev", "terms", "recipe", "quantity"])
+        r, terms, item, batch = fields
+        check("solo terms", (terms["type"], terms["value"]), ("hidden", "0-0-0"))
         check("hidden controls", (r["type"], item["type"]), ("hidden", "hidden"))
         check("form revision", r["value"], str(rev))
         check("batch", (batch["min"], batch["value"], batch["type"]), ("1", "1", "number"))
@@ -541,7 +542,7 @@ def characters(binary, assets, start, timeline):
                 check("starter recipes", page.values(path, "recipe"), ["0", "4"])
                 copied = next({field["name"]: field["value"] for field in controls}
                               for action, controls in page.forms if action == path)
-                check("starter submission", copied, dict(player=name, rev="3", recipe="0", quantity="1"))
+                check("starter submission", copied, named.priced(dict(player=name, rev=3, recipe=0, quantity=1)))
                 with named.untouched(save):
                     error(request(port, f"/c/{other}"+CRAFT, copied), 400, "WRONG_CHARACTER")
                     error(request(port, CRAFT, copied), 400, "INVALID_FORM")
