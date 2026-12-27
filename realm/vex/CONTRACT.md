@@ -51,7 +51,7 @@ Trophies come only from [shared boss fights](https://github.com/Clar17y/PocketRe
 
 One save file holds the character. Gold, trophies, item and augment change in one replacement of that file. The original checks the backpack before its transaction and can be overtaken by a second request. The local game checks it inside.
 
-A form names its offer, its target and the revision it was made for. Identical unnumbered copies appear as one choice, and the chosen copy gets its own number. The list follows the order of the local backpack, because old copies have no creation time.
+Review one offer and its target before confirming a trade. The review spends nothing. A form names its offer, its target and the revision it was made for. Identical unnumbered copies appear as one choice, and the chosen copy gets its own number. The list follows the order of the local backpack, because old copies have no creation time.
 
 Never let a record claim more than its history allows. Gold, revisions, trophies, issued shields and marked pieces must agree with the number of purchases and victories. Older saves stay readable without a rewrite, and a character who never traded keeps the old bytes.
 

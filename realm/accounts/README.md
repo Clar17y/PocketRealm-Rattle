@@ -54,7 +54,7 @@ At first, Common gear is discarded and sold without a question, and the Forge as
 
 Keep the terminal private. It shows an invitation for every member without an account and each recovery code. Closing its window ends the game, and everybody signs in again after the next start. When somebody asks for a code, make sure that it's really them.
 
-The passwords are in `accounts.save`, next to the world and the characters. Each is stored only as the result of a slow calculation with its own random part. Back up and restore this file together with the others, while the game is stopped. The game refuses to start with a damaged file or one of another group. Without the file, everybody gets a new invitation, and the characters stay as they are.
+The passwords are in `accounts.save`, next to the world and the characters. Each is stored only as the result of a slow calculation with its own random part. Back up and restore this file together with the others, while the game is stopped. The game checks the list of names in order and the creation time to the millisecond. Two groups created with the same names in the same millisecond cannot be distinguished. Keep their backups separate, especially when using a fixed clock. Without the file, everybody gets a new invitation, and the characters stay as they are.
 
 A character with changed settings can't be opened by an older version of the game.
 

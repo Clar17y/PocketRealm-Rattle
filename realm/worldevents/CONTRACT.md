@@ -50,7 +50,7 @@ The events at the moment of the action count for the whole action. In the origin
 
 ## Pages and reports
 
-Show active events in the original's three groups: everywhere, in the character's zone and in other zones. Each has its title, kind, zone, description, effect with sign and percentage, and the hours and minutes left. Encounter sites, resources and fights show the events that concern them, and gathering shows the extra yield or the higher cost before a player commits turns. Reading a page writes nothing.
+Show active events in the original's three groups: everywhere, in the character's zone and in other zones. Each has its title, kind, zone, description, effect with sign and percentage, and the hours and minutes left. Encounter sites, resources and fights show the events that concern them, and gathering shows the extra yield or the higher cost before a player commits turns. After gathering, show how many units remain or that the spot is depleted, and the extra units an active yield boost added. Reading a page writes nothing.
 
 Fights, journeys and rooms that a save keeps are checked by replaying them. Each of these reports therefore keeps the events that applied to it and stays exact after they have ended.
 
