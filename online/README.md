@@ -7,6 +7,7 @@ runs independently.
 
 | Part | What it does |
 | --- | --- |
+| [Server libraries](base/REPORT.md) | Read JSON, check requests and credentials, and handle live message formats. |
 | [Reference](reference/README.md) | Records HTTP replies, live messages and row changes for 238 routes. Replays the requests against a test server and reports differences. |
 | [Findings](reference/FINDINGS.md) | What the original really does where its code or its website suggest something else |
 | [Speed](reference/measurements/README.md) | One play sequence of 12 requests across 10 routes with 1, 10, 100 and 1,000 players |
