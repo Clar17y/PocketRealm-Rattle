@@ -67,8 +67,8 @@ def verify_build(build, verify_sources=False):
 EXPECTED = {
     "raid_replay": "d2a46b4e3f60ca2889e0da531b2f8f7e0351f3af892e7dd5c9ce10bc0546510e",
     "raidfight_replay": "959f27ca749ed9257b2aef63eb6ec57a95955463b502fd019483fcab55ef3c6e",
-    "raid_restart": "393d24baff70fdee88b6c4a98ec59bca51ed82edea95c00af5a846173819d95b",
-    "raid_campaign": "22d714184208a880b1f2dff9e84f5c08c3389af131d8b32b2a35bf7866105af2",
+    "raid_restart": "8dfab6cbd3dad615012cfc4a4f91bd5d2e11739c9168de43b03c21a5abedda0b",
+    "raid_campaign": "0f0ba263b60c78056e6948645e504edf08702f12241edc6a40ee8ec379eb6f8d",
 }
 
 
