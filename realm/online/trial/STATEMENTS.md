@@ -1,6 +1,6 @@
 # SQL per request
 
-The following measurements used PostgreSQL 16 and the server at `6070986e`.
+The following measurements used PostgreSQL 16 and the server at `55b9943d`.
 The [release trials](../../../scripts/verify-server.sh) run [statements.py](statements.py)
 in a fresh disposable database. A release needs exactly the counts of this page, because the
 [hosting guide](../HOSTING.md) builds on them. Whoever changes the statements of a request
@@ -18,7 +18,8 @@ including RETURNING, independent of the database query plan. Fixture loading, st
 first visit, socket sign-in and the board's dedicated health connection are excluded.
 
 The bet locks a running wheel before the player. Chat waits for the socket sign-in's
-asynchronous room lookup to finish before counting the send's own lookup.
+asynchronous room lookup to finish before counting the send's own lookup. The leaderboard is a page
+that the server has not kept yet. While it keeps the page, it only asks for the player's own place.
 
 | Request | Statements | After lock | Rows read |
 |---|---:|---:|---:|
@@ -42,7 +43,7 @@ asynchronous room lookup to finish before counting the send's own lookup.
 | boss 40 | 300 | 294 | 475 |
 | expedition 5 | 95 | 92 | 133 |
 | chat | 7 | 4 | 4 |
-| leaderboard | 4 | 0 | 4 |
+| leaderboard | 6 | 0 | 5 |
 | bet | 15 | 13 | 10 |
 
 ## Full rosters and season transfers
