@@ -13,8 +13,6 @@ The board scheduler `schedule_rounds` scans due IDs once per kind and submits in
 `boss/ID` or `run/ID` keys. Each process keeps at most one open job per ID. A busy root is skipped for
 that scan. A terminal failure logs the public ID once and delays that ID for 5, 10, 20, 40, 80, 160,
 then 300 seconds until success or disappearance. A restart rediscovers work from the database.
-The single-action entry points `due_boss_job` and `due_expedition_job` can advance at most one root
-per call. Only the board scheduler fans out and tracks completion.
 
 A guild page considers only its own active or specified expedition. Reads start in a snapshot and
 retry as writes when there is work to do. Each writer locks encounter or expedition rows before discovering
