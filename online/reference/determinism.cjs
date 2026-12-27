@@ -2,9 +2,16 @@
 // JWT verification, Express handlers, Socket.IO adapter and persistence code.
 const { AsyncLocalStorage } = require('node:async_hooks')
 const http = require('node:http')
+const { constants } = require('node:os')
 const assert = require('node:assert/strict')
 
 assert.equal(Date.now(), 1781697600000, 'clock.c must be loaded before Node')
+// On glibc Prisma wants its engine to look for names in the system's libraries first. That way the engine
+// would read the real clock. musl has no such flag. The engine then takes OpenSSL from Node, as on musl.
+const { dlopen } = process
+process.dlopen = (module, file, flags = constants.dlopen.RTLD_LAZY) =>
+  dlopen(module, file, flags & ~constants.dlopen.RTLD_DEEPBIND)
+
 const streams = new AsyncLocalStorage()
 const fallback = { x: 0x49b2bb4e }
 // The generator of the Rattle rules (realm/wilds), so that both servers draw the same numbers.
