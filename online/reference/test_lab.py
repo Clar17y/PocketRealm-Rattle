@@ -69,7 +69,7 @@ class LabTests(unittest.TestCase):
         self.sql.assert_any_call(b"check", timeout=60)
 
     def bench(self, *args, lines=b"original\nuse\nstop\ncandidate\nuse\nstop\n", filesystem="tmpfs",
-              running=("true",) * 4):
+              running=("true",) * 6):
         """Run the launcher for a client that prints these lines, and list what happens in the meantime."""
         self.steps, self.created = [], []
 
@@ -152,7 +152,9 @@ class LabTests(unittest.TestCase):
 
     def test_a_server_that_exits_ends_the_benchmark(self):
         self.assertEqual(self.bench(*self.native, running=("true", "false")), 2)
-        self.assertIn("exited", self.stderr.getvalue())
+        self.assertRegex(self.stderr.getvalue(), "Last lines of the original:\nLab failed: server exited")
+        # The reply to the start was the last one. Nobody asks a server that is gone for its counters.
+        self.assertEqual(list(self.steps[-5]), ["server", "storage"])
         self.assertEqual(self.steps[-4:], ["removed"] * 4)
         self.client.kill.assert_called_once()
         self.assertFalse([c for c in self.process.call_args_list if "cp" in c.args[0]])

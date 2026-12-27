@@ -336,6 +336,7 @@ def run_trials(service, node, clock, run, servers, kind):
                     image = _run(*docker, "inspect", "--format", "{{.Image}}", cid)
                     reply({"server": {**server.about, "image": image}, "storage": surroundings})
                     while (line := client.stdout.readline()) == b"use\n":
+                        check_running(docker, cid)
                         reply(use())
                 if line:
                     reply("stopped")
