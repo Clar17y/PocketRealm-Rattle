@@ -3,6 +3,7 @@
 //! World events, world bosses and guild expeditions.
 
 mod admin;
+mod rules;
 mod boss;
 mod events;
 mod shop;
@@ -223,6 +224,13 @@ impl Act for Rounds {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shared_combat_pools() {
+        use super::rules::pools;
+        assert_eq!(pools(20, 20, 20, 0), (139, 110));
+        assert_eq!(pools(u32::MAX, 101, 110, 161), pools(100, 100, 100, 160));
+    }
+
     #[test]
     fn owns_rounds_addresses() {
         let owned = api::routes::ROUTES.iter().filter(|route| super::handles(route)).count();

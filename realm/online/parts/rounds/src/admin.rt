@@ -294,10 +294,9 @@ pub fn fill_expedition(tx: &mut Tx<'_>, admin_id: &str, request_id: &str) -> Wor
 
     let bot_level = raids::least_level(tier as u32).saturating_add(5) as i32;
     let max_hp: i32 = 100 + 20 * 5;
-    let stam_pool = resources::read_pool(1, 10, 10, 10, 0, 0, 0, 0);
-    let mana_pool = resources::read_pool(2, 10, 0, 0, 0, 0, 0, 0);
-    let max_stamina = stam_pool.maximum as i32;
-    let max_mana = mana_pool.maximum as i32;
+    let (stamina, mana) = crate::rules::pools(10, 10, 10, 10);
+    let max_stamina = stamina as i32;
+    let max_mana = mana as i32;
 
     let potion_rows = tx.ask(
         "SELECT id FROM item_templates WHERE item_type='consumable' AND name ILIKE '%Health Potion%' \
