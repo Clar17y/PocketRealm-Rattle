@@ -94,3 +94,11 @@ The [original's two functions](https://github.com/Clar17y/PocketRealm/blob/49b2b
 
 - **Waiting loot.** Walking asks about it first. A scroll does not. The loot stays and can still be claimed.
 - **A room fought by hand.** Walking is refused in the middle of one. A scroll is not. The lock ends with the zone and the fight keeps its round, as after every [forced move](../siteplay/CONTRACT.md#starting-and-leaving). It goes on when the player is back and resumes it. A scroll to the present zone leaves the room as it is.
+
+## The amount before the scroll, 27 December 2026
+
+The text above stays as it was agreed. This section adds to "Evidence".
+
+A saved report holds what was paid, and the game also needs the amount before the scroll. A guild can add a bonus of its own now. So the game [searches](../app/src/guild_log.rt) for the amount that both together raise to the payment, raises it once more and refuses the save if the result differs. This search is tested, not proved.
+
+The proved inverse covers the scroll alone, and only [tests](src/tests.rt) use it. The proof says that its answer is always right. That it finds every amount is not proved. The unit tests show it for nine.
