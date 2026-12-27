@@ -332,7 +332,8 @@ CREATE DATABASE realm_copy OWNER realm_owner;
 
 Restore the backup into it and run the check there with the same settings but the address of the copy. It only reads. Both
 have to end with exit 0. For a private CA the check needs `-v` from above. If the check prints nothing, the address in
-`/etc/realm.env` is written in another way than here. Then put `realm_copy` into `realm_copy.env` by hand.
+`/etc/realm.env` is written in another way than here. Then put `realm_copy` into `realm_copy.env` by hand and repeat
+only the last line.
 
 ```sh
 umask 077
