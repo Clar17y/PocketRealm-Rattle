@@ -3,6 +3,7 @@ import json
 import socket
 import subprocess
 import re
+from threading import Event
 
 from bootstrap import recording, until
 from check import Proxy, listen, polling, server, signed_in, sql, token
@@ -41,6 +42,7 @@ class Meter(Proxy):
     """Ask PostgreSQL to send its statement log to this connection. Never log parameter values."""
     def reset(self):
         self.total = self.held = self.rows = self.completed = 0
+        self.first_completion = Event()
 
     def up(self, near, far):
         # Only the server gets these startup settings. The fixture loader never logs.
@@ -92,6 +94,8 @@ class Meter(Proxy):
                     assert pending == 1, (pending, kind)
                     pending = 0
                     self.completed += 1
+                    if self.completed == 1:
+                        self.first_completion.set()
                 elif kind == b"Z" and buf[5:6] == b"I":
                     locked = False
                 del buf[:end]
@@ -142,7 +146,11 @@ def main():
         for label, suite, step in CASES:
             request, expected = prepare(names, label, suite, step, who)
             if label == "chat":
+                # Connect acknowledges the socket before its one room lookup finishes.
+                meter.reset()
                 sid = signed_in(s, who)
+                assert meter.first_completion.wait(30)
+                assert meter.total == meter.completed == meter.rows == 1
                 meter.reset()
                 polling(s, sid, "42" + json.dumps([request["event"], *request["args"]]))
                 listen(s, sid, lambda text: "chat:message" in text)

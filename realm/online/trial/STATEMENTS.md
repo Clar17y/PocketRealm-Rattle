@@ -18,6 +18,10 @@ The original meter reported 15 statements after the first lock for the bet. The 
 round is open, so its FOR SHARE returns a row before the player lock. Counting that next
 statement gives 16. This correction is derived from the request and lock order on 8da52ade.
 
+The original chat count of 8 statements and 5 rows included socket sign-in's asynchronous
+room lookup. The meter now waits for that single statement and row before measuring the
+send. The send has its own room lookup, which remains in the count.
+
 | Request | Statements | After lock | Rows read |
 |---|---:|---:|---:|
 | bootstrap | 34 | 0 | 621 |
@@ -39,6 +43,6 @@ statement gives 16. This correction is derived from the request and lock order o
 | boss 5 | 74 | 68 | 67 |
 | boss 40 | 459 | 453 | 595 |
 | expedition 5 | 109 | 106 | 222 |
-| chat | 8 | 4 | 5 |
+| chat | 7 | 4 | 4 |
 | leaderboard | 4 | 0 | 4 |
 | bet | 18 | 16 | 11 |
