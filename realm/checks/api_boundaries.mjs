@@ -13,6 +13,7 @@ function sample(spec, key, variant) {
   if (spec.datetime) return '2026-01-01T00:00:00Z';
   if (spec.email) return 'one@example.invalid';
   if (spec.url) return 'https://example.invalid/';
+  if (key === 'code' && variant === 'Discord') return ' abcd1234 ';
   if (key === 'publicId') return 'SUP-A';
   if (key === 'itemId' && variant === 'Item') return 'vanguard_head';
   if (key === 'tag') return 'abc';
@@ -49,6 +50,10 @@ function converted({variant, groups}, request) {
   for (const [key, raw] of Object.entries(request.params)) value[snake(key)] = raw;
   for (const [where, spec] of Object.entries(groups)) {
     Object.assign(value, expected(spec, request[where] ?? {}));
+  }
+  if (variant === 'Subscribe') {
+    Object.assign(value, value.keys);
+    delete value.keys;
   }
   // Logout uses refreshSchema.safeParse and ignores the token when parsing fails.
   if (variant === 'Logout' && !value.refresh_token) delete value.refresh_token;
