@@ -44,6 +44,8 @@ pub struct Run {
     pub guild: u32,
     pub tier: u32,
     pub theme: u32,
+    /// The launch roster. Zero only for a run from the earlier format.
+    pub invited: u64,
     /// Who launched it, whether signed up or not.
     pub by: u32,
     pub start: u64,
@@ -403,7 +405,7 @@ impl Run {
         for v in &mut x { *v = input.byte()? as u32; }
         let start = input.long()?;
         let step = Step { status:x[3], room:x[4], wipes:x[5], next:input.long()? };
-        let mut run = Self { id, guild, tier:x[0], theme:x[1], by:x[2], start, seed, step, ended:input.long()?,
+        let mut run = Self { id, guild, invited:0, tier:x[0], theme:x[1], by:x[2], start, seed, step, ended:input.long()?,
             round:compact(input)?, foes:Vec::new(), party:Vec::new(), bouts:Vec::new(), tries:Vec::new() };
         for _ in 0..input.byte()? {
             let mut foe = raidfight::foe(run.theme, compact(input)?).map_err(|_| BAD_SAVE)?;
@@ -455,6 +457,8 @@ impl Run {
             || self.start > updated || !(RECRUITING..=FAILED).contains(&s.status) || s.wipes > 3
             || (s.next == 0) == open || s.next > END + raids::LOCKOUT || (self.ended == 0) != open
             || (!open && (self.ended < self.start || self.ended > updated)) { return false; }
+        if self.invited != 0 && ((members < 64 && self.invited >> members != 0)
+            || self.invited & (1u64 << (self.by - 1)) == 0) { return false; }
         let (frames, _) = self.rooms();
         let Some(frame) = frames.get(s.room as usize) else { return false };
         let rooms = frames.len() as u32;
@@ -570,12 +574,17 @@ impl State {
 
     pub fn encode(&self, group: &Circle, decision: Option<&Decision>) -> Vec<u8> {
         let mut out = Self::header(group);
+        let modern = self.runs.iter().any(|r| r.invited != 0);
+        if modern { out[3] = b'2'; }
         out.push(decision.is_some() as u8);
         for v in [self.revision, self.seed] { word(&mut out, v); }
         long(&mut out, self.updated);
         for &m in &self.marks { word(&mut out, m); }
         out.extend_from_slice(&(self.runs.len() as u16).to_le_bytes());
         for r in &self.runs { r.encode(&mut out); }
+        if modern {
+            for r in &self.runs { long(&mut out, r.invited); }
+        }
         if let Some(d) = decision {
             long(&mut out, d.at);
             let what = match d.what {
@@ -600,7 +609,9 @@ impl State {
     pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(Self, Option<Decision>)> {
         if bytes.len() > localsave::MAX_EXPEDITION_LEN { return Err(BAD_SAVE); }
         let mut input = Reader { rest:bytes };
-        let header = Self::header(group);
+        let mut header = Self::header(group);
+        let modern = bytes.starts_with(b"PRX2");
+        if modern { header[3] = b'2'; }
         if input.take(header.len())? != header { return Err(BAD_SAVE); }
         let pending = input.byte()?;
         let mut state = Self::new(group);
@@ -609,6 +620,10 @@ impl State {
         state.updated = input.long()?;
         for m in state.marks.iter_mut() { *m = input.word()?; }
         for _ in 0..input.short()? { state.runs.push(Run::decode(&mut input)?); }
+        if modern {
+            for run in &mut state.runs { run.invited = input.long()?; }
+            if state.runs.iter().all(|r| r.invited == 0) { return Err(BAD_SAVE); }
+        }
         if pending > 1 || !state.valid(group, now) || (pending == 0 && state.revision == 0) { return Err(BAD_SAVE); }
         let decision = if pending == 1 { Some(state.pending(group, &mut input, now)?) } else { None };
         if !input.rest.is_empty() { return Err(BAD_SAVE); }
@@ -644,6 +659,24 @@ impl State {
 mod tests {
     use super::*;
     use crate::expeditions::tests::sample;
+
+    #[test]
+    fn an_old_run_does_not_invent_a_launch_roster() {
+        let (group, state) = sample("roster");
+        let mut old = state.encode(&group, None);
+        old.truncate(old.len() - 8 * state.runs.len());
+        old[3] = b'1';
+        let (mut back, _) = State::decode(&group, &old, state.updated).unwrap();
+        assert!(back.runs.iter().all(|r| r.invited == 0));
+        assert!(back.encode(&group, None) == old);
+        back.runs[1].invited = 1 << 6;
+        assert!(State::decode(&group, &back.encode(&group, None), state.updated).is_err());
+        back.runs[1].invited = 1;
+        assert!(State::decode(&group, &back.encode(&group, None), state.updated).is_err());
+        back.runs[1].invited = 3;
+        let (mixed, _) = State::decode(&group, &back.encode(&group, None), state.updated).unwrap();
+        assert_eq!((mixed.runs[0].invited, mixed.runs[1].invited), (0, 3));
+    }
 
     #[test]
     fn a_record_reads_back_exactly() {

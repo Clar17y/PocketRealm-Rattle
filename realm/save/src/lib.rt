@@ -363,7 +363,12 @@ impl Store {
     /// modifying disk state. Returns an explicit indeterminate error if
     /// `rename` succeeded but directory sync failed.
     pub fn commit(&self, expected: Option<&[u8]>, next: &[u8]) -> Result<bool, &'static str> {
-        self.commit_snapshot(None, expected, next)
+        self.commit_snapshot(None, expected, next, &[])
+    }
+
+    /// A relationship change also depends on the admitted shared files.
+    pub fn commit_group(&self, expected: &[u8], next: &[u8], shared: &[(Shared, Option<Vec<u8>>)]) -> Result<bool, &'static str> {
+        self.commit_snapshot(None, Some(expected), next, shared)
     }
 
     /// Removes the files of writes that a crash has interrupted. Nothing ever
@@ -389,7 +394,7 @@ impl Store {
         expected: Option<&[u8]>,
         next: &[u8],
     ) -> Result<bool, &'static str> {
-        self.commit_snapshot(Some(name), expected, next)
+        self.commit_snapshot(Some(name), expected, next, &[])
     }
 
     fn commit_snapshot(
@@ -397,6 +402,7 @@ impl Store {
         name: Option<&str>,
         expected: Option<&[u8]>,
         next: &[u8],
+        shared: &[(Shared, Option<Vec<u8>>)],
     ) -> Result<bool, &'static str> {
         let path = self.snapshot_path(name)?;
         validate_payload(next, self.limit(name))?;
@@ -404,6 +410,11 @@ impl Store {
         let mut seq_guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
         if !Self::matches_locked(&path, self.requires_unique_file(name), self.limit(name), expected)? {
             return Ok(false);
+        }
+        for (kind, old) in shared {
+            if !Self::matches_locked(&self.shared_path(*kind)?, true, kind.file().1, old.as_deref())? {
+                return Ok(false);
+            }
         }
 
         self.replace_locked(&path, next, &mut *seq_guard)

@@ -254,11 +254,11 @@ impl Office {
     }
 
     /// This member has read every notice.
-    pub fn read(&mut self, files: &mut Files, actor: u32, at: u64) -> Outcome<()> {
+    pub fn read(&mut self, files: &mut Files, actor: u32, realm: u32, at: u64) -> Outcome<()> {
         if at < self.state.updated { return Err("CLOCK_RANGE"); }
         let mut next = self.state.clone();
         next.updated = at;
-        next.seats.get_mut(actor as usize - 1).ok_or("NOT_FOUND")?.seen = at;
+        next.seats.get_mut(actor as usize - 1).ok_or("NOT_FOUND")?.read(realm, at)?;
         self.publish(files, next)
     }
 

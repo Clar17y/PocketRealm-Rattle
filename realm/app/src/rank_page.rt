@@ -4,6 +4,7 @@ use crate::crown_page;
 use crate::page::{self, amount, escape_html};
 use crate::rankings::Summary;
 use crate::realms::Choice;
+use crate::season_store::GuildResult;
 use crate::state::Outcome;
 use guildhall::Hall;
 use standings::{Board, Score};
@@ -186,18 +187,39 @@ fn medal(rank: u32) -> &'static str {
     match rank { 1 => "🥇", 2 => "🥈", 3 => "🥉", _ => "" }
 }
 
-fn guilds(out: &mut String, hall: &Hall, metric: usize) -> Outcome<()> {
-    let (count, rows) = hall.ranking((metric - GUILDS) as u32).ok_or("INVALID_STATE")?;
+fn guilds(out: &mut String, hall: &Hall, finals: Option<&[GuildResult]>, metric: usize) -> Outcome<()> {
+    let list = metric - GUILDS;
+    let mut rows = Vec::new();
+    let count = if let Some(saved) = finals {
+        // Founding order gives the same tie break as the live hall.
+        let players = saved.len().max(2);
+        let scores = (0..players).map(|i| {
+            let guild = saved.get(i);
+            let score = guild.map_or(0, |g| [g.level as u64, g.renown, g.members as u64][list]);
+            Score { id:i as u32 + 1, score, friend:false, blocked:false, recorded:guild.is_some() }
+        }).collect::<Vec<_>>();
+        let board = standings::rank(players as u32, 1, false, false, &scores)?;
+        for row in board.rows {
+            let g = &saved[row.id as usize - 1];
+            rows.push((row.rank, row.score, &g.tag, &g.name, g.level));
+        }
+        board.count
+    } else {
+        let (count, live) = hall.ranking(list as u32).ok_or("INVALID_STATE")?;
+        for row in live {
+            rows.push((row.rank, row.score, &row.guild.tag, &row.guild.name, row.guild.level));
+        }
+        count
+    };
     let _ = write!(out, r#"<section data-total="{}" class="panel" aria-labelledby="rank-metric">
 <div class="row"><h2 id="rank-metric">{}</h2><span>{} guild{} ranked</span></div>"#,
         count, METRICS[metric].1, count, if count == 1 { "" } else { "s" });
     if count == 0 { out.push_str("<p>No rankings available yet.</p>"); }
-    for row in &rows {
+    for (rank, score, tag, name, level) in rows {
         let _ = write!(out, r#"<article data-place="{}" data-value="{}">
 <strong class="rank-place"><span aria-hidden="true">{}</span>#{}</strong>
 <div><h3><bdi>[{}] {}</bdi></h3>Level {}</div><div class="rank-score">Score <strong>{}</strong></div></article>"#,
-            row.rank, row.score, medal(row.rank), row.rank, escape_html(&row.guild.tag), escape_html(&row.guild.name),
-            row.guild.level, amount(row.score));
+            rank, score, medal(rank), rank, escape_html(tag), escape_html(name), level, amount(score));
     }
     Ok(())
 }
@@ -212,7 +234,8 @@ pub fn whole(title: &str, content: &str) -> String {
 
 /// The board of one realm. `scores` has one number for each member on it. A
 /// visitor is number 0 and sees the best of everybody.
-pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>], hall: &Hall, route: &Route, choice: &Choice) -> Outcome<String> {
+pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>], hall: &Hall,
+    finals: Option<&[GuildResult]>, route: &Route, choice: &Choice) -> Outcome<String> {
     if all.len() != scores.len() { return Err("INVALID_STATE"); }
     if actor == 0 && (route.scope != "party" || route.window != "top") { return Err("NOT_FOUND"); }
     let mut out = String::new();
@@ -222,7 +245,7 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>
     } else { "<p>Scores reflect current local saves. Each realm has boards of its own.</p>" });
     controls(&mut out, route, choice, actor == 0);
     if route.metric >= GUILDS {
-        guilds(&mut out, hall, route.metric)?;
+        guilds(&mut out, hall, finals, route.metric)?;
         out.push_str("</section>");
         return Ok(out);
     }
@@ -262,7 +285,7 @@ mod tests {
         let mut all = Vec::new();
         for id in 1..=n {
             group.members.push(format!("Player_{:025}", id));
-            all.push(Summary { level: 7, scores: [7; 18], skills: [7; 15], recorded: false, fought: false, casino: None, title: "",
+            all.push(Summary { level: 7, scores: [7; 18], skills: [7; 15], recorded: false, fought: false, casino: None, title: "", title_id: badges::NONE,
                 chips: crate::casino_log::Log::new().chips(), zone: 0, hero, unlocked: [false; badges::COUNT as usize],
                 notices: [true; 7], guide: None, crowns: [0; 7], merged: 0 });
         }
@@ -276,7 +299,7 @@ mod tests {
     fn show(group: &Circle, actor: u32, all: &[Summary], feats: &[Feats], path: &str, choice: &Choice) -> Outcome<String> {
         let route = route(path)?;
         let scores: Vec<Option<u64>> = all.iter().zip(feats).map(|(player, feats)| player.score(route.metric, feats)).collect();
-        super::render(group, actor, all, &scores, &Hall::new(all.len() as u32, 1), &route, choice)
+        super::render(group, actor, all, &scores, &Hall::new(all.len() as u32, 1), None, &route, choice)
     }
 
     // Only the last tests look at the shared records.
@@ -451,7 +474,7 @@ mod tests {
         let mut hall = Hall::new(4, 1);
         let see = |group: &Circle, hall: &Hall, actor, slug| {
             let path = format!("/leaderboard/{}/party/top", slug);
-            super::render(group, actor, &all, &[None; 4], hall, &route(&path).unwrap(), &alone()).unwrap()
+            super::render(group, actor, &all, &[None; 4], hall, None, &route(&path).unwrap(), &alone()).unwrap()
         };
         for slug in ["guild_level", "guild_renown", "guild_members"] {
             let html = see(&group, &hall, 1, slug);
@@ -543,7 +566,7 @@ mod tests {
         // The crowns stand beside the score, and only where there are some.
         assert_eq!(party.matches(r#"aria-label="4 crowns""#).count(), 1);
         assert_eq!(party.matches(r#"class="crowns""#).count(), 1);
-        let week = super::render(&group, 1, &all, &[None, Some(9), Some(12)], &Hall::new(3, 1), &route("/weekly/casino_profit/party/me").unwrap(), &choice).unwrap();
+        let week = super::render(&group, 1, &all, &[None, Some(9), Some(12)], &Hall::new(3, 1), None, &route("/weekly/casino_profit/party/me").unwrap(), &choice).unwrap();
         assert!(week.contains(r#"data-total="1" data-rank="0""#) && week.contains(r#"data-place="1" data-value="12""#) && week.contains("Gain <strong>12"));
         assert!(week.contains(r#"href="/weekly/total_kills/party/me/realm/2""#) && week.contains("You have not gained anything here"));
         assert!(!week.contains("/weekly/guild_"));

@@ -12,6 +12,8 @@ pub struct Mailbox {
 }
 
 pub struct Draft {
+    /// Earlier decisions did not settle the sender's guild journal.
+    pub guild: bool,
     pub social: u32,
     pub actor: u32,
     pub target: u32,
@@ -33,7 +35,8 @@ impl Mailbox {
 
     pub fn encode(&self, group: &Circle, draft: Option<&Draft>) -> Vec<u8> {
         // The second form also names the newest letter that the game wrote.
-        let mut out = if self.post.system == 0 { b"PRM1" } else { b"PRM2" }.to_vec();
+        let guild = draft.is_some_and(|d| d.guild);
+        let mut out = if guild { b"PRM3" } else if self.post.system == 0 { b"PRM1" } else { b"PRM2" }.to_vec();
         out.push(draft.is_some() as u8);
         out.extend_from_slice(&group.created.to_le_bytes());
         out.push(group.members.len() as u8);
@@ -44,7 +47,7 @@ impl Mailbox {
         }
         out.extend_from_slice(&self.post.revision.to_le_bytes());
         out.extend_from_slice(&self.post.updated.to_le_bytes());
-        if self.post.system != 0 { out.extend_from_slice(&self.post.system.to_le_bytes()); }
+        if guild || self.post.system != 0 { out.extend_from_slice(&self.post.system.to_le_bytes()); }
         out.extend_from_slice(&(self.post.letters.len() as u16).to_le_bytes());
         for row in &self.post.letters {
             out.extend_from_slice(&row.id.to_le_bytes());
@@ -78,7 +81,12 @@ impl Mailbox {
             maximum = maximum.max(last);
         }
         if (maximum.max(self.post.system) == 0) != (self.post.revision == 0) { return false; }
+        // Every surviving edge took one change to create, and an acceptance
+        // took another. Without any spare changes no friendship has ended.
+        let intact = group.rows.len() + group.rows.iter().filter(|e| e.kind == friends::ACCEPTED).count()
+            == group.revision as usize;
         for m in &self.post.letters {
+            if intact && !m.system && !group.befriended(m.sender, m.recipient) { return false; }
             if !m.system && m.id > self.last[m.sender as usize - 1] { return false; }
             if self.last.iter().enumerate().any(|(i, &last)| last == m.id && (m.system || i + 1 != m.sender as usize)) {
                 return false;
@@ -90,13 +98,14 @@ impl Mailbox {
     pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(Self, Option<Draft>)> {
         if bytes.len() > localsave::MAX_MAIL_LEN { return Err(BAD_SAVE); }
         let mut input = Reader { rest:bytes };
-        let written = match input.take(4)? {
-            b"PRM1" => false,
-            b"PRM2" => true,
+        let (written, guild) = match input.take(4)? {
+            b"PRM1" => (false, false),
+            b"PRM2" => (true, false),
+            b"PRM3" => (true, true),
             _ => return Err(BAD_SAVE),
         };
         let pending = input.byte()?;
-        if pending > 1 || input.long()? != group.created || input.byte()? as usize != group.members.len() {
+        if pending > 1 || (guild && pending != 1) || input.long()? != group.created || input.byte()? as usize != group.members.len() {
             return Err(BAD_SAVE);
         }
         let mut value = Self::new(group);
@@ -109,7 +118,7 @@ impl Mailbox {
         value.post.updated = input.long()?;
         if written {
             value.post.system = input.word()?;
-            if value.post.system == 0 { return Err(BAD_SAVE); }
+            if !guild && value.post.system == 0 { return Err(BAD_SAVE); }
         }
         let n = input.short()? as usize;
         if n > group.members.len() * 150 || n > input.rest.len() / 21 { return Err(BAD_SAVE); }
@@ -135,7 +144,7 @@ impl Mailbox {
             if social != group.revision || actor == target || group.name(actor).is_err()
                 || group.name(target).is_err() || at < group.updated || at < value.post.updated || at > now
                 || size == 0 || size > localsave::MAX_MEMBER_LEN { return Err(BAD_SAVE); }
-            Some(Draft { social, actor, target, at, subject, body, before:input.take(size)?.to_vec() })
+            Some(Draft { guild, social, actor, target, at, subject, body, before:input.take(size)?.to_vec() })
         } else {
             if value.post.revision == 0 { return Err(BAD_SAVE); }
             None

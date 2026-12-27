@@ -56,7 +56,7 @@ fn reason(code: &str) -> &'static str {
 }
 
 pub struct Page<'a> {
-    pub players: &'a [(String, &'static str)],
+    pub players: &'a [(String, u32)],
     pub room: &'a Room,
     pub actor: u32,
     pub kind: u32,
@@ -69,10 +69,10 @@ pub struct Page<'a> {
 }
 
 impl Page<'_> {
-    fn player(&self, actor: u32) -> Option<(&str, &str)> {
+    fn player(&self, actor: u32) -> Option<(&str, u32)> {
         let i = actor.checked_sub(1)? as usize;
         let (name, title) = self.players.get(i)?;
-        Some((name, title))
+        Some((name, *title))
     }
 
     // Every name and text stands in a frame of its own, so no writing
@@ -82,8 +82,13 @@ impl Page<'_> {
         let time = format!(r#"<time datetime="{}" title="{} {} UTC">{}</time>"#, at, &at[..10], &at[11..19], &at[11..16]);
         let said = match &m.body {
             Body::Player(sender, text) => {
-                let (name, title) = self.player(*sender).unwrap_or(("unknown", ""));
-                let title = if title.is_empty() { String::new() } else { format!(" <em>[{}]</em>", escape_html(title)) };
+                let (name, active) = self.player(*sender).unwrap_or(("unknown", badges::NONE));
+                let mut title = String::new();
+                if let Some(d) = badges::definition(active).filter(|d| !d.honor.is_empty()) {
+                    title.push_str(" <em>[");
+                    crate::badge_page::title(&mut title, &d);
+                    title.push_str("]</em>");
+                }
                 let _ = write!(out, r#"<li{}>{} <strong>{}</strong>{}: <bdi>{}</bdi></li>"#,
                     if *sender == self.actor { r#" class="own""# } else { "" }, time, escape_html(name), title, escape_html(text));
                 return;

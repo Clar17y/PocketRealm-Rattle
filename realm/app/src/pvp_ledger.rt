@@ -621,7 +621,7 @@ pub mod tests {
             camp.close();
         }
         // Two unfinished decisions never happen, so neither is trusted.
-        let draft = crate::post_store::Draft { social:group.revision, actor:1, target:2, at, subject:"Hello".to_string(),
+        let draft = crate::post_store::Draft { guild:false, social:group.revision, actor:1, target:2, at, subject:"Hello".to_string(),
             body:"A letter.".to_string(), before:base.members[0].clone() };
         let mut camp = Camp::new("two", group, &base.members, &Mailbox::new(group), Some(&pending));
         let half = Mailbox::new(group).encode(group, Some(&draft));

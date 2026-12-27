@@ -51,10 +51,32 @@ pub struct Seat {
     pub champion: u64,
     /// All quest tokens from the host.
     pub tokens: u32,
-    /// Up to when the member has read the notices.
+    /// Reports are shared. Before realm marks existed this also covered every realm.
     pub seen: u64,
+    pub realms: Vec<u64>,
+    /// Report changes, oldest first. No staff notes or report text.
+    pub changes: VecDeque<(u64, u32, u32)>,
     /// Since when the account is closed, and why.
     pub banned: Option<(u64, String)>,
+}
+
+pub const NOTICES: usize = 50;
+
+impl Seat {
+    pub fn read(&mut self, realm: u32, at: u64) -> Outcome<()> {
+        if self.realms.is_empty() { self.realms.resize(crate::season_store::LIMIT + 1, self.seen); }
+        *self.realms.get_mut(realm as usize).ok_or(BAD_SAVE)? = at;
+        self.seen = at;
+        Ok(())
+    }
+
+    fn remember(&mut self, e: &Entry) {
+        if let Deed::Report(serial, from, to) = e.deed {
+            if from == to { return; }
+            if self.changes.len() == NOTICES { self.changes.pop_front(); }
+            self.changes.push_back((e.at, serial, to));
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,8 +100,9 @@ pub struct State {
 pub fn reason(text: &str) -> bool { text.trim() == text && text.encode_utf16().count() <= REASON }
 
 fn put_text(out: &mut Vec<u8>, text: &str) {
-    out.extend_from_slice(&(text.len() as u16).to_le_bytes());
-    out.extend_from_slice(text.as_bytes());
+    // Bound every reason by 1,000 bytes even for a full log of wide text.
+    out.extend_from_slice(&(text.encode_utf16().count() as u16).to_le_bytes());
+    for unit in text.encode_utf16() { out.extend_from_slice(&unit.to_le_bytes()); }
 }
 
 fn put_deed(out: &mut Vec<u8>, deed: Deed) {
@@ -123,9 +146,16 @@ fn put_decision(out: &mut Vec<u8>, d: &Decision) {
     out.extend_from_slice(&d.before);
 }
 
-fn read_text(input: &mut Reader) -> Outcome<String> {
+fn read_text(input: &mut Reader, modern: bool) -> Outcome<String> {
     let size = input.short()? as usize;
-    let text = String::from_utf8(input.take(size)?.to_vec()).map_err(|_| BAD_SAVE)?;
+    let text = if modern {
+        if size > REASON { return Err(BAD_SAVE); }
+        let mut units = Vec::with_capacity(size);
+        for _ in 0..size { units.push(input.short()?); }
+        String::from_utf16(&units).map_err(|_| BAD_SAVE)?
+    } else {
+        String::from_utf8(input.take(size)?.to_vec()).map_err(|_| BAD_SAVE)?
+    };
     if !reason(&text) { return Err(BAD_SAVE); }
     Ok(text)
 }
@@ -155,7 +185,7 @@ fn read_deed(input: &mut Reader) -> Outcome<Deed> {
 }
 
 // The times of a file rise. None lies before the group or after its last write.
-struct Span { from: u64, to: u64, members: usize }
+struct Span { from: u64, to: u64, members: usize, modern: bool }
 
 impl Span {
     fn time(&mut self, input: &mut Reader) -> Outcome<u64> {
@@ -167,7 +197,7 @@ impl Span {
     fn entry(&mut self, input: &mut Reader) -> Outcome<Entry> {
         let (at, target, deed) = (self.time(input)?, input.byte()? as u32, read_deed(input)?);
         self.from = at;
-        let (effect, reason) = (input.word()?, read_text(input)?);
+        let (effect, reason) = (input.word()?, read_text(input, self.modern)?);
         if target as usize > self.members || (target == 0) != deed.shared() || !deed.valid() || !deed.known() { return Err(BAD_SAVE); }
         Ok(Entry { at, target, deed, effect, reason })
     }
@@ -198,6 +228,7 @@ impl State {
 
     /// Give the entry the next number.
     pub fn record(&mut self, entry: Entry) {
+        if let Some(seat) = self.seats.get_mut(entry.target.wrapping_sub(1) as usize) { seat.remember(&entry); }
         self.written += 1;
         self.updated = entry.at;
         if self.log.len() == KEPT { self.log.pop_front(); }
@@ -205,7 +236,7 @@ impl State {
     }
 
     pub fn encode(&self, group: &Circle) -> Vec<u8> {
-        let mut out = b"PRO1".to_vec();
+        let mut out = b"PRO2".to_vec();
         out.extend_from_slice(&group.created.to_le_bytes());
         out.push(group.members.len() as u8);
         for name in &group.members {
@@ -234,13 +265,24 @@ impl State {
         if let Some(d) = &self.pending { put_decision(&mut out, d); }
         self.reports.encode(&mut out);
         figures::encode(&self.rows, &mut out);
+        for seat in &self.seats {
+            out.push(seat.realms.len() as u8);
+            for at in &seat.realms { out.extend_from_slice(&at.to_le_bytes()); }
+            out.push(seat.changes.len() as u8);
+            for &(at, serial, to) in &seat.changes {
+                out.extend_from_slice(&at.to_le_bytes());
+                out.extend_from_slice(&serial.to_le_bytes());
+                out.push(to as u8);
+            }
+        }
         out
     }
 
     pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<Self> {
         let mut input = Reader { rest:bytes };
         let members = group.members.len();
-        if input.take(4)? != b"PRO1" || input.long()? != group.created || input.byte()? as usize != members { return Err(BAD_SAVE); }
+        let modern = match input.take(4)? { b"PRO1" => false, b"PRO2" => true, _ => return Err(BAD_SAVE) };
+        if input.long()? != group.created || input.byte()? as usize != members { return Err(BAD_SAVE); }
         for name in &group.members {
             let size = input.byte()? as usize;
             if input.take(size)? != name.as_bytes() { return Err(BAD_SAVE); }
@@ -248,7 +290,7 @@ impl State {
         let (updated, written) = (input.long()?, input.long()?);
         if updated < group.created { return Err(BAD_SAVE); }
         if updated > now { return Err("CLOCK_RANGE"); }
-        let mut span = Span { from:group.created, to:updated, members };
+        let mut span = Span { from:group.created, to:updated, members, modern };
         let mut since = |input: &mut Reader| match input.long()? {
             0 => Ok(None),
             at if at < group.created || at > updated => Err(BAD_SAVE),
@@ -260,9 +302,9 @@ impl State {
             let (champion, tokens) = (input.long()?, input.word()?);
             if (champion != 0 && champion <= group.created) || champion > operations::TIME_END { return Err(BAD_SAVE); }
             let seen = since(&mut input)?.unwrap_or(0);
-            let (at, why) = (since(&mut input)?, read_text(&mut input)?);
+            let (at, why) = (since(&mut input)?, read_text(&mut input, modern)?);
             if at.is_none() && !why.is_empty() { return Err(BAD_SAVE); }
-            seats.push(Seat { champion, tokens, seen, banned:at.map(|at| (at, why)) });
+            seats.push(Seat { champion, tokens, seen, banned:at.map(|at| (at, why)), ..Seat::default() });
         }
         let count = input.short()? as usize;
         if count as u64 != written.min(KEPT as u64) { return Err(BAD_SAVE); }
@@ -271,7 +313,7 @@ impl State {
         let mut state = Self { updated, written, paused, seats, log, last:None, pending:None, reports:Reports::default(), rows:Vec::new() };
         if flag(&mut input)? {
             let serial = input.long()?;
-            let d = Span { from:group.created, to:updated, members }.decision(&mut input)?;
+            let d = Span { from:group.created, to:updated, members, modern }.decision(&mut input)?;
             // The log may have dropped its entry, but never says anything else.
             let same = serial < state.first() || state.log.get((serial - state.first()) as usize) == Some(&d.entry);
             if serial == 0 || serial > written || !same || !d.entry.deed.personal() || matches!(d.entry.deed, Deed::Undo(_)) { return Err(BAD_SAVE); }
@@ -285,6 +327,39 @@ impl State {
         }
         state.reports = Reports::decode(&mut input, members, group.created, updated)?;
         state.rows = figures::decode(&mut input, members, group.created)?;
+        for entry in &state.log {
+            if entry.target != 0 { state.seats[entry.target as usize - 1].remember(entry); }
+        }
+        if modern {
+            let oldest = state.log.front().map_or(updated, |e| e.at);
+            let mut missing = written - state.log.len() as u64;
+            for seat in &mut state.seats {
+                let n = input.byte()? as usize;
+                if n != 0 && n != crate::season_store::LIMIT + 1 { return Err(BAD_SAVE); }
+                for _ in 0..n {
+                    let at = since(&mut input)?.unwrap_or(0);
+                    if at > seat.seen { return Err(BAD_SAVE); }
+                    seat.realms.push(at);
+                }
+                // Every change still in the audit must match the tail exactly.
+                let count = input.byte()? as usize;
+                if count > NOTICES || count < seat.changes.len() { return Err(BAD_SAVE); }
+                let older = count - seat.changes.len();
+                missing = missing.checked_sub(older as u64).ok_or(BAD_SAVE)?;
+                let mut changes = VecDeque::new();
+                let mut last = group.created;
+                for i in 0..count {
+                    let (at, serial, to) = (input.long()?, input.word()?, input.byte()? as u32);
+                    if at < last || at > updated || !Deed::Report(serial, 0, to).known() { return Err(BAD_SAVE); }
+                    if i < older {
+                        if at > oldest { return Err(BAD_SAVE); }
+                    } else if seat.changes[i - older] != (at, serial, to) { return Err(BAD_SAVE); }
+                    changes.push_back((at, serial, to));
+                    last = at;
+                }
+                seat.changes = changes;
+            }
+        }
         if !input.rest.is_empty() { return Err(BAD_SAVE); }
         Ok(state)
     }
@@ -398,6 +473,33 @@ mod tests {
     }
 
     #[test]
+    fn old_reads_and_report_changes_survive_the_first_realm_mark() {
+        let group = Circle::fixture(&NAMES, 0, Vec::new());
+        let mut desk = State::new(&group);
+        desk.record(Entry { reason:String::new(), ..entry(1, 1, Deed::Report(7, 0, 1)) });
+        desk.seats[0].seen = CREATED;
+        // With empty reasons the earlier file has the same layout up to
+        // the figures. Its read time covered every realm.
+        let mut old = desk.encode(&group);
+        old[3] = b'1';
+        old.truncate(old.len() - 2 * NAMES.len() - 13);
+        // Earlier reasons count UTF-8 bytes, including supplementary characters.
+        let mut text = Reader { rest:b"\x04\0\xf0\x9f\x94\xa5" };
+        assert_eq!(read_text(&mut text, false).unwrap(), "\u{1F525}");
+        assert!(text.rest.is_empty());
+        let mut back = State::decode(&group, &old, CREATED + 1).unwrap();
+        assert_eq!(back, desk);
+        back.seats[0].read(1, CREATED + 1).unwrap();
+        let bytes = back.encode(&group);
+        let seat = &State::decode(&group, &bytes, CREATED + 1).unwrap().seats[0];
+        assert_eq!((seat.seen, seat.realms[0], seat.realms[1], seat.realms[64]), (CREATED + 1, CREATED, CREATED + 1, CREATED));
+        let mut bad = bytes;
+        let at = bad.len() - 2 * (NAMES.len() - 1) - 1;
+        bad[at] = 2;
+        assert!(State::decode(&group, &bad, CREATED + 1).is_err());
+    }
+
+    #[test]
     fn the_largest_desk_fits_its_file() {
         let names: Vec<String> = (0..64).map(|i| format!("Member_{:025}", i)).collect();
         let group = Circle::fixture(&names.iter().map(String::as_str).collect::<Vec<_>>(), 0, Vec::new());
@@ -407,7 +509,12 @@ mod tests {
             s.record(Entry { reason:long.clone(), ..entry(i, 64, Deed::Skills([100; 15])) });
         }
         assert_eq!((s.log.len(), s.written, s.first(), s.log[0].at), (KEPT, KEPT as u64 + 3, 4, CREATED + 3));
-        for seat in &mut s.seats { seat.banned = Some((CREATED, long.clone())); }
+        for seat in &mut s.seats {
+            seat.banned = Some((CREATED, long.clone()));
+            seat.read(64, s.updated).unwrap();
+            seat.changes = VecDeque::from(vec![(CREATED, 1, 1); NOTICES]);
+        }
+        s.written += (NOTICES * s.seats.len()) as u64;
         let d = Decision { entry:s.log.back().unwrap().clone(), before:vec![0; localsave::MAX_MEMBER_LEN] };
         s.last = Some((s.written, d));
         s.pending = Some(Decision { entry:Entry { reason:long, ..entry(1_002, 0, Deed::Event(17, 0, 8)) }, before:vec![0; localsave::MAX_EVENTS_LEN] });
