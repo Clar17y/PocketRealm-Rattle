@@ -33,9 +33,19 @@ pub(super) fn labels(tx: &mut Tx<'_>, row: &EncounterSite) -> Work<(String, Stri
 }
 
 fn options(mut values: Vec<(String, String)>) -> Vec<Json> {
+    let mut seen = std::collections::HashSet::new();
+    values.retain(|(id, _)| seen.insert(id.clone()));
     values.sort_by(|a, b| a.1.cmp(&b.1));
-    values.dedup_by(|a, b| a.0 == b.0);
     values.into_iter().map(|(id, name)| object! { "id": id, "name": name }).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn filters_keep_the_first_of_each_id_even_when_names_tie() {
+    let values = [("c", "Spiders"), ("b", "Boars"), ("a", "Boars"), ("b", "Boars")];
+    let result = options(values.into_iter().map(|(id, name)| (id.to_string(), name.to_string())).collect());
+    let ids: Vec<_> = result.iter().map(|v| text(v, "id").unwrap()).collect();
+    assert_eq!(ids, ["b", "a", "c"]);
 }
 
 // combat/sites.ts:93. Sites of the same moment come as PostgreSQL finds them, and that depends on the conditions.

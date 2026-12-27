@@ -6,7 +6,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
-from check import Proxy, ids, player, put, put_many, receipts, server, sql, token, turns, turns_many
+from check import Proxy, Session, ids, player, put, put_many, receipts, server, sql, token, turns, turns_many, warm_visit
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 
@@ -31,6 +31,29 @@ def seed_bag_gear(who: str) -> None:
             ('trial-item-belt', 'trial-tpl-belt', '{who}', 'common', 100.0, 100, 1, '{{"inventorySlots": 4}}'::jsonb, {NOW}, false)
         ON CONFLICT (id) DO NOTHING;
     """)
+
+
+def equipment_view(program):
+    who = player(608)
+    path = "/api/v1/player/equipment"
+    with server(program) as s:
+        warm_visit(s, who, fixed=False)
+        assert s.ask("POST", "/api/v1/equipment/init", who, {})[0] == 200
+        count = receipts()
+        status, page, _ = s.ask("GET", path, who)
+        assert status == 200 and len(page["equipment"]) == 12, page
+        assert receipts() == count, "complete equipment wrote a receipt"
+        assert sql(f"DELETE FROM player_equipment WHERE player_id='{who}' AND slot='belt' RETURNING slot") == [["belt"]]
+        status, restored, _ = s.ask("GET", path, who)
+        assert status == 200 and len(restored["equipment"]) == 12 and receipts() == count + 1
+        holder = Session()
+        try:
+            assert holder.ask(f"BEGIN; SELECT id FROM players WHERE id='{who}' FOR UPDATE;") == [who]
+            assert s.ask("GET", path, who, timeout=5)[:2] == (200, restored)
+        finally:
+            holder.close()
+        assert receipts() == count + 1
+    print("equipment reads under a player lock, one receipt only for the missing slot")
 
 
 def test_bag_gear(program) -> None:
@@ -146,6 +169,86 @@ def lost_upgrade(program, who):
             print(f"ok {plan} COMMIT on epic upgrade, one sacrifice, debit, credit, log and receipt")
 
 
+def lost_purchases(program):
+    smith, buyer = player(609), player(610)
+    fang, stack = player(7500), player(7501)
+    sql(f"""
+        UPDATE players SET current_zone_id='goods-town', gold=3000 WHERE id IN ('{smith}','{buyer}');
+        INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,turn_cost,materials,xp_reward)
+        VALUES ('blade-recipe','blacksmithing',1,'trial-tpl-sword',90,'[{{"templateId":"{ORE}","quantity":5}}]',5);
+        INSERT INTO item_templates(id,name,item_type,stackable) VALUES ('{fang}','Alpha Wolf Fang','resource',true);
+        INSERT INTO items(id,owner_id,template_id,quantity) VALUES ('{stack}','{buyer}','{fang}',6);
+    """)
+    proxy = Proxy()
+    with server(program, proxy.url) as s:
+        warm_visit(s, smith, buyer, fixed=False)
+
+        def interrupted(cut, who, path, body):
+            before, probes = receipts(), proxy.probes
+            proxy.plan = cut
+            status, reply, _ = s.ask("POST", "/api/v1/" + path, who, body)
+            assert proxy.plan is None and proxy.probes > probes and status == 200, (cut, status, reply)
+            assert receipts() == before + 1
+            return reply
+
+        for n, cut in enumerate(("before", "after"), 1):
+            # The first spend resets the regeneration clock. Freeze it again for each cut.
+            put(smith, 1000, last=FUTURE)
+            carried, stored = blades(smith, 7510 + n * 2)
+            sql(f"UPDATE items SET in_stash=true WHERE id='{stored}'")
+            reply = interrupted(cut, smith, "crafting/salvage/batch", {"itemIds": [carried, stored]})
+            assert {i["itemId"] for i in reply["salvaged"]} == {carried, stored}
+            assert reply["turns"]["spent"] == 100 and reply["turns"]["currentTurns"] == turns(smith) == 900, reply
+            assert reply["returnedMaterials"] == [{"templateId": ORE, "name": "Trial raw iron", "quantity": 6}]
+            assert sql(f"""
+                SELECT template_id,quantity,in_stash FROM items WHERE owner_id='{smith}' ORDER BY in_stash;
+                SELECT count(*),sum(turns_spent) FROM activity_logs WHERE player_id='{smith}' AND activity_type='salvage_batch';
+            """) == [[ORE, str(3 * n), "f"], [ORE, str(3 * n), "t"], [str(n), str(100 * n)]]
+            print(cut, "COMMIT on batch salvage, two blades, both refund destinations, one debit, log and receipt")
+
+            other, target = blades(buyer, 7520 + n * 2)
+            reply = interrupted(cut, buyer, "vex/exchanges/vex_temper_tier_1_3/purchase", {"targetItemId": target})
+            balance = 3000 - 1000 * n
+            assert reply["stateUpdates"]["gold"] == balance
+            assert sql(f"""
+                SELECT gold FROM players WHERE id='{buyer}';
+                SELECT quantity FROM items WHERE id='{stack}';
+                SELECT id,current_durability,max_durability FROM items WHERE id IN ('{other}','{target}') ORDER BY id;
+                SELECT item_id,augment_type FROM item_augments WHERE item_id IN ('{other}','{target}');
+            """) == [[str(balance)], [str(6 - 2 * n)], [other, "100", "100"], [target, "120", "120"],
+                     [target, "durability_reinforcement"]]
+            print(cut, "COMMIT on tempering, only the chosen blade, one gold and fang debit, augment and receipt")
+
+
+def sale_and_stash(program):
+    who, carried, extra, bound = map(player, (611, 7530, 7531, 7532))
+    sql(f"""
+        UPDATE players SET current_zone_id='goods-town',gold=10 WHERE id='{who}';
+        UPDATE item_templates SET sell_price=3 WHERE id IN ('{ORE}','{BAR}');
+        INSERT INTO items(id,owner_id,template_id,quantity,is_soulbound) VALUES
+            ('{carried}','{who}','{ORE}',9,false),('{extra}','{who}','{BAR}',2,false),('{bound}','{who}','{BAR}',1,true);
+    """)
+    with server(program) as s:
+        def post(path, body):
+            status, reply, _ = s.ask("POST", "/api/v1/inventory/" + path, who, body)
+            assert status == 200, reply
+            return reply
+
+        post("stash/deposit", {"itemId": carried, "quantity": 4})
+        (stored, qty), = sql(f"SELECT id,quantity FROM items WHERE owner_id='{who}' AND in_stash")
+        assert stored != carried and qty == "4"
+        assert sql(f"SELECT quantity FROM items WHERE id='{carried}' AND NOT in_stash") == [["5"]]
+        post("stash/withdraw", {"itemId": stored})
+        assert sql(f"SELECT id,quantity FROM items WHERE owner_id='{who}' ORDER BY id") == [
+            [carried, "9"], [extra, "2"], [bound, "1"]]
+        print("stash split and merge preserve quantity and carried identity")
+        reply = post("sell/bulk", {"itemIds": [extra, carried, extra, bound]})
+        assert (reply["soldCount"], reply["totalGoldEarned"], reply["newGold"]) == (2, 33, 43), reply
+        assert sql(f"""SELECT gold FROM players WHERE id='{who}';
+            SELECT id,quantity FROM items WHERE owner_id='{who}'""") == [["43"], [bound, "1"]]
+        print("bulk sale credits eligible stacks once and leaves the soulbound item")
+
+
 def race_upgrade(program, who):
     first, second, sacrifice = blades(who, 7300, 3)
     put(who, 10000, last=FUTURE)
@@ -238,6 +341,7 @@ def accounts_and_loot(program, owner, guest):
 
 
 if __name__ == "__main__":
+    equipment_view(sys.argv[1])
     test_bag_gear(sys.argv[1])
     group = [player(i) for i in (602, 603, 604, 605)]
     seed_workshop(*group)
@@ -246,3 +350,5 @@ if __name__ == "__main__":
     lost_upgrade(sys.argv[1], group[1])
     repair_dues(sys.argv[1], group[2])
     accounts_and_loot(sys.argv[1], player(606), player(607))
+    lost_purchases(sys.argv[1])
+    sale_and_stash(sys.argv[1])
