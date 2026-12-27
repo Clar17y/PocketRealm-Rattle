@@ -45,6 +45,19 @@ The [per-suite totals](summary.json) contain none of them.
 | Parallel catalogue lookups | 1 | 1 |
 | **Total** | **36** | **531** |
 
+## In the image for speed tests
+
+On 27 December 2026 the comparison code at `0bc4c712` replayed all 57 suites against the original in
+[`pocketrealm-hosted`](../measurements/README.md#the-system-under-the-servers), so on Ubuntu with glibc instead of
+Alpine with musl. It matched **2,729 of 2,749 steps**, and all steps in 53 suites. The
+[per-suite totals](summary-glibc.json) and [raw differences](original-v-original-glibc.jsonl.gz) come from
+this one run.
+
+Of the other 20 steps, 15 have competing turn-bank writers and four have simultaneous requests. One reads the
+result of such requests. They are in `versions`, `recovery`, `pvp` and `contention`.
+
+The following sections explain the run on Alpine.
+
 ## Turn-bank writers
 
 In `versions`, ten recorded successes became 409 conflicts and 13 conflicts
@@ -100,6 +113,8 @@ is empty and the first parallel lookup to fail supplies the name.
 
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm replay > rerun.jsonl
+python -B -m online.reference.lab --game /path/to/PocketRealm \
+  --original-image pocketrealm-hosted:49b2bb4e replay > rerun-glibc.jsonl
 python -B -m online.reference.report --show recovery/resolve-twice
 python -B -m online.reference.report --show rooms/concurrent-round-3
 ```
