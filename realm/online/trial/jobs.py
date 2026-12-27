@@ -77,7 +77,7 @@ def failed_round(program):
 
 if __name__ == "__main__":
     program, *selected = sys.argv[1:]
-    for test in (weekly, retention, check.cleanup, check.periodic, check.latency, rounds.periodic, failed_round):
+    for test in (weekly, retention, check.cleanup, check.periodic, check.latency, rounds.periodic, failed_round, rounds.champion):
         if not selected or test.__name__ in selected:
             if test is check.periodic:
                 sql("DELETE FROM rattle.cooldowns WHERE subject='events:scheduler'")
