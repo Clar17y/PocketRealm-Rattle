@@ -107,16 +107,16 @@ impl Policy {
         if (path == "/api/v1" || path.starts_with("/api/v1/")) &&
             !matches!(path, "/api/v1/premium/webhook/stripe" | "/api/v1/turns/spend") {
             let ip = headers.ip;
-            let answer = self.limit(Some(&mut headers), ip, "api", 120, 60, "Too many requests, please try again later");
+            let answer = self.limit((self.clock)(), Some(&mut headers), ip, "api", 120, 60, "Too many requests, please try again later");
             return (headers, answer);
         }
         (headers, None)
     }
 
-    pub fn limit(&mut self, headers: Option<&mut Headers>, ip: u128, name: &'static str, most: u32, seconds: u32, message: &str)
+    pub fn limit(&mut self, now: u64, headers: Option<&mut Headers>, ip: u128, name: &'static str, most: u32, seconds: u32, message: &str)
         -> Option<Answer>
     {
-        let rate = self.counters.count((self.clock)(), ip, name, most, seconds);
+        let rate = self.counters.count(now, ip, name, most, seconds);
         let mut id = String::new();
         if let Some(headers) = headers {
             headers.rate = Some(rate);

@@ -3,20 +3,30 @@
 ## Requests and clocks
 
 This part handles 31 method and route pairs. The application authenticates the caller, checks the season
-and guards administrator actions. A malformed boss detail or signup still checks for due rounds before
-returning its validation error. Expedition history checks guild membership before pagination.
+and guards administrator actions. Only a valid boss detail or signup targets a specific fight.
+The active boss list and invalid IDs do not advance a round. Expedition history checks guild membership before pagination.
+It counts terminal runs and reads one page of summaries in the same snapshot. Room data and logs stay
+in the database. Scheduler status counts open deadlines as pending timers. The database is the only
+timer list, so there is no separate key list or drift.
 
-The public jobs `due_boss_job`, `due_expedition_job` and `spawn_job` run through the same board and
-transactions as requests. A clock skips a busy root. A page read starts in a snapshot and retries as a
-write when there is work to do. Each writer locks encounter or expedition rows before discovering
+The board scheduler `schedule_rounds` scans due IDs once per kind and submits independent jobs with
+`boss/ID` or `run/ID` keys. Each process keeps at most one open job per ID. A busy root is skipped for
+that scan. A terminal failure logs the public ID once and delays that ID for 5, 10, 20, 40, 80, 160,
+then 300 seconds until success or disappearance. A restart rediscovers work from the database.
+
+A guild page considers only its own active or specified expedition. Reads start in a snapshot and
+retry as writes when there is work to do. Each writer locks encounter or expedition rows before discovering
 players, then locks players and banks. It rechecks status, deadline and membership. A roster change
 outside the locks requires a new plan. Boss credits go through `settle_all`.
 Expeditions use `settle_expeditions` to increment XP without applying the level curve. A receipt covers the
 entire change, including rewards, and the board delivers messages after commit.
 
-* Event list and catch-up use the shared events service. Zone and detail reads, template and active lists,
+* The event clock and list never play rounds. Failed list catch-up rolls back before retrying the
+  list alone. A busy event slot lets the list proceed without catch-up. Zone and detail reads, template and active lists,
   manual spawn and cancellation, boss spawn and scheduler status are also available. Spawn and cancel
   share the scheduler slot. Eligibility and limits are in the events contract.
+* The background event clock reconciles expired Champion flags at startup and hourly. A null expiry
+  stays active. A failed transaction leaves the sweep deadline unchanged for the next tick.
 * Boss signup costs 200 turns. Updating a signup changes its automatic renewal preference without a
   second debit. A new 65th fighter receives 409 `ROUND_FULL` before any debit. A round without signups
   stays open. A living automatic participant with sufficient turns can join the next round while the

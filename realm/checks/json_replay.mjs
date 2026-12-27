@@ -144,6 +144,20 @@ for (const [value, answer] of published) assert.equal(JSON.stringify(value), ans
 for (const value of numbers()) add('NUMBER', bits(value).toString(16).padStart(16, '0'), JSON.stringify(value));
 for (const value of texts()) add('TEXT', hex(value), JSON.stringify(value));
 for (const bytes of readings()) add('READ', bytes.toString('hex'), again(bytes));
+for (const depth of [31, 32, 33]) {
+  const text = '['.repeat(depth) + '0' + ']'.repeat(depth);
+  add('READ', hex(text), depth <= 32 ? text : null);
+}
+// Use raw text so duplicate names reach the reader. The production record parser drops __proto__.
+for (let i = 0; i < 128; ++i) {
+  const names = ['z', '4294967295', '01', '4294967294', '10', '2', '0', '-0', 'a', 'z', '2', '__proto__'];
+  const members = names.map((_, j) => JSON.stringify(names[(i + j) % names.length]) + ':' + below(10000));
+  members.push('"\\u0061":42', '"\\u0030":43');
+  const text = '{"record":0,"record":{' + members.join(',') + '}}';
+  const {record} = JSON.parse(text);
+  delete record.__proto__;
+  add('MEMBERS', hex(text), JSON.stringify(record));
+}
 const refused = outputs.filter(answer => answer === 'ERR').length;
 if (process.argv[4]) {
   for (const line of readFileSync(process.argv[4], 'utf8').split('\n').filter(Boolean)) add('READ', hex(line), again(Buffer.from(line)));

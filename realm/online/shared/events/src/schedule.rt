@@ -178,6 +178,27 @@ pub fn try_spawn_boss(tx: &mut Tx<'_>, zone_id: &str, zone_name: &str, live: &mu
 const SCHEDULER: &str = "events:scheduler";
 const BOSS: &str = "events:boss";
 
+/// A player already holds a later lock in the global order, so the slot must never block.
+pub fn try_spawn_slot(tx: &mut Tx<'_>) -> Work<bool> {
+    let rows = tx.ask("SELECT pg_try_advisory_xact_lock($1::bigint)", &[&SPAWN_SLOT])?;
+    rowbase::flag(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)
+}
+
+/// A system spawn also marks the minute in recordings without private cooldown rows.
+/// This is only a hint. Expiry and the scheduler check again after acquiring the slot.
+pub fn exploration_due(tx: &mut Tx<'_>) -> Work<(bool, bool)> {
+    let now = time_ms(tx.now)?;
+    let rows = tx.ask("SELECT
+        EXISTS (SELECT 1 FROM world_events WHERE status='active' AND expires_at <= instant),
+        NOT EXISTS (SELECT 1 FROM rattle.cooldowns WHERE subject=$2::text AND until_ms>$1::bigint)
+        AND NOT EXISTS (SELECT 1 FROM world_events WHERE created_by='system'
+            AND started_at > instant - interval '1 minute' AND started_at <= instant)
+        FROM (SELECT timestamp 'epoch' + ($1::bigint / 86400000) * interval '1 day'
+            + ($1::bigint % 86400000) * interval '1 ms' AS instant) clock", &[&now, &SCHEDULER])?;
+    let row = rows.get(0).ok_or(Fault::BadRow)?;
+    Ok((rowbase::flag(row, 0)?.ok_or(Fault::BadRow)?, rowbase::flag(row, 1)?.ok_or(Fault::BadRow)?))
+}
+
 fn ready(tx: &mut Tx<'_>, subject: &str) -> Work<bool> {
     let now = time_ms(tx.now)?;
     Ok(tx.ask("SELECT 1 FROM rattle.cooldowns WHERE subject=$1::text AND until_ms>$2::bigint",

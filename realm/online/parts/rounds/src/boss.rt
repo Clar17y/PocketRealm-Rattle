@@ -31,8 +31,14 @@ pub fn encounter_to_json(e: &BossEncounter) -> Work<Json> {
 }
 
 fn encounter_public_fields(e: &BossEncounter, killed_by: Option<&str>) -> Work<Vec<(String, Json)>> {
+    let mut fields = encounter_header(e)?;
+    fields.push(("killedBy".into(), killed_by.map(|id| Json::Text(id.into())).unwrap_or(Json::Null)));
+    fields.push(("roundSummaries".into(), parse_json_or(e.round_summaries.as_deref(), Json::Null)));
+    Ok(fields)
+}
+
+fn encounter_header(e: &BossEncounter) -> Work<Vec<(String, Json)>> {
     let effects = parse_json_or(Some(&e.boss_effects), Json::List(Vec::new()));
-    let summaries = parse_json_or(e.round_summaries.as_deref(), Json::Null);
     let status = match e.status.as_str() {
         "waiting" | "in_progress" | "defeated" | "expired" => e.status.as_str(),
         _ => "waiting",
@@ -47,9 +53,7 @@ fn encounter_public_fields(e: &BossEncounter, killed_by: Option<&str>) -> Work<V
         "bossEffects": effects,
         "roundNumber": f64::from(e.round_number),
         "nextRoundAt": iso_opt(e.next_round_at)?,
-        "status": status,
-        "killedBy": killed_by,
-        "roundSummaries": summaries
+        "status": status
     };
     let Json::Object(fields) = obj else { return Err(Fault::BadRow) };
     Ok(fields)
@@ -235,7 +239,9 @@ pub fn active(tx: &mut Tx<'_>) -> Work<Done> {
             None => (String::new(), String::new(), "Unknown".into()),
         };
         let killer_name = resolve_username(tx, e.killed_by.as_deref())?;
-        let mut fields = encounter_public_fields(&e, None)?;
+        let mut fields = encounter_header(&e)?;
+        fields.push(("roundSummaries".into(), parse_json_or(e.round_summaries.as_deref(), Json::Null)));
+        fields.push(("killedBy".into(), Json::Null));
         fields.push(("mobName".to_string(), Json::Text(mob_name)));
         fields.push(("mobLevel".to_string(), Json::Number(f64::from(mob_level))));
         fields.push(("zoneId".to_string(), Json::Text(zone_id)));
@@ -283,16 +289,7 @@ pub fn detail(tx: &mut Tx<'_>, id: &str, viewer_id: &str, request_id: &str) -> W
     };
     let killer_name = resolve_username(tx, e.killed_by.as_deref())?;
 
-    let mut usernames = BTreeMap::new();
-    if !pids.is_empty() {
-        let urows = tx.ask("SELECT id, username FROM players WHERE id = ANY($1::text[])", &[&pids])?;
-        for r in &urows {
-            if let (Some(uid), Some(name)) = (rowbase::text(r, 0)?, rowbase::text(r, 1)?) {
-                usernames.insert(uid, name);
-            }
-        }
-    }
-
+    let usernames = crate::usernames(tx, pids)?;
     let can_view = private(tx, viewer_id, &parts)?;
     let my_rewards = e.rewards_by_player.as_deref()
         .and_then(|s| json::read(s.as_bytes()))

@@ -56,24 +56,51 @@ impl Lifetimes {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Session { Register, Login, Refresh, Switch, Join }
+pub(super) enum Session<'a> { Register, Login(&'a str), Refresh(&'a str), Switch, Join }
+
+fn signed(who: &Claims, now: u64, seconds: u64, key: &[u8]) -> Work<String> {
+    let bytes = jwt::issue(who, now, seconds, key);
+    if bytes.is_empty() { return Err(Fault::BadRow); }
+    String::from_utf8(bytes).map_err(|_| Fault::BadRow)
+}
+
+// No session write, including consumption of a previous token, runs until both signatures exist.
+fn with_tokens(mut who: Claims, now: u64, ttl: Lifetimes, key: &[u8],
+    save: impl FnOnce(Claims, String, String) -> Work<Done>) -> Work<Done>
+{
+    let access = signed(&who, now, ttl.access, key)?;
+    who.name = Some(jwt::uuid(crypto::random::array::<16>().map_err(|_| Fault::BadRow)?));
+    let refresh = signed(&who, now, ttl.refresh, key)?;
+    save(who, access, refresh)
+}
 
 impl Request {
-    pub(super) fn issue(&self, tx: &mut Tx<'_>, a: &Account, mut who: Claims, kind: Session) -> Work<Done> {
+    pub(super) fn issue(&self, tx: &mut Tx<'_>, a: &Account, who: Claims, kind: Session<'_>) -> Work<Done> {
+        with_tokens(who, tx.now / 1000, self.ttl, &self.key, |who, access, refresh| {
+            self.save_session(tx, a, who, kind, access, refresh)
+        })
+    }
+
+    fn save_session(&self, tx: &mut Tx<'_>, a: &Account, who: Claims, kind: Session<'_>, access: String, refresh: String) -> Work<Done> {
         let now = tx.now;
+        if let Session::Refresh(token) = kind {
+            let consumed = tx.ask("DELETE FROM refresh_tokens WHERE account_id = $1 AND token_hash = $2 \
+                AND expires_at >= TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms'", &[&a.id, &digest(token), &now])?;
+            if consumed.rows_affected() != Some(1) { return Ok(self.error(bad_refresh())); }
+        }
+        if let Session::Login(key) = kind {
+            tx.ask("DELETE FROM rattle.attempts WHERE subject = $1", &[&key])?;
+        }
         match kind {
             Session::Register | Session::Join | Session::Switch => {
                 tx.ask("UPDATE accounts SET active_player_id = $2 WHERE id = $1", &[&a.id, &who.player])?;
             }
-            Session::Login | Session::Refresh => {
+            Session::Login(_) | Session::Refresh(_) => {
                 tx.ask("UPDATE accounts SET last_active_at = TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms', \
                     active_player_id = CASE WHEN $3::boolean THEN $4 ELSE active_player_id END WHERE id = $1",
-                    &[&a.id, &now, &(kind == Session::Login), &who.player])?;
+                    &[&a.id, &now, &(matches!(kind, Session::Login(_))), &who.player])?;
             }
         }
-        let access = String::from_utf8(jwt::issue(&who, now / 1000, self.ttl.access, &self.key)).map_err(|_| Fault::BadRow)?;
-        who.name = Some(jwt::uuid(crypto::random::array::<16>().map_err(|_| Fault::BadRow)?));
-        let refresh = String::from_utf8(jwt::issue(&who, now / 1000, self.ttl.refresh, &self.key)).map_err(|_| Fault::BadRow)?;
         let all = matches!(kind, Session::Switch | Session::Join);
         tx.ask("DELETE FROM refresh_tokens WHERE account_id = $1 AND \
             ($2::boolean OR expires_at < TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms')", &[&a.id, &all, &now])?;
@@ -82,10 +109,10 @@ impl Request {
             ..Default::default() }.create(tx, &[])?;
         let summary = object! { "id": who.player, "username": who.username };
         let body = match kind {
-            Session::Refresh => object! { "accessToken": access, "refreshToken": refresh },
+            Session::Refresh(_) => object! { "accessToken": access, "refreshToken": refresh },
             Session::Join => object! { "player": summary, "seasonId": who.season, "accessToken": access, "refreshToken": refresh },
             Session::Switch => object! { "player": summary, "accessToken": access, "refreshToken": refresh },
-            Session::Login | Session::Register => {
+            Session::Login(_) | Session::Register => {
                 let Json::Object(mut fields) = summary else { return Err(Fault::BadRow) };
                 let expires = a.premium_expires_at.and_then(|ms| u64::try_from(ms).ok()).map(onlineturns::iso);
                 fields.extend([
@@ -114,17 +141,12 @@ impl Request {
             return Ok(self.error(refusal(423, "ACCOUNT_LOCKED", "Account temporarily locked, try again later")));
         }
         let Some((who, _)) = character(tx, a, a.active_player_id.as_deref())? else { return Ok(self.error(invalid())) };
-        tx.ask("DELETE FROM rattle.attempts WHERE subject = $1", &[&key])?;
-        self.issue(tx, a, who, Session::Login)
+        self.issue(tx, a, who, Session::Login(&key))
     }
 
     pub(super) fn refresh(&self, tx: &mut Tx<'_>, a: &Account, token: &str) -> Work<Done> {
         let Some((who, _)) = character(tx, a, Some(self.player()?))? else { return Ok(self.error(bad_refresh())) };
-        let now = tx.now;
-        let consumed = tx.ask("DELETE FROM refresh_tokens WHERE account_id = $1 AND token_hash = $2 \
-            AND expires_at >= TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms'", &[&a.id, &digest(token), &now])?;
-        if consumed.rows_affected() != Some(1) { return Ok(self.error(bad_refresh())); }
-        self.issue(tx, a, who, Session::Refresh)
+        self.issue(tx, a, who, Session::Refresh(token))
     }
 
     pub(super) fn logout(&self, tx: &mut Tx<'_>, token: Option<&str>) -> Work<Done> {
@@ -144,5 +166,28 @@ impl Request {
         };
         if !active { return Ok(self.error(refusal(400, "SEASON_CHARACTER_UNPLAYABLE", "This seasonal character is no longer playable"))); }
         self.issue(tx, a, who, Session::Switch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn either_empty_token_prevents_session_writes() {
+        let who = Claims {
+            account: "account".into(), player: "player".into(), username: "name".into(),
+            role: "player".into(), season: None, name: None,
+        };
+        for (access, refresh) in [(u64::MAX, 1), (1, u64::MAX), (1, 1)] {
+            let mut writes = 0;
+            let result = with_tokens(who.clone(), 1, Lifetimes { access, refresh }, b"key", |_, _, _| {
+                writes += 1;
+                Ok(Done::default())
+            });
+            let valid = access == 1 && refresh == 1;
+            assert_eq!(result.is_ok(), valid);
+            assert_eq!(writes, i32::from(valid));
+        }
     }
 }
