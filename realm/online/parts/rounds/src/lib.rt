@@ -348,7 +348,8 @@ impl Rounds {
         let done = match &self.action {
             Action::BossDetail(id) => boss::detail(tx, id, &self.player, &self.request)?,
             Action::BossSignup(id, auto, order) => {
-                let reply = boss::signup(tx, id, &self.player, *auto, order.late(), &self.request)?;
+                // An automatic signup is for the next round in any case.
+                let reply = boss::signup(tx, id, &self.player, *auto, !*auto && order.late(), &self.request)?;
                 if reply.status == 200 {
                     awards.registered(&self.player);
                     orders::step(tx, orders::seat(id, &self.player))?;

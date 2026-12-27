@@ -49,10 +49,13 @@ def verify(rows, report, elapsed=None):
             assert abs(report[rate] - report[count] * 1000 / elapsed) < 0.006
 
 
+def load(folder, n):
+    with gzip.open(folder / f"{n}.samples.json.gz", "rt", encoding="utf-8") as samples:
+        return json.loads((folder / f"{n}.json").read_bytes()), json.load(samples)
+
+
 def read(folder, n):
-    report = json.loads((folder / f"{n}.json").read_bytes())
-    with gzip.open(folder / f"{n}.samples.json.gz", "rt", encoding="utf-8") as data:
-        trials = json.load(data)
+    report, trials = load(folder, n)
     assert len(trials) == len(report["trials"]) == 3
     assert report["players"] == n
     by_route = defaultdict(list)
@@ -134,9 +137,7 @@ def compare(folder, levels=LEVELS):
 
 def read_step(folder, n):
     """One step of a run whose people pause. Its samples start with the warm-up, before the time 0."""
-    report = json.loads((folder / f"{n}.json").read_bytes())
-    with gzip.open(folder / f"{n}.samples.json.gz", "rt", encoding="utf-8") as data:
-        (samples,) = json.load(data)
+    report, (samples,) = load(folder, n)
     (trial,) = report["trials"]
     end = report["measuredMs"]
     assert report["people"] == trial["sockets"]["connected"] == n

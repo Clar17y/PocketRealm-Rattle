@@ -238,9 +238,7 @@ def few_files(program):
     """200 files leave 158 places beside those for 8 workers, 2 password threads and 32 others."""
     with TemporaryFile("w+") as log, ExitStack() as stack:
         with open_files(200):
-            s = Server(program, log=log, PER_ADDRESS=4096)
-        stack.callback(s.stop)
-        s.ready()
+            s = stack.enter_context(server(program, log=log, PER_ADDRESS=4096))
         for _ in range(400):
             stack.enter_context(connect(s))
         # Every worker has to open its connection again.
@@ -258,8 +256,9 @@ def few_files(program):
 
 if __name__ == "__main__":
     # Raise before spawning so that the listener can hold the same number of sockets.
-    if resource.getrlimit(resource.RLIMIT_NOFILE)[0] < 2200:
-        resource.setrlimit(resource.RLIMIT_NOFILE, (2200, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft < 2200:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (2200, hard))
     few_files(sys.argv[1])
     with server(sys.argv[1]) as instance:
         addresses(instance)

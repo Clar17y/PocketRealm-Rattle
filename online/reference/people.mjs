@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 import { request } from './session.mjs'
-import { ask, connectedPlayers, greet, spent, stats } from './traffic.mjs'
+import { ask, connectedPlayers, greet, percentile, spent, stats } from './traffic.mjs'
 
 const minute = 60000
 // What an open page of the original asks by itself (apps/web/src/app/game: useGameController.ts,
@@ -141,7 +141,7 @@ function summarize(samples, measuredMs) {
     ...stats(sent), requests: wanted.length, unsent: wanted.length - sent.length, late: wanted.filter(s => s.late).length,
     requestsPerSec: +(wanted.length / seconds).toFixed(2), successesPerSec: +(arrived.length / seconds).toFixed(2),
     // How long after the planned moment the client itself sent.
-    clientDelayP99Ms: +delays[Math.ceil(0.99 * delays.length) - 1]?.toFixed(3),
+    clientDelayP99Ms: +percentile(delays, 0.99)?.toFixed(3),
     byRoute: Object.fromEntries(Object.entries(Object.groupBy(sent, s => s.route)).map(([route, rows]) => [route, stats(rows)])),
   }
 }

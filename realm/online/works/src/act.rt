@@ -68,7 +68,7 @@ struct Ends {
 }
 
 impl Ends {
-    fn undone(&mut self) {
+    fn tell_undone(&mut self) {
         if let Some(tell) = self.undone.take() { tell(); }
     }
 }
@@ -241,7 +241,7 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
     let result = act.run(&mut tx);
     let mut ends = tx.ends;
     let saves = receipt.is_some() && result.as_ref().is_ok_and(|done| done.status < 300 || done.save_refusal);
-    if !saves { ends.undone(); }
+    if !saves { ends.tell_undone(); }
     let mut done = result?;
     if !saves {
         done.live.clear();
@@ -331,7 +331,7 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
             if next == Next::Ask { next = settle(source, &number, tries, end); }
             if next == Next::Saved { return committed(done, ends); }
             // A question that stays open leaves the changes possible.
-            if next != Next::Ask { ends.undone(); }
+            if next != Next::Ask { ends.tell_undone(); }
         }
         match next {
             Next::Again => {

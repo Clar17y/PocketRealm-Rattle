@@ -406,16 +406,11 @@ def raid_race(program):
         with ThreadPoolExecutor(5) as pool:
             # Start the due read first. Hold the run until both it and a forced action have
             # observed the old room. Either winner must leave exactly one round in the log.
-            holder = Session()
-            try:
-                holder.ask("BEGIN; SELECT 1 FROM guild_expeditions FOR NO KEY UPDATE;")
+            with held("guild_expeditions"):
                 read = pool.submit(s.ask, "GET", path, b)
                 waits()
                 force = pool.submit(s.ask, "POST", path + "/force-round", a, {})
                 waits(2)
-            finally:
-                holder.ask("ROLLBACK;")
-                holder.close()
             status, result, _ = force.result()
             assert status == 200 and result["roundNumber"] == 1, (status, result)
             views = [read] + [pool.submit(s.ask, "GET", path, who) for who in (a, b, a, b)]
@@ -686,17 +681,12 @@ def clocks(program):
         assert receipts() == before
         sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01'")
         with ThreadPoolExecutor(2) as pool:
-            holder = Session()
-            try:
-                # Clock owns the encounter and waits at the player. Signup must wait behind it.
-                holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id='{a}' FOR NO KEY UPDATE;")
+            # Clock owns the encounter and waits at the player. Signup must wait behind it.
+            with held(f"players WHERE id='{a}'"):
                 clock = pool.submit(tick, "boss")
                 waits()
                 signup = pool.submit(s.ask, "POST", path + "/signup", c, {})
                 waits(2)
-            finally:
-                holder.ask("ROLLBACK;")
-                holder.close()
             clock.result()
             status, result, _ = signup.result()
             assert status == 200 and result["participant"]["roundNumber"] == 2, (status, result)
@@ -1034,15 +1024,10 @@ def isolated(program, boss):
 def locked(program, boss):
     busy, free = batch(boss, 2)[:2]
     table = "boss_encounters" if boss else "guild_expeditions"
-    holder = Session()
-    try:
-        holder.ask(f"BEGIN; SELECT 1 FROM {table} WHERE id='{busy[0]}' FOR NO KEY UPDATE;")
+    with held(f"{table} WHERE id='{busy[0]}'"):
         tick("boss" if boss else "raid")
         assert sql(f"SELECT round_number FROM {table} WHERE id='{free[0]}'") == [["1"]]
         assert sql(f"SELECT round_number FROM {table} WHERE id='{busy[0]}'") == [["0"]]
-    finally:
-        holder.ask("ROLLBACK;")
-        holder.close()
     tick("boss" if boss else "raid")
     assert sql(f"SELECT count(*) FROM {table} WHERE round_number=1") == [["2"]]
     print(f"  {table} busy row skipped, free peer played, both complete after release")

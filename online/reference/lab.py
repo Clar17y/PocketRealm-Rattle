@@ -416,17 +416,22 @@ def launch(argv):
     parser.add_argument("--memory", type=int, metavar="MIB", help="memory that it may use there (default all)")
     parser.add_argument("action", choices=["build", "record", "replay", "bench", "audit", "test"])
     opt, args = parser.parse_known_args(argv)
-    external = any(arg.split("=", 1)[0] in {"--url", "--database", "--redis"} for arg in args)
+    flags = {arg.split("=", 1)[0] for arg in args}
+    external = bool(flags & {"--url", "--database", "--redis"})
+
+    def bad_image(name):
+        return name is not None and (not name or name.startswith("-"))
+
     if opt.server:
         if external or opt.network or opt.action not in {"replay", "bench"}:
             parser.error("--server requires private replay or bench")
-        if opt.server_image is not None and (not opt.server_image or opt.server_image.startswith("-")):
+        if bad_image(opt.server_image):
             parser.error("invalid --server-image")
     elif opt.server_image is not None or opt.server_env or opt.server_arg:
         parser.error("candidate options require --server")
     if (opt.storage or opt.original_env or opt.original_image is not None or machine(opt)) and (external or opt.action != "bench"):
         parser.error("--storage, --cpus, --memory, --original-image and --original-env require private bench")
-    if opt.original_image is not None and (not opt.original_image or opt.original_image.startswith("-")):
+    if bad_image(opt.original_image):
         parser.error("invalid --original-image")
     if opt.cpus is not None and not 0.01 <= opt.cpus <= 1000 or opt.memory is not None and opt.memory < 64:
         parser.error("--cpus requires a number of processors, --memory at least 64 MiB")
@@ -475,10 +480,9 @@ def launch(argv):
         if trials:
             env.append(f"DATABASE_URL={DATABASE}_fixture")
         run = [*docker, "exec", "-i", node, *env, "node", "reference/run.mjs", opt.action, *args]
-        kinds = {arg.split("=", 1)[0] for arg in args}
         folder = "recordings" if opt.action == "record" else "measurements"
         if opt.action == "bench":
-            folder += "/people" if "--people" in kinds else "/live" if "--live" in kinds else ""
+            folder += "/people" if "--people" in flags else "/live" if "--live" in flags else ""
         dest = opt.output or HERE / folder
 
         def copy(name, check=True):
@@ -490,7 +494,7 @@ def launch(argv):
             try:
                 code = run_trials(service, node, clock, run, servers, opt.storage or "memory", machine(opt))
             finally:
-                if "--people" in kinds and code != 0:
+                if "--people" in flags and code != 0:
                     # A server may break down under many people. The finished steps stay usable.
                     copy(".", check=False)
         elif opt.server:
