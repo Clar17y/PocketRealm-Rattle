@@ -10,12 +10,12 @@ The host runs the life cycle through local operator actions. The original leaves
 
 ## Life cycle
 
-States are upcoming, active, ended and archived. Check in the order given and refuse with the first code that applies. A refused step changes nothing.
+States are upcoming, active, ended and archived. While paused, refuse end and merge with `GAME_PAUSED` before taking a final snapshot or returning a character. Otherwise check in the order given and refuse with the first code that applies. A refused step changes nothing.
 
 - **Create.** Name of 1 to 64 characters, start and end time. The new season is upcoming and not prepared. Several upcoming seasons may exist.
 - **Prepare** (bootstrap). `SEASON_NOT_UPCOMING` unless upcoming, then `SEASON_ALREADY_BOOTSTRAPPED` if prepared. Creates the empty seasonal realm.
 - **Activate.** `SEASON_NOT_UPCOMING`, then `SEASON_NOT_BOOTSTRAPPED`, then `ACTIVE_SEASON_EXISTS` if another season is active. An ended season that still waits for its merge does not block a new one.
-- **End.** `SEASON_NOT_ACTIVE` unless active. Cancels active world events of the seasonal realm in the same step. The seasonal rankings of this moment are stored as the final ones. A boss fight that has begun is still fought to its end and pays its rewards to the frozen characters, as in the original, but no longer counts for the rankings.
+- **End.** `SEASON_NOT_ACTIVE` unless active. Cancels active world events of the seasonal realm in the same step. The seasonal rankings of this moment are stored as the final ones, including each guild's name, tag, level, renown and member count in founding order. Seasons ended in an older file have no recorded guild rankings to display. A boss fight that has begun is still fought to its end and pays its rewards to the frozen characters, as in the original, but no longer counts for the rankings.
 - **Evaluate rewards.** `SEASON_NOT_ENDED` unless ended. May be repeated.
 - **Merge.** `SEASON_NOT_ENDED` unless ended. The original answers this one refusal with an error that has no code. Archives the season only when every seasonal character has been merged.
 
@@ -25,7 +25,7 @@ Joining needs a name of 3 to 32 letters, digits or underscores. Refuse with `NO_
 
 Switching to a seasonal character whose season is not active is refused with `SEASON_CHARACTER_UNPLAYABLE`. Switching to the permanent character is always allowed.
 
-Every action of a seasonal character that the original guards is refused with `SEASON_ENDED` once the season has ended, and with `SEASON_STATE_UNAVAILABLE` when the season is neither active nor ended. Reading stays possible. The permanent character is never frozen. The original keeps season states in a cache for up to 60 seconds. Here the stored state decides at once.
+Every action of a seasonal character that the original guards is refused with `SEASON_ENDED` once the season has ended, and with `SEASON_STATE_UNAVAILABLE` when the season is neither active nor ended. Reading stays possible, including estimates. Both individual and bulk loot claims remain available. Buying a guild reroll is frozen like other purchases. The permanent character is never frozen. The original keeps season states in a cache for up to 60 seconds. Here the stored state decides at once.
 
 ## Weekly crowns
 
