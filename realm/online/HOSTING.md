@@ -242,7 +242,7 @@ the program unprivileged from `realm/online/hosting`.
 
    ```sh
    for made_up in 192.0.2.1 192.0.2.2; do
-     curl -s -D - -o /dev/null -H "X-Forwarded-For: $made_up" https://api.example.org/api/v1/turns | grep -i ratelimit-remaining
+     curl -sS -D - -o /dev/null -H "X-Forwarded-For: $made_up" https://api.example.org/api/v1/turns | grep -i ratelimit-remaining
    done
    ```
 
