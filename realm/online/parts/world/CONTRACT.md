@@ -67,7 +67,7 @@ failures for which the original has separate transactions. The board serializes 
 Travel, forage, journey and tax match in full. World routes also match in inventory, overview, admin, unseeded,
 stale, recovery, contracts, brews, pvp, casino, crafting and versions-missing.
 
-- In questing, explore-for-loot-2 and explore-for-loot-3 return new items in grant order. The original's
+- Loot order: in questing, explore-for-loot-2 and explore-for-loot-3 return new items in grant order. The original's
   fetchItemDTOs query has no ORDER BY. It returned Cut Ruby second instead of fifth in the first list,
   then Spider Silk before Rat Tail in the second. The comparison binds new IDs by position, so the change
   of order also appears in item rows. The items and quantities match after accounting for those bindings.
@@ -78,3 +78,6 @@ stale, recovery, contracts, brews, pvp, casino, crafting and versions-missing.
   The original gives up after three tries with 409 TURN_STATE_CHANGED.
 - In tavern, discover-neighbors sends the chat line about a new zone before the achievements. It arrives
   after them because the app checks zone membership asynchronously and sends individual messages immediately.
+- Filter order, not in a recording: the gathering page sorts the names of zones and resource kinds by their bytes, the
+  original by language (`localeCompare`). A name with a small or accented first letter would stand elsewhere there.
+  All names in the game's seed come in the same order both ways.
