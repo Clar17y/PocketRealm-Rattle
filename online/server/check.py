@@ -28,6 +28,8 @@ def validate(records, base, current):
     require(set(compared) == {"api", "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
             and compared["routes"] == base["routes"] and all(type(n) is int and n > 0 for n in compared.values()),
             "incomplete comparison")
+    require(all(compared[name] == result["rows"] for name, result in record.rule_records().items()),
+            "comparison disagrees with the game records")
     trial = data["trials"]
     require(trial["runs"] == trials() and trial["cases"] == trial_cases(), "incomplete trials")
     require([(r["players"], r["seed"]) for r in trial["storm"]] == [(40, 51), (200, 202)]
