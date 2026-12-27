@@ -58,7 +58,10 @@ fn read(key: &'static str, default: &str) -> Result<String, &'static str> {
     match env::var(key) {
         Ok(value) => Ok(value),
         Err(env::VarError::NotPresent) => Ok(default.into()),
-        Err(_) => Err(key),
+        Err(_) => {
+            super::say(key);
+            Err("This setting is not text.")
+        }
     }
 }
 
@@ -103,7 +106,8 @@ pub fn website() -> Result<String, &'static str> {
 
 pub fn database(only: Option<&str>, serving: bool) -> Result<Address, &'static str> {
     let form = "DATABASE_URL needs the form postgresql://USER:PASSWORD@HOST:PORT/DATABASE with no other options than \
-        sslmode, sslrootcert and channel_binding, each once. Write special characters of the password as %XX.";
+        sslmode (disable, require, verify-ca or verify-full), sslrootcert and channel_binding, each once. HOST has only \
+        letters, digits, dots and hyphens. Write special characters of the password as %XX. channel_binding=require needs TLS.";
     let text = read("DATABASE_URL", "")?;
     let address = Address::read(&text).ok_or(form)?;
     if let Some(name) = only {
@@ -151,7 +155,8 @@ pub fn load(only: Option<&str>) -> Result<Config, String> {
     let days = read("REFRESH_TOKEN_TTL_DAYS", "30")?;
     if !lab {
         if read("NODE_ENV", "")? != "production" { return Err("Set NODE_ENV to production.".into()); }
-        if read("TRUST_PROXY", "")? != "1" { return Err("Set TRUST_PROXY=1 and let only one trusted proxy reach the server.".into()); }
+        number("TRUST_PROXY", "", 1, 8).map_err(|_|
+            "TRUST_PROXY needs the number of trusted proxies in a row, usually 1, at most 8. Let only the last one reach the server.")?;
         let cors = read("CORS_ORIGINS", &read("CORS_ORIGIN", "")?)?;
         for text in cors.split(',') {
             origin(text.trim(), "CORS_ORIGINS needs HTTPS origins or local loopback origins, as a browser sends them.")?;

@@ -791,7 +791,7 @@ def places(who):
 
 
 def signup_twice(program):
-    """The deadline of the round passes between a signup and its double click."""
+    """The deadline of the round passes between a signup and its double click. A third one comes while the second plays."""
     path = signup_path()
     sql("""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2099-01-01';
         UPDATE boss_participants SET current_hp=500,auto_sign_up=false;
@@ -800,25 +800,39 @@ def signup_twice(program):
             UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01';
             RETURN NULL;
         END $$;
-        CREATE TRIGGER deadline AFTER INSERT ON boss_participants FOR EACH ROW EXECUTE FUNCTION rattle.deadline()""")
+        CREATE TRIGGER deadline AFTER INSERT ON boss_participants FOR EACH ROW EXECUTE FUNCTION rattle.deadline();
+        CREATE TABLE rattle.gate(id integer);
+        INSERT INTO rattle.gate VALUES(1);
+        CREATE FUNCTION rattle.play() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM 1 FROM rattle.gate FOR UPDATE;
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER play BEFORE UPDATE OF round_number ON boss_encounters FOR EACH ROW EXECUTE FUNCTION rattle.play()""")
     try:
-        with server(program, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
+        with server(program, WORKERS=4) as s, ThreadPoolExecutor(3) as pool:
             a, _, c, _ = login(s)
             sql(f"UPDATE players SET current_zone_id=(SELECT current_zone_id FROM players WHERE id='{a}') WHERE id='{c}'")
             put(c, 1000, last="TIMESTAMP '2099-01-01'")
-            with held("boss_encounters"):
-                orders = [s.arrive(pool, "POST", path, c, {})]
+            with held("rattle.gate"):
+                with held("boss_encounters"):
+                    orders = [s.arrive(pool, "POST", path, c, {})]
+                    waits()
+                    orders.append(s.arrive(pool, "POST", path, c, {}))
+                orders[0].result()
+                # The second one plays the round first.
                 waits()
+                assert turns(c) == 800 and not orders[1].done(), turns(c)
                 orders.append(s.arrive(pool, "POST", path, c, {}))
             answers = [order.result()[:2] for order in orders]
-            assert all(status == 200 and body["participant"]["roundNumber"] == 1 for status, body in answers), answers
+            assert all(status == 200 for status, _ in answers), answers
+            assert [body["participant"]["roundNumber"] for _, body in answers] == [1, 1, 2], answers
             assert sql("SELECT round_number,jsonb_array_length(round_summaries) FROM boss_encounters") == [["1", "1"]]
-            assert turns(c) == 800, turns(c)
-            status, body, _ = s.ask("POST", path, c, {})
-            assert status == 200 and body["participant"]["roundNumber"] == 2 and turns(c) == 600, (status, body)
+            assert turns(c) == 600, turns(c)
     finally:
-        sql("DROP TRIGGER deadline ON boss_participants; DROP FUNCTION rattle.deadline()")
-    print("  a double click across the deadline paid for one round, the next signup for the next one")
+        sql("""DROP TRIGGER play ON boss_encounters; DROP TRIGGER deadline ON boss_participants;
+            DROP FUNCTION rattle.play(), rattle.deadline(); DROP TABLE rattle.gate""")
+    print("  a double click across the deadline paid for one round, a third one meanwhile for the next one")
 
 
 def signup_undone(program):
@@ -872,7 +886,10 @@ def signup_lost(program):
             clicks.append(s.arrive(pool, "POST", path, who, {}))
         # The first click asks for fifteen seconds, the second one waits for at most eight.
         time.sleep(9)
+        saved, unsaved = [(turns(who), places(who)) for who in fighters]
+        assert saved == (800, [["1"], ["2"]]) and unsaved == (1000, [["1"]]), (saved, unsaved)
         again = [s.arrive(pool, "POST", path, who, {}) for who, (s, _) in zip(fighters, servers, strict=True)]
+        assert not any(first.done() for first in clicks)
         for who, first, second in zip(fighters, clicks, again, strict=True):
             status, body, seconds = first.result()
             assert (status, body["error"]["code"]) == (500, "RESULT_UNKNOWN") and seconds > 14, (status, body, seconds)

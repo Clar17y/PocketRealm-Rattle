@@ -403,7 +403,7 @@ pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up
             return Ok(refused(&err, request_id));
         }
 
-        BossParticipant {
+        let place = BossParticipant {
             encounter_id: encounter_id.to_string(),
             player_id: player_id.to_string(),
             round_number: next_round,
@@ -414,7 +414,10 @@ pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up
             status: "alive".to_string(),
             auto_sign_up,
             ..Default::default()
-        }.create(tx, &["current_stamina", "current_mana", "status", "auto_sign_up"])?
+        }.create(tx, &["current_stamina", "current_mana", "status", "auto_sign_up"])?;
+        // Only a place that was paid for is a step.
+        orders::step(tx, orders::seat(encounter_id, player_id), next_round)?;
+        place
     };
 
     // A late order can find its place in a round that has been played and left nobody standing.
@@ -423,7 +426,6 @@ pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up
     }
 
     let _ = onlineprogress::track(tx, player_id, "boss_rounds", 1, &onlineprogress::Metadata::default())?;
-    orders::step(tx, orders::seat(encounter_id, player_id), participant.round_number)?;
 
     Ok(json(200, &object! { "participant": participant_json(&participant, None) }))
 }

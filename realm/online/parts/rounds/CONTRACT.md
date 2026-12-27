@@ -28,10 +28,12 @@ entire change, including rewards, and the board delivers messages after commit.
 * The background event clock reconciles expired Champion flags at startup and hourly. A null expiry
   stays active. A failed transaction leaves the sweep deadline unchanged for the next tick.
 * Boss signup costs 200 turns. Updating a signup changes its automatic renewal preference without a
-  second debit. A second click that waited while the round was played keeps the place of the first one and
-  pays nothing, because the original takes the round on arrival. One that asks for automatic renewal goes
-  on to the next round, as the renewal would. If the first one failed, the second one signs up like any other.
-  If the end of the first one is unknown, the second one looks for its place in that round.
+  second debit. A second click that came before the first one had ended keeps the place of the first one and
+  pays nothing, even if the round was played meanwhile, because the original takes the round on arrival. If
+  that round knocked the player out or ended the fight, it gets 400 `IS_RECOVERING` or 410 `ENCOUNTER_ENDED`.
+  One that asks for automatic renewal goes on to the next round, as the renewal would. A click after the end
+  of the first one is a signup for the next open round. If the first one failed, the second one signs up like
+  any other. If the end of the first one is unknown, the second one looks for its place in that round.
   A new 65th fighter receives 409 `ROUND_FULL` before any
   debit. A round without signups stays open. A living automatic participant with sufficient turns can join
   the next round while the fight continues. Each represented guild receives 10 XP per round, once even with
