@@ -4,6 +4,8 @@ The source is the API and shared constants at 49b2bb4e. [ROUTES.md](ROUTES.md) l
 The caller supplies a matched route, its decoded address, the parsed query and the JSON body.
 An absent or ignored body is an empty object. The HTTP reader handles malformed JSON, scalar bodies and byte limits.
 For repeated query keys supply one list of strings. Headers, token verification, seasons and counters belong to the caller.
+Sender::Admin stands for the role that the account has at the time of the request. The original reads it from the database
+each time. A token keeps its old role until it expires, so its role alone is not enough.
 
 Call routes::check with the result of routes::find. The local guard checks run in table order.
 On success retain the route and its owned [Input](src/input.rt) together. Several operations share a field set.
@@ -23,6 +25,10 @@ The support schemas are strict. Other schemas ignore unknown fields.
 Refusal::body writes message and code in that order and adds the request ID for middleware errors.
 Chat and an out-of-range admin event template answer directly. Boss sign-up maps schema errors to its own 500.
 Logout ignores invalid bodies. A successful check says nothing about permissions that depend on rows or game state.
+
+A Limiter names the count, the time and the message. The original answers with status 429 and
+`{"error": message, "code": "RATE_LIMITED"}`, which is not the form of Refusal::body. If its counters can't be reached, it
+refuses registrations and lets the other limited requests of this table through. Both are up to the caller.
 
 ## Requests outside website conventions
 

@@ -56,7 +56,8 @@ fn several_events_in_one_answer() {
 fn other_texts_are_refused() {
     for text in [
         "", "7", "22", "2prob", "4", "42", "42[]", "42[1]", "42{}", "42/other,[\"a\"]", "421[\"a\"]",
-        "43[]", "45", "46", "b4AAAA", "2\u{1e}",
+        "43[]", "45", "46", "b4AAAA", "2\u{1e}", "40[]", "40null", "40\"a\"", "42[\"connect\"]", "42[\"connect_error\",1]",
+        "42[\"disconnect\"]", "42[\"disconnecting\"]", "42[\"newListener\"]", "42[\"removeListener\"]",
     ] {
         assert!(read_packets(text.as_bytes()).is_none(), "{text}");
     }

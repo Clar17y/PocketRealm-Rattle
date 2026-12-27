@@ -1,5 +1,5 @@
-//! Every route that the website or an administrator uses, one line each: the method, the address, what has to hold
-//! before the route's own function runs, in the original's order, and that function.
+//! The original's routes that belong to the game (`online/reference/COVERAGE.md` names the others), one line each: the
+//! method, the address, what has to hold before the route's own function runs, in the original's order, and that function.
 
 use json::Json;
 
@@ -43,7 +43,6 @@ const COMBAT: Limiter = limiter("combat", 30, 60, OFTEN);
 const CRAFTING: Limiter = limiter("crafting", 20, 60, OFTEN);
 const EXPLORATION: Limiter = limiter("exploration", 30, 60, OFTEN);
 const CASINO: Limiter = limiter("casino", 30, 60, OFTEN);
-const PAYMENTS: Limiter = limiter("premium-webhook", 60, 60, OFTEN);
 
 pub enum Guard {
     SignedIn,

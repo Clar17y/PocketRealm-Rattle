@@ -162,7 +162,7 @@ def check(area):
     alternate, faults = LIBRARIES[area]
     shared.verify("realm/" + area, area, faults, alternate, expected)
     if area == "api":
-        with TemporaryDirectory(prefix="api_controls_", dir=ROOT) as tmp:
+        with TemporaryDirectory(prefix="proof_controls_api_", dir=ROOT) as tmp:
             api_tests(Path(tmp))
 
 

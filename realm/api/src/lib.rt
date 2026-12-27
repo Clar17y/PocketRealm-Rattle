@@ -64,6 +64,8 @@ pub enum Sender {
     /// The token is broken, too old or signed with another key.
     Unknown,
     Player,
+    /// The account has this role now. The original reads it from the database for each request, because the role in
+    /// a token may have been taken away since. So never decide this by the token alone.
     Admin,
 }
 

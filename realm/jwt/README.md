@@ -6,7 +6,7 @@ Treat an empty byte vector as an issuance failure. Never store it or send it to 
 
 Use `check` with the token bytes, the current Unix time and the same key. A successful result identifies the
 signed claims. Use `check_with_exp` when you also need the signed expiry in seconds.
-Check revocation and account state separately. Both kinds of token pass the same signature
+Check revocation and account state separately, also the role: the account may have lost it since. Both kinds of token pass the same signature
 and expiry checks, as in the original server. See [the contract](CONTRACT.md) for input limits and field types.
 
 ## Verification

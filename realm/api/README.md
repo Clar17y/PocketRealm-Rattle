@@ -2,6 +2,7 @@
 
 `routes::find` matches the method and path and extracts the named address fields.
 Build a `Call` with those fields, the sender determined by the server, the query and the body.
+Take an administrator's role from the stored account, never from the token.
 Pass the matched route and the call to `routes::check`. Keep the route alongside a successful `Input`
 so that the game knows which operation to run. On failure use the status and `Refusal::body(request_id)`.
 Nine routes look at the state before they refuse wrong fields. For them `check` succeeds with `Input::Refused`,

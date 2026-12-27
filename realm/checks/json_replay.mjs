@@ -121,13 +121,15 @@ function* readings() {
 
 // Node accepts half of a surrogate pair, which is no text in UTF-8. We refuse it.
 const utf8 = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+// Neither do we read more than 32 lists or objects inside of each other.
+const depth = value => value && typeof value === 'object' ? 1 + Object.values(value).reduce((most, item) => Math.max(most, depth(item)), 0) : 0;
 function again(bytes) {
   try {
     const value = JSON.parse(utf8.decode(bytes), (name, item) => {
       if (!name.isWellFormed() || typeof item === 'string' && !item.isWellFormed()) throw new Error('half a letter');
       return item;
     });
-    return JSON.stringify(value);
+    return depth(value) <= 32 ? JSON.stringify(value) : null;
   } catch {
     return null;
   }
@@ -144,9 +146,9 @@ for (const [value, answer] of published) assert.equal(JSON.stringify(value), ans
 for (const value of numbers()) add('NUMBER', bits(value).toString(16).padStart(16, '0'), JSON.stringify(value));
 for (const value of texts()) add('TEXT', hex(value), JSON.stringify(value));
 for (const bytes of readings()) add('READ', bytes.toString('hex'), again(bytes));
-for (const depth of [31, 32, 33]) {
-  const text = '['.repeat(depth) + '0' + ']'.repeat(depth);
-  add('READ', hex(text), depth <= 32 ? text : null);
+for (const levels of [31, 32, 33]) {
+  const text = '['.repeat(levels) + '0' + ']'.repeat(levels);
+  add('READ', hex(text), again(Buffer.from(text)));
 }
 // Use raw text so duplicate names reach the reader. The production record parser drops __proto__.
 for (let i = 0; i < 128; ++i) {
@@ -158,11 +160,11 @@ for (let i = 0; i < 128; ++i) {
   delete record.__proto__;
   add('MEMBERS', hex(text), JSON.stringify(record));
 }
-const refused = outputs.filter(answer => answer === 'ERR').length;
 if (process.argv[4]) {
   for (const line of readFileSync(process.argv[4], 'utf8').split('\n').filter(Boolean)) add('READ', hex(line), again(Buffer.from(line)));
 }
 
+const refused = outputs.filter(answer => answer === 'ERR').length;
 const report = {node: process.version, cases: inputs.length, coverage, refused};
 if (process.argv[2] !== '--reference-only') {
   const run = spawnSync(process.argv[2], {input: inputs.join('\n') + '\n', maxBuffer: 2 ** 31 - 1});
