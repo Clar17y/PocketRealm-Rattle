@@ -2,13 +2,30 @@ import { performance } from 'node:perf_hooks'
 import { io } from 'socket.io-client'
 import { availableParallelism, cpus, release } from 'node:os'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
 import { gzipSync } from 'node:zlib'
 import { setTimeout as wait } from 'node:timers/promises'
-import { http, request, serve, token } from './session.mjs'
+import { http, request, token } from './session.mjs'
 import { load } from './storage.mjs'
 
 const trials = 3
 const levels = [1, 10, 100, 1000]
+
+// The private lab starts a fresh server for every trial. It reads the name of the server
+// from this process's output and answers on its input, so nothing else is printed there.
+function launcher() {
+  const input = createInterface({ input: process.stdin })
+  const replies = input[Symbol.asyncIterator]()
+  async function ask(line) {
+    console.log(line)
+    const { value, done } = await replies.next()
+    if (done) throw Error('the launcher has gone')
+    return JSON.parse(value)
+  }
+  return { start: ask, stop: () => ask('stop'), close: () => input.close() }
+}
+// Somebody else runs an external server. Nothing is known about its program and storage.
+const external = { async start() {}, async stop() {}, close() {} }
 
 function clonePlayer(source, user, number) {
   const rows = structuredClone(source)
@@ -28,7 +45,7 @@ function clonePlayer(source, user, number) {
   }
 }
 
-async function workload(store, size, trial) {
+async function workload(store, size) {
   const world = load('world.json.gz')
   const { users: { a }, setup } = load('players.json.gz')
   await store.reset(world)
@@ -48,16 +65,18 @@ async function workload(store, size, trial) {
   let batch = []
   for (let i = 0; i < size; ++i) {
     const { actor, rows } = clonePlayer(template, a, i + 1)
+    actors.push(actor)
     batch.push(...rows)
     if ((i + 1) % 100 === 0 || i === size - 1) {
       await store.apply(batch)
       batch = []
     }
+  }
+  return trial => actors.map((actor, i) => {
     const ip = '10.' + (trial * 10 + levels.indexOf(size)) + '.' + Math.floor(i / 250) + '.' + (i % 250 + 1)
     const build = ([route, body], index) => request('load/' + trial + '/' + i + '/' + index, null, route, body, ip)
-    actors.push({ jwt: token(actor), id: actor.id, warm: build(['GET /player'], -1), trace: journey.map(build) })
-  }
-  return actors
+    return { jwt: token(actor), id: actor.id, ip, warm: build(['GET /player'], -1), trace: journey.map(build) }
+  })
 }
 
 function stats(samples, elapsed) {
@@ -90,6 +109,8 @@ async function connectedPlayers(base, actors) {
         const socket = io(base, {
           forceNew: true, reconnection: false, transports: ['websocket'],
           auth: { token: actor.jwt }, timeout: 20000,
+          // Like the requests. A server may limit the connections of one address.
+          extraHeaders: { 'x-forwarded-for': actor.ip },
         })
         sockets.push(socket)
         socket.onAny(event => {
@@ -156,39 +177,59 @@ async function measure(base, actors, timeoutMs, live) {
   return { summary: { ...stats(samples, elapsed), byRoute, ...(sockets && { sockets }) }, samples }
 }
 
-export async function benchmark(store, base, external, redis, selected, deadline, withSockets) {
-  const folder = new URL(withSockets ? './measurements/live/' : './measurements/', import.meta.url)
-  const timeoutMs = Number(deadline ?? 180000)
+export async function benchmark({
+  store, base, redis, servers = [], selected, timeout, live: withSockets, lab,
+  folder = new URL(withSockets ? './measurements/live/' : './measurements/', import.meta.url),
+}) {
+  const timeoutMs = Number(timeout ?? 180000)
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300000)
     throw Error('benchmark timeout must be 1–300000 milliseconds')
   const sizes = selected.length ? selected.map(Number) : levels
   if (!sizes.every(n => levels.includes(n))) throw Error('expected 1, 10, 100 or 1000')
-  mkdirSync(folder, { recursive: true })
-  for (const size of sizes) {
-    const report = {
-      players: size, timeoutMs, cpu: cpus()[0].model, logicalCpus: availableParallelism(),
-      os: release(), node: process.version, trials: [],
-    }
-    const raw = []
-    for (let trial = 1; trial <= trials; trial++) {
-      const actors = await workload(store, size, trial)
-      if (redis) await redis.flushdb()
-      const stop = external ? null : await serve(true)
-      let live
-      try {
-        if (withSockets) live = await connectedPlayers(base, actors)
-        const { summary, samples } = await measure(base, actors, timeoutMs, live)
-        report.trials.push(summary)
-        raw.push(samples)
-        console.error(size, trial, summary.requestsPerSec, 'req/s', summary.p95Ms, 'ms p95', summary.statuses)
-      } finally {
-        live?.close()
-        if (stop) await stop()
+  const copies = servers.length > 0
+  lab ??= copies ? launcher() : external
+  try {
+    for (const size of sizes) {
+      const results = (copies ? servers : ['external']).map(name => ({ name, trials: [], raw: [] }))
+      let requests
+      let turn = 0
+      for (let trial = 1; trial <= trials; trial++) {
+        if (trial === 1 || !copies) requests = await workload(store, size)
+        if (trial === 1 && copies) {
+          // The launcher copies this database for each server. PostgreSQL copies only an unused one.
+          await store.db.$executeRawUnsafe('VACUUM ANALYZE')
+          await store.db.$disconnect()
+        }
+        const actors = requests(trial)
+        for (const result of results) {
+          if (redis) await redis.flushdb()
+          result.about = await lab.start(result.name)
+          let live
+          try {
+            if (withSockets) live = await connectedPlayers(base, actors)
+            const { summary, samples } = await measure(base, actors, timeoutMs, live)
+            result.trials.push({ turn: ++turn, ...summary })
+            result.raw.push(samples)
+            console.error(size, trial, result.name, summary.requestsPerSec, 'req/s', summary.p95Ms, 'ms p95', summary.statuses)
+          } finally {
+            live?.close()
+            await lab.stop()
+          }
+        }
+      }
+      for (const { name, about, trials, raw } of results) {
+        const report = {
+          ...about, players: size, timeoutMs, cpu: cpus()[0].model, logicalCpus: availableParallelism(),
+          os: release(), node: process.version, trials,
+          combined: stats(raw.flat(), trials.reduce((sum, t) => sum + t.elapsedMs, 0)),
+        }
+        const dest = results.length > 1 ? new URL(name + '/', folder) : folder
+        mkdirSync(dest, { recursive: true })
+        writeFileSync(new URL(size + '.json', dest), JSON.stringify(report, null, 2) + '\n')
+        writeFileSync(new URL(size + '.samples.json.gz', dest), gzipSync(JSON.stringify(raw)))
       }
     }
-    report.combined = stats(raw.flat(), report.trials.reduce((sum, t) => sum + t.elapsedMs, 0))
-    const file = suffix => new URL(String(size) + suffix, folder)
-    writeFileSync(file('.json'), JSON.stringify(report, null, 2) + '\n')
-    writeFileSync(file('.samples.json.gz'), gzipSync(JSON.stringify(raw)))
+  } finally {
+    lab.close()
   }
 }

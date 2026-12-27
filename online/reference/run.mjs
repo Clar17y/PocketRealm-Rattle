@@ -74,7 +74,8 @@ async function main() {
     }
     if (action === 'bench') {
       const { benchmark } = await import('./bench.mjs')
-      await benchmark(store, base, candidate, redis, selection, values['timeout-ms'], values.live)
+      const servers = external ? [] : candidate ? ['original', 'candidate'] : ['original']
+      await benchmark({ store, base, redis, servers, selected: selection, timeout: values['timeout-ms'], live: values.live })
     } else if (action === 'test') {
       const { selfTest } = await import('./test.mjs')
       await selfTest(store, redis)
@@ -90,7 +91,7 @@ async function main() {
             users = await prepare(store, suite)
             await redis.flushdb()
             phase = 'server startup'
-            if (!candidate) close = await serve(false, suite)
+            if (!candidate) close = await serve(suite)
           } catch (cause) {
             if (action !== 'replay') throw cause
             throw replayOpeningFailure(suite, phase, cause)

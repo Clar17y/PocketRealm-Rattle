@@ -251,7 +251,7 @@ export async function selfTest(store, redis) {
   await headerChecks()
   await credentialChecks()
   await sockets()
-  await assert.rejects(benchmark(null, null, false, null, [], 300001), /timeout/)
+  await assert.rejects(benchmark({ selected: [], timeout: 300001 }), /timeout/)
   // PostgreSQL nextval is not rolled back. Even if there is no row to delete,
   // external-style fixture reset must restore the next spin number.
   const advance = "SELECT nextval(pg_get_serial_sequence('public.roulette_rounds','spin_number')) AS seq"

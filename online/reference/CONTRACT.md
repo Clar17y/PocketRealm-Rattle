@@ -11,7 +11,7 @@ The adapter exercises the original routes through HTTP and Socket.IO. It does no
 | Refusals preserve the original side effects | Test missing or invalid auth separately from malformed inputs and domain checks. Keep writes even on unsuccessful responses. | Per-case before and after values across the whole public schema |
 | Record competing updates even when the original loses a write | Simultaneous mail and gift attempts, guild treasury, Arena, boss, expedition and roulette requests in overlapping batches | Ordered replies per sender, ordered events per recipient, one committed row delta per batch. Scheduling differences must remain visible. |
 | Replay is independent of the implementation | Recreate prerequisites from fixture rows. Rebind new opaque IDs consistently. Preserve stable IDs, arrays, error codes, balances and timestamps. | [Journey fault injection](README.md#test-the-lab) and checks for missing and extra data |
-| Compare equivalent load | 1, 10, 100 and 1,000 authenticated actors on the same workload. Keep setup, warm-up, row scans and compilation outside timed intervals. | Samples, errors, throughput and latency percentiles with environment recorded separately |
+| Compare equivalent load | 1, 10, 100 and 1,000 authenticated actors on the same workload. Both servers take turns, each trial in a fresh process on a fresh copy of the same database. Keep setup, warm-up, row scans and compilation outside timed intervals. | Samples, errors, throughput and latency percentiles with the server, its SHA-256 or commit, storage and settings in [every result](measurements/README.md#compare-both-servers) |
 
 ## Scenario checks during recording
 
