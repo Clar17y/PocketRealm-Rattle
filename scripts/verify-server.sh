@@ -148,10 +148,13 @@ replay() {
 
 # What needs no build: the tests of the comparison, and the files that our own programs have written.
 step_sources() {
-    local folder
-    for folder in compare tools; do python3 -B -m unittest discover -s "realm/online/$folder"; done
-    python3 -B realm/online/tools/private.py --check
-    python3 -B realm/online/tools/rows.py --check --schema game/packages/database/prisma/schema.prisma
+    # The log keeps their output only when one of them fails.
+    {
+        local folder
+        for folder in compare tools; do python3 -B -m unittest discover -s "realm/online/$folder"; done
+        python3 -B realm/online/tools/private.py --check
+        python3 -B realm/online/tools/rows.py --check --schema game/packages/database/prisma/schema.prisma
+    } 2>&1 | tee "$log"
     record sources > "$log"
 }
 

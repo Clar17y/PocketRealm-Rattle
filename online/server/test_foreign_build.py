@@ -63,8 +63,16 @@ class Documentation(unittest.TestCase):
         image = (REALM / "online/hosting/Dockerfile").read_text(encoding="utf8")
         with self.subTest("host"):
             self.assertLess(guide.index(command), guide.index("bazel build"))
+            # Bazel's file is read-only, so a plain copy fails the second time.
+            self.assertIn("install -m 0555 bazel-bin/realm/online/app/online realm/online/hosting/online", guide)
+            self.assertIn("/realm/online/hosting/online", (REALM.parent / ".gitignore").read_text(encoding="utf8").splitlines())
         with self.subTest("image"):
             self.assertLess(image.index(command), image.index("FROM scratch"))
+            # Only this folder is the build context, so its .dockerignore has an effect.
+            self.assertIn("docker build --build-context realm=realm -t realm-online realm/online/hosting\n", guide)
+            self.assertEqual((REALM / "online/hosting/.dockerignore").read_text(encoding="utf8").split(), ["**", "!online"])
+            copies = [line for line in image.splitlines() if line.startswith("COPY") and "--from=" not in line]
+            self.assertEqual(copies, ["COPY --chmod=0555 online /online"])
         for name in ("LICENSE", "NOTICE"):
             with self.subTest(file=name):
                 self.assertIn(f"COPY --from=checked /realm/foreign/openrattle/{name} /{name}", image)
