@@ -88,9 +88,16 @@ stops starting new transfers. Repeat the request if characters remain.
 
 URL-encode credentials. Omit Prisma pool options. The default CA file is `/etc/ssl/certs/ca-certificates.crt`. For a private CA
 append `&sslrootcert=/run/ca.pem`. Add `&channel_binding=require` for SCRAM channel binding.
-Keep secrets out of builds. Refresh tokens also grant access until expiry, even after rotation.
-Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program reads
+Keep secrets out of builds. Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program reads
 `REFERENCE_DEGRADED` and `REFERENCE_DRAINING` (unset by default, `1` simulates each condition).
+
+### Weaknesses kept from the original
+
+- A refresh token also works as an access token until it expires, 30 days by default. A rotation, a logout,
+  a change of the password or a password reset doesn't stop that. If one is stolen, restart with a
+  new `JWT_SECRET`. This ends all sessions of everybody at once.
+- An open reset link stays valid for up to an hour, even after a change of the address or the password.
+  A newer reset link for the same account replaces it.
 
 ## Start and connect
 

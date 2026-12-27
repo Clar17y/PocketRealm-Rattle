@@ -59,8 +59,11 @@ The entry trial cuts the registration connection on either side of COMMIT and ra
 processes with one reset link. It checks the winning password and the winning process's sockets.
 The proof clauses cover the defaults. Settings, database behavior and HTTP parity are trial claims.
 
-For compatibility the signed tokens have no type check on the access path. A refresh token
-can authorize requests until its signed expiry, even after rotation. This is a risk for public deployment.
+As in the original, the access path checks the signature and the expiry of a token but not its kind. So
+a refresh token also authorizes requests until its signed expiry, 30 days by default, even after a
+rotation, a logout, a change of the password or a password reset. This is a risk for public deployment.
+It stays because both versions have to give the same answers. The way out is a new JWT_SECRET, which
+ends all sessions of everybody at once. The mail trial shows each of these cases.
 
 ## Outside services without keys
 
@@ -77,6 +80,9 @@ valid for 24 hours. A verified account can request up to three password reset li
 Each replaces its predecessor and lasts an hour. The database stores only the SHA-256 digest of
 the 32 random bytes encoded as hexadecimal text. The [sender](../../mail/CONTRACT.md) receives
 the matching plaintext only once the transaction is known to have committed.
+
+A change of the address or of the password leaves an open reset link valid until it expires. This
+weakness of the original stays for the comparison. A newer reset link for the account replaces the old one.
 
 Without a key, registration and changing the address still work. The named difference is that
 POST /auth/resend-verification and POST /auth/forgot-password return 503 EMAIL_NOT_CONFIGURED,

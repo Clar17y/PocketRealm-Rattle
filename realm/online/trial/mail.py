@@ -266,6 +266,40 @@ def manual():
     print('manual: both links, expiry, confirmation, missing player, bot, database and website', flush=True)
 
 
+def leftovers():
+    """What an account cannot take back, as in the original. The entry contract and the guide name it."""
+    with audit() as log, newcomer(PROGRAM, 'Leftover', log=log) as (s, who, rotated, credentials):
+        def session(path, body):
+            status, answer, _ = s.ask('POST', AUTH + path, body=body)
+            assert status == 200, path
+            s.tokens[who] = answer['accessToken']
+            return {'refreshToken': answer['refreshToken']}
+
+        def turns(process, refresh):
+            process.tokens[who] = refresh['refreshToken']
+            return process.ask('GET', '/api/v1/turns', who)[0]
+
+        left = session('refresh', rotated)
+        assert s.ask('POST', AUTH + 'logout', body=left)[0] == 200
+        changed = session('login', credentials)
+        raw = link('reset', 'Leftover').stdout.rstrip('\n').split('token=')[1]
+        moved = {'email': 'moved@example.invalid', 'password': 'Another-Long-Secret-5178'}
+        SECRETS.extend((raw, moved['password']))
+        change(s, who, credentials['password'], moved['email'])
+        passwords = {'currentPassword': credentials['password'], 'newPassword': moved['password']}
+        assert s.ask('POST', AUTH + 'change-password', who, passwords)[0] == 200
+        reset = session('login', moved)
+        # The link is older than the address and the password.
+        assert s.ask('POST', AUTH + 'reset-password', body={'token': raw, 'password': credentials['password']})[0] == 200
+        ended = [rotated, left, changed, reset]
+        for refresh in ended:
+            assert s.ask('POST', AUTH + 'refresh', body=refresh)[0] == 401 and turns(s, refresh) == 200
+        with server(PROGRAM, JWT_SECRET='another-disposable-key-' + '7' * 20, log=log) as other:
+            assert [turns(other, refresh) for refresh in ended] == [401] * 4
+        change(s, who, credentials['password'], credentials['email'])
+    print('leftovers: ended refresh tokens still open the game, an old reset link works, a new key ends both', flush=True)
+
+
 def letter(data, email, name, kind):
     verify = kind == 'verify'
     assert data['from'] == FROM and data['to'] == email
@@ -494,6 +528,7 @@ if __name__ == '__main__':
     disabled()
     outside()
     manual()
+    leftovers()
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder)
         authorities(path)
