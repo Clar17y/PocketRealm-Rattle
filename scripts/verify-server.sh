@@ -49,8 +49,9 @@ workplace() {
     exec {lock}< "$box"
     flock -n "$lock" || fail "Another run is using $box."
     if [[ ! -f $box/$marker ]]; then
-        [[ -z $(ls -A -- "$box") ]] || fail "$box has files, but not $marker. The script empties only a folder that it has made."
-        echo 'scripts/verify-server.sh made this folder. Each run deletes tree, run, bin, bazelisk and postgres in it.' > "$box/$marker"
+        [[ -z $(ls -A -- "$box") ]] || fail "$box has files, but not $marker, so this script has not made it."
+        echo 'scripts/verify-server.sh made this folder. Each run deletes tree, run, bin, bazelisk and postgres in it.' \
+            > "$box/$marker"
     fi
     discard "$box"/{tree,run,bin,bazelisk,postgres}
 }
@@ -122,7 +123,8 @@ build() {
 
 # No result may count for a program that it did not come from.
 check_programs() {
-    (cd "$box/run" && sha256sum --check --strict --quiet <<< "$programs") || fail "$box/run no longer has the programs that were proved."
+    (cd "$box/run" && sha256sum --check --strict --quiet <<< "$programs") ||
+        fail 'These are not the programs that were proved.'
 }
 
 prepare_trials() {
