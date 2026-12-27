@@ -9,7 +9,7 @@ of 2,684 steps across 55 suites. The [replay report](verification/README.md)
 explains the 36 differing steps and why the count varies. It also covers the 65 steps
 recorded since: 40 of them in a 56th suite, `outside`, and 4 in a 57th, `ranks`. See the [route matrix](COVERAGE.md) for outcomes and the
 [contract](CONTRACT.md) for scenario checks. The [speed tests](measurements/README.md)
-use a separate workload and random stream.
+use a separate workload and can compare two servers.
 
 ## Run from the Rattle repository root
 
@@ -37,8 +37,8 @@ All installation happens inside the build.
 
 Local runs use a new network namespace with only loopback. PostgreSQL 16, Redis 7,
 the original API and the client share it. No host mounts or published ports are used.
-The data directories are tmpfs. The launcher removes its containers and volumes when the
-command exits or is stopped with Ctrl-C. After a forced kill, use `docker rm -fv` on the
+The data directories are tmpfs, except in `bench --storage disk`. The launcher removes its
+containers and volumes when the command exits or is stopped with Ctrl-C. After a forced kill, use `docker rm -fv` on the
 containers with the label `pocketrealm.reference.run`. Docker retains the build image for
 repeated runs.
 The original API has only fixture credentials. Email cannot leave the namespace.
@@ -75,6 +75,9 @@ only if replay reports exactly those two differences.
 The command also checks late writes and events, fixture identities, headers, socket
 reconnections and refusals, token signatures and password hashes. It verifies that
 reset restores the roulette sequence after a transaction advances it and rolls back.
+Reset must also empty the tables that a server keeps in a schema of its own, and a run against
+an external server must refuse to start while they hold rows. Redis must be idle between
+requests although its clock stands still.
 
 ## Compare another server
 
@@ -82,7 +85,7 @@ reset restores the roulette sequence after a transaction advances it and rolls b
 
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm replay journey --server ./server
-python -B -m online.reference.lab --game /path/to/PocketRealm --output candidate bench 10 --server ./server
+python -B -m online.reference.lab --game /path/to/PocketRealm --output compare bench 10 --server ./server
 ```
 
 Supply a dynamically linked Linux x86-64 executable and a local runtime image (`--server-image`, default
@@ -94,10 +97,14 @@ For the fixed clock to work, the program must read wall time through
 `gettimeofday` or `clock_gettime(CLOCK_REALTIME)` in the dynamic runtime.
 Static binaries bypass the preload. It leaves `time()` and `CLOCK_REALTIME_COARSE` alone.
 The program must answer `GET /health/live` on port 4000 within 30 seconds.
-One process serves the selected suites or trials. Before each, the lab resets Redis and
-the database, including tables that the program keeps in schemas of its own. Keep any
-in-process state in mind. The program must implement the random stream below. Use a
-separate output directory for candidate timings.
+One process serves the selected suites. Before each, the lab resets Redis and the database,
+including tables that the program keeps in schemas of its own. Keep any in-process state in
+mind. The program must implement the random stream below.
+
+`bench` measures the original and the program in turns, each trial with a fresh process and a
+fresh copy of the same data in memory or on disk. It also records the CPU time and memory that
+each of them needs. Redis counts for a server that connects to it.
+[The measurement guide](measurements/README.md#compare-both-servers) explains the options.
 
 Run `degraded` and `draining` separately from the ordinary suites. A single healthy
 process cannot match all three conditions. Use `--server-env` with the program's own

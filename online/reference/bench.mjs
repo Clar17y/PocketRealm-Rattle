@@ -2,13 +2,42 @@ import { performance } from 'node:perf_hooks'
 import { io } from 'socket.io-client'
 import { availableParallelism, cpus, release } from 'node:os'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
 import { gzipSync } from 'node:zlib'
 import { setTimeout as wait } from 'node:timers/promises'
-import { http, request, serve, token } from './session.mjs'
+import { http, request, token } from './session.mjs'
 import { load } from './storage.mjs'
 
 const trials = 3
 const levels = [1, 10, 100, 1000]
+// These players go through the whole sequence before the timer starts. Every trial has a fresh
+// process, and Node compiles its code only during the first requests of each kind.
+const early = 10
+
+// The private lab starts a fresh server for every trial. It reads the name of the server
+// from this process's output and answers on its input, so nothing else is printed there.
+function launcher() {
+  const input = createInterface({ input: process.stdin })
+  const replies = input[Symbol.asyncIterator]()
+  async function ask(line) {
+    console.log(line)
+    const { value, done } = await replies.next()
+    if (done) throw Error('the launcher has gone')
+    return JSON.parse(value)
+  }
+  return { start: ask, use: () => ask('use'), stop: () => ask('stop'), close: () => input.close() }
+}
+// Somebody else runs an external server. Nothing is known about its program and storage.
+const external = { async start() {}, async use() {}, async stop() {}, close() {} }
+
+// Redis works for the server that connects to it. Another one runs without, so nothing counts there.
+const connections = async redis => Number(/^total_connections_received:(\d+)/m.exec(await redis.info('stats'))[1])
+
+// CPU time during the measurement and memory right after it.
+function spent(before, after) {
+  return Object.fromEntries(Object.entries(after).map(([name, { cpuUs, memoryBytes }]) =>
+    [name, { cpuMs: (cpuUs - before[name].cpuUs) / 1000, memoryMiB: +(memoryBytes / 2 ** 20).toFixed(1) }]))
+}
 
 function clonePlayer(source, user, number) {
   const rows = structuredClone(source)
@@ -28,7 +57,7 @@ function clonePlayer(source, user, number) {
   }
 }
 
-async function workload(store, size, trial) {
+async function workload(store, size) {
   const world = load('world.json.gz')
   const { users: { a }, setup } = load('players.json.gz')
   await store.reset(world)
@@ -46,18 +75,21 @@ async function workload(store, size, trial) {
   ]
   const actors = []
   let batch = []
-  for (let i = 0; i < size; ++i) {
+  const last = size + early - 1
+  for (let i = 0; i <= last; ++i) {
     const { actor, rows } = clonePlayer(template, a, i + 1)
+    actors.push(actor)
     batch.push(...rows)
-    if ((i + 1) % 100 === 0 || i === size - 1) {
+    if ((i + 1) % 100 === 0 || i === last) {
       await store.apply(batch)
       batch = []
     }
+  }
+  return trial => actors.map((actor, i) => {
     const ip = '10.' + (trial * 10 + levels.indexOf(size)) + '.' + Math.floor(i / 250) + '.' + (i % 250 + 1)
     const build = ([route, body], index) => request('load/' + trial + '/' + i + '/' + index, null, route, body, ip)
-    actors.push({ jwt: token(actor), id: actor.id, warm: build(['GET /player'], -1), trace: journey.map(build) })
-  }
-  return actors
+    return { jwt: token(actor), id: actor.id, ip, warm: build(['GET /player'], -1), trace: journey.map(build) }
+  })
 }
 
 function stats(samples, elapsed) {
@@ -90,6 +122,8 @@ async function connectedPlayers(base, actors) {
         const socket = io(base, {
           forceNew: true, reconnection: false, transports: ['websocket'],
           auth: { token: actor.jwt }, timeout: 20000,
+          // Like the requests. A server may limit the connections of one address.
+          extraHeaders: { 'x-forwarded-for': actor.ip },
         })
         sockets.push(socket)
         socket.onAny(event => {
@@ -117,7 +151,34 @@ async function connectedPlayers(base, actors) {
   }
 }
 
-async function measure(base, actors, timeoutMs, live) {
+async function play(base, actor, index, timeoutMs) {
+  const samples = []
+  for (const [position, req] of actor.trace.entries()) {
+    const start = performance.now()
+    let code
+    try {
+      const reply = await http(base, req, actor.jwt, timeoutMs)
+      code = String(reply.status)
+      if (!reply.json) code += ':non-json'
+      else if (reply.status !== 200) code += ':' + (reply.json.error?.code ?? reply.json.code ?? 'error')
+      else if (req.url.endsWith('/player') && reply.json.player?.id !== actor.id) code = 'wrong-player'
+    } catch (err) {
+      code = err.cause?.code ? err.name + ':' + err.cause.code : err.name
+    }
+    const us = Math.round((performance.now() - start) * 1000)
+    samples.push({ actor: index, position, route: req.method + ' ' + req.url, code, us })
+  }
+  return samples
+}
+
+async function measure(base, actors, warmers, timeoutMs, live, lab) {
+  // One of them goes first. The original starts its worker threads with the first travel, and
+  // it refuses everybody who then waits for them longer than two seconds.
+  for (const group of [warmers.slice(0, 1), warmers.slice(1)]) {
+    const failed = (await Promise.all(group.map((actor, i) => play(base, actor, i, timeoutMs)))).flat()
+      .find(sample => sample.code !== '200')
+    if (failed) throw Error('failed before the measurement: ' + failed.route + ' ' + failed.code)
+  }
   // Warm up authenticated routing and activity touches, one outstanding GET per actor.
   for (let offset = 0; offset < actors.length; offset += 25) {
     await Promise.all(actors.slice(offset, offset + 25).map(async actor => {
@@ -127,68 +188,75 @@ async function measure(base, actors, timeoutMs, live) {
     }))
   }
   await wait(500)
+  const before = await lab.use()
   live?.begin()
   const begin = performance.now()
-  const groups = await Promise.all(actors.map(async (actor, index) => {
-    const samples = []
-    for (const [position, req] of actor.trace.entries()) {
-      const start = performance.now()
-      let code
-      try {
-        const reply = await http(base, req, actor.jwt, timeoutMs)
-        code = String(reply.status)
-        if (!reply.json) code += ':non-json'
-        else if (reply.status !== 200) code += ':' + (reply.json.error?.code ?? reply.json.code ?? 'error')
-        else if (req.url.endsWith('/player') && reply.json.player?.id !== actor.id) code = 'wrong-player'
-      } catch (err) {
-        code = err.cause?.code ? err.name + ':' + err.cause.code : err.name
-      }
-      const us = Math.round((performance.now() - start) * 1000)
-      samples.push({ actor: index, position, route: req.method + ' ' + req.url, code, us })
-    }
-    return samples
-  }))
+  const groups = await Promise.all(actors.map((actor, index) => play(base, actor, index, timeoutMs)))
   const elapsed = performance.now() - begin
   const sockets = live?.end()
+  const use = before && spent(before, await lab.use())
   const samples = groups.flat()
   const byRoute = Object.fromEntries(Object.entries(Object.groupBy(samples, r => r.route))
     .map(([route, rows]) => [route, stats(rows)]))
-  return { summary: { ...stats(samples, elapsed), byRoute, ...(sockets && { sockets }) }, samples }
+  return { summary: { ...stats(samples, elapsed), byRoute, ...(sockets && { sockets }), ...(use && { use }) }, samples }
 }
 
-export async function benchmark(store, base, external, redis, selected, deadline, withSockets) {
-  const folder = new URL(withSockets ? './measurements/live/' : './measurements/', import.meta.url)
-  const timeoutMs = Number(deadline ?? 180000)
+export async function benchmark({
+  store, base, redis, servers = [], selected, timeout, live: withSockets, lab,
+  folder = new URL(withSockets ? './measurements/live/' : './measurements/', import.meta.url),
+}) {
+  const timeoutMs = Number(timeout ?? 180000)
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300000)
     throw Error('benchmark timeout must be 1–300000 milliseconds')
   const sizes = selected.length ? selected.map(Number) : levels
   if (!sizes.every(n => levels.includes(n))) throw Error('expected 1, 10, 100 or 1000')
-  mkdirSync(folder, { recursive: true })
-  for (const size of sizes) {
-    const report = {
-      players: size, timeoutMs, cpu: cpus()[0].model, logicalCpus: availableParallelism(),
-      os: release(), node: process.version, trials: [],
-    }
-    const raw = []
-    for (let trial = 1; trial <= trials; trial++) {
-      const actors = await workload(store, size, trial)
-      if (redis) await redis.flushdb()
-      const stop = external ? null : await serve(true)
-      let live
-      try {
-        if (withSockets) live = await connectedPlayers(base, actors)
-        const { summary, samples } = await measure(base, actors, timeoutMs, live)
-        report.trials.push(summary)
-        raw.push(samples)
-        console.error(size, trial, summary.requestsPerSec, 'req/s', summary.p95Ms, 'ms p95', summary.statuses)
-      } finally {
-        live?.close()
-        if (stop) await stop()
+  const copies = servers.length > 0
+  lab ??= copies ? launcher() : external
+  try {
+    for (const size of sizes) {
+      const results = (copies ? servers : ['external']).map(name => ({ name, trials: [], raw: [] }))
+      let requests
+      let turn = 0
+      for (let trial = 1; trial <= trials; trial++) {
+        if (trial === 1 || !copies) requests = await workload(store, size)
+        if (trial === 1 && copies) {
+          // The launcher copies this database for each server. PostgreSQL copies only an unused one.
+          await store.db.$executeRawUnsafe('VACUUM ANALYZE')
+          await store.db.$disconnect()
+        }
+        const players = requests(trial)
+        const actors = players.slice(0, size)
+        for (const result of results) {
+          if (redis) await redis.flushdb()
+          const known = copies && await connections(redis)
+          result.about = await lab.start(result.name)
+          let live
+          try {
+            if (withSockets) live = await connectedPlayers(base, actors)
+            const { summary, samples } = await measure(base, actors, players.slice(size), timeoutMs, live, lab)
+            if (copies && await connections(redis) === known) summary.use.redis = null
+            result.trials.push({ turn: ++turn, ...summary })
+            result.raw.push(samples)
+            console.error(size, trial, result.name, summary.requestsPerSec, 'req/s', summary.p95Ms, 'ms p95', summary.statuses)
+          } finally {
+            live?.close()
+            await lab.stop()
+          }
+        }
+      }
+      for (const { name, about, trials, raw } of results) {
+        const report = {
+          ...about, players: size, warmUpPlayers: early, timeoutMs, cpu: cpus()[0].model,
+          logicalCpus: availableParallelism(), os: release(), node: process.version, trials,
+          combined: stats(raw.flat(), trials.reduce((sum, t) => sum + t.elapsedMs, 0)),
+        }
+        const dest = results.length > 1 ? new URL(name + '/', folder) : folder
+        mkdirSync(dest, { recursive: true })
+        writeFileSync(new URL(size + '.json', dest), JSON.stringify(report, null, 2) + '\n')
+        writeFileSync(new URL(size + '.samples.json.gz', dest), gzipSync(JSON.stringify(raw)))
       }
     }
-    report.combined = stats(raw.flat(), report.trials.reduce((sum, t) => sum + t.elapsedMs, 0))
-    const file = suffix => new URL(String(size) + suffix, folder)
-    writeFileSync(file('.json'), JSON.stringify(report, null, 2) + '\n')
-    writeFileSync(file('.samples.json.gz'), gzipSync(JSON.stringify(raw)))
+  } finally {
+    lab.close()
   }
 }

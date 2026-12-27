@@ -5,6 +5,8 @@ import argparse
 import base64
 from collections import Counter
 from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass
+import hashlib
 import io
 import json
 from pathlib import Path, PurePosixPath
@@ -26,6 +28,15 @@ SECONDS = "1781697600"
 COMPILER = "swift:6.2-noble"
 SERVER_ENV = {"DATABASE_URL": DATABASE, "REDIS_URL": "redis://127.0.0.1:6379/0",
               "TZ": "UTC", "PORT": "4000", "JWT_SECRET": "reference-fixture-only-do-not-use-outside-lab"}
+ORIGINAL_ENV = {"DIRECT_DATABASE_URL": DATABASE, "RESEND_API_KEY": "re_local_fixture",
+                "EMAIL_FROM": "no-reply@example.invalid", "APP_URL": "http://127.0.0.1:3002"}
+ORIGINAL_SETTINGS = {"NODE_ENV": "production", "LOG_LEVEL": "error"}
+PG_DATA = "/var/lib/postgresql/data"
+PG_SAFE = ("fsync", "synchronous_commit", "full_page_writes")
+# Answers each line with the first counters of its own container. It uses no other program,
+# because that would count itself.
+COUNTERS = ("while read -r line; do read -r cpu < /sys/fs/cgroup/cpu.stat; "
+            'read -r memory < /sys/fs/cgroup/memory.stat; echo "$cpu $memory"; done')
 ARCHIVE = ("apps/api/src", "apps/api/package.json", "apps/api/scripts/build.cjs",
            "apps/api/tsconfig.json", "apps/web/package.json", "apps/discord-bot/package.json",
            "packages", "package.json", "package-lock.json", "tsconfig.json")
@@ -96,32 +107,83 @@ def env_args(env):
     return [arg for k, v in env.items() for arg in ("-e", f"{k}={v}")]
 
 
-def server_archive(program, clock):
+def tar(files):
     data = io.BytesIO()
-    with tarfile.open(mode="w", fileobj=data) as archive, program.open("rb") as binary:
-        header = binary.read(20)
-        if (len(header) != 20 or header[:7] != b"\x7fELF\x02\x01\x01" or
-                header[16:18] not in (b"\x02\0", b"\x03\0") or header[18:20] != b"\x3e\0"):
-            raise ValueError("--server requires a Linux x86-64 executable")
-        binary.seek(0)
-        entry = tarfile.TarInfo("candidate")
-        entry.size, entry.mode = program.stat().st_size, 0o755
-        archive.addfile(entry, binary)
-        shim = base64.b64decode(clock)
-        entry = tarfile.TarInfo("time.so")
-        entry.size, entry.mode = len(shim), 0o755
-        archive.addfile(entry, io.BytesIO(shim))
+    with tarfile.open(mode="w", fileobj=data) as archive:
+        for name, content in files.items():
+            entry = tarfile.TarInfo(name)
+            entry.size, entry.mode = len(content), 0o755
+            archive.addfile(entry, io.BytesIO(content))
     return data.getvalue()
+
+
+@dataclass(frozen=True)
+class Server:
+    """What a fresh container needs to run a server, and what a result says about it."""
+    image: str
+    options: list[str]
+    command: list[str]
+    files: dict[str, bytes]
+    env: dict[str, str]
+    probe: str
+    about: dict
+
+
+def settings(items):
+    env = {}
+    for item in items:
+        name, sep, value = item.partition("=")
+        if not sep or not re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", name) or name in SERVER_ENV:
+            raise ValueError("expected settings as NAME=VALUE with a non-reserved name")
+        env[name] = value
+    return env
+
+
+def original(opt):
+    env = {**ORIGINAL_SETTINGS, **settings(opt.original_env)}
+    return Server(IMAGE, ["--entrypoint", "node"], ["--require", "/tmp/determinism.cjs", "apps/api/dist/index.js"],
+                  {"determinism.cjs": (HERE / "determinism.cjs").read_bytes()}, {**ORIGINAL_ENV, **env},
+                  "/health/ready", {"name": "original", "commit": schema.PINNED_COMMIT, "settings": env})
+
+
+def candidate(opt):
+    program = opt.server.read_bytes()
+    if (len(program) < 20 or program[:7] != b"\x7fELF\x02\x01\x01" or
+            program[16:18] not in (b"\x02\0", b"\x03\0") or program[18:20] != b"\x3e\0"):
+        raise ValueError("--server requires a Linux x86-64 executable")
+    env = settings(opt.server_env)
+    return Server(opt.server_image or COMPILER, ["--user", "65534:65534", "--entrypoint", "/tmp/candidate"],
+                  opt.server_arg, {"candidate": program}, env, "/health/live",
+                  {"name": "candidate", "program": opt.server.name, "sha256": hashlib.sha256(program).hexdigest(),
+                   "settings": env, "arguments": opt.server_arg})
+
+
+@contextmanager
+def started(service, node, clock, server):
+    """Run a fresh process of a server until the caller has finished with it."""
+    docker = service.docker
+    env = {**SERVER_ENV, "REFERENCE_SECONDS": SECONDS, "LD_PRELOAD": "/tmp/time.so", **server.env}
+    files = {**server.files, "time.so": base64.b64decode(clock)}
+    with container(docker, server.image, [*server.options, *env_args(env)], server.command,
+                   network="container:" + service.postgres, archive=tar(files)) as cid:
+        try:
+            wait_for_server(docker, node, cid, server.probe)
+            yield cid
+            check_running(docker, cid)
+        except Exception:
+            print(f"Last lines of the {server.about['name']}:", file=sys.stderr)
+            logs(docker, cid, 40)
+            raise
 
 
 def check_running(docker, server, timeout=5):
     if _run(*docker, "inspect", "--format", "{{.State.Running}}", server, timeout=timeout) != "true":
-        raise CommandError("candidate server exited")
+        raise CommandError("server exited")
 
 
-def wait_for_server(docker, node, server):
+def wait_for_server(docker, node, server, path):
     deadline = time.monotonic() + 30
-    probe = ("fetch('http://127.0.0.1:4000/health/live',"
+    probe = (f"fetch('http://127.0.0.1:4000{path}',"
              "{signal:AbortSignal.timeout(750),redirect:'manual'})"
              ".then(r=>process.exit(r.ok?0:1),()=>process.exit(1))")
     while (remaining := deadline - time.monotonic()) > 0:
@@ -134,7 +196,7 @@ def wait_for_server(docker, node, server):
             return
         except CommandError:
             time.sleep(min(0.2, max(0, deadline - time.monotonic())))
-    raise CommandError("candidate did not pass GET /health/live within 30 seconds")
+    raise CommandError(f"server did not pass GET {path} within 30 seconds")
 
 
 def environment(service, node):
@@ -155,17 +217,22 @@ def sandbox(docker, game, opt):
     clock_env = ["-e", "REFERENCE_SECONDS=" + SECONDS, "-e", "CLOCK_BASE64=" + clock]
     unpack = 'echo "$CLOCK_BASE64" | base64 -d > /tmp/time.so; unset CLOCK_BASE64; '
     with ExitStack() as stack:
+        # Without tmpfs the image keeps its data in an unnamed volume on Docker's disk.
+        memory = [] if opt.storage == "disk" else ["--tmpfs", PG_DATA + ":rw,nosuid,nodev,size=2g"]
         pg = stack.enter_context(container(docker, PG_IMAGE, [
-            *clock_env, "--tmpfs", "/var/lib/postgresql/data:rw,nosuid,nodev,size=2g",
+            *clock_env, *memory,
             "-e", f"POSTGRES_DB={schema.TARGET_DATABASE}", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
             "--entrypoint", "sh",
         ], ["-ec", unpack + "export LD_PRELOAD=/tmp/time.so; exec docker-entrypoint.sh postgres "
-            "-c listen_addresses=127.0.0.1 -c timezone=UTC -c jit=off"]))
+            "-c listen_addresses=127.0.0.1 -c timezone=UTC -c jit=off" +
+            "".join(f" -c {name}=on" for name in PG_SAFE)]))
         loopback = "container:" + pg
+        # The allocator's own thread computes its waiting time from the fixed clock. It would
+        # never sleep and keep a processor busy, so the main thread returns the memory.
         redis = stack.enter_context(container(docker, REDIS_IMAGE, [
             *clock_env, "--entrypoint", "sh", "--tmpfs", "/data:rw,nosuid,nodev,size=256m",
         ], ["-ec", unpack + "export LD_PRELOAD=/tmp/time.so; exec docker-entrypoint.sh redis-server "
-            "--bind 127.0.0.1 --save '' --appendonly no"], network=loopback))
+            "--bind 127.0.0.1 --save '' --appendonly no --jemalloc-bg-thread no"], network=loopback))
         service = Services(docker, pg, redis)
         try:
             service.wait()
@@ -180,42 +247,20 @@ def sandbox(docker, game, opt):
             logs(docker, pg, 15)
             raise
         node = stack.enter_context(container(docker, IMAGE, [
-            *clock_env, *env_args(SERVER_ENV), "-e", "DIRECT_DATABASE_URL=" + DATABASE,
-            "-e", "NODE_ENV=production", "-e", "LOG_LEVEL=error",
-            "-e", "RESEND_API_KEY=re_local_fixture", "-e", "EMAIL_FROM=no-reply@example.invalid",
-            "-e", "APP_URL=http://127.0.0.1:3002", "-e", "ACTIVITY_WORKER_MODE=off",
-            "--entrypoint", "sh",
+            *clock_env, *env_args(SERVER_ENV | ORIGINAL_ENV | ORIGINAL_SETTINGS),
+            # A worker thread draws from no request's random stream, so a recording does without.
+            "-e", "ACTIVITY_WORKER_MODE=off", "--entrypoint", "sh",
         ], ["-ec", unpack + "exec sleep infinity"], network=loopback))
         if opt.action == "record":
             info = json.dumps(environment(service, node), indent=2) + "\n"
             _run(*docker, "exec", "-i", node, "sh", "-ec",
                  "mkdir -p reference/recordings && cat > reference/recordings/environment.json",
                  data=info.encode())
-        if not opt.server:
-            yield node, None
-            return
-        env = dict(SERVER_ENV, REFERENCE_SECONDS=SECONDS, LD_PRELOAD="/tmp/time.so")
-        for item in opt.server_env:
-            name, sep, value = item.partition("=")
-            if not sep or not re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", name) or name in SERVER_ENV:
-                raise ValueError("expected --server-env NAME=VALUE with a non-reserved name")
-            env[name] = value
-        server = stack.enter_context(container(docker, opt.server_image or COMPILER, [
-            "--user", "65534:65534", *env_args(env), "--entrypoint", "/tmp/candidate",
-        ], opt.server_arg, network=loopback, archive=server_archive(opt.server, clock)))
-        try:
-            wait_for_server(docker, node, server)
-            yield node, server
-            check_running(docker, server)
-        except Exception:
-            logs(docker, server, 40)
-            raise
+        yield node, service, clock
 
 
 def run_client(docker, run, server):
-    if not server:
-        return subprocess.run(run).returncode
-    # Stop the client promptly if the candidate exits during a long benchmark.
+    # Stop the client promptly if the candidate exits during a long replay.
     with subprocess.Popen(run) as client:
         try:
             while True:
@@ -223,6 +268,79 @@ def run_client(docker, run, server):
                     return client.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     check_running(docker, server)
+        finally:
+            if client.poll() is None:
+                client.kill()
+
+
+def storage(service, kind):
+    """Read where the data really are and how safely PostgreSQL writes them."""
+    filesystem = _run(*service.docker, "exec", service.postgres, "df", "-PT", PG_DATA).splitlines()[-1].split()[1]
+    if (filesystem == "tmpfs") != (kind == "memory"):
+        raise CommandError(f"expected the database in the storage {kind}, but it is on {filesystem}")
+    names = ("server_version", *PG_SAFE, "shared_buffers", "max_connections", "jit")
+    values = json.loads(service.sql(("SELECT json_object_agg(name, current_setting(name)) FROM pg_settings "
+                                     f"WHERE name IN {names};").encode()))
+    return {"kind": kind, "filesystem": filesystem, **values}
+
+
+@contextmanager
+def counters(docker, containers):
+    """Tell the CPU time and the memory of these containers whenever the caller asks."""
+    with ExitStack() as stack:
+        shells = {name: stack.enter_context(subprocess.Popen(
+            [*docker, "exec", "-i", cid, "sh", "-c", COUNTERS], stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+            for name, cid in containers.items()}
+
+        def use():
+            values = {}
+            for name, shell in shells.items():
+                shell.stdin.write(b"\n")
+                shell.stdin.flush()
+                line = re.fullmatch(rb"usage_usec (\d+) anon (\d+)\n", shell.stdout.readline())
+                if not line:
+                    raise CommandError(f"cannot read the CPU time and memory of {name}")
+                values[name] = {"cpuUs": int(line[1]), "memoryBytes": int(line[2])}
+            return values
+
+        yield use
+
+
+def run_trials(service, node, clock, run, servers, kind):
+    """Give the client a fresh server for each trial, on its own copy of the prepared data."""
+    docker = service.docker
+    surroundings = storage(service, kind)
+    database = schema.TARGET_DATABASE
+
+    def admin(*statements):
+        _run(*service.psql("postgres"), data=";\n".join([*statements, ""]).encode(), timeout=120)
+
+    admin(f"CREATE DATABASE {database}_fixture TEMPLATE {database}")
+    with subprocess.Popen(run, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as client:
+        def reply(value):
+            client.stdin.write(json.dumps(value).encode() + b"\n")
+            client.stdin.flush()
+
+        try:
+            # A line names the server for the next trial. In a trial the client asks for the
+            # counters. Another line follows when the trial is over.
+            for line in client.stdout:
+                server = servers.get(line.decode().strip())
+                if not server:
+                    raise CommandError("the client asked for an unknown server")
+                # Nothing that a server adds to its database, like an index, may reach the next one.
+                admin(f"DROP DATABASE {database} WITH (FORCE)",
+                      f"CREATE DATABASE {database} TEMPLATE {database}_fixture", "CHECKPOINT")
+                with started(service, node, clock, server) as cid, counters(docker, {
+                        "server": cid, "redis": service.redis, "postgresql": service.postgres, "client": node}) as use:
+                    image = _run(*docker, "inspect", "--format", "{{.Image}}", cid)
+                    reply({"server": {**server.about, "image": image}, "storage": surroundings})
+                    while (line := client.stdout.readline()) == b"use\n":
+                        check_running(docker, cid)
+                        reply(use())
+                if line:
+                    reply("stopped")
+            return client.wait()
         finally:
             if client.poll() is None:
                 client.kill()
@@ -269,6 +387,10 @@ def launch(argv):
     parser.add_argument("--server-image", help=f"local runtime image (default {COMPILER})")
     parser.add_argument("--server-env", action="append", default=[], metavar="NAME=VALUE")
     parser.add_argument("--server-arg", action="append", default=[], metavar="VALUE")
+    parser.add_argument("--original-env", action="append", default=[], metavar="NAME=VALUE",
+                        help="setting of the original in bench")
+    parser.add_argument("--storage", choices=["memory", "disk"],
+                        help="where PostgreSQL keeps its data in bench (default memory)")
     parser.add_argument("action", choices=["build", "record", "replay", "bench", "audit", "test"])
     opt, args = parser.parse_known_args(argv)
     external = any(arg.split("=", 1)[0] in {"--url", "--database", "--redis"} for arg in args)
@@ -279,10 +401,17 @@ def launch(argv):
             parser.error("invalid --server-image")
     elif opt.server_image is not None or opt.server_env or opt.server_arg:
         parser.error("candidate options require --server")
-    if (external or opt.server) and opt.action == "bench" and not opt.output:
-        parser.error("use --output DIR to keep candidate timing results separate")
+    if (opt.storage or opt.original_env) and (external or opt.action != "bench"):
+        parser.error("--storage and --original-env require private bench")
+    if opt.action == "bench" and not opt.output:
+        parser.error("bench requires --output DIR, the published results stay as they are")
     if args and opt.action in {"audit", "build"}:
         parser.error("unexpected arguments")
+    servers = {}
+    if opt.action == "bench" and not external:
+        servers["original"] = original(opt)
+    if opt.server:
+        servers["candidate"] = candidate(opt)
     docker = local_docker()
     if opt.action == "build":
         build(docker, opt.game)
@@ -308,15 +437,24 @@ def launch(argv):
             parser.error("--network requires an explicit target")
         context = sandbox(docker, opt.game, opt)
     with context as active:
-        node, server = (active, None) if external else active
+        node, service, clock = (active, None, None) if external else active
         copy_code(docker, node, recordings=True)
-        clock = ["env", "REFERENCE_LAUNCHER=1"]
+        env = ["env", "REFERENCE_LAUNCHER=1"]
         if not external:
-            clock.append("LD_PRELOAD=/tmp/time.so")
-        if server:
-            clock.append("REFERENCE_NATIVE=1")
-        run = [*docker, "exec", "-i", node, *clock, "node", "reference/run.mjs", opt.action, *args]
-        code = run_client(docker, run, server)
+            env.append("LD_PRELOAD=/tmp/time.so")
+        if opt.server:
+            env.append("REFERENCE_NATIVE=1")
+        trials = opt.action == "bench" and not external
+        if trials:
+            env.append(f"DATABASE_URL={DATABASE}_fixture")
+        run = [*docker, "exec", "-i", node, *env, "node", "reference/run.mjs", opt.action, *args]
+        if trials:
+            code = run_trials(service, node, clock, run, servers, opt.storage or "memory")
+        elif opt.server:
+            with started(service, node, clock, servers["candidate"]) as server:
+                code = run_client(docker, run, server)
+        else:
+            code = subprocess.run(run).returncode
         partial = code == 2 and opt.action == "record"
         if code and not partial:
             if code == 1 and opt.action == "replay":

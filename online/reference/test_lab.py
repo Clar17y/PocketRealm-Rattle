@@ -1,6 +1,8 @@
 """Exercise the launcher with no daemon, game checkout or network."""
 import contextlib
+import hashlib
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -10,7 +12,7 @@ import unittest
 from unittest import mock
 
 from online import sandbox
-from online.reference import lab
+from online.reference import lab, timings
 
 
 class LabTests(unittest.TestCase):
@@ -37,6 +39,7 @@ class LabTests(unittest.TestCase):
         program = Path(self.enterContext(tempfile.TemporaryDirectory())) / "candidate"
         program.write_bytes(b"\x7fELF\x02\x01\x01" + bytes(9) + b"\x03\0\x3e\0")
         self.native = ["--server", str(program)]
+        self.sha256 = hashlib.sha256(program.read_bytes()).hexdigest()
 
     def removed(self):
         return [c.args[-1] for c in self.cli.call_args_list if c.args[1] == "rm"]
@@ -65,12 +68,103 @@ class LabTests(unittest.TestCase):
         self.sql.assert_any_call(b"schema", timeout=120)
         self.sql.assert_any_call(b"check", timeout=60)
 
-    def test_native_bench_and_image(self):
+    def bench(self, *args, lines=b"original\nuse\nstop\ncandidate\nuse\nstop\n", filesystem="tmpfs",
+              running=("true",) * 6):
+        """Run the launcher for a client that prints these lines, and list what happens in the meantime."""
+        self.steps, self.created = [], []
+
+        @contextlib.contextmanager
+        def counters(_, targets):
+            yield lambda: targets
+
+        self.enterContext(mock.patch.object(lab, "counters", counters))
+        ids, states = iter(str(n) * 64 for n in range(1, 10)), iter(running)
+
+        def containers(_, command, *args, **kw):
+            if command == "create":
+                self.created.append(args)
+                self.steps.append(next(arg for arg in args if arg in {
+                    lab.COMPILER, lab.PG_IMAGE, lab.REDIS_IMAGE, lab.IMAGE, "local"}))
+                return next(ids)
+            if command == "rm":
+                self.steps.append("removed")
+
+        def run(*cmd, data=b"", **kw):
+            if "psql" in cmd:
+                self.steps += data.decode().splitlines()
+            if "df" in cmd:
+                return f"Filesystem Type Size Used Free Use% Mounted\n/dev/disk {filesystem} 9 1 8 1% /data"
+            return "sha256:image" if "{{.Image}}" in cmd else next(states) if "{{.State.Running}}" in cmd else ""
+
+        self.cli.side_effect, self.run.side_effect = containers, run
+        self.sql.side_effect = lambda sql, **kw: '{"fsync": "on"}' if b"pg_settings" in sql else lab.SECONDS
+        self.client.stdout = io.BytesIO(lines)
+        self.client.stdin.write.side_effect = lambda data: self.steps.append(json.loads(data))
+        self.client.poll.return_value = None
+        self.client.kill.reset_mock()
         with tempfile.TemporaryDirectory() as folder:
-            self.assertEqual(lab.main([*self.native, "--server-image", "local", "--output", folder,
-                                       "bench", "--live", "10"]), 0, self.stderr.getvalue())
-        self.assertIn("local", [c.args for c in self.cli.call_args_list if c.args[1] == "create"][-1])
-        self.assertEqual(subprocess.Popen.call_args.args[0][-3:], ["bench", "--live", "10"])
+            return lab.main([*args, "--output", folder, "bench", "--live", "10"])
+
+    def test_servers_take_turns_on_copies_of_the_data(self):
+        self.assertEqual(self.bench(*self.native, "--server-image", "local", "--server-env", "WORKERS=2",
+                                    "--original-env", "A=b", "--storage", "disk", filesystem="ext4"), 0,
+                         self.stderr.getvalue())
+        fresh = ["DROP DATABASE pocketrealm_parity WITH (FORCE);",
+                 "CREATE DATABASE pocketrealm_parity TEMPLATE pocketrealm_parity_fixture;", "CHECKPOINT;"]
+        storage = {"kind": "disk", "filesystem": "ext4", "fsync": "on"}
+        first = {"name": "original", "commit": lab.schema.PINNED_COMMIT, "image": "sha256:image",
+                 "settings": {"NODE_ENV": "production", "LOG_LEVEL": "error", "A": "b"}}
+        second = {"name": "candidate", "program": "candidate", "sha256": self.sha256, "image": "sha256:image",
+                  "settings": {"WORKERS": "2"}, "arguments": []}
+        begin = "CREATE DATABASE pocketrealm_parity_fixture TEMPLATE pocketrealm_parity;"
+        _, postgres, redis, client, *own = [str(n) * 64 for n in range(1, 7)]
+        use = [{"server": server, "redis": redis, "postgresql": postgres, "client": client} for server in own]
+        self.assertEqual(self.steps[self.steps.index(begin):], [
+            begin, *fresh, lab.IMAGE, {"server": first, "storage": storage}, use[0], "removed", "stopped",
+            *fresh, "local", {"server": second, "storage": storage}, use[1], "removed", "stopped", *["removed"] * 3])
+        run = subprocess.Popen.call_args.args[0]
+        self.assertEqual(run[-3:], ["bench", "--live", "10"])
+        self.assertIn(f"DATABASE_URL={lab.DATABASE}_fixture", run)
+        for create, extra in [(self.created[-2], "A=b"), (self.created[-1], "WORKERS=2")]:
+            self.assertIn("DATABASE_URL=" + lab.DATABASE, create)
+            self.assertIn(extra, create)
+            # Both servers keep their own defaults. Only a recording turns the workers of the original off.
+            self.assertFalse([arg for arg in create if "ACTIVITY_WORKER" in arg or "RANKING" in arg])
+
+    def test_counters_of_containers(self):
+        self.client.stdout = io.BytesIO(b"usage_usec 1500 anon 4096\n")
+        with lab.counters(("docker",), {"server": self.ids[0]}) as use:
+            self.assertEqual(subprocess.Popen.call_args.args[0][:5], ["docker", "exec", "-i", self.ids[0], "sh"])
+            self.assertEqual(use(), {"server": {"cpuUs": 1500, "memoryBytes": 4096}})
+            with self.assertRaisesRegex(sandbox.CommandError, "memory of server"):
+                use()
+
+    def test_storage_of_the_database(self):
+        for kind, filesystem in [("memory", "tmpfs"), ("disk", "ext4")]:
+            with self.subTest(kind=kind):
+                self.assertEqual(self.bench("--storage", kind, lines=b"original\nstop\n", filesystem=filesystem), 0,
+                                 self.stderr.getvalue())
+                database = self.created[1]
+                self.assertEqual(any(arg.startswith(lab.PG_DATA + ":") for arg in database), kind == "memory")
+                self.assertIn("-c fsync=on -c synchronous_commit=on -c full_page_writes=on", database[-1])
+        self.assertEqual(self.bench("--storage", "disk"), 2)
+        self.assertIn("it is on tmpfs", self.stderr.getvalue())
+
+    def test_a_server_that_exits_ends_the_benchmark(self):
+        self.assertEqual(self.bench(*self.native, running=("true", "false")), 2)
+        self.assertRegex(self.stderr.getvalue(), "Last lines of the original:\nLab failed: server exited")
+        # The reply to the start was the last one. Nobody asks a server that is gone for its counters.
+        self.assertEqual(list(self.steps[-5]), ["server", "storage"])
+        self.assertEqual(self.steps[-4:], ["removed"] * 4)
+        self.client.kill.assert_called_once()
+        self.assertFalse([c for c in self.process.call_args_list if "cp" in c.args[0]])
+
+    def test_bench_options(self):
+        for args in (["bench"], ["--storage", "disk", "replay"], ["--original-env", "A=b", "replay"],
+                     ["--output", "unused", "--storage", "disk", "bench", "--url", "http://test"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                lab.main(args)
+        self.cli.assert_not_called()
 
     def test_early_exit(self):
         self.run.return_value = "false"
@@ -81,7 +175,7 @@ class LabTests(unittest.TestCase):
                                         stdout=sys.stderr, stderr=sys.stderr, timeout=15)
 
     def test_never_ready(self):
-        self.run.side_effect = ["true", sandbox.CommandError("unavailable")]
+        self.run.side_effect = ["", "true", sandbox.CommandError("unavailable")]
         with mock.patch.object(lab.time, "monotonic", side_effect=[0, 0, 0, 30, 30]):
             self.assertEqual(lab.main(["replay", *self.native]), 2)
         self.assertIn("/health/live", self.stderr.getvalue())
@@ -89,7 +183,7 @@ class LabTests(unittest.TestCase):
         self.assertEqual(self.process.call_args.args[0][-3:], ["--tail", "40", self.ids[-1]])
 
     def test_exit_during_replay(self):
-        self.run.side_effect = ["true", "", "", "false"]
+        self.run.side_effect = ["", "true", "", "false"]
         self.client.wait.side_effect = subprocess.TimeoutExpired("client", 2)
         self.client.poll.return_value = None
         self.assertEqual(lab.main(["replay", *self.native]), 2)
@@ -184,3 +278,48 @@ class LabTests(unittest.TestCase):
         for missing in ("node_modules/pkg", "apps/api/node_modules/pkg"):
             with self.assertRaisesRegex(ValueError, "registry"):
                 lab.check_lock({**lock, missing: {}})
+
+
+class ComparisonTests(unittest.TestCase):
+    """The published samples of the original stand in for both servers."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for first, name in enumerate(timings.SERVERS, 1):
+            (self.folder / name).mkdir()
+            for suffix in (".json", ".samples.json.gz"):
+                (self.folder / name / ("1" + suffix)).write_bytes((timings.ROOT / ("1" + suffix)).read_bytes())
+            part = {"cpuMs": 12, "memoryMiB": 30}
+            self.change(name, server={"name": name}, storage={"kind": "disk"}, turn=first, use={
+                "server": part, "redis": part if first == 1 else None, "postgresql": part, "client": part})
+
+    def change(self, name, turn=None, use=None, trials=slice(None), **fields):
+        path = self.folder / name / "1.json"
+        report = json.loads(path.read_bytes()) | fields
+        for trial in report["trials"][trials]:
+            if turn:
+                trial["turn"], turn = turn, turn + 2
+            if use:
+                trial["use"] = trial.get("use", {}) | use
+        path.write_text(json.dumps(report))
+
+    def test_comparison(self):
+        page = timings.compare(self.folder, [1])
+        # Redis counts only for the server that uses it: 2 * 3 * 12 ms for 36 requests, and 2 * 30 MiB.
+        self.assertRegex(page, r"\| 1 \| original \| 36 \| 36 \| 0 \| 21.98 \|.* \| 2.00 \| 1.00 \| 60 \| 2% \|")
+        self.assertRegex(page, r"\| 1 \| candidate \| 36 \| 36 \| 0 \| 21.98 \|.* \| 1.00 \| 1.00 \| 30 \| 2% \|")
+        self.assertIn('* original, with Redis: `{"name": "original"}`', page)
+        self.assertIn('* candidate, without Redis: `{"name": "candidate"}`', page)
+        self.assertIn('"storage": {"kind": "disk"}', page)
+
+    def test_other_surroundings_or_no_turns(self):
+        self.change("candidate", storage={"kind": "memory"})
+        with self.assertRaisesRegex(AssertionError, "different surroundings"):
+            timings.compare(self.folder, [1])
+        self.change("candidate", storage={"kind": "disk"}, turn=4)
+        with self.assertRaises(AssertionError):
+            timings.compare(self.folder, [1])
+        self.change("candidate", turn=2)
+        self.change("original", use={"redis": None}, trials=slice(1))
+        with self.assertRaisesRegex(AssertionError, "only some trials used Redis"):
+            timings.compare(self.folder, [1])

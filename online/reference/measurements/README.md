@@ -1,4 +1,84 @@
-# Original API performance
+# Performance of the game server
+
+`bench` sends the same mixed traffic to the original at `49b2bb4e`, to another server, or to
+both in turns. The numbers below are [earlier results](#earlier-results-of-the-original) of the
+original alone. They stay here as history and were made in other surroundings than a
+comparison today, so don't set them against new numbers.
+
+## Compare both servers
+
+Run this from the repository root with the [reference image](../README.md) built, while the
+machine does nothing else. Numbers at the end select the player counts, for instance `bench 1 10`.
+Add `--live` for a [live socket per player](#http-with-a-live-socket-per-player).
+
+```sh
+python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server \
+  --storage disk --output compare-disk bench
+python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server \
+  --storage memory --output compare-memory bench
+python -B -m online.reference.timings compare-disk
+```
+
+For each player count the lab loads the data once and runs `VACUUM ANALYZE`. Then the servers
+take turns: original, candidate, original, candidate, original, candidate. Before each of
+these six trials
+
+* PostgreSQL makes a fresh copy of the loaded database and writes a checkpoint. Nothing of the
+  trial before is left, neither a row nor an index that a server added.
+* Redis is emptied.
+* a new container starts a fresh process of the server. It ends with the trial.
+* ten players who aren't measured go through the [whole sequence](#workload). A fresh Node
+  process compiles its code during the first requests of each kind, and a server that has run
+  for a while doesn't wait for that. One of the ten goes first, because the original starts its
+  worker threads with the first travel and refuses others who wait for them too long.
+
+With `--storage memory`, the default, PostgreSQL keeps its data in tmpfs. With `--storage disk`
+they lie in an unnamed volume on Docker's disk. `fsync`, `synchronous_commit` and
+`full_page_writes` are on in both cases, so on disk a commit waits until its log has reached
+the disk. The launcher reads the file system and the settings back from the running database.
+It stops if the data are in the wrong place.
+
+`original` and `candidate` in the output directory hold the [results](#files). Each `N.json`
+also names the server with its program's SHA-256 or commit, its image and its settings, the
+storage with PostgreSQL's settings, and the turn of each trial. The [checker](../timings.py)
+refuses two results without turns or with different surroundings.
+
+Each server keeps its own defaults, for instance for its threads and database connections.
+Change them with `--original-env NAME=VALUE` and `--server-env NAME=VALUE`. The original
+answers travel and exploration on up to four worker threads. It refuses them with 503 when more
+than 64 wait or one waits for two seconds. `--original-env ACTIVITY_WORKER_MODE=off` does that
+work on the main thread, as in the earlier results. Leave `RANKING_SECONDS` of the Rattle server
+unset. The 0 for replays calculates every ranking again.
+
+### Redis, CPU time and memory
+
+The original runs with Redis. It keeps its rankings, rate limits, fights in progress and pending
+loot there, and its live messages pass through it. The Rattle server runs without Redis. It keeps
+these data in its own memory and in its own tables in PostgreSQL. This is the one difference in
+the surroundings, so what Redis needs counts for the original. The lab doesn't take that from the
+name of a server. It counts the connections that Redis receives during a trial.
+
+`use` in each trial names the CPU time that the server, Redis, PostgreSQL and the client spent
+while the timer ran, and their memory right after it. Memory means heaps and stacks. It leaves
+out cached files and the buffers that PostgreSQL's processes share. `redis` is `null` for a
+server that didn't connect to it. The comparison table shows:
+
+| Column | Meaning |
+| --- | --- |
+| CPU ms/request | CPU time of the server, and of Redis if the server uses it |
+| PostgreSQL ms/request | CPU time of PostgreSQL. A server without Redis may leave more work to it, so compare the sum of both columns too. |
+| Memory MiB | Memory of the server, and of Redis if the server uses it, in the trial with the most |
+| Client CPU | CPU time of the client as a share of the measured time. The client sends all requests from one thread. Close to 100% it is the limit itself, and a faster server can't show it. |
+
+### What still differs
+
+* The clock stands still for all programs. The original still runs its periodic jobs. The Rattle
+  server's program for the lab, `standstill`, has none.
+* Both servers draw their random numbers per request from [the same generator](../determinism.cjs).
+  The original's worker threads don't know the request. They draw other numbers, so a journey
+  or an exploration can end differently.
+
+## Earlier results of the original
 
 These are local end-to-end observations of PocketRealm at `49b2bb4e`. They measure mixed
 authenticated traffic to one server process. Each level uses a fresh process and dataset
@@ -8,6 +88,12 @@ running Node 24.22.3 on WSL 2. The database was on tmpfs with PostgreSQL JIT off
 The game clock was frozen at 2026-06-17 12:00 UTC. These timings used the earlier
 xorshift32 stream per request. The functional recordings now use the Rattle generator
 in [`determinism.cjs`](../determinism.cjs). The timing samples have not been rerun.
+
+The original ran with `ACTIVITY_WORKER_MODE=off` and in the client's container. Nothing ran
+`VACUUM ANALYZE` after loading the data. One profile request per player was the only warm-up,
+so the numbers for one player show the first request of each kind in a fresh process.
+A thread of Redis computed its waiting time from the fixed clock and kept one processor busy for
+about ten seconds after each clean-up. A comparison today changes all of this.
 
 ## Workload
 
@@ -111,25 +197,32 @@ zone. Use the longer-deadline runs above for comparisons of response times.
 | 100 | 3,600 | 3,600 | 0 | 95.81 | 95.81 | 304.38 | 3,622.65 | 4,915.34 | 7,223.08 |
 | 1,000 | 36,000 | 30,065 | 5,935 | 112.07 | 93.60 | 2,568.24 | 20,001.71 | 20,074.65 | 20,151.55 |
 
-## Repeat the experiment
+## Repeat one server alone
 
-From the repository root with the [reference image](../README.md) built, run the following
-when other builds are idle. The optional final number selects a single player count.
+Without `--server` the lab measures the original alone, with the same preparations. Every
+benchmark needs `--output`, so that no run replaces the published results.
 
 ```sh
-python -B -m online.reference.lab --game /path/to/PocketRealm bench
-python -B -m online.reference.lab --game /path/to/PocketRealm bench --live
+python -B -m online.reference.lab --game /path/to/PocketRealm --output original bench
+python -B -m online.reference.lab --game /path/to/PocketRealm --output original-live bench --live
 python -B -m online.reference.lab --game /path/to/PocketRealm --output diagnostic bench --timeout-ms 20000
+python -B -m online.reference.timings original
+```
+
+These print the tables of the earlier results again:
+
+```sh
 python -B -m online.reference.timings
 python -B -m online.reference.timings online/reference/measurements/live
 python -B -m online.reference.timings online/reference/measurements/20s
 ```
 
-Run the same client against a fresh test deployment. For a like-for-like comparison, use the
-same hardware, CPU allocation, locality, clock, random stream, worker configuration and
-fixture settings. Follow the [external deployment requirements](../README.md#use-an-external-deployment).
-The original starts from its compiled entry point for each trial. An external process remains
-running. Restarting it and testing one level at a time reduces carry-over between levels.
+The same client can measure a fresh test deployment. Follow the
+[external deployment requirements](../README.md#use-an-external-deployment). Use the same
+hardware, CPU allocation, locality, clock, random stream, worker configuration and fixture
+settings. The lab knows neither the program nor the storage of an external server, so note them
+yourself. That server also remains running for all trials. Restarting it and testing one level
+at a time reduces carry-over between levels.
 
 ```sh
 python -B -m online.reference.lab --network parity --output candidate bench --live 100 \
@@ -139,7 +232,10 @@ python -B -m online.reference.lab --network parity --output candidate bench --li
 python -B -m online.reference.timings candidate --players 100
 ```
 
+## Files
+
 Each `N.json` contains the trial durations, status counts, aggregate and per-route timings.
+In the private lab it also holds the [CPU time and memory](#redis-cpu-time-and-memory) of each trial.
 Each `N.samples.json.gz` holds three arrays of observations. The fields are the zero-based
 actor, zero-based trace position, route, result code and elapsed microseconds. The independent
 [checker](../timings.py) validates the request sequence for every actor and recomputes counts,
