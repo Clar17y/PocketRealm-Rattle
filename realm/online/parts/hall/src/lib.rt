@@ -12,7 +12,7 @@ use api::{Input, Refusal};
 use core::SettingsPatch;
 use jwt::Claims;
 use onlinebase::Base;
-use onlineworks::{Act, Done, Fault, Mode, Root, Tx, Work};
+use onlineworks::{Act, Done, Fault, Locks, Mode, Root, Tx, Work};
 
 enum Action {
     AdminTreasury(i32),
@@ -125,13 +125,13 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/guild/:id/projects/:projectId/contribute/turns",
             Input::ContributeTurns { id: gid, project_id, amount, source }) =>
             Action::ContributeTurns {
-                id: gid.clone(), project_id: project_id.clone(), amount: whole_i32(*amount)?, source: source.clone(),
+                id: gid.clone(), project_id: project_id.clone(), amount: whole_i32(amount.min(f64::from(i32::MAX)))?, source: source.clone(),
             },
         (Method::Post, "/api/v1/guild/:id/projects/:projectId/contribute/materials",
             Input::ContributeMaterials { id: gid, project_id, template_id, quantity }) =>
             Action::ContributeMaterials {
                 id: gid.clone(), project_id: project_id.clone(), template_id: template_id.clone(),
-                quantity: whole_i32(*quantity)?,
+                quantity: whole_i32(quantity.min(f64::from(i32::MAX)))?,
             },
         (Method::Get, "/api/v1/guild/:id/specialization", Input::Id { id: gid }) =>
             Action::GetSpecialization(gid.clone()),
@@ -190,6 +190,17 @@ impl Act for Hall {
     }
 
     fn seed(&self) -> u32 { self.seed }
+
+    fn locks(&self, db: &mut Base, _as_of: u64) -> Work<Locks> {
+        let mut locks = Locks::default();
+        if let Action::Disband(id) = &self.action {
+            for row in &db.ask(core::OPEN_RUNS, &[id, &self.player])? {
+                let run = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+                locks.roots.push(Root::Run(run.to_string()));
+            }
+        }
+        Ok(locks)
+    }
 
     fn roster(&self, db: &mut Base, _roots: &[Root]) -> Work<Vec<String>> {
         let mut ids = Vec::new();

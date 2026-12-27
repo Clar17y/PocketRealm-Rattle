@@ -201,23 +201,15 @@ struct Part {
     route: fn(&Route, &Input, Option<&Claims>, &str, u32) -> Result<Option<Box<dyn Act + Send>>, Refusal>,
 }
 
-// Until each part exports handles, match its route families here, on segment boundaries.
-fn under(route: &Route, roots: &[&str]) -> bool {
-    let path = route.path.strip_prefix("/api/v1/").unwrap_or("");
-    roots.iter().any(|root| path.strip_prefix(*root).is_some_and(|tail| tail.is_empty() || tail.starts_with('/')))
-}
-
 const PARTS: &[Part] = &[
-    Part { route: onlineawards::route, handles: |r| under(r, &["achievements", "quests", "shop", "leaderboard", "admin/tokens"]) },
-    Part { route: onlinebattle::route, handles: |r| under(r, &["combat", "training", "templates"]) },
-    Part { route: onlinegoods::route, handles: |r| under(r, &["crafting", "inventory", "equipment", "vex", "admin/items", "player/equipment"]) },
-    Part { route: onlinehall::route, handles: |r| under(r, &["guild", "admin/guild"]) },
+    Part { route: onlineawards::route, handles: onlineawards::handles },
+    Part { route: onlinebattle::route, handles: onlinebattle::handles },
+    Part { route: onlinegoods::route, handles: onlinegoods::handles },
+    Part { route: onlinehall::route, handles: onlinehall::handles },
     Part { route: onlinehero::route, handles: onlinehero::handles },
-    Part { route: onlineoffice::route, handles: |r| under(r,
-        &["casino", "support", "seasons", "admin/analytics", "admin/premium", "admin/seasons"]) },
-    Part { route: onlinepeople::route, handles: |r| under(r, &["chat", "friends", "pvp"]) },
-    Part { route: onlinerounds::route, handles: |r| under(r,
-        &["boss", "events", "expedition", "admin/boss", "admin/events", "admin/expedition", "admin/scheduler-status"]) },
+    Part { route: onlineoffice::route, handles: onlineoffice::handles },
+    Part { route: onlinepeople::route, handles: onlinepeople::handles },
+    Part { route: onlinerounds::route, handles: onlinerounds::handles },
     Part { route: onlineworld::route, handles: onlineworld::handles },
 ];
 

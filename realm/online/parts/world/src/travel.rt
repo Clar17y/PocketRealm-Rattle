@@ -122,7 +122,8 @@ impl World {
                 grants = party.granted;
                 kills = party.kills;
                 families = party.families;
-                pending = party.sessions.pop();
+                // One session for the whole road. Those of the single fights stay unknown, as in the original.
+                if !party.overflow.is_empty() { pending = Some(onlinebag::store_pending(tx, &self.player, &party.overflow)?); }
                 respawn = party.respawn;
             }
         }

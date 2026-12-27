@@ -1,0 +1,34 @@
+//! Shared conversions from a database load to the boss and expedition rules.
+use core::num::MaybeNan;
+use rows::combat_template_slots::CombatTemplateSlot;
+
+fn slot(s: &CombatTemplateSlot) -> rotations::Slot {
+    use rowbase::{ConditionType::*, ResourceType::*};
+    let condition = match s.condition_type {
+        None => 0, Some(ResourceBelow) => 1, Some(ResourceAbove) => 2,
+        Some(HasBuff) => 3, Some(HasDebuff) => 4, Some(NoBuff) => 5, Some(NoDebuff) => 6,
+        Some(AnyDebuff) => 7, Some(AnyMagicDot) => 8,
+    };
+    let resource = match s.resource { Some(Stamina) => 1, Some(Mana) => 2, _ => 0 };
+    let normal = rotations::lookup(&s.action_id);
+    let slot = rotations::Slot {
+        normal, condition, resource, threshold: s.threshold.unwrap_or(0).clamp(0, 100) as u32,
+        effect: s.effect_name.clone().unwrap_or_default(),
+        then: s.then_action_id.as_deref().map(rotations::lookup).unwrap_or(rotations::COUNT),
+    };
+    if rotations::valid(&slot) { slot } else { rotations::plain(if normal < rotations::COUNT { normal } else { 3 }) }
+}
+
+pub fn slots(raw: &[CombatTemplateSlot]) -> Vec<rotations::Slot> {
+    raw.iter().map(slot).collect()
+}
+
+pub fn stats(hp: u32, skill: &str, level: u32, a: &onlinegrowth::Stats, e: &onlinegear::Stats) -> damage::Player {
+    let mode = match skill { "ranged" => 1, "magic" => 2, _ => 0 };
+    let bounded = |v: f64| (v as u32).min(1_000_000);
+    damage::player(mode, mode, level.min(100), level.min(100), level.min(100),
+        bounded(e.attack), bounded(e.ranged_power), bounded(e.magic_power),
+        a.strength.min(160), a.dexterity.min(160), a.intelligence.min(160), bounded(e.accuracy), hp.min(1_000_000), hp.min(1_000_000),
+        bounded(e.armor), bounded(e.magic_defence), bounded(e.dodge), a.evasion.min(160),
+        MaybeNan::new(e.crit_chance), MaybeNan::new(e.crit_damage))
+}

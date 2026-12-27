@@ -1,11 +1,10 @@
 #![dialect(Rust)]
 
-//! Reconstruct seasonal boards from the locked roster. Redis orders tied members by descending ID.
+//! Freeze the final standings under the season lock. Redis orders tied members by descending ID.
 
 use super::*;
-use std::collections::BTreeMap;
 
-const BOARDS: &str = r#"
+const FREEZE: &str = r#"
 WITH people AS (
     SELECT id,character_level,character_xp FROM players WHERE season_id=$1::text AND NOT is_bot
 ), scores(player_id,category,score) AS (
@@ -27,18 +26,26 @@ WITH people AS (
 ), ranked AS (
     SELECT player_id,category,score,row_number() OVER (PARTITION BY category ORDER BY score DESC,player_id COLLATE "C" DESC) AS place
     FROM scores
-)"#;
+)
+INSERT INTO rattle.season_board (season_id,category,place,player_id,account_id,username,score)
+SELECT $1::text,r.category,r.place,p.id,p.account_id,p.username,r.score
+FROM ranked r JOIN players p ON p.id=r.player_id
+UNION ALL
+-- Place zero marks a frozen empty board, even if a late starter commits after End.
+SELECT $1::text,'',0,'','','',0 WHERE NOT EXISTS (SELECT 1 FROM ranked)
+"#;
 
-pub(super) fn snapshot(tx: &mut Tx<'_>, id: &str) -> Work<BTreeMap<String, String>> {
-    let mut ranks = BTreeMap::new();
-    let query = format!("{BOARDS}
-        SELECT player_id,jsonb_object_agg(category,place)::text FROM ranked
-        WHERE EXISTS (SELECT 1 FROM season_reward_tiers WHERE season_id=$1::text)
-        GROUP BY player_id");
-    for row in &tx.ask(&query, &[&id])? {
-        ranks.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, rowbase::text(row, 1)?.ok_or(Fault::BadRow)?);
+pub(super) fn freeze(tx: &mut Tx<'_>, id: &str) -> Work<()> {
+    tx.ask(FREEZE, &[&id])?;
+    Ok(())
+}
+
+// Seasons already ended at upgrade have only the remaining roster to draw from.
+pub(super) fn ensure_board(tx: &mut Tx<'_>, id: &str) -> Work<()> {
+    if tx.ask("SELECT 1 FROM rattle.season_board WHERE season_id=$1::text LIMIT 1", &[&id])?.is_empty() {
+        freeze(tx, id)?;
     }
-    Ok(ranks)
+    Ok(())
 }
 
 fn reward_ids(reward: &Json, single: &str, many: &str) -> Vec<String> {
@@ -76,12 +83,14 @@ fn grant(tx: &mut Tx<'_>, player: &str, reward: &Json) -> Work<()> {
 }
 
 pub(super) fn evaluate(tx: &mut Tx<'_>, id: &str) -> Work<f64> {
-    let query = format!("{BOARDS}
-        SELECT p.account_id,p.username,r.category,r.place::integer,r.score::bigint,t.rewards::text,
-               (SELECT id FROM players a WHERE a.account_id=p.account_id AND a.season_id IS NULL AND NOT a.is_bot LIMIT 1)
-        FROM season_reward_tiers t JOIN ranked r ON r.category=t.category AND r.place BETWEEN t.min_rank AND t.max_rank
-        JOIN players p ON p.id=r.player_id WHERE t.season_id=$1::text ORDER BY t.category,t.min_rank,r.place");
-    let awards = tx.ask(&query, &[&id])?;
+    ensure_board(tx, id)?;
+    let query = "SELECT r.account_id,r.username,r.category,r.place::integer,r.score,t.rewards::text,
+               (SELECT id FROM players a WHERE a.account_id=r.account_id AND a.season_id IS NULL AND NOT a.is_bot LIMIT 1)
+        FROM season_reward_tiers t JOIN rattle.season_board r ON r.season_id=t.season_id AND r.category=t.category
+            AND r.place>0 AND r.place BETWEEN t.min_rank AND t.max_rank
+        JOIN players p ON p.id=r.player_id AND p.season_id=r.season_id AND p.account_id=r.account_id
+        WHERE t.season_id=$1::text ORDER BY t.category,t.min_rank,r.place";
+    let awards = tx.ask(query, &[&id])?;
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
     for row in &awards {
         let account = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;

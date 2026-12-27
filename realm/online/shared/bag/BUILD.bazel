@@ -3,6 +3,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "onlinebag",
     deps = [
+        "//inventory:inventory",
         "//progression:progression",
         "//realm/api:api",
         "//realm/foreign/openrattle/crypto",

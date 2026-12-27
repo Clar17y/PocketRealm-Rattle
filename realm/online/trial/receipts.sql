@@ -22,3 +22,60 @@ CREATE TABLE rattle.cooldowns (
     subject text PRIMARY KEY,
     until_ms bigint NOT NULL
 );
+
+-- A manual room fight can outlive its site.
+CREATE TABLE rattle.room_fights (
+    player_id text NOT NULL,
+    site_id text NOT NULL,
+    expires_ms bigint NOT NULL,
+    state jsonb NOT NULL,
+    PRIMARY KEY (player_id, site_id)
+);
+
+CREATE TABLE rattle.expedition_fights (
+    expedition_id text NOT NULL,
+    player_id text NOT NULL,
+    room integer NOT NULL,
+    expires_ms bigint NOT NULL,
+    state jsonb NOT NULL,
+    PRIMARY KEY (expedition_id, player_id)
+);
+
+-- Only the latest committed phase can suppress another announcement.
+CREATE TABLE rattle.roulette_phase (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    round_id text NOT NULL,
+    phase text NOT NULL
+);
+
+-- End-time ranks outlive the seasonal characters. Never cascade a player deletion here.
+CREATE TABLE rattle.season_board (
+    season_id text NOT NULL,
+    category text NOT NULL,
+    place bigint NOT NULL,
+    player_id text NOT NULL,
+    account_id text NOT NULL,
+    username text NOT NULL,
+    score bigint NOT NULL,
+    PRIMARY KEY (season_id, player_id, category),
+    UNIQUE (season_id, category, place)
+);
+
+-- Weekly leaderboards. NULL earned means that the piece still needs a transaction.
+CREATE TABLE rattle.week_jobs (
+    job bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    monday bigint NOT NULL,
+    realm text NOT NULL,
+    category text NOT NULL,
+    earned integer,
+    UNIQUE (monday, realm, category)
+);
+CREATE TABLE rattle.week_scores (
+    monday bigint NOT NULL,
+    realm text NOT NULL,
+    category text NOT NULL,
+    id text NOT NULL,
+    points bigint NOT NULL,
+    bot boolean NOT NULL,
+    PRIMARY KEY (monday, realm, category, id)
+);

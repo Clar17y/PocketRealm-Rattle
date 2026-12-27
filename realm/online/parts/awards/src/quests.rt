@@ -136,7 +136,7 @@ fn eligible(a: ::quests::Access, kind: u32) -> bool {
     }
 }
 
-fn insert_quest(tx: &mut Tx<'_>, player: &str, kind: u32, target: i32, reward: i32, prefix: u32, expires_at: i64)
+fn insert_quest(tx: &mut Tx<'_>, player: &str, kind: u32, target: i32, reward: i32, prefix: u32, assigned_at: i64, expires_at: i64)
     -> Work<PlayerQuest>
 {
     let filter_value = if let Some(index) = prefix.checked_sub(1) {
@@ -149,29 +149,79 @@ fn insert_quest(tx: &mut Tx<'_>, player: &str, kind: u32, target: i32, reward: i
         target_value: target,
         reward_amount: reward,
         filter_value,
+        assigned_at,
         expires_at,
         ..Default::default()
-    }.create(tx, &[])
+    }.create(tx, &[player_quests::ASSIGNED_AT])
 }
 
-fn draw_quest(tx: &mut Tx<'_>, player: &str, kind: u32, bracket: usize, expires_at: i64) -> Work<PlayerQuest> {
+fn draw_quest(tx: &mut Tx<'_>, player: &str, kind: u32, bracket: usize, assigned_at: i64, expires_at: i64) -> Work<PlayerQuest> {
     let &(target, low, high) = TERMS.get(kind as usize).and_then(|bands| bands.get(bracket)).ok_or(Fault::BadRow)?;
     let reward = roll_inclusive(tx, low, high)? as i32;
     let prefix = if kind == 1 { roll_inclusive(tx, 1, 10)? } else { 0 };
-    insert_quest(tx, player, kind, target, reward, prefix, expires_at)
+    insert_quest(tx, player, kind, target, reward, prefix, assigned_at, expires_at)
 }
 
-fn assign_dailies(tx: &mut Tx<'_>, player: &str, level: i32, expires_at: i64) -> Work<()> {
+fn assign_dailies(tx: &mut Tx<'_>, player: &str, level: i32, mut assigned_at: i64, expires_at: i64) -> Work<()> {
     let a = access(tx, player, level)?;
     let board = ::quests::open(tx.rng.x, tx.now, a).map_err(|_| Fault::BadRow)?;
     // Only consume the shuffle, three prizes and optional prefix. A midweek reset
     // keeps the weekly row. Its two draws belong to the independent weekly reset.
     let mut draws = (0..11).filter(|&kind| eligible(a, kind)).count().saturating_sub(1);
-    for row in board.rows.iter().take(3) {
-        insert_quest(tx, player, row.kind, row.target as i32, row.reward as i32, row.prefix, expires_at)?;
+    // The generated board is in display order. Insert oldest first so the descending
+    // timestamp sort preserves that order, including after progress rewrites a row.
+    for row in board.rows.iter().take(3).rev() {
+        insert_quest(tx, player, row.kind, row.target as i32, row.reward as i32, row.prefix, assigned_at, expires_at)?;
+        assigned_at = assigned_at.checked_add(1).ok_or(Fault::BadRow)?;
         draws = draws.saturating_add(if row.prefix > 0 { 2 } else { 1 });
     }
     for _ in 0..draws { tx.rng.unit(); }
+    Ok(())
+}
+
+fn reset(tx: &mut Tx<'_>, player: &str, state: &PlayerQuestState, today_start: i64, week_start: i64) -> Work<()> {
+    let level = player_level(tx, player)?;
+    // Give the batch a stable creation order without crossing into tomorrow's bonus period.
+    let tomorrow = today_start.checked_add(DAY_MS as i64).ok_or(Fault::BadRow)?;
+    let first = now_ms(tx)?.min(tomorrow.saturating_sub(4));
+    if state.last_daily_reset < today_start {
+        let claimed = tx.ask(
+            "UPDATE player_quest_state SET \
+             last_daily_reset=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms'),\
+             daily_bonus_claimed=false,rerolls_used=0 \
+             WHERE player_id=$1::text AND \
+             last_daily_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
+            &[&player, &today_start],
+        )?;
+        if claimed.rows_affected() == Some(1) {
+            tx.ask(
+                "UPDATE player_quests SET status='expired' \
+                 WHERE player_id=$1::text AND cadence='daily' AND status IN ('active','completed')",
+                &[&player],
+            )?;
+            assign_dailies(tx, player, level, first.saturating_add(1), tomorrow)?;
+        }
+    }
+
+    if state.last_weekly_reset < week_start {
+        let claimed = tx.ask(
+            "UPDATE player_quest_state SET \
+             last_weekly_reset=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') \
+             WHERE player_id=$1::text AND \
+             last_weekly_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
+            &[&player, &week_start],
+        )?;
+        if claimed.rows_affected() == Some(1) {
+            tx.ask(
+                "UPDATE player_quests SET status='expired' \
+                 WHERE player_id=$1::text AND cadence='weekly' AND status IN ('active','completed')",
+                &[&player],
+            )?;
+            let kind = roll_inclusive(tx, 11, 14)?;
+            let expires_at = week_start.checked_add(WEEK_MS as i64).ok_or(Fault::BadRow)?;
+            draw_quest(tx, player, kind, level_bracket(level), first, expires_at)?;
+        }
+    }
     Ok(())
 }
 
@@ -181,54 +231,16 @@ impl Awards {
         let (state, _) = get_or_create_state(tx, player)?;
         let today_start = i64::try_from(::quests::day(tx.now)).map_err(|_| Fault::BadRow)?;
         let week_start = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
-        let level = player_level(tx, player)?;
-        let bracket = level_bracket(level);
-
-        if state.last_daily_reset < today_start {
-            let claimed = tx.ask(
-                "UPDATE player_quest_state SET \
-                 last_daily_reset=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms'),\
-                 daily_bonus_claimed=false,rerolls_used=0 \
-                 WHERE player_id=$1::text AND \
-                 last_daily_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
-                &[&player, &today_start],
-            )?;
-            if claimed.rows_affected() == Some(1) {
-                tx.ask(
-                    "UPDATE player_quests SET status='expired' \
-                     WHERE player_id=$1::text AND cadence='daily' AND status IN ('active','completed')",
-                    &[&player],
-                )?;
-                let expires_at = today_start.checked_add(DAY_MS as i64).ok_or(Fault::BadRow)?;
-                assign_dailies(tx, player, level, expires_at)?;
-            }
-        }
-
-        if state.last_weekly_reset < week_start {
-            let claimed = tx.ask(
-                "UPDATE player_quest_state SET \
-                 last_weekly_reset=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') \
-                 WHERE player_id=$1::text AND \
-                 last_weekly_reset<(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')",
-                &[&player, &week_start],
-            )?;
-            if claimed.rows_affected() == Some(1) {
-                tx.ask(
-                    "UPDATE player_quests SET status='expired' \
-                     WHERE player_id=$1::text AND cadence='weekly' AND status IN ('active','completed')",
-                    &[&player],
-                )?;
-                let kind = roll_inclusive(tx, 11, 14)?;
-                let expires_at = week_start.checked_add(WEEK_MS as i64).ok_or(Fault::BadRow)?;
-                draw_quest(tx, player, kind, bracket, expires_at)?;
-            }
+        let resetting = state.last_daily_reset < today_start || state.last_weekly_reset < week_start;
+        if resetting {
+            reset(tx, player, &state, today_start, week_start)?;
         }
 
         let now = now_ms(tx)?;
         let q = format!(
             "{} WHERE player_id=$1::text AND status IN ('active','completed','claimed') \
              AND expires_at>(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') \
-             ORDER BY assigned_at DESC",
+             ORDER BY player_quests.assigned_at DESC,player_quests.id COLLATE \"C\" DESC",
             player_quests::TABLE.select()
         );
         let rows = tx.ask(&q, &[&player, &now])?;
@@ -237,7 +249,7 @@ impl Awards {
             quest_list.push(to_quest_data(&PlayerQuest::read(row)?)?);
         }
 
-        let fresh_state = if state.last_daily_reset < today_start || state.last_weekly_reset < week_start {
+        let fresh_state = if resetting {
             read_state(tx, player)?.ok_or(Fault::BadRow)?
         } else {
             state
@@ -247,21 +259,17 @@ impl Awards {
 
     pub(super) fn quest_claim(&self, tx: &mut Tx<'_>, quest_id: &str) -> Work<Done> {
         let player = self.player()?;
-        let found = tx.ask(
-            "SELECT id,reward_amount FROM player_quests WHERE id=$1::text AND player_id=$2::text AND status='completed'",
-            &[&quest_id, &player],
+        let now = now_ms(tx)?;
+        let claimed = tx.ask(
+            "UPDATE player_quests SET status='claimed',
+                claimed_at=TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms'
+             WHERE id=$1::text AND player_id=$2::text AND status='completed' RETURNING reward_amount",
+            &[&quest_id, &player, &now],
         )?;
-        let Some(row) = found.get(0) else {
+        let Some(row) = claimed.get(0) else {
             return Ok(self.error(400, "QUEST_NOT_CLAIMABLE", "Quest not found or not completed"));
         };
-        let reward = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
-        let now = now_ms(tx)?;
-        tx.ask(
-            "UPDATE player_quests SET status='claimed',\
-             claimed_at=(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') \
-             WHERE id=$1::text",
-            &[&quest_id, &now],
-        )?;
+        let reward = rowbase::int(row, 0)?.ok_or(Fault::BadRow)?;
         let updated = tx.ask(
             "UPDATE player_quest_state SET quest_tokens=quest_tokens+$2::integer WHERE player_id=$1::text RETURNING quest_tokens",
             &[&player, &reward],
@@ -363,10 +371,10 @@ impl Awards {
             return Ok(self.error(400, "NO_REROLLS", "No rerolls remaining today"));
         }
 
-        let idx = roll_inclusive(tx, 0, (available.len() - 1) as u32)? as usize;
-        let chosen = *available.get(idx).ok_or(Fault::BadRow)?;
+        let chosen = *choose(tx, &available)?;
         tx.ask("DELETE FROM player_quests WHERE id=$1::text", &[&quest_id])?;
-        let created = draw_quest(tx, player, chosen, bracket, expires_at)?;
+        let assigned_at = now_ms(tx)?;
+        let created = draw_quest(tx, player, chosen, bracket, assigned_at, expires_at)?;
         tx.ask("UPDATE player_quest_state SET rerolls_used=rerolls_used+1 WHERE player_id=$1::text", &[&player])?;
 
         Ok(json(200, &object! { "quest": to_quest_data(&created)? }))
@@ -398,17 +406,23 @@ mod tests {
     fn reroll_terms_match_generated_boards() {
         for level in [1, 10, 11, 25, 26, 100] {
             let a = ::quests::Access { level, zones: 2, prefixed: true, casino: true, pvp: true };
-            let mut seen = HashSet::new();
-            for seed in 0..256u32 {
+            let mut seen = std::collections::HashMap::new();
+            for seed in 0..2048u32 {
                 let board = ::quests::open(seed.wrapping_mul(2_654_435_761), 1_781_697_600_000, a).unwrap();
                 for row in board.rows {
                     let (target, low, high) = TERMS[row.kind as usize][level_bracket(level as i32)];
                     assert_eq!(target, row.target as i32);
                     assert!((low..=high).contains(&row.reward));
-                    seen.insert(row.kind);
+                    let bounds = seen.entry(row.kind).or_insert((u32::MAX, 0u32));
+                    bounds.0 = bounds.0.min(row.reward);
+                    bounds.1 = bounds.1.max(row.reward);
                 }
             }
             assert_eq!(seen.len(), if level < 10 { 13 } else { 15 });
+            for (kind, bounds) in seen {
+                let (_, low, high) = TERMS[kind as usize][level_bracket(level as i32)];
+                assert_eq!(bounds, (low, high), "kind {kind}, level {level}");
+            }
         }
     }
 }

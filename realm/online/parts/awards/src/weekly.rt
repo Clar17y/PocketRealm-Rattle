@@ -1,9 +1,8 @@
 #![dialect(Rust)]
 
-//! Monday snapshots and the preceding week's crowns. One slot covers all realms.
+//! Monday snapshots and the preceding week's crowns. One transaction per realm and category.
 use super::*;
 use onlineworks::{Locks, Root};
-use std::collections::BTreeMap;
 
 const WEEK: i64 = 604_800_000;
 const SLOT: i64 = 73_829_106;
@@ -36,50 +35,116 @@ WITH metrics(id, category, score, points) AS (
         ('guild_members',(SELECT count(*) FROM guild_members gm WHERE gm.guild_id=g.id))) v(category, score)
 ) ";
 
-const INSTALL: &str = "CREATE TABLE IF NOT EXISTS rattle.week_scores (
-    monday bigint NOT NULL, realm text NOT NULL, category text NOT NULL, id text NOT NULL,
-    points bigint NOT NULL, bot boolean NOT NULL, PRIMARY KEY(monday,realm,category,id))";
-
-// A marker also records weeks with no players. Never resample a week after a retry.
-const MARK: &str = "INSERT INTO rattle.week_scores(monday,realm,category,id,points,bot)
-    VALUES($1::bigint,'','','',0,false) ON CONFLICT DO NOTHING RETURNING monday";
-
-const ACTIVE: &str = "SELECT COALESCE(season_id,'permanent') AS realm, category, id, points, is_bot AS bot
-    FROM scores WHERE season_id IS NULL OR season_id IN (SELECT id FROM seasons WHERE status='active')";
-
-// The scan limit includes bots. Competition rank skips places after ties (1,1,3).
-const WINNERS: &str = "
-, gains AS (
-    SELECT n.realm,n.category,n.id,n.bot,n.points-b.points AS gain,
-        row_number() OVER (PARTITION BY n.realm,n.category ORDER BY n.points-b.points DESC,n.id COLLATE \"C\" DESC) AS scanned
-    FROM fresh n JOIN rattle.week_scores b USING(realm,category,id)
-    WHERE b.monday=$1::bigint AND n.points>b.points AND left(n.category,6)<>'guild_'
-), placed AS (
-    SELECT realm,category,id,rank() OVER (PARTITION BY realm,category ORDER BY gain DESC) AS place,
-        row_number() OVER (PARTITION BY realm,category ORDER BY gain DESC,id COLLATE \"C\" DESC) AS pos
-    FROM gains WHERE scanned<=500 AND NOT bot
-)
-SELECT id,category,realm,place::int FROM placed WHERE place<=3 AND pos<=5 ORDER BY realm,category,pos";
-
 pub(super) fn installed(tx: &mut Tx<'_>) -> Work<bool> {
     let rows = tx.ask("SELECT to_regclass('rattle.week_scores') IS NOT NULL", &[])?;
     rowbase::flag(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)
 }
 
-struct Monday {
-    start: i64,
-    previous: i64,
+// One admission fixes the realms for the entire run, including empty categories.
+// A duplicate tick reads the remaining work without extending that set.
+const ADMIT: &str = "INSERT INTO rattle.week_jobs(monday,realm,category)
+    SELECT $1::bigint,realm,category
+    FROM (SELECT 'permanent' AS realm UNION ALL SELECT id FROM seasons WHERE status='active') realms
+    CROSS JOIN unnest($2::text[]) AS categories(category)
+    WHERE NOT EXISTS (SELECT 1 FROM rattle.week_jobs WHERE monday=$1::bigint)
+    ORDER BY realm COLLATE \"C\",category COLLATE \"C\"";
+
+const PENDING: &str = "SELECT monday,realm,category FROM rattle.week_jobs WHERE job=$1::bigint AND earned IS NULL";
+
+const CURRENT: &str = "SELECT id,points,is_bot AS bot FROM scores
+    WHERE COALESCE(season_id,'permanent')=$2::text AND category=$3::text";
+
+// Limit the scan before excluding bots. Equal gains share a rank, e.g. 1,1,3.
+// Only one category in one realm is involved in either the plan or the recheck.
+const WINNERS: &str = "
+, samples AS (
+    SELECT id,points,bot,NULL::bigint AS old FROM fresh
+    UNION ALL
+    SELECT id,NULL,NULL,points FROM rattle.week_scores WHERE monday=$1::bigint AND realm=$2::text AND category=$3::text
+), scanned AS (
+    SELECT id,bool_or(bot) AS bot,max(points)-max(old) AS gain FROM samples
+    GROUP BY id HAVING max(points)>max(old) ORDER BY gain DESC,id COLLATE \"C\" DESC LIMIT 500
+), placed AS (
+    SELECT id,rank() OVER (ORDER BY gain DESC) AS place,gain FROM scanned WHERE NOT bot
+)
+SELECT id,place::int FROM placed WHERE place<=3 ORDER BY gain DESC,id COLLATE \"C\" DESC LIMIT 5";
+
+fn empty() -> Done {
+    Done { status: 204, body: String::new(), headers: Vec::new(), live: Vec::new(), save_refusal: false }
 }
 
+struct Monday { start: i64, admit: bool }
+struct Piece { job: i64 }
+
+/// Only a tick inside the original window may admit new work.
 pub fn weekly(now: u64) -> Option<Box<dyn Act + Send>> {
     let monday = ::quests::week(now);
     if now.saturating_sub(monday) >= 120_000 { return None; }
     let start = i64::try_from(monday).ok()?;
     if start < WEEK { return None; }
-    Some(Box::new(Monday { start, previous: start.checked_sub(WEEK)? }))
+    Some(Box::new(Monday { start, admit: true }))
+}
+
+/// Every minute, including after a restart. Outside the window only resume existing work.
+pub fn weekly_tick(now: u64) -> Box<dyn Act + Send> {
+    weekly(now).unwrap_or_else(|| Box::new(Monday {
+        start: i64::try_from(::quests::week(now)).unwrap_or(-1), admit: false,
+    }))
+}
+
+/// Submit these one by one after the tick commits. Continue with siblings on failure.
+/// The internal reply carries database job numbers, never player or realm names.
+pub fn weekly_pieces(plan: &Done) -> Vec<Box<dyn Act + Send>> {
+    plan.body.split_whitespace().filter_map(|s| s.parse::<i64>().ok())
+        .map(|job| Box::new(Piece { job }) as Box<dyn Act + Send>).collect()
 }
 
 impl Act for Monday {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { if self.admit { Mode::Write } else { Mode::Snapshot } }
+    fn seed(&self) -> u32 { 0 }
+    fn shared_keys(&self) -> Vec<String> { vec!["awards/weekly".to_string()] }
+    fn locks(&self, _db: &mut Base, _now: u64) -> Work<Locks> {
+        Ok(Locks { roots: vec![Root::Slot(SLOT)], due: true })
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let mut done = empty();
+        if i64::try_from(::quests::week(tx.now)).ok() != Some(self.start) { return Ok(done); }
+        if self.admit {
+            let categories = leaderboard::categories();
+            tx.ask(ADMIT, &[&self.start,&categories])?;
+            tx.ask("DELETE FROM rattle.week_jobs WHERE monday<$1::bigint", &[&self.start.saturating_sub(WEEK)])?;
+        }
+        let rows = tx.ask("SELECT job FROM rattle.week_jobs WHERE monday=$1::bigint AND earned IS NULL ORDER BY job",
+                          &[&self.start])?;
+        for row in &rows {
+            let job = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?;
+            done.body.push_str(&job.to_string());
+            done.body.push(' ');
+        }
+        Ok(done)
+    }
+}
+
+struct Task {
+    monday: i64,
+    previous: i64,
+    realm: String,
+    category: String,
+}
+
+fn task(row: &rowbase::Row) -> Work<Task> {
+    let monday = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?;
+    Ok(Task {
+        monday,
+        previous: monday.checked_sub(WEEK).ok_or(Fault::BadRow)?,
+        realm: rowbase::text(row, 1)?.ok_or(Fault::BadRow)?,
+        category: rowbase::text(row, 2)?.ok_or(Fault::BadRow)?,
+    })
+}
+
+impl Act for Piece {
     fn players(&self) -> &[String] { &[] }
     fn mode(&self) -> Mode { Mode::Write }
     fn seed(&self) -> u32 { 0 }
@@ -89,15 +154,16 @@ impl Act for Monday {
     }
 
     fn roster(&self, db: &mut Base, _roots: &[Root]) -> Work<Vec<String>> {
-        let table = db.ask("SELECT to_regclass('rattle.week_scores') IS NOT NULL", &[])?;
-        if rowbase::flag(table.get(0).ok_or(Fault::BadRow)?, 0)? != Some(true) {
-            return Ok(Vec::new());
-        }
-        let due = db.ask("SELECT 1 FROM rattle.week_scores WHERE monday=$1::bigint AND category=''
-            AND NOT EXISTS (SELECT 1 FROM rattle.week_scores WHERE monday=$2::bigint AND category='')",
-            &[&self.previous, &self.start])?;
-        if due.is_empty() { return Ok(Vec::new()); }
-        let rows = db.ask(&format!("{SCORES}, fresh AS MATERIALIZED ({ACTIVE}) {WINNERS}"), &[&self.previous])?;
+        let pending = db.ask(PENDING, &[&self.job])?;
+        let Some(row) = pending.get(0) else { return Ok(Vec::new()) };
+        let t = task(row)?;
+        if onlineprogress::crown_group(&t.category).is_none() { return Ok(Vec::new()); }
+        let previous = db.ask("SELECT 1 FROM rattle.week_scores
+            WHERE monday=$1::bigint AND realm=$2::text AND category=$3::text LIMIT 1",
+            &[&t.previous,&t.realm,&t.category])?;
+        if previous.is_empty() { return Ok(Vec::new()); }
+        let sql = format!("{SCORES}, fresh AS MATERIALIZED ({CURRENT}) {WINNERS}");
+        let rows = db.ask(&sql, &[&t.previous,&t.realm,&t.category])?;
         let mut ids = Vec::new();
         for row in &rows {
             ids.push(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
@@ -106,46 +172,54 @@ impl Act for Monday {
     }
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        let mut done = Done { status: 204, body: String::new(), headers: Vec::new(), live: Vec::new(), save_refusal: false };
-        if i64::try_from(::quests::week(tx.now)).ok() != Some(self.start) { return Ok(done); }
-        if !installed(tx)? { tx.ask(INSTALL, &[])?; }
-        if tx.ask(MARK, &[&self.start])?.is_empty() { return Ok(done); }
-        tx.ask(&format!("{SCORES} INSERT INTO rattle.week_scores(monday,realm,category,id,points,bot)
-            SELECT $1::bigint,realm,category,id,points,bot FROM ({ACTIVE}) current_scores"), &[&self.start])?;
-        tx.ask("DELETE FROM rattle.week_scores WHERE monday<$1::bigint", &[&self.previous])?;
-        let winners = tx.ask(&format!("WITH fresh AS MATERIALIZED (SELECT realm,category,id,points,bot FROM rattle.week_scores
-            WHERE monday=$2::bigint) {WINNERS}"), &[&self.previous, &self.start])?;
-        let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut count = 0u64;
+        let mut done = empty();
+        let pending = tx.ask(PENDING, &[&self.job])?;
+        let Some(row) = pending.get(0) else { return Ok(done) };
+        let t = task(row)?;
+        if i64::try_from(::quests::week(tx.now)).ok() != Some(t.monday) { return Ok(done); }
+        let count = t.save(tx)?;
+        tx.ask("UPDATE rattle.week_jobs SET earned=$2::int WHERE job=$1::bigint", &[&self.job,&count])?;
+        // Never put a whole old week in one transaction, including retired realms.
+        tx.ask("DELETE FROM rattle.week_scores WHERE ctid IN
+            (SELECT ctid FROM rattle.week_scores WHERE monday<$1::bigint LIMIT 20000)", &[&t.previous])?;
+        let totals = tx.ask("SELECT sum(earned) FROM rattle.week_jobs WHERE monday=$1::bigint
+            HAVING count(*)=count(earned) AND sum(earned)>0", &[&t.monday])?;
+        if let Some(row) = totals.get(0) {
+            let total = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?;
+            let message = format!("Weekly crowns awarded! {total} crowns earned this week.");
+            onlinenews::system(tx, "world", "world", &message, false, &mut done.live)?;
+        }
+        Ok(done)
+    }
+}
+
+impl Task {
+    fn save(&self, tx: &mut Tx<'_>) -> Work<i32> {
+        let sql = format!("{SCORES}, fresh AS (
+            INSERT INTO rattle.week_scores(monday,realm,category,id,points,bot)
+            SELECT $4::bigint,$2::text,$3::text,id,points,bot FROM ({CURRENT}) board ORDER BY id COLLATE \"C\"
+            RETURNING id,points,bot
+        ) {WINNERS}");
+        let winners = tx.ask(&sql, &[&self.previous,&self.realm,&self.category,&self.monday])?;
+        let Some(group) = onlineprogress::crown_group(&self.category) else { return Ok(0) };
+        let key = format!("crowns_{group}");
+        let mut count = 0i32;
         let now = now_ms(tx)?;
         for row in &winners {
             let player = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-            let category = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
-            let Some(group) = leaderboard::crown_group(&category) else { continue };
-            // A score may have changed while we waited for the players. Retry with the new winners.
+            let rank = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+            // A score may have moved during lock acquisition. Roll back this baseline and replan.
             if tx.players.binary_search(&player).is_err() { return Err(Fault::Replan); }
-            let realm = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
-            let rank = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
             let inserted = tx.ask("INSERT INTO player_crowns(id,player_id,category,realm_id,rank,week_start,awarded_at)
                 VALUES(gen_random_uuid()::text,$1::text,$2::text,$3::text,$4::int,
                     TIMESTAMP 'epoch'+($5::bigint/86400000)*INTERVAL '1 day',
                     TIMESTAMP 'epoch'+($6::bigint/86400000)*INTERVAL '1 day'+($6::bigint%86400000)*INTERVAL '1 ms')
-                ON CONFLICT DO NOTHING RETURNING id", &[&player,&category,&realm,&rank,&self.previous,&now])?;
+                ON CONFLICT DO NOTHING RETURNING id", &[&player,&self.category,&self.realm,&rank,&self.previous,&now])?;
             if !inserted.is_empty() {
                 count = count.saturating_add(1);
-                let keys = groups.entry(player).or_default();
-                let key = format!("crowns_{group}");
-                if !keys.contains(&key) { keys.push(key); }
+                onlineprogress::check(tx, &player, &[key.as_str()], None)?;
             }
         }
-        for (player, keys) in groups {
-            let stats: Vec<&str> = keys.iter().map(String::as_str).collect();
-            onlineprogress::check(tx, &player, &stats, None)?;
-        }
-        if count > 0 {
-            let message = format!("Weekly crowns awarded! {count} crowns earned this week.");
-            onlinenews::system(tx, "world", "world", &message, false, &mut done.live)?;
-        }
-        Ok(done)
+        Ok(count)
     }
 }

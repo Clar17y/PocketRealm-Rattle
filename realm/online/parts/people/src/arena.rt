@@ -31,14 +31,18 @@ pub fn standings(tx: &mut Tx<'_>, player: &str, ladder: bool) -> Work<Done> {
     let r = rating(tx, player)?;
     if !ladder { return Ok(json(200, &summary(&r))); }
     let now = tx.now;
+    let own = u32::try_from(r.rating).map_err(|_| Fault::BadRow)?;
+    // Ten expansions of 50 points are the most the ladder can ever show.
+    let lower = i64::from(pvp::lower(own).saturating_sub(500));
+    let upper = i64::try_from(pvp::upper(own).saturating_add(500)).map_err(|_| Fault::BadRow)?;
     let rows = tx.ask("SELECT p.id,p.username,r.rating,p.character_level,a.role='admin',p.active_title
         FROM pvp_ratings r JOIN players p ON p.id=r.player_id JOIN accounts a ON a.id=p.account_id
         WHERE p.id<>$1::text AND p.character_level >= $2::integer
+        AND r.rating BETWEEN $4::bigint AND $5::bigint
         AND NOT EXISTS (SELECT 1 FROM pvp_cooldowns c JOIN players me ON me.id=c.attacker_id
             JOIN accounts own ON own.id=me.account_id WHERE c.attacker_id=$1 AND c.defender_id=p.id
             AND own.role<>'admin' AND c.expires_at > TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms')
-        ORDER BY r.rating DESC", &[&player, &(pvp::LEVEL as i32), &now])?;
-    let own = r.rating as u32;
+        ORDER BY r.rating DESC", &[&player, &(pvp::LEVEL as i32), &now, &lower, &upper])?;
     let mut ratings = Vec::new();
     for row in &rows { ratings.push(number(row, 2)? as u32); }
     // The kernel counts at most 64 opponents. A full server can have more.
@@ -79,7 +83,8 @@ fn entry(row: &Row) -> Work<Json> {
         "isRevenge": flag(row, 12)?.ok_or(Fault::BadRow)?, "turnsSpent": f64::from(number(row, 13)?), "createdAt": time(row, 14)?
     };
     if let (Some(log), Json::Object(fields)) = (text(row, 15)?, &mut value) {
-        fields.push(("combatLog".into(), json::read(log.as_bytes()).ok_or(Fault::BadRow)?));
+        let combat = json::read(log.as_bytes()).ok_or(Fault::BadRow)?;
+        fields.push(("combatLog".into(), combat));
     }
     Ok(value)
 }
@@ -99,7 +104,7 @@ pub fn history(tx: &mut Tx<'_>, player: &str, page: f64, size: f64) -> Work<Done
     let limit = (size as i64).max(1);
     let offset = (page as i64).saturating_sub(1).saturating_mul(limit);
     let pages = (f64::from(total) / size.max(1.0)).ceil().max(1.0);
-    let sql = format!("{MATCH} WHERE m.attacker_id=$2 OR m.defender_id=$2 ORDER BY m.created_at DESC LIMIT $3::bigint OFFSET $4::bigint");
+    let sql = format!("{MATCH} WHERE m.attacker_id=$2 OR m.defender_id=$2 ORDER BY m.created_at DESC,m.ctid LIMIT $3::bigint OFFSET $4::bigint");
     let mut matches = Vec::new();
     for row in &tx.ask(&sql, &[&false, &player, &limit, &offset])? { matches.push(entry(row)?); }
     Ok(json(200, &object! { "matches": Json::List(matches), "pagination": object! {
@@ -116,11 +121,11 @@ pub fn unread(tx: &mut Tx<'_>, player: &str, scouts: bool, only_count: bool) -> 
     let sql = if scouts {
         "SELECT s.id,p.username,(extract(epoch from s.created_at)*1000)::bigint
          FROM pvp_scout_logs s JOIN players p ON p.id=s.scouter_id
-         WHERE target_id=$1 AND NOT is_read ORDER BY s.created_at DESC LIMIT $2::integer"
+         WHERE target_id=$1 AND NOT is_read ORDER BY s.created_at DESC,s.ctid LIMIT $2::integer"
     } else {
         "SELECT m.id,p.username,(extract(epoch from m.created_at)*1000)::bigint,m.winner_id,m.defender_rating_change,m.is_revenge
          FROM pvp_matches m JOIN players p ON p.id=m.attacker_id
-         WHERE defender_id=$1 AND NOT defender_read ORDER BY m.created_at DESC LIMIT $2::integer"
+         WHERE defender_id=$1 AND NOT defender_read ORDER BY m.created_at DESC,m.ctid LIMIT $2::integer"
     };
     let mut notices = Vec::new();
     for row in &tx.ask(sql, &[&player, &(pvp::NOTICES as i32)])? {
@@ -134,6 +139,13 @@ pub fn unread(tx: &mut Tx<'_>, player: &str, scouts: bool, only_count: bool) -> 
     Ok(json(200, &object! { "notifications": Json::List(notices) }))
 }
 
+#[total]
+fn all_notices(scouts: bool, omitted: bool, empty: bool) -> bool
+    ensures exact { result ≡ specs.all_notices scouts omitted empty }
+{
+    omitted || (scouts && empty)
+}
+
 pub fn acknowledge(tx: &mut Tx<'_>, player: &str, scouts: bool, ids: Option<&Vec<String>>) -> Work<Done> {
     let sql = if scouts {
         "UPDATE pvp_scout_logs SET is_read=true WHERE target_id=$1 AND NOT is_read AND ($2::boolean OR id=ANY($3::text[]))"
@@ -141,7 +153,7 @@ pub fn acknowledge(tx: &mut Tx<'_>, player: &str, scouts: bool, ids: Option<&Vec
         "UPDATE pvp_matches SET defender_read=true WHERE defender_id=$1 AND NOT defender_read AND ($2::boolean OR id=ANY($3::text[]))"
     };
     let empty: Vec<String> = Vec::new();
-    let all = ids.is_none() || (scouts && ids.is_some_and(Vec::is_empty));
+    let all = all_notices(scouts, ids.is_none(), ids.is_some_and(Vec::is_empty));
     tx.ask(sql, &[&player, &all, ids.unwrap_or(&empty)])?;
     Ok(json(200, &object! { "success": true }))
 }

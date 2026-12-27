@@ -26,6 +26,27 @@ def registration(program, cut):
     print(f"ok registration with connection lost {cut} COMMIT")
 
 
+def expiry(program):
+    """Expiry precedes the minute between spawn checks, even when a refresh follows a login."""
+    with newcomer(program, "EventOwner") as (s, who, refresh, credentials):
+        sid = signed_in(s, who)
+        for name, body in [("login", credentials), ("refresh", refresh)]:
+            sql(f"""INSERT INTO world_events(id, type, title, description, effect_type, effect_value, started_at, expires_at)
+                    VALUES ('{name}', 'mob', '{name}', 'Trial', 'damage_up', 0.1,
+                            now() - interval '2 minutes', now() - interval '1 minute');""")
+            if name == "login":
+                assert s.ask("POST", "/api/v1/auth/refresh", body={"refreshToken": s.tokens[who]})[0] == 401
+                assert sql("SELECT status FROM world_events WHERE id = 'login';") == [["active"]]
+            assert s.ask("POST", "/api/v1/auth/" + name, body=body)[0] == 200
+            message = f"Event ended: {name} in the world"
+            heard = listen(s, sid, lambda packets: message in packets)
+            assert "chat:message" in heard and heard.count(message) == 1
+            assert sql(f"SELECT status FROM world_events WHERE id = '{name}';") == [["expired"]]
+        assert sql("""SELECT message FROM chat_messages WHERE channel_id = 'world' AND message LIKE 'Event ended:%'
+                      ORDER BY message;""") == [["Event ended: login in the world"], ["Event ended: refresh in the world"]]
+    print("ok login and immediate refresh each expire and announce one event")
+
+
 def reset(program):
     with newcomer(program, "ResetOwner") as (first, who, refresh, credentials), server(program) as second:
         account = f"(SELECT account_id FROM players WHERE id = '{who}')"
@@ -66,3 +87,4 @@ if __name__ == "__main__":
     registration(program, "before")
     registration(program, "after")
     reset(program)
+    expiry(program)

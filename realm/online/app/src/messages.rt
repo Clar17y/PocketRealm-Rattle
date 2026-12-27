@@ -14,11 +14,11 @@ use std::collections::BTreeMap;
 
 /// Messages that wait in one room, and how long they do while the database gives no answer.
 const KEPT: usize = 256;
-const PATIENCE: Duration = Duration::from_secs(30);
+const PATIENCE_SECS: u64 = 30;
 /// Before the same room is read again after a failure.
-const PAUSE: Duration = Duration::from_millis(250);
+const PAUSE_MS: u64 = 250;
 
-type Publish = mpsc::Sender<Vec<Live>>;
+pub(crate) type Publish = mpsc::Sender<Vec<Live>>;
 
 pub fn send(publish: &Publish, bell: &Bell, batch: Vec<Live>) {
     if !batch.is_empty() {
@@ -124,7 +124,7 @@ impl Room {
     // Only while no read counts on the first ones.
     fn forget(&mut self) -> bool {
         let mut some = false;
-        while self.waiting.front().is_some_and(|(since, _, _)| since.elapsed() >= PATIENCE) {
+        while self.waiting.front().is_some_and(|(since, _, _)| since.elapsed() >= Duration::from_secs(PATIENCE_SECS)) {
             self.waiting.pop_front();
             some = true;
         }
@@ -140,10 +140,10 @@ pub struct Messages {
     rates: chat::Rates,
 }
 
-fn save(board: &Board, bell: Bell, publish: Publish, message: chat::Message) {
+fn save(board: &Board, bell: Bell, publish: Publish, message: Box<dyn Act + Send>) {
     let trace = Trace::background("-", "chat");
     let own = trace.clone();
-    if board.put(Box::new(message), move |result| match result {
+    if board.put(message, move |result| match result {
         Ok(done) => send(&publish, &bell, done.live),
         Err(failure) => own.failed(&failure),
     }).is_err() { trace.crowded(); }
@@ -206,7 +206,7 @@ impl Messages {
         for (name, room) in &mut self.rooms {
             if room.asked > 0 { continue; }
             if room.forget() { Trace::background("-", "delivery").failed(&late()); }
-            if room.waiting.is_empty() || room.failed.is_some_and(|at| at.elapsed() < PAUSE) { continue; }
+            if room.waiting.is_empty() || room.failed.is_some_and(|at| at.elapsed() < Duration::from_millis(PAUSE_MS)) { continue; }
             let players = live.players(name);
             if players.is_empty() {
                 let all = room.waiting.len();
@@ -240,7 +240,9 @@ impl Messages {
                         if event != "chat:send" {
                             pin(board, door.bell(), publish.clone(), socket, actor, event, value);
                         } else if self.rates.admits(&actor.player, chat::text(&value, "channelType").unwrap_or_default(), clock()) {
-                            save(board, door.bell(), publish.clone(), chat::Message { socket, actor, value });
+                            if let Some(message) = onlinepeople::chat(socket, actor, event, value, 0) {
+                                save(board, door.bell(), publish.clone(), message);
+                            }
                         } else {
                             live.apply(door, requests, clock(), chat::early(socket));
                         }
@@ -262,6 +264,7 @@ impl Messages {
             if inputs.is_empty() && live.jobs.is_empty() { break; }
             for input in inputs { live.apply(door, requests, clock(), input); }
         }
+        if let Some(players) = live.take_online() { onlinepeople::set_online_players(&players); }
     }
 }
 

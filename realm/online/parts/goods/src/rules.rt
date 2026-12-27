@@ -1,0 +1,29 @@
+//! Project live templates into the stat and durability domains of the kernels.
+
+#[total]
+pub fn bounded(b: craft::Bases) -> craft::Bases
+    ensures offense { (result.0 ≤ 1000000) × (result.1 ≤ 1000000) × (result.2 ≤ 1000000) }
+    ensures defense { (result.3 ≤ 1000000) × (result.4 ≤ 1000000) × (result.5 ≤ 1000000) }
+    ensures utility { (result.6 ≤ 1000000) × (result.7 ≤ 1000000) × (result.8 ≤ 1000000) × (result.9 ≤ 1000000) }
+{
+    (b.0.min(1_000_000), b.1.min(1_000_000), b.2.min(1_000_000), b.3.min(1_000_000), b.4.min(1_000_000),
+     b.5.min(1_000_000), b.6.min(1_000_000), b.7.min(1_000_000), b.8.min(1_000_000), b.9.min(1_000_000))
+}
+
+#[total]
+pub fn repair_price(tier: u32, broken: bool) -> u32
+    ensures exact { result ≡ specs.repair_price tier broken }
+    ensures bounds { (50 ≤ result) × (result ≤ 225) }
+{
+    let base = match tier { 1 => 50u32, 2 => 75, 4 => 125, 5 => 150, _ => 100 };
+    if broken { (base * 3 + 1) / 2 } else { base }
+}
+
+#[total]
+pub fn decay(rank: u32, word: u32) -> u32
+    ensures bounds { (1 ≤ result) × (result ≤ 5) }
+    ensures legendary { rank ≡ 4 → result ≡ 1 }
+{
+    let limit = if rank < 5 { 5 - rank } else { 5 };
+    kit::decay(limit, word)
+}

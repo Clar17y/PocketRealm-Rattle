@@ -1,7 +1,7 @@
 """Closed database trials for service tax and part hall.
 
 Covers what recordings do not show:
-- direct SQL/transaction exercise of every onlinetax function
+- direct transaction checks of the tax service
 - one player firing simultaneous guild creations and project contributions
 - multiple players racing upgrades, project turns (player + guild), and taxed rests with sum checks
 - lost database connections during COMMIT (before, after, late) for the most expensive actions:
@@ -13,7 +13,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from check import Proxy, player, put, receipts, server, sql, turns
+from check import Proxy, Session, waits, player, put, receipts, server, sql, turns
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 OLD = "TIMESTAMP '2026-06-10 12:00:00'"
@@ -95,6 +95,12 @@ def test_tax_service(standstill: str):
 
 def check_guild_views(s, member, officer, outsider):
     base = f"/api/v1/guild/{GUILD}"
+    for query in ("_", "%25"):
+        status, body, _ = s.ask("GET", "/api/v1/guild/search?query=" + query, member)
+        assert status == 200 and body["total"] == 0, body
+    project = base + "/projects/33333333-3333-4333-8333-333333333331/contribute/materials"
+    status, body, _ = s.ask("POST", project, outsider, {"templateId": GUILD, "quantity": 3_000_000_000})
+    assert status == 403 and body["error"]["code"] == "NOT_IN_GUILD", body
     for who, path, expected, code in [
         (outsider, f"{base}/log?page=0", 403, "NOT_IN_GUILD"),
         (member, f"{base}/log?page=0", 400, "VALIDATION_ERROR"),
@@ -164,10 +170,28 @@ def test_one_player_simultaneous(standstill: str):
             assert sql(f"SELECT turns_contributed FROM guild_projects WHERE id = '{pid}';") == [["2000"]]
             assert sql(f"SELECT turns_contributed FROM guild_project_contributions WHERE project_id = '{pid}' AND player_id = '{who}';") == [["2000"]]
             assert receipts() == before + 20
+            check_disband(s, pool, created_id, who)
         print("ok one player simultaneous creation and 20 project contributions")
     finally:
         if created_id:
             cleanup_guild(created_id, [who])
+
+
+def check_disband(s, pool, gid, leader):
+    sql(f"""INSERT INTO guild_expeditions(id,guild_id,tier,total_rooms,room_definitions,launched_by)
+            VALUES ('pending','{gid}',1,1,'[]','{leader}')""")
+    holder = Session()
+    try:
+        assert holder.ask("BEGIN; SELECT id FROM guild_expeditions WHERE id='pending' FOR UPDATE;") == ["pending"]
+        job = pool.submit(s.ask, "DELETE", f"/api/v1/guild/{gid}", leader)
+        waits()
+        # A waiting cascade would already be holding the leader here.
+        assert holder.ask(f"SELECT id FROM players WHERE id='{leader}' FOR UPDATE NOWAIT;") == [leader]
+    finally:
+        holder.close()
+    assert job.result()[0] == 200
+    assert sql("SELECT id FROM guild_expeditions WHERE id='pending'") == []
+    print("ok disband waits for the expedition before locking its leader")
 
 
 def test_many_players_simultaneous(standstill: str):
@@ -249,9 +273,42 @@ def test_many_players_simultaneous(standstill: str):
             contrib_total = int(sql(f"SELECT sum(total_turns_contributed) FROM guild_members WHERE guild_id = '{gid}';")[0][0])
             treasury_after = int(sql(f"SELECT treasury_turns FROM guilds WHERE id = '{gid}';")[0][0])
             assert contrib_total > 0 and treasury_after == 200 + contrib_total, (contrib_total, treasury_after)
-        print("ok 6 players simultaneous upgrades, project turns and taxed rests, all sums exact")
+            print("ok 6 players simultaneous upgrades, project turns and taxed rests, all sums exact")
+            check_project_finish(s, pool, gid, pid, leader, members[1])
     finally:
         cleanup_guild(gid, members)
+
+
+def check_project_finish(s, pool, gid, pid, member, officer):
+    """Both sources offer more than i32::MAX for the last 37 turns. Only the winning source pays."""
+    sql(f"""
+        UPDATE guilds SET level = 10, xp = 0, treasury_turns = 37 WHERE id = '{gid}';
+        UPDATE guild_projects SET turns_contributed = 149963, materials_progress = '{{"leather":750,"plank":500}}'
+        WHERE id = '{pid}';
+        UPDATE guild_project_contributions SET turns_contributed = 49963
+        WHERE project_id = '{pid}' AND player_id = '{member}';
+    """)
+    before = turns(member)
+    path = f"/api/v1/guild/{gid}/projects/{pid}/contribute/turns"
+    jobs = [pool.submit(s.ask, "POST", path, who, {"amount": 3_000_000_000, "source": source})
+            for who, source in [(member, "player"), (officer, "guild")]]
+    results = [job.result() for job in jobs]
+    assert sorted(status for status, _, _ in results) == [200, 404], results
+    for status, body, _ in results:
+        if status == 200:
+            assert body["status"] == "completed" and body["turnsContributed"] == 150_000 and body["completedAt"], body
+        else:
+            assert body["error"]["code"] == "PROJECT_NOT_ACTIVE", body
+    personal = 37 if results[0][0] == 200 else 0
+    assert turns(member) == before - personal
+    assert sql(f"""SELECT g.treasury_turns, g.xp, p.turns_contributed, p.status, c.turns_contributed
+                   FROM guilds g JOIN guild_projects p ON p.guild_id = g.id
+                   JOIN guild_project_contributions c ON c.project_id = p.id
+                   WHERE p.id = '{pid}' AND c.player_id = '{member}';""") == [
+        [str(personal), "500", "150000", "completed", str(49_963 + personal)]
+    ]
+    assert sql(f"SELECT count(*) FROM guild_logs WHERE guild_id = '{gid}' AND event_type = 'project_completed';") == [["1"]]
+    print("ok competing War Room completion, one clipped debit, one XP award and one log")
 
 
 def test_competing_acceptances(standstill: str):

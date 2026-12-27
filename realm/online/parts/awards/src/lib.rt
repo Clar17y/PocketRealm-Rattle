@@ -9,7 +9,7 @@ mod rules;
 mod shop;
 mod weekly;
 
-pub use weekly::weekly;
+pub use weekly::{weekly, weekly_tick, weekly_pieces};
 
 use api::routes::{Method, Route};
 use api::{Input, Refusal};
@@ -85,7 +85,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/achievements/:id/claim", Input::Id { id }) => Action::AchievementClaim(id.clone()),
         (Method::Get, "/api/v1/achievements/title", Input::Empty) => Action::TitleGet,
         (Method::Put, "/api/v1/achievements/title", Input::Title { achievement_id }) => {
-            let target = achievement_id.clone().flatten().filter(|s| !s.is_empty());
+            let target = achievement_id.clone().flatten();
             Action::TitleSet(target)
         }
         (Method::Get, "/api/v1/shop", Input::Empty) => Action::ShopList,
@@ -158,6 +158,12 @@ fn roll_inclusive(tx: &mut Tx<'_>, low: u32, high: u32) -> Work<u32> {
     tx.rng.x = wilds::next(tx.rng.x);
     tx.rng.count = tx.rng.count.saturating_add(1);
     Ok(wilds::roll(low, high, tx.rng.x))
+}
+
+fn choose<'a, T>(tx: &mut Tx<'_>, values: &'a [T]) -> Work<&'a T> {
+    let last = values.len().checked_sub(1).and_then(|i| u32::try_from(i).ok()).ok_or(Fault::BadRow)?;
+    let index = roll_inclusive(tx, 0, last)?;
+    values.get(index as usize).ok_or(Fault::BadRow)
 }
 
 fn append(value: &mut Json, key: &str, field: Json) {

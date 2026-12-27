@@ -200,6 +200,9 @@ pub fn spawn_boss(tx: &mut Tx<'_>, admin_id: &str, mob_template_id: &str, zone_i
     )?;
     let Some(mob) = mob_rows.get(0) else { return Err(Fault::BadRow) };
     let mob_name = rowbase::text(mob, 0)?.ok_or(Fault::BadRow)?;
+    if crate::boss_resolve::template(&mob_name).is_none() {
+        return Ok(plain_error(400, "INVALID_BOSS", "Mob has no boss combat template"));
+    }
     let hp = rowbase::int(mob, 1)?.ok_or(Fault::BadRow)?;
     let boss_hp = rowbase::int(mob, 2)?.unwrap_or(hp);
 
@@ -294,10 +297,9 @@ pub fn fill_expedition(tx: &mut Tx<'_>, admin_id: &str, request_id: &str) -> Wor
 
     let bot_level = raids::least_level(tier as u32).saturating_add(5) as i32;
     let max_hp: i32 = 100 + 20 * 5;
-    let stam_pool = resources::read_pool(1, 10, 10, 10, 0, 0, 0, 0);
-    let mana_pool = resources::read_pool(2, 10, 0, 0, 0, 0, 0, 0);
-    let max_stamina = stam_pool.maximum as i32;
-    let max_mana = mana_pool.maximum as i32;
+    let (stamina, mana) = crate::rules::pools(10, 10, 10, 10);
+    let max_stamina = stamina as i32;
+    let max_mana = mana as i32;
 
     let potion_rows = tx.ask(
         "SELECT id FROM item_templates WHERE item_type='consumable' AND name ILIKE '%Health Potion%' \

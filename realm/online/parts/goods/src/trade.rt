@@ -18,7 +18,7 @@ fn sell_price_unit(item: &Item, tpl: &ItemTemplate) -> i64 {
         "legendary" => 16,
         _ => 1,
     };
-    let mut price = i64::from(base) * mult;
+    let mut price = i64::from(base).saturating_mul(mult);
     if let (Some(cur), Some(max)) = (item.current_durability, item.max_durability) {
         if max > 0 {
             let ratio = cur / f64::from(max);
@@ -31,19 +31,7 @@ fn sell_price_unit(item: &Item, tpl: &ItemTemplate) -> i64 {
 }
 
 fn repair_turn_cost(tier: i32, broken: bool) -> u32 {
-    let base: u32 = match tier {
-        1 => 50,
-        2 => 75,
-        3 => 100,
-        4 => 125,
-        5 => 150,
-        _ => 100,
-    };
-    if broken {
-        (f64::from(base) * 1.5).ceil() as u32
-    } else {
-        base
-    }
+    rules::repair_price(tier.max(0) as u32, broken)
 }
 
 struct RepairOutcome {
@@ -54,16 +42,8 @@ struct RepairOutcome {
 
 fn apply_repair_durability(tx: &mut Tx<'_>, item: &Item, tpl: &ItemTemplate) -> Work<RepairOutcome> {
     let max = item.max_durability.unwrap_or(tpl.max_durability);
-    let max_decay: i32 = match item.rarity.as_str() {
-        "common" => 5,
-        "uncommon" => 4,
-        "rare" => 3,
-        "epic" => 2,
-        "legendary" => 1,
-        _ => 5,
-    };
-    let roll = tx.rng.unit();
-    let decay = ((roll * f64::from(max_decay + 1)).floor() as i32).clamp(1, max_decay);
+    tx.rng.unit();
+    let decay = rules::decay(roll::rank(&item.rarity).unwrap_or(0), tx.rng.x) as i32;
     let new_max = max.saturating_sub(decay).max(0);
 
     if new_max <= 0 {
@@ -289,7 +269,7 @@ impl Goods {
              FROM public.player_equipment e \
              JOIN public.items i ON i.id = e.item_id \
              JOIN public.item_templates t ON t.id = i.template_id \
-             WHERE e.player_id = $1::text AND e.item_id IS NOT NULL"
+             WHERE e.player_id = $1::text AND e.item_id IS NOT NULL ORDER BY e.ctid"
         );
         let rows = tx.ask(&sql, &[&p])?;
         struct Damaged {

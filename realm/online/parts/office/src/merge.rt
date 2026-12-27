@@ -1,10 +1,47 @@
 #![dialect(Rust)]
 
-//! Take the board snapshot before the first removal. Preserve history that restricts player deletion.
+//! Transfer a time-bounded portion under the season lock. Only the final portion removes guilds.
 
 use super::*;
 
-const PARTICIPANTS: &str = "
+const CANDIDATES: &str = "
+SELECT s.id, (SELECT p.id FROM players p WHERE p.account_id=s.account_id AND p.season_id IS NULL AND NOT p.is_bot LIMIT 1)
+FROM players s WHERE s.season_id=$1::text AND NOT s.is_bot ORDER BY s.created_at,s.username,s.id COLLATE \"C\"";
+
+// A later portion can arrive with the same signed-in character after the first removed it.
+const PREVIOUS_SENDER: &str = "
+SELECT p.id FROM players p JOIN season_archives a ON a.account_id=p.account_id
+WHERE a.season_id=$1::text AND p.account_id=$2::text AND p.season_id IS NULL AND NOT p.is_bot
+  AND NOT EXISTS (SELECT 1 FROM players WHERE id=$3::text) LIMIT 1";
+
+// The first pair waits in the worker's normal sorted lock set, together with the audit target.
+pub(super) fn opening(db: &mut Base, id: &str, sender: &Claims) -> Work<Vec<String>> {
+    let mut players = Vec::new();
+    let first = db.ask(&format!("{CANDIDATES} LIMIT 1"), &[&id])?;
+    if let Some(row) = first.get(0) {
+        players.push(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
+        if let Some(to) = rowbase::text(row, 1)? { players.push(to); }
+    }
+    if sender.season.as_deref() == Some(id) {
+        for row in &db.ask(PREVIOUS_SENDER, &[&id, &sender.account, &sender.player])? {
+            players.push(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
+        }
+    }
+    Ok(players)
+}
+
+// We already hold earlier pairs. Never wait for another player out of order.
+// Lock the banks after the players, then read the transfer inputs in a fresh statement.
+const HOLD_PAIR: &str = r#"
+WITH held AS MATERIALIZED (
+    SELECT id FROM players WHERE id=ANY($1::text[]) ORDER BY id COLLATE "C" FOR NO KEY UPDATE SKIP LOCKED
+), banks AS (
+    SELECT player_id FROM turn_banks WHERE player_id IN (SELECT id FROM held)
+    ORDER BY player_id COLLATE "C" FOR NO KEY UPDATE
+)
+SELECT (SELECT count(*) FROM held), (SELECT count(*) FROM banks)"#;
+
+const PARTICIPANT: &str = "
 SELECT s.id,s.account_id,p.id,s.gold,s.character_xp,p.gold,p.character_xp,p.character_level,p.attribute_points,
        CASE
          WHEN EXISTS (SELECT 1 FROM pvp_matches WHERE attacker_id=s.id) THEN 'pvp_matches_attacker_id_fkey'
@@ -16,7 +53,7 @@ FROM players s LEFT JOIN LATERAL (
     SELECT id,gold,character_xp,character_level,attribute_points FROM players
     WHERE account_id=s.account_id AND season_id IS NULL AND NOT is_bot LIMIT 1
 ) p ON true
-WHERE s.season_id=$1::text AND NOT s.is_bot ORDER BY s.created_at,s.username";
+WHERE s.season_id=$1::text AND s.id=$2::text AND NOT s.is_bot";
 
 const ARCHIVE: &str = "
 INSERT INTO season_archives (id,account_id,season_id,username,character_level,character_xp,attributes,skills,stats,
@@ -33,7 +70,9 @@ SELECT gen_random_uuid()::text,p.account_id,p.season_id,p.username,p.character_l
                           ORDER BY sort_order)
                    FROM combat_template_slots WHERE template_id=t.id),'[]')) ORDER BY t.created_at)
                  FROM combat_templates t WHERE t.player_id=p.id),'[]'),
-       $2::text::jsonb,$3::text::jsonb,TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms'
+       coalesce((SELECT jsonb_object_agg(category,place) FROM rattle.season_board
+                 WHERE season_id=p.season_id AND player_id=p.id AND place>0),'{}'),
+       $2::text::jsonb,TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'
 FROM players p WHERE p.id=$1::text
 ON CONFLICT (account_id,season_id) DO UPDATE SET username=excluded.username,character_level=excluded.character_level,
     character_xp=excluded.character_xp,attributes=excluded.attributes,skills=excluded.skills,stats=excluded.stats,
@@ -118,19 +157,71 @@ fn transfer(tx: &mut Tx<'_>, pair: &Transfer) -> Work<Json> {
     })
 }
 
-pub(super) fn merge(tx: &mut Tx<'_>, id: &str) -> Work<(f64, Vec<Json>)> {
-    let ranks = rewards::snapshot(tx, id)?;
+fn check_runs(tx: &mut Tx<'_>, id: &str) -> Work<()> {
+    // A launch may have raced discovery before the worker locked the season.
+    for row in &tx.ask(season::SEASON_RUNS, &[&id])? {
+        let run = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if !tx.roots.contains(&Root::Run(run)) { return Err(Fault::Replan); }
+    }
+    Ok(())
+}
+
+fn finish(tx: &mut Tx<'_>, id: &str) -> Work<()> {
+    tx.ask(r#"WITH bots AS MATERIALIZED (
+                SELECT id FROM players WHERE season_id=$1::text AND is_bot ORDER BY id COLLATE "C" FOR NO KEY UPDATE
+              )
+              SELECT player_id FROM turn_banks WHERE player_id IN (SELECT id FROM bots)
+              ORDER BY player_id COLLATE "C" FOR NO KEY UPDATE"#, &[&id])?;
+    tx.ask(r#"SELECT id FROM guilds WHERE season_id=$1::text ORDER BY id COLLATE "C" FOR UPDATE"#, &[&id])?;
+    check_runs(tx, id)?;
+    tx.ask("DELETE FROM players WHERE season_id=$1::text AND is_bot", &[&id])?;
+    tx.ask("DELETE FROM guilds WHERE season_id=$1::text", &[&id])?;
+    tx.ask("UPDATE seasons SET status='archived' WHERE id=$1::text", &[&id])?;
+    Ok(())
+}
+
+pub(super) fn merge(tx: &mut Tx<'_>, id: &str, sender: &Claims, started: std::time::Instant) -> Work<(f64, Vec<Json>, String)> {
+    check_runs(tx, id)?;
+    rewards::ensure_board(tx, id)?;
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let mut auditor = sender.player.clone();
+    if sender.season.as_deref() == Some(id) {
+        for row in &tx.ask(PREVIOUS_SENDER, &[&id, &sender.account, &sender.player])? {
+            auditor = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            if !tx.players.contains(&auditor) { return Err(Fault::Replan); }
+        }
+    }
     let mut errors = Vec::new();
-    let mut accepted = Vec::new();
-    for row in &tx.ask(PARTICIPANTS, &[&id])? {
-        let from = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let mut merged = 0usize;
+    let mut deferred = false;
+    let candidates = tx.ask(CANDIDATES, &[&id])?;
+    for (index, candidate) in candidates.iter().enumerate() {
+        if index > 0 && started.elapsed().as_secs() >= 6 {
+            deferred = true;
+            break;
+        }
+        let from = rowbase::text(candidate, 0)?.ok_or(Fault::BadRow)?;
+        let recipient = rowbase::text(candidate, 1)?;
+        let mut ids = vec![from.clone()];
+        ids.extend(recipient.iter().cloned());
+        if index == 0 {
+            if !ids.iter().all(|player| tx.players.contains(player)) { return Err(Fault::Replan); }
+        } else {
+            let held = tx.ask(HOLD_PAIR, &[&ids])?;
+            let locked = rowbase::big(held.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+            if usize::try_from(locked).ok() != Some(ids.len()) {
+                deferred = true;
+                continue;
+            }
+        }
+        let rows = tx.ask(PARTICIPANT, &[&id, &from])?;
+        let row = rows.get(0).ok_or(Fault::Replan)?;
         let account = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
         let Some(to) = rowbase::text(row, 2)? else {
             errors.push(Json::Text(format!("Failed to merge player {from}: No permanent player for account {account}")));
             continue;
         };
-        if !tx.players.contains(&from) || !tx.players.contains(&to) { return Err(Fault::Replan); }
+        if recipient.as_ref() != Some(&to) { return Err(Fault::Replan); }
         if let Some(key) = rowbase::text(row, 9)? {
             errors.push(Json::Text(format!("Failed to merge player {from}: \nInvalid `prisma.player.delete()` invocation:\n\n\n\
                 Foreign key constraint violated on the constraint: `{key}`")));
@@ -147,28 +238,34 @@ pub(super) fn merge(tx: &mut Tx<'_>, id: &str) -> Work<(f64, Vec<Json>)> {
             errors.push(Json::Text(format!("Failed to merge player {from}: numeric value out of range")));
             continue;
         }
-        let gained = seasons::grow(old_level.clamp(1, 100) as u32, spare.max(0) as u32,
-                                    xp.max(0) as u64, progression::level_from_xp(sum.total));
+        let level = old_level.max(1) as u32;
+        let points = spare.max(0) as u32;
+        let reached = progression::level_from_xp(sum.total);
+        if level > 100 || reached > 100 || points > i32::MAX as u32 {
+            errors.push(Json::Text(format!("Failed to merge player {from}: invalid progression")));
+            continue;
+        }
+        let gained = seasons::grow(level, points, xp.max(0) as u64, reached);
         let Ok(points) = i32::try_from(gained.points) else {
             errors.push(Json::Text(format!("Failed to merge player {from}: attribute points out of range")));
             continue;
         };
-        accepted.push(Transfer { from, to, gold, xp, total: sum.total as i64, level: gained.level as i32, points });
-    }
-    for pair in &accepted {
-        let log = encode(&transfer(tx, pair)?);
-        let places = ranks.get(&pair.from).map(String::as_str).unwrap_or("{}");
-        tx.ask(ARCHIVE, &[&pair.from, &places, &log, &now])?;
+        let pair = Transfer { from, to, gold, xp, total: sum.total as i64, level: gained.level as i32, points };
+        if pair.from == sender.player { auditor = pair.to.clone(); }
+        let log = encode(&transfer(tx, &pair)?);
+        tx.ask(ARCHIVE, &[&pair.from, &log, &now])?;
         tx.ask("UPDATE accounts SET active_player_id=$2::text WHERE active_player_id=$1::text
                 AND id=(SELECT account_id FROM players WHERE id=$1::text)", &[&pair.from, &pair.to])?;
         if tx.ask("DELETE FROM players WHERE id=$1::text AND season_id=$2::text", &[&pair.from, &id])?.rows_affected() != Some(1) {
             return Err(Fault::Replan);
         }
+        merged = merged.saturating_add(1);
     }
-    if errors.is_empty() {
-        tx.ask("DELETE FROM players WHERE season_id=$1::text AND is_bot", &[&id])?;
-        tx.ask("DELETE FROM guilds WHERE season_id=$1::text", &[&id])?;
-        tx.ask("UPDATE seasons SET status='archived' WHERE id=$1::text", &[&id])?;
+    if deferred {
+        let left = candidates.len().saturating_sub(merged);
+        errors.push(Json::Text(format!("{left} characters remaining")));
+    } else if errors.is_empty() {
+        finish(tx, id)?;
     }
-    Ok((accepted.len() as f64, errors))
+    Ok((merged as f64, errors, auditor))
 }

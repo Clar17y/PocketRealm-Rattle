@@ -82,7 +82,7 @@ pub fn find(tx: &mut Tx<'_>, id: &str) -> Work<Option<Run>> {
 }
 
 pub fn members(tx: &mut Tx<'_>, id: &str) -> Work<Vec<Member>> {
-    let sql = rows::guild_expedition_members::TABLE.select() + " WHERE expedition_id=$1::text ORDER BY signed_up_at";
+    let sql = rows::guild_expedition_members::TABLE.select() + " WHERE expedition_id=$1::text ORDER BY guild_expedition_members.signed_up_at,player_id COLLATE \"C\"";
     tx.ask(&sql, &[&id])?.iter().map(Member::read).collect()
 }
 
@@ -144,7 +144,7 @@ impl Rounds {
             return Ok(json(200, &object! { "expeditions": Json::List(Vec::new()), "pagination": pagination(1, 10, 0) }));
         };
         let sql = rows::guild_expeditions::TABLE.select()
-            + " WHERE guild_id=$1::text AND status IN ('completed','failed') ORDER BY completed_at DESC";
+            + " WHERE guild_id=$1::text AND status IN ('completed','failed') ORDER BY guild_expeditions.completed_at DESC";
         let all = tx.ask(&sql, &[&guild])?;
         let mut list = Vec::new();
         let skip = page.saturating_sub(1).saturating_mul(size) as usize;
@@ -205,13 +205,11 @@ impl Rounds {
 
 pub fn pools(tx: &mut Tx<'_>, player: &str) -> Work<(i32, i32)> {
     let stats = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes;
-    // The expedition uses the Evasion attribute (including zero), not the ordinary resource skill.
-    let melee = onlinegrowth::skill_level(tx, player, "melee")?.clamp(1, 100) as u32;
-    let ranged = onlinegrowth::skill_level(tx, player, "ranged")?.clamp(1, 100) as u32;
-    let magic = onlinegrowth::skill_level(tx, player, "magic")?.clamp(1, 100) as u32;
-    let stamina = resources::read_pool(1, melee, ranged, stats.evasion.min(160), 0, 0, 0, 0);
-    let mana = resources::read_pool(2, magic, 0, 0, 0, 0, 0, 0);
-    Ok((stamina.maximum as i32, mana.maximum as i32))
+    let melee = onlinegrowth::skill_level(tx, player, "melee")?.max(1) as u32;
+    let ranged = onlinegrowth::skill_level(tx, player, "ranged")?.max(1) as u32;
+    let magic = onlinegrowth::skill_level(tx, player, "magic")?.max(1) as u32;
+    let (stamina, mana) = crate::rules::pools(melee, ranged, magic, stats.evasion);
+    Ok((stamina as i32, mana as i32))
 }
 
 pub fn cooldown(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<()> {
@@ -257,6 +255,7 @@ pub fn start(tx: &mut Tx<'_>, e: &Run, party: &[Member], forced: bool) -> Work<(
 }
 
 fn abandon(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<Done> {
+    crate::raid_stats::clear(tx, &e.id)?;
     let mut logs = array(e.expedition_attempt_logs.as_deref());
     let participants = party.iter().map(|m| object! {
         "playerId": m.player_id.as_str(), "totalDamage": m.total_damage as f64, "totalHealing": m.total_healing as f64

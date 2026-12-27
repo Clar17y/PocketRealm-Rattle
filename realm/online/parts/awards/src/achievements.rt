@@ -223,7 +223,7 @@ impl Awards {
 
     pub(super) fn title_set(&self, tx: &mut Tx<'_>, achievement_id: Option<&str>) -> Work<Done> {
         let player = self.player()?;
-        if let Some(aid) = achievement_id {
+        if let Some(aid) = achievement_id.filter(|s| !s.is_empty()) {
             let has_title = find_badge(aid).is_some_and(|d| !d.honor.is_empty());
             if !has_title {
                 return Ok(self.error(400, "NO_TITLE_REWARD", "Achievement has no title reward"));
@@ -236,7 +236,8 @@ impl Awards {
                 return Ok(self.error(400, "NOT_UNLOCKED", "Achievement not unlocked"));
             }
         }
-        tx.ask("UPDATE players SET active_title=$2::text WHERE id=$1::text", &[&player, &achievement_id])?;
+        let changed = tx.ask("UPDATE players SET active_title=$2::text WHERE id=$1::text", &[&player, &achievement_id])?;
+        if changed.rows_affected() != Some(1) { return Err(Fault::BadRow); }
         Ok(json(200, &object! { "activeTitle": achievement_id }))
     }
 }

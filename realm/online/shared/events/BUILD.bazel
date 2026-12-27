@@ -5,7 +5,7 @@ rattle_library(
     deps = [
         "//realm/api:api",
         "//realm/json:json",
-        "//realm/online/parts:onlineparts",
+        "//realm/online/shared/news:onlinenews",
         "//realm/online/rows/common:rowbase",
         "//realm/online/rows:rows",
         "//realm/online/turns:onlineturns",

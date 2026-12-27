@@ -46,12 +46,13 @@ impl Goods {
     pub(super) fn player_equipment(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let p = &self.player;
         gear::ensure_slots(tx, p)?;
+        // The original reads the slot rows before fetching items. A join can reverse that scan.
         let sql = format!(
             "SELECT e.player_id, e.slot, e.item_id, {JOINED_ITEM_COLS} \
              FROM public.player_equipment e \
              LEFT JOIN public.items i ON i.id = e.item_id \
              LEFT JOIN public.item_templates t ON t.id = i.template_id \
-             WHERE e.player_id = $1::text"
+             WHERE e.player_id = $1::text ORDER BY e.ctid"
         );
         let rows = tx.ask(&sql, &[&p])?;
         let mut equipment = Vec::with_capacity(rows.len());
@@ -317,20 +318,11 @@ impl Goods {
             (f64::from(hp.max) * eff_val).floor()
         };
         let new_hp = (f64::from(hp.current) + heal_amount).min(f64::from(hp.max)) as i32;
-        let actual_healed = new_hp - (hp.current as i32);
-        let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
-        let res = tx.ask(
-            "UPDATE public.players SET current_hp=$2::integer, \
-                last_hp_regen_at=TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms' \
-             WHERE id=$1::text AND NOT is_recovering",
-            &[&p, &new_hp, &now],
-        )?;
-        if res.rows_affected() != Some(1) {
-            return Ok(self.error(409, "HP_STATE_CHANGED", "HP state changed; try again"));
-        }
+        let actual_healed = new_hp.checked_sub(hp.current as i32).ok_or(Fault::BadRow)?;
+        pools::set_hp(tx, p, f64::from(new_hp))?;
 
         let remaining_qty = if item.quantity > 1 {
-            let left = item.quantity - 1;
+            let left = item.quantity.saturating_sub(1);
             let u = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&item.id, &left])?;
             if u.rows_affected() != Some(1) { return Err(Fault::BadRow); }
             Some(left)
@@ -500,25 +492,7 @@ impl Goods {
             let mf_name = rowbase::text(row, 9)?;
             let mf_noun = rowbase::text(row, 10)?;
 
-            let tpl = ItemTemplate {
-                id: rowbase::text(row, 11)?.ok_or(Fault::BadRow)?,
-                name: rowbase::text(row, 12)?.ok_or(Fault::BadRow)?,
-                season_id: rowbase::text(row, 13)?,
-                item_type: rowbase::text(row, 14)?.ok_or(Fault::BadRow)?,
-                weight_class: rowbase::text(row, 15)?,
-                set_id: rowbase::text(row, 16)?,
-                slot: rowbase::text(row, 17)?,
-                tier: rowbase::int(row, 18)?.ok_or(Fault::BadRow)?,
-                base_stats: rowbase::text(row, 19)?.ok_or(Fault::BadRow)?,
-                required_skill: rowbase::text(row, 20)?,
-                required_level: rowbase::int(row, 21)?.ok_or(Fault::BadRow)?,
-                max_durability: rowbase::int(row, 22)?.ok_or(Fault::BadRow)?,
-                stackable: rowbase::flag(row, 23)?.ok_or(Fault::BadRow)?,
-                consumable_effect: rowbase::text(row, 24)?,
-                sell_price: rowbase::int(row, 25)?,
-                flavor_text: rowbase::text(row, 26)?,
-            };
-
+            let tpl = bag::read_template(row, 11)?;
             let is_discovered = !is_advanced || learned.iter().any(|r| r == &id);
             let discovery_hint = if is_discovered {
                 None
@@ -656,7 +630,7 @@ fn singular_family(name: &str) -> String {
     if let Some(stem) = trimmed.strip_suffix("ies") {
         format!("{stem}y")
     } else if trimmed.ends_with('s') && !trimmed.ends_with("ss") {
-        trimmed[..trimmed.len() - 1].to_string()
+        trimmed.strip_suffix('s').unwrap_or(trimmed).to_string()
     } else {
         trimmed.to_string()
     }

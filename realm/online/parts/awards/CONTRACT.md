@@ -1,51 +1,85 @@
-# Awards part
+# Awards
 
-`onlineawards` handles 16 routes covering quests, achievements, titles, the token shop, admin
-token grants, leaderboards and weekly crown collectors.
+`onlineawards` handles 16 routes. All changes use the caller's transaction and the worker's player lock.
+A refused purchase rolls back its debit, purchase row and effects. Messages leave only after commit.
 
-## Routes and state transitions
+## Quests
 
-- **Quests** (`GET /api/v1/quests`, `POST /api/v1/quests/bonus`, `POST /api/v1/quests/:id/claim`,
-  `POST /api/v1/quests/:id/reroll`): lazy daily (UTC midnight) and weekly (UTC Monday midnight)
-  resets expire prior open quests and assign new quests using the request RNG stream in the
-  original's Fisher-Yates + category-spread order. Duplicate claims and rerolls serialize under
-  the player lock and atomic SQL guards. `POST /api/v1/quests/bonus` persists newly initialized
-  `player_quest_state` rows even on refusal (`save_refusal = created`), matching the original.
-- **Achievements and titles** (`GET /api/v1/achievements`, `GET /api/v1/achievements/unclaimed-count`,
-  `POST /api/v1/achievements/:id/claim`, `GET /api/v1/achievements/title`,
-  `PUT /api/v1/achievements/title`): resolves all 55 metrics via `onlineprogress::resolve_all_values`
-  and `badges` rules, hides secret titles/descriptions until unlocked, omits undefined optional
-  fields, awards attribute points, turn bank refunds (`onlineturns::change`) or legendary family
-  reward items, and validates title ownership before updating `players.active_title`.
-- **Token shop and admin tokens** (`GET /api/v1/shop`, `POST /api/v1/shop/purchase/:itemId`,
-  `POST /api/v1/admin/tokens/grant`): enforces token balance, weekly/lifetime limits, buff
-  stacking, 12-hour XP efficiency window, recovery/expedition/encumbrance (`onlinebag`) locks,
-  guild leader/officer role for contract rerolls (with `guildworks::reroll`), and prestige title
-  notifications (`onlineprogress::emit`). Buff purchases include `stateUpdates.buffs`. Admin token
-  grants upsert `player_quest_state` and record an `admin_action` audit row.
-- **Rankings and crowns** (`GET /api/v1/leaderboard/categories`, `/public-summary`, `/crowns`,
-  `/:category`): serves all 28 categories directly from SQL in `score DESC, id COLLATE "C" DESC`
-  tie-break order (matching Redis `ZREVRANGE`), computes `around_me` windows, strips `playerId`
-  and `isAdmin` from public `entries` while keeping them on `myRank`, aggregates lifetime crowns
-  with `total > gold > silver > bronze > username ASC` tie-breaking, and sets matching
-  `Cache-Control` headers.
+- `GET /quests` uses a read-only snapshot for a current board. A missing state or overdue reset starts
+  the action again under the player lock. UTC midnight expires open dailies and resets the bonus and
+  reroll allowance. Monday also replaces the weekly quest. Skipping several days issues one batch.
+  Daily assignments use rising millisecond timestamps in reverse display order. A new weekly
+  in the same reset has the earliest time. The batch fits before the next UTC midnight. Reads use descending time and bytewise ID.
+- `quests::open` selects the three dailies from the player's unlocks. Its level input is limited to
+  1 through 100, preserving the reward bracket. Only the shuffle, prizes and optional prefix consume
+  draws on an ordinary day. A weekly reset then draws one template and its prize.
+- `POST /quests/:id/reroll` requires an active quest, excludes the current period's keys of its
+  cadence, then checks the once-a-day allowance. The new row retains the old expiry. An online
+  board can have extra rows. Single draws use the kernel's terms reproduced for these partial boards.
+- `POST /quests/:id/claim` pays a completed quest once. `POST /quests/bonus` checks prior payment,
+  presence of dailies and whether all are claimed, in that order. A new state row survives even
+  a refusal. The reward is five plus half the character level rounded down.
 
-## Known differences and dependencies
+## Achievements, titles and tokens
 
-- Weekly leaderboard deltas (`?period=weekly`) return empty when no weekly baseline snapshot is
-  present, matching the original's unseeded weekly state.
-- `replay questing` and `replay tavern` depend on routes owned by `battle`, `world`, `goods`,
-  `people` and `office` that are not yet implemented; `replay shop` vex steps belong to `goods`,
-  and `replay overview` zone/event/bestiary steps belong to `world` and `rounds`.
+- The achievements list and unclaimed count use the badge catalog and the 55 metrics from
+  `onlineprogress`. Secret details stay hidden until unlocked. A claim must identify a known,
+  unlocked and unclaimed badge. Its claim marker, points, turns and legendary item are atomic.
+  A nonempty title must be an unlocked badge with a title reward. An empty string and null
+  are stored and returned distinctly. A clear with no player fails with HTTP 500.
+- The shop checks the enabled item, balance, weekly and lifetime limits, and active buffs before
+  applying an effect. Travel checks recovery, expedition and bag load. Rerolling a guild contract
+  requires the locked guild and an officer or leader. Prestige purchases use achievement notifications.
+- The app checks the administrator's role. A grant increments the token balance and writes an audit
+  entry in the same transaction.
+
+## Rankings and weekly crowns
+
+- All 28 categories share their score definitions between display and snapshots. Category ranks
+  sort by score then bytewise ID, both descending. Collectors exclude bots and sort by total,
+  gold, silver and bronze descending, then username and player ID in ascending byte order.
+  Byte order can differ from locale order for mixed case or accents.
+- SQL ranks the requested board, counts it and selects at most 25 entries plus the viewer if
+  outside that page. Centered pages use the same bounds as the pure rule. Only the viewer's
+  own category rank contains the private ID and administrator flag. The public summary shows
+  up to three collectors and the permanent leaders for weekly XP, kills, PvP rating and casino profit.
+  Requests read current SQL data with no process cache and can be fresher than Redis. Refresh
+  timestamps use the request clock. An empty summary has a null timestamp.
+- Install `rattle.week_jobs` and `rattle.week_scores` from `trial/receipts.sql`. Once per minute
+  submit `weekly_tick(now_ms)` to the board. On success submit the actions from `weekly_pieces(&done)`
+  one at a time, continuing past failures. Deliver their live messages after commit. The trial drives
+  this sequence. Production scheduling belongs to the host.
+- Only ticks in the first two minutes of Monday UTC can register work. The first registration
+  fixes the permanent and active seasonal realms and all categories, including empty ones.
+  Later ticks in the same week can resume uncompleted pieces after a rollback or restart.
+  One advisory slot serializes writers. Each piece saves its current scores, crowns, badge
+  changes and completion count in one transaction. A completed piece keeps its original snapshot.
+  Each successful piece also deletes up to 20,000 scores older than the preceding Monday.
+- Weekly ranks require a matching baseline and a positive gain. Character and skill level boards
+  compare XP. The job scans the first 500 gains before removing bots and awards at most five
+  crowns at competition ranks one through three. Ties share the rank. Guilds receive no crowns.
+  The job locks tentative winners and requests a retry if a new winner appears while locking.
+  Only inserted crowns trigger group badge checks. The final piece writes a single world message
+  when the week earned any crowns. A lost COMMIT reply uses the ordinary receipt protocol.
 
 ## Checks
 
-- Unit tests (`onlineawards_test`) verify routing for all 16 endpoints and rejection of unknown
-  categories.
-- Replay suites: `quests` (38/38 equal), `shop` (32/32 token-shop steps equal), `overview`
-  (9/9 leaderboard steps equal), plus edge cases in `baglimits` (5/5 shop limit steps equal),
-  `catalog` (2/2 achievement claim steps equal), and `admin` (`admin-tokens-grant` equal).
-- Real PostgreSQL 16 trial (`realm/online/trial/awards.py`): concurrent duplicate quest/bonus/
-  achievement claims and rerolls, midnight and Monday rollovers, multi-player token conservation,
-  all 28 rankings with ties and crown collectors, and lost COMMIT (before, after, gone) on a
-  prestige shop purchase.
+The pure rules specify the exact bonus and centered page start. SQL, HTTP, recovery and clock
+dispatch lie outside those proofs. Unit tests exercise routes, clock boundaries, page limits and
+the minimum and maximum rewards generated at each level bracket.
+
+- `trial/awards.py` covers progress, concurrent claims and resets, balances, titles, seasonal ties,
+  duplicate jobs and three lost COMMIT cases on purchases.
+- `trial/awards_review.py` checks transfer size, tied collectors, partial failure, late recovery with
+  a lost COMMIT reply, two processes, cleanup and closed admission.
+- `trial/awards_scale.py` checks 28 scores, private and centered ranks, summary and weekly jobs
+  on 20,000 characters.
+
+## Replay boundaries
+
+- The reference clock gives every newly generated quest the same timestamp. The three daily
+  assignments use successive milliseconds so their times differ from the frozen clock.
+- In `questing`, two exploration responses assign the loot templates and quantities to
+  different new item IDs. In `tavern`, personal badge events arrive before the earlier
+  zone discovery chat while the app resolves membership. These differences concern
+  inventory assignment and message delivery outside this part.

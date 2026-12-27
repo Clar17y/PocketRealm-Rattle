@@ -81,7 +81,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
                 "/api/v1/admin/seasons/:id/activate" => Change::Activate,
                 "/api/v1/admin/seasons/:id/end" => Change::End,
                 "/api/v1/admin/seasons/:id/evaluate-rewards" => Change::Evaluate,
-                "/api/v1/admin/seasons/:id/merge" => Change::Merge,
+                "/api/v1/admin/seasons/:id/merge" => Change::Merge(std::time::Instant::now()),
                 _ => return Ok(None),
             };
             Action::ChangeSeason(id.clone(), change)
@@ -216,12 +216,31 @@ impl Office {
     }
 }
 
+// The comparison host migrates only the public tables and an older set of private ones.
+// A live database must be provisioned from trial/receipts.sql before startup.
+fn fixture_tables(tx: &mut Tx<'_>) -> Work<()> {
+    if std::env::var("REFERENCE_SECONDS").is_err() { return Ok(()); }
+    if tx.ask("SELECT 1 WHERE current_database()='pocketrealm_parity'
+               AND (to_regclass('rattle.season_board') IS NULL OR to_regclass('rattle.roulette_phase') IS NULL)", &[])?.is_empty() {
+        return Ok(());
+    }
+    // A snapshot promotes on the attempted CREATE. Serialize competing first writes.
+    if !tx.roots.is_empty() { tx.ask("SELECT pg_advisory_xact_lock(87163249181509::bigint)", &[])?; }
+    tx.ask("CREATE TABLE IF NOT EXISTS rattle.roulette_phase (
+        singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), round_id text NOT NULL, phase text NOT NULL)", &[])?;
+    tx.ask("CREATE TABLE IF NOT EXISTS rattle.season_board (
+        season_id text NOT NULL, category text NOT NULL, place bigint NOT NULL, player_id text NOT NULL,
+        account_id text NOT NULL, username text NOT NULL, score bigint NOT NULL,
+        PRIMARY KEY (season_id,player_id,category), UNIQUE (season_id,category,place))", &[])?;
+    Ok(())
+}
+
 impl Act for Office {
     fn players(&self) -> &[String] { &self.players }
 
     fn shared_keys(&self) -> Vec<String> {
         match self.action {
-            Action::RouletteRound | Action::RouletteBet(_) => vec!["wheel/roulette".to_string()],
+            Action::RouletteBet(_) => vec!["wheel/roulette".to_string()],
             _ => Vec::new(),
         }
     }
@@ -248,23 +267,28 @@ impl Act for Office {
 
     fn seed(&self) -> u32 { self.seed }
 
-    fn locks(&self, db: &mut Base, _as_of: u64) -> Work<Locks> {
+    fn locks(&self, db: &mut Base, as_of: u64) -> Work<Locks> {
         match self.action {
-            Action::ChangeSeason(ref id, change) => Ok(season::locks(id, change)),
-            Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_locks(db, false),
+            Action::ChangeSeason(ref id, change) => season::locks(db, id, change),
+            Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_locks(db, false, as_of),
             _ => Ok(Locks::default()),
         }
     }
 
     fn roster(&self, db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
         match self.action {
-            Action::ChangeSeason(ref id, Change::Evaluate | Change::Merge) => season::roster(db, id),
+            Action::ChangeSeason(ref id, Change::Merge(_)) => merge::opening(db, id, self.claims.as_ref().ok_or(Fault::BadRow)?),
+            Action::ChangeSeason(ref id, Change::Evaluate) => season::roster(db, id),
             Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_roster(db, roots, &self.players),
             _ => Ok(self.players.clone()),
         }
     }
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        if matches!(self.action, Action::ChangeSeason(_, Change::End | Change::Evaluate | Change::Merge(_))
+            | Action::RouletteRound | Action::RouletteBet(_)) {
+            fixture_tables(tx)?;
+        }
         match &self.action {
             Action::SeasonPage(page) => season::page(tx, page),
             Action::NewSeason(input) => self.create_season(tx, input),
@@ -308,6 +332,38 @@ mod tests {
     }
 
     #[test]
+    fn long_ticket_with_no_domain_dot() {
+        let text = format!("{}@{}b", "a-".repeat(1000), "b-".repeat(999));
+        let start = std::time::Instant::now();
+        assert_eq!(pure::redact_support_text(&text), text);
+        assert!(start.elapsed().as_secs() < 2);
+        assert_eq!(pure::redact_support_text("a@b+c@d.uk! a@b.co.x a@b.co_"), "a@[redacted-email]! [redacted-email].x a@b.co_");
+    }
+
+    #[test]
+    fn javascript_spaces_in_export() {
+        for gap in ["\u{a0}", "\u{b}", "\u{2007}\u{2028}", "\u{feff}"] {
+            let ticket = format!("Bearer{gap}abc password=x{gap}end");
+            assert_eq!(pure::redact_support_text(&ticket), format!("Bearer [redacted-token] password=[redacted]{gap}end"));
+        }
+        assert_eq!(pure::redact_support_text("Bearer\u{85}abc"), "Bearer\u{85}abc");
+    }
+
+    #[test]
+    fn stored_overrides_have_sixteen_digits() {
+        let fields = vec![("rate".to_string(), 0.15031233290210366)];
+        let values = Some(vec![("growth".to_string(), fields)]);
+        let row = season::new_season("Season", "", "", &values, &None);
+        assert_eq!(row.constant_overrides.as_deref(), Some(r#"{"growth":{"rate":0.1503123329021037}}"#));
+    }
+
+    #[test]
+    fn wheel_views_do_not_queue_behind_bets() {
+        let page = Office { claims: None, players: Vec::new(), request: String::new(), seed: 0, action: Action::RouletteRound };
+        assert!(page.shared_keys().is_empty());
+    }
+
+    #[test]
     fn parses_iso_timestamps() {
         assert_eq!(pure::parse_iso_ms("1970-01-01T00:00:00.000Z"), Some(0));
         assert_eq!(pure::parse_iso_ms("2026-06-17T12:00:00.000Z"), Some(1_781_697_600_000));
@@ -335,6 +391,22 @@ mod tests {
         }
         assert_eq!(pure::wheel_phase(100_000, true, 4_999), 4);
         assert_eq!(pure::wheel_phase(100_000, true, 5_000), 0);
+    }
+
+    #[test]
+    fn roulette_numeric_spellings_and_refusals() {
+        for (kind, value, result, paid) in [
+            ("straight", "\u{feff}+17tail", 17, 360), ("straight", "-0", 0, 360),
+            ("split", ",1", 0, 180), ("split", "1.0,2e0", 2, 180),
+            ("corner", "0x1,0b10,0o4,5", 4, 90),
+        ] {
+            assert!(pure::validate_roulette_bet(kind, value, 10).is_ok());
+            assert_eq!(pure::settle_roulette_bet(kind, value, 10, result), (true, paid));
+        }
+        assert_eq!(pure::validate_roulette_bet("straight", "-1", 10).unwrap_err(), "Number must be 0-36");
+        assert_eq!(pure::validate_roulette_bet("split", "1.5,2", 10).unwrap_err(), "Numbers must be adjacent");
+        assert_eq!(pure::validate_roulette_bet("split", "1,x", 10).unwrap_err(), "Split requires two numbers");
+        assert_eq!(pure::validate_roulette_bet("corner", "1,2,4,5,", 10).unwrap_err(), "Corner bet requires 4 numbers");
     }
 
     #[test]

@@ -12,8 +12,8 @@ fn projected(stored: u32, cap: u32) -> u32
 
 #[total]
 pub fn hp(vitality: u32, gear: u32, stored: u32, age: u64, down: bool) -> Option<resources::Pool> {
-    if vitality > 160 || gear > 137 { return None; }
-    let cap = outfit::expanded_health(vitality, gear);
+    if vitality > 160 || gear > 65535 { return None; }
+    let cap = 100 + 5 * vitality + gear;
     let value = projected(stored, cap);
     Some(resources::read_at_level(0, vitality, gear, value, elapsed(age), if down { 1 } else { 0 }))
 }

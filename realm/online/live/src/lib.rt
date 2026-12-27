@@ -89,6 +89,7 @@ struct Context {
     effects: Vec<Effect>,
     key: Vec<u8>,
     presence: Option<u64>,
+    online_changed: bool,
     pins: Vec<(String, Json)>,
     /// Who has signed in during this step.
     joined: Option<String>,
@@ -146,7 +147,7 @@ impl Hub {
         Self {
             sessions: Vec::new(), limit,
             ctx: Context {
-                time: Time { elapsed: 0, unix: 0 }, effects: Vec::new(), key, presence: None, pins: Vec::new(),
+                time: Time { elapsed: 0, unix: 0 }, effects: Vec::new(), key, presence: None, online_changed: true, pins: Vec::new(),
                 joined: None, said: BTreeMap::new(), begun: 0,
             },
         }
@@ -192,11 +193,24 @@ impl Hub {
         }
     }
 
-    /// The players in the room of a zone or a guild. The application has to ask only about them.
-    pub fn players(&self, room: &str) -> Vec<String> {
+    /// Refresh the friends list immediately, independently of the delayed chat counts.
+    pub fn take_online(&mut self) -> Option<Vec<String>> {
+        if !self.ctx.online_changed { return None; }
+        self.ctx.online_changed = false;
+        Some(self.listeners(None))
+    }
+
+    /// Only zone and guild deliveries need the application to check membership.
+    pub fn players(&self, room: &str) -> Vec<String> { self.listeners(Some(room)) }
+
+    fn listeners(&self, room: Option<&str>) -> Vec<String> {
         let mut players = Vec::new();
         for session in &self.sessions {
-            if let Some(player) = session.rooms.listener(room) { players.push(player.to_string()); }
+            let player = match room {
+                Some(name) => session.rooms.listener(name),
+                None => session.rooms.actor.as_ref().map(|actor| actor.player.as_str()),
+            };
+            if let Some(id) = player { players.push(id.to_string()); }
         }
         players.sort_unstable();
         players.dedup();
@@ -274,7 +288,10 @@ impl Hub {
                 }
             }
         }
-        if let Some(player) = self.ctx.joined.take() { self.crowd(&player); }
+        if let Some(player) = self.ctx.joined.take() {
+            self.ctx.online_changed = true;
+            self.crowd(&player);
+        }
         for session in &mut self.sessions { session.flush(&mut self.ctx); }
         self.sessions.retain(|s| !s.done);
         std::mem::take(&mut self.ctx.effects)
