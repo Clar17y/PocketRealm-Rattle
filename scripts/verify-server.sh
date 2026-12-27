@@ -23,7 +23,8 @@ discard() {
     done
 }
 cleanup() {
-    if [[ -n $container ]]; then docker rm -v "$container" >/dev/null; fi
+    # It may not exist yet, and Docker may have ended.
+    if [[ -n $container ]]; then docker rm -v "$container" >/dev/null || true; fi
     if [[ -n $temporary ]]; then discard "$temporary"; fi
 }
 record() { python3 -B "$server/record.py" "$@"; }
@@ -129,7 +130,9 @@ check_programs() {
 prepare_trials() {
     [[ -z $postgres ]] || return 0
     mkdir "$box/postgres"
-    container=$(docker create --pull=never --network none "$image")
+    # With a name of its own, cleanup finds the container even if Ctrl+C comes before the reply.
+    container=$(mktemp -u pocketrealm-verify-XXXXXXXX)
+    docker create --pull=never --network none --name "$container" "$image" >/dev/null
     docker export "$container" | tar --no-same-owner -xf - -C "$box/postgres" --exclude=dev
     docker rm -v "$container" >/dev/null
     container=

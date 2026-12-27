@@ -68,8 +68,16 @@ class Script(unittest.TestCase):
         (self.box / "work.old").mkdir()
         self.run_script("out=$1\nSERVER_WORK=$1/work.old workplace\ncleanup")
         self.assertEqual(names(self.box / "work.old"), [self.work.name])
-        self.run_script('out=$1\nworkplace\ntouch "$box/file"\ncleanup')
+        # Even if Docker has ended.
+        self.run_script('out=$1\nworkplace\ntouch "$box/file"\ncontainer=one\ndocker() { return 1; }\ncleanup')
         self.assertEqual(names(self.box), ["work.old"])
+
+    def test_a_container_is_removed_even_if_docker_did_not_answer(self):
+        self.run_script("""docker() { echo "$*" >> "$box/calls"; [[ $1 != create ]]; }
+                           trap cleanup EXIT
+                           image=known prepare_trials""", code=1)
+        create, remove = (self.box / "calls").read_text().splitlines()
+        self.assertEqual(create, f"create --pull=never --network none --name {remove.removeprefix('rm -v ')} known")
 
     @unittest.skipIf(os.name == "nt", "needs links")
     def test_nothing_behind_a_link_is_changed(self):
