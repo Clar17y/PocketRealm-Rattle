@@ -3,9 +3,12 @@
 //! Monday snapshots and the preceding week's crowns. One transaction per realm and category.
 use super::*;
 use onlineworks::{Locks, Root};
+use std::io::{self, Write};
 
 const WEEK: i64 = 604_800_000;
 const SLOT: i64 = 73_829_106;
+/// The board key of all ranking work that isn't for a visitor: weekly pieces, season end, evaluation and merge.
+pub const WORK: &str = "awards/work";
 
 // Select only the requested source, even after the driver switches to a generic plan.
 // Display and snapshot share the same definition. A weekly level gain measures XP.
@@ -57,7 +60,7 @@ const ADMIT: &str = "INSERT INTO rattle.week_jobs(monday,realm,category)
     SELECT $1::bigint,realm,category
     FROM (SELECT 'permanent' AS realm UNION ALL SELECT id FROM seasons WHERE status='active') realms
     CROSS JOIN unnest($2::text[]) AS categories(category)
-    WHERE NOT EXISTS (SELECT 1 FROM rattle.week_jobs WHERE monday=$1::bigint OR (monday<$1::bigint AND earned IS NULL))
+    WHERE NOT EXISTS (SELECT 1 FROM rattle.week_jobs WHERE monday=$1::bigint)
     ORDER BY realm COLLATE \"C\",category COLLATE \"C\"";
 
 const PENDING: &str = "SELECT monday,realm,category FROM rattle.week_jobs WHERE job=$1::bigint AND earned IS NULL";
@@ -121,13 +124,11 @@ impl Act for Monday {
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let mut done = empty();
         if i64::try_from(::quests::week(tx.now)).ok() != Some(self.start) { return Ok(done); }
+        self.close(tx)?;
         let categories = leaderboard::categories();
         tx.ask(ADMIT, &[&self.start,&categories])?;
-        let oldest = tx.ask("SELECT coalesce(min(monday),$1::bigint) FROM rattle.week_jobs
-            WHERE monday<=$1::bigint AND earned IS NULL", &[&self.start])?;
-        let monday = rowbase::big(oldest.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
-        let keep = monday.saturating_sub(WEEK);
-        tx.ask("DELETE FROM rattle.week_jobs WHERE monday<$1::bigint AND earned IS NOT NULL", &[&keep])?;
+        let keep = self.start.saturating_sub(WEEK);
+        tx.ask("DELETE FROM rattle.week_jobs WHERE monday<$1::bigint", &[&keep])?;
         // Drain a full batch again next tick. Only an exhausted sweep waits an hour.
         let now = now_ms(tx)?;
         if tx.ask("SELECT 1 FROM rattle.cooldowns WHERE subject='awards:sweep' AND until_ms>$1::bigint", &[&now])?.is_empty() {
@@ -139,14 +140,32 @@ impl Act for Monday {
             }
         }
         let rows = tx.ask("SELECT job FROM rattle.week_jobs WHERE monday=$1::bigint AND earned IS NULL ORDER BY job",
-                          &[&monday])?;
-        for row in &rows {
-            let job = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?;
+                          &[&self.start])?;
+        for job in numbers(&rows)? {
             done.body.push_str(&job.to_string());
             done.body.push(' ');
         }
         Ok(done)
     }
+}
+
+impl Monday {
+    // What an older week has not finished by now has failed. Without an open piece that week announces nothing.
+    fn close(&self, tx: &mut Tx<'_>) -> Work<()> {
+        let failed = tx.ask("UPDATE rattle.week_jobs SET earned=0 WHERE monday<$1::bigint AND earned IS NULL RETURNING job",
+                            &[&self.start])?;
+        let failed = numbers(&failed)?;
+        if failed.is_empty() { return Ok(()); }
+        tx.after_commit(move || for job in failed {
+            let _ = writeln!(io::stderr(), "background weekly-piece/{job} 500 closed");
+        })
+    }
+}
+
+fn numbers(rows: &rowbase::Rows) -> Work<Vec<i64>> {
+    let mut jobs = Vec::new();
+    for row in rows { jobs.push(rowbase::big(row, 0)?.ok_or(Fault::BadRow)?); }
+    Ok(jobs)
 }
 
 struct Task {
@@ -170,7 +189,7 @@ impl Act for Piece {
     fn players(&self) -> &[String] { &[] }
     fn mode(&self) -> Mode { Mode::Write }
     fn seed(&self) -> u32 { 0 }
-    fn shared_keys(&self) -> Vec<String> { vec!["awards/weekly".to_string(), leaderboard::KEY.to_string()] }
+    fn shared_keys(&self) -> Vec<String> { vec!["awards/weekly".to_string(), WORK.to_string()] }
     fn locks(&self, _db: &mut Base, _now: u64) -> Work<Locks> {
         Ok(Locks { roots: vec![Root::Slot(SLOT)], due: true })
     }
@@ -199,8 +218,10 @@ impl Act for Piece {
         let pending = tx.ask(PENDING, &[&self.job])?;
         let Some(row) = pending.get(0) else { return Ok(done) };
         let t = task(row)?;
-        if i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)? < t.monday { return Ok(done); }
+        // Planned before midnight, but the next week has begun. Its tick closes this piece.
+        if i64::try_from(::quests::week(tx.now)).ok() != Some(t.monday) { return Ok(done); }
         let count = t.save(tx)?;
+        if count > 0 { tx.after_commit(forget)?; }
         tx.ask("UPDATE rattle.week_jobs SET earned=$2::int WHERE job=$1::bigint", &[&self.job,&count])?;
         let totals = tx.ask("SELECT sum(earned) FROM rattle.week_jobs WHERE monday=$1::bigint
             HAVING count(*)=count(earned) AND sum(earned)>0", &[&t.monday])?;

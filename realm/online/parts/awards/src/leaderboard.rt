@@ -7,14 +7,26 @@
 use super::*;
 use json::object;
 use onlineprogress::crown_group;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
 
 const CACHE_PUBLIC_LONG: &str = "public, max-age=3600";
 const CACHE_PUBLIC_MEDIUM: &str = "public, max-age=900";
 const CACHE_PRIVATE_SHORT: &str = "private, max-age=60";
+/// All calculations for visitors. One worker does them.
 pub(super) const KEY: &str = "awards/rankings";
 const PAGE_SIZE: usize = 25;
 const PUBLIC_SUMMARY_LIMIT: usize = 3;
+/// Questions of one player for the own place that may wait. Each costs as much as a page and helps nobody else.
+const SEATS: usize = 4;
+
+/// What somebody asks for, without who asks. Equal boards have equal public pages.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Board {
+    Summary,
+    Crowns,
+    Category { category: String, period: String, season: Option<String> },
+}
 
 struct BoardRow {
     rank: usize,
@@ -340,86 +352,182 @@ fn weekly_leaders(tx: &mut Tx<'_>) -> Work<Vec<Json>> {
     Ok(leaders)
 }
 
-impl Awards {
-    pub(super) fn leaderboard_categories(&self) -> Done {
-        let groups: Vec<Json> = GROUPS.iter().map(|&(name, cats)| {
-            let categories: Vec<Json> = cats.iter().map(|&(slug, label)| object! { "slug": slug, "label": label }).collect();
-            object! { "name": name, "categories": categories }
-        }).collect();
-        self.cached(&object! { "groups": groups }, CACHE_PUBLIC_LONG)
+pub(super) fn groups() -> Done {
+    let groups: Vec<Json> = GROUPS.iter().map(|&(name, cats)| {
+        let categories: Vec<Json> = cats.iter().map(|&(slug, label)| object! { "slug": slug, "label": label }).collect();
+        object! { "name": name, "categories": categories }
+    }).collect();
+    cached(&object! { "groups": groups }, CACHE_PUBLIC_LONG)
+}
+
+fn cached(value: &Json, cache_control: &str) -> Done {
+    let mut done = json(200, value);
+    done.headers.push(("cache-control".to_string(), cache_control.to_string()));
+    done
+}
+
+fn summary(tx: &mut Tx<'_>) -> Work<Json> {
+    let collectors = query_crowns(tx, None, false, PUBLIC_SUMMARY_LIMIT)?;
+    let crown_collectors: Vec<Json> = collectors.iter().map(format_collector).collect();
+    let leaders = weekly_leaders(tx)?;
+    let refreshed = if crown_collectors.is_empty() && leaders.is_empty() { None } else { Some(date(now_ms(tx)?)?) };
+    Ok(object! { "crownCollectors": crown_collectors, "weeklyLeaders": leaders, "lastRefreshedAt": refreshed })
+}
+
+fn crowns_page(tx: &mut Tx<'_>, viewer: Option<&str>, around: bool, size: usize) -> Work<Json> {
+    let collectors = query_crowns(tx, viewer, around, size)?;
+    let total = collectors.first().map_or(0, |c| c.total);
+    let mine = collectors.iter().find(|c| Some(c.player_id.as_str()) == viewer);
+    let start = window_start(total, mine.map(|c| c.rank.saturating_sub(1)), around, size);
+    let entries: Vec<Json> = collectors.iter().filter(|c| c.rank > start && c.rank <= start.saturating_add(size))
+        .map(format_collector).collect();
+    Ok(object! {
+        "entries": entries,
+        "myRank": mine.map(format_collector),
+        "totalPlayers": total as f64,
+        "lastRefreshedAt": date(now_ms(tx)?)?
+    })
+}
+
+// Anybody can invent a season. Without characters and guilds it costs no calculation and never stays.
+fn inhabited(tx: &mut Tx<'_>, season: &str) -> Work<bool> {
+    let found = tx.ask("SELECT 1 WHERE EXISTS(SELECT 1 FROM players WHERE season_id=$1::text)
+        OR EXISTS(SELECT 1 FROM guilds WHERE season_id=$1::text)", &[&season])?;
+    Ok(!found.is_empty())
+}
+
+fn category_page(tx: &mut Tx<'_>, category: &str, period: &str, season: Option<&str>,
+                 viewer: Option<&str>, around: bool, size: usize) -> Work<(Json, bool)> {
+    let refreshed = date(now_ms(tx)?)?;
+    let week = if period != "weekly" { None } else { Some(i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?) };
+    let stays = season.map_or(Ok(true), |id| inhabited(tx, id))?;
+    let page = if stays { load_category_rows(tx, category, season, week, viewer, around, size)? } else { Vec::new() };
+    let total = page.first().map_or(0, |r| r.total);
+    let mine = page.iter().find(|r| Some(r.id.as_str()) == viewer);
+    let start = window_start(total, mine.map(|r| r.rank.saturating_sub(1)), around, size);
+    let ids = page.iter().map(|r| r.id.clone()).collect();
+    let crowns = load_category_crowns(tx, category, &ids)?;
+    let entries: Vec<Json> = page.iter().filter(|r| r.rank > start && r.rank <= start.saturating_add(size))
+        .map(|r| format_board_entry(r, crowns.get(&r.id).copied(), false)).collect();
+    Ok((object! {
+        "category": category,
+        "period": period,
+        "entries": entries,
+        "myRank": mine.map(|r| format_board_entry(r, crowns.get(&r.id).copied(), true)),
+        "totalPlayers": total as f64,
+        "lastRefreshedAt": refreshed
+    }, stays))
+}
+
+impl Board {
+    /// The page, and whether it may stay. Without a viewer it is the same for everybody.
+    fn calculate(&self, tx: &mut Tx<'_>, viewer: Option<&str>, around: bool, size: usize) -> Work<(Json, bool)> {
+        match self {
+            Board::Summary => Ok((summary(tx)?, true)),
+            Board::Crowns => Ok((crowns_page(tx, viewer, around, size)?, true)),
+            Board::Category { category, period, season } =>
+                category_page(tx, category, period, season.as_deref(), viewer, around, size),
+        }
     }
+}
 
-    pub(super) fn leaderboard_summary(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        let collectors = query_crowns(tx, None, false, PUBLIC_SUMMARY_LIMIT)?;
-        let crown_collectors: Vec<Json> = collectors.iter().map(format_collector).collect();
-        let leaders = weekly_leaders(tx)?;
-        let refreshed = if crown_collectors.is_empty() && leaders.is_empty() { None } else { Some(date(now_ms(tx)?)?) };
-        let body = object! {
-            "crownCollectors": crown_collectors,
-            "weeklyLeaders": leaders,
-            "lastRefreshedAt": refreshed
-        };
-        Ok(self.cached(&body, CACHE_PUBLIC_MEDIUM))
+static SEATED: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
+
+struct Seat(String);
+
+impl Seat {
+    fn take(player: &str) -> Option<Self> {
+        let mut seated = SEATED.lock().unwrap_or_else(|e| e.into_inner());
+        let count = seated.entry(player.to_string()).or_default();
+        if *count >= SEATS { return None; }
+        *count = count.saturating_add(1);
+        Some(Self(player.to_string()))
     }
+}
 
-    pub(super) fn leaderboard_crowns(&self, tx: &mut Tx<'_>, around_me: bool, limit: Option<usize>) -> Work<Done> {
-        let page_size = limit.unwrap_or(PAGE_SIZE).clamp(1, PAGE_SIZE);
-        let viewer = self.viewer_id.as_deref();
-        let collectors = query_crowns(tx, viewer, around_me, page_size)?;
-        let total = collectors.first().map_or(0, |c| c.total);
-        let mine = collectors.iter().find(|c| Some(c.player_id.as_str()) == viewer);
-        let start = window_start(total, mine.map(|c| c.rank.saturating_sub(1)), around_me, page_size);
-        let entries: Vec<Json> = collectors.iter().filter(|c| c.rank > start && c.rank <= start.saturating_add(page_size))
-            .map(format_collector).collect();
-        let my_rank = mine.map(format_collector);
-        let body = object! {
-            "entries": entries,
-            "myRank": my_rank,
-            "totalPlayers": total as f64,
-            "lastRefreshedAt": date(now_ms(tx)?)?
-        };
-        Ok(self.cached(&body, CACHE_PRIVATE_SHORT))
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let mut seated = SEATED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = seated.get_mut(&self.0) {
+            *count = count.saturating_sub(1);
+            if *count == 0 { seated.remove(&self.0); }
+        }
     }
+}
 
-    pub(super) fn leaderboard_category(
-        &self,
-        tx: &mut Tx<'_>,
-        category: &str,
-        around_me: bool,
-        period: &str,
-        query_season: Option<&str>,
-    ) -> Work<Done> {
-        let refreshed = date(now_ms(tx)?)?;
-        let season_id = match query_season {
-            Some("permanent") => None,
-            Some(s) => Some(s),
-            None => self.viewer_season.as_deref(),
+struct Ranking {
+    board: Board,
+    viewer: Option<String>,
+    around: bool,
+    size: usize,
+    // Found on arrival. It is the whole answer, so this question asks no statement and waits for nobody.
+    page: Option<Arc<Json>>,
+    _seat: Option<Seat>,
+}
+
+/// The question for a board behind a checked request, or None if it is something else.
+pub(super) fn question(route: &Route, input: &Input, claims: Option<&Claims>) -> Result<Option<Box<dyn Act + Send>>, Refusal> {
+    let (board, around, size) = match (route.path, input) {
+        ("/api/v1/leaderboard/public-summary", Input::Empty) => (Board::Summary, false, PUBLIC_SUMMARY_LIMIT),
+        ("/api/v1/leaderboard/crowns", Input::Crowns { around_me, limit }) => {
+            let size = limit.filter(|n| n.is_finite() && *n >= 1.0).map_or(PAGE_SIZE, |n| n.trunc() as usize);
+            (Board::Crowns, *around_me, size.min(PAGE_SIZE))
+        }
+        ("/api/v1/leaderboard/:category", Input::Ranking { category, around_me, period, season_id }) => {
+            let season = match season_id.as_deref() {
+                Some("permanent") => None,
+                Some(id) => Some(id),
+                None => claims.and_then(|c| c.season.as_deref()),
+            }.map(String::from);
+            (Board::Category { category: category.clone(), period: period.clone(), season }, *around_me, PAGE_SIZE)
+        }
+        _ => return Ok(None),
+    };
+    let viewer = claims.filter(|_| board != Board::Summary).map(|c| c.player.clone());
+    let seat = match &viewer {
+        Some(id) => Some(Seat::take(id).ok_or_else(|| api::refusal(503, "BUSY", "The server is busy"))?),
+        None => None,
+    };
+    let page = if viewer.is_none() { kept::find(&board) } else { None };
+    Ok(Some(Box::new(Ranking { around: around && viewer.is_some(), board, viewer, size, page, _seat: seat })))
+}
+
+fn field<'a>(value: &'a mut Json, name: &str) -> Option<&'a mut Json> {
+    let Json::Object(fields) = value else { return None };
+    fields.iter_mut().find(|(key, _)| key == name).map(|(_, field)| field)
+}
+
+impl Ranking {
+    // The page of everybody. A statement of its own puts the own place beside it.
+    fn top(&self, tx: &mut Tx<'_>) -> Work<Json> {
+        let page = match &self.page {
+            Some(page) => page.clone(),
+            None => kept::page(&self.board, || self.board.calculate(tx, None, false, PAGE_SIZE))?,
         };
+        let mut body = Json::clone(&page);
+        if let Some(Json::List(entries)) = field(&mut body, "entries") { entries.truncate(self.size); }
+        if self.viewer.is_some() {
+            let (mut own, _) = self.board.calculate(tx, self.viewer.as_deref(), false, 0)?;
+            if let (Some(place), Some(mine)) = (field(&mut body, "myRank"), field(&mut own, "myRank")) {
+                std::mem::swap(place, mine);
+            }
+        }
+        Ok(body)
+    }
+}
 
-        let viewer = self.viewer_id.as_deref();
-        let page = if period != "weekly" {
-            load_category_rows(tx, category, season_id, None, viewer, around_me, PAGE_SIZE)?
+impl Act for Ranking {
+    fn players(&self) -> &[String] { &[] }
+    fn shared_keys(&self) -> Vec<String> { if self.page.is_some() { Vec::new() } else { vec![KEY.to_string()] } }
+    fn mode(&self) -> Mode { if self.page.is_some() { Mode::One } else { Mode::Snapshot } }
+    fn seed(&self) -> u32 { 0 }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let body = if self.around {
+            self.board.calculate(tx, self.viewer.as_deref(), true, self.size)?.0
         } else {
-            let monday = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
-            load_category_rows(tx, category, season_id, Some(monday), viewer, around_me, PAGE_SIZE)?
+            self.top(tx)?
         };
-        let total = page.first().map_or(0, |r| r.total);
-        let mine = page.iter().find(|r| Some(r.id.as_str()) == viewer);
-        let start = window_start(total, mine.map(|r| r.rank.saturating_sub(1)), around_me, PAGE_SIZE);
-        let ids = page.iter().map(|r| r.id.clone()).collect();
-        let crowns = load_category_crowns(tx, category, &ids)?;
-        let entries: Vec<Json> = page.iter().filter(|r| r.rank > start && r.rank <= start.saturating_add(PAGE_SIZE))
-            .map(|r| format_board_entry(r, crowns.get(&r.id).copied(), false)).collect();
-        let my_rank = mine.map(|r| format_board_entry(r, crowns.get(&r.id).copied(), true));
-
-        let body = object! {
-            "category": category,
-            "period": period,
-            "entries": entries,
-            "myRank": my_rank,
-            "totalPlayers": total as f64,
-            "lastRefreshedAt": refreshed
-        };
-        Ok(self.cached(&body, CACHE_PRIVATE_SHORT))
+        Ok(cached(&body, if self.board == Board::Summary { CACHE_PUBLIC_MEDIUM } else { CACHE_PRIVATE_SHORT }))
     }
 }
