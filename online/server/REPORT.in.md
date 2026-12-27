@@ -228,7 +228,7 @@ run at a time, three by default. With `SERVER_WORK` naming an existing folder ou
 in its subfolder `pocketrealm-verify`, and another run repeats only what a change touches. One run at a time can use it.
 The script marks this subfolder with the file `made-by-verify-server` and refuses a link or files without that mark.
 Build dependencies are fetched before isolation. Programs run with private loopback and no host home. Each replay gets a fresh server,
-including draining and degraded. `sources` also tests the comparison and checks the generated files.
+including draining and degraded. `sources` also runs the tests of the comparison and of this check and looks at the generated files.
 Every run of a step has a numbered log in `ordered/server`, in a folder named after the inputs.
 The last step requires that the newest run of every step has passed, checks that all used the same
 inputs and writes the [records](results/baseline.json) and this report.

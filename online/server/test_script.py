@@ -178,16 +178,17 @@ class Script(unittest.TestCase):
     def test_the_sources_are_checked_without_a_build(self):
         self.run_script(self.SOURCES + "broken= step_sources")
         calls = (self.box / "calls").read_text().splitlines()
-        self.assertEqual(calls, ["-B -m unittest discover -s realm/online/compare",
+        self.assertEqual(calls, ["-B -m unittest discover -s online/server",
+                                 "-B -m unittest discover -s realm/online/compare",
                                  "-B -m unittest discover -s realm/online/tools",
                                  "-B realm/online/tools/private.py --check",
                                  "-B realm/online/tools/rows.py --check --schema /dev/stdin",
                                  "-B online/server/record.py sources"])
         self.assertEqual((self.box / "log").read_text(), "record\n")
-        for number, broken in enumerate(("online/compare", "online/tools", "private.py", "rows.py", "record.py"), 1):
+        for number, broken in enumerate(("-s online/server", "online/compare", "online/tools", "private.py", "rows.py", "record.py"), 1):
             with self.subTest(broken=broken):
                 (self.box / "calls").unlink()
-                self.run_script(self.SOURCES + f"broken={broken}\nstep_sources", code=1)
+                self.run_script(self.SOURCES + f"broken='{broken}'\nstep_sources", code=1)
                 self.assertEqual((self.box / "calls").read_text().splitlines(), calls[:number])
                 if broken != "record.py":
                     self.assertEqual((self.box / "log").read_text().splitlines(), ["says " + call for call in calls[:number]])
