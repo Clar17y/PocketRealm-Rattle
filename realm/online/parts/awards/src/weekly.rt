@@ -6,6 +6,8 @@ use onlineworks::{Locks, Root};
 
 const WEEK: i64 = 604_800_000;
 const SLOT: i64 = 73_829_106;
+/// The board key of all ranking work that isn't for a visitor: weekly pieces, season end, evaluation and merge.
+pub const WORK: &str = "awards/work";
 
 // Select only the requested source, even after the driver switches to a generic plan.
 // Display and snapshot share the same definition. A weekly level gain measures XP.
@@ -170,7 +172,7 @@ impl Act for Piece {
     fn players(&self) -> &[String] { &[] }
     fn mode(&self) -> Mode { Mode::Write }
     fn seed(&self) -> u32 { 0 }
-    fn shared_keys(&self) -> Vec<String> { vec!["awards/weekly".to_string(), leaderboard::KEY.to_string()] }
+    fn shared_keys(&self) -> Vec<String> { vec!["awards/weekly".to_string(), WORK.to_string()] }
     fn locks(&self, _db: &mut Base, _now: u64) -> Work<Locks> {
         Ok(Locks { roots: vec![Root::Slot(SLOT)], due: true })
     }
@@ -201,6 +203,7 @@ impl Act for Piece {
         let t = task(row)?;
         if i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)? < t.monday { return Ok(done); }
         let count = t.save(tx)?;
+        if count > 0 { tx.after_commit(forget)?; }
         tx.ask("UPDATE rattle.week_jobs SET earned=$2::int WHERE job=$1::bigint", &[&self.job,&count])?;
         let totals = tx.ask("SELECT sum(earned) FROM rattle.week_jobs WHERE monday=$1::bigint
             HAVING count(*)=count(earned) AND sum(earned)>0", &[&t.monday])?;

@@ -43,13 +43,9 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   outside that page. Centered pages use the same bounds as the pure rule. Only the viewer's
   own category rank contains the private ID and administrator flag. The public summary shows
   up to three collectors and the permanent leaders for weekly XP, kills, PvP rating and casino profit.
-  Requests read current SQL data with no process cache and can be fresher than Redis. Refresh
-  timestamps use the request clock. An empty summary has a null timestamp.
-  A shared worker-board key serializes category, collector and summary reads and weekly scoring
-  within the server. Season end, evaluation and merge use the same key when queued because
-  they may build missing standings. Other actions can still run.
-  Each query selects only its category's source and calculates the page and private rank together.
-  The summary takes the best gain per category in one statement without computing full ranks.
+  The refresh time is the moment of the calculation. An empty summary has a null timestamp.
+  Each query selects only its category's source. The summary takes the best gain per category in
+  one statement without computing full ranks.
   A live board of an ended season reflects the remaining players as merge portions commit.
 - Install `rattle.week_jobs` and `rattle.week_scores` from `trial/receipts.sql`. Once per minute
   submit `weekly_tick(now_ms)` to the board. On success submit the actions from `weekly_pieces(&done)`
@@ -74,6 +70,35 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   The job locks tentative winners and requests a retry if a new winner appears while locking.
   Only inserted crowns trigger group badge checks. The final piece writes a single world message
   when the week earned any crowns. A lost COMMIT reply uses the ordinary receipt protocol.
+
+## Kept rankings
+
+`RANKING_SECONDS` (0 to 900, default 60) is the time that this process keeps a finished page: the
+summary, the crowns, and each category with its period and season. The original's boards in Redis are up
+to 15 minutes old, so these are never older. With 0 every question is calculated. That is the value for
+the comparison with the original. These rules hold for every value:
+
+1. **Age.** It counts from before the first statement of the calculation. A page that has reached
+   `RANKING_SECONDS` is never given out. A payout of crowns and the end, evaluation or merge of a season
+   empty the store, and a calculation that began before that is not kept. Another process on the same
+   database doesn't notice. It can give out its own pages until they reach that age.
+2. **Nobody's page.** It is calculated without a viewer, so it is the answer for somebody who isn't signed in.
+   It never holds a player ID, an administrator flag or an own place. The own rank and the page around
+   it come from their own statement at the time of the question. The original takes both from one
+   refresh. Here the own rank can be newer than the page beside it. The website marks the row with
+   that rank as the player's own, so for at most `RANKING_SECONDS` the mark can be on a neighbour.
+3. **Bound.** At most 256 pages of at most 25 entries. After that a new page takes the place of the oldest.
+   A season without characters and guilds costs one small statement and leaves no page, so invented
+   names can't push out real ones.
+4. **Two workers at most.** A kept answer asks no statement and has no board key. It needs a free worker for a
+   moment only. All other ranking questions share the key `awards/rankings`, so one worker answers them.
+   Weekly pieces and the end, evaluation and merge of a season share `awards/work`. Visitors can't hold those up.
+5. **No lock during a calculation.** The store is locked only to look or to put. Equal questions that wait
+   look again when their turn comes, so one calculation answers all of them.
+
+A question for the own place costs as much as a page and helps nobody else. Four of them can wait for each player.
+The next one gets HTTP 503 with `BUSY` at once. Other questions can still outwait the patience
+of the board when a calculation is slow. They get the same answer then.
 
 ## Measured ranking cost
 
@@ -104,6 +129,9 @@ the minimum and maximum rewards generated at each level bracket.
   duplicate jobs and three lost COMMIT cases on purchases.
 - `trial/awards_review.py` checks transfer size, tied collectors, partial failure, late recovery with
   a lost COMMIT reply, two processes, catch-up after a missed Monday and multi-batch cleanup.
+- `trial/awards_kept.py` checks kept pages: locked tables, invented seasons, the first visitor's data, the age,
+  a shared calculation, the places of one account, season steps and a payout.
+- `trial/awards_flood.py` runs the weekly job and a season end while one address asks for all boards.
 - `trial/awards_scale.py` checks 28 scores, private and centered ranks, summary and weekly jobs
   on up to 20,000 characters. A held table forces eight reads to overlap an ordinary turn read.
   The default pages run seeds just the five weekly baselines it reads. Add `weekly` after the size

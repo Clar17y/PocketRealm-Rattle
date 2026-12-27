@@ -150,7 +150,7 @@ def measure(s, n, weekly):
     summary = get("public-summary")
     assert len(summary["crownCollectors"]) == 3 and summary["weeklyLeaders"][0]["score"] == 1, summary
     if n == 1000:
-        # The comparison clock has not moved. Neither warmed response may be stale.
+        # The comparison clock has not moved. Without kept pages neither response may be stale.
         sql(f"UPDATE players SET character_xp=2419 WHERE id='{player(1)}'")
         assert get("character_xp")["entries"][0]["score"] == 2419
         assert get("public-summary")["weeklyLeaders"][0]["score"] == 2
@@ -212,5 +212,6 @@ if __name__ == "__main__":
     if mode == "end":
         end_season(program, n)
     else:
-        with server(program) as app:
+        # Measure calculations, not kept pages.
+        with server(program, RANKING_SECONDS=0) as app:
             measure(app, n, mode == "weekly")
