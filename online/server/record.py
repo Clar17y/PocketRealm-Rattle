@@ -10,8 +10,8 @@ import re
 import sys
 
 import controls
-from steps import (ARCHIVES, COMPARE, CUTS, HERE, LISTED, REALM, RECOVERY, RESULTS, ROOT, STEPS, catalogue, digest, expected,
-                   inputs, named, read, sources, stated, statement_counts, trial_cases, trials)
+from steps import (ARCHIVES, COMPARE, CUTS, HERE, LISTED, REALM, RECOVERY, RESULTS, ROOT, STEPS, WITH_POSTGRES, catalogue,
+                   digest, expected, inputs, named, read, sources, stated, statement_counts, trial_cases, trials)
 
 
 def encode(data):
@@ -307,10 +307,22 @@ def seal(entry, **more):
     return dict(entry, checksum=hashlib.sha256(encode(entry).encode()).hexdigest())
 
 
+def used(text):
+    """What the step ran, from the start of its log, and the rest."""
+    match = re.match(r"image (sha256:[0-9a-f]{64})\n([0-9a-f]{64})  online\n([0-9a-f]{64})  standstill\n", text)
+    if not match:
+        raise ValueError("the log does not begin with the image of PostgreSQL and both programs")
+    image, online, standstill = match.groups()
+    return dict(image=image, programs=dict(online=online, standstill=standstill)), text[match.end():]
+
+
 def capture(step, path, before):
     if before != inputs():
         raise ValueError("source changed during run")
     text = path.read_text(encoding="utf8")
+    ran = {}
+    if step in WITH_POSTGRES:
+        ran, text = used(text)
     if step in ("sources", "prove"):
         result = named.decode(text)
     elif step == "replay":
@@ -318,7 +330,7 @@ def capture(step, path, before):
         result = replay(text.splitlines(), groups, catalogue(groups))
     else:
         result = {"trials": trial_results, "compare": comparison, "faults": faults}[step](text)
-    return seal({"input": before, "log": digest(path), "result": result})
+    return seal({"input": before, "log": digest(path), **ran, "result": result})
 
 
 def earlier_series(suites):

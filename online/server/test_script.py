@@ -124,6 +124,8 @@ class Script(unittest.TestCase):
 
     # Like docker exec -i, the stand-in for the lab reads all the input that it can get.
     LAB = '''check_programs() { :; }
+             image=known
+             postgres_image() { echo "${tag:-known}"; }
              record() { printf 'admin\\ndraining\\n'; }
              python3() {
                  cat > /dev/null
@@ -148,6 +150,10 @@ class Script(unittest.TestCase):
 
     def test_a_broken_replay_ends_the_run(self):
         self.run_script(self.LAB + "answer=2 step_replay", code=2)
+        self.assertEqual(len((self.box / "calls").read_text().splitlines()), 1)
+
+    def test_a_replay_with_another_image_ends_the_run(self):
+        self.assertIn("no longer has the image known", self.run_script(self.LAB + "answer=0 tag=other step_replay", code=1).stderr)
         self.assertEqual(len((self.box / "calls").read_text().splitlines()), 1)
 
     # The call that contains $broken fails. Tests write to stderr.
@@ -182,14 +188,16 @@ class Script(unittest.TestCase):
         self.assertFalse((self.box / "calls").exists())
 
     # A step whose log says what became of it, and a record only of a good log.
-    STEP = '''out=$box checks=digest
+    STEP = '''out=$box checks=digest image=known
               prepare() { :; }
               inside() { echo "the build of $says"; [[ $says != "no proof" ]]; }
               test() { :; }; cmp() { :; }; cp() { :; }
               step_trials() { echo "$says" >> "$log"; [[ $says != "no trial" ]]; }
               record() {
-                  if [[ $1 != capture ]]; then return 0; fi
-                  [[ $(< "$3") == good ]] && echo "$2 ${3##*/} $4"
+                  case $1 in
+                  programs) echo both ;;
+                  capture) [[ $(< "$3") == $'image known\\nboth\\ngood' ]] && echo "$2 ${3##*/} $4" ;;
+                  esac
               }
            '''
 
@@ -197,9 +205,11 @@ class Script(unittest.TestCase):
         for says, code in (("no proof", 1), ("no trial", 1), ("no record", 1), ("good", 0), ("good", 0)):
             self.run_script(self.STEP + f"says='{says}'\nrun trials", code)
         files = {path.name: path.read_text().strip() for path in self.box.glob("trials-*")}
-        self.assertEqual(files, {"trials-1.log": "the build of no proof", "trials-2.log": "no trial", "trials-3.log": "no record",
-                                 "trials-4.log": "good", "trials-4.json": "trials trials-4.log digest",
-                                 "trials-5.log": "good", "trials-5.json": "trials trials-5.log digest"})
+        head = "image known\nboth\n"
+        self.assertEqual(files, {"trials-1.log": "the build of no proof", "trials-2.log": head + "no trial",
+                                 "trials-3.log": head + "no record",
+                                 "trials-4.log": head + "good", "trials-4.json": "trials trials-4.log digest",
+                                 "trials-5.log": head + "good", "trials-5.json": "trials trials-5.log digest"})
 
 
 if __name__ == "__main__":

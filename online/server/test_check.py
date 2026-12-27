@@ -16,13 +16,17 @@ import controls
 import exercise
 import record
 import steps
-from steps import REALM, RECOVERY, RESULTS, STEPS, digest, expected, named, read, stated, trial_cases, trials
+from steps import REALM, RECOVERY, RESULTS, STEPS, WITH_POSTGRES, digest, expected, named, read, stated, trial_cases, trials
 
 
 def storm_log(players=40, seed=51):
     return ["lost COMMIT probes 2",
             *(f"audit {n} kills 3 waves 22 requests 0 faults" for n in (0, 0, 1, 2, 2)),
             f"seed {seed} players {players} requests 22 max 1.5 events {{}} SIGKILL 2 abandoned 4 faults 0"]
+
+
+IMAGE = "sha256:" + "c"*64
+PROGRAMS = {"online": "a"*64, "standstill": "b"*64}
 
 
 CORE = {
@@ -212,6 +216,22 @@ class Records(unittest.TestCase):
                 names = steps.inputs()
         self.assertEqual([name for name in names if name.startswith(("realm/", "lab/"))],
                          ["realm/online/hosting/Dockerfile", "lab/bench.mjs"])
+
+    def test_a_log_begins_with_what_ran(self):
+        head = [f"image {IMAGE}", *(f"{value}  {name}" for name, value in PROGRAMS.items())]
+        with TemporaryDirectory() as temp, patch.multiple(record, inputs=lambda: "now", expected=lambda: self.groups,
+                                                          catalogue=lambda _: self.suites):
+            log = Path(temp) / "replay-1.log"
+
+            def capture(lines):
+                log.write_text("\n".join([*lines, *self.lines]))
+                return record.capture("replay", log, "now")
+
+            entry = capture(head)
+            self.assertEqual((entry["image"], entry["programs"], set(entry["result"])), (IMAGE, PROGRAMS, set(self.suites)))
+            for lines in ([], head[1:], head[:2], head[::-1], ["image postgres:16-alpine", *head[1:]]):
+                with self.subTest(lines=lines), self.assertRaisesRegex(ValueError, "does not begin"):
+                    capture(lines)
 
     def test_missing_suite(self):
         self.assertEqual(len(record.replay(self.lines, self.groups, self.suites)), 2)
@@ -559,14 +579,16 @@ class Records(unittest.TestCase):
             entry = replay[group["suite"]]
             entry["changed"] += 1
             entry["fields"] += len(group["fields"])
-        fake = {"sources": self.base["client"], "prove": dict(tests=record.test_labels(), axioms=[],
-                programs={"online": "a"*64, "standstill": "b"*64}), "trials": record.trial_results(trial_log()),
+        fake = {"sources": self.base["client"], "prove": dict(tests=record.test_labels(), axioms=[], programs=PROGRAMS),
+                "trials": record.trial_results(trial_log()),
                 "compare": dict(api=3, generated=6, live=5, letters=4, routes=self.base["routes"], state=2, unreadable=1,
                                 routed=sum(s["requests"] for s in self.base["suites"].values()) - 6,
                                 **{name: row["rows"] for name, row in record.rule_records().items()}),
                 "replay": replay, "faults": self.base["plan"]}
         entries = {k: record.seal(dict(input="test", log="0"*64, result=v), runs=1, failed=[]) for k, v in fake.items()}
         entries["trials"] = record.seal(entries["trials"], runs=3, failed=["1"*64])
+        for step in WITH_POSTGRES:
+            entries[step] = record.seal(entries[step], image=IMAGE, programs=PROGRAMS)
 
         def seal(step):
             entries[step] = record.seal(entries[step])
@@ -575,6 +597,12 @@ class Records(unittest.TestCase):
         report = check.render(self.base, entries)
         self.assertNotIn(check.PENDING, report)
         self.assertIn("`sources` 1, `prove` 1, `compare` 1, `trials` 3 (1 failed), `replay` 1, `faults` 1.", report)
+        self.assertIn(f"`{IMAGE}`", report)
+        for step in WITH_POSTGRES:
+            for changes in (dict(image="sha256:" + "d"*64), dict(programs=dict(PROGRAMS, online="d"*64))):
+                with self.subTest(step=step, changes=changes), patch.dict(entries, {step: record.seal(entries[step], **changes)}), \
+                        self.assertRaisesRegex(ValueError, "other programs|another PostgreSQL image"):
+                    check.validate(entries, self.base, "test")
         equal = sum(suite["steps"] - suite["changed"] for suite in replay.values())
         self.assertIn(f"In the replay {equal} steps match completely.", report)
         # The second race of the casino leaves no difference when the bets are stored in the other order.
