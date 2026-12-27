@@ -56,8 +56,10 @@ class Script(unittest.TestCase):
     SOURCES = '''python3() {
                      echo "$*" >> "$box/calls"
                      if [[ $* == *record.py* ]]; then echo record; else echo "says $*" >&2; fi
+                     if [[ $* == */dev/stdin ]]; then [[ $(cat) == "model of HEAD:"* ]] || return 3; fi
                      [[ -z $broken || $* != *"$broken"* ]]
                  }
+                 git() { echo "model of ${*: -1}"; [[ $broken != git ]]; }
               '''
 
     def test_the_sources_are_checked_without_a_build(self):
@@ -66,7 +68,7 @@ class Script(unittest.TestCase):
         self.assertEqual(calls, ["-B -m unittest discover -s realm/online/compare",
                                  "-B -m unittest discover -s realm/online/tools",
                                  "-B realm/online/tools/private.py --check",
-                                 "-B realm/online/tools/rows.py --check --schema game/packages/database/prisma/schema.prisma",
+                                 "-B realm/online/tools/rows.py --check --schema /dev/stdin",
                                  "-B online/server/record.py sources"])
         self.assertEqual((self.box / "log").read_text(), "record\n")
         for number, broken in enumerate(("online/compare", "online/tools", "private.py", "rows.py", "record.py"), 1):
@@ -76,6 +78,9 @@ class Script(unittest.TestCase):
                 self.assertEqual((self.box / "calls").read_text().splitlines(), calls[:number])
                 if broken != "record.py":
                     self.assertEqual((self.box / "log").read_text().splitlines(), ["says " + call for call in calls[:number]])
+        (self.box / "calls").unlink()
+        self.run_script(self.SOURCES + "broken=git\nstep_sources", code=1)
+        self.assertFalse((self.box / "calls").exists())
 
     # A step whose log says what became of it, and a record only of a good log.
     STEP = '''out=$box checks=digest
