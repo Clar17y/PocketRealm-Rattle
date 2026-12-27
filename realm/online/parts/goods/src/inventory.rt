@@ -5,6 +5,13 @@
 use super::*;
 use rows::Record;
 
+fn equipped_in_slot(tx: &mut Tx<'_>, player: &str, slot: &str) -> Work<Option<(Item, ItemTemplate)>> {
+    let sql = format!("SELECT {JOINED_ITEM_COLS}
+        FROM player_equipment e JOIN items i ON i.id=e.item_id JOIN item_templates t ON t.id=i.template_id
+        WHERE e.player_id=$1::text AND e.slot=$2::text");
+    tx.ask(&sql, &[&player, &slot])?.get(0).map(|row| read_joined(row, 0)).transpose()
+}
+
 impl Goods {
     pub(super) fn inventory_list(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let p = &self.player;
@@ -131,18 +138,7 @@ impl Goods {
         gear::ensure_slots(tx, p)?;
 
         // Capture previously equipped item in target slot (swap detection).
-        let prev_sql = format!(
-            "SELECT {JOINED_ITEM_COLS} \
-             FROM public.player_equipment e \
-             JOIN public.items i ON i.id = e.item_id \
-             JOIN public.item_templates t ON t.id = i.template_id \
-             WHERE e.player_id = $1::text AND e.slot = $2::text"
-        );
-        let prev_rows = tx.ask(&prev_sql, &[&p, &slot])?;
-        let previous = match prev_rows.get(0) {
-            Some(row) => Some(read_joined(row, 0)?),
-            None => None,
-        };
+        let previous = equipped_in_slot(tx, p, slot)?;
 
         tx.ask(
             "UPDATE public.player_equipment SET item_id = NULL WHERE player_id = $1::text AND item_id = $2::text",
@@ -184,18 +180,7 @@ impl Goods {
         }
         gear::ensure_slots(tx, p)?;
 
-        let prev_sql = format!(
-            "SELECT {JOINED_ITEM_COLS} \
-             FROM public.player_equipment e \
-             JOIN public.items i ON i.id = e.item_id \
-             JOIN public.item_templates t ON t.id = i.template_id \
-             WHERE e.player_id = $1::text AND e.slot = $2::text"
-        );
-        let prev_rows = tx.ask(&prev_sql, &[&p, &slot])?;
-        let unequipped = match prev_rows.get(0) {
-            Some(row) => Some(read_joined(row, 0)?),
-            None => None,
-        };
+        let unequipped = equipped_in_slot(tx, p, slot)?;
 
         tx.ask(
             "UPDATE public.player_equipment SET item_id = NULL WHERE player_id = $1::text AND slot = $2::text",
@@ -576,7 +561,7 @@ impl Goods {
     pub(super) fn admin_templates(&self, tx: &mut Tx<'_>, search: Option<&str>, kind: Option<&str>) -> Work<Done> {
         let rows = match (search, kind) {
             (Some(s), Some(k)) => {
-                let pat = format!("%{}%", escape_like(s));
+                let pat = onlinenews::escape_like(s);
                 tx.ask(
                     &format!("{} WHERE name ILIKE $1::text ESCAPE '\\' AND item_type = $2::text \
                         ORDER BY item_type ASC, tier ASC, name ASC LIMIT 100", rows::item_templates::TABLE.select()),
@@ -584,7 +569,7 @@ impl Goods {
                 )?
             }
             (Some(s), None) => {
-                let pat = format!("%{}%", escape_like(s));
+                let pat = onlinenews::escape_like(s);
                 tx.ask(
                     &format!("{} WHERE name ILIKE $1::text ESCAPE '\\' \
                         ORDER BY item_type ASC, tier ASC, name ASC LIMIT 100", rows::item_templates::TABLE.select()),
@@ -612,17 +597,6 @@ impl Goods {
         }
         Ok(json(200, &object! { "templates": Json::List(templates) }))
     }
-}
-
-fn escape_like(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        if matches!(ch, '\\' | '%' | '_') {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
 }
 
 fn singular_family(name: &str) -> String {
