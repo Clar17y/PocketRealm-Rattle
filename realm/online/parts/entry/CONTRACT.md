@@ -20,7 +20,8 @@ has no mail service.
 - Access defaults to fifteen minutes and refresh to thirty days. At startup the application reads
   ACCESS_TOKEN_TTL_MINUTES and REFRESH_TOKEN_TTL_DAYS. It takes a positive decimal prefix.
   Missing, invalid, zero and overflowing durations or durations of at least 100 million days
-  use the defaults. The signed refresh and the stored expiry use the same lifetime. Only the
+  use the defaults. Failure to sign either token rolls back the whole action, including rotation.
+  The signed refresh and the stored expiry use the same lifetime. Only the
   stored time includes fractional seconds. A refresh deletes a live digest and
   inserts its successor together. Reuse returns 401 and leaves the successor usable.
   Malformed refresh JWTs return the recorded 500. Logout is idempotent. A consumed logout
