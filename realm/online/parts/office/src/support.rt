@@ -4,7 +4,7 @@
 
 use super::*;
 use api::input::Attachment;
-use rows::{Record, support_ticket_events, support_tickets};
+use rows::{Record, support_tickets};
 use rows::support_ticket_events::SupportTicketEvent;
 use rows::support_tickets::SupportTicket;
 

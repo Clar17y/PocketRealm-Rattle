@@ -228,6 +228,7 @@ impl Act for Office {
 
     fn mode(&self) -> Mode {
         match self.action {
+            Action::SeasonPage(Page::List) => Mode::Snapshot,
             Action::SeasonPage(_)
             | Action::ListTickets(_)
             | Action::AnalyticsLatencyActions(_)
@@ -325,6 +326,15 @@ mod tests {
         assert_eq!(pure::estimate_percentile(&counts, 90), 50);
         assert_eq!(pure::estimate_percentile(&counts, 95), 50);
         assert_eq!(pure::estimate_percentile(&counts, 99), 50);
+    }
+
+    #[test]
+    fn roulette_deadlines() {
+        for (ms, state) in [(49_999, 1), (50_000, 2), (59_999, 2), (60_000, 3), (99_999, 3)] {
+            assert_eq!(pure::wheel_phase(ms, false, 0), state);
+        }
+        assert_eq!(pure::wheel_phase(100_000, true, 4_999), 4);
+        assert_eq!(pure::wheel_phase(100_000, true, 5_000), 0);
     }
 
     #[test]
