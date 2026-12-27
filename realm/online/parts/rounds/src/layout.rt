@@ -128,7 +128,7 @@ pub fn choose(tx: &mut Tx<'_>) -> Work<&'static str> {
 }
 
 pub fn generate(tx: &mut Tx<'_>, theme: u32, tier: u32) -> Work<Vec<Json>> {
-    if raids::themes(tier) == 0 { return Err(Fault::BadRow); }
+    if tier < 1 || tier > 3 || raids::themes(tier) == 0 { return Err(Fault::BadRow); }
     let sql = rows::mob_templates::TABLE.select() + " WHERE is_expedition_mob";
     let templates = tx.ask(&sql, &[])?.iter().map(MobTemplate::read).collect::<Work<Vec<_>>>()?;
     let mut frames = [Default::default(); 8];

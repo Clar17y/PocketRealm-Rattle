@@ -147,8 +147,14 @@ pub(super) fn merge(tx: &mut Tx<'_>, id: &str) -> Work<(f64, Vec<Json>)> {
             errors.push(Json::Text(format!("Failed to merge player {from}: numeric value out of range")));
             continue;
         }
-        let gained = seasons::grow(old_level.clamp(1, 100) as u32, spare.max(0) as u32,
-                                    xp.max(0) as u64, progression::level_from_xp(sum.total));
+        let level = old_level.max(1) as u32;
+        let points = spare.max(0) as u32;
+        let reached = progression::level_from_xp(sum.total);
+        if level > 100 || reached > 100 || points > i32::MAX as u32 {
+            errors.push(Json::Text(format!("Failed to merge player {from}: invalid progression")));
+            continue;
+        }
+        let gained = seasons::grow(level, points, xp.max(0) as u64, reached);
         let Ok(points) = i32::try_from(gained.points) else {
             errors.push(Json::Text(format!("Failed to merge player {from}: attribute points out of range")));
             continue;

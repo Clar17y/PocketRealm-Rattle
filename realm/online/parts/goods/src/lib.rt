@@ -5,8 +5,9 @@
 mod inventory;
 mod make;
 mod roll;
-mod stash;
+mod rules;
 mod salvage;
+mod stash;
 mod trade;
 mod temper;
 mod vex;
@@ -16,6 +17,7 @@ use api::{Input, Refusal};
 use json::{Json, object};
 use jwt::Claims;
 use onlinebag as bag;
+use onlinebag::{JOINED_ITEM_COLS, read_joined};
 use onlinegear as gear;
 use onlinegrowth as growth;
 use onlineparts::{encode, json, refused};
@@ -32,13 +34,6 @@ const ALL_SKILLS: [&str; 15] = [
     "refining", "tanning", "weaving",
     "weaponsmithing", "armorsmithing", "leatherworking", "tailoring", "alchemy", "jewelcrafting",
 ];
-
-const JOINED_ITEM_COLS: &str = "\
-    i.id,i.template_id,i.owner_id,i.rarity,i.current_durability,i.max_durability,i.quantity,\
-    i.bonus_stats::text,(extract(epoch from i.created_at)*1000)::bigint,i.in_stash,i.is_soulbound,\
-    t.id,t.name,t.season_id,t.item_type,t.weight_class,t.set_id,t.slot,t.tier,\
-    t.base_stats::text,t.required_skill,t.required_level,t.max_durability,t.stackable,\
-    t.consumable_effect::text,t.sell_price,t.flavor_text";
 
 enum Action {
     InventoryList,
@@ -228,41 +223,6 @@ fn append(value: &mut Json, key: &str, field: Json) {
     }
 }
 
-fn read_joined(row: &rowbase::Row, offset: usize) -> Work<(Item, ItemTemplate)> {
-    let item = Item {
-        id: rowbase::text(row, offset)?.ok_or(Fault::BadRow)?,
-        template_id: rowbase::text(row, offset + 1)?.ok_or(Fault::BadRow)?,
-        owner_id: rowbase::text(row, offset + 2)?.ok_or(Fault::BadRow)?,
-        rarity: rowbase::text(row, offset + 3)?.ok_or(Fault::BadRow)?,
-        current_durability: rowbase::real(row, offset + 4)?,
-        max_durability: rowbase::int(row, offset + 5)?,
-        quantity: rowbase::int(row, offset + 6)?.ok_or(Fault::BadRow)?,
-        bonus_stats: rowbase::text(row, offset + 7)?,
-        created_at: rowbase::ms(row, offset + 8)?.ok_or(Fault::BadRow)?,
-        in_stash: rowbase::flag(row, offset + 9)?.ok_or(Fault::BadRow)?,
-        is_soulbound: rowbase::flag(row, offset + 10)?.ok_or(Fault::BadRow)?,
-    };
-    let template = ItemTemplate {
-        id: rowbase::text(row, offset + 11)?.ok_or(Fault::BadRow)?,
-        name: rowbase::text(row, offset + 12)?.ok_or(Fault::BadRow)?,
-        season_id: rowbase::text(row, offset + 13)?,
-        item_type: rowbase::text(row, offset + 14)?.ok_or(Fault::BadRow)?,
-        weight_class: rowbase::text(row, offset + 15)?,
-        set_id: rowbase::text(row, offset + 16)?,
-        slot: rowbase::text(row, offset + 17)?,
-        tier: rowbase::int(row, offset + 18)?.ok_or(Fault::BadRow)?,
-        base_stats: rowbase::text(row, offset + 19)?.ok_or(Fault::BadRow)?,
-        required_skill: rowbase::text(row, offset + 20)?,
-        required_level: rowbase::int(row, offset + 21)?.ok_or(Fault::BadRow)?,
-        max_durability: rowbase::int(row, offset + 22)?.ok_or(Fault::BadRow)?,
-        stackable: rowbase::flag(row, offset + 23)?.ok_or(Fault::BadRow)?,
-        consumable_effect: rowbase::text(row, offset + 24)?,
-        sell_price: rowbase::int(row, offset + 25)?,
-        flavor_text: rowbase::text(row, offset + 26)?,
-    };
-    Ok((item, template))
-}
-
 fn raw_template(t: &ItemTemplate) -> Work<Json> {
     let base_stats = json::read(t.base_stats.as_bytes()).ok_or(Fault::BadRow)?;
     let consumable_effect = match &t.consumable_effect {
@@ -379,7 +339,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn repair_boundaries() {
+        assert_eq!(rules::repair_price(2, true), 113);
+        assert_eq!(rules::repair_price(5, true), 225);
+        assert_eq!(rules::repair_price(0, false), 100);
+        assert_eq!(rules::decay(0, 0), 1);
+        assert_eq!(rules::decay(0, u32::MAX), 5);
+        assert_eq!(rules::decay(4, u32::MAX), 1);
+    }
+
+    #[test]
     fn route_claims_goods_endpoints() {
+        assert_eq!(api::routes::ROUTES.iter().filter(|r| handles(r)).count(), 28);
         let (r, _) = api::routes::find(Method::Get, "/api/v1/inventory").unwrap();
         let claims = Claims {
             account: "acc".to_string(),
