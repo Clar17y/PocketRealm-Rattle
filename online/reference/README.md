@@ -7,7 +7,8 @@ Replay sends the saved requests to a test server and reports differences.
 In one full replay, the original matched the recordings exactly on 2,648
 of 2,684 steps across 55 suites. The [replay report](verification/README.md)
 explains the 36 differing steps and why the count varies. It also covers the 65 steps
-recorded since: 40 of them in a 56th suite, `outside`, and 4 in a 57th, `ranks`. See the [route matrix](COVERAGE.md) for outcomes and the
+recorded since, 40 of them in a 56th suite, `outside`, and 4 in a 57th, `ranks`, and a replay of all suites in the
+image for speed tests. See the [route matrix](COVERAGE.md) for outcomes and the
 [contract](CONTRACT.md) for scenario checks. The [speed tests](measurements/README.md)
 use a separate workload and can compare two servers.
 
@@ -301,9 +302,9 @@ assertions and setup failures stop the suite immediately. Replay never retries.
   characters of `x-request-id` as an unsigned 32-bit state. For each draw, multiply the state
   by 1664525, add 1013904223 and keep the low 32 bits. Return the new state divided by
   4294967296. The [Rattle rules](../../realm/wilds/src/lib.rt) use the same generator, so a
-  request can be compared draw for draw. The seed outside HTTP is hex `49b2bb4e`. For a state
-  of 0, the first five states are 1013904223, 1196435762, 3519870697, 2868466484 and 1649599747.
-  [determinism.cjs](determinism.cjs) uses async-local request state.
+  request can be compared draw for draw. The seed outside HTTP is hex `49b2bb4e`, and each worker
+  thread has another one. For a state of 0, the first five states are 1013904223, 1196435762,
+  3519870697, 2868466484 and 1649599747. [determinism.cjs](determinism.cjs) uses async-local request state.
   The original's activity worker mode is `off` so inline travel and exploration inherit
   that stream. It uses the original inline services.
 * The synthetic HS256 key is `reference-fixture-only-do-not-use-outside-lab`.

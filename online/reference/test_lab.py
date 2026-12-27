@@ -1,4 +1,5 @@
 """Exercise the launcher with no daemon, game checkout or network."""
+from collections import Counter
 import contextlib
 import gzip
 import hashlib
@@ -382,6 +383,35 @@ class LabTests(unittest.TestCase):
                 lab.check_lock({**lock, missing: {}})
 
 
+class PublishedTests(unittest.TestCase):
+    """The numbers in the texts of this repository."""
+
+    def test_speed(self):
+        page, missing = timings.published()
+        self.assertEqual(page, timings.README.read_text(encoding="utf-8"), "repeat timings --write")
+        if missing:
+            reason = "NOT MEASURED YET: " + ", ".join(missing)
+            print("\n" + reason, file=sys.stderr)
+            self.skipTest(reason)
+
+    def test_replays(self):
+        folder = lab.HERE / "verification"
+        for name in ("", "-glibc"):
+            with self.subTest(name=name):
+                suites = json.loads((folder / f"summary{name}.json").read_bytes())["suites"]
+                with gzip.open(folder / f"original-v-original{name}.jsonl.gz", "rt", encoding="utf-8") as file:
+                    rows = [json.loads(line) for line in file]
+                fields = Counter(row["suite"] for row in rows)
+                steps = Counter(suite for suite, _ in {(row["suite"], row["case"]) for row in rows})
+                self.assertEqual({s["suite"]: (s["mismatchedSteps"], s["differences"]) for s in suites if s["differences"]},
+                                 {suite: (steps[suite], fields[suite]) for suite in fields})
+                total = sum(s["steps"] for s in suites)
+                self.assertIn(f"**{total - steps.total():,} of {total:,} steps**",
+                              (folder / "README.md").read_text(encoding="utf-8"))
+        self.assertTrue(all(row.keys() & {"simultaneous", "bankWriters", "previousBatch"} for row in rows),
+                        "on glibc a step without competing requests differs")
+
+
 class PeopleTests(unittest.TestCase):
     """Invented results of people who pause. Nobody measured these numbers."""
 
@@ -527,14 +557,6 @@ class PeopleTests(unittest.TestCase):
         readme.write_text(page.replace("| 600.0 |", "| 60.0 |"), encoding="utf-8")
         with self.assertRaisesRegex(SystemExit, "doesn't fit the published files"):
             self.published("--check")
-
-    def test_this_repository(self):
-        page, missing = timings.published()
-        self.assertEqual(page, timings.README.read_text(encoding="utf-8"), "repeat timings --write")
-        if missing:
-            reason = "NOT MEASURED YET: " + ", ".join(missing)
-            print("\n" + reason, file=sys.stderr)
-            self.skipTest(reason)
 
     def test_an_external_server(self):
         self.step("alone", 20)

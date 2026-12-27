@@ -3,6 +3,7 @@
 const { AsyncLocalStorage } = require('node:async_hooks')
 const http = require('node:http')
 const { constants } = require('node:os')
+const { threadId } = require('node:worker_threads')
 const assert = require('node:assert/strict')
 
 assert.equal(Date.now(), 1781697600000, 'clock.c must be loaded before Node')
@@ -13,7 +14,9 @@ process.dlopen = (module, file, flags = constants.dlopen.RTLD_LAZY) =>
   dlopen(module, file, flags & ~constants.dlopen.RTLD_DEEPBIND)
 
 const streams = new AsyncLocalStorage()
-const fallback = { x: 0x49b2bb4e }
+// The main thread has the number 0. With the same stream all worker threads would find an event at
+// the same moment, and the original answers simultaneous ones with 500.
+const fallback = { x: 0x49b2bb4e ^ Math.imul(threadId, 0x9e3779b9) }
 // The generator of the Rattle rules (realm/wilds), so that both servers draw the same numbers.
 function next(state) {
   state.x = Math.imul(state.x, 1664525) + 1013904223 >>> 0
