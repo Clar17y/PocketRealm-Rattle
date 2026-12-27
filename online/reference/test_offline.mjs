@@ -504,6 +504,7 @@ test('people click on while others wait, repeat what failed and share the thread
   assert.equal(summary.requests, planned.length)
   assert.equal(Object.values(summary.statuses).reduce((a, b) => a + b), planned.length)
   assert.equal(summary.requestsPerSec, +(planned.length / 1.5).toFixed(2))
+  assert.ok(samples.every(sample => sample.delay === null || sample.delay >= 0))
   const of = actor => samples.filter(sample => sample.actor === actor).sort((a, b) => a.wanted - b.wanted)
   const { TimeoutError: failed, unsent } = summary.statuses
   assert.ok(failed >= 1 && unsent >= 1 && summary.late > unsent)
