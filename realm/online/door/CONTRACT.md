@@ -56,7 +56,8 @@ A well-framed JSON request over 102400 bytes gets the recorded 500. Polling has 
    and the trial-only turns/spend action. TRUST_PROXY says how many **trusted proxies** there are in a row,
    by default one as in the original. Each appends its real peer to X-Forwarded-For, in the same line or in a
    new one. Take that many addresses from the right, or all if there are fewer, and use the leftmost of them.
-   Fall back to the peer if it is not an address. Direct exposure and too high a number permit IP spoofing.
+   Fall back to the peer if it is not an address. Direct exposure of the server or of a later proxy and too high a
+   number permit IP spoofing.
    Group IPv6 at /56.
    Door::set_clock sets the limiter clock in milliseconds for a deterministic replay.
 4. JSON must be an object or array when nonempty. Invalid input gives 500 INTERNAL_ERROR.
@@ -104,7 +105,7 @@ No WebSocket frame decoding or heartbeat policy belongs here.
   LIVE_OPENINGS sets the number per address per fixed one-second window (default 10, HTTP 429
   on excess). Time comes from the live monotonic clock, independently of the HTTP clock.
   Polls, posts and upgrades of an existing session spend nothing. The same proxy
-  address and IPv6 grouping as HTTP limits apply. Configure the proxy to replace forwarded addresses.
+  address and IPv6 grouping as HTTP limits apply (point 3 of the middleware order).
 - WebSocket accept uses realm/sha::accept on the validated key. Express tags still use
   foreign SHA-1. That implementation and OS behaviour are outside the parser proofs.
   A JSON body with malformed UTF-8 fails in onlinewords and gets 500 here. The original

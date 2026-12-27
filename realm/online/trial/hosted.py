@@ -106,7 +106,7 @@ def unreachable():
         return f"{DB.username}:{DB.password}@{DB.hostname}:{number}"
 
     place = f"{DB.hostname}:{DB.port}"
-    without("Nobody answers at its host and port.", netloc=at(port()))
+    without("Nobody answers at its host and port, or nobody knows the name of the host.", netloc=at(port()))
     without("The database refuses this user or password.", netloc=f"{DB.username}:private-marker@{place}")
     without("There is no database of this name.", path="/private-marker")
     without("The database there has no encryption.", query="sslmode=require&sslrootcert=/tmp/stranger.crt")

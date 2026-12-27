@@ -35,13 +35,13 @@ def test_labels():
     return sorted(targets)
 
 
-def proof(events, bin_dir):
+def proof(events, bin_dir, seconds, earlier):
     if list(bin_dir.rglob("*.verdict.axioms")):
         raise ValueError("unexpected verdict axioms")
-    programs = {}
+    programs, sizes = {}, {}
     for program in ("online", "standstill"):
         path = bin_dir / "realm/online/app" / program
-        programs[program] = digest(path)
+        programs[program], sizes[program] = digest(path), path.stat().st_size
         if programs[program] != digest(path.with_suffix(".verdict")):
             raise ValueError(f"verdict mismatch for {program}")
     passed = []
@@ -53,7 +53,8 @@ def proof(events, bin_dir):
                 passed.append(row["id"]["testSummary"]["label"])
     if not passed or sorted(passed) != test_labels():
         raise ValueError("missing or repeated test result")
-    return {"tests": sorted(passed), "programs": programs, "axioms": []}
+    return {"tests": sorted(passed), "programs": programs, "bytes": sizes, "axioms": [],
+            "seconds": seconds, "earlier_results": earlier}
 
 
 def replay(lines, groups, suites):
@@ -491,7 +492,8 @@ def main(command, *args):
         sources()
         print(inputs())
     elif command == "prove":
-        print(encode(proof(*map(Path, args))))
+        events, bin_dir, seconds, earlier = args
+        print(encode(proof(Path(events), Path(bin_dir), int(seconds), bool(earlier))))
     elif command == "programs":
         # For sha256sum --check.
         for name, value in read(Path(args[0]))["programs"].items():

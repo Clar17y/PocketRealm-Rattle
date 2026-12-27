@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import sys
@@ -207,8 +208,11 @@ class Records(unittest.TestCase):
             record.baseline()
 
     def test_nothing_is_published_without_a_report(self):
-        with patch.object(check, "render", side_effect=ValueError), patch.object(Path, "write_text") as write, \
-                self.assertRaises(ValueError):
+        # A folder without the results of a release, which no draft may replace.
+        with TemporaryDirectory() as empty, patch.object(record, "RESULTS", Path(empty)), \
+                patch.object(record, "baseline", return_value=self.base), \
+                patch.object(check, "render", side_effect=ValueError("no report")), \
+                patch.object(Path, "write_text") as write, self.assertRaisesRegex(ValueError, "no report"):
             record.publish(None)
         write.assert_not_called()
 
@@ -456,24 +460,29 @@ class Records(unittest.TestCase):
             rows = [json.dumps({"id": {"testSummary": {"label": label}}, "testSummary": {"overallStatus": "PASSED"}})
                     for label in record.test_labels()]
             events.write_text("\n".join(rows))
-            proof = record.proof(events, root)
+            proof = record.proof(events, root, 75, False)
             self.assertEqual(proof["tests"], record.test_labels())
+            self.assertEqual(proof["bytes"], {"online": 6, "standstill": 10})
             record.save(root / "prove.json", proof)
+            for earlier, words in ((False, ""), (True, "1")):
+                with self.subTest(earlier=earlier), redirect_stdout(io.StringIO()) as said:
+                    record.main("prove", events, root, "75", words)
+                    self.assertEqual(json.loads(said.getvalue()), dict(proof, earlier_results=earlier))
             with redirect_stdout(io.StringIO()) as said:
                 record.main("programs", root / "prove.json")
             self.assertEqual(said.getvalue(), "".join(f"{digest(app / name)}  {name}\n" for name in ("online", "standstill")))
             axioms = root / "other.verdict.axioms"
             axioms.touch()
             with self.assertRaisesRegex(ValueError, "axioms"):
-                record.proof(events, root)
+                record.proof(events, root, 75, False)
             axioms.unlink()
             (app / "online").write_bytes(b"different")
             with self.assertRaisesRegex(ValueError, "verdict mismatch"):
-                record.proof(events, root)
+                record.proof(events, root, 75, False)
             (app / "online").write_bytes(b"online")
             events.write_text("\n".join(rows[1:]))
             with self.assertRaisesRegex(ValueError, "missing"):
-                record.proof(events, root)
+                record.proof(events, root, 75, False)
 
     def test_rules_require_distinct_complete_comparisons(self):
         summary = dict(different=0, routes=246, generated=5, rules=7, compared=6, requests=16,
@@ -589,6 +598,20 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "backlog"):
             record.trial_results(good.replace("free characters merged 10 remaining 40 seconds 0.25", ""))
 
+    def test_the_report_names_checks_that_run(self):
+        text = (record.HERE / "REPORT.in.md").read_text(encoding="utf8")
+        ran = {run.split()[0] for run in trials()}
+        for names, file in re.findall(r"((?:`\w+` (?:and|in) )*)\[`(\w+[.]py)`\]", text):
+            self.assertIn(file, ran)
+            source = (REALM / "online/trial" / file).read_text(encoding="utf8")
+            for name in re.findall(r"`(\w+)`", names):
+                self.assertRegex(source, rf'(?m)^def {name}\(|"{name}": ')
+                # Something else in the file has to name the function too.
+                self.assertRegex(re.sub(rf"(?m)^def {name}\(", "", source), rf"\b{name}\b")
+        for names in re.findall(r"Suites? (`\w+`(?: and `\w+`)?)", text):
+            for name in re.findall(r"`(\w+)`", names):
+                self.assertIn(name, self.base["suites"])
+
     def test_complete_report(self):
         groups = expected()
         replay = {name: dict(steps=item["steps"], fields=0, changed=0) for name, item in self.base["suites"].items()}
@@ -596,7 +619,9 @@ class Records(unittest.TestCase):
             entry = replay[group["suite"]]
             entry["changed"] += 1
             entry["fields"] += len(group["fields"])
-        fake = {"sources": self.base["client"], "prove": dict(tests=record.test_labels(), axioms=[], programs=PROGRAMS),
+        proof = dict(tests=record.test_labels(), axioms=[], programs=PROGRAMS, bytes=dict(online=9950456, standstill=9940000),
+                     seconds=5400, earlier_results=False)
+        fake = {"sources": self.base["client"], "prove": proof,
                 "trials": record.trial_results(trial_log()),
                 "compare": dict(api=3, generated=6, live=5, letters=4, routes=self.base["routes"], state=2, unreadable=1,
                                 routed=sum(s["requests"] for s in self.base["suites"].values()) - 6,
@@ -615,6 +640,16 @@ class Records(unittest.TestCase):
         self.assertNotIn(check.PENDING, report)
         self.assertIn("`sources` 1, `prove` 1, `compare` 1, `trials` 3 (1 failed), `replay` 1, `faults` 1.", report)
         self.assertIn(f"`{IMAGE}`", report)
+        self.assertIn("took 5,400 seconds in an empty folder.\nIts programs `online` with 9,950,456 bytes", report)
+        with patch.dict(proof, earlier_results=True):
+            self.assertIn("took 5,400 seconds in a folder with results of earlier builds", check.render(self.base, entries))
+        for changes in (dict(seconds=0), dict(seconds=None), dict(earlier_results=None), dict(bytes={}),
+                        dict(bytes=dict(online=0, standstill=1))):
+            with self.subTest(changes=changes), patch.dict(proof, changes):
+                seal("prove")
+                with self.assertRaisesRegex(ValueError, "incomplete build"):
+                    check.validate(entries, self.base, "test")
+        seal("prove")
         for step in WITH_POSTGRES:
             for changes in (dict(image="sha256:" + "d"*64), dict(programs=dict(PROGRAMS, online="d"*64))):
                 with self.subTest(step=step, changes=changes), patch.dict(entries, {step: record.seal(entries[step], **changes)}), \

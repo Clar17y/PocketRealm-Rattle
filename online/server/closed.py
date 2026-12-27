@@ -8,6 +8,7 @@ directory and private loopback. Only the work directory keeps writes. Run as an
 ordinary user on a merged-/usr system with unprivileged user namespaces.
 """
 import argparse
+from contextlib import suppress
 import ctypes
 import os
 import secrets
@@ -282,8 +283,12 @@ def inside(options):
     while True:
         done, status = os.waitpid(-1, 0)
         if done == pid:
-            code = os.waitstatus_to_exitcode(status)
-            break
+            return exit_code(status)
+
+
+def exit_code(status):
+    """As a shell gives it."""
+    code = os.waitstatus_to_exitcode(status)
     return code if code >= 0 else 128 - code
 
 
@@ -323,11 +328,11 @@ def main():
         status = os.waitpid(pid, 0)[1]
     except KeyboardInterrupt:
         # The caller may delete the work directory now, so nothing in the box can go on writing.
-        os.kill(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
+        with suppress(ProcessLookupError, ChildProcessError):
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
         raise SystemExit(130)
-    code = os.waitstatus_to_exitcode(status)
-    raise SystemExit(code if code >= 0 else 128 - code)
+    raise SystemExit(exit_code(status))
 
 
 if __name__ == "__main__":

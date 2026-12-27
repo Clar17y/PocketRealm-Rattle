@@ -56,10 +56,10 @@ class Script(unittest.TestCase):
         self.refused("made-by-verify-server")
         self.assertEqual(names(self.work), parts)
         shutil.rmtree(self.work)
-        done = self.run_script('SERVER_WORK=$1 workplace\nprintf %s "$box"')
-        self.assertEqual(Path(done.stdout).name, self.work.name)
+        text = 'SERVER_WORK=$1 workplace\nprintf "%s, earlier results: %s" "${box##*/}" "$earlier"'
+        self.assertEqual(self.run_script(text).stdout, f"{self.work.name}, earlier results: ")
         fill(self.work)
-        self.run_script("SERVER_WORK=$1 workplace")
+        self.assertEqual(self.run_script(text).stdout, f"{self.work.name}, earlier results: 1")
         self.assertEqual(names(self.work), ["cache", "made-by-verify-server"])
         self.assertEqual(names(self.box), sorted([*parts, self.work.name]))
         self.run_script("SERVER_WORK=$1/missing workplace", code=1)
@@ -73,11 +73,15 @@ class Script(unittest.TestCase):
         self.assertEqual(names(self.box), ["work.old"])
 
     def test_a_container_is_removed_even_if_docker_did_not_answer(self):
-        self.run_script("""docker() { echo "$*" >> "$box/calls"; [[ $1 != create ]]; }
+        # With the client and the context of the lab, which this stand-in for Python names.
+        self.run_script("""python3() { printf '%s\\n' lab.exe --context "a b"; }
+                           lab.exe() { printf '%s|' "$@" >> "$box/calls"; echo >> "$box/calls"; [[ $3 != create ]]; }
+                           lab_client
                            trap cleanup EXIT
                            image=known prepare_trials""", code=1)
         create, remove = (self.box / "calls").read_text().splitlines()
-        self.assertEqual(create, f"create --pull=never --network none --name {remove.removeprefix('rm -v ')} known")
+        name = remove.removeprefix("--context|a b|rm|-v|")
+        self.assertEqual(create, f"--context|a b|create|--pull=never|--network|none|--name|{name}known|")
 
     @unittest.skipIf(os.name == "nt", "needs links")
     def test_nothing_behind_a_link_is_changed(self):
@@ -224,13 +228,13 @@ class Script(unittest.TestCase):
         self.run_script(self.STEP + "prepare() { return 1; }\nsays=good\nrun trials", code=1)
         self.assertEqual(names(self.box), [])
 
-    def test_runs_at_the_same_time_never_share_a_log(self):
-        command = self.command(self.STEP + "says=good\nrun trials")
-        runs = [subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL) for _ in range(8)]
-        passed = [run.wait() for run in runs].count(0)
-        self.assertGreater(passed, 0)
-        self.assertEqual(len(list(self.box.glob("trials-*.json"))), passed)
+    def test_two_runs_never_share_a_log(self):
+        # Another run takes the number between the search for a free one and the first write.
+        other = """set -T
+                   trap '[[ $BASH_COMMAND != log=* ]] || echo other > "$out/trials-1.log"' DEBUG
+                """
+        self.run_script(self.STEP + other + "says=good\nrun trials", code=1)
+        self.assertEqual({path.name: path.read_text() for path in self.box.iterdir()}, {"trials-1.log": "other\n"})
 
     @unittest.skipIf(os.name == "nt", "needs links")
     def test_a_full_disk_leaves_no_record(self):

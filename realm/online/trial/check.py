@@ -1048,6 +1048,19 @@ def view(_program):
     assert [line.split()[0] for line in lines] == ["run", "run", "answer", "live", "live"], lines
     first, second = (line.split()[2:] for line in lines[:2])
     assert first[0] != second[0] and first[1:] == second[1:], lines
+    holder = Session()
+    try:
+        # Somebody else keeps the lock for longer than a page waits. It reads again, without a write.
+        holder.ask("BEGIN; SELECT pg_advisory_xact_lock(42::bigint);")
+        lines = example("kept", 0)
+        assert [line.split()[0] for line in lines] == ["run", "run", "answer"], lines
+        # Without the time for that the report names the lock.
+        lines = example("kept-late", 0)
+        assert len(lines) == 2 and lines[1].startswith("error Busy 55P03 SELECT pg_advisory_xact_lock("), lines
+        # Any other fault in the second read is reported as it is.
+        assert example("kept-bad", 0)[2:] == ["error Broken row SHOW transaction_read_only"]
+    finally:
+        holder.close()
 
 
 def unique(_program):
