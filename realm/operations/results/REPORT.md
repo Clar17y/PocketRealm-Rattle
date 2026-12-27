@@ -86,7 +86,7 @@ The notice about a full turn bank comes once, until turns are spent. A reward th
 
 The [formal rules](../specs/Lib.antt) state who may act, what a changed level or a gift of experience or Champion time gives, how an interrupted decision goes on, when a report closes and what an export withholds, in which group, bucket and period a response time counts, what a percentile of a histogram is, and when the notice about a full turn bank comes. The [library](../src/lib.rt) carries more than 80 clauses for them.
 
-We put 39 deliberate faults into the rules, each into a copy of its own. The checker refused all of them, 31 with a printed counterexample. For the other 8 it names the broken clause. Five more faults in the [rules of world events](../../worldevents/src/lib.rt) concern what the host may start and end. They were refused too.
+We put 44 deliberate faults into the rules, each into a copy of its own. The checker refused all of them, 33 with a printed counterexample. For the other 11 it names the broken clause. Fifteen more faults in the [rules of world events](../../worldevents/src/lib.rt) concern what the host may start and end, which events stay, their order and when a new one begins. They were refused too.
 
 The proved build of the game also checks that every call of these functions meets their conditions. It stopped at three calls for the figures, where nothing showed that a percentage, a step in time and two levels keep to their limits. Every value that can occur did, so no test had noticed. The calls now set the limits themselves.
 

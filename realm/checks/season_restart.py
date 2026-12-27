@@ -261,10 +261,11 @@ def run(app, save, at, *step, stop=None, lost=False):
 
     The question before a merge has to warn if the rewards of the season would be lost.
     """
+    asks = step[0] in ("activate", "end", "evaluate", "merge")
     with watched(save) as read, TemporaryFile() as answer:
         # A missing season exits before reading stdin. Have the answer ready
         # before launch so even that refusal cannot race a write to a pipe.
-        if step[0] in ("activate", "end", "evaluate", "merge"):
+        if asks:
             answer.write(b"yes\n")
             answer.seek(0)
         with subprocess.Popen([app[0], save.parent, "--season", str(at), *map(str, step)], cwd=save.parent, env={},
@@ -278,7 +279,9 @@ def run(app, save, at, *step, stop=None, lost=False):
                 said, why = proc.communicate(timeout=30)
             finally:
                 proc.kill()
-        if why.startswith(b"Confirm "):
+        asked = why.startswith(b"Confirm ")
+        require(asked or not (lost or asks and proc.returncode == 0), "a question before the step")
+        if asked:
             prompt, _, why = why.partition(b"\n")
             require(prompt.startswith(f"Confirm {step[0]} season {step[1]} ".encode()) and
                     (step[0] != "merge" or b"permanent realm" in prompt), "the selected season and action")
@@ -301,7 +304,8 @@ class Story:
     def finish(self, save, at, later, *step):
         """The next start, and the same step again if that was not enough, end with these files.
 
-        They are those of a step without a stop. Only news about the crowns of a week can be missing.
+        They are those of a step without a stop. Only news about a week can be missing: the notice about its crowns, and
+        announcements of achievements that a character file already holds.
         """
         if self.start(save, at) != later:
             require(run(self.app, save, at, *step)[0] == 0, "the same step again")
@@ -484,7 +488,7 @@ def joined(story):
             a.act("season-switch", 409, "STALE_FORM", rev=1, season=0)
             for number in (1, 2):
                 a.act("season-switch", 404, rev=0, season=number)
-            require(run(story.app, save, at, "list")[1:3] == ("", "PocketRealm stopped. save directory is already locked by another owner\n"),
+            require(run(story.app, save, at, "list")[1:3] == ("", stopped("save directory is already locked by another owner")),
                     "no step beside a running game")
         before = files(save)
         for i, (seat, name) in enumerate(((a, "Moss"), (b, "Fern"))):

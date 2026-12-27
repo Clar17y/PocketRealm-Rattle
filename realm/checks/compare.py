@@ -59,9 +59,9 @@ def check(label, actual, expected):
         raise AssertionError(f"{label} expected {expected!r}, got {actual!r}")
 
 
-def stopped(reason):
-    """The error output of a game that does not start."""
-    return f"PocketRealm stopped. {reason}\n" + (WRONG_CLOCK if reason == "CLOCK_RANGE" else "")
+def stopped(reason, slow=False):
+    """The error output of a game that does not start. A clock behind the newest save is explained beside every reason."""
+    return f"PocketRealm stopped. {reason}\n" + (WRONG_CLOCK if slow or reason == "CLOCK_RANGE" else "")
 
 
 def ready(pipe):

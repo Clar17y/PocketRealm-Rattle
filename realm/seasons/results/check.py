@@ -93,7 +93,8 @@ def statements():
     """Recorded results that the report states in a sentence."""
     played = read("season_restart", HERE)
     return [f"All {played['stops']} interrupted steps ended with the same game state as a step without a stop, and in "
-            f"{played['lostNotices']} of them the notice about the week was lost."]
+            f"{played['lostNotices']} of them the notice about the week was lost. The same stops can lose the announcement of "
+            "an achievement that was already saved."]
 
 
 def observations(build):

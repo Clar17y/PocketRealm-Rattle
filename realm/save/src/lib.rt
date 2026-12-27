@@ -19,6 +19,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
 
 const STATE_FILE_NAME: &str = "realm.save";
 const CHARACTER_PREFIX: &str = "character-";
@@ -616,6 +617,29 @@ fn copy_saves(from: &Path, to: &Path, seasons: bool) -> Result<(), &'static str>
     sync_directory(to)
 }
 
+/// When a save of this folder or of its seasons was last written, in
+/// milliseconds since 1970, or zero without any that can be inspected.
+pub fn newest(directory: &str) -> u64 { last_write(Path::new(directory), true) }
+
+fn last_write(folder: &Path, seasons: bool) -> u64 {
+    let Ok(entries) = fs::read_dir(folder) else { return 0 };
+    let mut newest = 0u64;
+    for entry in entries {
+        let Ok(entry) = entry else { continue };
+        let Ok(meta) = entry.metadata() else { continue };
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let time = if name.ends_with(CHARACTER_SUFFIX) && meta.is_file() {
+            let since = meta.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+            since.map_or(0, |since| since.as_millis() as u64)
+        } else if seasons && name.starts_with(SEASON_PREFIX) && meta.is_dir() {
+            last_write(&entry.path(), false)
+        } else { 0 };
+        newest = newest.max(time);
+    }
+    newest
+}
+
 fn validate_payload(bytes: &[u8], limit: usize) -> Result<(), &'static str> {
     if bytes.is_empty() {
         return Err("save payload must not be empty");
@@ -687,11 +711,12 @@ mod tests {
     use super::{
         MAX_ACCOUNT_LEN, MAX_CASINO_LEN, MAX_CHAT_LEN, MAX_ENCOUNTER_LEN, MAX_EVENTS_LEN, MAX_MAIL_LEN, MAX_MEMBER_LEN, MAX_PAYLOAD_LEN,
         MAX_SEASONS_LEN, MAX_OPERATIONS_LEN, Shared, Store,
-        snapshots_match, temporary, valid_name, validate_file_len, validate_payload,
+        newest, snapshots_match, temporary, valid_name, validate_file_len, validate_payload,
     };
     use std::fs;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
     use std::process;
+    use std::time::{Duration, UNIX_EPOCH};
 
     #[test]
     fn character_names_are_literal_ascii_components() {
@@ -1177,6 +1202,21 @@ mod tests {
         assert!(party.copy("2026-12-06", 3).is_err());
         assert_eq!(names(&copies), [".unfinished", "2026-12-03", "2026-12-04", "2026-12-05", "readme"]);
         drop(party);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_saves_here_and_in_seasons_tell_the_newest_time() {
+        let dir = encounter_dir("newest");
+        assert_eq!((newest(&dir), newest(&format!("{}/absent", dir))), (0, 0));
+        for folder in ["copies", "season-2"] { fs::DirBuilder::new().mode(0o700).create(format!("{}/{}", dir, folder)).unwrap(); }
+        symlink("notes.txt", format!("{}/chat.save", dir)).unwrap();
+        for (name, at, found) in [("notes.txt", 9_000, 0), ("realm.save", 5_000, 5_000), ("member-P01.save", 4_999, 5_000),
+            ("copies/realm.save", 9_000, 5_000), ("season-2/realm.save", 7_001, 7_001), ("mail.save", 8_000, 8_000)] {
+            let file = fs::File::create(format!("{}/{}", dir, name)).unwrap();
+            file.set_modified(UNIX_EPOCH + Duration::from_millis(at)).unwrap();
+            assert_eq!(newest(&dir), found, "{}", name);
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

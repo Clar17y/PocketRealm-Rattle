@@ -103,9 +103,23 @@ def before_history(raw):
 
 
 def newest(raw):
-    """The length of the history, and outcome, rounds and XP of its newest fight."""
-    _, _, _, count, _, _, outcome, rounds, xp, _ = raw[history_at(raw):].split(maxsplit=9)
-    return [int(field) for field in (count, outcome, rounds, xp)]
+    """The length of the history, its newest fight from the time to the rank of the creature, and the loot by storage number."""
+    count, *fields = map(int, raw[history_at(raw):].partition(b" PR")[0].split()[3:])
+    loot = fields[10:10 + 2*fields[9]]
+    return count, fields[:9], dict(zip(loot[::2], loot[1::2]))
+
+
+def carried(state):
+    """Every stack in the order of the storage numbers. Older states lack the later ones."""
+    return state["stock"] + state.get("goods", [0]*7) + state.get("extra", [0]*5)
+
+
+def fought(before, step, epoch, rounds):
+    """The entry of a chosen fight in the history, from what the original changed."""
+    result, after = step["result"], step["stored"]
+    loot = {key: new - old for key, (old, new) in enumerate(zip(carried(before), carried(after)), 1) if new != old}
+    creature, prefix = after["last"][1:3]
+    return [epoch, 1, OUTCOMES.index(result["outcome"]) + 1, rounds, result["xp"], before["gold"] - after["gold"], creature, prefix, 0], loot
 
 
 def compare_bytes(actual, expected):
@@ -132,8 +146,8 @@ def verify_saves(expected, previous, changed=None):
 
 
 def replay(binary, assets, epoch, game, rounds, digest, accepted, refused, outcomes):
-    rev, fights = game["initial"]["rev"], 0
-    expected = encode(game["initial"])
+    state, fights = game["initial"], 0
+    rev, expected = state["rev"], encode(state)
     with fixture(expected) as save, server(binary, assets, save.parent, epoch) as port:
         compare_bytes(save.read_bytes(), expected)
         with preserved(save):
@@ -160,11 +174,11 @@ def replay(binary, assets, epoch, game, rounds, digest, accepted, refused, outco
                         result = step["result"]
                         outcomes[result["flee"] or result["outcome"]] += 1
                         fights += 1
-                        check("newest fight", newest(save.read_bytes()),
-                              [fights, OUTCOMES.index(result["outcome"]) + 1, next(rounds), result["xp"]])
+                        check("newest fight", newest(save.read_bytes()), (fights, *fought(state, step, epoch, next(rounds))))
                         with preserved(save):
                             ok(request(port, "/encounter"))
-                check("projected revision", step["stored"]["rev"], rev)
+                state = step["stored"]
+                check("projected revision", state["rev"], rev)
                 actual = before_history(save.read_bytes())
                 compare_bytes(actual, expected)
                 digest.update((code or action).encode("ascii"))

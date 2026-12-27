@@ -57,12 +57,9 @@ impl Boon {
     /// Experience with the guild bonus alone.
     pub fn trained(&self, xp: u32) -> u32 { guildworks::trained(xp, self.value(XP), 0) }
 
-    /// The award of at most `most` that the bonus raised to `paid`, if any.
-    /// A larger award never pays less, so one search finds it.
-    pub fn award(&self, paid: u32, most: u32) -> Option<u32> {
-        self.original(paid, most, false)
-    }
-
+    /// The award of at most `most` that the bonus raised to `paid`, if any, with
+    /// an experience scroll if `raised`. A larger award never pays less, so one
+    /// search finds it.
     pub fn original(&self, paid: u32, most: u32, raised: bool) -> Option<u32> {
         let bonus = if raised { shop::XP_PERCENT } else { 0 };
         let trained = |xp| guildworks::trained(xp, self.value(XP), bonus);
@@ -504,7 +501,7 @@ mod tests {
                 let mut reached = [false; 1000];
                 for xp in 0..450 {
                     let paid = trained(xp);
-                    assert!(scroll || (b.trained(xp), b.award(paid, 450)) == (paid, award(paid, 450)));
+                    assert!(scroll || b.trained(xp) == paid);
                     reached[paid as usize] = true;
                     let found = award(paid, 450).unwrap();
                     assert!(found <= xp && trained(found) == paid);

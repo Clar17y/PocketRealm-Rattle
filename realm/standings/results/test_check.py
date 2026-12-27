@@ -107,9 +107,9 @@ class Standings(unittest.TestCase):
         self.assertEqual(observed, {**{k: v for k, v in expected.items() if k not in http}, "mode": "reference"})
         phases = rank_restart.plans()
         views = [v for group in phases.values() for v in group]
-        defaults = sum(v.path() == rank_restart.ENTRY for v in views)
+        entries = sum(v.path() == rank_restart.ENTRY for v in views)
         # Every conflict reads one view before the change and again after the repair.
-        self.assertEqual(expected["pages"], len(views) + defaults + 2*expected["stops"])
+        self.assertEqual(expected["pages"], len(views) + entries + 2*expected["stops"])
         self.assertEqual(expected["letters"], len(rank_restart.LETTERS))
         self.assertEqual(phases["refused"], phases["gather"][::2])
         self.assertEqual(phases["restored"], phases["title_restart"])
