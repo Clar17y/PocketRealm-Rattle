@@ -15,19 +15,14 @@ use std::collections::BTreeMap;
 const BOSS_ROUND_INTERVAL_MS: u64 = 5 * 60 * 1000;
 const XP_PER_BOSS_ROUND: u32 = 10;
 
+// Without signups an overdue encounter stays open. Idle clock ticks must not acquire its roster or write receipts.
+const DUE: &str = "SELECT b.id FROM boss_encounters b WHERE b.status='in_progress'
+    AND b.next_round_at<=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'
+    AND EXISTS (SELECT 1 FROM boss_participants p WHERE p.encounter_id=b.id AND p.round_number=b.round_number::bigint+1)";
+
 pub fn due_boss_ids(db: &mut Base, as_of: u64) -> Work<Vec<String>> {
-    let now = i64::try_from(as_of).map_err(|_| Fault::BadRow)?;
-    let rows_out = db.ask(
-        "SELECT id FROM boss_encounters WHERE status='in_progress' AND next_round_at IS NOT NULL \
-         AND next_round_at <= (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
-         + ($1::bigint % 86400000) * INTERVAL '1 ms') ORDER BY id COLLATE \"C\"",
-        &[&now],
-    )?;
-    let mut ids = Vec::with_capacity(rows_out.len());
-    for r in &rows_out {
-        ids.push(rowbase::text(r, 0)?.ok_or(Fault::BadRow)?);
-    }
-    Ok(ids)
+    let rows = db.ask(DUE, &[&as_of])?;
+    rows.iter().map(|r| rowbase::text(r, 0)?.ok_or(Fault::BadRow)).collect()
 }
 
 pub fn boss_roster(db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
@@ -92,8 +87,7 @@ impl Awards {
 
 pub fn resolve(tx: &mut Tx<'_>, live: &mut Vec<Live>, awards: &mut Awards) -> Work<()> {
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
-    let due = tx.ask("SELECT id FROM boss_encounters WHERE status='in_progress' AND
-        next_round_at<=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'", &[&now])?;
+    let due = tx.ask(DUE, &[&now])?;
     for row in &due {
         let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
         if !tx.roots.contains(&Root::Boss(id.clone())) {
@@ -106,6 +100,14 @@ pub fn resolve(tx: &mut Tx<'_>, live: &mut Vec<Live>, awards: &mut Awards) -> Wo
         play(tx, &id, live, awards)?;
     }
     Ok(())
+}
+
+pub fn template(name: &str) -> Option<u32> {
+    match name {
+        "Alpha Wolf" => Some(bossfight::ALPHA_WOLF),
+        "Ancient Spirit" => Some(bossfight::ANCIENT_SPIRIT),
+        _ => None,
+    }
 }
 
 fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut Awards) -> Work<()> {
@@ -132,11 +134,7 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
     let mob_id = rowbase::text(meta, 3)?.ok_or(Fault::BadRow)?;
     let mob_name = rowbase::text(meta, 4)?.ok_or(Fault::BadRow)?;
     let mob_level = rowbase::int(meta, 5)?.unwrap_or(1);
-    let mob = match mob_name.as_str() {
-        "Alpha Wolf" => bossfight::ALPHA_WOLF,
-        "Ancient Spirit" => bossfight::ANCIENT_SPIRIT,
-        _ => return Err(Fault::BadRow),
-    };
+    let mob = template(&mob_name).ok_or(Fault::BadRow)?;
     let cap = encounters::health(zone_tier.clamp(1, 5) as u32, signups.len() as u32);
     let hp = encounters::rescaled(enc.current_hp.max(0) as u32, enc.max_hp.max(0) as u32, cap);
     let boss = bossfight::Boss { mob, hp: hp.min(cap), cap, round: u32::try_from(next_round).map_err(|_| Fault::BadRow)? };
