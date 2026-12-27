@@ -16,7 +16,8 @@ roster, so it sees every committed bet. A clock tick skips a busy round and can 
 After waiting for another draw, a late request omits the bettors of an already paid round.
 If payment becomes due while a wager waits for its player, the transaction restarts with the
 draw locks. It never upgrades a shared lock. The advisory slot protects creation and turnover
-when there is no running round to share.
+when there is no running round to share. If a competing opener created the round while a wager
+waited for the slot, the wager releases the slot and retries with the shared round lock.
 
 A page reads a snapshot until it needs a new round, a phase message or settlement.
 The worker then retries in write mode. Before crediting anyone it locks the current round, bettors

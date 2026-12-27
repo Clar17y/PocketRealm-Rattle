@@ -146,6 +146,11 @@ pub(super) fn wheel_locks(db: &mut Base, due: bool, as_of: u64) -> Work<Locks> {
 }
 
 pub(super) fn wheel_roster(db: &mut Base, roots: &[Root], base_players: &[String]) -> Work<Vec<String>> {
+    // A second opener must release the slot and share the new round before waiting on its player.
+    if !base_players.is_empty() && matches!(roots, [Root::Slot(_)])
+        && !db.ask("SELECT id FROM roulette_rounds WHERE result IS NULL LIMIT 1", &[])?.is_empty() {
+        return Err(Fault::Replan);
+    }
     let mut out = base_players.to_vec();
     for root in roots {
         if let Root::Wheel(round_id) = root {

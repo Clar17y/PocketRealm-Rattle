@@ -388,7 +388,25 @@ def wheel_retry(s):
 def independent_bet(s, pool):
     sql("UPDATE roulette_rounds SET started_at=started_at-interval '10 seconds', resolved_at=resolved_at-interval '10 seconds'")
     bet = {"betType": "red", "betValue": "red", "amount": 10}
-    assert s.ask("POST", WHEEL + "bet", player(1), bet)[0] == 200
+    # Both wagers initially see no round. The second must join the round opened by the first.
+    first_gate, second_gate = Session(), Session()
+    try:
+        first_gate.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(1)}' FOR UPDATE;")
+        second_gate.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(2)}' FOR UPDATE;")
+        first = pool.submit(s.ask, "POST", WHEEL + "bet", player(1), bet)
+        waits()
+        follower = pool.submit(s.ask, "POST", WHEEL + "bet", player(2), bet)
+        waits(2)
+        first_gate.ask("COMMIT;")
+        status, opened, _ = first.result()
+        assert status == 200, opened
+        waits()
+        assert not second_gate.ask("SELECT id FROM roulette_rounds WHERE result IS NULL FOR NO KEY UPDATE SKIP LOCKED;"), \
+            "second opener did not share the newly created round"
+    finally:
+        first_gate.close()
+        second_gate.close()
+    assert follower.result()[1]["roundId"] == opened["roundId"]
     holder = Session()
     try:
         holder.ask(f"BEGIN; SELECT id FROM players WHERE id='{player(1)}' FOR UPDATE;")
