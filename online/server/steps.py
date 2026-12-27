@@ -139,7 +139,8 @@ def trials():
     scripts = {path.stem for path in folder.glob("*.py")}
     if special.keys() - scripts:
         raise ValueError("missing trial script")
-    return [f"{name}.py {args}".strip() for name in sorted(scripts) for args in special.get(name, ["./online"])]
+    runs = [f"{name}.py {args}".strip() for name in sorted(scripts) for args in special.get(name, ["./online"])]
+    return [*runs, "near.py"]
 
 
 COMPARE = {"api_replay": ("api", "online/reference/recordings"), "live_replay": ("online/live",),

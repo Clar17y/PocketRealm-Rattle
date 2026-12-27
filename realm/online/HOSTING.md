@@ -30,6 +30,32 @@ In the original PocketRealm checkout at `49b2bb4e` with Node 22+, set Prisma's `
 `DIRECT_DATABASE_URL` to the direct URL. Run `npm ci`, `npm run db:generate`, then
 `npm run db:migrate:deploy` for the 87 game tables. **Only on a new database** run `npm run db:seed` once.
 
+### Database distance
+
+Place the database in the **same region** as the server. Aim for a round trip of **2 ms or less**
+on an open connection under load. Check from the server host. Measure repeated small queries
+and test full rounds before opening the world.
+
+The worker normally allows 15 seconds from arrival. It reserves 5.5 seconds for each database call,
+including COMMIT, so the last call must start within about **9.5 seconds**. Queries run in sequence.
+These [measurements](trial/STATEMENTS.md) include transaction control. The estimates count only
+network time for the whole request at a steady 20 ms per statement.
+
+| Request | Statements | Network time at 20 ms |
+|---|---:|---:|
+| Boss round, 40 fighters | 300 | 6.00 s |
+| Boss round, 64 fighters | 468 | 9.36 s |
+| Expedition, 64 members clearing room one | 1428 | 28.56 s |
+| Season merge, one character | 43 | 0.86 s |
+| Season merge, two characters | 64 | 1.28 s |
+| Season merge, three characters | 85 | 1.70 s |
+
+For that expedition, even **7 ms** per round trip exceeds the budget before COMMIT.
+At 2 ms the network takes about 2.86 seconds, leaving time for queueing, locks, SQL and combat.
+Other fights can cost more. The measured merges added 21 statements per character with an existing
+ranking board and no items to move. Each transfer commits separately. After six seconds the merge
+stops starting new transfers. Repeat the request if characters remain.
+
 ## Set the server environment
 
 | Variable | Default | Example |
@@ -94,6 +120,11 @@ Finish fights and collect pending loot before changing servers. Redis sessions a
 not transfer between implementations. Pause new requests at the proxy and wait for outstanding replies
 before sending SIGTERM to `online`. Its drain timeout is 20 seconds. Give it longer before a forced stop.
 Check saved state before retrying a lost reply. Wait for all writers to exit before starting a replacement.
+
+When taking over a database, run `./online check` on a copy first. Look for bosses other than Alpha Wolf or
+Ancient Spirit, more than 64 signups in a boss round and missing or unknown expedition themes.
+These can stall a fight and an open boss can block the next one. Have an administrator cancel affected
+events or abandon affected expeditions, correct the reported rows and rerun the check.
 
 Back up the database. Reuse it or restore into an empty database. Keep the signing key. Run the check,
 start the replacement and verify readiness, login and chat before reopening traffic. To switch back, drain again and restart

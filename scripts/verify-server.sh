@@ -86,7 +86,7 @@ prepare_trials() {
     docker rm -v "$container" >/dev/null
     container=
     mkdir -p "$box/postgres"/{dev,proc,tmp,run,var/lib/postgresql/data}
-    cp realm/online/trial/*.{py,sql,rs} "$server"/{exercise.py,psql} "$box/run/"
+    cp realm/online/trial/*.{py,sql,rs} "$server"/{exercise.py,near.py,psql} "$box/run/"
     python3 -B -c 'from online.postgres.schema import bootstrap; from pathlib import Path
 import sys
 sys.stdout.buffer.write(bootstrap(Path("game")))' > "$box/run/schema.sql"
