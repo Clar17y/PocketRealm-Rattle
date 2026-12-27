@@ -68,3 +68,6 @@ Inventory updates read item rows before fetching templates so a template join ca
 Item template searches treat percent and underscore literally, even when a pattern could match more names.
 In recovery/repair-outfit-twice the second request waits for the first debit and sees repaired equipment.
 It can succeed with no further repair where the original returns 409 ITEM_STATE_CHANGED.
+
+In closed, bad-loot and bad-loot-restored inject malformed Redis data. The private database
+has no matching session, so both attempts report expired loot without granting an item.
