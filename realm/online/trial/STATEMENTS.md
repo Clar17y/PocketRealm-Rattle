@@ -1,6 +1,6 @@
 # SQL per request
 
-The following measurements used PostgreSQL 16 and the server at `55b9943d`.
+The following measurements used PostgreSQL 16 and the server at `c3c07abd`.
 The [release trials](../../../scripts/verify-server.sh) run [statements.py](statements.py)
 in a fresh disposable database. A release needs exactly the counts of this page, because the
 [hosting guide](../HOSTING.md) builds on them. Whoever changes the statements of a request
