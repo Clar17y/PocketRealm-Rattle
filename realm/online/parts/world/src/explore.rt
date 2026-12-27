@@ -361,12 +361,14 @@ impl World {
         let mut body = object! { "logId": log.id, "zone": object! { "id": req.zone.as_str(), "name": area.zone.name,
                 "difficulty": f64::from(area.zone.difficulty) },
             "turns": balance, "aborted": aborted, "refundedTurns": refund, "events": found.events,
-            "encounterSites": sites, "resourceDiscoveries": nodes, "hiddenCaches": caches, "zoneExitDiscovered": found.found_exit,
-            "explorationProgress": progress, "tax": onlinetax::info(&tax)?, "stateUpdates": updates };
+            "encounterSites": sites, "resourceDiscoveries": nodes, "hiddenCaches": caches, "zoneExitDiscovered": found.found_exit };
         if let Some(respawn) = battle.respawn { put(&mut body, "respawnedTo", respawn); }
-        if let Some(paused) = area.paused { put(&mut body, "explorationProgressPaused", paused); }
         if !battle.sessions.is_empty() { put(&mut body, "pendingLootSessionIds", Json::from(battle.sessions)); }
+        if let Some(paused) = area.paused { put(&mut body, "explorationProgressPaused", paused); }
+        put(&mut body, "explorationProgress", progress);
+        put(&mut body, "tax", onlinetax::info(&tax)?);
         if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
+        put(&mut body, "stateUpdates", updates);
         dues.tax = Some(tax);
         for _ in 0..battle.kills { dues.kill(); }
         dues.contracts.push(("exploration_turns", used));
