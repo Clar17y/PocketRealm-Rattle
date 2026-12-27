@@ -44,6 +44,8 @@ pub struct Limits {
     pub rest: Duration,
     /// Connections of one address, as the request limits see it.
     pub address: usize,
+    /// New live sessions per address in one second.
+    pub openings: u32,
     /// Extra bytes of all connections together, for large bodies, unfinished messages and slow readers.
     pub extra: usize,
 }
@@ -53,7 +55,9 @@ impl Default for Limits {
         Self {
             clients: 4_096, body: 100 * 1024, patience: Duration::from_secs(10), whole: Duration::from_secs(120),
             rest: Duration::from_secs(75),
-            address: 256, extra: 128 * 1024 * 1024,
+            address: 256,
+            openings: std::env::var("LIVE_OPENINGS").ok().and_then(|value| value.parse().ok()).unwrap_or(10),
+            extra: 128 * 1024 * 1024,
         }
     }
 }
@@ -70,6 +74,7 @@ pub struct Ticket { place: usize, turn: u64, ip: u128 }
 impl Ticket {
     /// No other request ever has the same.
     pub fn number(&self) -> u64 { self.turn }
+    pub fn address(&self) -> u128 { self.ip }
 }
 
 struct Client {
@@ -337,6 +342,11 @@ impl Door {
 
     pub fn set_clock(&mut self, clock: Arc<Clock>) { self.policy.clock = clock; }
 
+    /// Charge just a validated opening, before admitting it to the hub.
+    pub fn opening(&mut self, ticket: Ticket) -> Option<Answer> {
+        self.limit(ticket, "live-open", self.limits.openings, 1, "Too many live sessions, please try again later")
+    }
+
     /// Call only at a route's Limit guard. A refusal goes back through reply like any other answer.
     /// It counts for the address of the request, also when the client has left meanwhile.
     pub fn limit(&mut self, ticket: Ticket, name: &'static str, most: u32, seconds: u32, message: &'static str) -> Option<Answer> {
@@ -424,7 +434,8 @@ impl Door {
         if client.turn != ticket.turn || !client.asked || client.last || self.streams >= self.limits.streams() { return false; }
         let Some(headers) = &client.headers else { return false };
         let Some(key) = &headers.key else { return false };
-        client.out = wire::switching(key, &headers.origin);
+        let Some(response) = wire::switching(key, &headers.origin) else { return false };
+        client.out = response;
         client.headers = None;
         client.since = Instant::now();
         client.asked = false;

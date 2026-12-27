@@ -122,8 +122,14 @@ impl Bridge {
         };
         let pair = if req.method == Method::Get && !req.query.split('&').any(|f| f.starts_with("sid=")) { fresh() } else { None };
         let id = ticket.number();
-        match handshake(id, method, &req.query, req.upgrade, req.body, pair) {
+        match handshake(id, ticket.address(), method, &req.query, req.upgrade, req.body, pair) {
             Ok(input) => {
+                if matches!(&input, Input::Open { .. }) {
+                    if let Some(answer) = door.opening(ticket) {
+                        requests.extend(door.reply(ticket, answer));
+                        return;
+                    }
+                }
                 self.routes.insert(id, ticket);
                 self.apply(door, requests, unix, input);
                 self.pump(door, requests, unix);
