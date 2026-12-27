@@ -16,6 +16,7 @@ from unittest.mock import patch as replaced
 
 import friend_restart as party
 import rotations_restart as rotations
+from boss_restart import start
 from boss_saves import fought, news as boss_news, scheduled
 from build_restart import player, split_outer
 from chat_records import announcements
@@ -533,6 +534,10 @@ def damaged(app, state):
     past = alder["past"]
     for change in (dict(past=past[1:]), dict(past=[(1, (past[0][1]+1) % 37, *past[0][2:]), *past[1:]]), dict(round=2)):
         bad.append(state | {ALDER: recorded(alder | change, tail)})
+    # Unchanged folders start at this time, so only their changes are refused.
+    for sound in (state, state | {ALDER: recorded(alder, tail)}):
+        with root(sound) as save:
+            start(app, save, NOW+200_000)
     for folder in bad:
         with root(folder) as save, clock(NOW+200_000):
             party.refused(app, save, ("party",))
