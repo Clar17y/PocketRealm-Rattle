@@ -100,7 +100,7 @@ fn read_with_zone(tx: &mut Tx<'_>, where_clause: &str, args: &[&dyn rowbase::ToP
 
 /// worldEventService.ts:214
 pub fn all_active(tx: &mut Tx<'_>) -> Work<Vec<Event>> {
-    read_with_zone(tx, " WHERE status='active' ORDER BY started_at DESC", &[])
+    read_with_zone(tx, " WHERE status='active' ORDER BY world_events.started_at DESC", &[])
 }
 
 /// worldEventService.ts:346

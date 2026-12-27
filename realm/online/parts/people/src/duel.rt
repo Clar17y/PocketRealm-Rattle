@@ -3,7 +3,7 @@ use crate::{arena, err_done, journal, load, missing_player};
 use json::{Json, object};
 use onlinebag::Field;
 use onlinefighters as fighters;
-use onlineparts::{encode, json, refused};
+use onlineparts::{json, refused};
 use onlinesettle::Dues;
 use onlineturns::Change;
 use onlineworks::{Done, Fault, Tx, Work};
@@ -257,7 +257,7 @@ fn challenge(tx: &mut Tx<'_>, bout: &Bout<'_>, a: &PvpRating, b: &PvpRating, adm
     let saved = pvp_matches::PvpMatch {
         attacker_id: actor.into(), defender_id: target.into(), attacker_rating: a.rating, defender_rating: b.rating,
         attacker_rating_change: delta, defender_rating_change: opposite, winner_id: winner.map(String::from),
-        combat_log: encode(&combat), attacker_style: bout.style.clone(), defender_style: bout.other_style.clone(),
+        combat_log: journal::stored(&combat)?, attacker_style: bout.style.clone(), defender_style: bout.other_style.clone(),
         turns_spent: price as i32, is_revenge: revenge, ..Default::default()
     }.create(tx, &[pvp_matches::IS_REVENGE])?;
     if !admin {
@@ -288,23 +288,17 @@ fn challenge(tx: &mut Tx<'_>, bout: &Bout<'_>, a: &PvpRating, b: &PvpRating, adm
         "stateUpdates": onlinebag::updates(tx, actor, &fields)?
     });
     let [dealt, received] = fight.damage;
-    let mut first = Dues::default();
-    let mut second = Dues::default();
+    let mut dues = Dues::default();
     if let Some(id) = winner {
-        // PvP wins and best streaks are read from pvp_ratings, never player_stats.
+        // Arena wins and streaks are derived from the rating. There is no player_stats win counter.
         onlineprogress::achieve(tx, id, &[], Some(&["totalPvpWins", "bestPvpWinStreak"]), &[], &mut done.live)?;
-        credit(tx, id, "pvp_wins", 1, if id == actor { &mut first } else { &mut second })?;
+        onlineprogress::track(tx, id, "pvp_wins", 1, &onlineprogress::Metadata::default())?;
+        dues.contracts.push(("pvp_wins", 1));
     }
-    credit(tx, actor, "pvp_damage", dealt, &mut first)?;
-    credit(tx, target, "pvp_damage", received, &mut second)?;
-    onlinesettle::settle_all(tx, &[(actor, &first), (target, &second)], &mut done.live)?;
+    // Damage advances daily quests only. The guild has a contract for wins.
+    for (id, amount) in [(actor, dealt), (target, received)] {
+        if amount > 0 { onlineprogress::track(tx, id, "pvp_damage", amount, &onlineprogress::Metadata::default())?; }
+    }
+    if let Some(id) = winner { onlinesettle::settle(tx, id, &dues, &mut done.live)?; }
     Ok(done)
-}
-
-fn credit(tx: &mut Tx<'_>, player: &str, kind: &'static str, amount: u32, dues: &mut Dues) -> Work<()> {
-    if amount > 0 {
-        onlineprogress::track(tx, player, kind, amount, &onlineprogress::Metadata::default())?;
-        dues.contracts.push((kind, amount));
-    }
-    Ok(())
 }
