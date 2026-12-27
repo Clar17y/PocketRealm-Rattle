@@ -2,7 +2,7 @@
 
 [Play from source](../README.md#build-and-launch) · [Stackable supplies](../artisan/README.md) · [Equipment catalogue](../outfit/README.md) · [Rules](CONTRACT.md) · [Evidence](results/REPORT.md)
 
-Open **Workshop → All 196 recipes**. All 137 individual equipment recipes now use the actual production path. Each piece gets a number, its own rarity and any bonus rolls. Some recipes need a higher skill, a different town, a site unlock or an ingredient the local game does not yet supply.
+Open **Workshop → All 196 recipes**. All 137 individual equipment recipes now use the actual production path. Each piece gets a number, its own rarity and any bonus rolls. Some recipes need a higher skill, a different town or a recipe that a site, a boss or the [token shop](../shop/README.md) teaches. Four need trophies of a [world boss](../encounters/README.md), which only a private group fights.
 
 ## Make a Copper Helm from the starting deposit
 

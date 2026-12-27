@@ -259,6 +259,8 @@ def check_page(client, view, html, unread=0):
         require(all(s not in decoded for s in (str(TALLY), f"{TALLY:,}", "1,000,000")),
                 "hidden leader score")
     require((HONOR in decoded) == any(r.title for r in view.rows), "title visibility")
+    if HONOR in decoded:
+        require(f'<span class="honor uncommon">{HONOR}</span>' in html, "equipped title tier")
     require(not re.search(r"\bP(?:0[1-9]|[1-5]\d|6[0-4])\b", decoded), "member identifier")
     base = client.base + ROOT
     require((base, "Rankings") in page.anchors, "ranking navigation")
@@ -330,7 +332,12 @@ class Driver:
                 if client is not other:
                     require(other.csrf not in html and other.cookie.split("=")[1] not in html,
                             "foreign session")
-            check_page(client, view, html, self.unread.get(view.actor, 0))
+            if default:
+                require('<h2 id="rank-metric">PvP Rating</h2>' in html, "member entry")
+                explicit = expect(client.request(ROOT + "/pvp_rating/party/top"), 200).decode()
+                require(explicit == html, "member entry matches the explicit rating board")
+            else:
+                check_page(client, view, html, self.unread.get(view.actor, 0))
         self.pages += 1
 
     def phase(self, key):
@@ -647,13 +654,13 @@ def self_test(phases, members):
             '<input type="hidden" name="csrf" value="form-token">'
             '<input type="hidden" name="player" value="Birch"></form>'
             '<section data-total="2" data-rank="2" data-score="3">2 players · #2 · 3 XP'
-            '<article data-place="1" data-value="10005">1 Fern The Warrior Level 10 · 10,005</article>'
+            '<article data-place="1" data-value="10005">1 Fern <span class="honor uncommon">The Warrior</span> Level 10 · 10,005</article>'
             '<article data-place="2" data-value="3">2 Birch Level 1 · 3</article></section>')
     check_page(client, view, html, 1)
     mutations = (("<h1>Rankings", "<h1>Other"), ("Mail (1)", "Mail (2)"), ('data-rank="2"', 'data-rank="1"'),
                  ('data-total="2"', 'data-total="3"'), ('data-score="3"', 'data-score="0"'),
                  ('data-place="1"', 'data-place="2"'), ("10005", "10004"), ("10,005", "10005"),
-                 ("Level 10", "Level 11"), ("The Warrior", ""), ("Fern", "Birch"),
+                 ("Level 10", "Level 11"), ("The Warrior", ""), ("honor uncommon", "honor common"), ("Fern", "Birch"),
                  ("/party/me", "/party/top"), ("/friends/top", "/party/top"),
                  (base + "/skill_mining", ROOT + "/skill_mining"),
                  ("</section>", "Larch</section>"), ("</section>", "private-token</section>"),

@@ -68,7 +68,7 @@ def visits(members):
                      for place, i in enumerate(order[first:first+25], first+1))
         return Visit(mode, actor, ROOT+path, (len(order), rank, scores[actor] if rank else 0), rows)
 
-    return (board("level", MINER, "", visible, levels),
+    return (board("level", MINER, "/character_level/party/top", visible, levels),
             board("xp", MINER, "/character_xp/party/top", visible, xp),
             board("me", MINER, "/character_xp/party/me", visible, xp),
             board("friends", MINER, "/character_xp/friends/top", [MINER, PEER, 40, 4], xp),

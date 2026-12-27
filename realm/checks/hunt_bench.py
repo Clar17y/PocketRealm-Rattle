@@ -136,7 +136,7 @@ def group(binary, assets, number, initial, cycles):
             ready = perf_counter_ns() - start
             first = request(port, "/hunt")
             opened = perf_counter_ns() - start
-            forms = re.findall(r'name="rev" value="(\d+)"><input type="hidden" name="mob" value="(\d+)"',
+            forms = re.findall(r'name="rev" value="(\d+)"><input type="hidden" name="terms" value="0-0-0"><input type="hidden" name="mob" value="(\d+)"',
                                ok(first))
             check("hunt choices", forms, [(str(cycles[0].rev), str(i)) for i in range(11)])
             unchanged(save, previous)

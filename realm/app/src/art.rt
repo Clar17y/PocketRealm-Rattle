@@ -67,6 +67,9 @@ fn allowed(path: &str) -> bool {
     // The list above belongs to the map. Pictures of later screens stand here.
     if matches!(key, "arena" | "guild") { return true; }
     if matches!(key, "casino") { return true; }
+    if let Some(scene) = key.strip_prefix("screen_") {
+        return matches!(scene, "inventory" | "equipment" | "forge") || (0..9).any(|i| artisan::skill(i) == scene);
+    }
     for id in 0..atlas::ZONE_COUNT {
         if zone(id) == key { return true; }
     }

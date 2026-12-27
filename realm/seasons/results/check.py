@@ -14,12 +14,12 @@ from realm.siteplay.results.check import SOURCES as PRIOR
 from realm.wilds.results.check import exact
 
 PROBES, GAMES = ("season_replay",), ("season_restart",)
-CONTRACT = "77789c56c204e42328633e82ec4fefffa0991ded"
+CONTRACT = "c95a700f5c1136234bdbda5d20c029666664b0c4"
 ADDED = (
     *(f"realm/seasons/{path}" for path in (*LIBRARY, "src/table.rt", "probe/BUILD.bazel", "probe/src/main.rt", "probe/proofs/Lib.antt")),
     *(f"realm/app/src/{name}.rt" for name in
       ("crown_page", "front_page", "realms", "season_host", "season_log", "season_page", "season_store")),
-    *(f"realm/checks/{name}" for name in ("season-reference.mjs", "season_replay.mjs", "season_restart.py", "season_bench.py")),
+    *(f"realm/checks/{name}" for name in ("probe.mjs", "season-reference.mjs", "season_replay.mjs", "season_restart.py", "season_bench.py")),
 )
 SOURCES = (*PRIOR, *ADDED)
 MODES = {"start": "Start of the game", "seasons": "Page with all seasons", "board": "One board", "switch": "Change of the character",
@@ -59,7 +59,7 @@ def verify_build(build, verify_sources=False):
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
     "season_replay": "a5f43a7623ba82f1f5e20274dc0030d364b40d7154551874f9c0555e8db4308f",
-    "season_restart": "dda1a5e761ab9cbd9b2bcda4959a494e3faf801cd38565b81b75edf4a6d0b51a",
+    "season_restart": "fd37c0f35d65e580c0ecb0882a3b229e351b8bc30c280ad7efb21a1bac8294bb",
 }
 
 

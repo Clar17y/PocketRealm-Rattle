@@ -6,7 +6,6 @@ python3 -B realm/checks/badge_restart.py BINARY ASSETS [--game PATH]
 Only Rowan_01 and rowan_01 start through creation. All other starting
 histories are supplied. No HTTP reads or native saves feed the forecast.
 """
-import argparse
 from collections import Counter
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -20,7 +19,7 @@ import subprocess
 import arrival_restart as named
 from artisan_restart import PIN, birth, potions
 from build_restart import player
-from compare import ROOT, canonical, check, encode, request
+from compare import ROOT, check, encode, request, restart_cli
 from hunt_bench import schedule
 from hunt_compare import compare_bytes
 from hunt_restart import patch
@@ -221,13 +220,14 @@ def discovery(data, turns, elapsed, credit):
     x[278] = 29900
     x[-1:] = [1, 100, 5, 3, 1, 0, 0, 0, 0]
     check("automatic exits", journey.report(x)[-1], [[100, 5, 3, 1, 0, 0, 0, 0]])
-    g.play("/play/explore", "discovered", page="/explore", body=journey.pack(x), tier=4, turns=100)
+    g.play("/play/explore", "discovered", page="/explore", body=journey.pack(x), tier=4, focus=0, turns=100)
     g.denials.append(refusal(TITLE, "NO_TITLE_REWARD", 13))
     amount = data["catalogue"][13]["reward"][1]
     effective = min(64800, x[1] + elapsed//1000)
     paid = min(64800, effective + amount)
     check("effective turn refund", paid-effective, credit)
-    raw = update(g.body, {1: paid, 2: 0 if paid == 64800 else x[2], 3: NOW+elapsed})
+    # A reward that adds nothing leaves the moment at which the bank was full.
+    raw = update(g.body, {1: paid, 2: 0 if paid == 64800 else x[2], 3: NOW+elapsed}) if credit else g.body
     g.play(CLAIM, "claimed", at=NOW+elapsed, body=raw, achievement=13)
     g.denials.append(refusal(CLAIM, "ALREADY_CLAIMED", 13))
     return g
@@ -269,6 +269,7 @@ def rendered(response, name, rev):
 def button(page, post):
     """Copy the browser's hidden inputs. Change only user-editable amounts."""
     path, params = post
+    params = named.priced(params, explore=path.endswith("/play/explore"))
     matches = []
     for action, fields in page.forms:
         if action != path or [f["name"] for f in fields] != list(params):
@@ -279,6 +280,8 @@ def button(page, post):
             value = str(params[key])
             if f.get("type") == "number" and key in ("quantity", "turns"):
                 check("editable limit", int(f["min"]) <= int(value) <= int(f["max"]), True)
+            elif key == "focus":
+                check("unfocused", '<select name="focus"><option value="0" selected>None</option>' in page.html, True)
             elif key == "tier":
                 check("tier offered", f'<option value="{value}"' in page.html, True)
             elif f.get("value") != value:
@@ -393,6 +396,12 @@ def denials(port, name, state, cases):
         error(request(port, *form(name, state.rev, path, **fields)), status, code)
 
 
+def bank(raw, at):
+    """The turns that this save is worth at that moment."""
+    words = player(raw)[1].split()
+    return min(64800, int(words[2]) + (at-int(words[4]))//1000)
+
+
 def replay(binary, assets, save, campaign, data):
     name = campaign.name
     target = named.sibling(save, name) if name else save
@@ -428,9 +437,7 @@ def replay(binary, assets, save, campaign, data):
                 if step.path in (START, TITLE, CLAIM):
                     inspect(result, name, after, data["catalogue"])
                 if step.path == CLAIM:
-                    bank = player(before.raw)[1].split()
-                    effective = min(64800, int(bank[2]) + (after.at-int(bank[4]))//1000)
-                    credited = int(player(after.raw)[1].split()[2])-effective
+                    credited = bank(after.raw, after.at) - bank(before.raw, after.at)
                     check("reported actual credit", re.search(
                         rf"(?<![\d,]){credited:,} turns\b", " ".join(notices)) is not None, True)
             previous = post
@@ -594,17 +601,4 @@ def run(game, binary=None, assets=None):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference-only", action="store_true")
-    parser.add_argument("--game", type=Path, default=ROOT / "game")
-    parser.add_argument("binary", type=Path, nargs="?")
-    parser.add_argument("assets", type=Path, nargs="?")
-    args = parser.parse_args()
-    if args.reference_only:
-        if args.binary or args.assets:
-            parser.error("--reference-only takes no binary or assets")
-        print(canonical(run(args.game)))
-    else:
-        if not args.binary or not args.assets:
-            parser.error("supply BINARY ASSETS or --reference-only")
-        print(canonical(run(args.game, args.binary.resolve(), args.assets.resolve())))
+    restart_cli(__doc__, run, ROOT / "game")

@@ -31,7 +31,7 @@ The [comparison](../../checks/tutorial_replay.mjs) runs the pinned step route, t
 | Altered copies | 14, all noticed by the comparison itself |
 | [Played over HTTP](tutorial_restart.json) | 13 guided explorations: 4 won, 3 ended in a knockout, 3 in an escape with wounds and 3 in a clean one |
 | Actions next to a twin without the guide | 26, both saves equal except for the step |
-| Refused requests | 45 repeated or old forms, 620 wrong steps |
+| Refused requests | 45 repeated or old forms, 622 wrong steps |
 | Damaged records | 23, each refused for a page and for a form |
 | Numbers on the pages | 584 rows of the Skills page and 115 template costs |
 

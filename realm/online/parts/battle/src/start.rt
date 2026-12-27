@@ -45,13 +45,13 @@ impl Battle {
         let mut buffs = onlinegrowth::combat_buffs(tx, player)?;
         active.extend(onlinegrowth::badges(&buffs)?);
         let previous = wild::encounter(tx, player, &mob)?;
-        let remaining = previous.as_ref().map_or(0, |(_, hp)| *hp);
-        let result = load::play(tx, player, &self.username, hp, &prep, opponent, &name, prefix, remaining, &buffs)?;
+        let (remaining, limit) = previous.as_ref().map_or((0, 0), |(m, hp)| (*hp, m.max_hp.max(0) as u32));
+        let result = load::play(tx, player, &self.username, hp, &prep, opponent, &name, prefix, remaining, limit, &buffs)?;
         let battle = result.battle;
         let fight = &battle.fight;
-        // A returning enemy keeps the old cap in this log even if its new
-        // prefix changes the cap used to persist a subsequent injury.
-        let maximum = previous.as_ref().map_or(fight.maximum, |(m, _)| m.max_hp.max(0) as u32);
+        // A returning enemy heals up to its old cap and shows it in this log,
+        // even if its new prefix changes the cap used to persist a subsequent injury.
+        let maximum = battle.enemy_cap;
         let outcome = outcome(fight.outcome);
         let win = fight.outcome == 1;
         let turns = match onlineturns::checked_change(tx, player, COST, false)? {

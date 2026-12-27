@@ -1,0 +1,157 @@
+//! One channel of a party's chat. The view to write in never reloads, so it
+//! cannot lose what somebody types. The view to watch reloads by itself.
+use crate::chat_news;
+use crate::page::{self, escape_html};
+use chat::{Body, Message, Pin, Room};
+use std::fmt::Write;
+
+pub const NAMES: [&str; 4] = ["World", "Zone", "Guild", "Casino"];
+const PATHS: [&str; 4] = ["world", "zone", "guild", "casino"];
+/// Longer than both waits between two messages.
+const RELOAD: u64 = 5;
+
+/// The kind of channel, and whether the page only watches it.
+pub fn route(path: &str) -> Option<(u32, bool)> {
+    if path == "/chat" { return Some((chat::WORLD, false)); }
+    let name = path.strip_prefix("/chat/")?;
+    let (name, watch) = name.strip_suffix("/watch").map_or((name, false), |name| (name, true));
+    Some((PATHS.iter().position(|&p| p == name)? as u32, watch))
+}
+
+/// The text in the box, and why it was not sent.
+#[derive(Default)]
+pub struct Draft<'a> {
+    pub text: &'a str,
+    pub refused: Option<&'static str>,
+}
+
+pub struct Tab {
+    pub kind: u32,
+    pub name: &'static str,
+    pub present: u32,
+    pub unread: u32,
+}
+
+/// A number of new things, or nothing.
+pub fn badge(count: u32) -> String {
+    match count {
+        0 => String::new(),
+        1..=99 => format!(" ({})", count),
+        _ => " (99+)".to_string(),
+    }
+}
+
+fn reason(code: &str) -> &'static str {
+    match code {
+        "GAME_PAUSED" => "The host has paused the game. Your text is still here.",
+        "STALE_FORM" => "This form was already used or is out of date. Your text is still here.",
+        "CHANNEL_CLOSED" => "You cannot read that chat channel.",
+        "NOT_IN_CHANNEL" => "You are not in that channel.",
+        "EMPTY_MESSAGE" => "Type a message first.",
+        "MESSAGE_TOO_LONG" => "A message can have 200 characters at most.",
+        "RATE_LIMITED" => "Sending too fast, slow down.",
+        "CLOCK_RANGE" => "This computer’s clock is behind the newest message. Try again when it has caught up.",
+        "REVISION_LIMIT" => "This chat has reached its limit for messages.",
+        _ => "This message could not be saved.",
+    }
+}
+
+pub struct Page<'a> {
+    pub players: &'a [(String, Option<badges::Definition>)],
+    pub room: &'a Room,
+    pub actor: u32,
+    pub kind: u32,
+    pub scope: u32,
+    pub tabs: &'a [Tab],
+    pub pin: Option<&'a Pin>,
+    /// Oldest first, as the rules list them.
+    pub rows: Vec<u32>,
+    pub shelf: Vec<u32>,
+}
+
+impl Page<'_> {
+    fn player(&self, actor: u32) -> Option<(&str, Option<&badges::Definition>)> {
+        let i = actor.checked_sub(1)? as usize;
+        let (name, title) = self.players.get(i)?;
+        Some((name, title.as_ref()))
+    }
+
+    // Every name and text stands in a frame of its own, so no writing
+    // direction reaches what is around it.
+    fn row(&self, out: &mut String, m: &Message) {
+        let at = crate::api::iso(m.at);
+        let time = format!(r#"<time datetime="{}" title="{} {} UTC">{}</time>"#, at, &at[..10], &at[11..19], &at[11..16]);
+        let said = match &m.body {
+            Body::Player(sender, text) => {
+                let (name, badge) = self.player(*sender).unwrap_or(("unknown", None));
+                let mut title = String::new();
+                if let Some(d) = badge {
+                    title.push_str(" <em>[");
+                    crate::badge_page::title(&mut title, d);
+                    title.push_str("]</em>");
+                }
+                let _ = write!(out, r#"<li{}>{} <strong>{}</strong>{}: <bdi>{}</bdi></li>"#,
+                    if *sender == self.actor { r#" class="own""# } else { "" }, time, escape_html(name), title, escape_html(text));
+                return;
+            }
+            Body::System(text) => text.clone(),
+            Body::Activity(d) => chat_news::subject(d, m.scope).map_or(String::new(), |(subject, place)| {
+                chatwords::activity(d, self.player(d.actor).map_or("unknown", |p| p.0), subject, place)
+            }),
+        };
+        let _ = write!(out, r#"<li class="system">{} <span aria-hidden="true">⚔</span> <bdi>{}</bdi></li>"#, time, escape_html(&said));
+    }
+
+    // Newest first, because a page that reloads starts at its top.
+    fn list(&self, out: &mut String, title: &str, ids: &[u32]) {
+        let _ = write!(out, r#"<ul class="messages" aria-label="{}">"#, title);
+        for m in ids.iter().rev().filter_map(|&id| self.room.get(id)) { self.row(out, m); }
+        out.push_str("</ul>");
+    }
+
+    fn write(&self, out: &mut String, name: &str, draft: &Draft) {
+        let rev = self.room.members.get(self.actor as usize - 1).map_or(0, |m| m.sent);
+        if let Some(code) = draft.refused { let _ = write!(out, r#"<p class="wear-alert" role="alert">{}</p>"#, reason(code)); }
+        let _ = write!(out, r#"<form method="post" action="/play/chat-send"><input type="hidden" name="rev" value="{}">
+<input type="hidden" name="channel" value="{}"><input type="hidden" name="scope" value="{}">
+<label>Message to {}<input type="text" name="text" maxlength="200" autocomplete="off" placeholder="Type a message..." dir="auto" value="{}"></label>
+<div class="tools"><button name="look" value="0">Send</button><button name="look" value="1">Check for new messages</button></div></form>
+<p>New messages appear here when you check for them. <a href="/chat/{}/watch">Watch this channel</a> to see them by themselves.</p>"#,
+            rev, self.kind, self.scope, name, escape_html(draft.text), PATHS[self.kind as usize]);
+    }
+
+    pub fn render(&self, draft: Option<Draft>) -> String {
+        let path = PATHS[self.kind as usize];
+        let name = self.tabs.iter().find(|tab| tab.kind == self.kind).map_or("", |tab| tab.name);
+        let mut out = page::start("Chat", "");
+        out.push_str(r#"<section class="panel content chat"><small>Private game</small><h1>Chat</h1><nav class="badge-filters" aria-label="Channels">"#);
+        for tab in self.tabs {
+            let present = if tab.present == 0 { String::new() } else { format!(" ({})", tab.present) };
+            let unread = if tab.unread == 0 || tab.kind == self.kind { String::new() }
+                else { format!(r#" <span>{} new</span>"#, if tab.unread > 99 { "99+".to_string() } else { tab.unread.to_string() }) };
+            let _ = write!(out, r#"<a href="/chat/{}{}"{}>{}{}{}</a>"#, PATHS[tab.kind as usize], if draft.is_none() { "/watch" } else { "" },
+                if tab.kind == self.kind { r#" aria-current="page""# } else { "" }, tab.name, present, unread);
+        }
+        out.push_str("</nav>");
+        if let Some(pin) = self.pin {
+            let _ = write!(out, r#"<details class="pinned" open><summary>Pinned message</summary><p><bdi>{}</bdi> — <bdi>{}</bdi></p></details>"#,
+                escape_html(&pin.text), escape_html(&pin.by));
+        }
+        match &draft {
+            Some(draft) => self.write(&mut out, name, draft),
+            None => {
+                let _ = write!(out, r#"<p>This page looks for new messages every {} seconds. <a href="/chat/{}">Write a message</a></p>"#, RELOAD, path);
+            }
+        }
+        if self.rows.is_empty() { out.push_str("<p>No messages yet. Say hello!</p>"); }
+        else { self.list(&mut out, "Messages, newest first", &self.rows); }
+        if !self.shelf.is_empty() {
+            out.push_str("<h2>Activity</h2>");
+            self.list(&mut out, "Activity, newest first", &self.shelf);
+        }
+        out.push_str("<p>Times are in UTC. Messages stay on this computer.</p></section>");
+        page::finish(&mut out);
+        if draft.is_none() { page::again(&mut out, RELOAD, "", false); }
+        out
+    }
+}

@@ -17,7 +17,7 @@ from realm.wilds.results.check import exact
 
 PROBES = ("account_replay", "digest_replay")
 GAMES = ("account_restart",)
-CONTRACT = "ed8ffc2a296fd4edf7eb65cb7b94ebf574dbbbee"
+CONTRACT = "4675eb4d2a4293480dceb9022f2d8aad582093fe"
 # Both areas are part of the measured game, in whichever order they were released.
 PRIOR = tuple(dict.fromkeys((*BOSSES, *CASINO)))
 ADDED = (
@@ -65,7 +65,7 @@ def verify_build(build, verify_sources=False):
 EXPECTED = {
     "account_replay": "be65a16681fb4ebb5a0e451b800a7fffcec6f59f3be2aa6c30bf0fab1af6fe90",
     "digest_replay": "9acf05306761a565aa9304d630d7b2443cd7f06545d03b5090a0fe091d69e409",
-    "account_restart": "3a210bfeb21c97d40d9e8d7252b5265f943aa27ad71d8d2965b7d5f2025a637c",
+    "account_restart": "07cf04b3711dc612265966d81b2e4b060d01b3e3682804b8ef3cd99454de94a6",
 }
 
 

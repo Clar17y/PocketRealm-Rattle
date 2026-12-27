@@ -1,0 +1,37 @@
+{
+  "revision": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
+  "compared": true,
+  "negativeControls": [
+    "rules",
+    "combat"
+  ],
+  "source_sha256": "1ff86d0464afc25811e60bf7ef3b04ad4e55be4ddd727f0956557c915ce277ff",
+  "coverage": {
+    "BUY": 91,
+    "CHARGE": 672,
+    "ORDER": 8,
+    "RESET": 3,
+    "TOME": 7,
+    "RECIPE": 72,
+    "MOVE": 128,
+    "WALK": 6,
+    "WINDOW": 7,
+    "GRANT": 240,
+    "NODE": 64,
+    "EDGE": 64,
+    "LUCK": 4,
+    "SKIN": 10
+  },
+  "rules": {
+    "cases": 1376,
+    "inputs": "634e4a4a317a57f4a211eae80345223d9d0fbc1ad40745efc0f58244a3911bd2",
+    "answers": "cb1c115e91c73ebcf880c81d849664800f582bbde565cdae99511f120cd16ac8"
+  },
+  "combat": {
+    "cases": 48,
+    "inputs": "065273d263f448683651591bd96b2f562f43960286aa5abb02c15709f1d95d5f",
+    "answers": "a8a1189caca0c24d6827cf77c1b7f828bcba7bd86cbfff5d69f8a2e296563f2b"
+  },
+  "changed": 6,
+  "draws": 1940
+}

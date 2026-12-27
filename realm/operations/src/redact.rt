@@ -1,0 +1,240 @@
+//! The four redactions of a report text, in the order of the original:
+//! email addresses, bearer tokens, named secrets, identifiers. Texts are
+//! UTF-8. Every pattern starts and ends on ASCII, so matching bytes is
+//! matching characters, and a byte of a longer character is never a word
+//! character.
+
+#[total]
+pub fn digit(b: u8) -> bool
+    ensures exact { result ≡ true ↔ (48 ≤ b) × (b ≤ 57) }
+{
+    b >= 48 && b <= 57
+}
+
+#[total]
+pub fn letter(b: u8) -> bool
+    ensures exact { result ≡ true ↔ ((65 ≤ b) × (b ≤ 90)) ⊎ ((97 ≤ b) × (b ≤ 122)) }
+{
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+/// A word character of the original patterns: ASCII letter, digit or `_`.
+#[total]
+pub fn word(b: u8) -> bool
+    ensures ascii { result ≡ true → b ≤ 122 }
+    ensures underscore { b ≡ 95 → result ≡ true }
+{
+    letter(b) || digit(b) || b == 95
+}
+
+#[total]
+pub fn hex(b: u8) -> bool
+    ensures exact {
+        result ≡ true ↔ ((48 ≤ b) × (b ≤ 57)) ⊎ ((65 ≤ b) × (b ≤ 70)) ⊎ ((97 ≤ b) × (b ≤ 102))
+    }
+{
+    digit(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+}
+
+const LOCAL: u32 = 0;
+const DOMAIN: u32 = 1;
+const LETTER: u32 = 2;
+const TOKEN: u32 = 3;
+
+// `.` 46, `-` 45, `_` 95, `%` 37, `+` 43, `~` 126, `/` 47, `=` 61.
+#[total]
+fn member(class: u32, b: u8) -> bool
+    ensures letters { class ≡ 2 → (result ≡ true ↔ ((65 ≤ b) × (b ≤ 90)) ⊎ ((97 ≤ b) × (b ≤ 122))) }
+    ensures none { 4 ≤ class → result ≡ false }
+{
+    let plain = letter(b) || digit(b);
+    match class {
+        0 => plain || b == 46 || b == 95 || b == 37 || b == 43 || b == 45,
+        1 => plain || b == 46 || b == 45,
+        2 => letter(b),
+        3 => plain || b == 46 || b == 95 || b == 126 || b == 43 || b == 47 || b == 61 || b == 45,
+        _ => false,
+    }
+}
+
+/// The byte at a place, or zero past the end. Zero is no word character.
+#[total]
+fn at(text: &[u8], i: usize) -> u8 {
+    match text.get(i) {
+        Some(b) => *b,
+        None => 0,
+    }
+}
+
+/// Bytes of the whitespace character that starts here, or zero. The set is
+/// that of the original language: tab to carriage return, space, U+00A0,
+/// U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF.
+#[total]
+fn space(text: &[u8], i: usize) -> usize
+    ensures bound { result ≤ 3 }
+{
+    let a = at(text, i);
+    if (a >= 9 && a <= 13) || a == 32 { return 1; }
+    let b = at(text, i.saturating_add(1));
+    if a == 0xC2 && b == 0xA0 { return 2; }
+    let c = at(text, i.saturating_add(2));
+    let wide = match (a, b) {
+        (0xE1, 0x9A) => c == 0x80,
+        (0xE2, 0x80) => (c >= 0x80 && c <= 0x8A) || c == 0xA8 || c == 0xA9 || c == 0xAF,
+        (0xE2, 0x81) => c == 0x9F,
+        (0xE3, 0x80) => c == 0x80,
+        (0xEF, 0xBB) => c == 0xBF,
+        _ => false,
+    };
+    if wide { 3 } else { 0 }
+}
+
+/// A word boundary: exactly one side is a word character.
+#[total]
+fn boundary(text: &[u8], i: usize) -> bool {
+    let before = i > 0 && word(at(text, i.saturating_sub(1)));
+    before != word(at(text, i))
+}
+
+/// The end of the longest run of a class from here.
+fn run(text: &[u8], from: usize, class: u32) -> usize {
+    for i in from..text.len() {
+        if !member(class, at(text, i)) { return i; }
+    }
+    from.max(text.len())
+}
+
+/// The end of an email address that starts here, or zero. The domain gives
+/// back from the right until a dot is followed by two or more letters and a
+/// boundary, as the original pattern does.
+fn email(text: &[u8], s: usize) -> usize {
+    if !boundary(text, s) { return 0; }
+    let a = run(text, s, LOCAL);
+    if a == s || at(text, a) != 64 { return 0; }
+    let first = a.saturating_add(2);
+    let d = run(text, a.saturating_add(1), DOMAIN);
+    for k in 0..d {
+        let p = d.saturating_sub(1).saturating_sub(k);
+        if p < first { return 0; }
+        if at(text, p) == 46 {
+            let start = p.saturating_add(1);
+            let e = run(text, start, LETTER);
+            if e.saturating_sub(start) >= 2 && !word(at(text, e)) { return e; }
+        }
+    }
+    0
+}
+
+const BEARER: [u8; 6] = [66, 101, 97, 114, 101, 114];
+
+/// The end of `Bearer`, whitespace and a token that starts here, or zero.
+fn bearer(text: &[u8], s: usize) -> usize {
+    if !boundary(text, s) { return 0; }
+    let mut w = s;
+    for b in BEARER {
+        if at(text, w) != b { return 0; }
+        w = w.saturating_add(1);
+    }
+    let gap = w;
+    for _ in 0..text.len() {
+        let n = space(text, w);
+        if n == 0 { break; }
+        w = w.saturating_add(n);
+    }
+    if w == gap { return 0; }
+    let t = run(text, w, TOKEN);
+    for k in 0..t.saturating_sub(w) {
+        let e = t.saturating_sub(k);
+        if boundary(text, e) { return e; }
+    }
+    0
+}
+
+const NAMES: [&[u8]; 4] = [b"refreshtoken", b"accesstoken", b"sessionid", b"password"];
+
+/// Whether the name is written here, in any case. Setting bit 32 maps both
+/// cases of a letter to the lower one and nothing else to a letter.
+fn named(text: &[u8], s: usize, name: &[u8]) -> bool {
+    let mut i = s;
+    for b in name {
+        if at(text, i) | 32 != *b { return false; }
+        i = i.saturating_add(1);
+    }
+    true
+}
+
+/// The end of the name and the end of its value for a named secret that
+/// starts here, or zeros. The value runs to the next whitespace.
+fn secret(text: &[u8], s: usize) -> (usize, usize) {
+    if !boundary(text, s) { return (0, 0); }
+    for name in NAMES {
+        if !named(text, s, name) { continue; }
+        let n = s.saturating_add(name.len());
+        if at(text, n) != 61 { return (0, 0); }
+        let start = n.saturating_add(1);
+        let mut e = start;
+        for i in start..text.len() {
+            if space(text, i) > 0 { break; }
+            e = i.saturating_add(1);
+        }
+        if e == start { return (0, 0); }
+        return (n, e);
+    }
+    (0, 0)
+}
+
+/// Whether 8-4-4-4-12 hexadecimal digits stand here between boundaries.
+fn identifier(text: &[u8], s: usize) -> bool {
+    if !boundary(text, s) { return false; }
+    for k in 0..36usize {
+        let b = at(text, s.saturating_add(k));
+        let dash = k == 8 || k == 13 || k == 18 || k == 23;
+        if dash != (b == 45) || (!dash && !hex(b)) { return false; }
+    }
+    !word(at(text, s.saturating_add(36)))
+}
+
+fn put(out: &mut Vec<u8>, bytes: &[u8]) {
+    for b in bytes { out.push(*b); }
+}
+
+/// One pattern over the whole text, left to right, without overlaps.
+fn pass(text: &[u8], kind: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut next = 0usize;
+    for s in 0..text.len() {
+        if s < next { continue; }
+        let mut end = 0usize;
+        match kind {
+            0 => {
+                end = email(text, s);
+                if end > 0 { put(&mut out, b"[redacted-email]"); }
+            }
+            1 => {
+                end = bearer(text, s);
+                if end > 0 { put(&mut out, b"Bearer [redacted-token]"); }
+            }
+            2 => {
+                let (name, value) = secret(text, s);
+                end = value;
+                if end > 0 {
+                    for i in s..name { out.push(at(text, i)); }
+                    put(&mut out, b"=[redacted]");
+                }
+            }
+            _ => {
+                if identifier(text, s) {
+                    end = s.saturating_add(36);
+                    put(&mut out, b"[redacted-id]");
+                }
+            }
+        }
+        if end > 0 { next = end; } else { out.push(at(text, s)); }
+    }
+    out
+}
+
+/// The text as it may leave the group. An empty result means no text.
+pub fn redact(text: &[u8]) -> Vec<u8> {
+    pass(&pass(&pass(&pass(text, 0), 1), 2), 3)
+}

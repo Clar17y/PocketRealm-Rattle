@@ -47,8 +47,8 @@ def equipment(p, receipt=True):
         action, field, value, label = ("unequip", "slot", 110, "Remove") if item == p.worn else (
             "equip", "item", item, "Equip")
         parts.append(f'<form method="post" action="/play/{action}">\n'
-                     f'<input type="hidden" name="rev" value="{p.rev}"><input type="hidden" name="{field}" '
-                     f'value="{value}">\n<button>{label} #{item}</button></form></article>')
+                     f'<input type="hidden" name="rev" value="{p.rev}"><input type="hidden" name="terms" value="0-0-0">'
+                     f'<input type="hidden" name="{field}" value="{value}">\n<button>{label} #{item}</button></form></article>')
 
     if p.worn:
         card(p.worn)

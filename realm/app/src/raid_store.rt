@@ -2,7 +2,7 @@
 //! expedition stands and what its rounds did. The rooms are not saved. The
 //! stored word draws them again. A pending decision adds the command and each
 //! file it reads, exactly as they were. A guild is only a number here.
-use crate::circle::Circle;
+use crate::circle::{Circle, distinct};
 use crate::reader::Reader;
 use crate::state::{BAD_SAVE, Outcome};
 use core::num::MaybeNan;
@@ -44,6 +44,8 @@ pub struct Run {
     pub guild: u32,
     pub tier: u32,
     pub theme: u32,
+    /// The launch roster. Zero only for a run from the earlier format.
+    pub invited: u64,
     /// Who launched it, whether signed up or not.
     pub by: u32,
     pub start: u64,
@@ -197,15 +199,6 @@ fn lasting(active: &[Active]) -> bool {
     })
 }
 
-fn distinct(actors: impl Iterator<Item = u32>, members: u32) -> bool {
-    let mut seen = 0u64;
-    for actor in actors {
-        if actor == 0 || actor > members || seen & (1 << (actor - 1)) != 0 { return false; }
-        seen |= 1 << (actor - 1);
-    }
-    true
-}
-
 impl Kit {
     pub fn fighter(&self) -> Outcome<Fighter> {
         let [vitality, strength, dexterity, intelligence, luck, evasion] = self.stats;
@@ -346,19 +339,6 @@ fn write_bouts(out: &mut Vec<u8>, bouts: &[Bout]) {
     for b in bouts { b.encode(out); }
 }
 
-// The newest rounds stay whole, older ones keep their outcome and the oldest go.
-fn keep(bouts: &mut Vec<Bout>, rounds: &mut usize, lines: &mut usize) {
-    let gone = bouts.len().saturating_sub(*rounds);
-    bouts.drain(..gone);
-    *rounds -= bouts.len();
-    for b in bouts.iter_mut().rev() {
-        if b.log.len() <= *lines { *lines -= b.log.len(); continue; }
-        *lines = 0;
-        let end = b.log.len().saturating_sub(1);
-        b.log.drain(..end);
-    }
-}
-
 impl Run {
     pub fn open(&self) -> bool { self.step.status == RECRUITING || self.step.status == RUNNING }
 
@@ -403,7 +383,7 @@ impl Run {
         for v in &mut x { *v = input.byte()? as u32; }
         let start = input.long()?;
         let step = Step { status:x[3], room:x[4], wipes:x[5], next:input.long()? };
-        let mut run = Self { id, guild, tier:x[0], theme:x[1], by:x[2], start, seed, step, ended:input.long()?,
+        let mut run = Self { id, guild, invited:0, tier:x[0], theme:x[1], by:x[2], start, seed, step, ended:input.long()?,
             round:compact(input)?, foes:Vec::new(), party:Vec::new(), bouts:Vec::new(), tries:Vec::new() };
         for _ in 0..input.byte()? {
             let mut foe = raidfight::foe(run.theme, compact(input)?).map_err(|_| BAD_SAVE)?;
@@ -455,6 +435,8 @@ impl Run {
             || self.start > updated || !(RECRUITING..=FAILED).contains(&s.status) || s.wipes > 3
             || (s.next == 0) == open || s.next > END + raids::LOCKOUT || (self.ended == 0) != open
             || (!open && (self.ended < self.start || self.ended > updated)) { return false; }
+        if self.invited != 0 && ((members < 64 && self.invited >> members != 0)
+            || self.invited & (1u64 << (self.by - 1)) == 0) { return false; }
         let (frames, _) = self.rooms();
         let Some(frame) = frames.get(s.room as usize) else { return false };
         let rooms = frames.len() as u32;
@@ -532,10 +514,29 @@ impl State {
                 self.runs.remove(i);
             }
         }
-        let (mut rounds, mut lines) = (ROUNDS, LINES);
-        for r in self.runs.iter_mut().rev() {
-            keep(&mut r.bouts, &mut rounds, &mut lines);
-            for t in r.tries.iter_mut().rev() { keep(&mut t.bouts, &mut rounds, &mut lines); }
+        // Stable ties keep each attempt in round order. Since times within
+        // an attempt never decrease, every retained list is a suffix.
+        let mut attempts: Vec<_> = self.runs.iter_mut().flat_map(|r| {
+            r.tries.iter_mut().map(|t| &mut t.bouts).chain(std::iter::once(&mut r.bouts))
+        }).collect();
+        let mut order = Vec::new();
+        for (i, bouts) in attempts.iter().enumerate() {
+            for (j, b) in bouts.iter().enumerate() { order.push((b.at, i, j)); }
+        }
+        order.sort_unstable();
+        let mut lines = LINES;
+        let mut keep = vec![0; attempts.len()];
+        for &(_, i, j) in order.iter().rev().take(ROUNDS) {
+            keep[i] += 1;
+            let log = &mut attempts[i][j].log;
+            if log.len() <= 1 { continue; }
+            if log.len() > lines {
+                lines = 0;
+                log.drain(..log.len() - 1);
+            } else { lines -= log.len(); }
+        }
+        for (bouts, count) in attempts.into_iter().zip(keep) {
+            bouts.drain(..bouts.len() - count);
         }
     }
 
@@ -556,26 +557,20 @@ impl State {
             && bouts().map(|b| b.log.len()).filter(|&n| n > 1).sum::<usize>() <= LINES
     }
 
-    // Another world's record never fits, whatever its expeditions say.
-    fn header(group: &Circle) -> Vec<u8> {
-        let mut out = b"PRX1".to_vec();
-        long(&mut out, group.created);
-        out.push(group.members.len() as u8);
-        for name in &group.members {
-            out.push(name.len() as u8);
-            out.extend_from_slice(name.as_bytes());
-        }
-        out
-    }
-
     pub fn encode(&self, group: &Circle, decision: Option<&Decision>) -> Vec<u8> {
-        let mut out = Self::header(group);
+        let mut out = b"PRX1".to_vec();
+        group.write_identity(&mut out);
+        let modern = self.runs.iter().any(|r| r.invited != 0);
+        if modern { out[3] = b'2'; }
         out.push(decision.is_some() as u8);
         for v in [self.revision, self.seed] { word(&mut out, v); }
         long(&mut out, self.updated);
         for &m in &self.marks { word(&mut out, m); }
         out.extend_from_slice(&(self.runs.len() as u16).to_le_bytes());
         for r in &self.runs { r.encode(&mut out); }
+        if modern {
+            for r in &self.runs { long(&mut out, r.invited); }
+        }
         if let Some(d) = decision {
             long(&mut out, d.at);
             let what = match d.what {
@@ -600,8 +595,8 @@ impl State {
     pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(Self, Option<Decision>)> {
         if bytes.len() > localsave::MAX_EXPEDITION_LEN { return Err(BAD_SAVE); }
         let mut input = Reader { rest:bytes };
-        let header = Self::header(group);
-        if input.take(header.len())? != header { return Err(BAD_SAVE); }
+        let modern = match input.take(4)? { b"PRX1" => false, b"PRX2" => true, _ => return Err(BAD_SAVE) };
+        group.check_identity(&mut input)?;
         let pending = input.byte()?;
         let mut state = Self::new(group);
         state.revision = input.word()?;
@@ -609,6 +604,10 @@ impl State {
         state.updated = input.long()?;
         for m in state.marks.iter_mut() { *m = input.word()?; }
         for _ in 0..input.short()? { state.runs.push(Run::decode(&mut input)?); }
+        if modern {
+            for run in &mut state.runs { run.invited = input.long()?; }
+            if state.runs.iter().all(|r| r.invited == 0) { return Err(BAD_SAVE); }
+        }
         if pending > 1 || !state.valid(group, now) || (pending == 0 && state.revision == 0) { return Err(BAD_SAVE); }
         let decision = if pending == 1 { Some(state.pending(group, &mut input, now)?) } else { None };
         if !input.rest.is_empty() { return Err(BAD_SAVE); }
@@ -644,6 +643,24 @@ impl State {
 mod tests {
     use super::*;
     use crate::expeditions::tests::sample;
+
+    #[test]
+    fn an_old_run_does_not_invent_a_launch_roster() {
+        let (group, state) = sample("roster");
+        let mut old = state.encode(&group, None);
+        old.truncate(old.len() - 8 * state.runs.len());
+        old[3] = b'1';
+        let (mut back, _) = State::decode(&group, &old, state.updated).unwrap();
+        assert!(back.runs.iter().all(|r| r.invited == 0));
+        assert!(back.encode(&group, None) == old);
+        back.runs[1].invited = 1 << 6;
+        assert!(State::decode(&group, &back.encode(&group, None), state.updated).is_err());
+        back.runs[1].invited = 1;
+        assert!(State::decode(&group, &back.encode(&group, None), state.updated).is_err());
+        back.runs[1].invited = 3;
+        let (mixed, _) = State::decode(&group, &back.encode(&group, None), state.updated).unwrap();
+        assert_eq!((mixed.runs[0].invited, mixed.runs[1].invited), (0, 3));
+    }
 
     #[test]
     fn a_record_reads_back_exactly() {
@@ -794,6 +811,30 @@ mod tests {
         let before = (1..=64).map(|a| (a, vec![7; localsave::MAX_MEMBER_LEN])).collect();
         let size = s.encode(&g, Some(&Decision { at:s.updated, what, guild:0, carrier:1, before })).len();
         assert!(size > 10_000_000 && size <= localsave::MAX_EXPEDITION_LEN, "{} bytes", size);
+    }
+
+    #[test]
+    fn rooms_latest_round_survives_later_launches() {
+        let (group, mut s) = sample("overlap");
+        s.updated += 1;
+        let at = s.updated;
+        let mut older = s.runs[1].bouts[0].clone();
+        older.at = at - 1;
+        let mut latest = older.clone();
+        latest.at = at;
+        latest.round = 1;
+        s.runs[0].ended = at;
+        s.runs[0].tries[0].bouts = vec![latest.clone()];
+        let outcome = *older.log.last().unwrap();
+        older.log = vec![older.log[0]; 9];
+        older.log.push(outcome);
+        s.runs[1].bouts = (1..=ROUNDS as u32).map(|round| Bout { round, ..older.clone() }).collect();
+        s.runs[1].round = ROUNDS as u32;
+        s.trim();
+        assert_eq!(s.runs[1].bouts[0].round, 2);
+        assert_eq!(s.runs[1].bouts[0].log.len(), 1);
+        let (loaded, _) = State::decode(&group, &s.encode(&group, None), at).unwrap();
+        assert_eq!(loaded.runs[0].tries[0].bouts[0].log.len(), latest.log.len());
     }
 
     // Old rounds lose their moves before they go, and ended expeditions go last.

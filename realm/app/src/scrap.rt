@@ -1,0 +1,414 @@
+//! Taking spare gear apart. An order runs on the same private copy of the
+//! game as a craft, so a refused one changes nothing.
+use crate::smithy::{self, Choice};
+use crate::state::{Game, Outcome, Receipt};
+use crate::{cargo, gear, goods, hunt, world};
+
+/// What an order would bring for one piece. `why` is zero if it can be taken apart.
+#[derive(Clone, Copy)]
+pub struct Offer {
+    pub choice: Choice,
+    pub why: u32,
+    pub turns: u32,
+    pub back: [(u32, u32); 3],
+}
+
+impl Offer {
+    /// Its number in the storage. A piece that nobody has worn yet has another one in the stash.
+    pub fn number(&self) -> u32 { if self.choice.counted { self.choice.key } else { cargo::STACKS + self.choice.key } }
+}
+
+pub fn facility(g: &Game) -> bool { artisan::station(world::zone(g)) != 0 }
+
+pub fn offer(g: &Game, choice: Choice) -> Outcome<Offer> {
+    let kind = choice.piece.kind;
+    let p = smithy::inputs(g, kind)?;
+    let (parts, level) = p.recipe.map_or(([(0, 0); 3], 0), |r| (r.inputs, r.required));
+    let n = salvage::returns((parts[0].1, parts[1].1, parts[2].1));
+    Ok(Offer { choice, why:salvage::reason(true, choice.piece.worn, vex::soulbound(kind), n),
+        turns:salvage::cost(p.known, p.skill, level), back:[(parts[0].0, n.0), (parts[1].0, n.1), (parts[2].0, n.2)] })
+}
+
+/// The spare pieces in the backpack and then in the stash, with how many of each are alike.
+pub fn spare(g: &Game) -> Outcome<Vec<(Offer, u32)>> {
+    let mut all = Vec::new();
+    for stored in [false, true] {
+        for piece in if stored { gear::stored(g) } else { gear::list(g) } {
+            if !piece.worn { all.push((offer(g, smithy::lookup(g, piece.id)?)?, piece.copies)); }
+        }
+        for stock in goods::piece(5, 1)..=goods::piece(relics::PIECE_COUNT, 5) {
+            let count = goods::count(g, stock, stored);
+            if count != 0 { all.push((offer(g, smithy::lookup(g, smithy::pristine(stock, stored))?)?, count)); }
+        }
+    }
+    Ok(all)
+}
+
+// Repeating a number means one more piece that is alike in everything.
+fn look(g: &Game, item: u32, earlier: u32) -> Outcome<Offer> {
+    if goods::stackable(item) {
+        let held = cargo::quantity(g, item, false)? != 0 || cargo::quantity(g, item, true)? != 0;
+        return Err(if held { "INVALID_ITEM_TYPE" } else { "NOT_FOUND" });
+    }
+    offer(g, selection(g, item, earlier)?)
+}
+
+pub fn selection(g: &Game, item: u32, earlier: u32) -> Outcome<Choice> {
+    let key = match smithy::counted(item) {
+        Some((stock, stored, 1)) if goods::count(g, stock, stored) > earlier => item,
+        Some(_) => return Err("NOT_FOUND"),
+        None => gear::copy(g, item.checked_sub(cargo::STACKS).ok_or("NOT_FOUND")?, earlier)?,
+    };
+    smithy::lookup(g, key)
+}
+
+pub fn single(g: &mut Game, now: u64, item: u32) -> Outcome<Receipt> {
+    let found = look(g, item, 0);
+    let why = match &found {
+        Ok(o) => o.why,
+        Err("INVALID_ITEM_TYPE") => salvage::reason(false, false, false, (0, 0, 0)),
+        Err(_) => 0,
+    };
+    salvage::single(facility(g), !matches!(found, Err("NOT_FOUND")), why)?;
+    let o = found?;
+    take(g, now, vec![o], o.turns)
+}
+
+pub fn batch(g: &mut Game, now: u64, items: &[u32]) -> Outcome<Receipt> {
+    let mut found: Vec<Offer> = Vec::new();
+    let mut offers = Vec::new();
+    for (i, &item) in items.iter().enumerate() {
+        let earlier = items[..i].iter().filter(|&&n| n == item).count() as u32;
+        match look(g, item, earlier) {
+            // The next copy of a piece can also be named by its own number.
+            Ok(o) if o.choice.counted || !found.iter().any(|f| f.choice.key == o.choice.key) => {
+                offers.push((o.why, o.turns));
+                found.push(o);
+            }
+            Ok(_) | Err("NOT_FOUND" | "INVALID_ITEM_TYPE") => offers.push((salvage::reason(false, false, false, (0, 0, 0)), 0)),
+            Err(code) => return Err(code),
+        }
+    }
+    let (_, turns) = salvage::batch(facility(g), &offers)?;
+    found.retain(|o| o.why == 0);
+    take(g, now, found, turns as u32)
+}
+
+fn take(g: &mut Game, now: u64, pieces: Vec<Offer>, turns: u32) -> Outcome<Receipt> {
+    // A free order leaves the bank and its clock alone.
+    let turns = g.guild.boon().price(turns);
+    if turns != 0 { crate::guild_log::pay(g, now, turns)?; }
+    let mut back: Vec<(u32, u32)> = Vec::new();
+    for o in &pieces {
+        smithy::remove(g, o.choice)?;
+        for (key, n) in o.back {
+            if n != 0 && !back.iter().any(|b| b.0 == key) { back.push((key, 0)); }
+        }
+    }
+    // Each material goes to where its piece was.
+    let gained = [false, true].map(|stored| pieces.iter().filter(|o| o.choice.stored == stored).flat_map(|o| o.back).collect::<Vec<_>>());
+    for (key, total) in &mut back {
+        for (stored, rows) in [false, true].into_iter().zip(&gained) {
+            let n = salvage::gathered(*key, rows) as u32;
+            if n == 0 { continue; }
+            // An older campaign gets its workshop and hunting stacks with the first of them.
+            if *key > 6 { g.shop.get_or_insert_with(|| workshop::new_shop(now)); }
+            if (14..=cargo::STACKS).contains(key) { g.hunt.get_or_insert_with(|| hunt::Hunt::new(now)); }
+            let (held, kept) = cargo::balances(g, *key)?;
+            hunt::deposit(if stored { kept } else { held }, n)?;
+            *total += n;
+        }
+    }
+    g.past.salvaged(pieces.len() as u32, &back)?;
+    Ok(Receipt::Salvaged(pieces.iter().map(|o| o.choice.piece).collect(), turns, back))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boss_log::tests::act;
+    use crate::cargo::{STACKS, quantity};
+    use crate::state::Action;
+    use crate::trades::tests::trader;
+
+    const TRINKET: u32 = 29;
+    // Sixty percent of three, five and two, each rounded down.
+    const PARTS: [(u32, u32); 3] = [(100_000_251, 1), (100_000_042, 3), (100_000_271, 1)];
+
+    // In town, with pieces that nobody has worn yet: three in the backpack and two in the stash.
+    fn supplied() -> (Game, u64) {
+        let (mut g, at) = trader([2, 2]);
+        let (carried, stored) = g.world.as_mut().unwrap().goods.balances(goods::piece(TRINKET, 1)).unwrap();
+        *carried = 3;
+        *stored = 2;
+        (g, at)
+    }
+
+    #[test]
+    fn each_piece_counts_once_towards_both_goals() {
+        let (mut g, at) = supplied();
+        if g.badges.is_none() { g = act(&g, Action::Track, at); }
+        let key = goods::piece(TRINKET, 1);
+        *g.world.as_mut().unwrap().goods.balances(key).unwrap().0 = 500;
+        g.hero.turns = 64_800;
+        g.hero.turn_at = at;
+        let mut count = 0;
+        for n in [49, 1, 50, 50, 50, 50, 50, 50, 50, 50, 49, 1] {
+            let order = Action::SalvageBatch(vec![key; n]);
+            let rev = g.version;
+            g = act(&g, order.clone(), at);
+            count += n;
+            assert_eq!(g.past.pieces, count as u32);
+            let book = &g.badges.as_ref().unwrap().book;
+            assert_eq!((book.at[25] != 0, book.at[26] != 0), (count >= 50, count >= 500));
+            assert!(matches!(g.change(rev, order, at), Err("STALE_FORM")));
+        }
+        assert_eq!(count, 500);
+    }
+
+    #[test]
+    fn sales_skip_unavailable_goods_and_never_overflow_the_purse() {
+        let (mut g, at) = supplied();
+        let gear = goods::piece(TRINKET, 1);
+        let herb = goods::item(69);
+        *cargo::balances(&mut g, herb).unwrap().0 = 3;
+        let stored = smithy::pristine(gear, true);
+        let sale = Action::SellBatch(vec![stored, gear, herb, herb, 0, gear, gear, gear]);
+        let Ok((after, Receipt::SoldBatch(count, gold))) = g.change(g.version, sale.clone(), at) else { panic!("sale") };
+        assert_eq!((count, gold), (4, 3 * (4 + gear::price(&smithy::lookup(&g, gear).unwrap().piece)) as u64));
+        assert_eq!((goods::count(&after, gear, false), goods::count(&after, gear, true), cargo::carried(&after, herb)), (0, 2, 0));
+        assert_eq!(act(&g, sale.clone(), at).encode(), after.encode());
+        let skip = Action::SellBatch(vec![0, stored]);
+        assert!(matches!(g.change(g.version, skip, at), Ok((n, Receipt::SoldBatch(0, 0))) if n.version == g.version));
+        g.field.gold = i32::MAX as u32 - gold as u32;
+        assert_eq!(act(&g, sale.clone(), at).field.gold, i32::MAX as u32);
+        g.field.gold += 1;
+        refused(&g, sale, at, "GOLD_LIMIT");
+    }
+
+    #[test]
+    fn a_potion_empties_only_its_own_stack_and_resets_the_clock() {
+        let (mut g, at) = supplied();
+        g.hero.hp = 1;
+        g.hero.hp_at = at;
+        let combat = goods::item(71);
+        *cargo::balances(&mut g, combat).unwrap().0 = 1;
+        refused(&g, Action::Potion(combat, false), at, "COMBAT_ONLY");
+        for key in [goods::item(69), goods::item(70)] {
+            for stored in [false, true] {
+                let mut g = g.clone();
+                let (backpack, stash) = cargo::balances(&mut g, key).unwrap();
+                *backpack = 1;
+                *stash = 1;
+                let later = at + 1;
+                let v = g.view(later).unwrap();
+                let order = Action::Potion(key, stored);
+                let next = act(&g, order.clone(), later);
+                let amount = if key == goods::item(69) { 150 } else { 400 };
+                assert_eq!((next.hero.hp, next.hero.hp_at), ((v.hp + amount).min(v.max_hp), later));
+                assert_eq!(cargo::quantity(&next, key, stored), Ok(0));
+                assert_eq!(cargo::quantity(&next, key, !stored), Ok(1));
+                refused(&next, order.clone(), later, "NOT_FOUND");
+                g.hero.hp = v.max_hp;
+                refused(&g, order, at, "FULL_HP");
+            }
+        }
+    }
+
+    fn held(g: &Game) -> Vec<(u32, u32)> {
+        PARTS.iter().map(|p| (quantity(g, p.0, false).unwrap(), quantity(g, p.0, true).unwrap())).collect()
+    }
+
+    // What the same pieces add in the backpack and in the stash.
+    fn grown(g: &Game, carried: u32, stored: u32) -> Vec<(u32, u32)> {
+        held(g).iter().zip(PARTS).map(|(old, part)| (old.0 + carried * part.1, old.1 + stored * part.1)).collect()
+    }
+
+    fn turns(g: &Game, at: u64) -> u64 { camp::view(&g.hero, at).unwrap().turns }
+
+    fn salvaged(g: &Game, action: Action, at: u64) -> (Game, usize, u32, Vec<(u32, u32)>) {
+        let next = act(g, action.clone(), at);
+        let Ok((_, Receipt::Salvaged(pieces, cost, back))) = g.change(g.version, action, at) else { panic!("no salvage") };
+        assert_eq!((next.version, turns(&next, at) + cost as u64), (g.version + 1, turns(g, at)));
+        // No draw, no gold and no experience.
+        assert_eq!((next.field.seed, next.field.gold, next.field.character_xp), (g.field.seed, g.field.gold, g.field.character_xp));
+        assert_eq!((next.past.orders, next.past.pieces), (g.past.orders + 1, g.past.pieces + pieces.len() as u32));
+        (next, pieces.len(), cost, back)
+    }
+
+    fn refused(g: &Game, action: Action, at: u64, code: &str) {
+        assert_eq!(g.change(g.version, action, at).err(), Some(code));
+    }
+
+    fn own(g: &Game, kind: u32) -> u32 { gear::list(g).into_iter().find(|p| p.kind == kind).unwrap().id }
+
+    #[test]
+    fn a_piece_returns_its_share_to_where_it_was() {
+        let (g, at) = supplied();
+        let key = goods::piece(TRINKET, 1);
+        for (stored, carried) in [(0, 1), (1, 0)] {
+            let (next, pieces, cost, back) = salvaged(&g, Action::Salvage(smithy::pristine(key, stored == 1)), at);
+            assert_eq!((pieces, cost, &back[..]), (1, 50, &PARTS[..]));
+            assert_eq!(held(&next), grown(&g, carried, stored));
+            assert_eq!((goods::count(&next, key, false), goods::count(&next, key, true)), (3 - carried, 2 - stored));
+        }
+    }
+
+    #[test]
+    fn a_stack_is_never_selected_as_numbered_gear() {
+        let (mut g, at) = supplied();
+        let stock = goods::piece(relics::PIECE_COUNT, 5);
+        *cargo::balances(&mut g, stock).unwrap().1 = 2;
+        let key = smithy::pristine(stock, true);
+        for invalid in [key + STACKS, key + 1000, key + 1000 + STACKS] {
+            refused(&g, Action::Salvage(invalid), at, "NOT_FOUND");
+            refused(&g, Action::SalvageBatch(vec![invalid]), at, "NO_SALVAGEABLE_ITEMS");
+        }
+        let mixed = Action::SalvageBatch(vec![key, key + STACKS]);
+        let next = act(&g, mixed, at);
+        assert_eq!((next.past.pieces, goods::count(&next, stock, true)), (1, 1));
+    }
+
+    #[test]
+    fn returns_from_site_gear_still_explain_trophies_spent_at_vex() {
+        let (mut g, at) = trader([0, 0]);
+        let mut items = Vec::new();
+        for kind in 33..=36 {
+            let stock = goods::piece(kind, 1);
+            *cargo::balances(&mut g, stock).unwrap().1 = 1;
+            items.push(smithy::pristine(stock, true));
+        }
+        let back = act(&g, Action::SalvageBatch(items), at);
+        assert_eq!(back.past.trophies, [5, 5]);
+        let traded = act(&back, Action::Trade(0, 0), at);
+        let owned = |g: &Game| crate::boss_log::TROPHIES.map(|key| crate::trades::owned(g, key));
+        assert_eq!((owned(&back), owned(&traded)), ([5, 5], [1, 5]));
+        let text = String::from_utf8(traded.encode()).unwrap();
+        assert_eq!(text.matches(" T 5 5 ").count(), 1);
+        for false_record in [" ", " T 0 0 ", " T 4 5 ", " T 5 4 ", " T 5 7 ", " T 1 5 ",
+            " T 5 1 ", " T 5 ", " T 18446744073709551615 18446744073709551615 "] {
+            let bad = text.replace(" T 5 5 ", false_record);
+            assert!(matches!(Game::decode(bad.as_bytes(), at), Err("INVALID_SAVE")));
+        }
+    }
+
+    #[test]
+    fn sprite_and_lich_dust_return_to_their_own_stacks() {
+        let (mut g, at) = trader([0, 0]);
+        let ring = goods::piece(12, 1);
+        let charm = goods::piece(32, 1);
+        *cargo::balances(&mut g, ring).unwrap().1 = 1;
+        *cargo::balances(&mut g, charm).unwrap().0 = 1;
+        let dust = |g: &Game| [100_000_032, 100_000_054].map(|key|
+            (quantity(g, key, false).unwrap(), quantity(g, key, true).unwrap()));
+        let [(a, b), (c, d)] = dust(&g);
+        let order = Action::SalvageBatch(vec![smithy::pristine(ring, true), charm]);
+        let next = act(&g, order, at);
+        // The recipes use eight Sprite Dust and four Lich Dust.
+        assert_eq!(dust(&next), [(a, b + 4), (c + 2, d)]);
+        assert_eq!(dust(&Game::decode(&next.encode(), at).unwrap()), dust(&next));
+    }
+
+    // The amounts come straight from the recipe, for every relic of the wide world in all its rarities.
+    #[test]
+    fn every_relic_returns_three_fifths_of_its_recipe() {
+        let (g, at) = trader([0, 0]);
+        for kind in 5..=relics::PIECE_COUNT {
+            let recipe = artisan::recipe_for(kind).unwrap();
+            let expected: Vec<(u32, u32)> = recipe.inputs.iter().map(|&(key, n)| (key, n * 3 / 5)).filter(|row| row.1 != 0).collect();
+            for rarity in 1..=5 {
+                let mut g = g.clone();
+                *g.world.as_mut().unwrap().goods.balances(goods::piece(kind, rarity)).unwrap().0 = 1;
+                let (next, _, cost, back) = salvaged(&g, Action::Salvage(goods::piece(kind, rarity)), at);
+                assert_eq!((cost, &back), (50, &expected));
+                for (key, n) in back { assert_eq!(quantity(&next, key, false).unwrap(), quantity(&g, key, false).unwrap() + n); }
+                assert_eq!(goods::count(&next, goods::piece(kind, rarity), false), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_skilled_character_pays_less_and_a_free_order_leaves_the_clock_alone() {
+        let (mut g, at) = trader([0, 0]);
+        // A Wooden Sword needs weaponsmithing 1 and three oak planks.
+        let sword = STACKS + crate::rack::crafted(&mut g.rack, smith::Roll { code:0xff00 | 37, rarity:1, maximum:70, next:0, draws:0 }).unwrap();
+        for (level, price) in [(1, 50), (2, 40), (5, 10), (6, 0), (30, 0)] {
+            // The first sword already earned experience, even at level one.
+            assert!(level <= 100);
+            g.production.skills[2] = Some(field::Skill { xp:progression::threshold(level).max(15), window:0,
+                reset_at:g.hero.turn_at, points:level - 1 });
+            let (next, _, cost, back) = salvaged(&g, Action::Salvage(sword), at);
+            assert_eq!((cost, &back[..]), (price, &[(8, 1)][..]));
+            let clock = |g: &Game| (g.hero.turns, g.hero.carry, g.hero.turn_at);
+            assert_eq!(clock(&next) == clock(&g), price == 0);
+            let mut poor = g.clone();
+            poor.hero.turn_at = at;
+            poor.hero.turns = price as u64;
+            assert_eq!(turns(&salvaged(&poor, Action::Salvage(sword), at).0, at), 0);
+            if price == 0 { continue; }
+            poor.hero.turns -= 1;
+            for action in [Action::Salvage(sword), Action::SalvageBatch(vec![sword])] { refused(&poor, action, at, "INSUFFICIENT_TURNS"); }
+        }
+    }
+
+    #[test]
+    fn a_batch_takes_what_it_can_and_counts_alike_pieces() {
+        let (g, at) = supplied();
+        let g = act(&g, Action::Trade(0, 0), at);
+        let (shield, buckler) = (STACKS + own(&g, vex::WAYFARER), STACKS + own(&g, arrival::BUCKLER));
+        let key = goods::piece(TRINKET, 1);
+        let there = smithy::pristine(key, true);
+        let mixed = Action::SalvageBatch(vec![1, 0, 999, shield, buckler, key, there, there, key, there, u32::MAX]);
+        let (next, pieces, cost, back) = salvaged(&g, mixed, at);
+        assert_eq!((pieces, cost), (4, 200));
+        assert_eq!(back, PARTS.iter().map(|p| (p.0, 4 * p.1)).collect::<Vec<(u32, u32)>>());
+        assert_eq!(held(&next), grown(&g, 2, 2));
+        assert_eq!((goods::count(&next, key, false), goods::count(&next, key, true)), (1, 0));
+        // Four single orders leave the same goods and the same turns.
+        let mut one = g.clone();
+        for item in [key, there, there, key] { one = act(&one, Action::Salvage(item), at); }
+        assert_eq!((held(&one), turns(&one, at)), (held(&next), turns(&next, at)));
+        assert_eq!((one.past.orders, one.past.pieces), (4, 4));
+        // More repeats than pieces.
+        assert_eq!(salvaged(&g, Action::SalvageBatch(vec![key; 50]), at).1, 3);
+        for items in [vec![1], vec![999, 0], vec![shield, buckler], vec![smithy::pristine(goods::piece(TRINKET, 2), false)]] {
+            refused(&g, Action::SalvageBatch(items), at, "NO_SALVAGEABLE_ITEMS");
+        }
+    }
+
+    #[test]
+    fn refusals_follow_the_original_order_and_change_nothing() {
+        let (g, at) = supplied();
+        let g = act(&g, Action::Trade(0, 0), at);
+        let (shield, buckler) = (own(&g, vex::WAYFARER), own(&g, arrival::BUCKLER));
+        let key = goods::piece(TRINKET, 1);
+        let bare = act(&g, Action::Remove(102), at);
+        for (g, item, code) in [
+            (&g, 0, "NOT_FOUND"), (&g, 999, "NOT_FOUND"), (&g, u32::MAX, "NOT_FOUND"), (&g, goods::piece(TRINKET, 2), "NOT_FOUND"),
+            (&g, STACKS + buckler, "ITEM_EQUIPPED"), (&g, STACKS + shield, "ITEM_SOULBOUND"), (&bare, STACKS + buckler, "NOT_SALVAGEABLE"),
+        ] { refused(g, Action::Salvage(item), at, code); }
+        // A material that the character owns is no equipment, and one that nobody has is not there.
+        let (mut ore, mut none) = (g.clone(), g.clone());
+        ore.field.stock[0] = 1;
+        none.field.stock[0] = 0;
+        none.bag.stored[0] = 0;
+        refused(&ore, Action::Salvage(1), at, "INVALID_ITEM_TYPE");
+        refused(&none, Action::Salvage(1), at, "NOT_FOUND");
+        // A full stack refuses the whole order.
+        let mut full = g.clone();
+        *cargo::balances(&mut full, PARTS[1].0).unwrap().0 = field::MAX_STOCK - 5;
+        assert_eq!(salvaged(&full, Action::Salvage(key), at).1, 1);
+        refused(&full, Action::SalvageBatch(vec![key, key]), at, "STOCK_LIMIT");
+        assert_eq!(salvaged(&full, Action::SalvageBatch(vec![key, smithy::pristine(key, true)]), at).1, 2);
+        // The place comes before everything else.
+        let mut away = g.clone();
+        for hour in 1..200 {
+            if world::zone(&away) != 0 { break; }
+            away = act(&away, if away.hero.recovery != 0 { Action::Rest(3, 0) } else { Action::Travel(1) }, at + hour * 3_600_000);
+        }
+        let later = away.hero.turn_at.max(at + 200 * 3_600_000);
+        assert!(!facility(&away));
+        for item in [0, 1, 999, STACKS + buckler, key] { refused(&away, Action::Salvage(item), later, "NO_CRAFTING_FACILITY"); }
+        refused(&away, Action::SalvageBatch(vec![999]), later, "NO_CRAFTING_FACILITY");
+    }
+}

@@ -1,0 +1,608 @@
+//! What members report to their host. The texts are private. They are only on
+//! the desk of the host, in its file, and without names in the export.
+use crate::api::iso;
+use crate::json::{self, Value, quoted};
+use crate::reader::{Form, Reader, decoded, write_text};
+use crate::state::{BAD_SAVE, Outcome};
+use std::fmt::Write as _;
+
+pub const STATES: [&str; 8] = ["new", "needs_info", "duplicate", "accepted", "rejected", "security", "known_issue", "closed"];
+pub const PRIVACY: [&str; 3] = ["public_candidate", "private", "not_sure"];
+pub const CATEGORIES: [&str; 7] = ["bug", "suggestion", "balance", "account", "security", "abuse", "other"];
+pub const AREAS: [&str; 12] = ["combat", "exploration", "crafting", "inventory", "social", "guild", "casino", "payments", "auth",
+    "mobile", "performance", "other"];
+pub const FLAGS: [&str; 6] = ["personal_data", "payment", "account", "security", "exploit", "harassment"];
+
+/// The texts of a report in the order of `operations::text`.
+pub const TITLE: usize = 0;
+pub const DESCRIPTION: usize = 1;
+pub const NOTE: usize = 7;
+
+/// Reports that stay. The file of the desk has room for this many bytes of text.
+pub const KEPT: usize = 200;
+const ROOM: usize = 2_097_152;
+/// Reports of one member that still wait for the host.
+pub const OPEN: usize = 20;
+const DUPLICATES: usize = 20;
+const WITHHELD: &str = "Private report body withheld. Review in staff support tools.";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    pub serial: u32,
+    // Independent of the counter that a restore can rewind. Zero on old records.
+    pub reference: [u8; 16],
+    pub season: u32,
+    pub realm: String,
+    pub at: u64,
+    pub reporter: u32,
+    pub state: u32,
+    pub privacy: u32,
+    pub category: u32,
+    pub area: u32,
+    pub texts: [String; 8],
+    /// One bit for each of `FLAGS`.
+    pub flags: u32,
+    pub duplicates: Vec<u32>,
+    pub updated: u64,
+    /// When it was closed. Zero while it is not.
+    pub closed: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reports {
+    /// All reports ever written. The newest one has this number.
+    pub written: u32,
+    /// The oldest first.
+    pub rows: Vec<Report>,
+}
+
+/// What changes about a report. The rest stays.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Update {
+    pub reference: Option<String>,
+    pub state: Option<u32>,
+    pub note: Option<String>,
+    pub duplicates: Option<Vec<u32>>,
+    pub flags: Option<u32>,
+}
+
+pub fn title(serial: u32) -> String { format!("SUP-{:08}", serial) }
+
+/// The number of an identifier, however many zeros it has.
+pub fn serial(text: &str) -> Option<u32> {
+    let digits = text.trim().strip_prefix("SUP-")?;
+    if digits.is_empty() || digits.len() > 16 || !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    digits.parse().ok().filter(|&n| n > 0)
+}
+
+pub fn place(list: &[&str], word: &str) -> Option<u32> { list.iter().position(|w| *w == word).map(|i| i as u32) }
+
+/// The bits of these words, each at most once.
+pub fn bits(words: &[&str]) -> Option<u32> {
+    if words.len() > 8 { return None; }
+    words.iter().try_fold(0, |bits, word| place(&FLAGS, word).map(|i| bits | 1 << i))
+}
+
+fn names(flags: u32) -> Vec<&'static str> { FLAGS.into_iter().enumerate().filter(|(i, _)| flags >> i & 1 == 1).map(|(_, name)| name).collect() }
+
+impl Report {
+    pub fn fits(&self) -> bool { self.texts.iter().enumerate().all(|(i, text)| operations::text(i as u32, text.encode_utf16().count() as u64)) }
+
+    fn size(&self) -> usize { self.realm.len() + self.texts.iter().map(String::len).sum::<usize>() }
+
+    pub fn reference(&self) -> String {
+        if self.reference == [0; 16] { return format!("legacy-{}-{}", self.serial, self.at); }
+        self.reference.iter().map(|b| format!("{:02x}", b)).collect()
+    }
+
+    pub fn label(&self) -> &str { if self.season == 0 { "Preseason" } else { &self.realm } }
+
+    pub fn flags(&self) -> String { names(self.flags).join(", ") }
+
+    pub fn duplicates(&self) -> String { self.duplicates.iter().map(|&n| title(n)).collect::<Vec<_>>().join(", ") }
+
+    /// Everything that the member wrote, as the original puts it together.
+    pub fn body(&self, text: impl Fn(&str) -> String) -> String {
+        let mut parts = vec![text(&self.texts[DESCRIPTION])];
+        for (label, i) in [("Expected", 2), ("Actual", 3), ("Steps", 4)] {
+            let part = text(&self.texts[i]);
+            if !part.is_empty() { parts.push(format!("{}: {}", label, part)); }
+        }
+        parts.join("\n\n")
+    }
+
+    /// One line for somebody outside of the group: no name, no note and no
+    /// address. Of a report that is not public only the summary and the page.
+    pub fn line(&self) -> String {
+        let clean = |text: &str| String::from_utf8_lossy(&operations::redact::redact(text.as_bytes())).into_owned();
+        let body = if operations::withheld(self.privacy) { WITHHELD.to_string() } else { self.body(clean) };
+        let context: Vec<String> = [("screen", 5), ("appVersion", 6)].into_iter().filter(|&(_, i)| !self.texts[i].is_empty())
+            .map(|(name, i)| format!("\"{}\":{}", name, quoted(&clean(&self.texts[i])))).collect();
+        let list = |words: Vec<String>| words.iter().map(|w| quoted(w)).collect::<Vec<_>>().join(",");
+        let id = title(self.serial);
+        let mut out = format!("{{\"id\":\"{}\",\"status\":\"{}\",\"privacy\":\"{}\",\"category\":\"{}\",\"area\":\"{}\",\"title\":{},\"body\":{},",
+            id, STATES[self.state as usize], PRIVACY[self.privacy as usize], CATEGORIES[self.category as usize], AREAS[self.area as usize],
+            quoted(&clean(&self.texts[TITLE])), quoted(&body));
+        let season = if self.season == 0 { "null".to_string() } else { quoted(&self.season.to_string()) };
+        let _ = write!(out, "\"reference\":{},\"reporter\":{{\"displayName\":\"Reporter {}\",\"realm\":{},\"seasonId\":{}}},\"context\":{{{}}},",
+            quoted(&self.reference()), id, quoted(&clean(self.label())), season, context.join(","));
+        let _ = writeln!(out, "\"sensitivityFlags\":[{}],\"duplicateTicketIds\":[{}],\"githubIssueUrl\":null,\"createdAt\":\"{}\",\"updatedAt\":\"{}\"}}",
+            list(names(self.flags).into_iter().map(str::to_string).collect()), list(self.duplicates.iter().map(|&n| title(n)).collect()), iso(self.at), iso(self.updated));
+        out
+    }
+}
+
+/// A window in creation order. The serial cursor also separates reports
+/// written in the same millisecond at the end of a window.
+pub struct Selection<'a> {
+    pub rows: Vec<&'a Report>,
+    pub more: bool,
+    pub limit: u32,
+    pub since: u64,
+    pub after: u32,
+}
+
+fn start(text: &str) -> Outcome<u64> {
+    if text.is_empty() { return Ok(0); }
+    let value = decoded(text)?;
+    if let Some((minutes, rest)) = value.split_at_checked(16) {
+        if let Some(seconds) = rest.strip_prefix(':').and_then(|s| s.strip_suffix('Z')) {
+            let (s, ms) = seconds.split_once('.').unwrap_or((seconds, "000"));
+            if s.len() != 2 || ms.len() != 3 || !s.bytes().chain(ms.bytes()).all(|b| b.is_ascii_digit()) { return Err("INVALID_FORM"); }
+            let at = crate::season_host::moment(minutes).map_err(|_| "INVALID_FORM")?;
+            let sec = s.parse::<u64>().ok().filter(|n| *n < 60).ok_or("INVALID_FORM")?;
+            return Ok(at + 1000 * sec + ms.parse::<u64>().map_err(|_| "INVALID_FORM")?);
+        }
+    }
+    crate::season_host::moment(&value).map_err(|_| "INVALID_FORM")
+}
+
+impl Reports {
+    pub fn select(&self, name: &str, query: &str) -> Outcome<Selection<'_>> {
+        let (mut since, mut limit, mut after) = (None, None, None);
+        if !query.is_empty() {
+            for field in query.split('&') {
+                let (key, value) = field.split_once('=').ok_or("INVALID_FORM")?;
+                let n = || crate::state::number(value).and_then(|n| u32::try_from(n).ok()).ok_or("INVALID_FORM");
+                match key {
+                    "createdAfter" if since.is_none() => since = Some(start(value)?),
+                    "limit" if limit.is_none() => limit = Some(n().ok().filter(|n| (1..=500).contains(n)).ok_or("INVALID_FORM")?),
+                    "after" if after.is_none() => after = Some(n()?),
+                    _ => return Err("INVALID_FORM"),
+                }
+            }
+        }
+        let (since, limit, after) = (since.unwrap_or(0), operations::page(limit.unwrap_or(0)), after.unwrap_or(0));
+        let mut rows: Vec<_> = self.list(name).ok_or("NOT_FOUND")?
+            .filter(|r| r.at >= since && r.serial > after).take(limit as usize + 1).collect();
+        let more = operations::more(rows.len() as u32, limit);
+        rows.truncate(limit as usize);
+        Ok(Selection { rows, more, limit, since, after })
+    }
+
+    pub fn find(&self, serial: u32) -> Option<&Report> { self.rows.iter().find(|r| r.serial == serial) }
+
+    /// The states of a list by its name.
+    fn list(&self, name: &str) -> Option<impl Iterator<Item = &Report>> {
+        let state = place(&STATES, name);
+        if state.is_none() && !matches!(name, "open" | "all") { return None; }
+        let all = name == "all";
+        Some(self.rows.iter().filter(move |r| match state {
+            Some(state) => r.state == state,
+            None => all || operations::listed(r.state),
+        }))
+    }
+
+    // Make room by forgetting the oldest closed reports.
+    fn trim(&mut self) -> Outcome<()> {
+        while self.rows.len() > KEPT || self.rows.iter().map(Report::size).sum::<usize>() > ROOM {
+            let old = self.rows.iter().position(|r| r.closed != 0).ok_or("REPORTS_FULL")?;
+            let retired = self.rows.remove(old).serial;
+            for r in &mut self.rows { r.duplicates.retain(|&n| n != retired); }
+        }
+        Ok(())
+    }
+
+    /// Add a report and return its number. Sending the same form twice gives
+    /// the same report, and then nothing changes.
+    pub fn add(&mut self, report: Report, after: u32) -> Outcome<(u32, bool)> {
+        if !report.fits() { return Err("INVALID_FORM"); }
+        // Only a missing report written after issue can be a lost submission.
+        // The cursor itself can already be absent when a fresh form is opened.
+        let newer = self.rows.partition_point(|r| r.serial <= after);
+        if after > self.written || self.rows.len() - newer != (self.written - after) as usize {
+            return Err("STALE_FORM");
+        }
+        // Also recognise an immediate repeat from the page returned on success.
+        let recent = &self.rows[self.rows.partition_point(|r| r.serial < after)..];
+        if let Some(prior) = recent.iter().find(|r| r.reporter == report.reporter && r.season == report.season
+            && r.texts[..NOTE] == report.texts[..NOTE] && (r.privacy, r.category, r.area) == (report.privacy, report.category, report.area)) {
+            return Ok((prior.serial, false));
+        }
+        let mine = || self.rows.iter().filter(|r| r.reporter == report.reporter);
+        if mine().filter(|r| operations::listed(r.state)).count() >= OPEN { return Err("REPORT_LIMIT"); }
+        self.written = self.written.checked_add(1).ok_or("REPORTS_FULL")?;
+        let serial = self.written;
+        let reference = crate::account_store::random()?;
+        self.rows.push(Report { serial, reference, updated:report.at, ..report });
+        self.trim()?;
+        Ok((serial, true))
+    }
+
+    /// Change one report. Returns its state before and after.
+    pub fn change(&mut self, serial: u32, update: Update, now: u64) -> Outcome<(u32, u32)> {
+        let links = update.duplicates;
+        let r = self.rows.iter_mut().find(|r| r.serial == serial).ok_or("NOT_FOUND")?;
+        if update.reference.is_some_and(|key| key != r.reference()) { return Err("STALE_FORM"); }
+        let before = r.state;
+        if let Some(state) = update.state {
+            r.closed = operations::closing(r.state, state, r.closed, now);
+            r.state = state;
+        }
+        if let Some(note) = update.note { r.texts[NOTE] = note; }
+        if let Some(flags) = update.flags { r.flags = flags; }
+        r.updated = now;
+        if !r.fits() || links.as_ref().is_some_and(|ids| ids.len() > DUPLICATES) { return Err("INVALID_FORM"); }
+        let after = r.state;
+        self.trim()?;
+        // A longer note never pushes its own report out.
+        if self.find(serial).is_none() { return Err("REPORTS_FULL"); }
+        if let Some(ids) = links {
+            if ids.iter().any(|&n| self.find(n).is_none()) { return Err("INVALID_FORM"); }
+            self.rows.iter_mut().find(|r| r.serial == serial).ok_or("REPORTS_FULL")?.duplicates = ids;
+        }
+        Ok((before, after))
+    }
+
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.written.to_le_bytes());
+        out.push(self.rows.len() as u8);
+        for r in &self.rows {
+            out.extend_from_slice(&r.serial.to_le_bytes());
+            out.extend_from_slice(&r.reference);
+            out.push(r.season as u8);
+            if r.season != 0 {
+                out.push(r.realm.len() as u8);
+                out.extend_from_slice(r.realm.as_bytes());
+            }
+            for n in [r.reporter, r.state, r.privacy, r.category, r.area, r.flags, r.duplicates.len() as u32] { out.push(n as u8); }
+            for n in [r.at, r.updated, r.closed] { out.extend_from_slice(&n.to_le_bytes()); }
+            for n in &r.duplicates { out.extend_from_slice(&n.to_le_bytes()); }
+            for text in &r.texts { write_text(out, text); }
+        }
+    }
+
+    pub fn decode(input: &mut Reader, members: usize, from: u64, to: u64, modern: bool) -> Outcome<Self> {
+        let written = input.word()?;
+        let count = input.byte()? as usize;
+        let mut all = Self { written, rows:Vec::with_capacity(count) };
+        let (mut last, mut since) = (0, from);
+        for _ in 0..count {
+            let serial = input.word()?;
+            let reference = if modern { input.take(16)?.try_into().map_err(|_| BAD_SAVE)? } else { [0; 16] };
+            let season = if modern { input.byte()? as u32 } else { 0 };
+            let mut realm = String::new();
+            if season != 0 {
+                let size = input.byte()? as usize;
+                realm = String::from_utf8(input.take(size)?.to_vec()).map_err(|_| BAD_SAVE)?;
+                if reference == [0; 16] || season > crate::season_store::LIMIT as u32 || !(1..=64).contains(&realm.encode_utf16().count()) {
+                    return Err(BAD_SAVE);
+                }
+            }
+            let head: Vec<u32> = input.take(7)?.iter().map(|&b| b as u32).collect();
+            let mut r = Report { serial, reference, season, realm, reporter:head[0], state:head[1], privacy:head[2], category:head[3], area:head[4], flags:head[5],
+                at:input.long()?, updated:input.long()?, closed:input.long()?, ..Report::default() };
+            for _ in 0..head[6] { r.duplicates.push(input.word()?); }
+            for text in &mut r.texts {
+                let size = input.short()? as usize;
+                *text = String::from_utf8(input.take(size)?.to_vec()).map_err(|_| BAD_SAVE)?;
+            }
+            let known = serial > last && serial <= written && (1..=members as u32).contains(&r.reporter) && r.state < 8 && r.privacy < 3
+                && r.category < operations::CATEGORIES && r.area < operations::AREAS && r.flags < 1 << operations::FLAGS;
+            let ended = if operations::closed(r.state) { r.closed >= r.at && r.closed <= r.updated } else { r.closed == 0 };
+            let times = r.at >= since && r.updated >= r.at && r.updated <= to && ended;
+            let links = r.duplicates.len() <= DUPLICATES && r.duplicates.iter().all(|&n| n > 0 && n <= written);
+            if !known || !times || !links || !r.fits() || r.texts.iter().any(|text| tidy(text) != *text) { return Err(BAD_SAVE); }
+            (last, since) = (serial, r.at);
+            all.rows.push(r);
+        }
+        let size: usize = all.rows.iter().map(Report::size).sum();
+        if all.rows.len() > KEPT || size > ROOM { return Err(BAD_SAVE); }
+        let retained: Vec<_> = all.rows.iter().map(|r| r.serial).collect();
+        for r in &mut all.rows {
+            let kept = |id: &u32| retained.binary_search(id).is_ok();
+            if modern && !r.duplicates.iter().all(kept) { return Err(BAD_SAVE); }
+            r.duplicates.retain(kept);
+        }
+        Ok(all)
+    }
+}
+
+/// The form of a member, in the order of its page.
+pub fn written(form: &mut Form, reporter: u32, at: u64) -> Outcome<Report> {
+    let mut r = Report { reporter, at, privacy:form.word("privacy=")?, category:form.word("category=")?, area:form.word("area=")?, ..Report::default() };
+    for (i, field) in ["title=", "description=", "expected=", "actual=", "steps=", "screen="].into_iter().enumerate() {
+        r.texts[i] = tidy(&decoded(form.value(field)?)?);
+    }
+    form.end()?;
+    if r.privacy >= PRIVACY.len() as u32 || r.category >= operations::CATEGORIES || r.area >= operations::AREAS || !r.fits() { return Err("INVALID_FORM"); }
+    Ok(r)
+}
+
+// Words between commas or spaces.
+fn parts(text: &str) -> Vec<&str> { text.split([',', ' ', '\t']).filter(|word| !word.is_empty()).collect() }
+
+/// The decision of the host about one report, in the order of its page. An
+/// empty note keeps the saved one.
+pub fn decided(form: &mut Form) -> Outcome<(u32, Update)> {
+    const INVALID: &str = "INVALID_FORM";
+    let (serial, state) = (form.word("report=")?, form.word("state=")?);
+    let note = tidy(&decoded(form.value("note=")?)?);
+    let (duplicates, flags) = (decoded(form.value("duplicates=")?)?, decoded(form.value("flags=")?)?);
+    form.end()?;
+    let duplicates: Option<Vec<u32>> = parts(&duplicates).into_iter().map(self::serial).collect();
+    let flags = bits(&parts(&flags));
+    if state >= STATES.len() as u32 { return Err(INVALID); }
+    Ok((serial, Update { reference:None, state:Some(state), note:Some(note).filter(|note| !note.is_empty()), duplicates:Some(duplicates.ok_or(INVALID)?), flags:Some(flags.ok_or(INVALID)?) }))
+}
+
+/// A text with one kind of line break, without space around it and without
+/// signs that nobody can see.
+pub fn tidy(text: &str) -> String {
+    let space = |c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}');
+    let lines = text.replace("\r\n", "\n").replace('\r', "\n");
+    let clean: String = lines.chars().filter(|&c| !c.is_control() || matches!(c, '\t' | '\n')).collect();
+    clean.trim_matches(space).to_string()
+}
+
+/// A list of decisions with the place of the first one that is wrong.
+pub type Decisions = Result<Vec<(u32, Update)>, (usize, &'static str)>;
+
+/// Decisions as an assistant writes them: one JSON list, or one JSON object on
+/// each line. Unknown fields and the link of an issue say nothing here.
+pub fn decisions(text: &str) -> Decisions {
+    let text = text.trim();
+    let all = if text.starts_with('[') {
+        let Some(Value::List(all)) = json::read(text) else { return Err((0, "This is not a JSON list.")) };
+        all
+    } else {
+        let mut all = Vec::new();
+        for (i, line) in text.lines().map(str::trim).filter(|line| !line.is_empty()).enumerate() {
+            all.push(json::read(line).ok_or((i + 1, "This line is not JSON."))?);
+        }
+        all
+    };
+    if all.is_empty() { return Err((0, "Paste at least one decision first.")); }
+    all.iter().enumerate().map(|(i, v)| decision(v).map_err(|why| (i + 1, why))).collect()
+}
+
+fn decision(v: &Value) -> Result<(u32, Update), &'static str> {
+    if !matches!(v, Value::Map(_) | Value::List(_)) { return Err("This is not an object."); }
+    let text = |name: &str| v.field(name).and_then(Value::text);
+    let id = text("id").or_else(|| text("publicId")).filter(|id| !id.is_empty()).ok_or("The id is missing.")?;
+    let serial = serial(id).ok_or("There is no report with this id.")?;
+    let mut update = Update::default();
+    if let Some(state) = v.field("status") {
+        update.state = Some(state.text().and_then(|word| place(&STATES, word)).ok_or("The status is unknown.")?);
+    }
+    update.note = text("note").map(tidy).filter(|note| !note.is_empty());
+    if let Some(words) = v.field("duplicateTicketIds").and_then(Value::texts) {
+        let all: Option<Vec<u32>> = words.iter().map(|w| self::serial(w)).collect();
+        update.duplicates = Some(all.ok_or("One of the duplicates is no id of a report.")?);
+    }
+    if let Some(flags) = v.field("sensitivityFlags") {
+        update.flags = Some(flags.texts().and_then(|words| bits(&words)).ok_or("One of the sensitivity flags is unknown.")?);
+    }
+    if update == Update::default() && v.field("githubIssueUrl").is_none() { return Err("It changes nothing."); }
+    update.reference = Some(text("reference").ok_or("The exported reference is missing.")?.to_string());
+    Ok((serial, update))
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    const AT: u64 = 946_684_800_000;
+
+    pub fn report(reporter: u32, title: &str, at: u64) -> Report {
+        let mut r = Report { reporter, at, privacy:0, category:1, area:2, ..Report::default() };
+        r.texts[TITLE] = title.to_string();
+        r.texts[DESCRIPTION] = format!("{} and what happened", title);
+        r
+    }
+
+    fn back(all: &Reports, to: u64) -> Outcome<Reports> {
+        let mut out = Vec::new();
+        all.encode(&mut out);
+        let mut input = Reader { rest:&out };
+        let read = Reports::decode(&mut input, 3, AT, to, true)?;
+        if input.rest.is_empty() { Ok(read) } else { Err("more") }
+    }
+
+    #[test]
+    fn desk_retries_across_intervening_reports() {
+        let mut all = Reports::default();
+        for (actor, text) in [(1, "First"), (1, "Second"), (2, "First")] {
+            all.add(report(actor, text, AT), all.written).unwrap();
+        }
+        let mut read = back(&all, AT).unwrap();
+        assert_eq!(read.add(report(1, "First", AT + 1), 0), Ok((1, false)));
+        assert_eq!(read, all);
+    }
+
+    #[test]
+    fn desk_deleted_duplicates_are_not_targets() {
+        let mut all = Reports::default();
+        for n in 0..=KEPT {
+            let (id, _) = all.add(report(1, &format!("Report {}", n), AT), all.written).unwrap();
+            all.change(id, Update { state:Some(7), ..Update::default() }, AT).unwrap();
+        }
+        assert!(all.find(1).is_none());
+        assert_eq!(all.add(report(1, "Report 0", AT), 0), Err("STALE_FORM"));
+        assert_eq!(all.change(2, Update { duplicates:Some(vec![1]), ..Update::default() }, AT), Err("INVALID_FORM"));
+    }
+
+    fn nearly_full(state: u32) -> Reports {
+        let mut all = Reports::default();
+        for i in 0..64 {
+            let mut r = report(1, &format!("Report {}", i), AT);
+            for (n, size) in [(1, 4000), (2, 2000), (3, 2000), (4, 3000)] { r.texts[n] = "\u{4e00}".repeat(size); }
+            if i == 63 { r.texts[DESCRIPTION] = "x".repeat(100); r.texts[2].clear(); }
+            let (serial, _) = all.add(r, all.written).unwrap();
+            all.change(serial, Update { state:Some(state), ..Update::default() }, AT).unwrap();
+        }
+        assert!(all.find(1).is_some());
+        all
+    }
+
+    #[test]
+    fn desk_fresh_form_after_the_latest_report_is_trimmed() {
+        let mut all = nearly_full(3);
+        all.change(64, Update { state:Some(7), ..Update::default() }, AT).unwrap();
+        all.change(1, Update { note:Some("\u{4e00}".repeat(2_000)), ..Update::default() }, AT).unwrap();
+        assert!(all.find(64).is_none());
+        let mut read = back(&all, AT).unwrap();
+        assert_eq!(read.add(report(2, "Lost item", AT), 63), Err("STALE_FORM"));
+        assert_eq!(read.add(report(2, "Lost item", AT), 64), Ok((65, true)));
+        assert_eq!(read.add(report(2, "Lost item", AT), 64), Ok((65, false)));
+    }
+
+    #[test]
+    fn desk_a_note_must_not_trim_its_own_duplicate_target() {
+        let mut all = nearly_full(7);
+        let note = Update { note:Some("\u{4e00}".repeat(2_000)), duplicates:Some(vec![1]), ..Update::default() };
+        assert_eq!(all.change(64, note, AT), Err("INVALID_FORM"));
+    }
+
+    #[test]
+    fn desk_count_flags_before_folding() {
+        for n in [8, 9] {
+            let flags = vec!["account"; n];
+            let single = format!("report=1&state=1&note=&duplicates=&flags={}", flags.join(","));
+            let batch = format!(r#"{{"id":"SUP-1","reference":"abc","sensitivityFlags":["{}"]}}"#, flags.join("\",\""));
+            assert_eq!((decided(&mut Form::new(&single)).is_ok(), decisions(&batch).is_ok()), (n == 8, n == 8));
+        }
+    }
+
+    #[test]
+    fn a_report_keeps_its_way_through_the_states() {
+        let mut all = Reports::default();
+        assert_eq!(all.add(report(2, "First thing", AT), all.written), Ok((1, true)));
+        assert_eq!(all.add(report(2, "First thing", AT + 1), all.written), Ok((1, false)));
+        assert_eq!(all.add(report(3, "First thing", AT + 1), all.written), Ok((2, true)));
+        assert_eq!(all.add(report(2, "Bad", AT + 1), all.written), Err("INVALID_FORM"));
+        let to = |state: &str| Update { state:place(&STATES, state), ..Update::default() };
+        assert_eq!(all.change(1, to("closed"), AT + 5), Ok((0, 7)));
+        assert_eq!(all.find(1).unwrap().closed, AT + 5);
+        // Another closed state keeps the first time, an open one clears it.
+        assert_eq!(all.change(1, to("rejected"), AT + 6), Ok((7, 4)));
+        assert_eq!((all.find(1).unwrap().closed, all.find(1).unwrap().updated), (AT + 5, AT + 6));
+        let note = Update { note:Some("Look at this".to_string()), duplicates:Some(vec![1]), flags:bits(&["exploit", "account"]), ..Update::default() };
+        assert_eq!(all.change(2, note.clone(), AT + 7), Ok((0, 0)));
+        assert_eq!(all.change(1, to("accepted"), AT + 8), Ok((4, 3)));
+        assert_eq!(all.find(1).unwrap().closed, 0);
+        assert_eq!((all.find(2).unwrap().flags(), all.find(2).unwrap().duplicates()), ("account, exploit".to_string(), "SUP-00000001".to_string()));
+        assert_eq!(all.change(3, to("closed"), AT + 9), Err("NOT_FOUND"));
+        assert_eq!(back(&all, AT + 8), Ok(all.clone()));
+        assert!(back(&all, AT + 7).is_err());
+        for (name, count) in [("open", 1), ("all", 2), ("new", 1), ("accepted", 1), ("closed", 0)] { assert_eq!(all.list(name).unwrap().count(), count, "{}", name); }
+        assert!(all.list("").is_none() && all.list("New").is_none());
+        for update in [Update { duplicates:Some(vec![3]), ..Update::default() }, Update { duplicates:Some(vec![1; 21]), ..Update::default() },
+            Update { note:Some("a".repeat(2001)), ..Update::default() }] {
+            assert_eq!(all.clone().change(1, update, AT + 9), Err("INVALID_FORM"));
+        }
+        // A damaged file is refused.
+        let wrong: [fn(&mut Reports); 14] = [|a| a.written = 1, |a| a.rows[0].serial = 0, |a| a.rows[1].serial = 1, |a| a.rows[0].reporter = 4,
+            |a| a.rows[0].reporter = 0, |a| a.rows[0].state = 8, |a| a.rows[0].privacy = 3, |a| a.rows[0].flags = 64, |a| a.rows[0].closed = AT,
+            |a| a.rows[0].state = 7, |a| a.rows[0].at = AT - 1, |a| a.rows[1].at = AT - 1, |a| a.rows[1].texts[NOTE] = " x".to_string(),
+            |a| a.rows[1].duplicates = vec![3]];
+        for (i, change) in wrong.into_iter().enumerate() {
+            let mut bad = all.clone();
+            change(&mut bad);
+            assert!(back(&bad, AT + 8).is_err(), "{}", i);
+        }
+    }
+
+    #[test]
+    fn reports_never_fill_the_file() {
+        let mut all = Reports::default();
+        for i in 0..OPEN { assert!(all.add(report(1, &format!("Number {}", i), AT), all.written).is_ok()); }
+        assert_eq!(all.add(report(1, "One more", AT), all.written), Err("REPORT_LIMIT"));
+        assert!(all.add(report(2, "One more", AT), all.written).is_ok());
+        // Only closed reports make room, the oldest first.
+        let close = Update { state:Some(7), ..Update::default() };
+        all.change(5, close.clone(), AT).unwrap();
+        for i in 0..KEPT as u32 * 2 {
+            let (serial, _) = all.add(report(3, &format!("Again {}", i), AT), all.written).unwrap();
+            all.change(serial, close.clone(), AT).unwrap();
+        }
+        assert_eq!((all.rows.len(), all.find(5), all.find(6).is_some()), (KEPT, None, true));
+        for i in 0..KEPT as u32 { all.rows[i as usize].state = 3; all.rows[i as usize].closed = 0; }
+        assert_eq!(all.add(report(3, "No room", AT), all.written), Err("REPORTS_FULL"));
+        // The texts have a limit of their own.
+        let mut big = Reports::default();
+        for i in 0..100u32 {
+            let mut r = report(1 + i % 3, &format!("Long {}", i), AT);
+            for (n, size) in [(1, 4000), (2, 2000), (3, 2000), (4, 3000)] { r.texts[n] = "\u{4e00}".repeat(size); }
+            let (serial, _) = big.add(r, big.written).unwrap();
+            big.change(serial, close.clone(), AT).unwrap();
+        }
+        assert!(big.rows.len() < 100 && big.rows.iter().map(Report::size).sum::<usize>() <= ROOM && back(&big, AT).is_ok());
+    }
+
+    #[test]
+    fn a_form_is_read_strictly_and_tidied() {
+        let form = |text: &str| written(&mut Form::new(text), 1, AT);
+        let good = "privacy=2&category=0&area=11&title=+Lost+my+sword+&description=First%0D%0Asecond%00+line&expected=&actual=&steps=&screen=%2Fhunt";
+        let r = form(good).unwrap();
+        assert_eq!((r.texts[TITLE].as_str(), r.texts[DESCRIPTION].as_str(), r.texts[5].as_str()), ("Lost my sword", "First\nsecond line", "/hunt"));
+        for (old, new) in [("privacy=2", "privacy=3"), ("category=0", "category=7"), ("area=11", "area=12"), ("title=+Lost+my+sword+", "title=Lost"),
+            ("First%0D%0Asecond%00+line", "+short+"), ("&screen=%2Fhunt", ""), ("&steps=", ""), ("%2Fhunt", &"a".repeat(81)), ("%2Fhunt", "x&note=1")] {
+            assert_eq!(form(&good.replace(old, new)), Err("INVALID_FORM"), "{} {}", old, new);
+        }
+        let one = |text: &str| decided(&mut Form::new(text));
+        let (serial, update) = one("report=3&state=4&note=+&duplicates=SUP-1%2C+SUP-00000002&flags=exploit%2C+account").unwrap();
+        assert_eq!((serial, update), (3, Update { reference:None, state:Some(4), note:None, duplicates:Some(vec![1, 2]), flags:Some(0b10100) }));
+        for text in ["report=3&state=8&note=&duplicates=&flags=", "report=3&state=1&note=&duplicates=1&flags=", "report=3&state=1&note=&duplicates=&flags=bad", "report=3&state=1"] {
+            assert_eq!(one(text), Err("INVALID_FORM"), "{}", text);
+        }
+    }
+
+    #[test]
+    fn a_list_of_decisions_is_read_like_the_original_reads_it() {
+        let lines = "{\"reference\":\"abc\",\"id\":\"SUP-00000001\",\"status\":\"accepted\",\"note\":\" Seen \",\"reason\":{\"x\":1}}\r\n\n  {\"reference\":\"abc\",\"publicId\":\" SUP-2 \",\"duplicateTicketIds\":[\"SUP-00000001\"],\"note\":\"\"}\n{\"reference\":\"abc\",\"id\":\"SUP-3\",\"sensitivityFlags\":[]}\n{\"reference\":\"abc\",\"id\":\"SUP-4\",\"githubIssueUrl\":null,\"note\":7,\"duplicateTicketIds\":[1]}";
+        let all = vec![
+            (1, Update { reference:Some("abc".to_string()), state:Some(3), note:Some("Seen".to_string()), ..Update::default() }),
+            (2, Update { reference:Some("abc".to_string()), duplicates:Some(vec![1]), ..Update::default() }),
+            (3, Update { reference:Some("abc".to_string()), flags:Some(0), ..Update::default() }),
+            (4, Update { reference:Some("abc".to_string()), ..Update::default() }),
+        ];
+        assert_eq!(decisions(lines), Ok(all.clone()));
+        let list = format!("[{}]", lines.lines().filter(|l| !l.is_empty()).collect::<Vec<_>>().join(","));
+        assert_eq!(decisions(&list), Ok(all));
+        for (text, line) in [("", 0), (" \n ", 0), ("[]", 0), ("[1", 0), ("{\"id\":\"SUP-1\"}", 1), ("{\"id\":\"SUP-1\",\"status\":\"new\"}\nx", 2), ("7", 1), ("null", 1),
+            ("{\"status\":\"new\"}", 1), ("{\"id\":\"\",\"status\":\"new\"}", 1), ("{\"id\":7,\"publicId\":\"SUP-1\"}", 1), ("{\"id\":\"SUP-1\",\"status\":null}", 1),
+            ("{\"id\":\"SUP-1\",\"status\":\"open\"}", 1), ("{\"id\":\"SUP-1\",\"sensitivityFlags\":\"exploit\"}", 1), ("{\"id\":\"SUP-0\",\"status\":\"new\"}", 1),
+            ("{\"id\":\"SUP-1\",\"sensitivityFlags\":[\"x\"]}", 1), ("{\"id\":\"1\",\"status\":\"new\"}", 1), ("[{\"id\":\"SUP-1\",\"reference\":\"abc\",\"status\":\"new\"},[]]", 2)] {
+            assert_eq!(decisions(text).unwrap_err().0, line, "{}", text);
+        }
+    }
+
+    #[test]
+    fn the_export_tells_nothing_about_the_member() {
+        let mut r = report(2, "Mail to hazel@example.com", AT);
+        r.serial = 7;
+        r.texts[DESCRIPTION] = "Bearer abc.def and\n\"quotes\"".to_string();
+        r.texts[4] = "password=secret then nothing".to_string();
+        r.texts[5] = "/mail".to_string();
+        r.texts[NOTE] = "Only mine".to_string();
+        r.duplicates = vec![1];
+        r.flags = 0b100001;
+        r.updated = AT + 1;
+        assert_eq!(r.line(), "{\"id\":\"SUP-00000007\",\"status\":\"new\",\"privacy\":\"public_candidate\",\"category\":\"suggestion\",\"area\":\"crafting\",\"title\":\"Mail to [redacted-email]\",\"body\":\"Bearer [redacted-token] and\\n\\\"quotes\\\"\\n\\nSteps: password=[redacted] then nothing\",\"reference\":\"legacy-7-946684800000\",\"reporter\":{\"displayName\":\"Reporter SUP-00000007\",\"realm\":\"Preseason\",\"seasonId\":null},\"context\":{\"screen\":\"/mail\"},\"sensitivityFlags\":[\"personal_data\",\"harassment\"],\"duplicateTicketIds\":[\"SUP-00000001\"],\"githubIssueUrl\":null,\"createdAt\":\"2000-01-01T00:00:00.000Z\",\"updatedAt\":\"2000-01-01T00:00:00.001Z\"}\n");
+        for privacy in [1, 2] {
+            r.privacy = privacy;
+            assert!(r.line().contains(WITHHELD) && !r.line().contains("quotes") && !r.line().contains("secret"));
+        }
+    }
+}

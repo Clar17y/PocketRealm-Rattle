@@ -385,7 +385,7 @@ class Table:
         reasons = re.findall(r'<p class="wear-alert">(.*?)</p>', body)
         crowded = full and n == 0 and not o["reason"]
         require(reasons == ([o["reason"]] if o["reason"] else []) or crowded and "Your backpack is full" in reasons[0], "reason")
-        require(("disabled>Trade</button>" in body) == bool(o["reason"]), "button")
+        require(("disabled>Review trade</button>" in body) == bool(o["reason"]), "button")
         shown = re.findall(r'<option value="(\d+)"( disabled)?>(.*?)</option>', body)
         listed = {t["id"]: t["done"] for t in o["targets"]}
         require({int(number): bool(done) for number, done, _ in shown} == listed, "targets")
@@ -394,7 +394,7 @@ class Table:
             require(f"{p.current/100:.2f}/{p.maximum} durability" in label and ("Equipped" in label) == p.worn
                     and ("already applied" in label) == bool(done), "target label")
         controls = re.findall(r'name="(\w+)"', body)
-        require(controls == ["csrf", "player", "rev", "offer", "item"], "fields of the form")
+        require(controls == ["csrf", "player", "rev", "terms", "offer", "item"], "fields of the form")
 
 
 def crafted(source, number, recipe, skill, rarity=1):
@@ -672,7 +672,7 @@ def home(t, robes, spare, shield, worn):
     m = t.members[0]
     t.errand(0, "/play/travel", ("PR5", "PR9", "PR12"), destination=0)
     shelf = t.read(0, "/equipment")
-    require(STONE[4] in shelf and STONE[5] in shelf and "Soulbound · Cannot be sold." in shelf, "Vex's work on the equipment page")
+    require(STONE[4] in shelf and STONE[5] in shelf and "Soulbound · Cannot be sold or salvaged." in shelf, "Vex's work on the equipment page")
     for piece in worn:
         require(piece.current < 100*piece.maximum, "wear")
         fixed = t.source.ask("repair", piece=vars(piece), seed=m.base[WORDS["seed"]])
@@ -900,7 +900,7 @@ def alone(app, source, report):
     with root(files) as save, guard(save):
         with resume(*app, save, NOW) as port:
             html = named.scoped(request(port, f"/c/{name}/vex"), name, 1).html
-            require(html.count("Not enough gold") == html.count("disabled>Trade</button>") == 6, "six offers out of reach")
+            require(html.count("Not enough gold") == html.count("disabled>Review trade</button>") == 6, "six offers out of reach")
             status, body = request(port, f"/c/{name}{TRADE}", dict(player=name, rev=1, offer=0, item=0))
             require(status == 400 and b"INSUFFICIENT_GOLD" in body, "no trade")
             status, body = request(port, f"/c/{name}/bestiary/bosses")

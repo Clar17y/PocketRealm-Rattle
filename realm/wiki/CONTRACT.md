@@ -44,10 +44,10 @@ A number that the native game also uses is computed for the page by the native c
 | items/inventory | `inventory::capacity`, `pack::active` | play |
 | crafting/crits | `craft::crit`, `smith::roll`, `smith::factor`, `artisan::recipe` | play |
 | crafting/gathering | `harvest::gather_with_luck`, `harvest::gather_under`, `rolls::gem`, `roster::resource` | play |
-| crafting/salvage | the stand-in `salvage` | not in the native game |
+| crafting/salvage | `salvage::returns`, `salvage::cost`, `salvage::BATCH` | play |
 | exploration/encounter-sites | `sitegate::fresh`, `roles::layout`, `chests::lookup`, `chests::rewards`, `roster::mob`, `siteplay` | play |
 | exploration/mob-roles | `roles::elite`, `roles::plan`, `arena::opponent`, `roster::mob`, `siteplay` | play |
-| exploration/probability | `exploration::rates`, `exploration::preview`, `worldevents::effect`, `worldevents::lifetime`, the stand-in `journeys` | play |
+| exploration/probability | `exploration::rates`, `exploration::preview`, `worldevents::effect`, `worldevents::lifetime`, `journeys::chances`, `journeys::pull`, `journeys::share` | play |
 | exploration/rooms | `roles::layout`, `roles::plan`, `chests::lookup` | play |
 | exploration/mob-tiers | `land::unlocked`, `atlas::turns_to_explore`, `spawns::weight`, `spawns::displace` | play |
 | exploration/zones | `atlas`, `exploration::rates`, `harvest::available`, `sitegate::fresh` | play |
@@ -57,7 +57,7 @@ A number in a formula is shown with all its digits, up to five decimals. The ori
 ## Changes and their reasons
 
 1. **Corrections.** Where the page of the original contradicts the pinned code, the native page says what the code and the native game do. Every such statement is listed in the report with its source line. No rule of the game changes for the sake of a page.
-2. **Parts that are missing.** A page about a part that cannot be played yet says so in its first lines and describes the original's rule. This holds for salvage and looking for a mob family or a resource while exploring. The rule of a missing part stands in one module of stand-ins with the name and signature of its later kernel. The comparison fails as soon as the tree holds both.
+2. **Parts that are missing.** A page about a part that cannot be played yet says so in its first lines and describes the original's rule. At the moment there is no such part. The rule of a missing part stands in one module of stand-ins with the name and signature of its later kernel. The comparison fails as soon as the tree holds both.
 3. **Champion status.** The local game sells nothing. The pages name the Champion values only where the native rules use them and say that a local character cannot buy the status.
 4. **Constant names.** A player does not need `ACCURACY_PER_STRENGTH`. The tables of constants at the end of most pages repeat the text above them. A native page keeps each number once, in the table where it is explained.
 5. **Navigation.** The sidebar, its folding sections and the button of the phone layout need JavaScript. They become one list of links in a `details` element.
@@ -94,4 +94,4 @@ The settings page gets its two switches together with the other new ones. The sa
 - A driver opens all pages over loopback HTTP in solo and in party mode without a session, follows every link, asks for wrong addresses, looks for names, tokens and codes of the members, and shows that no file in the save folder changed.
 - The pages fit a screen of 360 pixels without sideways scrolling of the page. A wide table scrolls inside its own frame.
 - The file of descriptions holds exactly the texts that the pinned TypeScript has when Node runs it. Every item, creature and place of the native game is looked up in it. A driver opens the pages before the first and after 1, 10 and 25 victories, each time with a real fight for the last one, and with both settings off. It also shows that the file cannot be requested, that the game does not start without it, and that reading changes no save.
-- The report gives the size of the pages. The size of the program and the time of its build follow with the release.
+- The report gives the size of the pages.

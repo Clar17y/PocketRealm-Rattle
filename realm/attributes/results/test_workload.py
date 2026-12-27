@@ -37,7 +37,8 @@ def character(p, paid=False):
         body += f"<h3>{name}</h3><strong>{total}</strong>"
         if p.balance:
             body += ('<form method="post" action="/play/allocate">'
-                     f'<input type="hidden" name="rev" value="{p.rev}"><input type="hidden" name="attribute" value="{i}">\n'
+                     f'<input type="hidden" name="rev" value="{p.rev}"><input type="hidden" name="terms" value="0-0-0">'
+                     f'<input type="hidden" name="attribute" value="{i}">\n'
                      f'<label>Points to spend on {name}<select name="points" required>')
             for n in range(1, p.balance+1):
                 unit = "point" if n == 1 else "points"

@@ -470,7 +470,7 @@ mod tests {
             last:Report {
                 stats:attributes::starter(), mask:0, worn:[0;12], form:styles::PLAIN, boon:crate::guild_log::Boon::NONE, level:0, at:NOW, offered:100, spent:100, tier:1,
                 before:0, prior_exits:0, skill_xp:0, character_xp:0, lost:0, start_hp:125,
-                end_hp:125, drops:[0; 12], events:Vec::new(), marks:crate::event_log::CALM, found:crate::event_log::NOTED,
+                end_hp:125, drops:[0; 12], events:Vec::new(), marks:crate::event_log::CALM, found:crate::event_log::NOTED, cover:crate::wares::BARE,
             },
         });
         g.world = Some(world::World {
@@ -617,9 +617,9 @@ mod tests {
         assert_eq!(list.len(), 3);
         assert_eq!((list[1].id, list[1].code, list[1].copies), (61, code, 1));
         assert_eq!((list[2].id, list[2].copies), (81, 2));
-        assert_eq!(gear::second_copy(&g, 81), Ok(101));
+        assert_eq!((gear::copy(&g, 81, 0), gear::copy(&g, 81, 1), gear::copy(&g, 81, 2)), (Ok(81), Ok(101), Err("NOT_FOUND")));
         for id in [0, 1, 21, 41, 61, 121, u32::MAX] {
-            assert_eq!(gear::second_copy(&g, id), Err("NOT_FOUND"));
+            assert_eq!(gear::copy(&g, id, 1), Err("NOT_FOUND"));
         }
         assert_eq!((gear::held(&g, 0), gear::held(&g, 1), gear::used(&g)), (3, 0, 3));
         assert!(crate::forge_store::validate(&g).is_ok());

@@ -14,7 +14,7 @@ This mode assumes a trusted host and operator. No real accounts, passwords, emai
 
 ## Friends and blocks
 
-Search with a case-insensitive username fragment. Exclude the caller and anyone blocking the caller. Preserve the original first-match behavior with fixed local roster order. List incoming, outgoing, accepted and blocked relationships separately. Keep request identities stable across acceptance. A new request after removal must not inherit the old identity.
+Search with a case-insensitive username fragment. Exclude the caller and anyone blocking the caller. Preserve the original first-match behavior with fixed local roster order. List incoming, outgoing, accepted and blocked relationships separately. Show accepted friends online first and then by name. Show requests and blocks newest first, breaking ties by descending relationship number, regardless of presence. Keep request identities stable across acceptance. A new request after removal must not inherit the old identity.
 
 Match the actual services' error ordering. Reject self-requests including same-account cases, blocks in either direction, duplicate and reciprocal requests, more than twenty outgoing pending requests and more than fifty accepted friends at either end. Recheck the receiver and sender caps when accepting. The receiver alone can accept. Either participant can remove a pending request or an accepted friendship using the appropriate operation. A block is directional and idempotent. It removes any outstanding relationship between the two players atomically. Only the blocker can undo it. Unblocking restores no previous friendship.
 

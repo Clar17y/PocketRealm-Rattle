@@ -24,7 +24,6 @@ export const word = value => small[value - 2];
 export const rounds = value => value + (value === 1 ? ' round' : ' rounds');
 export const line = (text, ...values) => ({line:text, numbers:values.map(v => typeof v === 'number' ? n(v) : v)});
 export const table = (head, rows) => ({table:[head, ...rows].map(r => r.map(c => typeof c === 'number' ? n(c) : c))});
-const plus = (base, name, step) => name + ' = ' + n(base) + ' + ' + step;
 
 /// Runs a rule of the original that rolls dice, with the given draws.
 export function drawing(draws, rule) {
