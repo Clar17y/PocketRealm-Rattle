@@ -155,6 +155,7 @@ impl Act for Goods {
     fn mode(&self) -> Mode {
         match self.action {
             Action::StashList | Action::AdminTemplates { .. } => Mode::One,
+            Action::PlayerEquipment => Mode::View,
             Action::InventoryList | Action::LootGet { .. } | Action::VexList | Action::CraftingRecipes => Mode::Snapshot,
             _ => Mode::Write,
         }
