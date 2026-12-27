@@ -56,7 +56,7 @@ The game's own pages can run into this in one case. A private letter, a form of 
 |---|---|
 | [Reader against its predecessor](../../http/src/tests.rt) | 12,000 altered requests, and others in pieces of several sizes, each with the same result as with the former reader |
 | [Open connections](../../http/src/clients.rt) | 9 tests over real sockets: order, three seconds, a full list, large answers, half-closed and broken connections, and sleep |
-| [Refusals and answers](connection_stress.json) | 64 answers of the whole program, byte for byte the same as before |
+| [Refusals and answers](answers.json) | 64 answers of the measured program, byte for byte the same as from the release with the Arena, which still took one connection after the other. The joined game gives the [same statuses](connection_stress.json) |
 | [Order and time](connection_stress.json) | The first complete form is first, a form counts once although its client has left, and every slow client has three seconds |
 | [Places](connection_stress.json) | 172 of 300 silent clients made room, the others had their three seconds |
 | [Pages beside crowds](connection_stress.json) | 150 pages, each in less than 1.5 seconds, beside 150 clients of every kind |
