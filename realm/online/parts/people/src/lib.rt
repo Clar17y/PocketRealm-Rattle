@@ -122,7 +122,8 @@ impl Act for PeopleAct {
     fn mode(&self) -> Mode {
         match &self.action {
             PeopleAction::Standings { .. } => Mode::View,
-            PeopleAction::History { .. } | PeopleAction::Detail(_) | PeopleAction::Unread { .. } => Mode::Snapshot,
+            PeopleAction::History { .. } => Mode::Snapshot,
+            PeopleAction::Detail(_) | PeopleAction::Unread { .. } => Mode::One,
             PeopleAction::SearchPlayer { .. }
             | PeopleAction::IncomingRequests
             | PeopleAction::OutgoingRequests
