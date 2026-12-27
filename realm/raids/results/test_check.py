@@ -62,7 +62,8 @@ class Expeditions(Recorded, unittest.TestCase):
 
     def test_changed_rules(self):
         rules, rounds = (len(WORLD_CONTROLS[area][1]) for area in ("raids", "raidfight"))
-        sentence = f"We changed {rules + rounds} single places in the two crates, {rules} in `raids` and {rounds} in `raidfight`."
+        sentence = (f"The new faults each change a single place in the two crates, {rules} in `raids` and {rounds} in `raidfight`. "
+                    f"All {rules + rounds} new deliberate faults were refused")
         self.assertEqual((check.HERE / "REPORT.md").read_text(encoding="utf8").count(sentence), 1)
 
 
