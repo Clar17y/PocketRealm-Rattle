@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-//! Friends, blocks, friend mail, chat history, NPC activity reactions and live chat.
+//! Friends, blocks, mail, chat, NPC reactions, sparring and the Arena.
 
 mod arena;
 mod duel;
@@ -175,10 +175,10 @@ impl Act for PeopleAct {
             PeopleAction::SearchPlayer { username } => friends::search_player(tx, actor, username, req),
             PeopleAction::IncomingRequests => friends::incoming_requests(tx, actor, req),
             PeopleAction::OutgoingRequests => friends::outgoing_requests(tx, actor, req),
-            PeopleAction::AcceptRequest { friendship_id } => friends::accept_request(tx, actor, friendship_id, req),
-            PeopleAction::DeclineRequest { friendship_id } => friends::decline_request(tx, actor, friendship_id, req),
+            PeopleAction::AcceptRequest { friendship_id } => friends::change_friendship(tx, actor, friendship_id, friends::ACCEPT, req),
+            PeopleAction::DeclineRequest { friendship_id } => friends::change_friendship(tx, actor, friendship_id, friends::DECLINE, req),
             PeopleAction::ListFriends => friends::list_friends(tx, actor, req),
-            PeopleAction::Unfriend { friendship_id } => friends::unfriend(tx, actor, friendship_id, req),
+            PeopleAction::Unfriend { friendship_id } => friends::change_friendship(tx, actor, friendship_id, friends::REMOVE, req),
             PeopleAction::FriendProfile { friendship_id } => friends::friend_profile(tx, actor, friendship_id, req),
             PeopleAction::BlockPlayer { target_id } => friends::block_player(tx, actor, target_id, req),
             PeopleAction::UnblockPlayer { block_id } => friends::unblock_player(tx, actor, block_id, req),
@@ -326,8 +326,7 @@ pub fn route(
     })))
 }
 
-/// The action behind a live `Effect::Chat` event (`chat:send`, `chat:pin`, `chat:unpin`),
-/// or `None` if the event name is unknown.
+/// Submit an admitted chat send. The application resolves pins through its read-only role lookup.
 pub fn chat(
     socket: String,
     actor: Claims,
