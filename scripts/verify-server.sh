@@ -137,11 +137,12 @@ prepare_trials() {
     docker rm -v "$container" >/dev/null
     container=
     mkdir -p "$box/postgres"/{dev,proc,tmp,run,var/lib/postgresql/data}
-    cp realm/online/trial/*.{py,sql,rs} "$server"/{exercise.py,near.py,psql} "$box/run/"
+    # The checkout can have changed since the start.
+    cp "$tree"/realm/online/trial/*.{py,sql,rs} "$tree/$server"/{exercise.py,near.py,psql} \
+        "$tree/online/postgres/validate.sql" "$box/run/"
     python3 -B -c 'from online.postgres.schema import bootstrap; from pathlib import Path
 import sys
 sys.stdout.buffer.write(bootstrap(Path("game")))' > "$box/run/schema.sql"
-    cp online/postgres/validate.sql "$box/run/"
     cp -L "$bin/online/door/probe/probe" "$box/run/bin/door-probe"
     local rule file
     while read -r rule; do
