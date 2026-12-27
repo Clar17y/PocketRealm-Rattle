@@ -11,7 +11,7 @@ from time import perf_counter_ns
 from bench import GROUPS, ROUNDS, WARMUPS
 from compare import check, instance, request, unchanged
 from hunt_bench import timed
-from hunt_compare import compare_bytes
+from hunt_compare import before_history, compare_bytes
 from journey_compare import LIMIT, encode
 from lifecycle import HERO, NOW, RECOVER, REST, fixture, ok, preserved
 from work_bench import town
@@ -338,7 +338,7 @@ def group(binary, assets, number):
             responses = sha256(first[1])
             for cycle in range(1, CYCLES + 1):
                 response, elapsed = timed(port, "/play/explore", campaign.form())
-                raw = save.read_bytes()
+                raw = before_history(save.read_bytes())
                 summary, events, abort = campaign.accept(raw)
                 verify_page(response, campaign.fields, summary, events, abort)
                 journeys.append(raw.decode("ascii"))
@@ -352,7 +352,7 @@ def group(binary, assets, number):
                     for path, form, expected in campaign.prepare():
                         step = request(port, path, form)
                         check(path, re.findall(r"<span>Save (\d+)</span>", ok(step)), [str(form["rev"] + 1)])
-                        compare_bytes(save.read_bytes(), expected)
+                        compare_bytes(before_history(save.read_bytes()), expected)
                         responses.update(step[1])
             elapsed = perf_counter_ns() - start
             peak = peak_kib(proc.pid)

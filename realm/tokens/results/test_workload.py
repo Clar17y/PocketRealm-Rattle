@@ -74,7 +74,8 @@ def response(name, mode):
                          '<p>You will have <b>3 tokens left</b>.</p>')
                 html += form("buy-scroll", "Confirm Forge Luck Scroll · 35 tokens", item=3)
             html += "</article>"
-        html += "<article></article>" * 12  # The other products, shop_restart.py buys them.
+        # The other products, shop_restart.py buys them. Two of them have the same price.
+        html += "<article><b>35 tokens</b>You will have <b>3 tokens left</b></article>" * 2 + "<article></article>" * 10
     else:
         html += (f'<small>Millbrook · {turns} turns available</small><h1>Forge</h1>'
                  f'<a href="{base}/quest-shop">Token shop</a> · Forge Luck · {uses} left · Forge Protection · 0 left')

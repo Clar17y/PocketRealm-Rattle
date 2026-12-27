@@ -81,7 +81,7 @@ class Room(Page):
 
     @property
     def form(self):
-        return (("rev", self.rev - 1), ("site", self.site))
+        return (("rev", self.rev - 1), ("site", self.site), ("room", self.room), ("count", 2))
 
 
 def schedule():
@@ -175,6 +175,7 @@ def verify_sites(response, plan):
     check("opening rooms", re.findall(
         r'<p>Room 1 · 2 opponents · 100 turns</p><form method="post" action="/play/world-room">\s*'
         r'<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="terms" value="0-0-0"><input type="hidden" name="site" value="(\d+)">\s*'
+        r'<input type="hidden" name="room" value="1"><input type="hidden" name="count" value="2">\s*'
         r'<button aria-label="Auto-fight room 1 at site #(\d+) for 100 turns">Auto-fight room 1 · 100 turns</button>',
         page), [(str(plan.rev), str(i), str(i)) for i in range(7, 2, -1)])
 
