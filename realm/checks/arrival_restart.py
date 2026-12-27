@@ -117,10 +117,12 @@ def directory(port, names):
           (True, "[A-Za-z0-9_]{3,32}", "off"))
 
 
-def priced(form):
+def priced(form, *, explore=False):
     """Expected field order in a solo campaign with no bonuses or tax."""
     result = {}
     for name, value in form.items():
+        if explore and name == "turns":
+            result["focus"] = "0"
         result[name] = str(value)
         if name == "rev":
             result["terms"] = "0-0-0"

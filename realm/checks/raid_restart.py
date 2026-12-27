@@ -385,8 +385,10 @@ def switch(app):
         old = next([(f["name"], f["value"]) for f in controls] for path, controls in page.forms if path == b.base+LAUNCH)
         press(b, "/guild/members", "leave", "You left the guild", guild=1)
         with guard(save):
-            deny(b.request(LAUNCH, old), 400, "NOT_IN_GUILD")
-            deny(b.request(LAUNCH, [(name, 4 if name == "tier" else value) for name, value in old]), 400, "INVALID_TIER")
+            deny(b.request(LAUNCH, old), 409, "STALE_FORM")
+            legacy = [(name, value) for name, value in old if name != "terms"]
+            deny(b.request(LAUNCH, legacy), 400, "NOT_IN_GUILD")
+            deny(b.request(LAUNCH, [(name, 4 if name == "tier" else value) for name, value in legacy]), 400, "INVALID_TIER")
         press(b, "/guild", "join", "Joined the guild", guild=2)
         press(c, "/guild/members", "promote", "Briar promoted to officer", target=2)
         with guard(save):

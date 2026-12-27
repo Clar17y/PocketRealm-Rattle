@@ -269,7 +269,7 @@ def rendered(response, name, rev):
 def button(page, post):
     """Copy the browser's hidden inputs. Change only user-editable amounts."""
     path, params = post
-    params = named.priced(params)
+    params = named.priced(params, explore=path.endswith("/play/explore"))
     matches = []
     for action, fields in page.forms:
         if action != path or [f["name"] for f in fields] != list(params):
@@ -280,8 +280,8 @@ def button(page, post):
             value = str(params[key])
             if f.get("type") == "number" and key in ("quantity", "turns"):
                 check("editable limit", int(f["min"]) <= int(value) <= int(f["max"]), True)
-            elif key == "tier":
-                check("tier offered", f'<option value="{value}"' in page.html, True)
+            elif key in ("tier", "focus"):
+                check(key + " offered", f'<option value="{value}"' in page.html, True)
             elif f.get("value") != value:
                 break
             actual[key] = value

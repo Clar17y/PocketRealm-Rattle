@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from arrival_restart import BUCKLER, FIRST, ROOT as ROOT_SAVE, SECOND, scoped, sibling, unread, untouched
+from arrival_restart import BUCKLER, FIRST, ROOT as ROOT_SAVE, SECOND, priced, scoped, sibling, unread, untouched
 from artisan_restart import PIN, ledger
 from build_restart import journal, player
 from compare import ROOT, canonical, check, request
@@ -273,19 +273,21 @@ def check_form(port, game, step):
     reply = request(port, path)
     page = Editor(scoped(reply, game.owner, step.form["rev"]).html if game.owner else ok(reply))
     matches = []
+    expected = priced(step.form, explore=not travel)
     for action, fields in page.forms:
         if action != step.path:
             continue
-        if [f["name"] for f in fields] != list(step.form):
+        if [f["name"] for f in fields] != list(expected):
             continue
-        if not all(f["value"] == str(step.form[f["name"]]) for f in fields if f.get("type") == "hidden"):
+        if not all(f["value"] == expected[f["name"]] for f in fields if f.get("type") == "hidden"):
             continue
         matches.append(fields)
     check("matching journey form", len(matches), 1)
     if not travel:
         turns = matches[0][-1]
         check("offer bounds", int(turns["min"]) <= step.form["turns"] <= int(turns["max"]), True)
-        check("tier offered", str(step.form["tier"]) in matches[0][-2]["options"], True)
+        check("tier offered", str(step.form["tier"]) in matches[0][-3]["options"], True)
+        check("no focus offered", "0" in matches[0][-2]["options"], True)
 
 
 def replay(binary, assets, game, counts):
