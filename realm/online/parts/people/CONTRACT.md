@@ -47,6 +47,8 @@ and false for sends. The role in the claims is display data only. The hub trims 
 
 The application currently handles live chat directly. Its socket replay exercises that path.
 It still needs to publish presence and use the part's action for live title enrichment.
+The separate `people_trial` binary submits chat actions directly to the board. It tests
+the hub-to-part interface with supplied presence snapshots, including a disconnect.
 
 ## Sparring and Arena
 
@@ -60,7 +62,9 @@ Combat uses `onlinefighters` preparation and log mapping and the `pvp` kernel. T
 requires equipment and plans representable by the kernel. Damage advances quests. Only wins
 count for guild contracts and settlement comes last.
 
-History is for participants only. Notification reads leave flags untouched. Acknowledgements
+The ladder considers only ratings inside the maximum expansion of 500 points on each side.
+It widens in steps of 50 until ten opponents qualify or it reaches those bounds.
+Match details are for participants only. Notification reads leave flags untouched. Acknowledgements
 affect only the defender or scout target. Omitted IDs select all, empty match IDs select none
 and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
 
@@ -74,3 +78,16 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
 - Live combat results keep full precision. Match history uses the original driver's 16
   significant digits. Storage preserves an exact live number when the conversion would
   move it by one representable step. Larger changes follow the driver's conversion.
+  A read acknowledgement can show that same stored difference before and after setting the flag.
+- In the concurrent Arena challenges the recording sends the Gladiator announcement to three
+  sockets whose players have already left the zone. The bridge checks current membership.
+- In the tavern series, exploration sends an achievement and a discovery in a different order.
+  The reaction routes return the same lines, including repeated visits and expired announcements.
+  The other differing rechecks concern expedition and combat site resolution.
+
+## Checks
+
+Build `//realm/online/parts/people/trials:people_trial` together with `online` and `standstill`
+before running `trial/people.py ./online` in the disposable database. The trial checks simultaneous
+requests and removals, delivery against a block, postage, folder limits, interrupted commits,
+chat and NPC reactions, ladder expansion, rival challenges, privacy, notifications and guild wins.
