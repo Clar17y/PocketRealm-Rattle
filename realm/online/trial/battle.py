@@ -155,7 +155,7 @@ def plans(s):
 
 def wounded(s):
     """A returning mouse has regenerated two HP. Only a win against that mouse removes the wound."""
-    who, _ = site(531)
+    who, _ = site(533)
     sql(f"""
         UPDATE mob_templates SET hp=100 WHERE id='{MOUSE}';
         INSERT INTO item_templates(id,name,item_type,stackable) VALUES ('tail','Mouse Tail','resource',true);
