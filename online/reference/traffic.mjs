@@ -51,7 +51,7 @@ export async function connectedPlayers(base, actors, others = 0) {
       const tries = await Promise.allSettled(actors.slice(offset, offset + 25).map(actor => new Promise((resolve, reject) => {
         const socket = io(base, {
           forceNew: true, reconnection: false, transports: ['websocket'],
-          auth: { token: actor.jwt }, timeout: 20000,
+          auth: { token: actor.jwt },
           // Like the requests. A server may limit the connections of one address.
           extraHeaders: { 'x-forwarded-for': actor.ip },
         })
@@ -61,6 +61,9 @@ export async function connectedPlayers(base, actors, others = 0) {
         })
         socket.once('connect', resolve)
         socket.once('connect_error', reject)
+        // A full server can also take the connection and then close it at once or never say a word.
+        socket.once('disconnect', reason => reject(Error(reason)))
+        setTimeout(reject, 20000, Error('timeout')).unref()
       })))
       const { reason } = tries.find(({ status }) => status === 'rejected') ?? {}
       if (reason) {

@@ -125,21 +125,24 @@ def steps(place):
 
 def collect(folders, read):
     """The reports of each server by step and run, after a check that nothing but the server and the step changed."""
-    found = [(name, n, run, read(place, n)) for run, folder in enumerate(folders, 1)
-             for name, place in places(folder).items() for n in steps(place)]
-    assert found, "there are no results"
-    abouts = [{key: value for key, value in report.items() if key not in OWN} for *_, report in found]
-    assert all(about == abouts[0] for about in abouts), "the results have different surroundings"
-    servers = {name: {} for name in [*SERVERS, "external"] if any(name == item[0] for item in found)}
-    for name, n, run, report in sorted(found, key=lambda item: item[1:3]):
-        servers[name][n, run] = report
+    servers = {}
+    for run, folder in enumerate(folders, 1):
+        for name, place in places(folder).items():
+            for n in steps(place):
+                servers.setdefault(name, {})[n, run] = read(place, n)
+    assert servers, "there are no results"
+    about, *others = [{key: value for key, value in report.items() if key not in OWN}
+                      for reports in servers.values() for report in reports.values()]
+    assert all(other == about for other in others), "the results have different surroundings"
     for name, reports in servers.items():
-        programs = [report.get("server") for report in reports.values()]
-        assert all(program == programs[0] for program in programs), f"the results are of more than one {name}"
+        program, *others = [report.get("server") for report in reports.values()]
+        assert all(other == program for other in others), f"the results are of more than one {name}"
+        servers[name] = dict(sorted(reports.items()))
     if len(servers) > 1:
-        turns = [(n, run, trial["turn"]) for _, n, run, report in found for trial in report["trials"]]
+        turns = [(step, trial["turn"]) for reports in servers.values() for step, report in reports.items()
+                 for trial in report["trials"]]
         assert len(set(turns)) == len(turns), "the servers didn't take turns"
-    return servers, abouts[0]
+    return servers, about
 
 
 def table(head, rows):
