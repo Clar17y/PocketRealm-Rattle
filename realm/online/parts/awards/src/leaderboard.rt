@@ -321,7 +321,7 @@ impl Awards {
         let collectors = query_crowns(tx, None, false, PUBLIC_SUMMARY_LIMIT)?;
         let crown_collectors: Vec<Json> = collectors.iter().map(format_collector).collect();
         let mut leaders = Vec::new();
-        if weekly::installed(tx)? {
+        {
             let monday = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
             for (category, label) in [
                 ("character_xp", "Total XP"), ("total_kills", "Total Kills"),
@@ -381,11 +381,9 @@ impl Awards {
         let viewer = self.viewer_id.as_deref();
         let page = if period != "weekly" {
             load_category_rows(tx, category, season_id, None, viewer, around_me, PAGE_SIZE)?
-        } else if weekly::installed(tx)? {
+        } else {
             let monday = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
             load_category_rows(tx, category, season_id, Some(monday), viewer, around_me, PAGE_SIZE)?
-        } else {
-            Vec::new()
         };
         let total = page.first().map_or(0, |r| r.total);
         let mine = page.iter().find(|r| Some(r.id.as_str()) == viewer);

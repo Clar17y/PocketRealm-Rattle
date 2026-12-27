@@ -440,6 +440,19 @@ def arena(program: str) -> None:
         f"WHERE id IN ({ids});"
         f"UPDATE turn_banks SET current_turns=10000,last_regen_at=TIMESTAMP '2100-01-01' WHERE player_id IN ({ids});"
     )
+    # The first attacker has an ordinary craft, the second has a working boss stone.
+    sql(f"""
+        INSERT INTO player_skills(id,player_id,skill_type,level,xp) VALUES
+            ('melee-a','{player(a)}','melee',5,1000),('melee-b','{player(b)}','melee',8,5000);
+        INSERT INTO item_templates(id,name,item_type,required_skill,required_level,max_durability,base_stats) VALUES
+            ('tin','Tin Sword','weapon','melee',5,90,'{{"attack":8}}'),
+            ('wolf','Wolfsbane Blade','weapon','melee',8,110,'{{"attack":13,"accuracy":4,"critChance":0.03}}');
+        INSERT INTO items(id,template_id,owner_id,rarity,quantity,in_stash,bonus_stats) VALUES
+            ('plain','tin','{player(a)}','common',1,false,NULL),
+            ('stone','wolf','{player(b)}','common',1,false,'{{"attack":2,"accuracy":2,"armor":1,"health":3}}');
+        INSERT INTO player_equipment(player_id,slot,item_id) VALUES
+            ('{player(a)}','main_hand','plain'),('{player(b)}','main_hand','stone');
+    """)
     path = "/api/v1/pvp"
     with server(program, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
         for i in (a, b, c):

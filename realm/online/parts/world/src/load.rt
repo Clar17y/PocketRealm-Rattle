@@ -5,7 +5,6 @@ use super::*;
 use onlinefighters as fighters;
 use rows::mob_templates::MobTemplate as Mob;
 use core::num::MaybeNan;
-use rows::{ConditionType as C, ResourceType as R};
 
 pub(super) const PREFIXES: [&str; 11] = [
     "", "weak", "frail", "tough", "gigantic", "swift", "ferocious", "shaman", "venomous", "ancient", "spectral",
@@ -43,82 +42,6 @@ pub(super) fn mob(row: &Mob, zone: &str, hp: f64, damage: f64) -> Work<roster::M
 
 fn positive(value: i32) -> Work<u32> {
     u32::try_from(value).map_err(|_| Fault::BadRow)
-}
-
-fn slot(row: &fighters::Slot) -> Work<rotations::Slot> {
-    let mut slot = rotations::plain(rotations::lookup(&row.action_id));
-    if let Some(kind) = row.condition_type {
-        slot.condition = match kind {
-            C::ResourceBelow => 1, C::ResourceAbove => 2, C::HasBuff => 3, C::HasDebuff => 4,
-            C::NoBuff => 5, C::NoDebuff => 6, C::AnyDebuff => 7, C::AnyMagicDot => 8,
-        };
-        if slot.condition <= 2 {
-            slot.resource = match row.resource.ok_or(Fault::BadRow)? { R::Hp => 0, R::Stamina => 1, R::Mana => 2 };
-            slot.threshold = positive(row.threshold.ok_or(Fault::BadRow)?)?;
-        } else if slot.condition <= 6 { slot.effect = row.effect_name.clone().ok_or(Fault::BadRow)?; }
-        slot.then = rotations::lookup(row.then_action_id.as_deref().ok_or(Fault::BadRow)?);
-    }
-    if !rotations::valid(&slot) { return Err(Fault::BadRow); }
-    Ok(slot)
-}
-
-fn book(unlocked: &[String]) -> Work<talents::Book> {
-    let mut result = talents::EMPTY;
-    for id in unlocked {
-        let index = rotations::action(rotations::lookup(id)).ok_or(Fault::BadRow)?.unlock;
-        if index < talents::COUNT {
-            *result.get_mut((index / 18) as usize).ok_or(Fault::BadRow)? |= 1u32 << (index % 18);
-        }
-    }
-    Ok(result)
-}
-
-/// The kernel has a code of its own for a crafted piece without bonus stats. Other pieces keep their plain number.
-fn common(kind: u32) -> u32 {
-    let crafted = kind.saturating_add(0xFF00);
-    if kind > 36 && forge::decode(crafted).is_some() { crafted } else { kind }
-}
-
-fn coded(kind: u32, rarity: &str, bonus: Option<String>) -> Work<u32> {
-    let Some(raw) = bonus else { return Ok(common(kind)); };
-    let Json::Object(fields) = super::raw(Some(&raw))? else { return Err(Fault::BadRow); };
-    if fields.is_empty() { return Ok(common(kind)); }
-    let keys = ["", "attack", "magicPower", "rangedPower", "armor", "health", "dodge", "accuracy", "luck",
-        "magicDefence", "critChance", "critDamage", "inventorySlots"];
-    let mut picks = [(0u32, 0u32); 4];
-    for (i, (name, value)) in fields.into_iter().enumerate() {
-        let key = keys.iter().position(|k| *k == name).ok_or(Fault::BadRow)? as u32;
-        let Json::Number(n) = value else { return Err(Fault::BadRow); };
-        let amount = if matches!(key, 10 | 11) { (n * 100.0).round() } else { n };
-        *picks.get_mut(i).ok_or(Fault::BadRow)? = (key, amount as u32);
-    }
-    let rarity = match rarity { "uncommon" => 2, "rare" => 3, "epic" => 4, "legendary" => 5, _ => return Err(Fault::BadRow) };
-    forge::encode(forge::Details { kind, rarity, picks }).ok_or(Fault::BadRow)
-}
-
-fn gear(tx: &mut Tx<'_>, player: &str, form: &mut styles::Form) -> Work<(u32, [u32; 12])> {
-    let mut worn = [0u32; 12];
-    let mut mask = 0u32;
-    for row in &tx.ask("SELECT e.slot,t.name,t.required_level,COALESCE(i.current_durability,t.max_durability)>0,
-        i.rarity,i.bonus_stats::text FROM player_equipment e JOIN items i ON i.id=e.item_id
-        JOIN item_templates t ON i.template_id=t.id WHERE e.player_id=$1::text", &[&player])? {
-        let position = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-        let working = rowbase::flag(row, 3)?.ok_or(Fault::BadRow)?;
-        if !working && position != "main_hand" { continue; }
-        let name = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
-        let level = positive(rowbase::int(row, 2)?.ok_or(Fault::BadRow)?)?;
-        let piece = (1..=wardrobe::COUNT).filter_map(wardrobe::piece)
-            .find(|p| p.name == name && p.slot == position && p.required == level).ok_or(Fault::BadRow)?;
-        if !working { form.broken = piece.id; continue; }
-        let code = coded(piece.id, &rowbase::text(row, 4)?.ok_or(Fault::BadRow)?, rowbase::text(row, 5)?)?;
-        if (1..=4).contains(&code) {
-            mask |= 1u32 << code.saturating_sub(1);
-        } else {
-            let index = wardrobe::slot(piece.id).checked_sub(1).ok_or(Fault::BadRow)?;
-            *worn.get_mut(index as usize).ok_or(Fault::BadRow)? = code;
-        }
-    }
-    Ok((mask, worn))
 }
 
 fn stock(items: &[Json]) -> Work<([u32; 14], Vec<Bottle>)> {
@@ -166,9 +89,9 @@ pub(super) fn play(tx: &mut Tx<'_>, player: &str, username: &str, hp: u32, prep:
 {
     let levels = prep.scaling.levels;
     let mut form = styles::Form { ranged: levels.ranged as u32, magic: levels.magic as u32, broken: 0 };
-    let (mask, worn) = gear(tx, player, &mut form)?;
-    let plan = prep.template.iter().map(slot).collect::<Work<Vec<_>>>()?;
-    let book = book(&prep.unlocked_actions)?;
+    let (mask, worn) = fighters::gear(tx, player, &mut form)?;
+    let plan = prep.template.iter().map(fighters::slot).collect::<Work<Vec<_>>>()?;
+    let book = fighters::book(&prep.unlocked_actions)?;
     let (quantities, bottles) = stock(&prep.potions)?;
     let (battle, stamina, mana) = tactics::ambush_detail(&prep.progression.attributes, hp, stamina, mana,
         levels.melee as u32, mask, &worn, form, mob, prefix, elite, tx.rng.x,
@@ -183,19 +106,4 @@ pub(super) fn play(tx: &mut Tx<'_>, player: &str, username: &str, hp: u32, prep:
         ids.push(bottle.id.clone());
     }
     Ok(ResultLog { battle, log, ids, stamina, mana })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_kernel_accepts_every_piece_without_bonus_stats() {
-        for kind in 5..=wardrobe::COUNT {
-            let mut worn = [0u32; 12];
-            worn[wardrobe::slot(kind) as usize - 1] = common(kind);
-            let form = styles::Form { ranged: 1, magic: 1, broken: 0 };
-            assert!(styles::award_hand(0, &worn, form).is_ok(), "{kind}");
-        }
-    }
 }
