@@ -136,9 +136,12 @@ def expected():
     if len({(g["suite"], g["step"]) for g in groups}) != len(groups):
         raise ValueError("duplicate step")
     for item in groups:
-        contract = item["reference"].split(",")[0]
-        if not (REALM / "online" / contract).is_file():
+        contract, _, words = item["reference"].partition(", ")
+        file = REALM / "online" / contract
+        if not file.is_file():
             raise ValueError(f"missing contract {contract}")
+        if not words or words not in " ".join(file.read_text(encoding="utf8").split()):
+            raise ValueError(f"{contract} does not say {words!r}")
     return groups
 
 

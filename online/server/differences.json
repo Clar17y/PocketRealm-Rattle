@@ -350,7 +350,7 @@
     "suite": "boss",
     "step": "boss-get-triggers-round-resolution",
     "reason": "World defeat and personal badges pass the two zone announcements during membership checks. Pairing by message position rotates the same chat IDs.",
-    "reference": "app/CONTRACT.md, per-room queues and immediate delivery outside rooms",
+    "reference": "app/CONTRACT.md, Each room has its own queue",
     "fields": [
       {
         "path": "/messages/a/1/1/channelType",
@@ -719,7 +719,7 @@
     "suite": "bossfall",
     "step": "finish-wolf-1-resolve",
     "reason": "World defeat and personal badges pass the two zone announcements during membership checks. Pairing by message position rotates the same chat IDs.",
-    "reference": "app/CONTRACT.md, per-room queues and immediate delivery outside rooms",
+    "reference": "app/CONTRACT.md, Each room has its own queue",
     "fields": [
       {
         "path": "/messages/a/1/1/channelType",
@@ -1326,7 +1326,7 @@
     "suite": "contention",
     "step": "competing-turns",
     "reason": "Three serialized exchanges spend 10, 11 and 12 turns in that order. Only the two intermediate replies change. Final gold and turns agree.",
-    "reference": "works/CONTRACT.md, one board key runs at a time",
+    "reference": "works/CONTRACT.md, One board key runs at a time",
     "fields": [
       {
         "path": "/responses/1/json/goldBalance",
@@ -1731,7 +1731,7 @@
     "suite": "guild",
     "step": "guild-disband-a",
     "reason": "Disband cannot delete the refused upgrade or its log.",
-    "reference": "parts/hall/CONTRACT.md, treasury race",
+    "reference": "parts/hall/CONTRACT.md, Treasury race",
     "fields": [
       {
         "path": "/rows/27",
@@ -2061,7 +2061,7 @@
     "suite": "guild",
     "step": "guild-upgrade-treasury-race",
     "reason": "Only one upgrade can spend the last 5,000 turns. The other is refused.",
-    "reference": "parts/hall/CONTRACT.md, treasury race",
+    "reference": "parts/hall/CONTRACT.md, Treasury race",
     "fields": [
       {
         "path": "/responses/1/status",
@@ -2407,7 +2407,7 @@
     "suite": "pvp",
     "step": "challenge-revenge-b-vs-a",
     "reason": "A saved victory returns 200.",
-    "reference": "parts/people/CONTRACT.md, race-challenge-c and revenge",
+    "reference": "parts/people/CONTRACT.md, challenge-revenge-b-vs-a",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -2596,7 +2596,7 @@
     "suite": "pvp",
     "step": "notif-read-all-c",
     "reason": "Both images of the acknowledged match retain the updated starting rating.",
-    "reference": "parts/people/CONTRACT.md, race-challenge-c and revenge",
+    "reference": "parts/people/CONTRACT.md, notif-read-all-c",
     "fields": [
       {
         "path": "/rows/0/before/defender_rating",
@@ -2622,7 +2622,7 @@
     "suite": "pvp",
     "step": "race-challenge-c",
     "reason": "The second match sees rating 1015. Both wins count. Three former zone members miss the Gladiator message.",
-    "reference": "parts/people/CONTRACT.md, race-challenge-c and revenge",
+    "reference": "parts/people/CONTRACT.md, race-challenge-c",
     "fields": [
       {
         "path": "/responses/1/json/defenderRating",
@@ -3097,7 +3097,7 @@
     "suite": "recovery",
     "step": "recover-twice",
     "reason": "Only the first queued request recovers. The other sees NOT_RECOVERING.",
-    "reference": "parts/hero/CONTRACT.md, simultaneous recovery",
+    "reference": "parts/hero/CONTRACT.md, the second recovery sees `NOT_RECOVERING`",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -8594,7 +8594,7 @@
     "suite": "casino",
     "step": "race-roulette-bets",
     "reason": "BirchLeaf bets 100 gold on black before AmberOak bets 100 on red. Each sees both bets and the same private first-bet badge.",
-    "reference": "parts/office/CONTRACT.md, simultaneous bets",
+    "reference": "parts/office/CONTRACT.md, Simultaneous bets",
     "fields": [
       {
         "path": "/messages/a/0/1/betType",
@@ -8755,7 +8755,7 @@
     "suite": "casino",
     "step": "roulette-round-after-bets",
     "reason": "The same two wagers appear in their committed order. Both amounts and all subsequent bets match.",
-    "reference": "parts/office/CONTRACT.md, simultaneous bets",
+    "reference": "parts/office/CONTRACT.md, Simultaneous bets",
     "fields": [
       {
         "path": "/responses/0/json/bets/0/betType",
