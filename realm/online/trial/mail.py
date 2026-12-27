@@ -88,8 +88,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         box = self.server
         data = self.rfile.read(int(self.headers['Content-Length']))
+        key = self.headers.get('Idempotency-Key', '')
         if (self.path != '/emails' or self.headers.get('Authorization') != 'Bearer ' + KEY
-                or self.headers.get('Content-Type') != 'application/json' or self.connection.version() != 'TLSv1.3'):
+                or self.headers.get('Content-Type') != 'application/json' or self.connection.version() != 'TLSv1.3'
+                or not re.fullmatch('[0-9a-f]{32}', key) or key.encode() in data or box.keys.setdefault(key, data) != data):
             box.failed = True
         index = len(box.letters)
         box.times.append(time.monotonic())
@@ -130,14 +132,15 @@ def service(path, *plan, certificate='valid', old=False, stranger=False):
     context.load_cert_chain(path / (certificate + '.crt'), path / 'host.key')
     with HTTPS(('127.0.0.1', 0), Handler) as box:
         box.context, box.plan, box.release = context, plan, Event()
-        box.times, box.letters = [], []
+        box.times, box.letters, box.keys = [], [], {}
         thread = Thread(target=box.serve_forever, args=(.05,), daemon=True)
         thread.start()
         try:
             settings = dict(RESEND_API_KEY=KEY, RESEND_URL=f'https://localhost:{box.server_port}/emails',
                             EMAIL_FROM=FROM, APP_URL=APP, SSL_CERT_FILE=path / ('other-ca.crt' if stranger else 'issuer.crt'))
             yield box, settings
-            assert not box.failed
+            # A repeat keeps the key of its letter, and no two letters share one.
+            assert not box.failed and len(set(box.keys.values())) == len(box.keys)
         finally:
             box.release.set()
             box.shutdown()
@@ -237,19 +240,64 @@ def link_row(raw, kind, account):
     SECRETS.append(raw)
 
 
+def link(kind, name, **changes):
+    env = dict(os.environ, DATABASE_URL=DATABASE, ALLOW_INSECURE_DATABASE='1', APP_URL=APP) | changes
+    return subprocess.run([PROGRAM, 'link', kind, name], env=env, capture_output=True, text=True, timeout=22)
+
+
 def manual():
-    env = dict(os.environ, DATABASE_URL=DATABASE, ALLOW_INSECURE_DATABASE='1', APP_URL=APP)
     sql("UPDATE players SET is_bot = true WHERE username = 'Trial9'")
+    state = """SELECT email_verified FROM accounts WHERE id = 'account-8';
+               SELECT account_id FROM email_verification_tokens; SELECT account_id FROM password_reset_tokens"""
+    # A link needs the website that it leads to.
+    websites = [('Trial8', 'APP_URL', {'APP_URL': address}) for address in ('', APP + '/', 'http://play.example.invalid')]
     for kind, page in (('verify', 'verify-email'), ('reset', 'reset-password')):
-        for name, settings in [('Trial9', env), ('Nobody', env), ('Trial1', {})]:
-            bad = subprocess.run([PROGRAM, 'link', kind, name], env=settings, capture_output=True, timeout=22)
-            assert bad.returncode == 1 and not bad.stdout and len(bad.stderr.splitlines()) == 1
-        result = subprocess.run([PROGRAM, 'link', kind, 'Trial8'], env=env, capture_output=True, text=True, timeout=22)
+        before = sql(state)
+        for name, reason, changes in [('Trial9', 'bot', {}), ('Nobody', 'name', {}),
+                                      ('Trial1', 'DATABASE_URL', {'DATABASE_URL': ''}), *websites]:
+            bad = link(kind, name, **changes)
+            assert bad.returncode == 1 and not bad.stdout and reason in bad.stderr and len(bad.stderr.splitlines()) == 1, reason
+        assert sql(state) == before
+        result = link(kind, 'Trial8')
         prefix = APP + '/' + page + '?token='
         assert result.returncode == 0 and result.stdout.startswith(prefix) and not result.stderr
         link_row(result.stdout[len(prefix):].removesuffix('\n'), kind, 'account-8')
     assert sql("SELECT email_verified FROM accounts WHERE id='account-8'") == [['t']]
-    print('manual: both links, expiry, confirmation, missing player, bot and database', flush=True)
+    print('manual: both links, expiry, confirmation, missing player, bot, database and website', flush=True)
+
+
+def leftovers():
+    """What an account cannot take back, as in the original. The entry contract and the guide name it."""
+    with audit() as log, newcomer(PROGRAM, 'Leftover', log=log) as (s, who, rotated, credentials):
+        def session(path, body):
+            status, answer, _ = s.ask('POST', AUTH + path, body=body)
+            assert status == 200, path
+            s.tokens[who] = answer['accessToken']
+            return {'refreshToken': answer['refreshToken']}
+
+        def turns(process, refresh):
+            process.tokens[who] = refresh['refreshToken']
+            return process.ask('GET', '/api/v1/turns', who)[0]
+
+        left = session('refresh', rotated)
+        assert s.ask('POST', AUTH + 'logout', body=left)[0] == 200
+        changed = session('login', credentials)
+        raw = link('reset', 'Leftover').stdout.rstrip('\n').split('token=')[1]
+        moved = {'email': 'moved@example.invalid', 'password': 'Another-Long-Secret-5178'}
+        SECRETS.extend((raw, moved['password']))
+        change(s, who, credentials['password'], moved['email'])
+        passwords = {'currentPassword': credentials['password'], 'newPassword': moved['password']}
+        assert s.ask('POST', AUTH + 'change-password', who, passwords)[0] == 200
+        reset = session('login', moved)
+        # The link is older than the address and the password.
+        assert s.ask('POST', AUTH + 'reset-password', body={'token': raw, 'password': credentials['password']})[0] == 200
+        ended = [rotated, left, changed, reset]
+        for refresh in ended:
+            assert s.ask('POST', AUTH + 'refresh', body=refresh)[0] == 401 and turns(s, refresh) == 200
+        with server(PROGRAM, JWT_SECRET='another-disposable-key-' + '7' * 20, log=log) as other:
+            assert [turns(other, refresh) for refresh in ended] == [401] * 4
+        change(s, who, credentials['password'], credentials['email'])
+    print('leftovers: ended refresh tokens still open the game, an old reset link works, a new key ends both', flush=True)
 
 
 def letter(data, email, name, kind):
@@ -307,7 +355,7 @@ def certificates(path):
 
 
 def failures(path):
-    plan = [401, 429, 429, 200, 500, 500, 500, 'break', 'large', 'hold', 200]
+    plan = [401, 429, 409, 200, 500, 500, 500, 'break', 'large', 'hold', 200]
     with service(path, *plan) as (box, settings), audit() as log:
         with server(PROGRAM, log=log, **settings) as s:
             for i in range(10, 17):
@@ -320,7 +368,7 @@ def failures(path):
             assert 19 <= box.times[-1] - box.times[-2] < 26
         assert [line for line in logs(log).splitlines() if line.startswith('Mail:')] == [
             'Mail: 401', 'Mail: 500', 'Mail: 0', 'Mail: 0', 'Mail: 0']
-    print('401, 429 twice then 200, 500 three times, early EOF, over 64 KiB and timeout', flush=True)
+    print('401, 429 and 409 then 200, 500 three times, early EOF, over 64 KiB and timeout', flush=True)
 
 
 def commits(path):
@@ -480,6 +528,7 @@ if __name__ == '__main__':
     disabled()
     outside()
     manual()
+    leftovers()
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder)
         authorities(path)

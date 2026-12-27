@@ -47,7 +47,8 @@ pub fn delay(status: u16, tries: u8) -> u64
     ensures bounded { result ≤ 10 }
     ensures last { 2 ≤ tries → result ≡ 0 }
 {
-    if status != 429 && (status < 500 || status >= 600) { return 0; }
+    // With 409 the service says that it still works on an earlier attempt with the same key.
+    if status != 409 && status != 429 && (status < 500 || status >= 600) { return 0; }
     if tries == 0 { 2 } else if tries == 1 { 10 } else { 0 }
 }
 
@@ -61,8 +62,10 @@ impl Kind {
     }
 }
 
+/// The key is random and stays the same in every attempt, so that the service sends the letter once.
 #[derive(Drop)]
 pub struct Letter {
+    pub key: [u8; 16],
     kind: Kind,
     email: String,
     token: String,
@@ -70,8 +73,8 @@ pub struct Letter {
 }
 
 impl Letter {
-    pub fn new(kind: Kind, email: &str, token: String, name: &str) -> Self {
-        Self { kind, email: email.to_string(), token, name: name.to_string() }
+    pub fn new(key: [u8; 16], kind: Kind, email: &str, token: String, name: &str) -> Self {
+        Self { key, kind, email: email.to_string(), token, name: name.to_string() }
     }
 
     pub fn body(&self, from: &str, app: &str) -> Vec<u8> {
