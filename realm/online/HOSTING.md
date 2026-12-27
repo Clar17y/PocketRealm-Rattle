@@ -1,7 +1,7 @@
 # Host PocketRealm
 
-Use **one API process per world**. It runs timers, queues, limits, presence and Socket.IO locally.
-Two processes can open the database but cannot share live messages or limits. No Redis is needed.
+Use **one API process per world**. It runs timers, queues, limits, presence and Socket.IO locally. A second
+one may only overlap for the seconds of [an update](#update-move-or-return). No Redis is needed.
 Discord, payments and push are unavailable. Verification and password resets need a mail service or a private handoff.
 
 ## Build on x86-64 Linux
@@ -13,19 +13,22 @@ Bazel alone skips that check. Stop on any failure.
 ```sh
 python3 -B realm/checks/foreign.py realm/foreign/openrattle &&
   bazel build //realm/online/app:online &&
-  cp bazel-bin/realm/online/app/online realm/online/hosting/online
+  install -m 0555 bazel-bin/realm/online/app/online realm/online/hosting/online
 ```
 
-For Docker, use BuildKit with the repository root as the context. The Dockerfile checks the same sources
-before packaging. It cannot establish which sources produced the supplied binary. Use the fresh build above.
-The final image contains the executable, public CA bundle, Apache licence and notice.
+`install` also replaces the read-only copy of an earlier build, where `cp` would fail.
+
+For Docker, use BuildKit, the default since version 23. The context is only `realm/online/hosting`, and its
+`.dockerignore` lets nothing but the binary in. The named context `realm` has the third-party code, which the
+Dockerfile checks once more before packaging. It cannot establish which sources produced the supplied binary.
+Use the fresh build above. The final image contains the executable, public CA bundle, Apache licence and notice.
 
 ```sh
-docker build -f realm/online/hosting/Dockerfile -t realm-online .
+docker build --build-context realm=realm -t realm-online realm/online/hosting
 ```
 
 Run the server commands below from `realm/online/hosting`. On Linux without Docker, install the CA bundle
-on the host. Keep the binary and secrets out of Git.
+on the host. Keep secrets out of Git. Its ignore list has the binary.
 
 ## Prepare PostgreSQL
 
@@ -131,12 +134,18 @@ in a private terminal after startup. Use the exact character name. Verify owners
 The reset command marks the email verified immediately. Give the link only to the owner.
 Mail delivery is best effort. SIGTERM discards queued mail. Check the dropped count on shutdown.
 
-## Move, update or return
+## Update, move or return
 
-Finish fights and collect pending loot before changing servers. Redis sessions and private tables do
-not transfer between implementations. Pause new requests at the proxy and wait for outstanding replies
-before sending SIGTERM to `online`. Its drain timeout is 20 seconds. Give it longer before a forced stop.
-Check saved state before retrying a lost reply. Wait for all writers to exit before starting a replacement.
+`online` drains for up to 20 seconds after SIGTERM. Give it longer before a forced stop.
+For an update, a host such as Render starts the new process before it stops the old one. The rows stay
+right, because every action locks what it changes. For those seconds presence, live messages and the
+limits per address are split between the two. That is no danger. To avoid it, stop the old process
+and wait for its exit before starting the new one.
+
+When you change between this server and the original, **never** let the two overlap. Finish fights and collect
+pending loot first. Redis sessions and private tables do not transfer between implementations. Pause new requests at the
+proxy, wait for outstanding replies, stop the old server and wait for its exit before starting the other.
+Check saved state before retrying a lost reply.
 
 When taking over a database, run `./online check` on a copy first. Look for bosses other than Alpha Wolf or
 Ancient Spirit, more than 64 signups in a boss round and missing or unknown expedition themes.
