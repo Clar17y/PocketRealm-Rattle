@@ -81,7 +81,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
                 "/api/v1/admin/seasons/:id/activate" => Change::Activate,
                 "/api/v1/admin/seasons/:id/end" => Change::End,
                 "/api/v1/admin/seasons/:id/evaluate-rewards" => Change::Evaluate,
-                "/api/v1/admin/seasons/:id/merge" => Change::Merge,
+                "/api/v1/admin/seasons/:id/merge" => Change::Merge(std::time::Instant::now()),
                 _ => return Ok(None),
             };
             Action::ChangeSeason(id.clone(), change)
@@ -258,16 +258,10 @@ impl Act for Office {
 
     fn roster(&self, db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
         match self.action {
-            Action::ChangeSeason(ref id, Change::Evaluate | Change::Merge) => season::roster(db, id),
+            Action::ChangeSeason(ref id, Change::Evaluate) => season::roster(db, id),
             Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_roster(db, roots, &self.players),
             _ => Ok(self.players.clone()),
         }
-    }
-
-    fn guilds(&self, db: &mut Base, _players: &[String]) -> Work<Vec<String>> {
-        let Action::ChangeSeason(id, Change::Merge) = &self.action else { return Ok(Vec::new()); };
-        let rows = db.ask("SELECT id FROM guilds WHERE season_id=$1::text", &[id])?;
-        rows.iter().map(|row| rowbase::text(row, 0)?.ok_or(Fault::BadRow)).collect()
     }
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
