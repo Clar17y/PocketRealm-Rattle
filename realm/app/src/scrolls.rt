@@ -13,7 +13,7 @@ pub struct Purchase {
     pub id: u32,
     pub spent: u32,
     pub balance: u32,
-    /// The points that came back, or the zone, monster or recipe.
+    /// The points returned, zone, monster, recipe or whether the title was inherited.
     pub detail: u32,
 }
 
@@ -32,7 +32,7 @@ pub fn balance(g: &Game) -> u32 {
 pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
     if crate::honors::PRESTIGE.contains(&id) {
         let r = g.badges.as_ref().ok_or("SHOP_ITEM_NOT_FOUND")?;
-        return tokens::check(id, balance(g), 0, (crate::honors::owned(r, id) != 0) as u32, false);
+        return tokens::check(id, balance(g), 0, (g.seasons.bought(&r.book, badges::prestige_id(id)) != 0) as u32, false);
     }
     if shop::ITEMS.contains(&id) {
         let s = &g.wares.stock;
@@ -59,7 +59,10 @@ pub fn apply(g: &mut Game, now: u64, id: u32, target: Option<u32>) -> Outcome<Re
     if crate::honors::PRESTIGE.contains(&id) { return crate::honors::buy(g, id, now); }
     // A reroll names its contract, so only the guild page sells it. A game for
     // one person has no guilds and no such product.
-    if id == REROLL && g.guild.tie.is_some() { return Err("MISSING_TARGET_CONTRACT"); }
+    if id == REROLL && g.guild.tie.is_some() {
+        offer(g, id)?;
+        return Err("MISSING_TARGET_CONTRACT");
+    }
     if !tokens::available(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
     let before = g.purchases.spent;
     let left = pay(g, now, id)?;

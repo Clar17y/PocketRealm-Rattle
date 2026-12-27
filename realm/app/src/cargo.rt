@@ -961,6 +961,13 @@ mod tests {
         assert!(matches!(all(&g, NOW), Err("INVENTORY_FULL")));
         for id in [1, 21, 41] { single(&mut g, NOW, true, 18 + id, 1).unwrap(); }
         assert_eq!(capacity(&g, NOW).available, 3);
+        for picks in ["", "&pick=999", "&pick=0"] {
+            let body = format!("rev={rev}&session=0{picks}");
+            assert_eq!(crate::api::form("/play/claim", &body).err(), Some("INVALID_FORM"));
+        }
+        let (_, one) = crate::api::form("/play/claim", &format!("rev={rev}&session=4&pick=0")).unwrap();
+        let claimed = g.change(rev, one, NOW).unwrap().0;
+        assert_eq!(claimed.bag.pending.iter().map(|s| s.id).collect::<Vec<_>>(), [2, 3]);
         // Two slots go to the first session. The second needs two more and waits, and the third still fits.
         let (next, receipt) = all(&g, NOW).unwrap();
         assert!(matches!(receipt, Receipt::Claimed(3, 0)));

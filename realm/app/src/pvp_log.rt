@@ -297,7 +297,7 @@ pub mod tests {
         let open = saved(g.change(g.version, Action::QuestOpen, NOW).unwrap().0, NOW);
         let near = saved(defend(&open, 2, share(true, 1, 1, true), NOW + 1).unwrap(), NOW + 1);
         assert!(quest_events::access(&near).pvp && !quest_events::access(&open).pvp);
-        let again = saved(near.change(near.version, Action::QuestReroll(1), NOW + 2).unwrap().0, NOW + 2);
+        let again = saved(near.change(near.version, Action::QuestReroll(1, quests::day(NOW)), NOW + 2).unwrap().0, NOW + 2);
         let later = quests::day(NOW) + DAY;
         saved(again.change(again.version, Action::Gather(0, 30), later).unwrap().0, later);
     }

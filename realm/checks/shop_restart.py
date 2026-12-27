@@ -12,6 +12,7 @@ import arrival_restart as named
 import friend_restart as party
 import guild_restart as guild
 import journey_restart as journey
+import outfit_restart as outfit
 import token_restart as tokens
 from build_restart import player
 from compare import canonical, check, instance, request
@@ -62,6 +63,23 @@ def stock(raw):
     return list(map(int, words[first+1:first+39]))
 
 
+def travel_after_poison(app, state):
+    # Replay the outfit campaign's win at zero HP with enough quest tokens
+    # to buy either trip. Only a saved heal can make the two offers usable.
+    at = state["board"]["updated"]
+    with replace.object(outfit, "NOW", at):
+        outer, base = player(outfit.spiders())
+    with fixture(tokens.envelope(state, outer + patch(base, {0: REV}))) as save:
+        with tokens.resume(*app, save, at) as port:
+            room = outfit.submit(port, outfit.WORLD_ROOM, REV, site=3)
+            check("poison victory", "poison took your last HP" in room, True)
+        for elapsed, hp in [(1666, 0), (1667, 1)]:
+            with preserved(save), tokens.resume(*app, save, at + elapsed) as port:
+                check("passive health", outfit.hp(port), (hp, 125, None))
+                for order in [dict(item=11, target=3), dict(item=12)]:
+                    reject(port, save, BUY, dict(rev=REV+1, **order), 400, "IS_RECOVERING")
+
+
 def exhaust(app, state, digest):
     # Replay the earlier multi-ambush journey. Supply one remaining shield
     # charge and use Combat Power as a counter for all the fights in the trip.
@@ -86,8 +104,8 @@ def exhaust(app, state, digest):
             digest.update(save.read_bytes())
         with tokens.resume(*app, save, at, post) as port, preserved(save):
             report = ok(request(port, "/journey"))
-            check("whole journey", f"Combat Power Scroll · {fights} fights" in report, True)
-            check("first fight only", "Durability Shield Scroll · 1 fight" in report, True)
+            check("whole journey", f"Combat Power Scroll · first {fights} fights" in report, True)
+            check("first fight only", "Durability Shield Scroll · first fight" in report, True)
             ok(request(port, SHOP))
         return fights
 
@@ -317,6 +335,7 @@ def run(app):
     for orders in groups:
         play(solo, state, orders, digest)
     play(batches, state, digest)
+    play(travel_after_poison, state)
     fights = play(exhaust, state, digest)
     play(together, state, digest)
     if failures:

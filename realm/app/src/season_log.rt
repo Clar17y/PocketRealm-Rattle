@@ -24,7 +24,7 @@ struct Given {
     id: u32,
     /// It came claimed, so nothing here paid its reward.
     claimed: bool,
-    /// When this character bought the title itself, if the date has changed.
+    /// When this character paid for the title itself, or zero for a gift only.
     bought: u64,
 }
 
@@ -120,6 +120,13 @@ impl Log {
         match self.gift(id) {
             Some(row) => row.bought,
             None => book.at.get(id as usize).copied().unwrap_or(0),
+        }
+    }
+
+    /// An inherited unlock keeps its original date even after a local purchase.
+    pub fn purchase(&mut self, id: u32, now: u64) {
+        if let Ok(i) = self.given.binary_search_by_key(&id, |row| row.id) {
+            self.given[i].bought = now;
         }
     }
 
@@ -409,6 +416,32 @@ mod tests {
     }
 
     fn book(g: &Game) -> &Book { &g.badges.as_ref().unwrap().book }
+
+    #[test]
+    fn an_inherited_title_is_not_a_purchase_by_the_recipient() {
+        let ready = |name| {
+            let g = act(&born(name), Action::Track, NOW);
+            let g = act(&g, Action::QuestOpen, NOW);
+            act(&g, Action::Host(crate::host_act::Deed::Tokens(1_000)), NOW)
+        };
+        let buy = Action::BuyScroll(16, None);
+        let donor = act(&ready("Moss"), buy.clone(), NOW + 1);
+        let g = ready("Hazel");
+        let merged = home(&g, 1, &donor, 0, NOW + 3).unwrap();
+        let title = badges::prestige_id(16);
+        assert_eq!((merged.seasons.bought(book(&merged), title), crate::scrolls::spent(&merged)), (0, 0));
+        assert_eq!(crate::scrolls::offer(&merged, 16), Ok(500));
+        let page = crate::page::render(&merged, "/quest-shop", NOW + 3, None).unwrap();
+        assert!(page.contains("already have this title") && page.contains("Buy Questmaster"));
+        let paid = act(&merged, buy.clone(), NOW + 4);
+        let prior = act(&g, buy.clone(), NOW + 2);
+        for (g, when) in [(paid, NOW + 4), (home(&prior, 1, &donor, 0, NOW + 3).unwrap(), NOW + 2)] {
+            let g = Game::decode(&g.encode(), NOW + 5).unwrap();
+            assert_eq!((book(&g).at[title as usize], g.seasons.bought(book(&g), title)), (NOW + 1, when));
+            assert_eq!(crate::scrolls::balance(&g), 500);
+            assert_eq!(g.change(g.version, buy.clone(), NOW + 5).err(), Some("LIFETIME_LIMIT_REACHED"));
+        }
+    }
 
     #[test]
     fn the_guide_wraps_crowns_and_settings() {

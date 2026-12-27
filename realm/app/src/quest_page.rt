@@ -37,7 +37,7 @@ fn destination(g: &Game, kind: u32) -> &'static str {
     }
 }
 
-fn assignment(out: &mut String, g: &Game, row: &Row, replace: bool) {
+fn assignment(out: &mut String, g: &Game, row: &Row, replace: Option<u64>) {
     let title = objective(quests::title(row.kind), row);
     let status = if row.claimed != 0 { "Collected" }
         else if row.completed != 0 { "Completed" } else { "Active" };
@@ -52,10 +52,12 @@ fn assignment(out: &mut String, g: &Game, row: &Row, replace: bool) {
 
     if row.completed == 0 {
         out.push_str(destination(g, row.kind));
-        if replace {
+        if let Some(day) = replace {
             let _ = write!(out, r#"<details><summary aria-label="Replace for free · {}">Replace for free</summary>
 <p>You lose progress on this quest. The new quest keeps the same reset time.</p>"#, title);
-            gear_form(out, g.version, "/play/quest-reroll", "quest", row.id, "Replace quest");
+            let _ = write!(out, r#"<form method="post" action="/play/quest-reroll">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="quest" value="{}">
+<input type="hidden" name="day" value="{}"><button>Replace quest</button></form>"#, g.version, row.id, day / DAY);
             out.push_str("</details>");
         }
     } else if row.claimed == 0 && g.version < u32::MAX {
@@ -121,6 +123,7 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
     let _ = write!(out, r#"</div><div class="row"><h2>Daily quests</h2>
 <p>{} left · Reset at 00:00 UTC</p></div><div class="dailies">"#,
         remaining(board.day + DAY, now));
+    let replace = replace.then_some(board.day);
     for row in &board.rows[..3] { assignment(out, g, row, replace); }
     out.push_str("</div>");
     bonus(out, g, board);
@@ -149,7 +152,7 @@ pub fn notify(before: &Game, after: &Game, html: String) -> String {
 pub fn receipt(action: Action, award: u32) -> String {
     match action {
         Action::QuestOpen => "Quest board opened".to_string(),
-        Action::QuestReroll(_) => "Quest replaced · Free replacement used".to_string(),
+        Action::QuestReroll(..) => "Quest replaced · Free replacement used".to_string(),
         Action::QuestClaim(_) => format!("Quest reward collected · +{} tokens", award),
         Action::QuestBonus(_) => format!("Daily bonus collected · +{} tokens", award),
         _ => "Quest result unavailable".to_string(),
@@ -204,7 +207,7 @@ mod tests {
         assert_eq!(active.matches(r#"action="/c/Rowan_01/play/quest-reroll""#).count(), 4);
         assert_eq!(active.matches(r#"name="player" value="Rowan_01"><input type="hidden" name="rev" value="2"><input type="hidden" name="quest""#).count(), 4);
         assert!(!active.contains("/play/quest-claim") && !active.contains("/play/quest-bonus"));
-        let (mut g, replaced) = g.change(g.version, Action::QuestReroll(1), NOW).unwrap();
+        let (mut g, replaced) = g.change(g.version, Action::QuestReroll(1, quests::day(NOW)), NOW).unwrap();
         let html = view(&g, NOW, Some(replaced));
         assert!(html.contains("Saved · Quest replaced") && html.contains("Free replacement used today"));
         assert!(html.contains(r#"id="quest-5""#) && !html.contains(r#"id="quest-1""#));
@@ -261,6 +264,37 @@ mod tests {
     }
 
     #[test]
+    fn projected_replacements_belong_to_the_day_that_offered_them() {
+        let g = skipped(Game::create(NOW, "Rowan_01").unwrap());
+        let g = g.change(g.version, Action::QuestOpen, NOW).unwrap().0;
+        let saved = g.encode();
+        let form = |at, id| {
+            let html = page::render(&g, "/quests", at, None).unwrap();
+            let target = format!(r#"name="quest" value="{id}""#);
+            let fields = html.split("/play/quest-reroll").skip(1)
+                .map(|s| s.split("</form>").next().unwrap()).find(|s| s.contains(&target)).unwrap();
+            let body = fields.split("name=\"").skip(1).map(|s| {
+                let (name, rest) = s.split_once("\" value=\"").unwrap();
+                format!("{}={}", name, rest.split('"').next().unwrap())
+            }).collect::<Vec<_>>().join("&");
+            crate::api::form("/play/quest-reroll", &body).unwrap()
+        };
+        let monday = quests::week(NOW) + 7 * DAY;
+        for (shown, later, id) in [(NOW + DAY, NOW + 2 * DAY, 5), (monday - 1, monday, 5),
+                                   (monday, monday + 7 * DAY, 8)] {
+            let (rev, stale) = form(shown, id);
+            let restored = Game::decode(&saved, later).unwrap();
+            assert_eq!(restored.change(rev, stale, later).err(), Some("STALE_FORM"));
+            assert!(restored.encode() == saved && g.encode() == saved);
+            let (rev, fresh) = form(later, id);
+            let next = restored.change(rev, fresh, later).unwrap().0;
+            let next = Game::decode(&next.encode(), later).unwrap();
+            assert_eq!(next.quests.unwrap().rerolled, later);
+            assert_eq!(next.change(next.version, form(later, 6).1, later).err(), Some("NO_REROLLS"));
+        }
+    }
+
+    #[test]
     fn projection_expires_only_the_due_assignments_without_saving() {
         let g = Game::create(NOW, "Rowan_01").unwrap();
         let (mut g, _) = g.change(g.version, Action::QuestOpen, NOW).unwrap();
@@ -293,7 +327,7 @@ mod tests {
         row.prefix = 10;
         row.target = 2;
         let mut html = String::new();
-        assignment(&mut html, &g, &row, true);
+        assignment(&mut html, &g, &row, Some(quests::day(NOW)));
         assert!(html.contains("Hunt the Spectral") && html.contains("Kill 2 Spectral monsters"));
         assert!(!html.contains("{prefix}") && !html.contains("{target}"));
         for (kind, path) in [(0, "/hunt"), (1, "/hunt"), (2, "/explore"), (3, "/explore"),

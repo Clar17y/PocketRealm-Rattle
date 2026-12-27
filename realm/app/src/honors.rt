@@ -1,5 +1,5 @@
-//! The board owns gross quest earnings. Prestige ownership is permanent,
-//! so it also records an unambiguous lifetime debit for those two products.
+//! The board owns gross quest earnings. A title's unlock date records the
+//! payment unless it came from a season, which keeps the local payment apart.
 use crate::badge_events::{self, Counters, STORED};
 use crate::state::{Action, Game, Outcome, Receipt, BAD_SAVE, as_u32, number};
 use badges::{Book, COUNT, NONE};
@@ -109,10 +109,12 @@ pub fn spent_before(g: &Game, until: u64) -> u32 {
 pub fn buy(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     let balance = crate::scrolls::offer(g, id)?;
     let r = g.badges.as_mut().ok_or("TRACKING_REQUIRED")?;
-    badges::prestige(&mut r.book, id, now)?;
+    let inherited = owned(r, id) != 0;
+    let achievement = badges::prestige(&mut r.book, id, now)?;
+    g.seasons.purchase(achievement, now);
     r.used()?;
     let spent = tokens::product(id).ok_or("SHOP_ITEM_NOT_FOUND")?.cost;
-    Ok(Receipt::Purchase(crate::scrolls::Purchase { id, spent, balance, detail:0 }))
+    Ok(Receipt::Purchase(crate::scrolls::Purchase { id, spent, balance, detail:inherited as u32 }))
 }
 
 /// Give the title that belongs to Champion time, once.

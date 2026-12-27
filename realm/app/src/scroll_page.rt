@@ -184,9 +184,14 @@ fn prestige(out: &mut String, g: &Game) -> Outcome<()> {
         let title = badges::definition(badges::prestige_id(id)).ok_or("INVALID_STATE")?;
         let _ = write!(out, r#"<article class="panel"><small>One per character</small><h3>{}</h3><p>{} tokens</p>"#,
             escape_html(title.honor), amount(p.cost as u64));
-        if crate::honors::owned(r, id) != 0 {
+        let owned = crate::honors::owned(r, id) != 0;
+        if owned {
             out.push_str(r#"<a href="/achievements">Owned · Manage titles</a>"#);
-        } else if g.version < u32::MAX {
+        }
+        if g.version < u32::MAX && g.seasons.bought(&r.book, badges::prestige_id(id)) == 0 {
+            if owned {
+                out.push_str("<p>You already have this title from a season. Paying for it here gives no additional benefit.</p>");
+            }
             match scrolls::offer(g, id) {
                 Ok(left) => {
                     let _ = write!(out, r#"<details><summary>Review title purchase</summary><p>This permanent purchase leaves {}.</p>"#, tokens_left(left));
@@ -251,6 +256,8 @@ pub fn receipt(purchase: Purchase) -> String {
         TOME => format!("{} completed", escape_html(roster::mob(detail).map_or("", |m| m.name))),
         RECIPE => format!(r#"Learned {} · <a href="/recipes">Browse recipes</a>"#,
             escape_html(artisan::recipe(detail).and_then(|r| wardrobe::piece(r.equipment)).map_or("", |p| p.name))),
+        id if crate::honors::PRESTIGE.contains(&id) && detail != 0 =>
+            r#"Title already held · <a href="/achievements">Choose a title</a>"#.to_string(),
         id if crate::honors::PRESTIGE.contains(&id) => r#"Title unlocked · <a href="/achievements">Choose a title</a>"#.to_string(),
         _ => return "Purchase details unavailable".to_string(),
     };

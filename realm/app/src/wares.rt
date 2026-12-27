@@ -257,7 +257,7 @@ fn learn(g: &mut Game, now: u64) -> Outcome<u32> {
 }
 
 fn arrive(g: &Game, target: u32, now: u64) -> Outcome<atlas::Position> {
-    if g.hero.recovery != 0 || camp::view(&g.hero, now)?.hp == 0 { return Err("IS_RECOVERING"); }
+    if g.hero.recovery != 0 || g.hero.hp == 0 { return Err("IS_RECOVERING"); }
     if g.raids.away { return Err("EXPEDITION_LOCKED"); }
     let overfull = match cargo::admit(g, now, 0, false) {
         Ok(()) => false,
@@ -484,7 +484,9 @@ pub fn show_cover(out: &mut String, c: Cover, journey: bool) {
     for (id, n) in REPORTED.into_iter().zip(c.list()) {
         let Some(p) = tokens::product(id).filter(|_| n != 0) else { continue };
         names.push(if id == XP { format!("{} · {}", p.name, times(n, "reward")) }
-            else if journey { format!("{} · {}", p.name, times(n, "fight")) } else { p.name.to_string() });
+            else if !journey { p.name.to_string() }
+            else if n == 1 { format!("{} · first fight", p.name) }
+            else { format!("{} · first {} fights", p.name, n) });
     }
     if !names.is_empty() { let _ = write!(out, r#"<p class="scrolls-used">Scrolls used · {}</p>"#, names.join(" · ")); }
 }
@@ -640,6 +642,51 @@ mod tests {
             return;
         }
         panic!("no surviving escape");
+    }
+
+    #[test]
+    fn goods_passive_health_cannot_pay_for_shop_travel() {
+        let mut g = funded();
+        g.hero.hp = 0;
+        g.hero.hp_at = NOW;
+        g.hero.cleared_at_zero = true;
+        assert_eq!(g.hero.recovery, 0);
+        let before = g.encode();
+        for later in [NOW + 1_666, NOW + 1_667, NOW + 10_000] {
+            for id in [TELEPORT, HEARTHSTONE] {
+                let target = (id == TELEPORT).then_some(world::position(&g).zone);
+                assert_eq!(ready(&g, id, later), Err("IS_RECOVERING"));
+                assert_eq!(g.change(g.version, Action::BuyScroll(id, target), later).err(), Some("IS_RECOVERING"));
+            }
+        }
+        assert!(g.encode() == before);
+        let later = NOW + 10_000;
+        assert!(g.view(later).unwrap().hp > 0);
+        let mut healed = act(&g, Action::Rest(0, 1), later);
+        assert!(healed.hero.hp > 0);
+        for id in [TELEPORT, HEARTHSTONE] {
+            let target = (id == TELEPORT).then_some(world::position(&healed).zone);
+            let moved = act(&healed, Action::BuyScroll(id, target), later);
+            assert_eq!(crate::scrolls::balance(&healed) - crate::scrolls::balance(&moved), tokens::product(id).unwrap().cost);
+        }
+        g.raids.away = true;
+        healed.raids.away = true;
+        assert_eq!(ready(&g, TELEPORT, later), Err("IS_RECOVERING"));
+        assert_eq!(ready(&healed, TELEPORT, later), Err("EXPEDITION_LOCKED"));
+    }
+
+    #[test]
+    fn goods_a_journey_names_the_fights_each_scroll_covered() {
+        let mut html = String::new();
+        show_cover(&mut html, Cover { iron:1, shield:2, ..BARE }, true);
+        assert!(html.contains("Iron Skin Scroll · first fight"));
+        assert!(html.contains("Durability Shield Scroll · first 2 fights"));
+        html.clear();
+        show_cover(&mut html, Cover { iron:1, ..BARE }, false);
+        assert!(html.contains("Iron Skin Scroll") && !html.contains("first"));
+        html.clear();
+        show_cover(&mut html, BARE, true);
+        assert!(html.is_empty());
     }
 
     #[test]
