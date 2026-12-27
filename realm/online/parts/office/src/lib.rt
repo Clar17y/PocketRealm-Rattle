@@ -154,6 +154,10 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
     })))
 }
 
+fn no_content(live: Vec<onlineworks::Live>) -> Done {
+    Done { status: 204, body: String::new(), headers: Vec::new(), live, save_refusal: false }
+}
+
 fn append(value: &mut Json, name: &str, field: Json) {
     if let Json::Object(fields) = value {
         fields.push((name.to_string(), field));
@@ -187,11 +191,11 @@ impl Act for Office {
             | Action::RouletteHistory
             | Action::RouletteStats => Mode::One,
             Action::AnalyticsBalance(_) | Action::AnalyticsLatency(_) => Mode::Snapshot,
+            Action::RouletteRound => Mode::View,
             Action::CreateTicket(_)
             | Action::PatchTicket(_)
             | Action::GrantPremium(_)
             | Action::CasinoExchange(_)
-            | Action::RouletteRound
             | Action::RouletteBet(_) => Mode::Write,
         }
     }
