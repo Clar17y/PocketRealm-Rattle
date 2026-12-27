@@ -56,10 +56,10 @@ class Script(unittest.TestCase):
         self.refused("made-by-verify-server")
         self.assertEqual(names(self.work), parts)
         shutil.rmtree(self.work)
-        done = self.run_script('SERVER_WORK=$1 workplace\nprintf %s "$box"')
-        self.assertEqual(Path(done.stdout).name, self.work.name)
+        text = 'SERVER_WORK=$1 workplace\nprintf "%s, earlier results: %s" "${box##*/}" "$earlier"'
+        self.assertEqual(self.run_script(text).stdout, f"{self.work.name}, earlier results: ")
         fill(self.work)
-        self.run_script("SERVER_WORK=$1 workplace")
+        self.assertEqual(self.run_script(text).stdout, f"{self.work.name}, earlier results: 1")
         self.assertEqual(names(self.work), ["cache", "made-by-verify-server"])
         self.assertEqual(names(self.box), sorted([*parts, self.work.name]))
         self.run_script("SERVER_WORK=$1/missing workplace", code=1)
