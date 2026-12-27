@@ -10,7 +10,8 @@ import subprocess
 import uuid
 
 from gear import ring
-from check import Proxy, Server, player, receipts, run_tests, server, sql, standstill, token, warm_visit
+from hall import NOW, meet
+from check import Proxy, Server, player, put_many, receipts, run_tests, server, sql, standstill, token, turns, warm_visit
 
 
 def setup_active_players() -> None:
@@ -267,6 +268,46 @@ def lost_commit(program: str) -> None:
             assert gold == 75 and mails == 1 and receipts() == before_mail + 1, (plan, gold, mails)
 
 
+def friendly_duels(program: str) -> None:
+    """A duel costs 200 turns and sends the friend one letter. It meets too few turns, a second duel, a duel in return,
+    the end of the friendship and a lost COMMIT."""
+    a, b = pair = player(141), player(142)
+    path = f"/api/v1/friends/{uuid.uuid4()}"
+    duel, back, part = ("POST", path + "/spar", a), ("POST", path + "/spar", b), ("DELETE", path, b)
+    # A duel compares the players' IDs with the accounts of the friendship, so here both are the same.
+    sql(f"UPDATE accounts SET id=p.id FROM players p WHERE p.account_id=accounts.id AND p.id IN ('{a}','{b}');")
+
+    def fight(servers, asks, amount, codes, left):
+        put_many(pair, amount, 0, NOW)
+        sql(f"""DELETE FROM friend_mails WHERE sender_id IN ('{a}','{b}');
+            DELETE FROM skill_point_allocations WHERE player_id IN ('{a}','{b}');
+            INSERT INTO friendships(id,sender_id,receiver_id,status,accepted_at)
+                VALUES('{path[-36:]}','{a}','{b}','accepted',now()) ON CONFLICT DO NOTHING;""")
+        before = receipts()
+        answers = meet(servers, asks, f"players WHERE id='{a}'")
+        assert [status if status == 200 else body["error"]["code"] for status, body, _ in answers] == codes, answers
+        assert [turns(who) for who in pair] == left and receipts() == before + codes.count(200), (codes, left)
+        # Every letter tells of the fight in the answer. A refused duel leaves nothing, not even the first row of the skill points.
+        won = [[who, "t" if body["winnerId"] == who else "f"] for (_, _, who), (_, body, _) in zip(asks, answers) if "winnerId" in body]
+        assert sql(f"""SELECT sender_id,body LIKE '% beat you %' FROM friend_mails WHERE sender_id IN ('{a}','{b}')
+            AND subject='Friendly Spar Result' AND is_system ORDER BY sender_id;""") == won, won
+        assert sql(f"SELECT count(*) FROM skill_point_allocations WHERE player_id IN ('{a}','{b}')") == [["2" if won else "0"]], won
+
+    program, proxy = standstill(program), Proxy()
+    with server(program, WORKERS=2) as s, server(program, WORKERS=2) as t:
+        fight([s], [duel], 199, ["INSUFFICIENT_TURNS"], [199, 199])
+        fight([s, t], [duel, duel], 399, [200, "INSUFFICIENT_TURNS"], [199, 399])
+        fight([s, t], [duel, back], 200, [200, 200], [0, 0])
+        fight([s, t], [duel, part], 200, [200, 200], [0, 200])
+        fight([s, t], [part, duel], 200, [200, "NOT_FOUND"], [200, 200])
+    with server(program, proxy.url, WORKERS=2) as s:
+        warm_visit(s, a)
+        for plan in ("before", "after", "late"):
+            proxy.plan = plan
+            fight([s], [duel], 500, [200], [300, 500])
+            assert proxy.plan is None, f"nothing was cut {plan} the COMMIT"
+
+
 def chat_history_and_npc_reactions(program: str) -> None:
     """Chat history auth/filtering/titles and NPC activity reactions including expiry and races."""
     setup_active_players()
@@ -515,6 +556,7 @@ TESTS = (
     mail_limits,
     last_postage,
     lost_commit,
+    friendly_duels,
     chat_history_and_npc_reactions,
     arena,
     ladder,

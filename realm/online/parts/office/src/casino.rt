@@ -115,19 +115,29 @@ fn phase(round: &RouletteRound, now: i64) -> u32 {
     pure::wheel_phase(elapsed, round.result.is_some(), since)
 }
 
+// The round on the table. The original forgets a round that nobody visits in time, and its row stays below the newer
+// ones without a result. So every choice of a round uses these words: nobody may draw an older one or lock its bettors.
+const CURRENT: &str = "WHERE result IS NULL OR resolved_at >= started_at + INTERVAL '60 seconds' \
+                       ORDER BY spin_number DESC LIMIT 1";
+
 fn latest_round(tx: &mut Tx<'_>) -> Work<Option<RouletteRound>> {
-    let query = format!("{} WHERE result IS NULL OR resolved_at >= started_at + INTERVAL '60 seconds' \
-                         ORDER BY spin_number DESC LIMIT 1", roulette_rounds::TABLE.select());
+    let query = format!("{} {CURRENT}", roulette_rounds::TABLE.select());
     tx.ask(&query, &[])?.get(0).map(RouletteRound::read).transpose()
+}
+
+/// The same round for the locks before an action, if it has no result yet and this condition holds.
+fn open_round(db: &mut Base, condition: &str, values: &[&dyn rowbase::ToParam]) -> Work<Option<String>> {
+    let query = format!("SELECT id FROM roulette_rounds WHERE id=(SELECT id FROM roulette_rounds {CURRENT})
+        AND result IS NULL {condition}");
+    db.ask(&query, values)?.get(0).map(|row| rowbase::text(row, 0)?.ok_or(Fault::BadRow)).transpose()
 }
 
 pub(super) fn bet_locks(db: &mut Base, as_of: u64) -> Work<Locks> {
     // Take the round before the player. SHARE conflicts with the draw's NO KEY UPDATE.
     let now = i64::try_from(as_of).map_err(|_| Fault::BadRow)?;
-    let running = db.ask("SELECT id FROM roulette_rounds WHERE result IS NULL
-        AND started_at + interval '60 seconds' > timestamp 'epoch' + $1::bigint * interval '1 ms'
-        ORDER BY spin_number DESC LIMIT 1 FOR SHARE", &[&now])?;
-    if !running.is_empty() { return Ok(Locks::default()); }
+    let running = open_round(db, "AND started_at + interval '60 seconds' > timestamp 'epoch' + $1::bigint * interval '1 ms'
+        FOR SHARE", &[&now])?;
+    if running.is_some() { return Ok(Locks::default()); }
     wheel_locks(db, false, as_of)
 }
 
@@ -135,19 +145,14 @@ pub(super) fn wheel_locks(db: &mut Base, due: bool, as_of: u64) -> Work<Locks> {
     let mut roots = vec![Root::Slot(ROULETTE_SLOT_KEY)];
     // The slot serializes creation and turnover. Only a draw needs the other bettors.
     let now = i64::try_from(as_of).map_err(|_| Fault::BadRow)?;
-    let rows = db.ask("SELECT id FROM roulette_rounds WHERE result IS NULL
-        AND started_at + interval '60 seconds' <= timestamp 'epoch' + $1::bigint * interval '1 ms'
-        ORDER BY spin_number DESC LIMIT 1", &[&now])?;
-    if let Some(id) = rows.get(0).and_then(|r| r.get_text(0).ok().flatten()) {
-        roots.push(Root::Wheel(id.to_string()));
-    }
+    let unpaid = open_round(db, "AND started_at + interval '60 seconds' <= timestamp 'epoch' + $1::bigint * interval '1 ms'", &[&now])?;
+    roots.extend(unpaid.map(Root::Wheel));
     Ok(Locks { roots, due })
 }
 
 pub(super) fn wheel_roster(db: &mut Base, roots: &[Root], base_players: &[String]) -> Work<Vec<String>> {
     // A second opener must release the slot and share the new round before waiting on its player.
-    if !base_players.is_empty() && matches!(roots, [Root::Slot(_)])
-        && !db.ask("SELECT id FROM roulette_rounds WHERE result IS NULL LIMIT 1", &[])?.is_empty() {
+    if !base_players.is_empty() && matches!(roots, [Root::Slot(_)]) && open_round(db, "", &[])?.is_some() {
         return Err(Fault::Replan);
     }
     let mut out = base_players.to_vec();
