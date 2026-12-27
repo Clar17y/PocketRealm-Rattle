@@ -2,9 +2,11 @@
 import subprocess
 import sys
 import threading
+import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from check import Proxy, player, put, receipts, server, sql, turns
+from check import Proxy, Session, player, put, receipts, server, sql, turns, waits
 from hall import warm_visit
 
 
@@ -99,6 +101,114 @@ def together(one, request):
 
     with ThreadPoolExecutor(len(group)) as pool:
         return list(pool.map(run, group))
+
+
+def crowd():
+    """A hundred simultaneous long trips in a zone with monsters, and the events page alongside."""
+    meadow()
+    sql(f"""
+        UPDATE zones SET name='Forest Edge' WHERE id='{ZONE}';
+        INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+        VALUES ('{MOUSE}','Field Mouse','{ZONE}',1,1,0,0,1,1,1);
+        UPDATE players SET current_zone_id='{ZONE}', tutorial_step=0, current_hp=100, last_hp_regen_at={NOW},
+            attributes='{{"strength":40}}' WHERE id<='{player(100)}';
+        UPDATE turn_banks SET current_turns=10000,last_regen_at={NOW} WHERE player_id<='{player(100)}';
+        INSERT INTO player_zone_discoveries(id,player_id,zone_id)
+            SELECT id,id,'{ZONE}' FROM players WHERE id>'{B}' AND id<='{player(100)}';
+        INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at)
+            SELECT id,id,'melee',{NOW} FROM players WHERE id<='{player(100)}';
+        INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ('events:scheduler',1781697660000);
+    """)
+    gate = threading.Barrier(102, timeout=30)
+    with server("./standstill", WORKERS=24) as one:
+        def run(i):
+            gate.wait()
+            if not i:
+                return one.ask("GET", "/api/v1/events", player(101))
+            return one.ask("POST", "/api/v1/exploration/start", player(i), {"zoneId": ZONE, "turns": 2500},
+                           headers={"x-request-id": player(1000 + i), "x-forwarded-for": f"192.0.2.{i}"})
+
+        with ThreadPoolExecutor(101) as pool:
+            page, *trips = [pool.submit(run, i) for i in range(101)]
+            start = time.monotonic()
+            gate.wait()
+            answers = [job.result() for job in trips]
+            elapsed = time.monotonic() - start
+            status, _, seconds = page.result()
+    codes = Counter(r[0] for r in answers)
+    print(f"{codes} in {elapsed:.3f}s, {codes[200]/elapsed:.2f} successful trips/s, events {status} in {seconds:.3f}s")
+    assert codes == {200: 100} and status == 200
+    assert all(data["turns"]["spent"] == 2500 and not data["aborted"] for _, data, _ in answers)
+    assert sql("SELECT count(*) FROM turn_banks WHERE current_turns=7500") == [["100"]]
+    assert sql("SELECT count(DISTINCT player_id),count(*) FROM activity_logs WHERE activity_type='exploration'") == [["100", "100"]]
+    fights = sum(e["type"] == "ambush_victory" for _, data, _ in answers for e in data["events"])
+    events = sum(e["type"] == "event_discovery" for _, data, _ in answers for e in data["events"])
+    assert fights > 100 and 0 < events <= 2, (fights, events)
+    assert sql("SELECT count(*),count(DISTINCT effect_type) FROM world_events WHERE status='active'") == [[str(events)] * 2]
+    print(f"{fights} victories and {events} distinct discoveries")
+
+
+def parallel():
+    """Pause a trip after the clock check. A second trip and the events page must both finish first."""
+    wolves()
+    sql(f"""INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ('events:scheduler',1781697660000);
+        INSERT INTO player_zone_explorations(id,player_id,zone_id,turns_explored) VALUES ('progress','{A}','{ZONE}',0)""")
+    with server("./standstill", WORKERS=4) as one, ThreadPoolExecutor(3) as pool:
+        warm_visit(one, A)
+        holder = Session()
+        try:
+            holder.ask("BEGIN; SELECT id FROM player_zone_explorations WHERE id='progress' FOR UPDATE;")
+            first = pool.submit(trip, one, 1, 100)
+            waits()
+            assert holder.ask("SELECT pg_try_advisory_xact_lock(-21::bigint);") == ["t"]
+            other = pool.submit(one.ask, "POST", "/api/v1/exploration/start", B, {"zoneId": ZONE, "turns": 100})
+            page = pool.submit(one.ask, "GET", "/api/v1/events", player(3))
+            assert other.result(timeout=2)[0] == page.result(timeout=2)[0] == 200 and not first.done()
+        finally:
+            holder.close()
+        first.result()
+        assert turns(A) == turns(B) == 9900
+        sql(f"""DELETE FROM rattle.cooldowns WHERE subject='events:scheduler';
+            UPDATE world_events SET status='active',started_at={NOW}-interval '1 hour',expires_at={NOW} WHERE id='ran'""")
+        holder = Session()
+        try:
+            holder.ask("BEGIN; SELECT pg_advisory_xact_lock(-21::bigint);")
+            # These same rolls discover an event and a boss respectively in found().
+            for seed in (35, 37):
+                data = trip(one, seed, 2500)
+                assert not any(e["type"] == "event_discovery" for e in data["events"])
+            assert sql("SELECT status FROM world_events") == [["active"]]
+            assert not sql("SELECT 1 FROM boss_encounters")
+            assert not sql("SELECT 1 FROM chat_messages")
+            assert not sql("SELECT 1 FROM rattle.cooldowns WHERE subject='events:scheduler'")
+        finally:
+            holder.close()
+        trip(one, 2, 100)
+        assert sql("SELECT status FROM world_events WHERE id='ran'") == [["expired"]]
+        assert sql("SELECT until_ms FROM rattle.cooldowns WHERE subject='events:scheduler'") == [["1781697660000"]]
+        # Expiry still runs when the minute has not elapsed.
+        sql("UPDATE world_events SET status='active' WHERE id='ran'")
+        trip(one, 3, 100)
+        assert sql("SELECT status FROM world_events WHERE id='ran'") == [["expired"]]
+        # Pause the winner after discovering a boss. The same roll for another player must not wait or announce it.
+        sql(f"""DELETE FROM world_events; DELETE FROM chat_messages;
+            UPDATE accounts SET is_premium=false,premium_expires_at=NULL WHERE id=(SELECT account_id FROM players WHERE id='{B}')""")
+        holder = Session()
+        try:
+            holder.ask("BEGIN; SELECT id FROM player_zone_explorations WHERE id='progress' FOR UPDATE;")
+            winner = pool.submit(trip, one, 37, 2500)
+            waits()
+            assert holder.ask("SELECT pg_try_advisory_xact_lock(-21::bigint);") == ["f"]
+            status, data, _ = one.ask("POST", "/api/v1/exploration/start", B, {"zoneId": ZONE, "turns": 2500},
+                                      headers={"x-request-id": player(1037)}, timeout=2)
+            assert status == 200 and not winner.done() and not any(e["type"] == "event_discovery" for e in data["events"])
+        finally:
+            holder.close()
+        boss, = [e for e in winner.result()["events"] if e["type"] == "event_discovery"]
+        assert sql("SELECT id FROM boss_encounters") == [[boss["details"]["bossEncounterId"]]]
+        assert sql("SELECT count(*) FROM chat_messages") == [["2"]]
+        assert turns(A) == 2200 and turns(B) == 7400
+    print("Independent trips and events page, busy slot skipped, next trip caught up")
 
 
 def nodes():
@@ -564,7 +674,7 @@ def tax():
 if __name__ == "__main__":
     trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked,
               "beaten": beaten, "found": found, "chosen": chosen, "laden": laden, "guarded": guarded,
-              "journey": journey, "tax": tax, "luck": luck}
+              "journey": journey, "tax": tax, "crowd": crowd, "parallel": parallel, "luck": luck}
     if len(sys.argv) != 2 or sys.argv[1] not in trials:
         raise SystemExit("world.py " + "|".join(trials))
     trials[sys.argv[1]]()
