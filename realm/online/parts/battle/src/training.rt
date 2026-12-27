@@ -53,7 +53,8 @@ impl Battle {
         let username = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
         let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
         let prep = fighters::practice(tx, player)?;
-        let result = load::play(tx, player, &username, hp, &prep, opponent, &name, sites::prefix(prefix), 0)?;
+        let result = load::play(tx, player, &username, hp, &prep, opponent, &name, sites::prefix(prefix), 0,
+            &onlinegrowth::CombatBuffs::default())?;
         let until = i64::try_from(tx.now.saturating_add(60_000)).map_err(|_| Fault::BadRow)?;
         tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ($1::text,$2::bigint)
             ON CONFLICT (subject) DO UPDATE SET until_ms=EXCLUDED.until_ms", &[&key, &until])?;

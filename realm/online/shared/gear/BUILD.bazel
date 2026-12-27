@@ -3,6 +3,8 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "onlinegear",
     deps = [
+        "//realm/forge:forge",
+        "//realm/vex:vex",
         "//realm/json:json",
         "//realm/online/rows/common:rowbase",
         "//realm/online/works:onlineworks",

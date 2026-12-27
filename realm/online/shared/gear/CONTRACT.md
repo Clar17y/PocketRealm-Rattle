@@ -14,3 +14,7 @@ All operations use the caller's transaction. The caller holds the player for wri
 
 `src/rules.rt` specifies the warning predicate. The database trial in `parts/goods/trials` checks slot initialization,
 real stat totals, wear, broken equipment and missing durability.
+
+Combat uses the forge code for a plain crafted piece. A boss item whose merged bonuses do not form a
+normal roll is tried after subtracting its exact stone bonuses. A reroll can leave an inactive augment
+row, so the row alone does not grant stone stats. Unrepresentable bonuses fail the load.
