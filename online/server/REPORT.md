@@ -34,12 +34,17 @@ socket. It misses writes that cancel within a step and activity after its observ
 
 ### Trials and faults
 
-@@SCRIPTS@@ [trial scripts](../../realm/online/trial/STORM.md) run in @@RUNS@@ fresh databases.
-The trials race two requests for one player and requests for different players. They drop replies
-before, during and after commit and check receipts, balances and delivery. In the mixed game trial
-@@STORM@@. The small load sample uses ten clients. The 95th percentile was @@LOAD@@.
-The slowest weekly job on 20,000 characters took @@WEEKLY@@ seconds. The slowest portion of a
-1,000-character season merge took @@MERGE@@ seconds. The trials do not establish capacity limits.
+@@SCRIPTS@@ [trial scripts](steps.py) run in @@RUNS@@ fresh databases.
+The @@CHECKS@@ [core checks](../../realm/online/trial/check.py) include racing requests for the same
+player and for different players. They cut connections before, during and after commit and check
+receipts and balances. The mixed game runs recorded @@PROBES@@ receipt probes after lost replies.
+In those runs @@STORM@@.
+
+The small load sample uses ten clients. The 95th percentile was @@LOAD@@.
+The [SQL trial](../../realm/online/trial/statements.py) counts statements for @@STATEMENTS@@ requests.
+The slowest weekly job on 20,000 characters took @@WEEKLY@@ seconds. A 1,000-character season
+merge took @@PORTIONS@@ portions, the slowest @@MERGE@@ seconds, including a deliberate lock wait.
+The trials do not establish capacity limits.
 Long lock waits, a costly character or a large ranking scan can still miss a deadline.
 In a separate [ranking trial](results/scale-sample.json) the public summary took
 64.8 ms at 1,000, 657.6 ms at 5,000, 2,423.5 ms at 20,000 characters. Each time is one read on a shared machine, excluding fixture setup.
@@ -58,9 +63,11 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 [Deliberate faults](controls.py) require @@PROOFS@@ edits to fail at the intended proof clause,
-@@GOOD@@ harmless package edits to build and @@FAULTS@@ runtime faults to be seen. The latter change
-locks, receipt recovery, read order, queue behaviour, letter delivery and the stored results of payments.
-The SQL faults run after a clean check and roll back. No trial exhausts all inputs or interleavings.
+@@GOOD@@ harmless crate edits to build and @@FAULTS@@ runtime faults to be seen (@@CONTROLS@@). The latter change
+locks, receipt recovery, read order, queue behaviour, letter delivery and payments.
+The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
+reward and a level change logged before the contract that earned it. The storm faults change
+stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
 
 ## What changes
 
@@ -71,7 +78,7 @@ See the [account contract](../../realm/online/parts/entry/CONTRACT.md) before ex
 
 We prevent duplicate room payments and treasury overspending. Saving a guild specialization or
 winning revenge now returns success even when the original failed while encoding the saved result.
-Shared players wait for each other. Private PostgreSQL rows replace Redis sessions and locks.
+Requests for the same player wait for each other. Private PostgreSQL rows replace Redis sessions and locks.
 
 ### Named replay differences
 
@@ -133,6 +140,12 @@ extra, missing or repeated observations. Another race winner needs investigation
 
 ### Limits outside those observations
 
+The [guild grant and upgrade race](../../realm/online/parts/hall/CONTRACT.md) can also finish in
+the opposite order. This run requires the recorded order for `guild-admin-treasury-vs-upgrade-race`.
+The [world clock](../../realm/online/parts/world/CONTRACT.md) survives restarts. Exploration can
+skip a discovery when the clock is busy. Season merges commit a portion at a time, so a failure
+rolls back that whole portion. The original commits each character separately.
+
 There is no compression. Invalid UTF-8 and unpaired escapes can be rejected. Searches treat
 wildcards literally. Withdrawal results are restricted to the owner. Host edits beyond the game
 rules are refused. A boss round admits at most 64 fighters. Custom enemies need catalogue support,
@@ -148,7 +161,8 @@ stand-in. No real mail service was called.
 ## Third-party code
 
 The [Open Rattle client](../../realm/foreign/openrattle/README.md), revision `f9cd6f89d1423695806cc7320c71807d98fb471c`,
-supplies PostgreSQL, TLS, certificate checks and their cryptographic operations. Mail also uses TLS.
+supplies the PostgreSQL client, TLS, certificate checks and their cryptographic operations.
+Mail also uses TLS. The HTTP layer uses the package for entity tags.
 The [Apache 2.0 licence](../../realm/foreign/openrattle/LICENSE) and [notice](../../realm/foreign/openrattle/NOTICE)
 accompany the 73 source files. Two independent automated readings covered the source.
 Neither reported a backdoor. No person read every line. The build checks source hashes and recorded external

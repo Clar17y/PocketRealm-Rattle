@@ -28,6 +28,10 @@ prepare() {
     # A separate tree, without the caller's Git metadata, home or credentials.
     git ls-files -z -- ':!online/reference' ':!deps' ':!game' | tar -cf - --null -T - | tar -xf - -C "$tree"
     cp -R -- "${SERVER_REFERENCE:-online/reference}" "$tree/online/reference"
+    # Untracked inputs must never be credited to a build that did not receive them.
+    local staged
+    staged=$(cd "$tree" && unset SERVER_REFERENCE && record inputs)
+    [[ $staged == "$checks" ]] || fail 'The staged sources differ from the release inputs.'
     mkdir -p "$tree/deps"
     compiler=$(realpath deps/rattle)
     ln -s "$compiler" "$tree/deps/rattle"
@@ -70,7 +74,7 @@ build() {
         cmp "$bin/online/app/$program" "$bin/online/app/$program.verdict"
         cp -L "$bin/online/app/$program" "$box/run/"
     done
-    python3 -B "$server/record.py" prove "$box/tests.json" "$bin" > "$box/prove.json"
+    record prove "$box/tests.json" "$tree/bazel-bin" > "$box/prove.json"
     built=1
 }
 
@@ -106,7 +110,7 @@ trial() {
 
 runtime_faults() {
     [[ -z $runtime ]] || return 0
-    inside python3 -B online/server/controls.py runtime "$box/run/bin/faulty"
+    inside python3 -B online/server/controls.py runtime "$box/run"
     runtime=1
 }
 
@@ -162,6 +166,9 @@ for step in "$@"; do
             trial faults.py check
             trial order
             trial letter
+            trial settlement clean
+            trial settlement twice
+            trial settlement reverse
             trial storm.py ./online players=40 seconds=2 seed=51 mutations ;;
     esac
     record capture "$step" "$log" "$checks" > "$out/$step.json"

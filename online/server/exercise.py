@@ -1,6 +1,7 @@
 """Inside one fresh PostgreSQL box, next to the trial scripts."""
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ from unittest.mock import patch
 
 def prepare():
     url = os.environ["DATABASE_URL"]
-    os.environ["PSQL"] = "sh ./psql"
+    os.environ["PSQL"] = shlex.join(["sh", str(Path("psql").resolve())])
 
     def sql(statement, database=url):
         return subprocess.run(["sh", "./psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", database],
@@ -56,6 +57,26 @@ def order():
     print("stale detected by order")
 
 
+def settlement(fault):
+    import settle
+    os.chdir("settlement")
+    os.environ["TRIAL_FAULT"] = "" if fault == "clean" else fault
+    if fault == "clean":
+        settle.rise()
+        print("settlement clean")
+        return
+    expected = {"twice": [5, 41, 250, 7],
+                "reverse": [["guild_level_up", "Guild reached level 5", None], settle.done("kill_count", "Mob Slayer")]}
+    try:
+        settle.rise()
+    except AssertionError as error:
+        if error.args != (expected[fault],):
+            raise
+    else:
+        raise ValueError(f"settle.py missed {fault}")
+    print(f"settlement {fault} detected")
+
+
 def letter():
     # A deferred constraint fails only at COMMIT. No link for that write may leave the process.
     import mail
@@ -83,6 +104,8 @@ if __name__ == "__main__":
     prepare()
     if sys.argv[1:] == ["order"]:
         order()
+    elif sys.argv[1] == "settlement":
+        settlement(sys.argv[2])
     elif sys.argv[1:] == ["letter"]:
         letter()
     else:

@@ -112,8 +112,15 @@ def dictionary(file, name):
 
 def packages():
     for rule in sorted(ONLINE.rglob("BUILD.bazel"), key=Path.as_posix):
-        targets = re.findall(r'rattle_(library|binary)\(\s*name = "(\w+)"', rule.read_text(encoding="utf8"))
-        if not targets and "genrule(" in rule.read_text(encoding="utf8"):
+        body = rule.read_text(encoding="utf8")
+        targets = {}
+        for kind, name, options in re.findall(r'rattle_(library|binary)\(\s*name\s*=\s*"(\w+)"([^)]*)', body):
+            root = re.search(r'\broot\s*=\s*"([^"]+)"', options)
+            source = root[1] if root else ("src/lib.rt" if kind == "library" else "src/main.rt")
+            if not (rule.parent / source).is_file() or source in targets.values():
+                raise ValueError(f"missing or ambiguous crate root in {rule}")
+            targets[name] = source
+        if not targets and "genrule(" in body:
             continue
         if not targets:
             raise ValueError(f"no target in {rule}")
@@ -156,16 +163,29 @@ def trial_edits():
             changed = helper.replace(changed, "self.delivery = Some(Box::new(enqueue));",
                                      "if " + helper.switch("letter") + " { enqueue(); } else { self.delivery = Some(Box::new(enqueue)); }")
         yield name, changed
+    # The same contract both earns a payment and causes a level change. Exercise the
+    # two independent observations in settle.rise before the real statements run.
+    name = "shared/settle/src/lib.rt"
+    write = "write(tx, book, members, &before)?;"
+    changes = ('if ' + helper.switch("twice") + ' { book.sums.treasury = book.sums.treasury.saturating_mul(2); }\n'
+               '        if ' + helper.switch("reverse") + ' { book.log.reverse(); }\n        ')
+    yield name, helper.replace((ONLINE / name).read_text(encoding="utf8"), write, changes + write)
+
+
+def harmless(targets):
+    return sorted(f"{crate}/{root}" for crate, roots in targets.items() for root in roots.values())
 
 
 def plan():
     proofs = [f"{crate}/{key}" for crate, key, _, _ in mutations()]
     cases = trial_faults().CASES
     switches = re.findall(r'== Some\("(\w+)"\)', "\n".join(text for _, text in trial_edits()))
-    if not set(cases).union({"letter"}).issubset(switches):
+    settlement = ["twice", "reverse"]
+    if not set(cases).union(settlement, {"letter"}).issubset(switches):
         raise ValueError("missing runtime fault switch")
-    return {"proof": proofs, "harmless": [crate for crate, _ in packages()],
-            "check.py": {**cases, "stale": "order"}, "mail.py": ["letter"], "storm.py": sorted(dictionary("storm.py", "faults"))}
+    return {"proof": proofs, "harmless": harmless(dict(packages())),
+            "check.py": {**cases, "stale": "order"}, "mail.py": ["letter"], "settle.py": settlement,
+            "storm.py": sorted(dictionary("storm.py", "faults"))}
 
 
 def rejected(log, key):
@@ -193,21 +213,23 @@ def copy_crate(crate, dest):
 def prove(parent):
     targets = dict(packages())
     good = []
-    for crate, names in targets.items():
+    for crate, roots in targets.items():
         dest = parent / "good" / crate
         copy_crate(crate, dest)
-        kind, _ = names[0]
-        with (dest / "src" / ("lib.rt" if kind == "library" else "main.rt")).open("a", encoding="utf8") as file:
-            file.write("\npub fn unchanged(value: bool) -> bool { if value { true } else { false } }\n")
-        good.extend(label(dest, name) for _, name in names)
+        for name, source in roots.items():
+            with (dest / source).open("a", encoding="utf8") as file:
+                file.write("\npub fn unchanged(value: bool) -> bool { if value { true } else { false } }\n")
+            good.append(label(dest, name))
     subprocess.run([*BAZEL, *good], cwd=ROOT, check=True)
-    for crate in targets:
-        print("harmless", crate, flush=True)
+    for source in harmless(targets):
+        print("harmless", source, flush=True)
     for crate, key, path, text in mutations():
         dest = parent / "bad" / crate / key.replace(".", "_")
         copy_crate(crate, dest)
-        (dest / path.relative_to(ONLINE / crate)).write_text(text, encoding="utf8")
-        target = label(dest, targets[crate][0][1])
+        source = path.relative_to(ONLINE / crate)
+        (dest / source).write_text(text, encoding="utf8")
+        names = {root: name for name, root in targets[crate].items()}
+        target = label(dest, names[source.as_posix()] if source.as_posix() in names else names["src/lib.rt"])
         result = subprocess.run([*BAZEL, target], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if result.returncode != 1 or not rejected(result.stdout, key):
             print(result.stdout[-4000:], file=sys.stderr)
@@ -223,8 +245,13 @@ def faulty(parent, output):
         rule.write_text(rule.read_text().replace("//realm/online/", f"//{tree.relative_to(ROOT).as_posix()}/"))
     for name, changed in trial_edits():
         (tree / name).write_text(changed, encoding="utf8")
-    subprocess.run([*BAZEL, label(tree / "app", "online")], cwd=ROOT, check=True)
-    shutil.copy2(ROOT / "bazel-bin" / tree.relative_to(ROOT) / "app/online", output)
+    settle = "shared/settle/trials"
+    subprocess.run([*BAZEL, label(tree / "app", "online"), label(tree / settle, "settle_trial")], cwd=ROOT, check=True)
+    built = ROOT / "bazel-bin" / tree.relative_to(ROOT)
+    shutil.copy2(built / "app/online", output / "bin/faulty")
+    dest = output / "settlement/bin"
+    dest.mkdir(parents=True)
+    shutil.copy2(built / settle / "settle_trial", dest)
 
 
 if __name__ == "__main__":
@@ -238,4 +265,4 @@ if __name__ == "__main__":
             elif len(sys.argv) == 3 and sys.argv[1] == "runtime":
                 faulty(Path(folder), Path(sys.argv[2]))
             else:
-                raise SystemExit("controls.py list | proof | runtime FILE")
+                raise SystemExit("controls.py list | proof | runtime RUN_DIRECTORY")

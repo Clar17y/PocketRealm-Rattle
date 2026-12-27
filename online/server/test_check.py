@@ -1,13 +1,50 @@
 """Regression tests use short invented logs and the real exception inventory."""
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock, patch
 
 import check
 import controls
+import exercise
 import record
-from steps import RESULTS, expected, named, read, trials
+from steps import RESULTS, expected, named, read, trial_cases, trials
+
+
+def storm_log(players=40, seed=51):
+    return ["lost COMMIT probes 2",
+            *(f"audit {n} kills 3 waves 22 requests 0 faults" for n in (0, 0, 1, 2, 2)),
+            f"seed {seed} players {players} requests 22 max 1.5 events {{}} SIGKILL 2 abandoned 4 faults 0"]
+
+
+def trial_log():
+    cases = trial_cases()
+    log = []
+    for cmd in trials():
+        script = cmd.split()[0]
+        log.append("BEGIN " + cmd)
+        if script in ("check.py", "people.py"):
+            log.extend(f"ok {name} (1.0 s)" for name in cases[script])
+        elif script == "rounds.py":
+            log.extend("trial " + name for name in cases[script])
+        elif script == "statements.py":
+            log.extend(f"| {name} | 300 | 294 | 595 |" for name in cases[script])
+        elif script == "awards_scale.py":
+            if cmd.endswith(" end"):
+                log.extend(["end 0 remaining 3 seconds 0.2", "end 1 remaining 0 seconds 1.2"])
+            else:
+                log.extend(["weekly job 123 1.2 s", "weekly job 456 3.4 s", "public-summary 64.2 ms"])
+        elif cmd == "office.py ./online":
+            log.extend(["large portion 30 remaining 970 seconds 0.2", "large portion 970 remaining 0 seconds 1.2"])
+        elif script == "storm.py":
+            log.extend(storm_log(40, 51) if "players=40" in cmd else storm_log(200, 202))
+        elif script == "measure.py":
+            kind = "read" if " read " in cmd else "write"
+            log.append(json.dumps(dict(workers=8, clients=10, kind=kind, p95=3, requests=7, statuses={"200": 7})))
+        log.append("PASS " + cmd)
+    return "\n".join(log)
 
 
 class Records(unittest.TestCase):
@@ -48,15 +85,21 @@ class Records(unittest.TestCase):
     def test_controls(self):
         plan = controls.plan()
         self.assertEqual(self.base["plan"], plan)
-        self.assertEqual(plan["harmless"], sorted(plan["harmless"], key=lambda c: c + "/BUILD.bazel"))
+        self.assertEqual(plan["harmless"], sorted(set(plan["harmless"])))
+        for root in ("lib", "main", "standstill"):
+            self.assertIn(f"app/src/{root}.rt", plan["harmless"])
         log = ["harmless " + package for package in plan["harmless"]]
         log += ["refused " + " ".join(name.rsplit("/", 1)) for name in plan["proof"]]
         log += [f"{fault} detected by {case}" for fault, case in plan["check.py"].items()]
         log += ["letter detected by deferred refusal"]
+        log += ["settlement clean", "settlement twice detected", "settlement reverse detected"]
+        log += storm_log()
         log += [f"caught {key} 1" for key in plan["storm.py"]]
         self.assertEqual(record.faults("\n".join(log)), plan)
         with self.assertRaisesRegex(ValueError, "incomplete fault"):
             record.faults("\n".join(log[:-1]))
+        with self.assertRaisesRegex(ValueError, "incomplete fault"):
+            record.faults("\n".join(log).replace("settlement reverse detected", "settlement twice detected"))
 
     def test_wrong_theorem_or_compile_failure(self):
         message = "error executing RattleTheorem\nerror: `rules-level` has goals\n    goal returns-clause-bounded, line 1\n"
@@ -66,10 +109,28 @@ class Records(unittest.TestCase):
         self.assertFalse(controls.rejected(message + "error: unrelated\n", "level.bounded"))
         self.assertFalse(controls.rejected(message.replace("RattleTheorem", "Rust"), "level.bounded"))
 
+    def test_settlement_needs_the_intended_failure(self):
+        settle = Mock()
+        settle.done.return_value = ["contract_completed"]
+        with patch.dict(sys.modules, settle=settle), patch.dict(exercise.os.environ), patch.object(exercise.os, "chdir"), \
+                patch("builtins.print"):
+            exercise.settlement("clean")
+            with self.assertRaisesRegex(ValueError, "missed"):
+                exercise.settlement("twice")
+            settle.rise.side_effect = AssertionError([5, 41, 250, 7])
+            exercise.settlement("twice")
+            with self.assertRaises(AssertionError):
+                exercise.settlement("reverse")
+            settle.rise.side_effect = AssertionError([["guild_level_up", "Guild reached level 5", None], ["contract_completed"]])
+            exercise.settlement("reverse")
+            settle.rise.side_effect = AssertionError("unrelated")
+            with self.assertRaisesRegex(AssertionError, "unrelated"):
+                exercise.settlement("twice")
+
     def test_build_evidence(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
-            app = root / "online/app"
+            app = root / "realm/online/app"
             app.mkdir(parents=True)
             for name in ("online", "standstill"):
                 (app / name).write_bytes(name.encode())
@@ -79,7 +140,7 @@ class Records(unittest.TestCase):
                     for label in record.test_labels()]
             events.write_text("\n".join(rows))
             self.assertEqual(record.proof(events, root)["tests"], record.test_labels())
-            axioms = app / "other.verdict.axioms"
+            axioms = root / "other.verdict.axioms"
             axioms.touch()
             with self.assertRaisesRegex(ValueError, "axioms"):
                 record.proof(events, root)
@@ -102,6 +163,15 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "comparison"):
             record.comparison(log.replace("true", "false", 1))
 
+    def test_partial_trial_output(self):
+        good = trial_log()
+        for line in ("ok lost (1.0 s)", "trial periodic", "| boss 40 | 300 | 294 | 595 |",
+                     "audit 1 kills 3 waves 22 requests 0 faults", "lost COMMIT probes 2", "PASS check.py ./online"):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                record.trial_results(good.replace(line, "", 1))
+        with self.assertRaisesRegex(ValueError, "storm audit"):
+            record.trial_results(good.replace("22 requests 0 faults", "22 requests 1 faults", 1))
+
     def test_complete_report(self):
         groups = expected()
         replay = {name: dict(steps=item["steps"], fields=0, changed=0) for name, item in self.base["suites"].items()}
@@ -109,20 +179,8 @@ class Records(unittest.TestCase):
             entry = replay[group["suite"]]
             entry["changed"] += 1
             entry["fields"] += len(group["fields"])
-        run = [f"BEGIN {cmd}\nPASS {cmd}" for cmd in trials()]
-        for cmd in trials():
-            if cmd.startswith("awards_scale.py ") and not cmd.endswith(" end"):
-                run += ["weekly job 123 1.2 s", "weekly job 456 3.4 s", "public-summary 64.2 ms"]
-            if cmd.endswith(" end"):
-                run += ["end 0 remaining 3 seconds 0.2", "end 1 remaining 0 seconds 1.2"]
-        run += ["large portion 30 remaining 0 seconds 0.2",
-                "| boss 40 | 300 | 294 | 595 |"]
-        for players, seed in ((40, 51), (200, 202)):
-            run.append(f"seed {seed} players {players} requests 22 max 1.5 events {{}} SIGKILL 2 abandoned 4 faults 0")
-        for kind in ("read", "write"):
-            run.append(json.dumps(dict(workers=8, kind=kind, p95=3, requests=7, statuses={"200": 7})))
         fake = {"sources": self.base["client"], "prove": dict(tests=record.test_labels(), axioms=[],
-                programs={"online": "a"*64, "standstill": "b"*64}), "trials": record.trial_results("\n".join(run)),
+                programs={"online": "a"*64, "standstill": "b"*64}), "trials": record.trial_results(trial_log()),
                 "compare": dict(api=3, generated=6, live=5, letters=4, mail=2, pvp=1, friends=5, routes=self.base["routes"]),
                 "replay": replay, "faults": self.base["plan"]}
         entries = {k: dict(input="test", log="0"*64, result=v, checksum=record.checksum(v)) for k, v in fake.items()}
@@ -137,6 +195,13 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "altered compare"):
             check.validate(entries, self.base, "test")
         fake["compare"]["api"] -= 1
+        merge = fake["trials"]["merge"]
+        first = merge.pop(0)
+        entries["trials"]["checksum"] = record.checksum(fake["trials"])
+        with self.assertRaisesRegex(ValueError, "season merge"):
+            check.validate(entries, self.base, "test")
+        merge.insert(0, first)
+        entries["trials"]["checksum"] = record.checksum(fake["trials"])
         del replay["guards"]
         entries["replay"]["checksum"] = record.checksum(replay)
         with self.assertRaisesRegex(ValueError, "missing suite"):

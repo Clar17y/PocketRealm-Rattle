@@ -49,8 +49,9 @@ def inputs():
                 files.append((tree.name + "/" + path.relative_to(tree).as_posix(), path))
     for path in (ROOT / "scripts/verify-server.sh", ROOT / "scripts/common.sh", ROOT / "MODULE.bazel",
                  ROOT / "BUILD.bazel", ROOT / ".bazelversion", ROOT / "online/sandbox.py",
-                 ROOT / "inventory/pinned.mjs", *ROOT.glob("src/*.rt")):
-        files.append((path.name, path))
+                 ROOT / "inventory/pinned.mjs", ROOT / "evidence/sources.py", *ROOT.glob("src/*.rt"),
+                 *ROOT.glob("specs/*.antt"), *ROOT.glob("proofs/*.antt")):
+        files.append((path.relative_to(ROOT).as_posix(), path))
     return fingerprint(files)
 
 
@@ -102,12 +103,26 @@ def expected():
     return groups
 
 
+def assignment(script, name):
+    tree = ast.parse((REALM / "online/trial" / script).read_text(encoding="utf8"))
+    value, = [node.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
+              and any(isinstance(t, ast.Name) and t.id == name for t in node.targets)]
+    return value
+
+
+def trial_cases():
+    cases = {file: [test.id for test in assignment(file, "TESTS").elts] for file in ("check.py", "people.py")}
+    cases["rounds.py"] = [key.value for key in assignment("rounds.py", "TESTS").keys]
+    cases["statements.py"] = [label for label, _, _ in ast.literal_eval(assignment("statements.py", "CASES"))]
+    if any(not names or len(set(names)) != len(names) for names in cases.values()):
+        raise ValueError("missing or repeated trial case")
+    return cases
+
+
 def trials():
     folder = REALM / "online/trial"
     # These scripts have their own modes. Every world case needs fresh rows.
-    tree = ast.parse((folder / "world.py").read_text(encoding="utf8"))
-    modes, = [node.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
-              and any(isinstance(t, ast.Name) and t.id == "trials" for t in node.targets)]
+    modes = assignment("world.py", "trials")
     special = {"world": [key.value for key in modes.keys], "battle": ["read", "settle", "routes"],
                "storm": ["./online players=40 seconds=2 seed=51", "./online players=200 seconds=2 seed=202"],
                "measure": ["./online ./load 10 8 read 2 1", "./online ./load 10 8 write 2 1"],

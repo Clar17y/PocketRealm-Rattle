@@ -4,7 +4,7 @@ import re
 import sys
 
 import record
-from steps import HERE, RESULTS, STEPS, expected, inputs, read, trials
+from steps import HERE, RESULTS, STEPS, expected, inputs, read, trial_cases, trials
 
 
 def require(condition, message):
@@ -29,14 +29,21 @@ def validate(records, base, current):
             and compared["routes"] == base["routes"] and all(type(n) is int and n > 0 for n in compared.values()),
             "incomplete comparison")
     trial = data["trials"]
-    require(trial["runs"] == trials(), "incomplete trials")
+    require(trial["runs"] == trials() and trial["cases"] == trial_cases(), "incomplete trials")
     require([(r["players"], r["seed"]) for r in trial["storm"]] == [(40, 51), (200, 202)]
-            and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 for r in trial["storm"]), "incomplete storm")
+            and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5
+                    for r in trial["storm"]), "incomplete storm")
     require([r["kind"] for r in trial["load"]] == ["read", "write"] and
-            all(r["requests"] > 0 and r["statuses"] == {"200": r["requests"]} for r in trial["load"]), "load errors")
+            all(r["clients"] == 10 and r["workers"] == 8 and r["requests"] > 0 and r["statuses"] == {"200": r["requests"]}
+                for r in trial["load"]), "load errors")
     scales = sum(cmd.startswith("awards_scale.py ") and not cmd.endswith(" end") for cmd in trial["runs"])
     require(len(trial["weekly_seconds"]) == 2 * scales and len(trial["summary_ms"]) == scales
-            and trial["merge_seconds"] and trial["statements"], "missing scale trials")
+            and set(trial["statements"]) == set(trial["cases"]["statements.py"]), "missing scale trials")
+    left = base["season"]
+    for portion in trial["merge"]:
+        left -= portion["merged"]
+        require(portion["merged"] > 0 and left == portion["left"], "inconsistent season merge")
+    require(len(trial["merge"]) > 1 and left == 0, "missing season merge portion")
     if any(cmd.endswith(" end") for cmd in trial["runs"]):
         require(len(trial["end_seconds"]) > 1, "missing season-end restart")
     require(data["replay"] == totals_for(base), "missing suite, extra difference or wrong count")
@@ -89,7 +96,10 @@ def render(base, records):
                       EQUAL=values["STEPS"] - values["CHANGED"],
                       STORM=", ".join(f"{s['players']} players made {s['requests']} requests (slowest {s['maximum']} s)"
                                      for s in trial["storm"]),
-                      WEEKLY=max(trial["weekly_seconds"][-2:]), MERGE=max(trial["merge_seconds"]),
+                      WEEKLY=max(trial["weekly_seconds"][-2:]), MERGE=max(p["seconds"] for p in trial["merge"]),
+                      PORTIONS=len(trial["merge"]), CHECKS=len(trial["cases"]["check.py"]),
+                      STATEMENTS=len(trial["statements"]), PROBES=sum(s["probes"] for s in trial["storm"]),
+                      CONTROLS=", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),
                       LOAD=", ".join(f"{s['kind']} {s['p95']} ms" for s in trial["load"]))
         for key in ("api", "live", "letters", "mail", "pvp", "friends"):
             values[key.upper()] = data["compare"][key]

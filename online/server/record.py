@@ -7,7 +7,7 @@ import sys
 
 import controls
 from steps import (ARCHIVES, COMPARE, HERE, REALM, RESULTS, ROOT, STEPS, catalogue, digest, expected,
-                   inputs, named, read, sources, trials)
+                   inputs, named, read, sources, trial_cases, trials)
 
 
 def encode(data):
@@ -23,7 +23,8 @@ def test_labels():
     for tree in ("online", "storage", "foreign"):
         for rule in (REALM / tree).rglob("BUILD.bazel"):
             body = rule.read_text(encoding="utf8")
-            if re.search(r"(?m)^\s*proved\s*=\s*False", body):
+            if re.search(r"(?m)^\s*proved\s*=\s*False", body) or (
+                    tree != "foreign" and re.search(r"(?m)^\s*proves_on_build\s*=\s*False", body)):
                 raise ValueError(f"disabled proof in {rule}")
             for name in re.findall(r'rattle_test\(\s*name\s*=\s*"(\w+)"', body):
                 targets.append(f"//{rule.parent.relative_to(ROOT).as_posix()}:{name}")
@@ -35,7 +36,7 @@ def proof(events, bin_dir):
         raise ValueError("unexpected verdict axioms")
     programs = {}
     for program in ("online", "standstill"):
-        path = bin_dir / "online/app" / program
+        path = bin_dir / "realm/online/app" / program
         programs[program] = digest(path)
         if programs[program] != digest(path.with_suffix(".verdict")):
             raise ValueError(f"verdict mismatch for {program}")
@@ -82,35 +83,72 @@ def comparison(text):
             "mail": mail["rows"], "pvp": pvp["rows"], "friends": friends["rows"]}
 
 
+def storm_result(text):
+    seed, players, requests, maximum, kills, lost = one(
+        r"^seed (\d+) players (\d+) requests (\d+) max ([\d.]+) events .* SIGKILL (\d+) abandoned (\d+) faults 0$", text)
+    probes = int(one(r"^lost COMMIT probes ([1-9]\d*)$", text))
+    audits = re.findall(r"^audit (\d+) kills \d+ waves (\d+) requests 0 faults$", text, re.M)
+    if ([k for k, _ in audits] != ["0", "0", "1", "2", "2"] or audits[-1][1] != requests or
+            re.search(r"^(?:FAULT |audit .* [1-9]\d* faults$)", text, re.M)):
+        raise ValueError("incomplete or failed storm audit")
+    return dict(seed=int(seed), players=int(players), requests=int(requests), maximum=float(maximum),
+                kills=int(kills), abandoned=int(lost), probes=probes, audits=len(audits))
+
+
 def trial_results(text):
-    runs = re.findall(r"^PASS (.*)$", text, re.M)
-    if runs != trials() or re.findall(r"^BEGIN (.*)$", text, re.M) != runs:
+    runs = trials()
+    markers = list(re.finditer(r"^(BEGIN|PASS) (.*)$", text, re.M))
+    if [m.groups() for m in markers] != [(kind, cmd) for cmd in runs for kind in ("BEGIN", "PASS")]:
         raise ValueError("incomplete trials")
-    samples = []
-    for line in text.splitlines():
-        if line.startswith('{"workers":'):
-            samples.append(named.decode(line))
-    storms = []
-    for seed, players, requests, maximum, kills, lost in re.findall(
-            r"^seed (\d+) players (\d+) requests (\d+) max ([\d.]+) events .* SIGKILL (\d+) abandoned (\d+) faults 0$", text, re.M):
-        storms.append(dict(seed=int(seed), players=int(players), requests=int(requests), maximum=float(maximum),
-                           kills=int(kills), abandoned=int(lost)))
-    counts = re.findall(r"^\| (.+?) \| (\d+) \| (\d+) \| (\d+) \|$", text, re.M)
-    return {"runs": runs, "storm": storms, "load": samples,
-            "summary_ms": list(map(float, re.findall(r"^public-summary ([\d.]+) ms$", text, re.M))),
-            "end_seconds": list(map(float, re.findall(r"^end \d+ remaining \d+ seconds ([\d.]+)$", text, re.M))),
-            "weekly_seconds": list(map(float, re.findall(r"^weekly job \d+ ([\d.]+) s$", text, re.M))),
-            "merge_seconds": list(map(float, re.findall(r"^large portion \d+ remaining \d+ seconds ([\d.]+)$", text, re.M))),
-            "statements": {label: list(map(int, values)) for label, *values in counts}}
+    cases = {}
+    result = dict(runs=runs, cases=cases, storm=[], load=[], summary_ms=[], end_seconds=[], weekly_seconds=[], merge=[])
+    for begin, end in zip(markers[::2], markers[1::2]):
+        cmd = begin[2]
+        script = cmd.split()[0]
+        part = text[begin.end():end.start()]
+        if script in ("check.py", "people.py"):
+            cases[script] = re.findall(r"^ok (\w+) \([\d.]+ s\)$", part, re.M)
+        elif script == "rounds.py":
+            cases[script] = re.findall(r"^trial (\w+)$", part, re.M)
+        elif script == "statements.py":
+            rows = re.findall(r"^\| (.+?) \| (\d+) \| (\d+) \| (\d+) \|$", part, re.M)
+            cases[script] = [label for label, *_ in rows]
+            result["statements"] = {label: list(map(int, values)) for label, *values in rows}
+        elif script == "measure.py":
+            result["load"].append(named.decode(one(r'^\{"workers":.*\}$', part)))
+        elif script == "storm.py":
+            result["storm"].append(storm_result(part))
+        elif script == "awards_scale.py":
+            if cmd.endswith(" end"):
+                ends = re.findall(r"^end \d+ remaining (\d+) seconds ([\d.]+)$", part, re.M)
+                if len(ends) < 2 or ends[-1][0] != "0":
+                    raise ValueError("missing season-end restart")
+                result["end_seconds"] = [float(seconds) for _, seconds in ends]
+            else:
+                jobs = re.findall(r"^weekly job \d+ ([\d.]+) s$", part, re.M)
+                if len(jobs) != 2:
+                    raise ValueError("missing weekly measurement")
+                result["weekly_seconds"].extend(map(float, jobs))
+                result["summary_ms"].append(float(one(r"^public-summary ([\d.]+) ms$", part)))
+        elif cmd == "office.py ./online":
+            portions = re.findall(r"^large portion (\d+) remaining (\d+) seconds ([\d.]+)$", part, re.M)
+            result["merge"] = [dict(merged=int(n), left=int(left), seconds=float(t)) for n, left, t in portions]
+    if cases != trial_cases():
+        raise ValueError("missing or repeated trial case")
+    return result
 
 
 def faults(text):
     plan = controls.plan()
+    storm = storm_result(text)
+    if (storm["players"], storm["seed"], storm["kills"]) != (40, 51, 2):
+        raise ValueError("wrong storm control run")
     if (sorted(re.findall(r"^caught (\w+) [1-9]\d*$", text, re.M)) != plan["storm.py"]
             or sorted(re.findall(r"^(\w+) detected by (\w+)$", text, re.M)) != sorted(plan["check.py"].items())
             or text.splitlines().count("letter detected by deferred refusal") != 1
+            or re.findall(r"^settlement (.+)$", text, re.M) != ["clean", *(f"{key} detected" for key in plan["settle.py"])]
             or sorted(f"{c}/{k}" for c, k in re.findall(r"^refused ([\w/]+) ([\w.]+)$", text, re.M)) != sorted(plan["proof"])
-            or re.findall(r"^harmless ([\w/]+)$", text, re.M) != plan["harmless"]):
+            or re.findall(r"^harmless ([\w/.]+)$", text, re.M) != plan["harmless"]):
         raise ValueError("incomplete fault run")
     return plan
 
