@@ -97,6 +97,30 @@ The [settlement trial](../../realm/online/trial/settle.py) must detect both a do
 reward and a level change logged before the contract that earned it. The storm faults change
 stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
 
+### What each method found
+
+These faults were in earlier versions of the server. A review is an independent automated reading of the code.
+The comparison is the replay. In the browser we used the original website.
+We have no record of a fault that a proof found in a finished part.
+The last column names what covers the fault in this release. We chose it by reading and did not run it on the older version.
+
+| Found by | Fault | Commit with the repair | Covered today by |
+| --- | --- | --- | --- |
+| Review | A victory over a monster that had healed a little since the last fight was lost. | `42d78432` | `wounded` in [`battle.py`](../../realm/online/trial/battle.py) |
+| Review | An item that had rolled the same bonus twice ended every fight of its wearer. | `e5d679f0` | [`gear.py`](../../realm/online/trial/gear.py) |
+| Review | A season with some hundred characters could never be merged. | `7b3ab18c` | `large` in [`office.py`](../../realm/online/trial/office.py) |
+| Second review | After that repair one character with a long history still stopped the merge. | `04766171` | `backlog` in [`office.py`](../../realm/online/trial/office.py) |
+| Review | All bosses that were due were played in one transaction, and so were all expeditions. | `f02fc787` | `many_bosses` and `many_runs` in [`rounds.py`](../../realm/online/trial/rounds.py) |
+| Review | One player or one address could take the places of all others. | `5ba76a6b` | `crowd` in [`check.py`](../../realm/online/trial/check.py), `addresses` in [`door.py`](../../realm/online/trial/door.py) |
+| Review | An administrator who had lost the role kept it until the token ended. | `4cac7bb2` | `grant` in [`check.py`](../../realm/online/trial/check.py) |
+| Review | Enemies stood in the wrong order in a room with an elite one. | `aa5e8e99` | Suite `ranks` |
+| Storm and review | All explorations shared one queue, and all bets another. | `fcb5a259`, `05218274` | `parallel` in [`world.py`](../../realm/online/trial/world.py), `independent_bet` in [`office.py`](../../realm/online/trial/office.py) |
+| Comparison | Lists came in the wrong order. | `21880dc2`, `fdb6652e` | Suites `player` and `contracts` |
+| Comparison | The potions drunk in a fight came without their effect and round. | `c00d4189` | Suite `brews` |
+| Comparison | Orders of administrators for bosses and expeditions answered `404`. | `72a18b9a` | Suite `admin` |
+| Browser | Eight addresses and the letters about accounts were missing. | `bb1f93db` | Suite `outside`, `letters` in [`mail.py`](../../realm/online/trial/mail.py) |
+| Browser | Some answers had their fields in another order. | `811dc2c0` | [`order.py`](../../realm/online/trial/order.py) |
+
 ## What changes
 
 We keep the [original quirks](../reference/FINDINGS.md) that extra gift fields buy only postage,
@@ -202,7 +226,7 @@ That run used an earlier build without proofs. The release script does not run t
 - A ranking that the server has [kept](../../realm/online/parts/awards/CONTRACT.md) can be up to 60 seconds old by
   default. The own rank is always new, so for that long the website can mark a neighbour's row as the player's own.
   The [trial of kept pages](../../realm/online/trial/awards_kept.py) covers their age and that a payout, the end of a
-  season and its merge drop them. No trial looks at them right after the evaluation of rewards, which drops them, too.
+  season, the evaluation of its rewards and its merge drop them.
 - [Equipment slots](../../realm/online/parts/goods/CONTRACT.md) follow physical row order.
   The original does not specify an order. Updating a slot can move it.
 
@@ -257,8 +281,8 @@ The foreign libraries disable their own build-time proofs. Their correctness and
 Use the [repository toolchain](../../README.md) on Linux x86-64, Python 3.12 and unprivileged user namespaces,
 a merged `/usr`, system Rust and OpenSSL, Docker and the [local reference images](../reference/README.md).
 Build the compiler and reference image first. If the checkout predates the ranks suite,
-set `SERVER_REFERENCE` to the complete matching `online/reference` directory before any step. Use an ordinary user, a clean checkout and a filesystem
-outside `/mnt`. Run from the repository root.
+set `SERVER_REFERENCE` to the complete matching `online/reference` directory before any step.
+Use an ordinary user, a clean checkout and a filesystem outside `/mnt`. Run from the repository root.
 
 ```sh
 bash scripts/verify-server.sh
@@ -269,8 +293,9 @@ The steps are `sources prove compare trials replay faults records`. `SERVER_JOBS
 run at a time, three by default. With `SERVER_WORK` naming an existing folder outside `/mnt` the build results stay
 in its subfolder `pocketrealm-verify`, and another run repeats only what a change touches. One run at a time can use it.
 The script marks this subfolder with the file `made-by-verify-server` and refuses a link or files without that mark.
-Build dependencies are fetched before isolation. Programs run with private loopback and no host home. Each replay gets a fresh server,
-including draining and degraded. `sources` also runs the tests of the comparison and of this check and looks at the generated files.
+Build dependencies are fetched before isolation. Programs run with private loopback and no host home.
+Each replay gets a fresh server, including draining and degraded.
+`sources` also runs the tests of the comparison and of this check and looks at the generated files.
 Every run of a step has a numbered log in `ordered/server`, in a folder named after the inputs.
 The last step requires that the newest run of every step has passed, checks that all used the same
 inputs and writes the [records](results/baseline.json) and this report.
