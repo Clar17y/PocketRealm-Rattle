@@ -11,7 +11,7 @@ from compare import check, instance, request, unchanged
 from gear_compare import encode
 from hunt_bench import timed
 from hunt_compare import compare_bytes
-from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, word
+from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, measure_groups, peak_kib, word
 from journey_compare import LIMIT
 from lifecycle import NOW, fixture, ok, preserved
 from site_bench import initial
@@ -124,19 +124,13 @@ def group(binary, assets, number, start, cycles, result):
                 if cycle > WARMUPS:
                     samples.append(row)
             duration = perf_counter_ns() - before
-            status = Path(f"/proc/{proc.pid}/status").read_text()
-            peak = int(re.search(r"^VmHWM:\s+(\d+) kB$", status, re.M)[1])
+            peak = peak_kib(proc.pid)
             return dict(process=number, ready_ns=ready, first_equipment_ns=opened, elapsed_ns=duration,
                         peak_kib=peak, **result, responses_sha256=responses.hexdigest(), samples_ns=samples)
 
 
 def measure(binary, assets):
-    digest = checked_binary(binary)
-    plan = schedule()
-    groups = [group(binary, assets, i, *plan) for i in range(1, GROUPS + 1)]
-    check("response histories", len({g["responses_sha256"] for g in groups}), 1)
-    check("executable", checked_binary(binary), digest)
-    return dict(binary_sha256=digest, warmups=WARMUPS, processes=groups)
+    return measure_groups(binary, assets, checked_binary, schedule, group)
 
 
 if __name__ == "__main__":

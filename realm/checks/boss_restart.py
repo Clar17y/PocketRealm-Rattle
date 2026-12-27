@@ -15,6 +15,7 @@ from struct import pack
 from unittest.mock import patch
 
 import friend_restart as party
+from chat_records import announcements
 from friend_restart import NOW, expect, guard, named, require
 from mail_restart import Letter, mailbox, root as folder, verify
 from rotations_restart import library, record, slot
@@ -75,7 +76,7 @@ class Game:
         self.clients = {}
 
     def check(self):
-        verify(self.save, self.party.files())
+        verify(self.save, self.party.announced())
 
     def put(self):
         """Write what no game did, such as a seed with a certain future."""
@@ -95,7 +96,8 @@ class Game:
     def fields(self, actor, auto=0):
         """The form that this player's page offers for the latest fight, as names and values."""
         f = self.party.fight()
-        fields = dict(rev=f["round"] + 1, fight=f["id"], row=place(f, actor))
+        edits = f.get("edits", {}).get(actor, 0)
+        fields = dict(rev=f["round"] + 1, fight=f["id"], row=2 + edits if edits else place(f, actor))
         return fields | (dict(auto=1) if auto else {})
 
     def sign(self, actor, auto=0, refused=None):
@@ -148,8 +150,10 @@ class Game:
             if action == client.base+JOIN and reply is None:
                 f = self.party.fight()
                 hidden = client.fields(**self.fields(actor))
-                require([(c["name"], c["value"]) for c in controls] ==
-                        [(key, str(value)) for key, value in hidden.items()] + [("auto", "1")], "sign-up form")
+                expected = [(key, str(value)) for key, value in hidden.items()] + [("auto", "1")]
+                require(controls[3]["type"] == "hidden" and controls[3]["value"], "current terms")
+                expected.insert(3, ("terms", controls[3]["value"]))
+                require([(c["name"], c["value"]) for c in controls] == expected, "sign-up form")
                 require(("checked" in controls[-1]) == (place(f, actor) == 2), "current choice")
         return unescape(html)
 
@@ -192,7 +196,7 @@ class Game:
         says(html, "outside", not inside and bool(f["sides"] or f["queue"]))
         # A defeat takes away everybody's threat.
         says(html, "threat", inside and look["status"] == "in_progress")
-        says(html, "people", n=len({row[0] for row in [*f["sides"], *f["queue"]]}))
+        says(html, "people", n=sum(row[1] for row in f["sides"]) + len(f["queue"]))
         for waiting, auto, *_ in f["queue"]:
             says(html, "queued", name=p.names[waiting-1], notes=" (auto)" * (auto and inside))
         for past in f["past"][:-11:-1]:
@@ -615,9 +619,12 @@ LIVE = (explorer, errands)
 
 def outcome(steps, i):
     """What a start leaves behind that has to finish this decision. It goes on with work that is due by itself."""
+    # The interrupted step has no announcement. Only new work on restart has one.
+    rows = []
     while i+1 < len(steps) and steps[i+1].at == steps[i].at and steps[i+1].command in ((), (1, 0, 0, 0)):
         i += 1
-    return steps[i].after
+        rows.extend(steps[i].news)
+    return steps[i].after | announcements(rows, steps[i].record["names"])
 
 
 def start(app, save, now):
@@ -642,7 +649,7 @@ def interruptions(app, parties):
 # One value for each kind of field that no sound file can hold. The rest only
 # say what happened, so another value is another possible past.
 WRONG = {
-    "magic": b"PRB2", "created": NOW-1, "members": 1, "name size": 0, "name": b"X", "pending": 2, "revision": 0, "updated": 0,
+    "magic": b"PRB0", "edits": 2**32 - 1, "order": 255, "created": NOW-1, "members": 1, "name size": 0, "name": b"X", "pending": 2, "revision": 0, "updated": 0,
     "mark": 1 << 31, "wolf seen": 0, "lifetime damage": 0, "fights": 0, "fight": 0, "round": 999, "boss": 26, "zone": 1,
     "finder": 200, "start": NOW-1, "resolved at": 0, "boss health": 1 << 31, "dealt": 1 << 31, "damage taken": 1 << 31,
     "taken": 1 << 31, "alive": 250, "dead": 250, "turns": 250, "turn actor": 0, "turn flags": 16, "action": 50,

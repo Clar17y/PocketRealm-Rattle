@@ -1,9 +1,8 @@
 // Node 24. node realm/checks/season_replay.mjs (PROBE | --reference-only) [--game PATH]
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {parseArgs} from 'node:util';
 import {revision} from '../../inventory/pinned.mjs';
+import {answers,command} from './probe.mjs';
 import {fixture,source_sha256} from './season-reference.mjs';
 
 const FROZEN = {
@@ -246,29 +245,20 @@ function controls(inputs,outputs,expected,marks) {
 }
 
 async function replay() {
-  const {values,positionals} = parseArgs({allowPositionals:true,options:{
-    game:{type:'string'},'reference-only':{type:'boolean'},
-  }});
-  if (positionals.length !== (values['reference-only'] ? 0 : 1) || positionals[0] === '') {
-    throw Error('Usage: node realm/checks/season_replay.mjs PROBE|--reference-only [--game PATH]');
-  }
-  const {inputs,outputs,marks,coverage} = await corpus(values.game);
+  const {game,probe} = command('season_replay');
+  const {inputs,outputs,marks,coverage} = await corpus(game);
   assert.equal(inputs.length,outputs.length);
   const requests = encode(inputs), expected = encode(outputs);
   const negativeControls = controls(inputs,outputs,expected,marks);
   const hashes = {source_sha256,input_sha256:hash(requests),output_sha256:hash(expected)};
-  if (!values['reference-only']) {
+  if (probe) {
     // Both streams are frozen before the independent probe runs.
     assert.equal(hashes.input_sha256,FROZEN.input_sha256);
     assert.equal(hashes.output_sha256,FROZEN.output_sha256);
-    const result = spawnSync(positionals[0],[],{env:{},input:requests,timeout:90000,maxBuffer:expected.length+65536});
-    if (result.error) throw result.error;
-    assert.equal(result.status,0);
-    assert.equal(result.stderr.length,0);
-    compare(inputs,expected,result.stdout);
+    compare(inputs,expected,answers(probe,requests,expected));
   }
   console.log(JSON.stringify({revision,...hashes,cases:inputs.length,coverage,negativeControls,
-    probe:values['reference-only'] ? 'not run' : 'equal'}));
+    probe:probe ? 'equal' : 'not run'}));
 }
 
 if (import.meta.main) await replay();

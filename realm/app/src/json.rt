@@ -1,0 +1,204 @@
+//! JSON text, read as strictly as a browser does.
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Null,
+    Truth(bool),
+    /// Nothing here needs its value.
+    Number,
+    Text(String),
+    List(Vec<Value>),
+    Map(Vec<(String, Value)>),
+}
+
+impl Value {
+    /// The last field with this name.
+    pub fn field(&self, name: &str) -> Option<&Value> {
+        let Value::Map(fields) = self else { return None };
+        fields.iter().rev().find(|(key, _)| key == name).map(|(_, value)| value)
+    }
+
+    pub fn text(&self) -> Option<&str> { if let Value::Text(text) = self { Some(text) } else { None } }
+
+    /// Every text of a list that holds nothing else.
+    pub fn texts(&self) -> Option<Vec<&str>> {
+        let Value::List(all) = self else { return None };
+        all.iter().map(Value::text).collect()
+    }
+}
+
+// Deeper than any list of decisions, and far less than the stack can hold.
+const DEPTH: u32 = 32;
+
+struct Parser<'a> { rest: &'a [u8] }
+
+/// The whole text must be one value.
+pub fn read(text: &str) -> Option<Value> {
+    let mut p = Parser { rest:text.as_bytes() };
+    let value = p.value(DEPTH)?;
+    p.space();
+    if p.rest.is_empty() { Some(value) } else { None }
+}
+
+impl Parser<'_> {
+    fn space(&mut self) {
+        while let Some((b' ' | b'\t' | b'\n' | b'\r', rest)) = self.rest.split_first() { self.rest = rest; }
+    }
+
+    fn next(&mut self) -> Option<u8> {
+        let (&first, rest) = self.rest.split_first()?;
+        self.rest = rest;
+        Some(first)
+    }
+
+    fn take(&mut self, wanted: u8) -> bool {
+        let found = self.rest.first() == Some(&wanted);
+        if found { self.rest = &self.rest[1..]; }
+        found
+    }
+
+    fn word(&mut self, word: &str, value: Value) -> Option<Value> {
+        self.rest = self.rest.strip_prefix(word.as_bytes())?;
+        Some(value)
+    }
+
+    fn value(&mut self, depth: u32) -> Option<Value> {
+        if depth == 0 { return None; }
+        self.space();
+        match *self.rest.first()? {
+            b'n' => self.word("null", Value::Null),
+            b't' => self.word("true", Value::Truth(true)),
+            b'f' => self.word("false", Value::Truth(false)),
+            b'"' => self.string().map(Value::Text),
+            b'[' => {
+                self.next();
+                let mut all = Vec::new();
+                self.space();
+                if self.take(b']') { return Some(Value::List(all)); }
+                loop {
+                    all.push(self.value(depth - 1)?);
+                    self.space();
+                    match self.next()? { b',' => {} b']' => return Some(Value::List(all)), _ => return None }
+                }
+            }
+            b'{' => {
+                self.next();
+                let mut fields = Vec::new();
+                self.space();
+                if self.take(b'}') { return Some(Value::Map(fields)); }
+                loop {
+                    self.space();
+                    let key = self.string()?;
+                    self.space();
+                    if !self.take(b':') { return None; }
+                    fields.push((key, self.value(depth - 1)?));
+                    self.space();
+                    match self.next()? { b',' => {} b'}' => return Some(Value::Map(fields)), _ => return None }
+                }
+            }
+            _ => self.number(),
+        }
+    }
+
+    fn digits(&mut self) -> Option<()> {
+        let count = self.rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        self.rest = &self.rest[count..];
+        if count > 0 { Some(()) } else { None }
+    }
+
+    fn number(&mut self) -> Option<Value> {
+        self.take(b'-');
+        if !self.take(b'0') { self.digits()?; }
+        if self.take(b'.') { self.digits()?; }
+        if self.take(b'e') || self.take(b'E') {
+            if !self.take(b'+') { self.take(b'-'); }
+            self.digits()?;
+        }
+        Some(Value::Number)
+    }
+
+    fn unit(&mut self) -> Option<u32> {
+        let mut value = 0;
+        for _ in 0..4 { value = value * 16 + (self.next()? as char).to_digit(16)?; }
+        Some(value)
+    }
+
+    fn string(&mut self) -> Option<String> {
+        if !self.take(b'"') { return None; }
+        let mut out = Vec::new();
+        loop {
+            let b = self.next()?;
+            if b == b'"' { return String::from_utf8(out).ok(); }
+            if b < 0x20 { return None; }
+            if b != b'\\' { out.push(b); continue; }
+            let c = match self.next()? {
+                c @ (b'"' | b'\\' | b'/') => c as char,
+                b'b' => '\u{8}',
+                b'f' => '\u{c}',
+                b'n' => '\n',
+                b'r' => '\r',
+                b't' => '\t',
+                b'u' => {
+                    let mut code = self.unit()?;
+                    // Half of a character is no text.
+                    if (0xd800..0xdc00).contains(&code) {
+                        self.rest = self.rest.strip_prefix(b"\\u")?;
+                        let low = self.unit()?;
+                        if !(0xdc00..0xe000).contains(&low) { return None; }
+                        code = 0x1_0000 + (code - 0xd800) * 0x400 + (low - 0xdc00);
+                    }
+                    char::from_u32(code)?
+                }
+                _ => return None,
+            };
+            let mut bytes = [0; 4];
+            out.extend_from_slice(c.encode_utf8(&mut bytes).as_bytes());
+        }
+    }
+}
+
+/// The text with its quotes, as the original writes it.
+pub fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_is_read_like_a_browser_does() {
+        let v = read(" {\"id\":\"SUP-1\",\"n\":[1,-2.5e+3,0,true,null],\"id\":\"SUP-2\",\"deep\":{\"x\":[]}} ").unwrap();
+        assert_eq!(v.field("id").unwrap().text(), Some("SUP-2"));
+        assert_eq!(v.field("n"), Some(&Value::List(vec![Value::Number, Value::Number, Value::Number, Value::Truth(true), Value::Null])));
+        assert!(v.field("missing").is_none() && v.field("n").unwrap().texts().is_none() && v.text().is_none());
+        assert_eq!(read("[\"a\",\"b\"]").unwrap().texts(), Some(vec!["a", "b"]));
+        for (text, value) in [("\"\"", ""), ("\"\\u00e9\\ud83d\\udd25\\/\\\"\\\\\\n\\t\"", "é\u{1F525}/\"\\\n\t"), ("\"é\"", "é")] {
+            assert_eq!(read(text).unwrap().text(), Some(value), "{}", text);
+            assert_eq!(read(&quoted(value)).unwrap().text(), Some(value));
+        }
+        assert_eq!(quoted("a\"\\\n\u{1}\u{7f}/é"), "\"a\\\"\\\\\\n\\u0001\u{7f}/é\"");
+        for bad in ["", " ", "{", "[1,]", "{\"a\":1,}", "{a:1}", "'a'", "01", "1.", ".5", "+1", "1e", "-", "tru", "nul", "\"\n\"", "\"\\x\"",
+            "\"\\u12\"", "\"\\ud83d\"", "\"\\udd25\"", "\"\\ud83d\\u0041\"", "\"a", "[1 2]", "{\"a\" 1}", "1 2", "[]]", "\u{a0}1", "//", "NaN"] {
+            assert!(read(bad).is_none(), "{:?}", bad);
+        }
+        assert!(read(&format!("{}{}", "[".repeat(31), "]".repeat(31))).is_some());
+        for n in [32, 100_000] { assert!(read(&"[".repeat(n)).is_none() && read(&format!("{}{}", "[".repeat(n), "]".repeat(n))).is_none() == (n > 32)); }
+    }
+}

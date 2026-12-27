@@ -18,7 +18,7 @@ Betting closes 50 seconds after a round begins, the wheel stops after 60, and th
 
 In the original any look at the table starts a round when none is running. Here reading a page writes nothing, so the first accepted bet starts one. All members of a private group share one table. In a solo campaign every character has its own.
 
-Added on 25 December 2026: the clock of a computer can be set back. The running game never takes a round behind the latest moment at which it has looked at it, and a round that any member's save shows as paid has stopped for good. This decides whether a bet is accepted and what the pages show. Countdowns, payments and the start of the next round follow the clock itself. Prove this rule. Two cases remain, both only after a restart with an earlier clock. In a group, the number of a round can be known while no save shows a payment, because nobody had bet or every payment was waiting. In a solo campaign, a payment is saved only with the next action. Whoever can set the clock can also read the save files and is trusted.
+Added on 25 December 2026: the clock of a computer can be set back. The running game never takes a round behind the latest moment at which it has looked at it, and a round that any member's save shows as paid has stopped for good. This decides whether a bet is accepted and what the pages show. Countdowns, payments and the start of the next round follow the game's clock, which since 27 December [never goes back during a run](../operations/CONTRACT.md). Prove this rule. Two cases remain, both only after a restart with an earlier clock. In a group, the number of a round can be known while no save shows a payment, because nobody had bet or every payment was waiting. In a solo campaign, a payment is saved only with the next action. Whoever can set the clock can also read the save files and is trusted.
 
 ## The number
 
@@ -34,11 +34,11 @@ A bet and its stake are one write to the player's own file, which also keeps a c
 
 If the winnings do not fit below the gold limit, the whole payment waits, and the player cannot bet again until there is room. The same holds for a save without room for the longer history. Every other action that still fits stays possible in the meantime, and nobody else has to wait. In the original one such payment fails the settlement for the whole table.
 
-Write a new round to the table before the bet that opened it. An interruption in between leaves a round without bets and costs nobody anything. Every form carries the player's revision. Refuse a repeated or outdated one before any rule above.
+Write a new round to the table before the bet that opened it. An interruption in between leaves a round without bets and costs nobody anything. Every form carries the player's revision. Refuse a repeated or outdated one before any rule above. Each bet also names its spin, the upcoming one on an idle table. Refuse a different spin before taking any stake.
 
 ## What the table shows
 
-Show the state of the round, the seconds until the wheel stops, the result with its color, everyone's bets with name, place and amount, the player's own bets with their outcome, the last twenty numbers and the counts of the last 200. List the ten most and the ten least frequent numbers from 1 to 36. On equal counts the smaller number comes first. The original labels the seconds until the wheel stops "betting open", which is ten seconds too long. Keep that figure and add when betting closes.
+Show the state of the round, the seconds until the wheel stops, the result with its color, everyone's bets with name, place and amount, the player's own bets with their outcome, the last twenty numbers and the counts of the last 200. In a folding panel list the ten most and the ten least frequent numbers from 1 to 36. On equal counts the smaller number comes first. The original labels the seconds until the wheel stops "betting open", which is ten seconds too long. Keep that figure and add when betting closes.
 
 The page has no scripts, so loading it again forgets a choice that was not sent. Let it load again when the wheel stops and when the next round can start, not when betting closes. Offer no choice while betting is closed. Keep the amount of the last bet in the form.
 

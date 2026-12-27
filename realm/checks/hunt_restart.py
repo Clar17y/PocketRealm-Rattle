@@ -7,6 +7,7 @@ from threading import Barrier
 from time import monotonic, sleep
 
 from compare import canonical, check, request
+from hunt_compare import before_history
 from hunt_bench import schedule, verify_fight
 from lifecycle import (HERO, NOW, RECOVER, REST, TRAIN, battle, fixture, frame, ok, preserved,
                        refused_start, reject)
@@ -26,7 +27,7 @@ def patch(raw, fields):
 
 
 def numbers(save):
-    tag, *fields = save.read_bytes().split()
+    tag, *fields = before_history(save.read_bytes()).split()
     check("save format", (tag, len(fields)), (b"PR4", 249))
     return list(map(int, fields))
 
@@ -45,7 +46,7 @@ def lost_receipt(binary, assets, initial, first):
                 if monotonic() >= deadline:
                     raise TimeoutError("missing commit after abandoned encounter")
                 sleep(.01)
-            check("charged once", save.read_bytes(), first.fight_save)
+            check("charged once", before_history(save.read_bytes()), first.fight_save)
             replay = request(port, "/encounter")
             verify_fight(replay, first)
         with preserved(save), resume(binary, assets, save, NOW, (FIGHT, form)) as port:
@@ -67,7 +68,7 @@ def duplicate(binary, assets, initial, first):
         check("one winner", [r[0] for r in replies], [200, 409])
         verify_fight(replies[0], first)
         check("reason", b"STALE_FORM" in replies[1][1], True)
-        check("one outcome", save.read_bytes(), first.fight_save)
+        check("one outcome", before_history(save.read_bytes()), first.fight_save)
 
 
 def journey(binary, assets):

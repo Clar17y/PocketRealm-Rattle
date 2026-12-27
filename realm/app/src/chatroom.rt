@@ -1,0 +1,201 @@
+//! The chat of a party while the game runs: the saved messages, the pins, how
+//! far everybody has read, and what still waits to be told.
+use crate::chat_news::{self, News};
+use crate::chat_page::{self, Draft};
+use crate::chat_store::Ledger;
+use crate::circle::Circle;
+use crate::honors;
+use crate::rankings::Summary;
+use crate::shared_files::SharedFiles;
+use crate::reader::{Form, decoded};
+use crate::state::Outcome;
+use crate::townsfolk::{self, Memory, Scene};
+use chat::{ACHIEVEMENT, Deed, Pins, WORLD, ZONE};
+use localsave::{Shared, Store};
+use worldevents::World;
+
+/// The submitted form of a message.
+pub struct Talk {
+    pub rev: u32,
+    pub channel: u32,
+    pub scope: u32,
+    /// Exactly as it was typed.
+    pub text: String,
+    /// Only look for new messages and keep the text.
+    pub look: bool,
+}
+
+impl Talk {
+    pub fn read(body: &str) -> Outcome<Self> {
+        let mut form = Form::new(body);
+        let (rev, channel, scope) = (form.word("rev=")?, form.word("channel=")?, form.word("scope=")?);
+        let text = decoded(form.value("text=")?)?;
+        let look = form.word("look=")?;
+        form.end()?;
+        if look > 1 { return Err("INVALID_FORM"); }
+        Ok(Self { rev, channel, scope, text, look:look == 1 })
+    }
+}
+
+pub struct Chatroom {
+    ledger: Ledger,
+    pins: Pins,
+    // For each member and kind of channel the newest message at the last look.
+    marks: Vec<[u32; 4]>,
+    folk: Vec<Memory>,
+    news: Vec<News>,
+    // Events that ended before this are known or too old to tell.
+    told: u64,
+    // Guild IDs only increase. A disband without a creation lowers the count.
+    checked: Option<(u32, usize)>,
+}
+
+impl Chatroom {
+    pub fn open(shared: &SharedFiles, group: &Circle, now: u64) -> Outcome<Self> {
+        let ledger = Ledger::open(shared, group)?;
+        let count = group.members.len();
+        Ok(Self { checked:None, marks:vec![[ledger.room.revision; 4]; count], folk:(0..count).map(|_| Memory::new()).collect(),
+            told:if shared.get(Shared::Chat).is_some() { ledger.room.updated } else { now }, pins:Pins::new(), news:Vec::new(), ledger })
+    }
+
+    /// Nothing from before the sign-in counts as unread.
+    pub fn enter(&mut self, actor: u32) { self.marks[actor as usize - 1] = [self.ledger.room.revision; 4]; }
+
+    /// What the game tells next. See [`Chatroom::tell`].
+    pub fn hear(&mut self, news: Vec<News>) { self.news.extend(news); }
+
+    /// What this member's action achieved, see [`chat_news::feat`].
+    pub fn credit(&mut self, actor: u32, feat: Option<(u32, Deed)>) {
+        if let Some((scope, deed)) = feat { self.news.push(News::Deed(ZONE, scope, Deed { actor, ..deed })); }
+    }
+
+    /// A move, including one the host makes or undoes, starts the zone count over.
+    pub fn moved(&mut self, actor: u32, before: &Summary, after: &Summary) {
+        if after.zone != before.zone { self.marks[actor as usize - 1][ZONE as usize] = self.ledger.room.revision; }
+    }
+
+    /// A character has changed. New achievements are told where it is now.
+    pub fn follow(&mut self, actor: u32, before: &Summary, after: &Summary) {
+        let scope = chat_news::scope(after.zone);
+        self.moved(actor, before, after);
+        for subject in honors::gained(&before.unlocked, &after.unlocked) {
+            self.news.push(News::Deed(ZONE, scope, Deed { event:ACHIEVEMENT, actor, subject, rarity:0, craft:0, place:0 }));
+        }
+    }
+
+    /// What the clock has changed in the land. Endings come before everything
+    /// else that waits, as in the original.
+    pub fn turn(&mut self, before: Option<World>, after: Option<World>, now: u64) {
+        let mut news = chat_news::ended(before, after, self.told);
+        news.append(&mut self.news);
+        news.extend(chat_news::begun(before, after));
+        self.news = news;
+        self.told = self.told.max(now);
+    }
+
+    /// Forward seasonal announcements to the shared World channel.
+    pub fn forward(&mut self, home: &mut Chatroom) {
+        for item in std::mem::take(&mut self.news) {
+            match item {
+                News::Notice(WORLD, ..) | News::Deed(WORLD, ..) => home.news.push(item),
+                _ => self.news.push(item),
+            }
+        }
+    }
+
+    /// A disbanded guild never reuses its number. Also finish a cleanup
+    /// interrupted after the guild file was committed.
+    pub fn prune(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, hall: &guildhall::Hall, now: u64) -> Outcome<()> {
+        let current = (hall.last, hall.guilds.len());
+        if self.checked == Some(current) { return Ok(()); }
+        let mut gone = Vec::new();
+        for m in &self.ledger.room.messages {
+            if m.channel != chat::GUILD { continue; }
+            if m.scope > hall.last { return Err("INVALID_SAVE"); }
+            if hall.guild(m.scope).is_none() && !gone.contains(&m.scope) { gone.push(m.scope); }
+        }
+        if gone.is_empty() { self.checked = Some(current); return Ok(()); }
+        if self.ledger.room.updated > now { return Ok(()); }
+        let mut next = self.ledger.room.clone();
+        for id in gone {
+            self.unpin(chat::GUILD, id);
+            if next.dissolve(id, now).is_err() { return Ok(()); }
+        }
+        self.ledger.publish(store, group, shared, &[], next)?;
+        self.checked = Some(current);
+        Ok(())
+    }
+
+    /// Save everything that waits as one change. All of it has already happened
+    /// and is saved elsewhere, so what the rules refuse is only left out.
+    pub fn tell(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, now: u64) -> Outcome<()> {
+        if self.news.is_empty() { return Ok(()); }
+        let mut next = self.ledger.room.clone();
+        for news in std::mem::take(&mut self.news) {
+            let _ = match news {
+                News::Notice(channel, scope, text) => next.notice(channel, scope, now, text).map(|_| true),
+                News::Deed(channel, scope, deed) => next.activity(deed, channel, scope, now),
+            };
+        }
+        if next.revision == self.ledger.room.revision { return Ok(()); }
+        match self.ledger.publish(store, group, shared, &[], next) {
+            Err("INVALID_STATE") => Ok(()),
+            result => result,
+        }
+    }
+
+    /// Save a member's message. `file` is the character, whose zone decides
+    /// where it can talk.
+    pub fn say(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, actor: u32, file: &[u8], zone: u32, guild: u32, talk: &Talk, now: u64) -> Outcome<()> {
+        let mut next = self.ledger.room.clone();
+        let behind = now < next.updated;
+        let zone = chat_news::scope(zone);
+        match next.send(actor, talk.rev, talk.channel, talk.scope, zone, guild, now, chatwords::tidy(&talk.text)) {
+            Ok(true) => self.ledger.publish(store, group, shared, &[(actor, file)], next),
+            // The same form again is answered as sent and changes nothing.
+            Ok(false) => Ok(()),
+            // Nobody hurries while the clock is set back.
+            Err("RATE_LIMITED") if behind => Err("CLOCK_RANGE"),
+            Err(code) => Err(code),
+        }
+    }
+
+    pub fn unread(&self, actor: u32, kind: u32, scope: u32, now: u64) -> u32 {
+        self.ledger.room.unread(kind, scope, self.marks[actor as usize - 1][kind as usize], now)
+    }
+
+    /// Access was checked in the active realm.
+    pub fn page(&mut self, players: &[(String, Option<badges::Definition>)], actor: u32, kind: u32, scope: u32,
+        tabs: &[chat_page::Tab], draft: Option<Draft>, now: u64) -> String {
+        let room = &self.ledger.room;
+        if draft.as_ref().and_then(|d| d.refused) != Some("GAME_PAUSED") {
+            self.marks[actor as usize - 1][kind as usize] = room.revision;
+        }
+        let (filter, shelf) = if kind == WORLD { (4, room.shelf(now)) } else { (0, Vec::new()) };
+        let page = chat_page::Page { players, room, actor, kind, scope, tabs, pin:self.pins.get(kind, scope),
+            rows:room.history(kind, scope, filter, now), shelf };
+        page.render(draft)
+    }
+
+    /// The page with what somebody there says to this member.
+    pub fn speak(&mut self, group: &Circle, actor: u32, scene: &Scene, html: String) -> String {
+        townsfolk::speak(&mut self.folk[actor as usize - 1], &self.ledger.room, |id| group.name(id).unwrap_or(""), actor, scene, html)
+    }
+
+    /// See [`Memory::part`].
+    pub fn part(&mut self, actor: u32, path: &str) { self.folk[actor as usize - 1].part(path); }
+
+    /// For the administrator of this game, whose page belongs to another area:
+    /// put this text on top of a channel. It takes the place of an earlier one
+    /// and is forgotten with the program. Zones are numbered as in [`chat_news::scope`].
+    pub fn pin(&mut self, channel: u32, scope: u32, text: &str, by: &str) -> Outcome<()> {
+        let text = chatwords::tidy(text);
+        match chat::units(&text) {
+            0 => Err("EMPTY_MESSAGE"),
+            1..=200 => self.pins.set(channel, scope, text, by.to_string()),
+            _ => Err("MESSAGE_TOO_LONG"),
+        }
+    }
+
+    pub fn unpin(&mut self, channel: u32, scope: u32) { self.pins.clear(channel, scope); }
+}

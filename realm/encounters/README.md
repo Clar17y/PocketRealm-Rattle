@@ -28,7 +28,7 @@ Keep the game running for rounds to start on time. If it was stopped when a roun
 
 A full save file never stops a round. Its owner still gets everything from the fight, but can't sign up again before the file has room, and the automatic sign-up leaves them out. The game makes room by itself where it can, and abandoning old [sites](../rooms/README.md) helps too. On an expedition that may have to wait until it has ended. Each guild earns ten experience per round. The game tries its fighters in sign-up order until one can save the entry. If none can, the round goes on and the terminal reports the missed experience. Changing automatic sign-up also needs room to record your request for the guild contract.
 
-Rounds and sign-ups also stop while the computer's clock is behind the last saved change to the fight or to one of its players, for example after it was set back. They go on when the clock reaches that time again. Don't stop the game before then, because it can't start again until it does.
+If the computer's clock is set back, the running game keeps its latest time. Sign-ups go on, and the next round waits until the clock has caught up. Don't stop the game before then, because it can't start again until it does.
 
 ## Backups
 

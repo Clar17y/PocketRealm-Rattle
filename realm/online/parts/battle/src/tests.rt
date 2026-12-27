@@ -11,7 +11,7 @@ fn journey_journal() {
     let stats = onlinegrowth::normalize(&object! {}).unwrap();
     let mouse = roster::mob(1).unwrap();
     let battle = tactics::hunt_detail(&stats, 84, 91, 53, 1, 0, &worn, styles::PLAIN, mouse, prefix,
-        0, seed, &[rotations::plain(0)], &talents::EMPTY, &[0; 14], tactics::alone(), true).unwrap();
+        0, 0, seed, &[rotations::plain(0)], &talents::EMPTY, &[0; 14], tactics::alone(), true).unwrap();
     assert_eq!(prefix, 6);
     assert_eq!((battle.hp_cap, battle.fight.hp, battle.fight.maximum), (104, 68, 9));
     let log = journal::render(&battle, "FirstTraveller", "Ferocious Field Mouse", &[]).unwrap();

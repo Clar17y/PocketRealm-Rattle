@@ -31,7 +31,7 @@ def render(name, v):
 
     def form(action, **extra):
         fields = "".join(f'<input type="hidden" name="{k}" value="{x}">'
-                         for k, x in dict(player=name, rev=rev, **extra).items())
+                         for k, x in dict(player=name, rev=rev, terms="0-0-0", **extra).items())
         return f'<form method="post" action="{base}/play/{action}">{fields}<button>Go</button></form>'
 
     html = (f'<a href="{base}/">Home</a><a href="{base}/character">{name}</a>'
@@ -58,7 +58,7 @@ def render(name, v):
             if kind == 4 and not done:
                 html += f'<a href="{base}/map">Choose a route</a>'
             if not claimed:
-                html += form("quest-claim" if done else "quest-reroll", quest=key)
+                html += form("quest-claim", quest=key) if done else form("quest-reroll", quest=key, day=19675)
             html += "</article>"
     if v.form:
         html += f'<div class="notice" role="status">Saved · {receipt}</div>'

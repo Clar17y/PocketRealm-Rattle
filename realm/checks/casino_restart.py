@@ -16,7 +16,9 @@ from unittest.mock import patch as replaced
 
 import friend_restart as party
 import rotations_restart as rotations
+from boss_saves import fought, news as boss_news, scheduled
 from build_restart import player, split_outer
+from chat_records import announcements
 from compare import canonical, instance, request
 from friend_restart import A, B, C, NAMES, PARTY, expect, fixture, require
 from hunt_restart import patch
@@ -140,7 +142,8 @@ def clock(value):
 
 def entries(save):
     # A start may bring a world boss, depending on its clock. That changes no character.
-    return {path.name: info for path, info in party.saves(save).items() if path.name != "encounters.save"}
+    # On a real clock the desk of the host writes once a minute how long the answers took.
+    return {path.name: info for path, info in party.saves(save).items() if path.name not in ("encounters.save", "operations.save")}
 
 
 @contextmanager
@@ -166,6 +169,8 @@ def root(records):
 
 
 def accepted(client, path, **values):
+    if path == BET:
+        values.setdefault("spin", 1)
     html = expect(client.request(path, client.fields(client.rev, **values)), 200).decode()
     client.rev += 1
     require('role="status">Saved' in html and f'name="rev" value="{client.rev}"' in html, "receipt and next revision")
@@ -176,11 +181,13 @@ def exchange(client, turns):
     return accepted(client, EXCHANGE, turns=turns)
 
 
-def bet(client, place, amount):
-    return accepted(client, BET, place=place, amount=amount)
+def bet(client, place, amount, spin=1):
+    return accepted(client, BET, spin=spin, place=place, amount=amount)
 
 
 def denied(client, status, code, path, rev=None, **values):
+    if path == BET:
+        values.setdefault("spin", 1)
     expect(client.request(path, client.fields(client.rev if rev is None else rev, **values)), status, code)
 
 
@@ -219,8 +226,8 @@ def begin(live, turns=2_000):
     """All three are in town and have gold. Nobody has placed a bet."""
     clients = [live.login(name) for name in NAMES]
     for client in clients:
-        for path, values in ((EXCHANGE, dict(turns=1)), (BET, dict(place=1, amount=1)),
-                             (BET, dict(place=1, amount=1_001)), (BET, dict(place=129, amount=1))):
+        for path, values in ((EXCHANGE, dict(turns=1)), (BET, dict(spin=1, place=1, amount=1)),
+                             (BET, dict(spin=1, place=1, amount=1_001)), (BET, dict(spin=1, place=129, amount=1))):
             denied(client, 403, "NOT_IN_TOWN", path, **values)
         denied(client, 400, "INVALID_BET", BET, place=1, amount=0)
         expect(client.request(TRAVEL, client.fields(client.rev, destination=0)), 200)
@@ -239,7 +246,7 @@ def refusals(save, a, b):
             denied(a, 400, "INVALID_FORM", BET, **form)
         for rev in (a.rev-1, a.rev+1):
             denied(a, 409, "STALE_FORM", BET, rev=rev, place=1, amount=1)
-        good = a.fields(a.rev, place=1, amount=1)
+        good = a.fields(a.rev, spin=1, place=1, amount=1)
         expect(a.request(BET, dict(good, player=B)), 400, "WRONG_CHARACTER")
         expect(a.request(BET, dict(good, csrf=b.csrf)), 403)
         expect(party.frame(a.port, a.base+BET, good, cookie=b.cookie), 403)
@@ -252,7 +259,7 @@ def opening(app):
         a, b, c = begin(live)
         refusals(save, a, b)
         require('data-phase="0"' in see(a) and TABLE not in files(save), "idle table")
-        first = a.fields(a.rev, place=RED, amount=100)
+        first = a.fields(a.rev, spin=1, place=RED, amount=100)
         with writes(save, TABLE, ALDER):
             html = bet(a, RED, 100)
         # The page loads again when the wheel stops, not when betting closes. The amount stays.
@@ -295,9 +302,9 @@ def pages(app, state, moment):
                          "/bosses", "/log", "/api/v1/turns", "/api/v1/hp", "/casino/wait", "/casino/", "/casino?word=1", "/casino.save"):
                 seen.append(client.request(path))
             for form in (dict(place=1), dict(place=129, amount=1), dict(place=1, amount=5_000)):
-                seen.append(client.request(BET, client.fields(rev, **form)))
+                seen.append(client.request(BET, client.fields(rev, spin=1, **form)))
             if moment >= 50_000:
-                seen.append(client.request(BET, client.fields(rev, place=1, amount=1)))
+                seen.append(client.request(BET, client.fields(rev, spin=1, place=1, amount=1)))
                 expect(seen[-1], 400, "BETTING_CLOSED")
     return [(status, re.sub(rb"[0-9a-f]{32,64}", b"", body)) for status, _, body in seen]
 
@@ -348,7 +355,7 @@ def payment(app, state):
     with root(state) as save, clock(NOW+65_000), party.server(app, save, ("party",)) as live:
         c = live.login(C, 3)
         with writes(save, TABLE, CEDAR):
-            bet(c, PAIR, 20)
+            bet(c, PAIR, 20, spin=2)
         state = files(save)
         number, started, fresh, results = table(state[TABLE])
         require((number, started, results) == (2, NOW+65_000, [n]), "second round")
@@ -373,7 +380,7 @@ def everywhere(app):
                         and len({frozenset(numbers) for numbers in buttons.values()}) == 129, "129 different buttons")
                 for i, client in enumerate(clients):
                     for place in range(129)[36*turn+12*i:36*turn+12*i+12]:
-                        bet(client, place, 100 + place)
+                        bet(client, place, 100 + place, spin=turn+1)
                 revs = [client.rev for client in clients]
             state = reworded(files(save), (n * 2**32 + 36) // 37)
             for name in (TABLE, *MEMBERS):
@@ -381,7 +388,8 @@ def everywhere(app):
             with replaced.dict(WINS, {place: (numbers, 36 // len(numbers)) for place, numbers in buttons.items()}):
                 after = {name: settled(state[name]) for name in MEMBERS}
                 with clock(at+60_000), party.server(app, save, ("party",)) as live:
-                    require(files(save) == state | after, "payments as the buttons say")
+                    # A restart can also spawn a boss. Both notices are independent of the wheel.
+                    require(files(save) == state | after | announcements(scheduled(save)), "payments as the buttons say")
                     for name, member, rev in zip(NAMES, MEMBERS, revs):
                         html = see(live.login(name, rev))
                         rows = re.findall(r"<li>([^<·]*) · ([\d,]+) g · <strong>([+-][\d,]+) g</strong> <small>Spin #(\d+): (\d+) ", html)
@@ -483,7 +491,7 @@ def interrupted(app):
 def retries(app):
     with fixture() as save, party.server(app, save) as live:
         a, b, _ = begin(live)
-        form = a.fields(a.rev, place=RED, amount=50)
+        form = a.fields(a.rev, spin=1, place=RED, amount=50)
         before = files(save)[ALDER]
         a.request(BET, form, abandon=True)
         deadline = monotonic()+5
@@ -499,7 +507,7 @@ def retries(app):
 
         def submit(client):
             start.wait()
-            return client.request(BET, client.fields(3, place=RED, amount=50))[0]
+            return client.request(BET, client.fields(3, spin=1, place=RED, amount=50))[0]
 
         with ThreadPoolExecutor(4) as workers:
             require(sorted(workers.map(submit, (a, a, b, b))) == [200, 200, 409, 409], "one bet each")
@@ -537,7 +545,7 @@ def damaged(app, state):
     with fixture() as save:
         with instance(*app, save.parent, NOW) as (port, _):
             rev = int(re.search(rb'name="rev" value="(\d+)"', request(port, "/casino")[1])[1])
-            for route, values in ((EXCHANGE, dict(turns=500)), (BET, dict(place=RED, amount=10))):
+            for route, values in ((EXCHANGE, dict(turns=500)), (BET, dict(spin=1, place=RED, amount=10))):
                 require(request(port, route, dict(rev=rev, **values))[0] == 200, "unnamed campaign")
                 rev += 1
         r, rest = record(save.read_bytes())
@@ -592,7 +600,7 @@ def measured(app):
         seen = []
         for word in (7, 4_000_000_000):
             with seats(reworded(filled(spare) | opened, word), A) as (save, a):
-                code, _, body = a.request(BET, a.fields(a.rev, place=5, amount=10))
+                code, _, body = a.request(BET, a.fields(a.rev, spin=1, place=5, amount=10))
                 seen.append((code, re.sub(rb"[0-9a-f]{32,64}", b"", body), len(files(save)[ALDER])))
         require(seen[0] == seen[1] and seen[0][0] == status, "a full save shows something of the word")
     return attempts
@@ -610,14 +618,19 @@ def turned_back(app):
         state = files(save)
     moments = (45_000, 1_000, 64_999)
     for moment in moments:
-        with root(state) as save, writes(save), clock(NOW+moment), party.server(app, save, ("party",)) as live:
-            for name, rev in ((B, 3), (A, 4)):
-                client = live.login(name, rev)
-                denied(client, 400, "BETTING_CLOSED", BET, place=n, amount=1_000)
-                html = see(client)
-                require(f'data-number="{n}"' in html and 'data-phase="3"' in html, "the round stays over")
+        at = NOW + moment
+        # At 45 seconds the startup draw puts the wolf in Deep Forest.
+        notices = boss_news(at, fought(1, 2, at)) if moment == 45_000 else []
+        with root(state) as save, clock(at), party.server(app, save, ("party",)) as live:
+            require(files(save) == state | announcements(notices), "only the scheduled notices at startup")
+            with writes(save):
+                for name, rev in ((B, 3), (A, 4)):
+                    client = live.login(name, rev)
+                    denied(client, 400, "BETTING_CLOSED", BET, place=n, amount=1_000)
+                    html = see(client)
+                    require(f'data-number="{n}"' in html and 'data-phase="3"' in html, "the round stays over")
     with root(state) as save, clock(NOW+65_000), party.server(app, save, ("party",)) as live:
-        require('data-phase="1"' in bet(live.login(B, 3), n, 1_000) and table(files(save)[TABLE])[0] == 2, "next round")
+        require('data-phase="1"' in bet(live.login(B, 3), n, 1_000, spin=2) and table(files(save)[TABLE])[0] == 2, "next round")
     return len(moments)
 
 
@@ -727,9 +740,9 @@ def alone(app):
                 require(request(port, "/play/create", dict(name=name))[0] == 200, "new character")
                 act(port, TRAVEL, 1, name=name, destination=0)
                 act(port, EXCHANGE, 2, name=name, turns=500)
-            act(port, BET, 3, place=RED, amount=100)
-            act(port, BET, 4, place=BLACK, amount=100)
-            act(port, BET, 4, 409, place=BLACK, amount=100)
+            act(port, BET, 3, spin=1, place=RED, amount=100)
+            act(port, BET, 4, spin=1, place=BLACK, amount=100)
+            act(port, BET, 4, 409, spin=1, place=BLACK, amount=100)
             require('data-phase="0"' in request(port, f"/c/{B}/casino")[1].decode(), "separate tables")
             # Nobody else can start a round here, so there is no page for waiting.
             require("casino/wait" not in request(port, f"/c/{B}/casino")[1].decode() and request(port, home+"/casino/wait")[0] == 404, "alone")
@@ -739,20 +752,26 @@ def alone(app):
         n = lands(r["word"])
         with instance(*app, save.parent, NOW+59_999) as (port, _), writes(save):
             require("data-number" not in request(port, home+"/casino")[1].decode(), "silent")
-            act(port, BET, 5, 400, place=1, amount=1)
+            act(port, BET, 5, 400, spin=1, place=1, amount=1)
+        with instance(*app, save.parent, NOW+65_000) as (port, _), writes(save):
+            html = request(port, home+"/casino")[1].decode()
+            require(html.count('name="spin" value="2"') == 3, "all idle forms offer the next spin")
+            for extra in ({}, {"stake": 50}):
+                refusal = act(port, BET, 5, 409, spin=1, place=RED, amount=1, **extra)
+                require("STALE_FORM" in refusal and path.read_bytes() == raw, "an old bet cannot start another spin")
         paid = settled(raw)
         with instance(*app, save.parent, NOW+60_000) as (port, _):
             with writes(save):
                 html = request(port, home+"/casino")[1].decode()
                 require(f'data-number="{n}"' in html and f"<strong>{purse(paid):,} gold</strong>" in html, "shown before it is saved")
-                act(port, BET, 5, 400, place=1, amount=1)
+                act(port, BET, 5, 400, spin=1, place=1, amount=1)
             act(port, EXCHANGE, 5, turns=5)
         r, rest = record(path.read_bytes())
         before, _ = record(paid)
         gold = purse(paid)+5
         require(purse(path.read_bytes()) == gold and r["past"] == before["past"] and r["paid"] == before["paid"], "saved with the next action")
         with instance(*app, save.parent, NOW+65_000) as (port, _):
-            act(port, BET, 6, place=RED, amount=1)
+            act(port, BET, 6, spin=2, place=RED, amount=1)
         r, _ = record(path.read_bytes())
         require((r["round"], r["results"]) == (2, [n]), "own history")
 
@@ -789,10 +808,10 @@ def ambitions(app):
             require(goals(path(A).read_bytes()).keys() == {number for number, need in needs.items() if exchanged >= need}, "exchange goals")
             at += 95_040_000
         with instance(*app, save.parent, at) as (port, _):
-            require("Achievement unlocked" in act(port, A, BET, place=RED, amount=1_000), "the first bet")
+            require("Achievement unlocked" in act(port, A, BET, spin=1, place=RED, amount=1_000), "the first bet")
             for i in range(9):
                 require(goals(path(A).read_bytes()).keys() == {121, *needs}, "one below")
-                act(port, A, BET, place=i, amount=1_000)
+                act(port, A, BET, spin=1, place=i, amount=1_000)
             require(goals(path(A).read_bytes()).keys() == {121, 122, *needs}, "10,000 gold wagered")
             for number in (128, 130):
                 act(port, A, "/play/achievement-claim", achievement=number)
@@ -812,8 +831,8 @@ def ambitions(app):
             require(row and row[3:5] == [5, 0] and "Gambler" in request(port, f"/c/{name}/quests")[1].decode(), "a quest for five bets")
             for i in range(5):
                 act(port, name, "/play/quest-claim", 400, quest=row[0])
-                act(port, name, BET, 400, place=129, amount=1)
-                html = act(port, name, BET, place=i, amount=1)
+                act(port, name, BET, 400, spin=1, place=129, amount=1)
+                html = act(port, name, BET, spin=1, place=i, amount=1)
                 require(next(r for r in quests(path(name).read_bytes())[1] if r[1] == 10)[4] == i+1, "each accepted bet counts")
                 line = f'<a href="/c/{name}/quests">Gambler</a>'
                 require((f"Quest complete · {line}" if i == 4 else f"Quest progress · {line} {i+1} / 5") in news(html), "named in the reply")
@@ -849,7 +868,7 @@ def honored(app):
             require("Achievement unlocked" in html and '/achievements/casino">' in html and "Achievement unlocked" not in see(b), "named at the table")
         with clock(NOW+65_000), party.server(app, save, ("party",)) as live:
             a, b, c = live.login(A, 7), live.login(B, 4), live.login(C, 3)
-            bet(c, RED, 10)
+            bet(c, RED, 10, spin=2)
             totals = [record(state[name])[0] for name in (ALDER, BRIAR)]
             for slug, scores in (("casino_profit", [r["paid"]-r["wagered"] for r in totals]), ("casino_wagered", [r["wagered"] for r in totals])):
                 for client in (a, c):

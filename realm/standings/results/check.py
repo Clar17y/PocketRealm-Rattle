@@ -26,8 +26,14 @@ ADDED = (
 SOURCES = (*PRIOR, *ADDED)
 
 
+# The measured game opened Rankings on the levels, so its first request did not name them.
+EARLIER = {
+    "97c30a04e310b54cadee35901977961906c5c17a4eb6e3912b31af7e5c8a620b":
+        dict(schedule_sha256="fb57374d586299e7115d7695806ffb50680e579b29c8395b235b0679858277b9")}
+
+
 def validate(run):
-    return recorded.validate(run, bench, bench.MODES, bench.METRICS, bench.FIRST)
+    return recorded.validate(run, bench, bench.MODES, bench.METRICS, bench.FIRST, EARLIER)
 
 
 def table(first, repeat):

@@ -35,7 +35,7 @@ def response(name, mode):
 
     def form(action, label, **fields):
         inputs = "".join(f'<input type="hidden" name="{k}" value="{v}">'
-                         for k, v in dict(player=name, rev=rev, **fields).items())
+                         for k, v in dict(player=name, rev=rev, terms="0-0-0", **fields).items())
         return f'<form method="post" action="{base}/play/{action}">{inputs}<button>{label}</button></form>'
 
     html = (f'<html><body><a href="{base}/">Home</a><a href="{base}/character">{name}</a>'

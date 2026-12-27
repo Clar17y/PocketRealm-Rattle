@@ -1,0 +1,22 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "shop",
+    deps = [
+        "//progression:progression",
+        "//realm/artisan:artisan",
+        "//realm/atlas:atlas",
+        "//realm/attributes:attributes",
+        "//realm/quests:quests",
+        "//realm/tokens:tokens",
+        "//realm/wilds:wilds",
+        "//rolls:rolls",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "shop_test",
+    size = "small",
+    crate = ":shop",
+)

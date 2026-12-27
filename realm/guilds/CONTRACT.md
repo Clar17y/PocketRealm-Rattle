@@ -39,6 +39,8 @@ Tax is taken from turns a member spends, not from turns gained. With rate r it i
 | Craft, upgrade or reroll gear, salvage, travel | the fixed cost c raised to `ceil(c / (1 − r / 100))`, tax on the raised cost |
 | Rest, recover stamina or mana | healing from `floor(turns × (1 − r / 100))`, then the used turns raised and taxed |
 
+Crafting shows the base cost per item and the total for the prefilled quantity. Gathering distinguishes the price of one action from the cost of several. Raise the combined cost once for the whole batch. While a running expedition or a manual site fight blocks work, neither crafting nor gathering appears ready.
+
 Keep the rounding of binary64 even where it differs from exact arithmetic. A full rest of 4,050 turns at 6% costs 4,051. A free action pays nothing. Founding, project contributions, direct fights, repairs and recovery pay no tax. There is no separate donation to the treasury and no payout. It otherwise grows only through contracts, which may exceed its limit. A turn refund after an interrupted exploration or journey does not return tax.
 
 ## 4. Upgrades and how bonuses apply
@@ -70,7 +72,7 @@ A leader or officer can spend the 20-token [reroll](https://github.com/Clar17y/P
 
 A guild works on one of [ten projects](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/shared/src/constants/gameConstants.ts#L1295-L1441) at a time. A leader or officer starts it without a cost. Check the project, role, guild, a running project, an earlier completion and the required projects. The Apothecary needs any one project of the first level, others all that they name.
 
-Members give turns without tax, at most 50,000 each per project. The War Room also accepts turns from the treasury, from any member and without counting for that member. Clip an amount to what the project still needs. Then refuse it whole if it exceeds the member's limit. Members give materials of the listed categories, at most 200 each per category and project, with the same clipping. Contributions do not mark a member active. When turns and every material are complete, the project ends, gives its experience and its lasting bonus. Of several completed projects with the same effect only the largest counts. The page shows the own contribution, not those of others.
+Members give turns without tax, at most 50,000 each per project. The War Room also accepts turns from the treasury, from any member and without counting for that member. The page limits personal gifts to the remaining allowance, outstanding need and, for materials, the selected stock. An oversized edit shows the reduced amount for confirmation. Check these limits again on submission. For the resulting order, clip an amount to what the project still needs. Then refuse it whole if it exceeds the member's limit. Members give materials of the listed categories, at most 200 each per category and project, with the same clipping. Contributions do not mark a member active. When turns and every material are complete, the project ends, gives its experience and its lasting bonus. Of several completed projects with the same effect only the largest counts. The page shows the own contribution, not those of others.
 
 ## 7. Specialization
 
@@ -102,7 +104,7 @@ Bonuses use the guild before the action. Inside one action the tax comes first, 
 - Bonuses always follow the present state. The original can keep an expired bonus for 90 seconds and a former membership for five minutes. It can also lose guild experience or contract progress when two members act in the same instant. Here actions run one after another.
 - Names compare in lower case without wildcards. Control characters are removed. Open contracts come before completed ones. Each group follows the contract key, even on the first viewing. Equal levels list the older guild first. A sent request stays visible to the applicant.
 - A guild achievement earned through another member's action, or through one's own decision about guild property such as joining, is recorded with one's own next action. Such a decision writes only the guild file.
-- The log keeps 500 lines per guild. Levels stop at 1,000. Sums stop at their storage limit.
+- The log keeps 500 lines per guild. Each new contract replacement names the member and both contract keys. Older lines without a member remain anonymous. Levels stop at 1,000. Sums stop at their storage limit.
 - One seed supplies all contract draws and replacements for the whole group.
 
 Leave out guild expeditions and their shop, which a separate area ports, guild chat, administration, push messages, seasons and guild rankings. The original has no invitations and no direct donations, so none are added. A leader who names himself as successor through a hand-made request becomes an officer and leaves the guild without a leader. No page offers this. Keep the result and record it as a finding.

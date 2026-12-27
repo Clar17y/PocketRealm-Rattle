@@ -10,7 +10,7 @@ List the other members from level 10 inside the bracket, highest rating first, w
 
 ## Scouting
 
-Scouting costs 100 turns. Check the active encounter site, the active expedition, recovery, the town, the target and the turns, in this order. The service checks no level, bracket, cooldown or own name. The screen offers scouting only for listed opponents and from level 10. Report the target's level, main-hand style, chest armour class, both power ratings, the number of rotation slots and how many normal actions attack, defend and support, and the target's largest stamina and mana. The target gets an unread notice and nothing else.
+Scouting costs 100 turns. Check the active encounter site, the active expedition, recovery, the town, the target and the turns, in this order. The service checks no level, bracket, cooldown or own name. The screen offers scouting only for listed opponents and from level 10. Report the target's level, main-hand style, chest armour class, both power ratings, the number of rotation slots and how many normal actions attack, defend and support, and the target's largest stamina and mana. Count the default Light Attack as one offensive slot, including on old reports of an empty rotation. The target gets an unread notice and nothing else.
 
 ## Challenging
 
@@ -44,7 +44,7 @@ Both sides see the fight in their history, newest first, ten on a page, with res
 
 ## Friendly spars
 
-An accepted friend can be fought for 200 turns from the friends list, as in the [original service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/sparService.ts). Check the friendship, recovery, whether the friend has blocked the attacker, and the turns, in this order. There is no check of town, level, HP, bracket, site or expedition. The fight uses the attacker's current HP, stamina and mana and the friend's ghost. It changes nothing except the turns: no HP, stamina, mana, wear, rating, history, cooldown, quest or achievement. The friend receives the original system letter. After a draw it still says that the attacker lost. Keep this.
+An accepted friend can be fought for 200 turns from the friends list, as in the [original service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/sparService.ts). Check the friendship, recovery, whether the friend has blocked the attacker, and the turns, in this order. Check the accepted request named on the form before reading the friend’s campaign. A replacement friendship needs a fresh form. There is no check of town, level, HP, bracket, site or expedition. The fight uses the attacker's current HP, stamina and mana and the friend's ghost. It changes nothing except the turns: no HP, stamina, mana, wear, rating, history, cooldown, quest or achievement. The friend receives the original system letter. After a draw it still says that the attacker lost. Keep this.
 
 ## Native adaptations
 
@@ -56,7 +56,7 @@ An accepted friend can be fought for 200 turns from the friends list, as in the 
 - Marking alerts as read is a form and covers the fights that its page listed. The original marks everything when the tab opens. Scouting notices appear beside the alerts, because the original only sends them to push devices and has no page for them.
 - Arena quests can join a character's quest board after the first Arena action or defence. The original offers them from level 10. An attack first deals the defender's board of the day, as an own action does, and its progress counts there. The original deals the board of a day when its owner opens the page. Until then progress goes to the board before it, which then expires. Here reading a page writes nothing, so the game cannot know whether the defender has seen the new board.
 - An attack changes the defender's campaign. A form that the defender opened before it is refused as stale and changes nothing. If the defender's campaign would still exceed its limit after giving up its empty sites, refuse the attack with `TARGET_SAVE_FULL` and charge nothing. Keeping space free for this is left to a later version.
-- The letter after a spar obeys the limit of 100 received letters at once. The last spar replay stays until it is dismissed or replaced.
+- The letter after a spar obeys the limit of 100 received letters at once. The last spar replay stays until it is dismissed or replaced. The Arena remembers the last system letter number even after dismissal. An older Arena with a spar requires at least the mailbox’s system marker. A pending spar accepts the mailbox immediately before or after delivery.
 
 ## Shared decision and recovery
 
@@ -80,14 +80,14 @@ Only an accepted friend can open a profile. A member who does not exist, is no f
 
 The Arena is released together with the [rooms of encounter sites](../siteplay/CONTRACT.md).
 
-- **Locks.** A member in the middle of a room can neither challenge nor scout, and hears that before any other reason. The lock of a guild's expedition comes second. Nobody can be on one yet, so its place in the rules is ready and empty. A friendly fight asks for neither. The Arena is open only in towns and sites lie outside them, so today the first lock decides which reason is shown and not whether the challenge is refused.
+- **Locks.** A member in the middle of a room can neither challenge nor scout, and hears that before any other reason. The lock of a guild's expedition comes second. A friendly fight asks for neither. The Arena is open only in towns and sites lie outside them, so today the first lock decides which reason is shown and not whether the challenge is refused.
 - **An attack during a room.** Nothing protects a member in the middle of a room. The attack counts and wears equipment as always, and leaves the room with its rounds and potions as it was. A form for the next round that was opened before the attack is out of date. A campaign that needs space for the Arena may give up empty sites, but never the site of a room in progress.
 - **Rankings.** The four boards of the [original](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/leaderboardService.ts) join [Rankings](../standings/CONTRACT.md): PvP Rating, PvP Wins, Best Rating and Win Streak, which is the current streak. They come from the shared Arena record and list every member from level 10, as the ladder does. Order, visibility and windows are those of the other boards.
 - **Shared files.** Every write of a file that the group shares names all other shared files, and is refused when one of them is no longer the file that this process read. A start counts the unfinished decisions of all of them and refuses more than one.
 
 ## Outside this increment
 
-Administrator accounts, computer opponents, push messages, request limits, seasons, weekly crowns, guild contracts and guild bonuses stay out. Discord duels are not part of the game. They use the same fighters and engine with two ghosts and change no rating. A solo game has no Arena. Expeditions supply their refusal when that area exists.
+Administrator accounts, computer opponents, push messages, request limits and guild bonuses stay out. The contracts of the [guilds](../guilds/CONTRACT.md) and the [seasons](../seasons/CONTRACT.md) say what an Arena fight means for guild contracts, weekly crowns and seasons. Discord duels are not part of the game. They use the same fighters and engine with two ghosts and change no rating. A solo game has no Arena.
 
 ## Evidence
 

@@ -7,6 +7,7 @@ from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
 from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.guildworks.specs as G
 
 abbrev pub both : Bool → Bool → Bool
 both a b = cond a b false
@@ -95,5 +96,5 @@ needed missing percent rate = cond (ltb 0 missing)
     (float_as_unsigned 32 (to_whole toward_positive binary64
         (div binary64 (mul binary64 (fp missing) (div binary64 (fp percent) (fp 100))) rate))) 0
 
-abbrev pub offer : ℕ → ℕ → ℕ
-offer turns available = min (max 10 (10 * ((turns + 9) / 10))) available
+abbrev pub offer : ℕ → ℕ → ℕ → ℕ
+offer effective rate available = min (max 10 (10 * ((G.raised effective rate + 9) / 10))) available

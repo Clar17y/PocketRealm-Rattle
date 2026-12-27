@@ -1,0 +1,191 @@
+//! Stateless decimal TSV around the scroll kernel and the shared rules of
+//! gathering, experience and travel that its scrolls change.
+#![dialect(Rust)]
+
+use atlas::Position;
+use attributes::Stats;
+use core::num::MaybeNan;
+use field::{Node, Skill};
+use shop::{COUNT, EMPTY, ITEMS, Stock};
+use std::io::{self, BufWriter, Write};
+
+fn number(text: &str) -> Result<u32, &'static str> {
+    text.parse().map_err(|_| "INVALID_STATE")
+}
+
+fn time(text: &str) -> Result<u64, &'static str> {
+    text.parse().map_err(|_| "CLOCK_RANGE")
+}
+
+fn flag(text: &str) -> Result<bool, &'static str> {
+    match text { "0" => Ok(false), "1" => Ok(true), _ => Err("INVALID_STATE") }
+}
+
+fn list<const N: usize>(fields: &[&str]) -> Result<[u32; N], &'static str> {
+    let mut out = [0; N];
+    if fields.len() != N { return Err("INVALID_STATE"); }
+    for (slot, text) in out.iter_mut().zip(fields) { *slot = number(text)?; }
+    Ok(out)
+}
+
+fn row(values: impl IntoIterator<Item = u64>) -> String {
+    let mut out = String::from("OK");
+    for n in values { out.push('\t'); out.push_str(&n.to_string()); }
+    out
+}
+
+// id, earned, start, time of the last action, now, then purchases, purchases
+// of that week and remaining uses in catalogue order.
+fn buy(fields: &[&str]) -> Result<String, &'static str> {
+    let [id, earned, start, before, now, counts @ ..] = fields else { return Err("INVALID_STATE") };
+    if counts.len() != 3 * COUNT { return Err("INVALID_STATE"); }
+    let (earned, start, before, now) = (number(earned)?, time(start)?, time(before)?, time(now)?);
+    let mut s: Stock = EMPTY;
+    s.bought = list(&counts[..COUNT])?;
+    s.current = list(&counts[COUNT..2 * COUNT])?;
+    s.uses = list(&counts[2 * COUNT..])?;
+    let mut spent = 0u64;
+    for (i, &n) in s.bought.iter().enumerate() {
+        spent += n as u64 * tokens::product(ITEMS[i]).ok_or("INVALID_STATE")?.cost as u64;
+    }
+    s.spent = u32::try_from(spent).map_err(|_| "INVALID_STATE")?;
+    if spent > 0 { s.week = quests::week(before); }
+    if !shop::valid(&s, earned, start, before) { return Err("INVALID_STATE"); }
+    if now < before { return Err("CLOCK_RANGE"); }
+    shop::refresh(&mut s, now)?;
+    let left = shop::buy(&mut s, earned, start, now, number(id)?)?;
+    if !shop::valid(&s, earned, start, now) || left.checked_add(s.spent) != Some(earned) { return Err("INVALID_STATE"); }
+    let counts = s.bought.iter().chain(&s.current).chain(&s.uses).map(|&n| n as u64);
+    Ok(row([left as u64, s.spent as u64, s.week, shop::older(&s)].into_iter().chain(counts)))
+}
+
+// Resource, zone, stored rest of the node, when it was found, now, offered
+// turns, level, champion, seed, luck, binary64 bits of an event, percentage of
+// the scroll. Forest Edge has a kernel of its own, which also pays experience.
+fn gather(fields: &[&str], edge: bool) -> Result<String, &'static str> {
+    let [id, zone, remaining, decayed, at, now, offer, level, champion, seed, luck, event, scroll] = fields else {
+        return Err("INVALID_STATE");
+    };
+    let (id, zone, offer, level) = (number(id)?, number(zone)?, number(offer)?, number(level)?);
+    let node = Node { remaining: number(remaining)?, decayed: number(decayed)? };
+    let (at, now, champion, seed) = (time(at)?, time(now)?, flag(champion)?, number(seed)?);
+    let event = MaybeNan::new(f64::from_bits(time(event)?));
+    let (luck, scroll) = (number(luck)?, number(scroll)?);
+    if edge {
+        let mut f = field::new_field(at);
+        (f.zone, f.discovered_at, f.seed) = (zone, at, seed);
+        if level == 0 || level > 100 { return Err("INVALID_STATE"); }
+        let xp = progression::threshold(level);
+        for s in &mut f.skills { s.xp = xp; }
+        let (c, node) = field::gather_one_under(&f, now, id, node, at, offer, champion, false, luck, event, scroll)?;
+        return Ok(row([node.remaining, node.decayed, c.actions, c.spent, c.yielded, c.gems, c.actions * 5,
+            c.field.seed].map(u64::from)));
+    }
+    let y = harvest::gather_under(id, zone, node, at, now, offer, level, champion, seed, luck, event, scroll)?;
+    Ok(row([y.node.remaining, y.node.decayed, y.actions, y.spent, y.quantity, y.gems, y.raw_xp, y.seed].map(u64::from)))
+}
+
+// Category, now, experience of the skill, its window and when that began,
+// charges, character experience, free attribute points, amount.
+fn grant(fields: &[&str]) -> Result<String, &'static str> {
+    let [category, now, xp, window, reset, boost, character, points, raw] = fields else { return Err("INVALID_STATE") };
+    let (category, raw, xp, reset) = (number(category)?, number(raw)?, number(xp)?, time(reset)?);
+    if category > 3 || raw > 1_000_000 { return Err("INVALID_STATE"); }
+    let mut f = field::new_field(reset);
+    (f.character_xp, f.attributes, f.boost) = (number(character)?, number(points)?, number(boost)?);
+    let skill = Skill { xp, window: number(window)?, reset_at: reset, points: 0 };
+    let (f, s, paid, gained) = field::award(f, time(now)?, skill, field::level(xp), category, raw)?;
+    Ok(row([paid, gained, f.boost, s.xp, s.window, s.points, f.character_xp, f.attributes].map(u64::from)
+        .into_iter().chain([s.reset_at])))
+}
+
+fn position(fields: &[&str]) -> Result<Position, &'static str> {
+    let [zone, previous, home, known] = list(fields)?;
+    Ok(Position { zone, previous, home, known })
+}
+
+// Every whole grant up to the limit survives the way through a saved report.
+fn sweep(limit: u32) -> Result<String, &'static str> {
+    let mut last = None;
+    for xp in 0..=limit {
+        let paid = shop::raised(xp);
+        if paid != xp + xp / 10 || shop::unraised(paid) != Some(xp) || last.is_some_and(|n| n >= paid) {
+            return Err("NOT_INVERSE");
+        }
+        last = Some(paid);
+    }
+    Ok(row([limit as u64 + 1]))
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let fields: Vec<_> = line.split('\t').collect();
+    let (op, rest) = fields.split_first().ok_or("INVALID_STATE")?;
+    match (*op, rest) {
+        ("BUY", rest) => buy(rest),
+        ("CHARGE", [left]) => {
+            let (acts, left) = shop::charge(number(left)?);
+            Ok(row([acts as u64, left as u64]))
+        }
+        ("XP", [xp]) => {
+            let xp = number(xp)?;
+            let paid = shop::raised(xp);
+            Ok(row([paid as u64, shop::unraised(paid).ok_or("NOT_INVERSE")? as u64]))
+        }
+        ("SWEEP", [limit]) => sweep(number(limit)?),
+        ("SKIN", [defence]) => Ok(row([shop::guarded(number(defence)?) as u64])),
+        ("FACTOR", [percent]) => Ok(format!("OK\t{:016x}", shop::factor(number(percent)?).to_bits())),
+        ("LUCK", []) => Ok(row([shop::LUCK as u64])),
+        ("NODE", rest) => gather(rest, false),
+        ("EDGE", rest) => gather(rest, true),
+        ("WINDOW", [start, now]) => {
+            if progression::compute_reset(time(start)?, time(now)?) == 0 { return Err("WINDOW_NOT_EXPIRED"); }
+            Ok(row([1]))
+        }
+        ("GRANT", rest) => grant(rest),
+        ("MOVE", [target, recovering, overfull, from @ ..]) => {
+            let p = shop::teleport(position(from)?, number(target)?, flag(recovering)?, flag(overfull)?)?;
+            Ok(row([p.zone, p.previous, p.home, p.known].map(u64::from)))
+        }
+        // The next journey on foot. Fare, free way back, dangerous turns, arrival.
+        ("WALK", [target, turns, from @ ..]) => {
+            let plan = atlas::plan_moved(position(from)?, number(target)?, true, number(turns)?)?;
+            let p = plan.arrival;
+            Ok(row([plan.fare, plan.breadcrumb as u32, plan.ambush_turns, p.zone, p.previous, p.home, p.known].map(u64::from)))
+        }
+        ("TOME", kills) => {
+            let kills: [u32; 11] = list(kills)?;
+            let mut least = 1;
+            Ok(row(kills.map(|n| {
+                let more = shop::missing(n, least);
+                least = 10;
+                n as u64 + more as u64
+            })))
+        }
+        ("RESET", [free, stats @ ..]) => {
+            let [vitality, strength, dexterity, intelligence, luck, evasion] = list(stats)?;
+            let s = Stats { vitality, strength, dexterity, intelligence, luck, evasion };
+            let (s, free) = shop::refund(&s, number(free)?)?;
+            Ok(row([free, s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion].map(u64::from)))
+        }
+        ("RECIPE", [word, learned, levels @ ..]) => {
+            Ok(row([shop::lesson(&list(levels)?, time(learned)?, number(word)?)? as u64]))
+        }
+        ("ORDER", [active, order @ ..]) => {
+            let order = order.iter().map(|n| number(n)).collect::<Result<Vec<_>, _>>()?;
+            Ok(row([shop::ordered(&order, number(active)?) as u64]))
+        }
+        _ => Err("INVALID_STATE"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}
