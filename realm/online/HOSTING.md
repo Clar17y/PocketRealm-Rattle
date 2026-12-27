@@ -79,7 +79,7 @@ stops starting new transfers. Repeat the request if characters remain.
 | `WORKERS` / `PASSWORD_THREADS` | 8 / 2 | 4 workers (1 to 256) / 1 password thread (1 to 64) |
 | `PLACES` / `KEPT_STATEMENTS` | 2048 / 512 | 1024 queued actions / 0 disables statement caching |
 | `PER_ADDRESS` / `LIVE_OPENINGS` | 256 / 10 | 128 connections / 5 new live sessions per second per address |
-| `RANKING_SECONDS` | 60 | Age limit of kept ranking pages, up to 900. 0 calculates each one, as the comparison with the original needs |
+| `RANKING_SECONDS` | 60 | 300 keeps a finished ranking for five minutes, good with many characters (0 to 900). 0 calculates each one, for the comparison with the original |
 | `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | 15 / 30 | 10 minutes / 7 days |
 | `RESEND_API_KEY` | unset, no mail | Set the sending key as a runtime secret to enable Resend |
 | `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain |

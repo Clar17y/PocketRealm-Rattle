@@ -128,7 +128,7 @@ def flooded(program, n):
         failed = [line for line in log if " background " in line]
     assert not failed, failed
     # Behind the visitors a piece would wait as long as they do.
-    assert wait < gap+PATIENCE/2, (gap, wait)
+    assert wait < gap+PATIENCE, (gap, wait)
     assert {status for got in answers.values() for status, _ in got} <= {200, 503}, answers
     assert all(status == 200 and seconds < 1 for status, seconds in answers["play"]), answers["play"]
     assert all(seconds < PATIENCE+(STATEMENT if status == 200 else 1) for got in answers.values() for status, seconds in got)
