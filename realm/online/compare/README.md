@@ -13,7 +13,9 @@ in `ask-N.txt`. A combined text file may instead contain the summaries and JSON
 difference lines together. Do not include the truncated preview from a lab answer.
 A suite may occur only once per invocation. Run different schedules separately.
 
-The default list is `named.json`. Override it with `--names FILE`. Each group names a
+The default list is the one that the release accepts, [differences.json](../../../online/server/differences.json).
+Override it with `--names FILE`. Two characters tie in `seasons`, and random IDs decide who leads.
+The command accepts both orders and says when the other one came out. Each group names a
 suite and a step, gives a reason and identifies its decision or contract. Each entry
 in `fields` is one name. Its path is a JSON pointer relative to the step.
 Within one table and step, whole rows can trade positions because the database
@@ -58,7 +60,7 @@ Run `python -B realm/online/compare/order.py ORIGINAL CANDIDATE` on two website 
 Each holds the journey and group record.jsonl files and the optional knock.json requests.
 The check compares the relative order of names on the listed routes, including nested objects.
 It skips truncated 400,000-byte captures and material totals keyed by item ID.
-It fails on a reversed pair with consistent order on both sides or a missing route.
+It fails if the candidate has once reversed a pair that the original always sends in one order, or on a missing route.
 It does not check values, row order or fields absent from either side. Use replay for those.
 
 For live checks against the disposable database use `try order.py ./online`,

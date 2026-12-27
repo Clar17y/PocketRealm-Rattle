@@ -1,8 +1,10 @@
 # SQL per request
 
-The following measurements used PostgreSQL 16 and the server at `c77d22b1`.
+The following measurements used PostgreSQL 16 and the server at `6070986e`.
 The [release trials](../../../scripts/verify-server.sh) run [statements.py](statements.py)
-in a fresh disposable database. The fixed clock, recorded request IDs and restored
+in a fresh disposable database. A release needs exactly the counts of this page, because the
+[hosting guide](../HOSTING.md) builds on them. Whoever changes the statements of a request
+measures again and changes both. The fixed clock, recorded request IDs and restored
 public rows give one player the same starting conditions for each request. The defeat uses
 one HP in the recorded danger zone. The rounds add seeded bots in ID order.
 The boss survives the first round. Chat measures a send through receipt of the live message.

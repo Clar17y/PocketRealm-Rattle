@@ -1,0 +1,217 @@
+"""Kept ranking pages. They ask no statement, name nobody who asks, grow old in time and leave after payouts and season steps.
+
+With a number of characters as the second argument it measures what a page and an own place cost."""
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
+from itertools import islice
+import json
+from statistics import median
+import subprocess
+import sys
+import time
+
+from awards_scale import EXPECTED, populate
+from check import DATABASE, SECRET, Proxy, Session, player, server, sql, token, waits
+
+PATH = "/api/v1/leaderboard/"
+BOARDS = ["public-summary", "crowns", *EXPECTED, *(slug+"?period=weekly" for slug in EXPECTED)]
+SEASONS = "/api/v1/admin/seasons/"
+TOP, LOW, ADMIN = player(10), player(500), player(97)
+
+
+class Count(Proxy):
+    """Counts calculations. Without kept statements each one sends its text."""
+    boards = 0
+
+    def write(self, stream, data):
+        self.boards += data.count(b"ranked AS MATERIALIZED")
+        super().write(stream, data)
+
+
+@contextmanager
+def held(tables):
+    """Somebody else locks these tables."""
+    other = Session()
+    try:
+        other.ask(f"BEGIN; LOCK TABLE {tables} IN ACCESS EXCLUSIVE MODE;")
+        yield
+    finally:
+        other.close()
+
+
+def get(s, path, who=None, address=1):
+    status, body, seconds = s.ask("GET", PATH+path, who, headers={"x-forwarded-for": f"198.51.100.{address}"})
+    assert status == 200, (path, status, body, seconds)
+    return body
+
+
+def cost(program, n):
+    populate(n, False)
+    for name, seconds, who in ("page", 0, None), ("own place", 900, player(n//2)):
+        times = []
+        with server(program, RANKING_SECONDS=seconds) as s:
+            for i, path in enumerate(("crowns", *EXPECTED)):
+                get(s, path, address=i)
+                times.append(median(s.ask("GET", PATH+path, who, headers={"x-forwarded-for": f"198.51.100.{i}"})[2] for _ in range(3)))
+        print(n, "characters,", name, "median", round(1000*median(times), 1), "slowest", round(1000*max(times), 1),
+              "all", round(1000*sum(times), 1), "ms", flush=True)
+
+
+def level(who, value):
+    sql(f"UPDATE players SET character_level={value} WHERE id='{who}'")
+
+
+def no_statement(program):
+    count = Count()
+    with server(program, count.url, KEPT_STATEMENTS=0) as s:
+        first = {path: get(s, path) for path in BOARDS}
+        with held("players,guilds,player_crowns,player_skills"):
+            start = time.monotonic()
+            assert {path: get(s, path, address=2) for path in BOARDS} == first
+            assert get(s, "crowns?limit=2", address=3) == {**first["crowns"], "entries": first["crowns"]["entries"][:2]}
+            assert get(s, "character_level?around_me=true&seasonId=permanent", address=3) == first["character_level"]
+            seconds = time.monotonic()-start
+        # Invented seasons cost no calculation and push no page out.
+        boards = count.boards
+        with ThreadPoolExecutor(8) as pool:
+            empty = list(pool.map(lambda i: get(s, f"skill_melee?seasonId=invented-{i}", address=10+i//100), range(600)))
+        assert all((page["entries"], page["totalPlayers"]) == ([], 0) for page in empty)
+        with held("players,guilds,player_crowns,player_skills"):
+            assert {path: get(s, path, address=4) for path in BOARDS} == first
+        assert count.boards == boards, (boards, count.boards)
+    print("ok", len(BOARDS), "kept boards with locked tables in", round(seconds, 3), "s, 600 invented seasons", flush=True)
+
+
+def private(program):
+    with server(program) as s:
+        for path, own in (("character_level", {"playerId", "isAdmin"}), ("crowns", set())):
+            # The person who asks first fills the page.
+            top = get(s, path, TOP)
+            assert top["myRank"]["rank"] == 1 and own <= top["myRank"].keys(), top
+            page = get(s, path)
+            assert page == {**top, "myRank": None}, page
+            assert not any(word in json.dumps(page) for word in ("playerId", "isAdmin", TOP)), page
+            low = get(s, path, LOW)
+            assert {**low, "myRank": None} == page and low["myRank"]["rank"] > 25, low
+            near = get(s, path+"?around_me=true", LOW)
+            assert near["myRank"] == low["myRank"] and low["myRank"]["rank"] in [e["rank"] for e in near["entries"]], near
+            assert get(s, path) == page
+    print("ok public pages without the first visitor, own places from their own statement", flush=True)
+
+
+def age(program):
+    with server(program, RANKING_SECONDS=5) as s:
+        start = time.monotonic()
+        old = get(s, "character_level", TOP)
+        read = time.monotonic()
+        level(TOP, 91)
+        new = get(s, "character_level", TOP)
+        assert time.monotonic() < start+5, "too slow for this check"
+        assert new["entries"] == old["entries"] and new["myRank"]["score"] == 91, new
+        time.sleep(read+5.05-time.monotonic())
+        assert get(s, "character_level")["entries"][0]["score"] == 91
+    with server(program, RANKING_SECONDS=0) as s:
+        for value in (92, 93):
+            level(TOP, value)
+            assert get(s, "character_level")["entries"][0]["score"] == value
+    for value in ("901", "-1", "1m", ""):
+        env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0", "ONLINE_TRIAL": "1", "RANKING_SECONDS": value}
+        done = subprocess.run([program], env=env, capture_output=True, text=True, timeout=10)
+        assert done.returncode == 2 and done.stderr.strip() == "RANKING_SECONDS", (value, done)
+    print("ok pages of five seconds, no pages with 0, wrong settings refused", flush=True)
+
+
+def shared(program):
+    count = Count()
+    with server(program, count.url, KEPT_STATEMENTS=0) as s, ThreadPoolExecutor(24) as pool:
+        with held("player_crowns"):
+            herd = [pool.submit(get, s, "crowns") for _ in range(12)]
+            waits()
+            # One account can't fill the queue. Somebody else still gets in.
+            own = [pool.submit(s.ask, "GET", PATH+"crowns?around_me=true", TOP) for _ in range(10)]
+            refused = [job.result() for job in islice(as_completed(own), 6)]
+            assert all(status == 503 and seconds < 1 for status, _, seconds in refused), refused
+            other = pool.submit(get, s, "crowns?around_me=true", LOW, 2)
+        assert len({json.dumps(job.result()) for job in herd}) == 1
+        assert sorted(job.result()[0] for job in own) == [200]*4+[503]*6
+        assert other.result()["myRank"]["rank"] > 25
+        assert count.boards == 1+4+1, count.boards
+        assert get(s, "crowns", TOP)["myRank"]["rank"] == 1
+    print("ok one calculation for 12 visitors, four places in the queue for one account", flush=True)
+
+
+def seasons(program):
+    sql("""
+        INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES('short','Short','active',now()-interval '1 day',now());
+        UPDATE accounts SET role='admin' WHERE id='account-97';
+        INSERT INTO players(id,account_id,username,season_id,character_level) VALUES('late','account-98','Late','short',5);
+    """)
+    with server(program, RANKING_SECONDS=900) as s:
+        s.tokens[ADMIN] = token(ADMIN, accountId="account-97")
+
+        def pages():
+            return get(s, "character_level?seasonId=short"), get(s, "character_level")
+
+        def step(name):
+            status, body, _ = s.ask("POST", SEASONS+"short/"+name, ADMIN)
+            assert status == 200, (name, status, body)
+            return body
+
+        before = pages()
+        level("late", 6)
+        assert pages() == before and before[0]["entries"][0]["score"] == 5, before
+        # Visitors hang on another table. That is nothing to a season step.
+        with ThreadPoolExecutor(3) as pool, held("guilds"):
+            for slug in ("guild_level", "guild_renown", "guild_members"):
+                pool.submit(s.ask, "GET", PATH+slug)
+            waits()
+            start = time.monotonic()
+            step("end")
+            seconds = time.monotonic()-start
+            assert seconds < 2, seconds
+        ended = pages()
+        assert ended[0]["entries"][0]["score"] == 6 and ended[1]["lastRefreshedAt"] > before[1]["lastRefreshedAt"], ended
+        step("evaluate-rewards")
+        done = step("merge")
+        assert done["merged"] == 1, done
+        merged = pages()
+        assert merged[0]["totalPlayers"] == 0 and merged[1]["lastRefreshedAt"] > ended[1]["lastRefreshedAt"], merged
+    print("ok season end beside waiting visitors in", round(seconds, 3), "s, end and merge empty the pages", flush=True)
+
+
+def payout(program):
+    monday = int(sql("SELECT extract(epoch FROM date_trunc('week',now() AT TIME ZONE 'UTC'))::bigint*1000")[0][0])
+    sql(f"""
+        UPDATE players SET character_xp=25 WHERE id='{LOW}';
+        INSERT INTO rattle.week_jobs(monday,realm,category) VALUES({monday},'permanent','character_xp');
+        INSERT INTO rattle.week_scores VALUES({monday}-604800000,'permanent','character_xp','{LOW}',10,false);
+        CREATE FUNCTION wait_xp() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'not yet'; END $$;
+        CREATE TRIGGER wait_piece BEFORE INSERT ON rattle.week_scores FOR EACH ROW EXECUTE FUNCTION wait_xp();
+    """)
+    earned = "SELECT coalesce(sum(earned),0) FROM rattle.week_jobs"
+    with server(program, ONLINE_TRIAL=0, RANKING_SECONDS=900) as s:
+        old = get(s, "crowns")
+        assert get(s, "crowns") == old and sql(earned) == [["0"]]
+        sql("DROP TRIGGER wait_piece ON rattle.week_scores")
+        start = time.monotonic()
+        while sql(earned) == [["0"]]:
+            assert time.monotonic() < start+90, "no payout"
+            time.sleep(0.2)
+        time.sleep(0.2)
+        new = get(s, "crowns", LOW)
+        assert new["myRank"]["crowns"]["gold"] == 1 and new["lastRefreshedAt"] > old["lastRefreshedAt"], new
+        assert new["totalPlayers"] == old["totalPlayers"], (old, new)
+    print("ok a payout empties the pages", flush=True)
+
+
+if __name__ == "__main__":
+    program = sys.argv[1]
+    if len(sys.argv) > 2:
+        cost(program, int(sys.argv[2]))
+        raise SystemExit
+    level(TOP, 90)
+    # Everybody has a silver crown. One has gold.
+    sql(f"""INSERT INTO player_crowns(id,player_id,category,realm_id,rank,week_start)
+            SELECT id,id,'total_kills','permanent',CASE WHEN id='{TOP}' THEN 1 ELSE 2 END,'2026-06-01' FROM players""")
+    for part in (no_statement, private, age, shared, seasons, payout):
+        part(program)

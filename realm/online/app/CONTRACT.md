@@ -96,8 +96,10 @@ Startup checks the private schema and the generated game table descriptions befo
 The application installs absent private tables and the receipts index in one PL/pgSQL block under
 a transaction advisory lock, including weekly jobs and scores, seasonal ranks, pending loot, both fight sessions,
 attempts, cooldowns, the season merge failure queue and the roulette phase.
-The same block adds two nonunique indexes for season merges. The merge budget starts before
-the role check. A season that is ending refuses the same actions as one that has ended.
+The same block builds two nonunique indexes on game tables for season merges, each only if it is
+missing. So a start beside a running server waits for no open write, and a role that does not own
+those tables can start once their owner has built both. Without one the startup names it and stops.
+The merge budget starts before the role check. A season that is ending refuses the same actions as one that has ended.
 Existing rows survive. Incompatible columns or missing conflict keys fail the startup probes. The private tables have no references to public rows.
 The same script serves live and frozen clocks. Liveness is independent of the database.
 Readiness requires a connected worker and a recent database response. Draining takes precedence.
@@ -111,6 +113,10 @@ The probes trial also disconnects a running server and checks that it recovers.
 
 Hosted startup requires a production origin list, one trusted proxy, a signing key and a secure
 database address unless private transport is explicitly enabled. Validate before opening the database.
+With a mail key it also requires APP_URL and a nonempty EMAIL_FROM, because the original's default
+address leads nowhere on a public site. Origins must have the form that a browser sends, without capital
+letters or a default port. The door compares whole texts, so any other form would shut out the website.
+The original starts without these checks.
 See [hosting](../HOSTING.md) for the network boundary and settings. Only the disposable loopback
 fixture with an ephemeral port keeps the development defaults and original lifetime parsing.
 The comparison executable accepts the passwordless local replay database.
@@ -119,6 +125,7 @@ The comparison executable accepts the passwordless local replay database.
 
 The [account commands](../parts/entry/CONTRACT.md#email-links) `online link verify NAME` and
 `online link reset NAME` print a private link after commit. The reset command also confirms the address.
+Both check APP_URL first and change nothing without a valid one.
 
 Only the live executable accepts commands. The health command connects to the configured
 listener and checks the HTTP status of GET /health/live. The check command needs the database

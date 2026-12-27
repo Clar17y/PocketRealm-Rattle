@@ -1,9 +1,10 @@
 """Hosting checks. Only run in the closed lab, on its disposable database."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, ExitStack
+from contextlib import closing, contextmanager, ExitStack
 import http.client
 import os
 from pathlib import Path
+import secrets
 import socket
 import ssl
 import struct
@@ -11,16 +12,30 @@ import tempfile
 import time
 import subprocess
 import sys
+from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 
 import rows
-from check import DATABASE, SECRET, Proxy, Session, server, sql, waits
+from check import DATABASE, SECRET, Proxy, Session, newcomer, server, sql, waits
 
 PROGRAM = sys.argv[1]
 DB = urlsplit(DATABASE)
 assert DB.hostname == "127.0.0.1" and DB.path == "/pocketrealm_parity"
 PLAIN = urlunsplit(DB._replace(query="sslmode=disable"))
 HOSTED = dict(NODE_ENV="production", CORS_ORIGINS="https://game.invalid", TRUST_PROXY="1", ALLOW_INSECURE_DATABASE="1")
+# HOSTING.md names these rights and indexes for a server that does not own the tables of the game.
+RIGHTS = """GRANT CREATE ON DATABASE pocketrealm_parity TO guest;
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO guest;
+            GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO guest;"""
+INDEXES = {
+    "rattle_encounter_sites_source_log_id": "encounter_sites(source_log_id)",
+    "rattle_player_equipment_item_id": "player_equipment(item_id)",
+}
+
+
+def port():
+    with socket.create_server(("127.0.0.1", 0)) as reserve:
+        return reserve.getsockname()[1]
 
 
 def refused(key, **changes):
@@ -36,6 +51,7 @@ def refused(key, **changes):
     assert child.returncode == 2 and key in err and not out, (key, child.returncode)
     for value in (DB.password, SECRET, "private-marker"):
         assert value not in err
+    return err
 
 
 def settings():
@@ -60,10 +76,9 @@ def settings():
     refused("DATABASE_URL", PORT="0", ONLINE_TRIAL="0", ALLOW_INSECURE_DATABASE=None)
     refused("PORT", PORT="0", ONLINE_TRIAL="0")
     assert not failed, failed
-    with socket.create_server(("127.0.0.1", 0)) as reserve:
-        port = reserve.getsockname()[1]
-    with server(PROGRAM, PLAIN, PORT=port, ONLINE_TRIAL=0, **HOSTED) as app:
-        assert app.port == port
+    chosen = port()
+    with hosted(PORT=chosen) as app:
+        assert app.port == chosen
         # A proxy has appended the real address after any untrusted prefix.
         def request(prefix, client):
             return app.ask("GET", "/api/v1/turns", headers={"X-Forwarded-For": f"192.0.2.{prefix}, 198.51.100.{client}"})[0]
@@ -71,6 +86,35 @@ def settings():
             assert request(i, 1) == 401
         assert request(120, 1) == 429 and request(120, 2) == 401
     print("rejected unsafe settings without disclosing their values")
+
+
+def origins():
+    """The door compares whole texts, so a form that no browser sends would shut out everybody."""
+    for browser, written in [
+        ("https://game.invalid", "https://Game.invalid"), ("https://game.invalid", "HTTPS://game.invalid"),
+        ("https://game.invalid", "https://game.invalid:443"), ("http://localhost", "http://localhost:80"),
+        ("https://game.invalid:8443", "https://game.invalid:08443"),
+    ]:
+        assert f" {browser}\n" in refused("CORS_ORIGINS", CORS_ORIGINS="https://other.invalid, " + written), written
+    refused("CORS_ORIGINS", CORS_ORIGINS="http://game.invalid")
+    allowed = ("https://game.invalid:8443", "http://localhost:3002")
+    with hosted(CORS_ORIGINS=", ".join(allowed)) as app:
+        for origin in allowed:
+            assert app.ask("GET", "/health/live", headers={"Origin": origin})[0] == 200
+    print("origins only as browsers send them, public HTTP refused, a local website and another port allowed")
+
+
+def letters():
+    """Every letter leads to APP_URL. The certificate file belongs to nobody, so no letter could leave."""
+    mail = dict(RESEND_API_KEY="private-marker", SSL_CERT_FILE="/tmp/stranger.crt")
+    for address in (None, "", "https://game.invalid/", "https://game.invalid/play", " https://game.invalid",
+                    "http://game.invalid", "https://Game.invalid"):
+        assert "slash" in refused("APP_URL", **mail, APP_URL=address), address
+    for sender in ("", " "):
+        refused("EMAIL_FROM", **mail, APP_URL="https://game.invalid", EMAIL_FROM=sender)
+    with hosted(**mail, APP_URL="https://game.invalid"), hosted(APP_URL="https://game.invalid/"):
+        pass
+    print("a key for letters needs the address of the website and a sender")
 
 
 def command(mode, **env):
@@ -119,18 +163,10 @@ def preflight():
         sql("ALTER SCHEMA original_trial RENAME TO rattle;")
 
 
-def local_site():
-    with hosted(CORS_ORIGINS="http://localhost:3002,http://127.0.0.1:3002") as app:
-        assert app.ask("GET", "/health/live", headers={"Origin": "http://localhost:3002"})[0] == 200
-    refused("CORS_ORIGINS", CORS_ORIGINS="http://game.invalid")
-    print("local website allowed, public HTTP origin refused")
-
-
 def health():
     with server(PROGRAM) as app:
-        port = str(app.port)
-        assert command("health", PORT=port).returncode == 0
-    assert command("health", PORT=port).returncode != 0
+        assert command("health", PORT=str(app.port)).returncode == 0
+    assert command("health", PORT=str(app.port)).returncode != 0
     print("health command follows live listener")
 
 
@@ -188,18 +224,15 @@ def tls():
                                      query=f"sslmode=verify-full&channel_binding=require&sslrootcert={path}/issuer.crt"))
         try:
             certificate("valid")
-            with socket.create_server(("127.0.0.1", 0)) as reserve:
-                port = reserve.getsockname()[1]
-            hosted = dict(HOSTED, PORT=str(port), ALLOW_INSECURE_DATABASE="0")
-            with server(PROGRAM, url, ONLINE_TRIAL=0, **hosted) as app:
+            with hosted(url, ALLOW_INSECURE_DATABASE="0") as app:
                 assert app.ask("GET", "/health/ready")[0] == 200
                 assert sql("SELECT count(*) FROM pg_stat_ssl WHERE ssl AND version='TLSv1.3';")[0][0] != "0"
             # The lab supplies a second CA. A failure to read it would not exercise the handshake.
             stranger = url.replace(str(path / "issuer.crt"), "/tmp/stranger.crt")
-            refused("Cannot connect to DATABASE_URL", DATABASE_URL=stranger, **hosted)
+            refused("Cannot connect to DATABASE_URL", DATABASE_URL=stranger, ALLOW_INSECURE_DATABASE="0")
             for label in ("other", "expired"):
                 certificate(label)
-                refused("Cannot connect to DATABASE_URL", DATABASE_URL=url, **hosted)
+                refused("Cannot connect to DATABASE_URL", DATABASE_URL=url, ALLOW_INSECURE_DATABASE="0")
             print("TLS PostgreSQL verified with channel binding, stranger, other name and expired leaf refused")
         finally:
             sql("""ALTER SYSTEM RESET ssl;
@@ -209,9 +242,7 @@ def tls():
 
 
 def hosted(url=PLAIN, **options):
-    with socket.create_server(("127.0.0.1", 0)) as reserve:
-        port = reserve.getsockname()[1]
-    return server(PROGRAM, url, PORT=port, ONLINE_TRIAL=0, **(HOSTED | options))
+    return server(PROGRAM, url, **(dict(HOSTED, PORT=port(), ONLINE_TRIAL=0) | options))
 
 
 def season_indexes():
@@ -220,16 +251,88 @@ def season_indexes():
          (tablename='player_equipment' AND indexname='rattle_player_equipment_item_id' AND indexdef LIKE '%(item_id)'))""")
 
 
+@contextmanager
+def original():
+    """The tables as the original leaves them. The private schema of the other trials comes back at the end."""
+    sql("ALTER SCHEMA rattle RENAME TO trial_saved;"
+        + "".join(f"DROP INDEX IF EXISTS public.{name};" for name in INDEXES))
+    try:
+        yield
+    finally:
+        sql("DROP SCHEMA IF EXISTS rattle CASCADE; ALTER SCHEMA trial_saved RENAME TO rattle;")
+
+
+@contextmanager
+def guest():
+    """The address for a role with only the rights of the guide. Somebody else owns the tables of the game."""
+    password = "private-marker-" + secrets.token_hex(16)
+    sql(f"CREATE ROLE guest LOGIN PASSWORD '{password}';" + RIGHTS)
+    try:
+        with original():
+            yield urlunsplit(DB._replace(netloc=f"guest:{password}@{DB.hostname}:{DB.port}", query="sslmode=disable"))
+    finally:
+        sql("DROP OWNED BY guest; DROP ROLE guest;")
+
+
+def build(name):
+    sql(f"CREATE INDEX IF NOT EXISTS {name} ON {INDEXES[name]};")
+
+
+def prebuilt():
+    with guest() as url, tempfile.TemporaryFile() as log:
+        for name in INDEXES:
+            build(name)
+        for _ in range(2):
+            with hosted(url):
+                assert sql("SELECT DISTINCT tableowner FROM pg_tables WHERE schemaname='rattle';") == [["guest"]]
+        settings = dict(HOSTED, PORT=port(), ONLINE_TRIAL=0, log=log)
+        with newcomer(PROGRAM, "GuestPlayer", SimpleNamespace(url=url), **settings) as (app, who, _, _):
+            # Only the rounds of the wheel take a number from a sequence.
+            sql(f"UPDATE players SET gold=100 WHERE id='{who}';")
+            bet = {"betType": "red", "betValue": "red", "amount": 10}
+            status, body, _ = app.ask("POST", "/api/v1/casino/roulette/bet", who, bet)
+            assert status == 200, body
+            # Every timer of a second runs at least twice.
+            time.sleep(2.5)
+            sql("DELETE FROM roulette_bets; DELETE FROM roulette_rounds;")
+        text = os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0).decode()
+        assert " 42501 " not in text and "private-marker" not in text, text
+    print("a role that owns none of the game's tables started twice, registered a player and spun the wheel")
+
+
+def unbuilt():
+    with guest() as url:
+        missing = list(INDEXES)
+        while missing:
+            said = refused("owner", DATABASE_URL=url)
+            assert [name for name in INDEXES if name in said] == missing, said
+            assert not sql("SELECT 1 FROM pg_namespace WHERE nspname='rattle';")
+            build(missing.pop(0))
+    print("a start without an index names it and its table's owner, and leaves nothing behind")
+
+
+def beside():
+    """A start neither waits for open writes of a process that still plays nor holds up its next ones."""
+    with hosted():
+        pass
+    with closing(Session()) as writer:
+        writer.ask("""BEGIN; UPDATE encounter_sites SET name=name; UPDATE player_equipment SET slot=slot;
+                      INSERT INTO rattle.receipts DEFAULT VALUES;""")
+        start = time.monotonic()
+        with hosted() as app:
+            elapsed = time.monotonic() - start
+            assert app.ask("GET", "/health/ready")[0] == 200
+        writer.ask("ROLLBACK;")
+    print(f"started after {elapsed:.2f} s beside open writes on both indexed tables and the receipts")
+
+
 def lifecycle():
     names = rows.tables()
     count = rows.load(names)
     accounts = rows.snapshot(["accounts", "players", "turn_banks"])
-    sql("ALTER SCHEMA rattle RENAME TO trial_saved;")
-    try:
+    with original():
         # A conflict on the last table must roll back the earlier tables too.
-        sql("""DROP INDEX IF EXISTS public.rattle_encounter_sites_source_log_id;
-               DROP INDEX IF EXISTS public.rattle_player_equipment_item_id;
-               CREATE SCHEMA rattle; CREATE TYPE rattle.pending_loot AS ENUM ('occupied');""")
+        sql("CREATE SCHEMA rattle; CREATE TYPE rattle.pending_loot AS ENUM ('occupied');")
         refused("Cannot install missing private tables")
         assert not sql("SELECT tablename FROM pg_tables WHERE schemaname='rattle';")
         assert not season_indexes()
@@ -264,8 +367,6 @@ def lifecycle():
         with hosted():
             assert sql("SELECT season_id, player_id FROM rattle.merge_failures WHERE failed_at IS NOT NULL;") == [["old", "kept"]]
         print("late conflict rolled back both indexes, malformed queue refused, earlier failure kept on restart")
-    finally:
-        sql("DROP SCHEMA IF EXISTS rattle CASCADE; ALTER SCHEMA trial_saved RENAME TO rattle;")
 
 
 def batches():
@@ -367,6 +468,6 @@ def memory():
 
 
 if __name__ == "__main__":
-    for case in (settings, health, tls, memory, outage, batches, lifecycle, local_site, preflight):
+    for case in (settings, origins, letters, health, tls, memory, outage, batches, prebuilt, unbuilt, beside, lifecycle, preflight):
         if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
             case()

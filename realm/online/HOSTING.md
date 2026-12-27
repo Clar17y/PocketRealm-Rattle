@@ -1,7 +1,7 @@
 # Host PocketRealm
 
-Use **one API process per world**. It runs timers, queues, limits, presence and Socket.IO locally.
-Two processes can open the database but cannot share live messages or limits. No Redis is needed.
+Use **one API process per world**. It runs timers, queues, limits, presence and Socket.IO locally. A second
+one may only overlap for the seconds of [an update](#update-move-or-return). No Redis is needed.
 Discord, payments and push are unavailable. Verification and password resets need a mail service or a private handoff.
 
 ## Build on x86-64 Linux
@@ -13,19 +13,22 @@ Bazel alone skips that check. Stop on any failure.
 ```sh
 python3 -B realm/checks/foreign.py realm/foreign/openrattle &&
   bazel build //realm/online/app:online &&
-  cp bazel-bin/realm/online/app/online realm/online/hosting/online
+  install -m 0555 bazel-bin/realm/online/app/online realm/online/hosting/online
 ```
 
-For Docker, use BuildKit with the repository root as the context. The Dockerfile checks the same sources
-before packaging. It cannot establish which sources produced the supplied binary. Use the fresh build above.
-The final image contains the executable, public CA bundle, Apache licence and notice.
+`install` also replaces the read-only copy of an earlier build, where `cp` would fail.
+
+For Docker, use BuildKit, the default since version 23. The context is only `realm/online/hosting`, and its
+`.dockerignore` lets nothing but the binary in. The named context `realm` has the third-party code, which the
+Dockerfile checks once more before packaging. It cannot establish which sources produced the supplied binary.
+Use the fresh build above. The final image contains the executable, public CA bundle, Apache licence and notice.
 
 ```sh
-docker build -f realm/online/hosting/Dockerfile -t realm-online .
+docker build --build-context realm=realm -t realm-online realm/online/hosting
 ```
 
 Run the server commands below from `realm/online/hosting`. On Linux without Docker, install the CA bundle
-on the host. Keep the binary and secrets out of Git.
+on the host. Keep secrets out of Git. Its ignore list has the binary.
 
 ## Prepare PostgreSQL
 
@@ -72,25 +75,33 @@ stops starting new transfers. Repeat the request if characters remain.
 | `ALLOW_INSECURE_DATABASE` | 0 | 1 permits plaintext. Use only on a private network with `sslmode=disable` |
 | `JWT_SECRET` | required | Generate once with `openssl rand -hex 32`. Minimum 32 characters |
 | `NODE_ENV` | required | `production` |
-| `CORS_ORIGINS` | required, falls back to `CORS_ORIGIN` | `https://play.example.org` or comma-separated origins without paths |
+| `CORS_ORIGINS` | required, falls back to `CORS_ORIGIN` | `https://play.example.org` or comma-separated origins, each as the browser sends it: small letters, no path, no `:443` |
 | `TRUST_PROXY` | required | 1 confirms the isolation below |
 | `HOST` | 127.0.0.1 | `0.0.0.0` on Render or inside a protected container |
 | `PORT` | 4000 | 10000 or the port Render supplies |
 | `WORKERS` / `PASSWORD_THREADS` | 8 / 2 | 4 workers (1 to 256) / 1 password thread (1 to 64) |
 | `PLACES` / `KEPT_STATEMENTS` | 2048 / 512 | 1024 queued actions / 0 disables statement caching |
 | `PER_ADDRESS` / `LIVE_OPENINGS` | 256 / 10 | 128 connections / 5 new live sessions per second per address |
+| `RANKING_SECONDS` | 60 | Age limit of kept ranking pages, up to 900. 0 calculates each one, as the comparison with the original needs |
 | `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | 15 / 30 | 10 minutes / 7 days |
 | `RESEND_API_KEY` | unset, no mail | Set the sending key as a runtime secret to enable Resend |
 | `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain |
-| `APP_URL` | `http://localhost:3002` | `https://play.example.org` for links, no trailing slash |
+| `APP_URL` | required for mail and `./online link` | `https://play.example.org`, the website's origin without a slash at the end |
 | `RESEND_URL` | `https://api.resend.com/emails` | Keep this endpoint. It receives the key |
 | `SSL_CERT_FILE` | `/etc/ssl/certs/ca-certificates.crt` | `/run/mail-ca.pem` for mail only |
 
 URL-encode credentials. Omit Prisma pool options. The default CA file is `/etc/ssl/certs/ca-certificates.crt`. For a private CA
 append `&sslrootcert=/run/ca.pem`. Add `&channel_binding=require` for SCRAM channel binding.
-Keep secrets out of builds. Refresh tokens also grant access until expiry, even after rotation.
-Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program reads
+Keep secrets out of builds. Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program reads
 `REFERENCE_DEGRADED` and `REFERENCE_DRAINING` (unset by default, `1` simulates each condition).
+
+### Weaknesses kept from the original
+
+- A refresh token also works as an access token until it expires, 30 days by default. A rotation, a logout,
+  a change of the password or a password reset doesn't stop that. If one is stolen, restart with a
+  new `JWT_SECRET`. This ends all sessions of everybody at once.
+- An open reset link stays valid for up to an hour, even after a change of the address or the password.
+  A newer reset link for the same account replaces it.
 
 ## Start and connect
 
@@ -100,10 +111,12 @@ Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program
 2. Allow **only the HTTPS proxy** to reach the HTTP port. Forward upgrades and long polling.
    Replace incoming `X-Forwarded-For` with the client IP. Limits use the last address or the socket peer
    if missing or invalid. IPv6 shares a /56. Direct access would allow spoofing.
-3. Run `./online` unprivileged or run the image as one Render Web Service. Grant game table read/write
-   and permission to create the private `rattle` schema and tables. Startup installs missing private tables.
-   Season merges need permission to create two indexes on the original tables. For a large database,
-   have the table owner build them before startup. Both can stay when switching back.
+3. Run `./online` unprivileged or run the image as one Render Web Service. Its database role needs
+   `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the game tables, `USAGE` on their sequences and `CREATE` on
+   the database. It owns the private `rattle` schema, where startup installs missing tables.
+   Season merges need two indexes on the original tables. Startup builds a missing one if the role owns
+   the table. Otherwise it stops and names the index, and the owner of the tables has to run these two
+   statements first. For a large database do that in any case. Both can stay when switching back.
 
    ```sql
    CREATE INDEX IF NOT EXISTS rattle_encounter_sites_source_log_id ON encounter_sites(source_log_id);
@@ -122,12 +135,18 @@ in a private terminal after startup. Use the exact character name. Verify owners
 The reset command marks the email verified immediately. Give the link only to the owner.
 Mail delivery is best effort. SIGTERM discards queued mail. Check the dropped count on shutdown.
 
-## Move, update or return
+## Update, move or return
 
-Finish fights and collect pending loot before changing servers. Redis sessions and private tables do
-not transfer between implementations. Pause new requests at the proxy and wait for outstanding replies
-before sending SIGTERM to `online`. Its drain timeout is 20 seconds. Give it longer before a forced stop.
-Check saved state before retrying a lost reply. Wait for all writers to exit before starting a replacement.
+`online` drains for up to 20 seconds after SIGTERM. Give it longer before a forced stop.
+For an update, a host such as Render starts the new process before it stops the old one. The rows stay
+right, because every action locks what it changes. For those seconds presence, live messages and the
+limits per address are split between the two. That is no danger. To avoid it, stop the old process
+and wait for its exit before starting the new one.
+
+When you change between this server and the original, **never** let the two overlap. Finish fights and collect
+pending loot first. Redis sessions and private tables do not transfer between implementations. Pause new requests at the
+proxy, wait for outstanding replies, stop the old server and wait for its exit before starting the other.
+Check saved state before retrying a lost reply.
 
 When taking over a database, run `./online check` on a copy first. Look for bosses other than Alpha Wolf or
 Ancient Spirit, more than 64 signups in a boss round and missing or unknown expedition themes.

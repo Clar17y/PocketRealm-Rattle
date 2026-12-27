@@ -42,13 +42,14 @@ in order before the next input. Report lost streams and requests with Gone.
   41, then closes. The WebSocket close after revocation carries code 1000. The original sends no code. Pending terminal polling data expires after 20 seconds.
 
 Resource limits beyond the original are explicit. The caller bounds sessions.
-At most 256 sessions can be waiting for sign-in. Closing polling sessions keep their
-place in the hub outside this pool until the last poll or its timeout. At admission, if this pool or the entire hub
-is full, end the oldest such session among the addresses tied for the largest number
-of them. Use the address at opening through all polls and upgrades. A fully signed-in
-hub cannot be displaced. The door limits new sessions per address separately. A player has at most 8 sessions. The
-ninth ends the oldest with 41, after which the original's client does not come back
-by itself. All sessions of a player together send at most 20 events within ten
+At most 256 sessions can be without a player. One that was refused three times belongs to them until its last
+poll. Only a closing polling session that had a player keeps its place in the hub outside this pool until the
+last poll or its timeout. At admission, if this pool or the entire hub is full, end the oldest session without a
+player among the addresses tied for the largest number of them. Use the address at opening through all polls and
+upgrades. A fully signed-in hub cannot be displaced. The door limits new sessions per address separately. A player
+has at most 8 sessions. The ninth ends the oldest with 41, after which the original's client does not come back
+by itself. Together with those that wait for their last poll he has at most 16 places, and the oldest of the
+waiting ones goes first. All sessions of a player together send at most 20 events within ten
 seconds, whatever they are. The next ones get chat:error RATE_LIMITED here and the
 application never sees them. The counts of all players begin again at the same time.
 A message or batch before the sign-in has at most 20 KiB. Held tells the caller how

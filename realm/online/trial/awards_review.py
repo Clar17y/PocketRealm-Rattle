@@ -1,5 +1,6 @@
 """Temporary database checks for bounded ranking transfers and weekly recovery."""
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,18 @@ class Meter(Proxy):
             self.received += len(data)
             self.write(near, data)
         self.cut(near, far)
+
+
+def monday(start, expected):
+    """One tick with its pieces. Returns the jobs of older weeks that it closed."""
+    done = subprocess.run(["bin/awards_trial", str(start), expected], check=True, stderr=subprocess.PIPE, text=True)
+    closed = re.findall(r"^background weekly-piece/(\d+) 500 closed$", done.stderr, re.M)
+    assert len(closed) == done.stderr.count("background"), done.stderr
+    return sorted(closed, key=int)
+
+
+def open_jobs(start):
+    return [job for job, in sql(f"SELECT job FROM rattle.week_jobs WHERE monday={start} AND earned IS NULL ORDER BY job")]
 
 
 def regressions(program):
@@ -105,21 +118,36 @@ def regressions(program):
     late = fourth + 2*86400000
     subprocess.run(["bin/awards_trial", str(late), "admit"], check=True)
     assert sql(f"SELECT count(*) FROM rattle.week_jobs WHERE monday={fourth} AND earned IS NULL") == [["56"]]
-    fifth = fourth + 604_800_000
-    sql(f"UPDATE players SET character_xp=400 WHERE id='{who}'")
-    subprocess.run(["bin/awards_trial", str(fifth), "1"], check=True)
-    assert sql(f"SELECT count(*) FROM rattle.week_jobs WHERE monday={fourth} AND earned IS NOT NULL") == [["56"]]
-    assert not sql(f"SELECT 1 FROM rattle.week_jobs WHERE monday={fifth}")
-    assert sql(f"SELECT count(*) FROM player_crowns WHERE week_start='2026-06-29'") == [["2"]]
-    subprocess.run(["bin/awards_trial", str(fifth+60000), "0"], check=True)
-    assert sql(f"SELECT count(*) FROM rattle.week_jobs WHERE monday={fifth} AND earned IS NOT NULL") == [["56"]]
-    print("ok two processes, repeat tick, late admission and earlier week first")
+    print("ok two processes, repeat tick and late admission")
+
+    # The fourth week has no finished piece. The fifth Monday gives it up and starts at once.
+    fifth, sixth, seventh = (fourth+n*604_800_000 for n in (1, 2, 3))
+    messages = "SELECT count(*) FROM chat_messages WHERE message LIKE 'Weekly crowns awarded!%'"
+    crowns = "SELECT count(*) FROM player_crowns WHERE week_start='{}'"
+    unfinished = open_jobs(fourth)
+    assert monday(fifth, "0") == unfinished and open_jobs(fourth) == open_jobs(fifth) == []
+    assert sql(f"SELECT count(*) FROM rattle.week_jobs WHERE monday={fifth}") == [["56"]]
+    assert sql(crowns.format("2026-06-29")) == sql(crowns.format("2026-07-06")) == [["0"]]
+    # One piece fails for the whole sixth week and still fails on the next Monday.
+    sql("""CREATE TRIGGER fail_piece BEFORE INSERT ON rattle.week_scores FOR EACH ROW
+           WHEN (NEW.category='character_xp' AND NEW.realm='permanent') EXECUTE FUNCTION reject_one()""")
+    for week, start in ("2026-07-13", sixth), ("2026-07-20", seventh):
+        failed = open_jobs(sixth)
+        sql(f"UPDATE players SET character_xp=character_xp+100 WHERE id IN ('{who}','{player(703)}')")
+        assert monday(start, "fault") == failed, (week, failed)
+        assert sql(f"SELECT count(*) FROM rattle.week_jobs WHERE monday={start}") == [["56"]]
+        assert len(open_jobs(start)) == 1 and sql(crowns.format(week)) == [["3"]], week
+    assert len(failed) == 1 and open_jobs(sixth) == [] and sql(messages) == [["2"]]
+    sql("DROP TRIGGER fail_piece ON rattle.week_scores")
+    assert monday(seventh+60000, "1") == [] and sql(messages) == [["3"]]
+    assert sql(crowns.format("2026-07-13")) == sql(crowns.format("2026-07-20")) == [["3"]]
+    print("ok unfinished pieces of older weeks closed without crowns, message or delay for the new week")
 
     sql(f"""INSERT INTO rattle.week_scores(monday,realm,category,id,points,bot)
             SELECT {MONDAY},'retired','old',i::text,1,false FROM generate_series(1,85001) i""")
-    old = f"SELECT count(*) FROM rattle.week_scores WHERE monday<{fourth}"
+    old = f"SELECT count(*) FROM rattle.week_scores WHERE monday<{sixth}"
     for minute in (65, 66, 67):
-        subprocess.run(["bin/awards_trial", str(fifth+minute*60000), "0"], check=True)
+        assert monday(seventh+minute*60000, "0") == []
     assert sql(old) == [["0"]], sql(old)
     assert sql(f"SELECT count(DISTINCT monday) FROM rattle.week_scores") == [["2"]]
     print("ok hourly cleanup drains multiple batches without another category or plan")

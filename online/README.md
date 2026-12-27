@@ -11,9 +11,10 @@ how to check it and where it differs. The local game runs independently.
 | [Speed](reference/measurements/README.md) | One play sequence of 12 requests across 10 routes with 1, 10, 100 and 1,000 players |
 | [Schema](postgres/README.md) | Builds the 87 tables from the original's own 107 migrations |
 
-The [route inventory](reference/recordings/routes.json) excludes 32 routes: 30 for
-Discord, the callback of the payment service and an administrator's list of purchases.
-The website itself asks for eight addresses that belong to Discord, payments and push
+The [route inventory](reference/recordings/routes.json) excludes 32 of the original's
+278 routes: 30 for Discord, the callback of the payment service and an administrator's
+list of purchases. The new server does not have them and answers 404.
+The website itself asks for eight other addresses that belong to Discord, payments and push
 messages. The lab has no keys for these services, so the recordings show what the
 original answers without them. See the [observation limits](reference/README.md#observation-limits)
 for what a match means. Use only disposable test data.

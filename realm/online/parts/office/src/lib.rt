@@ -226,10 +226,10 @@ impl Act for Office {
     fn players(&self) -> &[String] { &self.players }
 
     fn shared_keys(&self) -> Vec<String> {
-        // Evaluation and merge can also freeze a legacy season. Use the same key as live and weekly rankings.
+        // Evaluation and merge can also freeze a legacy season. Share a worker with the weekly rankings, never with visitors.
         match self.action {
             Action::ChangeSeason(_, Change::End(_) | Change::Evaluate(_)) | Action::Merge(_) =>
-                vec!["awards/rankings".to_string()],
+                vec!["awards/work".to_string()],
             _ => Vec::new(),
         }
     }
@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn season_snapshots_queue_with_rankings() {
+    fn season_snapshots_queue_with_weekly_rankings() {
         let since = std::time::Instant::now();
         for action in [
             Action::ChangeSeason("s".into(), Change::End(since)),
@@ -369,7 +369,7 @@ mod tests {
             Action::Merge(merge::Portion::new("s".into(), since)),
         ] {
             let request = Office { claims: None, players: Vec::new(), request: String::new(), seed: 0, action };
-            assert_eq!(request.shared_keys(), vec!["awards/rankings".to_string()]);
+            assert_eq!(request.shared_keys(), vec!["awards/work".to_string()]);
         }
     }
 

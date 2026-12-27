@@ -224,15 +224,23 @@ class Server:
 
 
 @contextmanager
-def server(program: str, url: str = DATABASE, **settings):
+def started(program: str, url: str = DATABASE, **settings):
+    """A server that is gone afterwards, whatever becomes of the trial."""
     one = Server(program, url, **settings)
     try:
         one.ready()
         yield one
-        assert one.stop() == 0, "the server did not stop cleanly"
     finally:
         if one.process.poll() is None:
             one.process.kill()
+            one.process.wait(10)
+
+
+@contextmanager
+def server(program: str, url: str = DATABASE, **settings):
+    with started(program, url, **settings) as one:
+        yield one
+        assert one.stop() == 0, "the server did not stop cleanly"
 
 
 def ids(players):
@@ -301,6 +309,10 @@ def health(program):
         assert s.spend("nobody", 1)[1]["error"]["code"] == "NOT_FOUND"
         for bad in ({}, {"amount": 1.5}, {"amount": "1"}, {"amount": -1}, []):
             assert s.ask("POST", "/api/v1/turns/spend", player(1), bad)[1]["error"]["code"] == "VALIDATION_ERROR"
+        # The report says that this server does not have these addresses.
+        for route in json.loads((RECORDINGS / "routes.json").read_text())["excluded"]:
+            method, path = route.split(" ")
+            assert s.ask(method, path, player(1))[:2] == (404, page.replace("GET /nothing", route)), route
 
 
 def rules(program):
@@ -445,29 +457,40 @@ def gone(program):
 
 
 def outage(program):
-    """All connections end while many play. Actions that had not begun wait for the new connections."""
-    with server(program, WORKERS=4) as s, ThreadPoolExecutor(40) as pool:
-        players = [player(i) for i in range(100, 140)]
+    """All connections end five times while many play. Actions that had not begun wait for the new connections."""
+    workers, players = 4, [player(i) for i in range(100, 140)]
+    with server(program, WORKERS=workers) as s, ThreadPoolExecutor(40) as pool:
         put_many(players, 1000)
-        before, done = receipts(), []
+        before, done, ended, over = receipts(), [], [], threading.Event()
 
-        def play(i):
-            for _ in range(25):
-                done.append((i, s.spend(player(i), 1)[0]))
-        running = [pool.submit(play, i) for i in range(100, 140)]
-        killed = 0
-        for _ in range(5):
-            time.sleep(0.1)
-            killed += len(sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND backend_type = 'client backend';"))
+        def play(who):
+            n = 0
+            # They play on until the last cut, so each one meets actions in progress.
+            while n < 25 or not over.is_set():
+                status, body, _ = s.spend(who, 1)
+                done.append((who, status, None if status == 200 else body["error"]["code"]))
+                n += 1
+        running = [pool.submit(play, who) for who in players]
+        try:
+            for _ in range(5):
+                time.sleep(0.1)
+                ended.append(len(sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                                     "WHERE pid <> pg_backend_pid() AND backend_type = 'client backend';")))
+        finally:
+            over.set()
         for one in running:
             one.result()
-        good = sum(status == 200 for _, status in done)
+        assert all(ended), ended
+        failed = [answer for answer in done if answer[1] != 200]
+        # An action gives up after three attempts, and one cut ends at most one attempt of each worker.
+        assert all(answer[1:] == (503, "BUSY") for answer in failed) and len(failed) <= workers * (len(ended) // 3), failed
+        good = len(done) - len(failed)
         assert receipts() == before + good, (receipts() - before, good)
         balances = turns_many(players)
-        for i in range(100, 140):
-            mine = sum(status == 200 for who, status in done if who == i)
-            assert 1000 - mine <= balances[player(i)] <= 1000 - mine + 30, (i, mine, balances[player(i)])
-        print(f"  {killed} connections ended, {good} of {len(done)} actions saved and all counted right")
+        for who in players:
+            mine = sum(answer[:2] == (who, 200) for answer in done)
+            assert 1000 - mine <= balances[who] <= 1000 - mine + 30, (who, mine, balances[who])
+        print(f"  {sum(ended)} connections ended, {good} of {len(done)} actions saved and all counted right")
 
 
 def limits(program):
@@ -542,16 +565,20 @@ def mixed(program):
 
 def farewell(program):
     """After the signal to stop everybody who has asked still gets the answer."""
-    players = [player(i) for i in range(200, 240)]
-    put_many(players, 1000)
+    last_answers(program, 2, [player(i) for i in range(200, 240)], 10)
+    # Most workers have nothing to do, and one action waits for another one of the same player.
+    last_answers(program, 4, [player(200)] * 2, 5)
+    last_words(program)
+
+
+def last_answers(program, workers, asking, seconds):
+    put_many(set(asking), 1000)
     before = receipts()
-    s = Server(program, WORKERS=2)
-    s.ready()
-    holder = Session()
-    holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id = '{player(200)}' FOR NO KEY UPDATE;")
-    with ThreadPoolExecutor(40) as pool:
-        asked = [pool.submit(s.spend, player(i), 1) for i in range(200, 240)]
+    with server(program, WORKERS=workers) as s, ThreadPoolExecutor(40) as pool, closing(Session()) as holder:
+        holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id = '{asking[0]}' FOR NO KEY UPDATE;")
+        asked = [pool.submit(s.spend, who, 1) for who in asking]
         waits()
+        time.sleep(0.2)
         s.process.send_signal(signal.SIGTERM)
         time.sleep(0.3)
         try:
@@ -560,49 +587,37 @@ def farewell(program):
         except ConnectionRefusedError:
             pass
         holder.ask("COMMIT;")
-        assert [one.result()[0] for one in asked] == [200] * 40
-    assert s.process.wait(10) == 0 and receipts() == before + 40
-    # Most workers have nothing to do, and one action waits for another one of the same player.
-    s = Server(program, WORKERS=4)
-    s.ready()
-    holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id = '{player(200)}' FOR NO KEY UPDATE;")
-    with ThreadPoolExecutor(2) as pool:
-        asked = [pool.submit(s.spend, player(200), 1) for _ in range(2)]
-        waits()
-        time.sleep(0.2)
-        s.process.send_signal(signal.SIGTERM)
-        time.sleep(0.3)
-        holder.ask("COMMIT;")
-        assert [one.result()[0] for one in asked] == [200] * 2
-    assert s.process.wait(5) == 0 and receipts() == before + 42
-    # Whoever listens hears at once that it ends. A request between its checks is still answered.
+        assert [one.result()[0] for one in asked] == [200] * len(asking)
+        assert s.process.wait(seconds) == 0 and receipts() == before + len(asking)
+
+
+def last_words(program):
+    """Whoever listens hears at once that it ends. A request between its checks is still answered."""
     who = player(240)
     sql("""INSERT INTO seasons(id, name, status, starts_at, ends_at)
            VALUES ('trial', 'Trial', 'active', TIMESTAMP '2026-05-01', TIMESTAMP '2027-06-01');""")
     try:
-        s = Server(program, WORKERS=4)
-        s.ready()
-        sid = signed_in(s, who, accountId="account-240", seasonId="trial")
-        while "presence" not in polling(s, sid):
-            pass
-        holder.ask("BEGIN; LOCK TABLE seasons IN ACCESS EXCLUSIVE MODE;")
-        with ThreadPoolExecutor(2) as pool, socket.create_connection(("127.0.0.1", s.port), 5) as stream:
-            stream.sendall(b"GET /socket.io/?EIO=4&transport=websocket HTTP/1.1\r\nHost: trial\r\nConnection: Upgrade\r\n"
-                           b"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
-            assert stream.recv(4096).startswith(b"HTTP/1.1 101")
-            listens = pool.submit(polling, s, sid)
-            asks = pool.submit(s.ask, "POST", "/api/v1/casino/exchange", who, {})
-            waits()
-            s.process.send_signal(signal.SIGTERM)
-            assert listens.result(2) == "1"
-            # The last frame says that the server goes away.
-            with stream.makefile("rb") as incoming:
-                assert incoming.read().endswith(b"\x88\x02\x03\xe9")
-            holder.ask("COMMIT;")
-            assert asks.result()[1]["error"]["code"] == "VALIDATION_ERROR"
-        assert s.process.wait(5) == 0
+        with server(program, WORKERS=4) as s, ThreadPoolExecutor(2) as pool, closing(Session()) as holder:
+            sid = signed_in(s, who, accountId="account-240", seasonId="trial")
+            while "presence" not in polling(s, sid):
+                pass
+            holder.ask("BEGIN; LOCK TABLE seasons IN ACCESS EXCLUSIVE MODE;")
+            with socket.create_connection(("127.0.0.1", s.port), 5) as stream:
+                stream.sendall(b"GET /socket.io/?EIO=4&transport=websocket HTTP/1.1\r\nHost: trial\r\nConnection: Upgrade\r\n"
+                               b"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+                assert stream.recv(4096).startswith(b"HTTP/1.1 101")
+                listens = pool.submit(polling, s, sid)
+                asks = pool.submit(s.ask, "POST", "/api/v1/casino/exchange", who, {})
+                waits()
+                s.process.send_signal(signal.SIGTERM)
+                assert listens.result(2) == "1"
+                # The last frame says that the server goes away.
+                with stream.makefile("rb") as incoming:
+                    assert incoming.read().endswith(b"\x88\x02\x03\xe9")
+                holder.ask("COMMIT;")
+                assert asks.result()[1]["error"]["code"] == "VALIDATION_ERROR"
+            assert s.process.wait(5) == 0
     finally:
-        holder.close()
         sql("DELETE FROM seasons WHERE id = 'trial';")
 
 
@@ -611,32 +626,27 @@ def crash(program):
     players = [player(i) for i in range(300, 340)]
     put_many(players, 1000)
     before, told = receipts(), []
-    s = Server(program, WORKERS=4)
-    s.ready()
-
-    def play(i):
-        try:
-            while s.spend(player(i), 1)[0] == 200:
-                told.append(i)
-        except (OSError, http.client.HTTPException):
-            pass
-    with ThreadPoolExecutor(40) as pool:
-        running = [pool.submit(play, i) for i in range(300, 340)]
+    with ThreadPoolExecutor(40) as pool, started(program, WORKERS=4) as s:
+        def play(who):
+            try:
+                while s.spend(who, 1)[0] == 200:
+                    told.append(who)
+            except (OSError, http.client.HTTPException):
+                pass
+        running = [pool.submit(play, who) for who in players]
         time.sleep(1)
         s.process.kill()
-        s.process.wait()
         for one in running:
             one.result()
-    while int(sql("SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND backend_type = 'client backend';")[0][0]):
-        time.sleep(0.02)
+    soon("SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND backend_type = 'client backend';", [["0"]])
     saved = receipts() - before
     # Each player can have had one action whose answer never came. A worker doesn't wait until an answer is written.
-    assert len(told) <= saved <= len(told) + 40, (len(told), saved)
+    assert told and len(told) <= saved <= len(told) + 40, (len(told), saved)
     spent = sum(1000 - value for value in turns_many(players).values())
     # Everybody gets about a turn for each second.
     assert saved - 40 * 4 <= spent <= saved, (saved, spent)
     with server(program) as again:
-        assert again.spend(player(300), 1)[0] == 200
+        assert again.spend(players[0], 1)[0] == 200
     print(f"  killed in the middle: {len(told)} answers, {saved} actions saved")
 
 
@@ -867,7 +877,10 @@ def traces(program):
                 assert len(found) == 1 and found[0].startswith("background visit 500 INTERNAL_ERROR 42703 UPDATE players SET last_active_at"), found
             finally:
                 sql("ALTER TABLE players RENAME COLUMN trial_gone TO last_active_at;")
+            # The failed visit has given its minute back, so the next request writes the time.
+            sql(f"UPDATE players SET last_active_at = NULL WHERE id = '{who}';")
             assert ask(numbers[1]) == 200
+            soon(f"SELECT last_active_at IS NOT NULL FROM players WHERE id = '{who}';", [["t"]])
             sql("ALTER TABLE turn_banks RENAME COLUMN regen_progress TO trial_gone;")
             try:
                 assert ask(numbers[2]) == 500
@@ -889,10 +902,11 @@ def traces(program):
 def soon(question, rows):
     """Work behind the answer is done within two seconds."""
     for _ in range(200):
-        if sql(question) == rows:
+        found = sql(question)
+        if found == rows:
             return
         time.sleep(0.01)
-    assert sql(question) == rows
+    raise AssertionError(found)
 
 
 def warm_visit(s, *players, fixed=True):
@@ -1496,13 +1510,12 @@ TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, ci
 def run_tests(tests):
     program, *names = sys.argv[1:]
     aliases = isinstance(tests, dict)
-    if aliases:
-        selected = names or tests
-    else:
+    if not aliases:
         tests = {test.__name__: test for test in tests}
-        selected = [name for name in tests if not names or name in names]
+    if unknown := [name for name in names if name not in tests]:
+        raise SystemExit("Unknown trials: " + ", ".join(unknown))
     failed = []
-    for name in selected:
+    for name in names or tests:
         if aliases:
             print(f"trial {name}", flush=True)
         start = time.monotonic()

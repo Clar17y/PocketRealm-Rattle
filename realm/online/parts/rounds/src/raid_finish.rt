@@ -1,5 +1,5 @@
 //! Recruitment deadline, room rewards, rest, retry, and terminal cooldowns.
-use crate::{expedition, layout};
+use crate::{expedition, layout, orders};
 use json::{object, Json};
 use onlineparts::encode;
 use onlineworks::{Done, Fault, Tx, Work};
@@ -31,7 +31,8 @@ pub fn window(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<()> {
     onlinetax::add_log(tx, &e.guild_id, "expedition_failed",
         &format!("Tier {} expedition failed - not enough participants ({}/5)", e.tier, party.len()),
         Some(&object! { "expeditionId": e.id.as_str() }))?;
-    remove_bots(tx, party)
+    remove_bots(tx, party)?;
+    orders::step(tx, orders::run(&e.id))
 }
 
 fn archive(tx: &mut Tx<'_>, e: &Run, party: &[Member], won: bool) -> Work<String> {

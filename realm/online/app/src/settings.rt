@@ -14,6 +14,7 @@ pub struct Config {
     pub kept: usize,
     pub each: usize,
     pub hashes: usize,
+    pub rankings: usize,
     pub ttl: onlineentry::Lifetimes,
     pub trial: bool,
 }
@@ -22,6 +23,7 @@ const KEYS: &[&str] = &[
     "RESEND_API_KEY", "EMAIL_FROM", "APP_URL", "RESEND_URL", "SSL_CERT_FILE",
     "HOST", "PORT", "NODE_ENV", "TRUST_PROXY", "CORS_ORIGINS", "CORS_ORIGIN", "DATABASE_URL", "ALLOW_INSECURE_DATABASE",
     "JWT_SECRET", "WORKERS", "PASSWORD_THREADS", "PER_ADDRESS", "PLACES", "LIVE_OPENINGS", "KEPT_STATEMENTS",
+    "RANKING_SECONDS",
     "ACCESS_TOKEN_TTL_MINUTES", "REFRESH_TOKEN_TTL_DAYS", "ONLINE_TRIAL", "REFERENCE_DEGRADED", "REFERENCE_DRAINING",
 ];
 
@@ -63,17 +65,34 @@ pub fn number(key: &'static str, default: &str, low: usize, high: usize) -> Resu
     text.parse().ok().filter(|n| (low..=high).contains(n)).ok_or(key)
 }
 
-fn origin(text: &str) -> bool {
-    let text = text.trim();
-    let https = text.starts_with("https://");
-    let Some(host) = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://")) else { return false };
-    let host = match host.split_once(':') {
-        Some((host, port)) if port.parse::<u16>().is_ok_and(|p| p > 0) => host,
-        _ => host,
+/// The form in which a browser sends this origin. None stands for anything but HTTPS or a local page.
+fn sent(text: &str) -> Option<String> {
+    let text = text.to_ascii_lowercase();
+    let (scheme, rest) = text.split_once("://")?;
+    let usual = match scheme { "https" => 443, "http" => 80, _ => return None };
+    let (host, port) = match rest.split_once(':') {
+        Some((host, port)) => (host, port.parse::<u16>().ok().filter(|p| *p > 0)?),
+        None => (rest, usual),
     };
-    if !https && !matches!(host, "127.0.0.1" | "localhost") { return false; }
-    host.split('.').all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-') &&
-        label.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+    if usual == 80 && !matches!(host, "127.0.0.1" | "localhost") { return None; }
+    let valid = host.split('.').all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-') &&
+        label.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'));
+    valid.then(|| if port == usual { format!("{scheme}://{host}") } else { format!("{scheme}://{host}:{port}") })
+}
+
+/// The door compares whole texts. An origin that no browser sends would shut out the website.
+fn origin(text: &str, problem: &'static str) -> Result<(), &'static str> {
+    let form = sent(text).ok_or(problem)?;
+    if form == text { return Ok(()); }
+    super::say(&format!("A browser writes this origin as {form}"));
+    Err(problem)
+}
+
+/// Every letter and every manual link leads to this address. The original falls back to its local website.
+pub fn website() -> Result<String, &'static str> {
+    let text = read("APP_URL", "")?;
+    origin(&text, "APP_URL needs the origin of the website, such as https://play.example.org without a slash at the end.")?;
+    Ok(text)
 }
 
 pub fn database(only: Option<&str>, serving: bool) -> Result<Address, &'static str> {
@@ -126,7 +145,13 @@ pub fn load(only: Option<&str>) -> Result<Config, &'static str> {
         if read("NODE_ENV", "")? != "production" { return Err("Set NODE_ENV to production."); }
         if read("TRUST_PROXY", "")? != "1" { return Err("TRUST_PROXY=1 requires an isolated listener behind one trusted proxy."); }
         let cors = read("CORS_ORIGINS", &read("CORS_ORIGIN", "")?)?;
-        if !cors.split(',').all(origin) { return Err("CORS_ORIGINS needs HTTPS origins or local loopback origins."); }
+        for text in cors.split(',') {
+            origin(text.trim(), "CORS_ORIGINS needs HTTPS origins or local loopback origins, as a browser sends them.")?;
+        }
+        if !read("RESEND_API_KEY", "")?.is_empty() {
+            website()?;
+            if read("EMAIL_FROM", onlinemail::FROM)?.trim().is_empty() { return Err("EMAIL_FROM needs the sender of the letters."); }
+        }
         number("ACCESS_TOKEN_TTL_MINUTES", "15", 1, 143_999_999_999)?;
         number("REFRESH_TOKEN_TTL_DAYS", "30", 1, 99_999_999)?;
     }
@@ -138,6 +163,7 @@ pub fn load(only: Option<&str>) -> Result<Config, &'static str> {
         each: number("PER_ADDRESS", "256", 1, usize::MAX)?,
         places: number("PLACES", "2048", 1, usize::MAX)?,
         kept: number("KEPT_STATEMENTS", "512", 0, usize::MAX)?,
+        rankings: number("RANKING_SECONDS", "60", 0, 900)?,
         ttl: onlineentry::Lifetimes::new(&minutes, &days),
     })
 }

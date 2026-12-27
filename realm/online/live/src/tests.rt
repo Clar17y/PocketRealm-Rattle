@@ -205,6 +205,38 @@ fn a_full_hub_keeps_the_last_poll_after_revocation()
 }
 
 #[test]
+fn refused_sessions_make_room()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(3, b"test".to_vec());
+    for ticket in 1..4 {
+        hub.step(now(0), open(ticket, false));
+        hub.step(now(0), Input::Post(ticket + 10, format!("s{ticket}"), b"40\x1e40\x1e40".to_vec()));
+    }
+    assert_eq!(hub.count(), 3);
+    assert!(hub.step(now(1), open(4, true)).iter().any(|e| matches!(e, Effect::Accept(4))));
+    assert_eq!(hub.count(), 3);
+    // Whoever still has his place hears why he was refused.
+    let end = hub.step(now(2), Input::Poll(20, "s3".into()));
+    assert!(reply(&end, 20, 200).ends_with("Missing auth token\"}\x1e1"));
+}
+
+#[test]
+fn one_player_waits_for_few_last_polls()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(40, b"test".to_vec());
+    for ticket in 1..21 {
+        hub.step(now(0), open(ticket, false));
+        hub.step(now(0), Input::Post(ticket + 100, format!("s{ticket}"), auth("p", 900).into_bytes()));
+    }
+    assert_eq!(hub.count(), 2 * DEVICES);
+    let last = hub.step(now(1), Input::Poll(200, "s5".into()));
+    assert_eq!(reply(&last, 200, 200), "40{\"sid\":\"n5\"}\x1e41\x1e1");
+    assert!(reply(&hub.step(now(1), Input::Poll(201, "s4".into())), 201, 400).contains("Session ID unknown"));
+}
+
+#[test]
 fn rooms_and_stale_answers()
     panics_only_if { ⊤ }
 {

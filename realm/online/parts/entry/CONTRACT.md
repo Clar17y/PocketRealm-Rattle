@@ -59,8 +59,11 @@ The entry trial cuts the registration connection on either side of COMMIT and ra
 processes with one reset link. It checks the winning password and the winning process's sockets.
 The proof clauses cover the defaults. Settings, database behavior and HTTP parity are trial claims.
 
-For compatibility the signed tokens have no type check on the access path. A refresh token
-can authorize requests until its signed expiry, even after rotation. This is a risk for public deployment.
+As in the original, the access path checks the signature and the expiry of a token but not its kind. So
+a refresh token also authorizes requests until its signed expiry, 30 days by default, even after a
+rotation, a logout, a change of the password or a password reset. This is a risk for public deployment.
+It stays because both versions have to give the same answers. The way out is a new JWT_SECRET, which
+ends all sessions of everybody at once. The mail trial shows each of these cases.
 
 ## Outside services without keys
 
@@ -78,13 +81,16 @@ Each replaces its predecessor and lasts an hour. The database stores only the SH
 the 32 random bytes encoded as hexadecimal text. The [sender](../../mail/CONTRACT.md) receives
 the matching plaintext only once the transaction is known to have committed.
 
+A change of the address or of the password leaves an open reset link valid until it expires. This
+weakness of the original stays for the comparison. A newer reset link for the account replaces the old one.
+
 Without a key, registration and changing the address still work. The named difference is that
 POST /auth/resend-verification and POST /auth/forgot-password return 503 EMAIL_NOT_CONFIGURED,
 "This server sends no mail.", after guards and validation but before any account lookup or visit.
 The answer cannot reveal whether an address exists or is verified.
 
 On the host, run `online link verify NAME` or `online link reset NAME` with the same DATABASE_URL,
-database TLS settings and APP_URL as the server. These commands need the private receipt table
-installed at server startup. A successful command prints the link once. Treat it as a secret.
+database TLS settings and APP_URL as the server. Without a valid APP_URL they change nothing. These
+commands need the private receipt table installed at server startup. A successful command prints the link once. Treat it as a secret.
 Reset confirms the address in that transaction without granting a trial. A missing player, a bot,
 a name shared by different accounts or a database failure gives one diagnostic and exit status 1.

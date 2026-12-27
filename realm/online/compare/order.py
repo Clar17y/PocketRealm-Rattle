@@ -58,19 +58,20 @@ def shapes(root):
     return orders
 
 
+def reversed_paths(expected, actual):
+    """Where the candidate has ever turned two names round that the original always sends in one order."""
+    # Optional fields and random drops vary. Compare the relative order of co-occurring names.
+    return {key for key in expected.keys() & actual.keys()
+            if any((b, a) in actual[key] and (b, a) not in expected[key] for a, b in expected[key])}
+
+
 def main(original, candidate):
     expected, actual = shapes(original), shapes(candidate)
     common = expected.keys() & actual.keys()
     missing = ROUTES.keys() - {route for route, path in common if not path}
     for route in sorted(missing):
         print("no matching response", *route)
-    failures = set()
-    for key in common:
-        route, path = key
-        # Optional fields and random drops vary. Compare the relative order of co-occurring names.
-        if any((b, a) in actual[key] and (a, b) not in actual[key] and (b, a) not in expected[key]
-               for a, b in expected[key]):
-            failures.add((route, path))
+    failures = reversed_paths(expected, actual)
     for route, path in sorted(failures):
         print("order", *route, path or ".")
     print(len(common), "matched shapes,", len(failures), "different paths,", len(missing), "missing routes")

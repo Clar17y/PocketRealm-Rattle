@@ -1,8 +1,12 @@
 """Run with python -B -m unittest discover -s realm/online/compare."""
+from contextlib import redirect_stderr
+import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import named
 
@@ -169,3 +173,39 @@ class StrictNames(unittest.TestCase):
         for lines in [[], ["guild 4 steps, 1 differences in 1 cases"], ["guild stopped at setup"]]:
             with self.assertRaises(ValueError):
                 named.check(lines, [])
+
+
+class ReleaseList(unittest.TestCase):
+    """This command and the release accept the same differences."""
+
+    def run_command(self, rows):
+        steps = len({row["case"] for row in rows})
+        with tempfile.TemporaryDirectory() as root:
+            log = Path(root) / "log.txt"
+            log.write_text("\n".join([f"seasons 39 steps, {len(rows)} differences in {steps} cases", *map(json.dumps, rows)]),
+                           encoding="utf-8")
+            with patch.object(sys, "argv", ["named.py", str(log)]), redirect_stderr(io.StringIO()) as said:
+                return named.main(), said.getvalue().splitlines()
+
+    def test_there_is_one_list(self):
+        folder = Path(named.__file__).resolve().parent
+        self.assertEqual(named.DEFAULT, folder.parents[2] / "online/server/differences.json")
+        self.assertEqual(list(folder.glob("*.json")), [])
+
+    def test_either_character_can_win_the_season_tie(self):
+        groups = named.decode(named.DEFAULT.read_text(encoding="utf-8"))
+        rows = [dict(field, suite="seasons", case=group["step"], path=f"/{group['step']}{field['path']}")
+                for group in groups if group["suite"] == "seasons" for field in group["fields"]]
+        self.assertEqual(self.run_command(rows), (0, []))
+        for row in rows:
+            row["actual"] = 3 - row["actual"]
+        note = "The tie in seasons came out in the other order."
+        self.assertEqual(self.run_command(rows), (0, [note]))
+        # One category in the listed order is one wrong field, not a reason to report all the others.
+        rows[0]["actual"] = 3 - rows[0]["actual"]
+        where = f"{rows[0]['suite']}{rows[0]['path']}"
+        self.assertEqual(self.run_command(rows), (1, [note, f"unnamed {where}", f"unused {where}"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

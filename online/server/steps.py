@@ -131,7 +131,7 @@ def catalogue(groups):
 
 
 def expected():
-    groups = read(HERE / "differences.json")
+    groups = read(named.DEFAULT)
     named.names(groups)
     if len({(g["suite"], g["step"]) for g in groups}) != len(groups):
         raise ValueError("duplicate step")
@@ -140,6 +140,19 @@ def expected():
         if not (REALM / "online" / contract).is_file():
             raise ValueError(f"missing contract {contract}")
     return groups
+
+
+def statement_counts(text):
+    """The table of a trial or a document: for each request its statements, those after the lock, and the rows read."""
+    rows = re.findall(r"^\| (.+?) \| (\d+) \| (\d+) \| (\d+) \|$", text, re.M)
+    if len({label for label, *_ in rows}) != len(rows):
+        raise ValueError("repeated statement count")
+    return {label: list(map(int, values)) for label, *values in rows}
+
+
+def stated():
+    """The counts that the hosting guide builds on."""
+    return statement_counts((REALM / "online/trial/STATEMENTS.md").read_text(encoding="utf8"))
 
 
 def assignment(script, name):
