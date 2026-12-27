@@ -6,8 +6,9 @@ Discord, payments and push are unavailable. Verification and password resets nee
 
 ## Build on x86-64 Linux
 
-Use Bazel 9.3.1 and Rattle `3237c149` bootstrapped in `deps/rattle`. From the repository root in
-the isolated build environment, check the [third-party code](../foreign/openrattle/README.md) before compiling.
+You need Bazel 9.3.1 and Rattle `3237c149` bootstrapped in `deps/rattle`. [Steps 1 and 2 of the README](../../README.md#reproduce-from-source)
+prepare both. The compiler needs several hours once and about 32 GiB of memory. Build on a machine without your keys and
+passwords. From the repository root, check the [third-party code](../foreign/openrattle/README.md) before compiling.
 Bazel alone skips that check. Stop on any failure.
 
 ```sh
@@ -18,17 +19,19 @@ python3 -B realm/checks/foreign.py realm/foreign/openrattle &&
 
 `install` also replaces the read-only copy of an earlier build, where `cp` would fail.
 
-For Docker, use BuildKit, the default since version 23. The context is only `realm/online/hosting`, and its
-`.dockerignore` lets nothing but the binary in. The named context `realm` has the third-party code, which the
-Dockerfile checks once more before packaging. It cannot establish which sources produced the supplied binary.
-Use the fresh build above. The final image contains the executable, public CA bundle, Apache licence and notice.
+For Docker, put the CA bundle of the build machine beside the program. Debian and Ubuntu have it in the package
+`ca-certificates`. Use BuildKit, the default since version 23.
 
 ```sh
+install -m 0644 /etc/ssl/certs/ca-certificates.crt realm/online/hosting/ca-certificates.crt
 docker build --build-context realm=realm -t realm-online realm/online/hosting
 ```
 
-Run the server commands below from `realm/online/hosting`. On Linux without Docker, install the CA bundle
-on the host. Keep secrets out of Git. Its ignore list has the binary.
+The image starts empty and the build downloads nothing. It contains the executable, the public CA bundle, the Apache
+licence and the notice. The context is only `realm/online/hosting`, and its `.dockerignore` lets nothing but the program
+and the CA bundle in. The named context `realm` has the licence and the notice. The build of the image cannot establish
+which sources produced the program, so use the fresh build above. Git ignores both files. For each update repeat all commands,
+because the CA bundle gets old too.
 
 ## Prepare PostgreSQL
 
