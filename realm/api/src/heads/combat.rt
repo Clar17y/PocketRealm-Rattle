@@ -1,0 +1,60 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn get_logs(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let page = super::page(&mut query);
+    let page_size = super::page_size(&mut query);
+    let outcome = query.at("outcome").given().map(|it| it.one_of(&["victory", "defeat", "fled"]));
+    let source = query.at("source").given()
+        .map(|it| it.one_of(&["zone_combat", "encounter_site", "encounter_site_room", "exploration_ambush", "travel_ambush"]));
+    let zone_id = query.at("zoneId").given().map(|it| it.text().uuid().get());
+    let mob_template_id = query.at("mobTemplateId").given().map(|it| it.text().uuid().get());
+    let sort = query.at("sort").given().map(|it| it.one_of(&["recent", "xp"])).unwrap_or(String::from("recent"));
+    let search = query.at("search").given().map(|it| it.text().trim().least(1).most(64).get());
+    query.end()?;
+    Ok(Input::Logs { page, page_size, outcome, source, zone_id, mob_template_id, sort, search })
+}
+
+pub fn get_sites(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let zone_id = query.at("zoneId").given().map(|it| it.text().uuid().get());
+    let mob_family_id = query.at("mobFamilyId").given().map(|it| it.text().uuid().get());
+    let sort = query.at("sort").given().map(|it| it.one_of(&["recent", "danger"])).unwrap_or(String::from("danger"));
+    let page = super::page(&mut query);
+    let page_size = super::page_size(&mut query);
+    query.end().map_err(|_| crate::refusal(400, "INVALID_QUERY", "Invalid encounter site query parameters"))?;
+    Ok(Input::Sites { zone_id, mob_family_id, sort, page, page_size })
+}
+
+pub fn post_sites_abandon(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let zone_id = body.at("zoneId").given().map(|it| it.text().uuid().get());
+    body.end()?;
+    Ok(Input::Abandon { zone_id })
+}
+
+pub fn site(call: &Call) -> Checked {
+    let id = site_id(call)?;
+    Ok(Input::Id { id })
+}
+
+pub fn post_sites_id_round(call: &Call) -> Checked {
+    let id = site_id(call)?;
+    let mut body = Fields::new(&call.body);
+    let action = body.at("action").given().map(|it| it.one_of(&["template"]));
+    let target_mob_slot = body.at("targetMobSlot").given().map(|it| it.whole().get());
+    body.end()?;
+    Ok(Input::SiteRound { id, action, target_mob_slot })
+}
+
+// The site routes parse a string directly. Its error path is empty.
+fn site_id(call: &Call) -> Result<String, crate::Refusal> {
+    let id = super::address(call, "id");
+    if crate::text::is_uuid(&id) {
+        Ok(id)
+    } else {
+        Err(crate::refusal(400, "VALIDATION_ERROR", ": Invalid uuid"))
+    }
+}

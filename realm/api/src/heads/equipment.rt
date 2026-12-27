@@ -1,0 +1,23 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+const SLOTS: &[&str] = &[
+    "head", "neck", "chest", "gloves", "belt", "legs", "boots", "main_hand", "off_hand", "ring", "charm",
+    "backpack",
+];
+
+pub fn post_equip(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let item_id = body.at("itemId").text().uuid().get();
+    let slot = body.at("slot").one_of(SLOTS);
+    body.end()?;
+    Ok(Input::Equip { item_id, slot })
+}
+
+pub fn post_unequip(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let slot = body.at("slot").one_of(SLOTS);
+    body.end()?;
+    Ok(Input::Unequip { slot })
+}

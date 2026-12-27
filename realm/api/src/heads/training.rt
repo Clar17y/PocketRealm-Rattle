@@ -1,0 +1,11 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn post_fight(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let mob_template_id = body.at("mobTemplateId").text().uuid().get();
+    let prefix = body.at("prefix").given().and_then(|it| it.filled()).map(|it| it.text().get());
+    body.end()?;
+    Ok(Input::Training { mob_template_id, prefix })
+}

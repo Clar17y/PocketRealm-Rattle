@@ -1,0 +1,40 @@
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+fn run(line: &str) -> Option<String> {
+    let mut fields = line.split(' ');
+    let mut reader = frames::Reader::new(fields.next()?.parse().ok()?);
+    let mut result = String::new();
+    for field in fields {
+        let bytes = field.as_bytes().chunks(2).map(|pair|
+            u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()
+        ).collect::<Option<Vec<u8>>>()?;
+        let mut rest = bytes.as_slice();
+        while !rest.is_empty() {
+            match reader.read(rest) {
+                Err(code) => return Some(format!("{result}!{code}")),
+                Ok((n, event)) => {
+                    if n == 0 { return None; }
+                    rest = rest.get(n..)?;
+                    if let Some(event) = event {
+                        for byte in frames::encode(event.kind, &event.bytes)? {
+                            result.push_str(&format!("{byte:02x}"));
+                        }
+                        result.push('.');
+                        if event.kind == frames::CLOSE { return Some(result); }
+                    }
+                }
+            }
+        }
+    }
+    Some(result)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        writeln!(out, "{}", run(&line?).unwrap_or_else(|| "ERR".to_string()))?;
+    }
+    out.flush()
+}

@@ -1,0 +1,67 @@
+//! One case per line, for the comparison with Node. Texts travel in hex.
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+use json::{Json, object, push_value};
+use jwt::{Claims, check, hex, issue, uuid};
+
+fn bytes(raw: &str) -> Option<Vec<u8>> {
+    if raw.len() % 2 != 0 || !raw.is_ascii() { return None; }
+    (0..raw.len()).step_by(2).map(|i| u8::from_str_radix(&raw[i..i + 2], 16).ok()).collect()
+}
+
+fn text(value: Option<&Json>) -> Option<String> {
+    match value {
+        Some(Json::Text(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+fn claims(value: &Json) -> Option<Claims> {
+    Some(Claims {
+        account: text(value.get("accountId"))?,
+        player: text(value.get("playerId"))?,
+        username: text(value.get("username"))?,
+        season: text(value.get("seasonId")),
+        role: text(value.get("role"))?,
+        name: text(value.get("jti")),
+    })
+}
+
+fn answer(line: &str) -> Option<String> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    match fields[..] {
+        ["ISSUE", key, value, now, lifetime] => {
+            let claims = claims(&json::read(&bytes(value)?)?)?;
+            String::from_utf8(issue(&claims, now.parse().ok()?, lifetime.parse().ok()?, &bytes(key)?)).ok()
+        }
+        ["CHECK", key, token, now] => {
+            let Some(it) = check(&bytes(token)?, now.parse().ok()?, &bytes(key)?) else {
+                return Some("null".to_string());
+            };
+            let value = object! {
+                "accountId": it.account,
+                "playerId": it.player,
+                "username": it.username,
+                "seasonId": it.season,
+                "role": it.role,
+                "jti": it.name,
+            };
+            let mut out = Vec::new();
+            push_value(&mut out, &value);
+            String::from_utf8(out).ok()
+        }
+        ["HEX", raw] => Some(hex(&bytes(raw)?)),
+        ["UUID", raw] => Some(uuid(bytes(raw)?.try_into().ok()?)),
+        _ => None,
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        writeln!(out, "{}", answer(&line?).unwrap_or("ERR".to_string()))?;
+    }
+    out.flush()
+}

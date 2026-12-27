@@ -1,0 +1,171 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌/◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.accounts.specs use same
+from Rattle.base64.specs use written, AreDifferent, encoded_size, unique
+from Rattle.core.specs.Lemmas.Auto use with_elements
+use Rattle.jwt.crate.needs as needs
+from Rattle.digest.specs use
+    absorb, block_key, compress, constants, hmac, initial, masked, padding, sha256, slid, steps, sums, to_bytes, to_words
+from RattleDenotation.Sha256 use rounds
+from Rattle.jwt.specs use alphabet, header, start, signed, claim_bytes
+from native.List use length, get_or, take, drop, length-append, take_left, drop_left
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, append-nil
+from std.Path use refl, ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, append_assoc, append-nil)
+
+different : AreDifferent alphabet
+different = unique alphabet refl
+
+same_self : (bytes : List ℕ) → same bytes bytes ≡ true
+same_self [] = refl
+same_self (_ ∷ rest) = grind only (same_self rest)
+
+same_equal : (a b : List ℕ) → same a b ≡ true → a ≡ b
+same_equal [] [] _ = refl
+same_equal (_ ∷ _) [] ok = grind only ok
+same_equal [] (_ ∷ _) ok = grind only ok
+same_equal (_ ∷ xs) (_ ∷ ys) ok = grind only (ok, same_equal xs ys (grind only ok))
+
+-- A token's signature takes 43 letters even when the message is not a multiple of the block size.
+eight : (xs : List ℕ) → length xs ≡ 8
+    → xs ≡ [ get_or xs 0 0, get_or xs 1 0, get_or xs 2 0, get_or xs 3 0, get_or xs 4 0, get_or xs 5 0,
+          get_or xs 6 0, get_or xs 7 0 ]
+eight [] size = absurd (omega only size)
+eight (_ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ _ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ _ ∷ _ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ = refl
+eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) size = absurd (omega only size)
+
+steps_size : (table state words : List ℕ) → length state ≡ 8 → length (steps table state words) ≡ 8
+steps_size (a ∷ b ∷ c ∷ d ∷ rest) state words size =
+    let keys = sums [ a, b, c, d ] words in
+    steps_size rest (rounds state keys) (slid words) refl
+steps_size [] _ _ size = size
+steps_size (_ ∷ []) _ _ size = size
+steps_size (_ ∷ _ ∷ []) _ _ size = size
+steps_size (_ ∷ _ ∷ _ ∷ []) _ _ size = size
+
+compress_size : (state words : List ℕ) → length state ≡ 8 → length (compress state words) ≡ 8
+compress_size state words size =
+    ap₂ (λ x y. length (sums x y)) (eight state size)
+        (eight (steps constants state words) (steps_size constants state words size))
+
+absorb_size : (n : ℕ) (state message : List ℕ) → length state ≡ 8 → length (absorb n state message) ≡ 8
+absorb_size zero _ _ size = size
+absorb_size (suc n) state message size =
+    let words = to_words (take 64 message) in
+    absorb_size n (compress state words) (drop 64 message) (compress_size state words size)
+
+digest_size : (message : List ℕ) → length (sha256 message) ≡ 32
+digest_size message =
+    let whole = message ++ padding (0 + length message) in
+    let blocks = length whole / 64 in
+    ap (λ xs. length (to_bytes xs)) (eight (absorb blocks initial whole) (absorb_size blocks initial whole refl))
+
+signature_size : (key message : List ℕ) → length (written alphabet (hmac key message)) ≡ 43
+signature_size key message =
+    encoded_size alphabet (hmac key message)
+      ∙ ap (λ n. (4 * n + 2) / 3) (digest_size (masked 92 (block_key key) ++ sha256 (masked 54 (block_key key) ++ message)))
+
+-- With a fixed header and signature length, even the empty payload has an unambiguous slice.
+abbrev prefix : List ℕ
+prefix = written alphabet header ++ [ 46 ]
+
+abbrev suffix : List ℕ → List ℕ → List ℕ
+suffix key bytes = 46 ∷ written alphabet (hmac key (start bytes))
+
+framed : (key bytes : List ℕ) → signed key bytes ≡ prefix ++ (written alphabet bytes ++ suffix key bytes)
+framed key bytes = append_assoc (written alphabet header) (46 ∷ written alphabet bytes) (suffix key bytes)
+
+token_size : (key bytes : List ℕ) → length (signed key bytes) ≡ 81 + length (written alphabet bytes)
+token_size key bytes =
+    let body = written alphabet bytes in
+    let tail = suffix key bytes in
+    let first : length prefix ≡ 37 = refl in
+    let last : length tail ≡ 44 = ap suc (signature_size key (start bytes)) in
+    omega only (ap length (framed key bytes), length-append prefix (body ++ tail), length-append body tail, first, last)
+
+payload_slice : (key bytes : List ℕ) (end : ℕ) → end ≡ 37 + length (written alphabet bytes)
+    → drop 37 (take end (signed key bytes)) ≡ written alphabet bytes
+payload_slice key bytes end size =
+    let body = written alphabet bytes in
+    let tail = suffix key bytes in
+    let base = prefix ++ body in
+    let first : length prefix ≡ 37 = refl in
+    let width : end ≡ length base = omega only (size, first, length-append prefix body) in
+    let whole = framed key bytes ∙ sym (append_assoc prefix body tail) in
+    let front = ap (take end) whole ∙ ap (λ n. take n (base ++ tail)) width ∙ take_left base tail in
+    ap (drop 37) front ∙ drop_left prefix body
+
+pub signed-hmac-signature-requires-clause-sizes {𝓁} : needs.signed-hmac-signature-requires-clause-sizes-goal {𝓁}
+signed-hmac-signature-requires-clause-sizes known =
+    let bytes = known.args.payload.now in
+    let joined : known.deref.result.now ≡ prefix ++ written alphabet bytes = grind (with_elements, append_assoc) in
+    let first : length prefix ≡ 37 = refl in
+    (grind, omega only (known.requires.short, ap length joined, length-append prefix (written alphabet bytes),
+      first, encoded_size alphabet bytes))
+
+pub payload-returns-in_err-checked_sub-clause-complete {𝓁} : needs.payload-returns-in_err-checked_sub-clause-complete-goal {𝓁}
+payload-returns-in_err-checked_sub-clause-complete known bytes _ valid =
+    grind (valid, token_size known.args.key.now bytes)
+
+pub payload-returns-in_err-letters-clause-complete {𝓁} : needs.payload-returns-in_err-letters-clause-complete-goal {𝓁}
+payload-returns-in_err-letters-clause-complete known bytes _ valid =
+    grind (valid, token_size known.args.key.now bytes)
+
+pub payload-returns-in_err-payload-clause-complete {𝓁} : needs.payload-returns-in_err-payload-clause-complete-goal {𝓁}
+payload-returns-in_err-payload-clause-complete known bytes small valid =
+    let key = known.args.key.now in
+    let end = known.in_ok-checked_sub.field-0 in
+    let size : end ≡ 37 + length (written alphabet bytes) = grind (valid, token_size key bytes) in
+    let sliced : known.in_ok-letters.field-0.now ≡ drop 37 (take end known.args.token.now) =
+        grind only (known.in_ok-letters.is, known.get-letters.ensures.value) in
+    let got = sym (sliced ∙ ap (λ t. drop 37 (take end t)) valid ∙ payload_slice key bytes end size) in
+    let read = known.read_base64-payload.ensures.complete different bytes small got in
+    grind only (read, known.in_err-payload.is)
+
+pub payload-signed-requires-clause-short {𝓁} : needs.payload-signed-requires-clause-short-goal {𝓁}
+payload-signed-requires-clause-short known =
+    let bytes = known.in_ok-payload.field-0 in
+    let got : written alphabet bytes ≡ known.in_ok-letters.field-0.now = grind in
+    grind (with_elements, got, encoded_size alphabet bytes)
+
+pub payload-returns-clause-sound {𝓁} : needs.payload-returns-clause-sound-goal {𝓁}
+payload-returns-clause-sound known =
+    elim known.if-same.branch [
+      | inl way ↦
+        let equal = same_equal known.deref-2.result.now known.args.token.now (sym known.same.ensures.exact ∙ way.if-same.is) in
+        grind (with_elements, equal, way)
+      | inr way ↦ grind only way
+    ]
+
+pub payload-returns-clause-complete {𝓁} : needs.payload-returns-clause-complete-goal {𝓁}
+payload-returns-clause-complete known bytes small valid =
+    let key = known.args.key.now in
+    let end = known.in_ok-checked_sub.field-0 in
+    let size : end ≡ 37 + length (written alphabet bytes) = grind (valid, token_size key bytes) in
+    let sliced : known.in_ok-letters.field-0.now ≡ drop 37 (take end known.args.token.now) =
+        grind only (known.in_ok-letters.is, known.get-letters.ensures.value) in
+    let got = sym (sliced ∙ ap (λ t. drop 37 (take end t)) valid ∙ payload_slice key bytes end size) in
+    let read = known.read_base64-payload.ensures.complete different bytes small got in
+    let signed_again : known.deref-2.result.now ≡ known.args.token.now = grind (with_elements, valid, read) in
+    grind (signed_again, read, same_self known.args.token.now)
+
+pub issue-returns-clause-exact {𝓁} : needs.issue-returns-clause-exact-goal {𝓁}
+issue-returns-clause-exact known =
+    let end = known.args.now + known.args.lifetime in
+    let actual : known.borrow-push_value.new ≡ claim_bytes known.args.claims.now known.args.now end =
+        elim known.after-match-name.branch [
+          | inl way ↦ grind (with_elements, way)
+          | inr way ↦ grind (with_elements, way)
+        ] in
+    grind (with_elements, actual)

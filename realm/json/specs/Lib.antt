@@ -1,0 +1,90 @@
+-- JSON text as ECMA-262's `JSON.stringify` writes it.
+
+pub mod Reading
+pub mod Values
+
+from Prim.Native.Nat use max, min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Numbers.FloatDigits use first_place, least_at, most_at, scale, unit
+from RattleIeee.Arithmetic use closest
+from RattleIeee.Bits use hid, ones, top
+from RattleIeee.Float use binary64
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length, replicate, take
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- Numbers
+
+-- The float is m times 2 ^ twos / 2 ^ 1074, as in the library's `FloatDigits`, and place 309 is that of the ones.
+-- `first_place` is the first at which some number is read back as the float. Of those numbers this is the nearest
+-- one, and at a tie the even one. That is the choice which ECMA-262 recommends in a note to Number::toString.
+mod _ (m : ℕ) (is_narrow : Bool) (twos : ℕ) where
+  abbrev pub even_at : (place : ℕ) → ℕ
+  even_at place = max (least_at m is_narrow twos place)
+      (min (most_at m is_narrow twos place) (closest (4 * m * scale twos place) unit))
+
+  unfoldable pub shortest : ℕ × ℕ
+  shortest =
+      let place = first_place m is_narrow twos in
+      cond (eqb m 0) (0, 309) (even_at place, place)
+
+-- The digits as one number and the place of the last, if the float is finite. The sign is left out.
+abbrev pub digits_of : (bits : ℕ) → Option (ℕ × ℕ)
+digits_of bits =
+    let field = bits % top binary64 / hid binary64 in
+    let fraction = bits % hid binary64 in
+    cond (eqb field (ones binary64)) none (some (
+      shortest (cond (eqb field 0) fraction (hid binary64 + fraction)) (eqb fraction 0 && ltb 1 field) (field - 1)))
+
+abbrev pub with_point : (text : List ℕ) (whole : ℕ) → List ℕ
+with_point text whole = take whole text ++ 46 ∷ drop whole text
+
+abbrev pub with_exponent : (text : List ℕ) (sign amount : ℕ) → List ℕ
+with_exponent text sign amount =
+    cond (ltb 1 (length text)) (with_point text 1) text ++ 101 ∷ sign ∷ of_natural amount
+
+-- Steps 6 to 12 of Number::toString. Its n is `whole`, or `-below` if it isn't above zero.
+abbrev pub laid_out : (digits place : ℕ) → List ℕ
+laid_out digits place =
+    let text = of_natural digits in
+    let whole = length text + 309 - place in
+    let below = place - (length text + 309) in
+    cond (leb place 309 && leb whole 21) (text ++ replicate (309 - place) 48) (
+      cond (ltb 0 whole && leb whole 21) (with_point text whole) (
+        cond (eqb whole 0 && ltb below 6) (48 ∷ 46 ∷ replicate below 48 ++ text) (
+          cond (ltb 0 whole) (with_exponent text 43 (whole - 1)) (with_exponent text 45 (below + 1)))))
+
+abbrev pub null : List ℕ
+null = [ 110, 117, 108, 108 ]
+
+-- Negative zero is written like zero.
+abbrev pub number : (bits : ℕ) → List ℕ
+number bits = elim (digits_of bits) [
+  | none ↦ null
+  | some it ↦ cond (ltb (top binary64) bits) [ 45 ] [] ++ laid_out it.0 it.1
+]
+
+-- ---- Texts
+
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit n = cond (ltb n 10) (48 + n) (87 + n)
+
+abbrev pub escaped : (byte : ℕ) → List ℕ
+escaped byte =
+    cond (eqb byte 34) [ 92, 34 ] (
+      cond (eqb byte 92) [ 92, 92 ] (
+        cond (eqb byte 8) [ 92, 98 ] (
+          cond (eqb byte 9) [ 92, 116 ] (
+            cond (eqb byte 10) [ 92, 110 ] (
+              cond (eqb byte 12) [ 92, 102 ] (
+                cond (eqb byte 13) [ 92, 114 ] (
+                  cond (ltb byte 32) [ 92, 117, 48, 48, 48 + byte / 16, hex_digit (byte % 16) ] [ byte ])))))))
+
+abbrev pub all_escaped : List ℕ → List ℕ
+all_escaped [] = []
+all_escaped (byte ∷ rest) = escaped byte ++ all_escaped rest
+
+abbrev pub text : List ℕ → List ℕ
+text bytes = 34 ∷ all_escaped bytes ++ [ 34 ]

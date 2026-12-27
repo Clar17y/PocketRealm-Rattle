@@ -1,0 +1,34 @@
+-- The same padding and block boundaries as SHA-256.
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.sha.specs use absorb, compress, padding, to_words
+from native.List use drop, length, length-append, length-drop, replicate, take, take_of_length-le
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, ◌∙◌, ◌≡◌
+
+pub next_block : (state message : List ℕ) → 64 ≤ length message
+    → absorb (length message / 64) state message
+      ≡ absorb (length (drop 64 message) / 64) (compress state (to_words (take 64 message)))
+          (drop 64 message)
+next_block state message enough =
+    let count : length message / 64 ≡ suc (length (drop 64 message) / 64) =
+      omega only (enough, length-drop 64 message) in
+    ap (λ n. absorb n state message) count
+
+pub padded : (message : List ℕ) (size : ℕ)
+    → let zeros = (119 - size % 64) % 64 in
+      let one = message ++ [ 128 ] in
+      let until = length message + 1 + zeros in
+      (take until one ++ replicate (until - length one) 0) ++ big_endian 8 (8 * size)
+      ≡ message ++ padding size
+padded message size =
+    let zeros = (119 - size % 64) % 64 in
+    let one = message ++ [ 128 ] in
+    let until = length message + 1 + zeros in
+    let end = big_endian 8 (8 * size) in
+    let longer : length one ≡ length message + 1 = length-append message [ 128 ] in
+    let front : take until one ≡ one = take_of_length-le one {i = until} (omega only longer) in
+    let back : until - length one ≡ zeros = omega only longer in
+    ap₂ (λ kept count. (kept ++ replicate count 0) ++ end) front back
+      ∙ append_assoc one (replicate zeros 0) end
+      ∙ append_assoc message [ 128 ] (replicate zeros 0 ++ end)

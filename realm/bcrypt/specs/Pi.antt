@@ -1,0 +1,29 @@
+-- Blowfish's first state: the fraction of pi in binary, 1,042 words of 32 bits.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from std.List use List, [], ◌∷◌
+
+-- 64 bits more than the words take. The divisions lose less than 2 ^ 17 of these units in all.
+abbrev pub unit : ℕ
+unit = 2 ^ (32 * 1042 + 64)
+
+-- power / k - power / square / (k + 2) and so on, in pairs of one term up and one down.
+abbrev pub series : (pairs k square power : ℕ) → ℕ
+series zero _ _ _ = 0
+series (suc pairs) k square power =
+    power / k - power / square / (k + 2) + series pairs (k + 4) square (power / square / square)
+
+-- The arctangent of 1 / n. From 3,600 pairs on, all further terms are below one unit if n is at least 5.
+abbrev pub arctangent : (n : ℕ) → ℕ
+arctangent n = series 3600 1 (n * n) (unit / n)
+
+-- Machin's formula: a quarter of pi is four times the arctangent of 1 / 5 less that of 1 / 239.
+abbrev pub fraction : ℕ
+fraction = (4 * (4 * arctangent 5 - arctangent 239) - 3 * unit) / 2 ^ 64
+
+abbrev pub words : (count value : ℕ) (behind : List ℕ) → List ℕ
+words zero _ behind = behind
+words (suc count) value behind = words count (value / 2 ^ 32) (value % 2 ^ 32 ∷ behind)
+
+unfoldable pub pi_words : List ℕ
+pi_words = words 1042 fraction []

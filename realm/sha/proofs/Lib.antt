@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Blocks
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Numbers.Bits use big_endian
+use Rattle.sha.crate.needs as needs
+from Rattle.sha.crate.proofs.Blocks use next_block, padded
+from Rattle.sha.specs use absorb, compress, padding, to_words
+from native.List use length, replicate, take
+from std.List use [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, append-nil, append_assoc)
+
+pub absorb-loop-rest-preserved {𝓁} : needs.absorb-loop-rest-preserved-goal {𝓁}
+absorb-loop-rest-preserved known =
+    let step = next_block known.loop-rest.state known.loop-rest.rest.now
+      (omega only (known.loop-rest-test.is, known.len.ensures.value)) in
+    let state = known.compress-state.ensures.exact
+      ∙ ap (λ words. compress known.loop-rest.state words)
+          (known.words.ensures.exact ∙ ap to_words known.split_at-block.ensures.front) in
+    ap₂ (λ state rest. absorb (length rest / 64) state rest) state known.split_at-block.ensures.rest
+      ∙ sym step ∙ known.loop-rest.invariant
+
+pub resume-returns-clause-exact {𝓁} : needs.resume-returns-clause-exact-goal {𝓁}
+resume-returns-clause-exact known =
+    let message = known.args.message.now in
+    let size = known.args.before + length message in
+    let one = message ++ [ 128 ] in
+    let until = length message + 1 + (119 - size % 64) % 64 in
+    let len : known.len-2.result ≡ length message = known.len-2.ensures.value in
+    let sum : known.size.result ≡ size = grind only (known.size.is, known.len.ensures.value) in
+    let first : known.borrow-extend_from_slice.new ≡ message =
+      grind only (with_elements, known.extend_from_slice.ensures.value, known.new-whole.ensures.value) in
+    let second : known.borrow-push.new ≡ one =
+      known.push.ensures.value ∙ ap (λ bytes. bytes ++ [ 128 ]) first in
+    let third : known.borrow-resize_with_copies.new
+        ≡ take until one ++ replicate (until - length one) 0 =
+      grind only (known.resize_with_copies.ensures.value, second, len, sum) in
+    let fourth : known.borrow-extend_from_slice-2.new
+        ≡ (take until one ++ replicate (until - length one) 0) ++ big_endian 8 (8 * size) =
+      grind only
+        (with_elements, known.extend_from_slice-2.ensures.value, known.to_be_bytes.ensures.value, third,
+          sum) in
+    let whole : known.deref.result.now ≡ message ++ padding size =
+      known.deref.ensures.value ∙ fourth ∙ padded message size in
+    known.absorb.ensures.exact
+      ∙ ap (λ bytes. absorb (length bytes / 64) known.args.state bytes) whole

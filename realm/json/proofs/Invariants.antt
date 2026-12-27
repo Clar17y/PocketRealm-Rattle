@@ -1,0 +1,188 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
+use Rattle.core.specs.Numbers.FloatPlaces as Places
+use Rattle.json.crate.given as given
+use Rattle.json.specs as specs
+use Rattle.json.specs.Reading as Reading
+use Rattle.json.specs.Values as Values
+from Rattle.json.types use
+    List as Items, Object, tree-Json as Json, tree-Json-Object-pair-list as Json-Object-pair-list,
+    tree-Json-Object-pair-list-back as Json-Object-pair-list-back,
+    tree-Json-Object-pair-list-cons as Json-Object-pair-list-cons,
+    tree-Json-Object-pair-list-nil as Json-Object-pair-list-nil, tree-Json-Object-pair-make as Json-Object-pair-make,
+    tree-Json-list as Json-list, tree-Json-list-back as Json-list-back, tree-Json-list-cons as Json-list-cons,
+    tree-Json-list-nil as Json-list-nil
+from Rattle.std.contracts use string-String-read-Hidden
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.Bool use false
+from std.List use List, ◌++◌, [], ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub rounded {𝓁} : given.rounded-given {𝓁, _}
+rounded = record {
+  loop-byte = λ now. AreDigits now.byte-iterator
+    × (value_after now.digits now.byte-iterator ≡ Places.rounded_at now.args.value now.args.place);
+}
+
+abbrev pub push_text {𝓁} : given.push_text-given {𝓁, _}
+push_text = record {
+  loop-byte = λ now. now.out.old ++ specs.all_escaped now.byte-iterator
+    ≡ now.args.out.old ++ 34 ∷ specs.all_escaped now.args.text.now;
+}
+
+-- ---- A value is larger than each part of it.
+
+abbrev mutual
+  pub nodes : Json → ℕ
+  nodes (Items it) = list_nodes it + 1
+  nodes (Object it) = pair_nodes it + 1
+  nodes _ = 1
+
+  pub list_nodes : Json-list → ℕ
+  list_nodes Json-list-nil = 0
+  list_nodes (Json-list-cons it rest) = nodes it + list_nodes rest
+
+  pub pair_nodes : Json-Object-pair-list → ℕ
+  pair_nodes Json-Object-pair-list-nil = 0
+  pair_nodes (Json-Object-pair-list-cons (Json-Object-pair-make _ it) rest) = nodes it + pair_nodes rest
+
+abbrev pub tree-Json-impl-Drop-drop-size : Json → ℕ
+tree-Json-impl-Drop-drop-size = nodes
+
+abbrev pub tree-impl-Clone-for-Json-clone-size : RefValue Json → ℕ
+tree-impl-Clone-for-Json-clone-size value = nodes value.now
+
+abbrev pub tree-impl-Clone-for-Json-clone {𝓁} : given.tree-impl-Clone-for-Json-clone-given {𝓁, _}
+tree-impl-Clone-for-Json-clone = record {
+  loop-item = λ now.
+      list_nodes (Json-list-back now.item-iterator) + 1 ≤ nodes now.args.self.now
+      × (Items (Json-list-back (now.copies ++ now.item-iterator)) ≡ now.args.self.now);
+  loop-name = λ now.
+      pair_nodes (Json-Object-pair-list-back now.name-iterator) + 1 ≤ nodes now.args.self.now
+      × (Object (Json-Object-pair-list-back (now.copies ++ now.name-iterator)) ≡ now.args.self.now);
+  loop-name-measure = λ now. length now.name-iterator;
+}
+
+abbrev pub tree-impl-PartialEq-for-Json-eq-size : RefValue Json → RefValue Json → ℕ
+tree-impl-PartialEq-for-Json-eq-size left _ = nodes left.now
+
+abbrev pub tree-impl-PartialEq-for-Json-eq {𝓁} : given.tree-impl-PartialEq-for-Json-eq-given {𝓁, _}
+tree-impl-PartialEq-for-Json-eq = record {
+  loop-left = λ now.
+      list_nodes (Json-list-back now.left.now) + 1 ≤ nodes now.args.self.now
+      × (Values.same_items (Json-list-back now.left.now) (Json-list-back now.right.now)
+          ≡ Values.same now.args.self.now now.args.other.now);
+  loop-left-measure = λ now. length now.left;
+  loop-first = λ now.
+      pair_nodes (Json-Object-pair-list-back now.first.now) + 1 ≤ nodes now.args.self.now
+      × (Values.same_members (Json-Object-pair-list-back now.first.now) (Json-Object-pair-list-back now.second.now)
+          ≡ Values.same now.args.self.now now.args.other.now);
+  loop-first-measure = λ now. length now.first;
+}
+
+abbrev pub tree-impl-Json-get {𝓁} : given.tree-impl-Json-get-given {𝓁, _}
+tree-impl-Json-get = record {
+  loop-other = λ now.
+      Values.lookup now.args.name.now (Values.pointed now.found) (Json-Object-pair-list-back now.other-iterator)
+        ≡ Values.get now.args.self.now now.args.name.now;
+  loop-other-measure = λ now. length now.other-iterator;
+}
+
+abbrev pub tree-push_value-size : MutValue (List ℕ) → RefValue Json → ℕ
+tree-push_value-size _ value = nodes value.now
+
+abbrev pub tree-push_value {𝓁} : given.tree-push_value-given {𝓁, _}
+tree-push_value = record {
+  loop-item = λ now.
+      let rest = Json-list-back now.item-iterator in
+      list_nodes rest + 1 ≤ nodes now.args.value.now
+      × (now.out.old ++ Values.items now.is_first rest ++ [ 93 ]
+          ≡ now.args.out.old ++ Values.written now.args.value.now);
+  loop-name = λ now.
+      let rest = Json-Object-pair-list-back now.name-iterator in
+      pair_nodes rest + 1 ≤ nodes now.args.value.now
+      × (now.out.old ++ Values.members now.is_first rest ++ [ 125 ]
+          ≡ now.args.out.old ++ Values.written now.args.value.now);
+  loop-name-measure = λ now. length now.name-iterator;
+}
+
+-- ---- Lists from Rattle's own values
+
+abbrev pub build-impl-From-Vec-T-for-Json-from {𝓁}
+    : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → (generics : _) → given.build-impl-From-Vec-T-for-Json-from-given {𝓁, _} generics
+build-impl-From-Vec-T-for-Json-from generics = record {
+  loop-value = λ now.
+      (done : List generics.T.Value) × (done ++ now.value-iterator ≡ now.args.values)
+      × Values.Each generics.Json-From.from_gives done now.items;
+}
+
+-- ---- The reader
+
+abbrev pub reader-trimmed {𝓁} : given.reader-trimmed-given {𝓁, _}
+reader-trimmed = record {
+  loop-text = λ now. (Reading.trimmed now.text.now ≡ Reading.trimmed now.args.text.now)
+    × length now.text.now ≤ length now.args.text.now;
+  loop-text-measure = λ now. length now.text;
+}
+
+abbrev pub reader-after_digits {𝓁} : given.reader-after_digits-given {𝓁, _}
+reader-after_digits = record {
+  loop-text = λ now. (Reading.after_digits now.text.now ≡ Reading.after_digits now.args.text.now)
+    × Reading.Passes now.args.text.now now.text.now;
+  loop-text-measure = λ now. length now.text;
+}
+
+abbrev pub reader-read_text {𝓁} : given.reader-read_text-given {𝓁, _}
+reader-read_text = record {
+  loop-text = λ now.
+      length now.text.now ≤ length now.args.text.now
+      × (fuel : ℕ) × length now.text.now ≤ fuel
+      × (Reading.content (length now.args.text.now) now.args.text.now
+          ≡ Reading.with (Reading.content fuel now.text.now) (λ more. some (now.bytes ++ more.0, more.1)));
+  loop-text-measure = λ now. length now.text;
+}
+
+-- What a reader takes first, and what the calls that it makes take after the same bytes.
+abbrev pub reader-read_value-size : RefValue (List ℕ) → ℕ → ℕ
+reader-read_value-size text _ = 3 * length text.now
+
+abbrev pub reader-read_member-size : RefValue (List ℕ) → ℕ → ℕ
+reader-read_member-size text _ = 3 * length text.now + 1
+
+abbrev pub reader-read_list-size : RefValue (List ℕ) → ℕ → ℕ
+reader-read_list-size text _ = 3 * length text.now + 2
+
+abbrev pub reader-read_object-size : RefValue (List ℕ) → ℕ → ℕ
+reader-read_object-size text _ = 3 * length text.now + 2
+
+abbrev pub reader-read_list {𝓁} : given.reader-read_list-given {𝓁, _}
+reader-read_list = record {
+  loop-rest = λ now.
+      length now.text.now ≤ length now.args.text.now
+      × ((fuel : ℕ)
+          → 3 * length now.args.text.now + 2 ≤ fuel
+          → (left : ℕ) × 3 * length now.text.now + 2 ≤ left
+              × (Reading.items fuel now.args.depth now.args.text.now
+                  ≡ Reading.with (Reading.items left now.args.depth now.text.now)
+                      (λ more. some (now.items ++ more.0, more.1))));
+  loop-rest-measure = λ now. length now.text;
+}
+
+abbrev pub reader-read_object {𝓁} : given.reader-read_object-given {𝓁, _}
+reader-read_object = record {
+  loop-rest = λ now.
+      length now.text.now ≤ length now.args.text.now
+      × ((fuel : ℕ)
+          → 3 * length now.args.text.now + 2 ≤ fuel
+          → (left : ℕ) × 3 * length now.text.now + 2 ≤ left
+              × (Reading.members fuel now.args.depth now.args.text.now
+                  ≡ Reading.with (Reading.members left now.args.depth now.text.now)
+                      (λ more. some (now.members ++ more.0, more.1))));
+  loop-rest-measure = λ now. length now.text;
+}

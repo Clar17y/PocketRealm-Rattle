@@ -1,0 +1,150 @@
+//! The texts of the live connection: Socket.IO 5 inside of Engine.IO 4, as far as the original's website uses them.
+//! It has no binary data, no second namespace and no acknowledgements, so those are refused.
+
+#[cfg(test)]
+mod tests;
+
+use json::{Json, push_text, push_value};
+
+#[derive(Clone, Drop, PartialEq)]
+pub enum Packet {
+    /// The server's first: the name of the session, its times and the ways to upgrade.
+    Open(Json),
+    Close,
+    Ping,
+    Pong,
+    /// The client tries a WebSocket while polling goes on.
+    PingProbe,
+    PongProbe,
+    /// From now on everything goes through the WebSocket.
+    Upgrade,
+    /// Ends a waiting request without any news.
+    Nothing,
+    /// The client's sign-in, or the server's answer with the name of the socket.
+    Connect(Json),
+    /// The sign-in failed.
+    Refused(Json),
+    Disconnect,
+    Event(String, Vec<Json>),
+}
+
+ghost { use Rattle.json.specs.Values as Values };
+
+#[total]
+fn mark(packet: &Packet) -> &'static [u8]
+    ensures exact { result.now ≡ specs.mark packet.now }
+{
+    match packet {
+        Packet::Open(_) => b"0",
+        Packet::Close => b"1",
+        Packet::Ping => b"2",
+        Packet::Pong => b"3",
+        Packet::PingProbe => b"2probe",
+        Packet::PongProbe => b"3probe",
+        Packet::Upgrade => b"5",
+        Packet::Nothing => b"6",
+        Packet::Connect(_) => b"40",
+        Packet::Disconnect => b"41",
+        Packet::Event(_, _) => b"42",
+        Packet::Refused(_) => b"44",
+    }
+}
+
+#[total]
+fn push_all(out: &mut Vec<u8>, prefix: &[u8], value: &Json)
+    ensures exact { out.new ≡ out.old ++ prefix.now ++ Values.written value.now }
+{
+    out.extend_from_slice(prefix);
+    push_value(out, value);
+}
+
+#[never_panics]
+pub fn push_packet(out: &mut Vec<u8>, packet: &Packet) {
+    let prefix = mark(packet);
+    match packet {
+        Packet::Open(value) | Packet::Connect(value) | Packet::Refused(value) => push_all(out, prefix, value),
+        Packet::Event(name, values) => {
+            out.extend_from_slice(prefix);
+            out.push(b'[');
+            push_text(out, name);
+            for value in values {
+                out.push(b',');
+                push_value(out, value);
+            }
+            out.push(b']');
+        }
+        _ => out.extend_from_slice(prefix),
+    }
+}
+
+/// Socket.IO keeps these names for itself and refuses an event with one of them.
+#[never_panics]
+fn reserved(name: &str) -> bool {
+    matches!(name, "connect" | "connect_error" | "disconnect" | "disconnecting" | "newListener" | "removeListener")
+}
+
+#[never_panics]
+fn read_event(text: &[u8]) -> Option<Packet> {
+    let Json::List(items) = json::read(text)? else {
+        return None;
+    };
+    let mut items = items.into_iter();
+    let Json::Text(name) = items.next()? else {
+        return None;
+    };
+    if reserved(&name) {
+        return None;
+    }
+    Some(Packet::Event(name, items.collect()))
+}
+
+#[never_panics]
+fn read_connect(text: &[u8]) -> Option<Packet> {
+    match json::read(text)? {
+        Json::Object(fields) => Some(Packet::Connect(Json::Object(fields))),
+        _ => None,
+    }
+}
+
+#[never_panics]
+pub fn read_packet(text: &[u8]) -> Option<Packet> {
+    match text {
+        [b'0', rest @ ..] => Some(Packet::Open(json::read(rest)?)),
+        [b'1'] => Some(Packet::Close),
+        [b'2'] => Some(Packet::Ping),
+        [b'3'] => Some(Packet::Pong),
+        b"2probe" => Some(Packet::PingProbe),
+        b"3probe" => Some(Packet::PongProbe),
+        [b'5'] => Some(Packet::Upgrade),
+        [b'6'] => Some(Packet::Nothing),
+        b"40" => Some(Packet::Connect(Json::Object(Vec::new()))),
+        [b'4', b'0', rest @ ..] => read_connect(rest),
+        [b'4', b'1'] => Some(Packet::Disconnect),
+        [b'4', b'2', rest @ ..] => read_event(rest),
+        [b'4', b'4', rest @ ..] => Some(Packet::Refused(json::read(rest)?)),
+        _ => None,
+    }
+}
+
+/// Stands between two packets of one request or answer. No JSON text has this byte.
+#[total]
+pub fn separator() -> u8
+    ensures exact { result ≡ specs.separator }
+{
+    30
+}
+
+#[never_panics]
+pub fn push_packets(out: &mut Vec<u8>, packets: &[Packet]) {
+    for (i, packet) in packets.iter().enumerate() {
+        if i > 0 {
+            out.push(separator());
+        }
+        push_packet(out, packet);
+    }
+}
+
+#[never_panics]
+pub fn read_packets(text: &[u8]) -> Option<Vec<Packet>> {
+    text.split(|&byte| byte == separator()).map(read_packet).collect()
+}

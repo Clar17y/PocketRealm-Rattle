@@ -1,0 +1,10 @@
+use super::Checked;
+use crate::{Call, Input};
+use crate::check::Fields;
+
+pub fn post_allocate(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let node_id = body.at("nodeId").text().least(1).get();
+    body.end()?;
+    Ok(Input::Allocate { node_id })
+}
