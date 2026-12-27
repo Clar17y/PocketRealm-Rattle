@@ -2,10 +2,6 @@ use super::Checked;
 use crate::{Call, Input};
 use crate::check::Fields;
 
-pub fn get_guild(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
 pub fn found_guild(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let name = body.at("name").text().least(3).most(32).trim().get();
@@ -25,17 +21,9 @@ pub fn found_guild(call: &Call) -> Checked {
 pub fn get_search(call: &Call) -> Checked {
     let mut query = Fields::new(&call.query);
     let search = query.at("query").given().map(|it| it.text().most(64).get());
-    let page = query.at("page").given().map(|it| it.coerced().least(1).get()).unwrap_or(1.0);
+    let page = super::page(&mut query);
     query.end()?;
     Ok(Input::GuildSearch { search, page })
-}
-
-pub fn delete_guild_id(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn get_guild_id(call: &Call) -> Checked {
-    super::raw_id(call)
 }
 
 pub fn change_guild(call: &Call) -> Checked {
@@ -49,15 +37,7 @@ pub fn change_guild(call: &Call) -> Checked {
     Ok(Input::ChangeGuild { id, recruitment_mode, min_level_requirement, tax_rate, description })
 }
 
-pub fn get_id_contracts(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn post_id_demote(call: &Call) -> Checked {
-    member(call)
-}
-
-fn member(call: &Call) -> Checked {
+pub fn member(call: &Call) -> Checked {
     let id = super::address(call, "id");
     let mut body = Fields::new(&call.body);
     let target_id = body.at("targetId").text().uuid().get();
@@ -65,28 +45,12 @@ fn member(call: &Call) -> Checked {
     Ok(Input::GuildTarget { id, target_id })
 }
 
-pub fn post_id_join(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn post_id_kick(call: &Call) -> Checked {
-    member(call)
-}
-
-pub fn post_id_leave(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
 pub fn get_id_log(call: &Call) -> Checked {
     let id = super::address(call, "id");
     let mut query = Fields::new(&call.query);
-    let page = query.at("page").given().map(|it| it.coerced().least(1).get()).unwrap_or(1.0);
+    let page = super::page(&mut query);
     query.end()?;
     Ok(Input::GuildLog { id, page })
-}
-
-pub fn get_id_projects(call: &Call) -> Checked {
-    super::raw_id(call)
 }
 
 pub fn post_id_projects_start(call: &Call) -> Checked {
@@ -124,58 +88,18 @@ pub fn contribute_turns(call: &Call) -> Checked {
     Ok(Input::ContributeTurns { id, project_id, amount, source })
 }
 
-pub fn post_id_promote(call: &Call) -> Checked {
-    member(call)
-}
-
-pub fn post_id_request(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn get_id_requests(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn post_id_requests_request_id_accept(call: &Call) -> Checked {
-    membership_request(call)
-}
-
-fn membership_request(call: &Call) -> Checked {
+pub fn membership_request(call: &Call) -> Checked {
     let id = super::address(call, "id");
     let request_id = super::address(call, "requestId");
     Ok(Input::GuildRequest { id, request_id })
 }
 
-pub fn post_id_requests_request_id_reject(call: &Call) -> Checked {
-    membership_request(call)
-}
-
-pub fn get_id_specialization(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn respec_path(call: &Call) -> Checked {
-    specialization(call)
-}
-
-fn specialization(call: &Call) -> Checked {
+pub fn specialization(call: &Call) -> Checked {
     let id = super::address(call, "id");
     let mut body = Fields::new(&call.body);
     let path = body.at("path").one_of(&["warfare", "industry", "discovery"]);
     body.end()?;
     Ok(Input::Path { id, path })
-}
-
-pub fn choose_path(call: &Call) -> Checked {
-    specialization(call)
-}
-
-pub fn post_id_transfer(call: &Call) -> Checked {
-    member(call)
-}
-
-pub fn get_id_upgrades(call: &Call) -> Checked {
-    super::raw_id(call)
 }
 
 pub fn post_id_upgrades_activate(call: &Call) -> Checked {

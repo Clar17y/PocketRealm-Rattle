@@ -1,0 +1,40 @@
+//! What a player can look for in a zone, and what a journey makes of it.
+#![dialect(Rust)]
+
+use super::{effective, family, lowest, resource};
+
+/// The families of which the player has beaten a creature in this zone, by
+/// name, each with the lowest tier in which it can be tracked.
+pub fn families(zone: u32, beaten: impl Fn(u32) -> bool) -> Vec<(u32, u32)> {
+    let (start, end) = roster::mob_range(zone);
+    let mut found: Vec<(u32, u32)> = Vec::new();
+    for mob in (start..end).filter(|&id| beaten(id)).filter_map(roster::mob) {
+        if !found.iter().any(|f| f.0 == mob.family) { found.push((mob.family, lowest(zone, mob.family))); }
+    }
+    found.sort_by_key(|f| roster::family(f.0).map_or("", |x| x.name));
+    found
+}
+
+/// The resources of a zone, the easiest first.
+pub fn resources(zone: u32) -> Vec<u32> {
+    let (start, end) = roster::resource_range(zone);
+    let mut found: Vec<roster::Resource> = (start..end).filter_map(roster::resource).collect();
+    found.sort_by_key(|r| (r.level, roster::item(r.item).map_or("", |i| i.name)));
+    found.iter().map(|r| r.id).collect()
+}
+
+/// The focus that takes effect and the tier of the journey. A family without a
+/// creature up to the chosen tier is not tracked at all.
+pub fn choose(focus: u32, zone: u32, tier: u32, beaten: impl Fn(u32) -> bool) -> Result<(u32, u32), &'static str> {
+    if focus == 0 { return Ok((0, tier)); }
+    if let Some(id) = resource(focus) {
+        let (start, end) = roster::resource_range(zone);
+        return if start <= id && id < end { Ok((focus, tier)) } else { Err("INVALID_PROSPECTING_RESOURCE") };
+    }
+    if focus > 31 { return Err("INVALID_PROSPECTING_RESOURCE"); }
+    let known = |id: u32| families(zone, &beaten).iter().any(|f| f.0 == id);
+    match family(focus).filter(|&id| known(id)) {
+        None => Err("INVALID_TRACKING_FAMILY"),
+        Some(id) => Ok(match effective(zone, id, tier) { 0 => (0, tier), own => (focus, own) }),
+    }
+}

@@ -36,7 +36,7 @@ export default async function ({ db, users, call, now, missing }) {
     level: 25,
   });
   await call('admin-player-xp', 'd', 'POST /admin/player/xp', { amount: 5000 });
-  await call('admin-player-attributes', 'd', 'POST /admin/player/attributes', {
+  const { stateUpdates } = await call('admin-player-attributes', 'd', 'POST /admin/player/attributes', {
     attributePoints: 10,
     attributes: { vitality: 20, strength: 18 },
   });
@@ -88,6 +88,7 @@ export default async function ({ db, users, call, now, missing }) {
     throw new Error('Expected at least one mob family in admin current zone');
   }
 
+  // Synthetic families with no members or only a roaming mob.
   const emptyFamily = await db.mobFamily.create({
     data: {
       name: 'Parity Empty Family',
@@ -279,13 +280,11 @@ export default async function ({ db, users, call, now, missing }) {
   await db.guildExpeditionMember.create({
     data: {
       expeditionId: recruitingExpedition.id,
+      // This actor has just raised vitality and all three combat skills.
       playerId: d.id,
-      currentHp: 100,
-      currentStamina: 50,
-      currentMana: 50,
-      maxHp: 100,
-      maxStamina: 50,
-      maxMana: 50,
+      currentHp: stateUpdates.hp.maxHp, maxHp: stateUpdates.hp.maxHp,
+      currentStamina: stateUpdates.resources.stamina.max, maxStamina: stateUpdates.resources.stamina.max,
+      currentMana: stateUpdates.resources.mana.max, maxMana: stateUpdates.resources.mana.max,
     },
   });
 

@@ -1,0 +1,26 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Bits use two-pow-le-two-pow
+from native.Nat use mul-le-mul
+
+pub words : (a b : ℕ) → a < 4294967296 → b < 4294967296 → a * b ≤ 18446744065119617025
+words a b ha hb =
+    let a_le : a ≤ 4294967295 = omega only ha in
+    let b_le : b ≤ 4294967295 = omega only hb in
+    let prod : a * b ≤ 4294967295 * 4294967295 = mul-le-mul a_le b_le in
+    omega only prod
+
+pub turns : (a b : ℕ) → a ≤ 8589934589 → b ≤ 1000 → a * b ≤ 8589934589000
+turns a b ha hb =
+    let prod : a * b ≤ 8589934589 * 1000 = mul-le-mul ha hb in
+    omega only prod
+
+pub digits : (a b : ℕ) → a ≤ 9007199254740991 → b ≤ 100 → a * b ≤ 900719925474099100
+digits a b ha hb =
+    let prod : a * b ≤ 9007199254740991 * 100 = mul-le-mul ha hb in
+    omega only prod
+
+pub half : (k : ℕ) → k ≤ 62 → 2 ^ k ≤ 4611686018427387904
+half k h = omega only (two-pow-le-two-pow k 62 h)
+
+pub ruleset default_tactic = (auto, words, turns, digits, half)

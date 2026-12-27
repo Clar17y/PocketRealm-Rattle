@@ -7,29 +7,29 @@ pub const PATH: &str = "/whats-new";
 /// The newest entry confirms like a hint with this number. Smaller ones are hints.
 pub const MARK: u32 = 24;
 
-const NEWS: [(&str, &str); 22] = [
-    ("Easier to find your way", "See when a skill earns less XP, which quests moved after an action and when a world boss is waiting."),
-    ("Rule wiki", "Open the wiki from any page to look up the rules, creatures and equipment of this game."),
-    ("Roulette board", "Choose bets on the table and watch the round together."),
-    ("Open connections", "Other players can keep playing while a slow browser sends its request."),
-    ("Guild expeditions", "Take your guild through a dungeon together and defeat its final boss."),
-    ("Guilds", "Join a guild or found one at level 20. Share upgrades, finish contracts and fund projects."),
-    ("Your first steps", "The guide leads a new character from the first weapon to the first craft. You can skip it at any time. Every feature explains itself once, the menu shows how many rewards wait for you, and the Skills page shows how fast each skill learns."),
-    ("Site rooms your way", "Your combat template now also works in the rooms of a site. You can fight a room by hand instead, choose a target before each round and take a break in the middle."),
-    ("The Arena", "From level 10 on you can challenge other members of your private group in a town, or spar with a friend. Every fight keeps its replay."),
-    ("World events", "For a few hours an event changes enemies, encounters or gathering, in one zone or everywhere. Events also come while the game is closed. Look at World Events before you spend turns."),
-    ("Vex trades boss trophies", "Bring Vex the trophies of world bosses. He has two shields, stones for boss gear and a temper that makes equipment last longer."),
-    ("The casino", "Trade turns for gold in a town and bet on the roulette wheel. The first bet starts a round, and the wheel stops after 60 seconds."),
-    ("Accounts and settings", "In a private group everybody has a password and can sign in again at any time. Each character has its own settings, such as the usual number of turns and which gear needs a second look before you sell it."),
-    ("World bosses", "Everybody in a private group fights the same boss. The game plays the rounds on time, even if nobody is online. You can also fight alone."),
-    ("Rankings", "Compare levels, kills and boss damage with your whole group or only with your friends."),
-    ("Mail", "Write to a friend for 25 gold a letter. Your friend can read it later."),
-    ("Achievements with rewards", "Wear a title you have earned, and claim turns or attribute points. Defeat 5,000 enemies of one family to get its legendary item."),
-    ("Friends", "Several people can play in one private group on the same computer, each with a character of their own."),
-    ("Quests and tokens", "Three daily quests and one weekly quest pay tokens. Spend them on a talent reset or on scrolls for the Forge."),
-    ("Crafting and the Forge", "Make supplies and equipment from 196 recipes. In a town you can also upgrade a piece or replace its bonuses."),
-    ("Talents and templates", "Learn actions in four talent trees and decide in which order your character uses them in a fight."),
-    ("New characters", "Start another adventurer at Forest Edge. Each character has its own save."),
+const NEWS: [(&str, &str, &str, &str); 22] = [
+    ("7ce2132e", "2026-12-26", "Easier to find your way", "See when a skill earns less XP, which quests moved after an action and when a world boss is waiting."),
+    ("8adf9626", "2026-12-26", "Rule wiki", "Open the wiki from any page to look up the rules, creatures and equipment of this game."),
+    ("f5ea0cbc", "2026-12-26", "Roulette board", "Choose bets on the table and watch the round together."),
+    ("af2eb965", "2026-12-26", "Open connections", "Other players can keep playing while a slow browser sends its request."),
+    ("f8bc3efd", "2026-12-26", "Guild expeditions", "Take your guild through a dungeon together and defeat its final boss."),
+    ("f8bc3efd", "2026-12-26", "Guilds", "Join a guild or found one at level 20. Share upgrades, finish contracts and fund projects."),
+    ("7ce2132e", "2026-12-26", "Your first steps", "The guide leads a new character from the first weapon to the first craft. You can skip it at any time. Every feature explains itself once, the menu shows how many rewards wait for you, and the Skills page shows how fast each skill learns."),
+    ("e9741388", "2026-12-26", "Site rooms your way", "Your combat template now also works in the rooms of a site. You can fight a room by hand instead, choose a target before each round and take a break in the middle."),
+    ("e9741388", "2026-12-26", "The Arena", "From level 10 on you can challenge other members of your private group in a town, or spar with a friend. Every fight keeps its replay."),
+    ("382414c2", "2026-12-25", "World events", "For a few hours an event changes enemies, encounters or gathering, in one zone or everywhere. Events also come while the game is closed. Look at World Events before you spend turns."),
+    ("382414c2", "2026-12-25", "Vex trades boss trophies", "Bring Vex the trophies of world bosses. He has two shields, stones for boss gear and a temper that makes equipment last longer."),
+    ("382414c2", "2026-12-25", "The casino", "Trade turns for gold in a town and bet on the roulette wheel. The first bet starts a round, and the wheel stops after 60 seconds."),
+    ("382414c2", "2026-12-25", "Accounts and settings", "In a private group everybody has a password and can sign in again at any time. Each character has its own settings, such as the usual number of turns and which gear needs a second look before you sell it."),
+    ("1d771adc", "2026-12-25", "World bosses", "Everybody in a private group fights the same boss. The game plays the rounds on time, even if nobody is online. You can also fight alone."),
+    ("5109bd42", "2026-12-24", "Rankings", "Compare levels, kills and boss damage with your whole group or only with your friends."),
+    ("d235e1ae", "2026-12-24", "Mail", "Write to a friend for 25 gold a letter. Your friend can read it later."),
+    ("6fb198c3", "2026-12-24", "Achievements with rewards", "Wear a title you have earned, and claim turns or attribute points. Defeat 5,000 enemies of one family to get its legendary item."),
+    ("6d126ebe", "2026-12-24", "Friends", "Several people can play in one private group on the same computer, each with a character of their own."),
+    ("72410a43", "2026-12-24", "Quests and tokens", "Three daily quests and one weekly quest pay tokens. Spend them on a talent reset or on scrolls for the Forge."),
+    ("682ce404", "2026-12-24", "Crafting and the Forge", "Make supplies and equipment from 196 recipes. In a town you can also upgrade a piece or replace its bonuses."),
+    ("f4863907", "2026-12-24", "Talents and templates", "Learn actions in four talent trees and decide in which order your character uses them in a fight."),
+    ("711c7ff6", "2026-12-24", "New characters", "Start another adventurer at Forest Edge. Each character has its own save."),
 ];
 
 /// Another local game in the same browser can know more entries than this one.
@@ -39,21 +39,35 @@ pub fn confirm(seen: u32) -> u32 {
     if unseen(seen) { seen & ((1 << MARK) - 1) | (NEWS.len() as u32) << MARK } else { seen }
 }
 
+fn entry(out: &mut String, (revision, date, title, text): (&str, &str, &str, &str)) {
+    let _ = write!(out, "<h2>{}</h2><small>Revision {} · <time>{}</time></small><p>{}</p>", title, revision, date, text);
+}
+
 /// The newest entry, for a page that offers to confirm it.
 pub fn newest(out: &mut String) {
-    let (title, text) = NEWS[0];
-    let _ = write!(out, r#"<small>What’s New</small><h2>{}</h2><p>{}</p><p><a href="{}">Everything that changed ›</a></p>"#, title, text, PATH);
+    out.push_str("<small>What’s New</small>");
+    entry(out, NEWS[0]);
+    let _ = write!(out, r#"<p><a href="{}">Everything that changed ›</a></p>"#, PATH);
 }
 
 pub fn render(out: &mut String) {
     out.push_str(r#"<section class="panel content news"><small>Rattle edition</small><h1>What’s New</h1>"#);
-    for (title, text) in NEWS { let _ = write!(out, "<h2>{}</h2><p>{}</p>", title, text); }
+    for row in NEWS { entry(out, row); }
     out.push_str("</section>");
 }
 
 #[cfg(test)]
 mod tests {
     use super::{confirm, unseen, MARK, NEWS};
+
+    #[test]
+    fn native_revisions_are_dated_and_newest_first() {
+        for (i, row) in NEWS.iter().enumerate() {
+            assert_eq!(row.0.len(), 8);
+            assert!(row.0.bytes().all(|c| c.is_ascii_hexdigit()));
+            assert!(NEWS[..i].iter().all(|other| other.1 >= row.1));
+        }
+    }
 
     #[test]
     fn the_mark_of_the_news_leaves_the_hints_alone() {

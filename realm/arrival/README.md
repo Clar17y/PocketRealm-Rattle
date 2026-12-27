@@ -7,7 +7,7 @@ Open **Characters** and type a unique name with 3 to 32 ASCII letters, numbers o
 ## Your first few minutes
 
 1. Start [the guide](../tutorial/README.md) or skip it. Choose a sword, bow or staff from Kessa. Open Equipment and equip it. The Wayfinder Buckler already in your off hand gives seven accuracy and four maximum HP.
-2. Select your name to spend up to five attribute points. Leaving Vitality at zero is allowed. Strength helps a sword, Dexterity a bow and Intelligence a staff. Each confirmed allocation is permanent.
+2. Select your name to spend up to five attribute points. Leaving Vitality at zero is allowed. Strength helps a sword, Dexterity a bow and Intelligence a staff. Only a scroll from the [token shop](../shop/README.md) returns spent points.
 3. Open **Sites**. The first Small Vermin Nest holds one ordinary Field Mouse. It costs 50 turns to enter. A win earns skill and character XP and opens a chest. The mouse can leave if you wait four hours.
 4. Gather Copper Ore or Oak Logs from the two starting deposits. Each starts with six units. Explore to find more. Take the free return to Millbrook to sell or process your supplies.
 

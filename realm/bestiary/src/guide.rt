@@ -1,0 +1,64 @@
+#![dialect(Rust)]
+
+//! The order of the list and what the screen says about a variant. No proof
+//! covers this part. Tests and the comparison with the original check it.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+/// Beaten creatures first, each group by zone and name.
+pub fn list(kills: &[u64; 107]) -> Vec<u32> {
+    let mut rows: Vec<_> = (0..roster::MOB_COUNT).filter_map(roster::mob)
+        .map(|m| (kills[m.id as usize] == 0, m.zone, m.name, m.id)).collect();
+    rows.sort();
+    rows.into_iter().map(|row| row.3).collect()
+}
+
+pub fn tier(number: u32) -> &'static str {
+    match number { 1 => "Outskirts", 2 => "Interior", 3 => "Depths", 4 => "Apex", _ => "" }
+}
+
+pub struct Spell {
+    pub name: &'static str,
+    pub first: u32,
+    pub gap: u32,
+    pub damage: u32,
+}
+
+/// Factors are in hundredths.
+pub struct Traits {
+    pub about: &'static str,
+    /// The factors that differ from one, then always experience and loot.
+    pub effects: Vec<(&'static str, u32)>,
+    pub spell: Option<Spell>,
+}
+
+pub fn traits(variant: u32) -> Option<Traits> {
+    let (about, spell) = match variant {
+        1 => ("Underfed and fragile, but still dangerous in numbers.", ""),
+        2 => ("Brittle and clumsy, with poor defences and dodging.", ""),
+        3 => ("Hardened hide and resilience make it harder to bring down.", ""),
+        4 => ("Massive and relentless, though too large to evade well.", ""),
+        5 => ("Fast and elusive, trading resilience for mobility.", ""),
+        6 => ("Aggressive and vicious, hitting far above its base threat.", ""),
+        7 => ("Mystic variant that channels periodic spell bursts.", "Shamanic Bolt"),
+        8 => ("Carries toxic attacks that strike on a repeating cadence.", "Venom Spit"),
+        9 => ("A rare elder specimen with power in every stat.", ""),
+        10 => ("Ghostlike and hard to hit, casting rapidly from round 2.", "Spectral Burst"),
+        _ => return None,
+    };
+    let hundredths = |factor: MaybeNan<f64>| -> u32 { FloatCast::cast((factor * MaybeNan::new(100.0)).round()) };
+    let s = prefixes::apply(variant, 100, 100, 100, 100, 100, 100, 100, 100, 0);
+    let mut effects = vec![("HP", s.hp), ("ACC", s.accuracy), ("DEF", s.defence), ("EVA", s.evasion), ("DMG", s.low)];
+    effects.retain(|e| e.1 != 100);
+    effects.extend([("XP", s.xp), ("LOOT", hundredths(s.drop_rate))]);
+    let c = prefixes::schedule(variant);
+    let spell = (c.first > 0).then(|| Spell { name: spell, first: c.first, gap: c.gap, damage: hundredths(c.factor) });
+    Some(Traits { about, effects, spell })
+}
+
+/// A factor without trailing zeros, like 0.95x or 2x.
+pub fn times(hundredths: u32) -> String {
+    let text = format!("{}.{:02}", hundredths / 100, hundredths % 100);
+    format!("{}x", text.trim_end_matches('0').trim_end_matches('.'))
+}

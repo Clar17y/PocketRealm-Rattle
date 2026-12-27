@@ -104,7 +104,7 @@ def starters(binary, assets):
                     page = Page(ok(request(port, path)))
                     balance(page, 5, 0)
                     choices = controls(page, BUY)
-                    check(path, choices, [[("rev", "7"), ("node", str(i))]
+                    check(path, choices, [[("rev", "7"), ("terms", "0-0-0"), ("node", str(i))]
                                           for i in starters_for_tree(tree)])
                     check("no reset", controls(page, RESET), [])
                     for label in ("site rooms</a> and ambushes", "bonuses are inactive"):
@@ -203,7 +203,7 @@ def bank(binary, assets):
             page = Page(ok(request(port, "/talents")))
             check("consent", "Confirm reset · 50,000 turns" in page.html, True)
             forms = controls(page, RESET)
-            check("reset controls", forms, [[("rev", "2")]])
+            check("reset controls", forms, [[("rev", "2"), ("terms", "0-0-0")]])
             unread(port, RESET, forms[0], save)
             compare_bytes(save.read_bytes(), patch(raw, {0: 3, 1: 0, 3: NOW+1000}))
         with preserved(save), resume(binary, assets, save, NOW+1000, (RESET, forms[0])) as port:
@@ -319,7 +319,7 @@ def named(binary, assets):
                 check("no continue", page.values(first + GUIDE, "step"), ["14"])
                 error(request(port, first + GUIDE, dict(player=FIRST, rev=7, step=4)), 400, "INVALID_STEP")
                 copied = controls(page, first + BUY)[0]
-                check("scoped purchase", copied, [("player", FIRST), ("rev", "7"), ("node", "36")])
+                check("scoped purchase", copied, [("player", FIRST), ("rev", "7"), ("terms", "0-0-0"), ("node", "36")])
                 error(request(port, second + BUY, copied), 400, "WRONG_CHARACTER")
                 error(request(port, first + BUY, copied[1:]), 400, "WRONG_CHARACTER")
                 error(request(port, BUY, copied), 400, "INVALID_FORM")
@@ -333,7 +333,7 @@ def named(binary, assets):
                 compare_bytes(b.read_bytes(), book(2) + revised(right, 8))
             with untouched(save):
                 consent = controls(page, first + RESET)
-                check("scoped reset", consent, [[("player", FIRST), ("rev", "8")]])
+                check("scoped reset", consent, [[("player", FIRST), ("rev", "8"), ("terms", "0-0-0")]])
                 error(request(port, second + RESET, consent[0]), 400, "WRONG_CHARACTER")
                 error(request(port, first + BUY, copied), 409, "STALE_FORM")
         with resume(binary, assets, save, NOW) as port:

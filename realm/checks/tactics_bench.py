@@ -17,7 +17,7 @@ from compare import check, instance, request, unchanged
 from gear_restart import FIGHT
 from hunt_bench import timed
 from hunt_compare import compare_bytes
-from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary
+from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary, measure_groups, peak_kib
 from journey_compare import LIMIT
 from kessa_compare import prefix
 from lifecycle import NOW, error, fixture
@@ -125,7 +125,7 @@ def cycle(port, save, plan, responses):
                    "Mana above 70% → Fire Bolt", "Carried potions · 1", "1 × Minor Health Potion"):
         check(phrase, phrase in page.html, True)
     fights = controls(page, base + FIGHT)
-    check("fight forms", fights, [[("player", plan.name), ("rev", "42"), ("mob", str(n))]
+    check("fight forms", fights, [[("player", plan.name), ("rev", "42"), ("terms", "0-0-0"), ("mob", str(n))]
                                   for n in range(11)])
     fight = fights[MIXED.mob]
     log = encounter(sample("fight", FIGHT, 43, 63_950, plan.fought, fight))
@@ -134,7 +134,7 @@ def cycle(port, save, plan, responses):
     check("learned spell", 'id="talent-36" data-state="Learned"' in tree.html
           and "Action unlocked · Fire Bolt" in tree.html, True)
     resets = controls(tree, base + RESET)
-    check("reset form", resets, [[("player", plan.name), ("rev", "43")]])
+    check("reset form", resets, [[("player", plan.name), ("rev", "43"), ("terms", "0-0-0")]])
     reset = sample("reset", RESET, 44, 13_950, plan.reset, resets[0])
     refunded(reset, earned=6, prefix=base)
     replay = sample("replay", "/encounter", 44, 13_950, plan.reset)
@@ -170,25 +170,17 @@ def group(binary, assets, number, root, cycles, result):
                     samples.append(dict(cycle=i, **times))
             elapsed = perf_counter_ns() - before
             check("elapsed time", elapsed > total, True)
-            status = Path(f"/proc/{proc.pid}/status").read_text()
-            peak = re.search(r"^VmHWM:\s+([1-9]\d*) kB$", status, re.M)
-            if not peak:
-                raise ValueError("Missing or invalid server peak memory")
+            peak = peak_kib(proc.pid)
             # Outside the samples and digest, retry the last pre-fight form.
             with untouched(save):
                 error(request(port, f"/c/{plan.name}{FIGHT}", fight), 409, "STALE_FORM")
             return dict(process=number, ready_ns=ready, first_characters_ns=opened, elapsed_ns=elapsed,
-                        peak_kib=int(peak[1]), **result, responses_sha256=responses.hexdigest(),
+                        peak_kib=peak, **result, responses_sha256=responses.hexdigest(),
                         samples_ns=samples)
 
 
 def measure(binary, assets):
-    digest = checked_binary(binary)
-    plan = schedule()
-    groups = [group(binary, assets, i, *plan) for i in range(1, GROUPS + 1)]
-    check("response histories", len({g["responses_sha256"] for g in groups}), 1)
-    check("executable", checked_binary(binary), digest)
-    return dict(binary_sha256=digest, warmups=WARMUPS, processes=groups)
+    return measure_groups(binary, assets, checked_binary, schedule, group)
 
 
 if __name__ == "__main__":

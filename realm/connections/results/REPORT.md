@@ -40,7 +40,7 @@ An answer goes out as far as Linux takes it. The rest follows while the game wor
 
 At most 128 connections are open, and all requests and unsent answers together have at most 16 MiB. Above that, the connection leaves that has kept the game waiting for its client the longest. The program first takes what has arrived for it, so a complete request never leaves. While 64 complete requests wait for the game, others stay outside. The other half of the places is for clients that still send or receive.
 
-A flood of clients therefore pushes out its own oldest members first. A browser sends its request right after connecting, and such a player keeps the place. Whoever hesitates until 128 others have come is refused and has to send the request again. Nothing has happened in the game then. Beside 150 hasty clients 11 of 30 pages were refused when 20 milliseconds lay between the connection and the request, and 30 of 30 after 50 milliseconds. Without a pause none was.
+A flood of clients therefore pushes out its own oldest members first. A browser sends its request right after connecting, and such a player keeps the place. Whoever hesitates until 128 others have come is refused and has to send the request again. Nothing has happened in the game then. [The run after the change](after.json) also counted this. Beside 150 hasty clients 11 of 30 pages were refused when 20 milliseconds lay between the connection and the request, and 30 of 30 after 50 milliseconds. Without a pause none was.
 
 ## Three resets in a play test
 
@@ -60,7 +60,7 @@ One reset is known. A client that is refused after the head of its request, and 
 | [Pages beside crowds](connection_stress.json) | 150 pages, each in less than 1.5 seconds, beside 150 clients of every kind |
 | [Storms and kills](connection_stress.json) | 25 storms, 15 of them with a killed game: eight members sign up for a world boss at once beside every crowd. Whoever is refused asks again |
 | [Boss rounds](connection_stress.json) | A round starts by itself beside every crowd, at most 2.5 seconds after its time |
-| Older campaigns | All 53 gave the same records as the program before this change |
+| Older campaigns | The [full check](../../../scripts/verify-realm.sh) of every release repeats them and compares each result with its record |
 
 The [driver](../../checks/connection_stress.py) starts its own synthetic games with a fixed clock, except where a round has to start by itself. After a storm it takes the same decisions in its own model, checks each with the pinned original and compares all saves. A game without work sleeps, also beside 100 silent connections. A group wakes once a second to look at the clock.
 

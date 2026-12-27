@@ -65,7 +65,7 @@ fn card(out: &mut String, g: &Game, id: u32, o: &Offer, choices: &[Choice], free
     out.push_str("</p>");
     let missing;
     let reason = match vex::blocked(id, g.field.gold, held, targets.len() as u32, fresh) {
-        0 if g.version == u32::MAX => "This save has reached its limit for changes.",
+        0 if g.version == u32::MAX => page::SAVE_LIMIT,
         0 => "",
         1 => "Not enough gold",
         2 => { missing = format!("Not enough {}", goods::label(trophy)); missing.as_str() }
@@ -77,7 +77,7 @@ fn card(out: &mut String, g: &Game, id: u32, o: &Offer, choices: &[Choice], free
         out.push_str(r#"<p class="wear-alert">Your backpack is full. <a href="/storage">Make space</a> before trading.</p>"#);
     }
     let off = if reason.is_empty() { "" } else { " disabled" };
-    let _ = write!(out, r#"<form method="post" action="/play/trade">
+    let _ = write!(out, r#"<form method="post" action="/play/review-trade">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="offer" value="{}">"#, g.version, id);
     if targets.is_empty() { out.push_str(r#"<input type="hidden" name="item" value="0">"#); }
     else {
@@ -85,7 +85,7 @@ fn card(out: &mut String, g: &Game, id: u32, o: &Offer, choices: &[Choice], free
         for &piece in &targets { choice(out, g, id, piece); }
         out.push_str("</select></label>");
     }
-    let _ = write!(out, r#"<button aria-label="Trade {}"{}>Trade</button></form></article>"#, o.name, off);
+    let _ = write!(out, r#"<button aria-label="Review trade for {}"{}>Review trade</button></form></article>"#, o.name, off);
 }
 
 /// Vex himself never mentions a full backpack before the trade. The page does.
@@ -107,6 +107,26 @@ pub fn render(out: &mut String, g: &Game, path: &str, free: u32) -> Outcome<()> 
     }
     out.push_str("</div></section>");
     Ok(())
+}
+
+/// The review is a projection. Only its one confirmation can spend anything.
+pub fn review(g: &Game, trade: Trade, target: u32) -> Outcome<String> {
+    let id = trade.offer;
+    let o = offer(id).ok_or("INVALID_EXCHANGE")?;
+    let mut out = page::start("Review trade", "/");
+    page::player_bar(&mut out, g, "/vex");
+    let _ = write!(out, r#"<section class="panel content"><h1>Review trade · {}</h1><p>{}</p>
+<p>{} gold · {} × {}</p>"#, o.name, escape_html(o.summary), amount(vex::gold(id) as u64),
+        vex::trophies(id), goods::label(trades::trophy(id)));
+    if let Some(piece) = trade.before {
+        let _ = write!(out, "<p>Target · {} · {}.{:02}/{} durability</p>",
+            page::piece_label(piece), piece.current / 100, piece.current % 100, piece.maximum);
+    }
+    let _ = write!(out, r#"<form method="post" action="/play/trade"><input type="hidden" name="rev" value="{}">
+<input type="hidden" name="offer" value="{}"><input type="hidden" name="item" value="{}">
+<button>Confirm trade</button></form><a href="/vex">Back to all offers</a></section>"#, g.version, id, target);
+    page::finish(&mut out);
+    Ok(out)
 }
 
 pub fn receipt(trade: Trade) -> String {
@@ -146,7 +166,7 @@ mod tests {
             ("Spiritstone", "3,500", "Spirit Essence: 0 / 3")].into_iter().enumerate() {
             assert!(all[i].starts_with(&i.to_string()) && all[i].contains(&format!("<h3>{}</h3>", name)));
             assert!(all[i].contains(&format!("<b>{} gold</b>", price)) && all[i].contains(&format!("{}</b>", trophy)));
-            assert!(all[i].contains(&format!("{}Not enough gold</p>", REASON)) && all[i].contains(" disabled>Trade</button>"));
+            assert!(all[i].contains(&format!("{}Not enough gold</p>", REASON)) && all[i].contains(" disabled>Review trade</button>"));
         }
         for (path, wanted) in [("/vex/gear", vec!["0"]), ("/vex/upgrades", vec!["1"]),
             ("/vex/tempering", vec!["2", "3"]), ("/vex/stones", vec!["4", "5"])] {
@@ -161,6 +181,22 @@ mod tests {
     }
 
     #[test]
+    fn access_vex_review_keeps_the_revision_and_only_the_selected_target() {
+        let (g, at) = trader([1, 1]);
+        let name = g.origin.as_ref().unwrap().name.as_str();
+        let id = g.rack.items[0].id;
+        let form = format!("player={}&rev={}&offer=2&item={}", name, g.version, id);
+        let hall = crate::casino_store::Hall::alone(&g, at);
+        let review = crate::Server::plan(&g, "/play/review-trade", &form, at, &hall, None).unwrap();
+        assert!(review.unchanged && review.next.encode() == g.encode());
+        assert_eq!(review.page.matches(r#"/play/trade""#).count(), 1);
+        assert!(review.page.contains(&format!(r#"name="item" value="{}""#, id)));
+        let paid = crate::Server::plan(&g, "/play/trade", &form, at, &hall, None).unwrap();
+        assert_eq!(paid.next.field.gold + 1000, g.field.gold);
+        assert_eq!(crate::Server::plan(&paid.next, "/play/trade", &form, at, &hall, None).err(), Some("STALE_FORM"));
+    }
+
+    #[test]
     fn each_card_names_one_problem_and_keeps_finished_pieces_in_its_list() {
         let (mut g, at) = trader([1, 1]);
         g.field.gold = 2999;
@@ -169,9 +205,9 @@ mod tests {
         let html = page::render(&g, "/vex", at, None).unwrap();
         let all = cards(&html);
         for (i, reason) in [(1, "Not enough Spirit Essence"), (3, "Not enough gold"), (4, "No eligible target item"), (5, "Not enough gold")] {
-            assert!(all[i].contains(&format!("{}{}</p>", REASON, reason)) && all[i].contains("disabled>Trade"), "offer {i}");
+            assert!(all[i].contains(&format!("{}{}</p>", REASON, reason)) && all[i].contains("disabled>Review trade"), "offer {i}");
         }
-        for i in [0, 2] { assert!(!all[i].contains(REASON) && all[i].contains(r#"">Trade</button>"#), "offer {i}"); }
+        for i in [0, 2] { assert!(!all[i].contains(REASON) && all[i].contains(r#"">Review trade</button>"#), "offer {i}"); }
         let buckler = g.rack.items[0].id;
         assert!(all[2].contains(&format!(r#"<option value="{}">Common "#, buckler)) && all[2].contains(" · Equipped · "));
         assert!(all[0].contains(r#"name="item" value="0""#) && !all[0].contains("<select"));
@@ -197,6 +233,6 @@ mod tests {
         let free = crate::cargo::capacity(&g, at).available as usize;
         for row in g.production.stock.iter_mut().filter(|row| row.carried == 0).take(free) { row.carried = 1; }
         let html = page::render(&g, "/vex/gear", at, None).unwrap();
-        assert!(html.contains("Your backpack is full.") && html.contains(r#"">Trade</button>"#));
+        assert!(html.contains("Your backpack is full.") && html.contains(r#"">Review trade</button>"#));
     }
 }

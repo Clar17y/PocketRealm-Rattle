@@ -10,30 +10,10 @@ pub fn post_craft(call: &Call) -> Checked {
     Ok(Input::Craft { recipe_id, quantity })
 }
 
-pub fn post_forge_reroll(call: &Call) -> Checked {
-    forge(call)
-}
-
-fn forge(call: &Call) -> Checked {
+pub fn forge(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let item_id = body.at("itemId").text().uuid().get();
     let sacrificial_item_id = body.at("sacrificialItemId").text().uuid().get();
     body.end()?;
     Ok(Input::Forge { item_id, sacrificial_item_id })
-}
-
-pub fn post_forge_upgrade(call: &Call) -> Checked {
-    forge(call)
-}
-
-pub fn get_recipes(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn post_salvage(call: &Call) -> Checked {
-    super::item(call)
-}
-
-pub fn post_salvage_batch(call: &Call) -> Checked {
-    super::item_batch(call)
 }

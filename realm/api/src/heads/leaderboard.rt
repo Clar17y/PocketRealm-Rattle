@@ -9,18 +9,10 @@ const CATEGORIES: &[&str] = &[
     "skill_weaponsmithing", "skill_armorsmithing", "skill_leatherworking", "skill_tailoring", "skill_alchemy",
 ];
 
-pub fn get_categories(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
 pub fn get_crowns(call: &Call) -> Checked {
     let around_me = super::string(&call.query, "around_me").as_deref() == Some("true");
     let limit = super::string(&call.query, "limit").and_then(|text| positive_limit(&text));
     Ok(Input::Crowns { around_me, limit })
-}
-
-pub fn get_public_summary(_call: &Call) -> Checked {
-    Ok(Input::Empty)
 }
 
 pub fn get_category(call: &Call) -> Checked {

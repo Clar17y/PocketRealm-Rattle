@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "gear_text",
+    deps = [
+        "//realm/vex:vex",
+        "//realm/wardrobe:wardrobe",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "gear_text_test",
+    size = "small",
+    crate = ":gear_text",
+)

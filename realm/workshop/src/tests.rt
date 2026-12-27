@@ -14,7 +14,7 @@ fn hero() -> Player {
         health_bonus: 0, expanded_gear: false, crafted_gear: false, traded_gear: false, original_start: false, cleared_at_zero: false,
         turns: 100, carry: 23, turn_at: NOW, champion_until: 0,
         hp: 50, hp_at: NOW, stamina: 1, stamina_at: NOW - 981,
-        mana: 12, mana_at: NOW - 1_942, recovery: 0,
+        mana: 12, mana_at: NOW - 1_942, recovery: 0, respent: false,
     }
 }
 

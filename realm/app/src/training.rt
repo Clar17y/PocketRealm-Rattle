@@ -1,0 +1,281 @@
+//! PR55 holds the last training fight against a creature of the bestiary.
+//! Training changes nothing else, so the save keeps what the character brought
+//! and plays the fight again on load. See realm/siteplay/CONTRACT.md.
+use crate::fighter::{self, Fighter};
+use crate::playbook::{self, field as word};
+use crate::state::{BAD_SAVE, Game, Outcome};
+use crate::{badge_events, cargo, study};
+use std::fmt::Write;
+use std::str::Split;
+
+#[derive(Clone)]
+pub struct Training {
+    pub at: u64,
+    pub mob: u32,
+    pub prefix: u32,
+    pub hero: Fighter,
+    pub seed: u32,
+    pub book: talents::Book,
+    pub slots: Vec<rotations::Slot>,
+}
+
+/// Whether the bestiary has this creature, and whether it has this variant.
+/// A saved fight is checked against the same marks. They only grow, so a
+/// stricter list for new fights has to leave that check alone.
+fn met(g: &Game, mob: u32, prefix: u32) -> (bool, bool) {
+    let (seen, _) = badge_events::sightings(g, mob as usize);
+    (seen != 0, prefix == 0 || (prefix <= 10 && seen >> prefix & 1 != 0))
+}
+
+pub fn start(g: &mut Game, mob: u32, prefix: u32, now: u64) -> Outcome<()> {
+    let (creature, variant) = met(g, mob, prefix);
+    siteplay::train(cargo::in_town(g), g.cooldown(now), creature, variant, camp::view(&g.hero, now)?.hp)?;
+    let slots = fighter::plan(g, now)?;
+    let t = Training { at:now, mob, prefix, hero:Fighter::new(g, now)?, seed:g.field.seed, book:g.talents, slots };
+    // The next hunt continues behind the words of this fight.
+    g.field.seed = t.fight()?.fight.seed;
+    g.training = Some(t);
+    Ok(())
+}
+
+impl Training {
+    pub fn fight(&self) -> Outcome<tactics::Battle> {
+        let h = &self.hero;
+        siteplay::training(&h.stats, h.hp, h.stamina, h.mana, h.level, h.mask, &h.worn, h.form,
+            self.mob, self.prefix, self.seed, &self.slots, &self.book)
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        let _ = write!(text, "PR55 {} {} {}", self.at, self.mob, self.prefix);
+        self.hero.encode(text);
+        for n in [self.seed].iter().chain(&self.book) { let _ = write!(text, " {}", n); }
+        playbook::encode_slots(text, &self.slots);
+        text.push(' ');
+    }
+
+    pub fn decode(x: &mut Split<'_, char>, now: u64) -> Outcome<Self> {
+        let at = crate::site_log::time(x, now)?;
+        let (mob, prefix) = (word(x)?, word(x)?);
+        let hero = Fighter::decode(x)?;
+        let seed = word(x)?;
+        let mut book = talents::EMPTY;
+        for bits in &mut book { *bits = word(x)?; }
+        Ok(Self { at, mob, prefix, hero, seed, book, slots:playbook::decode_slots(x)? })
+    }
+
+    pub fn validate(&self, g: &Game) -> Outcome<()> {
+        let mut levels = study::levels_at(g, self.at);
+        levels[..3].copy_from_slice(&[self.hero.level, self.hero.form.ranged, self.hero.form.magic]);
+        // Both reports use the same cooldown, in either order.
+        if g.last.is_some_and(|b| siteplay::wait(b.at.min(self.at), b.at.max(self.at)) != 0) { return Err(BAD_SAVE); }
+        if g.origin.as_ref().is_some_and(|o| self.at < o.created) || met(g, self.mob, self.prefix) != (true, true)
+            || !talents::validate(&self.book, &levels) { return Err(BAD_SAVE); }
+        self.hero.check(g, self.at, false)?;
+        self.fight().map(|_| ()).map_err(|_| BAD_SAVE)
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::boss_log::tests::{act, hunter};
+    use crate::event_log::tests::under;
+    use crate::playbook::Edit;
+    use crate::state::Action;
+    use crate::{direct, world};
+    use rotations::plain;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    /// Back in town, rested, after real journeys, their ambushes and one hunt.
+    pub fn home() -> (Game, u64) {
+        let (g, at) = hunter("Hazel", NOW);
+        let mut at = at + 3_600_000;
+        let mut g = act(&g, Action::Fight(roster::mob_range(2).0), at);
+        while !cargo::in_town(&g) || g.hero.recovery != 0 {
+            at += 3_600_000;
+            let action = if g.hero.recovery != 0 { Action::Rest(3, 0) } else { Action::Travel(world::zone(&g) - 1) };
+            g = act(&g, action, at);
+        }
+        (g, at + 3_600_000)
+    }
+
+    pub fn known(g: &Game) -> Vec<(u32, u32)> {
+        let all = (0..roster::MOB_COUNT).flat_map(|m| (0..11).map(move |p| (m, p)));
+        all.filter(|&(m, p)| met(g, m, p) == (true, true)).collect()
+    }
+
+    fn refusal(g: &Game, mob: u32, prefix: u32, at: u64) -> Option<&'static str> {
+        g.change(g.version, Action::TrainOn(mob, prefix), at).err()
+    }
+
+    #[test]
+    fn only_the_report_and_the_random_stream_change() {
+        let (g, at) = home();
+        let foes = known(&g);
+        assert!(foes.iter().any(|f| f.1 != 0) && foes.iter().any(|f| f.0 > 10), "{foes:?}");
+        for (i, &(mob, prefix)) in foes.iter().enumerate() {
+            let at = at + i as u64 * 60_000;
+            let next = act(&g, Action::TrainOn(mob, prefix), at);
+            let t = next.training.clone().unwrap();
+            let b = t.fight().unwrap();
+            assert_eq!((t.at, t.mob, t.prefix, t.seed, next.field.seed), (at, mob, prefix, g.field.seed, b.fight.seed));
+            assert!(b.fight.outcome != 0 && b.fight.enemy <= b.fight.maximum && next.field.seed != g.field.seed);
+            let mut same = next.clone();
+            (same.training, same.field.seed, same.version) = (None, g.field.seed, g.version);
+            assert!(same.encode() == g.encode() && next.version == g.version + 1);
+            // The next one replaces it and draws other words.
+            let again = act(&next, Action::TrainOn(mob, prefix), at + 60_000);
+            assert_eq!(again.training.as_ref().unwrap().seed, next.field.seed);
+            assert_eq!(String::from_utf8(again.encode()).unwrap().matches("PR55 ").count(), 1);
+        }
+    }
+
+    #[test]
+    fn refusals_keep_the_order_of_the_original() {
+        let (g, at) = home();
+        let (mob, _) = known(&g)[0];
+        let stranger = (0..roster::MOB_COUNT).find(|&m| !met(&g, m, 0).0).unwrap();
+        let unmet = (1..11).find(|&p| !met(&g, mob, p).1).unwrap();
+        let mut tired = g.clone();
+        (tired.hero.hp, tired.hero.hp_at, tired.hero.cleared_at_zero) = (0, at, true);
+        for id in [stranger, roster::MOB_COUNT, u32::MAX] {
+            assert_eq!(refusal(&tired, id, unmet, at), Some("MOB_NOT_IN_BESTIARY"));
+        }
+        for p in [unmet, 11, 32, 64, u32::MAX] { assert_eq!(refusal(&tired, mob, p, at), Some("PREFIX_NOT_IN_BESTIARY")); }
+        assert_eq!(refusal(&tired, mob, 0, at), Some("NO_HP"));
+        let mut fresh = act(&g, Action::TrainOn(mob, 0), at);
+        assert_eq!(refusal(&fresh, stranger, 0, at + 59_999), Some("TRAINING_COOLDOWN"));
+        assert_eq!(refusal(&fresh, stranger, 0, at + 60_000), Some("MOB_NOT_IN_BESTIARY"));
+        fresh.world.as_mut().unwrap().pos.zone = 1;
+        assert_eq!(refusal(&fresh, stranger, 0, at), Some("NOT_IN_TOWN"));
+        // The second town has training grounds too.
+        fresh.world.as_mut().unwrap().pos = atlas::Position { zone:7, previous:6, home:7, known:atlas::ALL_KNOWN };
+        assert_eq!(refusal(&fresh, mob, 0, at + 60_000), None);
+    }
+
+    #[test]
+    fn both_kinds_of_training_share_one_minute() {
+        let (g, at) = home();
+        let (mob, prefix) = known(&g)[0];
+        let own = act(&g, Action::TrainOn(mob, prefix), at);
+        assert_eq!([own.cooldown(at), own.cooldown(at + 59_001), own.cooldown(at + 60_000)], [60, 1, 0]);
+        assert_eq!(own.change(own.version, Action::Train(0, 1, 1), at + 59_999).err(), Some("TRAINING_COOLDOWN"));
+        let other = act(&own, Action::Train(0, 1, 1), at + 60_000);
+        assert_eq!((other.cooldown(at + 60_000), other.field.seed), (60, own.field.seed));
+        assert_eq!(refusal(&other, mob, prefix, at + 119_999), Some("TRAINING_COOLDOWN"));
+        assert_eq!(refusal(&other, mob, prefix, at + 120_000), None);
+        let mut back = act(&other, Action::TrainOn(mob, prefix), at + 120_000);
+        for offset in [1, 60_000, 119_999] {
+            back.training.as_mut().unwrap().at = at + offset;
+            assert_eq!(Game::decode(&back.encode(), at + 120_000).err(), Some(BAD_SAVE));
+        }
+    }
+
+    #[test]
+    fn a_full_save_cannot_start_a_fight_or_its_cooldown() {
+        let (g, at) = home();
+        let slot = rotations::Slot { normal:2, condition:3, resource:0, threshold:0, effect:"x".to_string(), then:1 };
+        let mut g = act(&g, Action::Template(Edit::New("Long".to_string(), slot)), at);
+        let room = localsave::MAX_PAYLOAD_LEN - g.encode().len();
+        g.templates.items[0].slots[0].effect.push_str(&"x".repeat(room / 2));
+        let before = g.encode();
+        let g = Game::decode(&before, at).unwrap();
+        let form = format!("player=Hazel&rev={}&mob={}&prefix=0", g.version, known(&g)[0].0);
+        let hall = crate::casino_store::Hall::alone(&g, at);
+        assert_eq!(crate::Server::plan(&g, "/play/train-creature", &form, at, &hall, None).err(), Some("CAMPAIGN_LIMIT"));
+        assert!(g.encode() == before && g.cooldown(at) == 0 && g.training.is_none());
+    }
+
+    #[test]
+    fn the_plan_of_the_moment_is_used_without_potions_or_events() {
+        let (mut g, at) = home();
+        let (mob, prefix) = known(&g)[0];
+        let light = act(&g, Action::TrainOn(mob, prefix), at).training.unwrap();
+        assert_eq!(light.slots, [plain(0)]);
+        // Health potions wait in the bag, and below half health the plan asks for one.
+        cargo::credit(&mut g, direct::potion_key(0), 5).unwrap();
+        (g.hero.hp, g.hero.hp_at) = (1, at);
+        let drink = rotations::Slot { condition:1, threshold:50, then:6, ..plain(3) };
+        let g = act(&g, Action::Template(Edit::New("Drink".to_string(), drink.clone())), at);
+        let next = act(&g, Action::TrainOn(mob, prefix), at);
+        let t = next.training.clone().unwrap();
+        let b = t.fight().unwrap();
+        assert_eq!((t.hero.hp, &t.slots), (1, &vec![drink]));
+        assert_eq!((b.steps[0].intended, b.steps[0].action, b.consumed), (6, 3, [0; 14]));
+        assert_eq!(cargo::carried(&next, direct::potion_key(0)), 5);
+        // A later template belongs to later fights.
+        let edited = act(&next, Action::Template(Edit::New("Other".to_string(), plain(1))), at);
+        assert_eq!(edited.training.unwrap().slots, t.slots);
+        // Events reach creatures in their land, never those in town.
+        let mut wild = g.clone();
+        wild.world.as_mut().unwrap().pos.zone = roster::mob(mob).unwrap().zone;
+        wild.events = under(&wild, &[(8, 0), (6, 0)], at).events;
+        wild.world.as_mut().unwrap().pos.zone = 0;
+        let same = wild.change(wild.version, Action::TrainOn(mob, prefix), at).unwrap().0.training.unwrap();
+        assert!(same.fight().unwrap().fight.log == b.fight.log);
+    }
+
+    // The first solo games have no name, no weapon levels and no achievements.
+    #[test]
+    fn a_character_from_the_first_versions_can_train() {
+        let mut g = Game::decode(b"PR1 7 60000 0 1700000000000 0 125 1700000000000 100 1700000000000 50 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        let mut at = NOW;
+        assert_eq!(refusal(&g, 0, 0, at), Some("MOB_NOT_IN_BESTIARY"));
+        while !met(&g, 0, 0).0 || g.field.zone != 0 || g.hero.recovery != 0 {
+            at += 3_600_000;
+            let action = if g.hero.recovery != 0 { Action::Rest(3, 0) } else if met(&g, 0, 0).0 { Action::Travel(0) }
+                else if g.field.zone == 0 { Action::Travel(1) } else { Action::Fight(0) };
+            g = act(&g, action, at);
+        }
+        at += 3_600_000;
+        assert!(g.origin.is_none() && g.practice.is_none());
+        let g = act(&g, Action::TrainOn(0, 0), at);
+        let text = String::from_utf8(g.encode()).unwrap();
+        assert!(g.practice.is_some() && text.contains("PR55 "));
+        // The older record that the training needs cannot be left out.
+        let from = text.find("PR13 ").unwrap();
+        let to = from + 5 + text[from + 5..].find("PR").unwrap();
+        assert_eq!(Game::decode(format!("{}{}", &text[..from], &text[to..]).as_bytes(), at).err(), Some(BAD_SAVE));
+    }
+
+    #[test]
+    fn a_record_that_the_game_cannot_have_written_is_refused() {
+        let (before, at) = home();
+        // The birth of the character and this template count as two changes.
+        let before = act(&before, Action::Template(Edit::New("Plain".to_string(), plain(0))), at);
+        let (mob, prefix) = known(&before)[0];
+        let g = act(&before, Action::TrainOn(mob, prefix), at);
+        let text = String::from_utf8(g.encode()).unwrap();
+        let mut record = String::new();
+        g.training.as_ref().unwrap().encode(&mut record);
+        // Later versions may keep other records in front of this one.
+        let (outer, rest) = text.split_once(record.as_str()).unwrap();
+        let words: Vec<&str> = record.split(' ').collect();
+        let read = |i: usize, new: &str| {
+            let mut w = words.clone();
+            w[i] = new;
+            Game::decode(format!("{}{}{}", outer, w.join(" "), rest).as_bytes(), at).err()
+        };
+        assert_eq!(read(1, words[1]), None);
+        let (early, late) = ((NOW - 1).to_string(), (at + 1).to_string());
+        assert_eq!([read(1, &early), read(1, &late)], [Some(BAD_SAVE), Some("CLOCK_RANGE")]);
+        let unmet = (1..11).find(|&p| !met(&g, mob, p).1).unwrap().to_string();
+        assert_eq!([read(2, "107"), read(3, &unmet), read(3, "11")], [Some(BAD_SAVE); 3]);
+        // Six attributes, twelve pieces, three words of the weapon form, the mask, the level and three pools.
+        for i in 4..30 { assert_eq!(read(i, "4294967295"), Some(BAD_SAVE), "word {i}"); }
+        // No level, no health, more talents than points, no step and one word too many.
+        for (i, new) in [(26, "0"), (27, "0"), (31, "4294967295"), (35, "0"), (1, &format!("{} 0", words[1]))] {
+            assert_eq!(read(i, new), Some(BAD_SAVE), "word {i}");
+        }
+        // The next word of the stream is free, as in every other record.
+        assert_eq!(read(30, "7"), None);
+        // Training is a change of its own.
+        let least = |g: &Game| (0..=g.version).find(|&v| {
+            let mut young = g.clone();
+            young.version = v;
+            Game::decode(&young.encode(), at).is_ok()
+        }).unwrap();
+        assert_eq!([least(&before), least(&g)], [2, 3]);
+    }
+}

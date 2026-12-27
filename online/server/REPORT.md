@@ -37,6 +37,10 @@ socket. It misses writes that cancel within a step and activity after its observ
 ### Trials and faults
 
 @@SCRIPTS@@ [trial scripts](steps.py) run in @@RUNS@@ fresh databases.
+The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
+@@TABLES@@ public tables unchanged. It also checks that a stale site is cleared with one receipt,
+that equipped items remain accessible beyond the @@ITEMS@@ visible items and that resources and
+monster families appear in order across @@ZONES@@ wild zones.
 The @@CHECKS@@ [core checks](../../realm/online/trial/check.py) race requests for the same player.
 While one player waited for a lock, another completed @@OTHER@@ actions. The slowest took about @@SLOWEST@@ ms.
 The checks cut connections before, during and after commit and verify receipts and balances.
@@ -161,6 +165,18 @@ each of those steps. Both complete row changes must match. Replies and live even
 | `versions` | `admin-admin-turns-grant`, `boss-boss-signup-concurrent-ab`, `casino-exchange-success-a`, `combat-auto-resolve-room-1`, `combat-start-melee-victory`, `crafting-craft-no-turns`, `crafting-forge-reroll-no-turns-retry-3`, `crafting-forge-upgrade-no-turns-retry-3`, `crafting-salvage-batch-no-turns`, `crafting-salvage-no-turns-retry-2`, `expedition-expedition-recover-ko-success-retry-2`, `expedition-expedition-signup-2-b-retry-3`, `forage-hp-recover-success-retry-3`, `forage-hp-rest-success`, `forage-mine-partial`, `forage-resources-rest-stamina-retry-2`, `guild-guild-create-a`, `guild-guild-project-turns-player-a`, `inventory-repair-damaged-retry-2`, `inventory-repair-equipped-damaged`, `player-skillpoints-respec-success-retry-2`, `pvp-challenge-a-vs-b-retry-2`, `pvp-scout-b`, `quests-ach-claim-turns-retry-2`, `travel-explore`, `travel-wild-travel` | The bank lock lets the action finish while other clients write. The original ran out of retries. |
 
 ### Limits outside those observations
+
+In a separate [browser test](results/website-sample.json), the unchanged website passed the same
+87 steps and 80 checks of prices, rewards and balances on both servers.
+That run used an earlier build without proofs. The release script does not run the browser.
+
+- We omit the payment route `GET /admin/premium/purchases/:playerId`. It returns 404.
+  The original returns 200 with the list of purchases. The website does not request it.
+- Unknown addresses under `/admin` return 404 for everyone. The original checks access
+  first and returned 403 for a signed-in player without the role.
+- After `session:revoked`, the WebSocket closes with code 1000. The original sent no code.
+- [Equipment slots](../../realm/online/parts/goods/CONTRACT.md) follow physical row order.
+  The original does not specify an order. Updating a slot can move it.
 
 The [guild grant and upgrade race](../../realm/online/parts/hall/CONTRACT.md) can also finish in
 the opposite order. This run requires the recorded order for `guild-admin-treasury-vs-upgrade-race`.

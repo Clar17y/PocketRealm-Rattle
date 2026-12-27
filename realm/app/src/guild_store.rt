@@ -2,21 +2,12 @@
 //! foreign or impossible file is refused as a whole and never repaired.
 use crate::circle::Circle;
 use crate::guild_log::written;
-use crate::reader::Reader;
+use crate::reader::{Reader, words, write_text};
 use crate::state::{BAD_SAVE, Outcome};
 use guildhall::ledger::{Place, Stored};
 use guildhall::{Built, Contract, Guild, Hall, LINES, Line, Project, Request, Seat, Share, UPGRADE};
 use guildworks::{Offer, TOP};
 use std::collections::BTreeSet;
-
-fn put(out: &mut Vec<u8>, text: &str) {
-    out.extend_from_slice(&(text.len() as u16).to_le_bytes());
-    out.extend_from_slice(text.as_bytes());
-}
-
-fn words(out: &mut Vec<u8>, list: &[u32]) {
-    for n in list { out.extend_from_slice(&n.to_le_bytes()); }
-}
 
 fn longs(out: &mut Vec<u8>, list: &[u64]) {
     for n in list { out.extend_from_slice(&n.to_le_bytes()); }
@@ -24,12 +15,7 @@ fn longs(out: &mut Vec<u8>, list: &[u64]) {
 
 pub fn encode(group: &Circle, s: &Stored) -> Vec<u8> {
     let mut out = b"PRG1".to_vec();
-    longs(&mut out, &[group.created]);
-    out.push(group.members.len() as u8);
-    for name in &group.members {
-        out.push(name.len() as u8);
-        out.extend_from_slice(name.as_bytes());
-    }
+    group.write_identity(&mut out);
     words(&mut out, &[s.place.revision, s.place.through]);
     words(&mut out, &s.marks);
     words(&mut out, &[s.hall.last, s.hall.seed]);
@@ -52,7 +38,7 @@ pub fn encode(group: &Circle, s: &Stored) -> Vec<u8> {
 
 fn put_guild(out: &mut Vec<u8>, g: &Guild) {
     words(out, &[g.id]);
-    for text in [&g.name, &g.tag, &g.text] { put(out, text); }
+    for text in [&g.name, &g.tag, &g.text] { write_text(out, text); }
     out.extend_from_slice(&[g.leader as u8, g.mode as u8, g.minimum as u8, g.tax as u8, g.path as u8]);
     words(out, &[g.level]);
     longs(out, &[g.founded, g.xp, g.renown, g.treasury, g.finished, g.week]);
@@ -142,13 +128,8 @@ fn read_goods(r: &mut Reader) -> Outcome<[u32; 7]> {
 pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<Stored> {
     if bytes.len() > localsave::MAX_GUILD_LEN { return Err(BAD_SAVE); }
     let mut r = Reader { rest:bytes };
-    if r.take(4)? != b"PRG1" || r.long()? != group.created || r.byte()? as usize != group.members.len() {
-        return Err(BAD_SAVE);
-    }
-    for name in &group.members {
-        let size = r.byte()? as usize;
-        if r.take(size)? != name.as_bytes() { return Err(BAD_SAVE); }
-    }
+    if r.take(4)? != b"PRG1" { return Err(BAD_SAVE); }
+    group.check_identity(&mut r)?;
     let players = group.members.len();
     let place = Place { revision:r.word()?, through:r.word()? };
     let mut marks = Vec::with_capacity(players);

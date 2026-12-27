@@ -16,8 +16,9 @@ const hooks = registerHooks({
   },
 })
 const { boundaryChecks, headerChecks, refusedConnection } = await import('./test.mjs')
-const { recordCases } = await import('./record.mjs')
-const { replaySteps } = await import('./replay.mjs')
+const { probeBank } = await import('./cases/versions.mjs')
+const { record, recordCases, recordWithRetries, missedRace } = await import('./record.mjs')
+const { replay, replayOpeningFailure, replaySteps } = await import('./replay.mjs')
 const { applyRows } = await import('./storage.mjs')
 hooks.deregister()
 
@@ -25,19 +26,35 @@ test('late rows and events before setup and at suite end', boundaryChecks)
 test('a refused connection is a difference, and the next step is still compared', refusedConnection)
 test('CORS, security headers and ETag kinds', headerChecks)
 
-test('a rejected fixture identifies the constraint and counts all uncompared steps', async () => {
+test('startup counts the whole suite and a broken recording cannot mask an earlier error', async () => {
+  const cause = Error('original API exited at startup')
+  const failure = replayOpeningFailure('recovery', 'server startup', cause)
+  assert.match(failure.message, /recovery\/opening: server startup, 7 steps not compared: original API exited/)
+  assert.equal(failure.cause, cause)
+  const setup = Error('database reset failed')
+  const missing = replayOpeningFailure('absent', 'suite setup', setup)
+  assert.match(missing.message, /absent\/opening: suite setup, unknown steps not compared: database reset failed/)
+  assert.equal(missing.cause, setup)
+  await assert.rejects(replay('absent', {}, {}, '', {}), /absent\/opening: recording load, unknown steps not compared: ENOENT/)
+})
+
+test('a rejected fixture identifies the SQLSTATE and setup tables and counts all uncompared steps', async () => {
   let sent = 0
   const clients = { messages: {}, close() {}, async play() { sent++; return { status: 200 } } }
   const store = {
     tables: [], snapshot: async () => ({}),
-    async apply() { throw Error('23505 duplicate key violates unique constraint "recipe_key"') },
+    async apply() {
+      throw Object.assign(Error('Raw query failed'), {
+        code: 'P2010', meta: { code: '23505', message: 'Key (name)=(Shared) already exists.' },
+      })
+    },
   }
   const steps = ['first', 'collision', 'last'].map(name => ({
     name, requests: [{}], responses: [{ status: 200 }], messages: {}, rows: [],
   }))
-  steps[1].setup = [{ table: 'recipes' }]
+  steps[1].setup = [{ table: 'guilds' }, { table: 'guild_members' }, { table: 'guild_members' }]
   await assert.rejects(replaySteps({ suite: 'craft', steps, opening: {} }, store, {}, clients),
-    /craft\/collision: fixture rejected, 2 steps not compared: 23505 .*recipe_key/)
+    /craft\/collision: fixture rejected \(guilds, guild_members\), 2 steps not compared: P2010 23505 Key .*already exists/)
   assert.equal(sent, 1)
 })
 
@@ -48,9 +65,136 @@ test('concurrency fixture failures escape lenient replay', async () => {
   for (const request of [{ bankWriters: { clients: 4, playerId: 'a'.repeat(36) } }, { interleave: {} }]) {
     const step = { name: 'probe', requests: [request], responses: [{}], messages: {}, rows: [] }
     await assert.rejects(replaySteps({ suite: 'race', steps: [step], opening: {} }, store, {}, clients),
-      /observer unavailable/)
+      /race\/probe: observation.*1 step not compared: observer unavailable/)
   }
 })
+
+test('snapshot failures count the opening and final boundary correctly', async () => {
+  const step = { name: 'fight', requests: [{}], responses: [{ status: 200 }], rows: [], messages: {} }
+  const clients = { messages: {}, close() {}, async play() { return { status: 200 } } }
+  const run = snapshot => replaySteps({ suite: 'solo', steps: [step], opening: {} }, { tables: [], snapshot }, {}, clients)
+  const unavailable = () => { throw Error('snapshot failed') }
+  await assert.rejects(run(unavailable), /solo\/opening: opening, 1 step not compared: snapshot failed/)
+  let reads = 0
+  // Initial, pre-request, then two snapshots for a quiet response.
+  await assert.rejects(run(() => ++reads > 4 ? unavailable() : {}),
+    /solo\/fight: final boundary, 0 steps not compared: snapshot failed/)
+})
+
+test('a cache failure stops before the current request', async () => {
+  const clients = { messages: {}, lenient: true, close() {}, play: assert.fail }
+  const store = { tables: [], snapshot: async () => ({}) }
+  const steps = ['bet', 'next'].map(name => ({ name, requests: [{}], responses: [{}], rows: [], messages: {} }))
+  steps[0].cacheSetup = [{ key: 'roulette:current_round', value: {} }]
+  const redis = { async set() { throw Error('cache unavailable') } }
+  await assert.rejects(replaySteps({ suite: 'closed', steps, opening: {} }, store, {}, clients, redis),
+    /closed\/bet: cache setup, 2 steps not compared: cache unavailable/)
+})
+
+test('rows written while the first sockets connect are differences and stop a recording', async () => {
+  function connecting() {
+    let state = {}
+    const store = { db: { $extends: () => ({}) }, tables: [{ name: 'players', keys: ['id'] }], snapshot: async () => state }
+    const clients = {
+      messages: {}, close() {}, play: async () => ({ status: 200, headers: {} }),
+      connect() { state = { players: { '[1]': { id: 1, gold: 5 } } } },
+    }
+    return [store, clients]
+  }
+  const users = { a: { id: 'a'.repeat(36) } }
+  const step = { name: 'first', requests: [{ url: '/player' }], responses: [{ status: 200, headers: {} }], rows: [], messages: {} }
+  const [store, clients] = connecting()
+  const errors = await replaySteps({ suite: 'delayed', steps: [step], opening: {} }, store, users, clients)
+  assert.deepEqual(errors.map(d => [d.path, d.primaryKey]), [['/opening/late/rows/0', { id: 1 }]])
+  const [other, sockets] = connecting()
+  await assert.rejects(recordCases('delayed', other, users, null, sockets, () => assert.fail('the cases ran after a write')),
+    /delayed\/opening: late change in players key {"id":1}/)
+})
+
+test('a snapshot after cache-only setup is a fixture observation', async () => {
+  const clients = { messages: {}, close() {}, play: assert.fail }
+  let ready = false
+  const redis = { async set() { ready = true } }
+  const store = { tables: [], snapshot() { if (ready) throw Error('snapshot failed'); return {} } }
+  const step = { name: 'bet', requests: [{}], responses: [{}], cacheSetup: [{ key: 'roulette:current_round', value: {} }] }
+  await assert.rejects(replaySteps({ suite: 'closed', steps: [step], opening: {} }, store, {}, clients, redis),
+    /closed\/bet: fixture observation, 1 step not compared: snapshot failed/)
+})
+
+test('a missing bank aborts replay but a client failure under writers is a difference', async () => {
+  let missing = true, sent = 0
+  const db = {
+    async $transaction(run) { return run({ async $executeRawUnsafe() {} }) },
+    async $queryRawUnsafe() { return [{ n: 4 }] },
+    async $executeRawUnsafe() {
+      if (missing) throw Object.assign(Error('writer failed'), {
+        code: 'P2010', meta: { code: 'P0001', message: 'missing turn bank in contention fixture' },
+      })
+    },
+  }
+  const clients = { messages: {}, lenient: true, close() {}, async play() {
+    if (++sent === 1) throw Error('disconnected')
+    return { status: 200 }
+  } }
+  const store = { tables: [], db, snapshot: async () => ({}) }
+  const steps = ['contended', 'later'].map(name => ({
+    name, requests: [{}], responses: [{ status: 200 }], rows: [], messages: {},
+  }))
+  steps[0].requests[0].bankWriters = { clients: 4, playerId: 'a'.repeat(36) }
+  const run = () => replaySteps({ suite: 'versions', steps, opening: {} }, store, {}, clients)
+  await assert.rejects(run(), /versions\/contended: observation \(turn_banks\), 2 steps not compared: P2010 P0001 missing turn bank/)
+  missing = false
+  sent = 0
+  const differences = await run()
+  assert.equal(sent, 2)
+  assert.ok(differences.some(d => d.path === '/contended/responses/0/transportError' && d.actual === 'disconnected'))
+})
+
+test('recording retries a missed race from the start, with a bound and no retry for setup errors', async () => {
+  let runs = 0
+  const attempt = async () => {
+    const store = { tables: [], snapshot: async () => ({}), db: {
+      $extends() {},
+      async $transaction(run) { return run({ async $executeRawUnsafe() {} }) },
+      async $queryRawUnsafe() { return [{ n: 4 }] },
+      async $executeRawUnsafe() {},
+    } }
+    const clients = { messages: {}, async connect() {}, close() {}, async play() {
+      return ++runs === 1 ? { status: 200 } : { status: 409, json: { error: { code: 'TURN_STATE_CHANGED' } } }
+    } }
+    return recordCases('spar', store, { a: { id: 'a'.repeat(36) } }, null, clients,
+      ({ refuse }) => refuse(409, 'TURN_STATE_CHANGED', 'spar', 'a', 'POST /spar', {}, { contend: true }))
+  }
+  const result = await recordWithRetries('spar', attempt)
+  assert.equal(runs, 2)
+  assert.equal(result.steps.length, 1)
+  assert.equal(result.steps[0].responses[0].status, 409)
+  runs = 0
+  await assert.rejects(recordWithRetries('rooms', () => { runs++; missedRace('lost') }), /lost/)
+  assert.equal(runs, 12)
+  await assert.rejects(recordWithRetries('rooms', () => { runs++; throw Error('setup') }), /setup/)
+  assert.equal(runs, 13)
+})
+
+test('failed source recordings cannot silently supply either set of bank probes', async () => {
+  for (const suite of ['versions', 'versions-missing'])
+    await assert.rejects(record(suite, null, {}, null, new Set(['boss'])), /source suite failed: boss/)
+})
+
+test('only the Arena challenge can retry a post-debit 500 before reaching its conflict', async () => {
+  const calls = []
+  const restore = () => calls.push('restore')
+  const error = { status: 500, json: { error: { code: 'INTERNAL_ERROR' } } }
+  const conflict = { status: 409, json: { error: { code: 'TURN_STATE_CHANGED' } } }
+  await probeBank('arena', 'POST /pvp/challenge', restore, name => {
+    calls.push(name)
+    return name === 'arena' ? error : conflict
+  })
+  assert.deepEqual(calls, ['restore', 'arena', 'restore', 'arena-retry-2'])
+  await assert.rejects(probeBank('other', 'POST /pvp/scout', restore, () => error), /other: 500 INTERNAL_ERROR/)
+  await assert.rejects(probeBank('arena', 'POST /pvp/challenge', restore, () => error), /arena-retry-12/)
+})
+
 test('bank probes report an unexpected guild before restoring the next fixture', async () => {
   let state = {}
   const tables = [{ name: 'guilds', keys: ['id'] }]

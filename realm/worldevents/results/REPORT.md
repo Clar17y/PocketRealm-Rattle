@@ -8,7 +8,7 @@ The original has 68 event templates. Ten of them change drop rates, two in one z
 
 In the original no timer starts events. The events page, a login, a session refresh and the start of an exploration each run the scheduler, at most once a minute, and the server only remembers the last run while it is up. A server that nobody visits has no events.
 
-The native game behaves as if such a request came at every full minute. What is going on therefore follows from the saved record, the time, the record's own random stream and where the characters stand. Reading a page works out the missed minutes and writes nothing. The next stored action works out the same minutes, however the time was cut into visits. We replayed 691,200 minutes this way against the original scheduler, including three months in one step. In a party the game itself works out each minute as it passes, whether or not a page is open, and stores it if the check drew a random number.
+The native game behaves as if such a request came at every full minute. What is going on therefore follows from the saved record, the time, the record's own random stream and where the characters stand. Reading a page works out the missed minutes and writes nothing. The next stored action works out the same minutes, however the time was cut into visits. We replayed 691,200 minutes this way against the original scheduler, including three months in one step. In a party the game itself works out each minute as it passes, whether or not a page is open, and stores it if the check drew a random number. With shared chat it also saves an expiry before announcing it, even if a recent boss prevented a draw. This keeps a restart from announcing the end twice.
 
 A player can notice three differences:
 
@@ -24,7 +24,7 @@ A find in a party changes the finder's file and the shared `events.save`. The ga
 
 We killed the game 9 times, four times during such a journey and five times in a start that was finishing one. Each kill came just before a file was replaced or right after it. A kill before the decision was saved left everything as it had been. After all others the next start ended with exactly the files of a game that nobody had disturbed. These tests stop the game, not the computer. We did not test a power failure.
 
-A find also happens between two full minutes. If the computer's clock then goes back by one millisecond, the game refuses the pages and actions of the party's characters until the time has caught up. Members who are signed in can still open friends and rankings, and other work that falls due is still done. The code refuses new sign-ins until then, which we did not test. None of this changes the events. An earlier build accepted another find at such a moment and could then never be started again. A review noticed this. The rule against it is now proved, and the test sets the clock back.
+A find also happens between two full minutes. If the computer's clock then goes back by one millisecond, the running game keeps the time of the find. The test sets the clock back, reads the pages as another member and explores. This leaves exactly the files of a game whose clock stood still. A start with the earlier clock is refused. An earlier build accepted another find at such a moment and could then never be started again. A review noticed this, and the rule against it is proved.
 
 ## What else we found in the original
 

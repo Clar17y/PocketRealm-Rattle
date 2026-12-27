@@ -142,13 +142,15 @@ pub struct Page {
     pub body: String,
 }
 
+#[cfg(test)]
 fn address(index: usize) -> Option<String> {
     let (section, slug, _, _, _) = PAGES.get(index)?;
     Some(format!("{}/{}", SECTIONS.get(*section)?.0, slug))
 }
 
 fn find(path: &str) -> Option<usize> {
-    (0..PAGES.len()).find(|&i| address(i).as_deref() == Some(path))
+    let (section, slug) = path.split_once('/')?;
+    PAGES.iter().position(|p| SECTIONS[p.0].0 == section && p.1 == slug)
 }
 
 /// Links to all pages of one section.

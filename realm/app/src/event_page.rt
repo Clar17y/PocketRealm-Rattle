@@ -3,6 +3,7 @@
 //! badge. Reading any of these pages writes nothing.
 use crate::event_log::{CALM, Marks};
 use crate::guild_log::Boon;
+use crate::host_act::everywhere;
 use crate::page::escape_html;
 use crate::state::{Game, Outcome};
 use crate::world;
@@ -11,21 +12,29 @@ use core::num::casts::FloatCast;
 use std::fmt::Write;
 use worldevents::{Event, Mark, NONE};
 
-fn of_resources(template: u32) -> bool { worldevents::effect(template).0 > 6 }
-
-// Only an event everywhere is over after four hours.
-fn everywhere(template: u32) -> bool { worldevents::lifetime(template) == 14_400_000 }
+pub fn of_resources(template: u32) -> bool { worldevents::effect(template).0 > 6 }
 
 // Its title or description, with the name of its target.
-fn told(text: &str, (template, target): Mark) -> String {
+fn plain(text: &str, (template, target): Mark) -> String {
     let name = if of_resources(template) { roster::item(target).map(|t| t.name) }
         else { roster::family(target).map(|f| f.name) };
-    escape_html(&text.replace("{target}", name.unwrap_or("")))
+    text.replace("{target}", name.unwrap_or(""))
 }
+
+/// Text for chat, which escapes it at display time.
+pub fn spoken(e: &Event) -> (String, String) {
+    let m = (e.template, e.target);
+    (named(m), plain(worldevents::text(e.template).1, m))
+}
+
+fn told(text: &str, m: Mark) -> String { escape_html(&plain(text, m)) }
+
+/// Its title for a place that escapes it.
+pub fn named(m: Mark) -> String { plain(worldevents::text(m.0).0, m) }
 
 fn title(m: Mark) -> String { told(worldevents::text(m.0).0, m) }
 
-fn share(template: u32) -> String {
+pub fn share(template: u32) -> String {
     let (effect, percent) = worldevents::effect(template);
     format!("{}{}%", if effect % 2 == 1 { "+" } else { "-" }, percent)
 }
@@ -50,16 +59,39 @@ pub fn active(out: &mut String, marks: &Marks, past: bool) {
     }
 }
 
+/// A spending limit buys whole actions. The single price is not a batch rate.
+pub fn gather_prices(out: &mut String, boon: &Boon) {
+    if boon.tax == 0 {
+        out.push_str("<p>Each action costs 30 turns unless a world event changes it.</p>");
+    } else {
+        let _ = write!(out, "<p>Guild tax {}% · Without event changes, {} turns for one action or {} turns for 3. Tax is rounded up once on the combined cost.</p>",
+            boon.tax, boon.price(30), boon.price(90));
+    }
+}
+
 /// The turns for one gathering action with guild tax, and what the events do to it.
 pub fn gathering(marks: &Marks, item: u32, boon: &Boon) -> (u32, String) {
     let one: MaybeNan<f64> = MaybeNan::new(1.0);
     let factor = marks.harvest(item);
     let percent = |x: MaybeNan<f64>| -> u32 { FloatCast::cast((x - one) * MaybeNan::new(100.0) + MaybeNan::new(0.5)) };
     let cost = boon.price(marks.price(item));
-    let hint = if factor > one { format!(" · Yield (+{}% event)", percent(factor)) }
-        else if factor < one { format!(" · {} turns per action (+{}% turn cost)", cost, percent(one / factor)) }
+    let yields = if factor > one { format!(" · Yield (+{}% event)", percent(factor)) } else { String::new() };
+    let harder = if factor < one { format!(" (+{}% turn cost)", percent(one / factor)) } else { String::new() };
+    let turns = if boon.tax != 0 { format!(" · {} turns for one action or {} for 3", cost, boon.price(3 * marks.price(item))) }
+        else if factor < one { format!(" · {} turns per action", cost) }
         else { String::new() };
-    (cost, hint)
+    (cost, yields + &turns + &harder)
+}
+
+/// The event multiplies the capped base haul, even at the end of a spot.
+pub fn haul(out: &mut String, marks: &Marks, item: u32, raw: u32, quantity: u32, remaining: u32) {
+    let names: Vec<_> = marks.all().iter().copied().filter(|&m| worldevents::shown(m, worldevents::RESOURCE, item))
+        .map(|m| format!("{} ({})", title(m), share(m.0))).collect();
+    if !names.is_empty() && marks.harvest(item) > MaybeNan::new(1.0) {
+        let _ = write!(out, " · +{} from {}", quantity.saturating_sub(raw), names.join(", "));
+    }
+    if remaining == 0 { out.push_str(" · Depleted"); }
+    else { let _ = write!(out, " · {} left at this spot", remaining); }
 }
 
 /// The sentence of a journey that started an event, from its code there.
@@ -104,7 +136,7 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
     if g.events.shared() {
         out.push_str("<p><b>Tip:</b> Boss encounters spawn during certain events. Rally other players to take them down for unique loot.</p>");
     }
-    let Some(w) = &g.events.world else {
+    if g.events.world.is_none() {
         if g.origin.is_none() {
             out.push_str(r#"<p>Only a named character can live in a land with events. <a href="/characters">Choose a character</a>.</p>"#);
         } else if g.events.shared() {
@@ -113,15 +145,15 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
             let _ = write!(out, r#"<p>Your land is still quiet. Once started, they come and go on their own, also while nobody plays. This costs no turns and cannot be undone.</p>
 <form method="post" action="/play/events-start"><input type="hidden" name="rev" value="{}"><button>Start world events</button></form>"#, g.version);
         }
-        out.push_str("</div></section>");
-        return;
-    };
+    }
     out.push_str(r#"<a href="/events">Refresh</a></div>"#);
-    let here = world::zone(g);
-    let all = || w.events.iter().rev().filter(|e| e.zone != NONE.zone);
     if g.events.boss() != 0 {
         let _ = write!(out, r#"<h2>Active Boss Encounters</h2><a class="panel lair" href="/bosses">{}</a>"#, lair(g.events.boss()));
-    } else if all().next().is_none() {
+    }
+    let Some(w) = &g.events.world else { out.push_str("</section>"); return };
+    let here = world::zone(g);
+    let all = || w.events.iter().rev().filter(|e| e.zone != NONE.zone);
+    if g.events.boss() == 0 && all().next().is_none() {
         out.push_str(r#"<p class="panel">No active world events right now. Explore to discover them!</p>"#);
     }
     let group = |zone: u32| if zone == 0 { 0 } else if zone == here { 1 } else { 2 };
@@ -173,6 +205,10 @@ mod tests {
         member.events.join(None, 0);
         let html = page(&member, NOW);
         assert!(html.contains("Your party's land is still quiet.") && !html.contains("<form"));
+        member.events.join(None, 2);
+        let early = page(&member, NOW);
+        assert_eq!(early.matches("Active Boss Encounters").count(), 1);
+        assert!(early.contains("Deep Forest") && early.contains(">Refresh</a>"));
         let html = page(&land(&[]), NOW);
         assert!(html.contains("No active world events right now. Explore to discover them!") && !html.contains("<form"));
     }
@@ -205,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn badges_only_name_what_concerns_them() {
+    fn access_badges_only_name_what_concerns_them() {
         let g = land(&[(6, 1, 0, NOW - 7_200_000), (15, 0, 18, NOW - 3_600_000)]);
         let marks = g.events.here(1).unwrap();
         let rat = badges(&marks, ENEMY, 0);
@@ -219,7 +255,9 @@ mod tests {
         assert_eq!(gathering(&poor, 0, &Boon::NONE), (40, " · 40 turns per action (+33% turn cost)".to_string()));
         // Guild tax comes on top of what the event makes of the cost.
         let taxed = Boon { tax:10, ..Boon::NONE };
-        assert_eq!(gathering(&poor, 0, &taxed), (45, " · 45 turns per action (+33% turn cost)".to_string()));
+        assert_eq!(gathering(&poor, 0, &taxed), (45, " · 45 turns for one action or 134 for 3 (+33% turn cost)".to_string()));
+        assert_eq!(gathering(&rich, 0, &taxed), (34, " · Yield (+25% event) · 34 turns for one action or 100 for 3".to_string()));
+        assert_eq!(gathering(&marks, 0, &taxed), (34, " · 34 turns for one action or 100 for 3".to_string()));
         assert!(triggered(0).contains("<b>Bountiful Harvest</b>"));
     }
 }

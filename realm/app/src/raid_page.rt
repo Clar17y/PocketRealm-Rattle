@@ -219,16 +219,18 @@ impl Scene<'_> {
     fn obstacle(&self, tier: u32, ended: u64) -> Option<String> {
         let treasury = self.hall.own(self.actor).map_or(0, |guild| guild.treasury);
         let lock = self.g.raids.lock(tier);
-        if raids::themes(tier) == 0 { return Some("Coming Soon".to_string()); }
-        if field::level(self.g.field.character_xp) < raids::least_level(tier) {
-            return Some(format!("Level {} Required", raids::least_level(tier)));
+        let mut reasons = Vec::new();
+        if raids::themes(tier) == 0 { reasons.push("Coming Soon".to_string()); }
+        else if field::level(self.g.field.character_xp) < raids::least_level(tier) {
+            reasons.push(format!("Level {} Required", raids::least_level(tier)));
         }
         match raids::launch(tier, true, true, false, lock, ended, self.now, treasury) {
-            0 => None,
-            5 => Some(format!("Weekly: until {}", moment(lock))),
-            6 => Some(format!("Cooldown: until {}", moment(ended + raids::PAUSE))),
-            _ => Some(format!("The treasury holds {} turns.", amount(treasury))),
+            5 => reasons.push(format!("Weekly: until {}", moment(lock))),
+            6 => reasons.push(format!("Cooldown: until {}", moment(ended + raids::PAUSE))),
+            7 if reasons.is_empty() => reasons.push(format!("The treasury holds {} turns.", amount(treasury))),
+            _ => {}
         }
+        (!reasons.is_empty()).then(|| reasons.join(" · "))
     }
 
     fn idle(&self, out: &mut String) {
@@ -249,7 +251,7 @@ impl Scene<'_> {
                 raids::least_level(tier), amount(raids::cost(tier) as u64), LEAST, expedition::layout(tier - 1).size);
             match self.obstacle(tier, ended) {
                 Some(text) => { let _ = write!(out, "<p>{}</p>", text); }
-                None => button(out, "launch", &[("rev", self.state.latest(self.guild())), ("tier", tier)],
+                None => button(out, "launch", &[("rev", self.state.latest(self.guild())), ("guild", self.guild()), ("tier", tier)],
                     "Launch this expedition? Treasury will be deducted immediately.", "Launch"),
             }
             out.push_str("</section>");
@@ -407,12 +409,16 @@ impl Scene<'_> {
     fn attempt(&self, out: &mut String, run: &Run, a: &Attempt, page: u32) -> Outcome<()> {
         let (from, to, pages) = window(a.bouts.len(), page)?;
         let names = a.sides.iter().map(|side| self.name(side.0)).collect::<Outcome<Vec<String>>>()?;
-        let _ = write!(out, r#"<section class="panel"><h2>Attempt {}</h2><p>Reached room {} · {} round{}</p>"#, a.number,
+        let _ = write!(out, r#"<section class="panel"><h2>Attempt {}</h2><p>Reached room {} · {} round{} retained</p>"#, a.number,
             a.room + 1, a.bouts.len(), plural(a.bouts.len() as u64));
+        if a.bouts.first().is_some_and(|b| b.room != 0 || b.round > 1) {
+            out.push_str("<p>Older rounds are no longer kept.</p>");
+        } else if a.bouts.is_empty() {
+            out.push_str("<p>No round records are available for this attempt.</p>");
+        }
         self.contributions(out, &a.sides)?;
         if !a.bouts.is_empty() { out.push_str("<h3>Round Log</h3>"); }
         for (i, b) in a.bouts.iter().rev().enumerate().take(to).skip(from) { round(out, run.theme, &names, b, i == 0); }
-        if page == pages && a.bouts.first().is_some_and(|b| b.room + b.round > 1) { out.push_str("<p>Older rounds are no longer kept.</p>"); }
         pager(out, &format!("/expeditions/{}/{}", run.id, a.number), page, pages);
         out.push_str("</section>");
         Ok(())
@@ -480,9 +486,9 @@ impl Scene<'_> {
                 let item = i * SLOTS.len() + slot;
                 let (piece, stats) = PIECES[item];
                 let price = raids::price(slot as u32);
-                let _ = write!(out, "<li><strong>{} {}</strong> · {} · {} tokens<br>{}", set, piece, place, price, stats);
+                let _ = write!(out, "<li><strong>{} {}</strong> · {} · {} tokens<br>{}<br>", set, piece, place, price, stats);
                 if tokens >= price { page::gear_form(out, self.g.version, "/play/expedition-buy", "item", item as u32, "Purchase"); }
-                else { out.push_str("<br>Not enough tokens"); }
+                else { out.push_str("Not enough tokens"); }
                 out.push_str("</li>");
             }
             out.push_str("</ul></section>");

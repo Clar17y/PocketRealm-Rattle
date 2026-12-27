@@ -95,8 +95,10 @@ Only a new process for each suite would be exactly like the original.
 Startup checks the private schema and the generated game table descriptions before listening.
 The application installs absent private tables and the receipts index in one PL/pgSQL block under
 a transaction advisory lock, including weekly jobs and scores, seasonal ranks, pending loot, both fight sessions,
-attempts, cooldowns and the roulette phase. Existing rows survive. Existing incompatible columns or
-missing conflict keys fail the startup probes. The private tables have no references to public rows.
+attempts, cooldowns, the season merge failure queue and the roulette phase.
+The same block adds two nonunique indexes for season merges. The merge budget starts before
+the role check. A season that is ending refuses the same actions as one that has ended.
+Existing rows survive. Incompatible columns or missing conflict keys fail the startup probes. The private tables have no references to public rows.
 The same script serves live and frozen clocks. Liveness is independent of the database.
 Readiness requires a connected worker and a recent database response. Draining takes precedence.
 The full health view stays informational.

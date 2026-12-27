@@ -247,10 +247,11 @@ fn needed(missing: u32, percent: u32, rate: MaybeNan<f64>) -> u32
 }
 
 #[total]
-fn offer(turns: u32, available: u64) -> u64
-    ensures exact { result ≡ specs.offer turns available }
+fn offer(effective: u32, tax: u32, available: u64) -> u64
+    ensures exact { result ≡ specs.offer effective tax available }
     ensures affordable { result ≤ available }
 {
+    let turns = guildworks::raised(effective, tax);
     let tens = 10 * ((turns as u64 + 9) / 10);
     tens.max(10).min(available)
 }
@@ -264,14 +265,14 @@ pub struct Need {
 
 /// The chosen share applies to health. Stamina and mana refill completely.
 #[total]
-pub fn quick_rest(percent: u32, hp: Need, stamina: Need, mana: Need, available: u64) -> u64
+pub fn quick_rest(percent: u32, hp: Need, stamina: Need, mana: Need, tax: u32, available: u64) -> u64
     ensures exact {
         result ≡ specs.offer (max (max (specs.needed hp.missing percent hp.rate)
-            (specs.needed stamina.missing 100 stamina.rate)) (specs.needed mana.missing 100 mana.rate)) available
+            (specs.needed stamina.missing 100 stamina.rate)) (specs.needed mana.missing 100 mana.rate)) tax available
     }
 {
     let body = needed(hp.missing, percent, hp.rate);
     let pools = needed(stamina.missing, 100, stamina.rate);
     let spell = needed(mana.missing, 100, mana.rate);
-    offer(body.max(pools).max(spell), available)
+    offer(body.max(pools).max(spell), tax, available)
 }

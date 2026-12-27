@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "chatwords",
+    deps = ["//realm/chat:chat", "@rattle//library/std"],
+)
+
+rattle_test(
+    name = "chatwords_test",
+    size = "small",
+    crate = ":chatwords",
+)

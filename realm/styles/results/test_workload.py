@@ -23,7 +23,7 @@ NAMES = ("Kessa&#39;s Training Sword", "Kessa&#39;s Training Bow", "Kessa&#39;s 
 
 
 def control(action, rev, key, value, label):
-    return (f'<form method="post" action="/play/{action}">\n<input type="hidden" name="rev" value="{rev}">'
+    return (f'<form method="post" action="/play/{action}">\n<input type="hidden" name="rev" value="{rev}"><input type="hidden" name="terms" value="0-0-0">'
             f'<input type="hidden" name="{key}" value="{value}">\n<button>{label}</button></form>')
 
 

@@ -8,7 +8,7 @@ The original explains its rules on 34 wiki pages. Their tables come from the con
 
 A number that the game also uses comes from the same constant or function that the game calls. Where the game only has a decision, the page asks the decision. It finds the level that opens a tier by asking about each level, for example. If a rule changes, its page changes too.
 
-Two parts of the game are still missing. You cannot salvage or choose what to look for while exploring. Their numbers stand in [one module](../src/missing.rt), and the pages about them say that the part is missing. The comparison with the original refuses to run as soon as the tree holds both the real part and its stand-in.
+The Salvage page asks the [salvage rules](../../salvage/src/lib.rt) for the materials, turn costs and batch limit. The pages on exploration ask the [rules of a focus](../../journeys/src/lib.rt) for its chances, weights and shares. The numbers of a part that is still missing would stand in [one module](../src/missing.rt), and its page would say so. At the moment there is none. The comparison with the original refuses to run as soon as the tree holds both the real part and its stand-in.
 
 The pages need no script, no session and no character. The same address gives the same page to everybody.
 
@@ -128,6 +128,8 @@ Two shields from Vex have no description in the original, so their cards have no
 
 ## How we tested this
 
+The page comparison includes playable salvage. The stored HTTP readings and character path still describe the earlier pages. New measurements of both are open.
+
 | Recorded check | Coverage |
 |---|---|
 | [Comparison with the original](wiki_replay.json) | The index and 34 pages with 72 tables of 513 rows and 174 lines of text that hold a number |
@@ -140,11 +142,11 @@ The [reference script](../../checks/wiki-reference.mjs) loads the constants, the
 
 The comparison looks at numbers, number words, tables, titles and links. We checked the other sentences by reading them next to the code. At the end we drew 334 statements at random, ten from each page that has so many, and checked each one against the rules and the pages of the running game. Two were wrong. Another reading of all sentences found three more that were not exact. Then we took every sentence with a word like only, never, every or nobody and asked which case it leaves out. Nine left one out. The rarity page, for example, did not know the legendary item for the last achievement of a family. All fourteen are corrected.
 
-The [HTTP driver](../../checks/wiki_read.py) opens the index, follows every link and compares each page with the one that was checked. It does so in a game with one player and in a party, with and without a session, and again after the save of a character was damaged. No page contains a name, a code or a token of the party, and no file in the save folder changes. All pages together have 228,096 bytes, the largest 15,340.
+The [HTTP driver](../../checks/wiki_read.py) opens the index, follows every link and compares each page with the one that was checked. It does so in a game with one player and in a party, with and without a session, and again after the save of a character was damaged. No page contains a name, a code or a token of the party, and no file in the save folder changes. All pages together have 230,828 bytes, the largest 15,426.
 
 The file of descriptions has to be exactly what the pinned TypeScript holds when it runs, and the [comparison](../../checks/lore_compare.mjs) looks up every item, creature and place that the native tables name. A [second driver](../../checks/lore_read.py) opens the pages with one of every stack and dropped piece in the pack, with every creature before anybody met it and after 0, 1, 9, 10, 24 and 25 victories, and with all places at five revisions in a row. A real fight leads over each threshold. The driver also turns both settings off, asks for the file itself and starts the game with damaged files, which it refuses.
 
-Every page of the game now has a link to the wiki in its footer, the list of characters has a sentence about it, and cards have descriptions. The [earlier character path](arrival_compare.json) hashes whole pages, so we recorded it again. Without these three additions its hash is the one of the release before.
+Every page of the game has a link to the wiki in its footer, the list of characters has a sentence about it, and cards have descriptions. The [earlier character path](arrival_compare.json) hashes whole pages, including equipment, inventory and recent activity. Compare the saved outcomes separately when these pages change.
 
 ## Proof coverage
 
@@ -158,4 +160,4 @@ The figures of the build follow with the release.
 
 ## Limits
 
-The numbers of the two missing parts are typed copies of the original's until the real parts arrive. The comparison with the original covers them, but nothing ties them to a native rule yet. The list of wrong statements comes from reading the pages and the code. There can be more. We also opened the index, all 34 pages and the inventory, equipment, map and Hunt pages with every description unfolded in a private browser, at 320, 360, 390, 768 and 1,280 pixels. None was wider than the screen. At 390 and 1,280 pixels we also went through the whole wiki with mouse and keyboard. None of this is among the recorded checks.
+The list of wrong statements comes from reading the pages and the code. There can be more. We also opened the index, all 34 pages and the inventory, equipment, map and Hunt pages with every description unfolded in a private browser, at 320, 360, 390, 768 and 1,280 pixels. None was wider than the screen. At 390 and 1,280 pixels we also went through the whole wiki with mouse and keyboard. None of this is among the recorded checks.
