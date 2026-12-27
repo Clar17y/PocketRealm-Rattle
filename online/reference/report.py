@@ -90,6 +90,34 @@ def collect():
     return manifest, results, stats, races
 
 
+def unobserved(checklist, results):
+    """Candidates of the static scanner by route, and those among them without an observation."""
+    if set(checklist) != set(results):
+        raise SystemExit("the checklist covers other routes than recordings/routes.json, repeat the audit")
+    candidates = {route: {f"{r['status']} {r['code']}" for r in rows if r.get("code")}
+                  for route, rows in checklist.items()}
+    return candidates, {route: sorted(codes - set(results[route])) for route, codes in candidates.items()}
+
+
+def check_refusals(manifest, results):
+    """The checklist has to cover the same routes, and REFUSALS.md has to state its counts."""
+    checklist = json.loads((HERE / "refusal-candidates.json").read_text(encoding="utf-8-sig"))
+    candidates, missing = unobserved(checklist, results)
+    guards = Counter(guard for names in manifest["guards"].values() for guard in names)
+    total = sum(map(len, candidates.values()))
+    remaining = sum(map(len, missing.values()))
+    page = (HERE / "REFUSALS.md").read_text(encoding="utf-8")
+    for pattern, count in [
+        (r"the (\d+) authenticated\s", guards["authenticate"]), (r"(\d+) admin routes", guards["requireAdmin"]),
+        (r"All (\d+) routes with the season guard", guards["requireActiveSeason"]),
+        (r"found (\d+)\s", total), (r"(\d+) have a matching\s", total - remaining),
+        (r"remaining (\d+) candidates", remaining),
+    ]:
+        assert re.findall(pattern, page) == [str(count)], f"REFUSALS.md must state {count} for {pattern}"
+    groups = re.findall(r"^\| .+? \| (\d+) \| .+ \|$", page, re.M)
+    assert sum(map(int, groups)) == remaining, "the groups in REFUSALS.md don't add up"
+
+
 def check_coverage(collected):
     manifest, results, stats, races = collected
     assert len(results) == len(set(manifest["included"])) == 246
@@ -182,12 +210,10 @@ def main():
         else:
             # Advisory only. Shared callees, caught exceptions and impossible states
             # can appear in the static inventory. Never infer reachability here.
-            source = json.loads(args.gaps.read_text(encoding="utf-8-sig"))
-            for route, outcomes in results.items():
-                missing = sorted({str(r["status"]) + " " + r["code"] for r in source[route] if r.get("code")}
-                                 - set(outcomes))
-                if missing:
-                    print(route, *missing, sep=" | ")
+            _, missing = unobserved(json.loads(args.gaps.read_text(encoding="utf-8-sig")), results)
+            for route, codes in missing.items():
+                if codes:
+                    print(route, *codes, sep=" | ")
     else:
         collected = collect()
         page = matrix(collected)
@@ -198,6 +224,7 @@ def main():
             if dest.read_text(encoding="utf-8") != page:
                 raise SystemExit("matrix stale, regenerate COVERAGE.md")
             stats = check_coverage(collected)
+            check_refusals(*collected[:2])
             print(f"{stats['observed']} routes, {stats['http']} HTTP requests, guard checks passed")
         else:
             print(page)
