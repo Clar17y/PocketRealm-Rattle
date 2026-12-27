@@ -14,7 +14,7 @@ from realm.siteplay.results.check import SOURCES as PRIOR
 from realm.wilds.results.check import exact
 
 PROBES, GAMES = ("season_replay",), ("season_restart",)
-CONTRACT = "c95a700f5c1136234bdbda5d20c029666664b0c4"
+CONTRACT = "067fa910c7ded06a3fd59f627b2723d06a4a175e"
 ADDED = (
     *(f"realm/seasons/{path}" for path in (*LIBRARY, "src/table.rt", "probe/BUILD.bazel", "probe/src/main.rt", "probe/proofs/Lib.antt")),
     *(f"realm/app/src/{name}.rt" for name in
