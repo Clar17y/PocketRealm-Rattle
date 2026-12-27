@@ -39,6 +39,8 @@ Tax is taken from turns a member spends, not from turns gained. With rate r it i
 | Craft, upgrade or reroll gear, salvage, travel | the fixed cost c raised to `ceil(c / (1 − r / 100))`, tax on the raised cost |
 | Rest, recover stamina or mana | healing from `floor(turns × (1 − r / 100))`, then the used turns raised and taxed |
 
+Crafting shows the base cost per item and the total for the prefilled quantity. Gathering distinguishes the price of one action from the cost of several. Raise the combined cost once for the whole batch. While a running expedition or a manual site fight blocks work, neither crafting nor gathering appears ready.
+
 Keep the rounding of binary64 even where it differs from exact arithmetic. A full rest of 4,050 turns at 6% costs 4,051. A free action pays nothing. Founding, project contributions, direct fights, repairs and recovery pay no tax. There is no separate donation to the treasury and no payout. It otherwise grows only through contracts, which may exceed its limit. A turn refund after an interrupted exploration or journey does not return tax.
 
 ## 4. Upgrades and how bonuses apply
