@@ -153,6 +153,11 @@ class Casino(unittest.TestCase):
             for other in (builds, [dict(build, revision="3"*40) for build in same]):
                 with self.assertRaisesRegex(ValueError, "stale figure"):
                     observe(told, dict(single, successful_builds=other))
+            # With an example for every fault the sentence says "each".
+            every = self.build | dict(added_witnesses=self.build["added_faults"])
+            told = lines + check.statements() + check.figures(every)
+            self.assertEqual(sum("were refused, each with" in sentence for sentence in told), 1)
+            observe(told, every)
             for change in changed:
                 with self.subTest(keys=list(change)), self.assertRaisesRegex(ValueError, "stale figure"):
                     observe(lines + sentences, self.build | change)

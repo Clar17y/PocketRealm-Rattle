@@ -137,9 +137,10 @@ def figures(build):
     trial, final, full = *build["successful_builds"][-2:], build["verification"]
     link = lambda name, run: f"[{name}](https://github.com/Clar17y/PocketRealm-Rattle/tree/{run['revision']})"
     same = trial["revision"] == final["revision"]
+    shown = "each" if build["added_witnesses"] == build["added_faults"] else f"{build['added_witnesses']} of them"
     second = "A second build of the same revision" if same else f"Building the {link('measured revision', final)}"
     return [
-        f"All {build['added_faults']} new deliberate faults were refused, {build['added_witnesses']} of them with",
+        f"All {build['added_faults']} new deliberate faults were refused, {shown} with",
         f"Building the {link('measured revision' if same else 'game', trial)} and its tests took {trial['wall_s']:,.2f} seconds with the "
         f"existing compiler and cache and reached {trial['peak_kib']:,} KiB.",
         f"{second} took {final['wall_s']:,.2f} seconds",

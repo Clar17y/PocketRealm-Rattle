@@ -114,21 +114,19 @@ The native pages also say what a player would have to find out alone:
 
 - Selling needs a town. In the original it works everywhere.
 - A hunter always chooses the opponent. In the original a hunt without a choice can meet tiers that are still locked.
-- World bosses and the Arena need a private party, and so will the guilds.
+- World bosses, the Arena, guilds and their expeditions need a private party.
 - The world map shows one mood of each place. The original draws a new one each time you select the place. Here every change of the save moves on to the next one, because looking at a page never writes.
-- The original's front page counts 14 skills and advertises rankings and support. There are 15 skills. The native front pages only lead to the wiki.
+- The original's front page counts 14 skills. There are 15, and the native front page of a private party says so. It has the sign-in form, the rankings, four features, five places, six creatures and what Champion time does. Nothing is for sale there.
 
 ## Descriptions of items, creatures and places
 
-The original has written descriptions for 300 items, 105 creatures and 11 places. The game now shows all of them word for word. They are folded up on the cards of the equipment, inventory and Hunt pages and on the world map. What a creature looks like, how it behaves and its story open after 1, 10 and 25 victories.
+The original has written descriptions for 300 items, 105 creatures and 11 places. The game now shows all of them word for word. They are folded up on the cards of the equipment, inventory and Hunt pages, on the world map and on a creature's page in the [Bestiary](../../bestiary/README.md). What a creature looks like, how it behaves and its story open after 1, 10 and 25 victories.
 
 The texts have 183 KB. They stand in a file next to the pictures and not in the program. The build takes them from the pinned sources and refuses any change in them. The game reads the file once when it starts, and it never sends it to a browser, because it holds what a player has not unlocked yet.
 
 Two shields from Vex have no description in the original, so their cards have none here. The original also stores texts that none of its screens shows: 57 spots [inside its places](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/seed-data/zoneFlavorText.ts) and 19 [families of creatures](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/seed-data/mobFlavorText.ts). We left them out.
 
 ## How we tested this
-
-The page comparison includes playable salvage. The stored HTTP readings and character path still describe the earlier pages. New measurements of both are open.
 
 | Recorded check | Coverage |
 |---|---|
@@ -152,11 +150,17 @@ Every page of the game has a link to the wiki in its footer, the list of charact
 
 The wiki has no formal rules of its own. The compiler checks its arithmetic, its access to lists and the conditions of every function it calls, such as the range of a level. The rules behind the numbers are proved in their own libraries. That a page shows the right number in the right place rests on the unit tests and the comparison, not on a proof.
 
-Two rules moved into functions of their own so that a page can ask for them: the [chance of a cache for Champions](../../land/src/lib.rt) and [which special moves are magic](../../siteplay/src/round.rt). The proofs of both libraries passed again. All 35 of their deliberate faults were refused, and a harmless edit in each library was accepted. Ten more functions only became public.
+Two rules moved into functions of their own so that a page can ask for them: the [chance of a cache for Champions](../../land/src/lib.rt) and [which special moves are magic](../../siteplay/src/round.rt). The proofs of both libraries passed again. All 40 of their deliberate faults were refused, and a harmless edit in each library was accepted. Ten more functions only became public.
 
 ## Measured cost
 
-The figures of the build follow with the release.
+This area was released together with ten others. They share one program, one build and one full check. The [report on the seasons](../../seasons/results/REPORT.md#measured-cost) names them. All 319 new deliberate faults were refused, 210 of them with a printed counterexample. These are the new faults of the whole release. The wiki has no formal rules of its own.
+
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/2f9708266b5e7b236d260957f03269ed55730c9c) and its tests took 1,374.41 seconds with the existing compiler and cache and reached 27,985,560 KiB. That covers the game with the tests of the application and of the wiki, and 729 steps came from the cache. Other work may have shared the machine at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/7cd8d2b5ba4aa90f2d8775b553954e4f18158d92) took 9.57 seconds, with every test program from the cache, and gave the same binary. Between the two, only documents, records and their tests and checks changed. All 1666 tests across 78 targets passed, including 848 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 7,115,240-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 1427 inputs and the four records above.
+
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 67 parts and ran up to 4 at once. They finished in 9,145.29 seconds. Added together, the parts ran for 32,811.55 seconds. The largest process reached 2,557,732 KiB. Together they rejected all 1101 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The part with everything except the deliberate faults stopped in its first run, because a request of one comparison got no answer within five seconds on the busy machine. It passed when we ran it again with the same executable. The times include both runs. The comparison of the binaries, the use of the cache, the limit of 4 and the cost of each part come from logs that we do not publish.
+
+We did not time these pages. These figures leave out the time spent on investigation, test fixtures, review and repairs.
 
 ## Limits
 

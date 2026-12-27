@@ -190,3 +190,12 @@ Compare every line and every name with the pinned game. Run its hook with a smal
 The original's [reaction hook](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/hooks/useNpcActivityReaction.ts) remembers its last answer for each person and page, even when there was no remark. A return less than ten seconds after that request uses the same answer without asking again. A remark then shows for ten seconds from the return. At exactly ten seconds after the request the next visit asks again. Here the memory belongs to the player in that realm and ends with the program. A clock set back before the request clears its effect.
 
 If a player acts exactly fifty seconds into a visit, the farewell and the return to idle talk fall at the same instant. The original sets the farewell timer first. Its banner picks a farewell before idle talk replaces it, so the next visit can no longer pick that farewell until the others have come up. On the first look across this boundary both choices use the draw of that look. Reloading does not repeat either choice.
+
+## Guilds, seasons and weekly crowns, 27 December 2026
+
+The text above was written before these areas were part of the game. It stays as it was agreed. Where a point here differs, it replaces that text.
+
+- **Guilds.** The guild channel is open to the members of the guild, as the table at the top says. When a guild is disbanded, its messages and its pin go with it.
+- **Weekly crowns.** The game writes the last notice of the table too. When a week brings at least one crown, World gets one notice with the number of crowns in both realms together. The crowns are saved first. If the game stops before the notice is saved, the notice is lost, as an activity can be, and no crown is.
+- **Two files.** Each season keeps Zone and Guild in the `chat.save` of its own folder. World and Casino are in the file of the permanent realm for both realms, and so is what a season announces in World.
+- **Gavrik Stoneshoulder** stands on every guild page.

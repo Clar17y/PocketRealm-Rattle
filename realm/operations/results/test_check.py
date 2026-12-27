@@ -2,8 +2,10 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from realm.checks import controls
 from realm.field.results.check import read
 from realm.operations.results import check
 from realm.results.recorded import check_table
@@ -16,6 +18,7 @@ class Desk(unittest.TestCase):
         self.assertTrue(rules["compared"] and all(rows.values()))
         self.assertEqual(sum(rows.values()), rules["rows"])
         self.assertLess(rules["redactedTexts"], rows["REDACT"])
+        self.assertGreater(rules["averagesLeftOut"], 0)
         self.assertEqual(len(rules["negativeControls"]), len(set(rules["negativeControls"])))
 
     def test_campaign_reached_every_part(self):
@@ -31,6 +34,19 @@ class Desk(unittest.TestCase):
         old, new = read("badge_restart", check.HERE.parents[1] / "badges/results"), read("badge_restart", check.HERE)
         self.assertNotEqual(old["saves_sha256"], new["saves_sha256"])
         self.assertEqual(dict(old, saves_sha256=new["saves_sha256"]), new)
+
+    def test_report_counts_the_deliberate_faults(self):
+        found = {}
+
+        def count(_, target, faults, __, expected):
+            found[target] = len(faults), sum(bool(expected(name)[1]) for name in faults)
+
+        with patch.object(controls, "verify", count):
+            controls.check_world()
+        faults, shown = found["operations"]
+        self.assertIn(f"We put {faults} deliberate faults into the rules, each into a copy of its own. The checker refused all of them, "
+                      f"{shown} with a printed counterexample. For the other {faults - shown} it names the broken clause.",
+                      (check.HERE / "REPORT.md").read_text(encoding="utf8"))
 
     def test_report_quotes_the_table(self):
         report = (check.HERE / "REPORT.md").read_text(encoding="utf8").splitlines()

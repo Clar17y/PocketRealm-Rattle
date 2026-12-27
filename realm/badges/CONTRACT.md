@@ -17,3 +17,11 @@ Allow players to claim the discovery turn reward once using the original effecti
 ## Evidence
 
 Compare every definition, relevant threshold, selection, eligibility and title with the pinned services and helpers. Exercise several events in one change, duplicate unlocks, earlier characters, ordinary play, revision conflicts, lost replies, restart, corrupted records, mixed profiles, stale title and purchase forms, and exact and capped refunds. Challenge the verified decisions with negative controls. Record build cost and local performance. Keep the counts of original definitions, implemented signals, supplied profiles and actual playable paths separate. No production player, service or credential may be used.
+
+## Sources added later, 27 December 2026
+
+The text above stays as it was agreed. This section replaces the last sentence of "Progress".
+
+Guilds, world bosses, the Arena, the casino, salvage, the guide for new players and the weekly crowns are part of the game now, and players can earn their achievements. World bosses, the Arena, guilds and crowns exist only in a private group. Three achievements have no source. Two ask for a legendary item made by hand, but an epic item is the best that a craft can give, in the original too. One asks for a linked account, and this game links none.
+
+The title Champion comes with the Champion time that the host of a private group gives. Questmaster and Token Hoarder come from the quest shop.

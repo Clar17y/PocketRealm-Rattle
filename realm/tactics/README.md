@@ -21,7 +21,7 @@ The preview uses your current resources for every slot. A fight checks condition
 
 A weapon still influences weapon attacks. A spell can earn Magic XP in the same fight as a sword swing earns Melee XP. A victory divides its combat XP among the contributors. Each skill applies its own efficiency window and character XP rounding. A defeat or draw pays no XP.
 
-The saved encounter keeps the rotation, talent choices, equipment, supplies and rewards from the fight. Editing or retiring the template, resetting talents or changing equipment affects later choices. It leaves the earlier result readable. Your active rotation also applies to [exploration and travel ambushes](../ambushes/README.md). [Site rooms](../siteplay/README.md) use it as well. Training uses separate practice choices.
+The saved encounter keeps the rotation, talent choices, equipment, supplies and rewards from the fight. Editing or retiring the template, resetting talents or changing equipment affects later choices. It leaves the earlier result readable. Your active rotation also applies to [exploration and travel ambushes](../ambushes/README.md). [Site rooms](../siteplay/README.md) use it as well. [Training](../rematches/README.md) against a creature you have beaten uses it too. The practice fighter has choices of its own.
 
 ## Storage and reproduction
 

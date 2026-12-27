@@ -37,7 +37,8 @@ class Chat(unittest.TestCase):
         for area, name, changes in (
             ("encounters", "boss_restart", {"saves_sha256": None}),
             ("pvp", "pvp_restart", {"damaged": 1, "saves_sha256": None}),
-            ("standings", "rank_restart", {"corruptions": 1}),
+            ("standings", "rank_restart", {"corruptions": 2, "forecast_sha256": None, "forecasts": 30, "metrics": 1,
+                                           "pages": 30, "rows": 169}),
             ("worldevents", "event_restart", {"kills": 1}),
             ("vex", "vex_restart", {"saves_sha256": None}),
         ):

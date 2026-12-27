@@ -218,3 +218,12 @@ The text above stays as it was agreed. Where an entry here differs, it replaces 
 - **When they are written.** Once for each minute that had requests, and with every change at the desk. A killed game loses at most the current minute. During a pause they wait for the next change at the desk. If the clock was set back, rows ahead of it go.
 - **Members.** Level, turns in the bank, turns spent, fights won, gathered, crafted, defeats, zone and step of the guide for each member. Average, median and 90th percentile of the level and of each skill, as the database of the original computes them, and how many members have reached 5, 10, 15, 20 and 30. The size of every save file with its limit.
 - **Left out of the analytics.** New and activated players, retention and friction, because nobody registers in a private group. Turns and experience for each activity and zone, because a save keeps totals and no history of every action. Open connections, event loop and heap, because this program has none.
+
+## Corrections of 27 December 2026
+
+The text above stays as it was agreed. Where an entry here differs, it replaces that text.
+
+- **Which copies stay.** The copy of the day and the six newest others, seven in all. That differs from "the newest seven" only after the clock was set back. The copy of the day then has an earlier date than others. It stays all the same, and the oldest of the others goes.
+- **When an event begins.** Only an event with a target or everywhere begins on the minute of the land's last check, because nothing but the clock brings such an event. Every other event begins at the moment of the host's order, because a journey can find one at any time.
+- **Duplicates in a pasted list.** `duplicateTicketIds` must be a list of report ids. The original leaves out anything else without a word and applies the rest of the line. Here the whole list is refused, and the answer names the decision.
+- **Moving a member.** Teleport is also refused while the member is on a guild expedition that has begun (`EXPEDITION_LOCKED`), as walking is. Taking a teleport back follows the same rule and the one about a shared fight (`SIGNED_UP`).

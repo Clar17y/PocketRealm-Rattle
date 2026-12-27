@@ -191,7 +191,7 @@ for (const name of ['shared', 'prefixes', 'xp', 'shop', 'buffs', 'grant', 'dates
 source.close();
 
 const text = {};
-for (const [name, [path, sha256]] of Object.entries(parts)) {
+for (const [name, [path, sha256]] of Object.entries({...parts, grant:files.grant})) {
   const bytes = execFileSync('git', ['-C', game, 'show', revision+':'+path]);
   assert.equal(createHash('sha256').update(bytes).digest('hex'), sha256, path);
   text[name] = bytes.toString();
@@ -208,6 +208,11 @@ fixed.shopItem = [];
 await bind(section(text.seed, 'async function seedShopItems()', '\n// ====='), {prisma, console:{log() {}}},
   'seedShopItems').seedShopItems();
 export const items = fixed.shopItem;
+/// What the shares of a guild and of a scroll make of one grant, in the original's own words.
+export const {raised} = bind(`const raised = (rawXpGain, xpBoost, shopXpBoost) => {
+  ${section(text.grant, 'const totalXpBoost =', '\n\n')}
+  return boostedXpGain;
+};`, {SKILL_CONSTANTS:load.shared.SKILL_CONSTANTS}, 'raised');
 const prefixes = load.prefixes.getAllMobPrefixes().map(p => p.key);
 // The order of the skills in our tables of recipes.
 export const crafts = ['refining', 'alchemy', 'tanning', 'weaving', 'weaponsmithing', 'armorsmithing', 'leatherworking',

@@ -19,10 +19,12 @@ from stat import S_IMODE
 from struct import pack, unpack_from
 import subprocess
 from tempfile import TemporaryDirectory, TemporaryFile
+from time import monotonic
 from types import SimpleNamespace
 
 from boss_restart import RESUME, clock
 from chat_records import CHAT, announcements
+from compare import stopped
 import friend_restart as party
 from friend_restart import A, B, C, NAMES, NOW, campaign, expect, frame, player, require
 from hunt_restart import patch
@@ -254,24 +256,36 @@ def supplied(raw, xp, mined, gold):
 
 # The host at the command line.
 
-def run(app, save, at, *step, stop=None):
-    """One step while nobody plays, killed right after its nth file if wanted. Returns its answer and its files."""
+def run(app, save, at, *step, stop=None, lost=False):
+    """One step while nobody plays, killed right after its nth file if wanted. Returns its answer and its files.
+
+    The question before a merge has to warn if the rewards of the season would be lost.
+    """
+    asks = step[0] in ("activate", "end", "evaluate", "merge")
     with watched(save) as read, TemporaryFile() as answer:
         # A missing season exits before reading stdin. Have the answer ready
         # before launch so even that refusal cannot race a write to a pipe.
-        if step[0] in ("activate", "end", "evaluate", "merge"):
+        if asks:
             answer.write(b"yes\n")
             answer.seek(0)
-        proc = subprocess.Popen([app[0], save.parent, "--season", str(at), *map(str, step)], cwd=save.parent, env={},
-                                stdin=answer, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        while proc.poll() is None:
-            if len(read(0.02)) >= (stop or 1_000):
+        with subprocess.Popen([app[0], save.parent, "--season", str(at), *map(str, step)], cwd=save.parent, env={},
+                              stdin=answer, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            end = monotonic() + party.SLOW
+            try:
+                while proc.poll() is None:
+                    require(monotonic() < end, "a step in time")
+                    if len(read(0.02)) >= (stop or 1_000):
+                        proc.kill()
+                said, why = proc.communicate(timeout=30)
+            finally:
                 proc.kill()
-        said, why = proc.communicate(timeout=30)
-        if why.startswith(b"Confirm "):
+        asked = why.startswith(b"Confirm ")
+        require(asked or not (lost or asks and proc.returncode == 0), "a question before the step")
+        if asked:
             prompt, _, why = why.partition(b"\n")
             require(prompt.startswith(f"Confirm {step[0]} season {step[1]} ".encode()) and
                     (step[0] != "merge" or b"permanent realm" in prompt), "the selected season and action")
+            require((b"lost for good" in prompt) == lost, "a warning about rewards")
         return proc.returncode, said.decode(), why.decode(), read()
 
 
@@ -280,7 +294,7 @@ class Story:
 
     def __init__(self, app):
         self.app, self.book, self.steps, self.stops, self.refusals = app, Book(), 0, 0, 0
-        self.streams = {}
+        self.lost, self.streams = 0, {}
         self.state = {GROUP: party.world(), **{key: campaign(name) for key, name in zip(MEMBERS, NAMES)}}
 
     def start(self, save, at):
@@ -288,7 +302,11 @@ class Story:
         return files(save)
 
     def finish(self, save, at, later, *step):
-        """The next start, and the same step again if that was not enough, end like a step without a stop."""
+        """The next start, and the same step again if that was not enough, end with these files.
+
+        They are those of a step without a stop. Only news about a week can be missing: the notice about its crowns, and
+        announcements of achievements that a character file already holds.
+        """
         if self.start(save, at) != later:
             require(run(self.app, save, at, *step)[0] == 0, "the same step again")
         require(files(save) == later, "the same files after a stop")
@@ -340,6 +358,7 @@ class Story:
                                 recovered[path] = streams[path]
                             expected = {key: data for key, data in later.items() if key not in changes} | self.chats(recovered)
                         self.finish(save, at, expected, *step)
+                        self.lost += expected != later
                         break
             else:
                 raise AssertionError("no stop between two files")
@@ -351,7 +370,7 @@ class Story:
     def refuse(self, at, *rows):
         with root(self.state) as save, guard(save):
             for *step, reason in rows:
-                require(run(self.app, save, at, *step) == (1, "", f"PocketRealm stopped. {reason}\n", []), "refused step")
+                require(run(self.app, save, at, *step) == (1, "", stopped(reason), []), "refused step")
                 self.refusals += 1
 
     @contextmanager
@@ -469,7 +488,7 @@ def joined(story):
             a.act("season-switch", 409, "STALE_FORM", rev=1, season=0)
             for number in (1, 2):
                 a.act("season-switch", 404, rev=0, season=number)
-            require(run(story.app, save, at, "list")[1:3] == ("", "PocketRealm stopped. save directory is already locked by another owner\n"),
+            require(run(story.app, save, at, "list")[1:3] == ("", stopped("save directory is already locked by another owner")),
                     "no step beside a running game")
         before = files(save)
         for i, (seat, name) in enumerate(((a, "Moss"), (b, "Fern"))):
@@ -523,8 +542,9 @@ def joined(story):
                 a = Seat(live, A)
                 require(read() == ["copies"], "only the copy of the day before the seat")
                 a.client.request("/play/season-join", a.client.fields(1, name="Moss"), abandon=True)
+                end = monotonic() + party.SLOW
                 while len(read(0.02)) == 1:
-                    require(live.proc.poll() is None, "running game")
+                    require(live.proc.poll() is None and monotonic() < end, "a running game that writes the seat")
                 live.proc.kill()
                 live.proc.wait(timeout=5)
                 wrote = read()[1:]
@@ -621,7 +641,7 @@ def ended(story):
     s.status, s.ended = ENDED, END
     s.finals = [scores(story.state[inside(1, name)], final=True) if seat else {} for name, seat in zip(MEMBERS, s.seats)]
     book.write(END)
-    story.host(END, "end", 1, said="Season ended. Run merge when ready.\n", wrote=[SEASONS])
+    story.host(END, "end", 1, said="Season ended. Run evaluate first to give out its rewards, then merge.\n", wrote=[SEASONS])
     story.refuse(END, ("end", 1, "Season is not active"), ("activate", 1, "Season must be upcoming"))
     with story.server(END) as (live, save):
         a, b = Seat(live, A), Seat(live, B)
@@ -637,6 +657,14 @@ def ended(story):
         book.write(END)
         with guard(save):
             a.act("season-switch", 400, "SEASON_CHARACTER_UNPLAYABLE", rev=0, season=1)
+
+
+def hasty(story):
+    """A merge before the evaluation is possible after a warning. Then nobody can get the rewards any more."""
+    with root(story.state) as save:
+        require(run(story.app, save, END, "merge", 1, lost=True)[:3] == (0, "Merge complete. Merged: 2\n", ""), "a merge without rewards")
+        with guard(save):
+            require(run(story.app, save, END, "evaluate", 1) == (1, "", stopped("Season must be ended first"), []), "too late for rewards")
 
 
 def rewarded(story):
@@ -774,7 +802,7 @@ def damaged(story):
               (state | {inside(2, "mail.save"): b"x"}, at, "INVALID_SAVE")]
     for files_, now, reason in cases:
         with root(files_) as save, guard(save):
-            require(run(app, save, now, "list") == (1, "", f"PocketRealm stopped. {reason}\n", []), "refused start")
+            require(run(app, save, now, "list") == (1, "", stopped(reason), []), "refused start")
     # Nobody needs the folder of a season that is over.
     with root({k: v for k, v in state.items() if not k.startswith("season-1/")}) as save, guard(save):
         require(run(app, save, at, "list")[0] == 0, "a season that is over")
@@ -801,6 +829,7 @@ def play(app):
     watching(story)
     fought(story)
     ended(story)
+    hasty(story)
     rewarded(story)
     merged(story)
     missed(story)
@@ -809,8 +838,8 @@ def play(app):
     digest = sha256()
     for name, raw in sorted(story.state.items()):
         digest.update(pack("<I", len(name)) + name.encode() + pack("<I", len(raw)) + raw)
-    return dict(seasons=len(story.book.seasons), steps=story.steps, stops=story.stops, refusedSteps=story.refusals,
-                damaged=broken, merged=2, revisions=story.book.revision,
+    return dict(seasons=len(story.book.seasons), steps=story.steps, stops=story.stops, lostNotices=story.lost,
+                refusedSteps=story.refusals, damaged=broken, merged=2, revisions=story.book.revision,
                 crowns=sum(sum(c.values()) for c in story.book.home.crowns), saves_sha256=digest.hexdigest())
 
 

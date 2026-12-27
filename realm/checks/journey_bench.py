@@ -1,4 +1,6 @@
-"""Time Forest Edge journeys and exact read-only replays in private Linux games."""
+"""Time Forest Edge journeys and exact read-only replays in private Linux games.
+
+The digests and journeys leave out the list of fights in front of a save. hunt_compare.py checks that list."""
 from hashlib import sha256
 import json
 from math import ceil
@@ -11,7 +13,7 @@ from time import perf_counter_ns
 from bench import GROUPS, ROUNDS, WARMUPS
 from compare import check, instance, request, unchanged
 from hunt_bench import timed
-from hunt_compare import compare_bytes
+from hunt_compare import before_history, compare_bytes
 from journey_compare import LIMIT, encode
 from lifecycle import HERO, NOW, RECOVER, REST, fixture, ok, preserved
 from work_bench import town
@@ -338,7 +340,7 @@ def group(binary, assets, number):
             responses = sha256(first[1])
             for cycle in range(1, CYCLES + 1):
                 response, elapsed = timed(port, "/play/explore", campaign.form())
-                raw = save.read_bytes()
+                raw = before_history(save.read_bytes())
                 summary, events, abort = campaign.accept(raw)
                 verify_page(response, campaign.fields, summary, events, abort)
                 journeys.append(raw.decode("ascii"))

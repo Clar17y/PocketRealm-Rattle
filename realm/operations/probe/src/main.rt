@@ -71,11 +71,11 @@ fn command(line: &str) -> Result<String, &'static str> {
         ("STEP", [kind]) => operations::period(small(*kind)?).1,
         ("SLOT", [rank, count]) => {
             if *count == 0 { return Err("INVALID_FORM"); }
-            operations::slot(small(*rank)?, small(*count)?) as u64
+            operations::slot(small(*rank)? as u64, small(*count)? as u64)
         }
         ("PLACE", [percent, count]) => {
             if *count == 0 || *percent > 100 { return Err("INVALID_FORM"); }
-            operations::place(small(*percent)?, small(*count)?) as u64
+            operations::place(small(*percent)?, small(*count)? as u64)
         }
         ("FLOOR", [time, size]) => {
             if *size == 0 { return Err("INVALID_FORM"); }

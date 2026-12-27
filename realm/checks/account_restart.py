@@ -23,7 +23,7 @@ import casino_restart as casino
 import friend_restart as party
 from arrival_restart import Page
 from build_restart import split_outer
-from compare import canonical
+from compare import canonical, stopped
 from controlled import controlled
 from friend_restart import A, B, C, HEX, NAMES, expect, front, line, member, require, server, session
 from lifecycle import fixture
@@ -395,7 +395,7 @@ def unseen(app):
         with os.fdopen(writer) as closed:
             ended = subprocess.run([app[0], save.parent, app[1], "0", str(party.NOW), *party.PARTY], cwd=save.parent, env={},
                                    stdin=subprocess.DEVNULL, stdout=closed, stderr=subprocess.PIPE, timeout=5)
-        require((ended.returncode, ended.stderr) == (1, b"PocketRealm stopped. CANNOT_PRINT_ADDRESS\n"), "reason to stop")
+        require((ended.returncode, ended.stderr) == (1, stopped("CANNOT_PRINT_ADDRESS").encode()), "reason to stop")
 
 
 @contextmanager

@@ -725,11 +725,9 @@ mod tests {
         assert_eq!(world::position(&away), from);
     }
 
-    #[test]
-    fn a_manual_room_pays_once_with_the_scroll_active_at_the_end() {
-        // Compact Sunday's awards on Monday while the starter nest is still
-        // fresh. Its discovery time must equal the character's birth.
-        let at = quests::week(NOW);
+    // Compact Sunday's awards on Monday while the starter nest is still
+    // fresh. Its discovery time must equal the character's birth.
+    fn early(at: u64) -> Game {
         let born = at - 3_600_000;
         let first = skipped(Game::create(born, "Hazel").unwrap());
         let mut g = act(&first, Action::QuestOpen, born);
@@ -740,7 +738,60 @@ mod tests {
         g.quest_actions += 5;
         g.version += 5;
         g.field.seed = 5;
-        let g = act(&g, Action::BuyScroll(SHIELD, None), at);
+        g
+    }
+
+    // Walking asks about waiting loot first. A scroll asks nothing, as in the
+    // original, and the loot stays.
+    #[test]
+    fn a_scroll_leaves_waiting_loot_alone() {
+        let mut g = funded();
+        g.bag = crate::cargo::Bag::decode(&mut format!("2 0 0 1 1 {} 1 1 2", NOW).split(' '), NOW).unwrap();
+        let from = world::position(&g).zone;
+        assert_eq!(g.change(g.version, Action::Travel(0), NOW).err(), Some("PENDING_LOOT"));
+        let town = paid(&g, HEARTHSTONE, None);
+        let back = paid(&town, TELEPORT, Some(from));
+        assert_eq!((world::position(&town).zone, world::position(&back).zone), (0, from));
+        let mut claims = Vec::new();
+        for g in [&g, &town, &back] {
+            assert_eq!(g.bag.pending.len(), 1);
+            let claimed = act(g, Action::Claim(1, vec![0]), NOW);
+            assert!(claimed.bag.pending.is_empty());
+            claims.push(claimed.field.stock);
+        }
+        assert!(claims[0] != g.field.stock && claims[1] == claims[0] && claims[2] == claims[0]);
+    }
+
+    // The original does not ask about a room either. Its lock ends with the
+    // zone, and the same round can go on after the way back.
+    #[test]
+    fn a_scroll_keeps_a_room_by_hand_for_later() {
+        let at = quests::week(NOW);
+        let start = act(&act(&early(at), Action::SiteStart(true, 3), at), Action::SiteRound(0), at);
+        let from = world::position(&start).zone;
+        let state = |g: &Game| {
+            let open = g.sites.as_ref().unwrap().open.as_ref().unwrap();
+            (crate::site_fight::locked(g, at), open.detached, open.room.seed, open.room.rounds.clone())
+        };
+        let (_, _, seed, rounds) = state(&start);
+        assert!(state(&start) == (true, false, seed, rounds.clone()) && rounds.len() == 1);
+        assert_eq!(start.change(start.version, Action::Travel(0), at).err(), Some("ENCOUNTER_SITE_LOCKED"));
+        let same = act(&start, Action::BuyScroll(TELEPORT, Some(from)), at);
+        assert!(state(&same) == state(&start));
+        let town = act(&start, Action::BuyScroll(HEARTHSTONE, None), at);
+        assert_eq!(town.change(town.version, Action::SiteRound(0), at).err(), Some("NO_COMBAT_SESSION"));
+        let back = act(&town, Action::BuyScroll(TELEPORT, Some(from)), at);
+        assert!(state(&back) == (false, true, seed, rounds.clone()));
+        let again = act(&back, Action::SiteStart(true, 3), at);
+        assert!(state(&again) == state(&start));
+        let expired = at + 302_400_001;
+        assert!(crate::site_fight::current(&back, expired).is_none());
+    }
+
+    #[test]
+    fn a_manual_room_pays_once_with_the_scroll_active_at_the_end() {
+        let at = quests::week(NOW);
+        let g = act(&early(at), Action::BuyScroll(SHIELD, None), at);
         let g = act(&g, Action::SiteStart(true, 3), at);
         let mut g = act(&g, Action::BuyScroll(XP, None), at);
         for _ in 0..siteplay::MANUAL_ROUNDS {

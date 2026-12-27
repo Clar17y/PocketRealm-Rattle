@@ -19,6 +19,7 @@ class Entrance:
     """A subclass has `files`, `write`, `clock` and `scope`, and `admit(name)` returns a client and its first page."""
     registered = ()
     opened = None
+    leak = ""  # Shown on the start page outside the rankings.
 
     def invite(self):
         """Lines on the host's terminal. A member with an account gets no new invitation."""
@@ -40,7 +41,9 @@ class Entrance:
             return answer(status=303, Location=self.scope)
         if path == self.scope:
             require(fields is None and cookie is None, "public start page")
-            return answer('<form method="post" action="/login"><input name="name"><input name="password"></form>')
+            return answer('<form method="post" action="/login"><input name="name"><input name="password"></form>'
+                          f'<section id="rankings">{" ".join(self.names)}</section>'
+                          f'<section class="tiles" id="features"></section>{self.leak}')
         if path in ("/register", "/login"):
             name = fields["name"]
             form = dict(name=name, password=PASSWORD)

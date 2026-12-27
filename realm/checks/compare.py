@@ -29,6 +29,8 @@ POOLS = {"rest": 0, "stamina": 1, "mana": 2}
 # A browser that has confirmed every explanation, so its pages hold nothing but the game.
 # tutorial_restart.py starts without this mark.
 BROWSER = {"Cookie": "pr_hints=4294967295"}
+WRONG_CLOCK = ("The clock of this computer is behind the newest save, or outside the years 2000 to 2099. "
+               "Check the clock and start again.\n")
 # The service inputs and observations are unchanged from realm/results/compare.json.
 ORACLE_SHA256 = "310b7808f96cb7e2a9e1c615fb3302d2244d70344b1e35ef9268a603753bb72a"
 
@@ -55,6 +57,11 @@ def canonical(value):
 def check(label, actual, expected):
     if actual != expected:
         raise AssertionError(f"{label} expected {expected!r}, got {actual!r}")
+
+
+def stopped(reason, slow=False):
+    """The error output of a game that does not start. A clock behind the newest save is explained beside every reason."""
+    return f"PocketRealm stopped. {reason}\n" + (WRONG_CLOCK if slow or reason == "CLOCK_RANGE" else "")
 
 
 def ready(pipe):

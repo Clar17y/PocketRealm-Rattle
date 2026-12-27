@@ -63,7 +63,7 @@ All lines are checked first. If one is wrong, the page names it and nothing chan
 
 ## Copies of the save folder
 
-On each day on which the game runs, it copies the whole save folder into `copies`, under the date in UTC. The newest seven copies stay. Nobody gets an answer until the copy is done. For a few friends that is a moment, for 64 members it can be several seconds. The desk shows the date of the last one. If a copy fails, the terminal and the desk say why, the game goes on and tries again every hour. A copy on the same disk doesn't help when the disk breaks, so take one elsewhere from time to time.
+On each day on which the game runs, it copies the whole save folder into `copies`, under the date in UTC. The copy of the day and the six newest others stay. Nobody gets an answer until the copy is done. For a few friends that is a moment, for 64 members it can be several seconds. The desk shows the date of the last one. If a copy fails, the terminal and the desk say why, the game goes on and tries again every hour. A copy on the same disk doesn't help when the disk breaks, so take one elsewhere from time to time.
 
 A copy holds all that the game keeps, so also the members' letters and the salted check values of their passwords. Without them nobody could play on from it. Only your user account can open the files. Keep a copy that you take elsewhere just as private.
 
@@ -84,7 +84,7 @@ Check that every command succeeded, the comparison reported no differences, and 
 
 ## Limits
 
-The desk changes the permanent characters, not those of a season. Guild treasuries and waiting times of expeditions are not on it yet. A boss fight can't be ended, only won. There is no way to read letters or passwords. The desk works on the same computer as the game, without encryption, like the rest of it.
+The desk changes the permanent characters, not those of a season. A season has its own [commands](../seasons/README.md#host-a-season) while the game is stopped. Guild treasuries, waiting times of expeditions and pinned chat messages are not on the desk yet. A boss fight can't be ended, only won. There is no way to read letters or passwords. The desk works on the same computer as the game, without encryption, like the rest of it.
 
 ## Check it yourself
 

@@ -1,6 +1,6 @@
 # Token shop checks
 
-Draft. [Player guide](../README.md) · [Rules and sources](../CONTRACT.md) · [Purchases](../src/lib.rt) · [Saved record](../../app/src/wares.rt)
+[Player guide](../README.md) · [Rules and sources](../CONTRACT.md) · [Purchases](../src/lib.rt) · [Saved record](../../app/src/wares.rt)
 
 ## Behaviour inherited from the original
 
@@ -12,7 +12,7 @@ Combat Power raises damage before the [chosen action supplies its own values](ht
 
 The [original screen](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Quests.tsx#L168-L444) offers only creatures already defeated. A direct request can name any creature in the catalogue. The native shop keeps that distinction. A confirmation shows the remaining balance before payment, and a refusal leaves the revision unchanged.
 
-The world map keeps the real way back. A scroll to the present zone, or to a place with no road back, leaves no free return. The older two-zone record still needs a town as the previous location in the wild, so only the world map decides the next fare. Characters from very early saves must first hunt and explore to open that map.
+The world map keeps the real way back. A scroll to the present zone, or to a place with no road back, leaves no free return. The original notes the zone you left in every case, but it looks for a road before it looks at that note. So the comparison changes the noted zone to “no way back” in these cases before it compares. The older two-zone record still needs a town as the previous location in the wild, so only the world map decides the next fare. Characters from very early saves must first hunt and explore to open that map.
 
 Every native character begins with a home town, so the Hearthstone always has a destination. The catalogue ships with the game and the server renders the whole page at once. There is no separate wait for the list of products or for the list of active effects. The guild page handles contract selection and rerolls.
 
@@ -30,16 +30,17 @@ The [HTTP campaign](../../checks/shop_restart.py) uses private save folders and 
 
 | Recorded check | Coverage |
 |---|---|
-| [Original services](shop_replay.json) | 1,376 cases including 91 purchases and refusals, 672 uses and 240 grants |
+| [Original services](shop_replay.json) | 1,377 cases including 91 purchases and refusals, 672 uses and 240 grants |
+| Grants under XP Boost alone | 10,000,001, each found again from what it paid |
 | Combat | 48 fights with 1,940 draws, 6 fights changed by Iron Skin |
 | Altered replies | 2 rejected by the comparison |
 | [Private games](shop_restart.json) | 28 purchases, 5 interruptions and 2 members buying concurrently |
 | Last shield charge | 1 of 3 ambushes covered on one journey |
 
-Combat Power alone left every fight unchanged. Adding Iron Skin changed some fight records. The shop proofs refused the deliberate faults. The application and its tests passed with proofs. Repeating the HTTP campaign with the proved program gave the same record byte for byte.
+Combat Power alone left every fight unchanged. Adding Iron Skin changed some fight records. The checker refused all 18 [deliberate faults](../../checks/controls.py) in the rules of the shop, 11 of them with a printed counterexample. The application and its tests passed with proofs. Repeating the HTTP campaign with the proved program gave the same record byte for byte.
 
 All earlier campaigns matched their stored records with the same proved program. The [earlier token campaign](../../checks/token_restart.py) now checks the original offers within the larger catalogue. For products that were previously unavailable it checks short balances and missing or unexpected targets. The [new campaign](../../checks/shop_restart.py) exercises successful purchases as well.
 
-## Evidence still open
+## Build and full check
 
-The release build and timing figures remain open.
+The token shop was released together with ten other areas. The [report on the seasons](../../seasons/results/REPORT.md#measured-cost) describes their common build, its tests and the full check. We did not time these pages.

@@ -228,6 +228,17 @@ class Workload(unittest.TestCase):
             with self.subTest(fault=fault), self.assertRaisesRegex(AssertionError, reason):
                 Offline(fault).run(self.plan)
 
+    def test_public_rankings(self):
+        def visit(html):
+            bench.record(sha256(), reply(html)[1], party.named.Page(html))
+
+        html = '<section id="rankings"><b>Cedar</b></section><section class="tiles" id="features"></section>'
+        visit(html)
+        gap = html.replace("</section><section", "</section>Cedar<section")
+        for leak in ("Cedar" + html, gap, html + "Cedar", html.replace("rankings", "other")):
+            with self.assertRaisesRegex(AssertionError, "unexpected player"):
+                visit(leak)
+
     def test_scoped_digest(self):
         step = self.plan[1][0][2]
 

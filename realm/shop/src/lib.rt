@@ -210,10 +210,14 @@ pub fn raised(xp: u32) -> u32
     progression::compute_boosted(xp, 0, 10)
 }
 
-/// The unraised grant. The efficiency window of a skill counts this one.
+/// The unraised grant. Every grant that gains exactly a tenth, rounded down, is
+/// found again. The comparison with the original shows that the binary64 product
+/// gives each grant up to ten million just that. The game does not ask here. It
+/// also has the bonus of a guild and searches for both together.
 #[total]
 pub fn unraised(paid: u32) -> Option<u32>
     ensures inverse { (xp : _) → result ≡ Some xp → P.boosted xp 0 10 ≡ paid }
+    ensures complete { (xp : _) → xp + xp / 10 ≡ paid → P.boosted xp 0 10 ≡ paid → result ≡ Some xp }
 {
     let xp = paid - paid / 11;
     if raised(xp) == paid { Some(xp) } else { None }
