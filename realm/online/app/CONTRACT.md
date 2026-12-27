@@ -102,3 +102,9 @@ REFERENCE_DRAINING=1. The first checks the fixture schema, then connects workers
 loopback port. Ready reports 503 error and full health reports 200 degraded. The second
 keeps the database connected and ready reports 503 shutting_down. Live stays 200 in both.
 The probes trial also disconnects a running server and checks that it recovers.
+
+Hosted startup requires a production origin list, one trusted proxy, a signing key and a secure
+database address unless private transport is explicitly enabled. Validate before opening the database.
+See [hosting](../HOSTING.md) for the network boundary and settings. Only the disposable loopback
+fixture with an ephemeral port keeps the development defaults and original lifetime parsing.
+The comparison executable accepts the passwordless local replay database.
