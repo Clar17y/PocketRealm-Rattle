@@ -42,9 +42,20 @@ A valid page for B and a guildless player's invalid page both return 403. Neithe
 - `guild-spec-select-a` and `guild-spec-respec-a` return the updated guild with string XP and status 200.
   The original saves the same rows and fails to encode the integer XP, returning 500.
 
+The following differences in the `contracts` suite depend on other parts. They remain open.
+
+- In `join-boss-round`, rounds can spawn the boss but has no signup handler yet. The 404 leaves
+  `boss_rounds` at zero.
+- In `defend-arena`, people sends the quest counter `pvp_damage` to settlement as a guild contract.
+  Settlement rejects the unknown key, so the action returns 500 and rolls back the defender's `pvp_wins` credit.
+- In `read-weekly-contracts`, the two missing credits above account for both differing counts. The page
+  reports stored progress and never adds credit while reading it.
+- In `craft-for-rarity-1`, the twelve IDs in the crafting response's `stateUpdates.inventoryAdded` appear
+  in reverse order. The item lookup has no explicit ordering. The item rows and both crafting counters match.
+
 ## Checks
 
 The dispatch test uses checked input for all 28 addresses. `trial/hall.py` exercises the real bank, tax, membership,
-competing acceptances, weekly generation, concurrent contributions, upgrades and interrupted commits on founding
+competing acceptances, weekly generation, competing final War Room contributions, upgrades and interrupted commits on founding
 and specialization changes.
 The four recording suites are `guild`, `membership`, `contracts` and `tax`.
