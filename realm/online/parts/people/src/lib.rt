@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-//! Friends, blocks, friend mail, chat history, NPC activity reactions and live chat.
+//! Friends, blocks, mail, chat, NPC reactions, sparring and the Arena.
 
 mod arena;
 mod duel;
@@ -326,14 +326,15 @@ pub fn route(
     })))
 }
 
-/// The action behind a live `Effect::Chat` event (`chat:send`, `chat:pin`, `chat:unpin`),
-/// or `None` if the event name is unknown.
+/// The action behind a live `Effect::Chat` event (`chat:send`, `chat:pin`, `chat:unpin`).
+/// For pins supply the application database lookup result, never the token role.
 pub fn chat(
     socket: String,
     actor: Claims,
     event: String,
     value: Json,
     seed: u32,
+    confirmed_admin: bool,
 ) -> Option<Box<dyn Act + Send>> {
-    chat::live_action(socket, actor, event, value, seed)
+    chat::live_action(socket, actor, event, value, seed, confirmed_admin)
 }

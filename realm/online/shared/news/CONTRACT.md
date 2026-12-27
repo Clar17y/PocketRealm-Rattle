@@ -1,6 +1,6 @@
 # What the server says in the chat (`onlinenews`)
 
-All functions use the caller's transaction. They append messages to `live`, which the worker sends after the COMMIT. The
+Database operations use the caller's transaction. Announcements append messages to `live` for delivery after commit. The
 texts and limits come from the pure crate `newspure` in `pure/`.
 
 ```rust
@@ -33,6 +33,17 @@ pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool>
   passed have no effect and can be deleted at any time.
 - Whoever resets the game's tables for a comparison has to empty this table as well, like Redis for the original.
   Otherwise the silence goes on, and with a clock that stands still it never ends.
+
+## Player messages and reactions
+
+`save_message` stores a player line of up to 200 UTF-16 units. The caller checks access,
+cleans the text, enforces the rate limit and queues the event. `push_title_fields` appends
+known titles. `set_online_players` replaces the in-process set queried by `is_online`.
+
+`get_npc_activity_reaction(tx, player_id, npc_key)` examines at most the newest 200
+unexpired announcements of the last 48 hours, ordered by descending creation time and ID.
+The window is taken before excluding prior reactions. It returns a line only after inserting
+a new reaction for this player, NPC and activity. A rollback makes it available again.
 
 ## Checks
 

@@ -261,34 +261,17 @@ pub fn is_blocked_accounts(tx: &mut Tx<'_>, blocker_account_id: &str, blocked_ac
     Ok(!rows.is_empty())
 }
 
-const INSERT_CHAT_MESSAGE: &str = "INSERT INTO chat_messages \
-    (id, channel_type, channel_id, player_id, username, message, message_type, created_at) \
-    VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, \
-    (TIMESTAMP 'epoch' + ($8::bigint / 86400000) * INTERVAL '1 day' + ($8::bigint % 86400000) * INTERVAL '1 ms'))";
-
-/// `apps/api/src/services/chatService.ts:21`
-pub fn save_message(
-    tx: &mut Tx<'_>,
-    channel_type: &str,
-    channel_id: &str,
-    player_id: &str,
-    username: &str,
-    message: &str,
-    message_type: &str,
-) -> Work<Message> {
-    let id = fresh_uuid()?;
-    let truncated = truncate_utf16(message, MAX_MESSAGE_LENGTH);
-    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
-    let saved = tx.ask(
-        INSERT_CHAT_MESSAGE,
-        &[&id, &channel_type, &channel_id, &player_id, &username, &truncated, &message_type, &now],
-    )?;
-    if saved.rows_affected() != Some(1) {
-        return Err(Fault::BadRow);
-    }
-    Ok(Message { id, created_at: now })
+/// chatService.ts:21. The caller authorizes the channel before saving.
+pub fn save_message(tx: &mut Tx<'_>, channel_type: &str, channel_id: &str,
+    player_id: &str, username: &str, message: &str) -> Work<Message>
+{
+    let row = chat_messages::ChatMessage {
+        channel_type: channel_type.into(), channel_id: channel_id.into(),
+        player_id: player_id.into(), username: username.into(),
+        message: truncate_utf16(message, MAX_MESSAGE_LENGTH), ..Default::default()
+    }.create(tx, &[])?;
+    Ok(Message { id: row.id, created_at: row.created_at })
 }
-
 
 #[cfg(test)]
 mod tests;

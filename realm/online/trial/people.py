@@ -1,4 +1,4 @@
-"""Concurrency, recovery and parity trials for the people part (friends, blocks, mail, chat).
+"""Concurrency, recovery and parity trials for the people part (friends, blocks, mail, chat, Arena).
 
     people.py SERVER [NAME...]
 """
@@ -172,6 +172,36 @@ def double_mail_delete(program: str) -> None:
             r1, r2 = f1.result(), f2.result()
             assert r1[0] == 200 and r2[0] == 200, (r1, r2)
             assert int(sql(f"SELECT count(*) FROM friend_mails WHERE id = '{mid}';")[0][0]) == 0
+
+
+def mail_limits(program: str) -> None:
+    """One delivery fills both folders beyond their limits. Only the relevant side gets pruned."""
+    setup_active_players()
+    a, b = 118, 119
+    reset_social([a, b])
+    sql(
+        "INSERT INTO friendships (id,sender_id,receiver_id,status,created_at,accepted_at) "
+        f"VALUES (gen_random_uuid()::text,'account-{a}','account-{b}','accepted',now(),now());"
+        "INSERT INTO friend_mails (id,sender_id,recipient_id,subject,body,is_system,created_at) "
+        f"SELECT gen_random_uuid()::text,'account-{a}','account-{b}',n::text,'test',n<=50,"
+        "now() - (101-n)*interval '1 minute' FROM generate_series(1,100) n;"
+    )
+    root = "/api/v1/friends/mail"
+    with server(program) as s:
+        status, body, _ = call(s, "POST", root, a, {"recipientId": player(b), "subject": "Newest", "body": "Hello"})
+        assert status == 200 and body["mail"]["goldCost"] == 25, body
+        assert call(s, "GET", root + "/unread-count", b)[1]["count"] == 100
+        for owner, folder, total in [(a, "sent", 50), (b, "inbox", 100)]:
+            page = root + "/" + folder + "?page="
+            result = call(s, "GET", page + "1", owner)[1]
+            assert result["total"] == total and len(result["mails"]) == 20, result
+            assert result["mails"][0]["subject"] == "Newest"
+            assert call(s, "GET", page + "100000001", owner)[1] == {"mails": [], "total": total}
+        flags = sql(
+            "SELECT subject,is_deleted_by_sender,is_deleted_by_recipient FROM friend_mails "
+            f"WHERE sender_id='account-{a}' AND subject IN ('1','51') ORDER BY subject;"
+        )
+        assert flags == [["1", "f", "t"], ["51", "t", "f"]], flags
 
 
 def last_postage(program: str) -> None:
@@ -363,15 +393,22 @@ def arena(program: str) -> None:
         assert status == 400 and error["error"]["code"] == "ON_COOLDOWN", error
         assert call(s, "GET", path + "/history/" + first, b)[0] == 403
         assert call(s, "GET", path + "/history/" + first, c)[1]["combatLog"] == results[0][1]["combat"]
+
+    # A fresh server per phase keeps this one client within the ten-request Arena limit.
+    with server(program) as s:
         notices = path + "/notifications"
 
         def count():
-            return call(s, "GET", notices + "/count", c)[1]["count"]
+            status, body, _ = call(s, "GET", notices + "/count", c)
+            assert status == 200, (status, body)
+            return body["count"]
 
         for who, body, expected in [(a, {"matchIds": [first]}, 2), (c, {"matchIds": []}, 2),
                                     (c, {"matchIds": [first]}, 1), (c, {}, 0)]:
             assert call(s, "POST", notices + "/read", who, body)[0] == 200
             assert count() == expected
+
+    with server(program) as s:
         status, report, _ = call(s, "POST", path + "/scout", a, {"targetId": player(c)})
         assert status == 200 and report["combatLevel"] == 20, report
         assert call(s, "GET", notices + "/scouts/count", c)[1]["count"] == 1
@@ -384,6 +421,7 @@ TESTS = (
     mail_vs_block,
     double_unfriend,
     double_mail_delete,
+    mail_limits,
     last_postage,
     lost_commit,
     chat_history_and_npc_reactions,

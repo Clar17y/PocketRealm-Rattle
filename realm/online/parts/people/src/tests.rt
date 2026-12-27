@@ -74,8 +74,23 @@ fn spar_uses_a_write_transaction() {
 #[test]
 fn live_chat_entry_handles_only_chat_events() {
     let claims = sample_claims("admin");
-    assert!(chat("s1".to_string(), claims.clone(), "chat:send".to_string(), object! {}, 0).is_some());
-    assert!(chat("s1".to_string(), claims.clone(), "chat:pin".to_string(), object! {}, 0).is_some());
-    assert!(chat("s1".to_string(), claims.clone(), "chat:unpin".to_string(), object! {}, 0).is_some());
-    assert!(chat("s1".to_string(), claims, "chat:unknown".to_string(), object! {}, 0).is_none());
+    assert!(chat("s1".to_string(), claims.clone(), "chat:send".to_string(), object! {}, 0, false).is_some());
+    assert!(chat("s1".to_string(), claims.clone(), "chat:pin".to_string(), object! {}, 0, false).is_some());
+    assert!(chat("s1".to_string(), claims.clone(), "chat:unpin".to_string(), object! {}, 0, false).is_some());
+    assert!(chat("s1".to_string(), claims, "chat:unknown".to_string(), object! {}, 0, false).is_none());
+}
+
+#[test]
+fn ownership_and_state_first_validation() {
+    let owned = api::routes::ROUTES.iter().filter(|r| handles(r)).count();
+    assert_eq!(owned, 33);
+    let claims = sample_claims("player");
+    for path in ["/api/v1/pvp/scout", "/api/v1/pvp/challenge"] {
+        let (r, _) = find(Method::Post, path).unwrap();
+        let Ok(checked) = api::routes::check(r, &player_call(object! {}, object! {})) else { panic!("early refusal"); };
+        assert!(matches!(&checked, Input::Refused(_)));
+        let Ok(Some(act)) = route(r, &checked, Some(&claims), "id", 0) else { panic!("no action"); };
+        assert_eq!(act.mode(), Mode::Write);
+        assert_eq!(act.players(), std::slice::from_ref(&claims.player));
+    }
 }
