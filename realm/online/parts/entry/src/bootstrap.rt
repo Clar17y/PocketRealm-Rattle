@@ -2,7 +2,7 @@
 //! visit creates are looked for before they are written, so that an ordinary visit stays a read.
 
 use super::*;
-use onlineturns::iso;
+use onlineturns::{iso, iso_ms};
 use zones::list;
 
 const SKILLS: &str = "SELECT json_build_object('id', id, 'skillType', skill_type, 'level', level, 'xp', xp, \
@@ -21,8 +21,6 @@ const COMBAT: &str = "SELECT json_build_object('id', t.id, 'playerId', t.player_
     FROM combat_template_slots s WHERE s.template_id = t.id), '[]'::json))::text \
     FROM combat_templates t WHERE t.player_id = $1 ORDER BY t.created_at";
 
-use onlineturns::iso_ms as date;
-
 fn zone_events(tx: &mut Tx<'_>, current: Option<&str>) -> Work<Json> {
     let mut events = Vec::new();
     if let Some(zone) = current {
@@ -39,12 +37,13 @@ fn energy(pool: onlinepools::Pool) -> Json {
 }
 
 fn pools(tx: &mut Tx<'_>, id: &str) -> Work<(Json, Json)> {
-    let h = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?;
-    let r = onlinepools::resources(tx, id, None)?.ok_or(Fault::BadRow)?;
+    let player = onlinepools::load(tx, id)?.ok_or(Fault::BadRow)?;
+    let h = onlinepools::hp_from(tx, &player)?;
+    let r = onlinepools::resources_from(tx, &player, None)?;
     let hp = object! { "currentHp": h.current, "maxHp": h.max, "regenPerSecond": h.regen_per_second,
-        "lastHpRegenAt": date(h.last)?, "isRecovering": h.recovering, "recoveryCost": h.recovery_cost.map(f64::from) };
+        "lastHpRegenAt": iso_ms(h.last)?, "isRecovering": h.recovering, "recoveryCost": h.recovery_cost.map(f64::from) };
     let resources = object! { "stamina": energy(r.stamina), "mana": energy(r.mana),
-        "lastStaminaRegenAt": date(r.stamina.last)?, "lastManaRegenAt": date(r.mana.last)? };
+        "lastStaminaRegenAt": iso_ms(r.stamina.last)?, "lastManaRegenAt": iso_ms(r.mana.last)? };
     Ok((hp, resources))
 }
 
