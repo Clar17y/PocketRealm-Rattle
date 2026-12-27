@@ -452,26 +452,29 @@ def limits(program):
 def circle(program):
     """Two transactions wait for each other. The database undoes one, and the server does it again."""
     a = player(71)
-    put(a, 1000)
     with server(program) as s, ThreadPoolExecutor(2) as pool:
         for attempt in range(4):
+            put(a, 1000, 0, "now() AT TIME ZONE 'UTC' + INTERVAL '1 hour'")
+            before = receipts()
             other = Session()
             try:
                 other.ask(f"BEGIN; SET LOCAL deadlock_timeout = '2s'; UPDATE turn_banks SET current_turns = current_turns WHERE player_id = '{a}';")
                 answer = pool.submit(s.spend, a, 1)
                 waits()
+                client_aborted = False
                 try:
                     other.ask(f"SELECT 1 FROM players WHERE id = '{a}' FOR UPDATE;")
                     other.ask("COMMIT;")
                 except RuntimeError as error:
                     if "deadlock detected" not in str(error):
                         raise
-                    # The test client was the victim. Its failed transaction has already ended.
-                    assert answer.result()[0] == 200
-                    put(a, 1000)
-                    continue
+                    client_aborted = True
                 status, body, seconds = answer.result()
-                assert status == 200 and seconds > 0.9 and 999 <= turns(a) <= 1005, (status, body, seconds)
+                assert status == 200 and body["previousTurns"] == 1000 and body["currentTurns"] == 999, (status, body, seconds)
+                assert turns(a) == 999 and receipts() == before + 1
+                if client_aborted:
+                    continue
+                assert seconds > 0.9, seconds
                 print(f"  server retried a deadlock after {seconds * 1000:.0f} ms")
                 return
             finally:
@@ -873,9 +876,41 @@ def admission(program):
             sql("DELETE FROM seasons WHERE id = 'trial';")
 
 
+def private(program):
+    """Compare the installed fixture to a clean boot and an upgrade with existing data."""
+    def structure():
+        return sql("""
+            SELECT table_name,column_name,ordinal_position,data_type,is_nullable,coalesce(column_default,''),is_identity,
+                   coalesce(identity_generation,'') FROM information_schema.columns WHERE table_schema='rattle'
+                   ORDER BY table_name,ordinal_position;
+            SELECT tablename,indexname,indexdef FROM pg_indexes WHERE schemaname='rattle' ORDER BY tablename,indexname;
+            SELECT conrelid::regclass,conname,pg_get_constraintdef(oid) FROM pg_constraint
+                   WHERE connamespace='rattle'::regnamespace ORDER BY conrelid::regclass::text,conname;
+        """)
+
+    expected = structure()
+    assert len({row[0] for row in expected if len(row) == 8}) == 10
+    sql("ALTER SCHEMA rattle RENAME TO trial_saved;")
+    try:
+        with server(program):
+            assert structure() == expected
+        sql("""DROP TABLE rattle.week_jobs, rattle.week_scores, rattle.pending_loot, rattle.season_board;
+               DROP INDEX rattle.receipts_made;
+               INSERT INTO rattle.attempts VALUES ('kept',4102444800000,7);""")
+        for _ in range(2):
+            with server(program):
+                assert structure() == expected
+                assert sql("SELECT tries FROM rattle.attempts WHERE subject='kept'") == [["7"]]
+    finally:
+        sql("DROP SCHEMA IF EXISTS rattle CASCADE; ALTER SCHEMA trial_saved RENAME TO rattle;")
+
+
 def startup(program):
     for table, column in [("rattle.receipts", "action"), ("rattle.attempts", "tries"), ("rattle.cooldowns", "until_ms"),
-                          ("turn_banks", "regen_progress")]:
+                          ("rattle.room_fights", "state"), ("rattle.expedition_fights", "room"),
+                          ("rattle.roulette_phase", "phase"), ("rattle.season_board", "place"),
+                          ("rattle.week_jobs", "job"), ("rattle.week_scores", "bot"),
+                          ("rattle.pending_loot", "items"), ("turn_banks", "regen_progress")]:
         sql(f"ALTER TABLE {table} RENAME COLUMN {column} TO trial_hidden;")
         try:
             env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0"}
@@ -1045,12 +1080,14 @@ def session(program):
         assert polling(s, sid).startswith("40")
         assert s.ask("POST", "/api/v1/auth/refresh", body={"refreshToken": s.tokens[who]})[0] == 401
         assert s.ask("POST", "/api/v1/auth/logout", body={"refreshToken": "invalid"})[0] == 200
+        sql(f"UPDATE players SET active_title = 'support_pocketrealm_title' WHERE id = '{who}';")
         payload = {"channelType": "world", "channelId": "world", "message": " Hello "}
         polling(s, sid, "42" + json.dumps(["chat:send", payload]))
         packets = polling(s, sid)
         if "chat:message" not in packets:
             packets = polling(s, sid)
         assert 'chat:message' in packets and '"Hello"' in packets
+        assert '"title":"Champion"' in packets and '"titleTier":5' in packets and '"titleStyle":"rainbow"' in packets
         assert sql(f"SELECT message FROM chat_messages WHERE player_id = '{who}';") == [["Hello"]]
         assert s.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
         last = polling(s, sid)
@@ -1080,6 +1117,31 @@ def listen(s, sid, enough) -> str:
 
 def said(name, **value) -> str:
     return "42" + json.dumps([name, value])
+
+
+def presence(program):
+    """A friend stays online until their last authenticated device leaves."""
+    viewer = player(43)
+    with newcomer(program, "PresenceOwner") as (s, who, refresh, _):
+        sql(f"""INSERT INTO friendships (id, sender_id, receiver_id, status, created_at, accepted_at)
+                SELECT gen_random_uuid()::text, 'account-43', account_id, 'accepted', now(), now()
+                FROM players WHERE id = '{who}';""")
+        s.tokens[viewer] = token(viewer, accountId="account-43")
+
+        def check(expected):
+            status, body, _ = s.ask("GET", "/api/v1/friends", viewer)
+            assert status == 200, status
+            assert [f["isOnline"] for f in body["friends"] if f["playerId"] == who] == [expected]
+
+        check(False)
+        first = signed_in(s, who)
+        check(True)
+        second = signed_in(s, who)
+        assert polling(s, first, "41") == "ok"
+        check(True)
+        assert s.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
+        listen(s, second, lambda packets: "session:revoked" in packets)
+        check(False)
 
 
 def crowd(program):
@@ -1143,6 +1205,53 @@ def forgotten(program):
         finally:
             holder.close()
         soon(count, [["1"]])
+
+
+def periodic(program):
+    """The production clock expires an event and settles a round without a request from a player."""
+    sql("""INSERT INTO world_events(id, type, title, description, effect_type, effect_value, started_at, expires_at)
+           VALUES ('clock', 'mob', 'Clock', 'Trial', 'damage_up', 0.1,
+                   now() - interval '2 minutes', now() - interval '1 minute');
+           INSERT INTO roulette_rounds(id, started_at) VALUES ('clock', now() AT TIME ZONE 'UTC' - interval '61 seconds');""")
+    try:
+        with server(program, ONLINE_TRIAL=0):
+            soon("SELECT status FROM world_events WHERE id='clock';", [["expired"]])
+            assert sql("SELECT count(*) FROM chat_messages WHERE message='Event ended: Clock in the world';") == [["1"]]
+            soon("SELECT result BETWEEN 0 AND 36 AND resolved_at IS NOT NULL FROM roulette_rounds WHERE id='clock'", [["t"]])
+            round_state = "SELECT result, resolved_at FROM roulette_rounds WHERE id='clock'"
+            paid = sql(round_state)
+            time.sleep(1.2)
+            assert sql(round_state) == paid
+    finally:
+        sql("""DELETE FROM world_events WHERE id='clock';
+               DELETE FROM rattle.roulette_phase WHERE round_id='clock';
+               DELETE FROM roulette_rounds WHERE id='clock';
+               DELETE FROM chat_messages WHERE message='Event ended: Clock in the world';""")
+
+
+def latency(program):
+    """One sample per final response, even across the minute boundary. Store the pattern, never the submitted ID."""
+    report = """SELECT method, route, sum(request_count), sum(success_count), sum(client_error_count), sum(server_error_count)
+                FROM api_latency_snapshots GROUP BY method, route ORDER BY method, route"""
+    expected = [["DELETE", "/api/v1/inventory/:id", "1", "0", "1", "0"],
+                ["GET", "/api/v1/inventory", "2", "1", "0", "1"]]
+    assert sql(report) == []
+    try:
+        with server(program, ONLINE_TRIAL=0) as s:
+            path = "/api/v1/inventory"
+            assert s.ask("DELETE", path + "/unmatched-item")[0] == 401
+            assert s.ask("GET", path, player(1))[0] == 200
+            sql("ALTER TABLE player_equipment RENAME COLUMN item_id TO trial_hidden")
+            try:
+                assert s.ask("GET", path, player(1))[0] == 500
+            finally:
+                sql("ALTER TABLE player_equipment RENAME COLUMN trial_hidden TO item_id")
+            end = time.monotonic() + 75
+            while time.monotonic() < end and sql(report) != expected:
+                time.sleep(1)
+            assert sql(report) == expected, sql(report)
+    finally:
+        sql("DELETE FROM api_latency_snapshots WHERE action='inventory.action'")
 
 
 def runs(program):
@@ -1272,8 +1381,8 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session,
-         crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes)
+         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, session,
+         presence, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
 
 def main() -> None:

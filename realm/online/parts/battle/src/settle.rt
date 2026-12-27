@@ -23,6 +23,10 @@ pub(super) fn loss(l: &onlinegear::Loss) -> Json {
         "crossedWarningThreshold": l.crossed_warning_threshold }
 }
 
+pub(super) fn log(tx: &mut Tx<'_>, player: &str, turns: u32, record: Json) -> Work<rows::activity_logs::ActivityLog> {
+    onlineprogress::log(tx, player, "combat", turns, &record)
+}
+
 pub(super) fn names(tx: &mut Tx<'_>, drops: &mut [Json]) -> Work<()> {
     for drop in drops {
         if matches!(drop.get("itemName"), Some(Json::Text(s)) if !s.is_empty()) { continue; }

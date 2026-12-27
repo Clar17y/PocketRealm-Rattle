@@ -1,0 +1,25 @@
+//! Limits at the boundary between player rows and the shared combat rules.
+
+#[total]
+fn level(value: u32) -> u32
+    ensures bounded { result ≤ 100 }
+{
+    if value > 100 { 100 } else { value }
+}
+
+/// Shared fights use the Evasion attribute, which may start at zero.
+#[total]
+pub fn pools(melee: u32, ranged: u32, magic: u32, evasion: u32) -> (u32, u32) {
+    let dodge = if evasion > 160 { 160 } else { evasion };
+    let stamina = resources::read_pool(1, level(melee), level(ranged), dodge, 0, 0, 0, 0);
+    let mana = resources::read_pool(2, level(magic), 0, 0, 0, 0, 0, 0);
+    (stamina.maximum, mana.maximum)
+}
+
+/// A full or overfull round may still change an existing signup, but never debit a new one.
+#[total]
+pub fn vacancies(capacity: u64, count: u64) -> u64
+    ensures exact { result ≡ specs.vacancies capacity count }
+{
+    capacity.saturating_sub(count)
+}

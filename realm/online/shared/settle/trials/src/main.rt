@@ -18,7 +18,7 @@ const KINDS: [&str; 9] = ["kill_count", "kill_family", "boss_rounds", "craft_ite
 
 struct Debtor { id: String, turns: u32, guild: Option<String>, counters: Vec<(String, u32)>, dues: Dues }
 
-struct Case { at: u64, players: Vec<String>, debtors: Vec<Debtor> }
+struct Case { expeditions: Vec<(String, u32)>, at: u64, players: Vec<String>, debtors: Vec<Debtor> }
 
 impl Act for Case {
     fn players(&self) -> &[String] { &self.players }
@@ -37,7 +37,10 @@ impl Act for Case {
             };
             dues.push(Dues { tax: Some(onlinetax::assess(rate, one.turns)), ..one.dues.clone() });
         }
-        if let ([one], [owed]) = (self.debtors.as_slice(), dues.as_slice()) {
+        if !self.expeditions.is_empty() {
+            let awards: Vec<(&str, u32)> = self.expeditions.iter().map(|(id, n)| (id.as_str(), *n)).collect();
+            onlinesettle::settle_expeditions(tx, &awards)?;
+        } else if let ([one], [owed]) = (self.debtors.as_slice(), dues.as_slice()) {
             onlinesettle::settle(tx, &one.id, owed, &mut live)?;
         } else {
             let all: Vec<(&str, &Dues)> = self.debtors.iter().map(|one| one.id.as_str()).zip(&dues).collect();
@@ -75,7 +78,7 @@ fn debtor(value: &Json) -> Debtor {
 fn case(line: &str) -> Case {
     let value = json::read(line.as_bytes()).unwrap();
     let debtors: Vec<Debtor> = list(value.get("players")).iter().map(debtor).collect();
-    Case { at: whole(value.get("at")), players: debtors.iter().map(|one| one.id.clone()).collect(), debtors }
+    Case { expeditions: pairs(value.get("expeditions")), at: whole(value.get("at")), players: debtors.iter().map(|one| one.id.clone()).collect(), debtors }
 }
 
 fn shown(message: &Live) -> Json {

@@ -27,14 +27,7 @@ fn zone_events(tx: &mut Tx<'_>, current: Option<&str>) -> Work<Json> {
     let mut events = Vec::new();
     if let Some(zone) = current {
         for event in onlineevents::active(tx, Some(zone))? {
-            let e = event.row;
-            events.push(object! {
-                "id": e.id, "type": e.kind, "scope": "zone", "zoneId": e.zone_id, "zoneName": event.zone_name,
-                "title": e.title, "description": e.description, "effectType": e.effect_type, "effectValue": e.effect_value,
-                "targetMobId": e.target_mob_id, "targetFamily": e.target_family, "targetResource": e.target_resource,
-                "startedAt": date(e.started_at)?, "expiresAt": e.expires_at.map(date).transpose()?,
-                "status": e.status, "createdBy": e.created_by
-            });
+            events.push(onlineevents::to_json(&event)?);
         }
     }
     Ok(object! { "events": events })

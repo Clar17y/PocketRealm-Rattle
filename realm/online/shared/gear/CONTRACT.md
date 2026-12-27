@@ -1,10 +1,22 @@
-# Equipped bonuses
+# Equipped bonuses and durability
 
-The read uses the caller's transaction. Visit occupied slots joined to the item and its actual template.
-Use current durability, falling back to the template maximum and then one. Ignore nonpositive durability.
-Add numeric template and item bonuses for the twelve named stats. Ignore other keys and nonnumeric values.
-A nonfinite total is a row fault. Reading stats creates no slots and changes no items.
+All operations use the caller's transaction. The caller holds the player for writes.
 
-The database supplies arbitrary template and bonus values. A local starter equipment mask cannot encode
-them. Health is checked against the outfit limit when the pool service projects it. The equipment owner
-supplies slot creation and wear separately.
+- Read occupied slots with the actual item and template. Ignore pieces at nonpositive current durability, using the
+  template maximum when current durability is missing. Sum the twelve recognized numeric stats across template and
+  item bonuses. A nonfinite total fails the action. This read creates no slots and changes no items.
+- Slot initialization creates only missing slots in the original order. Repeating it preserves equipment.
+- Stat accumulation and wear follow the physical scan order of the equipment rows within the statement, so the
+  join order of the item and template tables cannot change which slot comes first.
+- Wear uses landed hits for weapons and received hits for armor. Compute each loss as hits times 0.03 times the
+  multiplier, rounded to hundredths. Apply at most one loss per item. Fill missing durability from the maximum
+  and clamp remaining durability at zero before rounding to hundredths.
+- A break is reported only on the transition from positive durability to zero. The warning is reported only
+  when a still-working item crosses from above ten percent to at most ten percent. The two flags cannot coincide.
+
+`src/rules.rt` specifies the warning predicate. The database trial in `parts/goods/trials` checks slot initialization,
+real stat totals, wear, broken equipment and missing durability.
+
+Combat uses the forge code for a plain crafted piece. A boss item whose merged bonuses do not form a
+normal roll is tried after subtracting its exact stone bonuses. A reroll can leave an inactive augment
+row, so the row alone does not grant stone stats. Unrepresentable bonuses fail the load.

@@ -8,14 +8,22 @@ use rows::{Record, seasons::Season};
 pub(super) enum Page { Active, Archives, Hall(String), List }
 
 #[derive(Clone, Copy)]
-pub(super) enum Change { Bootstrap, Activate, End, Evaluate, Merge }
+pub(super) enum Change { Bootstrap, Activate, End, Evaluate, Merge(std::time::Instant) }
 
 const ACTIVE_SLOT: i64 = 0x5345_4153_4f4e;
 
-pub(super) fn locks(id: &str, change: Change) -> Locks {
+pub(super) const SEASON_RUNS: &str = "SELECT e.id FROM guild_expeditions e JOIN guilds g ON g.id=e.guild_id
+    WHERE g.season_id=$1::text";
+
+pub(super) fn locks(db: &mut Base, id: &str, change: Change) -> Work<Locks> {
     let mut roots = vec![Root::Season(id.to_string())];
     if matches!(change, Change::Activate | Change::End) { roots.push(Root::Slot(ACTIVE_SLOT)); }
-    Locks { roots, due: false }
+    if matches!(change, Change::Merge(_)) {
+        for row in &db.ask(SEASON_RUNS, &[&id])? {
+            roots.push(Root::Run(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?));
+        }
+    }
+    Ok(Locks { roots, due: false })
 }
 
 pub(super) fn roster(db: &mut Base, id: &str) -> Work<Vec<String>> {
@@ -31,7 +39,10 @@ pub(super) fn roster(db: &mut Base, id: &str) -> Work<Vec<String>> {
 pub(super) fn new_season(name: &str, starts: &str, ends: &str,
     overrides: &Option<Vec<(String, Vec<(String, f64)>)>>, features: &Option<Vec<String>>) -> Season {
     let values = overrides.as_ref().map(|groups| Json::Object(groups.iter().map(|(group, fields)| {
-        let numbers = fields.iter().map(|(k, v)| (k.clone(), Json::Number(*v))).collect();
+        let numbers = fields.iter().map(|(k, v)| {
+            let stored = if v.fract() == 0.0 { *v } else { format!("{v:.15e}").parse().unwrap_or(*v) };
+            (k.clone(), Json::Number(stored))
+        }).collect();
         (group.clone(), Json::Object(numbers))
     }).collect())).unwrap_or(Json::Null);
     Season {
@@ -89,10 +100,13 @@ const READY: &str = "EXISTS (SELECT 1 FROM zones z WHERE z.season_id=s.id AND z.
     AND EXISTS (SELECT 1 FROM mob_templates m WHERE m.season_id=s.id) \
     AND EXISTS (SELECT 1 FROM crafting_recipes c WHERE c.season_id=s.id)";
 
-fn select() -> String {
-    format!("SELECT id,name,status,(extract(epoch from starts_at)*1000)::bigint, \
-        (extract(epoch from ends_at)*1000)::bigint,constant_overrides::text,features::text, \
-        (extract(epoch from created_at)*1000)::bigint,({READY}) FROM seasons s")
+fn select() -> String { rows::seasons::TABLE.select() }
+
+fn prepared(tx: &mut Tx<'_>) -> Work<Vec<String>> {
+    let rows = tx.ask(&format!("SELECT s.id FROM seasons s WHERE {READY}"), &[])?;
+    let mut ids = Vec::new();
+    for row in &rows { ids.push(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
+    Ok(ids)
 }
 
 pub(super) fn page(tx: &mut Tx<'_>, page: &Page) -> Work<Done> {
@@ -103,11 +117,13 @@ pub(super) fn page(tx: &mut Tx<'_>, page: &Page) -> Work<Done> {
         Page::List => "ORDER BY created_at DESC",
     };
     let rows = tx.ask(&format!("{} {tail}", select()), &[])?;
+    let ready = if matches!(page, Page::List) { prepared(tx)? } else { Vec::new() };
     let mut list = Vec::new();
     for row in &rows {
-        let mut data = summary(&Season::read(row)?, page)?;
+        let season = Season::read(row)?;
+        let mut data = summary(&season, page)?;
         if matches!(page, Page::List) {
-            append(&mut data, "isBootstrapped", Json::from(rowbase::flag(row, 8)?.ok_or(Fault::BadRow)?));
+            append(&mut data, "isBootstrapped", Json::from(ready.contains(&season.id)));
         }
         list.push(data);
     }
@@ -161,7 +177,7 @@ impl Office {
                 Ok(json(200, &object! { "message": "Season bootstrapped", "seasonId": id }))
             }
             Change::Activate => {
-                let ready = rowbase::flag(row, 8)?.ok_or(Fault::BadRow)?;
+                let ready = !tx.ask(&format!("SELECT s.id FROM seasons s WHERE s.id=$1::text AND {READY}"), &[&id])?.is_empty();
                 let other = !tx.ask("SELECT id FROM seasons WHERE status='active' AND id<>$1::text LIMIT 1", &[&id])?.is_empty();
                 match seasons::activate(status, ready, other) {
                     1 => return Ok(self.error(400, "SEASON_NOT_UPCOMING", "Season must be upcoming to activate")),
@@ -179,6 +195,7 @@ impl Office {
                 tx.ask("UPDATE seasons SET status='ended' WHERE id=$1::text", &[&id])?;
                 tx.ask("UPDATE world_events SET status='cancelled' WHERE status='active' AND \
                         zone_id IN (SELECT id FROM zones WHERE season_id=$1::text)", &[&id])?;
+                rewards::freeze(tx, id)?;
                 self.audit(tx, "end_season", identity(&season))?;
                 Ok(json(200, &object! { "message": "Season ended. Run merge when ready." }))
             }
@@ -190,10 +207,12 @@ impl Office {
                 self.audit(tx, "evaluate_season_rewards", object! { "seasonId": id, "hallOfFameEntries": count })?;
                 Ok(json(200, &object! { "message": "Rewards evaluated", "hallOfFameEntries": count }))
             }
-            Change::Merge => {
+            Change::Merge(started) => {
                 if seasons::settle(status) != 0 { return Ok(self.error(500, "INTERNAL_ERROR", "Internal server error")); }
-                let (count, errors) = merge::merge(tx, id)?;
-                self.audit(tx, "merge_season", object! { "seasonId": id, "merged": count, "errors": Json::List(errors.clone()) })?;
+                let sender = self.claims.as_ref().ok_or(Fault::BadRow)?;
+                let (count, errors, auditor) = merge::merge(tx, id, sender, started)?;
+                let details = object! { "seasonId": id, "merged": count, "errors": Json::List(errors.clone()) };
+                onlineprogress::admin_audit(tx, &auditor, "merge_season", &details)?;
                 Ok(json(200, &object! { "message": "Merge complete", "merged": count, "errors": Json::List(errors) }))
             }
         }

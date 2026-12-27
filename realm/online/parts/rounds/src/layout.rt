@@ -1,0 +1,154 @@
+//! Expedition theme wire names and action lists from expeditionDefinitions.ts.
+use json::{Json, object};
+use onlineworks::{Fault, Tx, Work};
+use rows::{Record, mob_templates::MobTemplate};
+
+const THEMES: [&str; 4] = ["spider_nest", "wolf_pack", "bandit_camp", "corrupted_grove"];
+
+pub fn theme(id: Option<&str>) -> Option<u32> {
+    THEMES.iter().position(|s| Some(*s) == id).map(|i| i as u32)
+}
+
+pub fn name(id: Option<&str>) -> Option<&'static str> { theme(id).map(raidfight::theme) }
+
+pub fn deed(index: u32) -> Work<&'static str> {
+    Ok(match index {
+        0 => "boss_physical_attack",
+        1 => "boss_poison_spray",
+        2 => "boss_root",
+        3 => "boss_impale",
+        4 => "boss_fear_howl",
+        5 => "boss_summon_adds",
+        6 => "boss_frenzy",
+        7 => "boss_magic_attack",
+        8 => "boss_venom_cloud",
+        9 => "boss_wither",
+        10 => "boss_mark_for_death",
+        11 => "boss_cocoon_burst",
+        12 => "boss_death_bloom",
+        13 => "boss_smoke_bomb",
+        14 => "boss_rally",
+        15 => "boss_earthquake",
+        16 => "boss_shadow_bleed",
+        17 => "boss_execution_strike",
+        18 => "boss_terrifying_howl",
+        19 => "boss_weaken",
+        20 => "boss_regenerate",
+        21 => "boss_shield_wall",
+        22 => "boss_throwing_knives",
+        23 => "boss_desperate_fury",
+        24 => "boss_bark_shield",
+        25 => "boss_nature_curse",
+        26 => "boss_blight_cloud",
+        27 => "boss_blight_wave",
+        _ => return Err(Fault::BadRow),
+    })
+}
+
+// Same packing as raidfight. The two high bits indicate an area attack and a telegraph.
+pub fn pattern(index: u32) -> Work<Json> {
+    let steps: &[u32] = match index {
+        0 => &[0, 0, 33],
+        1 => &[0, 2, 0],
+        2 => &[0, 33, 0, 2],
+        3 => &[0, 3, 0, 36],
+        4 => &[0, 33, 5, 0, 6, 0],
+        5 => &[0, 0],
+        6 => &[7, 40, 7],
+        7 => &[33, 0, 41, 0, 5, 0],
+        8 => &[0, 10, 3, 33, 5, 107],
+        9 => &[6, 3, 33, 108, 3, 5],
+        10 => &[0, 0, 0],
+        11 => &[0, 45, 0],
+        12 => &[0, 0, 14, 0, 111],
+        13 => &[7, 36, 7, 0],
+        14 => &[0, 14, 0, 3, 5, 0],
+        15 => &[0, 0],
+        16 => &[7, 48, 7],
+        17 => &[14, 0, 0, 0, 5, 0],
+        18 => &[10, 0, 17, 36, 5, 0],
+        19 => &[6, 17, 36, 114, 17, 0],
+        20 => &[0, 0, 2],
+        21 => &[0, 0, 0],
+        22 => &[0, 3, 45, 0],
+        23 => &[7, 51, 7, 20],
+        24 => &[0, 14, 0, 3, 5, 21],
+        25 => &[0, 0],
+        26 => &[0, 54, 0],
+        27 => &[14, 0, 45, 0, 5, 0],
+        28 => &[10, 0, 17, 5, 21, 111],
+        29 => &[6, 17, 5, 119, 17, 0],
+        30 => &[0, 0, 0],
+        31 => &[7, 33, 7],
+        32 => &[0, 111, 24, 20],
+        33 => &[7, 41, 25, 20],
+        34 => &[111, 0, 2, 20, 5, 0],
+        35 => &[0, 2],
+        36 => &[7, 58, 7],
+        37 => &[41, 7, 25, 7, 5, 20],
+        38 => &[123, 25, 7, 7, 5, 20],
+        39 => &[6, 7, 123, 108, 20, 25],
+        _ => return Err(Fault::BadRow),
+    };
+    let mut result = Vec::new();
+    for &step in steps {
+        let id = deed(step % 32)?;
+        let mode = if step & 32 == 0 { "single_target" } else { "aoe" };
+        result.push(if step & 64 == 0 {
+            object! { "actionId": id, "targetMode": mode }
+        } else {
+            object! { "actionId": id, "targetMode": mode, "isTelegraphed": true }
+        });
+    }
+    Ok(Json::List(result))
+}
+
+pub fn enemy(m: &MobTemplate, id: String, theme: u32, code: u32) -> Work<Json> {
+    let index = theme.saturating_mul(10).saturating_add(code);
+    let stats = object! {
+        "hp": f64::from(m.hp), "maxHp": f64::from(m.hp), "attack": f64::from(m.accuracy),
+        "accuracy": f64::from(m.accuracy), "defence": f64::from(m.defence), "magicDefence": f64::from(m.magic_defence),
+        "dodge": f64::from(m.evasion), "evasion": 0u32, "damageMin": f64::from(m.damage_min), "damageMax": f64::from(m.damage_max),
+        "speed": 0u32, "damageType": m.damage_type.as_str()
+    };
+    let mut mob = object! {
+        "id": id, "mobTemplateId": m.id.as_str(), "name": m.name.as_str(), "prefix": Json::Null,
+        "hp": f64::from(m.hp), "maxHp": f64::from(m.hp), "stats": stats,
+        "actionTemplate": pattern(index)?, "activeEffects": Json::List(Vec::new())
+    };
+    if code == 7 {
+        let phases = vec![
+            object! { "hpThreshold": 0.25, "template": pattern(index.saturating_add(2))? },
+            object! { "hpThreshold": 0.50, "template": pattern(index.saturating_add(1))? },
+        ];
+        if let Json::Object(fields) = &mut mob { fields.push(("phaseTemplates".into(), Json::List(phases))); }
+    }
+    Ok(mob)
+}
+
+pub fn choose(tx: &mut Tx<'_>) -> Work<&'static str> {
+    tx.rng.unit();
+    THEMES.get(raids::theme(tx.rng.x) as usize).copied().ok_or(Fault::BadRow)
+}
+
+pub fn generate(tx: &mut Tx<'_>, theme: u32, tier: u32) -> Work<Vec<Json>> {
+    if tier < 1 || tier > 3 || raids::themes(tier) == 0 { return Err(Fault::BadRow); }
+    let sql = rows::mob_templates::TABLE.select() + " WHERE is_expedition_mob";
+    let templates = tx.ask(&sql, &[])?.iter().map(MobTemplate::read).collect::<Work<Vec<_>>>()?;
+    let mut frames = [Default::default(); 8];
+    let (count, seed) = raids::generate(tier, tx.rng.x, &mut frames);
+    tx.rng.x = seed;
+    tx.rng.count = tx.rng.count.saturating_add(18);
+    let mut rooms = Vec::new();
+    for (room, f) in frames.iter().take(count as usize).enumerate() {
+        let kind = match f.0 { 0 => "trash", 1 => "elite", 4 => "final_boss", _ => return Err(Fault::BadRow) };
+        let mut mobs = Vec::new();
+        for (i, &(code, _, _)) in [f.3, f.4, f.5, f.6, f.7].iter().take(f.1 as usize).enumerate() {
+            let spec = raidfight::enemy(theme, code).ok_or(Fault::BadRow)?;
+            let m = templates.iter().find(|m| m.name == spec.name).ok_or(Fault::BadRow)?;
+            mobs.push(enemy(m, format!("mob-{room}-{i}"), theme, code)?);
+        }
+        rooms.push(object! { "roomIndex": room as u32, "roomType": kind, "mobs": Json::List(mobs) });
+    }
+    Ok(rooms)
+}

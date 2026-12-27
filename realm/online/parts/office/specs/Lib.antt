@@ -1,0 +1,8 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use Bool, cond
+
+-- 0 open a successor, 1 betting, 2 spinning, 3 draw once, 4 display the saved result.
+abbrev pub phase : ℕ → Bool → ℕ → ℕ
+phase elapsed paid since =
+    cond paid (cond (ltb since 5000) 4 0) (cond (ltb elapsed 50000) 1 (cond (ltb elapsed 60000) 2 3))

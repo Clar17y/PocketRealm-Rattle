@@ -1,0 +1,353 @@
+//! World boss due discovery, roster locking, round resolution, wipe and defeat settlement.
+//! Source: apps/api/src/services/bossEncounter/resolution.ts and bossRoundResolver.ts.
+
+use crate::boss_loot::{BossContributor, distribute_boss_loot};
+use crate::{combat, boss::BOSS_SIGNUP_TURN_COST};
+use onlinesettle::Dues;
+use json::{Json, object};
+use onlinebase::Base;
+use onlineparts::encode;
+use onlineworks::{Fault, Live, Root, Tx, Work};
+use rows::{Record, boss_participants::BossParticipant};
+use core::num::MaybeNan;
+use std::collections::BTreeMap;
+
+const BOSS_ROUND_INTERVAL_MS: u64 = 5 * 60 * 1000;
+const XP_PER_BOSS_ROUND: u32 = 10;
+
+// Without signups an overdue encounter stays open. Idle clock ticks must not acquire its roster or write receipts.
+const DUE: &str = "SELECT b.id FROM boss_encounters b WHERE b.status='in_progress'
+    AND b.next_round_at<=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'
+    AND EXISTS (SELECT 1 FROM boss_participants p WHERE p.encounter_id=b.id AND p.round_number=b.round_number::bigint+1)";
+
+pub fn due_boss_ids(db: &mut Base, as_of: u64) -> Work<Vec<String>> {
+    let rows = db.ask(DUE, &[&as_of])?;
+    rows.iter().map(|r| rowbase::text(r, 0)?.ok_or(Fault::BadRow)).collect()
+}
+
+pub fn boss_roster(db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
+    let mut players = Vec::new();
+    let boss_ids: Vec<String> = roots.iter().filter_map(|r| match r {
+        Root::Boss(id) => Some(id.clone()),
+        _ => None,
+    }).collect();
+    if !boss_ids.is_empty() {
+        let rows_out = db.ask(
+            "SELECT DISTINCT player_id FROM boss_participants WHERE encounter_id = ANY($1::text[])",
+            &[&boss_ids],
+        )?;
+        for r in &rows_out {
+            if let Some(pid) = rowbase::text(r, 0)? {
+                players.push(pid);
+            }
+        }
+    }
+    Ok(players)
+}
+
+/// A guild earns the award just once per round, even if it sent several fighters.
+/// Each guild represented in multiple simultaneous encounters gets every round's credit.
+#[derive(Default)]
+pub struct Awards {
+    guilds: BTreeMap<String, (String, Dues)>,
+    signup: Option<(String, Dues)>,
+    resolved: bool,
+}
+
+impl Awards {
+    fn round(&mut self, tx: &mut Tx<'_>, party: &[rows::boss_participants::BossParticipant]) -> Work<()> {
+        self.resolved = true;
+        let ids: Vec<String> = party.iter().map(|p| p.player_id.clone()).collect();
+        let guilds = tx.ask("SELECT guild_id,min(player_id COLLATE \"C\") FROM guild_members
+            WHERE player_id=ANY($1::text[]) GROUP BY guild_id", &[&ids])?;
+        for row in &guilds {
+            let guild = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            let player = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+            let (_, dues) = self.guilds.entry(guild).or_insert((player, Dues::default()));
+            dues.xp = dues.xp.saturating_add(XP_PER_BOSS_ROUND);
+        }
+        Ok(())
+    }
+
+    pub fn registered(&mut self, id: &str) {
+        let mut dues = Dues::default();
+        dues.contracts.push(("boss_rounds", 1));
+        self.signup = Some((id.into(), dues));
+    }
+
+    pub fn finish(self, tx: &mut Tx<'_>, mut done: onlineworks::Done, live: Vec<Live>) -> Work<onlineworks::Done> {
+        done.live = live;
+        done.save_refusal |= self.resolved && done.status >= 300;
+        let entries: Vec<(&str, &Dues)> = self.guilds.values().chain(self.signup.iter())
+            .map(|(id, dues)| (id.as_str(), dues)).collect();
+        onlinesettle::settle_all(tx, &entries, &mut done.live)?;
+        Ok(done)
+    }
+}
+
+pub fn resolve(tx: &mut Tx<'_>, live: &mut Vec<Live>, awards: &mut Awards) -> Work<()> {
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let due = tx.ask(DUE, &[&now])?;
+    for row in &due {
+        let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if !tx.roots.contains(&Root::Boss(id.clone())) {
+            // A View has no locks. PostgreSQL refuses the lock in a snapshot, causing a Write retry.
+            if tx.roots.is_empty() {
+                tx.ask("SELECT id FROM boss_encounters WHERE id=$1::text FOR NO KEY UPDATE", &[&id])?;
+            }
+            return Err(Fault::Replan);
+        }
+        play(tx, &id, live, awards)?;
+    }
+    Ok(())
+}
+
+pub fn template(name: &str) -> Option<u32> {
+    match name {
+        "Alpha Wolf" => Some(bossfight::ALPHA_WOLF),
+        "Ancient Spirit" => Some(bossfight::ANCIENT_SPIRIT),
+        _ => None,
+    }
+}
+
+fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut Awards) -> Work<()> {
+    let sql = rows::boss_encounters::TABLE.select() + " WHERE id=$1::text";
+    let rows = tx.ask(&sql, &[&encounter_id])?;
+    let Some(row) = rows.get(0) else { return Ok(()) };
+    let enc = rows::boss_encounters::BossEncounter::read(row)?;
+    let Some(at) = enc.next_round_at else { return Ok(()) };
+    if !encounters::due(enc.status == "in_progress", at.max(0) as u64, tx.now) { return Ok(()); }
+    let next_round = enc.round_number.checked_add(1).ok_or(Fault::BadRow)?;
+    let sql = rows::boss_participants::TABLE.select() + " WHERE encounter_id=$1::text AND round_number=$2::integer";
+    let signups = tx.ask(&sql, &[&encounter_id, &next_round])?.iter()
+        .map(rows::boss_participants::BossParticipant::read).collect::<Work<Vec<_>>>()?;
+    if signups.is_empty() { return Ok(()); }
+    if signups.len() > bossfight::ROSTER { return Err(Fault::BadRow); }
+    if signups.iter().any(|s| !tx.players.contains(&s.player_id)) { return Err(Fault::Replan); }
+    let meta_rows = tx.ask("SELECT e.zone_id,z.name,z.difficulty,m.id,m.name,m.level
+        FROM world_events e LEFT JOIN zones z ON z.id=e.zone_id
+        JOIN mob_templates m ON m.id=$2::text WHERE e.id=$1::text", &[&enc.event_id, &enc.mob_template_id])?;
+    let meta = meta_rows.get(0).ok_or(Fault::BadRow)?;
+    let zone_id = rowbase::text(meta, 0)?;
+    let zone_name = rowbase::text(meta, 1)?.unwrap_or_else(|| "unknown".to_string());
+    let zone_tier = rowbase::int(meta, 2)?.unwrap_or(1);
+    let mob_id = rowbase::text(meta, 3)?.ok_or(Fault::BadRow)?;
+    let mob_name = rowbase::text(meta, 4)?.ok_or(Fault::BadRow)?;
+    let mob_level = rowbase::int(meta, 5)?.unwrap_or(1);
+    let mob = template(&mob_name).ok_or(Fault::BadRow)?;
+    let cap = encounters::health(zone_tier.clamp(1, 5) as u32, signups.len() as u32);
+    let hp = encounters::rescaled(enc.current_hp.max(0) as u32, enc.max_hp.max(0) as u32, cap);
+    let boss = bossfight::Boss { mob, hp: hp.min(cap), cap, round: u32::try_from(next_round).map_err(|_| Fault::BadRow)? };
+    let fighters = signups.iter().map(|s| load_fighter(tx, s)).collect::<Work<Vec<_>>>()?;
+    let result = bossfight::resolve(&boss, &fighters, tx.rng.x).map_err(|_| Fault::BadRow)?;
+    tx.rng.x = result.seed;
+    let boss_defeated = result.hp == 0;
+    let alive = result.turns.iter().filter(|t| t.after.hp > 0).count();
+    let all_dead = alive == 0;
+    let total_player_dmg = result.turns.iter().fold(0u32, |n, t| n.saturating_add(t.damage));
+    let total_taken = result.turns.iter().fold(0u32, |n, t| n.saturating_add(t.taken));
+    let hp_pct = (f64::from(result.hp) / f64::from(cap.max(1)) * 100.0).round() as u32;
+    let mut summaries = crate::expedition::array(enc.round_summaries.as_deref());
+    summaries.push(object! {
+        "round": f64::from(next_round), "bossDamage": total_taken, "totalPlayerDamage": total_player_dmg,
+        "bossHpPercent": hp_pct, "playersAlive": alive as u32, "playersDead": signups.len().saturating_sub(alive) as u32
+    });
+    let summaries_text = encode(&Json::List(summaries));
+    let killed_by = if boss_defeated {
+        let mut totals = BTreeMap::<String, i64>::new();
+        let mut order = Vec::new();
+        for row in &tx.ask("SELECT player_id,total_damage FROM boss_participants WHERE encounter_id=$1::text", &[&encounter_id])? {
+            let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            if !totals.contains_key(&id) { order.push(id.clone()); }
+            let value = totals.entry(id).or_default();
+            *value = value.saturating_add(i64::from(rowbase::int(row, 1)?.ok_or(Fault::BadRow)?));
+        }
+        for (signup, t) in signups.iter().zip(&result.turns) {
+            let value = totals.get_mut(&signup.player_id).ok_or(Fault::BadRow)?;
+            *value = value.saturating_add(i64::from(t.damage));
+        }
+        order.into_iter().rev().filter(|p| totals.get(p).is_some_and(|&n| n > 0)).max_by_key(|p| totals.get(p).copied())
+    } else { None };
+
+    let next_at = if boss_defeated && !all_dead { None } else { Some(tx.now.saturating_add(BOSS_ROUND_INTERVAL_MS)) };
+    let status = if all_dead { "waiting" } else if boss_defeated { "defeated" } else { "in_progress" };
+    let scaled = if all_dead { None } else { Some(tx.now) };
+    let changed = tx.ask("UPDATE boss_encounters SET max_hp=$2::integer,current_hp=$3::integer,round_number=$4::integer,
+        next_round_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms',status=$6::text,killed_by=$7::text,
+        boss_effects='[]'::jsonb,round_summaries=$8::jsonb,scaled_at=TIMESTAMP 'epoch'+$9::bigint*INTERVAL '1 ms'
+        WHERE id=$1::text AND status='in_progress' AND round_number=$10::integer RETURNING id",
+        &[&encounter_id, &cap, &result.hp, &next_round, &next_at, &status, &killed_by, &summaries_text, &scaled, &enc.round_number])?;
+    if changed.is_empty() { return Err(Fault::Replan); }
+    for (signup, t) in signups.iter().zip(&result.turns) {
+        save_turn(tx, signup, t, &mob_id, !all_dead && !boss_defeated)?;
+    }
+    awards.round(tx, &signups)?;
+    if all_dead {
+        for (p, f) in signups.iter().zip(&fighters) {
+            let end = onlinefighters::defeat(tx, &p.player_id, f.fighter.stats.evasion, mob_level.max(1) as u32,
+                f.fighter.stats.cap, false)?;
+            if end.outcome == "knockout" {
+                onlineprogress::achieve(tx, &p.player_id, &[("totalDeaths", 1)], None, &[], live)?;
+            }
+        }
+        onlinenews::system(
+            tx, "world", "world",
+            &format!("The raid against {mob_name} in {zone_name} has been wiped!"),
+            false, live,
+        )?;
+        if let Some(ref zid) = zone_id {
+            onlinenews::system(
+                tx, "zone", &format!("zone:{zid}"),
+                &format!("The raid against {mob_name} has been wiped! The boss is weakened..."),
+                false, live,
+            )?;
+        }
+        return Ok(());
+    }
+
+    // Boss defeated
+    if boss_defeated {
+        tx.ask(
+            "UPDATE world_events SET status='completed' WHERE id=$1::text AND status='active'",
+            &[&enc.event_id],
+        )?;
+        let all_part_rows = tx.ask(
+            "SELECT player_id, total_damage, total_healing, damage_absorbed, status \
+             FROM boss_participants WHERE encounter_id=$1::text",
+            &[&encounter_id],
+        )?;
+        let mut order: Vec<String> = Vec::new();
+        let mut map: BTreeMap<String, (i32, i32, i32, i32)> = BTreeMap::new();
+        for r in &all_part_rows {
+            let pid = rowbase::text(r, 0)?.ok_or(Fault::BadRow)?;
+            let dmg = rowbase::int(r, 1)?.unwrap_or(0);
+            let heal = rowbase::int(r, 2)?.unwrap_or(0);
+            let abs = rowbase::int(r, 3)?.unwrap_or(0);
+            let alive = if rowbase::text(r, 4)?.as_deref() == Some("alive") { 1 } else { 0 };
+            if let Some(entry) = map.get_mut(&pid) {
+                entry.0 = entry.0.saturating_add(dmg);
+                entry.1 = entry.1.saturating_add(heal);
+                entry.2 = entry.2.saturating_add(abs);
+                entry.3 = entry.3.saturating_add(alive);
+            } else {
+                order.push(pid.clone());
+                map.insert(pid, (dmg, heal, abs, alive));
+            }
+        }
+        let mut contributors = Vec::with_capacity(order.len());
+        for pid in order {
+            let (dmg, heal, abs, survived) = map.get(&pid).copied().unwrap_or((0, 0, 0, 0));
+            let skill = onlinefighters::main_hand(tx, &pid)?.unwrap_or_else(|| "melee".to_string());
+            contributors.push(BossContributor {
+                player_id: pid,
+                total_damage: dmg,
+                total_healing: heal,
+                damage_absorbed: abs,
+                rounds_survived: survived,
+                attack_skill: skill,
+            });
+        }
+        let rewards_json = distribute_boss_loot(tx, &mob_id, mob_level, &contributors, zone_tier, live)?;
+        let rewards_text = encode(&rewards_json);
+        tx.ask(
+            "UPDATE boss_encounters SET rewards_by_player=$2::jsonb WHERE id=$1::text",
+            &[&encounter_id, &rewards_text],
+        )?;
+
+        let killer_name = match killed_by.as_deref() {
+            Some(kid) => {
+                let krows = tx.ask("SELECT username FROM players WHERE id=$1::text", &[&kid])?;
+                krows.get(0).map(|r| rowbase::text(r, 0)).transpose()?.flatten().unwrap_or_else(|| "unknown".to_string())
+            }
+            None => "unknown".to_string(),
+        };
+        onlinenews::activity(tx, &onlinenews::Activity {
+            event_type: "boss_defeat".to_string(),
+            global: true,
+            zone_id: zone_id.clone(),
+            actor_player_id: None,
+            actor_username: Some(killer_name.clone()),
+            subject_name: Some(mob_name.clone()),
+            subject_rarity: None,
+            metadata: object! { "zoneName": zone_name.as_str() },
+        }, live)?;
+        if let Some(ref zid) = zone_id {
+            onlinenews::activity(tx, &onlinenews::Activity {
+                event_type: "boss_defeat".to_string(),
+                global: false,
+                zone_id: Some(zid.clone()),
+                actor_player_id: None,
+                actor_username: Some(killer_name),
+                subject_name: Some(mob_name),
+                subject_rarity: None,
+                metadata: object! {},
+            }, live)?;
+        }
+    } else {
+        let zid = zone_id.as_deref().unwrap_or("null");
+        onlinenews::system(
+            tx, "zone", &format!("zone:{zid}"),
+            &format!("Boss round {next_round}: {total_player_dmg} damage dealt to {mob_name} ({hp_pct}% HP remaining)"),
+            false, live,
+        )?;
+    }
+
+    Ok(())
+}
+
+fn save_turn(tx: &mut Tx<'_>, signup: &rows::boss_participants::BossParticipant, t: &bossfight::Turn,
+    mob: &str, continuing: bool) -> Work<()> {
+    let player = &signup.player_id;
+    let stamina = f64::from_bits(t.after.stamina.to_bits()) as i32;
+    let mana = f64::from_bits(t.after.mana.to_bits()) as i32;
+    let threat = i32::try_from(t.after.threat / 2).map_err(|_| Fault::BadRow)?;
+    let status = if t.after.hp == 0 { "knocked_out" } else { "alive" };
+    tx.ask("UPDATE boss_participants SET total_damage=total_damage+$2::integer,total_healing=total_healing+$3::integer,
+        attacks=attacks+$4::integer,hits=hits+$5::integer,crits=crits+$6::integer,current_hp=$7::integer,
+        current_stamina=$8::integer,current_mana=$9::integer,threat=$10::integer,damage_absorbed=damage_absorbed+$11::integer,
+        template_round=$12::integer,status=$13::text WHERE id=$1::text",
+        &[&signup.id, &t.damage, &t.healing, &u32::from(t.action != 3), &u32::from(t.damage > 0), &u32::from(t.critical),
+          &t.after.hp, &stamina, &mana, &threat, &t.absorbed, &t.after.turn, &status])?;
+    if t.after.hp == 0 { return Ok(()); }
+    tx.ask("INSERT INTO player_boss_rotations (player_id,mob_template_id,rounds_revealed) VALUES ($1::text,$2::text,$3::integer)
+        ON CONFLICT (player_id,mob_template_id) DO UPDATE SET
+        rounds_revealed=GREATEST(player_boss_rotations.rounds_revealed,$3::integer)", &[player, &mob, &signup.round_number])?;
+    if continuing && signup.auto_sign_up && onlinepools::debit(tx, player, BOSS_SIGNUP_TURN_COST)?.is_ok() {
+        rows::boss_participants::BossParticipant {
+            encounter_id: signup.encounter_id.clone(), player_id: player.clone(),
+            round_number: signup.round_number.checked_add(1).ok_or(Fault::BadRow)?,
+            turns_committed: BOSS_SIGNUP_TURN_COST as i32, current_hp: t.after.hp as i32,
+            current_stamina: stamina, current_mana: mana, threat, template_round: t.after.turn as i32,
+            auto_sign_up: true, ..Default::default()
+        }.create(tx, &["current_stamina", "current_mana", "threat", "template_round", "auto_sign_up"])?;
+    }
+    Ok(())
+}
+
+fn load_fighter(tx: &mut Tx<'_>, p: &BossParticipant) -> Work<bossfight::Member> {
+    let id = &p.player_id;
+    let hp = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?;
+    let gear = onlinegear::stats(tx, id)?;
+    let skill = onlinefighters::main_hand(tx, id)?.unwrap_or_else(|| "melee".into());
+    let levels = |n: i32| n.clamp(1, 100) as u32;
+    let melee = levels(onlinegrowth::skill_level(tx, id, "melee")?);
+    let ranged = levels(onlinegrowth::skill_level(tx, id, "ranged")?);
+    let magic = levels(onlinegrowth::skill_level(tx, id, "magic")?);
+    let level = match skill.as_str() { "ranged" => ranged, "magic" => magic, _ => melee };
+    let a = onlinegrowth::progression(tx, id)?.ok_or(Fault::BadRow)?.attributes;
+    // Only Evasion affects the carried pools. Damage and defence use the independent
+    // database stats below, which need not form a legal character-builder allocation.
+    let pools = onlinegrowth::Stats {
+        vitality: 0, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: a.evasion.min(160),
+    };
+    let plan = combat::slots(&onlinefighters::active_template(tx, id)?);
+    let form = styles::Form { ranged, magic, broken: 0 };
+    let mut fighter = bossfight::fighter(&pools, melee, 0, &[0; 12], form, plan).map_err(|_| Fault::BadRow)?;
+    fighter.stats = combat::stats(hp.max, &skill, level, &a, &gear);
+    let now = bossfight::Carried {
+        hp: (p.current_hp.max(0) as u32).min(900 + outfit::MAX_HEALTH), stamina: MaybeNan::new(f64::from(p.current_stamina.clamp(0, 1000))),
+        mana: MaybeNan::new(f64::from(p.current_mana.clamp(0, 1000))), threat: i64::from(p.threat).saturating_mul(2),
+        turn: p.template_round.max(1) as u32,
+    };
+    Ok(bossfight::Member { fighter, now })
+}

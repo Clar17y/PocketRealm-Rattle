@@ -3,15 +3,12 @@
 use json::{Json, object};
 use jwt::Claims;
 use onlinelive::Input;
-use onlineworks::{Act, Done, Fault, Live, Mode, Target, Tx, Work};
+use onlineworks::{Live, Target};
 use std::collections::BTreeMap;
 
 /// When each player may send to each kind of channel again.
 #[derive(Default)]
 pub struct Rates(BTreeMap<(String, String), u64>);
-
-/// A message that is saved before anybody sees it.
-pub struct Message { pub socket: String, pub actor: Claims, pub value: Json }
 
 pub fn text<'a>(value: &'a Json, name: &str) -> Option<&'a str> {
     if let Json::Text(s) = value.get(name)? { Some(s) } else { None }
@@ -57,32 +54,6 @@ pub fn pinned(socket: String, actor: &Claims, event: &str, value: &Json, admin: 
     let id = if pin { Some(jwt::uuid(crypto::random::array::<16>().ok()?)) } else { None };
     Some(live(Target::Room(format!("chat:{channel}")), "chat:pinned", &object! { "id": id, "message": message,
         "pinnedBy": actor.username.as_str(), "channelId": channel }))
-}
-
-impl Act for Message {
-    fn players(&self) -> &[String] { std::slice::from_ref(&self.actor.player) }
-    fn mode(&self) -> Mode { Mode::Write }
-    fn seed(&self) -> u32 { 0 }
-    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        let actor = &self.actor;
-        let kind = text(&self.value, "channelType").ok_or(Fault::BadRow)?;
-        let channel = text(&self.value, "channelId").ok_or(Fault::BadRow)?;
-        let body = text(&self.value, "message").ok_or(Fault::BadRow)?;
-        let now = tx.now;
-        let rows = tx.ask("INSERT INTO chat_messages (id, channel_type, channel_id, player_id, username, message, created_at) \
-            SELECT gen_random_uuid()::text, $1::text, $2::text, id, $4::text, $5::text, TIMESTAMP 'epoch' + $6::bigint * INTERVAL '1 ms' \
-            FROM players WHERE id = $3 AND ($1 IN ('world','casino') OR ($1 = 'zone' AND $2 = 'zone:' || current_zone_id) OR \
-            ($1 = 'guild' AND EXISTS (SELECT 1 FROM guild_members WHERE player_id = $3 AND $2 = 'guild:' || guild_id))) RETURNING id",
-            &[&kind, &channel, &actor.player, &actor.username, &body, &now])?;
-        let event = if let Some(id) = rows.get(0).and_then(|r| r.get_text(0).ok().flatten()) {
-            live(Target::Room(format!("chat:{channel}")), "chat:message", &object! { "id": id, "channelType": kind, "channelId": channel,
-                "playerId": actor.player.as_str(), "username": actor.username.as_str(), "message": body,
-                "createdAt": onlineturns::iso(now), "role": actor.role.as_str() })
-        } else {
-            live(Target::Socket(self.socket.clone()), "chat:error", &error("NOT_IN_CHANNEL", "You are not in that channel."))
-        };
-        Ok(Done { status: 204, live: vec![event], ..Done::default() })
-    }
 }
 
 #[cfg(test)]

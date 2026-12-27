@@ -3,7 +3,10 @@
 import subprocess
 import sys
 
-from check import player, sql
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+from check import Proxy, player, put, receipts, server, sql, token, turns
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 
@@ -30,7 +33,7 @@ def seed_bag_gear(who: str) -> None:
     """)
 
 
-def test_bag_gear() -> None:
+def test_bag_gear(program) -> None:
     who = player(601)
     seed_bag_gear(who)
     subprocess.run(["bin/goods_trial", who], check=True)
@@ -39,8 +42,207 @@ def test_bag_gear() -> None:
     assert sword == [["0"]], sword
     chest = sql("SELECT current_durability, max_durability FROM items WHERE id='trial-item-chest'")
     assert chest == [["9.88", "100"]], chest
-    print("ok bag and gear shared services against real tables")
+    # Read the slots without a join, as the original does before fetching the items.
+    slots = sql(f"SELECT slot FROM player_equipment WHERE player_id='{who}' ORDER BY ctid")
+    put(who, 1000, last=FUTURE)
+    with server(program) as s:
+        code, body, _ = s.ask("GET", "/api/v1/player/equipment", who)
+        assert code == 200 and [e["slot"] for e in body["equipment"]] == [slot for slot, in slots], body
+        code, body, _ = s.ask("POST", "/api/v1/inventory/repair-equipped", who, {})
+        damaged = [slot for slot, in slots if slot in ("main_hand", "chest", "belt")]
+        assert code == 200 and [e["slot"] for e in body["items"]] == damaged, body
+        assert body["totalTurnCost"] == 175 and turns(who) == 825
+    print("ok bag and gear shared services, equipment listing and multi-slot repair order")
+
+
+ORE, BAR, RECIPE = player(7101), player(7102), player(7103)
+CRAFT = "/api/v1/crafting/craft"
+UPGRADE = "/api/v1/crafting/forge/upgrade"
+FUTURE = "now() AT TIME ZONE 'UTC' + INTERVAL '1 hour'"
+
+
+def seed_workshop(*players):
+    sql(f"""
+        INSERT INTO zones(id,name,travel_cost,zone_type,max_crafting_level)
+        VALUES('goods-town','Trial workshop',1,'town',20);
+        INSERT INTO guilds(id,name,tag,leader_id,tax_rate)
+        VALUES('goods-guild','The Smiths','TOOL','{players[0]}',10);
+        INSERT INTO item_templates(id,name,item_type,stackable)
+        VALUES ('{ORE}','Trial raw iron','resource',true), ('{BAR}','Trial iron','resource',true);
+        INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,turn_cost,materials,xp_reward)
+        VALUES ('{RECIPE}','refining',1,'{BAR}',90,'[{{"templateId":"{ORE}","quantity":3}}]',5);
+    """)
+    for who in players:
+        sql(f"""
+            UPDATE players SET current_zone_id='goods-town' WHERE id='{who}';
+            INSERT INTO guild_members(guild_id,player_id,role) VALUES('goods-guild','{who}','member');
+            INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
+            VALUES ('skill-{who}','{who}','refining',1,0,now() AT TIME ZONE 'UTC');
+            INSERT INTO items (id,template_id,owner_id,quantity,in_stash,created_at)
+            VALUES ('a-{who}','{ORE}','{who}',1,true,{NOW}),
+                   ('b-{who}','{ORE}','{who}',2,false,{NOW}),
+                   ('c-{who}','{ORE}','{who}',4,true,{NOW});
+        """)
+        put(who, 10000, last=FUTURE)
+
+
+def treasury():
+    return int(sql("SELECT treasury_turns FROM guilds WHERE id='goods-guild'")[0][0])
+
+
+def race_craft(program, players):
+    """One carried stack and two stashed stacks fund exactly one double craft per player."""
+    before = receipts()
+    with server(program) as a, server(program) as b, ThreadPoolExecutor(8) as pool:
+        gate = Barrier(2 * len(players))
+
+        def craft(s, who):
+            gate.wait(timeout=30)
+            return s.ask("POST", CRAFT, who, {"recipeId": RECIPE, "quantity": 2})[:2]
+
+        jobs = {who: [pool.submit(craft, s, who) for s in (a, b)] for who in players}
+        for who, pair in jobs.items():
+            results = sorted((j.result() for j in pair), key=lambda r: r[0])
+            assert [code for code, _ in results] == [200, 400], results
+            ok, refused = [body for _, body in results]
+            assert refused["error"]["code"] == "INSUFFICIENT_ITEMS", refused
+            assert ok["turns"]["spent"] == 200 and ok["tax"]["amount"] == 20, ok
+            assert turns(who) == ok["turns"]["currentTurns"] == 9800
+            assert sql(f"""
+                SELECT template_id,quantity,in_stash FROM items WHERE owner_id='{who}' ORDER BY template_id;
+                SELECT total_turns_contributed,weekly_turns_contributed FROM guild_members WHERE player_id='{who}';
+                SELECT count(*),sum(turns_spent) FROM activity_logs WHERE player_id='{who}' AND activity_type='crafting';
+            """) == [[ORE, "1", "t"], [BAR, "2", "f"], ["20", "20"], ["1", "200"]]
+    assert receipts() - before == len(players)
+    assert treasury() == 20 * len(players)
+    assert sql("SELECT xp FROM guilds WHERE id='goods-guild'") == [[str(4 * len(players))]]
+    print(f"ok {len(players)} players, two servers, one double craft each, bank and treasury balanced")
+
+
+def blades(who, key, count=2):
+    ids = [player(key + i) for i in range(count)]
+    for uid in ids:
+        sql(f"""INSERT INTO items(id,template_id,owner_id,rarity,current_durability,max_durability,quantity)
+            VALUES ('{uid}','trial-tpl-sword','{who}','epic',100,100,1)""")
+    return ids
+
+
+def lost_upgrade(program, who):
+    """Lose each side of COMMIT for an epic upgrade with a 1,000-turn base price."""
+    proxy = Proxy()
+    with server(program, proxy.url, WORKERS=2) as s:
+        for i, plan in enumerate(("before", "after", "late")):
+            target, sacrifice = blades(who, 7200 + 2 * i)
+            put(who, 10000, last=FUTURE)
+            count, gold = receipts(), treasury()
+            proxy.plan = plan
+            status, body, _ = s.ask("POST", UPGRADE, who, {"itemId": target, "sacrificialItemId": sacrifice})
+            assert proxy.plan is None and status == 200, (plan, status, body)
+            assert body["turns"]["spent"] == 1112 and turns(who) == 8888, body
+            assert treasury() - gold == body["tax"]["amount"] == 111, body
+            assert receipts() == count + 1
+            assert sql(f"""SELECT id,rarity FROM items WHERE id IN ('{target}','{sacrifice}')""") == (
+                [[target, "legendary"]] if body["forge"]["success"] else [])
+            assert sql(f"""SELECT count(*),sum(turns_spent) FROM activity_logs
+                WHERE player_id='{who}' AND activity_type='forge_upgrade' AND result->>'itemId'='{target}'""") == [["1", "1112"]]
+            print(f"ok {plan} COMMIT on epic upgrade, one sacrifice, debit, credit, log and receipt")
+
+
+def race_upgrade(program, who):
+    first, second, sacrifice = blades(who, 7300, 3)
+    put(who, 10000, last=FUTURE)
+    count, gold = receipts(), treasury()
+    with server(program) as s, ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(s.ask, "POST", UPGRADE, who, {"itemId": target, "sacrificialItemId": sacrifice})
+                for target in (first, second)]
+        results = sorted((j.result() for j in jobs), key=lambda r: r[0])
+        assert [r[0] for r in results] == [200, 404], results
+        assert results[1][1]["error"]["code"] == "NOT_FOUND"
+        assert turns(who) == 8888 and receipts() == count + 1 and treasury() == gold + 111
+        assert sql(f"SELECT count(*) FROM items WHERE id='{sacrifice}'") == [["0"]]
+        assert sql(f"SELECT count(*) FROM items WHERE id IN ('{first}','{second}') AND rarity='epic'") == [["1"]]
+    print("ok one sacrifice shared by two upgrades")
+
+
+def repair_dues(program, who):
+    """Competing repairs and the last point of an equipped weapon's maximum."""
+    sword, = blades(who, 7350, 1)
+    sql(f"UPDATE items SET current_durability=50 WHERE id='{sword}'")
+    put(who, 125, last=FUTURE)
+    start = treasury()
+    with server(program) as s, ThreadPoolExecutor(2) as pool:
+        jobs = [pool.submit(s.ask, "POST", "/api/v1/inventory/repair", who, {"itemId": sword}) for _ in range(2)]
+        answers = [job.result() for job in jobs]
+        assert all(code == 200 for code, _, _ in answers), answers
+        assert sorted(body["repaired"] for _, body, _ in answers) == [False, True], answers
+        assert turns(who) == 75 and treasury() == start + 5
+        sql(f"""
+            UPDATE items SET current_durability=0, max_durability=1 WHERE id='{sword}';
+            INSERT INTO player_equipment(player_id,slot,item_id) VALUES ('{who}','main_hand','{sword}')
+            ON CONFLICT (player_id,slot) DO UPDATE SET item_id=excluded.item_id;
+        """)
+        for paid in (True, False):
+            status, body, _ = s.ask("POST", "/api/v1/inventory/repair-equipped", who, {})
+            assert status == 200 and body["repaired"] is paid, body
+            assert body["totalTurnCost"] == (75 if paid else 0), body
+            if paid:
+                assert body["items"][0]["destroyed"] and body["stateUpdates"]["inventoryRemoved"] == [sword], body
+            assert turns(who) == 0 and treasury() == start + 12
+        assert sql(f"""
+            SELECT count(*) FROM items WHERE id='{sword}';
+            SELECT item_id IS NULL FROM player_equipment WHERE player_id='{who}' AND slot='main_hand';
+            SELECT total_turns_contributed,weekly_turns_contributed FROM guild_members WHERE player_id='{who}';
+        """) == [["0"], ["t"], ["32", "32"]]
+    print("ok duplicate and equipped repairs, 125 turns debited, 12 credited, broken item and slot cleared")
+
+
+def accounts_and_loot(program, owner, guest):
+    session, uid = player(7400), player(7401)
+    sql(f"""
+        UPDATE players SET current_zone_id='goods-town' WHERE id IN ('{owner}','{guest}');
+        INSERT INTO items (id,template_id,owner_id,quantity,in_stash)
+        VALUES ('{uid}','trial-tpl-sword','{owner}',1,true);
+        INSERT INTO rattle.pending_loot(player_id,session_id,items,expires_at) VALUES
+        ('{owner}', '{session}', '[{{"templateId":"trial-tpl-sword","templateName":"Trial Sword","rarity":"common",
+            "quantity":1,"currentDurability":100,"maxDurability":100,"bonusStats":null}}]', 4102444800000);
+    """)
+    grant = "/api/v1/admin/items/grant"
+    payload = {"templateId": "trial-tpl-chest", "rarity": "rare", "quantity": 2}
+    claim = "/api/v1/inventory/loot/claim"
+    selection = {"sessionId": session, "selectedIndices": [0, 0]}
+    with server(program) as s, ThreadPoolExecutor(2) as pool:
+        status, body, _ = s.ask("POST", "/api/v1/inventory/stash/withdraw/batch", guest, {"itemIds": [uid]})
+        assert status == 200 and body["withdrawnCount"] == 0 and body["stateUpdates"]["inventoryAdded"] == [], body
+        assert s.ask("POST", claim, guest, selection)[0] == 404
+        jobs = [pool.submit(s.ask, "POST", claim, owner, selection) for _ in range(2)]
+        replies = sorted((job.result() for job in jobs), key=lambda r: r[0])
+        assert [r[0] for r in replies] == [200, 404], replies
+        assert len(replies[0][1]["stateUpdates"]["inventoryAdded"]) == 1
+        assert sql(f"SELECT count(*) FROM items WHERE owner_id='{owner}' AND template_id='trial-tpl-sword'") == [["2"]]
+        account = sql(f"SELECT account_id FROM players WHERE id='{guest}'")[0][0]
+        s.tokens[guest] = token(guest, accountId=account)
+        assert s.ask("POST", grant, guest, payload)[0] == 403
+        sql(f"UPDATE accounts SET role='admin' WHERE id=(SELECT account_id FROM players WHERE id='{guest}')")
+        for query in ("_", "%25"):
+            status, body, _ = s.ask("GET", "/api/v1/admin/items/templates?search=" + query, guest)
+            assert status == 200 and body["templates"] == [], body
+        status, body, _ = s.ask("POST", grant, guest, payload)
+        assert status == 200 and len(body["items"]) == 2, body
+        assert all(piece["rarity"] == "rare" and piece["bonusStats"] for piece in body["items"])
+        for expected in (True, False):
+            status, body, _ = s.ask("POST", grant, guest, {"templateId": BAR, "quantity": 1})
+            assert status == 200 and body["item"]["created"] is expected, body
+        assert sql(f"""SELECT sum(quantity) FROM items WHERE owner_id='{guest}' AND template_id='{BAR}';
+            SELECT count(*) FROM activity_logs WHERE player_id='{guest}' AND result->>'action'='grant_item';""") == [["2"], ["3"]]
+    print("ok ownership, pending loot claimed once, administrator guard, audited gear and stack grants")
 
 
 if __name__ == "__main__":
-    test_bag_gear()
+    test_bag_gear(sys.argv[1])
+    group = [player(i) for i in (602, 603, 604, 605)]
+    seed_workshop(*group)
+    race_craft(sys.argv[1], group)
+    race_upgrade(sys.argv[1], group[0])
+    lost_upgrade(sys.argv[1], group[1])
+    repair_dues(sys.argv[1], group[2])
+    accounts_and_loot(sys.argv[1], player(606), player(607))

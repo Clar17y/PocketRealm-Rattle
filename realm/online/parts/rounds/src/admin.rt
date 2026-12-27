@@ -3,7 +3,9 @@
 
 use json::{Json, object};
 use onlineevents::{SpawnParams, all_active, cancel, spawn, templates, to_json};
-use onlineparts::json;
+use onlineparts::{json, refused};
+use onlineevents::create_boss_encounter;
+use rows::Record;
 use onlineturns::iso;
 use onlineworks::{Done, Fault, Tx, Work};
 fn plain_error(status: u16, code: &str, message: &str) -> Done {
@@ -180,6 +182,239 @@ pub fn scheduler_status(tx: &mut Tx<'_>) -> Work<Done> {
         "pendingGuildExpeditions": pending_exp as f64,
         "pendingEnumeratedFromDb": enumerated as f64,
         "hasDrift": enumerated != 0
+    }))
+}
+
+const ALL_SKILLS: [&str; 15] = [
+    "melee", "ranged", "magic",
+    "mining", "foraging", "woodcutting",
+    "refining", "tanning", "weaving",
+    "weaponsmithing", "armorsmithing", "leatherworking", "tailoring", "alchemy", "jewelcrafting",
+];
+
+/// POST /api/v1/admin/boss/spawn
+pub fn spawn_boss(tx: &mut Tx<'_>, admin_id: &str, mob_template_id: &str, zone_id: &str) -> Work<Done> {
+    let mob_rows = tx.ask(
+        "SELECT name, hp, boss_base_hp FROM mob_templates WHERE id=$1::text",
+        &[&mob_template_id],
+    )?;
+    let Some(mob) = mob_rows.get(0) else { return Err(Fault::BadRow) };
+    let mob_name = rowbase::text(mob, 0)?.ok_or(Fault::BadRow)?;
+    if crate::boss_resolve::template(&mob_name).is_none() {
+        return Ok(plain_error(400, "INVALID_BOSS", "Mob has no boss combat template"));
+    }
+    let hp = rowbase::int(mob, 1)?.ok_or(Fault::BadRow)?;
+    let boss_hp = rowbase::int(mob, 2)?.unwrap_or(hp);
+
+    let spawned = spawn(tx, &SpawnParams {
+        kind: "boss".to_string(),
+        zone_id: Some(zone_id.to_string()),
+        title: format!("{mob_name} Sighted"),
+        description: format!("A fearsome {mob_name} has appeared!"),
+        effect_type: "damage_up".to_string(),
+        effect_value: 0.0,
+        target_mob_id: Some(mob_template_id.to_string()),
+        target_family: None,
+        target_resource: None,
+        // Original creates with durationHours=0 (so returned JSON has expiresAt = startedAt),
+        // then immediately updates expires_at = NULL in DB.
+        duration_hours: Some(0.0),
+        created_by: "system".to_string(),
+    })?;
+    let Some(event) = spawned else {
+        return Ok(plain_error(409, "SLOT_CONFLICT", "Could not spawn boss event (slot conflict)"));
+    };
+
+    tx.ask("UPDATE world_events SET expires_at=NULL WHERE id=$1::text", &[&event.row.id])?;
+
+    let encounter = create_boss_encounter(tx, &event.row.id, mob_template_id, boss_hp)?;
+    onlineprogress::admin_audit(tx, admin_id, "spawn_boss", &object! {
+        "mobTemplateId": mob_template_id,
+        "mobName": mob_name.as_str(),
+        "zoneId": zone_id,
+        "eventId": event.row.id.as_str()
+    })?;
+
+    Ok(json(200, &object! {
+        "success": true,
+        "event": to_json(&event)?,
+        "encounter": crate::boss::encounter_to_json(&encounter)?
+    }))
+}
+
+/// POST /api/v1/admin/expedition/reset-cooldowns
+pub fn reset_expedition_cooldowns(tx: &mut Tx<'_>, admin_id: &str, request_id: &str) -> Work<Done> {
+    let mem = tx.ask("SELECT guild_id FROM guild_members WHERE player_id=$1::text", &[&admin_id])?;
+    let Some(row) = mem.get(0) else {
+        return Ok(refused(&api::refusal(400, "NOT_IN_GUILD", "You must be in a guild"), request_id));
+    };
+    let guild_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let res = tx.ask(
+        "UPDATE guild_expeditions SET completed_at = TIMESTAMP '2000-01-01 00:00:00' \
+         WHERE guild_id=$1::text AND status IN ('completed', 'failed')",
+        &[&guild_id],
+    )?;
+    let count = res.rows_affected().unwrap_or(0) as u32;
+    onlineprogress::admin_audit(tx, admin_id, "reset_expedition_cooldowns", &object! {
+        "guildId": guild_id.as_str(),
+        "expeditionsReset": count
+    })?;
+    Ok(json(200, &object! { "success": true, "expeditionsReset": count }))
+}
+
+/// POST /api/v1/admin/expedition/fill
+pub fn fill_expedition(tx: &mut Tx<'_>, admin_id: &str, request_id: &str) -> Work<Done> {
+    let mem = tx.ask("SELECT guild_id FROM guild_members WHERE player_id=$1::text", &[&admin_id])?;
+    let Some(row) = mem.get(0) else {
+        return Ok(refused(&api::refusal(400, "NOT_IN_GUILD", "You must be in a guild"), request_id));
+    };
+    let guild_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+
+    let exp_rows = tx.ask(
+        "SELECT id, tier FROM guild_expeditions WHERE guild_id=$1::text AND status='recruiting' LIMIT 1",
+        &[&guild_id],
+    )?;
+    let Some(erow) = exp_rows.get(0) else {
+        return Ok(refused(&api::refusal(404, "NO_EXPEDITION", "No recruiting expedition found"), request_id));
+    };
+    let exp_id = rowbase::text(erow, 0)?.ok_or(Fault::BadRow)?;
+    if !tx.roots.contains(&onlineworks::Root::Run(exp_id.clone())) { return Err(Fault::Replan); }
+    let tier = rowbase::int(erow, 1)?.ok_or(Fault::BadRow)?;
+
+    let count_rows = tx.ask(
+        "SELECT count(*) FROM guild_expedition_members WHERE expedition_id=$1::text",
+        &[&exp_id],
+    )?;
+    let current_count = count_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)? as u32;
+    let min_participants: u32 = 5;
+    let bots_needed = min_participants.saturating_sub(current_count);
+    if bots_needed == 0 {
+        return Ok(json(200, &object! {
+            "message": "Expedition already has enough participants",
+            "botsCreated": 0u32
+        }));
+    }
+
+    let bot_level = raids::least_level(tier as u32).saturating_add(5) as i32;
+    let max_hp: i32 = 100 + 20 * 5;
+    let (stamina, mana) = crate::rules::pools(10, 10, 10, 10);
+    let max_stamina = stamina as i32;
+    let max_mana = mana as i32;
+
+    let potion_rows = tx.ask(
+        "SELECT id FROM item_templates WHERE item_type='consumable' AND name ILIKE '%Health Potion%' \
+         ORDER BY tier ASC LIMIT 1",
+        &[],
+    )?;
+    let potion_id = potion_rows.get(0).map(|r| rowbase::text(r, 0)).transpose()?.flatten();
+
+    let bot_attrs = "{\"vitality\":20,\"strength\":20,\"dexterity\":20,\"intelligence\":20,\"luck\":10,\"evasion\":10}";
+    let timestamp = tx.now;
+    let now_i64 = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let mut bot_ids = Vec::with_capacity(bots_needed as usize);
+
+    for index in 0..bots_needed {
+        let bot_name = format!("ExpBot_{timestamp}_{index}");
+        let account = rows::accounts::Account {
+            email: format!("{bot_name}@bot.local"),
+            password_hash: "bot-no-login".to_string(),
+            last_active_at: Some(now_i64),
+            ..Default::default()
+        }.create(tx, &["password_hash", "last_active_at"])?;
+
+        let bot = rows::players::Player {
+            username: bot_name,
+            account_id: account.id.clone(),
+            is_bot: true,
+            character_level: bot_level,
+            attributes: bot_attrs.to_string(),
+            ..Default::default()
+        }.create(tx, &["is_bot", "character_level", "attributes"])?;
+
+        tx.ask("UPDATE accounts SET active_player_id=$2::text WHERE id=$1::text", &[&account.id, &bot.id])?;
+
+        rows::guild_members::GuildMember {
+            guild_id: guild_id.clone(),
+            player_id: bot.id.clone(),
+            role: "member".to_string(),
+            ..Default::default()
+        }.create(tx, &["role"])?;
+
+        rows::turn_banks::TurnBank {
+            player_id: bot.id.clone(),
+            current_turns: 100_000,
+            last_regen_at: now_i64,
+            ..Default::default()
+        }.create(tx, &["current_turns", "last_regen_at"])?;
+
+        rows::player_stats::PlayerStats {
+            player_id: bot.id.clone(),
+            ..Default::default()
+        }.create(tx, &[])?;
+
+        for skill in ALL_SKILLS {
+            rows::player_skills::PlayerSkill {
+                player_id: bot.id.clone(),
+                skill_type: skill.to_string(),
+                level: 10,
+                xp: 0,
+                ..Default::default()
+            }.create(tx, &["level", "xp"])?;
+        }
+
+        let tmpl = rows::combat_templates::CombatTemplate {
+            player_id: bot.id.clone(),
+            name: "Bot Expedition".to_string(),
+            is_active: true,
+            ..Default::default()
+        }.create(tx, &["name", "is_active"])?;
+
+        for (order, action) in ["light_attack", "venomous_strike", "rending_slash", "light_attack", "light_attack"].iter().enumerate() {
+            let first = order == 0;
+            rows::combat_template_slots::CombatTemplateSlot {
+                template_id: tmpl.id.clone(), sort_order: order as i32, action_id: (*action).into(),
+                condition_type: Some(if first { rowbase::ConditionType::NoBuff } else { rowbase::ConditionType::ResourceBelow }),
+                resource: (!first).then_some(rowbase::ResourceType::Hp), threshold: (!first).then_some(50),
+                effect_name: first.then(|| "Battle Cry".to_string()),
+                then_action_id: Some(if first { "battle_cry" } else { "use_hp_potion" }.to_string()),
+                ..Default::default()
+            }.create(tx, &["sort_order", "action_id", "condition_type", "resource", "threshold", "effect_name", "then_action_id"])?;
+        }
+
+        if let Some(ref pid) = potion_id {
+            if let Err(err) = onlinebag::add_stackable(tx, &bot.id, pid, 100, false)? {
+                return Ok(refused(&err, request_id));
+            }
+        }
+
+        rows::guild_expedition_members::GuildExpeditionMember {
+            expedition_id: exp_id.clone(),
+            player_id: bot.id.clone(),
+            current_hp: max_hp,
+            current_stamina: max_stamina,
+            current_mana: max_mana,
+            max_hp,
+            max_stamina,
+            max_mana,
+            ..Default::default()
+        }.create(tx, &[])?;
+
+        bot_ids.push(bot.id);
+    }
+
+    let id_json: Vec<Json> = bot_ids.iter().map(|id| Json::Text(id.clone())).collect();
+    onlineprogress::admin_audit(tx, admin_id, "fill_expedition", &object! {
+        "expeditionId": exp_id.as_str(),
+        "botsCreated": bots_needed,
+        "botIds": Json::List(id_json.clone())
+    })?;
+
+    Ok(json(200, &object! {
+        "message": format!("Created {bots_needed} bot participants"),
+        "botsCreated": bots_needed,
+        "botIds": Json::List(id_json),
+        "totalParticipants": current_count.saturating_add(bots_needed),
+        "minRequired": min_participants
     }))
 }
 

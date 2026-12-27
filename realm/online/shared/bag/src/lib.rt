@@ -3,6 +3,8 @@
 //! Items and partial state updates. Json values are the original wire objects.
 //! Source locations below are relative to apps/api/src/services.
 
+mod rules;
+
 use json::{Json, object};
 use onlineparts::encode;
 use onlinepools::Levels;
@@ -36,9 +38,8 @@ pub struct Pending {
 pub enum Field { Skills, Hp, Resources, CharacterProgression, Gold, Buffs, InventoryUsedSlots, InventoryCapacity, MaterialTotals }
 
 const PENDING_LOOT_TTL_MS: u64 = 600_000;
-const PENDING_DDL_LOCK: i64 = 73_829_104;
 
-const JOINED_ITEM_COLS: &str = "\
+pub const JOINED_ITEM_COLS: &str = "\
     i.id,i.template_id,i.owner_id,i.rarity,i.current_durability,i.max_durability,i.quantity,\
     i.bonus_stats::text,(extract(epoch from i.created_at)*1000)::bigint,i.in_stash,i.is_soulbound,\
     t.id,t.name,t.season_id,t.item_type,t.weight_class,t.set_id,t.slot,t.tier,\
@@ -49,7 +50,7 @@ fn date(ms: i64) -> Work<String> {
     Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
 }
 
-fn rarity_index(rarity: &str) -> i64 {
+fn rarity_index(rarity: &str) -> u32 {
     match rarity {
         "common" => 0,
         "uncommon" => 1,
@@ -60,39 +61,42 @@ fn rarity_index(rarity: &str) -> i64 {
     }
 }
 
-fn read_joined(row: &rowbase::Row, offset: usize) -> Work<(Item, ItemTemplate)> {
+pub fn read_joined(row: &rowbase::Row, offset: usize) -> Work<(Item, ItemTemplate)> {
     let item = Item {
         id: rowbase::text(row, offset)?.ok_or(Fault::BadRow)?,
-        template_id: rowbase::text(row, offset + 1)?.ok_or(Fault::BadRow)?,
-        owner_id: rowbase::text(row, offset + 2)?.ok_or(Fault::BadRow)?,
-        rarity: rowbase::text(row, offset + 3)?.ok_or(Fault::BadRow)?,
-        current_durability: rowbase::real(row, offset + 4)?,
-        max_durability: rowbase::int(row, offset + 5)?,
-        quantity: rowbase::int(row, offset + 6)?.ok_or(Fault::BadRow)?,
-        bonus_stats: rowbase::text(row, offset + 7)?,
-        created_at: rowbase::ms(row, offset + 8)?.ok_or(Fault::BadRow)?,
-        in_stash: rowbase::flag(row, offset + 9)?.ok_or(Fault::BadRow)?,
-        is_soulbound: rowbase::flag(row, offset + 10)?.ok_or(Fault::BadRow)?,
+        template_id: rowbase::text(row, offset.saturating_add(1))?.ok_or(Fault::BadRow)?,
+        owner_id: rowbase::text(row, offset.saturating_add(2))?.ok_or(Fault::BadRow)?,
+        rarity: rowbase::text(row, offset.saturating_add(3))?.ok_or(Fault::BadRow)?,
+        current_durability: rowbase::real(row, offset.saturating_add(4))?,
+        max_durability: rowbase::int(row, offset.saturating_add(5))?,
+        quantity: rowbase::int(row, offset.saturating_add(6))?.ok_or(Fault::BadRow)?,
+        bonus_stats: rowbase::text(row, offset.saturating_add(7))?,
+        created_at: rowbase::ms(row, offset.saturating_add(8))?.ok_or(Fault::BadRow)?,
+        in_stash: rowbase::flag(row, offset.saturating_add(9))?.ok_or(Fault::BadRow)?,
+        is_soulbound: rowbase::flag(row, offset.saturating_add(10))?.ok_or(Fault::BadRow)?,
     };
-    let template = ItemTemplate {
-        id: rowbase::text(row, offset + 11)?.ok_or(Fault::BadRow)?,
-        name: rowbase::text(row, offset + 12)?.ok_or(Fault::BadRow)?,
-        season_id: rowbase::text(row, offset + 13)?,
-        item_type: rowbase::text(row, offset + 14)?.ok_or(Fault::BadRow)?,
-        weight_class: rowbase::text(row, offset + 15)?,
-        set_id: rowbase::text(row, offset + 16)?,
-        slot: rowbase::text(row, offset + 17)?,
-        tier: rowbase::int(row, offset + 18)?.ok_or(Fault::BadRow)?,
-        base_stats: rowbase::text(row, offset + 19)?.ok_or(Fault::BadRow)?,
-        required_skill: rowbase::text(row, offset + 20)?,
-        required_level: rowbase::int(row, offset + 21)?.ok_or(Fault::BadRow)?,
-        max_durability: rowbase::int(row, offset + 22)?.ok_or(Fault::BadRow)?,
-        stackable: rowbase::flag(row, offset + 23)?.ok_or(Fault::BadRow)?,
-        consumable_effect: rowbase::text(row, offset + 24)?,
-        sell_price: rowbase::int(row, offset + 25)?,
-        flavor_text: rowbase::text(row, offset + 26)?,
-    };
-    Ok((item, template))
+    Ok((item, read_template(row, offset.saturating_add(11))?))
+}
+
+pub fn read_template(row: &rowbase::Row, offset: usize) -> Work<ItemTemplate> {
+    Ok(ItemTemplate {
+        id: rowbase::text(row, offset)?.ok_or(Fault::BadRow)?,
+        name: rowbase::text(row, offset.saturating_add(1))?.ok_or(Fault::BadRow)?,
+        season_id: rowbase::text(row, offset.saturating_add(2))?,
+        item_type: rowbase::text(row, offset.saturating_add(3))?.ok_or(Fault::BadRow)?,
+        weight_class: rowbase::text(row, offset.saturating_add(4))?,
+        set_id: rowbase::text(row, offset.saturating_add(5))?,
+        slot: rowbase::text(row, offset.saturating_add(6))?,
+        tier: rowbase::int(row, offset.saturating_add(7))?.ok_or(Fault::BadRow)?,
+        base_stats: rowbase::text(row, offset.saturating_add(8))?.ok_or(Fault::BadRow)?,
+        required_skill: rowbase::text(row, offset.saturating_add(9))?,
+        required_level: rowbase::int(row, offset.saturating_add(10))?.ok_or(Fault::BadRow)?,
+        max_durability: rowbase::int(row, offset.saturating_add(11))?.ok_or(Fault::BadRow)?,
+        stackable: rowbase::flag(row, offset.saturating_add(12))?.ok_or(Fault::BadRow)?,
+        consumable_effect: rowbase::text(row, offset.saturating_add(13))?,
+        sell_price: rowbase::int(row, offset.saturating_add(14))?,
+        flavor_text: rowbase::text(row, offset.saturating_add(15))?,
+    })
 }
 
 fn set_field(target: &mut Json, key: &str, value: Json) -> Work<()> {
@@ -108,28 +112,14 @@ fn set_field(target: &mut Json, key: &str, value: Json) -> Work<()> {
 /// inventoryService.ts:194
 pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
     let used_rows = tx.ask(
-        "SELECT i.template_id, t.stackable \
-         FROM public.items i \
-         JOIN public.item_templates t ON t.id = i.template_id \
-         WHERE i.owner_id = $1::text AND NOT i.in_stash \
-           AND NOT EXISTS (SELECT 1 FROM public.player_equipment e WHERE e.item_id = i.id)",
+        "SELECT COUNT(*) FILTER (WHERE NOT t.stackable) + COUNT(DISTINCT i.template_id) FILTER (WHERE t.stackable)
+         FROM items i JOIN item_templates t ON t.id=i.template_id
+         WHERE i.owner_id=$1::text AND NOT i.in_stash
+           AND NOT EXISTS (SELECT 1 FROM player_equipment e WHERE e.item_id=i.id)",
         &[&player],
     )?;
-    let mut stackable_templates: Vec<String> = Vec::new();
-    let mut used_slots: u32 = 0;
-    for row in &used_rows {
-        let tid = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-        let stackable = rowbase::flag(row, 1)?.ok_or(Fault::BadRow)?;
-        if stackable {
-            if !stackable_templates.iter().any(|s| s == &tid) {
-                stackable_templates.push(tid);
-                used_slots = used_slots.checked_add(1).ok_or(Fault::BadRow)?;
-            }
-        } else {
-            used_slots = used_slots.checked_add(1).ok_or(Fault::BadRow)?;
-        }
-    }
-
+    let used = rowbase::big(used_rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+    let used_slots = u32::try_from(used).map_err(|_| Fault::BadRow)?;
     let is_champion = onlinegrowth::premium(tx, player)?;
     let eq_rows = tx.ask(
         "SELECT e.slot, i.rarity, i.bonus_stats::text, t.tier \
@@ -140,7 +130,7 @@ pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
         &[&player],
     )?;
     let mut backpack_tier: i64 = 0;
-    let mut backpack_rarity: i64 = 0;
+    let mut backpack_rarity = 0u32;
     let mut belt_slot_bonus: i64 = 0;
     for row in &eq_rows {
         let slot = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
@@ -159,18 +149,14 @@ pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
             }
         }
     }
-    let backpack_slots = if backpack_tier > 0 {
-        backpack_tier.checked_mul(8).and_then(|b| b.checked_add(backpack_rarity * 2)).ok_or(Fault::BadRow)?
-    } else {
-        0
-    };
-    let cap = 24i64
-        .checked_add(backpack_slots)
-        .and_then(|v| v.checked_add(belt_slot_bonus))
-        .and_then(|v| v.checked_add(if is_champion { 8 } else { 0 }))
-        .ok_or(Fault::BadRow)?;
-    let capacity = u32::try_from(cap).map_err(|_| Fault::BadRow)?;
-    let available_slots = capacity.saturating_sub(used_slots);
+    // A belt can acquire several slot rolls. Keep any excess outside the kernel's eight-slot input.
+    let tier = u32::try_from(backpack_tier.max(0)).map_err(|_| Fault::BadRow)?;
+    let belt = u32::try_from(belt_slot_bonus).map_err(|_| Fault::BadRow)?;
+    let champion = if is_champion { 1 } else { 0 };
+    let bounded = inventory::capacity(tier.min(65535), backpack_rarity.min(4), belt.min(8), champion, used_slots);
+    let extra = tier.saturating_sub(65535).checked_mul(8).ok_or(Fault::BadRow)?;
+    let capacity = bounded.slots.checked_add(extra).and_then(|n| n.checked_add(belt.saturating_sub(8))).ok_or(Fault::BadRow)?;
+    let available_slots = rules::available(capacity, used_slots);
     Ok(Inventory { used_slots, capacity, available_slots })
 }
 
@@ -241,37 +227,35 @@ pub fn consume(tx: &mut Tx<'_>, player: &str, template: &str, quantity: i32) -> 
          ORDER BY created_at ASC, id COLLATE \"C\" ASC FOR UPDATE",
         &[&player, &template],
     )?;
-    let mut stacks: Vec<(String, i32)> = Vec::new();
-    let mut total: i64 = 0;
-    for row in &rows {
-        let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-        let qty = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
-        total = total.checked_add(i64::from(qty)).ok_or(Fault::BadRow)?;
-        stacks.push((id, qty));
-    }
-    if total < i64::from(quantity) {
+    let mut result = Consumed::default();
+    if !deduct(tx, &rows, quantity as u32, true, &mut result)? {
         return Ok(Err(api::refusal(400, "INSUFFICIENT_ITEMS", "Insufficient materials")));
     }
-    let mut result = Consumed::default();
-    let mut remaining = quantity;
-    for (id, qty) in stacks {
-        if remaining <= 0 {
-            break;
-        }
-        if qty > remaining {
-            let left = qty.checked_sub(remaining).ok_or(Fault::BadRow)?;
-            let res = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&id, &left])?;
-            if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-            result.partially_consumed_ids.push(id);
-            remaining = 0;
-            break;
-        }
-        remaining = remaining.checked_sub(qty).ok_or(Fault::BadRow)?;
-        let res = tx.ask("DELETE FROM public.items WHERE id=$1::text", &[&id])?;
-        if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    Ok(Ok(result))
+}
+
+// A missing ingredient cancels the whole recipe. Combat deducts the available doses even after a shortfall.
+fn deduct(tx: &mut Tx<'_>, rows: &rowbase::Rows, quantity: u32, require_all: bool, result: &mut Consumed) -> Work<bool> {
+    let mut sizes = Vec::with_capacity(rows.len());
+    for row in rows {
+        let qty = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+        sizes.push(u32::try_from(qty).map_err(|_| Fault::BadRow)?);
+    }
+    let plan = inventory::plan(&sizes, quantity, u32::from(require_all));
+    if require_all && plan.missing > 0 { return Ok(false); }
+    for index in 0..plan.committed_deletes {
+        let id = rowbase::text(rows.get(index).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+        if tx.ask("DELETE FROM items WHERE id=$1::text", &[&id])?.rows_affected() != Some(1) { return Err(Fault::BadRow); }
         result.fully_consumed_ids.push(id);
     }
-    Ok(Ok(result))
+    if plan.partial_left > 0 {
+        let id = rowbase::text(rows.get(plan.deleted).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+        let left = i32::try_from(plan.partial_left).map_err(|_| Fault::BadRow)?;
+        let changed = tx.ask("UPDATE items SET quantity=$2::integer WHERE id=$1::text", &[&id, &left])?;
+        if changed.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        result.partially_consumed_ids.push(id);
+    }
+    Ok(true)
 }
 
 /// potionService.ts:81 One ID per dose. Exclude stash.
@@ -295,26 +279,7 @@ pub fn deduct_potions(tx: &mut Tx<'_>, player: &str, template_ids: &[String]) ->
              ORDER BY created_at ASC, id COLLATE \"C\" ASC",
             &[&player, &template_id],
         )?;
-        let mut remaining = count;
-        for row in &rows {
-            if remaining <= 0 {
-                break;
-            }
-            let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-            let qty = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
-            if qty > remaining {
-                let left = qty.checked_sub(remaining).ok_or(Fault::BadRow)?;
-                let res = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&id, &left])?;
-                if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-                result.partially_consumed_ids.push(id);
-                remaining = 0;
-            } else {
-                remaining = remaining.checked_sub(qty).ok_or(Fault::BadRow)?;
-                let res = tx.ask("DELETE FROM public.items WHERE id=$1::text", &[&id])?;
-                if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-                result.fully_consumed_ids.push(id);
-            }
-        }
+        deduct(tx, &rows, count as u32, false, &mut result)?;
     }
     Ok(result)
 }
@@ -394,33 +359,8 @@ fn parse_pending_json(raw: &str) -> Work<Vec<Pending>> {
     Ok(out)
 }
 
-fn pending_table_exists(tx: &mut Tx<'_>) -> Work<bool> {
-    let rows = tx.ask("SELECT to_regclass('rattle.pending_loot')::text", &[])?;
-    Ok(rows.get(0).and_then(|r| rowbase::text(r, 0).ok().flatten()).is_some())
-}
-
-fn ensure_pending_table(tx: &mut Tx<'_>) -> Work<()> {
-    if pending_table_exists(tx)? {
-        return Ok(());
-    }
-    tx.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[&PENDING_DDL_LOCK])?;
-    tx.ask("CREATE SCHEMA IF NOT EXISTS rattle", &[])?;
-    tx.ask(
-        "CREATE TABLE IF NOT EXISTS rattle.pending_loot (\
-            player_id text NOT NULL, \
-            session_id text NOT NULL, \
-            items jsonb NOT NULL, \
-            expires_at bigint NOT NULL, \
-            PRIMARY KEY (player_id, session_id)\
-        )",
-        &[],
-    )?;
-    Ok(())
-}
-
 /// pendingLootService.ts:47 Aggregate stackable overflow. Return the opaque session ID.
 pub fn store_pending(tx: &mut Tx<'_>, player: &str, items: &[Pending]) -> Work<String> {
-    ensure_pending_table(tx)?;
     let aggregated = aggregate_pending(items)?;
     let payload = encode(&pending_to_json(&aggregated));
     let session_id = rowbase::pure::uuid(crypto::random::array::<16>().map_err(|_| Fault::BadRow)?);
@@ -438,9 +378,6 @@ pub fn store_pending(tx: &mut Tx<'_>, player: &str, items: &[Pending]) -> Work<S
 
 /// pendingLootService.ts:55 Read active pending loot without deleting it.
 pub fn get_pending(tx: &mut Tx<'_>, player: &str, session_id: &str) -> Work<Option<Vec<Pending>>> {
-    if !pending_table_exists(tx)? {
-        return Ok(None);
-    }
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
     let rows = tx.ask(
         "SELECT items::text FROM rattle.pending_loot \
@@ -456,9 +393,6 @@ pub fn get_pending(tx: &mut Tx<'_>, player: &str, session_id: &str) -> Work<Opti
 
 /// pendingLootService.ts:61 Atomically read and remove active pending loot for claim.
 pub fn take_pending(tx: &mut Tx<'_>, player: &str, session_id: &str) -> Work<Option<Vec<Pending>>> {
-    if !pending_table_exists(tx)? {
-        return Ok(None);
-    }
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
     let rows = tx.ask(
         "DELETE FROM rattle.pending_loot \
@@ -515,13 +449,12 @@ pub fn items(tx: &mut Tx<'_>, ids: &[String], slots: Option<&[(String, String)]>
         return Ok(Vec::new());
     }
     let id_vec = ids.to_vec();
-    let sql = format!(
-        "SELECT {JOINED_ITEM_COLS} \
-         FROM public.items i \
-         JOIN public.item_templates t ON t.id = i.template_id \
-         WHERE i.id = ANY($1::text[])"
-    );
-    let item_rows = tx.ask(&sql, &[&id_vec])?;
+    // The original reads the items alone, so they come in the order of their own table.
+    let sql = format!("{} WHERE id = ANY($1::text[])", rows::items::TABLE.select());
+    let owned = tx.ask(&sql, &[&id_vec])?.iter().map(Item::read).collect::<Work<Vec<_>>>()?;
+    let keys: Vec<String> = owned.iter().map(|item| item.template_id.clone()).collect();
+    let sql = format!("{} WHERE id = ANY($1::text[])", rows::item_templates::TABLE.select());
+    let templates = tx.ask(&sql, &[&keys])?.iter().map(ItemTemplate::read).collect::<Work<Vec<_>>>()?;
     let owned_slots: Vec<(String, String)>;
     let slot_pairs: &[(String, String)] = if let Some(pairs) = slots {
         pairs
@@ -539,11 +472,11 @@ pub fn items(tx: &mut Tx<'_>, ids: &[String], slots: Option<&[(String, String)]>
         owned_slots = pairs;
         &owned_slots
     };
-    let mut out = Vec::with_capacity(item_rows.len());
-    for row in &item_rows {
-        let (item, template) = read_joined(row, 0)?;
+    let mut out = Vec::with_capacity(owned.len());
+    for item in &owned {
+        let template = templates.iter().find(|t| t.id == item.template_id).ok_or(Fault::BadRow)?;
         let slot = slot_pairs.iter().find(|(iid, _)| iid == &item.id).map(|(_, s)| s.as_str());
-        out.push(item_dto(&item, &template, slot)?);
+        out.push(item_dto(item, template, slot)?);
     }
     Ok(out)
 }
@@ -726,7 +659,7 @@ pub fn merge_loot(tx: &mut Tx<'_>, player: &str, granted: &Granted, updates: &mu
     if unique_new.is_empty() && unique_updated.is_empty() {
         return Ok(());
     }
-    let mut all_ids = Vec::with_capacity(unique_new.len() + unique_updated.len());
+    let mut all_ids = Vec::with_capacity(unique_new.len().saturating_add(unique_updated.len()));
     all_ids.extend(unique_new.iter().cloned());
     all_ids.extend(unique_updated.iter().cloned());
 

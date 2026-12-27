@@ -12,9 +12,6 @@ mod catalogue;
 mod zones;
 mod skills;
 mod guild;
-mod events;
-mod roll;
-pub use events::CatchUp;
 pub use identity::Lifetimes;
 
 use api::{Input, Refusal, refusal};
@@ -231,6 +228,15 @@ impl Act for Request {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use onlineevents::templates::pick_weighted;
+
+    #[test]
+    fn endpoints_of_weighted_pool() {
+        assert_eq!(pick_weighted(&[], 0), None);
+        assert_eq!(pick_weighted(&[15, 38, 67], 0), Some(15));
+        assert_eq!(pick_weighted(&[15, 38, 67], u32::MAX), Some(67));
+    }
+
     #[test]
     fn invalid_refresh_is_an_internal_error_but_logout_is_idempotent() {
         for (path, input, accepted) in [

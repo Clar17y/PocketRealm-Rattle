@@ -284,7 +284,13 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
             if next == Next::Saved { return Ok(done); }
         }
         match next {
-            Next::Again => continue,
+            Next::Again => {
+                // Give the other transaction a chance to take the row we just released.
+                // Reacquiring it immediately can recreate the same deadlock on every try.
+                if failure.state == "40P01" {
+                    thread::sleep(Duration::from_millis(20).min(end.saturating_duration_since(Instant::now())));
+                }
+            }
             Next::Busy => break,
             Next::Ask => return Err(Failure { why: Why::Unknown, ..failure }),
             _ => return Err(Failure { why: Why::Broken, ..failure }),

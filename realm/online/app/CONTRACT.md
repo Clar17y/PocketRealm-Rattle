@@ -15,7 +15,8 @@ part that returns no action still gives a 404 or the deferred refusal.
 A visit writes the time of the last activity at most once a minute per player, for each route with a
 sign-in and for the rankings if somebody has signed in. It comes behind the request itself, and because
 it can happen twice without harm it has no receipt. A failed update clears its reservation.
-After a sign-in or a refresh the server looks for new events, at most once a minute for all players.
+After each successful sign-in or refresh the server checks for expired events. It looks for new events
+at most once a minute for all players.
 The answer about a forgotten password goes out before the work, so its time tells nothing about the
 address. A failure of the work is only in the log. The production seed comes from system randomness.
 Only standstill uses the request ID as seed and a fixed clock for the door and actions.
@@ -38,12 +39,23 @@ and it is asked again after 250 ms. It leaves after 30 seconds, and beyond 256 i
 does. Delivery is best effort.
 The send cooldown is two seconds for world and one second for each other channel type. Whoever is
 too fast hears so without the database. Pins read the role and nothing else, without a lock or a receipt.
-The temporary chat action lives in the application until the people part exports its action.
+The people part saves admitted sends and reads the current title. After a sign-in or detach,
+the bridge supplies the distinct player IDs for friends lists and profiles in this process.
+This update is independent of the one-second delay on chat presence broadcasts.
 
 Production has one periodic thread. Due seconds cover boss and expedition rounds and roulette,
 minutes cover spawns, hours cover cleanup. A skipped interval produces one scan per slot.
 Cleanup removes receipts older than an hour, 10,000 in each second until none is left. It needs the
-index on `made`. The other slots are empty pending rounds. Standstill disables this timer.
+index on `made`. The rounds service supplies the boss, expedition and spawn actions. Office
+settles expired roulette rounds. All four jobs publish their messages only after the board reports success.
+Standstill disables this timer. The disposable contention fixture with
+ONLINE_TRIAL=1 runs cleanup alone so that unrelated clock writes cannot take its COMMIT cuts.
+
+For the routes selected by Office, production records one sample when the final response is ready.
+This includes guard waits, queueing and worker time, excluding the socket write. Samples use the
+matched route pattern and status. A minute tick sends a nonempty batch to the board, independently
+of spawning. These measurements are best effort. A failed submission or write loses that batch,
+and stopping can lose a partial minute. Neither standstill nor the contention fixture records samples.
 
 ## One line for each failure
 
@@ -65,17 +77,19 @@ written, after 20 seconds at the latest.
 ## In the comparison
 
 The original starts anew for each suite, with an empty Redis. The candidate gets all suites of one run in one
-process. So the comparison empties the private tables together with those of the game (reset in
-online/reference/storage.mjs), and the minute between two looks for new events doesn't count there.
+process. The comparison empties the private tables together with those of the game (reset in
+online/reference/storage.mjs), including both scheduler cooldowns.
 What else lives in memory outlasts a suite, such as the pause between two chat messages of a player.
 Only a new process for each suite would be exactly like the original.
 
 ## Health and startup
 
 Startup checks the private schema and the generated game table descriptions before listening.
-The private schema has the receipts, the attempts to sign in, and the cooldowns of the activity feed and of practice fights.
-The bag service adds its table for pending loot when it first needs it.
-Only the reference fixture can initialize the private schema. Liveness is independent of the database.
+The application installs absent private tables and the receipts index under one transaction and
+advisory lock, including weekly jobs and scores, seasonal ranks, pending loot, both fight sessions,
+attempts, cooldowns and the roulette phase. Existing rows survive. Existing incompatible columns or
+missing conflict keys fail the startup probes. The private tables have no references to public rows.
+The same script serves live and frozen clocks. Liveness is independent of the database.
 Readiness requires a connected worker and a recent database response. Draining takes precedence.
 The full health view stays informational.
 

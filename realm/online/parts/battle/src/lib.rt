@@ -16,7 +16,6 @@ mod clear;
 mod history;
 mod journal;
 mod load;
-mod private;
 mod rooms;
 mod rounds;
 mod rules;
@@ -154,9 +153,6 @@ impl Act for Battle {
     fn seed(&self) -> u32 { self.seed }
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        if matches!(&self.action, Action::Enter(..) | Action::Round(..) | Action::Abandon(_, Some(_))) {
-            private::rooms(tx)?;
-        }
         let mut dues = Dues::default();
         let mut done = match &self.action {
             Action::Template(cmd) => self.template(tx, cmd),

@@ -22,7 +22,7 @@ use std::env;
 use std::net::TcpListener;
 use std::process::ExitCode;
 use std::signal::{Signal, Signals};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -31,25 +31,45 @@ use storageclient::Address;
 /// Seconds that everybody gets to finish after the signal to stop.
 const FAREWELL: u64 = 20;
 
-// Check the actual columns and the unique arbiter before accepting clients. The comparison
-// harness migrates only the public tables. Provide our private schema there and nowhere else.
-fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
+// Install missing private tables before accepting clients. The script contains only fixed
+// statements with whole-line comments and no embedded semicolons.
+const PRIVATE: &str = include_str!("sql/receipts.sql");
+
+fn schema(source: &Source) -> Result<(), &'static str> {
     let mut base = source.connect().map_err(|_| "Cannot connect to PostgreSQL for the schema check.")?;
     let receipts = "Check rattle.receipts, its action UUID primary key and made column. Apply trial/receipts.sql.";
-    if fixture {
-        base.ask("CREATE SCHEMA IF NOT EXISTS rattle", &[]).map_err(|_| receipts)?;
-        base.ask("CREATE TABLE IF NOT EXISTS rattle.receipts (action uuid PRIMARY KEY DEFAULT gen_random_uuid(), \
-            made timestamptz NOT NULL DEFAULT now())", &[]).map_err(|_| receipts)?;
-        base.ask("CREATE INDEX IF NOT EXISTS receipts_made ON rattle.receipts (made)", &[]).map_err(|_| receipts)?;
-        base.ask("CREATE TABLE IF NOT EXISTS rattle.attempts (subject text PRIMARY KEY, until_ms bigint NOT NULL, \
-            tries integer NOT NULL)", &[]).map_err(|_| "Cannot prepare login counters.")?;
-        base.ask("CREATE TABLE IF NOT EXISTS rattle.cooldowns (subject text PRIMARY KEY, until_ms bigint NOT NULL)", &[])
-            .map_err(|_| "Cannot prepare the cooldowns.")?;
+    let install = "Cannot install missing private tables. Apply trial/receipts.sql.";
+    base.ask(onlinebase::BEGIN, &[]).map_err(|_| install)?;
+    base.ask("SELECT pg_advisory_xact_lock(73829104::bigint)", &[]).map_err(|_| install)?;
+    for ddl in PRIVATE.split_terminator(';') {
+        let ddl = ddl.trim();
+        if !ddl.is_empty() { base.ask(ddl, &[]).map_err(|_| install)?; }
     }
+    base.ask(onlinebase::COMMIT, &[]).map_err(|_| install)?;
+    base.ask("EXPLAIN INSERT INTO rattle.week_jobs (monday, realm, category, earned) \
+        VALUES (0, '', '', NULL) ON CONFLICT (monday, realm, category) DO NOTHING RETURNING job", &[])
+        .map_err(|_| "Check rattle.week_jobs. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.week_scores (monday, realm, category, id, points, bot) \
+        VALUES (0, '', '', '', 0, false) ON CONFLICT (monday, realm, category, id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.week_scores. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.pending_loot (player_id, session_id, items, expires_at) \
+        VALUES ('', '', '[]'::jsonb, 0) ON CONFLICT (player_id, session_id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.pending_loot. Apply trial/receipts.sql.")?;
     base.ask("SELECT subject, until_ms, tries FROM rattle.attempts LIMIT 0", &[])
         .map_err(|_| "Check rattle.attempts. Apply trial/receipts.sql.")?;
     base.ask("SELECT subject, until_ms FROM rattle.cooldowns LIMIT 0", &[])
         .map_err(|_| "Check rattle.cooldowns. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.room_fights (player_id, site_id, expires_ms, state) \
+        VALUES ('', '', 0, '{}'::jsonb) ON CONFLICT (player_id, site_id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.room_fights. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.expedition_fights (expedition_id, player_id, room, expires_ms, state) \
+        VALUES ('', '', 0, 0, '{}'::jsonb) ON CONFLICT (expedition_id, player_id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.expedition_fights. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.roulette_phase (round_id, phase) VALUES ('', '') ON CONFLICT (singleton) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.roulette_phase. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.season_board (season_id, category, place, player_id, account_id, username, score) \
+        VALUES ('', '', 1, '', '', '', 0) ON CONFLICT (season_id, player_id, category) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.season_board. Apply trial/receipts.sql.")?;
     base.ask("EXPLAIN INSERT INTO rattle.receipts(action) VALUES (gen_random_uuid()) \
         ON CONFLICT(action) DO NOTHING RETURNING action, made", &[]).map_err(|_| receipts)?;
     let differences = rows::check(&mut base).map_err(|_| "Cannot check the game tables.")?;
@@ -58,14 +78,6 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
         return Err("Game tables differ. Apply the original migrations.");
     }
     Ok(())
-}
-
-/// True at most once a minute. The original looks for due events after a sign-in, but not more often.
-fn due(last: &Mutex<u64>, now: u64) -> bool {
-    let mut last = last.lock().unwrap();
-    let due = now.saturating_sub(*last) >= 60_000;
-    if due { *last = now; }
-    due
 }
 
 fn setting(name: &str, otherwise: usize) -> Option<usize> { match env::var(name) { Ok(text) => text.parse().ok(), Err(_) => Some(otherwise) } }
@@ -86,8 +98,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let limits = onlinedoor::Limits { address: each, ..onlinedoor::Limits::default() };
     let options = Limits { kept, ..Limits::default() };
     let Some(source) = Source::new(&address, options) else { return complain("The list of authorities is empty or can't be read.") };
-    let fixture = only.is_some() && env::var("REFERENCE_SECONDS").is_ok();
-    if let Err(message) = schema(&source, fixture) { return complain(message); }
+    if let Err(message) = schema(&source) { return complain(message); }
     // After checking the disposable database, give every worker an unreachable address.
     // Standstill exercises the same health checks as an outage during play.
     let source = if only.is_some() && env::var("REFERENCE_DEGRADED").as_deref() == Ok("1") {
@@ -118,12 +129,16 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
         visits: Default::default(), visitor: None,
     };
-    // The comparison gives one process many suites, each with fresh tables, while its clock stands still.
-    // The original starts anew for each suite, so there the minute between two looks for events can't count.
-    let runs = Arc::new(Mutex::new(0));
+    let production = only.is_none() && !trial;
     let _timer = if only.is_none() {
         let mut slots = schedule::Schedule::default();
-        Some(board.periodic(clock.clone(), move |board, now| slots.tick(board, now)))
+        let (publish, bell) = (publish.clone(), bell.clone());
+        Some(board.periodic(clock.clone(), move |board, now| {
+            slots.tick(board, now, |slot| {
+                // The contention trials count their own writes and deliberately cut connections at COMMIT.
+                if production { schedule::periodic(board, &publish, &bell, slot, now, seed); }
+            });
+        }))
     } else { None };
     let (resume, ready) = mpsc::channel::<(Ticket, Instant, Admission, Result<u16, Failure>)>();
     let mut passwords = passwords::Pool::new(&source, &bell, hashes.clamp(1, 64));
@@ -161,7 +176,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     continue;
                 };
                 let matched = game.find(&request);
-                let trace = Trace::new(id, request.method, matched.as_ref().map(|(route, _)| *route));
+                let trace = Trace::new(id, request.method, matched.as_ref().map(|(route, _)| *route), production.then_some(since));
                 let route = game.route(&request, matched, &trace, clock(), &mut door, ticket);
                 (ticket, since, trace, route)
             } else { break };
@@ -191,17 +206,13 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     answer(done, id, None)
                 }
                 Dispatch::Do(act, catch_up) => {
-                    let (publish, jobs, runs, now) = (publish.clone(), board.clone(), runs.clone(), clock());
+                    let (publish, jobs) = (publish.clone(), board.clone());
                     if board.put_since(since, act, move |result| {
-                        let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200) && (fixture || due(&runs, now)));
+                        let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200));
                         let trace = Trace::background(&own.id, "events");
                         tell(&bell, ticket, result, own, &publish);
                         if let Some(seed) = seed {
-                            let own = trace.clone();
-                            if jobs.put(Box::new(onlineentry::CatchUp(seed)), move |result| match result {
-                                Ok(done) => messages::send(&publish, &bell, done.live),
-                                Err(failure) => own.failed(&failure),
-                            }).is_err() { trace.crowded(); }
+                            schedule::submit(&jobs, &publish, &bell, trace, schedule::spawn(seed));
                         }
                     }).is_ok() { continue; }
                     failure = Some(full());
@@ -236,7 +247,6 @@ fn full() -> Failure { Failure::new(Why::Busy, "full", "") }
 fn late() -> Failure { Failure::new(Why::Busy, "late", "") }
 
 fn tell(bell: &Bell, ticket: Ticket, result: Result<Done, Failure>, trace: Trace, publish: &mpsc::Sender<Vec<onlineworks::Live>>) {
-    if let Err(failure) = &result { trace.failed(failure); }
     let id = trace.id.clone();
     match result {
         Ok(done) => {
@@ -245,13 +255,17 @@ fn tell(bell: &Bell, ticket: Ticket, result: Result<Done, Failure>, trace: Trace
             done.deliver(|response| bell.answer(ticket, answer(response, id, None)), |event| batch.push(event));
             messages::send(publish, bell, batch);
         }
-        Err(Failure { why: Why::Busy, .. }) => bell.answer(ticket, busy(id)),
         Err(failure) => {
-            let why = match failure.why {
-                Why::Unknown => api::refusal(500, "RESULT_UNKNOWN", "The result is unknown"),
-                _ => entry::internal(),
+            let response = match failure.why {
+                Why::Busy => busy(id),
+                Why::Unknown => {
+                    let why = api::refusal(500, "RESULT_UNKNOWN", "The result is unknown");
+                    answer(onlineparts::refused(&why, &id), id, None)
+                }
+                Why::Broken => answer(onlineparts::refused(&entry::internal(), &id), id, None),
             };
-            bell.answer(ticket, answer(onlineparts::refused(&why, &id), id, None));
+            trace.answered(response.status, &response.body, Some(&failure));
+            bell.answer(ticket, response);
         }
     }
 }

@@ -118,7 +118,9 @@ impl Battle {
         };
         let mut mobs = onlineground::parse_mobs(&parse(&site.mobs)?)?;
         onlineground::decay(&mut mobs, site.discovered_at, tx.now)?;
-        let price = siteplay::price(f.foes.len() as u32);
+        let foes = f.foes.len() as u32;
+        if foes > 5 { return Err(Fault::BadRow); }
+        let price = siteplay::price(foes);
         use onlineturns::Change;
         match onlineturns::change(tx, player, price, false)? {
             Change::Missing => return Ok(saved(self.error(404, "NOT_FOUND", "Turn bank not found"))),
@@ -156,7 +158,7 @@ impl Battle {
             "outcome": if won { "cleared" } else { "defeated" }, "mode": mode, "roundsResolved": f.rounds,
             "rounds": rounds, "initialMobs": room.initial(false)?, "siteCleared": cleared,
             "chestReward": reward.as_ref().map(recorded), "rewards": object! { "xp": xp } };
-        onlineprogress::log(tx, player, "combat", price, &log)?;
+        settle::log(tx, player, price, log)?;
         onlinepools::set_all(tx, player, f64::from(f.hp), real(f.stamina), real(f.mana))?;
         let losses = onlinegear::degrade(tx, player, f.player_hits, f.mob_hits, 1.0)?;
         let mut grant = deliver(tx, player, reward, &mut reply)?;

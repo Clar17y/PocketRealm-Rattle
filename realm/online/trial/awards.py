@@ -30,29 +30,39 @@ def test_progress():
         UPDATE players SET current_zone_id='{zone_id}' WHERE id='{who}';
         INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large)
         VALUES('{family_id}','Vermin','Nest','Burrow','Warren');
-        INSERT INTO mob_templates(id,name,zone_id,level,hp,accuracy,defence,magic_defence,evasion,damage_min,damage_max,xp_reward,encounter_weight,spell_pattern)
+        INSERT INTO mob_templates(id,name,zone_id,level,hp,accuracy,defence,magic_defence,evasion,
+                                  damage_min,damage_max,xp_reward,encounter_weight,spell_pattern)
         VALUES('{mob_id}','Field Mouse','{zone_id}',1,10,1,1,1,1,1,2,5,10,'[]'::jsonb);
         INSERT INTO mob_family_members(mob_family_id,mob_template_id,role)
         VALUES('{family_id}','{mob_id}','trash');
         INSERT INTO player_bestiary(player_id,mob_template_id,kills) VALUES('{who}','{mob_id}',500);
         INSERT INTO player_stats(player_id,total_crafts,total_rares_crafted,total_epics_crafted,updated_at)
         VALUES('{who}',1,1,1,{NOW});
+        INSERT INTO pvp_ratings(id,player_id,rating,updated_at) VALUES(gen_random_uuid()::text,'{who}',1000,{NOW});
         INSERT INTO guilds(id,name,tag,leader_id,level,xp,treasury_turns,renown)
         VALUES('{guild_id}','ProgressGuild','PRG','{who}',1,0,1000,10);
         INSERT INTO guild_members(guild_id,player_id,role) VALUES('{guild_id}','{who}','leader');
-        INSERT INTO guild_contracts(id,guild_id,contract_key,target_value,current_value,status,reward_guild_xp,reward_treasury_turns,reward_renown,week_started_at,expires_at)
+        INSERT INTO guild_contracts(id,guild_id,contract_key,target_value,current_value,status,
+                                    reward_guild_xp,reward_treasury_turns,reward_renown,week_started_at,expires_at)
         VALUES('00000000-0000-4000-8000-000000000605','{guild_id}','kill_count',5,0,'active',500,5000,50,{WEEK_START},{WEEK_END});
-        INSERT INTO player_quests(id,player_id,quest_key,cadence,target_value,current_value,reward_amount,status,filter_value,assigned_at,expires_at)
+        INSERT INTO player_quests(id,player_id,quest_key,cadence,target_value,current_value,reward_amount,
+                                  status,filter_value,assigned_at,expires_at)
         VALUES
             ('00000000-0000-4000-8000-000000000606','{who}','kill_prefix','daily',2,0,6,'active','tough',{NOW},{NEXT_DAY}),
-            ('00000000-0000-4000-8000-000000000607','{who}','kill_mobs','daily',5,0,4,'active',NULL,{NOW},{NEXT_DAY});
+            ('00000000-0000-4000-8000-000000000607','{who}','kill_mobs','daily',5,0,4,'active',NULL,{NOW},{NEXT_DAY}),
+            ('00000000-0000-4000-8000-000000000608','{who}','pvp_wins','daily',2,0,5,'active',NULL,{NOW},{NEXT_DAY}),
+            ('00000000-0000-4000-8000-000000000609','{who}','pvp_damage','daily',25,0,5,'active',NULL,{NOW},{NEXT_DAY});
     """)
 
     subprocess.run(["bin/progress_trial", who, family_id], check=True)
 
     # Verify quest completion rows
-    quests = sql(f"SELECT quest_key,current_value,status,completed_at IS NOT NULL FROM player_quests WHERE player_id='{who}' ORDER BY quest_key")
-    assert quests == [["kill_mobs", "5", "completed", "t"], ["kill_prefix", "2", "completed", "t"]], quests
+    quests = sql(f"""SELECT quest_key,current_value,status,completed_at IS NOT NULL
+                     FROM player_quests WHERE player_id='{who}' ORDER BY quest_key""")
+    assert quests == [
+        ["kill_mobs", "5", "completed", "t"], ["kill_prefix", "2", "completed", "t"],
+        ["pvp_damage", "25", "completed", "t"], ["pvp_wins", "2", "completed", "t"],
+    ], quests
 
     # The guild belongs to the settlement. Quests alone leave it as it was
     guild = sql(f"SELECT level,xp,treasury_turns,renown FROM guilds WHERE id='{guild_id}'")
@@ -61,16 +71,18 @@ def test_progress():
     assert contract == [["active", "0"]], contract
     assert sql(f"SELECT count(*) FROM guild_logs WHERE guild_id='{guild_id}'") == [["0"]]
 
-    # 3 achievements from step 2, 1 from step 3, 1 from step 4. The first death was counted, but not checked
+    # Two Arena wins unlock one badge. The first death was counted, but not checked.
     achs = sql(f"SELECT achievement_id FROM player_achievements WHERE player_id='{who}' ORDER BY achievement_id")
-    assert achs == [["craft_epic_1"], ["craft_forge_25"], ["craft_rare_1"], ["craft_total_1"], ["family_vermin_500"]], achs
+    assert achs == [
+        ["combat_pvp_1"], ["craft_epic_1"], ["craft_forge_25"], ["craft_rare_1"], ["craft_total_1"], ["family_vermin_500"],
+    ], achs
     counted = sql(f"""SELECT total_crafts,total_forge_upgrades,total_turns_spent,total_deaths,total_salvages,updated_at
         FROM player_stats WHERE player_id='{who}'""")
     assert counted == [["1", "25", "7", "3", "0", "2026-06-17 12:02:01.001"]], counted
 
-    # Verify activity logs: 1 combat, 1 admin_action, 5 achievement
+    # Verify one log per achievement and one each for combat and administration.
     logs = sql(f"SELECT activity_type, count(*) FROM activity_logs WHERE player_id='{who}' GROUP BY activity_type ORDER BY activity_type")
-    assert logs == [["achievement", "5"], ["admin_action", "1"], ["combat", "1"]], logs
+    assert logs == [["achievement", "6"], ["admin_action", "1"], ["combat", "1"]], logs
 
     # Verify admin_audit JSON structure
     audit = sql(f"SELECT result->>'action', result->>'amount' FROM activity_logs WHERE player_id='{who}' AND activity_type='admin_action'")
@@ -85,18 +97,25 @@ def test_progress():
 
 
 def seed_shop_items():
-    items = [
-        ("00000000-0000-4000-8000-000000000701", "attribute_reset_scroll", "Attribute Reset Scroll", "Reset attributes", 40, "reset", "1", "NULL", "NULL", "NULL", "NULL", 10),
-        ("00000000-0000-4000-8000-000000000702", "xp_boost_scroll", "XP Boost Scroll", "+10% XP", 50, "buff", "NULL", "NULL", "'xp_boost'", "0.1", "100", 20),
-        ("00000000-0000-4000-8000-000000000703", "title_token_hoarder", "Token Hoarder", "Unlock Token Hoarder", 1000, "prestige", "NULL", "1", "NULL", "NULL", "NULL", 30),
-        ("00000000-0000-4000-8000-000000000704", "title_questmaster", "Questmaster", "Unlock Questmaster", 500, "prestige", "NULL", "1", "NULL", "NULL", "NULL", 40),
-    ]
-    for iid, key, name, desc, cost, cat, wk, lf, bt, bv, bu, order in items:
-        sql(f"""
-            INSERT INTO shop_items(id,key,name,description,cost,category,weekly_limit,lifetime_limit,buff_type,buff_value,buff_uses,enabled,sort_order)
-            VALUES('{iid}','{key}','{name}','{desc}',{cost},'{cat}',{wk},{lf},{bt},{bv},{bu},true,{order})
-            ON CONFLICT (key) DO NOTHING;
-        """)
+    sql("""
+        INSERT INTO shop_items(id,key,name,description,cost,category,weekly_limit,lifetime_limit,
+                               buff_type,buff_value,buff_uses,enabled,sort_order)
+        VALUES
+          ('00000000-0000-4000-8000-000000000701','attribute_reset_scroll','Reset','Reset attributes',40,'reset',
+           1,NULL,NULL,NULL,NULL,true,10),
+          ('00000000-0000-4000-8000-000000000702','xp_boost_scroll','XP Boost Scroll','+10% XP',50,'buff',
+           NULL,NULL,'xp_boost',0.1,100,true,20),
+          ('00000000-0000-4000-8000-000000000703','title_token_hoarder','Token Hoarder','Unlock Token Hoarder',1000,'prestige',
+           NULL,1,NULL,NULL,NULL,true,30)
+        ON CONFLICT (key) DO NOTHING;
+    """)
+
+
+def compete(server, method, path, who, count=10):
+    payload = {} if method == "POST" else None
+    with ThreadPoolExecutor(count) as pool:
+        jobs = [pool.submit(server.ask, method, path, who, payload) for _ in range(count)]
+        return [job.result()[:2] for job in jobs]
 
 
 def test_concurrent_claims_and_rerolls(s):
@@ -106,26 +125,24 @@ def test_concurrent_claims_and_rerolls(s):
     status, init, _ = s.ask("GET", "/api/v1/quests", who)
     assert status == 200 and len(init["quests"]) == 4, init
     dailies = [q for q in init["quests"] if q["cadence"] == "daily"]
-    weekly = [q for q in init["quests"] if q["cadence"] == "weekly"][0]
 
     # Concurrent rerolls on same daily quest: exactly 1 succeeds
-    with ThreadPoolExecutor(6) as pool:
-        results = [f.result()[:2] for f in [pool.submit(s.ask, "POST", f"/api/v1/quests/{dailies[0]['id']}/reroll", who, {}) for _ in range(6)]]
+    results = compete(s, "POST", f"/api/v1/quests/{dailies[0]['id']}/reroll", who, 6)
     ok_rerolls = [r for r in results if r[0] == 200]
     bad_rerolls = [r for r in results if r[0] == 400]
     assert len(ok_rerolls) == 1 and len(bad_rerolls) == 5, results
     assert sql(f"SELECT rerolls_used FROM player_quest_state WHERE player_id='{who}'") == [["1"]]
 
     # Complete all 4 quests
-    sql(f"UPDATE player_quests SET status='completed', current_value=target_value, completed_at={NOW} WHERE player_id='{who}' AND status='active'")
+    sql(f"""UPDATE player_quests SET status='completed',current_value=target_value,completed_at={NOW}
+            WHERE player_id='{who}' AND status='active'""")
     status, listed, _ = s.ask("GET", "/api/v1/quests", who)
     assert status == 200
     all_quests = listed["quests"]
     target_q = all_quests[0]
 
     # Concurrent double claim on the same quest: exactly 1 succeeds
-    with ThreadPoolExecutor(10) as pool:
-        results = [f.result()[:2] for f in [pool.submit(s.ask, "POST", f"/api/v1/quests/{target_q['id']}/claim", who, {}) for _ in range(10)]]
+    results = compete(s, "POST", f"/api/v1/quests/{target_q['id']}/claim", who, 10)
     assert sum(1 for st, _ in results if st == 200) == 1, results
     assert sum(1 for st, b in results if st == 400 and b["error"]["code"] == "QUEST_NOT_CLAIMABLE") == 9, results
 
@@ -137,8 +154,7 @@ def test_concurrent_claims_and_rerolls(s):
         expected_tokens += q["rewardAmount"]
 
     # Concurrent daily bonus claims: exactly 1 succeeds (level 20 => 5 + 10 = 15)
-    with ThreadPoolExecutor(10) as pool:
-        results = [f.result()[:2] for f in [pool.submit(s.ask, "POST", "/api/v1/quests/bonus", who, {}) for _ in range(10)]]
+    results = compete(s, "POST", "/api/v1/quests/bonus", who, 10)
     assert sum(1 for st, b in results if st == 200 and b["tokensAwarded"] == 15) == 1, results
     assert sum(1 for st, b in results if st == 400 and b["error"]["code"] == "ALREADY_CLAIMED") == 9, results
     expected_tokens += 15
@@ -146,8 +162,7 @@ def test_concurrent_claims_and_rerolls(s):
 
     # Concurrent achievement reward claims (1000 turns): exactly 1 succeeds
     sql(f"INSERT INTO player_achievements(player_id,achievement_id,unlocked_at) VALUES('{who}','explore_zones_3',{NOW})")
-    with ThreadPoolExecutor(10) as pool:
-        results = [f.result()[:2] for f in [pool.submit(s.ask, "POST", "/api/v1/achievements/explore_zones_3/claim", who, {}) for _ in range(10)]]
+    results = compete(s, "POST", "/api/v1/achievements/explore_zones_3/claim", who, 10)
     assert sum(1 for st, _ in results if st == 200) == 1, results
     assert sum(1 for st, b in results if st == 400 and b["error"]["code"] == "ALREADY_CLAIMED") == 9, results
     assert turns(who) == 1500
@@ -170,7 +185,8 @@ def test_midnight_and_monday_rollovers(s):
     assert body["state"]["dailyBonusClaimed"] is False and body["state"]["rerollsUsed"] == 0 and body["state"]["questTokens"] == 25
     dailies = [q for q in body["quests"] if q["cadence"] == "daily"]
     weeklies = [q for q in body["quests"] if q["cadence"] == "weekly"]
-    assert len(dailies) == 3 and len(weeklies) == 1 and weeklies[0]["id"] == "00000000-0000-4000-8000-000000000612" and weeklies[0]["currentValue"] == 20
+    assert len(dailies) == 3 and len(weeklies) == 1
+    assert weeklies[0]["id"] == "00000000-0000-4000-8000-000000000612" and weeklies[0]["currentValue"] == 20
     assert sql("SELECT status FROM player_quests WHERE id='00000000-0000-4000-8000-000000000611'") == [["expired"]]
 
     # Monday rollover: expires both old dailies and old weekly, creates 3 dailies + 1 new weekly
@@ -183,13 +199,35 @@ def test_midnight_and_monday_rollovers(s):
             ('00000000-0000-4000-8000-000000000613','{b}','kill_mobs','daily',15,5,4,'active',{SUNDAY},{WEEK_START}),
             ('00000000-0000-4000-8000-000000000614','{b}','weekly_kills','weekly',75,50,18,'active',{PREV_MONDAY},{WEEK_START});
     """)
-    st, body, _ = s.ask("GET", "/api/v1/quests", b)
-    assert st == 200, body
+    visits = compete(s, "GET", "/api/v1/quests", b, 6)
+    body = visits[0][1]
+    assert all(st == 200 and result == body for st, result in visits), visits
+    assert sql(f"SELECT count(*) FROM player_quests WHERE player_id='{b}' AND status='active'") == [["4"]]
     assert len([q for q in body["quests"] if q["cadence"] == "daily"]) == 3
     weeklies = [q for q in body["quests"] if q["cadence"] == "weekly"]
     assert len(weeklies) == 1 and weeklies[0]["id"] != "00000000-0000-4000-8000-000000000614" and weeklies[0]["currentValue"] == 0
     assert sql("SELECT status FROM player_quests WHERE id='00000000-0000-4000-8000-000000000614'") == [["expired"]]
     print("ok midnight and Monday rollovers")
+
+
+def test_order_and_title(s):
+    who = player(701)
+    st, body, _ = s.ask("GET", "/api/v1/quests", who)
+    assert st == 200, body
+    daily = [q for q in body["quests"] if q["cadence"] == "daily"]
+    times = [q["assignedAt"] for q in daily]
+    assert times == ["2026-06-17T12:00:00.003Z", "2026-06-17T12:00:00.002Z", "2026-06-17T12:00:00.001Z"], times
+    assert body["quests"][-1]["cadence"] == "weekly" and body["quests"][-1]["assignedAt"] == "2026-06-17T12:00:00.000Z"
+    sql(f"UPDATE player_quests SET current_value=1 WHERE id='{daily[0]['id']}'")
+    again = s.ask("GET", "/api/v1/quests", who)[1]
+    assert [q["id"] for q in body["quests"]] == [q["id"] for q in again["quests"]]
+    title = "/api/v1/achievements/title"
+    assert s.ask("PUT", title, who, {"achievementId": ""})[:2] == (200, {"activeTitle": ""})
+    assert sql(f"SELECT active_title='' FROM players WHERE id='{who}'") == [["t"]]
+    assert s.ask("PUT", title, who, {"achievementId": None})[:2] == (200, {"activeTitle": None})
+    assert sql(f"SELECT active_title IS NULL FROM players WHERE id='{who}'") == [["t"]]
+    assert s.ask("PUT", title, player(90001), {"achievementId": None})[0] == 500
+    print("ok daily order after updates, empty and null titles, missing player")
 
 
 def test_multi_player_token_conservation(s):
@@ -269,7 +307,7 @@ def test_rankings_ties_and_crowns(s):
     assert top2[0][0] == 50 and top2[1][0] == 50
     assert board["myRank"]["rank"] == 2 and board["myRank"]["crowns"] == {"gold": 1, "silver": 0, "bronze": 0}
 
-    # Check all 18+ ranking categories respond 200
+    # The online catalog extends the 18 character, skill and kill boards.
     st, cats, _ = s.ask("GET", "/api/v1/leaderboard/categories")
     assert st == 200
     slugs = [c["slug"] for g in cats["groups"] for c in g["categories"]]
@@ -302,10 +340,20 @@ def test_weekly_crowns(s):
         WHERE id IN ('{first}','{second}','{third}')
         ON CONFLICT (player_id,skill_type) DO UPDATE SET level=10,xp=1000;
     """)
+    # A six-way tie in the seasonal realm exercises the cap of five crowns.
+    contestants = [player(i) for i in range(660, 666)]
+    sql(f"""
+        INSERT INTO seasons(id,name,status,starts_at,ends_at)
+        VALUES('awards-season','Summer','active',{PREV_MONDAY},{WEEK_END}+INTERVAL '1 day'),
+              ('past-season','Spring','ended',{PREV_MONDAY},{WEEK_START});
+        UPDATE players SET season_id='awards-season' WHERE id BETWEEN '{contestants[0]}' AND '{contestants[-1]}';
+        UPDATE players SET season_id='past-season' WHERE id='{player(666)}';
+    """)
     # The first two simultaneous jobs establish one baseline and pay nobody.
     subprocess.run(["bin/awards_trial", str(monday), "0"], check=True)
     assert sql("SELECT count(*) FROM player_crowns") == [["5"]]
     sql(f"""
+        UPDATE players SET character_xp=character_xp+200 WHERE season_id IN ('awards-season','past-season');
         UPDATE players SET character_xp=character_xp+100 WHERE id IN ('{first}','{second}');
         UPDATE players SET character_xp=character_xp+50 WHERE id='{third}';
         UPDATE pvp_ratings SET rating=rating+CASE WHEN player_id='{bot}' THEN 100 ELSE 1 END
@@ -327,6 +375,16 @@ def test_weekly_crowns(s):
         ("character_xp", 100), ("pvp_rating", 100)
     ], summary
 
+    st, seasonal, _ = s.ask("GET", "/api/v1/leaderboard/character_xp?period=weekly&seasonId=awards-season", first)
+    assert st == 200 and seasonal["totalPlayers"] == 6 and seasonal["myRank"] is None, seasonal
+    assert sql("SELECT count(*) FROM rattle.week_scores WHERE realm='past-season'") == [["0"]]
+    # A viewer outside the first page keeps a private rank. A centered page ends at the last player.
+    viewer = sql("""SELECT id FROM players WHERE season_id IS NULL AND NOT is_bot
+                    ORDER BY character_level, id COLLATE "C" LIMIT 1""")[0][0]
+    st, board, _ = s.ask("GET", "/api/v1/leaderboard/character_level?around_me=true", viewer)
+    assert st == 200 and len(board["entries"]) == 25 and board["myRank"]["playerId"] == viewer, board
+    assert board["entries"][-1]["rank"] == board["totalPlayers"] == board["myRank"]["rank"], board
+    assert all("playerId" not in row and "isAdmin" not in row for row in board["entries"])
     # The following Monday pays once. A tied first place skips silver. The PvP bot cannot earn a crown.
     next_monday = monday + 604_800_000
     subprocess.run(["bin/awards_trial", str(next_monday), "1"], check=True)
@@ -340,7 +398,10 @@ def test_weekly_crowns(s):
     assert earned == expected, earned
     assert sql(f"""SELECT count(*) FROM player_achievements
         WHERE player_id='{first}' AND achievement_id='crowns_progression_3'""") == [["1"]]
-    assert sql("SELECT count(*) FROM chat_messages WHERE message='Weekly crowns awarded! 9 crowns earned this week.'") == [["1"]]
+    seasonal = sql("""SELECT player_id,rank,count(*) FROM player_crowns
+                      WHERE realm_id='awards-season' GROUP BY player_id,rank ORDER BY player_id""")
+    assert seasonal == [[pid, "1", "2"] for pid in contestants[1:]], seasonal
+    assert sql("SELECT count(*) FROM chat_messages WHERE message='Weekly crowns awarded! 19 crowns earned this week.'") == [["1"]]
     print("ok weekly XP deltas, bot filtering, ties, duplicate clock jobs, achievements and world message")
 
 
@@ -355,47 +416,28 @@ def test_lost_commit_shop_purchase(program):
             assert st == 200
         time.sleep(0.2)
 
-        # 1. Cut BEFORE COMMIT reaches DB: server retries and succeeds once
-        a = player(640)
-        sql(f"""
-            INSERT INTO player_quest_state(id,player_id,last_daily_reset,last_weekly_reset,quest_tokens)
-            VALUES(gen_random_uuid()::text,'{a}',{NOW},{NOW},1500);
-        """)
-        proxy.plan = "before"
-        st, body, _ = s.ask("POST", "/api/v1/shop/purchase/00000000-0000-4000-8000-000000000703", a, {})
-        assert proxy.plan is None, "cut before did not fire"
-        assert st == 200 and body["newBalance"] == 500, (st, body)
-        assert sql(f"SELECT quest_tokens FROM player_quest_state WHERE player_id='{a}'") == [["500"]]
-        assert sql(f"SELECT count(*) FROM player_shop_purchases WHERE player_id='{a}'") == [["1"]]
-        assert sql(f"SELECT count(*) FROM player_achievements WHERE player_id='{a}' AND achievement_id='shop_title_token_hoarder'") == [["1"]]
-
-        # 2. Cut AFTER COMMIT reaches DB: server probes receipt, sees Saved, returns 200 without double charge
-        b = player(641)
-        sql(f"""
-            INSERT INTO player_quest_state(id,player_id,last_daily_reset,last_weekly_reset,quest_tokens)
-            VALUES(gen_random_uuid()::text,'{b}',{NOW},{NOW},1500);
-        """)
-        before_probes = proxy.probes
-        proxy.plan = "after"
-        st, body, _ = s.ask("POST", "/api/v1/shop/purchase/00000000-0000-4000-8000-000000000703", b, {})
-        assert proxy.plan is None, "cut after did not fire"
-        assert st == 200 and body["newBalance"] == 500 and proxy.probes > before_probes, (st, body, proxy.probes)
-        assert sql(f"SELECT quest_tokens FROM player_quest_state WHERE player_id='{b}'") == [["500"]]
-        assert sql(f"SELECT count(*) FROM player_shop_purchases WHERE player_id='{b}'") == [["1"]]
-        assert sql(f"SELECT count(*) FROM player_achievements WHERE player_id='{b}' AND achievement_id='shop_title_token_hoarder'") == [["1"]]
-
-        # 3. Database gone during COMMIT: server returns 500 RESULT_UNKNOWN without re-executing
-        c = player(642)
-        sql(f"""
-            INSERT INTO player_quest_state(id,player_id,last_daily_reset,last_weekly_reset,quest_tokens)
-            VALUES(gen_random_uuid()::text,'{c}',{NOW},{NOW},1500);
-        """)
-        proxy.plan = "gone"
-        st, body, _ = s.ask("POST", "/api/v1/shop/purchase/00000000-0000-4000-8000-000000000703", c, {})
-        assert st == 500 and body["error"]["code"] == "RESULT_UNKNOWN", (st, body)
-        proxy.plan = None
-        assert sql(f"SELECT quest_tokens FROM player_quest_state WHERE player_id='{c}'") == [["500"]]
-        assert sql(f"SELECT count(*) FROM player_shop_purchases WHERE player_id='{c}'") == [["1"]]
+        for i, cut in enumerate(("before", "after", "gone"), 640):
+            who = player(i)
+            sql(f"""
+                INSERT INTO player_quest_state(id,player_id,last_daily_reset,last_weekly_reset,quest_tokens)
+                VALUES(gen_random_uuid()::text,'{who}',{NOW},{NOW},1500);
+            """)
+            before_probes = proxy.probes
+            proxy.plan = cut
+            st, body, _ = s.ask("POST", "/api/v1/shop/purchase/00000000-0000-4000-8000-000000000703", who, {})
+            if cut == "gone":
+                assert st == 500 and body["error"]["code"] == "RESULT_UNKNOWN", (st, body)
+                proxy.plan = None
+            else:
+                assert proxy.plan is None, f"{cut} did not fire"
+                assert st == 200 and body["newBalance"] == 500, (st, body)
+                if cut == "after":
+                    assert proxy.probes > before_probes
+            assert sql(f"SELECT quest_tokens FROM player_quest_state WHERE player_id='{who}'") == [["500"]]
+            assert sql(f"SELECT count(*) FROM player_shop_purchases WHERE player_id='{who}'") == [["1"]]
+            assert sql(f"""SELECT count(*) FROM player_achievements
+                           WHERE player_id='{who}' AND achievement_id='shop_title_token_hoarder'""") == [["1"]]
+            assert sql(f"SELECT count(*) FROM activity_logs WHERE player_id='{who}' AND activity_type='achievement'") == [["1"]]
     print("ok lost COMMIT during expensive prestige shop purchase (before, after, gone)")
 
 
@@ -408,8 +450,11 @@ if __name__ == "__main__":
             test_concurrent_claims_and_rerolls(s)
             test_midnight_and_monday_rollovers(s)
             test_multi_player_token_conservation(s)
+        # These batches share the database. Reset the per-address window between
+        # them because the fixed clock never advances.
+        with server(standstill_bin) as s:
+            test_order_and_title(s)
             test_rankings_ties_and_crowns(s)
-        # The fixed clock never advances the per-address leaderboard rate window.
         with server(standstill_bin) as s:
             test_weekly_crowns(s)
         test_lost_commit_shop_purchase(online_bin)

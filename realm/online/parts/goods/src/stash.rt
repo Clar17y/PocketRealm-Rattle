@@ -257,7 +257,11 @@ impl Goods {
             }
         }
 
-        let added = bag::items(tx, item_ids, None)?;
+        // The request can include someone else's ID. Limit the response as well as the writes.
+        let rows = tx.ask("SELECT id FROM items WHERE owner_id=$1::text AND id=ANY($2::text[])", &[&p, &unique])?;
+        let mut owned = Vec::with_capacity(rows.len());
+        for row in &rows { owned.push(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
+        let added = bag::items(tx, &owned, None)?;
         let inv = bag::state(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
         Ok(json(200, &object! {
