@@ -346,19 +346,6 @@ fn write_bouts(out: &mut Vec<u8>, bouts: &[Bout]) {
     for b in bouts { b.encode(out); }
 }
 
-// The newest rounds stay whole, older ones keep their outcome and the oldest go.
-fn keep(bouts: &mut Vec<Bout>, rounds: &mut usize, lines: &mut usize) {
-    let gone = bouts.len().saturating_sub(*rounds);
-    bouts.drain(..gone);
-    *rounds -= bouts.len();
-    for b in bouts.iter_mut().rev() {
-        if b.log.len() <= *lines { *lines -= b.log.len(); continue; }
-        *lines = 0;
-        let end = b.log.len().saturating_sub(1);
-        b.log.drain(..end);
-    }
-}
-
 impl Run {
     pub fn open(&self) -> bool { self.step.status == RECRUITING || self.step.status == RUNNING }
 
@@ -532,10 +519,29 @@ impl State {
                 self.runs.remove(i);
             }
         }
-        let (mut rounds, mut lines) = (ROUNDS, LINES);
-        for r in self.runs.iter_mut().rev() {
-            keep(&mut r.bouts, &mut rounds, &mut lines);
-            for t in r.tries.iter_mut().rev() { keep(&mut t.bouts, &mut rounds, &mut lines); }
+        // Stable ties keep each attempt in round order. Since times within
+        // an attempt never decrease, every retained list is a suffix.
+        let mut attempts: Vec<_> = self.runs.iter_mut().flat_map(|r| {
+            r.tries.iter_mut().map(|t| &mut t.bouts).chain(std::iter::once(&mut r.bouts))
+        }).collect();
+        let mut order = Vec::new();
+        for (i, bouts) in attempts.iter().enumerate() {
+            for (j, b) in bouts.iter().enumerate() { order.push((b.at, i, j)); }
+        }
+        order.sort_unstable();
+        let mut lines = LINES;
+        let mut keep = vec![0; attempts.len()];
+        for &(_, i, j) in order.iter().rev().take(ROUNDS) {
+            keep[i] += 1;
+            let log = &mut attempts[i][j].log;
+            if log.len() <= 1 { continue; }
+            if log.len() > lines {
+                lines = 0;
+                log.drain(..log.len() - 1);
+            } else { lines -= log.len(); }
+        }
+        for (bouts, count) in attempts.into_iter().zip(keep) {
+            bouts.drain(..bouts.len() - count);
         }
     }
 
@@ -794,6 +800,30 @@ mod tests {
         let before = (1..=64).map(|a| (a, vec![7; localsave::MAX_MEMBER_LEN])).collect();
         let size = s.encode(&g, Some(&Decision { at:s.updated, what, guild:0, carrier:1, before })).len();
         assert!(size > 10_000_000 && size <= localsave::MAX_EXPEDITION_LEN, "{} bytes", size);
+    }
+
+    #[test]
+    fn rooms_latest_round_survives_later_launches() {
+        let (group, mut s) = sample("overlap");
+        s.updated += 1;
+        let at = s.updated;
+        let mut older = s.runs[1].bouts[0].clone();
+        older.at = at - 1;
+        let mut latest = older.clone();
+        latest.at = at;
+        latest.round = 1;
+        s.runs[0].ended = at;
+        s.runs[0].tries[0].bouts = vec![latest.clone()];
+        let outcome = *older.log.last().unwrap();
+        older.log = vec![older.log[0]; 9];
+        older.log.push(outcome);
+        s.runs[1].bouts = (1..=ROUNDS as u32).map(|round| Bout { round, ..older.clone() }).collect();
+        s.runs[1].round = ROUNDS as u32;
+        s.trim();
+        assert_eq!(s.runs[1].bouts[0].round, 2);
+        assert_eq!(s.runs[1].bouts[0].log.len(), 1);
+        let (loaded, _) = State::decode(&group, &s.encode(&group, None), at).unwrap();
+        assert_eq!(loaded.runs[0].tries[0].bouts[0].log.len(), latest.log.len());
     }
 
     // Old rounds lose their moves before they go, and ended expeditions go last.
