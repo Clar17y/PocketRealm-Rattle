@@ -216,25 +216,6 @@ impl Office {
     }
 }
 
-// The comparison host migrates only the public tables and an older set of private ones.
-// A live database must be provisioned from trial/receipts.sql before startup.
-fn fixture_tables(tx: &mut Tx<'_>) -> Work<()> {
-    if std::env::var("REFERENCE_SECONDS").is_err() { return Ok(()); }
-    if tx.ask("SELECT 1 WHERE current_database()='pocketrealm_parity'
-               AND (to_regclass('rattle.season_board') IS NULL OR to_regclass('rattle.roulette_phase') IS NULL)", &[])?.is_empty() {
-        return Ok(());
-    }
-    // A snapshot promotes on the attempted CREATE. Serialize competing first writes.
-    if !tx.roots.is_empty() { tx.ask("SELECT pg_advisory_xact_lock(87163249181509::bigint)", &[])?; }
-    tx.ask("CREATE TABLE IF NOT EXISTS rattle.roulette_phase (
-        singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), round_id text NOT NULL, phase text NOT NULL)", &[])?;
-    tx.ask("CREATE TABLE IF NOT EXISTS rattle.season_board (
-        season_id text NOT NULL, category text NOT NULL, place bigint NOT NULL, player_id text NOT NULL,
-        account_id text NOT NULL, username text NOT NULL, score bigint NOT NULL,
-        PRIMARY KEY (season_id,player_id,category), UNIQUE (season_id,category,place))", &[])?;
-    Ok(())
-}
-
 impl Act for Office {
     fn players(&self) -> &[String] { &self.players }
 
@@ -285,10 +266,6 @@ impl Act for Office {
     }
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        if matches!(self.action, Action::ChangeSeason(_, Change::End | Change::Evaluate | Change::Merge(_))
-            | Action::RouletteRound | Action::RouletteBet(_)) {
-            fixture_tables(tx)?;
-        }
         match &self.action {
             Action::SeasonPage(page) => season::page(tx, page),
             Action::NewSeason(input) => self.create_season(tx, input),

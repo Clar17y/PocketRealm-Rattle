@@ -38,7 +38,6 @@ pub struct Pending {
 pub enum Field { Skills, Hp, Resources, CharacterProgression, Gold, Buffs, InventoryUsedSlots, InventoryCapacity, MaterialTotals }
 
 const PENDING_LOOT_TTL_MS: u64 = 600_000;
-const PENDING_DDL_LOCK: i64 = 73_829_104;
 
 pub const JOINED_ITEM_COLS: &str = "\
     i.id,i.template_id,i.owner_id,i.rarity,i.current_durability,i.max_durability,i.quantity,\
@@ -360,33 +359,8 @@ fn parse_pending_json(raw: &str) -> Work<Vec<Pending>> {
     Ok(out)
 }
 
-fn pending_table_exists(tx: &mut Tx<'_>) -> Work<bool> {
-    let rows = tx.ask("SELECT to_regclass('rattle.pending_loot')::text", &[])?;
-    Ok(rows.get(0).and_then(|r| rowbase::text(r, 0).ok().flatten()).is_some())
-}
-
-fn ensure_pending_table(tx: &mut Tx<'_>) -> Work<()> {
-    if pending_table_exists(tx)? {
-        return Ok(());
-    }
-    tx.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[&PENDING_DDL_LOCK])?;
-    tx.ask("CREATE SCHEMA IF NOT EXISTS rattle", &[])?;
-    tx.ask(
-        "CREATE TABLE IF NOT EXISTS rattle.pending_loot (\
-            player_id text NOT NULL, \
-            session_id text NOT NULL, \
-            items jsonb NOT NULL, \
-            expires_at bigint NOT NULL, \
-            PRIMARY KEY (player_id, session_id)\
-        )",
-        &[],
-    )?;
-    Ok(())
-}
-
 /// pendingLootService.ts:47 Aggregate stackable overflow. Return the opaque session ID.
 pub fn store_pending(tx: &mut Tx<'_>, player: &str, items: &[Pending]) -> Work<String> {
-    ensure_pending_table(tx)?;
     let aggregated = aggregate_pending(items)?;
     let payload = encode(&pending_to_json(&aggregated));
     let session_id = rowbase::pure::uuid(crypto::random::array::<16>().map_err(|_| Fault::BadRow)?);
@@ -404,9 +378,6 @@ pub fn store_pending(tx: &mut Tx<'_>, player: &str, items: &[Pending]) -> Work<S
 
 /// pendingLootService.ts:55 Read active pending loot without deleting it.
 pub fn get_pending(tx: &mut Tx<'_>, player: &str, session_id: &str) -> Work<Option<Vec<Pending>>> {
-    if !pending_table_exists(tx)? {
-        return Ok(None);
-    }
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
     let rows = tx.ask(
         "SELECT items::text FROM rattle.pending_loot \
@@ -422,9 +393,6 @@ pub fn get_pending(tx: &mut Tx<'_>, player: &str, session_id: &str) -> Work<Opti
 
 /// pendingLootService.ts:61 Atomically read and remove active pending loot for claim.
 pub fn take_pending(tx: &mut Tx<'_>, player: &str, session_id: &str) -> Work<Option<Vec<Pending>>> {
-    if !pending_table_exists(tx)? {
-        return Ok(None);
-    }
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
     let rows = tx.ask(
         "DELETE FROM rattle.pending_loot \

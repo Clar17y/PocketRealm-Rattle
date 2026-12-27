@@ -85,13 +85,11 @@ Only a new process for each suite would be exactly like the original.
 ## Health and startup
 
 Startup checks the private schema and the generated game table descriptions before listening.
-The private schema has receipts, sign-in attempts, cooldowns for the activity feed and practice fights,
-manual room fights keyed by player and site, expedition fights keyed by expedition and player,
-the last roulette phase and final standings by season, character and category.
-The bag service adds its table for pending loot when it first needs it.
-Only the reference fixture can initialize the private schema. It omits the standings foreign key
-because replay truncates public tables separately. Production and database trials keep the reference
-to seasons with cascading deletion. Liveness is independent of the database.
+The application installs absent private tables and the receipts index under one transaction and
+advisory lock, including weekly jobs and scores, seasonal ranks, pending loot, both fight sessions,
+attempts, cooldowns and the roulette phase. Existing rows survive. Existing incompatible columns or
+missing conflict keys fail the startup probes. The private tables have no references to public rows.
+The same script serves live and frozen clocks. Liveness is independent of the database.
 Readiness requires a connected worker and a recent database response. Draining takes precedence.
 The full health view stays informational.
 

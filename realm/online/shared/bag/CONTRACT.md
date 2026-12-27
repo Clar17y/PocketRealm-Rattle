@@ -14,7 +14,7 @@ All operations use the caller's transaction. The caller holds the player for wri
 - Material totals cover all owned rows. Joined reads share one column layout and decoder with the goods routes.
   Partial updates include only requested fields. Loot merges deduplicate IDs and prefer new IDs over updated IDs.
 - Overflow merges entries without bonus stats or maximum durability by template and rarity. An opaque session is
-  scoped to its owner and expires after 600 seconds. The first use creates the private table under an advisory lock.
+  scoped to its owner and expires after 600 seconds. Startup installs the private table before any claims.
   Reading leaves the session intact. Taking deletes and returns one unexpired session in the caller's transaction.
   A rollback restores it. Expired sessions are invisible. Physical removal is a maintenance concern.
 
