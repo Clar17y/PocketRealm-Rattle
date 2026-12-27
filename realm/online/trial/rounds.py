@@ -800,7 +800,8 @@ def signup_twice(program):
             UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01';
             RETURN NULL;
         END $$;
-        CREATE TRIGGER deadline AFTER INSERT ON boss_participants FOR EACH ROW EXECUTE FUNCTION rattle.deadline();
+        CREATE TRIGGER deadline AFTER INSERT OR UPDATE OF auto_sign_up ON boss_participants
+            FOR EACH ROW EXECUTE FUNCTION rattle.deadline();
         CREATE TABLE rattle.gate(id integer);
         INSERT INTO rattle.gate VALUES(1);
         CREATE FUNCTION rattle.play() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -829,10 +830,20 @@ def signup_twice(program):
             assert [body["participant"]["roundNumber"] for _, body in answers] == [1, 1, 2], answers
             assert sql("SELECT round_number,jsonb_array_length(round_summaries) FROM boss_encounters") == [["1", "1"]]
             assert turns(c) == 600, turns(c)
+            # The place in the second round is paid for. Another double click only changes its renewal.
+            sql("""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2099-01-01';
+                UPDATE boss_participants SET current_hp=500""")
+            with held("boss_encounters"):
+                orders = [s.arrive(pool, "POST", path, c, {})]
+                waits()
+                orders.append(s.arrive(pool, "POST", path, c, {}))
+            answers = [order.result()[:2] for order in orders]
+            assert [(status, body["participant"]["roundNumber"]) for status, body in answers] == [(200, 2)] * 2, answers
+            assert sql("SELECT round_number FROM boss_encounters") == [["2"]] and turns(c) == 600, turns(c)
     finally:
         sql("""DROP TRIGGER play ON boss_encounters; DROP TRIGGER deadline ON boss_participants;
             DROP FUNCTION rattle.play(), rattle.deadline(); DROP TABLE rattle.gate""")
-    print("  a double click across the deadline paid for one round, a third one meanwhile for the next one")
+    print("  a double click across the deadline paid for one round, or nothing for a paid place, a third one meanwhile for the next one")
 
 
 def signup_undone(program):
@@ -1001,7 +1012,7 @@ def batch(boss, count):
     return sql(common + setup + "SELECT root,who FROM actors ORDER BY i,n")
 
 
-def page(s, boss, pair, active=False):
+def page(s, boss, pair, active=False, played=1):
     root, who = pair
     s.tokens[who] = token(who, accountId=who)
     path = "/api/v1/" + ("boss/" if boss else "expedition/") + ("active" if active else root)
@@ -1009,7 +1020,7 @@ def page(s, boss, pair, active=False):
     status, body, elapsed = s.ask("GET", path, who, headers={"x-forwarded-for": "192.0.2." + str(int(who[:8], 16) % 250 + 1)})
     assert status == 200, (status, body)
     view = body["encounter" if boss else "expedition"]
-    assert view["id"] == root and view["roundNumber"] == 1, (root, view["id"], view["roundNumber"])
+    assert view["id"] == root and view["roundNumber"] == played, (root, view["id"], view["roundNumber"])
     return elapsed
 
 
@@ -1082,6 +1093,36 @@ def locked(program, boss):
     tick("boss" if boss else "raid")
     assert sql(f"SELECT count(*) FROM {table} WHERE round_number=1") == [["2"]]
     print(f"  {table} busy row skipped, free peer played, both complete after release")
+
+
+def kept(program):
+    """Somebody else keeps due rounds for longer than a page waits. It shows what is saved, and catches up later."""
+    for boss, table in ((True, "boss_encounters"), (False, "guild_expeditions")):
+        pair, other = batch(boss, 1)[:2]
+        with server(program, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
+            with held(table):
+                shown = [pool.submit(page, s, boss, pair, not boss, 0)]
+                # Pages of one boss wait for each other.
+                if not boss:
+                    shown.append(pool.submit(page, s, boss, other, False, 0))
+                assert all(2.9 < one.result() < 8 for one in shown), [one.result() for one in shown]
+            page(s, boss, pair, not boss)
+            if not boss:
+                continue
+            # The list closes the fight of an event that has ended.
+            state = f"""SELECT e.status,b.status FROM world_events e JOIN boss_encounters b ON b.event_id=e.id
+                WHERE b.id='{pair[0]}'"""
+            before = sql(state)
+            sql(f"""DELETE FROM rattle.cooldowns WHERE subject='events:scheduler';
+                UPDATE world_events SET expires_at=TIMESTAMP '2001-01-01'
+                WHERE id=(SELECT event_id FROM boss_encounters WHERE id='{pair[0]}')""")
+            with held(table):
+                status, body, elapsed = s.ask("GET", "/api/v1/events", pair[1])
+                assert status == 200 and "events" in body and 2.9 < elapsed < 8, (status, body, elapsed)
+                assert sql(state) == before, before
+            assert s.ask("GET", "/api/v1/events", pair[1])[0] == 200
+            assert sql(state) == [["expired", "expired"]], sql(state)
+    print("  pages of a boss, an expedition and the events answered while somebody else kept their rows, and caught up later")
 
 
 def backlog(program, boss):
@@ -1157,7 +1198,7 @@ TESTS = {
     "missing_auto": lambda p: waiting_order(p, "auto-resolve", "missing"),
     "active_order": active_order, "event_failure": event_failure, "champion": champion,
     "bad_run": lambda p: isolated(p, False), "bad_boss": lambda p: isolated(p, True),
-    "busy_run": lambda p: locked(p, False), "busy_boss": lambda p: locked(p, True),
+    "busy_run": lambda p: locked(p, False), "busy_boss": lambda p: locked(p, True), "kept": kept,
     "many_runs": lambda p: backlog(p, False), "many_bosses": lambda p: backlog(p, True),
     "history": history, "timers": timers,
     "events": events, "shop": shop, "expedition": expedition, "admin": admin, "round": round_view, "recover": recover,

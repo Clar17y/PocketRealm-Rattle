@@ -98,7 +98,7 @@ impl Source {
     /// The first connection of a program. A failure tells its host where to look, without a value of the address.
     pub fn first(&self) -> Result<Base, String> {
         let connection = Connection::connect(&self.config, &self.options).map_err(|error| match error {
-            Error::Connect(_) => "Nobody answers at its host and port.".to_string(),
+            Error::Connect(_) => "Nobody answers at its host and port, or nobody knows the name of the host.".to_string(),
             Error::Timeout => "There was no answer in time.".to_string(),
             Error::NoTls => "The database there has no encryption.".to_string(),
             Error::Tls(_) => "The encryption failed. The certificate has to fit the host and the trusted authorities.".to_string(),
@@ -115,7 +115,7 @@ impl Source {
         })?;
         self.ready(connection, self.options, None).map_err(|problem| match problem {
             Trouble::Refused(_) => "The database refuses the settings of a session.".to_string(),
-            Trouble::Lost => "The connection broke after the sign-in.".to_string(),
+            Trouble::Lost => "The connection broke after the sign-in, or there was no answer in time.".to_string(),
         })
     }
 

@@ -20,6 +20,8 @@ The unique receipt insert resolves an uncertain commit even if the roster is emp
 A `View` runs in a read-only snapshot without locks and without a receipt. If the database refuses a write there
 (SQLSTATE 25006), the snapshot ends and the same action starts again as `Write`, with the same draws and a new time.
 Such an action has to look before it writes, because the database refuses even an UPDATE that finds no row.
+If a lock or a statement then takes too long, a page that knows `as_saved` shows what is saved instead of 503 `BUSY`.
+Its try has been rolled back, and it starts again in the read-only snapshot.
 Probe errors leave the outcome unknown. A retry needs evidence that the previous attempt did not commit.
 The admission budget includes queueing, retries and receipt recovery. SQL calls reserve their socket timeout.
 After a deadlock (40P01) the worker rolls back and waits up to 20 ms before retrying, within the same

@@ -156,6 +156,9 @@ pub trait Act {
     fn locks(&self, _db: &mut Base, _as_of: u64) -> Work<Locks> { Ok(Locks::default()) }
     fn roster(&self, _db: &mut Base, _roots: &[Root]) -> Work<Vec<String>> { Ok(self.players().to_vec()) }
     fn guilds(&self, _db: &mut Base, _ids: &[String]) -> Work<Vec<String>> { Ok(Vec::new()) }
+    /// Somebody else holds for too long what a page wanted to bring up to date. True once if it can show
+    /// what is saved. From then on it only reads.
+    fn as_saved(&self) -> bool { false }
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done>;
 }
 
@@ -254,6 +257,11 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
     Ok((done, receipt, ends))
 }
 
+fn restart(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>, Ends)> {
+    base.ask(ROLLBACK, &[])?;
+    body(act, mode, base, clock, seed)
+}
+
 fn reply(error: &Trouble) -> Reply {
     match error {
         Trouble::Lost => Reply::Lost,
@@ -303,7 +311,11 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
         // The database has refused a write in a snapshot. Nothing has happened yet, so this is the same try.
         if mode == Mode::View && matches!(&result, Err(Fault::Db(Trouble::Refused(code))) if code == "25006") {
             mode = Mode::Write;
-            result = open.ask(ROLLBACK, &[]).map_err(Fault::Db).and_then(|_| body(act, mode, open, clock, seed));
+            result = restart(act, mode, open, clock, seed);
+        }
+        if matches!(&result, Err(Fault::Db(error)) if reply(error) == Reply::Slow) && act.as_saved() {
+            mode = Mode::View;
+            result = restart(act, mode, open, clock, seed);
         }
         let (step, said, saved) = match result {
             Ok((done, None, _)) => {

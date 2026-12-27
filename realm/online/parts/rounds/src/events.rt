@@ -29,9 +29,9 @@ pub fn tick(tx: &mut Tx<'_>) -> Work<Done> {
     Ok(done)
 }
 
-pub fn page(tx: &mut Tx<'_>, skip: &std::cell::Cell<bool>) -> Work<Done> {
+pub fn page(tx: &mut Tx<'_>, saved: &std::cell::Cell<bool>) -> Work<Done> {
     let mut live = Vec::new();
-    if !skip.get() {
+    if !saved.get() {
         match tick(tx) {
             Ok(done) => live = done.live,
             // Keep the normal View to Write transition. Any other failure must first roll back
@@ -40,7 +40,7 @@ pub fn page(tx: &mut Tx<'_>, skip: &std::cell::Cell<bool>) -> Work<Done> {
                 return Err(onlinebase::Trouble::Refused(code).into());
             }
             Err(_) => {
-                skip.set(true);
+                saved.set(true);
                 return Err(onlineworks::Fault::Replan);
             }
         }

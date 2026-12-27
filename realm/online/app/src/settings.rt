@@ -156,7 +156,8 @@ pub fn load(only: Option<&str>) -> Result<Config, String> {
     if !lab {
         if read("NODE_ENV", "")? != "production" { return Err("Set NODE_ENV to production.".into()); }
         number("TRUST_PROXY", "", 1, 8).map_err(|_|
-            "TRUST_PROXY needs the number of trusted proxies in a row, usually 1, at most 8. Let only the last one reach the server.")?;
+            "TRUST_PROXY needs the number of trusted proxies in a row, usually 1, at most 8. \
+             Let each of them take connections only from the one before it, and the server only from the last one.")?;
         let cors = read("CORS_ORIGINS", &read("CORS_ORIGIN", "")?)?;
         for text in cors.split(',') {
             origin(text.trim(), "CORS_ORIGINS needs HTTPS origins or local loopback origins, as a browser sends them.")?;

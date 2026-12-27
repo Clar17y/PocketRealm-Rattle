@@ -4,7 +4,8 @@ Use **one API process per world**. It runs timers, queues, limits, presence and 
 one may only overlap for the seconds of [an update](#update-move-or-return). No Redis is needed.
 Discord, payments and push are unavailable. Verification and password resets need a mail service or a private handoff.
 
-We followed every step below with Docker and PostgreSQL 16, except the build by hand and `npm ci`. **Nobody has tried
+We followed the steps below with Docker and PostgreSQL 16 on a network without internet, with a stand-in for the mail
+service. Left out were the build by hand, `npm ci`, the server without Docker and the website on Vercel. **Nobody has tried
 Render, Neon or Vercel with this server yet.** The original ran there, and what is said about them comes from their
 documentation and from the original's.
 
@@ -147,8 +148,8 @@ stops starting new transfers. Repeat the request if characters remain.
 ### How big a machine
 
 In our [measurements](../../online/reference/measurements/README.md) everybody had an open page and clicked about every five
-seconds. That pause is an assumption: with half of it a server bears little more than half as many people. A server bears
-them if 95 of 100 answers take less than half a second and at least 99.9% of the requests are answered. PostgreSQL ran beside
+seconds. That pause is an assumption. We expect that with half of it a server bears little more than half as many people. A
+server bears them if 95 of 100 answers take less than half a second and at least 99.9% of the requests are answered. PostgreSQL ran beside
 it without a limit of its own.
 
 | Server | People at the same time | Memory of the program |
@@ -227,7 +228,9 @@ the program unprivileged from `realm/online/hosting`.
    proxy give it up earlier.
    The proxy has to add the address of the client at the end of `X-Forwarded-For` or to replace the header with it. Limits
    count for this address, or for that of the proxy if there is none. IPv6 shares a /56. Direct access would allow spoofing.
-   Behind several proxies in a row each adds one address, and `TRUST_PROXY` is their number.
+   Behind several proxies in a row each adds one address, and `TRUST_PROXY` is their number. Each of them may take connections
+   **only from the one before it**. Whoever reaches a later one directly can make up an address, and the test below doesn't
+   notice that.
 3. Start the server. Publish no port. A proxy in the same Docker network reaches it as `http://realm:4000`.
 
    ```sh
@@ -241,14 +244,17 @@ the program unprivileged from `realm/online/hosting`.
    Monitor `/health/live`. Wait for `/health/ready` to return 200 before routing traffic. Then test the number of proxies:
 
    ```sh
-   for made_up in 192.0.2.1 192.0.2.2; do
-     curl -sS -D - -o /dev/null -H "X-Forwarded-For: $made_up" https://api.example.org/api/v1/turns | grep -i ratelimit-remaining
-   done
+   left() { curl -sS -D - -o /dev/null "$@" https://api.example.org/api/v1/turns | grep -i ratelimit-remaining; }
+   for i in 1 2 3 4 5 6 7 8 9 10; do left; done
+   left -H 'X-Forwarded-For: 192.0.2.1'
+   left -H 'X-Forwarded-For: 192.0.2.2'
    ```
 
-   The second number has to be lower than the first, because a made-up address doesn't count. If both are 119, `TRUST_PROXY`
-   is too high. From another network, such as a phone's, the count has to start again at 119. If it goes on, `TRUST_PROXY` is
-   too low, and all players share one limit. Do this on Render in any case: we don't know how many addresses it adds.
+   Each number has to be lower than the one before, down from 119. If one of the first ten isn't, `TRUST_PROXY` is too low: the
+   server counts for a proxy with several addresses. If only the last two are 119 again, it is too high: the server believes
+   made-up addresses. Then run it from another network, such as a phone's. The count has to start again at 119. If it goes
+   on, `TRUST_PROXY` is too low, and all players share one limit. A new minute also starts at 119, so repeat a result that
+   surprises you. Do this on Render in any case: we don't know how many addresses it adds.
 4. Set **`NEXT_PUBLIC_API_URL=https://api.example.org` before building** the original website for HTTP
    and sockets. Use the website origin for `CORS_ORIGINS`. Rebuild after URL changes.
    On Vercel use `apps/web` with monorepo access. Start the build manually because the pinned
@@ -325,13 +331,14 @@ CREATE DATABASE realm_copy OWNER realm_owner;
 ```
 
 Restore the backup into it and run the check there with the same settings but the address of the copy. It only reads. Both
-have to end with exit 0. For a private CA the check needs `-v` from above.
+have to end with exit 0. For a private CA the check needs `-v` from above. If the check prints nothing, the address in
+`/etc/realm.env` is written in another way than here. Then put `realm_copy` into `realm_copy.env` by hand.
 
 ```sh
 umask 077
 pg_restore --exit-on-error -d 'postgresql://realm_owner:OWNER_PASS@db.example.org/realm_copy?sslmode=verify-full&sslrootcert=system' realm.dump
 sed -E 's|^(DATABASE_URL=.*)/realm(\?.*)?$|\1/realm_copy\2|' /etc/realm.env > realm_copy.env
-docker run --rm --env-file realm_copy.env realm-online check
+grep -q '^DATABASE_URL=.*/realm_copy' realm_copy.env && docker run --rm --env-file realm_copy.env realm-online check
 ```
 
 This shows in each of the two databases how much it holds and how new it is:
@@ -340,8 +347,9 @@ This shows in each of the two databases how much it holds and how new it is:
 SELECT (SELECT count(*) FROM players) AS players, count(*) AS actions, max(created_at) AS newest FROM activity_logs;
 ```
 
-`DROP DATABASE realm_copy;` removes the copy again. To play on with it, run this as the administrator and
-start the server with `realm_copy.env`. Every backup lacks this right, and without it the server can't start.
+`DROP DATABASE realm_copy;` removes the copy again. Delete `realm_copy.env` too, because it has all secrets of the server.
+To play on with the copy instead, run this as the administrator and start the server with `realm_copy.env`. Every backup
+lacks this right, and without it the server can't start.
 
 ```sql
 GRANT CREATE ON DATABASE realm_copy TO realm_game;
