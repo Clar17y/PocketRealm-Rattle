@@ -90,7 +90,7 @@ pub enum Why {
     Busy,
     /// Nothing has changed, and it would fail again.
     Broken,
-    /// Nobody could find out whether it has changed something.
+    /// A commit is unresolved or only part of the action is known to have been saved.
     Unknown,
 }
 
@@ -128,6 +128,8 @@ pub trait Act {
     fn players(&self) -> &[String];
     fn shared_keys(&self) -> Vec<String> { Vec::new() }
     fn mode(&self) -> Mode;
+    /// An action with its own commits must remember pending and confirmed writes across retries.
+    fn may_have_saved(&self) -> bool { false }
     fn seed(&self) -> u32;
     fn locks(&self, _db: &mut Base, _as_of: u64) -> Work<Locks> { Ok(Locks::default()) }
     fn roster(&self, _db: &mut Base, _roots: &[Root]) -> Work<Vec<String>> { Ok(self.players().to_vec()) }
@@ -242,7 +244,11 @@ fn undo(base: &mut Option<Base>) {
 
 pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, since: Instant) -> Result<Done, Failure> {
     let end = since.checked_add(Duration::from_secs(15)).ok_or_else(|| Failure::new(Why::Busy, "late", ""))?;
-    let result = attempt(act, base, source, clock, end);
+    let mut result = attempt(act, base, source, clock, end);
+    // Even a failed reconnect can follow a commit made inside run.
+    if let Err(failure) = &mut result {
+        if act.may_have_saved() { failure.why = Why::Unknown; }
+    }
     if base.as_ref().is_some_and(|open| !open.reusable(source)) { *base = None; }
     result
 }
