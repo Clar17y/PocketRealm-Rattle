@@ -438,7 +438,10 @@ fn parse_straight_js(raw: &str) -> Option<u32> {
 }
 
 /// Parse a roulette bet type + value into the kernel representation.
-pub fn parse_roulette_bet(bet_type: &str, bet_value: &str) -> ParsedBet {
+fn parse_roulette_bet(bet_type: &str, bet_value: &str) -> ParsedBet
+    ensures tags { (result.kind ≤ 9) × (result.shape ≤ 1) }
+    ensures numbers { (result.a ≤ 37) × (result.b ≤ 37) × (result.c ≤ 37) × (result.d ≤ 37) }
+{
     match bet_type {
         "straight" => match parse_straight_js(bet_value) {
             Some(n) => ParsedBet { kind: 0, shape: 1, a: n.min(37), b: 0, c: 0, d: 0 },
@@ -524,8 +527,6 @@ pub fn roulette_color_name(n: u32) -> &'static str {
         _ => "green",
     }
 }
-
-
 
 /// A late clock still owes one draw. The five seconds of display start at settlement.
 #[total]

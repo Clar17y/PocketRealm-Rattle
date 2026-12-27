@@ -79,9 +79,9 @@ def tutorial(who, gained=0):
     """)
 
 
-def trip(one, number, turns):
+def trip(one, number, turns, **choice):
     """The number decides the dice, and the address too, because each address has 30 trips a minute."""
-    status, data, _ = one.ask("POST", "/api/v1/exploration/start", A, {"zoneId": ZONE, "turns": turns},
+    status, data, _ = one.ask("POST", "/api/v1/exploration/start", A, {"zoneId": ZONE, "turns": turns, **choice},
                               headers={"x-request-id": player(1000 + number), "x-forwarded-for": f"192.0.2.{number % 250}"})
     assert status == 200, (status, data.get("error", {}).get("code"))
     return data
@@ -247,7 +247,8 @@ def beaten():
 
 
 def found():
-    """A long trip wakes a boss or starts an event of its zone, with the rows and messages that belong to it."""
+    """A long trip wakes a boss or starts an event of its zone, with the rows and messages that belong to it.
+    Without gems in the zone every hidden cache holds the soulbound weapon of its family."""
     meadow()
     sql(f"""
         INSERT INTO zones(id,name,zone_type,travel_cost) VALUES ('lair','Lair','wild',1);
@@ -258,13 +259,24 @@ def found():
         INSERT INTO zone_mob_families(zone_id,mob_family_id,min_size,max_size) VALUES ('{ZONE}','wolves','small','small');
         INSERT INTO world_events(id,type,zone_id,title,description,effect_type,effect_value,started_at,status,created_by)
         VALUES ('ran','mob','lair','Past','Past','hp_up',0,{NOW},'expired','system');
+        INSERT INTO item_templates(id,name,item_type,stackable,max_durability) VALUES ('fang','Wolf Fang','weapon',false,40);
+        INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,soulbound,mob_family_id,turn_cost,materials,xp_reward)
+        VALUES ('tooth','weaponsmithing',1,'fang',true,'wolves',1,'[]',1);
     """)
-    seen = {}
+    seen, fangs = {}, []
     with server("./standstill", WORKERS=2) as one:
         for i in range(800):
             if i % 4 == 0:
                 put(A, 10000, last=NOW)
-            events = [e for e in trip(one, i, 2500)["events"] if e["type"] == "event_discovery"]
+            data = trip(one, i, 2500)
+            for cache in data["hiddenCaches"]:
+                fang = cache["soulboundItem"]
+                turn = cache["turnOccurred"]
+                said = [e["description"] for e in data["events"] if e["type"] == "hidden_cache" and e["turn"] == turn]
+                article = "an" if fang["rarity"] in ("uncommon", "epic") else "a"
+                assert said == [f"You found a hidden cache containing {article} {fang['rarity']} Wolf Fang! ()"] and cache["loot"] == [], said
+                fangs.append(fang["rarity"])
+            events = [e for e in data["events"] if e["type"] == "event_discovery"]
             if not events:
                 continue
             event, = events
@@ -290,7 +302,54 @@ def found():
             if len(seen) == 2:
                 break
     assert len(seen) == 2, seen
-    print("A boss and an event found on the way passed, trips", seen)
+    kept = sql(f"SELECT rarity FROM items WHERE owner_id='{A}' AND template_id='fang' AND current_durability=40 AND max_durability=40")
+    assert fangs and sorted(fangs) == sorted(r for r, in kept), (fangs, kept)
+    print("A boss, an event and", len(fangs), "caches with a soulbound weapon passed, trips", seen)
+
+
+def chosen():
+    """A chosen tier and a tracked family. Below the highest tier a trip explores nothing and finds no site of a family
+    from above, but an ambush can come from the next tier."""
+    meadow()
+    mice, spiders = player(250), player(251)
+    sql(f"""
+        UPDATE zones SET name='Forest Edge',exploration_tiers='{{"1":0,"2":10}}' WHERE id='{ZONE}';
+        INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward,exploration_tier)
+        VALUES ('mouse','Field Mouse','{ZONE}',1,1,0,0,1,1,1,1),('spinner','Web Spinner','{ZONE}',1,1,0,0,1,1,1,2);
+        INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large)
+        VALUES ('{mice}','Mice','Nest','Nest','Nest'),('{spiders}','Spiders','Web','Web','Web');
+        INSERT INTO mob_family_members(mob_family_id,mob_template_id,role)
+        VALUES ('{mice}','mouse','trash'),('{spiders}','spinner','trash');
+        INSERT INTO zone_mob_families(zone_id,mob_family_id,min_size,max_size)
+        VALUES ('{ZONE}','{mice}','small','small'),('{ZONE}','{spiders}','small','small');
+        INSERT INTO player_zone_explorations(id,player_id,zone_id,turns_explored) VALUES ('half','{A}','{ZONE}',10000);
+        INSERT INTO player_bestiary(player_id,mob_template_id,kills) VALUES ('{A}','mouse',1);
+        INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at) VALUES ('blade','{A}','melee',{NOW});
+    """)
+    paused = {"requestedTier": 2, "effectiveTier": 1,
+              "reason": "Tracking Mice uses Outskirts enemies here, so zone exploration progress is paused."}
+    choices = (({"tier": 1}, 0, None), ({"tier": 1, "trackingFamilyId": mice}, 0, None),
+               ({"tier": 2, "trackingFamilyId": mice}, 0, paused), ({"tier": 2}, 2500, None))
+    met, explored = [], 10000
+    with server("./standstill", WORKERS=2) as one:
+        for number in range(24):
+            choice, gained, reason = choices[number // 6]
+            put(A, 10000, last=NOW)
+            sql(f"UPDATE players SET current_hp=100,last_hp_regen_at={NOW} WHERE id='{A}'")
+            data = trip(one, number, 2500, **choice)
+            assert not data["aborted"] and data.get("explorationProgressPaused") == reason, data.get("explorationProgressPaused")
+            assert data["explorationProgress"]["turnsExplored"] == explored + gained
+            # The row stops at the zone's goal, the answer doesn't.
+            explored = min(20000, explored + gained)
+            assert sql(f"SELECT turns_explored FROM player_zone_explorations WHERE player_id='{A}'") == [[str(explored)]]
+            if number % 6 == 0:
+                met.append(set())
+            for event in data["events"]:
+                if event["type"] in ("ambush_victory", "encounter_site"):
+                    details = event["details"]
+                    met[-1].add(details.get("mobFamilyName") or details["mobName"].split()[-1])
+    assert met == [{"Mice", "Mouse", "Spinner"}] * 3 + [{"Mice", "Mouse", "Spinner", "Spiders"}], met
+    print("A chosen tier, a tracked family and a paused exploration passed")
 
 
 def journey():
@@ -373,7 +432,7 @@ def tax():
 
 if __name__ == "__main__":
     trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked,
-              "beaten": beaten, "found": found, "journey": journey, "tax": tax}
+              "beaten": beaten, "found": found, "chosen": chosen, "journey": journey, "tax": tax}
     if len(sys.argv) != 2 or sys.argv[1] not in trials:
         raise SystemExit("world.py " + "|".join(trials))
     trials[sys.argv[1]]()

@@ -81,6 +81,21 @@ fn merge_histograms(rows: &[&ApiLatencySnapshot]) -> [u64; 11] {
     merged
 }
 
+fn histogram_json(hist: &[u64; 11]) -> String {
+    let bounds = pure::HISTOGRAM_BOUNDS.iter().map(|b| match b {
+        Some(v) => Json::from(*v),
+        None => Json::Null,
+    }).collect();
+    let counts = hist.iter().map(|c| Json::Number(*c as f64)).collect();
+    encode(&object! { "upperBoundsMs": Json::List(bounds), "counts": Json::List(counts) })
+}
+
+fn weighted_mean(rows: &[&ApiLatencySnapshot], count: i64) -> f64 {
+    if count <= 0 { return 0.0; }
+    let total = rows.iter().map(|r| r.avg_ms * f64::from(r.request_count)).sum::<f64>();
+    round_to(total / count as f64, 2)
+}
+
 fn error_rate(request_count: i64, client_errors: i64, server_errors: i64) -> f64 {
     if request_count <= 0 { return 0.0; }
     round_to(client_errors.saturating_add(server_errors) as f64 / request_count as f64, 4)
@@ -108,9 +123,6 @@ pub fn record_latency(method: &str, route: &str, status: u16, duration_ms: u32) 
     let Some(action) = pure::classify_latency_action(method, route) else { return };
     let Ok(mut guard) = LATENCY_SAMPLES.lock() else { return };
     let map = guard.get_or_insert_with(BTreeMap::new);
-    if map.len() >= 256 && !map.contains_key(&(action.to_string(), method.to_string(), route.to_string())) {
-        return;
-    }
     let entry = map.entry((action.to_string(), method.to_string(), route.to_string())).or_default();
     entry.durations_ms.push(duration_ms.min(i32::MAX as u32));
     if status >= 500 {
@@ -136,13 +148,48 @@ struct FlushLatency {
     buckets: BTreeMap<(String, String, String), SampleBucket>,
 }
 
+// The first flush retains exact percentiles. Only histograms remain for subsequent flushes.
+fn save_samples(tx: &mut Tx<'_>, row: ApiLatencySnapshot) -> Work<()> {
+    use rows::api_latency_snapshots::*;
+    let query = format!("{} WHERE bucket_start=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'
+        AND bucket_size_seconds=60 AND action=$2::text AND method=$3::text AND route=$4::text", TABLE.select());
+    let found = tx.ask(&query, &[&row.bucket_start, &row.action, &row.method, &row.route])?;
+    let Some(previous) = found.get(0).map(ApiLatencySnapshot::read).transpose()? else {
+        row.create(tx, &[])?;
+        return Ok(());
+    };
+    let group = [&previous, &row];
+    let hist = merge_histograms(&group);
+    let mut next = previous.clone();
+    next.request_count = previous.request_count.checked_add(row.request_count).ok_or(Fault::BadRow)?;
+    next.success_count = previous.success_count.checked_add(row.success_count).ok_or(Fault::BadRow)?;
+    next.client_error_count = previous.client_error_count.checked_add(row.client_error_count).ok_or(Fault::BadRow)?;
+    next.server_error_count = previous.server_error_count.checked_add(row.server_error_count).ok_or(Fault::BadRow)?;
+    next.avg_ms = weighted_mean(&group, i64::from(next.request_count));
+    next.min_ms = previous.min_ms.min(row.min_ms);
+    next.max_ms = previous.max_ms.max(row.max_ms);
+    next.p50_ms = pure::estimate_percentile(&hist, 50) as i32;
+    next.p75_ms = pure::estimate_percentile(&hist, 75) as i32;
+    next.p90_ms = pure::estimate_percentile(&hist, 90) as i32;
+    next.p95_ms = pure::estimate_percentile(&hist, 95) as i32;
+    next.p99_ms = pure::estimate_percentile(&hist, 99) as i32;
+    next.duration_histogram = histogram_json(&hist);
+    previous.patch(tx, &next, &[REQUEST_COUNT, SUCCESS_COUNT, CLIENT_ERROR_COUNT, SERVER_ERROR_COUNT,
+        AVG_MS, MIN_MS, MAX_MS, P50_MS, P75_MS, P90_MS, P95_MS, P99_MS, DURATION_HISTOGRAM], true)
+}
+
 impl Act for FlushLatency {
     fn players(&self) -> &[String] { &[] }
     fn mode(&self) -> Mode { Mode::Write }
     fn seed(&self) -> u32 { 0 }
 
+    // A second process can flush the same minute before the first snapshot exists.
+    fn locks(&self, _db: &mut Base, _as_of: u64) -> Work<Locks> {
+        Ok(Locks { roots: vec![Root::Slot(0x4c41_5445_4e43_59)], due: false })
+    }
+
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        let bucket_start = floor_bucket(self.now as i64, 60);
+        let bucket_start = floor_bucket(i64::try_from(self.now).map_err(|_| Fault::BadRow)?, 60);
         for ((action, method, route), bucket) in &self.buckets {
             let count = bucket.success.saturating_add(bucket.client_err).saturating_add(bucket.server_err);
             if count <= 0 || bucket.durations_ms.is_empty() { continue; }
@@ -165,15 +212,6 @@ impl Act for FlushLatency {
                 let idx = rank.saturating_sub(1).min(sorted.len().saturating_sub(1));
                 i32::try_from(sorted.get(idx).copied().unwrap_or(0)).unwrap_or(0)
             };
-            let bounds_json: Vec<Json> = pure::HISTOGRAM_BOUNDS.iter().map(|b| match b {
-                Some(v) => Json::from(*v),
-                None => Json::Null,
-            }).collect();
-            let counts_json: Vec<Json> = hist.iter().map(|c| Json::Number(*c as f64)).collect();
-            let histogram = encode(&object! {
-                "upperBoundsMs": Json::List(bounds_json),
-                "counts": Json::List(counts_json),
-            });
             let row = ApiLatencySnapshot {
                 bucket_start,
                 bucket_size_seconds: 60,
@@ -192,14 +230,14 @@ impl Act for FlushLatency {
                 p90_ms: pct(90),
                 p95_ms: pct(95),
                 p99_ms: pct(99),
-                duration_histogram: histogram,
+                duration_histogram: histogram_json(&hist),
                 active_connections: 0,
                 connected_players: 0,
                 event_loop_lag_ms: 0.0,
                 memory_usage_mb: 0.0,
                 ..Default::default()
             };
-            row.create(tx, &[])?;
+            save_samples(tx, row)?;
         }
         tx.ask("DELETE FROM api_latency_snapshots WHERE bucket_start < TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'
                 - INTERVAL '30 days'", &[&bucket_start])?;
@@ -653,11 +691,6 @@ impl Office {
             let req_count: i64 = group.iter().map(|r| i64::from(r.request_count)).fold(0i64, i64::saturating_add);
             let cli_err: i64 = group.iter().map(|r| i64::from(r.client_error_count)).fold(0i64, i64::saturating_add);
             let srv_err: i64 = group.iter().map(|r| i64::from(r.server_error_count)).fold(0i64, i64::saturating_add);
-            let weighted_avg = if req_count == 0 {
-                0.0
-            } else {
-                group.iter().map(|r| r.avg_ms * f64::from(r.request_count)).sum::<f64>() / req_count as f64
-            };
             let hist = merge_histograms(group);
             let p50 = pure::estimate_percentile(&hist, 50);
             let p90 = pure::estimate_percentile(&hist, 90);
@@ -666,7 +699,7 @@ impl Office {
             summaries.push((p95, object! {
                 "action": *action,
                 "requestCount": req_count as f64,
-                "avgMs": round_to(weighted_avg, 2),
+                "avgMs": weighted_mean(group, req_count),
                 "p50Ms": p50,
                 "p90Ms": p90,
                 "p95Ms": p95,
@@ -688,11 +721,6 @@ impl Office {
             let req_count: i64 = group.iter().map(|r| i64::from(r.request_count)).fold(0i64, i64::saturating_add);
             let cli_err: i64 = group.iter().map(|r| i64::from(r.client_error_count)).fold(0i64, i64::saturating_add);
             let srv_err: i64 = group.iter().map(|r| i64::from(r.server_error_count)).fold(0i64, i64::saturating_add);
-            let weighted_avg = if req_count == 0 {
-                0.0
-            } else {
-                group.iter().map(|r| r.avg_ms * f64::from(r.request_count)).sum::<f64>() / req_count as f64
-            };
             let hist = merge_histograms(group);
             let n = group.len() as f64;
             let avg_i = |sum: f64| if n > 0.0 { round_to(sum / n, 2) } else { 0.0 };
@@ -704,7 +732,7 @@ impl Office {
                 "bucketStart": date(*bstart)?,
                 "action": *action,
                 "requestCount": req_count as f64,
-                "avgMs": round_to(weighted_avg, 2),
+                "avgMs": weighted_mean(group, req_count),
                 "p50Ms": pure::estimate_percentile(&hist, 50),
                 "p90Ms": pure::estimate_percentile(&hist, 90),
                 "p95Ms": pure::estimate_percentile(&hist, 95),

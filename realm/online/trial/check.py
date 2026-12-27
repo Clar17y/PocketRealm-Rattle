@@ -1045,12 +1045,14 @@ def session(program):
         assert polling(s, sid).startswith("40")
         assert s.ask("POST", "/api/v1/auth/refresh", body={"refreshToken": s.tokens[who]})[0] == 401
         assert s.ask("POST", "/api/v1/auth/logout", body={"refreshToken": "invalid"})[0] == 200
+        sql(f"UPDATE players SET active_title = 'support_pocketrealm_title' WHERE id = '{who}';")
         payload = {"channelType": "world", "channelId": "world", "message": " Hello "}
         polling(s, sid, "42" + json.dumps(["chat:send", payload]))
         packets = polling(s, sid)
         if "chat:message" not in packets:
             packets = polling(s, sid)
         assert 'chat:message' in packets and '"Hello"' in packets
+        assert '"title":"Champion"' in packets and '"titleTier":5' in packets and '"titleStyle":"rainbow"' in packets
         assert sql(f"SELECT message FROM chat_messages WHERE player_id = '{who}';") == [["Hello"]]
         assert s.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
         last = polling(s, sid)
@@ -1080,6 +1082,31 @@ def listen(s, sid, enough) -> str:
 
 def said(name, **value) -> str:
     return "42" + json.dumps([name, value])
+
+
+def presence(program):
+    """A friend stays online until their last authenticated device leaves."""
+    viewer = player(43)
+    with newcomer(program, "PresenceOwner") as (s, who, refresh, _):
+        sql(f"""INSERT INTO friendships (id, sender_id, receiver_id, status, created_at, accepted_at)
+                SELECT gen_random_uuid()::text, 'account-43', account_id, 'accepted', now(), now()
+                FROM players WHERE id = '{who}';""")
+        s.tokens[viewer] = token(viewer, accountId="account-43")
+
+        def check(expected):
+            status, body, _ = s.ask("GET", "/api/v1/friends", viewer)
+            assert status == 200, status
+            assert [f["isOnline"] for f in body["friends"] if f["playerId"] == who] == [expected]
+
+        check(False)
+        first = signed_in(s, who)
+        check(True)
+        second = signed_in(s, who)
+        assert polling(s, first, "41") == "ok"
+        check(True)
+        assert s.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
+        listen(s, second, lambda packets: "session:revoked" in packets)
+        check(False)
 
 
 def crowd(program):
@@ -1273,7 +1300,7 @@ def lockout(program):
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
          empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session,
-         crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes)
+         presence, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes)
 
 
 def main() -> None:
