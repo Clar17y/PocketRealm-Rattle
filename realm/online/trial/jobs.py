@@ -1,5 +1,7 @@
 """Run the production timer against a disposable database, without advancing the server clock."""
 import sys
+import tempfile
+import time
 
 import check
 import rounds
@@ -59,9 +61,23 @@ def weekly(program):
     print("ok weekly sibling after failure, resume on restart, one crown and one announcement", flush=True)
 
 
+def failed_round(program):
+    rounds.before_step("conquest", "clear-room-1")
+    sql("UPDATE guild_expeditions SET theme_id='unrecognized',next_round_at=TIMESTAMP '2001-01-01'")
+    with tempfile.TemporaryFile("w+") as log:
+        with server(program, log=log, ONLINE_TRIAL=0):
+            time.sleep(1.2)
+        log.seek(0)
+        lines = [line for line in log if " background expedition 500 " in line]
+    assert lines and all(line.endswith(" 500 NO_THEMES - -\n") for line in lines), lines
+    assert len(set(lines)) == len(lines), lines
+    assert sql("SELECT round_number FROM guild_expeditions") == [["0"]]
+    print("ok failed expedition logged without advancing the room", flush=True)
+
+
 if __name__ == "__main__":
     program, *selected = sys.argv[1:]
-    for test in (weekly, retention, check.cleanup, check.periodic, check.latency, rounds.periodic):
+    for test in (weekly, retention, check.cleanup, check.periodic, check.latency, rounds.periodic, failed_round):
         if not selected or test.__name__ in selected:
             if test is check.periodic:
                 sql("DELETE FROM rattle.cooldowns WHERE subject='events:scheduler'")

@@ -76,7 +76,10 @@ impl Sweep {
         let (pending, trace) = (self.pending.clone(), Trace::background("-", name));
         let own = trace.clone();
         if board.put(Box::new(job), move |result| match result {
-            Ok(done) => { if done.status == 200 { pending.store(true, Ordering::SeqCst); } }
+            Ok(done) => {
+                own.answered(done.status, &done.body, None);
+                if done.status == 200 || done.status >= 500 { pending.store(true, Ordering::SeqCst); }
+            }
             Err(failure) => { own.failed(&failure); pending.store(true, Ordering::SeqCst); }
         }).is_err() {
             trace.crowded();
@@ -146,6 +149,7 @@ impl Week {
         if board.put(job, move |result| {
             match result {
                 Ok(done) => {
+                    own.answered(done.status, &done.body, None);
                     if plan { self.pieces.extend(onlineawards::weekly_pieces(&done)); }
                     messages::send(&self.publish, &self.bell, done.live);
                 }
@@ -186,7 +190,10 @@ pub fn periodic(board: &Arc<Board>, publish: &Publish, bell: &Bell, slot: Slot, 
 pub fn submit(board: &Board, publish: &Publish, bell: &Bell, trace: Trace, job: Job) {
     let (publish, bell, own) = (publish.clone(), bell.clone(), trace.clone());
     if board.put(job, move |result| match result {
-        Ok(done) => messages::send(&publish, &bell, done.live),
+        Ok(done) => {
+            own.answered(done.status, &done.body, None);
+            messages::send(&publish, &bell, done.live);
+        }
         Err(failure) => own.failed(&failure),
     }).is_err() { trace.crowded(); }
 }
