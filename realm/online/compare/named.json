@@ -9,7 +9,7 @@
       {"path":"/responses/0/json/stateUpdates/materialTotals/49b2bb4e-0000-4000-8000-0000000000a2","expected":1,"actual":{"$absent":true}},
       {"path":"/responses/1/status","expected":409,"actual":200},
       {"path":"/responses/1/json/error","expected":{"sha256":"dda8d1755a85bbd8ec17f337e96f3d9965f9e1dd05a96472547debe495be71f2"},"actual":{"$absent":true}},
-      {"path":"/responses/1/json/logId","expected":{"$absent":true},"actual":"b98f6c75-9f90-45ab-84c1-58c832856342"},
+      {"path":"/responses/1/json/logId","expected":{"$absent":true},"actual":{"sha256":"673ac633c73e2346b51b5051cbf8b3883262461ff301bc7857f4fb665eecda38"}},
       {"path":"/responses/1/json/turns","expected":{"$absent":true},"actual":{"sha256":"610bfa0ec8d52361df422b941f7767e4166859d4a93d8aef518906d45706425f"}},
       {"path":"/responses/1/json/node","expected":{"$absent":true},"actual":{"sha256":"4ecea494bc62a80e738c0322fa5e5816eb2cd46aa3849c10211ca9bf2ffecbd1"}},
       {"path":"/responses/1/json/results","expected":{"$absent":true},"actual":{"sha256":"ae71113f379d17c6651c6c54a86467961fa14ac6d8836211cb5900c2acec15b2"}},
@@ -27,7 +27,7 @@
       {"path":"/rows/10/after/current_hp","table":"players","primaryKey":{"id":"57a944dd-b8c3-40b2-9dae-e56a8d979ba9"},"expected":100,"actual":104},
       {"path":"/rows/10/after/character_xp","table":"players","primaryKey":{"id":"57a944dd-b8c3-40b2-9dae-e56a8d979ba9"},"expected":40001,"actual":40002},
       {"path":"/rows/11/after/current_turns","table":"turn_banks","primaryKey":{"player_id":"57a944dd-b8c3-40b2-9dae-e56a8d979ba9"},"expected":9920,"actual":9890},
-      {"path":"/rows/12","expected":{"$absent":true},"insert":"activity_logs","actual":{"sha256":"ae341ba20480c9842043036942cf56fe48061e849f0e8773b754e83456423923"}}
+      {"path":"/rows/12","expected":{"$absent":true},"insert":"activity_logs","actual":{"sha256":"453a24b594ab53617f287c2d01624ba70fdb589b9150cc6de04dd91624311663"}}
     ]
   },
   {
@@ -61,6 +61,112 @@
       {"path":"/responses/1/json/stateUpdates","expected":{"$absent":true},"actual":{"sha256":"a065eae36ea89435efb93a6508e49ff6d653d9b4cc143531d1a06f2fc4902f2a"}},
       {"path":"/rows/0/after","table":"items","primaryKey":{"id":"9c86dcee-d671-4d51-9dd9-d5410016130d"},"expected":{"sha256":"43030bcc7e8139e72fa991f59ceb178b9841f19e7a34a086734e04d6614a42de"},"actual":null},
       {"path":"/rows/1/after/current_hp","table":"players","primaryKey":{"id":"57a944dd-b8c3-40b2-9dae-e56a8d979ba9"},"expected":100,"actual":104}
+    ]
+  },
+  {
+    "suite": "casino",
+    "step": "race-roulette-bets",
+    "reason": "The first bet's achievement reaches A before the second bet. Stakes and balances match.",
+    "reference": "parts/office/CONTRACT.md, simultaneous casino bets",
+    "fields": [
+      {"path":"/messages/a/1/0","expected":"casino:bet","actual":"achievement_unlocked"},
+      {"path":"/messages/a/1/1/playerName","expected":"BirchLeaf","actual":{"$absent":true}},
+      {"path":"/messages/a/1/1/betType","expected":"black","actual":{"$absent":true}},
+      {"path":"/messages/a/1/1/betValue","expected":"black","actual":{"$absent":true}},
+      {"path":"/messages/a/1/1/amount","expected":100,"actual":{"$absent":true}},
+      {"path":"/messages/a/1/1/id","expected":{"$absent":true},"actual":"casino_first_bet"},
+      {"path":"/messages/a/1/1/title","expected":{"$absent":true},"actual":"Feeling Lucky"},
+      {"path":"/messages/a/1/1/category","expected":{"$absent":true},"actual":"casino"},
+      {"path":"/messages/a/2/0","expected":"achievement_unlocked","actual":"casino:bet"},
+      {"path":"/messages/a/2/1/id","expected":"casino_first_bet","actual":{"$absent":true}},
+      {"path":"/messages/a/2/1/title","expected":"Feeling Lucky","actual":{"$absent":true}},
+      {"path":"/messages/a/2/1/category","expected":"casino","actual":{"$absent":true}},
+      {"path":"/messages/a/2/1/playerName","expected":{"$absent":true},"actual":"BirchLeaf"},
+      {"path":"/messages/a/2/1/betType","expected":{"$absent":true},"actual":"black"},
+      {"path":"/messages/a/2/1/betValue","expected":{"$absent":true},"actual":"black"},
+      {"path":"/messages/a/2/1/amount","expected":{"$absent":true},"actual":100}
+    ]
+  },
+  {
+    "suite": "closed",
+    "step": "bad-loot",
+    "reason": "The malformed Redis session has no corresponding stored loot.",
+    "reference": "parts/goods/CONTRACT.md, bad-loot",
+    "fields": [
+      {"path":"/responses/0/status","expected":500,"actual":404},
+      {"path":"/responses/0/json/error/message","expected":"Failed to parse pending loot data","actual":"Pending loot expired or already claimed"},
+      {"path":"/responses/0/json/error/code","expected":"LOOT_PARSE_ERROR","actual":"LOOT_EXPIRED"}
+    ]
+  },
+  {
+    "suite": "closed",
+    "step": "bad-loot-restored",
+    "reason": "The repeated claim still sees no session.",
+    "reference": "parts/goods/CONTRACT.md, bad-loot",
+    "fields": [
+      {"path":"/responses/0/status","expected":500,"actual":404},
+      {"path":"/responses/0/json/error/message","expected":"Failed to parse pending loot data","actual":"Pending loot expired or already claimed"},
+      {"path":"/responses/0/json/error/code","expected":"LOOT_PARSE_ERROR","actual":"LOOT_EXPIRED"}
+    ]
+  },
+  {
+    "suite": "closed",
+    "step": "bet-busy",
+    "reason": "The late bet sees betting closed after settlement.",
+    "reference": "parts/office/CONTRACT.md, closed",
+    "fields": [
+      {"path":"/responses/0/status","expected":409,"actual":400},
+      {"path":"/responses/0/json/error/message","expected":"Round resolution in progress, retry later","actual":"Betting window closed"},
+      {"path":"/responses/0/json/error/code","expected":"LOCK_CONTENTION","actual":"BETTING_CLOSED"}
+    ]
+  },
+  {
+    "suite": "closed",
+    "step": "resolution-busy",
+    "reason": "No Redis resolver lock blocks settlement. First request spins 28 and sends the result.",
+    "reference": "parts/office/CONTRACT.md, closed",
+    "fields": [
+      {"path":"/responses/0/status","expected":409,"actual":200},
+      {"path":"/responses/0/json/error","expected":{"sha256":"e9b67609cb849228c098cf13c02f51751cbd579887c322e009a00ff409d2fc46"},"actual":{"$absent":true}},
+      {"path":"/responses/0/json/roundId","expected":{"$absent":true},"actual":"e5009eda-058d-432e-bc67-76e97c60797b"},
+      {"path":"/responses/0/json/phase","expected":{"$absent":true},"actual":"result"},
+      {"path":"/responses/0/json/result","expected":{"$absent":true},"actual":28},
+      {"path":"/responses/0/json/startedAt","expected":{"$absent":true},"actual":"2026-06-17T11:59:00.000Z"},
+      {"path":"/responses/0/json/timeRemainingMs","expected":{"$absent":true},"actual":0},
+      {"path":"/responses/0/json/bets","expected":{"$absent":true},"actual":{"sha256":"ef2aa1a40b81586d9ed6b3a36ed0f78f9da8c12a42b266c913eef03a1dc23cb9"}},
+      {"path":"/messages/a","expected":{"$absent":true},"actual":{"sha256":"44dcc107f2f33330855c632fcd3b82d8b7601478eaeed5dc33e1f16440b93631"}},
+      {"path":"/rows/0","expected":{"$absent":true},"update":"roulette_bets","actual":{"sha256":"83710d5f85f7a1bc530686a201ab335f603e30354ba4ef8beb6126536ae00206"}},
+      {"path":"/rows/1","expected":{"$absent":true},"update":"roulette_rounds","actual":{"sha256":"541e4cd070761caa9ad70718113e7764463e8201574d7bb344e6cc9f03057d23"}}
+    ]
+  },
+  {
+    "suite": "closed",
+    "step": "results",
+    "reason": "The history retains spin 28.",
+    "reference": "parts/office/CONTRACT.md, closed",
+    "fields": [
+      {"path":"/responses/0/json/history/0/result","expected":33,"actual":28}
+    ]
+  },
+  {
+    "suite": "closed",
+    "step": "settle",
+    "reason": "Spin 28 already paid, skipping the later spin of 33, its payouts and event.",
+    "reference": "parts/office/CONTRACT.md, closed",
+    "fields": [
+      {"path":"/responses/0/json/result","expected":33,"actual":28},
+      {"path":"/messages/a","expected":{"sha256":"49d88fc17281342bb8a325b477370853fd1e830b33b98087f0fc13af1ef9f63b"},"actual":{"$absent":true}},
+      {"path":"/rows/0","table":"roulette_bets","primaryKey":{"id":"58e327f6-a9a7-49dc-a0b7-88540f33d429"},"expected":{"sha256":"83710d5f85f7a1bc530686a201ab335f603e30354ba4ef8beb6126536ae00206"},"actual":{"$absent":true}},
+      {"path":"/rows/1","table":"roulette_rounds","primaryKey":{"id":"e5009eda-058d-432e-bc67-76e97c60797b"},"expected":{"sha256":"39974f5a1b2174098a1f3331750beb93a79b0536e46078956890489e91784fa1"},"actual":{"$absent":true}}
+    ]
+  },
+  {
+    "suite": "closed",
+    "step": "show-result",
+    "reason": "The display retains spin 28.",
+    "reference": "parts/office/CONTRACT.md, closed",
+    "fields": [
+      {"path":"/responses/0/json/result","expected":33,"actual":28}
     ]
   },
   {
@@ -131,6 +237,27 @@
       {"path":"/responses/1/json/tax","expected":null,"actual":{"$absent":true}},
       {"path":"/responses/1/json/stateUpdates","expected":{"sha256":"6ae1d335bcefd0585a2dc3960cfcdd5fe2193a5ac0981be4bea5f9d2b5704bd4"},"actual":{"$absent":true}},
       {"path":"/responses/1/json/error","expected":{"$absent":true},"actual":{"sha256":"b639a963267d99478b57a15da8a43c923835f7350969c2b470fe75039c099715"}}
+    ]
+  },
+  {
+    "suite": "friends",
+    "step": "friends-block-c-blocks-a",
+    "reason": "Blocking removes the single pending request, leaving no reverse row to delete.",
+    "reference": "parts/people/CONTRACT.md, friends-request-mutual-race",
+    "fields": [
+      {"path":"/rows/0","table":"friendships","primaryKey":{"id":"ef1f7d9e-a9da-433a-a90b-ac75eee5db33"},"expected":{"sha256":"7bdfaf75d5becf5d67c0ef63776c1b14800d94f24c38248eedac15e67afc20b7"},"actual":{"$absent":true}}
+    ]
+  },
+  {
+    "suite": "friends",
+    "step": "friends-request-mutual-race",
+    "reason": "Only one direction is pending. The second sender sees ALREADY_PENDING.",
+    "reference": "parts/people/CONTRACT.md, friends-request-mutual-race",
+    "fields": [
+      {"path":"/responses/1/status","expected":200,"actual":400},
+      {"path":"/responses/1/json/friendshipId","expected":"ef1f7d9e-a9da-433a-a90b-ac75eee5db33","actual":{"$absent":true}},
+      {"path":"/responses/1/json/error","expected":{"$absent":true},"actual":{"sha256":"3dd9509054b6940726a2b1d6b725c21fbfe999dbe9a5c0acd091d1897645a928"}},
+      {"path":"/rows/1","table":"friendships","primaryKey":{"id":"ef1f7d9e-a9da-433a-a90b-ac75eee5db33"},"expected":{"sha256":"68b441a56bf1a2cd3d8bd1bc810bde65610bd929676cd25b7f34e2fe84981e6c"},"actual":{"$absent":true}}
     ]
   },
   {
@@ -221,6 +348,117 @@
     ]
   },
   {
+    "suite": "interruptions",
+    "step": "cannot-read-round",
+    "reason": "The database session advances one round despite the Redis fault.",
+    "reference": "parts/battle/CONTRACT.md, interruptions",
+    "fields": [
+      {"path":"/responses/0/status","expected":503,"actual":200},
+      {"path":"/responses/0/json/error","expected":{"sha256":"90479d730e86bf22ccafbb8b8433e26fb7a488714b025d9aac921c107aefa32e"},"actual":{"$absent":true}},
+      {"path":"/responses/0/json/roundNumber","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/playerState","expected":{"$absent":true},"actual":{"sha256":"37682a835433d7453181a7231b861885d72075c218224076bcce2c9c7864c3e6"}},
+      {"path":"/responses/0/json/roundLog","expected":{"$absent":true},"actual":{"sha256":"cf91392be65e3cf5dbd7d4d264c488da019b825c92124e897cd4be6fa1886e04"}},
+      {"path":"/responses/0/json/mobStates","expected":{"$absent":true},"actual":{"sha256":"063cf8fda39abdf8a02a60f2dc697c1b205c36837667af51f975932c170e2d27"}},
+      {"path":"/responses/0/json/outcome","expected":{"$absent":true},"actual":"ongoing"},
+      {"path":"/responses/0/json/roomCleared","expected":{"$absent":true},"actual":false},
+      {"path":"/responses/0/json/siteCleared","expected":{"$absent":true},"actual":false},
+      {"path":"/responses/0/json/defeated","expected":{"$absent":true},"actual":false},
+      {"path":"/responses/0/json/fleeResult","expected":{"$absent":true},"actual":null},
+      {"path":"/responses/0/json/respawnedTo","expected":{"$absent":true},"actual":null}
+    ]
+  },
+  {
+    "suite": "interruptions",
+    "step": "cannot-read-start",
+    "reason": "Invalid Redis data cannot block starting a database session and allocating skills.",
+    "reference": "parts/battle/CONTRACT.md, interruptions",
+    "fields": [
+      {"path":"/responses/0/status","expected":503,"actual":200},
+      {"path":"/responses/0/json/error","expected":{"sha256":"56afc8efa49641504b423579cb2b8ef35476b35446369cdd45e562b6f157d69e"},"actual":{"$absent":true}},
+      {"path":"/responses/0/json/currentRoom","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/totalRooms","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/mobs","expected":{"$absent":true},"actual":{"sha256":"92511c29d8095af97047fe6e24c6f94b2612f2daf005ab3356e4dabbb19d00d8"}},
+      {"path":"/responses/0/json/playerState","expected":{"$absent":true},"actual":{"sha256":"969ace0e7c6950d03afa108b11f788637dd91f56ef5ab8cbdc592852d8f79066"}},
+      {"path":"/responses/0/json/roundNumber","expected":{"$absent":true},"actual":0},
+      {"path":"/responses/0/json/roundLogs","expected":{"$absent":true},"actual":{"sha256":"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"}},
+      {"path":"/rows/1","expected":{"$absent":true},"insert":"skill_point_allocations","actual":{"sha256":"811c0f98e53df60bae481c0a1cdd1dbf344a7a5266acf83dd942d9e8a2cf52a9"}}
+    ]
+  },
+  {
+    "suite": "interruptions",
+    "step": "resumed",
+    "reason": "The saved first round resumes with its damage, resources and log. Skills already exist.",
+    "reference": "parts/battle/CONTRACT.md, interruptions",
+    "fields": [
+      {"path":"/responses/0/json/mobs/0/hp","expected":8,"actual":3},
+      {"path":"/responses/0/json/playerState/hp","expected":100,"actual":98},
+      {"path":"/responses/0/json/playerState/stamina","expected":100,"actual":102.6},
+      {"path":"/responses/0/json/playerState/mana","expected":50,"actual":58},
+      {"path":"/responses/0/json/roundNumber","expected":0,"actual":1},
+      {"path":"/responses/0/json/roundLogs/0","expected":{"$absent":true},"actual":{"sha256":"cf91392be65e3cf5dbd7d4d264c488da019b825c92124e897cd4be6fa1886e04"}},
+      {"path":"/rows/0","table":"skill_point_allocations","primaryKey":{"id":"913b3a92-cfee-4276-be18-217ad811b6ce"},"expected":{"sha256":"5a52c2dd28df30b3568c12d96af7f7e301c53b969f4830b934d0facd5d1b3613"},"actual":{"$absent":true}}
+    ]
+  },
+  {
+    "suite": "pvp",
+    "step": "challenge-revenge-b-vs-a",
+    "reason": "A saved victory returns 200.",
+    "reference": "parts/people/CONTRACT.md, race-challenge-c and revenge",
+    "fields": [
+      {"path":"/responses/0/status","expected":500,"actual":200},
+      {"path":"/responses/0/json/error","expected":{"sha256":"86f7de7b8b9af4bbc8643788792af487adad5b0ba2461a8d752ad67f7a27d8c4"},"actual":{"$absent":true}},
+      {"path":"/responses/0/json/matchId","expected":{"$absent":true},"actual":"13eb39d0-8d8e-459f-a016-ff4e23c6f7d0"},
+      {"path":"/responses/0/json/attackerId","expected":{"$absent":true},"actual":"b24582f5-3843-4232-a450-93ff4310ced0"},
+      {"path":"/responses/0/json/defenderId","expected":{"$absent":true},"actual":"57a944dd-b8c3-40b2-9dae-e56a8d979ba9"},
+      {"path":"/responses/0/json/attackerName","expected":{"$absent":true},"actual":"BirchLeaf"},
+      {"path":"/responses/0/json/defenderName","expected":{"$absent":true},"actual":"AmberOak"},
+      {"path":"/responses/0/json/winnerId","expected":{"$absent":true},"actual":"b24582f5-3843-4232-a450-93ff4310ced0"},
+      {"path":"/responses/0/json/isDraw","expected":{"$absent":true},"actual":false},
+      {"path":"/responses/0/json/isRevenge","expected":{"$absent":true},"actual":true},
+      {"path":"/responses/0/json/turnsSpent","expected":{"$absent":true},"actual":250},
+      {"path":"/responses/0/json/attackerRating","expected":{"$absent":true},"actual":1016},
+      {"path":"/responses/0/json/defenderRating","expected":{"$absent":true},"actual":984},
+      {"path":"/responses/0/json/attackerRatingChange","expected":{"$absent":true},"actual":15},
+      {"path":"/responses/0/json/defenderRatingChange","expected":{"$absent":true},"actual":-15},
+      {"path":"/responses/0/json/attackerStyle","expected":{"$absent":true},"actual":"melee"},
+      {"path":"/responses/0/json/defenderStyle","expected":{"$absent":true},"actual":"melee"},
+      {"path":"/responses/0/json/combat","expected":{"$absent":true},"actual":{"sha256":"3a39685e18e4557cb858d6bc378d440b30af6abe65b930e745d3cb743b22a874"}},
+      {"path":"/responses/0/json/attackerStartHp","expected":{"$absent":true},"actual":100},
+      {"path":"/responses/0/json/attackerStartStamina","expected":{"$absent":true},"actual":100},
+      {"path":"/responses/0/json/attackerStartMana","expected":{"$absent":true},"actual":50},
+      {"path":"/responses/0/json/attackerKnockedOut","expected":{"$absent":true},"actual":false},
+      {"path":"/responses/0/json/fleeOutcome","expected":{"$absent":true},"actual":null},
+      {"path":"/responses/0/json/durability","expected":{"$absent":true},"actual":{"sha256":"b3c512976e1eb360fd0ee4843019b074713dc3223f47c7b0ce88e23f397f9a47"}},
+      {"path":"/responses/0/json/stateUpdates","expected":{"$absent":true},"actual":{"sha256":"887fbc7fdb4d7cc081850cbf0a55aae9c60d6caffeeb398d3f59bedaee9b2e26"}}
+    ]
+  },
+  {
+    "suite": "pvp",
+    "step": "notif-read-all-c",
+    "reason": "Both images of the acknowledged match retain the updated starting rating.",
+    "reference": "parts/people/CONTRACT.md, race-challenge-c and revenge",
+    "fields": [
+      {"path":"/rows/0/before/defender_rating","table":"pvp_matches","primaryKey":{"id":"468d544c-e9d8-428b-ae49-c21917c6050c"},"expected":1000,"actual":1015},
+      {"path":"/rows/0/after/defender_rating","table":"pvp_matches","primaryKey":{"id":"468d544c-e9d8-428b-ae49-c21917c6050c"},"expected":1000,"actual":1015}
+    ]
+  },
+  {
+    "suite": "pvp",
+    "step": "race-challenge-c",
+    "reason": "The second match sees rating 1015. Both wins count. Three former zone members miss the Gladiator message.",
+    "reference": "parts/people/CONTRACT.md, race-challenge-c and revenge",
+    "fields": [
+      {"path":"/responses/1/json/defenderRating","expected":1000,"actual":1015},
+      {"path":"/messages/b","expected":{"sha256":"a8aac5612cf7eb9a9c6c17d109b2f74904a8068c86f35ae6496a1d3983dcca83"},"actual":{"$absent":true}},
+      {"path":"/messages/a","expected":{"sha256":"a8aac5612cf7eb9a9c6c17d109b2f74904a8068c86f35ae6496a1d3983dcca83"},"actual":{"$absent":true}},
+      {"path":"/messages/d","expected":{"sha256":"a8aac5612cf7eb9a9c6c17d109b2f74904a8068c86f35ae6496a1d3983dcca83"},"actual":{"$absent":true}},
+      {"path":"/rows/11/after/defender_rating","table":"pvp_matches","primaryKey":{"id":"468d544c-e9d8-428b-ae49-c21917c6050c"},"expected":1000,"actual":1015},
+      {"path":"/rows/13/after/rating","table":"pvp_ratings","primaryKey":{"id":"5b703873-2ad1-4250-86b4-ada4ea36a9da"},"expected":1015,"actual":1032},
+      {"path":"/rows/13/after/best_rating","table":"pvp_ratings","primaryKey":{"id":"5b703873-2ad1-4250-86b4-ada4ea36a9da"},"expected":1015,"actual":1032},
+      {"path":"/rows/13/after/best_win_streak","table":"pvp_ratings","primaryKey":{"id":"5b703873-2ad1-4250-86b4-ada4ea36a9da"},"expected":1,"actual":2}
+    ]
+  },
+  {
     "suite": "questing",
     "step": "explore-for-loot-2",
     "reason": "Unordered item scans bind the same grants in different positions.",
@@ -272,6 +510,31 @@
       {"path":"/rows/5/after/quantity","table":"items","primaryKey":{"id":"227c10db-a2d6-4695-a2a7-6434a5357bdb"},"expected":3,"actual":1},
       {"path":"/rows/6/after/template_id","table":"items","primaryKey":{"id":"e1758908-e283-42ac-a35c-6880af0af326"},"expected":"49b2bb4e-0000-4000-8000-00000000006d","actual":"49b2bb4e-0000-4000-8000-00000000006c"},
       {"path":"/rows/6/after/quantity","table":"items","primaryKey":{"id":"e1758908-e283-42ac-a35c-6880af0af326"},"expected":1,"actual":3}
+    ]
+  },
+  {
+    "suite": "rechecks",
+    "step": "abandon-in-progress",
+    "reason": "Resolution holds the actor through settlement. Abandonment cannot interrupt the second read.",
+    "reference": "parts/battle/CONTRACT.md, abandon-in-progress",
+    "fields": [
+      {"path":"/responses/0/status","expected":409,"actual":200},
+      {"path":"/responses/0/json/error","expected":{"sha256":"ca25f7580434e430e307e3e44fc4e531c1cab9a6e18b90681184ade3e85ad4a1"},"actual":{"$absent":true}},
+      {"path":"/responses/0/json/rounds","expected":{"$absent":true},"actual":{"sha256":"455cf3aecfb4d15bc8efef99a1434a867eaaff46c6d533702db2acfb0e2dcb66"}},
+      {"path":"/responses/0/json/initialMobs","expected":{"$absent":true},"actual":{"sha256":"7f43d0153f0a6b1095ac580fca6fee7ab21e5cc8f99215731e4722845ff2f214"}},
+      {"path":"/responses/0/json/chestReward","expected":{"$absent":true},"actual":{"sha256":"f83cd7082ef58df30dafaca7668032e5643f1f20f045bc3ebc473747bad6fb5d"}},
+      {"path":"/responses/0/json/skillXpGrants","expected":{"$absent":true},"actual":{"sha256":"32761ead95a434184d3a631798b98f220f6179a579e92030770fb5c2e9308d2c"}},
+      {"path":"/responses/0/json/stateUpdates","expected":{"$absent":true},"actual":{"sha256":"1849d5d1b1a32012a14558d79dbc3ab13c28a1ca983cf0427ec41ecd30aeb6c5"}},
+      {"path":"/responses/0/json/fleeResult","expected":{"$absent":true},"actual":null},
+      {"path":"/responses/0/json/respawnedTo","expected":{"$absent":true},"actual":null},
+      {"path":"/responses/0/json/outcome","expected":{"$absent":true},"actual":"site_cleared"},
+      {"path":"/responses/1/json/abandoned","expected":1,"actual":0},
+      {"path":"/rows/2","expected":{"$absent":true},"insert":"activity_logs","actual":{"sha256":"465e152c5a57caef41b81d7f071ff1da6e8a49b6a257a398ad830769242adf36"}},
+      {"path":"/rows/3","expected":{"$absent":true},"update":"items","actual":{"sha256":"bde929e068c55c63d4817c305bacbf23f58a3fb926d9c357956a1b0f5798981a"}},
+      {"path":"/rows/4","expected":{"$absent":true},"insert":"items","actual":{"sha256":"5517c44effac782a90c23d7310d686d60b0d1f46b6e6e95c9e022ebcc234eb01"}},
+      {"path":"/rows/5","expected":{"$absent":true},"update":"player_skills","actual":{"sha256":"c5730bab7071f0c1b19dfdc5be4d36da18ce7283e2961ef07ae82b60624a8e2b"}},
+      {"path":"/rows/6","expected":{"$absent":true},"update":"players","actual":{"sha256":"5e4b0ec9db7a6c6a5075df9864c788e3ef15275d58b3bfabf906bcd3899ce54c"}},
+      {"path":"/rows/7","expected":{"$absent":true},"update":"turn_banks","actual":{"sha256":"81493b511ca093736dc22193ec89961375ddb7bb98e4ded974b1d2ee36e4a9b1"}}
     ]
   },
   {
@@ -380,7 +643,112 @@
       {"path":"/responses/1/json/stateUpdates","expected":{"$absent":true},"actual":{"sha256":"d9f2f7a78e38ad32e43b74799b89a20f6862ac40d6095eef297a2382a1cb399f"}},
       {"path":"/rows/1/after/current_hp","table":"players","primaryKey":{"id":"b24582f5-3843-4232-a450-93ff4310ced0"},"expected":30,"actual":50},
       {"path":"/rows/2/after/current_turns","table":"turn_banks","primaryKey":{"player_id":"b24582f5-3843-4232-a450-93ff4310ced0"},"expected":9990,"actual":9980},
-      {"path":"/rows/3","expected":{"$absent":true},"insert":"activity_logs","actual":{"sha256":"402de1ea799de3f81c696af6b3224ed40581a44605c83efb729c0842c8935b2c"}}
+      {"path":"/rows/3","expected":{"$absent":true},"insert":"activity_logs","actual":{"sha256":"f05fc09222a364475152e6bdd75666688d0e33bb3f2aef2fa8e885f86bfdfcb7"}}
+    ]
+  },
+  {
+    "suite": "rooms",
+    "step": "concurrent-check",
+    "reason": "The check sees one more XP and no active site after settlement.",
+    "reference": "parts/battle/CONTRACT.md, concurrent-round-3",
+    "fields": [
+      {"path":"/responses/0/json/player/characterXp","expected":40000,"actual":40001},
+      {"path":"/responses/0/json/player/activeEncounterSiteId","expected":"d80874b8-2dd2-48b9-b4fa-c2ad20a41638","actual":null}
+    ]
+  },
+  {
+    "suite": "rooms",
+    "step": "concurrent-round-3",
+    "reason": "Holding the bank lets the third round settle and grant loot.",
+    "reference": "parts/battle/CONTRACT.md, concurrent-round-3",
+    "fields": [
+      {"path":"/responses/0/status","expected":409,"actual":200},
+      {"path":"/responses/0/json/error","expected":{"sha256":"c928e8ce2e554a0e82fc41ac6bfe3de5572866660ce751d30397bc6260ff1dbf"},"actual":{"$absent":true}},
+      {"path":"/responses/0/json/roundNumber","expected":{"$absent":true},"actual":3},
+      {"path":"/responses/0/json/playerState","expected":{"$absent":true},"actual":{"sha256":"a515518efc00aece1694bdb0f06cec3cbf923d3d426990b6df3cf81c68a3976c"}},
+      {"path":"/responses/0/json/roundLog","expected":{"$absent":true},"actual":{"sha256":"fa65fad1c35a7dd7819b9a96da99a5475189b27042db6722ef6eba486a861412"}},
+      {"path":"/responses/0/json/mobStates","expected":{"$absent":true},"actual":{"sha256":"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"}},
+      {"path":"/responses/0/json/chestReward","expected":{"$absent":true},"actual":{"sha256":"dff71b29dfdfa655a8fba1750873871138285d285f0923d752637ad637073062"}},
+      {"path":"/responses/0/json/skillXpGrants","expected":{"$absent":true},"actual":{"sha256":"32761ead95a434184d3a631798b98f220f6179a579e92030770fb5c2e9308d2c"}},
+      {"path":"/responses/0/json/stateUpdates","expected":{"$absent":true},"actual":{"sha256":"5d2690f91432730412a7bf0daf1e84056aedd70623ba34e01196e679db9187b5"}},
+      {"path":"/responses/0/json/fleeResult","expected":{"$absent":true},"actual":null},
+      {"path":"/responses/0/json/respawnedTo","expected":{"$absent":true},"actual":null},
+      {"path":"/responses/0/json/outcome","expected":{"$absent":true},"actual":"cleared"},
+      {"path":"/responses/0/json/siteCleared","expected":{"$absent":true},"actual":true},
+      {"path":"/responses/0/json/defeated","expected":{"$absent":true},"actual":false},
+      {"path":"/responses/0/json/roomCleared","expected":{"$absent":true},"actual":true},
+      {"path":"/rows/0","expected":{"$absent":true},"insert":"activity_logs","actual":{"sha256":"cfb0e57b3810860ebcbbf47116fd652c312522aaa89422fb5ed542e0d65ba391"}},
+      {"path":"/rows/1","expected":{"$absent":true},"delete":"encounter_sites","actual":{"sha256":"1d0b24f242f8d89d13fcadc619c54a224c299277995ca142fdb0358720567ef6"}},
+      {"path":"/rows/2","expected":{"$absent":true},"update":"items","actual":{"sha256":"64e3c255df435545ad4f6d5fcc1bf0d2c8f100ac458bd74d9f506c253fc420a6"}},
+      {"path":"/rows/3","expected":{"$absent":true},"insert":"items","actual":{"sha256":"66f62afbeb51bc2b7238422c8309427bc6751bb9e361b526046321b647f6362b"}},
+      {"path":"/rows/4","expected":{"$absent":true},"update":"player_skills","actual":{"sha256":"26375d0392b60f4877e73a4337ac84bdda9d21bd4a0f7ff10361fe4ebfae520f"}},
+      {"path":"/rows/5","expected":{"$absent":true},"update":"players","actual":{"sha256":"464f326639169ebb0e790c6862cc2943ab1a1020b266b2ee6d2ac195cd5f9e9a"}},
+      {"path":"/rows/6","expected":{"$absent":true},"update":"turn_banks","actual":{"sha256":"d812d50c3898c0efa9ccd0df2845da6376806de256a9fe0ff8ffd142f39c54b3"}}
+    ]
+  },
+  {
+    "suite": "spar",
+    "step": "contended-spar",
+    "reason": "The locked bank allows the spar, initializes skills and spends 200 turns.",
+    "reference": "parts/people/CONTRACT.md, contended-spar",
+    "fields": [
+      {"path":"/responses/0/status","expected":409,"actual":200},
+      {"path":"/responses/0/json/error","expected":{"sha256":"6c0ccedfcaa3bd0ab47a922052882c6151a6cb57918f315bd3be51c8c930b121"},"actual":{"$absent":true}},
+      {"path":"/responses/0/json/winnerId","expected":{"$absent":true},"actual":"b24582f5-3843-4232-a450-93ff4310ced0"},
+      {"path":"/responses/0/json/isDraw","expected":{"$absent":true},"actual":false},
+      {"path":"/responses/0/json/attackerName","expected":{"$absent":true},"actual":"AmberOak"},
+      {"path":"/responses/0/json/defenderName","expected":{"$absent":true},"actual":"BirchLeaf"},
+      {"path":"/responses/0/json/attackerHpRemaining","expected":{"$absent":true},"actual":0},
+      {"path":"/responses/0/json/defenderHpRemaining","expected":{"$absent":true},"actual":12},
+      {"path":"/responses/0/json/combat","expected":{"$absent":true},"actual":{"sha256":"e946445acd9b7e739782d13ace107504a1031f7d8c8de5a57261d47e01e28255"}},
+      {"path":"/rows/0","expected":{"$absent":true},"insert":"friend_mails","actual":{"sha256":"bf8349979c5323ac8d2a6bc19d86da15bcac531d399a7e4db4d09ce2236cccb1"}},
+      {"path":"/rows/1","expected":{"$absent":true},"insert":"skill_point_allocations","actual":{"sha256":"57e79aa0ca28f4cd5ec2e52f9812ae1f43e9a7a05ffd2988a3b0eeaf198b9024"}},
+      {"path":"/rows/2","expected":{"$absent":true},"insert":"skill_point_allocations","actual":{"sha256":"668f0b2d8d5cf6faaa78a52961456a7f77ba18d65327059880d2401a0433d64a"}},
+      {"path":"/rows/3","expected":{"$absent":true},"update":"turn_banks","actual":{"sha256":"059f7a915816a7ed04eb95a3e4f49bc8ec917fc8ddda49bf64af9cc630d3ded2"}}
+    ]
+  },
+  {
+    "suite": "spar",
+    "step": "fight",
+    "reason": "The next fight inherits initialized skills and 200 fewer turns.",
+    "reference": "parts/people/CONTRACT.md, contended-spar",
+    "fields": [
+      {"path":"/rows/1","table":"skill_point_allocations","primaryKey":{"id":"b6c44ca7-c809-4bb7-ba24-2292fc1010c3"},"expected":{"sha256":"7c201422b3903a386726ec05e78a41aca0a364a26cdf6ea7dda21cacc358e694"},"actual":{"$absent":true}},
+      {"path":"/rows/2","table":"skill_point_allocations","primaryKey":{"id":"554dbce5-8b67-42ca-8efc-cd08413fae93"},"expected":{"sha256":"4f85b79e71babd494642907e03a22c0456b9cf7ee947717e17d6e5730e9a0f8d"},"actual":{"$absent":true}},
+      {"path":"/rows/3/before/current_turns","table":"turn_banks","primaryKey":{"player_id":"57a944dd-b8c3-40b2-9dae-e56a8d979ba9"},"expected":10000,"actual":9800},
+      {"path":"/rows/3/after/current_turns","table":"turn_banks","primaryKey":{"player_id":"57a944dd-b8c3-40b2-9dae-e56a8d979ba9"},"expected":9800,"actual":9600}
+    ]
+  },
+  {
+    "suite": "tavern",
+    "step": "discover-neighbors",
+    "reason": "The actor receives the exploration achievement before the discovery message. NPC responses are unchanged.",
+    "reference": "parts/people/CONTRACT.md, discover-neighbors",
+    "fields": [
+      {"path":"/messages/a/1/0","expected":"chat:message","actual":"achievement_unlocked"},
+      {"path":"/messages/a/1/1/id","expected":"ece5772f-2986-4c72-a40c-26818119e1aa","actual":"explore_zones_3"},
+      {"path":"/messages/a/1/1/channelType","expected":"zone","actual":{"$absent":true}},
+      {"path":"/messages/a/1/1/channelId","expected":"zone:49b2bb4e-0000-4000-8000-000000000002","actual":{"$absent":true}},
+      {"path":"/messages/a/1/1/playerId","expected":"00000000-0000-0000-0000-000000000000","actual":{"$absent":true}},
+      {"path":"/messages/a/1/1/username","expected":"System","actual":{"$absent":true}},
+      {"path":"/messages/a/1/1/message","expected":"AmberOak discovered a passage to the Deep Forest.","actual":{"$absent":true}},
+      {"path":"/messages/a/1/1/messageType","expected":"activity","actual":{"$absent":true}},
+      {"path":"/messages/a/1/1/createdAt","expected":"2026-06-17T12:00:00.000Z","actual":{"$absent":true}},
+      {"path":"/messages/a/1/1/title","expected":{"$absent":true},"actual":"Wanderer"},
+      {"path":"/messages/a/1/1/category","expected":{"$absent":true},"actual":"exploration"},
+      {"path":"/messages/a/2/1/id","expected":"explore_zones_3","actual":"explore_full_1"},
+      {"path":"/messages/a/2/1/title","expected":"Wanderer","actual":"Thorough"},
+      {"path":"/messages/a/3/0","expected":"achievement_unlocked","actual":"chat:message"},
+      {"path":"/messages/a/3/1/id","expected":"explore_full_1","actual":"ece5772f-2986-4c72-a40c-26818119e1aa"},
+      {"path":"/messages/a/3/1/title","expected":"Thorough","actual":{"$absent":true}},
+      {"path":"/messages/a/3/1/category","expected":"exploration","actual":{"$absent":true}},
+      {"path":"/messages/a/3/1/channelType","expected":{"$absent":true},"actual":"zone"},
+      {"path":"/messages/a/3/1/channelId","expected":{"$absent":true},"actual":"zone:49b2bb4e-0000-4000-8000-000000000002"},
+      {"path":"/messages/a/3/1/playerId","expected":{"$absent":true},"actual":"00000000-0000-0000-0000-000000000000"},
+      {"path":"/messages/a/3/1/username","expected":{"$absent":true},"actual":"System"},
+      {"path":"/messages/a/3/1/message","expected":{"$absent":true},"actual":"AmberOak discovered a passage to the Deep Forest."},
+      {"path":"/messages/a/3/1/messageType","expected":{"$absent":true},"actual":"activity"},
+      {"path":"/messages/a/3/1/createdAt","expected":{"$absent":true},"actual":"2026-06-17T12:00:00.000Z"}
     ]
   }
 ]

@@ -35,22 +35,62 @@ def compact(value):
     return value
 
 
-def observation(row):
+WHOLE_ROW = re.compile(r"/[^/]+/(?:late/)?rows/\d+")
+UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+
+
+def extra(row):
+    return (row.get("expected") == {"$absent": True} and "table" not in row
+            and WHOLE_ROW.fullmatch(row.get("path", "")))
+
+
+def generated_ids(rows):
+    """Bind a fresh UUID only to its exact inserted row in this step."""
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k] for k in ("suite", "case", "path")):
+            raise ValueError("missing suite, case or path in replay")
+        value = row.get("actual")
+        if not extra(row) or not isinstance(value, dict) or value.get("before") is not None:
+            continue
+        after = value.get("after")
+        identity = after.get("id") if isinstance(after, dict) else None
+        if isinstance(identity, str) and UUID4.fullmatch(identity):
+            step = result.setdefault((row["suite"], row["case"]), {})
+            if identity in step:
+                raise ValueError("ambiguous generated ID")
+            step[identity] = "/" + row["path"].split("/", 2)[2]
+    return result
+
+
+def references(value, ids):
+    if isinstance(value, str) and value in ids:
+        return {"$generatedAt": ids[value]}
+    if isinstance(value, dict):
+        if "$generatedAt" in value:
+            raise ValueError("reserved generated ID marker")
+        return {k: references(v, ids) for k, v in value.items()}
+    if isinstance(value, list):
+        return [references(v, ids) for v in value]
+    return value
+
+
+def observation(row, generated=None):
     field = {key: row[key] for key in ("table", "primaryKey") if key in row}
     for key in ("expected", "actual"):
         if key not in row:
             raise ValueError(f"missing {key}")
         value = row[key]
-        if (key == "actual" and row["expected"] == {"$absent": True}
-                and re.fullmatch(r"/[^/]+/(?:late/)?rows/\d+", row["path"]) and "table" not in row):
-            # An additional insert has no recorded ID to bind. Keep the full row apart from its fresh UUID.
-            if not isinstance(value, dict) or not value.get("table") or not isinstance(value.get("after"), dict):
+        if key == "actual" and extra(row):
+            if not isinstance(value, dict) or not value.get("table") or "primaryKey" in field:
                 raise ValueError("missing extra row")
-            after = value["after"]
-            if value.get("before") is None and re.fullmatch(
-                    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", str(after.get("id"))):
-                value = dict(value, after=dict(after, id={"generated": "uuid4"}))
-            field["insert"] = value["table"]
+            before, after = value.get("before"), value.get("after")
+            if not isinstance(before, dict) and not isinstance(after, dict):
+                raise ValueError("missing extra row values")
+            operation = "insert" if before is None else "delete" if after is None else "update"
+            field[operation] = value["table"]
+        if key == "actual" and generated:
+            value = references(value, generated.get((row["suite"], row["case"]), {}))
         field[key] = compact(value)
     return field
 
@@ -64,10 +104,11 @@ def signature(suite, step, field):
         raise ValueError(f"expected a literal replay field at {suite}/{step}{path}")
     keys = {"path", "expected", "actual"}
     if path.startswith(("/rows/", "/late/rows/")):
-        # A newly inserted extra row has no recording key. Match its entire payload instead.
+        # An extra mutation has no recording key. Compare the entire before and after images.
+        operations = {"insert", "update", "delete"} & field.keys()
         if (re.fullmatch(r"/(?:late/)?rows/\d+", path) and field.get("expected") == {"$absent": True}
-                and isinstance(field.get("insert"), str) and field["insert"]):
-            keys.add("insert")
+                and len(operations) == 1 and all(isinstance(field[k], str) and field[k] for k in operations)):
+            keys.update(operations)
         else:
             keys.update(("table", "primaryKey"))
             if not isinstance(field.get("table"), str) or not field["table"]:
@@ -100,14 +141,14 @@ def names(groups):
     return result
 
 
-def difference(row):
+def difference(row, generated=None):
     if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k] for k in ("suite", "case", "path")):
         raise ValueError("missing suite, case or path in replay")
     step = row["case"]
     prefix = "/" + step.replace("~", "~0").replace("/", "~1") + "/"
     if not row["path"].startswith(prefix):
         raise ValueError(f"case disagrees with path {row['path']}")
-    field = observation(row)
+    field = observation(row, generated)
     field["path"] = row["path"][len(prefix) - 1:]
     return signature(row["suite"], step, field)
 
@@ -118,6 +159,7 @@ def check(lines, groups):
     totals = {}
     cases = {}
     counts = Counter()
+    rows = []
     for raw in lines:
         line = raw.strip()
         if not line:
@@ -129,10 +171,13 @@ def check(lines, groups):
                 raise ValueError(f"invalid or duplicate summary for {suite}")
             totals[suite] = int(fields), int(changed)
         else:
-            item = difference(decode(line))
-            found[item] += 1
-            counts[item[0]] += 1
-            cases.setdefault(item[0], set()).add(item[1])
+            rows.append(decode(line))
+    generated = generated_ids(rows)
+    for row in rows:
+        item = difference(row, generated)
+        found[item] += 1
+        counts[item[0]] += 1
+        cases.setdefault(item[0], set()).add(item[1])
     if not totals or counts.keys() - totals.keys():
         raise ValueError("missing replay summary")
     for suite, total in totals.items():
