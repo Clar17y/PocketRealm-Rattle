@@ -36,7 +36,7 @@ Follows with the release.
 
 ### Trials and faults
 
-28 [trial scripts](steps.py) run in 55 fresh databases.
+30 [trial scripts](steps.py) run in 57 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
@@ -218,7 +218,7 @@ The foreign libraries disable their own build-time proofs. Their correctness and
 |---|---|---|
 | [`base/src/lib.rt`](../../realm/online/base/src/lib.rt) | `postgres` | Database sessions, queries and certificate roots |
 | [`mail/src/transport.rt`](../../realm/online/mail/src/transport.rt) | `tls`, `x509` | Encrypted mail delivery and server certificate checks |
-| [`parts/entry/src/links.rt`](../../realm/online/parts/entry/src/links.rt) | `crypto` | Random verification and password reset links |
+| [`parts/entry/src/links.rt`](../../realm/online/parts/entry/src/links.rt) | `crypto` | Random verification and password reset links and letter keys |
 | [`parts/entry/src/lib.rt`](../../realm/online/parts/entry/src/lib.rt) | `crypto` | Random password salts |
 | [`parts/entry/src/identity.rt`](../../realm/online/parts/entry/src/identity.rt) | `crypto` | Random identifier in refresh tokens |
 | [`live/bridge/src/lib.rt`](../../realm/online/live/bridge/src/lib.rt) | `crypto` | Random live session and socket IDs |
