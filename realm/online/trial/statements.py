@@ -4,8 +4,7 @@ import socket
 import subprocess
 import re
 
-from bootstrap import recording, until
-from check import Proxy, listen, polling, server, signed_in, sql, token
+from check import Proxy, listen, polling, recording, server, signed_in, sql, token, until
 from rows import load, tables
 
 

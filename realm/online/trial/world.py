@@ -6,8 +6,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from check import Proxy, Session, player, put, receipts, server, sql, token, turns, waits
-from hall import warm_visit
+from check import Proxy, Session, player, put, receipts, server, sql, token, turns, waits, warm_visit
 
 
 def ground():
@@ -254,6 +253,7 @@ def parallel():
 def nodes():
     meadow()
     with server("./standstill", WORKERS=4) as one:
+        warm_visit(one, A, B)
         pages = together(one, lambda s, p: s.ask("GET", "/api/v1/gathering/nodes?page=1&pageSize=1", p))
         for i, page in enumerate(pages):
             assert page["pagination"]["total"] == 1
@@ -263,8 +263,6 @@ def nodes():
         assert turns(A) == turns(B) == 10000
         maps = together(one, lambda s, p: s.ask("GET", "/api/v1/zones", p))
         assert all(m["currentZoneId"] == ZONE and len(m["zones"]) == 1 for m in maps)
-        for who in (A, B):
-            warm_visit(one, who)
         before = receipts()
         for path in ("/api/v1/gathering/nodes?page=1&pageSize=1", "/api/v1/zones"):
             together(one, lambda s, p: s.ask("GET", path, p))
@@ -282,8 +280,7 @@ def mining():
     meadow()
     with server("./standstill", WORKERS=4) as one:
         # The first signed-in visit queues its own last-active write. Drain it before counting action receipts.
-        for who in (A, B):
-            warm_visit(one, who)
+        warm_visit(one, A, B)
         before = receipts()
         results = together(one, lambda s, p: s.ask("POST", "/api/v1/gathering/mine", p,
                            {"playerNodeId": player(220 if p == A else 221), "turns": 60}))

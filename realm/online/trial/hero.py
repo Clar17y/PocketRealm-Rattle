@@ -4,11 +4,10 @@
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 import subprocess
 import sys
 
-from check import Session, player, put, receipts, server, sql, token, turns
+from check import Session, player, put, receipts, server, sql, standstill, token, turns
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 THEN = "TIMESTAMP '2000-01-01'"
@@ -263,7 +262,7 @@ TESTS = (absence, expiry, concurrent, recovery, taxed_rest, tutorial, lowered_le
 
 if __name__ == "__main__":
     program, *names = sys.argv[1:]
-    with server(str(Path(program).absolute().with_name("standstill"))) as service:
+    with server(standstill(program)) as service:
         for test in TESTS:
             if not names or test.__name__ in names:
                 test(service)
