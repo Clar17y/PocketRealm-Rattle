@@ -48,6 +48,14 @@ impl Refusal {
     }
 }
 
+/// A failed limit leaves a value for refinements. A failed type check does not.
+#[total]
+fn refinement(broken: bool, failed: bool) -> bool
+    ensures exact { result ≡ specs.refinement broken failed }
+{
+    !broken && failed
+}
+
 /// Who sent the request.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Sender {

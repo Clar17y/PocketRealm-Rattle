@@ -5,7 +5,8 @@ Use 900 seconds for access and 2,592,000 seconds for refresh. Give each refresh 
 Treat an empty byte vector as an issuance failure. Never store it or send it to a client.
 
 Use `check` with the token bytes, the current Unix time and the same key. A successful result identifies the
-signed claims. Check revocation and account state separately. Both kinds of token pass the same signature
+signed claims. Use `check_with_exp` when you also need the signed expiry in seconds.
+Check revocation and account state separately. Both kinds of token pass the same signature
 and expiry checks, as in the original server. See [the contract](CONTRACT.md) for input limits and field types.
 
 ## Verification

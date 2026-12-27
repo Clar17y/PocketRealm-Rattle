@@ -44,6 +44,10 @@ fn several_events_in_one_answer() {
         "2\u{1e}42[\"chat:presence\",{\"worldOnline\":1,\"zoneOnline\":{}}]\u{1e}42[\"ready\"]\u{1e}3",
         &[Packet::Ping, presence, Packet::Event("ready".to_string(), vec![]), Packet::Pong],
     );
+    both_ways(
+        r#"42["a\"b",null,[true]]"#,
+        &[Packet::Event("a\"b".to_string(), vec![Json::Null, Json::List(vec![Json::Flag(true)])])],
+    );
     // Such a byte inside of a text is escaped.
     both_ways("42[\"a\",\"\\u001e\"]", &[Packet::Event("a".to_string(), vec![Json::from("\u{1e}")])]);
 }

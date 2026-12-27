@@ -31,6 +31,11 @@ fn no_route_hides_another()
     }
     assert!(find(Method::Get, "/api/v1/nowhere").is_none());
     assert!(find(Method::Get, "/api/v1/zones/").is_none());
+    assert!(find(Method::Post, "/api/v1/guild//requests/r/accept").is_none());
+    assert!(find(Method::Post, "/api/v1/guild/g/requests//accept").is_none());
+    assert!(find(Method::Post, "/api/v1/guild/g/requests/r/other").is_none());
+    let result = request(Method::Post, "guild/g/requests/r/reject", "{}", "{}");
+    assert!(matches!(result, Ok(Input::GuildRequest { id, request_id }) if id == "g" && request_id == "r"));
 }
 
 #[test]
@@ -331,6 +336,8 @@ fn support_urls_and_strict_attachments()
 fn object_order_and_repeated_keys()
     panics_only_if { ⊤ }
 {
+    let valid = request(Method::Patch, "support/tickets/SUP-X", "{}", r#"{"note":false,"note":"ok"}"#);
+    assert!(matches!(valid, Ok(Input::UpdateTicket { note: Some(note), .. }) if note == "ok"));
     invalid(Method::Patch, "support/tickets/SUP-X", "{}", r#"{"x":1,"11":1,"2":1,"a":1,"x":2,"note":"ok"}"#,
         ": Unrecognized key(s) in object: '2', '11', 'x', 'a'");
     let body = r#"{"attributes":{"luck":false,"strength":1,"luck":2}}"#;

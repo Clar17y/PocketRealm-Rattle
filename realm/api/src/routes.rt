@@ -3,7 +3,7 @@
 
 use json::Json;
 
-use crate::heads::{self, Checked};
+use crate::heads::{Checked, Head};
 use crate::{Call, Input, Refusal, Sender, refusal};
 use Guard::*;
 use Method::*;
@@ -81,26 +81,12 @@ macro_rules! marked {
     (state_first) => { true };
 }
 
-// A direct call keeps each handler's panic guarantee. Generate the table and dispatch together.
 macro_rules! routes {
     ($($(#[$mark:ident])? row($method:ident, $path:literal, $guards:expr, heads::$group:ident::$name:ident),)*) => {
-        #[allow(non_camel_case_types)]
-        enum Head {
-            $($name,)*
-        }
-
         /// The first line that fits counts, so a fixed part stands before a variable one.
         pub const ROUTES: &[Route] = &[
             $(Route { method: $method, path: $path, guards: $guards, state_first: marked!($($mark)?), head: Head::$name },)*
         ];
-
-        impl Head {
-            fn check(&self, call: &Call) -> Checked {
-                match self {
-                    $(Head::$name => heads::$group::$name(call),)*
-                }
-            }
-        }
     };
 }
 
@@ -354,27 +340,32 @@ routes! {
     row(Get, "/health/ready", &[], heads::health::get_ready),
 }
 
-/// The variable parts of an address by their names, if it has this form.
-fn fit(form: &str, path: &str) -> Option<Json> {
-    let mut address = Vec::new();
+fn fits(form: &str, path: &str) -> bool {
     let mut parts = path.split('/');
     for wanted in form.split('/') {
-        let part = parts.next()?;
-        match wanted.strip_prefix(':') {
-            Some(name) if !part.is_empty() => address.push((String::from(name), Json::from(part))),
-            None if wanted == part => {}
-            _ => return None,
+        let Some(part) = parts.next() else { return false; };
+        if wanted.starts_with(':') {
+            if part.is_empty() { return false; }
+        } else if wanted != part {
+            return false;
         }
     }
-    if parts.next().is_none() { Some(Json::Object(address)) } else { None }
+    parts.next().is_none()
 }
 
+/// Only the first match needs to own its address fields.
 pub fn find(method: Method, path: &str) -> Option<(&'static Route, Json)> {
     for route in ROUTES {
-        if route.method == method {
-            if let Some(address) = fit(route.path, path) {
-                return Some((route, address));
+        if route.method == method && fits(route.path, path) {
+            let mut address = Vec::new();
+            let mut parts = path.split('/');
+            for wanted in route.path.split('/') {
+                let part = parts.next()?;
+                if let Some(name) = wanted.strip_prefix(':') {
+                    address.push((String::from(name), Json::from(part)));
+                }
             }
+            return Some((route, Json::Object(address)));
         }
     }
     None

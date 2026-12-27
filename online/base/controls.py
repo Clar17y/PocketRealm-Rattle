@@ -12,6 +12,10 @@ import controls as shared
 # Function, original text, replacement. Each edit below should break the
 # exact result clause unless another goal is named.
 LIBRARIES = {
+    "api": (("refinement", "!broken && failed", "failed && !broken"), {
+        "refine-broken": ("refinement", "!broken && failed", "failed"),
+        "ignore-failure": ("refinement", "!broken && failed", "!broken"),
+    }),
     "frames": (("permitted", "code < 1000", "code <= 999"), {
         "allow-reserved-close": ("permitted", "code < 1004", "code < 1005"),
         "exclude-first-private": ("permitted", "code < 3000", "code <= 3000"),
@@ -132,28 +136,6 @@ def api_tests(parent):
         print(f"PASS {target}, refused by {test}")
 
 
-def check_api():
-    with TemporaryDirectory(prefix="api_controls_", dir=ROOT) as tmp:
-        parent = Path(tmp)
-        # The shared editor only changes functions in lib.rt. Lift the
-        # predicate there in a disposable copy, including its specification.
-        source = shared.package(parent, "realm/api", "predicate", [])
-        lib = ROOT / source / "src/lib.rt"
-        fields = lib.with_name("check.rt")
-        text = fields.read_text()
-        start = text.index("#[total]\nfn refinement(")
-        end = text.index("\n}", start) + 2
-        lib.write_text(lib.read_text() + "\n" + text[start:end] + "\n")
-        fields.write_text(text[:start] + "use crate::refinement;" + text[end:])
-        alternate = ("refinement", "!broken && failed", "failed && !broken")
-        faults = {
-            "refine-broken": ("refinement", "!broken && failed", "failed"),
-            "ignore-failure": ("refinement", "!broken && failed", "!broken"),
-        }
-        shared.verify(source, "api", faults, alternate, expected)
-        api_tests(parent)
-
-
 def expected(name):
     goal = "returns-clause-exact"
     # A different claim can also change which early return is taken.
@@ -177,13 +159,13 @@ def expected(name):
 
 
 def check(area):
+    alternate, faults = LIBRARIES[area]
+    shared.verify("realm/" + area, area, faults, alternate, expected)
     if area == "api":
-        check_api()
-    else:
-        alternate, faults = LIBRARIES[area]
-        shared.verify("realm/" + area, area, faults, alternate, expected)
+        with TemporaryDirectory(prefix="api_controls_", dir=ROOT) as tmp:
+            api_tests(Path(tmp))
 
 
 if __name__ == "__main__":
-    for area in sys.argv[1:] or [*LIBRARIES, "api"]:
+    for area in sys.argv[1:] or LIBRARIES:
         check(area)

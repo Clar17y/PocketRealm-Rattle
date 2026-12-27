@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use json::{Json, push_value};
+use json::{Json, push_text, push_value};
 
 #[derive(Clone, Drop, PartialEq)]
 pub enum Packet {
@@ -64,9 +64,14 @@ pub fn push_packet(out: &mut Vec<u8>, packet: &Packet) {
     match packet {
         Packet::Open(value) | Packet::Connect(value) | Packet::Refused(value) => push_all(out, prefix, value),
         Packet::Event(name, values) => {
-            let mut items = vec![Json::Text(name.clone())];
-            items.extend_from_slice(values);
-            push_all(out, prefix, &Json::List(items));
+            out.extend_from_slice(prefix);
+            out.push(b'[');
+            push_text(out, name);
+            for value in values {
+                out.push(b',');
+                push_value(out, value);
+            }
+            out.push(b']');
         }
         _ => out.extend_from_slice(prefix),
     }
