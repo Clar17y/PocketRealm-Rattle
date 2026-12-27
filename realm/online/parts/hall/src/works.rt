@@ -1,6 +1,6 @@
 //! Guild upgrades, weekly contracts, projects and specialization.
 
-use crate::core::{load_guild, member_count, require_member};
+use crate::core::{err, load_guild, member_count, require_member};
 use crate::defs::{
     CONTRACT_KEYS, PER_PROJECT_MATERIAL_CAP, PER_PROJECT_TURN_CAP, PROJECTS, RESPEC_COST, UPGRADES,
     WEEK_MS, bonuses_json, contract_json, date, find_project, find_spec, find_upgrade, guild_json,
@@ -12,10 +12,6 @@ use onlineworks::{Done, Fault, Live, Tx, Work};
 use rows::{
     Record, guild_contracts, guild_project_contributions, guild_projects, guild_upgrades,
 };
-
-fn err(req_id: &str, status: u16, code: &'static str, msg: &str) -> Done {
-    refused(&api::refusal(status, code, msg), req_id)
-}
 
 fn append_field(value: &mut Json, key: &str, field: Json) {
     if let Json::Object(fields) = value {
@@ -211,6 +207,7 @@ pub fn get_contracts(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str
     let level_u32 = u32::try_from(guild.level.max(0)).map_err(|_| Fault::BadRow)?;
     let (a, b, c, next_seed) = guildworks::weekly(tx.rng.x, level_u32);
     tx.rng.x = next_seed;
+    tx.rng.count = tx.rng.count.saturating_add(16);
     let week_end = week_start.checked_add(WEEK_MS).ok_or(Fault::BadRow)?;
 
     let mut created_json = Vec::with_capacity(3);
@@ -483,6 +480,7 @@ pub fn contribute_turns(
     }
     let effective = amount.min(remaining);
 
+    let mut contribution_id = None;
     if source == "guild" {
         let debited = tx.ask(
             "UPDATE guilds SET treasury_turns = treasury_turns - $2::integer \
@@ -498,7 +496,10 @@ pub fn contribute_turns(
              WHERE project_id = $1::text AND player_id = $2::text FOR UPDATE",
             &[&project_id, &player],
         )?;
-        let contributed = c_rows.get(0).map(|r| rowbase::int(r, 1)).transpose()?.flatten().unwrap_or(0);
+        let contributed = if let Some(row) = c_rows.get(0) {
+            contribution_id = Some(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
+            rowbase::int(row, 1)?.ok_or(Fault::BadRow)?
+        } else { 0 };
         if contributed.saturating_add(effective) > PER_PROJECT_TURN_CAP {
             return Ok(err(
                 req_id,
@@ -523,12 +524,7 @@ pub fn contribute_turns(
     if upd.rows_affected() != Some(1) { return Err(Fault::BadRow); }
 
     if source == "player" {
-        let existing = tx.ask(
-            "SELECT id FROM guild_project_contributions WHERE project_id = $1::text AND player_id = $2::text",
-            &[&project_id, &player],
-        )?;
-        if let Some(row) = existing.get(0) {
-            let cid = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if let Some(cid) = contribution_id {
             let u = tx.ask(
                 "UPDATE guild_project_contributions SET turns_contributed = turns_contributed + $2::integer WHERE id = $1::text",
                 &[&cid, &effective],
