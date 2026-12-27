@@ -23,12 +23,23 @@ for (const [, method, path, guards, head] of readFileSync(new URL('../api/src/ro
 assert.equal(heads.size, table.size);
 const known = JSON.parse(readFileSync(join(folder, 'routes.json')));
 const names = {authenticate: 'SignedIn', requireActiveSeason: 'Season', requireAdmin: 'Admin'};
+// The original 238-route inventory predates the website checks. Bind the additions
+// separately even when a recording has not yet extended that inventory.
+const outside = [
+  'GET /notifications/status', 'POST /notifications/subscribe', 'DELETE /notifications/unsubscribe',
+  'GET /premium/purchases', 'POST /premium/checkout', 'POST /premium/confirm', 'GET /discord/link', 'POST /discord/link',
+];
+for (const entry of outside) {
+  const route = entry.replace(' /', ' /api/v1/');
+  if (!known.included.includes(route)) known.included.push(route);
+  assert.deepEqual(table.get(route), ['SignedIn'], route);
+}
 assert.deepEqual([...table.keys()].sort(), [...known.included].sort());
 for (const [route, guards] of Object.entries(known.guards)) assert.deepEqual(table.get(route), guards.map(name => names[name]), route);
 
 const plan = routes();
 const wrong = [], codes = {};
-assert.equal(plan.length, 238);
+assert.equal(plan.length, 246);
 assert.deepEqual(plan.map(r => r.method + ' ' + r.path).sort(), [...known.included].sort());
 for (const {method, path, head} of plan) {
   if (handlers.get(method + ' ' + path) !== head) wrong.push([method + ' ' + path, 'wrong handler']);

@@ -6,7 +6,7 @@ Other guard names denote limiters. The global API limiter precedes these. Season
 
 A question mark means optional, a tilde allows null and an equals sign shows a default.
 Address parameters marked text pass through verbatim. Other address checks run before body or query checks.
-Unlisted fields are stripped, except that support schemas reject them.
+Unlisted fields are stripped, except that Discord and support schemas reject them.
 Template slots include sortOrder, actionId, condition (type, resource, threshold, effectName) and thenActionId.
 Attachments include name, url, contentType and sizeBytes. Settings use the individual fields in Input::Settings.
 
@@ -210,6 +210,14 @@ whether the player is inside an encounter site. Exploration start checks turns a
 | GET /api/v1/player/skills | S | — | Empty | — | — |
 | POST /api/v1/player/starter-weapon | S | body weaponType | Weapon | 3 | ALREADY_CLAIMED, MISSING_TEMPLATE |
 | PATCH /api/v1/player/tutorial | S | body step | Tutorial | 3 | INVALID_STEP, NOT_FOUND, TUTORIAL_COMPLETE |
+| GET /api/v1/notifications/status | S | — | Empty | — | — |
+| POST /api/v1/notifications/subscribe | S | endpoint URL, keys { p256dh and auth nonempty } | Subscribe | Not compared | — |
+| DELETE /api/v1/notifications/unsubscribe | S | endpoint URL | Unsubscribe | Not compared | — |
+| GET /api/v1/premium/purchases | S | — | Empty | — | — |
+| POST /api/v1/premium/checkout | S | — | Empty | — | NOT_FOUND, STRIPE_NOT_CONFIGURED |
+| POST /api/v1/premium/confirm | S | sessionId nonempty | Confirm | Not compared | STRIPE_NOT_CONFIGURED |
+| GET /api/v1/discord/link | S | — | Empty | — | — |
+| POST /api/v1/discord/link | S | code trimmed, uppercased, 8 ASCII letters or digits | Discord | Not compared | DISCORD_LINK_CODE_INVALID |
 | GET /api/v1/premium/status | S | — | Empty | — | NOT_FOUND |
 | POST /api/v1/pvp/challenge | S PVP Y | body targetId | Target or Refused | 11 | ENCOUNTER_SITE_LOCKED, EXPEDITION_LOCKED, INSUFFICIENT_LEVEL, INSUFFICIENT_TURNS, INTERNAL_ERROR, IS_RECOVERING, NOT_FOUND, NOT_IN_TOWN, NO_HP, ON_COOLDOWN, OUT_OF_BRACKET, SELF_CHALLENGE, TARGET_INSUFFICIENT_LEVEL, TURN_STATE_CHANGED |
 | GET /api/v1/pvp/history | S PVP | query page?=1, pageSize?=10 | Pagination | Not compared | — |
