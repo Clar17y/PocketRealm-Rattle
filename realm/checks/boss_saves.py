@@ -523,6 +523,13 @@ class Party:
         self.saves = list(saves)
         self.names = tuple(save.parts["PR14"][0] for save in saves)
         self.record = record or blank(self.names)
+        # A complete older fight still has its opening turns. Recover the
+        # original query order before a later round can trim those turns.
+        for f in self.record["fights"]:
+            if not pruned(f):
+                order = list(dict.fromkeys(row[0] for p in f["past"]
+                                           for row in sorted(p["rows"], key=lambda row: -row[11])))
+                f["first"] = [order.index(side[0]) for side in f["sides"]]
         self.group = world(names=self.names)
         require(tuple(self.record["names"]) == self.names, "roster")
         self.steps = []
