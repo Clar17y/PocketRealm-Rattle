@@ -11,6 +11,7 @@ import sys
 import time
 import uuid
 
+from gear import ring
 from check import Proxy, Server, player, receipts, server, sql, token
 
 
@@ -440,6 +441,7 @@ def arena(program: str) -> None:
         f"WHERE id IN ({ids});"
         f"UPDATE turn_banks SET current_turns=10000,last_regen_at=TIMESTAMP '2100-01-01' WHERE player_id IN ({ids});"
     )
+    ring(player(c))
     # The first attacker has an ordinary craft, the second has a working boss stone.
     sql(f"""
         INSERT INTO player_skills(id,player_id,skill_type,level,xp) VALUES
