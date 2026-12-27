@@ -220,12 +220,15 @@ def check_report(text, base, records):
         require((HERE / link).is_file(), f"missing link {link}")
 
 
+def check_observations(observed, base):
+    require(observed["suites"] == record.earlier_series(totals_for(base)) and observed["differences"] == base["differences"]
+            and all(run["logs"] and digests(*run["logs"].values()) for run in observed["runs"]), "historical observations changed")
+
+
 def main(draft=False):
     base = read(RESULTS / "baseline.json")
     require(base == record.baseline(), "changed source, recording, expectation or report template")
-    observed = read(RESULTS / "observations.json")
-    require(observed["suites"] == record.earlier_series(totals_for(base)) and observed["differences"] == base["differences"]
-            and all(run["logs"] and digests(*run["logs"].values()) for run in observed["runs"]), "historical observations changed")
+    check_observations(read(RESULTS / "observations.json"), base)
     samples = {"baseline", "observations", "storm-sample", "scale-sample", "website-sample"}
     keys = {path.stem for path in RESULTS.glob("*.json")} - samples
     records = {key: read(RESULTS / f"{key}.json") for key in keys}

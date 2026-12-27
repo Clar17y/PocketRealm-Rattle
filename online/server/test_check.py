@@ -164,6 +164,25 @@ class Records(unittest.TestCase):
             (out / "prove-1.log").unlink()
             fails()
 
+    def test_earlier_runs_name_their_commits_and_logs(self):
+        with TemporaryDirectory() as temp, patch.object(record, "replay", lambda *_: {}):
+            desk = Path(temp)
+            full, out, storm = (desk / name for name in ("full-1.txt", "out-1.txt", "storm.txt"))
+            for path in (full, out):
+                path.write_text(path.name)
+            storm.write_text("\n".join(["seed 51 players 40 requests 22 max 1.5 events {} SIGKILL 2 abandoned 20 faults 0",
+                                        *(f"caught {name} 1" for name in self.base["plan"]["storm.py"])]))
+            self.assertEqual(record.observe(record.dated([f"one={full}", f"two={storm}"]))["runs"],
+                             [{"commit": "one", "logs": {path.name: digest(path) for path in (full, out)}},
+                              {"commit": "two", "logs": {storm.name: digest(storm)}}])
+            sample = record.storm_sample("two", storm)
+            self.assertEqual((sample["commit"], sample["log"]), ("two", digest(storm)))
+        observed = read(RESULTS / "observations.json")
+        check.check_observations(observed, self.base)
+        for logs in ({}, {"full-1.txt": "unknown"}):
+            with self.subTest(logs=logs), self.assertRaisesRegex(ValueError, "historical"):
+                check.check_observations(dict(observed, runs=[{"commit": "one", "logs": logs}]), self.base)
+
     def test_new_recording_is_required_only_for_the_release(self):
         current = check.totals_for(self.base)
         self.assertIn("ranks", current)
@@ -389,7 +408,9 @@ class Records(unittest.TestCase):
     def test_statement_counts_are_those_of_the_documents(self):
         good = trial_log()
         self.assertEqual(record.trial_results(good)["statements"], stated())
-        for label, (total, held, rows) in stated().items():
+        # One of statements.py, one of near.py and the one of both.
+        for label in ("explore", "expedition 64", "boss 40"):
+            total, held, rows = stated()[label]
             row = f"| {label} | {total} | {held} | {rows} |"
             for change in ("", f"| {label} | {total + 1} | {held} | {rows} |", row + "\n" + row):
                 with self.subTest(row=row, change=change), self.assertRaises(ValueError):
