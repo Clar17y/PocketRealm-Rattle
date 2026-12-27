@@ -48,6 +48,13 @@ pub struct Limits {
     pub openings: u32,
     /// Extra bytes of all connections together, for large bodies, unfinished messages and slow readers.
     pub extra: usize,
+    /// How many trusted proxies there are in a row, as in Express.
+    pub proxies: usize,
+}
+
+// The program has checked these settings before.
+fn setting<T: std::str::FromStr>(name: &str, usual: T) -> T {
+    std::env::var(name).ok().and_then(|value| value.parse().ok()).unwrap_or(usual)
 }
 
 impl Default for Limits {
@@ -56,8 +63,7 @@ impl Default for Limits {
             clients: 4_096, body: 100 * 1024, patience: Duration::from_secs(10), whole: Duration::from_secs(120),
             rest: Duration::from_secs(75),
             address: 256,
-            openings: std::env::var("LIVE_OPENINGS").ok().and_then(|value| value.parse().ok()).unwrap_or(10),
-            extra: 128 * 1024 * 1024,
+            openings: setting("LIVE_OPENINGS", 10), extra: 128 * 1024 * 1024, proxies: setting("TRUST_PROXY", 1),
         }
     }
 }
@@ -205,7 +211,7 @@ impl Door {
         Ok(Self {
             limits, watch, listener: Some(listener), bell: Bell(Arc::new(Ring { answers: Mutex::new(Vec::new()), bell })),
             clients: Vec::new(), free: Vec::new(), count: 0, streams: 0, turn: 0, swept: Instant::now(),
-            policy: Policy::new(), events: Vec::new(), paused: false, held: 0,
+            policy: Policy::new(limits.proxies), events: Vec::new(), paused: false, held: 0,
         })
     }
 

@@ -14,7 +14,10 @@ pub fn run() -> ExitCode {
     let Some(source) = Source::new(&address, Limits { statement: 60_000, kept: 0, ..Limits::default() }) else {
         return complain("Cannot read trusted authorities for DATABASE_URL.");
     };
-    let Ok(mut base) = source.connect() else { return complain("Cannot connect to DATABASE_URL for the check.") };
+    let mut base = match source.first() {
+        Ok(base) => base,
+        Err(why) => return complain(&format!("Cannot connect to DATABASE_URL for the check. {why}")),
+    };
     match inspect(&mut base) {
         Ok(true) => { println!("Database check passed."); ExitCode::SUCCESS }
         Ok(false) => ExitCode::from(1),

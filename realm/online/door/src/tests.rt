@@ -194,6 +194,27 @@ fn a_limit_counts_for_the_address_of_somebody_who_has_left() {
 }
 
 #[test]
+fn the_first_trusted_proxy_has_seen_the_sender() {
+    for (proxies, forwarded, seen) in [
+        (1, "x-forwarded-for: 192.0.2.1, 192.0.2.7\r\n", "192.0.2.7"),
+        (2, "x-forwarded-for: 192.0.2.1, 192.0.2.7, 192.0.2.3\r\n", "192.0.2.7"),
+        (2, "x-forwarded-for: 192.0.2.1, 192.0.2.7\r\nx-forwarded-for: 192.0.2.3\r\n", "192.0.2.7"),
+        // Somebody has come past the first proxy.
+        (2, "x-forwarded-for: 192.0.2.7\r\n", "192.0.2.7"),
+        (2, "x-forwarded-for: unknown, 192.0.2.3\r\n", "127.0.0.1"),
+        (1, "", "127.0.0.1"),
+    ] {
+        let limits = Limits { proxies, ..Limits::default() };
+        let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), limits).unwrap();
+        let (_one, first, _) = ask(&mut door, &format!("GET /a HTTP/1.1\r\nhost: a\r\n{forwarded}\r\n"));
+        let same = format!("GET /a HTTP/1.1\r\nhost: a\r\nx-forwarded-for: {seen}\r\n\r\n");
+        let (_two, second, _) = ask(&mut door, &same);
+        assert!(door.limit(first, "trial", 1, 60, "Later").is_none());
+        assert_eq!(door.limit(second, "trial", 1, 60, "Later").map(|answer| answer.status), Some(429));
+    }
+}
+
+#[test]
 fn a_slow_reader_gets_everything_as_long_as_it_moves() {
     for (whole, complete) in [(20, true), (1, false)] {
         let limits = Limits { patience: Duration::from_millis(400), whole: Duration::from_secs(whole), ..Limits::default() };

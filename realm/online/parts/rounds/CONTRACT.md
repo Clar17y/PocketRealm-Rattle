@@ -28,9 +28,12 @@ entire change, including rewards, and the board delivers messages after commit.
 * The background event clock reconciles expired Champion flags at startup and hourly. A null expiry
   stays active. A failed transaction leaves the sweep deadline unchanged for the next tick.
 * Boss signup costs 200 turns. Updating a signup changes its automatic renewal preference without a
-  second debit. A second click that waited while the round was played keeps the place of the first one and
-  pays nothing, because the original takes the round on arrival. One that asks for automatic renewal goes
-  on to the next round, as the renewal would. If the first one failed, the second one signs up like any other.
+  second debit. A second click that came before the first one had ended keeps the place of the first one and
+  pays nothing, even if the round was played meanwhile, because the original takes the round on arrival. If
+  that round knocked the player out or ended the fight, it gets 400 `IS_RECOVERING` or 410 `ENCOUNTER_ENDED`.
+  One that asks for automatic renewal goes on to the next round, as the renewal would. A click after the end
+  of the first one is a signup for the next open round. If the first one failed, the second one signs up like
+  any other. If the end of the first one is unknown, the second one looks for its place in that round.
   A new 65th fighter receives 409 `ROUND_FULL` before any
   debit. A round without signups stays open. A living automatic participant with sufficient turns can join
   the next round while the fight continues. Each represented guild receives 10 XP per round, once even with
@@ -45,9 +48,9 @@ entire change, including rewards, and the board delivers messages after commit.
 * One force-round plays at most one round and one auto-resolve clears at most one room, the one that was
   open when the server admitted the order after its guards. `orders.rt` counts every saved step of a run: a round,
   a start, the end of recruitment and an abandonment, by whomever, also by the clock. The COMMIT of a step can
-  be under way when an order comes. The order asks about it when it holds the run, and waits up to a second for
-  the end. A step that was rolled back counts for nobody. One whose end stays unknown counts, because it can be
-  saved. After a step between admission and turn auto-resolve returns 409
+  be under way when an order comes. The order asks about it when it holds the run with all its members, and waits
+  up to a second for the end. A step that was rolled back counts for nobody. One whose end stays unknown counts,
+  because it can be saved. After a step between admission and turn auto-resolve returns 409
   `CONCURRENT_MODIFICATION` and force-round reports the progress. Only a missing run (404) and a missing
   right (403) come before that. Other commands and refused orders overtake nobody. The original compares
   with what it read on arrival, where a run that was not active yet gets 400 `NOT_ACTIVE`.
@@ -91,5 +94,6 @@ including a boss kill, a wipe, a forced expedition round and five room clears. T
 Its trials `twice`, `behind_clock`, `behind_page`, `during` and `signup_twice` hold the first order back
 until the second one waits, and count rounds, rooms and turns. `beside` shows a harmless command in front.
 In `undone_auto`, `undone_force` and `signup_undone` the first order has done its work when the database refuses
-its last lock, and the second one finds everything as it was.
+its last lock, and the second one finds everything as it was. In `signup_lost` nobody hears how the first COMMIT
+ended, once with a place saved and once without.
 SQL, network delivery and comparison with the original are runtime checks.

@@ -41,10 +41,18 @@ The other probes check @@LIVE@@ live cases, @@LETTERS@@ email bodies,
 @@MAIL@@ game mail cases, @@FRIENDS@@ friendship cases and @@PVP@@ player combat cases.
 
 Runs of each step with exactly these inputs: @@STEP_RUNS@@.
-A run that failed or was stopped keeps its numbered log, and the record of the step has its digest.
-Every change of an input starts the count again, so runs of earlier versions are not in it.
-Texts and the [measured speed](../reference/measurements/README.md) are no inputs. The check of this report and
-the tests read again what they need from a text.
+The newest trials, replay and fault run used the proved programs and PostgreSQL from the image `@@IMAGE@@`.
+
+The inputs are our [sources, build rules, checks and recordings](steps.py). A run that failed or was stopped keeps
+its numbered log, and the record of the step has its digest. Every change of an input starts the count again, so runs
+of earlier versions are not in it.
+The compiler, the original game, Node and the Docker images are no inputs. [`common.sh`](../../scripts/common.sh), itself
+an input, requires the first two at fixed commits and Node in a fixed version before each build.
+The tag of the PostgreSQL image can move, so the records of the trials, the replay and the faults have its ID, which must be
+the same in all three. No record names the other images of the lab or the Python, Rust and OpenSSL of the machine.
+Texts and the [measured speed](../reference/measurements/README.md) are no inputs, with one exception: the record of
+`sources` has the digest of the [`README.md`](../../realm/foreign/openrattle/README.md) beside the Open Rattle packages.
+The check of this report and the tests read again what they need from any other text.
 
 ### Trials and faults
 
@@ -164,7 +172,8 @@ That run used an earlier build without proofs. The release script does not run t
 - After `session:revoked`, the WebSocket closes with code @@CLOSE@@. The original sent no code.
 - A ranking that the server has [kept](../../realm/online/parts/awards/CONTRACT.md) can be up to 60 seconds old by
   default. The own rank is always new, so for that long the website can mark a neighbour's row as the player's own.
-  The [trial of kept pages](../../realm/online/trial/awards_kept.py) covers their age and when they are dropped.
+  The [trial of kept pages](../../realm/online/trial/awards_kept.py) covers their age and that a payout, the end of a
+  season and its merge drop them. No trial looks at them right after the evaluation of rewards, which drops them, too.
 - [Equipment slots](../../realm/online/parts/goods/CONTRACT.md) follow physical row order.
   The original does not specify an order. Updating a slot can move it.
 
@@ -216,9 +225,10 @@ bash scripts/verify-server.sh sources replay
 
 The steps are `sources prove compare trials replay faults records`. `SERVER_JOBS` sets how many build steps
 run at a time, three by default. With `SERVER_WORK` naming an existing folder outside `/mnt` the build results stay
-in its subfolder `pocketrealm-verify`, and another run repeats only what a change touches. Build dependencies are fetched
-before isolation. Programs run with private loopback and no host home. Each replay gets a fresh server,
-including draining and degraded. `sources` also tests the comparison and checks the generated files.
+in its subfolder `pocketrealm-verify`, and another run repeats only what a change touches. One run at a time can use it.
+The script marks this subfolder with the file `made-by-verify-server` and refuses a link or files without that mark.
+Build dependencies are fetched before isolation. Programs run with private loopback and no host home. Each replay gets a fresh server,
+including draining and degraded. `sources` also runs the tests of the comparison and of this check and looks at the generated files.
 Every run of a step has a numbered log in `ordered/server`, in a folder named after the inputs.
 The last step requires that the newest run of every step has passed, checks that all used the same
 inputs and writes the [records](results/baseline.json) and this report.

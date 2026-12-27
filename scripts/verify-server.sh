@@ -2,7 +2,7 @@
 # Run from any directory. Only the preparation of dependencies can use the network.
 # SERVER_JOBS is the number of build steps at a time, 3 by default. One proof can use 12 threads and 20 GiB.
 # SERVER_WORK names an existing folder. Its subfolder pocketrealm-verify keeps the work, so another run repeats only the
-# proofs that a change touches.
+# proofs that a change touches. One run at a time can use it.
 set -euo pipefail
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -11,30 +11,50 @@ export LC_ALL=C.UTF-8
 server=online/server
 out=$PWD/ordered/server
 jobs=${SERVER_JOBS:-3}
-box= container= built= runtime= postgres= checks=
-# Bazel makes its results read-only.
+box= temporary= container= image= built= programs= runtime= postgres= checks=
+# In a kept folder this file says that the script has made it.
+marker=made-by-verify-server
 discard() {
     local path
     for path in "$@"; do
-        if [[ -e $path ]]; then chmod -R u+w -- "$path"; rm -rf -- "$path"; fi
+        # Bazel makes its results read-only. What a link leads to is not ours.
+        if [[ -d $path && ! -L $path ]]; then chmod -R u+w -- "$path"; fi
+        rm -rf -- "$path"
     done
 }
 cleanup() {
-    if [[ -n $container ]]; then docker rm -v "$container" >/dev/null; fi
-    if [[ -n $box && $box == "$out"/work.* ]]; then discard "$box"; fi
+    # It may not exist yet, and Docker may have ended.
+    if [[ -n $container ]]; then docker rm -v "$container" >/dev/null || true; fi
+    if [[ -n $temporary ]]; then discard "$temporary"; fi
 }
 record() { python3 -B "$server/record.py" "$@"; }
 closed() { python3 -B "$server/closed.py" "$@"; }
 
+# These steps run both programs with PostgreSQL. Its tag can move, so their logs begin with the ID of the image.
+uses_postgres() { [[ $1 == @(trials|replay|faults) ]]; }
+postgres_image() {
+    python3 -B -c 'from online.sandbox import PG_IMAGE, _run, local_docker
+print(_run(*local_docker(), "image", "inspect", "--format", "{{.Id}}", PG_IMAGE))'
+}
+
 workplace() {
-    if [[ -n ${SERVER_WORK:-} ]]; then
-        box=$(realpath -e -- "$SERVER_WORK")/pocketrealm-verify
-        mkdir -p -- "$box"
-        box=$(realpath -e -- "$box")
-        discard "$box"/{tree,run,bin,bazelisk,postgres}
-    else
-        box=$(mktemp -d "$out/work.XXXXXXXX")
+    if [[ -z ${SERVER_WORK:-} ]]; then
+        temporary=$(mktemp -d "$out/work.XXXXXXXX")
+        box=$temporary
+        return
     fi
+    box=$(realpath -e -- "$SERVER_WORK")/pocketrealm-verify
+    [[ ! -L $box ]] || fail "$box is a link. Only a real folder can keep the work."
+    mkdir -p -- "$box"
+    # Programs of this run inherit the lock, so it holds until the last of them has ended.
+    exec {lock}< "$box"
+    flock -n "$lock" || fail "Another run is using $box."
+    if [[ ! -f $box/$marker ]]; then
+        [[ -z $(ls -A -- "$box") ]] || fail "$box has files, but not $marker, so this script has not made it."
+        echo 'scripts/verify-server.sh made this folder. Each run deletes tree, run, bin, bazelisk and postgres in it.' \
+            > "$box/$marker"
+    fi
+    discard "$box"/{tree,run,bin,bazelisk,postgres}
 }
 
 prepare() {
@@ -84,12 +104,10 @@ inside() {
 
 build() {
     [[ -z $built ]] || return 0
-    prepare
     # A build that fails stays in the log of the step that needed it.
     inside bazel --batch --ignore_all_rc_files test --test_output=errors --build_event_json_file="$box/tests.json" \
         --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/online/... //realm/storage/... //realm/foreign/... \
         //realm/{api,friends,mail,pvp}/probe:probe 2>&1 | tee "$log"
-    : > "$log"
     bin=$tree/bazel-bin/realm
     local program
     for program in online standstill; do
@@ -98,22 +116,33 @@ build() {
         cp -L "$bin/online/app/$program" "$box/run/"
     done
     record prove "$box/tests.json" "$tree/bazel-bin" > "$box/prove.json"
+    programs=$(record programs "$box/prove.json")
+    : > "$log"
     built=1
+}
+
+# No result may count for a program that it did not come from.
+check_programs() {
+    (cd "$box/run" && sha256sum --check --strict --quiet <<< "$programs") ||
+        fail 'These are not the programs that were proved.'
 }
 
 prepare_trials() {
     [[ -z $postgres ]] || return 0
     mkdir "$box/postgres"
-    container=$(docker create --pull=never --network none postgres:16-alpine)
+    # With a name of its own, cleanup finds the container even if Ctrl+C comes before the reply.
+    container=$(mktemp -u pocketrealm-verify-XXXXXXXX)
+    docker create --pull=never --network none --name "$container" "$image" >/dev/null
     docker export "$container" | tar --no-same-owner -xf - -C "$box/postgres" --exclude=dev
     docker rm -v "$container" >/dev/null
     container=
     mkdir -p "$box/postgres"/{dev,proc,tmp,run,var/lib/postgresql/data}
-    cp realm/online/trial/*.{py,sql,rs} "$server"/{exercise.py,near.py,psql} "$box/run/"
+    # The checkout can have changed since the start.
+    cp "$tree"/realm/online/trial/*.{py,sql,rs} "$tree/$server"/{exercise.py,near.py,psql} \
+        "$tree/online/postgres/validate.sql" "$box/run/"
     python3 -B -c 'from online.postgres.schema import bootstrap; from pathlib import Path
 import sys
 sys.stdout.buffer.write(bootstrap(Path("game")))' > "$box/run/schema.sql"
-    cp online/postgres/validate.sql "$box/run/"
     cp -L "$bin/online/door/probe/probe" "$box/run/bin/door-probe"
     local rule file
     while read -r rule; do
@@ -132,6 +161,7 @@ sys.stdout.buffer.write(bootstrap(Path("game")))' > "$box/run/schema.sql"
 }
 
 trial() {
+    check_programs
     printf 'Trial %s\n' "$*"
     closed --work "$box/run" --read "$tree/online" --postgres "$box/postgres" --setting jit=off --setting timezone=UTC \
         -- python3 -B exercise.py "$@" | tee -a "$log"
@@ -145,6 +175,7 @@ runtime_faults() {
 
 replay() {
     local code=0 mode=()
+    check_programs
     if [[ $1 == draining || $1 == degraded ]]; then mode=(--server-env "REFERENCE_${1^^}=1"); fi
     # The lab hands its input on to a container, which would empty the caller's list of suites.
     # A summary on stderr must never split a large JSON row on stdout.
@@ -154,17 +185,21 @@ replay() {
         "${mode[@]}" replay "$@") < /dev/null > "$box/fields" 2> "$box/summary" || code=$?
     cat "$box/summary" "$box/fields" >> "$log"
     if (( code > 1 )); then tail -n 12 "$box/summary" >&2; exit "$code"; fi
+    # The lab starts what the tag names.
+    [[ $(postgres_image) == "$image" ]] || fail "PostgreSQL no longer has the image $image."
 }
 
-# What needs no build: the tests of the comparison, and the files that our own programs have written.
+# What needs no build: the tests of the comparison and of this check, and the files that our own programs have written.
+# The last step runs the tests of this check again, because they also read texts, which are no inputs.
 step_sources() {
-    local schema
-    # The files beside the commit can be missing or changed.
-    schema=$(git -C game show HEAD:packages/database/prisma/schema.prisma)
+    local commit schema
+    # The files of the checkout can be missing or changed, and it can stand at another commit.
+    commit=$(python3 -B -c 'from online.postgres.schema import PINNED_COMMIT; print(PINNED_COMMIT)')
+    schema=$(git -C game show "$commit:packages/database/prisma/schema.prisma")
     # The log keeps their output only when one of them fails.
     {
         local folder
-        for folder in compare tools; do python3 -B -m unittest discover -s "realm/online/$folder"; done
+        for folder in "$server" realm/online/{compare,tools}; do python3 -B -m unittest discover -s "$folder"; done
         python3 -B realm/online/tools/private.py --check
         python3 -B realm/online/tools/rows.py --check --schema /dev/stdin <<< "$schema"
     } 2>&1 | tee "$log"
@@ -202,7 +237,7 @@ step_replay() {
 step_faults() {
     prepare_trials
     runtime_faults
-    inside python3 -B online/server/controls.py proof | tee "$log"
+    inside python3 -B online/server/controls.py proof | tee -a "$log"
     trial faults.py check
     trial order
     trial letter
@@ -221,13 +256,19 @@ step_records() {
 # Every run of a step keeps its own log. Only a run that passed gets a record, and the report counts all of them.
 run() {
     local step=$1 number=1 result
+    # A start that is refused is no run.
+    if [[ $step != sources ]]; then prepare; fi
     while [[ -e $out/$step-$number.log ]]; do number=$((number + 1)); done
     log=$out/$step-$number.log
-    : > "$log"
+    # Another run can have taken the number just now.
+    (set -o noclobber; : > "$log")
     if [[ $step != sources ]]; then build; fi
+    if uses_postgres "$step"; then printf 'image %s\n%s\n' "$image" "$programs" > "$log"; fi
     "step_$step"
     result=$(record capture "$step" "$log" "$checks")
-    printf '%s\n' "$result" > "${log%.log}.json"
+    # On a full disk half a record would count as one.
+    printf '%s\n' "$result" > "${log%.log}.part"
+    mv -- "${log%.log}".{part,json}
 }
 
 # test_script.py reads the functions above without starting a step.
@@ -236,6 +277,11 @@ trap cleanup EXIT
 if (( !$# )); then set -- sources prove compare trials replay faults records; fi
 for step in "$@"; do
     if ! declare -F "step_$step" > /dev/null; then echo "Unknown step $step" >&2; exit 2; fi
+    # Known now, a missing image does not cost hours of proofs.
+    if uses_postgres "$step" && ! image=$(postgres_image); then
+        echo "The step $step needs Docker with the image of PostgreSQL." >&2
+        exit 2
+    fi
 done
 checks=$(record inputs)
 # Runs with other inputs belong to another release.

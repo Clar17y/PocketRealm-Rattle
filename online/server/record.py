@@ -10,8 +10,8 @@ import re
 import sys
 
 import controls
-from steps import (ARCHIVES, COMPARE, CUTS, HERE, LISTED, REALM, RECOVERY, RESULTS, ROOT, STEPS, catalogue, digest, expected,
-                   inputs, named, read, sources, stated, statement_counts, trial_cases, trials)
+from steps import (ARCHIVES, COMPARE, CUTS, HERE, LISTED, REALM, RECOVERY, RESULTS, ROOT, STEPS, WITH_POSTGRES, catalogue,
+                   digest, expected, inputs, named, read, sources, stated, statement_counts, trial_cases, trials)
 
 
 def encode(data):
@@ -307,10 +307,22 @@ def seal(entry, **more):
     return dict(entry, checksum=hashlib.sha256(encode(entry).encode()).hexdigest())
 
 
+def used(text):
+    """What the step ran, from the start of its log, and the rest."""
+    match = re.match(r"image (sha256:[0-9a-f]{64})\n([0-9a-f]{64})  online\n([0-9a-f]{64})  standstill\n", text)
+    if not match:
+        raise ValueError("the log does not begin with the image of PostgreSQL and both programs")
+    image, online, standstill = match.groups()
+    return dict(image=image, programs=dict(online=online, standstill=standstill)), text[match.end():]
+
+
 def capture(step, path, before):
     if before != inputs():
         raise ValueError("source changed during run")
     text = path.read_text(encoding="utf8")
+    ran = {}
+    if step in WITH_POSTGRES:
+        ran, text = used(text)
     if step in ("sources", "prove"):
         result = named.decode(text)
     elif step == "replay":
@@ -318,7 +330,7 @@ def capture(step, path, before):
         result = replay(text.splitlines(), groups, catalogue(groups))
     else:
         result = {"trials": trial_results, "compare": comparison, "faults": faults}[step](text)
-    return seal({"input": before, "log": digest(path), "result": result})
+    return seal({"input": before, "log": digest(path), **ran, "result": result})
 
 
 def earlier_series(suites):
@@ -463,13 +475,13 @@ def publish(out):
     RESULTS.mkdir(exist_ok=True)
     if not records and any((RESULTS / f"{step}.json").exists() for step in STEPS):
         raise ValueError("draft cannot replace a release")
-    save(RESULTS / "baseline.json", base)
-    if records:
-        for step, record in records.items():
-            save(RESULTS / f"{step}.json", record)
-    (HERE / "REPORT.md").write_text(render(base, records), encoding="utf8", newline="\n")
     readme = ROOT / "README.md"
-    readme.write_text(labelled(readme.read_text(encoding="utf8"), not records), encoding="utf8", newline="\n")
+    # Both texts come first, so nothing is written if one cannot be made.
+    texts = {HERE / "REPORT.md": render(base, records), readme: labelled(readme.read_text(encoding="utf8"), not records)}
+    for name, data in {"baseline": base, **records}.items():
+        save(RESULTS / f"{name}.json", data)
+    for path, text in texts.items():
+        path.write_text(text, encoding="utf8", newline="\n")
 
 
 def main(command, *args):
@@ -480,6 +492,10 @@ def main(command, *args):
         print(inputs())
     elif command == "prove":
         print(encode(proof(*map(Path, args))))
+    elif command == "programs":
+        # For sha256sum --check.
+        for name, value in read(Path(args[0]))["programs"].items():
+            print(f"{value}  {name}")
     elif command == "trials":
         print(*trials(), sep="\n")
     elif command == "comparisons":
@@ -505,7 +521,7 @@ def main(command, *args):
     elif command == "publish":
         publish(Path(args[0]))
     else:
-        raise SystemExit("expected sources, inputs, prove, trials, comparisons, suites, capture, draft or publish")
+        raise SystemExit("expected sources, inputs, prove, programs, trials, comparisons, suites, capture, draft or publish")
 
 
 if __name__ == "__main__":
