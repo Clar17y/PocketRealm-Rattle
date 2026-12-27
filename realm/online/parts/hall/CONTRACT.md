@@ -47,9 +47,19 @@ Membership is checked against that ID before returning the page error, including
 - `guild-spec-select-a` and `guild-spec-respec-a` return the updated guild with string XP and status 200.
   The original saves the same rows and fails to encode the integer XP, returning 500.
 
+Two more differences need edited data, because no route of either version writes such rows.
+
+- A gift of turns to a running project with an unknown key answers 500 here and changes nothing. The original
+  finds no goal for it and accepts the turns.
+- The stored material counts of a project keep only whole numbers from 0 to 2,147,483,647. The original also keeps
+  fractions, and one entry that is no number makes it ignore the whole list. Here only that entry is ignored,
+  and the next gift of materials saves the counts without it.
+
 ## Checks
 
 The dispatch test uses checked input for all 28 addresses. `trial/hall.py` exercises the real bank, tax, membership,
 competing acceptances, weekly generation, competing final War Room contributions, upgrades and interrupted commits on founding
-and specialization changes.
+and specialization changes. Pairs of requests also meet at one guild through two servers, in both orders: for the last free
+place, a kick or a new leader against another action of that member, the last materials of a project, and a guild that is
+disbanded while others act for it. They must leave the same rows as the same two requests one after the other.
 The four recording suites are `guild`, `membership`, `contracts` and `tax`.

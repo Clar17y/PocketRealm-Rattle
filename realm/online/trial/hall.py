@@ -6,14 +6,22 @@ Covers what recordings do not show:
 - multiple players racing upgrades, project turns (player + guild), and taxed rests with sum checks
 - lost database connections during COMMIT (before, after, late) for the most expensive actions:
   guild founding (50,000 player turns) and specialization respec (500,000 treasury turns)
+- two requests that meet at one guild through two servers, in both orders
+
+    hall.py SERVER [NAME...]
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
-from check import Proxy, Session, ids, player, put, put_many, receipts, server, sql, standstill, turns, turns_many, waits, warm_visit
+from check import (Proxy, Session, ids, player, put, put_many, receipts, run_tests, server, sql, standstill, turns, turns_many,
+                   waits, warm_visit)
+from settle import deadlocks
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 OLD = "TIMESTAMP '2026-06-10 12:00:00'"
@@ -107,6 +115,17 @@ def check_guild_views(s, member, officer, outsider):
         status, body, _ = s.ask("GET", path, who)
         assert (status, body["error"]["code"]) == (expected, code), (path, status, body)
     print("ok guild log checks membership before invalid pages")
+
+    # Two officers of the original can activate the same kind at once. It then shows the older of the two rows.
+    older = "22222222-2222-4222-8222-222222222220"
+    sql(f"""INSERT INTO guild_upgrades (id, guild_id, upgrade_type, tier, activated_at, expires_at, activated_by)
+            VALUES ('{older}', '{GUILD}', 'xp_boost', 2, {NOW} - INTERVAL '1 hour', {NOW} + INTERVAL '1 hour', '{member}');""")
+    status, body, _ = s.ask("GET", base + "/upgrades", member)
+    assert status == 200 and len(body["active"]) == 3 and body["active"][-1]["id"] == older, (status, body)
+    shown = {kind["key"]: kind["activeUpgrade"] for kind in body["available"]}
+    assert shown["xp_boost"]["id"] == older and shown["gathering_yield"]["tier"] == 10 and shown["iron_skin"] is None, shown
+    sql(f"DELETE FROM guild_upgrades WHERE id = '{older}';")
+    print("ok the older of two live upgrades of the same kind is shown")
 
     sql(f"""INSERT INTO guild_contracts(id, guild_id, contract_key, target_value, week_started_at, expires_at)
             VALUES(gen_random_uuid()::text, '{GUILD}', 'kill_count', 10, '2026-06-08', '2026-06-15');""")
@@ -384,10 +403,176 @@ def test_lost_commit_expensive(standstill: str):
         cleanup_guild(GUILD, founders)
 
 
+LEADER, OFFICER, MEMBER, GUEST, FRIEND, *OTHERS = CREW = [player(i) for i in range(701, 713)]
+HOUSE, PROJECT, REQUEST, LEATHER, PLANKS = (f"77777777-7777-4777-8777-77777777777{n}" for n in range(5))
+PATH = f"/api/v1/guild/{HOUSE}"
+GIVE = f"{PATH}/projects/{PROJECT}/contribute"
+
+# The door is open for the guest. The friend has also asked, so the officer can let the friend in.
+ASKS = {
+    "join": ("POST", PATH + "/join", GUEST),
+    "friend joins": ("POST", PATH + "/join", FRIEND),
+    "accept friend": ("POST", f"{PATH}/requests/{REQUEST}/accept", OFFICER),
+    "leave": ("POST", PATH + "/leave", MEMBER),
+    "kick": ("POST", PATH + "/kick", OFFICER, {"targetId": MEMBER}),
+    "crown": ("POST", PATH + "/transfer", LEADER, {"targetId": MEMBER}),
+    "crown officer": ("POST", PATH + "/transfer", LEADER, {"targetId": OFFICER}),
+    "demote": ("POST", PATH + "/demote", LEADER, {"targetId": OFFICER}),
+    "disband": ("DELETE", PATH, LEADER),
+    "member disbands": ("DELETE", PATH, MEMBER),
+    "boost": ("POST", PATH + "/upgrades/activate", OFFICER, {"upgradeKey": "xp_boost", "tier": 1}),
+    "rest": ("POST", "/api/v1/hp/rest", MEMBER, {"turns": 100}),
+    "turns": ("POST", GIVE + "/turns", MEMBER, {"amount": 100, "source": "player"}),
+    "leather": ("POST", GIVE + "/materials", MEMBER, {"templateId": LEATHER, "quantity": 20}),
+    "more leather": ("POST", GIVE + "/materials", OFFICER, {"templateId": LEATHER, "quantity": 20}),
+    "planks": ("POST", GIVE + "/materials", OFFICER, {"templateId": PLANKS, "quantity": 20}),
+}
+
+
+def build(missing=(1_000, 100, 100), others=()):
+    """A guild with a leader, an officer, a member and others. Its War Room is short of so many turns, leather and planks."""
+    short_turns, short_leather, short_planks = missing
+    cleanup_guild(HOUSE, CREW)
+    put_many(CREW, 1_000, 0, NOW)
+    roles = {LEADER: "leader", OFFICER: "officer", **dict.fromkeys([MEMBER, *others], "member")}
+    seats = ",".join(f"('{HOUSE}','{who}','{role}',{OLD},{OLD})" for who, role in roles.items())
+    goods = ",".join(f"('{kind}{who}','{kind}','{who}',40,{OLD})" for kind in (LEATHER, PLANKS) for who in (OFFICER, MEMBER))
+    sql(f"""
+        UPDATE players SET character_level=10,current_hp=10,current_stamina=10,current_mana=10,is_recovering=false,
+            last_hp_regen_at={NOW},last_stamina_regen_at={NOW},last_mana_regen_at={NOW} WHERE id IN ({ids(CREW)});
+        INSERT INTO item_templates(id,name,item_type,stackable) VALUES
+            ('{LEATHER}','Rat Leather','material',true),('{PLANKS}','Oak Plank','material',true) ON CONFLICT DO NOTHING;
+        DELETE FROM items WHERE owner_id IN ({ids(CREW)});
+        INSERT INTO items(id,template_id,owner_id,quantity,created_at) VALUES {goods};
+        INSERT INTO guilds(id,name,tag,leader_id,recruitment_mode,tax_rate,treasury_turns,created_at)
+            VALUES('{HOUSE}','Race','RACE','{LEADER}','open',10,5000,{OLD});
+        INSERT INTO guild_members(guild_id,player_id,role,joined_at,last_active_at) VALUES {seats};
+        INSERT INTO guild_join_requests(id,guild_id,player_id) VALUES('{REQUEST}','{HOUSE}','{FRIEND}');
+        INSERT INTO guild_projects(id,guild_id,project_key,turns_contributed,materials_progress,started_at)
+            VALUES('{PROJECT}','{HOUSE}','war_room',{150_000 - short_turns},
+                '{{"leather":{750 - short_leather},"plank":{500 - short_planks}}}',{OLD});""")
+
+
+def stored():
+    """Every row that the requests above can change."""
+    crew = ids(CREW)
+    rows = sql(f"""
+        SELECT 'guild',leader_id,level,xp,treasury_turns FROM guilds WHERE id='{HOUSE}';
+        SELECT 'member',player_id,role,total_turns_contributed,weekly_turns_contributed,last_active_at
+            FROM guild_members WHERE guild_id='{HOUSE}' ORDER BY player_id;
+        SELECT 'request',status FROM guild_join_requests WHERE guild_id='{HOUSE}';
+        SELECT 'upgrade',upgrade_type,tier,activated_by FROM guild_upgrades WHERE guild_id='{HOUSE}';
+        SELECT 'project',status,turns_contributed,materials_progress,completed_at FROM guild_projects WHERE guild_id='{HOUSE}';
+        SELECT 'gift',player_id,turns_contributed,materials_contributed
+            FROM guild_project_contributions WHERE project_id='{PROJECT}' ORDER BY player_id;
+        SELECT 'log',event_type,message FROM guild_logs WHERE guild_id='{HOUSE}' ORDER BY event_type,message;
+        SELECT 'bank',player_id,current_turns FROM turn_banks WHERE player_id IN ({crew}) ORDER BY player_id;
+        SELECT 'item',id,quantity FROM items WHERE owner_id IN ({crew}) ORDER BY id;
+        SELECT 'pools',id,current_hp,current_stamina,current_mana FROM players WHERE id IN ({crew}) ORDER BY id;
+        SELECT 'badge',player_id,achievement_id FROM player_achievements WHERE player_id IN ({crew}) ORDER BY 2,3;
+        SELECT 'diary',player_id,activity_type,turns_spent,result FROM activity_logs WHERE player_id IN ({crew}) ORDER BY 2,3,5;""")
+    house, leaders = ([row[1] for row in rows if row[0] == kind and (kind == "guild" or row[2] == "leader")]
+                      for kind in ("guild", "member"))
+    assert house == leaders, ("a guild needs exactly one leader", rows)
+    return rows
+
+
+def queue(servers, asks):
+    return [one.ask(*ask) for one, ask in zip(servers, asks)]
+
+
+def meet(servers, asks, row=f"guilds WHERE id='{HOUSE}'"):
+    """The first request waits for this row and the second one behind it."""
+    gate = Session()
+    with ThreadPoolExecutor(len(asks)) as pool:
+        try:
+            gate.ask(f"BEGIN; SELECT id FROM {row} FOR NO KEY UPDATE;")
+            jobs = []
+            for one, ask in zip(servers, asks):
+                jobs.append(pool.submit(one.ask, *ask))
+                waits(len(jobs))
+            gate.ask("COMMIT;")
+        finally:
+            gate.close()
+    return [job.result() for job in jobs]
+
+
+@contextmanager
+def races(standstill):
+    """Two servers, so that only the database keeps the requests apart. They must leave what the same requests leave one
+    after the other. The answers stand in the order in which the guild was free for them."""
+    def race(first, second, *expected, **guild):
+        for names, codes in zip([(first, second), (second, first)], expected):
+            results = []
+            for run in (queue, meet):
+                build(**guild)
+                before = receipts()
+                answers = [(status, re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "", json.dumps(body)))
+                           for status, body, _ in run(servers, [ASKS[name] for name in names])]
+                results.append((answers, receipts() - before, stored()))
+            found = ["ok" if status == 200 else json.loads(body)["error"]["code"] for status, body in results[0][0]]
+            assert found == codes.split(), (names, results[0][0])
+            for queued, raced in zip(*results):
+                assert raced == queued, (names, raced, queued)
+            print(f"  {names[0]}, then {names[1]}: {', '.join(found)}")
+
+    before = deadlocks()
+    with server(standstill, WORKERS=2) as s, server(standstill, WORKERS=2) as t:
+        servers = s, t
+        yield race
+    assert deadlocks() == before
+
+
+def test_last_place(standstill: str):
+    """Ten places. Nine or ten of them are taken."""
+    nine, ten = OTHERS[:6], OTHERS
+    with races(standstill) as race:
+        race("join", "friend joins", "ok GUILD_FULL", "ok GUILD_FULL", others=nine)
+        race("join", "accept friend", "ok GUILD_FULL", "ok GUILD_FULL", others=nine)
+        race("join", "join", "ok ALREADY_IN_GUILD", others=nine)
+        race("leave", "join", "ok ok", "GUILD_FULL ok", others=ten)
+
+
+def test_member_races(standstill: str):
+    """A kick or a new leader against another action of the same member."""
+    with races(standstill) as race:
+        race("kick", "turns", "ok NOT_IN_GUILD", "ok ok")
+        race("kick", "leather", "ok NOT_IN_GUILD", "ok ok")
+        race("kick", "rest", "ok ok", "ok ok")
+        race("kick", "leave", "ok NOT_IN_GUILD", "ok NOT_IN_GUILD")
+        race("crown", "kick", "ok CANNOT_KICK_LEADER", "ok NOT_IN_GUILD")
+        race("crown", "leave", "ok LEADER_CANNOT_LEAVE", "ok NOT_IN_GUILD")
+        race("crown", "turns", "ok ok", "ok ok")
+        race("crown", "rest", "ok ok", "ok ok")
+        race("crown", "crown officer", "ok NOT_LEADER", "ok NOT_LEADER")
+        race("crown", "member disbands", "ok ok", "NOT_LEADER ok")
+        race("demote", "boost", "ok INSUFFICIENT_ROLE", "ok ok")
+
+
+def test_last_materials(standstill: str):
+    """Everybody gives at most what is missing, and only one gift completes the War Room."""
+    with races(standstill) as race:
+        race("leather", "leather", "ok ok", missing=(0, 30, 0))
+        race("leather", "more leather", "ok ok", "ok ok", missing=(0, 30, 0))
+        race("leather", "more leather", "ok PROJECT_NOT_ACTIVE", "ok PROJECT_NOT_ACTIVE", missing=(0, 20, 0))
+        race("leather", "more leather", "ok CATEGORY_COMPLETE", "ok CATEGORY_COMPLETE", missing=(0, 20, 20))
+        race("leather", "planks", "ok ok", "ok ok", missing=(0, 20, 20))
+        race("more leather", "turns", "ok ok", "ok ok", missing=(40, 20, 0))
+
+
+def test_disband_races(standstill: str):
+    """A guild ends while others act for it. Whoever comes later pays no tax and gives nothing."""
+    with races(standstill) as race:
+        race("disband", "rest", "ok ok", "ok ok")
+        for action in ("turns", "leather", "leave", "kick", "boost", "crown", "accept friend"):
+            race("disband", action, "ok NOT_IN_GUILD", "ok ok" if action != "crown" else "ok NOT_LEADER")
+        race("disband", "join", "ok NOT_FOUND", "ok ok")
+
+
+TESTS = (test_tax_service, test_one_player_simultaneous, test_many_players_simultaneous, test_competing_acceptances,
+         test_lost_commit_expensive, test_last_place, test_member_races, test_last_materials, test_disband_races)
+
+
 if __name__ == "__main__":
-    program = standstill(sys.argv[1])
-    test_tax_service(program)
-    test_one_player_simultaneous(program)
-    test_many_players_simultaneous(program)
-    test_competing_acceptances(program)
-    test_lost_commit_expensive(program)
+    sys.argv[1] = standstill(sys.argv[1])
+    run_tests(TESTS)

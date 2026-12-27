@@ -47,10 +47,11 @@ pub fn get_upgrades(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str)
 
     let mut available = Vec::with_capacity(UPGRADES.len());
     for def in UPGRADES {
+        // The original's Map keeps the last row of a kind, and that is the oldest.
         let active_for_key = active_rows
             .iter()
             .zip(active_json.iter())
-            .find(|(u, _)| u.upgrade_type == def.key)
+            .rfind(|(u, _)| u.upgrade_type == def.key)
             .map(|(_, j)| j.clone());
         let has_active = active_for_key.is_some();
 
