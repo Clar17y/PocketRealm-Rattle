@@ -22,6 +22,7 @@ fn main() {
         record_latency("POST", "/api/v1/combat/start", status, ms);
     }
     record_latency("GET", "/api/v1/admin/analytics/latency", 200, 100);
+    record_latency("GET", "/api/v1/combat/sites", 200, 44);
     let (send, receive) = mpsc::channel();
     let mut first = true;
     let timer = board.periodic(clock, move |board, tick| {
@@ -29,13 +30,15 @@ fn main() {
         first = false;
         let Some(flush) = flush_latency(tick) else { panic!("missing samples") };
         assert!(flush_latency(tick).is_none());
-        for action in [due_roulette(1), due_roulette(2), flush] {
+        record_latency("POST", "/api/v1/combat/start", 200, 100);
+        let Some(second) = flush_latency(tick) else { panic!("missing second batch") };
+        for action in [due_roulette(1), due_roulette(2), flush, second] {
             let reply = send.clone();
             assert!(board.put(action, move |result| { let _ = reply.send(result); }).is_ok());
         }
     });
     let mut results = 0u32;
-    for _ in 0..3 {
+    for _ in 0..4 {
         let Ok(Ok(done)) = receive.recv_timeout(Duration::from_secs(15)) else { panic!("clock action failed") };
         assert_eq!(done.status, 204);
         for event in &done.live {

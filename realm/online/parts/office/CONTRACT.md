@@ -55,8 +55,10 @@ Premium grants lock the account and extend the later of now and the current expi
 
 Balance analytics read one consistent snapshot. `record_latency` takes a method, route pattern,
 status and elapsed milliseconds for an eligible request. `flush_latency(now)` returns a worker action
-for a nonempty minute. The stored histogram counts requests, and the reports merge histograms and
-weight means by request count. Replay supplies snapshots. It cannot measure wall time, demonstrate
+for a nonempty minute. A shared slot serializes flushes. The first snapshot stores exact sample
+percentiles. Further batches for the same minute, action, method and route add to that snapshot.
+Both merged snapshots and reports estimate percentiles from the combined histogram and weight
+means by request count. Replay supplies snapshots. It cannot measure wall time, demonstrate
 a live app callback, or establish the accuracy of process metrics. New snapshots use zero for
 connection counts, event loop lag and memory until the host supplies those measurements.
 
