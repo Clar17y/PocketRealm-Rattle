@@ -6,6 +6,9 @@ mod achievements;
 mod leaderboard;
 mod quests;
 mod shop;
+mod weekly;
+
+pub use weekly::weekly;
 
 use api::routes::{Method, Route};
 use api::{Input, Refusal};

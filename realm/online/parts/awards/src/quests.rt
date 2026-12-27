@@ -242,9 +242,7 @@ fn create_quest_from_def(tx: &mut Tx<'_>, player: &str, def: &QuestDef, bracket:
         quest_key: def.key.to_string(),
         cadence: if def.weekly { "weekly".to_string() } else { "daily".to_string() },
         target_value: target,
-        current_value: 0,
         reward_amount: reward,
-        status: "active".to_string(),
         filter_value,
         expires_at,
         ..Default::default()

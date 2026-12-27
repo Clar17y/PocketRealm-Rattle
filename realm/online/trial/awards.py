@@ -289,6 +289,61 @@ def test_rankings_ties_and_crowns(s):
     print("ok 28 rankings with ties and crown collectors")
 
 
+def test_weekly_crowns(s):
+    monday = 1_781_481_600_000
+    first, second, third, bot, newcomer = (player(i) for i in range(650, 655))
+    sql(f"""
+        UPDATE players SET is_bot=true WHERE id='{bot}';
+        INSERT INTO pvp_ratings(id,player_id,rating,updated_at)
+        VALUES (gen_random_uuid()::text,'{bot}',1000,{NOW}), (gen_random_uuid()::text,'{second}',1000,{NOW})
+        ON CONFLICT (player_id) DO UPDATE SET rating=1000;
+        INSERT INTO player_skills(id,player_id,skill_type,level,xp)
+        SELECT gen_random_uuid()::text,id,'mining',10,1000 FROM players
+        WHERE id IN ('{first}','{second}','{third}')
+        ON CONFLICT (player_id,skill_type) DO UPDATE SET level=10,xp=1000;
+    """)
+    # The first two simultaneous jobs establish one baseline and pay nobody.
+    subprocess.run(["bin/awards_trial", str(monday), "0"], check=True)
+    assert sql("SELECT count(*) FROM player_crowns") == [["5"]]
+    sql(f"""
+        UPDATE players SET character_xp=character_xp+100 WHERE id IN ('{first}','{second}');
+        UPDATE players SET character_xp=character_xp+50 WHERE id='{third}';
+        UPDATE pvp_ratings SET rating=rating+CASE WHEN player_id='{bot}' THEN 100 ELSE 1 END
+            WHERE player_id IN ('{bot}','{second}');
+        UPDATE player_skills SET xp=xp+80 WHERE player_id='{first}' AND skill_type='mining';
+        INSERT INTO player_skills(id,player_id,skill_type,level,xp)
+            VALUES(gen_random_uuid()::text,'{newcomer}','weaving',90,999999);
+    """)
+    for category, scores in [("character_level", [100, 100, 50]), ("character_xp", [100, 100, 50]),
+                             ("skill_mining", [80]), ("total_skill_level", [80]), ("skill_weaving", []),
+                             ("pvp_rating", [100, 1])]:
+        st, result, _ = s.ask("GET", f"/api/v1/leaderboard/{category}?period=weekly", first)
+        assert st == 200 and result["period"] == "weekly", (category, result)
+        assert [entry["score"] for entry in result["entries"]] == scores, result
+        if category == "character_level":
+            assert result["myRank"]["rank"] == 2, result
+    st, summary, _ = s.ask("GET", "/api/v1/leaderboard/public-summary")
+    assert st == 200 and [(e["category"], e["score"]) for e in summary["weeklyLeaders"]] == [
+        ("character_xp", 100), ("pvp_rating", 100)
+    ], summary
+
+    # The following Monday pays once. A tied first place skips silver. The PvP bot cannot earn a crown.
+    next_monday = monday + 604_800_000
+    subprocess.run(["bin/awards_trial", str(next_monday), "1"], check=True)
+    subprocess.run(["bin/awards_trial", str(next_monday + 60_000), "0"], check=True)
+    earned = sql(f"""SELECT category,player_id,rank FROM player_crowns
+        WHERE player_id IN ('{first}','{second}','{third}','{bot}','{newcomer}')
+        AND realm_id='permanent' AND week_start={WEEK_START} ORDER BY category,player_id""")
+    expected = [[cat, who, rank] for cat in ("character_level", "character_xp")
+                for who, rank in ((first, "1"), (second, "1"), (third, "3"))]
+    expected.extend([["pvp_rating", second, "1"], ["skill_mining", first, "1"], ["total_skill_level", first, "1"]])
+    assert earned == expected, earned
+    assert sql(f"""SELECT count(*) FROM player_achievements
+        WHERE player_id='{first}' AND achievement_id='crowns_progression_3'""") == [["1"]]
+    assert sql("SELECT count(*) FROM chat_messages WHERE message='Weekly crowns awarded! 9 crowns earned this week.'") == [["1"]]
+    print("ok weekly XP deltas, bot filtering, ties, duplicate clock jobs, achievements and world message")
+
+
 def test_lost_commit_shop_purchase(program):
     import time
     seed_shop_items()
@@ -354,4 +409,7 @@ if __name__ == "__main__":
             test_midnight_and_monday_rollovers(s)
             test_multi_player_token_conservation(s)
             test_rankings_ties_and_crowns(s)
+        # The fixed clock never advances the per-address leaderboard rate window.
+        with server(standstill_bin) as s:
+            test_weekly_crowns(s)
         test_lost_commit_shop_purchase(online_bin)
