@@ -51,7 +51,7 @@ fn date(ms: i64) -> Work<String> {
     Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
 }
 
-fn rarity_index(rarity: &str) -> i64 {
+fn rarity_index(rarity: &str) -> u32 {
     match rarity {
         "common" => 0,
         "uncommon" => 1,
@@ -131,7 +131,7 @@ pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
         &[&player],
     )?;
     let mut backpack_tier: i64 = 0;
-    let mut backpack_rarity: i64 = 0;
+    let mut backpack_rarity = 0u32;
     let mut belt_slot_bonus: i64 = 0;
     for row in &eq_rows {
         let slot = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
@@ -153,7 +153,8 @@ pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
     // A belt can acquire several slot rolls. Keep any excess outside the kernel's eight-slot input.
     let tier = u32::try_from(backpack_tier.max(0)).map_err(|_| Fault::BadRow)?;
     let belt = u32::try_from(belt_slot_bonus).map_err(|_| Fault::BadRow)?;
-    let bounded = inventory::capacity(tier.min(65535), backpack_rarity as u32, belt.min(8), u32::from(is_champion), used_slots);
+    let champion = if is_champion { 1 } else { 0 };
+    let bounded = inventory::capacity(tier.min(65535), backpack_rarity.min(4), belt.min(8), champion, used_slots);
     let extra = tier.saturating_sub(65535).checked_mul(8).ok_or(Fault::BadRow)?;
     let capacity = bounded.slots.checked_add(extra).and_then(|n| n.checked_add(belt.saturating_sub(8))).ok_or(Fault::BadRow)?;
     let available_slots = rules::available(capacity, used_slots);
@@ -480,13 +481,12 @@ pub fn items(tx: &mut Tx<'_>, ids: &[String], slots: Option<&[(String, String)]>
         return Ok(Vec::new());
     }
     let id_vec = ids.to_vec();
-    let sql = format!(
-        "SELECT {JOINED_ITEM_COLS} \
-         FROM public.items i \
-         JOIN public.item_templates t ON t.id = i.template_id \
-         WHERE i.id = ANY($1::text[])"
-    );
-    let item_rows = tx.ask(&sql, &[&id_vec])?;
+    // The original reads the items alone, so they come in the order of their own table.
+    let sql = format!("{} WHERE id = ANY($1::text[])", rows::items::TABLE.select());
+    let owned = tx.ask(&sql, &[&id_vec])?.iter().map(Item::read).collect::<Work<Vec<_>>>()?;
+    let keys: Vec<String> = owned.iter().map(|item| item.template_id.clone()).collect();
+    let sql = format!("{} WHERE id = ANY($1::text[])", rows::item_templates::TABLE.select());
+    let templates = tx.ask(&sql, &[&keys])?.iter().map(ItemTemplate::read).collect::<Work<Vec<_>>>()?;
     let owned_slots: Vec<(String, String)>;
     let slot_pairs: &[(String, String)] = if let Some(pairs) = slots {
         pairs
@@ -504,11 +504,11 @@ pub fn items(tx: &mut Tx<'_>, ids: &[String], slots: Option<&[(String, String)]>
         owned_slots = pairs;
         &owned_slots
     };
-    let mut out = Vec::with_capacity(item_rows.len());
-    for row in &item_rows {
-        let (item, template) = read_joined(row, 0)?;
+    let mut out = Vec::with_capacity(owned.len());
+    for item in &owned {
+        let template = templates.iter().find(|t| t.id == item.template_id).ok_or(Fault::BadRow)?;
         let slot = slot_pairs.iter().find(|(iid, _)| iid == &item.id).map(|(_, s)| s.as_str());
-        out.push(item_dto(&item, &template, slot)?);
+        out.push(item_dto(item, template, slot)?);
     }
     Ok(out)
 }

@@ -24,6 +24,10 @@ A valid page for B and a guildless player's invalid page both return 403. Neithe
 - A write with an explicit guild uses a guild board key. The worker locks players and banks before guilds, in byte
   order within each group. Acceptance discovers the applicant before locking and checks the locked roster again.
   A retry from a view takes the same database locks as a write.
+- Disband plans recruiting and in-progress expeditions led by the caller's guild before locking players.
+  After checking leadership under the guild lock it replans if an open expedition was missed.
+- Positive project contributions above 2,147,483,647 enter the same checks at that bound. The unmet
+  requirement is smaller, so both materials and turns are still clipped to the exact remaining cost.
 - Founding serializes case-insensitive name and tag checks under `pg_advisory_xact_lock(71001, 1)` and spends
   50,000 player turns once. Joining and completing a project award experience through `onlinesettle`.
 - Upgrades, War Room treasury contributions and specialization changes each debit with a balance predicate.
@@ -33,6 +37,8 @@ A valid page for B and a guildless player's invalid page both return 403. Neithe
 
 ## Differences from the recordings
 
+- Founding and search treat underscore and percent as literal characters in guild names and tags.
+  The original may interpret these as wildcards. The recordings have no wildcard example.
 - In `guild-upgrade-treasury-race` the original spends the last 5,000 twice. One request here receives
   `400 INSUFFICIENT_TREASURY`, leaving zero. This also changes the rows removed by `guild-disband-a`.
   Either request may win. The War Room race also allows either winner, with exactly one 400-turn debit from 500.
@@ -41,17 +47,6 @@ A valid page for B and a guildless player's invalid page both return 403. Neithe
   the upgrade succeeds and leaves zero. Both orders preserve the balance and may affect the later disband.
 - `guild-spec-select-a` and `guild-spec-respec-a` return the updated guild with string XP and status 200.
   The original saves the same rows and fails to encode the integer XP, returning 500.
-
-The following differences in the `contracts` suite depend on other parts. They remain open.
-
-- In `join-boss-round`, rounds can spawn the boss but has no signup handler yet. The 404 leaves
-  `boss_rounds` at zero.
-- In `defend-arena`, people sends the quest counter `pvp_damage` to settlement as a guild contract.
-  Settlement rejects the unknown key, so the action returns 500 and rolls back the defender's `pvp_wins` credit.
-- In `read-weekly-contracts`, the two missing credits above account for both differing counts. The page
-  reports stored progress and never adds credit while reading it.
-- In `craft-for-rarity-1`, the twelve IDs in the crafting response's `stateUpdates.inventoryAdded` appear
-  in reverse order. The item lookup has no explicit ordering. The item rows and both crafting counters match.
 
 ## Checks
 

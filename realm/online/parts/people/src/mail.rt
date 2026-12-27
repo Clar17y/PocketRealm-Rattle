@@ -3,7 +3,8 @@
 
 use crate::{err_done, missing_player};
 use json::{Json, object};
-use onlinenews::{fresh_uuid, is_blocked_accounts, player_account, sanitize_user_text, truncate_utf16};
+use rows::{Record, friend_mails};
+use onlinenews::{is_blocked_accounts, player_account, sanitize_user_text, truncate_utf16};
 use onlineparts::json;
 use onlineturns::iso;
 use onlineworks::{Done, Fault, Tx, Work};
@@ -22,12 +23,6 @@ const CHECK_ACCEPTED_FRIENDSHIP: &str = "SELECT 1 FROM friendships \
 
 const DEBIT_POSTAGE: &str =
     "UPDATE players SET gold = gold - $2::integer WHERE id = $1::text AND gold >= $2::integer";
-
-const INSERT_MAIL: &str = "INSERT INTO friend_mails \
-    (id, sender_id, recipient_id, subject, body, gold_cost, is_system, is_read, \
-     is_deleted_by_sender, is_deleted_by_recipient, created_at) \
-    VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::integer, false, false, false, false, \
-    (TIMESTAMP 'epoch' + ($7::bigint / 86400000) * INTERVAL '1 day' + ($7::bigint % 86400000) * INTERVAL '1 ms'))";
 
 const COUNT_INBOX: &str =
     "SELECT count(*)::bigint FROM friend_mails WHERE recipient_id = $1::text AND is_deleted_by_recipient = false";
@@ -165,15 +160,6 @@ fn read_mail_row(row: &onlinebase::Row, force_read: Option<bool>) -> Work<Json> 
     ))
 }
 
-fn page_offset(page: f64) -> i64 {
-    let page_num = if page.is_finite() && page >= 1.0 && page <= 100_000_000.0 {
-        page as i64
-    } else {
-        1
-    };
-    page_num.saturating_sub(1).saturating_mul(PAGE_SIZE)
-}
-
 pub(crate) fn send_mail(
     tx: &mut Tx<'_>,
     actor_id: &str,
@@ -210,15 +196,10 @@ pub(crate) fn send_mail(
         return Ok(err_done(req, 400, "INSUFFICIENT_GOLD", "Insufficient gold"));
     }
 
-    let id = fresh_uuid()?;
-    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
-    let created = tx.ask(
-        INSERT_MAIL,
-        &[&id, &sender_acc, &recipient_acc, &clean_subject, &clean_body, &price, &now],
-    )?;
-    if created.rows_affected() != Some(1) {
-        return Err(Fault::BadRow);
-    }
+    let saved = friend_mails::FriendMail {
+        sender_id: sender_acc.clone(), recipient_id: recipient_acc.clone(),
+        subject: clean_subject, body: clean_body, gold_cost: price, ..Default::default()
+    }.create(tx, &[friend_mails::GOLD_COST])?;
 
     let inbox_rows = tx.ask(COUNT_INBOX, &[&recipient_acc])?;
     let inbox_count = inbox_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
@@ -237,13 +218,13 @@ pub(crate) fn send_mail(
     let (sender_pid, sender_name) = active_display(tx, &sender_acc)?;
     let (recipient_pid, recipient_name) = active_display(tx, &recipient_acc)?;
     let entry = mail_json(
-        &id,
+        &saved.id,
         &sender_pid,
         &sender_name,
         &recipient_pid,
         &recipient_name,
-        &clean_subject,
-        &clean_body,
+        &saved.subject,
+        &saved.body,
         price,
         false,
         false,
@@ -254,7 +235,8 @@ pub(crate) fn send_mail(
 
 fn list_folder(tx: &mut Tx<'_>, actor_id: &str, page: f64, list_sql: &str, count_sql: &str, req: &str) -> Work<Done> {
     let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
-    let offset = page_offset(page);
+    // The API checks the lower bound. Even an oversized offset must leave the page empty.
+    let offset = ((page.max(1.0) - 1.0) * PAGE_SIZE as f64) as i64;
     let rows = tx.ask(list_sql, &[&actor_acc, &PAGE_SIZE, &offset])?;
     let mut items = Vec::with_capacity(rows.len());
     for i in 0..rows.len() {

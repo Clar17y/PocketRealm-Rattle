@@ -1,0 +1,204 @@
+//! Boss reward distribution. The shared fighter service rolls and grants ordinary drops.
+//! Source: apps/api/src/services/bossLootService.ts and lootService.ts.
+
+use json::{Json, object};
+use onlineworks::{Fault, Live, Tx, Work};
+use rows::Record;
+use std::collections::BTreeMap;
+
+pub struct BossContributor {
+    pub player_id: String,
+    pub total_damage: i32,
+    pub total_healing: i32,
+    pub damage_absorbed: i32,
+    pub rounds_survived: i32,
+    pub attack_skill: String,
+}
+
+fn rand_int_inclusive(tx: &mut Tx<'_>, min: i32, max: i32) -> Work<i32> {
+    let span = u32::try_from(max.saturating_sub(min)).map_err(|_| Fault::BadRow)?;
+    tx.rng.unit();
+    Ok(min.saturating_add(wilds::roll(0, span, tx.rng.x) as i32))
+}
+
+fn drops(tx: &mut Tx<'_>, player: &str, mob: &str, level: i32, multiplier: f64) -> Work<Vec<Json>> {
+    let mut items = onlinefighters::loot(tx, player, mob, level, multiplier, false)?.drops;
+    let ids: Vec<String> = items.iter().filter_map(|item| match item.get("itemTemplateId") {
+        Some(Json::Text(id)) => Some(id.clone()), _ => None,
+    }).collect();
+    if ids.is_empty() { return Ok(items); }
+    let mut names = BTreeMap::new();
+    for row in &tx.ask("SELECT id,name FROM item_templates WHERE id=ANY($1::text[])", &[&ids])? {
+        names.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, rowbase::text(row, 1)?.ok_or(Fault::BadRow)?);
+    }
+    for item in &mut items {
+        let Some(Json::Text(id)) = item.get("itemTemplateId") else { return Err(Fault::BadRow) };
+        if let Some(name) = names.get(id).cloned() {
+            if let Json::Object(fields) = item { fields.push(("itemName".into(), Json::Text(name))); }
+        }
+    }
+    Ok(items)
+}
+
+fn boss_trophy_defs(mob_name: &str) -> &'static [(&'static str, i32, i32)] {
+    match mob_name {
+        "Alpha Wolf" => &[("Alpha Wolf Fang", 2, 4)],
+        "Ancient Spirit" => &[("Spirit Essence", 2, 4)],
+        _ => &[],
+    }
+}
+
+fn roll_boss_recipe_drop(tx: &mut Tx<'_>, player_id: &str, mob_family_id: &str) -> Work<Option<Json>> {
+    let recipes = tx.ask(
+        "SELECT r.id, r.soulbound, t.name FROM crafting_recipes r \
+         JOIN item_templates t ON t.id=r.result_template_id \
+         WHERE r.is_advanced=true AND r.mob_family_id=$1::text \
+         ORDER BY r.required_level ASC, r.id ASC",
+        &[&mob_family_id],
+    )?;
+    if recipes.is_empty() { return Ok(None); }
+    let mut all = Vec::with_capacity(recipes.len());
+    let mut ids = Vec::with_capacity(recipes.len());
+    for r in &recipes {
+        let id = rowbase::text(r, 0)?.ok_or(Fault::BadRow)?;
+        let soulbound = rowbase::flag(r, 1)?.unwrap_or(false);
+        let name = rowbase::text(r, 2)?.ok_or(Fault::BadRow)?;
+        ids.push(id.clone());
+        all.push((id, soulbound, name));
+    }
+    let known_rows = tx.ask(
+        "SELECT recipe_id FROM player_recipes WHERE player_id=$1::text AND recipe_id = ANY($2::text[])",
+        &[&player_id, &ids],
+    )?;
+    let mut known = Vec::with_capacity(known_rows.len());
+    for r in &known_rows {
+        known.push(rowbase::text(r, 0)?.ok_or(Fault::BadRow)?);
+    }
+    let unknown: Vec<_> = all.into_iter().filter(|(id, _, _)| !known.contains(id)).collect();
+    if unknown.is_empty() { return Ok(None); }
+    let idx = rand_int_inclusive(tx, 0, unknown.len().saturating_sub(1) as i32)? as usize;
+    let (rid, soulbound, name) = unknown.get(idx).ok_or(Fault::BadRow)?;
+    rows::player_recipes::PlayerRecipe {
+        player_id: player_id.to_string(),
+        recipe_id: rid.clone(),
+        ..Default::default()
+    }.create(tx, &[])?;
+    Ok(Some(object! {
+        "recipeId": rid.as_str(),
+        "recipeName": name.as_str(),
+        "soulbound": *soulbound
+    }))
+}
+
+/// bossLootService.ts:62
+pub fn distribute_boss_loot(
+    tx: &mut Tx<'_>,
+    mob_template_id: &str,
+    mob_level: i32,
+    contributors: &[BossContributor],
+    zone_tier: i32,
+    live: &mut Vec<Live>,
+) -> Work<Json> {
+    if contributors.is_empty() { return Ok(object! {}); }
+    let tier_u32 = zone_tier.clamp(1, 5) as u32;
+    let base_xp = f64::from(bossloot::base(tier_u32));
+    let rarity_bonus = 5;
+
+    let scores: Vec<f64> = contributors.iter().map(|c| {
+        let s = bossloot::score(
+            (c.total_damage.max(0) as u32).saturating_add(c.total_healing.max(0) as u32),
+            c.total_healing.min(0).unsigned_abs(),
+            c.damage_absorbed.max(0) as u32,
+            c.rounds_survived.max(0) as u32,
+        );
+        f64::from_bits(s.to_bits())
+    }).collect();
+    let total_contribution: f64 = scores.iter().sum();
+
+    let mob_rows = tx.ask(
+        "SELECT m.name, (SELECT fm.mob_family_id FROM mob_family_members fm \
+         WHERE fm.mob_template_id=m.id LIMIT 1) FROM mob_templates m WHERE m.id=$1::text",
+        &[&mob_template_id],
+    )?;
+    let (mob_name, mob_family_id) = match mob_rows.get(0) {
+        Some(r) => (rowbase::text(r, 0)?.unwrap_or_default(), rowbase::text(r, 1)?),
+        None => (String::new(), None),
+    };
+
+    let trophy_defs = boss_trophy_defs(&mob_name);
+    let mut trophy_ids: BTreeMap<&str, String> = BTreeMap::new();
+    if !trophy_defs.is_empty() {
+        let names: Vec<String> = trophy_defs.iter().map(|(n, _, _)| (*n).to_string()).collect();
+        let trows = tx.ask("SELECT id, name FROM item_templates WHERE name = ANY($1::text[])", &[&names])?;
+        for r in &trows {
+            let id = rowbase::text(r, 0)?.ok_or(Fault::BadRow)?;
+            let name = rowbase::text(r, 1)?.ok_or(Fault::BadRow)?;
+            for &(tname, _, _) in trophy_defs {
+                if tname == name { trophy_ids.insert(tname, id.clone()); }
+            }
+        }
+    }
+
+    let mut out_fields = Vec::with_capacity(contributors.len());
+    let count_f = contributors.len() as f64;
+    for (i, c) in contributors.iter().enumerate() {
+        let score = scores.get(i).copied().unwrap_or(0.0);
+        let ratio = if total_contribution > 0.0 { score / total_contribution } else { 1.0 / count_f };
+        let champion = onlinegrowth::premium(tx, &c.player_id)?;
+        let factor = bossloot::multiplier(core::num::MaybeNan::new(ratio), contributors.len() as u32, champion);
+        let effective_mult = f64::from_bits(factor.to_bits());
+        let mut loot = drops(tx, &c.player_id, mob_template_id, mob_level.saturating_add(rarity_bonus), effective_mult)?;
+        for &(tname, min_q, max_q) in trophy_defs {
+            let Some(tid) = trophy_ids.get(tname) else { continue };
+            let qty = rand_int_inclusive(tx, min_q, max_q)?;
+            onlinebag::add_stackable(tx, &c.player_id, tid, qty, false)?.map_err(|_| Fault::BadRow)?;
+            loot.push(object! {
+                "itemTemplateId": tid.as_str(),
+                "quantity": f64::from(qty),
+                "rarity": "common",
+                "itemName": tname
+            });
+        }
+
+        let scaled_xp = (base_xp * effective_mult).round().max(0.0) as u32;
+        let skill_type = match c.attack_skill.as_str() {
+            "melee" | "ranged" | "magic" => c.attack_skill.as_str(),
+            _ => "magic",
+        };
+        let boost = onlinetax::modifiers(tx, &c.player_id)?.xp_boost;
+        let grant = onlinegrowth::grant_skill_xp(tx, &c.player_id, skill_type, scaled_xp, Some(boost))?;
+        let xp_obj = object! {
+            "skillType": skill_type,
+            "rawXp": scaled_xp,
+            "xpAfterEfficiency": grant.boosted_xp_after_efficiency,
+            "leveledUp": grant.skill_leveled_up,
+            "newLevel": grant.new_level
+        };
+
+        let mut recipe_unlocked = None;
+        if let Some(ref fid) = mob_family_id {
+            tx.rng.unit();
+            if bossloot::lesson(tx.rng.x) == 1 {
+                recipe_unlocked = roll_boss_recipe_drop(tx, &c.player_id, fid)?;
+            }
+        }
+
+        let mut keys = vec!["totalBossKills", "totalBossDamage"];
+        if recipe_unlocked.is_some() { keys.push("totalRecipesLearned"); }
+        let unlocked = onlineprogress::check(tx, &c.player_id, &keys, mob_family_id.as_deref())?;
+        onlineprogress::emit(tx, &c.player_id, &unlocked, live)?;
+
+        let mut reward = object! {
+            "loot": Json::List(loot),
+            "xp": xp_obj
+        };
+        if let Some(rec) = recipe_unlocked {
+            if let Json::Object(ref mut fields) = reward {
+                fields.push(("recipeUnlocked".to_string(), rec));
+            }
+        }
+        out_fields.push((c.player_id.clone(), reward));
+    }
+
+    Ok(Json::Object(out_fields))
+}

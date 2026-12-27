@@ -5,7 +5,7 @@
 use onlinebase::{Limits, Source};
 use onlineevents::{
     SPAWN_SLOT, SpawnParams, active, all_active, by_id, cancel, check_activity, check_and_spawn,
-    effects, expire_stale, spawn, to_json,
+    check_and_spawn_boss, effects, expire_stale, spawn, to_json,
 };
 use onlineworks::{Act, Done, Fault, Locks, Mode, Root, Settings, Tx, Work};
 use std::sync::{Arc, mpsc};
@@ -35,13 +35,26 @@ impl Act for Exercise {
                 check_and_spawn(tx, &mut live, |_, _| Ok(()))?;
                 let list = all_active(tx)?;
                 assert_eq!(list.len(), 1);
-                assert_eq!(list[0].row.title, "Goblins Weakening");
-                assert_eq!(list[0].zone_name.as_deref(), Some("Deep Mines"));
+                let first = list.first().ok_or(Fault::BadRow)?;
+                assert_eq!(first.row.title, "Goblins Weakening");
+                assert_eq!(first.zone_name.as_deref(), Some("Deep Mines"));
                 assert_eq!(live.len(), 2);
-                let found = by_id(tx, &list[0].row.id)?.ok_or(Fault::BadRow)?;
-                assert_eq!(found.row.id, list[0].row.id);
+                let found = by_id(tx, &first.row.id)?.ok_or(Fault::BadRow)?;
+                assert_eq!(found.row.id, first.row.id);
                 let encoded = to_json(&found)?;
                 assert!(matches!(encoded.get("scope"), Some(json::Json::Text(s)) if s == "zone"));
+
+                // The second request still catches up on fights but must not draw a new zone.
+                let draws = tx.rng.count;
+                let mut called = false;
+                check_and_spawn(tx, &mut live, |_, _| { called = true; Ok(()) })?;
+                assert!(called);
+                let clocks = tx.ask("SELECT subject FROM rattle.cooldowns WHERE
+                    (subject='events:boss' AND until_ms=1781740800000) OR
+                    (subject='events:scheduler' AND until_ms=1781697660000)", &[])?;
+                assert_eq!(clocks.len(), 2);
+                assert_eq!(tx.rng.count, draws);
+                assert_eq!(live.len(), 2);
 
                 // Duplicate effect_type in the same zone is refused by spawn().
                 let dup = spawn(tx, &SpawnParams {
@@ -103,6 +116,10 @@ impl Act for Exercise {
                 assert_eq!(active(tx, found.row.zone_id.as_deref())?.len(), 1);
             }
             1 => {
+                // The first pick found no boss, but the twelve-hour timer outlives a worker restart.
+                assert!(!check_and_spawn_boss(tx, &mut live)?);
+                assert_eq!(tx.rng.count, 0);
+
                 // Stale event expiry + system end messages.
                 let expired = expire_stale(tx, &mut live)?;
                 assert_eq!(expired.len(), 1);
@@ -118,11 +135,11 @@ impl Act for Exercise {
                 assert!(again.refusal.is_none());
             }
             _ => {
-                // Global ambient cap of 4 blocks 5th non-boss spawn, while boss spawn still works in another zone.
-                for idx in 0..4 {
+                // Global ambient cap of 4 blocks 5th non-boss spawn, while bosses do not count.
+                for idx in 0..7 {
                     let ev = spawn(tx, &SpawnParams {
-                        kind: "mob".into(),
-                        zone_id: Some(self.zone.clone()),
+                        kind: if idx == 6 { "boss".into() } else { "mob".into() },
+                        zone_id: if idx < 3 { Some(self.zone.clone()) } else { None },
                         title: format!("Cap {idx}"),
                         description: "cap".into(),
                         effect_type: format!("e{idx}_up"),
@@ -133,11 +150,11 @@ impl Act for Exercise {
                         duration_hours: Some(1.0),
                         created_by: "system".into(),
                     })?;
-                    assert_eq!(ev.is_some(), idx < 2);
+                    assert_eq!(ev.is_some(), idx != 2 && idx != 5);
                 }
             }
         }
-        Ok(Done { status: 200, live, ..Default::default() })
+        Ok(Done { status: 200, body: String::new(), headers: Vec::new(), live, save_refusal: false })
     }
 }
 

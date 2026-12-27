@@ -160,6 +160,12 @@ fn roll_inclusive(tx: &mut Tx<'_>, low: u32, high: u32) -> Work<u32> {
     Ok(wilds::roll(low, high, tx.rng.x))
 }
 
+fn choose<'a, T>(tx: &mut Tx<'_>, values: &'a [T]) -> Work<&'a T> {
+    let last = values.len().checked_sub(1).and_then(|i| u32::try_from(i).ok()).ok_or(Fault::BadRow)?;
+    let index = roll_inclusive(tx, 0, last)?;
+    values.get(index as usize).ok_or(Fault::BadRow)
+}
+
 fn append(value: &mut Json, key: &str, field: Json) {
     if let Json::Object(fields) = value {
         fields.push((key.to_string(), field));

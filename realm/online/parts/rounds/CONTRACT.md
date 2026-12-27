@@ -18,7 +18,12 @@ The request seed determines the layout. The run row is locked before discovering
 transaction locks players and turn banks together. Launch checks the guild balance under its lock.
 Signup checks admission before debiting and inserting a member. Abandonment archives the attempt and
 sets a cooldown for each member. Shop debits and issued equipment share one transaction and receipt.
-The trial checks saved totals after duplicate requests and connection loss at commit.
+The PostgreSQL trial checks duplicate purchases, admission and recovery, a lost commit during launch,
+and the creation and cleanup of five temporary fighters. It checks public and private boss round reads.
+
+The combat adapters currently build in the test target. Recorded seeds exercise a boss kill and wipe,
+a forced expedition turn, a five-round wipe and all five rooms of Bandit Camp. These checks cover
+damage and selected log fields. They do not exercise database settlement or clock races.
 
 ## Open differences
 

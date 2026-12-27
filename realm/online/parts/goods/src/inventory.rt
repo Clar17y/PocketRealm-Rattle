@@ -46,12 +46,13 @@ impl Goods {
     pub(super) fn player_equipment(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let p = &self.player;
         gear::ensure_slots(tx, p)?;
+        // The original reads the slot rows before fetching items. A join can reverse that scan.
         let sql = format!(
             "SELECT e.player_id, e.slot, e.item_id, {JOINED_ITEM_COLS} \
              FROM public.player_equipment e \
              LEFT JOIN public.items i ON i.id = e.item_id \
              LEFT JOIN public.item_templates t ON t.id = i.template_id \
-             WHERE e.player_id = $1::text"
+             WHERE e.player_id = $1::text ORDER BY e.ctid"
         );
         let rows = tx.ask(&sql, &[&p])?;
         let mut equipment = Vec::with_capacity(rows.len());

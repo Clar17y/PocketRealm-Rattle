@@ -28,88 +28,23 @@ pub const FAMILY_NAMES: [(&str, &str, u32); 19] = [
     ("Abominations", "abominations", 54),
 ];
 
+// Indices are the badge kernel's metric numbers. Family metrics follow these.
+const STAT_KEYS: [&str; 36] = [
+    "totalKills", "totalZonesDiscovered", "totalZonesFullyExplored", "totalCrafts", "totalRaresCrafted",
+    "totalEpicsCrafted", "totalForgeUpgrades", "highestCharacterLevel", "highestSkillLevel", "totalGatheringActions",
+    "totalUniqueMonsterKills", "totalBestiaryCompleted", "totalTurnsSpent", "totalDeaths", "totalRecipesLearned",
+    "totalLegendariesCrafted", "totalSalvages", "totalBossKills", "totalPvpWins", "bestPvpWinStreak",
+    "guildContractsCompleted", "guildLevel", "guildMemberCount", "guildTurnsContributed", "peakGoldHeld",
+    "totalBetsPlaced", "totalGoldWagered", "totalTurnsExchanged", "tutorialCompleted",
+    "crowns_pvp", "crowns_combat", "crowns_skills", "crowns_crafting", "crowns_gathering", "crowns_progression", "crowns_casino",
+];
+
 pub fn stat_metric(key: &str) -> Option<u32> {
-    match key {
-        "totalKills" => Some(0),
-        "totalZonesDiscovered" => Some(1),
-        "totalZonesFullyExplored" => Some(2),
-        "totalCrafts" => Some(3),
-        "totalRaresCrafted" => Some(4),
-        "totalEpicsCrafted" => Some(5),
-        "totalForgeUpgrades" => Some(6),
-        "highestCharacterLevel" => Some(7),
-        "highestSkillLevel" => Some(8),
-        "totalGatheringActions" => Some(9),
-        "totalUniqueMonsterKills" => Some(10),
-        "totalBestiaryCompleted" => Some(11),
-        "totalTurnsSpent" => Some(12),
-        "totalDeaths" => Some(13),
-        "totalRecipesLearned" => Some(14),
-        "totalLegendariesCrafted" => Some(15),
-        "totalSalvages" => Some(16),
-        "totalBossKills" => Some(17),
-        "totalPvpWins" => Some(18),
-        "bestPvpWinStreak" => Some(19),
-        "guildContractsCompleted" => Some(20),
-        "guildLevel" => Some(21),
-        "guildMemberCount" => Some(22),
-        "guildTurnsContributed" => Some(23),
-        "peakGoldHeld" => Some(24),
-        "totalBetsPlaced" => Some(25),
-        "totalGoldWagered" => Some(26),
-        "totalTurnsExchanged" => Some(27),
-        "tutorialCompleted" => Some(28),
-        "crowns_pvp" => Some(29),
-        "crowns_combat" => Some(30),
-        "crowns_skills" => Some(31),
-        "crowns_crafting" => Some(32),
-        "crowns_gathering" => Some(33),
-        "crowns_progression" => Some(34),
-        "crowns_casino" => Some(35),
-        _ => None,
-    }
+    STAT_KEYS.iter().position(|&name| name == key).map(|i| i as u32)
 }
 
 pub fn metric_stat_key(metric: u32) -> Option<&'static str> {
-    match metric {
-        0 => Some("totalKills"),
-        1 => Some("totalZonesDiscovered"),
-        2 => Some("totalZonesFullyExplored"),
-        3 => Some("totalCrafts"),
-        4 => Some("totalRaresCrafted"),
-        5 => Some("totalEpicsCrafted"),
-        6 => Some("totalForgeUpgrades"),
-        7 => Some("highestCharacterLevel"),
-        8 => Some("highestSkillLevel"),
-        9 => Some("totalGatheringActions"),
-        10 => Some("totalUniqueMonsterKills"),
-        11 => Some("totalBestiaryCompleted"),
-        12 => Some("totalTurnsSpent"),
-        13 => Some("totalDeaths"),
-        14 => Some("totalRecipesLearned"),
-        15 => Some("totalLegendariesCrafted"),
-        16 => Some("totalSalvages"),
-        17 => Some("totalBossKills"),
-        18 => Some("totalPvpWins"),
-        19 => Some("bestPvpWinStreak"),
-        20 => Some("guildContractsCompleted"),
-        21 => Some("guildLevel"),
-        22 => Some("guildMemberCount"),
-        23 => Some("guildTurnsContributed"),
-        24 => Some("peakGoldHeld"),
-        25 => Some("totalBetsPlaced"),
-        26 => Some("totalGoldWagered"),
-        27 => Some("totalTurnsExchanged"),
-        28 => Some("tutorialCompleted"),
-        29 => Some("crowns_pvp"),
-        30 => Some("crowns_combat"),
-        31 => Some("crowns_skills"),
-        32 => Some("crowns_crafting"),
-        33 => Some("crowns_gathering"),
-        34 => Some("crowns_progression"),
-        35 => Some("crowns_casino"),
-        _ => None,
-    }
+    STAT_KEYS.get(metric as usize).copied()
 }
 
 pub fn family_metric_by_name(name: &str) -> Option<u32> {
@@ -132,6 +67,11 @@ fn crown_metric(category: &str) -> Option<usize> {
         "casino_profit" | "casino_wagered" => Some(35),
         _ => None,
     }
+}
+
+/// The same group selects a collector's top groups and the badges checked after a payout.
+pub fn crown_group(category: &str) -> Option<&'static str> {
+    STAT_KEYS.get(crown_metric(category)?)?.strip_prefix("crowns_")
 }
 
 fn non_neg_u64(v: Option<i64>) -> Work<u64> {

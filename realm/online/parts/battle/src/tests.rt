@@ -68,3 +68,23 @@ fn every_marked_route_of_the_part_takes_wrong_fields() {
     }
     assert_eq!(marked, ["/api/v1/combat/start", "/api/v1/training/fight"]);
 }
+
+#[test]
+fn every_unrolled_piece_is_wearable() {
+    for kind in 5..=wardrobe::COUNT {
+        let mut worn = [0u32; 12];
+        let slot = wardrobe::slot(kind).checked_sub(1).unwrap() as usize;
+        *worn.get_mut(slot).unwrap() = onlinegear::combat_code(kind, "common", None).unwrap();
+        let form = styles::Form { ranged: 1, magic: 1, broken: 0 };
+        assert!(styles::award_hand(0, &worn, form).is_ok(), "{kind}");
+    }
+}
+
+#[test]
+fn defence_scroll_applies_after_guild_rounding() {
+    let mut buffs = onlinegrowth::CombatBuffs::default();
+    buffs.defence.bonus = 0.1;
+    assert_eq!(load::defence(0.0, 0.1, &buffs).unwrap(), 0.1);
+    assert_eq!(load::defence(9.0, 0.1, &buffs).unwrap(), 11.0 / 9.0 - 1.0);
+    assert_eq!(load::defence(8.0, 0.1, &buffs).unwrap(), 0.1);
+}
