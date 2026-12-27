@@ -275,11 +275,14 @@ def own_season(s):
     status, body, _ = s.ask("POST", SEASONS + "/own/evaluate-rewards", who)
     assert status == 200 and body["hallOfFameEntries"] == 0, (status, body)
     assert sql("SELECT player_id FROM activity_logs WHERE result->>'action'='evaluate_season_rewards' AND result->>'seasonId'='own'") == [[ADMIN]]
+    status, body, _ = s.ask("POST", "/api/v1/admin/premium/grant", who, {"playerId": player(20), "days": 7})
+    assert status == 200 and body["purchase"]["championDaysGranted"] == 7, (status, body)
+    assert sql("SELECT player_id FROM activity_logs WHERE result->>'action'='grant_premium'") == [[ADMIN]]
     sql("UPDATE players SET gold=0 WHERE account_id='account-17' AND season_id IS NULL")
     status, body, _ = s.ask("POST", SEASONS + "/own/merge", who)
     assert status == 200 and body["merged"] == 1, (status, body)
     assert sql("SELECT player_id FROM activity_logs WHERE result->>'seasonId'='own'") == [[ADMIN], [ADMIN], [ADMIN]]
-    print("seasonal administrator merged, both audits written to permanent character")
+    print("seasonal administrator merged, evaluation, premium and merge audits written to permanent character")
 
 
 def empty_board(s):
@@ -317,7 +320,7 @@ def busy_pair(s):
     print("single transfer waits for a busy recipient")
 
 
-def backlog(s):
+def backlog(s, meter, pool):
     sql(f"""
         INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('queue','Queue','active',now()-interval '1 day',now());
         INSERT INTO accounts(id,email,password_hash)
@@ -359,6 +362,25 @@ def backlog(s):
             ((indexname='rattle_encounter_sites_source_log_id' AND indexdef LIKE '%(source_log_id)') OR
              (indexname='rattle_player_equipment_item_id' AND indexdef LIKE '%(item_id)'))""") == [["2"]]
     print("3000 blocked before 50 free, 6500 expeditions, 5000 logs beside 10000 sites, seconds", elapsed)
+
+    # With only blocked characters left, the number of statements is independent of both populations.
+    # Hold the last expedition in byte order to distinguish set locking from skipping the locks.
+    holder = Session()
+    try:
+        holder.ask("BEGIN; SELECT id FROM guild_expeditions WHERE id='run999' FOR UPDATE;")
+        meter.reset()
+        job = pool.submit(post, s, SEASONS+"/queue/merge")
+        until = time.monotonic() + 4
+        while not sql("""SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock'
+                         AND query ILIKE '%guild_expeditions%' AND query ILIKE '%FOR NO KEY UPDATE%'"""):
+            assert not job.done() and time.monotonic() < until, "no wait for the expedition lock"
+            time.sleep(0.01)
+    finally:
+        holder.close()
+    result = job.result()
+    assert result["merged"] == 0 and len(result["errors"]) == 3000
+    assert 0 < meter.total == meter.completed < 30, (meter.total, meter.completed)
+    print("all blocked, expedition lock observed, statements", meter.total)
 
 
 class CutReply(Proxy):
@@ -447,6 +469,10 @@ def late_portion(s):
 
 def integration(program):
     # Only the app can install these before a request and retain arrival through role lookup.
+    # The disposable lab may already have applied the trial schema.
+    sql("""DROP INDEX IF EXISTS public.rattle_encounter_sites_source_log_id;
+           DROP INDEX IF EXISTS public.rattle_player_equipment_item_id;
+           DROP TABLE IF EXISTS rattle.merge_failures;""")
     with server(program, WORKERS=1) as app, ThreadPoolExecutor(1) as pool:
         client(app)
         installed = sql("""SELECT to_regclass('rattle.merge_failures') IS NOT NULL,
@@ -679,7 +705,7 @@ def crowded_wheel(program):
     print("200 bets settled once, 200 closed refusals, wagered 20000, paid", sum(int(row[5]) for row in rows))
 
 
-def winners(s):
+def winners(s, meter):
     sql("""
         INSERT INTO accounts(id,email,password_hash)
         SELECT 'win'||i,'win'||i||'@example.invalid','disabled' FROM generate_series(1,3000) i;
@@ -692,15 +718,17 @@ def winners(s):
         SELECT 'bet'||i||kind,'win'||i,'many',kind,value,10 FROM generate_series(1,3000) i
         CROSS JOIN (VALUES ('red','red'),('black','black'),('straight','0')) b(kind,value);
     """)
+    meter.reset()
     status, body, elapsed = s.ask("GET", WHEEL+"round", player(1))
     assert status == 200 and body["phase"] == "result", (status, body)
+    assert 0 < meter.total == meter.completed < 40, (meter.total, meter.completed)
     payout = 360 if body["result"] == 0 else 20
     assert sql(f"""SELECT count(*) FROM players p JOIN player_stats s ON s.player_id=p.id WHERE p.id LIKE 'win%'
                    AND p.gold=(CASE WHEN p.id IN ('win1','win2') THEN 99999 ELSE 10 END)+{payout}
                    AND s.peak_gold_held=CASE WHEN p.id='win2' THEN 200000 ELSE p.gold END""") == [["3000"]]
     assert sql("SELECT player_id,achievement_id FROM player_achievements WHERE player_id LIKE 'win%'") == [["win1","casino_gold_100k"]]
     assert sql("SELECT count(payout),sum(payout) FROM roulette_bets WHERE round_id='many'") == [["9000",str(3000*payout)]]
-    print("3000 winners, only new peaks unlock, seconds", elapsed)
+    print("3000 winners, only new peaks unlock, statements", meter.total, "seconds", elapsed)
 
 
 def capped(s):
@@ -728,19 +756,24 @@ def main(program):
     if "integration" in sys.argv[2:]:
         integration(program)
         return
+    if "repairs" in sys.argv[2:] or "winners" in sys.argv[2:]:
+        from statements import Meter
+        meter = Meter()
+        meter.reset()
+        with server(program, meter.url, WORKERS=1) as app, ThreadPoolExecutor(1) as pool:
+            client(app)
+            if "winners" in sys.argv[2:]:
+                winners(app, meter)
+                return
+            backlog(app, meter, pool)
+            isolated(app, pool)
+            late_portion(app)
+        lost_transfer(program)
+        return
     proxy = Proxy()
     with server(program, proxy.url, WORKERS=4) as s, server(program, WORKERS=4) as other, ThreadPoolExecutor(20) as pool:
         client(s)
         client(other)
-        if "repairs" in sys.argv[2:]:
-            backlog(other)
-            isolated(other, pool)
-            late_portion(other)
-            lost_transfer(program)
-            return
-        if "winners" in sys.argv[2:]:
-            winners(other)
-            return
         if "wheel" in sys.argv[2:]:
             independent_bet(s, pool)
             racing_draw(s, pool)
