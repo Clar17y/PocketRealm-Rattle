@@ -228,7 +228,7 @@ impl Awards {
         let q = format!(
             "{} WHERE player_id=$1::text AND status IN ('active','completed','claimed') \
              AND expires_at>(TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms') \
-             ORDER BY assigned_at DESC",
+             ORDER BY player_quests.assigned_at DESC",
             player_quests::TABLE.select()
         );
         let rows = tx.ask(&q, &[&player, &now])?;
