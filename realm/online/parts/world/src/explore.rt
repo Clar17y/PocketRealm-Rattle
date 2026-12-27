@@ -90,6 +90,7 @@ fn tape(rng: &mut Draw, turns: u32, guided: bool, spawn: f64, prospect: bool, ch
         cursor = wilds::next(cursor);
         wilds::draw(cursor)
     }).collect();
+    if draws.len() / 6 < masks.len() { return Err(Fault::BadRow); }
     let (site, node) = if prospect { (1.0 / 3.0, 3.0) } else { (1.0, 1.0) };
     let end = traversal::simulate(F::new(spawn), F::new(site), F::new(node), u32::from(champion), land::champion_cache(),
         F::new(exit), F::new(percent), &draws, &mut masks);
