@@ -1,0 +1,437 @@
+{
+  "capacity": 64,
+  "changed": 78,
+  "client": {
+    "commit": "f9cd6f89d1423695806cc7320c71807d98fb471c",
+    "files": 73,
+    "license": "Apache-2.0",
+    "metadata": {
+      "LICENSE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "NOTICE": "c7e65f611fbac35e0f370176f361c247d971dbd43068b2bd5c5fc6dfea29b7f6",
+      "README.md": "57e3eb495cbec751c5afd7f96b0f9e77f4dfe09857e80c2417ce2adcb1b4a485",
+      "SOURCES.json": "b82dbe4c7a03b8dbe665b9d962fb62dad0491757a3f539b40cd700e7d833bcea",
+      "crypto/BUILD.bazel": "e5d362bf0e05479959473a8efb53e3708105874c01d8d84e5427787e1abb4668",
+      "postgres/BUILD.bazel": "d7d61131e7d2cb6599868e0734bf93f288203155f332b18929eb54b8c2511d6c",
+      "tls/BUILD.bazel": "3a91ab29412da21d9e4a78f0c2abf79a57ece8d61bd8bee93bd27458436c3db5",
+      "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
+    }
+  },
+  "differences": "0c56424d68a43d883b8fe658a7b32eb3bf7ace69f66c99cd544972532f5a118f",
+  "fields": 1048,
+  "observations": "188761c58675353fa824aa517ed7471a5af4cc0b3946605e958912be5bf28610",
+  "plan": {
+    "check.py": {
+      "assume": "lost",
+      "bank": "mixed",
+      "busy": "strangers",
+      "deadlock": "circle",
+      "early": "lost",
+      "repeat": "lost",
+      "stale": "order",
+      "stop": "farewell",
+      "unlocked": "alone",
+      "wake": "farewell"
+    },
+    "harmless": [
+      "app",
+      "base",
+      "desk",
+      "door",
+      "door/probe",
+      "limits",
+      "live",
+      "live/bridge",
+      "live/probe",
+      "mail",
+      "mail/probe",
+      "mail/pure",
+      "parts",
+      "parts/awards",
+      "parts/awards/trials",
+      "parts/battle",
+      "parts/entry",
+      "parts/goods",
+      "parts/goods/trials",
+      "parts/hall",
+      "parts/hero",
+      "parts/hero/trials",
+      "parts/office",
+      "parts/office/trials",
+      "parts/people",
+      "parts/people/trials",
+      "parts/rounds",
+      "parts/rounds/trials",
+      "parts/world",
+      "rows",
+      "rows/accounts",
+      "rows/common",
+      "rows/events",
+      "rows/guilds",
+      "rows/items",
+      "rows/quests",
+      "rows/support",
+      "rows/trials",
+      "rows/world",
+      "shared/bag",
+      "shared/events",
+      "shared/events/trials",
+      "shared/fighters",
+      "shared/fighters/trials",
+      "shared/gear",
+      "shared/ground",
+      "shared/ground/trials",
+      "shared/growth",
+      "shared/news",
+      "shared/news/pure",
+      "shared/pools",
+      "shared/progress",
+      "shared/progress/trials",
+      "shared/settle",
+      "shared/settle/trials",
+      "shared/tax",
+      "shared/tax/trials",
+      "turns",
+      "words",
+      "works",
+      "works/trials"
+    ],
+    "mail.py": [
+      "letter"
+    ],
+    "proof": [
+      "app/cooldown.global",
+      "app/cooldown.other",
+      "desk/again.ends",
+      "desk/again.only",
+      "desk/after.onward",
+      "desk/after.saved",
+      "desk/after.undone",
+      "desk/after.unknown",
+      "desk/after.ends",
+      "desk/has.exact",
+      "desk/free.exact",
+      "desk/join.exact",
+      "desk/pick.exact",
+      "desk/pick.bound",
+      "desk/pick.chosen",
+      "desk/pick.first",
+      "desk/pick.idle",
+      "desk/pick.order",
+      "limits/remaining.exact",
+      "limits/seconds.exact",
+      "live/delay.ping",
+      "live/delay.pong",
+      "live/fits.bounded",
+      "mail/pure/space.limit",
+      "mail/pure/remaining.limit",
+      "mail/pure/remaining.room",
+      "mail/pure/visible.single",
+      "mail/pure/delay.bounded",
+      "mail/pure/delay.last",
+      "parts/awards/bonus.exact",
+      "parts/awards/bonus.positive",
+      "parts/awards/centered.exact",
+      "parts/awards/centered.bounded",
+      "parts/battle/seconds.exact",
+      "parts/entry/default_lifetime.access",
+      "parts/entry/default_lifetime.rotation",
+      "parts/goods/bounded.offense",
+      "parts/goods/bounded.defense",
+      "parts/goods/bounded.utility",
+      "parts/goods/repair_price.exact",
+      "parts/goods/repair_price.bounds",
+      "parts/goods/decay.bounds",
+      "parts/goods/decay.legendary",
+      "parts/office/parse_roulette_bet.tags",
+      "parts/office/parse_roulette_bet.numbers",
+      "parts/office/wheel_phase.exact",
+      "parts/people/all_notices.exact",
+      "parts/rounds/level.bounded",
+      "parts/rounds/vacancies.exact",
+      "parts/world/unused.exact",
+      "parts/world/unused.bound",
+      "rows/common/in_range.exact",
+      "shared/bag/available.exact",
+      "shared/bag/available.bounded",
+      "shared/bag/available.full",
+      "shared/fighters/several.exact",
+      "shared/gear/warning.exact",
+      "shared/gear/warning.exclusive",
+      "shared/ground/target.exact",
+      "shared/growth/elapsed.exact",
+      "shared/growth/elapsed.bounded",
+      "shared/news/pure/chat_rate_limit_ms.positive",
+      "shared/news/pure/chat_rate_limit_ms.bounded",
+      "shared/news/pure/rate_limit_cutoff.monotone",
+      "shared/pools/projected.exact",
+      "shared/pools/projected.bounded",
+      "turns/known.bound",
+      "turns/known.same",
+      "turns/known.full",
+      "turns/known.part",
+      "words/fits.exact"
+    ],
+    "storm.py": [
+      "boss",
+      "crowns",
+      "expedition",
+      "guild",
+      "items",
+      "letters",
+      "levels",
+      "quests",
+      "receipts",
+      "turns"
+    ]
+  },
+  "routes": 246,
+  "season": 1000,
+  "storm_history": [
+    [
+      "40",
+      "51",
+      "2,340",
+      "2.230"
+    ],
+    [
+      "200",
+      "201",
+      "9,248",
+      "5.576"
+    ],
+    [
+      "200",
+      "202",
+      "9,048",
+      "5.914"
+    ]
+  ],
+  "suites": {
+    "admin": {
+      "sha256": "e77bd073c1c5a5181856f294c10e47c99bbbda4846d9b0368d35c5812aad1d8c",
+      "steps": 59
+    },
+    "auth": {
+      "sha256": "b891cc6c33644f604f2432a65c2a885efe35b75179d4194785f5e24027e58fbb",
+      "steps": 54
+    },
+    "baglimits": {
+      "sha256": "049930f7909843a7bd09675e14f9090ac3157d1690e5aff00f6f440dbe6de49d",
+      "steps": 21
+    },
+    "boss": {
+      "sha256": "e1bd5f69d91eea7071fa4449ffc527f89944d6d73ca06a355f8c253dd86b6cba",
+      "steps": 32
+    },
+    "bossfall": {
+      "sha256": "5ee99e53b411bbdae71f511f00fda4d819e52d485d5f945d93e3eb8753188c23",
+      "steps": 11
+    },
+    "brews": {
+      "sha256": "b7b39d877f31f12a8cedfeade63be8d2c4b9d0624b6c75ed78b64392aecc9be9",
+      "steps": 21
+    },
+    "casino": {
+      "sha256": "4f19441758cc099e9752249c66f22c8cac41b30c822c07f199283d9be162dad5",
+      "steps": 32
+    },
+    "catalog": {
+      "sha256": "2cf17b1718a49820806efa59e9843dbee3ab29890e7eaf387d2ab7af7ea6848b",
+      "steps": 5
+    },
+    "chat": {
+      "sha256": "8740d6e467350faa6ec4e3434d938f1db7185add1b39b901ee79023c974edc30",
+      "steps": 37
+    },
+    "closed": {
+      "sha256": "b1dc0187d3e44fc1ada5cb489a4cda140abf5e59d0cc7b2f749466c74dc5e965",
+      "steps": 16
+    },
+    "combat": {
+      "sha256": "7da71764a4134f9e8b4bb809a8364927034ec3ba603418ba4278af949def68c5",
+      "steps": 55
+    },
+    "conquest": {
+      "sha256": "9ea79f7b4eac48d770c2e223cd2bc26854bda99f03fff108d48bd41f2dcd5a0b",
+      "steps": 17
+    },
+    "contention": {
+      "sha256": "1b0fd55237c13cbf89464c5b83347bac1d56205e04fdcbe0c687fda9036db3ca",
+      "steps": 4
+    },
+    "contracts": {
+      "sha256": "e8e72ca6ac434400fd02f026b9de02e92321f734f4f7ff7e0ee95f2cc1810fad",
+      "steps": 10
+    },
+    "crafting": {
+      "sha256": "b83a6f21f01bb5a22f52cee22ccaaa402ab04e3961183d01151f20ceb0fa3fb7",
+      "steps": 54
+    },
+    "craftlimits": {
+      "sha256": "c2e43afebbb82224217daff7c8c5879613338e2202397b9eadc1cf245fa37963",
+      "steps": 28
+    },
+    "degraded": {
+      "sha256": "3db1a8c58e5dc69ac08ca15514878dc7bc5012db4c162ce189df2c29e9bd90f8",
+      "steps": 3
+    },
+    "draining": {
+      "sha256": "962ed6c1f38a8826ba06fd48063b8f294f05ddf2080074e85de2f767f3b2a1b9",
+      "steps": 3
+    },
+    "escapes": {
+      "sha256": "6e5661c76be00e32cdd1ab9943f7121c860e2558e27f894ce7272fa139ac1843",
+      "steps": 5
+    },
+    "expedition": {
+      "sha256": "651200f64a51282e6e2db6980183213fcc1d1543f1a94b06f200b853e2ec6cda",
+      "steps": 84
+    },
+    "finale": {
+      "sha256": "238a43e6fc990ad80ce7f80df8915b1ff07127703289afa5bcde75df69274086",
+      "steps": 17
+    },
+    "forage": {
+      "sha256": "014bce26a632ec6addb44264bc54517afb5e2968cd3736c29588855b10110796",
+      "steps": 45
+    },
+    "friends": {
+      "sha256": "2da868ecbff23bf9b26c577323ad8da3e7a49b47b4b33fcbc52497d34002bad4",
+      "steps": 63
+    },
+    "gifts": {
+      "sha256": "5cd00029752e13e0e24940cbf898814a1edfa838312cf23ce267d6c3214eda08",
+      "steps": 9
+    },
+    "guards": {
+      "sha256": "b6a17bae0d74c18f969aa590ffb4707dc24de8dd00f3323380c845b3b35cccaa",
+      "steps": 820
+    },
+    "guild": {
+      "sha256": "33db37df35e9ac6e3b58a2381d29c617d6388bf5d5a9e2443d7d92b904311a6c",
+      "steps": 108
+    },
+    "interruptions": {
+      "sha256": "9aab16fd9ea7f41a9fa0143c319aa315fdb0c4c92c34e245817c9dbb3eea5234",
+      "steps": 8
+    },
+    "inventory": {
+      "sha256": "399b23a7f25011bd50b59ab2c9d4e7beb13c9948fa1d4acf73084e1b7ac0a6dc",
+      "steps": 83
+    },
+    "journey": {
+      "sha256": "7efbe5e51a39210ce3035115b4cc0c7c890bee344b104fccbedcc33578e5b661",
+      "steps": 15
+    },
+    "limits": {
+      "sha256": "a4227a2103b632c88ceb89b08035c43bf2cf38c77f64e78efcc0d469fa7b32ee",
+      "steps": 273
+    },
+    "loot": {
+      "sha256": "75323ce893d8d32b7fe492da0dec2f2eb34e8c23cd4fe288e5800bd05ce18b07",
+      "steps": 7
+    },
+    "membership": {
+      "sha256": "fa07f0d0f4195fac89bd01c7aea8f795a3b7de05a48d3d8f5898caaa51a0eb05",
+      "steps": 76
+    },
+    "missing": {
+      "sha256": "1192d2c1fbea1b95216f3d10e166c07ffc8c9293b9392f36ddb54438109d7de5",
+      "steps": 8
+    },
+    "outside": {
+      "sha256": "d3b60d2b5f885d091d76e84cc6019b3ba6947ffc3fb7c2bfedfe952c9290f2a7",
+      "steps": 40
+    },
+    "overview": {
+      "sha256": "d2145b24dbcff33e59161b52561745ffa46755527a7f28db0651d808cea05a6d",
+      "steps": 22
+    },
+    "player": {
+      "sha256": "a2e6ad0c8a09d2dec5e2b63e978cb88383c54dad1102a7b2d24842fc9fe0e823",
+      "steps": 64
+    },
+    "protocol": {
+      "sha256": "8718192f6ebabb3528e3ec0f740c49fabe3bda57179c0ed990825303581eae3f",
+      "steps": 9
+    },
+    "pvp": {
+      "sha256": "48f07aa9f0bbb331d2c8939c140e725c5391ac9d54c15b987ce49ef561e20f08",
+      "steps": 49
+    },
+    "questing": {
+      "sha256": "fec0b5f45b1006b1021ac86c1afc7f5e7b8d8eb6591aa8b7f720583599db4e6a",
+      "steps": 22
+    },
+    "quests": {
+      "sha256": "3292cd8c9a609e1f91ca375c7b1ef3a66023edba9632b871a0c231ee9e4237f7",
+      "steps": 38
+    },
+    "rechecks": {
+      "sha256": "2318fc21c646bf8605a59d9cae43b2dfbe3864e70aba6a243d018fb7a6d85c83",
+      "steps": 4
+    },
+    "recovery": {
+      "sha256": "42a09f7bf603d1aeba8df094e3a6523fb08b15efd9339224c3518058ec6f8a6e",
+      "steps": 7
+    },
+    "rooms": {
+      "sha256": "1971a730bfcb00d28f4cae726c387041f25ca272f79c0969b87610b90ff2beb4",
+      "steps": 17
+    },
+    "seasons": {
+      "sha256": "9a2cd57d8406879875b0c558839a69517e40b0ed42f23f9270e2eb752dde56a6",
+      "steps": 39
+    },
+    "shop": {
+      "sha256": "eefec0d296065fa38bb80f841d3c8628d4990ec5dc85e16e22d6f4e548907d14",
+      "steps": 51
+    },
+    "spar": {
+      "sha256": "660dd0ea913d3eb1f341931f80586435a25f01995c66b11afe91a713d261f0b8",
+      "steps": 5
+    },
+    "stale": {
+      "sha256": "7b513342c007072682dc43fceb8429f5acc8c43ce3a2d33fd31f92fef14f9cbb",
+      "steps": 41
+    },
+    "support": {
+      "sha256": "a117ec5c8b1e3c0b958de88b49ecd49c3b496abb09cebef333557a94a468554e",
+      "steps": 32
+    },
+    "tavern": {
+      "sha256": "6fc04a6321b07408d2be7897e26b9b8e8bd054bf172c6174aec1af2ae42907af",
+      "steps": 10
+    },
+    "tax": {
+      "sha256": "7db9bf814a705add15b5c6b134f3b194871c3c1442d271a8163a1d47164fbad8",
+      "steps": 6
+    },
+    "templates": {
+      "sha256": "8c6100459337caff153ccbd838bcd719c09a343b5596d4a0aaf2623f07309c29",
+      "steps": 35
+    },
+    "travel": {
+      "sha256": "fc736c085a581630e04f2d89f2c5a690456684610f8359ed36378dbfbf95ce12",
+      "steps": 28
+    },
+    "unseeded": {
+      "sha256": "2fd489a233ebd0d8a59ad761543c1d62730f06e682c77bcb1acfdcb30c383e50",
+      "steps": 4
+    },
+    "validation": {
+      "sha256": "fbf7bbb72222f2ce9427339b0631f9517ee8ded81d39868a1811d940c037d96d",
+      "steps": 72
+    },
+    "versions": {
+      "sha256": "56d5ff6dd796ff831ef4438decff039138ed0e6e9d37b56360b18b8a6025dbe6",
+      "steps": 41
+    },
+    "versions-missing": {
+      "sha256": "813ad7424a33806f6eec9d08a858d5fdb44041521513b2d46d26769b8610fa2a",
+      "steps": 26
+    }
+  },
+  "template": "a529951291e88953993b74cb6c9d4c84f79baa630f26dd9f7e444f10697cc28f",
+  "world": 20000
+}

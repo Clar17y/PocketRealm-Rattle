@@ -1,0 +1,218 @@
+"""Turn complete step outputs into public records. Never learn exceptions from a replay."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+import controls
+from steps import (ARCHIVES, COMPARE, HERE, REALM, RESULTS, ROOT, STEPS, catalogue, digest, expected,
+                   inputs, named, read, sources, trials)
+
+
+def encode(data):
+    return json.dumps(data, indent=2, sort_keys=True, allow_nan=False) + "\n"
+
+
+def save(path, data):
+    path.write_text(encode(data), encoding="utf8", newline="\n")
+
+
+def test_labels():
+    targets = []
+    for tree in ("online", "storage", "foreign"):
+        for rule in (REALM / tree).rglob("BUILD.bazel"):
+            body = rule.read_text(encoding="utf8")
+            if re.search(r"(?m)^\s*proved\s*=\s*False", body):
+                raise ValueError(f"disabled proof in {rule}")
+            for name in re.findall(r'rattle_test\(\s*name\s*=\s*"(\w+)"', body):
+                targets.append(f"//{rule.parent.relative_to(ROOT).as_posix()}:{name}")
+    return sorted(targets)
+
+
+def proof(events, bin_dir):
+    if list(bin_dir.rglob("*.verdict.axioms")):
+        raise ValueError("unexpected verdict axioms")
+    programs = {}
+    for program in ("online", "standstill"):
+        path = bin_dir / "online/app" / program
+        programs[program] = digest(path)
+        if programs[program] != digest(path.with_suffix(".verdict")):
+            raise ValueError(f"verdict mismatch for {program}")
+    passed = []
+    with events.open(encoding="utf8") as stream:
+        for row in map(json.loads, stream):
+            if "testSummary" in row:
+                if row["testSummary"]["overallStatus"] != "PASSED":
+                    raise ValueError("test did not pass")
+                passed.append(row["id"]["testSummary"]["label"])
+    if not passed or sorted(passed) != test_labels():
+        raise ValueError("missing or repeated test result")
+    return {"tests": sorted(passed), "programs": programs, "axioms": []}
+
+
+def replay(lines, groups, suites):
+    errors = named.check(lines, groups)
+    if errors:
+        raise ValueError(f"replay exceptions changed: {errors[:8]}")
+    totals = {}
+    for line in lines:
+        if match := named.SUMMARY.fullmatch(line.strip()):
+            name, steps, fields, changed = match.groups()
+            totals[name] = dict(steps=int(steps), fields=int(fields), changed=int(changed))
+    if {k: v["steps"] for k, v in totals.items()} != {k: v["steps"] for k, v in suites.items()}:
+        raise ValueError("missing suite or wrong step count")
+    return totals
+
+
+def one(pattern, text):
+    matches = re.findall(pattern, text, re.M)
+    if len(matches) != 1:
+        raise ValueError(f"expected one result matching {pattern}")
+    return matches[0]
+
+
+def comparison(text):
+    api, mail, pvp = [named.decode(line) for line in text.splitlines() if line.startswith("{")]
+    if api["different"] or any(r["compared"] is not True for r in (mail, pvp)):
+        raise ValueError("comparison did not match")
+    return {"api": api["compared"], "routes": api["routes"], "generated": api["generated"],
+            "live": int(one(r"^(\d+) native comparisons passed$", text)),
+            "letters": int(one(r"^(\d+) letters equal to emailService.ts$", text)),
+            "mail": mail["rows"], "pvp": pvp["rows"]}
+
+
+def trial_results(text):
+    runs = re.findall(r"^PASS (.*)$", text, re.M)
+    if runs != trials() or re.findall(r"^BEGIN (.*)$", text, re.M) != runs:
+        raise ValueError("incomplete trials")
+    samples = []
+    for line in text.splitlines():
+        if line.startswith('{"workers":'):
+            samples.append(named.decode(line))
+    storms = []
+    for seed, players, requests, maximum, kills, lost in re.findall(
+            r"^seed (\d+) players (\d+) requests (\d+) max ([\d.]+) events .* SIGKILL (\d+) abandoned (\d+) faults 0$", text, re.M):
+        storms.append(dict(seed=int(seed), players=int(players), requests=int(requests), maximum=float(maximum),
+                           kills=int(kills), abandoned=int(lost)))
+    counts = re.findall(r"^\| (.+?) \| (\d+) \| (\d+) \| (\d+) \|$", text, re.M)
+    return {"runs": runs, "storm": storms, "load": samples,
+            "weekly_seconds": list(map(float, re.findall(r"^weekly job \d+ ([\d.]+) s$", text, re.M))),
+            "merge_seconds": list(map(float, re.findall(r"^large portion \d+ remaining \d+ seconds ([\d.]+)$", text, re.M))),
+            "statements": {label: list(map(int, values)) for label, *values in counts}}
+
+
+def faults(text):
+    plan = controls.plan()
+    if (sorted(re.findall(r"^caught (\w+) [1-9]\d*$", text, re.M)) != plan["storm.py"]
+            or sorted(re.findall(r"^(\w+) detected by (\w+)$", text, re.M)) != sorted(plan["check.py"].items())
+            or text.splitlines().count("letter detected by deferred refusal") != 1
+            or sorted(f"{c}/{k}" for c, k in re.findall(r"^refused ([\w/]+) ([\w.]+)$", text, re.M)) != sorted(plan["proof"])
+            or re.findall(r"^harmless ([\w/]+)$", text, re.M) != plan["harmless"]):
+        raise ValueError("incomplete fault run")
+    return plan
+
+
+def checksum(value):
+    return hashlib.sha256(encode(value).encode()).hexdigest()
+
+
+def capture(step, path, before):
+    if before != inputs():
+        raise ValueError("source changed during run")
+    text = path.read_text(encoding="utf8")
+    if step in ("sources", "prove"):
+        result = named.decode(text)
+    elif step == "replay":
+        groups = expected()
+        result = replay(text.splitlines(), groups, catalogue(groups))
+    else:
+        result = {"trials": trial_results, "compare": comparison, "faults": faults}[step](text)
+    return {"input": before, "log": digest(path), "result": result, "checksum": checksum(result)}
+
+
+def observe(paths):
+    """Retain earlier, separately run suites as historical evidence only."""
+    groups = expected()
+    suites = catalogue(groups)
+    # The original series predated the additional outside-service guards.
+    suites["guards"]["steps"] = 799
+    logs = [line for path in paths for line in named.records(path)]
+    totals = replay(logs, groups, suites)
+    return {"suites": totals, "differences": digest(HERE / "differences.json"),
+            "series": "14eb5756", "outside": "eccc3c82"}
+
+
+def baseline():
+    groups = expected()
+    suites = catalogue(groups)
+    storm = (REALM / "online/trial/STORM.md").read_text(encoding="utf8")
+    prior = re.findall(r"^\| (40|200) \| (51|201|202) \| ([0-9,]+) \| ([0-9.]+) \|$", storm, re.M)
+    if len(prior) != 3:
+        raise ValueError("check the historical storm table")
+    folder = REALM / "online/trial"
+    world = one(r'assert sql\("SELECT count\(\*\) FROM players"\) == \[\["(\d+)"\]\]', (folder / "awards_scale.py").read_text(encoding="utf8"))
+    season = one(r"'large','Large'.*?FROM generate_series\(1,(\d+)\)", (folder / "office.py").read_text(encoding="utf8"))
+    capacity = one(r"The (\d+)-player capacity", (REALM / "online/parts/rounds/CONTRACT.md").read_text(encoding="utf8"))
+    return {"world": int(world), "season": int(season), "capacity": int(capacity),
+            "observations": digest(RESULTS / "observations.json"), "storm_history": list(map(list, prior)),
+            "client": sources(), "suites": suites, "routes": len(read(ARCHIVES / "routes.json")["included"]),
+            "differences": digest(HERE / "differences.json"), "fields": len(named.names(groups)), "changed": len(groups),
+            "plan": controls.plan(), "template": digest(HERE / "REPORT.in.md")}
+
+
+def publish(out):
+    from check import render, validate
+    base = baseline()
+    records = {}
+    if out:
+        if base != read(RESULTS / "baseline.json"):
+            raise ValueError("review the changed baseline before publishing")
+        for step in STEPS:
+            record = read(out / f"{step}.json")
+            if record != capture(step, out / f"{step}.log", record["input"]):
+                raise ValueError(f"{step} log changed")
+            records[step] = record
+        validate(records, base, inputs())
+    RESULTS.mkdir(exist_ok=True)
+    if not records and any((RESULTS / f"{step}.json").exists() for step in STEPS):
+        raise ValueError("draft cannot replace a release")
+    save(RESULTS / "baseline.json", base)
+    if records:
+        for step, record in records.items():
+            save(RESULTS / f"{step}.json", record)
+    (HERE / "REPORT.md").write_text(render(base, records), encoding="utf8", newline="\n")
+
+
+def main(command, *args):
+    if command == "sources":
+        print(encode(sources()))
+    elif command == "inputs":
+        sources()
+        print(inputs())
+    elif command == "prove":
+        print(encode(proof(*map(Path, args))))
+    elif command == "trials":
+        print(*trials(), sep="\n")
+    elif command == "comparisons":
+        for file, words in COMPARE.items():
+            print(file, *words)
+    elif command == "suites":
+        suites = catalogue(expected())
+        # A fresh process also prevents private rows and live admission counters leaking between suites.
+        print(*suites, sep="\n")
+    elif command == "capture":
+        step, log, before = args
+        print(encode(capture(step, Path(log), before)))
+    elif command == "observations":
+        save(RESULTS / "observations.json", observe(map(Path, args)))
+    elif command == "draft":
+        publish(None)
+    elif command == "publish":
+        publish(Path(args[0]))
+    else:
+        raise SystemExit("expected sources, inputs, prove, trials, comparisons, suites, capture, draft or publish")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

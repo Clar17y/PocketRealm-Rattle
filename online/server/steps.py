@@ -1,0 +1,124 @@
+"""Inputs to the release checks, shared by the runner and the reader."""
+import ast
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+REALM = ROOT / "realm"
+REFERENCE = Path(os.environ.get("SERVER_REFERENCE", ROOT / "online/reference")).resolve()
+ARCHIVES = REFERENCE / "recordings"
+RESULTS = HERE / "results"
+STEPS = ("sources", "prove", "compare", "trials", "replay", "faults")
+sys.path.insert(0, str(REALM / "online/compare"))
+sys.path.append(str(REALM / "checks"))
+import named
+import foreign
+
+
+def read(path):
+    return named.decode(path.read_text(encoding="utf8"))
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def fingerprint(files):
+    total = hashlib.sha256()
+    for name, path in sorted(files):
+        total.update(f"{name} {digest(path)}\n".encode())
+    return total.hexdigest()
+
+
+def inputs():
+    files = []
+    # Include game kernels and the build rules as well as trial and lab inputs.
+    for path in ROOT.glob("*/BUILD.bazel"):
+        if not path.parent.name.startswith(("bazel-", ".")) and path.parent not in (REALM, ROOT / "game", ROOT / "deps"):
+            for item in path.parent.rglob("*"):
+                if item.is_file() and item.suffix in {".rt", ".antt", ".bazel", ".bzl", ".rs"}:
+                    files.append((item.relative_to(ROOT).as_posix(), item))
+    for tree in (REALM, REFERENCE, ROOT / "online/postgres", HERE):
+        for path in tree.rglob("*"):
+            if path.is_file() and path.suffix != ".pyc" and RESULTS not in path.parents and path != HERE / "REPORT.md":
+                files.append((tree.name + "/" + path.relative_to(tree).as_posix(), path))
+    for path in (ROOT / "scripts/verify-server.sh", ROOT / "scripts/common.sh", ROOT / "MODULE.bazel",
+                 ROOT / "BUILD.bazel", ROOT / ".bazelversion", ROOT / "online/sandbox.py",
+                 ROOT / "inventory/pinned.mjs", *ROOT.glob("src/*.rt")):
+        files.append((path.name, path))
+    return fingerprint(files)
+
+
+def sources():
+    folder = REALM / "foreign/openrattle"
+    doc = read(folder / "SOURCES.json")
+    own = {"LICENSE", "NOTICE", "README.md", "SOURCES.json"} | {
+        f"{part}/BUILD.bazel" for part in ("crypto", "tls", "x509", "postgres")}
+    files = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+    if files != own.union(doc["files"]) or not all((folder / f).read_bytes().strip() for f in own):
+        raise ValueError("missing notice, licence or unexpected foreign file")
+    if doc["license"] != "Apache-2.0" or doc["commit"] != "f9cd6f89d1423695806cc7320c71807d98fb471c":
+        raise ValueError("review the changed client")
+    return {"commit": doc["commit"], "license": doc["license"], "files": foreign.check(folder),
+            "metadata": {name: digest(folder / name) for name in sorted(own)}}
+
+
+def catalogue(groups):
+    result = {}
+    for path in sorted(ARCHIVES.glob("*.json.gz")):
+        suite = path.name.removesuffix(".json.gz")
+        if suite in {"players", "world", "migrated"}:
+            continue
+        with gzip.open(path) as f:
+            data = json.load(f)
+        steps = [s["name"] for s in data["steps"]]
+        if not steps or len(set(steps)) != len(steps):
+            raise ValueError(f"empty or duplicate steps in {suite}")
+        result[suite] = {"steps": len(steps), "sha256": digest(path)}
+        for item in groups:
+            if item["suite"] == suite and item["step"] not in steps:
+                raise ValueError(f"unknown step {suite}/{item['step']}")
+    if len(result) != 56 or {"outside", "draining", "degraded", "guards"} - result.keys():
+        raise ValueError("need the complete 56-suite reference including outside")
+    if {g["suite"] for g in groups} - result.keys():
+        raise ValueError("named suite missing from recordings")
+    return result
+
+
+def expected():
+    groups = read(HERE / "differences.json")
+    named.names(groups)
+    if len({(g["suite"], g["step"]) for g in groups}) != len(groups):
+        raise ValueError("duplicate step")
+    for item in groups:
+        contract = item["reference"].split(",")[0]
+        if not (REALM / "online" / contract).is_file():
+            raise ValueError(f"missing contract {contract}")
+    return groups
+
+
+def trials():
+    folder = REALM / "online/trial"
+    # These scripts have their own modes. Every world case needs fresh rows.
+    tree = ast.parse((folder / "world.py").read_text(encoding="utf8"))
+    modes, = [node.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
+              and any(isinstance(t, ast.Name) and t.id == "trials" for t in node.targets)]
+    special = {"world": [key.value for key in modes.keys], "battle": ["", "settle", "routes"],
+               "storm": ["./online players=40 seconds=2 seed=51", "./online players=200 seconds=2 seed=202"],
+               "measure": ["./online ./load 10 8 read 2 1", "./online ./load 10 8 write 2 1"],
+               "settle": [""], "statements": [""], "bootstrap": [""], "gear": [""], "rows": [""],
+               "faults": ["check"]}
+    scripts = {path.stem for path in folder.glob("*.py")}
+    if special.keys() - scripts:
+        raise ValueError("missing trial script")
+    return [f"{name}.py {args}".strip() for name in sorted(scripts) for args in special.get(name, ["./online"])]
+
+
+COMPARE = {"api_replay": ("api", "online/reference/recordings"), "live_replay": ("online/live",),
+           "mail-reference": ("online/mail",), "mail_replay": ("mail",), "pvp_replay": ("pvp",)}
+STORM = "storm.py ./online players=40 seconds=2 seed=51 mutations"
