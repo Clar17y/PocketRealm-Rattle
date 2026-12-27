@@ -26,8 +26,11 @@ function walk(layers, prefix = '', inherited = []) {
 walk(app._router.stack)
 const excluded = {}
 const included = []
+// The website asks for these even when the services behind them are switched off.
+const website = /\/notifications\/(status|subscribe|unsubscribe)$|\/v1\/premium\/(checkout|confirm|purchases)$|^(GET|POST) .*\/discord\/link$/
 for (const route of routes.sort()) {
-  if (route.includes('/discord/')) excluded[route] = 'Discord'
+  if (website.test(route)) included.push(route)
+  else if (route.includes('/discord/')) excluded[route] = 'Discord'
   else if (route.includes('/notifications/') && !route.includes('/pvp/')) excluded[route] = 'push'
   else if (/\/premium\/(checkout|confirm|purchases|webhook)/.test(route)) excluded[route] = 'payments'
   else included.push(route)
