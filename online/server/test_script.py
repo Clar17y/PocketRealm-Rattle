@@ -52,9 +52,10 @@ class Script(unittest.TestCase):
         self.run_script(self.LAB + "answer=2 step_replay", code=2)
         self.assertEqual(len((self.box / "calls").read_text().splitlines()), 1)
 
-    # The call that contains $broken fails.
+    # The call that contains $broken fails. Tests write to stderr.
     SOURCES = '''python3() {
                      echo "$*" >> "$box/calls"
+                     if [[ $* == *record.py* ]]; then echo record; else echo "says $*" >&2; fi
                      [[ -z $broken || $* != *"$broken"* ]]
                  }
               '''
@@ -67,11 +68,14 @@ class Script(unittest.TestCase):
                                  "-B realm/online/tools/private.py --check",
                                  "-B realm/online/tools/rows.py --check --schema game/packages/database/prisma/schema.prisma",
                                  "-B online/server/record.py sources"])
+        self.assertEqual((self.box / "log").read_text(), "record\n")
         for number, broken in enumerate(("online/compare", "online/tools", "private.py", "rows.py", "record.py"), 1):
             with self.subTest(broken=broken):
                 (self.box / "calls").unlink()
                 self.run_script(self.SOURCES + f"broken={broken}\nstep_sources", code=1)
                 self.assertEqual((self.box / "calls").read_text().splitlines(), calls[:number])
+                if broken != "record.py":
+                    self.assertEqual((self.box / "log").read_text().splitlines(), ["says " + call for call in calls[:number]])
 
     # A step whose log says what became of it, and a record only of a good log.
     STEP = '''out=$box checks=digest

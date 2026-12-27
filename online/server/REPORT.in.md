@@ -108,11 +108,11 @@ stored rows after a clean check and roll back. No trial exhausts all inputs or i
 
 We keep the [original quirks](../reference/FINDINGS.md) that extra gift fields buy only postage,
 sparring can confuse account and player IDs, and some refusals save earlier work.
-**A refresh token also authorizes requests until it expires, by default for 30 days, even after a rotation,
-a logout, a change of the password or a password reset.** An open reset link stays valid for up to an
-hour after a change of the address or the password. The original does the same, and the comparison needs the
-same answers. A new `JWT_SECRET` ends all sessions of everybody at once.
-See the [account contract](../../realm/online/parts/entry/CONTRACT.md) before exposing this service.
+**A refresh token also works as an access token until it expires, 30 days by default, even after a rotation,
+a logout, a change of the password or a password reset.** An open reset link stays valid for up to an hour
+after a change of the address or the password. Both stay because the comparison needs the same answers.
+A new `JWT_SECRET` ends all sessions of everybody at once. See the
+[account contract](../../realm/online/parts/entry/CONTRACT.md) before exposing this service.
 
 We prevent duplicate room payments and treasury overspending. Saving a guild specialization or
 winning revenge now returns success even when the original failed while encoding the saved result.
