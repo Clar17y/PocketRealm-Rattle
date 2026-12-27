@@ -14,12 +14,9 @@ impl World {
     }
 
     pub(super) fn spend(&self, tx: &mut Tx<'_>, amount: u32) -> Work<Result<Json, Done>> {
-        use onlineturns::Change;
-        Ok(match onlineturns::change(tx, &self.player, amount, false)? {
-            Change::Invalid => Err(self.error(400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
-            Change::Missing => Err(self.error(404, "NOT_FOUND", "Turn bank not found")),
-            Change::Insufficient => Err(self.error(400, "INSUFFICIENT_TURNS", "Insufficient turns")),
-            Change::Saved(s) => Ok(object! { "previousTurns": s.previous, "spent": amount, "currentTurns": s.balance,
+        Ok(match onlineturns::checked_change(tx, &self.player, amount, false)? {
+            Err(r) => Err(refused(&r, &self.request)),
+            Ok(s) => Ok(object! { "previousTurns": s.previous, "spent": amount, "currentTurns": s.balance,
                 "lastRegenAt": onlineturns::iso(tx.now), "timeToCapMs": s.wait }),
         })
     }
@@ -51,13 +48,5 @@ impl World {
     }
 }
 
-pub(super) fn xp(g: &onlinegrowth::Grant) -> Json {
-    object! { "skillType": g.skill_type.as_str(), "xpGained": g.xp_gained, "xpAfterEfficiency": g.boosted_xp_after_efficiency,
-        "efficiency": g.efficiency, "leveledUp": g.skill_leveled_up, "newLevel": g.new_level, "atDailyCap": g.at_daily_cap,
-        "newTotalXp": g.new_total_xp as f64, "newDailyXpGained": f64::from(g.new_daily_xp_gained), "characterXpGain": g.character_xp_gain,
-        "characterXpAfter": g.character_xp_after as f64, "characterLevelBefore": f64::from(g.character_level_before),
-        "characterLevelAfter": g.character_level_after, "attributePointsAfter": f64::from(g.attribute_points_after),
-        "characterLeveledUp": g.character_leveled_up }
-}
-
+pub(super) use onlinegrowth::grant_json as xp;
 pub(super) use onlineprogress::log;

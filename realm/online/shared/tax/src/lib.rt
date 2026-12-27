@@ -39,6 +39,17 @@ pub struct Modifiers {
     pub repair_cost_reduction: f64,
 }
 
+pub const CONTRACT_KEYS: [&str; 8] = [
+    "kill_count",
+    "kill_family",
+    "boss_rounds",
+    "craft_items",
+    "craft_rare",
+    "gather_actions",
+    "exploration_turns",
+    "pvp_wins",
+];
+
 pub enum Role { Leader, Officer }
 pub struct Membership { pub member: rows::guild_members::GuildMember, pub guild: rows::guilds::Guild }
 
@@ -185,17 +196,9 @@ pub fn spend(tx: &mut Tx<'_>, player: &str, base: u32) -> Work<Result<Spend, api
     }
     let tax_rate = rate(tx, player)?;
     let actual_cost = inflated_cost(base, tax_rate.percent)?;
-    let step = match onlineturns::change(tx, player, actual_cost, false)? {
-        onlineturns::Change::Invalid => {
-            return Ok(Err(api::refusal(400, "INVALID_TURNS", "Turn spend amount must be a positive integer")));
-        }
-        onlineturns::Change::Missing => {
-            return Ok(Err(api::refusal(404, "NOT_FOUND", "Turn bank not found")));
-        }
-        onlineturns::Change::Insufficient => {
-            return Ok(Err(api::refusal(400, "INSUFFICIENT_TURNS", "Insufficient turns")));
-        }
-        onlineturns::Change::Saved(step) => step,
+    let step = match onlineturns::checked_change(tx, player, actual_cost, false)? {
+        Ok(step) => step,
+        Err(error) => return Ok(Err(error)),
     };
     Ok(Ok(Spend {
         previous: step.previous,

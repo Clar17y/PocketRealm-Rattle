@@ -4,7 +4,7 @@ import re
 import sys
 
 import record
-from steps import HERE, RESULTS, STEPS, expected, inputs, read, trial_cases, trials
+from steps import CUTS, HERE, RECOVERY, RESULTS, STEPS, expected, inputs, read, trial_cases, trials
 
 
 def require(condition, message):
@@ -25,31 +25,59 @@ def validate(records, base, current):
     require(set(proof["programs"]) == {"online", "standstill"} and
             all(re.fullmatch("[0-9a-f]{64}", h) for h in proof["programs"].values()), "missing program digest")
     compared = data["compare"]
-    require(set(compared) == {"api", "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
+    outcomes = ("api", "routed", "state", "unreadable")
+    require(set(compared) == {*outcomes, "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
+            and sum(compared[k] for k in outcomes) == sum(row["requests"] for row in base["suites"].values())
             and compared["routes"] == base["routes"] and all(type(n) is int and n > 0 for n in compared.values()),
             "incomplete comparison")
     require(all(compared[name] == result["rows"] for name, result in record.rule_records().items()),
             "comparison disagrees with the game records")
     trial = data["trials"]
     require(trial["runs"] == trials() and trial["cases"] == trial_cases(), "incomplete trials")
+    core = trial["core"]
+    times = ("slowest_ms", "read_ms", "killed_ms", "receipt_ms", "unknown_seconds", "ready_ms", "deadlock_ms")
+    require(core.keys() == {"other_actions", "cut_ms", *times} and set(core["cut_ms"]) == set(CUTS)
+            and all(type(n) is int and n >= 0 for n in [*(core[t] for t in times), *core["cut_ms"].values()])
+            and core["other_actions"] == 50 and core["slowest_ms"] <= 1000
+            and core["unknown_seconds"] >= 14 and core["deadlock_ms"] >= 900, "inconsistent core trial")
+    require(trial["recovery"] == RECOVERY, "incomplete recovery checks")
     require([(r["players"], r["seed"]) for r in trial["storm"]] == [(40, 51), (200, 202)]
             and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5
                     for r in trial["storm"]), "incomplete storm")
     check_load(trial["load"])
-    scales = sum(cmd.startswith("awards_scale.py ") and not cmd.endswith(" end") for cmd in trial["runs"])
-    require(len(trial["weekly_seconds"]) == 2 * scales and len(trial["summary_ms"]) == scales
-            and set(trial["statements"]) == set(trial["cases"]["statements.py"]), "missing scale trials")
-    left = base["season"]
-    for portion in trial["merge"]:
-        left -= portion["merged"]
-        require(portion["merged"] > 0 and left == portion["left"], "inconsistent season merge")
-    require(len(trial["merge"]) > 1 and left == 0, "missing season merge portion")
-    if any(cmd.endswith(" end") for cmd in trial["runs"]):
-        require(len(trial["end_seconds"]) > 1, "missing season-end restart")
+    scales = [(int(size), mode) for cmd in trial["runs"] if cmd.startswith("awards_scale.py ")
+              for size, mode in [cmd.split()[2:]]]
+    require([(row["characters"], row["mode"]) for row in trial["scale"]] == scales
+            and scales[-2:] == [(base["world"], "weekly"), (base["world"], "end")]
+            and len(trial["scale"][-2]["weekly_seconds"]) == 2, "missing scale trials")
+    end = trial["scale"][-1]
+    require(len(end["seconds"]) == len(end["remaining"]) > 1 and end["remaining"][-1] == 0,
+            "missing season-end restart")
+    require(set(trial["statements"]) == set(trial["cases"]["statements.py"]), "missing statement count")
+    delayed = trial["delayed_merge"]
+    require(delayed["seconds"] >= 6 and delayed["merged"] == 0 and delayed["errors"] == ["1 characters remaining"],
+            "wrong result after admission delay")
+    require(len(trial["merge"]) > 1, "missing season merge portion")
+    check_portions(trial["merge"], base["season"])
+    queue = trial["backlog"]
+    require([queue[k] for k in ("blocked", "free", "expeditions", "logs", "sites")] == [3000, 50, 6500, 5000, 10000],
+            "season backlog fixture changed")
+    check_portions(queue["portions"], queue["free"])
+    require(0 < queue["blocked_statements"] < 30, "missing or excessive blocked merge statements")
+    wheel = trial["roulette"]
+    require(wheel["winners"] == 3000 and 0 < wheel["statements"] < 40 and wheel["seconds"] > 0,
+            "inconsistent roulette result")
     totals = totals_for(base)
     if swapped := data["replay"].get("versions", {}).get("reversed_items"):
         totals["versions"]["reversed_items"] = [step for step in base["item_pairs"] if step in swapped]
     require(data["replay"] == totals, "missing suite, extra difference or wrong count")
+
+
+def check_portions(portions, left):
+    for portion in portions:
+        left -= portion["merged"]
+        require(portion["merged"] > 0 and left == portion["left"] and portion["seconds"] >= 0, "inconsistent season merge")
+    require(left == 0, "missing season merge portion")
 
 
 def check_load(samples):
@@ -102,20 +130,32 @@ def render(base, records):
         data = {k: v["result"] for k, v in records.items()}
         plan = data["faults"]
         trial = data["trials"]
+        core = trial["core"]
+        queue = trial["backlog"]
+        wheel = trial["roulette"]
         values.update(STATUS="The complete run matched the listed exceptions.",
+                      OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],
                       TESTS=len(data["prove"]["tests"]), PROOFS=len(plan["proof"]), GOOD=len(plan["harmless"]),
                       FAULTS=sum(len(v) for k, v in plan.items() if k.endswith(".py")),
                       RUNS=len(trial["runs"]), SCRIPTS=len({s.split()[0] for s in trial["runs"]}),
                       EQUAL=values["STEPS"] - values["CHANGED"],
                       STORM=", ".join(f"{s['players']} players made {s['requests']} requests (slowest {s['maximum']} s)"
                                      for s in trial["storm"]),
-                      WEEKLY=max(trial["weekly_seconds"][-2:]), MERGE=max(p["seconds"] for p in trial["merge"]),
+                      WEEKLY=max(trial["scale"][-2]["weekly_seconds"]), MERGE=max(p["seconds"] for p in trial["merge"]),
+                      FREE=queue["free"], BLOCKED=f"{queue['blocked']:,}",
+                      LOCK_SQL=queue["blocked_statements"], WHEEL_SQL=wheel["statements"],
+                      WINNERS=f"{wheel['winners']:,}", PAYOUT=round(wheel["seconds"], 3),
+                      BACKLOG=round(sum(p["seconds"] for p in queue["portions"]), 3),
+                      RECOVERY=sum(map(len, trial["recovery"].values())),
+                      END=len(trial["scale"][-1]["seconds"]),
+                      PAGES=", ".join(f"{row['summary_ms'][0]:,} ms at {row['characters']:,}"
+                                      for row in trial["scale"] if row["mode"] == "pages"),
                       PORTIONS=len(trial["merge"]), CHECKS=len(trial["cases"]["check.py"]),
                       STATEMENTS=len(trial["statements"]), PROBES=sum(s["probes"] for s in trial["storm"]),
                       CONTROLS=", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),
                       READS=trial["load"][0]["requests"], LIMITED=trial["load"][0]["statuses"].get("429", 0),
                       WRITES=trial["load"][1]["requests"], WRITE_P95=trial["load"][1]["p95"])
-        for key in ("api", "live", "letters", "mail", "pvp", "friends"):
+        for key in ("api", "generated", "routed", "state", "unreadable", "live", "letters", "mail", "pvp", "friends"):
             values[key.upper()] = data["compare"][key]
     else:
         values["STATUS"] = "Draft. The table lists earlier observations. Release measurements are pending."
