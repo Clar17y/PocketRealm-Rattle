@@ -46,7 +46,9 @@ This update is independent of the one-second delay on chat presence broadcasts.
 Production has one periodic thread. Due seconds cover boss and expedition rounds and roulette,
 minutes cover spawns, hours cover cleanup. A skipped interval produces one scan per slot.
 Cleanup removes receipts older than an hour, 10,000 in each second until none is left. It needs the
-index on `made`. The other slots are empty pending rounds. Standstill disables this timer.
+index on `made`. The rounds service supplies the boss, expedition and spawn actions. Roulette
+is a named slot only. Standstill disables this timer. The disposable contention fixture with
+ONLINE_TRIAL=1 runs cleanup alone so that unrelated clock writes cannot take its COMMIT cuts.
 
 ## One line for each failure
 
@@ -68,8 +70,8 @@ written, after 20 seconds at the latest.
 ## In the comparison
 
 The original starts anew for each suite, with an empty Redis. The candidate gets all suites of one run in one
-process. So the comparison empties the private tables together with those of the game (reset in
-online/reference/storage.mjs), and the minute between two looks for new events doesn't count there.
+process. The comparison empties the private tables together with those of the game (reset in
+online/reference/storage.mjs), including both scheduler cooldowns.
 What else lives in memory outlasts a suite, such as the pause between two chat messages of a player.
 Only a new process for each suite would be exactly like the original.
 
@@ -77,7 +79,7 @@ Only a new process for each suite would be exactly like the original.
 
 Startup checks the private schema and the generated game table descriptions before listening.
 The private schema has receipts, sign-in attempts, cooldowns for the activity feed and practice fights,
-and manual room fights keyed by player and site.
+manual room fights keyed by player and site, and expedition fights keyed by expedition and player.
 The bag service adds its table for pending loot when it first needs it.
 Only the reference fixture can initialize the private schema. Liveness is independent of the database.
 Readiness requires a connected worker and a recent database response. Draining takes precedence.

@@ -878,7 +878,7 @@ def admission(program):
 
 def startup(program):
     for table, column in [("rattle.receipts", "action"), ("rattle.attempts", "tries"), ("rattle.cooldowns", "until_ms"),
-                          ("rattle.room_fights", "state"), ("turn_banks", "regen_progress")]:
+                          ("rattle.room_fights", "state"), ("rattle.expedition_fights", "room"), ("turn_banks", "regen_progress")]:
         sql(f"ALTER TABLE {table} RENAME COLUMN {column} TO trial_hidden;")
         try:
             env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0"}
@@ -1175,6 +1175,20 @@ def forgotten(program):
         soon(count, [["1"]])
 
 
+def periodic(program):
+    """The production clock expires an event without a request from a player."""
+    sql("""INSERT INTO world_events(id, type, title, description, effect_type, effect_value, started_at, expires_at)
+           VALUES ('clock', 'mob', 'Clock', 'Trial', 'damage_up', 0.1,
+                   now() - interval '2 minutes', now() - interval '1 minute');""")
+    try:
+        with server(program, ONLINE_TRIAL=0):
+            soon("SELECT status FROM world_events WHERE id='clock';", [["expired"]])
+            assert sql("SELECT count(*) FROM chat_messages WHERE message='Event ended: Clock in the world';") == [["1"]]
+    finally:
+        sql("""DELETE FROM world_events WHERE id='clock';
+               DELETE FROM chat_messages WHERE message='Event ended: Clock in the world';""")
+
+
 def runs(program):
     """Many sign-ins look for new events once a minute, and a visit has no receipt."""
     with newcomer(program, "EventfulOwner") as (s, who, _, good):
@@ -1303,7 +1317,7 @@ def lockout(program):
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
          empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session,
-         presence, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes)
+         presence, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic)
 
 
 def main() -> None:

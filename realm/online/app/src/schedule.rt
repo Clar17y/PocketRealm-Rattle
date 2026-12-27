@@ -2,7 +2,10 @@
 //! Rounds supplies the due-row scans and reducers. Missed ticks require one scan, not a burst.
 
 use crate::log::Trace;
-use onlineworks::{Act, Board, Done, Mode, Tx, Work};
+use crate::messages::{self, Publish};
+use onlinebase::Base;
+use onlinedoor::Bell;
+use onlineworks::{Act, Board, Done, Failure, Locks, Mode, Root, Tx, Why, Work};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -55,11 +58,11 @@ impl Schedule {
         if reached(&mut self.hour, now / 3_600_000) { run(Slot::Cleanup); }
     }
 
-    pub fn tick(&mut self, board: &Board, now: u64) {
+    pub fn tick(&mut self, board: &Board, now: u64, mut run: impl FnMut(Slot)) {
         let old = self.old.clone();
         self.due(now, |slot| match slot {
             Slot::Cleanup => old.store(true, Ordering::SeqCst),
-            _ => submit(board, slot, now),
+            _ => run(slot),
         });
         self.clean(board);
     }
@@ -80,7 +83,47 @@ impl Schedule {
     }
 }
 
-fn submit(_board: &Board, _slot: Slot, _now: u64) {}
+type Job = Box<dyn Act + Send>;
+
+// SpawnClock and the events page run the same reducer. Like the page, the clock can
+// finish in a snapshot while the cooldown holds. A write needs the full rounds lock plan.
+struct CatchUp(Job);
+
+impl Act for CatchUp {
+    fn players(&self) -> &[String] { self.0.players() }
+    fn shared_keys(&self) -> Vec<String> { self.0.shared_keys() }
+    fn mode(&self) -> Mode { Mode::View }
+    fn seed(&self) -> u32 { self.0.seed() }
+    fn locks(&self, db: &mut Base, now: u64) -> Work<Locks> { self.0.locks(db, now) }
+    fn roster(&self, db: &mut Base, roots: &[Root]) -> Work<Vec<String>> { self.0.roster(db, roots) }
+    fn guilds(&self, db: &mut Base, players: &[String]) -> Work<Vec<String>> { self.0.guilds(db, players) }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> { self.0.run(tx) }
+}
+
+pub fn spawn(seed: u32) -> Job { Box::new(CatchUp(onlinerounds::spawn_job(seed))) }
+
+pub fn periodic(board: &Board, publish: &Publish, bell: &Bell, slot: Slot, seed: fn(&str) -> Option<u32>) {
+    let (name, job): (&'static str, fn(u32) -> Job) = match slot {
+        Slot::BossRounds => ("boss", onlinerounds::due_boss_job),
+        Slot::ExpeditionRounds => ("expedition", onlinerounds::due_expedition_job),
+        Slot::Spawns => ("events", spawn),
+        Slot::Cleanup | Slot::Roulette => return,
+    };
+    let trace = Trace::background("-", name);
+    let Some(seed) = seed("") else {
+        trace.failed(&Failure::new(Why::Broken, "random", ""));
+        return;
+    };
+    submit(board, publish, bell, trace, job(seed));
+}
+
+pub fn submit(board: &Board, publish: &Publish, bell: &Bell, trace: Trace, job: Job) {
+    let (publish, bell, own) = (publish.clone(), bell.clone(), trace.clone());
+    if board.put(job, move |result| match result {
+        Ok(done) => messages::send(&publish, &bell, done.live),
+        Err(failure) => own.failed(&failure),
+    }).is_err() { trace.crowded(); }
+}
 
 #[cfg(test)]
 mod tests {

@@ -22,7 +22,7 @@ use std::env;
 use std::net::TcpListener;
 use std::process::ExitCode;
 use std::signal::{Signal, Signals};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -48,6 +48,9 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
         base.ask("CREATE TABLE IF NOT EXISTS rattle.room_fights (player_id text NOT NULL, site_id text NOT NULL, \
             expires_ms bigint NOT NULL, state jsonb NOT NULL, PRIMARY KEY (player_id, site_id))", &[])
             .map_err(|_| "Cannot prepare room fights.")?;
+        base.ask("CREATE TABLE IF NOT EXISTS rattle.expedition_fights (expedition_id text NOT NULL, player_id text NOT NULL, \
+            room integer NOT NULL, expires_ms bigint NOT NULL, state jsonb NOT NULL, PRIMARY KEY (expedition_id, player_id))", &[])
+            .map_err(|_| "Cannot prepare expedition fights.")?;
     }
     base.ask("SELECT subject, until_ms, tries FROM rattle.attempts LIMIT 0", &[])
         .map_err(|_| "Check rattle.attempts. Apply trial/receipts.sql.")?;
@@ -56,6 +59,9 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
     base.ask("EXPLAIN INSERT INTO rattle.room_fights (player_id, site_id, expires_ms, state) \
         VALUES ('', '', 0, '{}'::jsonb) ON CONFLICT (player_id, site_id) DO NOTHING", &[])
         .map_err(|_| "Check rattle.room_fights. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.expedition_fights (expedition_id, player_id, room, expires_ms, state) \
+        VALUES ('', '', 0, 0, '{}'::jsonb) ON CONFLICT (expedition_id, player_id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.expedition_fights. Apply trial/receipts.sql.")?;
     base.ask("EXPLAIN INSERT INTO rattle.receipts(action) VALUES (gen_random_uuid()) \
         ON CONFLICT(action) DO NOTHING RETURNING action, made", &[]).map_err(|_| receipts)?;
     let differences = rows::check(&mut base).map_err(|_| "Cannot check the game tables.")?;
@@ -64,14 +70,6 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
         return Err("Game tables differ. Apply the original migrations.");
     }
     Ok(())
-}
-
-/// True at most once a minute. The original looks for due events after a sign-in, but not more often.
-fn due(last: &Mutex<u64>, now: u64) -> bool {
-    let mut last = last.lock().unwrap();
-    let due = now.saturating_sub(*last) >= 60_000;
-    if due { *last = now; }
-    due
 }
 
 fn setting(name: &str, otherwise: usize) -> Option<usize> { match env::var(name) { Ok(text) => text.parse().ok(), Err(_) => Some(otherwise) } }
@@ -124,12 +122,15 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
         visits: Default::default(), visitor: None,
     };
-    // The comparison gives one process many suites, each with fresh tables, while its clock stands still.
-    // The original starts anew for each suite, so there the minute between two looks for events can't count.
-    let runs = Arc::new(Mutex::new(0));
     let _timer = if only.is_none() {
         let mut slots = schedule::Schedule::default();
-        Some(board.periodic(clock.clone(), move |board, now| slots.tick(board, now)))
+        let (publish, bell) = (publish.clone(), bell.clone());
+        Some(board.periodic(clock.clone(), move |board, now| {
+            slots.tick(board, now, |slot| {
+                // The contention trials count their own writes and deliberately cut connections at COMMIT.
+                if !trial { schedule::periodic(board, &publish, &bell, slot, seed); }
+            });
+        }))
     } else { None };
     let (resume, ready) = mpsc::channel::<(Ticket, Instant, Admission, Result<u16, Failure>)>();
     let mut passwords = passwords::Pool::new(&source, &bell, hashes.clamp(1, 64));
@@ -197,18 +198,13 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     answer(done, id, None)
                 }
                 Dispatch::Do(act, catch_up) => {
-                    let (publish, jobs, runs, now) = (publish.clone(), board.clone(), runs.clone(), clock());
+                    let (publish, jobs) = (publish.clone(), board.clone());
                     if board.put_since(since, act, move |result| {
                         let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200));
                         let trace = Trace::background(&own.id, "events");
                         tell(&bell, ticket, result, own, &publish);
                         if let Some(seed) = seed {
-                            let own = trace.clone();
-                            let check = onlineentry::CatchUp { seed, spawn: fixture || due(&runs, now) };
-                            if jobs.put(Box::new(check), move |result| match result {
-                                Ok(done) => messages::send(&publish, &bell, done.live),
-                                Err(failure) => own.failed(&failure),
-                            }).is_err() { trace.crowded(); }
+                            schedule::submit(&jobs, &publish, &bell, trace, schedule::spawn(seed));
                         }
                     }).is_ok() { continue; }
                     failure = Some(full());
