@@ -125,7 +125,7 @@ def cycle(port, save, plan, responses):
                    "Mana above 70% → Fire Bolt", "Carried potions · 1", "1 × Minor Health Potion"):
         check(phrase, phrase in page.html, True)
     fights = controls(page, base + FIGHT)
-    check("fight forms", fights, [[("player", plan.name), ("rev", "42"), ("mob", str(n))]
+    check("fight forms", fights, [[("player", plan.name), ("rev", "42"), ("terms", "0-0-0"), ("mob", str(n))]
                                   for n in range(11)])
     fight = fights[MIXED.mob]
     log = encounter(sample("fight", FIGHT, 43, 63_950, plan.fought, fight))
@@ -134,7 +134,7 @@ def cycle(port, save, plan, responses):
     check("learned spell", 'id="talent-36" data-state="Learned"' in tree.html
           and "Action unlocked · Fire Bolt" in tree.html, True)
     resets = controls(tree, base + RESET)
-    check("reset form", resets, [[("player", plan.name), ("rev", "43")]])
+    check("reset form", resets, [[("player", plan.name), ("rev", "43"), ("terms", "0-0-0")]])
     reset = sample("reset", RESET, 44, 13_950, plan.reset, resets[0])
     refunded(reset, earned=6, prefix=base)
     replay = sample("replay", "/encounter", 44, 13_950, plan.reset)

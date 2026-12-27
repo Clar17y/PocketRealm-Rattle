@@ -36,6 +36,9 @@ class Chat(unittest.TestCase):
         realm = check.HERE.parents[1]
         for area, name, changes in (
             ("accounts", "account_restart", {"replies": 10}),
+            ("encounters", "boss_restart", {"saves_sha256": None}),
+            ("pvp", "pvp_restart", {"damaged": 1, "saves_sha256": None}),
+            ("standings", "rank_restart", {"corruptions": 1}),
             ("worldevents", "event_restart", {"kills": 1}),
             ("seasons", "season_restart", {"stops": 4, "saves_sha256": None}),
             ("wiki", "arrival_compare", {"replay_sha256": None}),

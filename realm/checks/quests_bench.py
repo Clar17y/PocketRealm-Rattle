@@ -91,7 +91,7 @@ def starters():
             row = dict(travel, progress=trips, completed=NOW if trips == 2 else 0, claimed=NOW if paid else 0)
             rows = [row if r is travel else r for r in board["rows"]]
             current = dict(board, rows=rows, tokens=travel["reward"] if paid else 0)
-            events.append(dict(op=op, id=target, board=current, prefixed=0, actions=1+paid, refused=[]))
+            events.append(dict(op=op, id=target, at=NOW, board=current, prefixed=0, actions=1+paid, refused=[]))
         plans[name] = dict(name=name, level=1, events=events)
         if len(plans) == CYCLES:
             break

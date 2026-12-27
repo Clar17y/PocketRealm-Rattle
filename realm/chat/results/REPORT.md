@@ -45,6 +45,9 @@ The [boss](../../checks/boss_restart.py), [event](../../checks/event_restart.py)
 The older records stay in their own areas. The [record checks](test_check.py) compare every field of the following records with those earlier versions.
 
 - [Settings](account_restart.json) has ten more replies. Each new switch rejects a value of two. The number of saves stays the same.
+- [World bosses](boss_restart.json) counts the changes that a member makes to a sign-up by hand and keeps the order of equal helpers after old entries are dropped. Only the digest of the saved files changes.
+- [Arena](pvp_restart.json) refuses one more damaged save, a mailbox that is missing after a spar. The digest changes because the Arena record now holds the number of the letter that a spar sent.
+- [Rankings](rank_restart.json) detects one more altered page, a title in the style of another tier. The saved files and forecasts stay the same.
 - [Zone events](event_restart.json) has one more interruption, after the notice of a discovered event.
 - [Seasons](season_restart.json) stops at four more file replacements for weekly news. The digest includes the chat files in the permanent and seasonal folders. Crown totals and character transfers stay the same.
 - [Arrival](arrival_compare.json) covers the townspeople's remarks and the joined game's navigation, gathering and equipment pages in the digest of HTTP replies. The starting save and the original game's answers are unchanged.

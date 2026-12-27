@@ -145,7 +145,7 @@ class Workload(unittest.TestCase):
             return 200, body(name, False) + (b"!" if fault == "restart" else b"")
 
         def fields(name):
-            return [("player", name), ("rev", "42"), ("tier", "1"), ("focus", "0"), ("turns", "100")]
+            return [("player", name), ("rev", "42"), ("terms", "0-0-0"), ("tier", "1"), ("focus", "0"), ("turns", "100")]
 
         def submit(port, path, form):
             nonlocal clock, calls

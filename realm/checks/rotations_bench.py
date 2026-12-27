@@ -76,7 +76,7 @@ def schedule():
             raw = library(number + 1, selected, *rows) + revised(base, rev + 1)
             path = PREFIX + POST + op
             steps.append(Step(op, path, rev, choices, raw, defaults, changes))
-            log_request(requests, path, dict(player=PLAYER, rev=rev, **defaults) | changes)
+            log_request(requests, path, dict(player=PLAYER, rev=rev, terms="0-0-0", **defaults) | changes)
             saves.update(raw)
             rev += 1
 

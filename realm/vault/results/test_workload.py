@@ -48,7 +48,8 @@ def stats(p):
 def sites(p):
     forms = "".join(
         '<p>Room 1 · 2 opponents · 100 turns</p><form method="post" action="/play/world-room">\n'
-        f'<input type="hidden" name="rev" value="{p.rev}"><input type="hidden" name="site" value="{i}">\n'
+        f'<input type="hidden" name="rev" value="{p.rev}"><input type="hidden" name="terms" value="0-0-0">'
+        f'<input type="hidden" name="site" value="{i}">\n'
         f'<button aria-label="Auto-fight room 1 at site #{i} for 100 turns">Auto-fight room 1 · 100 turns</button></form>'
         for i in range(7, 2, -1))
     return ("<h2>Discovered sites · 5</h2>" + forms + stats(p)).encode()

@@ -89,7 +89,8 @@ def offer(page, plan):
     check("unexpected receipt", 'role="status"' in page.html, False)
     nodes = starters_for_tree(tree)
     forms = controls(page, prefix + BUY)
-    check("purchase forms", forms, [[("player", plan.name), ("rev", "1"), ("node", str(n))] for n in nodes])
+    check("purchase forms", forms, [[("player", plan.name), ("rev", "1"), ("terms", "0-0-0"), ("node", str(n))]
+                                    for n in nodes])
     check("available", re.findall(r'id="talent-(\d+)" data-state="Available"', page.html), list(map(str, nodes)))
     check("learn button", page.html.count(f"<button>Learn {STARTERS[plan.node][0]}</button>"), 1)
     return forms[nodes.index(plan.node)]
@@ -127,7 +128,7 @@ def cycle(port, save, plan, responses):
         replay = verify_page(sample("replay", path), plan, 2)
         check("ownership replay", replay.html == purchase.html.replace(notice, ""), True)
         forms = controls(replay, prefix + RESET)
-        check("reset form", forms, [[("player", plan.name), ("rev", "2")]])
+        check("reset form", forms, [[("player", plan.name), ("rev", "2"), ("terms", "0-0-0")]])
         check("reset cost", "<button>Confirm reset · 50,000 turns</button>" in replay.html, True)
 
     reset = verify_page(sample("reset", prefix + RESET, forms[0]), plan, 3)

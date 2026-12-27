@@ -63,6 +63,12 @@ class Recording(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check.evidence("choice_replay", result)
 
+    def test_only_the_measured_game_keeps_its_plan(self):
+        run = json.loads((check.HERE / "timing.json").read_bytes())
+        check.validate(run)
+        with self.assertRaisesRegex(ValueError, "process history"):
+            check.validate(dict(run, binary_sha256="f"*64))
+
     def test_report_and_files(self):
         lines = check.coverage_table()
         with TemporaryDirectory() as tmp, patch.object(check, "HERE", Path(tmp)):

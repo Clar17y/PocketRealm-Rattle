@@ -273,7 +273,7 @@ check_campaign mail mail_restart mail_stress
 check_probe siteplay siteplay_replay
 check_campaign siteplay siteplay_restart
 check_probe standings rank_replay
-check_campaign standings rank_restart
+check_campaign standings
 check_probe shop shop_replay
 check_campaign shop shop_restart
 check_probe casino casino_replay casino_goals_replay
@@ -288,7 +288,7 @@ compare_probe guilds harvest guild_gather_replay
 check_campaign guilds guild_restart guild_stress
 check_probe encounters encounter_replay
 compare_probe encounters bossloot bossloot_replay
-check_campaign encounters boss_restart boss_stress
+check_campaign encounters boss_stress
 compare_probe accounts digest digest_replay
 check_probe accounts account_replay
 check_campaign accounts
@@ -305,7 +305,7 @@ check_probe worldevents event_replay event_effects
 check_campaign worldevents
 check_campaign connections connection_stress
 check_probe pvp pvp_replay
-check_campaign pvp pvp_restart
+check_campaign pvp
 compare_probe rematches siteplay training_replay
 check_campaign rematches training_restart
 check_probe raids raid_replay
@@ -324,7 +324,7 @@ check_campaign seasons
 node realm/checks/people_data.mjs
 check_probe chat chat_replay
 # Chat adds dialogue to the first journey and announcements to the shared files.
-check_campaign chat chat_restart account_restart event_restart season_restart arrival_compare vex_restart
+check_campaign chat chat_restart account_restart boss_restart pvp_restart rank_restart event_restart season_restart arrival_compare vex_restart
 check_probe operations operations_replay
 check_campaign operations operations_restart desk_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py

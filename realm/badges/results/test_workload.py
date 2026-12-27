@@ -50,7 +50,7 @@ def response(name, mode):
                 continue
             html += (f'<form method="post" action="{base}/play/gather">'
                      f'<input type="hidden" name="player" value="{name}">'
-                     f'<input type="hidden" name="rev" value="{rev}">'
+                     f'<input type="hidden" name="rev" value="{rev}"><input type="hidden" name="terms" value="0-0-0">'
                      f'<input type="hidden" name="node" value="{node}">'
                      '<input type="number" name="turns" min="30" max="95040" value="30" required>'
                      f'<button aria-label="Gather {item}">Gather</button></form>')

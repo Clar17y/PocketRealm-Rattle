@@ -31,7 +31,7 @@ def world_map(plan):
         name = PLACES[target]
         parts.append(f'<div><small>Travel · {price}</small><h3>{name}</h3><p>Safe passage</p></div>'
                      '<form method="post" action="/play/travel">\n'
-                     f'<input type="hidden" name="rev" value="{plan.rev}">'
+                     f'<input type="hidden" name="rev" value="{plan.rev}"><input type="hidden" name="terms" value="0-0-0">'
                      f'<input type="hidden" name="destination" value="{target}">\n'
                      f'<button>{verb} {name}</button></form>')
     for i in (0, 1, 2, 3, 4, 6, 7, 8, 9):
