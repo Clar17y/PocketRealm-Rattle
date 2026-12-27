@@ -94,14 +94,21 @@ async function play(base, actor, index, timeoutMs) {
   return samples
 }
 
-async function warmUp(base, warmers, timeoutMs) {
-  // One of them goes first. The original starts its worker threads with the first travel, and
-  // it refuses everybody who then waits for them longer than two seconds.
-  for (const group of [warmers.slice(0, 1), warmers.slice(1)]) {
-    const failed = (await Promise.all(group.map((actor, i) => play(base, actor, i, timeoutMs)))).flat()
-      .find(sample => sample.code !== '200')
-    if (failed) throw Error('failed before the measurement: ' + failed.route + ' ' + failed.code)
+async function warmUp(base, [first, ...others], timeoutMs) {
+  // The original starts its worker threads with the first travel, and it refuses everybody who then
+  // waits for them longer than two seconds. With half a processor that even happens to these few.
+  async function goThrough(actor) {
+    for (const req of actor.trace) {
+      for (let tries = 1; ; ++tries) {
+        const { route, code } = await ask(base, req, actor, timeoutMs)
+        if (code === '200') break
+        if (!code.startsWith('503') || tries === 60) throw Error('failed before the measurement: ' + route + ' ' + code)
+        await wait(500)
+      }
+    }
   }
+  await goThrough(first)
+  await Promise.all(others.map(goThrough))
 }
 
 async function measure(base, actors, timeoutMs, live, lab) {

@@ -35,7 +35,8 @@ these six trials
 * ten players who aren't measured go through the [whole sequence](#workload). A fresh Node
   process compiles its code during the first requests of each kind, and a server that has run
   for a while doesn't wait for that. One of the ten goes first, because the original starts its
-  worker threads with the first travel and refuses others who wait for them too long.
+  worker threads with the first travel and refuses others who wait for them too long. Whoever is
+  refused all the same on a small machine asks again.
 
 With `--storage memory`, the default, PostgreSQL keeps its data in tmpfs. With `--storage disk`
 they lie in an unnamed volume on Docker's disk. `fsync`, `synchronous_commit` and
@@ -48,12 +49,35 @@ also names the server with its program's SHA-256 or commit, its image and its se
 storage with PostgreSQL's settings, and the turn of each trial. The [checker](../timings.py)
 refuses two results without turns or with different surroundings.
 
-Each server keeps its own defaults, for instance for its threads and database connections.
-Change them with `--original-env NAME=VALUE` and `--server-env NAME=VALUE`. The original
+Each server keeps its own defaults, for instance for its threads. The original also gets the
+`connection_limit=20` and `pool_timeout=15` that its deployment guide sets for the database.
+Its main thread and each of its four workers have a pool of their own, so PostgreSQL allows 200
+connections here. Change the settings of a server with `--original-env NAME=VALUE` and `--server-env NAME=VALUE`. The original
 answers travel and exploration on up to four worker threads. It refuses them with 503 when more
 than 64 wait or one waits for two seconds. `--original-env ACTIVITY_WORKER_MODE=off` does that
 work on the main thread, as in the earlier results. Leave `RANKING_SECONDS` of the Rattle server
 unset. The 0 for replays calculates every ranking again.
+
+### The system under the servers
+
+Both servers run in containers from the same base image, Ubuntu with glibc. The original was
+hosted on Render, in its native environment for Node. That is
+[Debian 12](https://render.com/docs/native-runtimes), also with glibc.
+
+The recordings of the original come from another image, Alpine with the C library musl. The
+answers are the same there, but not the speed. All threads of a program share one lock for its
+memory on musl. Prisma's query engine starts a thread for each logical processor, and with many
+requests at once these threads spend their time at that lock. We ran the original with 500
+[people](#how-many-people-a-server-can-bear) for a minute on each of the two, with everything else
+the same. On Alpine it needed 7.8 processors, refused 693 of 8,272 requests, and its p95 was
+2,130 ms. With glibc it needed 1.4 processors and answered every request, with a p95 of 56 ms.
+`--original-image pocketrealm-reference:49b2bb4e` runs the original on Alpine again.
+
+`--cpus N` and `--memory MIB` give both servers as little as a small hosted machine has.
+PostgreSQL, Redis and the client keep the whole machine, because a hosted database runs on
+another one. The two smallest paid plans of Render have
+[0.5 CPU with 512 MB and 1 CPU with 2 GB](https://render.com/pricing). These limits stand as
+`machine` in the results. A processor of this machine is not a processor of theirs.
 
 ### Redis, CPU time and memory
 
@@ -164,6 +188,10 @@ for one address hold for one person, and nothing has to be raised for 2,000 peop
 * The Rattle server allows 256 connections and 10 new live connections per second for one address
   (`PER_ADDRESS`, `LIVE_OPENINGS`), and 2,048 actions that wait for a worker (`PLACES`).
 
+For more than 3,584 people give the Rattle server more connections, such as
+`--server-env CONNECTIONS=16384`. It keeps an eighth of them for requests, so 3,584 of its default
+of 4,096 can be live. The original has no such limit.
+
 If you change a setting with `--server-env` or `--original-env`, the result names it, and the text
 above the table lists all settings that differ from the defaults.
 
@@ -185,7 +213,8 @@ The original ran with `ACTIVITY_WORKER_MODE=off` and in the client's container. 
 `VACUUM ANALYZE` after loading the data. One profile request per player was the only warm-up,
 so the numbers for one player show the first request of each kind in a fresh process.
 A thread of Redis computed its waiting time from the fixed clock and kept one processor busy for
-about ten seconds after each clean-up. A comparison today changes all of this.
+about ten seconds after each clean-up. And it ran [on Alpine](#the-system-under-the-servers),
+which slows it down the more, the more players there are. A comparison today changes all of this.
 
 ## Workload
 

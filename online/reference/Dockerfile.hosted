@@ -1,0 +1,14 @@
+# The original for speed tests. Render ran it on Debian, so it gets glibc, Node's build for glibc
+# and Prisma's engine for Debian here. Its code and packages are those of the image for recordings.
+# measurements/README.md shows what Alpine costs the original.
+FROM node:24-bookworm-slim AS node
+
+# This image has the OpenSSL 3 that the engine needs. The Rattle server runs in it too.
+FROM swift:6.2-noble
+# Prisma 6.19.3. The original's lockfile names the commit in @prisma/engines-version.
+ADD --checksum=sha256:d380872cc8a17310c6ebb249dc000f4fcbfbbd51ddc36beb57b1ed0c54c6d610 \
+    https://binaries.prisma.sh/all_commits/c2990dca591cba766e3b7ef5d9e8a84796e47ab7/debian-openssl-3.0.x/libquery_engine.so.node.gz /engine.gz
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=pocketrealm-reference:49b2bb4e /game /game
+WORKDIR /game
+RUN gunzip -c /engine.gz > node_modules/.prisma/client/libquery_engine-debian-openssl-3.0.x.so.node && rm /engine.gz

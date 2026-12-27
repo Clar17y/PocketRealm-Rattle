@@ -14,13 +14,14 @@ use a separate workload and can compare two servers.
 ## Run from the Rattle repository root
 
 Use Python 3.12+, Git, and local Linux containers in Docker. The lab expects local images
-`node:24-alpine`, `postgres:16-alpine`, `redis:7-alpine` and `swift:6.2-noble`. The last image
-provides Clang to compile the clock shim without installing a compiler. Leave `DOCKER_HOST`
-unset. Supply a local Git repository containing the original commit, in any checkout state.
-The default is `game`. Pull any missing images before building.
+`node:24-alpine`, `node:24-bookworm-slim`, `postgres:16-alpine`, `redis:7-alpine` and
+`swift:6.2-noble`. The last image provides Clang to compile the clock shim without installing a
+compiler. Leave `DOCKER_HOST` unset. Supply a local Git repository containing the original commit,
+in any checkout state. The default is `game`. Pull any missing images before building.
 
 ```sh
 docker pull node:24-alpine
+docker pull node:24-bookworm-slim
 docker pull postgres:16-alpine
 docker pull redis:7-alpine
 docker pull swift:6.2-noble
@@ -34,6 +35,11 @@ The build reads the exact Git object. It leaves the checkout alone and ignores l
 environment files. It checks registry hosts and integrity fields in the original lockfile,
 runs `npm ci --ignore-scripts` and then `build:api` with the pinned Prisma generator.
 All installation happens inside the build.
+
+It makes two images. `pocketrealm-reference:49b2bb4e` serves recordings and replays.
+`pocketrealm-hosted:49b2bb4e` has the same files on a system with glibc for the
+[speed tests](measurements/README.md#the-system-under-the-servers). It fetches one more file,
+Prisma's query engine for Debian from `binaries.prisma.sh`, and checks its SHA-256.
 
 Local runs use a new network namespace with only loopback. PostgreSQL 16, Redis 7,
 the original API and the client share it. No host mounts or published ports are used.
@@ -339,5 +345,5 @@ explains which other failures may be possible.
 
 ## Clean up
 
-Remove the locally built `pocketrealm-reference:49b2bb4e` image when it is no longer
-in use. Keep the shared base images and unrelated build data.
+Remove the locally built `pocketrealm-hosted:49b2bb4e` and `pocketrealm-reference:49b2bb4e`
+images when they are no longer in use. Keep the shared base images and unrelated build data.
