@@ -102,12 +102,18 @@ impl Act for CatchUp {
 
 pub fn spawn(seed: u32) -> Job { Box::new(CatchUp(onlinerounds::spawn_job(seed))) }
 
-pub fn periodic(board: &Board, publish: &Publish, bell: &Bell, slot: Slot, seed: fn(&str) -> Option<u32>) {
+pub fn periodic(board: &Board, publish: &Publish, bell: &Bell, slot: Slot, now: u64, seed: fn(&str) -> Option<u32>) {
     let (name, job): (&'static str, fn(u32) -> Job) = match slot {
         Slot::BossRounds => ("boss", onlinerounds::due_boss_job),
         Slot::ExpeditionRounds => ("expedition", onlinerounds::due_expedition_job),
-        Slot::Spawns => ("events", spawn),
-        Slot::Cleanup | Slot::Roulette => return,
+        Slot::Roulette => ("roulette", onlineoffice::due_roulette),
+        Slot::Spawns => {
+            if let Some(flush) = onlineoffice::flush_latency(now) {
+                submit(board, publish, bell, Trace::background("-", "latency"), flush);
+            }
+            ("events", spawn)
+        }
+        Slot::Cleanup => return,
     };
     let trace = Trace::background("-", name);
     let Some(seed) = seed("") else {
