@@ -21,11 +21,6 @@ fn upgrade(previous: &Json, added: &Json) -> Work<(Json, Json)> {
     Ok((Json::Object(fields), object! { "addedBonusStat": key.as_str(), "addedBonusValue": *value }))
 }
 
-// The original database adapter keeps sixteen significant digits in the activity record.
-fn stored(value: f64) -> Work<f64> {
-    format!("{value:.15e}").parse().map_err(|_| Fault::BadRow)
-}
-
 impl Goods {
     fn sacrifice(&self, tx: &mut Tx<'_>, item: &Item, t: &ItemTemplate, other: &str, reroll: bool) -> Work<Result<Item, Done>> {
         let invalid = |message: &str| self.error(400, "FORGE_INVALID_SACRIFICE", message);
@@ -114,15 +109,13 @@ impl Goods {
             let next = roll::rarity(q.next)?;
             let common = object! {
                 "success": success, "fromRarity": item.rarity.as_str(), "toRarity": next, "buffUsed": used,
+                "successChance": chance, "adjustedChance": adjusted, "roll": draw,
             };
             extend(&mut result, common.clone());
             extend(&mut answer, common);
-            extend(&mut result, object! {
-                "luckStat": luck, "successChance": stored(chance)?, "adjustedChance": stored(adjusted)?, "roll": stored(draw)?,
-            });
+            append(&mut result, "luckStat", Json::Number(luck));
             extend(&mut answer, object! {
                 "action": "upgrade", "destroyed": destroyed, "protected": q.status == 2,
-                "successChance": chance, "adjustedChance": adjusted, "roll": draw,
             });
             onlineprogress::achieve(tx, p, &[("totalForgeUpgrades", 1)], None, &[], &mut live)?;
             if success {

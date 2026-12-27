@@ -1,0 +1,8 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌/◌
+from native.Bool use eqb
+from std.Bool use Bool, cond
+
+abbrev pub repair_price : ℕ → Bool → ℕ
+repair_price tier broken =
+    let base = cond (eqb tier 1) 50 (cond (eqb tier 2) 75 (cond (eqb tier 4) 125 (cond (eqb tier 5) 150 100))) in
+    cond broken ((base * 3 + 1) / 2) base
