@@ -145,3 +145,19 @@ def trials():
 COMPARE = {"api_replay": ("api", "online/reference/recordings"), "live_replay": ("online/live",),
            "mail-reference": ("online/mail",), "mail_replay": ("mail",), "pvp_replay": ("pvp",),
            "friend_replay": ("friends",)}
+
+
+# Each line follows the assertions in the named trial. A different command's
+# success cannot stand in for a missing cut or a skipped recovery check.
+CUTS = ("before", "after", "late")
+RECOVERY = {
+    "battle.py routes": [f"{cut} COMMIT, one receipt, 250 turns spent, 20 XP granted" for cut in CUTS],
+    "entry.py ./online": [f"ok registration with connection lost {cut} COMMIT" for cut in CUTS[:2]],
+    "world.py lost": [f"2500 turns, disconnect {cut} COMMIT, one debit, log and receipt" for cut in CUTS[:2]],
+    "settle.py": [f"ok lost COMMIT ({cut}): one settlement, one receipt, one message" for cut in CUTS],
+    "mail.py ./online": ["lost COMMIT, recovered receipt, deferred refusal, concurrent resend and replacement"],
+    "office.py ./online repairs": [
+        "first pair released while last waits, failed pair rolled back, one error, retry behind new character",
+        "lost character and final audit COMMIT replies, no double credit or audit",
+    ],
+}

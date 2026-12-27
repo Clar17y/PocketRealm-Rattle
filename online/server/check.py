@@ -4,7 +4,7 @@ import re
 import sys
 
 import record
-from steps import HERE, RESULTS, STEPS, expected, inputs, read, trial_cases, trials
+from steps import HERE, RECOVERY, RESULTS, STEPS, expected, inputs, read, trial_cases, trials
 
 
 def require(condition, message):
@@ -34,6 +34,7 @@ def validate(records, base, current):
             "comparison disagrees with the game records")
     trial = data["trials"]
     require(trial["runs"] == trials() and trial["cases"] == trial_cases(), "incomplete trials")
+    require(trial["recovery"] == RECOVERY, "incomplete recovery checks")
     require([(r["players"], r["seed"]) for r in trial["storm"]] == [(40, 51), (200, 202)]
             and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5
                     for r in trial["storm"]), "incomplete storm")
@@ -48,15 +49,23 @@ def validate(records, base, current):
             "missing season-end restart")
     require(set(trial["statements"]) == set(trial["cases"]["statements.py"]), "missing statement count")
     require(trial["delayed_merge_seconds"] >= 6, "missing admission delay")
-    left = base["season"]
-    for portion in trial["merge"]:
-        left -= portion["merged"]
-        require(portion["merged"] > 0 and left == portion["left"], "inconsistent season merge")
-    require(len(trial["merge"]) > 1 and left == 0, "missing season merge portion")
+    require(len(trial["merge"]) > 1, "missing season merge portion")
+    check_portions(trial["merge"], base["season"])
+    queue = trial["backlog"]
+    require([queue[k] for k in ("blocked", "free", "expeditions", "logs", "sites")] == [3000, 50, 6500, 5000, 10000],
+            "season backlog fixture changed")
+    check_portions(queue["portions"], queue["free"])
     totals = totals_for(base)
     if swapped := data["replay"].get("versions", {}).get("reversed_items"):
         totals["versions"]["reversed_items"] = [step for step in base["item_pairs"] if step in swapped]
     require(data["replay"] == totals, "missing suite, extra difference or wrong count")
+
+
+def check_portions(portions, left):
+    for portion in portions:
+        left -= portion["merged"]
+        require(portion["merged"] > 0 and left == portion["left"] and portion["seconds"] >= 0, "inconsistent season merge")
+    require(left == 0, "missing season merge portion")
 
 
 def check_load(samples):
@@ -109,6 +118,7 @@ def render(base, records):
         data = {k: v["result"] for k, v in records.items()}
         plan = data["faults"]
         trial = data["trials"]
+        queue = trial["backlog"]
         values.update(STATUS="The complete run matched the listed exceptions.",
                       TESTS=len(data["prove"]["tests"]), PROOFS=len(plan["proof"]), GOOD=len(plan["harmless"]),
                       FAULTS=sum(len(v) for k, v in plan.items() if k.endswith(".py")),
@@ -117,6 +127,9 @@ def render(base, records):
                       STORM=", ".join(f"{s['players']} players made {s['requests']} requests (slowest {s['maximum']} s)"
                                      for s in trial["storm"]),
                       WEEKLY=max(trial["scale"][-2]["weekly_seconds"]), MERGE=max(p["seconds"] for p in trial["merge"]),
+                      FREE=queue["free"], BLOCKED=f"{queue['blocked']:,}",
+                      BACKLOG=round(sum(p["seconds"] for p in queue["portions"]), 3),
+                      RECOVERY=sum(map(len, trial["recovery"].values())),
                       END=len(trial["scale"][-1]["seconds"]),
                       PAGES=", ".join(f"{row['summary_ms'][0]:,} ms at {row['characters']:,}"
                                       for row in trial["scale"] if row["mode"] == "pages"),

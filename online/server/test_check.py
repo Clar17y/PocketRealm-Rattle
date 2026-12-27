@@ -10,7 +10,7 @@ import check
 import controls
 import exercise
 import record
-from steps import RESULTS, expected, named, read, trial_cases, trials
+from steps import RECOVERY, RESULTS, expected, named, read, trial_cases, trials
 
 
 def storm_log(players=40, seed=51):
@@ -25,6 +25,7 @@ def trial_log():
     for cmd in trials():
         script = cmd.split()[0]
         log.append("BEGIN " + cmd)
+        log.extend(RECOVERY.get(cmd, []))
         if script in ("check.py", "people.py"):
             log.extend(f"ok {name} (1.0 s)" for name in cases[script])
         elif script == "rounds.py":
@@ -45,6 +46,10 @@ def trial_log():
             log.append("startup objects [['t', 't', 't']] delayed merge 200 {} seconds 6.5")
         elif cmd == "office.py ./online":
             log.extend(["large portion 30 remaining 970 seconds 0.2", "large portion 970 remaining 0 seconds 1.2"])
+        elif cmd == "office.py ./online repairs":
+            log.extend(["free characters merged 10 remaining 40 seconds 0.25",
+                        "free characters merged 40 remaining 0 seconds 1.75",
+                        "3000 blocked before 50 free, 6500 expeditions, 5000 logs beside 10000 sites, seconds 2.0"])
         elif script == "storm.py":
             log.extend(storm_log(40, 51) if "players=40" in cmd else storm_log(200, 202))
         elif script == "measure.py":
@@ -226,6 +231,20 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "storm audit"):
             record.trial_results(good.replace("22 requests 0 faults", "22 requests 1 faults", 1))
 
+    def test_recovery_evidence_belongs_to_each_command(self):
+        good = trial_log()
+        self.assertEqual(record.trial_results(good)["recovery"], RECOVERY)
+        for cmd, lines in RECOVERY.items():
+            with self.subTest(cmd=cmd), self.assertRaisesRegex(ValueError, "recovery"):
+                record.trial_results(good.replace(lines[-1], ""))
+        cut = "late COMMIT, one receipt, 250 turns spent, 20 XP granted"
+        for bad in (good.replace(cut, cut + "\n" + cut),
+                    good.replace(cut, "").replace("BEGIN world.py lost", "BEGIN world.py lost\n" + cut)):
+            with self.assertRaisesRegex(ValueError, "recovery"):
+                record.trial_results(bad)
+        with self.assertRaisesRegex(ValueError, "backlog"):
+            record.trial_results(good.replace("free characters merged 10 remaining 40 seconds 0.25", ""))
+
     def test_complete_report(self):
         groups = expected()
         replay = {name: dict(steps=item["steps"], fields=0, changed=0) for name, item in self.base["suites"].items()}
@@ -263,6 +282,12 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "season merge"):
             check.validate(entries, self.base, "test")
         merge.insert(0, first)
+        queue = fake["trials"]["backlog"]
+        queue["portions"][0]["left"] += 1
+        entries["trials"]["checksum"] = record.checksum(fake["trials"])
+        with self.assertRaisesRegex(ValueError, "inconsistent season merge"):
+            check.validate(entries, self.base, "test")
+        queue["portions"][0]["left"] -= 1
         entries["trials"]["checksum"] = record.checksum(fake["trials"])
         del replay["guards"]
         entries["replay"]["checksum"] = record.checksum(replay)

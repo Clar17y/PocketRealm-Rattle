@@ -42,6 +42,10 @@ player and for different players. They cut connections before, during and after 
 receipts and balances. The mixed game runs recorded @@PROBES@@ receipt probes after lost replies.
 In those runs @@STORM@@.
 
+The logs must contain @@RECOVERY@@ specific [recovery results](steps.py) across registration,
+exploration, battle, guild settlement, mail and season transfers. The checks include a failed
+transfer rolling back while another stays committed, and lost replies to the transfer and its final audit.
+
 Ten clients share one address in the [load trial](../../realm/online/trial/measure.py).
 Of @@READS@@ timed reads, @@LIMITED@@ hit the request limit. Warm-up also counts against
 that limit, so these timings cannot establish the speed of a successful read.
@@ -51,6 +55,8 @@ The first public ranking summary took @@PAGES@@ characters. On 20,000 characters
 weekly job took @@WEEKLY@@ seconds. Closing that season took @@END@@ requests with a deliberate
 pause to test recovery across restarts. A separate 1,000-character season
 merge took @@PORTIONS@@ portions, the slowest @@MERGE@@ seconds, including a deliberate lock wait.
+With @@BLOCKED@@ characters blocked by existing bets, the server transferred the remaining
+@@FREE@@ in @@BACKLOG@@ seconds of merge requests.
 The trials do not establish capacity limits.
 Long lock waits, a costly character or a large ranking scan can still miss a deadline.
 In a separate [ranking trial](results/scale-sample.json) the public summary took

@@ -1,12 +1,13 @@
 """Turn complete step outputs into public records. Never learn exceptions from a replay."""
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import sys
 
 import controls
-from steps import (ARCHIVES, COMPARE, HERE, REALM, RESULTS, ROOT, STEPS, catalogue, digest, expected,
+from steps import (ARCHIVES, COMPARE, HERE, REALM, RECOVERY, RESULTS, ROOT, STEPS, catalogue, digest, expected,
                    inputs, named, read, sources, trial_cases, trials)
 
 
@@ -156,17 +157,37 @@ def scale_result(cmd, text):
     return result
 
 
+def portions(label, text):
+    rows = re.findall(rf"^{label} (\d+) remaining (\d+) seconds ([\d.]+)$", text, re.M)
+    return [dict(merged=int(n), left=int(left), seconds=float(t)) for n, left, t in rows]
+
+
+def backlog(text):
+    blocked, free, expeditions, logs, sites, seconds = one(
+        r"^(\d+) blocked before (\d+) free, (\d+) expeditions, (\d+) logs beside (\d+) sites, seconds ([\d.]+)$", text)
+    transfers = portions("free characters merged", text)
+    if not transfers or not math.isclose(sum(p["seconds"] for p in transfers), float(seconds)):
+        raise ValueError("missing backlog measurement")
+    return dict(blocked=int(blocked), free=int(free), expeditions=int(expeditions), logs=int(logs), sites=int(sites),
+                portions=transfers)
+
+
 def trial_results(text):
     runs = trials()
     markers = list(re.finditer(r"^(BEGIN|PASS) (.*)$", text, re.M))
     if [m.groups() for m in markers] != [(kind, cmd) for cmd in runs for kind in ("BEGIN", "PASS")]:
         raise ValueError("incomplete trials")
     cases = {}
-    result = dict(runs=runs, cases=cases, storm=[], load=[], scale=[], merge=[])
+    result = dict(runs=runs, cases=cases, storm=[], load=[], scale=[], merge=[], recovery={})
     for begin, end in zip(markers[::2], markers[1::2]):
         cmd = begin[2]
         script = cmd.split()[0]
         part = text[begin.end():end.start()]
+        if cmd in RECOVERY:
+            observed = [line for line in part.splitlines() if line in RECOVERY[cmd]]
+            if observed != RECOVERY[cmd]:
+                raise ValueError(f"missing or repeated recovery result in {cmd}")
+            result["recovery"][cmd] = observed
         if script in ("check.py", "people.py"):
             cases[script] = re.findall(r"^ok (\w+) \([\d.]+ s\)$", part, re.M)
         elif script == "rounds.py":
@@ -185,9 +206,10 @@ def trial_results(text):
             result["delayed_merge_seconds"] = float(one(
                 r"^startup objects \[\['t', 't', 't'\]\] delayed merge 200 .* seconds ([\d.]+)$", part))
         elif cmd == "office.py ./online":
-            portions = re.findall(r"^large portion (\d+) remaining (\d+) seconds ([\d.]+)$", part, re.M)
-            result["merge"] = [dict(merged=int(n), left=int(left), seconds=float(t)) for n, left, t in portions]
-    if cases != trial_cases():
+            result["merge"] = portions("large portion", part)
+        elif cmd == "office.py ./online repairs":
+            result["backlog"] = backlog(part)
+    if cases != trial_cases() or result["recovery"] != RECOVERY:
         raise ValueError("missing or repeated trial case")
     return result
 
