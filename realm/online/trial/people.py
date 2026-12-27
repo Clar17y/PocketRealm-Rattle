@@ -320,6 +320,8 @@ def chat_history_and_npc_reactions(program: str) -> None:
         ids = [m["id"] for m in body["messages"]]
         assert m_player in ids and m_act_live in ids and m_act_exp not in ids, body
         pmsg = [m for m in body["messages"] if m["id"] == m_player][0]
+        assert list(pmsg) == ["id", "channelType", "channelId", "playerId", "username", "title", "titleTier", "titleStyle",
+                              "message", "messageType", "createdAt"], list(pmsg)
         assert pmsg["title"] == "Champion" and pmsg["titleTier"] == 5 and pmsg["titleStyle"] == "rainbow", pmsg
 
         # Filter non_activity excludes activity

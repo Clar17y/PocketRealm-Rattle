@@ -2,7 +2,9 @@
 import sys
 from pathlib import Path
 
-from check import player, server, sql
+from bootstrap import recording, until
+from check import player, server, sql, token
+from rows import load, tables
 from goods import seed_workshop
 from hero import NOW, read
 
@@ -52,11 +54,79 @@ def verify(s, who):
     print("ok website profile, skill, recovery and bootstrap key order")
 
 
+def aligned_accounts(players):
+    # fixtures.mjs uses matching account and player IDs for the older spar route.
+    changes = []
+    for key in ("a", "b"):
+        actor = players["users"][key]
+        for entry in players["setup"]:
+            table = entry["table"]
+            if table not in ("accounts", "players"):
+                continue
+            field = "id" if table == "accounts" else "account_id"
+            row = entry["after"]
+            if row[field] == actor["accountId"]:
+                changes.append({"table": table, "before": row, "after": {**row, field: actor["id"]}})
+        actor["accountId"] = actor["id"]
+    return changes
+
+
+def objects(value, path):
+    values = [value]
+    for key in path.split(".") if path else ():
+        values = [item for obj in values for item in (obj[key] if isinstance(obj[key], list) else [obj[key]])]
+    return [list(obj) for obj in values]
+
+
+def recorded(program):
+    """Restore a step, keeping the original request seed and the original JSON member order."""
+    names = tables()
+    cases = [
+        ("admin", "admin-player-level", ""),
+        ("admin", "admin-player-xp", ""),
+        ("admin", "admin-player-attributes", ""),
+        ("admin", "admin-set-skill-levels", ""),
+        ("admin", "admin-premium-grant", "purchase.metadata"),
+        ("admin", "admin-encounter-spawn-success", "site.mobs.mobs"),
+        ("admin", "admin-analytics-latency-default", "series"),
+        ("boss", "boss-get-defeated-participant-a", "encounter.roundSummaries"),
+        ("conquest", "clear-room-1", "roundLogs.phases.mobActions.targets"),
+        ("pvp", "challenge-a-vs-b", "combat combat.log"),
+        ("spar", "fight", "combat combat.log"),
+        ("questing", "craft-swords-1", ""),
+        ("player", "skillpoints-allocate-t1", "trees.melee"),
+        ("inventory", "equip-sword", "stateUpdates.equipment"),
+    ]
+    for suite, name, paths in cases:
+        changes, step = until(suite, name)
+        players = recording("players")
+        if suite == "spar":
+            changes = aligned_accounts(players) + changes
+        load(names, changes)
+        request, = step["requests"]
+        actor = players["users"][request["who"]]
+        who = actor["id"]
+        with server(program) as s:
+            s.tokens[who] = token(who, accountId=actor["accountId"], username=actor["username"], role=actor["role"])
+            status, actual, _ = s.ask(request["method"], request["url"], who, request.get("body"), headers=request["headers"])
+        assert status == step["responses"][0]["status"] == 200, (name, status)
+        for path in paths.split() or [""]:
+            expected = objects(step["responses"][0]["json"], path)
+            if path == "stateUpdates.equipment":
+                # The website sees alphabetical map keys. The recording used a different physical row order.
+                expected = [sorted(expected[0])]
+            got = objects(actual, path)
+            assert expected and got == expected, (name, path, got[:1], expected[:1])
+        print("ok order", name, flush=True)
+
+
 if __name__ == "__main__":
     who = player(608)
     seed_workshop(who)
     sql(f"""UPDATE players SET current_hp=12,last_hp_regen_at={NOW} WHERE id='{who}';
         INSERT INTO combat_templates(id,player_id,name,is_active,updated_at) VALUES ('order-plan','{who}','Plan',false,now());
         INSERT INTO combat_template_slots(id,template_id,sort_order,action_id) VALUES ('slot','order-plan',1,'defend');""")
-    with server(str(Path(sys.argv[1]).absolute().with_name("standstill"))) as s:
+    program = str(Path(sys.argv[1]).absolute().with_name("standstill"))
+    with server(program) as s:
         verify(s, who)
+    recorded(program)
