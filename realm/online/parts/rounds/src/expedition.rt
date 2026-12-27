@@ -1,5 +1,5 @@
 //! Expedition admission, member commands and history.
-use crate::{Rounds, layout};
+use crate::{Rounds, layout, orders};
 use json::{Json, object};
 use onlinebag::Field;
 use onlineparts::{encode, json, refused};
@@ -256,7 +256,8 @@ pub fn start(tx: &mut Tx<'_>, e: &Run, party: &[Member], forced: bool) -> Work<(
     let verb = if forced { "force-started" } else { "started" };
     onlinetax::add_log(tx, &e.guild_id, "expedition_started",
         &format!("Tier {} expedition {verb} with {} members", e.tier, party.len()),
-        Some(&object! { "expeditionId": e.id.as_str() }))
+        Some(&object! { "expeditionId": e.id.as_str() }))?;
+    orders::step(tx, orders::run(&e.id))
 }
 
 fn abandon(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<Done> {
@@ -275,6 +276,7 @@ fn abandon(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<Done> {
     onlinetax::add_log(tx, &e.guild_id, "expedition_failed", "Expedition abandoned by officer",
         Some(&object! { "expeditionId": e.id.as_str() }))?;
     cooldown(tx, e, party)?;
+    orders::step(tx, orders::run(&e.id))?;
     Ok(json(200, &object! { "data": object! { "success": true } }))
 }
 
