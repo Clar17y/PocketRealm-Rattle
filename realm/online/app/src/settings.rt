@@ -56,23 +56,26 @@ fn read(key: &'static str, default: &str) -> Result<String, &'static str> {
     }
 }
 
-fn number(key: &'static str, default: &str, low: usize, high: usize) -> Result<usize, &'static str> {
+pub fn number(key: &'static str, default: &str, low: usize, high: usize) -> Result<usize, &'static str> {
     let text = read(key, default)?;
     if !text.bytes().all(|c| c.is_ascii_digit()) { return Err(key); }
     text.parse().ok().filter(|n| (low..=high).contains(n)).ok_or(key)
 }
 
 fn origin(text: &str) -> bool {
-    let Some(host) = text.trim().strip_prefix("https://") else { return false };
+    let text = text.trim();
+    let https = text.starts_with("https://");
+    let Some(host) = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://")) else { return false };
     let host = match host.split_once(':') {
         Some((host, port)) if port.parse::<u16>().is_ok_and(|p| p > 0) => host,
         _ => host,
     };
+    if !https && !matches!(host, "127.0.0.1" | "localhost") { return false; }
     host.split('.').all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-') &&
         label.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
 }
 
-pub fn database(only: Option<&str>) -> Result<Address, &'static str> {
+pub fn database(only: Option<&str>, serving: bool) -> Result<Address, &'static str> {
     let text = read("DATABASE_URL", "")?;
     let address = Address::read(&text).ok_or("DATABASE_URL")?;
     if let Some(name) = only {
@@ -81,10 +84,16 @@ pub fn database(only: Option<&str>) -> Result<Address, &'static str> {
         }
         return Ok(address);
     }
-    if address.port == 0 || address.password.is_empty() { return Err("DATABASE_URL"); }
+    if address.port == 0 { return Err("DATABASE_URL"); }
+    let options = text.split_once('?').map_or("", |(_, query)| query);
+    for key in ["sslmode=", "sslrootcert=", "channel_binding="] {
+        if options.split('&').filter(|part| part.starts_with(key)).count() > 1 { return Err("DATABASE_URL"); }
+    }
     let private = read("ALLOW_INSECURE_DATABASE", "0")?;
     if !matches!(private.as_str(), "0" | "1") { return Err("ALLOW_INSECURE_DATABASE"); }
-    if !address.secure && private != "1" && !fixture(&address) {
+    let local_test = address.database == "pocketrealm_parity" && address.host == "127.0.0.1";
+    if address.password.is_empty() && !(local_test && private == "1") { return Err("DATABASE_URL"); }
+    if !address.secure && private != "1" && !(serving && fixture(&address)) {
         return Err("DATABASE_URL requires TLS. Only on a private network set ALLOW_INSECURE_DATABASE=1.");
     }
     Ok(address)
@@ -93,12 +102,13 @@ pub fn database(only: Option<&str>) -> Result<Address, &'static str> {
 // The lab supplies the disposable database and asks the kernel for a free loopback port.
 fn fixture(address: &Address) -> bool {
     address.database == "pocketrealm_parity" && address.host == "127.0.0.1" &&
+        (env::var("ONLINE_TRIAL").is_ok() || env::var("NODE_ENV").is_err()) &&
         env::var("PORT").as_deref() == Ok("0") && env::var("HOST").map_or(true, |h| h == "127.0.0.1")
 }
 
 pub fn load(only: Option<&str>) -> Result<Config, &'static str> {
     names()?;
-    let address = database(only)?;
+    let address = database(only, true)?;
     let secret = read("JWT_SECRET", "")?;
     if secret.trim().chars().count() < 32 { return Err("JWT_SECRET needs at least 32 characters."); }
     let host = read("HOST", "127.0.0.1")?.parse().map_err(|_| "HOST")?;
@@ -115,7 +125,7 @@ pub fn load(only: Option<&str>) -> Result<Config, &'static str> {
         if read("NODE_ENV", "")? != "production" { return Err("Set NODE_ENV to production."); }
         if read("TRUST_PROXY", "")? != "1" { return Err("TRUST_PROXY=1 requires an isolated listener behind one trusted proxy."); }
         let cors = read("CORS_ORIGINS", &read("CORS_ORIGIN", "")?)?;
-        if !cors.split(',').all(origin) { return Err("CORS_ORIGINS needs the HTTPS origins of the website."); }
+        if !cors.split(',').all(origin) { return Err("CORS_ORIGINS needs HTTPS origins or local loopback origins."); }
         number("ACCESS_TOKEN_TTL_MINUTES", "15", 1, 143_999_999_999)?;
         number("REFRESH_TOKEN_TTL_DAYS", "30", 1, 99_999_999)?;
     }
