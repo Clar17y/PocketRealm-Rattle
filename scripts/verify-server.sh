@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run from any directory. Only the preparation of dependencies can use the network.
+# SERVER_JOBS is the number of build steps at a time, 3 by default. One proof can use 12 threads and 20 GiB.
 set -euo pipefail
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -8,6 +9,7 @@ export LC_ALL=C.UTF-8
 server=online/server
 out=$PWD/ordered/server
 mkdir -p "$out"
+jobs=${SERVER_JOBS:-3}
 box= container= built= runtime= postgres= checks=
 cleanup() {
     if [[ -n $container ]]; then docker rm -v "$container" >/dev/null; fi
@@ -48,10 +50,11 @@ prepare() {
     local real
     real=$(find "$box/bazelisk" -type f -name bazel -print -quit 2>/dev/null || true)
     cp -L "${real:-$launcher}" "$box/bin/real-bazel"
-    cat > "$box/bin/bazel" <<'END'
+    cat > "$box/bin/bazel" <<END
 #!/bin/bash
-dir=$(dirname "$0")
-exec "$dir/real-bazel" --output_user_root="${dir%/*}/cache" "$@"
+# Called as bazel --batch --ignore_all_rc_files COMMAND ...
+dir=\$(dirname "\$0")
+exec "\$dir/real-bazel" --output_user_root="\${dir%/*}/cache" "\${@:1:3}" --jobs=$jobs "\${@:4}"
 END
     chmod 700 "$box/bin/bazel"
 }
