@@ -394,6 +394,61 @@ def raid_race(program):
     print("  a force and a competing reader advanced one due round and rejected an auto replay")
 
 
+def waiting_order(program, command, seen):
+    """The officer reads before another transaction publishes the start or the next room."""
+    path = before_step("conquest", "clear-room-1")["requests"][0]["url"].removesuffix("/auto-resolve")
+    change = "UPDATE guild_expeditions SET status='in_progress'"
+    expected = 400, "NOT_ACTIVE"
+    if seen == "playing":
+        sql("UPDATE guild_expeditions SET round_number=3")
+        change = "UPDATE guild_expeditions SET current_room=1,round_number=0"
+        expected = (400, "ROUND_IN_PROGRESS") if command == "auto-resolve" else (200, 1)
+    elif seen == "missing":
+        new = "27000000-0000-4000-8000-000000000001"
+        path = "/api/v1/expedition/" + new
+        change = f"""INSERT INTO guild_expeditions(id,guild_id,tier,status,total_rooms,room_definitions,launched_by,theme_id)
+            SELECT '{new}',guild_id,tier,status,total_rooms,room_definitions,launched_by,theme_id FROM guild_expeditions"""
+        expected = 404, "NOT_FOUND"
+    else:
+        sql("UPDATE guild_expeditions SET status='recruiting'")
+    with server(program) as s, ThreadPoolExecutor(1) as pool:
+        a, _, _, _ = login(s)
+        warm_visit(s, a, fixed=False)
+        # Fail the first transaction after the root lock, before checking the officer's order.
+        retry = seen == "recruiting" and command == "force-round"
+        if retry:
+            sql("""CREATE SEQUENCE rattle.attempt_number;
+                CREATE FUNCTION rattle.retry_order() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF nextval('rattle.attempt_number')=1 THEN RAISE serialization_failure; END IF;
+                    RETURN NEW;
+                END $$;
+                CREATE TRIGGER retry_order BEFORE INSERT ON rattle.receipts
+                    FOR EACH ROW EXECUTE FUNCTION rattle.retry_order()""")
+        holder = Session()
+        try:
+            holder.ask("BEGIN; " + change + ";")
+            if seen == "missing":
+                # A missing run has no lock. Stop the writer at the next lock instead.
+                holder.ask(f"SELECT id FROM players WHERE id='{a}' FOR NO KEY UPDATE;")
+            state = "SELECT status,current_room,round_number,wipe_count,next_round_at FROM guild_expeditions ORDER BY id;"
+            target = holder.ask(state)
+            order = pool.submit(s.ask, "POST", path + "/" + command, a, {})
+            waits()
+            holder.ask("COMMIT;")
+            status, body, _ = order.result()
+            if retry:
+                assert sql("SELECT last_value FROM rattle.attempt_number") == [["2"]]
+            result = body.get("error", {}).get("code") if status != 200 else body.get("currentRoom")
+            assert (status, result) == expected, (command, seen, status, result)
+            assert holder.ask(state) == target
+        finally:
+            holder.close()
+            if retry:
+                sql("""DROP TRIGGER retry_order ON rattle.receipts;
+                    DROP FUNCTION rattle.retry_order(); DROP SEQUENCE rattle.attempt_number""")
+
+
 def snapshot(program):
     path = before_step("conquest", "clear-room-1")["requests"][0]["url"].removesuffix("/auto-resolve")
     sql("""UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2099-01-01',
@@ -781,6 +836,11 @@ def event_failure(program):
 
 
 TESTS = {
+    "waiting_auto": lambda p: waiting_order(p, "auto-resolve", "playing"),
+    "waiting_force": lambda p: waiting_order(p, "force-round", "playing"),
+    "starting_auto": lambda p: waiting_order(p, "auto-resolve", "recruiting"),
+    "starting_force": lambda p: waiting_order(p, "force-round", "recruiting"),
+    "missing_auto": lambda p: waiting_order(p, "auto-resolve", "missing"),
     "active_order": active_order, "event_failure": event_failure, "champion": champion,
     "bad_run": lambda p: isolated(p, False), "bad_boss": lambda p: isolated(p, True),
     "busy_run": lambda p: locked(p, False), "busy_boss": lambda p: locked(p, True),

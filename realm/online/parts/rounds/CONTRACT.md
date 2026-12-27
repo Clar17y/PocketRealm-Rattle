@@ -37,8 +37,10 @@ entire change, including rewards, and the board delivers messages after commit.
   event and awards ordinary drops, trophies, skill XP, recipes and achievements to contributors.
 * Expedition launch checks treasury under the guild lock. Admission, targets, recovery, early start,
   abandonment, bot fill, cooldown reset, shop purchases and gear grants are atomic. Active and detail
-  reads can close recruitment or play due rounds. A forced action remembers the room and round before
-  waiting for its lock so a competing clock cannot turn one request into an extra step.
+  reads can close recruitment or play due rounds. Force-round and auto-resolve remember a missing or
+  inactive run, or its wipe count, room and round, before waiting for the lock and across retries.
+  A room already under way refuses auto-resolve even if the next room opens during the wait.
+  If another action wins an eligible round, force-round reports progress and auto-resolve returns 409.
 * Each room fixes combat stats for up to two hours. Plans and potions refresh every turn. The private
   table `rattle.expedition_fights` stores stats across requests. A cache miss reloads from player rows.
   Clearing a room, wiping or abandoning drops the cache. Automatic resolution runs up to 100 rounds.
