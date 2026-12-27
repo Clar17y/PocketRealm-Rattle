@@ -23,7 +23,9 @@ each name. It requires a numeric expiry and text account, player, username and r
 season or token name becomes absent. Issued-at time is informational. Both access and refresh tokens can
 pass this check. The caller handles revocation.
 
-`jsonwebtoken` accepts more: any order of the header's fields and any spacing in it. The original's server never writes such tokens.
+`jsonwebtoken` accepts more: any order of the header's fields and any spacing in it. With its usual symmetric-key defaults it can also accept HS384,
+HS512 and a missing expiry. These package defaults are assumed, not measured here. The original issues HS256 with an expiry.
+Comparison here scans every paired byte in a loop, with the same equality specification as accounts::same.
 
 ## Evidence
 

@@ -48,7 +48,7 @@ overflow separately, as in the original. The road keeps those individual session
 The shared scheduler expires stale events on every check. A recent system spawn also suppresses another
 attempt when the private clocks are absent. The clocks block retries for one minute after a scheduler run and
 12 hours after choosing a boss zone, even if nothing spawned. They survive a restart, unlike the original's
-in-memory timers. Resolving due boss rounds still needs a shared resolver and a locked roster.
+in-memory timers. Rounds supplies the locked roster and the callback for due boss rounds.
 
 World collects tax, the point for each victory and contract counts. `onlinesettle` writes them as the last
 step of the action. The live transaction is atomic across logging and grants, including
@@ -66,8 +66,6 @@ stale, recovery, contracts, brews, pvp, casino, crafting and versions-missing.
 - In baglimits, both requests in mine-node-race mine the same node in sequence. The original refuses one with
   409 NODE_STATE_CHANGED. The inventory also shows one fewer occupied slot because both earlier requests
   in use-hp-race consumed potions, emptying the stack.
-- In conquest, five expedition room requests returned 404. Without the corresponding writes to
-  player_expedition_bestiary, bestiary-a and bestiary-b show attempted as false for Bandit Camp.
 - In versions, mining, travel and exploration wait for competing writes to the turn bank and then succeed.
   The original gives up after three tries with 409 TURN_STATE_CHANGED.
 - In tavern, discover-neighbors sends the chat line about a new zone before the achievements. It arrives

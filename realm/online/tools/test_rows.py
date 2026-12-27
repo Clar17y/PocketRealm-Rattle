@@ -12,6 +12,14 @@ class Generator(unittest.TestCase):
         for path, text in first.items():
             self.assertEqual(path.read_bytes(), text.encode(), path.name)
 
+    def test_sort_keys_keep_native_types(self):
+        tables, _ = rows.parse(rows.MANIFEST.read_text(encoding="utf8"))
+        for table in tables:
+            names = {c.name for c in table.columns}
+            for c in table.columns:
+                if c.kind in ("DateTime", "Decimal"):
+                    self.assertNotIn(rows.projection(c).split(" AS ")[-1], names)
+
     def test_manifest(self):
         tables, enums = rows.parse(rows.MANIFEST.read_text(encoding="utf8"))
         self.assertEqual(len(tables), 77)
