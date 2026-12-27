@@ -47,8 +47,8 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   timestamps use the request clock. An empty summary has a null timestamp.
 - Install `rattle.week_jobs` and `rattle.week_scores` from `trial/receipts.sql`. Once per minute
   submit `weekly_tick(now_ms)` to the board. On success submit the actions from `weekly_pieces(&done)`
-  one at a time, continuing past failures. Deliver their live messages after commit. The trial drives
-  this sequence. Production scheduling belongs to the host.
+  one at a time, continuing past failures. Deliver their live messages after commit. The application and trial both drive
+  this sequence.
 - Only ticks in the first two minutes of Monday UTC can register work. The first registration
   fixes the permanent and active seasonal realms and all categories, including empty ones.
   Later ticks in the same week can resume uncompleted pieces after a rollback or restart.
