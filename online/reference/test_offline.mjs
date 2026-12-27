@@ -521,11 +521,16 @@ test('people click on while others wait, repeat what failed and share the thread
 
 test('a server breaks down if it has no live connection for somebody or drops one too early', async t => {
   const sockets = {}
+  const answers = {
+    refused: ['connect_error', { message: 'websocket error', description: { message: 'Unexpected server response: 503' } }],
+    closed: ['disconnect', 'transport close'],
+    silent: [],
+  }
   globalThis.connect = id => sockets[id] = {
-    connected: id !== 'refused', onAny() {}, disconnect() {},
+    connected: !answers[id], onAny() {}, disconnect() {},
     once(event, done) {
-      if (event === (this.connected ? 'connect' : 'connect_error'))
-        done({ message: 'websocket error', description: { message: 'Unexpected server response: 503' } })
+      const [name, value] = answers[id] ?? ['connect']
+      if (event === name) done(value)
     },
   }
   t.after(() => delete globalThis.connect)
@@ -533,6 +538,16 @@ test('a server breaks down if it has no live connection for somebody or drops on
   await assert.rejects(connectedPlayers('', people('1', 'refused', '2'), 500), {
     name: 'Breakdown', message: 'it had 502 live connections when one failed (Unexpected server response: 503)',
   })
+  await assert.rejects(connectedPlayers('', people('1', 'closed')), {
+    name: 'Breakdown', message: 'it had 1 live connections when one failed (transport close)',
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const waiting = assert.rejects(connectedPlayers('', people('1', 'silent')), {
+    name: 'Breakdown', message: 'it had 1 live connections when one failed (timeout)',
+  })
+  t.mock.timers.tick(20000)
+  await waiting
+  t.mock.timers.reset()
   const live = await connectedPlayers('', people('1', '2'))
   sockets[2].connected = false
   assert.throws(() => live.begin(), { name: 'Breakdown', message: 'it dropped 1 live connections before the measurement' })
