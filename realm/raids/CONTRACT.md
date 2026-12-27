@@ -35,7 +35,7 @@ At the deadline an expedition with at least five members starts. With fewer it f
 
 A weekly lockout lasts seven days from the end of the expedition for its tier. It falls on everyone signed up when the expedition is completed, fails by its third wipe or is abandoned, even while recruiting. It has passed when the clock reaches it. The pause of 18 hours counts from every end, whatever the reason.
 
-A member of a running expedition cannot start a fight, exploration, gathering, crafting, forging, salvage, training, travel, a duel or a quest shop purchase. Recruiting does not lock. Equipment, templates, talents and potions may change at any time. Leaving the guild does not leave the expedition.
+A member of a running expedition cannot start a fight, exploration, gathering, crafting, forging, salvage, training, travel, a duel or a quest shop purchase. Recruiting does not lock. Equipment, templates, talents and potions may change at any time. Leaving the guild does not leave the expedition. Explain the lock in terms of the player's participation until the expedition ends.
 
 ## Rooms
 
@@ -62,7 +62,7 @@ The order inside a round is fixed: taunts, stances, attacks member by member, th
 
 A round ends the room when no enemy stands, even if no member stands either. Otherwise it is a wipe when no member stands.
 
-An instant room resolves up to 100 rounds at once before its first round. Templates and potions are locked at the start. Taunts and fractions of stamina and mana carry between these rounds, while a timed round stores whole numbers and forgets the taunt. A room that is not cleared after 100 rounds counts as a wipe. The log of the attempt keeps only the rounds of its latest instant room and what follows, because the original replaces the earlier ones.
+An instant room resolves up to 100 rounds at once before its first round. A later attempt explains why the option is gone for this room. Templates and potions are locked at the start. Taunts and fractions of stamina and mana carry between these rounds, while a timed round stores whole numbers and forgets the taunt. A room that is not cleared after 100 rounds counts as a wipe. The log of the attempt keeps only the rounds of its latest instant room and what follows, because the original replaces the earlier ones.
 
 ## Between rooms, wipes and the end
 
@@ -78,7 +78,7 @@ The guild history keeps launches, starts, wipes and ends with the words of the o
 
 Trash rooms pay 5 tokens, elites and events 8, mini bosses 12 and the final boss 20, times 1, 2 or 4 for the tier. Tokens belong to the character and survive the guild.
 
-The shop sells three sets of five epic soulbound pieces for 60 to 120 tokens. A purchase is refused in this order: unknown item, too few tokens, not in a town, no free inventory slot, no template for the item. It takes the tokens and gives one item with twice the durability of its template and the bonuses of the shop entry.
+The shop sells three sets of five epic soulbound pieces for 60 to 120 tokens. A purchase is refused in this order: unknown item, too few tokens, not in a town, no free inventory slot, no template for the item. It takes the tokens and gives one item with twice the durability of its template and the bonuses of the shop entry. For an unknown entry direct the buyer back to the expedition shop.
 
 ## Local adaptations
 

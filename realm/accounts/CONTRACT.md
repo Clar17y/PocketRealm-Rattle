@@ -86,7 +86,7 @@ Invitations and recovery codes have no such limit. Each is a random number of 25
 | NPC Dialogue, Item Flavour Text, Bestiary Lore | on or off | on | None, these texts are not in this edition |
 | Seven push notifications | on or off | on | None, the game sends no notifications |
 
-The page offers only the settings with an effect. The rules and the save format cover all twenty, so another feature can add its control without a new format. The quick rest button restores the chosen share of missing health and all missing stamina and mana. It asks for the most turns any of them needs, raised for guild tax, rounded up to tens, at least 10, and never more than the player has.
+The page offers only the settings with an effect. The rules and the save format cover all twenty, so another feature can add its control without a new format. The quick rest button restores the chosen share of missing health and all missing stamina and mana. It asks for the most turns any of them needs, raised for guild tax, rounded up to tens, at least 10, and never more than the player has. Report the turns actually charged and the HP gained, including zero.
 
 The original also lets a player make the current town their home. Here every arrival in a town already does that, and the save format requires it, so there is nothing left to set.
 
