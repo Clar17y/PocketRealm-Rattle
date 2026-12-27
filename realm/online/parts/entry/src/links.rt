@@ -1,18 +1,30 @@
 use super::*;
+use onlinemail::{Kind, Letter, Mailbox};
 use rows::{email_verification_tokens::EmailVerificationToken, password_reset_tokens::PasswordResetToken};
 
 fn link() -> Work<String> {
     let raw = crypto::random::array::<32>().map_err(|_| Fault::BadRow)?;
-    Ok(digest(&jwt::hex(&raw)))
+    Ok(jwt::hex(&raw))
 }
 
-pub(super) fn confirmation(tx: &mut Tx<'_>, account: &str) -> Work<()> {
+fn verify_link(tx: &mut Tx<'_>, account: &str) -> Work<String> {
+    let token = link()?;
     let now = tx.now;
     tx.ask("DELETE FROM email_verification_tokens WHERE account_id = $1 OR \
         expires_at < TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms'", &[&account, &now])?;
-    EmailVerificationToken { account_id: account.to_string(), token_hash: link()?,
+    EmailVerificationToken { account_id: account.to_string(), token_hash: digest(&token),
         expires_at: time(now.saturating_add(86_400_000))?, ..Default::default() }.create(tx, &[])?;
-    Ok(())
+    Ok(token)
+}
+
+fn reset_link(tx: &mut Tx<'_>, account: &str) -> Work<String> {
+    let token = link()?;
+    let now = tx.now;
+    tx.ask("DELETE FROM password_reset_tokens WHERE account_id = $1 OR used_at IS NOT NULL OR \
+        expires_at < TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms'", &[&account, &now])?;
+    PasswordResetToken { account_id: account.to_string(), token_hash: digest(&token), expires_at: time(now.saturating_add(3_600_000))?,
+        ..Default::default() }.create(tx, &[])?;
+    Ok(token)
 }
 
 /// The same for every address.
@@ -20,7 +32,68 @@ const SENT: &str = "If that email is verified with us, we've sent a reset link."
 
 fn message(body: &str) -> Done { json(200, &object! { "message": body }) }
 
+pub struct Manual { pub kind: Kind, pub name: String }
+
+impl Act for Manual {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        // A character name can be reused in another season. Never guess which account owns it.
+        let rows = tx.ask("SELECT a.id, p.is_bot FROM accounts a JOIN players p ON p.account_id = a.id \
+            WHERE p.username = $1 ORDER BY a.id COLLATE \"C\" FOR NO KEY UPDATE OF a", &[&self.name])?;
+        let Some(first) = rows.get(0) else { return Ok(json(404, &Json::Null)) };
+        let account = text(first, 0)?;
+        for row in &rows {
+            if text(row, 0)? != account { return Ok(json(409, &Json::Null)); }
+            if row.get_bool(1).ok().flatten().ok_or(Fault::BadRow)? { return Ok(json(403, &Json::Null)); }
+        }
+        let body = match self.kind {
+            Kind::Verify => verify_link(tx, &account)?,
+            Kind::Reset => {
+                tx.ask("UPDATE accounts SET email_verified = true WHERE id = $1", &[&account])?;
+                reset_link(tx, &account)?
+            }
+        };
+        Ok(Done { status: 200, body, live: Vec::new(), headers: Vec::new(), save_refusal: false })
+    }
+}
+
+fn active(tx: &mut Tx<'_>, account: &Account) -> Work<String> {
+    if let Some(id) = &account.active_player_id {
+        let rows = tx.ask("SELECT username FROM players WHERE id = $1", &[id])?;
+        if let Some(row) = rows.get(0) { return text(row, 0); }
+    }
+    Ok("Adventurer".to_string())
+}
+
+pub fn needs_mail(path: &str) -> bool {
+    matches!(path, "/api/v1/auth/resend-verification" | "/api/v1/auth/forgot-password")
+}
+
 impl Request {
+    pub fn with_mail(mut self, mail: Option<Mailbox>) -> Result<Self, Refusal> {
+        if mail.is_none() && needs_mail(self.path) {
+            return Err(refusal(503, "EMAIL_NOT_CONFIGURED", "This server sends no mail."));
+        }
+        self.mail = mail;
+        Ok(self)
+    }
+
+    fn deliver(&self, tx: &mut Tx<'_>, kind: Kind, email: &str, token: String, name: &str) -> Work<()> {
+        if let Some(mail) = self.mail.clone() {
+            let letter = Letter::new(kind, email, token, name);
+            tx.after_commit(move || mail.enqueue(letter))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn confirmation(&self, tx: &mut Tx<'_>, account: &str, email: &str, name: &str) -> Work<()> {
+        let token = verify_link(tx, account)?;
+        self.deliver(tx, Kind::Verify, email, token, name)
+    }
+
     /// The answer, if it must not depend on what the work finds, not even by its time.
     pub fn known(&self) -> Option<Done> { matches!(&self.input, Input::Email { .. }).then(|| message(SENT)) }
 
@@ -45,7 +118,8 @@ impl Request {
 
     pub(super) fn resend(&self, tx: &mut Tx<'_>, a: &Account) -> Work<Done> {
         if a.email_verified { return Ok(self.error(refusal(400, "ALREADY_VERIFIED", "Email is already verified"))); }
-        confirmation(tx, &a.id)?;
+        let name = active(tx, a)?;
+        self.confirmation(tx, &a.id, &a.email, &name)?;
         Ok(message("Verification email sent"))
     }
 
@@ -56,22 +130,21 @@ impl Request {
             Err(Fault::Db(onlinebase::Trouble::Refused(code))) if code == "23505" => return Ok(taken()),
             other => { other?; }
         }
-        confirmation(tx, &a.id)?;
+        let name = active(tx, a)?;
+        self.confirmation(tx, &a.id, email, &name)?;
         Ok(message("Email updated. Check your inbox to verify your new address."))
     }
 
     pub(super) fn forgot(&self, tx: &mut Tx<'_>, email: &str) -> Work<Done> {
         let done = message(SENT);
-        let rows = tx.ask("SELECT id FROM accounts WHERE email = $1 AND email_verified FOR NO KEY UPDATE", &[&email])?;
+        let rows = tx.ask("SELECT a.id, coalesce(p.username, 'Adventurer') FROM accounts a \
+            LEFT JOIN players p ON p.id = a.active_player_id WHERE a.email = $1 AND a.email_verified FOR NO KEY UPDATE OF a", &[&email])?;
         let Some(row) = rows.get(0) else { return Ok(done) };
         let account = text(row, 0)?;
         let key = format!("reset/{}", digest(&email.to_lowercase()));
         if identity::count(tx, &key, 3_600_000)? > 3 { return Ok(done); }
-        let now = tx.now;
-        tx.ask("DELETE FROM password_reset_tokens WHERE account_id = $1 OR used_at IS NOT NULL OR \
-            expires_at < TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms'", &[&account, &now])?;
-        PasswordResetToken { account_id: account, token_hash: link()?, expires_at: time(now.saturating_add(3_600_000))?,
-            ..Default::default() }.create(tx, &[])?;
+        let token = reset_link(tx, &account)?;
+        self.deliver(tx, Kind::Reset, email, token, &text(row, 1)?)?;
         Ok(done)
     }
 

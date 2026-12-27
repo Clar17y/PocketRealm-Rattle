@@ -15,6 +15,7 @@ use std::time::Duration;
 type Visits = Arc<Mutex<BTreeMap<String, u64>>>;
 
 pub struct Game {
+    pub mail: Option<onlinemail::Mailbox>,
     pub board: Arc<Board>,
     pub secret: Vec<u8>,
     pub ttl: onlineentry::Lifetimes,
@@ -325,7 +326,8 @@ impl Game {
     }
 
     fn advance(&mut self, a: Admission, now: u64, door: &mut Door, ticket: Ticket) -> Result<Dispatch, Stop> {
-        let visitor = visitor(&a);
+        let disabled = self.mail.is_none() && onlineentry::needs_mail(a.route.path);
+        let visitor = visitor(&a).filter(|_| !disabled);
         let result = self.walk(a, now, door, ticket);
         self.visitor = visitor.filter(|_| !matches!(&result, Ok(Dispatch::Lookup(..))));
         result
@@ -359,7 +361,8 @@ impl Game {
             return Ok(Dispatch::Do(onlinehall::refused_log(sender, guild, error, &a.trace.id, a.seed), None));
         }
         if onlineentry::handles(a.route) {
-            let request = onlineentry::route(a.route, input, a.claims, a.trace.id, a.seed, &self.secret, now, self.ttl)?;
+            let request = onlineentry::route(a.route, input, a.claims, a.trace.id, a.seed, &self.secret, now, self.ttl)?
+                .with_mail(self.mail.clone())?;
             return Ok(if request.password() { Dispatch::Password(request) } else { Dispatch::prepared(request) });
         }
         Ok(Dispatch::Do(action(PARTS, a.route, input, a.claims.as_ref(), &a.trace.id, a.seed)?, None))
@@ -374,7 +377,7 @@ mod tests {
 
     #[test]
     fn exactly_one_owner_for_each_route() {
-        assert_eq!(routes::ROUTES.len(), 238);
+        assert_eq!(routes::ROUTES.len(), 246);
         let mut entry = 0;
         for route in routes::ROUTES {
             let here = usize::from(health(route.path, false, true).is_some()) + usize::from(onlineentry::handles(route));
@@ -382,7 +385,7 @@ mod tests {
             assert_eq!(here + others, 1, "{}", route.path);
             entry += here;
         }
-        assert_eq!(entry, 19);
+        assert_eq!(entry, 27);
     }
 
     fn owner(_: &Route, input: &Input, _: Option<&Claims>, _: &str, _: u32) -> Taken {
