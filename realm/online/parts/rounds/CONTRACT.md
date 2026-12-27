@@ -27,6 +27,8 @@ entire change, including rewards, and the board delivers messages after commit.
   list alone. A busy event slot lets the list proceed without catch-up. Zone and detail reads, template and active lists,
   manual spawn and cancellation, boss spawn and scheduler status are also available. Spawn and cancel
   share the scheduler slot. Eligibility and limits are in the events contract.
+* The background event clock reconciles expired Champion flags at startup and hourly. A null expiry
+  stays active. A failed transaction leaves the sweep deadline unchanged for the next tick.
 * Boss signup costs 200 turns. Updating a signup changes its automatic renewal preference without a
   second debit. A new 65th fighter receives 409 `ROUND_FULL` before any debit. A round without signups
   stays open. A living automatic participant with sufficient turns can join the next round while the
