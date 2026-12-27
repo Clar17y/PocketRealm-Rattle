@@ -29,9 +29,6 @@ pub struct Activity {
 
 /// Two-number advisory locks of this class belong to rows of rattle.cooldowns.
 const SILENCE: i32 = 71_002;
-/// Practice fights create the same table under the same lock.
-const INSTALL: i64 = 73_829_105;
-
 /// systemMessageService.ts:9. A longer text is cut for the table and the room alike.
 pub fn system(
     tx: &mut Tx<'_>,
@@ -80,20 +77,10 @@ pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool> {
     Ok(!found.is_empty())
 }
 
-// receipts.sql has this table. An older installation gets it with its first activity.
-fn prepare(tx: &mut Tx<'_>) -> Work<()> {
-    let found = tx.ask("SELECT to_regclass('rattle.cooldowns') IS NOT NULL", &[])?;
-    if rowbase::flag(found.get(0).ok_or(Fault::BadRow)?, 0)? == Some(true) { return Ok(()); }
-    tx.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[&INSTALL])?;
-    tx.ask("CREATE TABLE IF NOT EXISTS rattle.cooldowns (subject text PRIMARY KEY, until_ms bigint NOT NULL)", &[])?;
-    Ok(())
-}
-
 // chatActivityService.ts:151. The lock is only tried. An action that holds the guild and speaks for another member
 // must not wait for that member's own action, which may be waiting for the guild. Whoever has the lock speaks in this
 // minute, so everybody else stays silent.
 fn allowed(tx: &mut Tx<'_>, actor: &str, event: &str) -> Work<bool> {
-    prepare(tx)?;
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
     let until = i64::try_from(tx.now.saturating_add(ACTIVITY_COOLDOWN_MS)).map_err(|_| Fault::BadRow)?;
     let subject = format!("chat_activity:{actor}:{event}");
@@ -261,34 +248,17 @@ pub fn is_blocked_accounts(tx: &mut Tx<'_>, blocker_account_id: &str, blocked_ac
     Ok(!rows.is_empty())
 }
 
-const INSERT_CHAT_MESSAGE: &str = "INSERT INTO chat_messages \
-    (id, channel_type, channel_id, player_id, username, message, message_type, created_at) \
-    VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, \
-    (TIMESTAMP 'epoch' + ($8::bigint / 86400000) * INTERVAL '1 day' + ($8::bigint % 86400000) * INTERVAL '1 ms'))";
-
-/// `apps/api/src/services/chatService.ts:21`
-pub fn save_message(
-    tx: &mut Tx<'_>,
-    channel_type: &str,
-    channel_id: &str,
-    player_id: &str,
-    username: &str,
-    message: &str,
-    message_type: &str,
-) -> Work<Message> {
-    let id = fresh_uuid()?;
-    let truncated = truncate_utf16(message, MAX_MESSAGE_LENGTH);
-    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
-    let saved = tx.ask(
-        INSERT_CHAT_MESSAGE,
-        &[&id, &channel_type, &channel_id, &player_id, &username, &truncated, &message_type, &now],
-    )?;
-    if saved.rows_affected() != Some(1) {
-        return Err(Fault::BadRow);
-    }
-    Ok(Message { id, created_at: now })
+/// chatService.ts:21. The caller authorizes the channel before saving.
+pub fn save_message(tx: &mut Tx<'_>, channel_type: &str, channel_id: &str,
+    player_id: &str, username: &str, message: &str) -> Work<Message>
+{
+    let row = chat_messages::ChatMessage {
+        channel_type: channel_type.into(), channel_id: channel_id.into(),
+        player_id: player_id.into(), username: username.into(),
+        message: truncate_utf16(message, MAX_MESSAGE_LENGTH), ..Default::default()
+    }.create(tx, &[])?;
+    Ok(Message { id: row.id, created_at: row.created_at })
 }
-
 
 #[cfg(test)]
 mod tests;

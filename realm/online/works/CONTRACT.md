@@ -15,6 +15,8 @@ A `View` runs in a read-only snapshot without locks and without a receipt. If th
 Such an action has to look before it writes, because the database refuses even an UPDATE that finds no row.
 Probe errors leave the outcome unknown. A retry needs evidence that the previous attempt did not commit.
 The admission budget includes queueing, retries and receipt recovery. SQL calls reserve their socket timeout.
+After a deadlock (40P01) the worker rolls back and waits up to 20 ms before retrying, within the same
+budget. The other transaction can take the released row. There are at most three attempts in total.
 
 A header in `Done.headers` reaches the client and replaces the server's own header of that name:
 `done.headers.push(("cache-control".to_string(), "private, max-age=60".to_string()))`. An action that

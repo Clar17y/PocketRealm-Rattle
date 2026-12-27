@@ -23,20 +23,7 @@ pub(super) fn loss(l: &onlinegear::Loss) -> Json {
         "crossedWarningThreshold": l.crossed_warning_threshold }
 }
 
-fn shorten(value: &mut Json) -> Work<()> {
-    match value {
-        Json::Number(n) if n.fract() != 0.0 => { *n = format!("{n:.15e}").parse().map_err(|_| Fault::BadRow)?; }
-        Json::List(items) => for item in items { shorten(item)?; },
-        Json::Object(fields) => for (_, item) in fields { shorten(item)?; },
-        _ => {}
-    }
-    Ok(())
-}
-
-/// The history of a fight. The original's database driver keeps 16 significant digits of a number in a JSON column,
-/// while the answer has them all.
-pub(super) fn log(tx: &mut Tx<'_>, player: &str, turns: u32, mut record: Json) -> Work<rows::activity_logs::ActivityLog> {
-    shorten(&mut record)?;
+pub(super) fn log(tx: &mut Tx<'_>, player: &str, turns: u32, record: Json) -> Work<rows::activity_logs::ActivityLog> {
     onlineprogress::log(tx, player, "combat", turns, &record)
 }
 

@@ -57,6 +57,11 @@ impl Act for BagGearCheck {
         // Degrade weapon (11 hits * 0.03 * 1.5 = 0.49) and 3 armor pieces (5 hits * 0.03 * 1.5 = 0.22 in IEEE-754).
         let losses = onlinegear::degrade(tx, p, 11, 5, 1.5)?;
         assert_eq!(losses.len(), 4);
+        let order = tx.ask("SELECT item_id FROM player_equipment WHERE player_id=$1::text AND item_id IS NOT NULL ORDER BY ctid", &[&p])?;
+        for (index, loss) in losses.iter().enumerate() {
+            let row = order.get(index).ok_or(Fault::BadRow)?;
+            assert_eq!(row.get_text(0).ok().flatten().as_deref(), Some(loss.item_id.as_str()));
+        }
         let sw_loss = losses.iter().find(|l| l.item_id == sword_id).ok_or(Fault::BadRow)?;
         assert_eq!(sw_loss.amount, 0.49);
         assert_eq!(sw_loss.new_durability, 0.0);
@@ -176,7 +181,7 @@ impl Act for BagGearCheck {
         assert!(upd.get("inventoryAdded").is_some());
         assert!(upd.get("inventoryUpdated").is_some());
 
-        Ok(Done { status: 200, body: format!("ok {}", self.now_ms), ..Done::default() })
+        Ok(Done { status: 200, body: format!("ok {}", self.now_ms), headers: Vec::new(), live: Vec::new(), save_refusal: false })
     }
 }
 

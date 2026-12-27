@@ -3,6 +3,10 @@
 //! Equipped bonuses and wear. Hits are counted from the wearer's perspective.
 //! Source locations below are relative to apps/api/src/services.
 
+mod rules;
+mod combat;
+pub use combat::combat_code;
+
 use json::Json;
 use onlineworks::{Fault, Tx, Work};
 
@@ -46,7 +50,7 @@ fn round2(n: f64) -> f64 {
 pub fn stats(tx: &mut Tx<'_>, player: &str) -> Work<Stats> {
     let rows = tx.ask("SELECT t.base_stats::text, i.bonus_stats::text
         FROM player_equipment e JOIN items i ON i.id=e.item_id JOIN item_templates t ON t.id=i.template_id
-        WHERE e.player_id=$1::text AND COALESCE(i.current_durability,t.max_durability,1)>0", &[&player])?;
+        WHERE e.player_id=$1::text AND COALESCE(i.current_durability,t.max_durability,1)>0 ORDER BY e.ctid", &[&player])?;
     let mut stats = Stats::default();
     for row in &rows {
         for index in 0..2 {
@@ -85,6 +89,7 @@ pub fn degrade(tx: &mut Tx<'_>, player: &str, landed: u32, received: u32, multip
     }
     let weapon_deg = round2(f64::from(landed) * 0.03 * multiplier);
     let armor_deg = round2(f64::from(received) * 0.03 * multiplier);
+    if !weapon_deg.is_finite() || !armor_deg.is_finite() { return Err(Fault::BadRow); }
     if weapon_deg <= 0.0 && armor_deg <= 0.0 {
         return Ok(Vec::new());
     }
@@ -93,7 +98,7 @@ pub fn degrade(tx: &mut Tx<'_>, player: &str, landed: u32, received: u32, multip
          FROM public.player_equipment e \
          JOIN public.items i ON i.id = e.item_id \
          JOIN public.item_templates t ON t.id = i.template_id \
-         WHERE e.player_id = $1::text AND e.item_id IS NOT NULL",
+         WHERE e.player_id = $1::text AND e.item_id IS NOT NULL ORDER BY e.ctid",
         &[&player],
     )?;
     let mut seen: Vec<String> = Vec::new();
@@ -123,7 +128,7 @@ pub fn degrade(tx: &mut Tx<'_>, player: &str, landed: u32, received: u32, multip
         let was_broken = cur_dur <= 0.0;
         let now_broken = new_cur <= 0.0;
         let warning_threshold = f64::from(max_dur) * 0.10;
-        let crossed_warning = !now_broken && cur_dur > warning_threshold && new_cur <= warning_threshold;
+        let crossed_warning = rules::warning(now_broken, cur_dur > warning_threshold, new_cur <= warning_threshold);
         losses.push(Loss {
             item_id: id.clone(),
             item_name: name,

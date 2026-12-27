@@ -73,10 +73,16 @@ fn book(unlocked: &[String]) -> Work<talents::Book> {
     Ok(result)
 }
 
+/// The kernel has a code of its own for a crafted piece without bonus stats. Other pieces keep their plain number.
+fn common(kind: u32) -> u32 {
+    let crafted = kind.saturating_add(0xFF00);
+    if kind > 36 && forge::decode(crafted).is_some() { crafted } else { kind }
+}
+
 fn coded(kind: u32, rarity: &str, bonus: Option<String>) -> Work<u32> {
-    let Some(raw) = bonus else { return Ok(kind); };
+    let Some(raw) = bonus else { return Ok(common(kind)); };
     let Json::Object(fields) = super::raw(Some(&raw))? else { return Err(Fault::BadRow); };
-    if fields.is_empty() { return Ok(kind); }
+    if fields.is_empty() { return Ok(common(kind)); }
     let keys = ["", "attack", "magicPower", "rangedPower", "armor", "health", "dodge", "accuracy", "luck",
         "magicDefence", "critChance", "critDamage", "inventorySlots"];
     let mut picks = [(0u32, 0u32); 4];
@@ -145,8 +151,17 @@ pub(super) struct ResultLog {
     pub mana: MaybeNan<f64>,
 }
 
+/// On a road the guild's defence counts, in an exploration only the defence scroll, rounded down. The damage scroll never
+/// counts: the original changes the plain damage with it, but takes each strike from the scaling of its action.
+pub(super) fn might(prep: &fighters::Prepared, buffs: &onlinegrowth::CombatBuffs, road: bool) -> Work<tactics::Might> {
+    let armor = prep.equipment.armor;
+    let (_, _, raised) = onlinegrowth::apply_combat(buffs, 0.0, 0.0, armor)?;
+    let defence = if road { prep.guild.defense_boost } else if raised > armor { raised / armor - 1.0 } else { 0.0 };
+    Ok(tactics::Might { damage: MaybeNan::new(prep.guild.combat_damage), defence: MaybeNan::new(defence) })
+}
+
 pub(super) fn play(tx: &mut Tx<'_>, player: &str, username: &str, hp: u32, prep: &fighters::Prepared,
-    stamina: MaybeNan<f64>, mana: MaybeNan<f64>, buffs: &onlinegrowth::CombatBuffs,
+    stamina: MaybeNan<f64>, mana: MaybeNan<f64>, might: tactics::Might,
     mob: roster::Mob, name: &str, prefix: u32, elite: u32) -> Work<ResultLog>
 {
     let levels = prep.scaling.levels;
@@ -155,9 +170,6 @@ pub(super) fn play(tx: &mut Tx<'_>, player: &str, username: &str, hp: u32, prep:
     let plan = prep.template.iter().map(slot).collect::<Work<Vec<_>>>()?;
     let book = book(&prep.unlocked_actions)?;
     let (quantities, bottles) = stock(&prep.potions)?;
-    let combined = |guild: f64, buff: f64| MaybeNan::new(if buff == 0.0 { guild } else { (1.0 + guild) * (1.0 + buff) - 1.0 });
-    let might = tactics::Might { damage: combined(prep.guild.combat_damage, buffs.damage.bonus),
-        defence: combined(prep.guild.defense_boost, buffs.defence.bonus) };
     let (battle, stamina, mana) = tactics::ambush_detail(&prep.progression.attributes, hp, stamina, mana,
         levels.melee as u32, mask, &worn, form, mob, prefix, elite, tx.rng.x,
         &plan, &book, &quantities, might, true).map_err(|_| Fault::BadRow)?;
@@ -171,4 +183,19 @@ pub(super) fn play(tx: &mut Tx<'_>, player: &str, username: &str, hp: u32, prep:
         ids.push(bottle.id.clone());
     }
     Ok(ResultLog { battle, log, ids, stamina, mana })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_kernel_accepts_every_piece_without_bonus_stats() {
+        for kind in 5..=wardrobe::COUNT {
+            let mut worn = [0u32; 12];
+            worn[wardrobe::slot(kind) as usize - 1] = common(kind);
+            let form = styles::Form { ranged: 1, magic: 1, broken: 0 };
+            assert!(styles::award_hand(0, &worn, form).is_ok(), "{kind}");
+        }
+    }
 }

@@ -52,3 +52,6 @@ counters. `bin/progress_trial`, started by `trial/awards.py`, checks prefix ques
 the 60 seconds and the audit against real tables. It checks that a guild with a matching contract stays
 unchanged. Two defender victories advance the win and damage quests to completion with one personal
 badge notification. The damage counter stops at 25 after hits of 4 and 42.
+
+Activity logs and admin audit details round fractional JSON numbers to 16 significant digits, including
+nested lists and objects. The response keeps the unrounded values.

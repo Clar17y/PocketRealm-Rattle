@@ -118,7 +118,9 @@ impl Battle {
         };
         let mut mobs = onlineground::parse_mobs(&parse(&site.mobs)?)?;
         onlineground::decay(&mut mobs, site.discovered_at, tx.now)?;
-        let price = siteplay::price(f.foes.len() as u32);
+        let foes = f.foes.len() as u32;
+        if foes > 5 { return Err(Fault::BadRow); }
+        let price = siteplay::price(foes);
         use onlineturns::Change;
         match onlineturns::change(tx, player, price, false)? {
             Change::Missing => return Ok(saved(self.error(404, "NOT_FOUND", "Turn bank not found"))),

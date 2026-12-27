@@ -312,13 +312,30 @@ pub fn announce(tx: &mut Tx<'_>, unlocked: &[(String, Vec<Achievement>)], live: 
     Ok(())
 }
 
+fn shorten(value: &mut Json) -> Work<()> {
+    match value {
+        Json::Number(n) if n.fract() != 0.0 => { *n = format!("{n:.15e}").parse().map_err(|_| Fault::BadRow)?; }
+        Json::List(items) => for item in items { shorten(item)?; },
+        Json::Object(fields) => for (_, item) in fields { shorten(item)?; },
+        _ => {}
+    }
+    Ok(())
+}
+
+// The original driver rounds fractional JSON numbers only on the way to storage.
+fn stored(result: &Json) -> Work<String> {
+    let mut copy = result.clone();
+    shorten(&mut copy)?;
+    Ok(encode(&copy))
+}
+
 /// activityLogService.ts:22
 pub fn log(tx: &mut Tx<'_>, player: &str, kind: &str, turns: u32, result: &Json) -> Work<rows::activity_logs::ActivityLog> {
     let row = rows::activity_logs::ActivityLog {
         player_id: player.to_string(),
         activity_type: kind.to_string(),
         turns_spent: i32::try_from(turns).map_err(|_| Fault::BadRow)?,
-        result: encode(result),
+        result: stored(result)?,
         ..Default::default()
     };
     row.create(tx, &[])
@@ -343,6 +360,13 @@ pub fn admin_audit(tx: &mut Tx<'_>, admin: &str, action: &str, details: &Json) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_fractions_round_only_in_the_stored_copy() {
+        let answer = object! { "rolls": Json::List(vec![Json::Number(0.15031233290210366), Json::Number(3.0)]) };
+        assert_eq!(stored(&answer).unwrap(), r#"{"rolls":[0.1503123329021037,3]}"#);
+        assert_eq!(encode(&answer), r#"{"rolls":[0.15031233290210366,3]}"#);
+    }
 
     #[test]
     fn metric_mappings_cover_all_badge_definitions() {

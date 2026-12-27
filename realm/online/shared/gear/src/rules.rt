@@ -1,0 +1,9 @@
+//! A break supersedes the low-durability warning on the same hit.
+
+#[total]
+pub fn warning(broken: bool, above: bool, low: bool) -> bool
+    ensures exact { result ≡ specs.warning broken above low }
+    ensures exclusive { broken ≡ true → result ≡ false }
+{
+    !broken && above && low
+}

@@ -12,10 +12,18 @@ pub(super) enum Change { Bootstrap, Activate, End, Evaluate, Merge }
 
 const ACTIVE_SLOT: i64 = 0x5345_4153_4f4e;
 
-pub(super) fn locks(id: &str, change: Change) -> Locks {
+pub(super) const SEASON_RUNS: &str = "SELECT e.id FROM guild_expeditions e JOIN guilds g ON g.id=e.guild_id
+    WHERE g.season_id=$1::text AND e.status IN ('recruiting','in_progress')";
+
+pub(super) fn locks(db: &mut Base, id: &str, change: Change) -> Work<Locks> {
     let mut roots = vec![Root::Season(id.to_string())];
     if matches!(change, Change::Activate | Change::End) { roots.push(Root::Slot(ACTIVE_SLOT)); }
-    Locks { roots, due: false }
+    if matches!(change, Change::Merge) {
+        for row in &db.ask(SEASON_RUNS, &[&id])? {
+            roots.push(Root::Run(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?));
+        }
+    }
+    Ok(Locks { roots, due: false })
 }
 
 pub(super) fn roster(db: &mut Base, id: &str) -> Work<Vec<String>> {
