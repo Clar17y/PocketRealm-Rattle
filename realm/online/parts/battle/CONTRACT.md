@@ -32,7 +32,8 @@ after 84 hours. Only a terminal round charges turns. Automatic play first discar
 Both paths use siteplay. Manual defeat leaves kills unrecorded. Automatic defeat records fallen
 enemies. A clear grants XP for newly defeated slots and either advances or grants a chest.
 
-Two simultaneous orders for a site pay once. The original can pay twice. An automatic order
+Two simultaneous orders for a site pay once. The original can pay twice. In the recording `recovery`, `resolve-twice`,
+it answers the first order with 500 and settles the second. Here the first is settled. An automatic order
 admitted while another settlement for that player and site is pending waits on the board.
 It sees a deleted site as missing (404) or a surviving site as unavailable (409) so it cannot
 buy the next room. A later order can proceed. This overlap check is local to the single server
