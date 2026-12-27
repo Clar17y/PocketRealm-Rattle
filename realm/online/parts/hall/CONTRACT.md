@@ -15,9 +15,8 @@ and the administrator's database role. Hall keeps the request ID for refusals. A
 - A failed action rolls back, except that accepting an applicant who has already joined a guild saves the rejection
   with `save_refusal`. Other pending requests remain unchanged.
 
-The shared `Input::Refused` contains no address. When a member of A requests B's log with an invalid page, hall can
-check only whether the player belongs to any guild. It returns the page error (400) where the original returns 403.
-A valid page for B and a guildless player's invalid page both return 403. Neither error returns log entries.
+For a refused page the app passes the captured guild ID and the field error to `refused_log`.
+Membership is checked against that ID before returning the page error, including for members of another guild.
 
 ## Writes and accounting
 
