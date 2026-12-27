@@ -1,10 +1,12 @@
 """Check all 28 scoring rules and time full Monday snapshots on 20,000 characters."""
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import subprocess
 import sys
 from time import monotonic
 
-from check import player, server, sql
+from check import Session, player, server, sql, token, waits
 
 MONDAY = 1_781_481_600_000
 SKILLS = ("melee ranged magic mining foraging woodcutting refining tanning weaving weaponsmithing "
@@ -18,15 +20,15 @@ EXPECTED = {
 }
 
 
-def populate():
-    sql("""
+def populate(n):
+    sql(f"""
         INSERT INTO accounts(id,email,password_hash)
-        SELECT 'account-'||i,'player'||i||'@example.invalid','disabled' FROM generate_series(1001,20000) i;
+        SELECT 'account-'||i,'player'||i||'@example.invalid','disabled' FROM generate_series(1001,{n}) i;
         INSERT INTO players(id,username,account_id)
-        SELECT '49b2bb4e-beef-4000-8000-'||lpad(i::text,12,'0'),'Trial'||i,'account-'||i FROM generate_series(1001,20000) i;
+        SELECT '49b2bb4e-beef-4000-8000-'||lpad(i::text,12,'0'),'Trial'||i,'account-'||i FROM generate_series(1001,{n}) i;
         UPDATE players SET character_level=17,character_xp=2417;
     """)
-    for first in range(1, 20001, 5000):
+    for first in range(1, n+1, 5000):
         sql(f"""
         INSERT INTO player_skills(id,player_id,skill_type,level,xp)
         SELECT id||skill,id,skill,n,n*100 FROM players CROSS JOIN
@@ -59,7 +61,7 @@ def populate():
         SELECT id,id,'character_level','permanent',1,'2026-06-01' FROM players;
         ANALYZE;
     """)
-    assert sql("SELECT count(*) FROM players") == [["20000"]]
+    assert sql("SELECT count(*) FROM players") == [[str(n)]]
 
 
 def clock(now, events):
@@ -68,42 +70,117 @@ def clock(now, events):
     print("weekly job", now, round(monotonic()-start, 3), "s", flush=True)
 
 
-def measure(s):
+def simultaneous(s):
+    # Force overlap even when a category takes just a few milliseconds.
+    gate = Barrier(9)
+    def ranking(i):
+        gate.wait(timeout=3)
+        return s.ask("GET", "/api/v1/leaderboard/"+("crowns", "public-summary")[i%2])
+    def ordinary():
+        status, body, elapsed = s.ask("GET", "/api/v1/turns", player(4))
+        assert status == 200, (status, body)
+        return elapsed
+    ordinary()
+    alone = ordinary()
+    with ThreadPoolExecutor(9) as pool:
+        lock = Session()
+        try:
+            lock.ask("BEGIN; LOCK TABLE player_crowns IN ACCESS EXCLUSIVE MODE;")
+            reads = [pool.submit(ranking, i) for i in range(8)]
+            gate.wait(timeout=3)
+            waits()
+            busy = pool.submit(ordinary).result(timeout=1)
+            waiting = sql("SELECT count(*) FROM pg_locks WHERE relation='player_crowns'::regclass AND NOT granted")
+            assert waiting == [["1"]], waiting
+            assert busy < alone+0.1, (alone, busy)
+        finally:
+            lock.close()
+        assert [read.result()[0] for read in reads] == [200]*8
+    print("8 ranking reads, one worker waiting, ordinary action alone / busy ms", 1000*alone, 1000*busy)
+
+
+def measure(s, n):
     def get(path, viewer=None):
         st, body, elapsed = s.ask("GET", "/api/v1/leaderboard/"+path, viewer)
         assert st == 200, (path, st, body)
         print(path, round(elapsed*1000, 1), "ms", flush=True)
         return body
 
+    print(n, "characters", flush=True)
     cats = get("categories")
     assert {c["slug"] for g in cats["groups"] for c in g["categories"]} == EXPECTED.keys()
     for slug, score in EXPECTED.items():
-        page = get(slug, player(10000))
+        page = get(slug, player(n//2))
         guild = slug.startswith("guild_")
-        assert page["totalPlayers"] == (1 if guild else 20000), (slug, page)
+        assert page["totalPlayers"] == (1 if guild else n), (slug, page)
         assert [e["score"] for e in page["entries"]] == [score]*(1 if guild else 25), (slug, page)
         if not guild:
-            assert page["myRank"]["rank"] == 10001 and page["myRank"]["score"] == score, page
+            assert page["myRank"]["rank"] == n//2+1 and page["myRank"]["score"] == score, page
     public = get("character_xp")
     assert public["myRank"] is None and all("playerId" not in e and "isAdmin" not in e for e in public["entries"])
     for slug in ("character_xp", "crowns"):
-        mid = get(slug+"?around_me=true", player(5000))
-        assert len(mid["entries"]) == 25 and mid["totalPlayers"] == 20000
+        mid = get(slug+"?around_me=true", player(n//4))
+        assert len(mid["entries"]) == 25 and mid["totalPlayers"] == n
         assert mid["entries"][12]["rank"] == mid["myRank"]["rank"], mid
     clock(MONDAY, 0)
-    assert sql("SELECT count(*) FROM rattle.week_scores") == [["500003"]]
+    assert sql("SELECT count(*) FROM rattle.week_scores") == [[str(n*25+3)]]
     sql("UPDATE players SET character_xp=character_xp+1")
-    assert get("character_level?period=weekly")["totalPlayers"] == 20000
+    assert get("character_level?period=weekly")["totalPlayers"] == n
     summary = get("public-summary")
     assert len(summary["crownCollectors"]) == 3 and summary["weeklyLeaders"][0]["score"] == 1, summary
+    if n == 1000:
+        simultaneous(s)
     clock(MONDAY+604_800_000, 1)
     assert sql("SELECT count(*) FROM player_crowns WHERE week_start='2026-06-15'") == [["10"]]
 
 
+def end_season(program, n):
+    sql("""
+        INSERT INTO seasons(id,name,status,starts_at,ends_at) VALUES ('big','Final','active',now()-interval '1 day',now());
+        UPDATE accounts SET role='admin' WHERE id='account-97';
+        UPDATE players SET season_id='big';
+        CREATE FUNCTION slow_board() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_sleep(0.25); RETURN NULL; END $$;
+        CREATE TRIGGER hold_board BEFORE INSERT ON rattle.season_board FOR EACH STATEMENT EXECUTE FUNCTION slow_board();
+    """)
+    remaining = 25
+    path = "/api/v1/admin/seasons/big/"
+    for portion in range(26):
+        with server(program) as s:
+            s.tokens[player(97)] = token(player(97), accountId="account-97")
+            s.tokens[player(1)] = token(player(1), accountId="account-1", seasonId="big")
+            if portion:
+                status, body, _ = s.ask("POST", "/api/v1/casino/exchange", player(1), {"turns": 10})
+                assert status in (403, 503) and body["error"]["code"] in ("SEASON_ENDED", "SEASON_STATE_UNAVAILABLE"), body
+                assert s.ask("POST", path+"evaluate-rewards", player(97))[0] == 400
+            st, reply, elapsed = s.ask("POST", path+"end", player(97))
+            assert st == 200, (st, reply)
+            left = reply.get("categoriesRemaining", 0)
+            print("end", portion, "remaining", left, "seconds", elapsed, flush=True)
+            assert 0 <= left < remaining, reply
+            assert sql("SELECT status FROM seasons WHERE id='big'") == [["ending" if left else "ended"]]
+            assert sql("""SELECT count(DISTINCT category),count(*) FROM rattle.season_board
+                          WHERE season_id='big' AND place>0""") == [[str(25-left), str(n*(25-left))]]
+            if not portion:
+                assert left, "fixture did not force a second request"
+                sql("DROP TRIGGER hold_board ON rattle.season_board; UPDATE players SET character_level=18")
+            if not left:
+                break
+            remaining = left
+    assert left == 0
+    assert sql("SELECT min(score),max(score) FROM rattle.season_board WHERE category='character_level'") == [["17","17"]]
+    assert sql("SELECT count(*) FROM activity_logs WHERE result->>'action'='end_season'") == [["1"]]
+
+
 if __name__ == "__main__":
+    n = int(sys.argv[2]) if len(sys.argv) > 2 else 20000
     try:
-        populate()
+        populate(n)
     except subprocess.TimeoutExpired:
         raise RuntimeError("scale fixture setup exceeded the SQL timeout") from None
-    with server(str(Path(sys.argv[1]).absolute().with_name("standstill"))) as app:
-        measure(app)
+    program = str(Path(sys.argv[1]).absolute().with_name("standstill"))
+    if "end" in sys.argv[3:]:
+        end_season(program, n)
+    else:
+        with server(program) as app:
+            measure(app, n)

@@ -12,6 +12,7 @@ use std::collections::HashMap;
 const CACHE_PUBLIC_LONG: &str = "public, max-age=3600";
 const CACHE_PUBLIC_MEDIUM: &str = "public, max-age=900";
 const CACHE_PRIVATE_SHORT: &str = "private, max-age=60";
+pub(super) const KEY: &str = "awards/rankings";
 const PAGE_SIZE: usize = 25;
 const PUBLIC_SUMMARY_LIMIT: usize = 3;
 
@@ -166,31 +167,32 @@ fn format_collector(c: &Collector) -> Json {
 
 fn load_category_rows(tx: &mut Tx<'_>, category: &str, season: Option<&str>, week: Option<i64>,
                       viewer: Option<&str>, around: bool, size: usize) -> Work<Vec<BoardRow>> {
-    let scores = weekly::SCORES;
+    let scores = weekly::scores(category)?.replace("$CATEGORY", "$4");
     let board = if week.is_some() {
         // Pair by grouping. A just-filled baseline can lack statistics and yield a quadratic nested loop.
         ", samples AS (
-            SELECT id,username,character_level,points,is_bot,is_admin,active_title,NULL::bigint AS baseline FROM scores
+            SELECT id,username,character_level,points,is_bot,account_id,active_title,NULL::bigint AS baseline FROM scores
             WHERE category=$4::text AND season_id IS NOT DISTINCT FROM $5::text
             UNION ALL
             SELECT id,NULL,NULL,NULL,NULL,NULL,NULL,points FROM rattle.week_scores
             WHERE monday=$6::bigint AND realm=COALESCE($5::text,'permanent') AND category=$4::text
         ), board AS (
             SELECT id,max(username) AS username,max(character_level) AS character_level,max(points)-max(baseline) AS score,
-                   bool_or(is_bot) AS is_bot,bool_or(is_admin) AS is_admin,max(active_title) AS active_title
+                   bool_or(is_bot) AS is_bot,max(account_id) AS account_id,max(active_title) AS active_title
             FROM samples GROUP BY id HAVING max(points)>max(baseline)
         )"
     } else {
         ", board AS (
-            SELECT id,username,character_level,score,is_bot,is_admin,active_title FROM scores
+            SELECT id,username,character_level,score,is_bot,account_id,active_title FROM scores
             WHERE category=$4::text AND season_id IS NOT DISTINCT FROM $5::text
         )"
     };
     let sql = format!("{scores} {board}, ranked AS MATERIALIZED (
-        SELECT id,username,character_level,score,is_bot,is_admin,active_title,
+        SELECT id,username,character_level,score,is_bot,account_id,active_title,
                row_number() OVER (ORDER BY score DESC,id COLLATE \"C\" DESC) AS place FROM board
     ) {PAGE}
-    SELECT place,total,id,username,character_level,score,is_bot,is_admin,active_title {WINDOW}");
+    SELECT place,total,id,username,character_level,score,is_bot,
+           coalesce((SELECT role='admin' FROM accounts WHERE accounts.id=ranked.account_id),false),active_title {WINDOW}");
     let limit = size as i64;
     let mut params: Vec<&dyn rowbase::ToParam> = vec![&viewer,&limit,&around,&category,&season];
     if let Some(ref monday) = week { params.push(monday); }
@@ -308,6 +310,45 @@ pub(super) fn categories() -> Vec<String> {
     GROUPS.iter().flat_map(|(_, cats)| cats.iter().map(|(slug, _)| slug.to_string())).collect()
 }
 
+// One statement for the four leaders. A summary needs neither full ranks nor viewer data.
+// Each branch retains just the best gain, breaking ties by the same ID as a category page.
+fn weekly_leaders(tx: &mut Tx<'_>) -> Work<Vec<Json>> {
+    let monday = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
+    let groups = [
+        ("character_xp", "Total XP", "$2"), ("total_kills", "Total Kills", "$3"),
+        ("pvp_rating", "PvP Rating", "$4"), ("casino_profit", "Casino Profit", "$5"),
+    ];
+    let mut queries = Vec::new();
+    let mut params: Vec<&dyn rowbase::ToParam> = vec![&monday];
+    for (category, _, param) in &groups {
+        params.push(category);
+        let scores = weekly::scores(category)?.replace("$CATEGORY", param);
+        queries.push(format!(r#"({scores}, samples AS (
+            SELECT id,username,character_level,points,NULL::bigint AS baseline FROM scores WHERE season_id IS NULL
+            UNION ALL SELECT id,NULL,NULL,NULL,points FROM rattle.week_scores
+                WHERE monday=$1::bigint AND realm='permanent' AND category={param}::text
+        )
+        SELECT {param}::text,max(username),max(character_level),max(points)-max(baseline) AS gain
+        FROM samples GROUP BY id HAVING max(points)>max(baseline)
+        ORDER BY gain DESC,id COLLATE "C" DESC LIMIT 1)"#));
+    }
+    let rows = tx.ask(&queries.join(" UNION ALL "), &params)?;
+    let mut leaders = Vec::new();
+    for (category, label, _) in groups {
+        for row in &rows {
+            if rowbase::text(row, 0)?.as_deref() != Some(category) { continue; }
+            let username = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+            let level = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
+            let gain = rowbase::big(row, 3)?.ok_or(Fault::BadRow)?;
+            leaders.push(object! {
+                "category": category, "label": label, "rank": 1.0,
+                "username": username, "characterLevel": f64::from(level), "score": gain as f64
+            });
+        }
+    }
+    Ok(leaders)
+}
+
 impl Awards {
     pub(super) fn leaderboard_categories(&self) -> Done {
         let groups: Vec<Json> = GROUPS.iter().map(|&(name, cats)| {
@@ -320,21 +361,7 @@ impl Awards {
     pub(super) fn leaderboard_summary(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let collectors = query_crowns(tx, None, false, PUBLIC_SUMMARY_LIMIT)?;
         let crown_collectors: Vec<Json> = collectors.iter().map(format_collector).collect();
-        let mut leaders = Vec::new();
-        {
-            let monday = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
-            for (category, label) in [
-                ("character_xp", "Total XP"), ("total_kills", "Total Kills"),
-                ("pvp_rating", "PvP Rating"), ("casino_profit", "Casino Profit"),
-            ] {
-                if let Some(row) = load_category_rows(tx, category, None, Some(monday), None, false, 1)?.first() {
-                    leaders.push(object! {
-                        "category": category, "label": label, "rank": 1.0,
-                        "username": row.username.as_str(), "characterLevel": row.character_level as f64, "score": row.score as f64
-                    });
-                }
-            }
-        }
+        let leaders = weekly_leaders(tx)?;
         let refreshed = if crown_collectors.is_empty() && leaders.is_empty() { None } else { Some(date(now_ms(tx)?)?) };
         let body = object! {
             "crownCollectors": crown_collectors,

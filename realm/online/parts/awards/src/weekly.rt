@@ -7,33 +7,49 @@ use onlineworks::{Locks, Root};
 const WEEK: i64 = 604_800_000;
 const SLOT: i64 = 73_829_106;
 
-// Both displays and snapshots use the same scores. Level boards measure weekly gains in XP.
-// The guild rows have no corresponding player and never qualify for a crown.
-pub(super) const SCORES: &str = "
-WITH metrics(id, category, score, points) AS (
-    SELECT id, 'character_level', character_level::bigint, character_xp FROM players
-    UNION ALL SELECT id, 'character_xp', character_xp, character_xp FROM players
-    UNION ALL SELECT player_id, 'skill_' || skill_type, level, xp FROM player_skills
-    UNION ALL SELECT player_id, 'total_skill_level', SUM(level), SUM(xp)::bigint FROM player_skills GROUP BY player_id
-    UNION ALL SELECT player_id, 'total_kills', SUM(kills), SUM(kills) FROM player_bestiary GROUP BY player_id
-    UNION ALL SELECT player_id, 'boss_damage', SUM(total_damage), SUM(total_damage) FROM boss_participants GROUP BY player_id
-    UNION ALL SELECT player_id, category, score, score FROM pvp_ratings
-        CROSS JOIN LATERAL (VALUES ('pvp_rating', rating), ('pvp_wins', wins),
-                                  ('pvp_best_rating', best_rating), ('pvp_win_streak', win_streak)) v(category, score)
-    UNION ALL SELECT player_id, 'casino_profit', SUM(payout)-SUM(amount), SUM(payout)-SUM(amount)
-        FROM roulette_bets WHERE payout IS NOT NULL GROUP BY player_id
-    UNION ALL SELECT player_id, 'casino_wagered', SUM(amount), SUM(amount)
-        FROM roulette_bets WHERE payout IS NOT NULL GROUP BY player_id
-), scores AS (
-    SELECT m.id, m.category, m.score::bigint, m.points::bigint, p.season_id, p.username, p.character_level,
-           p.is_bot, a.role='admin' AS is_admin, p.active_title
-    FROM metrics m JOIN players p ON p.id=m.id JOIN accounts a ON a.id=p.account_id
-    WHERE NOT p.is_bot OR left(m.category,4)='pvp_'
-    UNION ALL
-    SELECT g.id, category, score, score, g.season_id, '['||g.tag||'] '||g.name, g.level, false, false, NULL::text
-    FROM guilds g CROSS JOIN LATERAL (VALUES ('guild_level',g.level), ('guild_renown',g.renown),
-        ('guild_members',(SELECT count(*) FROM guild_members gm WHERE gm.guild_id=g.id))) v(category, score)
-) ";
+// Select only the requested source, even after the driver switches to a generic plan.
+// Display and snapshot share the same definition. A weekly level gain measures XP.
+pub(super) fn scores(category: &str) -> Work<String> {
+    let (score, points, source) = match category {
+        "character_level" => ("p.character_level", "p.character_xp", ""),
+        "character_xp" => ("p.character_xp", "p.character_xp", ""),
+        "total_skill_level" => ("m.level", "m.xp", "JOIN (SELECT player_id,sum(level) level,sum(xp) xp
+            FROM player_skills GROUP BY player_id) m ON m.player_id=p.id"),
+        name if name.starts_with("skill_") => ("m.level", "m.xp", "JOIN player_skills m ON m.player_id=p.id
+            AND m.skill_type=substring($CATEGORY::text FROM 7)"),
+        "total_kills" => ("m.n", "m.n", "JOIN (SELECT player_id,sum(kills) n FROM player_bestiary
+            GROUP BY player_id) m ON m.player_id=p.id"),
+        "boss_damage" => ("m.n", "m.n", "JOIN (SELECT player_id,sum(total_damage) n FROM boss_participants
+            GROUP BY player_id) m ON m.player_id=p.id"),
+        "casino_profit" => ("m.n", "m.n", "JOIN (SELECT player_id,sum(payout)-sum(amount) n FROM roulette_bets
+            WHERE payout IS NOT NULL GROUP BY player_id) m ON m.player_id=p.id"),
+        "casino_wagered" => ("m.n", "m.n", "JOIN (SELECT player_id,sum(amount) n FROM roulette_bets
+            WHERE payout IS NOT NULL GROUP BY player_id) m ON m.player_id=p.id"),
+        "pvp_rating" | "pvp_best_rating" | "pvp_wins" | "pvp_win_streak" => {
+            let field = match category {
+                "pvp_rating" => "m.rating",
+                "pvp_best_rating" => "m.best_rating",
+                "pvp_wins" => "m.wins",
+                _ => "m.win_streak",
+            };
+            (field, field, "JOIN pvp_ratings m ON m.player_id=p.id")
+        }
+        "guild_level" | "guild_members" | "guild_renown" => {
+            let field = match category {
+                "guild_level" => "g.level",
+                "guild_renown" => "g.renown",
+                _ => "(SELECT count(*) FROM guild_members gm WHERE gm.guild_id=g.id)",
+            };
+            return Ok(format!("WITH scores AS (SELECT g.id,$CATEGORY::text AS category,{field}::bigint AS score,
+                {field}::bigint AS points,g.season_id,'['||g.tag||'] '||g.name AS username,g.level AS character_level,
+                false AS is_bot,NULL::text AS account_id,NULL::text AS active_title FROM guilds g)"));
+        }
+        _ => return Err(Fault::BadRow),
+    };
+    let filter = if category.starts_with("pvp_") { "" } else { "WHERE NOT p.is_bot" };
+    Ok(format!("WITH scores AS (SELECT p.id,$CATEGORY::text AS category,{score}::bigint AS score,{points}::bigint AS points,
+        p.season_id,p.username,p.character_level,p.is_bot,p.account_id,p.active_title FROM players p {source} {filter})"))
+}
 
 // One admission fixes the realms for the entire run, including empty categories.
 // A duplicate tick reads the remaining work without extending that set.
@@ -41,7 +57,7 @@ const ADMIT: &str = "INSERT INTO rattle.week_jobs(monday,realm,category)
     SELECT $1::bigint,realm,category
     FROM (SELECT 'permanent' AS realm UNION ALL SELECT id FROM seasons WHERE status='active') realms
     CROSS JOIN unnest($2::text[]) AS categories(category)
-    WHERE NOT EXISTS (SELECT 1 FROM rattle.week_jobs WHERE monday=$1::bigint)
+    WHERE NOT EXISTS (SELECT 1 FROM rattle.week_jobs WHERE monday=$1::bigint OR (monday<$1::bigint AND earned IS NULL))
     ORDER BY realm COLLATE \"C\",category COLLATE \"C\"";
 
 const PENDING: &str = "SELECT monday,realm,category FROM rattle.week_jobs WHERE job=$1::bigint AND earned IS NULL";
@@ -68,22 +84,21 @@ fn empty() -> Done {
     Done { status: 204, body: String::new(), headers: Vec::new(), live: Vec::new(), save_refusal: false }
 }
 
-struct Monday { start: i64, admit: bool }
+struct Monday { start: i64 }
 struct Piece { job: i64 }
 
-/// Only a tick inside the original window may admit new work.
+/// The first available tick of a week may admit it, even after a missed Monday.
 pub fn weekly(now: u64) -> Option<Box<dyn Act + Send>> {
     let monday = ::quests::week(now);
-    if now.saturating_sub(monday) >= 120_000 { return None; }
     let start = i64::try_from(monday).ok()?;
     if start < WEEK { return None; }
-    Some(Box::new(Monday { start, admit: true }))
+    Some(Box::new(Monday { start }))
 }
 
-/// Every minute, including after a restart. Outside the window only resume existing work.
+/// Every minute, including after a restart.
 pub fn weekly_tick(now: u64) -> Box<dyn Act + Send> {
     weekly(now).unwrap_or_else(|| Box::new(Monday {
-        start: i64::try_from(::quests::week(now)).unwrap_or(-1), admit: false,
+        start: -1,
     }))
 }
 
@@ -96,7 +111,7 @@ pub fn weekly_pieces(plan: &Done) -> Vec<Box<dyn Act + Send>> {
 
 impl Act for Monday {
     fn players(&self) -> &[String] { &[] }
-    fn mode(&self) -> Mode { if self.admit { Mode::Write } else { Mode::Snapshot } }
+    fn mode(&self) -> Mode { Mode::Write }
     fn seed(&self) -> u32 { 0 }
     fn shared_keys(&self) -> Vec<String> { vec!["awards/weekly".to_string()] }
     fn locks(&self, _db: &mut Base, _now: u64) -> Work<Locks> {
@@ -106,13 +121,25 @@ impl Act for Monday {
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let mut done = empty();
         if i64::try_from(::quests::week(tx.now)).ok() != Some(self.start) { return Ok(done); }
-        if self.admit {
-            let categories = leaderboard::categories();
-            tx.ask(ADMIT, &[&self.start,&categories])?;
-            tx.ask("DELETE FROM rattle.week_jobs WHERE monday<$1::bigint", &[&self.start.saturating_sub(WEEK)])?;
+        let categories = leaderboard::categories();
+        tx.ask(ADMIT, &[&self.start,&categories])?;
+        let oldest = tx.ask("SELECT coalesce(min(monday),$1::bigint) FROM rattle.week_jobs
+            WHERE monday<=$1::bigint AND earned IS NULL", &[&self.start])?;
+        let monday = rowbase::big(oldest.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+        let keep = monday.saturating_sub(WEEK);
+        tx.ask("DELETE FROM rattle.week_jobs WHERE monday<$1::bigint AND earned IS NOT NULL", &[&keep])?;
+        // Drain a full batch again next tick. Only an exhausted sweep waits an hour.
+        let now = now_ms(tx)?;
+        if tx.ask("SELECT 1 FROM rattle.cooldowns WHERE subject='awards:sweep' AND until_ms>$1::bigint", &[&now])?.is_empty() {
+            let deleted = tx.ask("DELETE FROM rattle.week_scores WHERE ctid IN
+                (SELECT ctid FROM rattle.week_scores WHERE monday<$1::bigint LIMIT 20000)", &[&keep])?;
+            if deleted.rows_affected().ok_or(Fault::BadRow)? < 20000 {
+                tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ('awards:sweep',$1::bigint)
+                    ON CONFLICT(subject) DO UPDATE SET until_ms=excluded.until_ms", &[&now.saturating_add(3_600_000)])?;
+            }
         }
         let rows = tx.ask("SELECT job FROM rattle.week_jobs WHERE monday=$1::bigint AND earned IS NULL ORDER BY job",
-                          &[&self.start])?;
+                          &[&monday])?;
         for row in &rows {
             let job = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?;
             done.body.push_str(&job.to_string());
@@ -143,7 +170,7 @@ impl Act for Piece {
     fn players(&self) -> &[String] { &[] }
     fn mode(&self) -> Mode { Mode::Write }
     fn seed(&self) -> u32 { 0 }
-    fn shared_keys(&self) -> Vec<String> { vec!["awards/weekly".to_string()] }
+    fn shared_keys(&self) -> Vec<String> { vec!["awards/weekly".to_string(), leaderboard::KEY.to_string()] }
     fn locks(&self, _db: &mut Base, _now: u64) -> Work<Locks> {
         Ok(Locks { roots: vec![Root::Slot(SLOT)], due: true })
     }
@@ -157,7 +184,8 @@ impl Act for Piece {
             WHERE monday=$1::bigint AND realm=$2::text AND category=$3::text LIMIT 1",
             &[&t.previous,&t.realm,&t.category])?;
         if previous.is_empty() { return Ok(Vec::new()); }
-        let sql = format!("{SCORES}, fresh AS MATERIALIZED ({CURRENT}) {WINNERS}");
+        let scores = scores(&t.category)?.replace("$CATEGORY", "$3");
+        let sql = format!("{scores}, fresh AS MATERIALIZED ({CURRENT}) {WINNERS}");
         let rows = db.ask(&sql, &[&t.previous,&t.realm,&t.category])?;
         let mut ids = Vec::new();
         for row in &rows {
@@ -171,12 +199,9 @@ impl Act for Piece {
         let pending = tx.ask(PENDING, &[&self.job])?;
         let Some(row) = pending.get(0) else { return Ok(done) };
         let t = task(row)?;
-        if i64::try_from(::quests::week(tx.now)).ok() != Some(t.monday) { return Ok(done); }
+        if i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)? < t.monday { return Ok(done); }
         let count = t.save(tx)?;
         tx.ask("UPDATE rattle.week_jobs SET earned=$2::int WHERE job=$1::bigint", &[&self.job,&count])?;
-        // Never put a whole old week in one transaction, including retired realms.
-        tx.ask("DELETE FROM rattle.week_scores WHERE ctid IN
-            (SELECT ctid FROM rattle.week_scores WHERE monday<$1::bigint LIMIT 20000)", &[&t.previous])?;
         let totals = tx.ask("SELECT sum(earned) FROM rattle.week_jobs WHERE monday=$1::bigint
             HAVING count(*)=count(earned) AND sum(earned)>0", &[&t.monday])?;
         if let Some(row) = totals.get(0) {
@@ -190,7 +215,8 @@ impl Act for Piece {
 
 impl Task {
     fn save(&self, tx: &mut Tx<'_>) -> Work<i32> {
-        let sql = format!("{SCORES}, fresh AS (
+        let scores = scores(&self.category)?.replace("$CATEGORY", "$3");
+        let sql = format!("{scores}, fresh AS (
             INSERT INTO rattle.week_scores(monday,realm,category,id,points,bot)
             SELECT $4::bigint,$2::text,$3::text,id,points,bot FROM ({CURRENT}) board ORDER BY id COLLATE \"C\"
             RETURNING id,points,bot

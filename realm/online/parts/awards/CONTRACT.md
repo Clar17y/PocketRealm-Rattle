@@ -45,16 +45,28 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   up to three collectors and the permanent leaders for weekly XP, kills, PvP rating and casino profit.
   Requests read current SQL data with no process cache and can be fresher than Redis. Refresh
   timestamps use the request clock. An empty summary has a null timestamp.
+  A shared worker-board key serializes category, collector and summary reads and weekly scoring
+  within the server. They wait on the board before taking a worker. Other actions can still run.
+  Each query selects only its category's source and calculates the page and private rank together.
+  The summary takes the best gain per category in one statement without computing full ranks.
+  A live board of an ended season reflects the remaining players as merge portions commit.
 - Install `rattle.week_jobs` and `rattle.week_scores` from `trial/receipts.sql`. Once per minute
   submit `weekly_tick(now_ms)` to the board. On success submit the actions from `weekly_pieces(&done)`
   one at a time, continuing past failures. Deliver their live messages after commit. The application and trial both drive
   this sequence.
-- Only ticks in the first two minutes of Monday UTC can register work. The first registration
-  fixes the permanent and active seasonal realms and all categories, including empty ones.
-  Later ticks in the same week can resume uncompleted pieces after a rollback or restart.
-  One advisory slot serializes writers. Each piece saves its current scores, crowns, badge
-  changes and completion count in one transaction. A completed piece keeps its original snapshot.
-  Each successful piece also deletes up to 20,000 scores older than the preceding Monday.
+- Every tick may register this Monday if it has no plan yet. An older pending week runs first.
+  The next tick after its completion can open the current plan. Weeks with no plan and no tick
+  are never fabricated. Registration fixes the permanent and active seasonal realms and all categories,
+  including empty ones. One advisory slot serializes writers. Each piece saves current scores,
+  crowns, badge changes and its completion count in one transaction. Completed pieces keep their scores.
+  Gains up to the actual sampling time count toward the previous week, even after a late restart.
+- The original admits only during Monday's first two UTC minutes. Missing that window leaves the
+  undated Redis baseline in place, so the board keeps counting. The 14-day snapshot marker can
+  still allow crowns the following Monday. Here a late tick creates the dated baseline, and only
+  an exact preceding Monday can yield crowns. A completely skipped week has no such baseline.
+- The minute tick runs an hourly sweep. A full batch of 20,000 obsolete scores schedules another
+  batch at the next tick, even without weekly work. Only an exhausted sweep waits another hour.
+  It preserves the preceding baseline of the oldest pending plan and every newer score.
 - Weekly ranks require a matching baseline and a positive gain. Character and skill level boards
   compare XP. The job scans the first 500 gains before removing bots and awards at most five
   crowns at competition ranks one through three. Ties share the rank. Guilds receive no crowns.
@@ -71,9 +83,9 @@ the minimum and maximum rewards generated at each level bracket.
 - `trial/awards.py` covers progress, concurrent claims and resets, balances, titles, seasonal ties,
   duplicate jobs and three lost COMMIT cases on purchases.
 - `trial/awards_review.py` checks transfer size, tied collectors, partial failure, late recovery with
-  a lost COMMIT reply, two processes, cleanup and closed admission.
+  a lost COMMIT reply, two processes, catch-up after a missed Monday and multi-batch cleanup.
 - `trial/awards_scale.py` checks 28 scores, private and centered ranks, summary and weekly jobs
-  on 20,000 characters.
+  on up to 20,000 characters. A held table forces eight reads to overlap an ordinary turn read.
 
 ## Replay boundaries
 
