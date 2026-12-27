@@ -65,7 +65,7 @@ Agents who played an earlier build found that a character who tracks achievement
 
 The [formal rules](../specs/Lib.antt) state when an event is over, that it leaves then and the others keep their order, which free place a new event takes and when it begins, when the clock waits, that nothing happens before the latest find, which effects and percentages the templates have, how factors multiply and round, and which badge concerns whom. The [library](../src/lib.rt) carried 66 clauses for them when world events were released, and more were added since. That a page sees the same land as the next action rests on the unit tests and the comparison, not on a proof. The same is true of the rule that an event starts whenever it fits. Nothing here proves the pages or the files.
 
-All 34 new deliberate faults were refused, 13 of them with a printed counterexample. For the other 21 the checker names the broken rule.
+All 34 new deliberate faults were refused, 13 of them with a printed counterexample. For the other 21 the checker names the broken rule. Fifteen more came later, five for the host's desk and ten for the clauses of 27 December 2026. The present rules refuse all 49, 11 of them with a printed counterexample.
 
 ## Measured cost
 
