@@ -1057,6 +1057,8 @@ def view(_program):
         # Without the time for that the report names the lock.
         lines = example("kept-late", 0)
         assert len(lines) == 2 and lines[1].startswith("error Busy 55P03 SELECT pg_advisory_xact_lock("), lines
+        # Any other fault in the second read is reported as it is.
+        assert example("kept-bad", 0)[2:] == ["error Broken row SHOW transaction_read_only"]
     finally:
         holder.close()
 
