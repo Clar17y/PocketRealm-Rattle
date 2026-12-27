@@ -367,3 +367,16 @@ impl Rounds {
         awards.finish(tx, done, live)
     }
 }
+
+fn usernames(tx: &mut Tx<'_>, pids: Vec<String>) -> Work<std::collections::BTreeMap<String, String>> {
+    let mut usernames = std::collections::BTreeMap::new();
+    if !pids.is_empty() {
+        let urows = tx.ask("SELECT id, username FROM players WHERE id = ANY($1::text[])", &[&pids])?;
+        for r in &urows {
+            if let (Some(uid), Some(name)) = (rowbase::text(r, 0)?, rowbase::text(r, 1)?) {
+                usernames.insert(uid, name);
+            }
+        }
+    }
+    Ok(usernames)
+}

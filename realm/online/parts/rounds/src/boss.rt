@@ -283,16 +283,7 @@ pub fn detail(tx: &mut Tx<'_>, id: &str, viewer_id: &str, request_id: &str) -> W
     };
     let killer_name = resolve_username(tx, e.killed_by.as_deref())?;
 
-    let mut usernames = BTreeMap::new();
-    if !pids.is_empty() {
-        let urows = tx.ask("SELECT id, username FROM players WHERE id = ANY($1::text[])", &[&pids])?;
-        for r in &urows {
-            if let (Some(uid), Some(name)) = (rowbase::text(r, 0)?, rowbase::text(r, 1)?) {
-                usernames.insert(uid, name);
-            }
-        }
-    }
-
+    let usernames = crate::usernames(tx, pids)?;
     let can_view = private(tx, viewer_id, &parts)?;
     let my_rewards = e.rewards_by_player.as_deref()
         .and_then(|s| json::read(s.as_bytes()))

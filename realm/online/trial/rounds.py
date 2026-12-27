@@ -216,6 +216,8 @@ def before_step(suite, name):
         changes.extend(step.get("setup", ()))
         if step["name"] == name:
             rows.load(rows.tables(), changes)
+            # Replacing the public runs invalidates every cached fight from the previous fixture.
+            sql("TRUNCATE rattle.expedition_fights")
             return step["requests"][0]["url"]
         changes.extend(step["rows"])
     raise AssertionError(name)
@@ -488,7 +490,8 @@ def boss_race(program):
     sql(f"""INSERT INTO guilds(id,name,tag,leader_id) VALUES('{second}','River Watch','RIV','{c}');
             INSERT INTO guild_members(guild_id,player_id,role) VALUES('{second}','{c}','leader');""")
     for player in (a, b, c, admin_id):
-        put(player, 10000)
+        # No passive regeneration before the first debit, even on a slow server start.
+        put(player, 10000, last="TIMESTAMP '2099-01-01'")
         sql(f"UPDATE players SET current_zone_id='{spawn['zoneId']}' WHERE id='{player}';")
     proxy = Proxy()
     with server(program, proxy.url, WORKERS=6) as s:
@@ -506,7 +509,7 @@ def boss_race(program):
 
         with ThreadPoolExecutor(5) as pool:
             assert list(pool.map(join, [a, b, a, b])) == [1, 1, 1, 1]
-            assert 19600 <= turns(a) + turns(b) <= 19610
+            assert turns(a) == turns(b) == 9800
             assert join(a, True) == join(c) == 1
             assert s.ask("GET", path, admin_id)[0] == 200
             assert sql("SELECT xp FROM guilds") == [["0"], ["0"]]
