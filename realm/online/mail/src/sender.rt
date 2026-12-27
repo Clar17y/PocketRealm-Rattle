@@ -1,6 +1,7 @@
 #![dialect(Rust)]
 
-use crate::{Letter, delay, space, transport::Service};
+use crate::{Letter, transport::Service};
+use mailpure::{delay, space};
 use std::collections::VecDeque;
 use std::env;
 use std::io::{self, Write};
@@ -75,8 +76,10 @@ impl Mailbox {
         if state.stopping {
             state.dropped = state.dropped.saturating_add(1);
         } else if space(state.letters.len()) {
+            let wake = !state.running && state.letters.is_empty();
             state.letters.push_back(letter);
-            self.0.changed.notify_one();
+            drop(state);
+            if wake { self.0.changed.notify_one(); }
         } else {
             drop(state);
             let _ = writeln!(io::stderr(), "Mail: full");
