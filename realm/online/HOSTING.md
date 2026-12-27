@@ -30,8 +30,8 @@ docker build --build-context realm=realm -t realm-online realm/online/hosting
 The image starts empty and the build downloads nothing. It contains the executable, the public CA bundle, the Apache
 licence and the notice. The context is only `realm/online/hosting`, and its `.dockerignore` lets nothing but the program
 and the CA bundle in. The named context `realm` has the licence and the notice. The build of the image cannot establish
-which sources produced the program, so use the fresh build above. Git ignores both files. For each update repeat all commands,
-because the CA bundle gets old too.
+which sources produced the program, so use the fresh build above. Git ignores both files. For each update repeat all
+commands, because the CA bundle gets old too.
 
 ## Prepare PostgreSQL
 
@@ -175,8 +175,8 @@ the host, the port, the CA file, the role and the password.
 
 An open page of the website holds one live connection, so the default allows up to 3,584 open pages. Each connection
 is an open file for the system. If the limit for those is too low, startup says `The system allows too few open files.` and
-takes fewer connections. Raise it to 8192 or more: `LimitNOFILE=8192` in a systemd unit, `ulimit -n 8192` in a shell
-whose hard limit allows it, `--ulimit nofile=8192:8192` for Docker where its default is lower.
+takes fewer connections. Raise it to twice `CONNECTIONS`. For the default that is `LimitNOFILE=8192` in a systemd unit,
+`ulimit -n 8192` in a shell whose hard limit allows it, or `--ulimit nofile=8192:8192` for Docker where its default is lower.
 
 Keep secrets out of builds. Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program reads
 `REFERENCE_DEGRADED` and `REFERENCE_DRAINING` (unset by default, `1` simulates each condition).
