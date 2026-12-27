@@ -1,0 +1,150 @@
+//! World boss HTTP routes: /boss/active, /boss/history, /boss/:id, /boss/:id/round/:num, /boss/:id/signup.
+//! Source: apps/api/src/routes/boss.ts and services/bossEncounter/{queries,registration,shared}.ts.
+
+use crate::expedition::pagination;
+use json::{Json, object};
+use onlineparts::json;
+use onlineturns::iso;
+use onlineworks::{Done, Fault, Tx, Work};
+use rows::{Record, boss_encounters::BossEncounter};
+use std::collections::BTreeMap;
+
+
+fn iso_opt(ms: Option<i64>) -> Work<Json> {
+    match ms {
+        Some(v) => Ok(Json::Text(iso(u64::try_from(v).map_err(|_| Fault::BadRow)?))),
+        None => Ok(Json::Null),
+    }
+}
+
+fn parse_json_or(raw: Option<&str>, fallback: Json) -> Json {
+    raw.and_then(|s| json::read(s.as_bytes())).unwrap_or(fallback)
+}
+
+pub fn encounter_to_json(e: &BossEncounter) -> Work<Json> {
+    let mut fields = encounter_public_fields(e, e.killed_by.as_deref())?;
+    fields.push(("rewardsByPlayer".into(), parse_json_or(e.rewards_by_player.as_deref(), Json::Null)));
+    Ok(Json::Object(fields))
+}
+
+fn encounter_public_fields(e: &BossEncounter, killed_by: Option<&str>) -> Work<Vec<(String, Json)>> {
+    let effects = parse_json_or(Some(&e.boss_effects), Json::List(Vec::new()));
+    let summaries = parse_json_or(e.round_summaries.as_deref(), Json::Null);
+    let status = match e.status.as_str() {
+        "waiting" | "in_progress" | "defeated" | "expired" => e.status.as_str(),
+        _ => "waiting",
+    };
+    let obj = object! {
+        "id": e.id.as_str(),
+        "eventId": e.event_id.as_str(),
+        "mobTemplateId": e.mob_template_id.as_str(),
+        "currentHp": f64::from(e.current_hp),
+        "maxHp": f64::from(e.max_hp),
+        "baseHp": f64::from(e.base_hp),
+        "bossEffects": effects,
+        "roundNumber": f64::from(e.round_number),
+        "nextRoundAt": iso_opt(e.next_round_at)?,
+        "status": status,
+        "killedBy": killed_by,
+        "roundSummaries": summaries
+    };
+    let Json::Object(fields) = obj else { return Err(Fault::BadRow) };
+    Ok(fields)
+}
+
+fn resolve_username(tx: &mut Tx<'_>, player_id: Option<&str>) -> Work<Option<String>> {
+    let Some(pid) = player_id else { return Ok(None) };
+    let rows_out = tx.ask("SELECT username FROM players WHERE id=$1::text", &[&pid])?;
+    Ok(rows_out.get(0).map(|r| rowbase::text(r, 0)).transpose()?.flatten())
+}
+
+/// GET /api/v1/boss/history
+pub fn history(tx: &mut Tx<'_>, player_id: &str, page: u32, page_size: u32) -> Work<Done> {
+    let distinct = tx.ask(
+        "SELECT DISTINCT encounter_id FROM boss_participants WHERE player_id=$1::text ORDER BY encounter_id DESC",
+        &[&player_id],
+    )?;
+    let total = distinct.len() as u32;
+    let skip = (page.saturating_sub(1) as usize).saturating_mul(page_size as usize);
+    let page_ids: Vec<String> = distinct.iter().skip(skip).take(page_size as usize)
+        .map(|r| rowbase::text(r, 0)?.ok_or(Fault::BadRow))
+        .collect::<Work<Vec<_>>>()?;
+
+    if page_ids.is_empty() {
+        return Ok(json(200, &object! {
+            "entries": Json::List(Vec::new()),
+            "pagination": pagination(page, page_size, total)
+        }));
+    }
+
+    let enc_sql = rows::boss_encounters::TABLE.select() + " WHERE id = ANY($1::text[])";
+    let enc_rows = tx.ask(&enc_sql, &[&page_ids])?;
+    let mut enc_map = BTreeMap::new();
+    for r in &enc_rows {
+        let e = BossEncounter::read(r)?;
+        enc_map.insert(e.id.clone(), e);
+    }
+
+    let part_rows = tx.ask(
+        "SELECT encounter_id, total_damage, total_healing, attacks, hits, crits \
+         FROM boss_participants WHERE player_id=$1::text AND encounter_id = ANY($2::text[])",
+        &[&player_id, &page_ids],
+    )?;
+    let mut stats_map: BTreeMap<String, [i32; 6]> = BTreeMap::new();
+    for r in &part_rows {
+        let eid = rowbase::text(r, 0)?.ok_or(Fault::BadRow)?;
+        let e = stats_map.entry(eid).or_insert([0; 6]);
+        e[0] = e[0].saturating_add(rowbase::int(r, 1)?.unwrap_or(0));
+        e[1] = e[1].saturating_add(rowbase::int(r, 2)?.unwrap_or(0));
+        e[2] = e[2].saturating_add(rowbase::int(r, 3)?.unwrap_or(0));
+        e[3] = e[3].saturating_add(rowbase::int(r, 4)?.unwrap_or(0));
+        e[4] = e[4].saturating_add(rowbase::int(r, 5)?.unwrap_or(0));
+        e[5] = e[5].saturating_add(1);
+    }
+
+    let mut entries = Vec::with_capacity(page_ids.len());
+    for eid in &page_ids {
+        let Some(e) = enc_map.get(eid) else { continue };
+        let meta_rows = tx.ask(
+            "SELECT m.name, m.level, z.name FROM mob_templates m, world_events w \
+             LEFT JOIN zones z ON z.id=w.zone_id WHERE m.id=$1::text AND w.id=$2::text",
+            &[&e.mob_template_id, &e.event_id],
+        )?;
+        let (mob_name, mob_level, zone_name) = match meta_rows.get(0) {
+            Some(mr) => (
+                rowbase::text(mr, 0)?.unwrap_or_else(|| "Unknown".into()),
+                rowbase::int(mr, 1)?.unwrap_or(1),
+                rowbase::text(mr, 2)?.unwrap_or_else(|| "Unknown".into()),
+            ),
+            None => ("Unknown".into(), 1, "Unknown".into()),
+        };
+        let killer_name = resolve_username(tx, e.killed_by.as_deref())?;
+        let my_rewards = e.rewards_by_player.as_deref()
+            .and_then(|s| json::read(s.as_bytes()))
+            .and_then(|j| j.get(player_id).cloned())
+            .unwrap_or(Json::Null);
+        let enc_fields = encounter_public_fields(e, e.killed_by.as_deref())?;
+        let st = stats_map.get(eid).copied().unwrap_or([0; 6]);
+        entries.push(object! {
+            "encounter": Json::Object(enc_fields),
+            "mobName": mob_name,
+            "mobLevel": f64::from(mob_level),
+            "zoneName": zone_name,
+            "killedByUsername": killer_name.as_deref(),
+            "playerStats": object! {
+                "totalDamage": f64::from(st[0]),
+                "totalHealing": f64::from(st[1]),
+                "attacks": f64::from(st[2]),
+                "hits": f64::from(st[3]),
+                "crits": f64::from(st[4]),
+                "roundsParticipated": f64::from(st[5])
+            },
+            "myRewards": my_rewards
+        });
+    }
+
+    Ok(json(200, &object! {
+        "entries": Json::List(entries),
+        "pagination": pagination(page, page_size, total)
+    }))
+}

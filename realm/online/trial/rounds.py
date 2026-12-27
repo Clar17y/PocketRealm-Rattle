@@ -4,11 +4,13 @@
 """
 from __future__ import annotations
 
+import gzip
+import json
 import subprocess
 import sys
 
 from concurrent.futures import ThreadPoolExecutor
-from check import Proxy, receipts, server, sql, token
+from check import Proxy, put, receipts, server, sql, token, turns
 import rows
 
 
@@ -64,13 +66,57 @@ def shop(program):
             count = int(sql(f"SELECT count(*) FROM items WHERE owner_id='{a}';")[0][0])
             proxy.plan = cut
             assert buy(a) == 200 and proxy.plan is None
-            assert receipts() == before + 1
+            assert receipts() == before + 1, (before, receipts())
             assert int(sql(f"SELECT count(*) FROM items WHERE owner_id='{a}';")[0][0]) == count + 1
             assert sql(f"SELECT expedition_tokens FROM players WHERE id='{a}';") == [["0"]]
     print("  shop passed simultaneous purchases and lost COMMIT before and after")
 
 
-TESTS = {"events": events, "shop": shop}
+def expedition(program):
+    with gzip.open(rows.RECORDINGS / "conquest.json.gz") as stream:
+        setup = json.load(stream)["steps"][0]["setup"]
+    rows.load(rows.tables(), setup)
+    actors = sql("SELECT p.id,p.account_id FROM players p JOIN guild_members m ON m.player_id=p.id ORDER BY m.role")
+    a, b = (actor[0] for actor in actors)
+    for who in (a, b):
+        put(who, 1000)
+    balance = int(sql("SELECT treasury_turns FROM guilds;")[0][0])
+    proxy = Proxy()
+    with server(program, proxy.url, WORKERS=4) as s:
+        for who, account in actors:
+            s.tokens[who] = token(who, accountId=account)
+        # Complete the independent first-visit write before arming the connection cut.
+        assert s.ask("GET", "/api/v1/expedition/cooldowns", a)[0] == 200
+        proxy.plan = "after"
+        before = receipts()
+        status, body, _ = s.ask("POST", "/api/v1/expedition/launch", a, {"tier": 1})
+        assert status == 201 and proxy.plan is None, (status, body)
+        assert receipts() == before + 1, (before, receipts())
+        assert int(sql("SELECT treasury_turns FROM guilds;")[0][0]) == balance - 50000
+        assert sql("SELECT count(*) FROM guild_expeditions;") == [["1"]]
+        assert sql("SELECT count(*) FROM guild_logs WHERE event_type='expedition_launched';") == [["1"]]
+        path = "/api/v1/expedition/" + body["expedition"]["id"]
+
+        def join(who):
+            status, body, _ = s.ask("POST", path + "/signup", who, {})
+            if status != 200:
+                assert status == 400 and body["error"]["code"] == "ALREADY_SIGNED_UP", (status, body)
+            return status
+
+        with ThreadPoolExecutor(4) as pool:
+            result = list(pool.map(join, (a, b, a, b)))
+        assert sorted(result) == [200, 200, 400, 400]
+        assert sql("SELECT count(*) FROM guild_expedition_members;") == [["2"]]
+        assert 1400 <= turns(a) + turns(b) <= 1410
+        for action in ("force-start", "abandon"):
+            status, body, _ = s.ask("POST", path + "/" + action, a, {})
+            assert status == 200, (action, status, body)
+        assert sql("SELECT count(*) FROM expedition_cooldowns;") == [["2"]]
+        assert sql("SELECT status FROM guild_expeditions;") == [["failed"]]
+    print("  one launch across lost COMMIT, two paid signups, two refusals and two cooldowns")
+
+
+TESTS = {"events": events, "shop": shop, "expedition": expedition}
 
 
 def main():
