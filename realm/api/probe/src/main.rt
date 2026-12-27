@@ -1,6 +1,8 @@
 //! One request and its answer per line. The body travels in hex, and `-` stands for none.
 #![dialect(Rust)]
 
+mod values;
+
 use std::io::{self, BufWriter, Write};
 
 use api::routes::{Method, check, find};
@@ -77,7 +79,12 @@ fn answer(line: &str) -> Option<String> {
             json::push_value(&mut out, &refusal.body(request_id));
             format!("{}\t{}", refusal.status, String::from_utf8(out).ok()?)
         }
-        Ok(_) => format!("RULES\t{}", route.path),
+        Ok(input) => {
+            let (name, value) = values::converted(input)?;
+            let mut out = Vec::new();
+            json::push_value(&mut out, &value);
+            format!("RULES\t{}\t{name}\t{}", route.path, String::from_utf8(out).ok()?)
+        }
     })
 }
 
