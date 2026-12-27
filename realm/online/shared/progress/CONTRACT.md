@@ -49,3 +49,6 @@ Its `action` comes first, a field with that name in the details replaces the val
 The unit tests compare all achievements and quest templates with the kernels and cover the names and sums of the
 counters. `bin/progress_trial`, started by `trial/awards.py`, checks prefix quests, a finished quest, counters, families, the 60 seconds and the audit against real
 tables, and that a guild with a matching contract stays unchanged.
+
+Activity logs and admin audit details round fractional JSON numbers to 16 significant digits, including
+nested lists and objects. The response keeps the unrounded values.
