@@ -1,12 +1,14 @@
 """Turn complete step outputs into public records. Never learn exceptions from a replay."""
+import ast
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import sys
 
 import controls
-from steps import (ARCHIVES, COMPARE, HERE, REALM, RESULTS, ROOT, STEPS, catalogue, digest, expected,
+from steps import (ARCHIVES, COMPARE, CUTS, HERE, REALM, RECOVERY, RESULTS, ROOT, STEPS, catalogue, digest, expected,
                    inputs, named, read, sources, trial_cases, trials)
 
 
@@ -97,14 +99,24 @@ def one(pattern, text):
     return matches[0]
 
 
+def rule_records():
+    return {area: read(REALM / area / "results" / (file + ".json"))
+            for file, (area, *_) in COMPARE.items() if area in {"mail", "pvp", "friends"}}
+
+
 def comparison(text):
-    api, mail, pvp, friends = [named.decode(line) for line in text.splitlines() if line.startswith("{")]
-    if api["different"] or any(r["compared"] is not True for r in (mail, pvp, friends)):
+    api, *rules = [named.decode(line) for line in text.splitlines() if line.startswith("{")]
+    expected_rules = rule_records()
+    if (api["different"] != 0 or api["compared"] != sum(api["codes"].values())
+            or api["requests"] != api["compared"] + api["rules"] + api["needsState"] + api["unreadable"]
+            or any(r["compared"] is not True for r in rules)
+            or encode(rules) != encode(list(expected_rules.values()))):
         raise ValueError("comparison did not match")
     return {"api": api["compared"], "routes": api["routes"], "generated": api["generated"],
+            "routed": api["rules"], "state": api["needsState"], "unreadable": api["unreadable"],
             "live": int(one(r"^(\d+) native comparisons passed$", text)),
             "letters": int(one(r"^(\d+) letters equal to emailService.ts$", text)),
-            "mail": mail["rows"], "pvp": pvp["rows"], "friends": friends["rows"]}
+            **{name: result["rows"] for name, result in zip(expected_rules, rules)}}
 
 
 def storm_result(text):
@@ -119,19 +131,113 @@ def storm_result(text):
                 kills=int(kills), abandoned=int(lost), probes=probes, audits=len(audits))
 
 
+def scale_result(cmd, text):
+    _, _, size, mode = cmd.split()
+    n = int(size)
+    if mode == "end":
+        portions = re.findall(r"^end (\d+) remaining (\d+) seconds ([\d.]+)$", text, re.M)
+        if len(portions) < 2 or portions[-1][1] != "0":
+            raise ValueError("missing season-end restart")
+        before = 25
+        for index, (part, left, _) in enumerate(portions):
+            if int(part) != index or int(left) >= before:
+                raise ValueError("missing or stalled season-end portion")
+            before = int(left)
+        return dict(characters=n, mode=mode, remaining=[int(left) for _, left, _ in portions],
+                    seconds=[float(t) for _, _, t in portions])
+    if int(one(r"^(\d+) characters$", text)) != n:
+        raise ValueError("wrong ranking population")
+    summaries = re.findall(r"^public-summary ([\d.]+) ms$", text, re.M)
+    jobs = re.findall(r"^weekly job \d+ ([\d.]+) s$", text, re.M)
+    if len(summaries) != (2 if n == 1000 else 1) or len(jobs) != (2 if mode == "weekly" else 0):
+        raise ValueError("missing or repeated ranking measurement")
+    result = dict(characters=n, mode=mode, summary_ms=list(map(float, summaries)), weekly_seconds=list(map(float, jobs)))
+    if n == 1000:
+        alone, busy = one(r"^8 ranking reads, one worker waiting, ordinary action alone / busy ms ([\d.]+) ([\d.]+)$", text)
+        result.update(alone_ms=float(alone), busy_ms=float(busy))
+    return result
+
+
+def portions(label, text):
+    rows = re.findall(rf"^{label} (\d+) remaining (\d+) seconds ([\d.]+)$", text, re.M)
+    return [dict(merged=int(n), left=int(left), seconds=float(t)) for n, left, t in rows]
+
+
+def backlog(text):
+    blocked, free, expeditions, logs, sites, seconds = one(
+        r"^(\d+) blocked before (\d+) free, (\d+) expeditions, (\d+) logs beside (\d+) sites, seconds ([\d.]+)$", text)
+    transfers = portions("free characters merged", text)
+    if not transfers or not math.isclose(sum(p["seconds"] for p in transfers), float(seconds)):
+        raise ValueError("missing backlog measurement")
+    statements = int(one(r"^all blocked, expedition lock observed, statements (\d+)$", text))
+    return dict(blocked=int(blocked), free=int(free), expeditions=int(expeditions), logs=int(logs), sites=int(sites),
+                portions=transfers, blocked_statements=statements)
+
+
+def delayed_merge(text):
+    reply, seconds = one(r"^startup objects \[\['t', 't', 't'\]\] delayed merge 200 (.+) seconds ([\d.]+)$", text)
+    body = ast.literal_eval(reply)
+    if not isinstance(body, dict) or body.get("merged") != 0 or body.get("errors") != ["1 characters remaining"]:
+        raise ValueError("unexpected delayed merge result")
+    return dict(merged=body["merged"], errors=body["errors"], seconds=float(seconds))
+
+
+CASE_OK = re.compile(r"^ok (\w+) \([\d.]+ s\)$", re.M)
+
+
+def core_results(text):
+    # check.py prints its observations before the corresponding success line.
+    # Keep only timings, never raw server logs or account identifiers.
+    patterns = {
+        "strangers": r"while one player waited, (\d+) actions of another took at most (\d+) ms, a read (\d+) ms",
+        "lost": r"cut (\w+) the COMMIT: one action, one receipt, (\d+) ms",
+        "killed": r"killed inside the COMMIT: undone, done again, (\d+) ms",
+        "gone": r"away for 1\.5 s: found the receipt after (\d+) ms\n  "
+                r"away for good: the answer after (\d+) s is that the result is unknown\n  "
+                r"ready again (\d+) ms after it came back",
+        "circle": r"server retried a deadlock after (\d+) ms",
+    }
+    observations = {}
+    start = 0
+    for case in CASE_OK.finditer(text):
+        name = case[1]
+        if name in patterns:
+            pattern = "^  " + patterns[name] + "$"
+            all_matches = re.findall(pattern, text, re.M)
+            if (name in observations or len(all_matches) != (len(CUTS) if name == "lost" else 1)
+                    or re.findall(pattern, text[start:case.start()], re.M) != all_matches):
+                raise ValueError(f"missing, repeated or misplaced core result for {name}")
+            observations[name] = all_matches
+        start = case.end()
+    if observations.keys() != patterns.keys() or tuple(cut for cut, _ in observations["lost"]) != CUTS:
+        raise ValueError("incomplete core results")
+    actions, slowest, read = observations["strangers"][0]
+    receipt, unknown, ready = observations["gone"][0]
+    return dict(other_actions=int(actions), slowest_ms=int(slowest), read_ms=int(read),
+                cut_ms={cut: int(ms) for cut, ms in observations["lost"]}, killed_ms=int(observations["killed"][0]),
+                receipt_ms=int(receipt), unknown_seconds=int(unknown), ready_ms=int(ready), deadlock_ms=int(observations["circle"][0]))
+
+
 def trial_results(text):
     runs = trials()
     markers = list(re.finditer(r"^(BEGIN|PASS) (.*)$", text, re.M))
     if [m.groups() for m in markers] != [(kind, cmd) for cmd in runs for kind in ("BEGIN", "PASS")]:
         raise ValueError("incomplete trials")
     cases = {}
-    result = dict(runs=runs, cases=cases, storm=[], load=[], summary_ms=[], end_seconds=[], weekly_seconds=[], merge=[])
+    result = dict(runs=runs, cases=cases, storm=[], load=[], scale=[], merge=[], recovery={})
     for begin, end in zip(markers[::2], markers[1::2]):
         cmd = begin[2]
         script = cmd.split()[0]
         part = text[begin.end():end.start()]
+        if cmd in RECOVERY:
+            observed = [line for line in part.splitlines() if line in RECOVERY[cmd]]
+            if observed != RECOVERY[cmd]:
+                raise ValueError(f"missing or repeated recovery result in {cmd}")
+            result["recovery"][cmd] = observed
         if script in ("check.py", "people.py"):
-            cases[script] = re.findall(r"^ok (\w+) \([\d.]+ s\)$", part, re.M)
+            cases[script] = CASE_OK.findall(part)
+            if script == "check.py":
+                result["core"] = core_results(part)
         elif script == "rounds.py":
             cases[script] = re.findall(r"^trial (\w+)$", part, re.M)
         elif script == "statements.py":
@@ -143,21 +249,18 @@ def trial_results(text):
         elif script == "storm.py":
             result["storm"].append(storm_result(part))
         elif script == "awards_scale.py":
-            if cmd.endswith(" end"):
-                ends = re.findall(r"^end \d+ remaining (\d+) seconds ([\d.]+)$", part, re.M)
-                if len(ends) < 2 or ends[-1][0] != "0":
-                    raise ValueError("missing season-end restart")
-                result["end_seconds"] = [float(seconds) for _, seconds in ends]
-            else:
-                jobs = re.findall(r"^weekly job \d+ ([\d.]+) s$", part, re.M)
-                if len(jobs) != 2:
-                    raise ValueError("missing weekly measurement")
-                result["weekly_seconds"].extend(map(float, jobs))
-                result["summary_ms"].append(float(one(r"^public-summary ([\d.]+) ms$", part)))
+            result["scale"].append(scale_result(cmd, part))
+        elif cmd == "office.py ./online integration":
+            result["delayed_merge"] = delayed_merge(part)
+        elif cmd == "office.py ./online winners":
+            count, statements, seconds = one(
+                r"^(\d+) winners, only new peaks unlock, statements (\d+) seconds ([\d.]+)$", part)
+            result["roulette"] = dict(winners=int(count), statements=int(statements), seconds=float(seconds))
         elif cmd == "office.py ./online":
-            portions = re.findall(r"^large portion (\d+) remaining (\d+) seconds ([\d.]+)$", part, re.M)
-            result["merge"] = [dict(merged=int(n), left=int(left), seconds=float(t)) for n, left, t in portions]
-    if cases != trial_cases():
+            result["merge"] = portions("large portion", part)
+        elif cmd == "office.py ./online repairs":
+            result["backlog"] = backlog(part)
+    if cases != trial_cases() or result["recovery"] != RECOVERY:
         raise ValueError("missing or repeated trial case")
     return result
 
@@ -242,8 +345,7 @@ def baseline():
         raise ValueError("check the historical storm table")
     folder = REALM / "online/trial"
     scores = (folder / "awards_scale.py").read_text(encoding="utf8")
-    world = one(r"^    n = int\(sys.argv\[2\]\) if len\(sys.argv\) > 2 else (\d+)$", scores) if "def end_season(" in scores else one(
-        r'assert sql\("SELECT count\(\*\) FROM players"\) == \[\["(\d+)"\]\]', scores)
+    world = one(r"^    n = int\(sys.argv\[2\]\) if len\(sys.argv\) > 2 else (\d+)$", scores)
     season = one(r"'large','Large'.*?FROM generate_series\(1,(\d+)\)", (folder / "office.py").read_text(encoding="utf8"))
     capacity = one(r"The (\d+)-player capacity", (REALM / "online/parts/rounds/CONTRACT.md").read_text(encoding="utf8"))
     sample = read(RESULTS / "storm-sample.json")

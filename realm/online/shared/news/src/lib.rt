@@ -258,3 +258,26 @@ pub fn save_message(tx: &mut Tx<'_>, channel_type: &str, channel_id: &str,
 
 #[cfg(test)]
 mod tests;
+
+/// The first item wins a tie at the highest rare tier.
+pub fn rare_loot(tx: &mut Tx<'_>, player: &str, username: &str, zone: &str, loot: &[Json], live: &mut Vec<Live>) -> Work<()> {
+    let mut best = None;
+    let mut rank = 1;
+    for drop in loot {
+        let Some(Json::Text(name)) = drop.get("itemName") else { continue };
+        if name.is_empty() { continue; }
+        let Some(Json::Text(rarity)) = drop.get("rarity") else { return Err(Fault::BadRow) };
+        let value = rarity_rank(rarity).unwrap_or(0);
+        if value > rank { rank = value; best = Some((drop, name, rarity)); }
+    }
+    if let Some((drop, name, rarity)) = best {
+        let Some(Json::Text(id)) = drop.get("itemTemplateId") else { return Err(Fault::BadRow) };
+        activity(tx, &Activity {
+            event_type: "rare_loot".into(), global: false, zone_id: Some(zone.into()),
+            actor_player_id: Some(player.into()), actor_username: Some(username.into()),
+            subject_name: Some(name.clone()), subject_rarity: Some(rarity.clone()),
+            metadata: object! { "itemTemplateId": id.as_str(), "quantity": drop.get("quantity").ok_or(Fault::BadRow)?.clone() },
+        }, live)?;
+    }
+    Ok(())
+}

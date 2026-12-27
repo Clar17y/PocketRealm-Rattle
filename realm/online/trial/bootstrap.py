@@ -1,14 +1,6 @@
 """Compare the first page and premium status with their recorded replies and public rows, and what they write."""
-import gzip
-import json
-
-from check import receipts, server, token
-from rows import RECORDINGS, load, query, snapshot, tables
-
-
-def recording(name):
-    with gzip.open(RECORDINGS / (name + ".json.gz")) as file:
-        return json.load(file)
+from check import receipts, recording, server, token, until
+from rows import load, query, snapshot, tables
 
 
 def differences(expected, actual, path=""):
@@ -36,16 +28,6 @@ def ask(who, url):
     if status != 200:
         raise AssertionError(f"{url} unexpected status {status}")
     return actual
-
-
-def until(suite, name):
-    changes = []
-    for step in recording(suite)["steps"]:
-        changes.extend(step.get("setup", []))
-        if step["name"] == name:
-            return changes, step
-        changes.extend(step["rows"])
-    raise ValueError(f"missing {suite}/{name}")
 
 
 def check(names, suite, name):
@@ -91,6 +73,45 @@ def check_events(names):
     print("Bootstrap filters by zone and returns the complete recorded event")
 
 
+def check_full_page(names):
+    changes, step = until("player", "game-bootstrap")
+    load(names, changes)
+    who = recording("players")["users"][step["requests"][0]["who"]]
+    owner = who["id"]
+    query(f"""
+        INSERT INTO player_zone_discoveries(id,player_id,zone_id)
+            SELECT 'seen-' || id,'{owner}',id FROM zones WHERE zone_type='wild' ON CONFLICT DO NOTHING;
+        INSERT INTO player_bestiary(player_id,mob_template_id,kills)
+            SELECT '{owner}',id,1 FROM mob_templates ON CONFLICT (player_id,mob_template_id) DO UPDATE SET kills=1;
+        INSERT INTO items(id,owner_id,template_id,created_at,in_stash)
+            SELECT 'extra-' || n,'{owner}','starter_training_sword',TIMESTAMP '2030-01-01' + n * INTERVAL '1 second',n>201
+            FROM generate_series(1,220) AS n;
+        UPDATE player_equipment SET item_id='extra-220' WHERE player_id='{owner}' AND slot='main_hand';
+    """)
+    page = ask(who, "/api/v1/game/bootstrap")
+    assert [item["id"] for item in page["inventory"]["items"]] == [f"extra-{n}" for n in range(201, 1, -1)]
+    worn = {slot["slot"]: slot["item"] for slot in page["equipment"]["equipment"]}
+    assert worn["main_hand"]["id"] == "extra-220" and worn["main_hand"]["inStash"]
+    assert worn["off_hand"]["templateId"] == "starter_wayfinder_buckler" and not worn["off_hand"]["inStash"]
+    world = recording("world")
+    mobs = {m["id"]: m for m in world["mob_templates"].values()}
+    names_by_id = {f["id"]: f["name"] for f in world["mob_families"].values()}
+    wild = [zone for zone in page["zones"]["zones"] if zone["zoneType"] == "wild"]
+    assert len(wild) > 1
+    for zone in wild:
+        nodes = [n for n in world["resource_nodes"].values() if n["zone_id"] == zone["id"]]
+        nodes.sort(key=lambda n: (n["level_required"], n["resource_type"]))
+        assert [n["resourceNodeId"] for n in zone["prospectableResourceNodes"]] == [n["id"] for n in nodes]
+        families = {}
+        for member in world["mob_family_members"].values():
+            mob = mobs[member["mob_template_id"]]
+            if mob["zone_id"] == zone["id"]:
+                families.setdefault(member["mob_family_id"], []).append(mob["exploration_tier"] or 1)
+        expected = [(names_by_id[key], key, min(tiers)) for key, tiers in families.items()]
+        assert [(f["name"], f["mobFamilyId"], f["minTier"]) for f in zone["trackableMobFamilies"]] == sorted(expected)
+    print(f"Bootstrap keeps equipped stash and overflow, 200 visible items and {len(wild)} wild zones in order")
+
+
 def check_stale(names):
     # Something is to be written, so the read starts again as a write with a receipt of its own.
     changes, step = until("player", "game-bootstrap")
@@ -113,6 +134,7 @@ def main():
     check(names, "admin", "premium-status-after")
     check_events(names)
     check_stale(names)
+    check_full_page(names)
 
 
 if __name__ == "__main__":
