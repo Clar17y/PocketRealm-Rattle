@@ -74,7 +74,7 @@ The [earlier character campaign](arrival_compare.json) visits the empty encounte
 
 ## Measured cost
 
-[First run](timing.json) · [Repeat](repeat.json) · [Workload](../../checks/bestiary_bench.py)
+[First run](timing.json) · [Repeat](repeat.json) · [Workload](../../checks/bestiary_bench.py) · [Recompute the table](check.py)
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|

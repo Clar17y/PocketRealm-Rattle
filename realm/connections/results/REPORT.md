@@ -74,7 +74,7 @@ All 24 deliberate faults were refused. For each of them the checker names the br
 
 ## What still holds up everybody
 
-- **A password.** Checking one takes about a second, and nobody is answered in that time.
+- **A password.** Checking one takes about a third of a second on the quiet test machine and up to about a second on a busy one, and nobody is answered in that time.
 - **Complete requests.** A client that sends many of them takes its turn with each. There is no limit for one client.
 - **A flood.** Newcomers wait in front of the game while it works, and at most 64 of them come in before the next complete request has its turn. Linux keeps 4,096 places there. Beside 150 hasty clients on a busy machine they sometimes ran out. Then Linux turns newcomers away, players too, and their computers try again after a second, then after two more and after four more.
 - **Memory of Linux.** What Linux has accepted for a client that does not read is not in our 16 MiB.
