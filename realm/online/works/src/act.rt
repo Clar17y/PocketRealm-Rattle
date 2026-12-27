@@ -314,7 +314,7 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
             result = restart(act, mode, open, clock, seed);
         }
         if matches!(&result, Err(Fault::Db(error)) if reply(error) == Reply::Slow) && act.as_saved() {
-            mode = Mode::View;
+            mode = Mode::Snapshot;
             result = restart(act, mode, open, clock, seed);
         }
         let (step, said, saved) = match result {
