@@ -62,13 +62,13 @@ fn two_player_writes_lock_both_players() {
 }
 
 #[test]
-fn defers_spar_and_pvp_routes() {
+fn spar_uses_a_write_transaction() {
     let claims = sample_claims("player");
     let (r, params) = find(Method::Post, "/api/v1/friends/38043c96-32ea-4d1e-9941-0f6a7682d0fc/spar").unwrap();
     let call = Call { sender: Sender::Player, address: params, query: object! {}, body: object! {} };
     let Ok(checked) = api::routes::check(r, &call) else { panic!("check failed"); };
     let Ok(act) = route(r, &checked, Some(&claims), "req-3", 0) else { panic!("route failed"); };
-    assert!(act.is_none());
+    assert_eq!(act.unwrap().mode(), Mode::Write);
 }
 
 #[test]

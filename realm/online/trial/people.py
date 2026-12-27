@@ -328,6 +328,57 @@ def chat_history_and_npc_reactions(program: str) -> None:
         assert rows == 1, rows
 
 
+def arena(program: str) -> None:
+    """Two challenges to one defender. Preserve both results, debits, privacy and cooldowns."""
+    a, b, c = 115, 116, 117
+    town = str(uuid.uuid4())
+    ids = ",".join(f"'{player(i)}'" for i in (a, b, c))
+    sql(
+        f"INSERT INTO zones (id, name, zone_type, difficulty, travel_cost, turns_to_explore) "
+        f"VALUES ('{town}', 'Trial Town', 'town', 1, 10, 1000);"
+        f"UPDATE players SET current_zone_id='{town}', character_level=20, current_hp=100, is_recovering=false "
+        f"WHERE id IN ({ids});"
+        f"UPDATE turn_banks SET current_turns=10000,last_regen_at=TIMESTAMP '2100-01-01' WHERE player_id IN ({ids});"
+    )
+    path = "/api/v1/pvp"
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
+        for i in (a, b, c):
+            status, rating, _ = call(s, "GET", path + "/rating", i)
+            assert status == 200 and rating["rating"] == 1000, (status, rating)
+        jobs = [pool.submit(call, s, "POST", path + "/challenge", i, {"targetId": player(c)}) for i in (a, b)]
+        results = [job.result() for job in jobs]
+        for status, body, _ in results:
+            assert status == 200 and body["turnsSpent"] == 500, (status, str(body)[:250])
+        first, second = [r[1]["matchId"] for r in results]
+        assert first != second
+        counts = sql(f"SELECT count(*),sum(turns_spent) FROM pvp_matches WHERE defender_id='{player(c)}';")
+        assert counts == [["2", "1000"]], counts
+        balances = sql(f"SELECT current_turns FROM turn_banks WHERE player_id IN ({ids}) ORDER BY current_turns;")
+        assert balances == [["9500"], ["9500"], ["10000"]], balances
+        status, rating, _ = call(s, "GET", path + "/rating", c)
+        assert status == 200 and sum(rating[k] for k in ("wins", "losses", "draws")) == 2, rating
+        expected = 1000 + sum(r[1]["defenderRatingChange"] for r in results)
+        assert rating["rating"] == expected, (rating, expected)
+        status, error, _ = call(s, "POST", path + "/challenge", a, {"targetId": player(c)}, role="admin")
+        assert status == 400 and error["error"]["code"] == "ON_COOLDOWN", error
+        assert call(s, "GET", path + "/history/" + first, b)[0] == 403
+        assert call(s, "GET", path + "/history/" + first, c)[1]["combatLog"] == results[0][1]["combat"]
+        notices = path + "/notifications"
+
+        def count():
+            return call(s, "GET", notices + "/count", c)[1]["count"]
+
+        for who, body, expected in [(a, {"matchIds": [first]}, 2), (c, {"matchIds": []}, 2),
+                                    (c, {"matchIds": [first]}, 1), (c, {}, 0)]:
+            assert call(s, "POST", notices + "/read", who, body)[0] == 200
+            assert count() == expected
+        status, report, _ = call(s, "POST", path + "/scout", a, {"targetId": player(c)})
+        assert status == 200 and report["combatLevel"] == 20, report
+        assert call(s, "GET", notices + "/scouts/count", c)[1]["count"] == 1
+        assert call(s, "POST", notices + "/scouts/read", c, {"ids": []})[0] == 200
+        assert call(s, "GET", notices + "/scouts/count", c)[1]["count"] == 0
+
+
 TESTS = (
     mutual_requests,
     mail_vs_block,
@@ -336,6 +387,7 @@ TESTS = (
     last_postage,
     lost_commit,
     chat_history_and_npc_reactions,
+    arena,
 )
 
 
