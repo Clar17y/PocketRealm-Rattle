@@ -4,8 +4,7 @@
 use super::*;
 use onlinebag::{Granted, Pending};
 use onlineworks::Draw;
-use rows::{drop_tables, item_templates, items};
-use item_templates::ItemTemplate;
+use rows::{item_templates::ItemTemplate, items};
 use std::collections::HashMap;
 
 fn rarity(draw: &mut Draw, level: i32, multiplier: f64) -> (&'static str, usize) {
@@ -78,11 +77,7 @@ fn bonus(draw: &mut Draw, item: &ItemTemplate, count: usize) -> Work<Option<Json
 }
 
 fn insert(tx: &mut Tx<'_>, player: &str, item: &Pending) -> Work<String> {
-    let bonus_stats = item.bonus_stats.as_ref().map(|stats| {
-        let mut buffer = Vec::new();
-        json::push_value(&mut buffer, stats);
-        String::from_utf8(buffer).map_err(|_| Fault::BadRow)
-    }).transpose()?;
+    let bonus_stats = item.bonus_stats.as_ref().map(onlineparts::encode);
     let row = items::Item {
         owner_id: player.to_string(), template_id: item.template_id.clone(), rarity: item.rarity.clone(),
         current_durability: item.current_durability, max_durability: item.max_durability.map(|n| n as i32),
@@ -114,24 +109,29 @@ fn stacks(tx: &mut Tx<'_>, player: &str, mob: &str) -> Work<HashMap<String, Stri
 
 /// lootService.ts:24,36. Bosses and expeditions are not `limited` by the bag.
 pub fn loot(tx: &mut Tx<'_>, player: &str, mob: &str, level: i32, multiplier: f64, limited: bool) -> Work<Loot> {
-    let sql = format!("{} WHERE mob_template_id=$1::text", drop_tables::TABLE.select());
-    let entries = tx.ask(&sql, &[&mob])?;
+    // Keep the drop table's heap order even when the join starts from item_templates.
+    let entries = tx.ask("SELECT d.drop_chance::text,d.min_quantity,d.max_quantity,
+        t.id,t.name,t.season_id,t.item_type,t.weight_class,t.set_id,t.slot,t.tier,t.base_stats::text,
+        t.required_skill,t.required_level,t.max_durability,t.stackable,t.consumable_effect::text,t.sell_price,t.flavor_text
+        FROM drop_tables d JOIN item_templates t ON t.id=d.item_template_id WHERE d.mob_template_id=$1::text ORDER BY d.ctid",
+        &[&mob])?;
+    if entries.is_empty() {
+        return Ok(Loot { drops: Vec::new(), overflow: Vec::new(), pending_session: None, granted: Granted::default() });
+    }
     let mut free = if limited { onlinebag::state(tx, player)?.available_slots } else { u32::MAX };
     let mut existing = stacks(tx, player, mob)?;
     let mut granted = Granted::default();
     let mut drops = Vec::new();
     let mut overflow = Vec::new();
     let mut singles = Vec::new();
-    let lookup = format!("{} WHERE id=$1::text", item_templates::TABLE.select());
     for row in &entries {
-        let entry = drop_tables::DropTable::read(row)?;
-        let chance = entry.drop_chance.parse::<f64>().map_err(|_| Fault::BadRow)?;
+        let chance = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?.parse::<f64>().map_err(|_| Fault::BadRow)?;
         if chance <= 0.0 || tx.rng.unit() >= chance.min(1.0) { continue; }
-        let width = f64::from(entry.max_quantity) - f64::from(entry.min_quantity) + 1.0;
-        let count = ((tx.rng.unit() * width).floor() + f64::from(entry.min_quantity)) as i32;
+        let min = f64::from(rowbase::int(row, 1)?.ok_or(Fault::BadRow)?);
+        let max = f64::from(rowbase::int(row, 2)?.ok_or(Fault::BadRow)?);
+        let count = ((tx.rng.unit() * (max - min + 1.0)).floor() + min) as i32;
         if count <= 0 { continue; }
-        let found = tx.ask(&lookup, &[&entry.item_template_id])?;
-        let template = ItemTemplate::read(found.get(0).ok_or(Fault::BadRow)?)?;
+        let template = onlinebag::read_template(row, 3)?;
         let equipment = !template.stackable && matches!(template.item_type.as_str(), "weapon" | "armor");
         let durability = equipment.then(|| f64::from(template.max_durability));
         let units = if template.stackable { 1 } else { count };
