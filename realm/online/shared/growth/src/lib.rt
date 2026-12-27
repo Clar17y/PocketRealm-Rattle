@@ -136,7 +136,7 @@ pub fn grant_skill_xp(tx: &mut Tx<'_>, player: &str, skill: &str, raw: u32, guil
     next.level = grant.new_level as i32;
     next.daily_xp_gained = grant.new_daily_xp_gained;
     if reset { next.last_xp_reset_at = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?; }
-    if shop.is_some() { consume_buff(tx, player, "xp_boost")?; }
+    if let Some(charge) = shop { spend_buff(tx, player, "xp_boost", charge.uses)?; }
     before.patch(tx, &next, &[player_skills::XP, player_skills::LEVEL, player_skills::DAILY_XP_GAINED,
         player_skills::LAST_XP_RESET_AT], true)?;
     let saved = tx.ask("UPDATE players SET character_xp=$2::bigint,character_level=$3::integer,attribute_points=$4::integer
@@ -183,21 +183,28 @@ pub fn buff(tx: &mut Tx<'_>, player: &str, kind: &str) -> Work<Option<Charge>> {
 /// buffService.ts:47,62,152 Zero if absent. Remove a spent charge at zero uses.
 pub fn consume_buff(tx: &mut Tx<'_>, player: &str, kind: &str) -> Work<f64> {
     let Some(charge) = buff(tx, player, kind)? else { return Ok(0.0) };
-    let sql = if charge.uses <= 1 {
+    spend_buff(tx, player, kind, charge.uses)?;
+    Ok(charge.bonus)
+}
+
+fn spend_buff(tx: &mut Tx<'_>, player: &str, kind: &str, uses: i32) -> Work<()> {
+    let sql = if uses <= 1 {
         "DELETE FROM player_buffs WHERE player_id=$1::text AND buff_type=$2::text"
     } else {
         "UPDATE player_buffs SET remaining_uses=remaining_uses-1 WHERE player_id=$1::text AND buff_type=$2::text"
     };
     if tx.ask(sql, &[&player, &kind])?.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-    Ok(charge.bonus)
+    Ok(())
 }
 
 /// buffService.ts:80,100
 pub fn combat_buffs(tx: &mut Tx<'_>, player: &str) -> Work<CombatBuffs> {
     let mut result = CombatBuffs::default();
-    for b in buffs(tx, player)? {
-        let charge = Charge { uses: b.remaining_uses, bonus: b.bonus_value };
-        match b.kind.as_str() {
+    let rows = tx.ask("SELECT buff_type,bonus_value,remaining_uses FROM player_buffs
+        WHERE player_id=$1::text AND buff_type IN ('combat_damage','combat_defence','durability_shield')", &[&player])?;
+    for row in &rows {
+        let charge = Charge { uses: rowbase::int(row, 2)?.ok_or(Fault::BadRow)?, bonus: rowbase::real(row, 1)?.ok_or(Fault::BadRow)? };
+        match rowbase::text(row, 0)?.ok_or(Fault::BadRow)?.as_str() {
             "combat_damage" => result.damage = charge,
             "combat_defence" => result.defence = charge,
             "durability_shield" => result.durability = charge,
@@ -213,7 +220,7 @@ pub fn consume_combat(tx: &mut Tx<'_>, player: &str, buffs: &mut CombatBuffs, pe
         ("durability_shield", &mut buffs.durability)] {
         let active = if per_mob { charge.uses > 0 } else { charge.bonus > 0.0 };
         if active {
-            consume_buff(tx, player, name)?;
+            spend_buff(tx, player, name, charge.uses)?;
             charge.uses = charge.uses.saturating_sub(1);
             if charge.uses <= 0 { charge.bonus = 0.0; }
         }
@@ -246,7 +253,7 @@ pub fn badges(buffs: &CombatBuffs) -> Work<Vec<Json>> {
     Ok(out)
 }
 
-const SKILLS: [&str; 15] = [
+pub const SKILLS: [&str; 15] = [
     "melee", "ranged", "magic", "mining", "foraging", "woodcutting", "refining", "tanning", "weaving",
     "weaponsmithing", "armorsmithing", "leatherworking", "tailoring", "alchemy", "jewelcrafting",
 ];

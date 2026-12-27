@@ -1190,10 +1190,23 @@ def hashes(program):
         print(f"  {answers.count(401)} of 10 password changes at once were tried, and a sign-in took {seconds * 1000:.0f} ms")
 
 
+@contextmanager
+def reset_owner(program, name):
+    """Use the mail trial's trust root and a closed loopback port for the reset link."""
+    from mail import authorities
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as folder:
+        authorities(Path(folder))
+        with newcomer(program, name, RESEND_API_KEY="re_local_fixture", RESEND_URL="https://127.0.0.1:1/emails",
+                      SSL_CERT_FILE=Path(folder) / "issuer.crt") as owner:
+            yield owner
+
+
 def forgotten(program):
     """The answer comes before the work, whether somebody has this address or not."""
     path, sent = "/api/v1/auth/forgot-password", {"message": "If that email is verified with us, we've sent a reset link."}
-    with newcomer(program, "ForgetfulOwner") as (s, who, _, good):
+    with reset_owner(program, "ForgetfulOwner") as (s, who, _, good):
         sql(f"UPDATE accounts SET email_verified = true WHERE id = (SELECT account_id FROM players WHERE id = '{who}');")
         count = f"""SELECT count(*) FROM password_reset_tokens t JOIN players p USING (account_id) WHERE p.id = '{who}';"""
         holder = Session()

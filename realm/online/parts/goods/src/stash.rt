@@ -96,7 +96,7 @@ impl Goods {
         move_stackable_item(tx, &item, &tpl, move_qty, true)?;
 
         let still_in_bag = tpl.stackable && move_qty < item.quantity;
-        let inv = bag::state(tx, p)?;
+        let used = bag::used_slots(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
         let mut state_updates = Json::Object(Vec::new());
         if still_in_bag {
@@ -105,7 +105,7 @@ impl Goods {
         } else {
             append(&mut state_updates, "inventoryRemoved", Json::from(vec![item_id.to_string()]));
         }
-        append(&mut state_updates, "inventoryUsedSlots", Json::from(inv.used_slots));
+        append(&mut state_updates, "inventoryUsedSlots", Json::from(used));
         append(&mut state_updates, "materialTotals", totals);
 
         Ok(json(200, &object! { "success": true, "stateUpdates": state_updates }))
@@ -121,13 +121,13 @@ impl Goods {
             move_stackable_item(tx, &item, &tpl, item.quantity, true)?;
             deposited_count = deposited_count.saturating_add(1);
         }
-        let inv = bag::state(tx, p)?;
+        let used = bag::used_slots(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
         Ok(json(200, &object! {
             "depositedCount": deposited_count,
             "stateUpdates": object! {
                 "inventoryRemoved": item_ids.to_vec(),
-                "inventoryUsedSlots": inv.used_slots,
+                "inventoryUsedSlots": used,
                 "materialTotals": totals,
             },
         }))
@@ -170,7 +170,7 @@ impl Goods {
         let was_merge = result_id != item_id;
 
         let dtos = bag::items(tx, &[result_id], None)?;
-        let inv = bag::state(tx, p)?;
+        let used = bag::used_slots(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
         let mut state_updates = Json::Object(Vec::new());
         if was_merge {
@@ -178,7 +178,7 @@ impl Goods {
         } else {
             append(&mut state_updates, "inventoryAdded", Json::List(dtos));
         }
-        append(&mut state_updates, "inventoryUsedSlots", Json::from(inv.used_slots));
+        append(&mut state_updates, "inventoryUsedSlots", Json::from(used));
         append(&mut state_updates, "materialTotals", totals);
 
         Ok(json(200, &object! { "success": true, "stateUpdates": state_updates }))
@@ -224,13 +224,13 @@ impl Goods {
         let mut owned = Vec::with_capacity(rows.len());
         for row in &rows { owned.push(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
         let added = bag::items(tx, &owned, None)?;
-        let inv = bag::state(tx, p)?;
+        let used = bag::used_slots(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
         Ok(json(200, &object! {
             "withdrawnCount": withdrawn_count,
             "stateUpdates": object! {
                 "inventoryAdded": Json::List(added),
-                "inventoryUsedSlots": inv.used_slots,
+                "inventoryUsedSlots": used,
                 "materialTotals": totals,
             },
         }))

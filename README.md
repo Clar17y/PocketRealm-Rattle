@@ -1,6 +1,6 @@
 # PocketRealm in Rattle
 
-**[The original's online behaviour, recorded](online/README.md).** Compare answers, live messages and changed rows across 238 routes on the original PostgreSQL tables, and speed on a play sequence of 12 requests across 10 routes.
+**[The online server](online/server/REPORT.md)** replaces the game backend. See how to host it, what the proofs cover and where replies, live messages and database writes differ from [the recorded original](online/README.md).
 
 **[Play the native game](realm/README.md)** · [What runs in Rattle today](realm/PROGRESS.md) · [Measurements and limitations](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
 

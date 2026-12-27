@@ -47,7 +47,7 @@ impl Changes {
     pub(super) fn state(&self, tx: &mut Tx<'_>, player: &str) -> Work<Json> {
         let added = bag::items(tx, &self.added, None)?;
         let updated = bag::items(tx, &self.updated, None)?;
-        let used = bag::state(tx, player)?.used_slots;
+        let used = bag::used_slots(tx, player)?;
         let totals = bag::material_totals(tx, player)?;
         bag::inventory_updates(&self.removed, &added, &updated, used, Some(&totals))
     }

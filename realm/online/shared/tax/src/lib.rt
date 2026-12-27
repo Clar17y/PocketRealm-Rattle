@@ -209,96 +209,45 @@ pub fn spend(tx: &mut Tx<'_>, player: &str, base: u32) -> Work<Result<Spend, api
 
 /// guildUpgradeService.ts:228
 pub fn modifiers(tx: &mut Tx<'_>, player: &str) -> Work<Modifiers> {
-    let rows = tx.ask(
-        "SELECT guild_id, (extract(epoch from last_active_at) * 1000)::bigint \
-         FROM guild_members WHERE player_id = $1::text",
-        &[&player],
-    )?;
+    let rows = tx.ask("SELECT m.guild_id,(extract(epoch FROM m.last_active_at)*1000)::bigint,g.specialization,g.level
+        FROM guild_members m JOIN guilds g ON g.id=m.guild_id WHERE m.player_id=$1::text", &[&player])?;
     let Some(row) = rows.get(0) else { return Ok(Modifiers::default()) };
-    let guild_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-    let last_active_ms = rowbase::ms(row, 1)?.ok_or(Fault::BadRow)?;
-    if !is_active(last_active_ms, tx.now) {
-        return Ok(Modifiers::default());
-    }
+    if !is_active(rowbase::ms(row, 1)?.ok_or(Fault::BadRow)?, tx.now) { return Ok(Modifiers::default()); }
+    let guild = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let path = path_index(rowbase::text(row, 2)?.as_deref());
+    let level = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
+    let rung = guildworks::rung(level.max(0) as u32);
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
 
+    // Keep the member count an uncorrelated subquery, evaluated once and only for live upgrades.
+    let effects = tx.ask("SELECT upgrade_type,tier,
+            (SELECT count(*) FROM guild_members WHERE guild_id=$1::text
+             AND (extract(epoch FROM last_active_at)*1000)::bigint > $2::bigint-172800000)
+        FROM guild_upgrades WHERE guild_id=$1::text AND expires_at >
+            TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms'
+        UNION ALL SELECT project_key,NULL,NULL FROM guild_projects WHERE guild_id=$1::text AND status='completed'",
+        &[&guild, &now])?;
     let mut mods = Modifiers::default();
-    let now_i64 = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
-
-    // Active upgrades, scaled by 10% per active member (max 100%).
-    let upgrades = tx.ask(
-        "SELECT upgrade_type, tier FROM guild_upgrades WHERE guild_id = $1::text \
-         AND expires_at > (timestamp 'epoch' + ($2::bigint / 86400000) * interval '1 day' \
-         + ($2::bigint % 86400000) * interval '1 ms')",
-        &[&guild_id, &now_i64],
-    )?;
-    if !upgrades.is_empty() {
-        let member_rows = tx.ask(
-            "SELECT (extract(epoch from last_active_at) * 1000)::bigint FROM guild_members WHERE guild_id = $1::text",
-            &[&guild_id],
-        )?;
-        let mut active_count: u32 = 0;
-        for m in &member_rows {
-            let ts = rowbase::ms(m, 0)?.ok_or(Fault::BadRow)?;
-            if is_active(ts, tx.now) {
-                active_count = active_count.saturating_add(1);
-            }
-        }
-        let scale = (f64::from(active_count) * 0.10).min(1.0);
-        for u in &upgrades {
-            let key = rowbase::text(u, 0)?.ok_or(Fault::BadRow)?;
-            let tier = rowbase::int(u, 1)?.ok_or(Fault::BadRow)?;
+    let mut built = Vec::new();
+    for row in &effects {
+        let key = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if let Some(count) = rowbase::big(row, 2)? {
             let Some(kind) = upgrade_index(&key) else { continue };
-            let Ok(tier_u32) = u32::try_from(tier) else { continue };
-            let pct = guildworks::strength(kind, tier_u32);
-            if pct == 0 { continue; }
-            let scaled = (f64::from(pct) / 100.0) * scale;
-            add_effect(&mut mods, kind, scaled);
+            let tier = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+            let pct = guildworks::strength(kind, tier.max(0) as u32);
+            let scaled = guildworks::bonus(pct, count.clamp(0, 10) as u32, 0, 0);
+            add_effect(&mut mods, kind, f64::from_bits(scaled.to_bits()));
+        } else if let Some(index) = project_index(&key) {
+            built.push(index);
         }
     }
-
-    // Completed projects: highest perk per effect wins, then added to mods.
-    let projects = tx.ask(
-        "SELECT project_key FROM guild_projects WHERE guild_id = $1::text AND status = 'completed'",
-        &[&guild_id],
-    )?;
-    if !projects.is_empty() {
-        let mut built = Vec::new();
-        for p in &projects {
-            let key = rowbase::text(p, 0)?.ok_or(Fault::BadRow)?;
-            if let Some(idx) = project_index(&key) {
-                built.push(idx);
-            }
-        }
-        for effect in 0..7u32 {
-            let pct = guildworks::best(&built, effect);
-            if pct > 0 {
-                add_effect(&mut mods, effect, f64::from(pct) / 100.0);
-            }
-        }
+    // Preserve the order of floating-point additions, even for repeated upgrade rows.
+    for effect in 0..7 {
+        let project = guildworks::best(&built, effect);
+        let gift = guildworks::gift(path, rung, effect);
+        add_effect(&mut mods, effect, f64::from_bits(guildworks::bonus(0, 0, project, 0).to_bits()));
+        add_effect(&mut mods, effect, f64::from_bits(guildworks::bonus(0, 0, 0, gift).to_bits()));
     }
-
-    // Specialization bonuses: highest unlocked tier added on top.
-    let guild_rows = tx.ask(
-        "SELECT specialization, level FROM guilds WHERE id = $1::text",
-        &[&guild_id],
-    )?;
-    if let Some(grow) = guild_rows.get(0) {
-        let spec = rowbase::text(grow, 0)?;
-        let level = rowbase::int(grow, 1)?.ok_or(Fault::BadRow)?;
-        let path = path_index(spec.as_deref());
-        if path != 0 && level > 0 {
-            let tier = guildworks::rung(level as u32);
-            if tier > 0 {
-                for effect in 0..7u32 {
-                    let pct = guildworks::gift(path, tier, effect);
-                    if pct > 0 {
-                        add_effect(&mut mods, effect, f64::from(pct) / 100.0);
-                    }
-                }
-            }
-        }
-    }
-
     Ok(mods)
 }
 
@@ -330,10 +279,6 @@ pub fn require_role(tx: &mut Tx<'_>, player: &str, minimum: Role) -> Work<Result
         return Ok(Err(api::refusal(400, "NOT_IN_GUILD", "Not in a guild")));
     };
     let member = rows::guild_members::GuildMember::read(m_row)?;
-    let g_sql = format!("{} WHERE id = $1::text", rows::guilds::TABLE.select());
-    let g_rows = tx.ask(&g_sql, &[&member.guild_id])?;
-    let guild = rows::guilds::Guild::read(g_rows.get(0).ok_or(Fault::BadRow)?)?;
-
     let rank = role_rank(&member.role);
     match minimum {
         Role::Leader => {
@@ -347,6 +292,10 @@ pub fn require_role(tx: &mut Tx<'_>, player: &str, minimum: Role) -> Work<Result
             }
         }
     }
+    let g_sql = format!("{} WHERE id = $1::text", rows::guilds::TABLE.select());
+    let g_rows = tx.ask(&g_sql, &[&member.guild_id])?;
+    let guild = rows::guilds::Guild::read(g_rows.get(0).ok_or(Fault::BadRow)?)?;
+
     Ok(Ok(Membership { member, guild }))
 }
 
