@@ -8,14 +8,14 @@ mod stats;
 
 pub use stats::{
     FAMILY_NAMES, crown_group, family_metric_by_name, metric_family_key, metric_stat_key, resolve_all_values,
-    resolve_family_kills, resolve_stats_values, stat_metric,
+    resolve_stats_values, stat_metric,
 };
 
 use json::{Json, object};
 use onlineparts::encode;
-use onlineworks::{Fault, Live, Target, Tx, Work};
+use onlineworks::{Fault, Live, Tx, Work};
 use rows::Record;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The counters of player_stats by the original's names. The peak of gold is a maximum, so it is not among them.
 const COUNTERS: [&str; 13] = [
@@ -99,22 +99,18 @@ pub fn track(tx: &mut Tx<'_>, player: &str, kind: &str, amount: u32, metadata: &
             }
         }
 
-        let incremented = tx.ask(
-            "UPDATE player_quests SET current_value=current_value+$2::integer WHERE id=$1::text RETURNING current_value",
-            &[&quest_id, &delta],
+        let changed = tx.ask(
+            "UPDATE player_quests SET current_value=LEAST(current_value+$2::integer,target_value),
+                status=CASE WHEN current_value+$2::integer>=target_value THEN 'completed' ELSE status END,
+                completed_at=CASE WHEN current_value+$2::integer>=target_value THEN
+                    TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms'
+                    ELSE completed_at END
+             WHERE id=$1::text AND status='active' RETURNING current_value,status='completed'",
+            &[&quest_id, &delta, &now],
         )?;
-        let updated_val = rowbase::int(incremented.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
-        let new_value = updated_val.min(target_value);
-        let completed = updated_val >= target_value;
-
-        if completed {
-            tx.ask(
-                "UPDATE player_quests SET current_value=$2::integer,status='completed',\
-                 completed_at=(TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms') \
-                 WHERE id=$1::text AND status='active'",
-                &[&quest_id, &target_value, &now],
-            )?;
-        }
+        let saved = changed.get(0).ok_or(Fault::BadRow)?;
+        let new_value = rowbase::int(saved, 0)?.ok_or(Fault::BadRow)?;
+        let completed = rowbase::flag(saved, 1)?.ok_or(Fault::BadRow)?;
 
         updates.push(object! {
             "questId": quest_id,
@@ -182,92 +178,68 @@ pub fn achieve(
 ) -> Work<()> {
     count(tx, player, counters)?;
     let counted: Vec<&str> = counters.iter().map(|(name, _)| *name).collect();
-    let mut unlocked = check(tx, player, stat_keys.unwrap_or(&counted), None)?;
-    for family in families { unlocked.extend(check(tx, player, &[], Some(family))?); }
+    let unlocked = check_many(tx, player, stat_keys.unwrap_or(&counted), families)?;
     emit(tx, player, &unlocked, live)
 }
 
 /// achievementService.ts:32 Insert and return newly unlocked achievements.
 pub fn check(tx: &mut Tx<'_>, player: &str, stat_keys: &[&str], family_id: Option<&str>) -> Work<Vec<Achievement>> {
-    if stat_keys.is_empty() && family_id.is_none() {
-        return Ok(Vec::new());
-    }
+    let families: Vec<String> = family_id.into_iter().map(|id| id.to_string()).collect();
+    check_many(tx, player, stat_keys, &families)
+}
 
-    let unlocked_rows = tx.ask("SELECT achievement_id FROM player_achievements WHERE player_id=$1::text", &[&player])?;
+fn check_many(tx: &mut Tx<'_>, player: &str, stat_keys: &[&str], families: &[String]) -> Work<Vec<Achievement>> {
+    let mut metrics: Vec<u32> = stat_keys.iter().filter_map(|key| stats::stat_metric(key)).collect();
+    if metrics.is_empty() && families.is_empty() { return Ok(Vec::new()); }
+
     let mut unlocked = HashSet::new();
-    for row in &unlocked_rows {
+    for row in &tx.ask("SELECT achievement_id FROM player_achievements WHERE player_id=$1::text", &[&player])? {
         unlocked.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
     }
-
-    let mut values: badges::Values = if stat_keys.is_empty() {
-        [0; badges::METRICS]
-    } else {
-        stats::resolve_stats_values(tx, player)?
+    let locked: Vec<_> = (0..badges::COUNT).filter_map(badges::definition).filter(|def| !unlocked.contains(def.id)).collect();
+    metrics.retain(|m| locked.iter().any(|def| def.metric == *m));
+    let mut values = stats::selected(tx, player, Some(&metrics))?;
+    // Caller order, then catalogue order. Report only rows actually inserted, even on conflicts.
+    let mut grants = Vec::new();
+    let mut consider = |metric: u32, values: &badges::Values| {
+        for def in locked.iter().filter(|def| def.metric == metric) {
+            if badges::progress(def, values) >= def.threshold && unlocked.insert(def.id.to_string()) {
+                grants.push(def);
+            }
+        }
     };
-
-    // Preserve exact candidate order: stat_keys in caller order, then family_id.
-    let mut candidate_metrics = Vec::new();
-    for key in stat_keys {
-        if let Some(metric) = stats::stat_metric(key) {
-            candidate_metrics.push(metric);
-        }
-    }
-
-    if let Some(fid) = family_id {
-        let fam = tx.ask("SELECT name FROM mob_families WHERE id=$1::text", &[&fid])?;
-        if let Some(row) = fam.get(0) {
+    for metric in metrics { consider(metric, &values); }
+    if !families.is_empty() && locked.iter().any(|def| def.metric >= 36) {
+        let ids = families.to_vec();
+        let rows = tx.ask("SELECT f.name,COALESCE(sum(b.kills)::bigint,0)
+            FROM unnest($2::text[]) WITH ORDINALITY AS input(id,place)
+            JOIN mob_families f ON f.id=input.id
+            LEFT JOIN mob_family_members m ON m.mob_family_id=f.id
+            LEFT JOIN player_bestiary b ON b.mob_template_id=m.mob_template_id AND b.player_id=$1::text
+            GROUP BY input.place,f.name ORDER BY input.place", &[&player, &ids])?;
+        for row in &rows {
             let name = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-            if let Some(metric) = stats::family_metric_by_name(&name) {
-                let kills = stats::resolve_family_kills(tx, player, fid)?;
-                if let Some(slot) = values.get_mut(metric as usize) {
-                    *slot = kills;
-                }
-                candidate_metrics.push(metric);
-            }
+            let Some(metric) = stats::family_metric_by_name(&name) else { continue };
+            let kills = rowbase::big(row, 1)?.ok_or(Fault::BadRow)?.max(0) as u64;
+            *values.get_mut(metric as usize).ok_or(Fault::BadRow)? = kills;
+            consider(metric, &values);
         }
     }
-
-    let mut to_unlock = Vec::new();
-    let mut seen = HashSet::new();
-    for metric in candidate_metrics {
-        for index in 0..badges::COUNT {
-            let Some(def) = badges::definition(index) else { continue };
-            if def.metric != metric {
-                continue;
-            }
-            if unlocked.contains(def.id) || !seen.insert(def.id) {
-                continue;
-            }
-            if badges::progress(&def, &values) >= def.threshold {
-                to_unlock.push(def);
-            }
-        }
-    }
-
-    if to_unlock.is_empty() {
-        return Ok(Vec::new());
-    }
-
+    if grants.is_empty() { return Ok(Vec::new()); }
+    let ids: Vec<String> = grants.iter().map(|def| def.id.to_string()).collect();
     let now = now_ms(tx)?;
-    let mut inserted = Vec::new();
-    for def in to_unlock {
-        let rows = tx.ask(
-            "INSERT INTO player_achievements(player_id,achievement_id,unlocked_at) \
-             VALUES($1::text,$2::text,\
-                (TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms')) \
-             ON CONFLICT (player_id,achievement_id) DO NOTHING RETURNING achievement_id",
-            &[&player, &def.id, &now],
-        )?;
-        if rows.get(0).is_some() {
-            inserted.push(Achievement {
-                id: def.id.to_string(),
-                title: def.title.to_string(),
-                category: def.category.to_string(),
-            });
-        }
-    }
-
-    Ok(inserted)
+    let saved = tx.ask("INSERT INTO player_achievements(player_id,achievement_id,unlocked_at)
+        SELECT $1::text,id,TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms'
+        FROM unnest($2::text[]) WITH ORDINALITY AS badges(id,place) ORDER BY place
+        ON CONFLICT (player_id,achievement_id) DO NOTHING RETURNING achievement_id", &[&player, &ids, &now])?;
+    if saved.rows_affected() != Some(saved.len() as u64) { return Err(Fault::BadRow); }
+    let mut inserted = HashSet::new();
+    for row in &saved { inserted.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
+    let result: Vec<_> = grants.into_iter().filter(|def| inserted.contains(def.id)).map(|def| Achievement {
+        id: def.id.to_string(), title: def.title.to_string(), category: def.category.to_string(),
+    }).collect();
+    if result.len() != saved.len() { return Err(Fault::BadRow); }
+    Ok(result)
 }
 
 /// achievementService.ts:270 for one player.
@@ -283,18 +255,19 @@ pub fn announce(tx: &mut Tx<'_>, unlocked: &[(String, Vec<Achievement>)], live: 
             log(tx, player, "achievement", 0, &result)?;
         }
     }
+    let ids: Vec<String> = unlocked.iter().filter(|(_, list)| !list.is_empty()).map(|(id, _)| id.clone()).collect();
+    if ids.is_empty() { return Ok(()); }
+    let mut recipients = HashMap::new();
+    for row in &tx.ask("SELECT id,username,current_zone_id FROM players WHERE id=ANY($1::text[])", &[&ids])? {
+        let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let name = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        recipients.insert(id, (name, rowbase::text(row, 2)?.filter(|s| !s.is_empty())));
+    }
     for (player, achievements) in unlocked.iter().filter(|(_, list)| !list.is_empty()) {
-        let found = tx.ask("SELECT username,current_zone_id FROM players WHERE id=$1::text", &[player])?;
-        let row = found.get(0).ok_or(Fault::BadRow)?;
-        let username = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-        let zone = rowbase::text(row, 1)?.filter(|id| !id.is_empty());
+        let (username, zone) = recipients.get(player).ok_or(Fault::BadRow)?;
         for item in achievements {
-            live.push(Live {
-                to: Target::Room(player.clone()),
-                event: "achievement_unlocked".to_string(),
-                json: encode(&object! {
-                    "id": item.id.as_str(), "title": item.title.as_str(), "category": item.category.as_str(),
-                }),
+            onlinenews::emit_room(live, player, "achievement_unlocked", &object! {
+                "id": item.id.as_str(), "title": item.title.as_str(), "category": item.category.as_str(),
             });
             if zone.is_none() { continue; }
             onlinenews::activity(tx, &onlinenews::Activity {
