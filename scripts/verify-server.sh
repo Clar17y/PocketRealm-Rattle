@@ -11,7 +11,7 @@ export LC_ALL=C.UTF-8
 server=online/server
 out=$PWD/ordered/server
 jobs=${SERVER_JOBS:-3}
-box= temporary= container= built= programs= runtime= postgres= checks=
+box= temporary= container= image= built= programs= runtime= postgres= checks=
 # In a kept folder this file says that the script has made it.
 marker=made-by-verify-server
 discard() {
@@ -28,6 +28,13 @@ cleanup() {
 }
 record() { python3 -B "$server/record.py" "$@"; }
 closed() { python3 -B "$server/closed.py" "$@"; }
+
+# These steps run both programs with PostgreSQL. Its tag can move, so their logs begin with the ID of the image.
+uses_postgres() { [[ $1 == @(trials|replay|faults) ]]; }
+postgres_image() {
+    python3 -B -c 'from online.sandbox import PG_IMAGE, _run, local_docker
+print(_run(*local_docker(), "image", "inspect", "--format", "{{.Id}}", PG_IMAGE))'
+}
 
 workplace() {
     if [[ -z ${SERVER_WORK:-} ]]; then
@@ -121,7 +128,7 @@ check_programs() {
 prepare_trials() {
     [[ -z $postgres ]] || return 0
     mkdir "$box/postgres"
-    container=$(docker create --pull=never --network none postgres:16-alpine)
+    container=$(docker create --pull=never --network none "$image")
     docker export "$container" | tar --no-same-owner -xf - -C "$box/postgres" --exclude=dev
     docker rm -v "$container" >/dev/null
     container=
@@ -173,6 +180,8 @@ replay() {
         "${mode[@]}" replay "$@") < /dev/null > "$box/fields" 2> "$box/summary" || code=$?
     cat "$box/summary" "$box/fields" >> "$log"
     if (( code > 1 )); then tail -n 12 "$box/summary" >&2; exit "$code"; fi
+    # The lab starts what the tag names.
+    [[ $(postgres_image) == "$image" ]] || fail "PostgreSQL no longer has the image $image."
 }
 
 # What needs no build: the tests of the comparison, and the files that our own programs have written.
@@ -222,7 +231,7 @@ step_replay() {
 step_faults() {
     prepare_trials
     runtime_faults
-    inside python3 -B online/server/controls.py proof | tee "$log"
+    inside python3 -B online/server/controls.py proof | tee -a "$log"
     trial faults.py check
     trial order
     trial letter
@@ -245,6 +254,7 @@ run() {
     log=$out/$step-$number.log
     : > "$log"
     if [[ $step != sources ]]; then build; fi
+    if uses_postgres "$step"; then printf 'image %s\n%s\n' "$image" "$programs" > "$log"; fi
     "step_$step"
     result=$(record capture "$step" "$log" "$checks")
     printf '%s\n' "$result" > "${log%.log}.json"
@@ -256,6 +266,11 @@ trap cleanup EXIT
 if (( !$# )); then set -- sources prove compare trials replay faults records; fi
 for step in "$@"; do
     if ! declare -F "step_$step" > /dev/null; then echo "Unknown step $step" >&2; exit 2; fi
+    # Known now, a missing image does not cost hours of proofs.
+    if uses_postgres "$step" && ! image=$(postgres_image); then
+        echo "The step $step needs Docker with the image of PostgreSQL." >&2
+        exit 2
+    fi
 done
 checks=$(record inputs)
 # Runs with other inputs belong to another release.

@@ -4,7 +4,8 @@ import re
 import sys
 
 import record
-from steps import CUTS, HERE, RECOVERY, RESULTS, ROOT, STEPS, callers, expected, inputs, named, read, stated, trial_cases, trials
+from steps import (CUTS, HERE, RECOVERY, RESULTS, ROOT, STEPS, WITH_POSTGRES, callers, expected, inputs, named, read, stated,
+                   trial_cases, trials)
 
 
 def require(condition, message):
@@ -29,6 +30,9 @@ def validate(records, base, current):
     require(proof["tests"] == record.test_labels() and proof["axioms"] == [], "proof or test coverage changed")
     require(set(proof["programs"]) == {"online", "standstill"} and digests(*proof["programs"].values()),
             "missing program digest")
+    for name in WITH_POSTGRES:
+        require(records[name]["programs"] == proof["programs"], f"{name} ran other programs than the proved ones")
+        require(records[name]["image"] == records["trials"]["image"], f"{name} ran with another PostgreSQL image than trials")
     compared = data["compare"]
     outcomes = ("api", "routed", "state", "unreadable")
     require(set(compared) == {*outcomes, "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
@@ -185,6 +189,7 @@ def render(base, records):
         queue = trial["backlog"]
         wheel = trial["roulette"]
         values.update(STATUS="The complete run matched the listed exceptions.",
+                      IMAGE=records["trials"]["image"],
                       STEP_RUNS=", ".join(f"`{step}` {records[step]['runs']}" +
                                           (f" ({len(lost)} failed)" if (lost := records[step]["failed"]) else "") for step in STEPS),
                       OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],
