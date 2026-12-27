@@ -1,9 +1,14 @@
 # Performance of the game server
 
 `bench` sends the same mixed traffic to the original at `49b2bb4e`, to another server, or to
-both in turns. The numbers below are [earlier results](#earlier-results-of-the-original) of the
-original alone. They stay here as history and were made in other surroundings than a
-comparison today, so don't set them against new numbers.
+both in turns. Without a pause between the requests it shows
+[how much work a server gets done](#compare-both-servers). With `--people` everybody pauses like
+somebody who reads the page, and it shows
+[how many people a server can bear](#how-many-people-a-server-can-bear).
+
+The numbers below are [earlier results](#earlier-results-of-the-original) of the original alone.
+They stay here as history and were made in other surroundings than a comparison today, so don't
+set them against new numbers.
 
 ## Compare both servers
 
@@ -77,6 +82,91 @@ server that didn't connect to it. The comparison table shows:
 * Both servers draw their random numbers per request from [the same generator](../determinism.cjs).
   The original's worker threads don't know the request. They draw other numbers, so a journey
   or an exploration can end differently.
+
+## How many people a server can bear
+
+```sh
+python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server \
+  --storage disk --output people-disk bench --people 100,250,500,1000,2000
+python -B -m online.reference.timings people-disk
+```
+
+Each number is a step, and in each step both servers get the same people. A step runs once per
+server. Data, warm-up players, fresh copies and fresh processes are the same as
+[above](#compare-both-servers), and so are the options for storage and settings.
+
+| Option of `bench` | Default | Meaning |
+| --- | --- | --- |
+| `--people LIST` | none | Rising numbers from 1 to 10,000 |
+| `--pause SECONDS` | 5 | Average time between two clicks of one person |
+| `--seconds SECONDS` | 60 | Measured time. It begins after a warm-up of two pauses |
+| `--timeout-ms MS` | 10000 | A request without an answer fails after this time |
+
+### What the people do
+
+Everybody has a valid session and a live connection before the clicks begin. Nobody types a
+password in the run. The first clicks are spread over the first pause. After that each pause is
+drawn evenly between 0.4 and 1.6 times the average, so between 2 and 8 seconds. The draws come
+from a fixed seed and are the same for every server and every run.
+
+**The 5 seconds are an assumption. Nobody has measured them with real players.** Somebody who
+reads the report of a fight pauses longer, and somebody who only travels and explores pauses
+shorter. Most of the load comes from the clicks, so with half the pause a server bears little
+more than half of the people. Try another `--pause` before you rely on a number.
+
+The clicks are the 12 requests of the [workload](#workload), again and again. Everybody begins at
+another one, so at each moment all kinds of requests are on their way. Whoever gets no answer, a
+429 or a 5xx clicks the same again at the next moment, as a person would do.
+
+An open page of the original also asks by itself. The people do the same at the same intervals.
+Their pages were opened at different times in the last five minutes.
+
+| Every | Requests | Source in `apps/web/src/app/game` |
+| --- | --- | --- |
+| 60 s | `GET /turns`, `/hp`, `/resources` | `useGameController.ts:503`, `hooks/useGamePolling.ts` |
+| 60 s | `GET /achievements/unclaimed-count` | `hooks/useAchievements.ts:44` |
+| 300 s | `GET /pvp/notifications/count` | `useGameController.ts:504` |
+| 300 s | `GET /friends/requests/incoming`, `/friends/mail/unread-count` | `useGameController.ts:505` |
+
+The page asks for HP and resources only while they aren't full, and it stops asking after two
+minutes without a click. Here everybody has fought and nobody rests, so everybody asks. Three
+things are left out, because they need a certain screen: the combat screen asks for encounters
+every 15 seconds, a guild expedition every 30 seconds, and the roulette table every 3 to 5 seconds.
+
+### What the table shows
+
+| Column | Meaning |
+| --- | --- |
+| Wanted/s | Requests that the people and their pages wanted to send, per second of the measured time |
+| Answered/s | Answers with 200 that arrived in the measured time, per second |
+| Answered | Share of the wanted requests that got 200, also when the answer came after the measured time |
+| p50, p95, p99 ms | Time from sending a request to the end of its answer. Failed requests count too. |
+| Late | Clicks at a moment when the answer to the click before was still open. They leave right after it, or never if the measured time is over. |
+| Dropped | Live connections that closed before the end. They aren't opened again. |
+| Client delay ms | p99 of the time by which the client itself sent too late |
+| CPU | CPU time as a share of the measured time. 100% is one processor. |
+| MiB | Memory at the end of the measured time. What it leaves out is [explained above](#redis-cpu-time-and-memory). |
+
+Below the table stand all other results by status and the highest step in which p95 stays below
+500 ms and at least 99.9% of the wanted requests are answered. Change these two limits with
+`--p95 MS` and `--answered PERCENT` of `timings.py`. Its text always names them.
+
+### Limits of the servers and of the client
+
+Everybody has an address of their own in `X-Forwarded-For`, as behind a real proxy. So the limits
+for one address hold for one person, and nothing has to be raised for 2,000 people:
+
+* Both servers refuse more than 120 requests of one address within a minute. The clock stands
+  still in the lab, so this minute never ends. Nobody may send more than 120 requests in a whole
+  step, and `bench` refuses a pause and a time that lead to more.
+* The Rattle server allows 256 connections and 10 new live connections per second for one address
+  (`PER_ADDRESS`, `LIVE_OPENINGS`), and 2,048 actions that wait for a worker (`PLACES`).
+
+If you change a setting with `--server-env` or `--original-env`, the result names it, and the text
+above the table lists all settings that differ from the defaults.
+
+The client sends with one thread for each 500 people. It is the limit itself if its delay comes
+near the answer times or its CPU share near 100% for each thread.
 
 ## Earlier results of the original
 
@@ -235,6 +325,8 @@ python -B -m online.reference.timings candidate --players 100
 ## Files
 
 Each `N.json` contains the trial durations, status counts, aggregate and per-route timings.
+With `--people`, `N` is the number of people. Its samples begin with the warm-up. `wanted` and `sent`
+are milliseconds from the start of the measured time, and `late` marks a click that had to wait.
 In the private lab it also holds the [CPU time and memory](#redis-cpu-time-and-memory) of each trial.
 Each `N.samples.json.gz` holds three arrays of observations. The fields are the zero-based
 actor, zero-based trace position, route, result code and elapsed microseconds. The independent

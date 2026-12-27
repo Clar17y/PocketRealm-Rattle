@@ -351,7 +351,7 @@ class PeopleTests(unittest.TestCase):
             self.assertIn("p95 below 500 ms and at least 99.9% of the requests answered: **100 people**.", part)
         self.assertIn("p95 below 700 ms and at least 99% of the requests answered: **250 people**. No higher step",
                       timings.pauses(self.folder, 700, 99))
-        self.assertIn("No step has p95 below 50 ms", timings.pauses(self.folder, 50))
+        self.assertIn("No step has p95 below 100 ms", timings.pauses(self.folder, 100))
 
     def test_a_missed_step_below_the_highest_one(self):
         self.step("candidate", 20, slow=100)

@@ -151,49 +151,58 @@ def read_step(folder, n):
     return report, trial
 
 
-def people(folder, name, p95, answered):
-    """The steps of one server, and the highest one in which it stays within both limits."""
-    lines, failures, good, bad = [], [], [], []
-    known = None
-    for n in sorted(int(path.stem) for path in folder.glob("*.json")):
-        report, trial = read_step(folder, n)
-        about = {key: value for key, value in report.items() if key not in {"people", "trials"}}
-        known = known or about
-        assert about == known, "the steps had different surroundings"
-        share = trial["successes"] / trial["requests"]
-        cells = [f"{n:,}", f"{trial['requestsPerSec']:,.1f}", f"{trial['successesPerSec']:,.1f}", f"{share:.2%}",
-                 *(f"{trial[key]:,.1f}" for key in ("p50Ms", "p95Ms", "p99Ms")), f"{trial['late']:,}",
-                 f"{trial['sockets']['disconnected']:,}", f"{trial['clientDelayP99Ms']:.1f}"]
-        # Nothing is known about the containers of an external server.
-        use = [trial["use"][key] for key in PROGRAMS] if "use" in trial else []
-        cells += [f"{part['cpuMs'] / trial['useMs']:.0%}" if part else "none" for part in use]
-        cells += [f"{part['memoryMiB']:,.0f}" if part else "none" for part in use]
-        lines.append("| " + " | ".join(cells) + " |")
-        reasons = {code: count for code, count in trial["statuses"].items() if code != "200"}
-        reasons |= {"never sent": trial["unsent"]} if trial["unsent"] else {}
-        if reasons:
-            failures.append(f"* {n:,} people: " + ", ".join(f"{count:,} × {code}" for code, count in reasons.items()))
-        # A share of exactly 99.9% is enough, whatever its last binary digit says.
-        (good if trial["p95Ms"] < p95 and share * 100 > answered - 1e-9 else bad).append(n)
-    columns = PEOPLE + tuple(title + unit for unit in (" CPU", " MiB") for title in PROGRAMS.values()) * bool(use)
-    server = known.pop("server", {"name": name})
-    changed = [f"{key}={value}" for key, value in server.pop("settings", {}).items()] + server.pop("arguments", [])
+def step_row(n, trial):
+    cells = [f"{n:,}", f"{trial['requestsPerSec']:,.1f}", f"{trial['successesPerSec']:,.1f}",
+             f"{trial['successes'] / trial['requests']:.2%}",
+             *(f"{trial[key]:,.1f}" for key in ("p50Ms", "p95Ms", "p99Ms")), f"{trial['late']:,}",
+             f"{trial['sockets']['disconnected']:,}", f"{trial['clientDelayP99Ms']:.1f}"]
+    # Nothing is known about the containers of an external server.
+    use = [trial["use"][key] for key in PROGRAMS] if "use" in trial else []
+    cells += [f"{part['cpuMs'] / trial['useMs']:.0%}" if part else "none" for part in use]
+    cells += [f"{part['memoryMiB']:,.0f}" if part else "none" for part in use]
+    return "| " + " | ".join(cells) + " |"
+
+
+def verdict(steps, p95, answered):
+    """Name the highest step within both limits."""
+    # A share of exactly 99.9% is enough, whatever its last binary digit says.
+    good = [n for n, trial in steps.items()
+            if trial["p95Ms"] < p95 and 100 * trial["successes"] / trial["requests"] > answered - 1e-9]
     limits = f"p95 below {p95:g} ms and at least {answered:g}% of the requests answered"
-    verdict = f"The highest step with {limits}: **{good[-1]:,} people**." if good else f"No step has {limits}."
-    if good and good[-1] > min(bad, default=good[-1]):
-        verdict += " A lower step missed them: " + ", ".join(f"{n:,}" for n in bad if n < good[-1]) + "."
-    if good and not bad:
-        verdict += " No higher step was measured, so it may bear more."
-    return known, "\n".join([
-        f"## {server['name'].capitalize()}", "", f"`{json.dumps(server)}`", "",
-        "Settings that differ from the server's defaults: " + (", ".join(f"`{item}`" for item in changed) or "none") + ".", "",
-        *head("People", columns=columns), *lines, "", *failures, *[""] * bool(failures), verdict])
+    if not good:
+        return f"No step has {limits}."
+    text = f"The highest step with {limits}: **{good[-1]:,} people**."
+    if missed := [f"{n:,}" for n in steps if n < good[-1] and n not in good]:
+        text += " A lower step missed them: " + ", ".join(missed) + "."
+    if good[-1] == max(steps):
+        text += " No higher step was measured, so it may bear more."
+    return text
+
+
+def people(folder, p95, answered):
+    """The surroundings of one server, and its table."""
+    reports, steps = [], {}
+    for n in sorted(int(path.stem) for path in folder.glob("*.json")):
+        report, steps[n] = read_step(folder, n)
+        reports.append({key: value for key, value in report.items() if key not in {"people", "trials"}})
+    about = reports[0]
+    assert all(report == about for report in reports), "the steps had different surroundings"
+    server = about.pop("server", {"name": folder.name})
+    changed = [f"{key}={value}" for key, value in server.pop("settings", {}).items()] + server.pop("arguments", [])
+    use = [title + unit for unit in (" CPU", " MiB") for title in PROGRAMS.values()] if "use" in steps[n] else []
+    lines = [f"## {server['name'].capitalize()}", "", f"`{json.dumps(server)}`", "",
+             "Settings that differ from the server's defaults: " + (", ".join(f"`{item}`" for item in changed) or "none") + ".",
+             "", *head("People", columns=(*PEOPLE, *use)), *(step_row(n, trial) for n, trial in steps.items()), ""]
+    failures = {n: Counter(trial["statuses"]) + Counter({"never sent": trial["unsent"]}) for n, trial in steps.items()}
+    failed = [f"* {n:,} people: " + ", ".join(f"{count:,} × {code}" for code, count in codes.items() if code != "200")
+              for n, codes in failures.items() if codes.total() > codes["200"]]
+    return about, "\n".join([*lines, *failed, *[""] * bool(failed), verdict(steps, p95, answered)])
 
 
 def pauses(folder, p95=500, answered=99.9):
     """A table for each server of a run whose people pause between two clicks."""
     folders = [folder / name for name in SERVERS] if (folder / SERVERS[0]).is_dir() else [folder]
-    abouts, pages = zip(*(people(place, place.name, p95, answered) for place in folders), strict=True)
+    abouts, pages = zip(*(people(place, p95, answered) for place in folders), strict=True)
     assert all(about == abouts[0] for about in abouts), "the servers had different surroundings"
     about = abouts[0]
     pause, warm, measured, limit = (about[key] / 1000 for key in ("pauseMs", "warmMs", "measuredMs", "timeoutMs"))
