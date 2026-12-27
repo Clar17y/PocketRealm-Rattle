@@ -37,6 +37,10 @@ socket. It misses writes that cancel within a step and activity after its observ
 ### Trials and faults
 
 @@SCRIPTS@@ [trial scripts](steps.py) run in @@RUNS@@ fresh databases.
+The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
+@@TABLES@@ public tables unchanged. It also checks that a stale site is cleared with one receipt,
+that equipped items remain accessible beyond the @@ITEMS@@ visible items and that resources and
+monster families appear in order across @@ZONES@@ wild zones.
 The @@CHECKS@@ [core checks](../../realm/online/trial/check.py) race requests for the same player.
 While one player waited for a lock, another completed @@OTHER@@ actions. The slowest took about @@SLOWEST@@ ms.
 The checks cut connections before, during and after commit and verify receipts and balances.
@@ -111,6 +115,18 @@ each of those steps. Both complete row changes must match. Replies and live even
 @@NAMES@@
 
 ### Limits outside those observations
+
+In a separate [browser test](results/website-sample.json), the unchanged website passed the same
+@@BROWSER_STEPS@@ steps and @@BALANCES@@ checks of prices, rewards and balances on both servers.
+That run used an earlier build without proofs. The release script does not run the browser.
+
+- We omit the payment route `GET /admin/premium/purchases/:playerId`. It returns @@PURCHASE@@.
+  The original returns @@LIST@@ with the list of purchases. The website does not request it.
+- Unknown addresses under `/admin` return @@UNKNOWN_ROUTE@@ for everyone. The original checks access
+  first and returned @@DENIED@@ for a signed-in player without the role.
+- After `session:revoked`, the WebSocket closes with code @@CLOSE@@. The original sent no code.
+- [Equipment slots](../../realm/online/parts/goods/CONTRACT.md) follow physical row order.
+  The original does not specify an order. Updating a slot can move it.
 
 The [guild grant and upgrade race](../../realm/online/parts/hall/CONTRACT.md) can also finish in
 the opposite order. This run requires the recorded order for `guild-admin-treasury-vs-upgrade-race`.

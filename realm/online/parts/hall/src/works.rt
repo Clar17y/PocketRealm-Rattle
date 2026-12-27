@@ -664,11 +664,7 @@ pub fn contribute_materials(
     check_and_complete_project(tx, &mut project, def, guild_id, player, &mut live)?;
 
     let updated_items = onlinebag::items(tx, &consumed.partially_consumed_ids, None)?;
-    let inv_meta = onlinebag::inventory_meta(tx, player)?;
-    let used_slots = match inv_meta.get("inventoryUsedSlots") {
-        Some(Json::Number(n)) if n.is_finite() && *n >= 0.0 => *n as u32,
-        _ => return Err(Fault::BadRow),
-    };
+    let used_slots = onlinebag::used_slots(tx, player)?;
     let mat_totals = onlinebag::material_totals(tx, player)?;
     let state_updates = onlinebag::inventory_updates(
         &consumed.fully_consumed_ids,

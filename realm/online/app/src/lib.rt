@@ -68,6 +68,9 @@ fn schema(source: &Source) -> Result<(), &'static str> {
     base.ask("EXPLAIN INSERT INTO rattle.season_board (season_id, category, place, player_id, account_id, username, score) \
         VALUES ('', '', 1, '', '', '', 0) ON CONFLICT (season_id, player_id, category) DO NOTHING", &[])
         .map_err(|_| "Check rattle.season_board. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.merge_failures (season_id, player_id, failed_at) \
+        VALUES ('', '', now()) ON CONFLICT (season_id, player_id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.merge_failures. Apply trial/receipts.sql.")?;
     base.ask("EXPLAIN INSERT INTO rattle.receipts(action) VALUES (gen_random_uuid()) \
         ON CONFLICT(action) DO NOTHING RETURNING action, made", &[]).map_err(|_| receipts)?;
     let differences = rows::check(&mut base).map_err(|_| "Cannot check the game tables.")?;
@@ -132,7 +135,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             slots.tick(board, now, production, |slot| schedule::periodic(&jobs, &publish, &bell, slot, now, seed));
         }))
     } else { None };
-    let (resume, ready) = mpsc::channel::<(Ticket, Instant, Admission, Result<u16, Failure>)>();
+    let (resume, ready) = mpsc::channel::<(Ticket, Admission, Result<u16, Failure>)>();
     let mut passwords = passwords::Pool::new(&source, &bell, hashes);
     let mut swept = Instant::now();
     let mut end: Option<Instant> = None;
@@ -155,8 +158,8 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             // A database guard resumes at the next guard on this thread. Workers never wait for workers.
             let (ticket, since, trace, route) = if let Some(item) = passwords.next() {
                 item
-            } else if let Ok((ticket, since, admission, result)) = ready.try_recv() {
-                (ticket, since, admission.trace.clone(), game.resume(admission, result, clock(), &mut door, ticket))
+            } else if let Ok((ticket, admission, result)) = ready.try_recv() {
+                (ticket, admission.since, admission.trace.clone(), game.resume(admission, result, clock(), &mut door, ticket))
             } else if let Some((ticket, request)) = requests.pop_front() {
                 if request.path == "/socket.io/" {
                     live.request(&mut door, &mut requests, clock(), ticket, request);
@@ -170,7 +173,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 };
                 let matched = game.find(&request);
                 let trace = Trace::new(id, request.method, matched.as_ref().map(|(route, _)| *route), production.then_some(since));
-                let route = game.route(&request, matched, &trace, clock(), &mut door, ticket);
+                let route = game.route(&request, matched, &trace, clock(), &mut door, ticket, since);
                 (ticket, since, trace, route)
             } else { break };
             let (route, mut failure) = match route {
@@ -215,7 +218,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 Dispatch::Lookup(lookup, admission) => {
                     let resume = resume.clone();
                     if board.put_since(since, Box::new(lookup), move |result| {
-                        let _ = resume.send((ticket, since, admission, result.map(|done| done.status)));
+                        let _ = resume.send((ticket, admission, result.map(|done| done.status)));
                         bell.ring();
                     }).is_ok() { continue; }
                     failure = Some(full());

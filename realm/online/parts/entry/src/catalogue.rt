@@ -23,9 +23,7 @@ const ITEMS: &str = "WITH ranked AS (SELECT id, template_id, owner_id, rarity, c
     WHERE (NOT in_stash AND position <= 200) OR id = ANY($2::text[]) ORDER BY created_at DESC";
 
 const RECIPES: &str = "SELECT id, result_template_id, mob_family_id, is_advanced, materials::text, \
-    json_build_object('id', id, 'skillType', skill_type, 'requiredLevel', required_level, 'isAdvanced', is_advanced, \
-    'soulbound', soulbound, 'mobFamilyId', mob_family_id, 'turnCost', turn_cost, 'materials', materials, \
-    'xpReward', xp_reward)::text FROM crafting_recipes ORDER BY required_level";
+    skill_type, required_level, soulbound, turn_cost, xp_reward FROM crafting_recipes ORDER BY required_level";
 
 type Index = BTreeMap<String, Json>;
 
@@ -62,25 +60,38 @@ pub fn crafting(tx: &mut Tx<'_>, id: &str, current: &Option<String>, templates: 
     let known = onlinebag::learned(tx, id)?;
     let mut recipes = Vec::new();
     for row in &tx.ask(RECIPES, &[])? {
-        let Json::Object(mut fields) = value(row, 5)? else { return Err(Fault::BadRow) };
         let found = row.get_bool(3).ok().flatten() == Some(false) || known.contains(&text(row, 0)?);
         let tip = if found { Json::Null } else {
             let family = row.get_text(2).map_err(|_| Fault::BadRow)?;
             Json::from(family.and_then(|f| hints.get(f)).map(String::as_str).unwrap_or("A unique drop from a large encounter site."))
         };
         let item = templates.get(&text(row, 1)?).ok_or(Fault::BadRow)?;
-        fields.push(("resultTemplate".to_string(), item.clone()));
-        fields.push(("isDiscovered".to_string(), Json::from(found)));
-        fields.push(("discoveryHint".to_string(), tip));
-        fields.push(("materialTemplates".to_string(), Json::List(materials(&value(row, 4)?, templates)?)));
-        recipes.push(Json::Object(fields));
+        let mut ingredients = value(row, 4)?;
+        if let Json::List(items) = &mut ingredients {
+            for ingredient in items {
+                if let Json::Object(fields) = ingredient {
+                    if let Some(i) = fields.iter().position(|(key, _)| key == "templateId") {
+                        let id = fields.remove(i);
+                        fields.insert(0, id);
+                    }
+                }
+            }
+        }
+        let supplies = materials(&ingredients, templates)?;
+        let number = |i| row.get_i32(i).map_err(|_| Fault::BadRow).map(|n| n.map(f64::from));
+        recipes.push(object! {
+            "id": text(row, 0)?, "skillType": text(row, 5)?, "requiredLevel": number(6)?, "resultTemplate": item.clone(),
+            "isAdvanced": row.get_bool(3).map_err(|_| Fault::BadRow)?, "isDiscovered": found, "discoveryHint": tip,
+            "soulbound": row.get_bool(7).map_err(|_| Fault::BadRow)?, "mobFamilyId": row.get_text(2).map_err(|_| Fault::BadRow)?,
+            "turnCost": number(8)?, "materials": ingredients, "materialTemplates": supplies, "xpReward": number(9)?
+        });
     }
     let rows = tx.ask("SELECT name, max_crafting_level FROM zones WHERE id = $1", &[current])?;
     let (name, level) = match rows.get(0) {
         Some(row) => (Some(text(row, 0)?), row.get_i32(1).map_err(|_| Fault::BadRow)?.map(f64::from)),
         None => (None, Some(0.0)),
     };
-    Ok(object! { "recipes": recipes, "zoneName": name, "zoneCraftingLevel": level })
+    Ok(object! { "recipes": recipes, "zoneCraftingLevel": level, "zoneName": name })
 }
 
 pub fn inventory(tx: &mut Tx<'_>, id: &str, templates: &Index) -> Work<(Json, Json)> {

@@ -24,6 +24,24 @@ fn parse_json_or(raw: Option<&str>, fallback: Json) -> Json {
     raw.and_then(|s| json::read(s.as_bytes())).unwrap_or(fallback)
 }
 
+// PostgreSQL jsonb loses the insertion order of a completed round. Keep legacy shapes intact.
+fn summaries(raw: Option<&str>) -> Json {
+    let mut result = parse_json_or(raw, Json::Null);
+    if let Json::List(rounds) = &mut result {
+        for round in rounds {
+            if !matches!(round, Json::Object(fields) if fields.len() == 6) { continue; }
+            if let (Some(n), Some(boss), Some(total), Some(hp), Some(alive), Some(dead)) = (
+                round.get("round"), round.get("bossDamage"), round.get("totalPlayerDamage"),
+                round.get("bossHpPercent"), round.get("playersAlive"), round.get("playersDead"),
+            ) {
+                *round = object! { "round": n.clone(), "bossDamage": boss.clone(), "totalPlayerDamage": total.clone(),
+                    "bossHpPercent": hp.clone(), "playersAlive": alive.clone(), "playersDead": dead.clone() };
+            }
+        }
+    }
+    result
+}
+
 pub fn encounter_to_json(e: &BossEncounter) -> Work<Json> {
     let mut fields = encounter_public_fields(e, e.killed_by.as_deref())?;
     fields.push(("rewardsByPlayer".into(), parse_json_or(e.rewards_by_player.as_deref(), Json::Null)));
@@ -33,7 +51,7 @@ pub fn encounter_to_json(e: &BossEncounter) -> Work<Json> {
 fn encounter_public_fields(e: &BossEncounter, killed_by: Option<&str>) -> Work<Vec<(String, Json)>> {
     let mut fields = encounter_header(e)?;
     fields.push(("killedBy".into(), killed_by.map(|id| Json::Text(id.into())).unwrap_or(Json::Null)));
-    fields.push(("roundSummaries".into(), parse_json_or(e.round_summaries.as_deref(), Json::Null)));
+    fields.push(("roundSummaries".into(), summaries(e.round_summaries.as_deref())));
     Ok(fields)
 }
 
@@ -240,7 +258,7 @@ pub fn active(tx: &mut Tx<'_>) -> Work<Done> {
         };
         let killer_name = resolve_username(tx, e.killed_by.as_deref())?;
         let mut fields = encounter_header(&e)?;
-        fields.push(("roundSummaries".into(), parse_json_or(e.round_summaries.as_deref(), Json::Null)));
+        fields.push(("roundSummaries".into(), summaries(e.round_summaries.as_deref())));
         fields.push(("killedBy".into(), Json::Null));
         fields.push(("mobName".to_string(), Json::Text(mob_name)));
         fields.push(("mobLevel".to_string(), Json::Number(f64::from(mob_level))));

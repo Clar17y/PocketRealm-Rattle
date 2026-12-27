@@ -212,17 +212,17 @@ impl Hub {
         }
     }
 
-    /// Refresh the friends list immediately, independently of the delayed chat counts.
-    pub fn take_online(&mut self) -> Option<Vec<String>> {
+    /// Signed-in sockets and distinct players, independent of the delayed chat counts.
+    pub fn take_online(&mut self) -> Option<(usize, Vec<String>)> {
         if !self.ctx.online_changed { return None; }
         self.ctx.online_changed = false;
         Some(self.listeners(None))
     }
 
     /// Only zone and guild deliveries need the application to check membership.
-    pub fn players(&self, room: &str) -> Vec<String> { self.listeners(Some(room)) }
+    pub fn players(&self, room: &str) -> Vec<String> { self.listeners(Some(room)).1 }
 
-    fn listeners(&self, room: Option<&str>) -> Vec<String> {
+    fn listeners(&self, room: Option<&str>) -> (usize, Vec<String>) {
         let mut players = Vec::new();
         for session in &self.sessions {
             let player = match room {
@@ -231,9 +231,10 @@ impl Hub {
             };
             if let Some(id) = player { players.push(id.to_string()); }
         }
+        let count = players.len();
         players.sort_unstable();
         players.dedup();
-        players
+        (count, players)
     }
 
     fn publish(&mut self, room: &str, name: String, value: Json, members: &Members) {

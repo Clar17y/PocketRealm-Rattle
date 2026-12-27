@@ -62,7 +62,7 @@ Battle reports the round and actual healing for each consumed potion. Goods dedu
 template ID. The shared activity log rounds fractional values, including forge rolls, to 16 significant
 digits. The response retains full precision.
 
-The equipment list follows physical slot row order, including slots moved by an update. This emulates
+The GET /player/equipment list follows physical slot row order, including slots moved by an update. This emulates
 the original scan on the replay database. Physical position is not a permanent ordering key.
 Inventory updates read item rows before fetching templates so a template join cannot reverse the list.
 Item template searches treat percent and underscore literally, even when a pattern could match more names.

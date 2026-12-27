@@ -10,8 +10,8 @@ pub(super) fn skills(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
         let s = player_skills::PlayerSkill::read(row)?;
         let stale = progression::compute_reset(0, growth::age(tx.now, s.last_xp_reset_at)) != 0;
         let value = object! { "id": s.id, "skillType": s.skill_type, "level": s.level as f64,
-            "xp": s.xp as f64, "lastXpResetAt": date(s.last_xp_reset_at)?,
-            "dailyXpGained": if stale { 0.0 } else { s.daily_xp_gained as f64 } };
+            "xp": s.xp as f64, "dailyXpGained": if stale { 0.0 } else { s.daily_xp_gained as f64 },
+            "lastXpResetAt": date(s.last_xp_reset_at)? };
         skills.push(value);
     }
     Ok(Json::List(skills))
