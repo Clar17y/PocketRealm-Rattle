@@ -62,17 +62,17 @@ def weekly(program):
 
 
 def failed_round(program):
-    rounds.before_step("conquest", "clear-room-1")
-    sql("UPDATE guild_expeditions SET theme_id='unrecognized',next_round_at=TIMESTAMP '2001-01-01'")
+    (bad, _), (good, _) = rounds.batch(False, 2)[:2]
+    sql(f"UPDATE guild_expeditions SET theme_id='unrecognized' WHERE id='{bad}'")
     with tempfile.TemporaryFile("w+") as log:
         with server(program, log=log, ONLINE_TRIAL=0):
-            time.sleep(1.2)
+            soon(f"SELECT round_number FROM guild_expeditions WHERE id='{good}'", [["1"]])
+            time.sleep(1.2)  # At least one more scan, within the five-second retry delay.
         log.seek(0)
-        lines = [line for line in log if " background expedition 500 " in line]
-    assert lines and all(line.endswith(" 500 NO_THEMES - -\n") for line in lines), lines
-    assert len(set(lines)) == len(lines), lines
-    assert sql("SELECT round_number FROM guild_expeditions") == [["0"]]
-    print("ok failed expedition logged without advancing the room", flush=True)
+        lines = [line.strip() for line in log if line.startswith("background run/")]
+    assert lines == [f"background run/{bad} 500 retry=5s"], lines
+    assert sql(f"SELECT round_number FROM guild_expeditions WHERE id='{bad}'") == [["0"]]
+    print("ok one logged expedition failure, healthy peer advanced independently", flush=True)
 
 
 if __name__ == "__main__":
