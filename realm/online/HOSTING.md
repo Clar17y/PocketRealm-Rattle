@@ -72,7 +72,7 @@ stops starting new transfers. Repeat the request if characters remain.
 | `ALLOW_INSECURE_DATABASE` | 0 | 1 permits plaintext. Use only on a private network with `sslmode=disable` |
 | `JWT_SECRET` | required | Generate once with `openssl rand -hex 32`. Minimum 32 characters |
 | `NODE_ENV` | required | `production` |
-| `CORS_ORIGINS` | required, falls back to `CORS_ORIGIN` | `https://play.example.org` or comma-separated origins without paths |
+| `CORS_ORIGINS` | required, falls back to `CORS_ORIGIN` | `https://play.example.org` or comma-separated origins, each as the browser sends it: small letters, no path, no `:443` |
 | `TRUST_PROXY` | required | 1 confirms the isolation below |
 | `HOST` | 127.0.0.1 | `0.0.0.0` on Render or inside a protected container |
 | `PORT` | 4000 | 10000 or the port Render supplies |
@@ -82,7 +82,7 @@ stops starting new transfers. Repeat the request if characters remain.
 | `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | 15 / 30 | 10 minutes / 7 days |
 | `RESEND_API_KEY` | unset, no mail | Set the sending key as a runtime secret to enable Resend |
 | `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain |
-| `APP_URL` | `http://localhost:3002` | `https://play.example.org` for links, no trailing slash |
+| `APP_URL` | required for mail and `./online link` | `https://play.example.org`, the website's origin without a slash at the end |
 | `RESEND_URL` | `https://api.resend.com/emails` | Keep this endpoint. It receives the key |
 | `SSL_CERT_FILE` | `/etc/ssl/certs/ca-certificates.crt` | `/run/mail-ca.pem` for mail only |
 

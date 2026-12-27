@@ -7,7 +7,7 @@ The comparison program confines configured delivery to a closed loopback port.
 | Setting | Default |
 | --- | --- |
 | EMAIL_FROM | noreply@pocketrealm.gg |
-| APP_URL | http://localhost:3002 |
+| APP_URL | http://localhost:3002, but a hosted server needs a value |
 | RESEND_URL | https://api.resend.com/emails |
 | SSL_CERT_FILE | /etc/ssl/certs/ca-certificates.crt |
 

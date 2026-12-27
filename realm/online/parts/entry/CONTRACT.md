@@ -84,7 +84,7 @@ POST /auth/resend-verification and POST /auth/forgot-password return 503 EMAIL_N
 The answer cannot reveal whether an address exists or is verified.
 
 On the host, run `online link verify NAME` or `online link reset NAME` with the same DATABASE_URL,
-database TLS settings and APP_URL as the server. These commands need the private receipt table
-installed at server startup. A successful command prints the link once. Treat it as a secret.
+database TLS settings and APP_URL as the server. Without a valid APP_URL they change nothing. These
+commands need the private receipt table installed at server startup. A successful command prints the link once. Treat it as a secret.
 Reset confirms the address in that transaction without granting a trial. A missing player, a bot,
 a name shared by different accounts or a database failure gives one diagnostic and exit status 1.

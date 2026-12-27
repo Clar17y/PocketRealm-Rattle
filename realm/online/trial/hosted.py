@@ -88,6 +88,35 @@ def settings():
     print("rejected unsafe settings without disclosing their values")
 
 
+def origins():
+    """The door compares whole texts, so a form that no browser sends would shut out everybody."""
+    for browser, written in [
+        ("https://game.invalid", "https://Game.invalid"), ("https://game.invalid", "HTTPS://game.invalid"),
+        ("https://game.invalid", "https://game.invalid:443"), ("http://localhost", "http://localhost:80"),
+        ("https://game.invalid:8443", "https://game.invalid:08443"),
+    ]:
+        assert f" {browser}\n" in refused("CORS_ORIGINS", CORS_ORIGINS="https://other.invalid, " + written), written
+    refused("CORS_ORIGINS", CORS_ORIGINS="http://game.invalid")
+    allowed = ("https://game.invalid:8443", "http://localhost:3002")
+    with hosted(CORS_ORIGINS=", ".join(allowed)) as app:
+        for origin in allowed:
+            assert app.ask("GET", "/health/live", headers={"Origin": origin})[0] == 200
+    print("origins only as browsers send them, public HTTP refused, a local website and another port allowed")
+
+
+def letters():
+    """Every letter leads to APP_URL. The certificate file belongs to nobody, so no letter could leave."""
+    mail = dict(RESEND_API_KEY="private-marker", SSL_CERT_FILE="/tmp/stranger.crt")
+    for address in (None, "", "https://game.invalid/", "https://game.invalid/play", " https://game.invalid",
+                    "http://game.invalid", "https://Game.invalid"):
+        assert "slash" in refused("APP_URL", **mail, APP_URL=address), address
+    for sender in ("", " "):
+        refused("EMAIL_FROM", **mail, APP_URL="https://game.invalid", EMAIL_FROM=sender)
+    with hosted(**mail, APP_URL="https://game.invalid"), hosted(APP_URL="https://game.invalid/"):
+        pass
+    print("a key for letters needs the address of the website and a sender")
+
+
 def command(mode, **env):
     return subprocess.run([PROGRAM, mode], capture_output=True, text=True, timeout=40, env=env)
 
@@ -132,13 +161,6 @@ def preflight():
         assert unsafe.returncode == 2 and "DATABASE_URL" in unsafe.stderr
     finally:
         sql("ALTER SCHEMA original_trial RENAME TO rattle;")
-
-
-def local_site():
-    with hosted(CORS_ORIGINS="http://localhost:3002,http://127.0.0.1:3002") as app:
-        assert app.ask("GET", "/health/live", headers={"Origin": "http://localhost:3002"})[0] == 200
-    refused("CORS_ORIGINS", CORS_ORIGINS="http://game.invalid")
-    print("local website allowed, public HTTP origin refused")
 
 
 def health():
@@ -446,6 +468,6 @@ def memory():
 
 
 if __name__ == "__main__":
-    for case in (settings, health, tls, memory, outage, batches, prebuilt, unbuilt, beside, lifecycle, local_site, preflight):
+    for case in (settings, origins, letters, health, tls, memory, outage, batches, prebuilt, unbuilt, beside, lifecycle, preflight):
         if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
             case()

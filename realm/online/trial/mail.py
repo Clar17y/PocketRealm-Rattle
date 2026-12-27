@@ -237,19 +237,30 @@ def link_row(raw, kind, account):
     SECRETS.append(raw)
 
 
+def link(kind, name, **changes):
+    env = dict(os.environ, DATABASE_URL=DATABASE, ALLOW_INSECURE_DATABASE='1', APP_URL=APP) | changes
+    return subprocess.run([PROGRAM, 'link', kind, name], env=env, capture_output=True, text=True, timeout=22)
+
+
 def manual():
-    env = dict(os.environ, DATABASE_URL=DATABASE, ALLOW_INSECURE_DATABASE='1', APP_URL=APP)
     sql("UPDATE players SET is_bot = true WHERE username = 'Trial9'")
+    state = """SELECT email_verified FROM accounts WHERE id = 'account-8';
+               SELECT account_id FROM email_verification_tokens; SELECT account_id FROM password_reset_tokens"""
+    # A link needs the website that it leads to.
+    websites = [('Trial8', 'APP_URL', {'APP_URL': address}) for address in ('', APP + '/', 'http://play.example.invalid')]
     for kind, page in (('verify', 'verify-email'), ('reset', 'reset-password')):
-        for name, settings in [('Trial9', env), ('Nobody', env), ('Trial1', {})]:
-            bad = subprocess.run([PROGRAM, 'link', kind, name], env=settings, capture_output=True, timeout=22)
-            assert bad.returncode == 1 and not bad.stdout and len(bad.stderr.splitlines()) == 1
-        result = subprocess.run([PROGRAM, 'link', kind, 'Trial8'], env=env, capture_output=True, text=True, timeout=22)
+        before = sql(state)
+        for name, reason, changes in [('Trial9', 'bot', {}), ('Nobody', 'name', {}),
+                                      ('Trial1', 'DATABASE_URL', {'DATABASE_URL': ''}), *websites]:
+            bad = link(kind, name, **changes)
+            assert bad.returncode == 1 and not bad.stdout and reason in bad.stderr and len(bad.stderr.splitlines()) == 1, reason
+        assert sql(state) == before
+        result = link(kind, 'Trial8')
         prefix = APP + '/' + page + '?token='
         assert result.returncode == 0 and result.stdout.startswith(prefix) and not result.stderr
         link_row(result.stdout[len(prefix):].removesuffix('\n'), kind, 'account-8')
     assert sql("SELECT email_verified FROM accounts WHERE id='account-8'") == [['t']]
-    print('manual: both links, expiry, confirmation, missing player, bot and database', flush=True)
+    print('manual: both links, expiry, confirmation, missing player, bot, database and website', flush=True)
 
 
 def letter(data, email, name, kind):
