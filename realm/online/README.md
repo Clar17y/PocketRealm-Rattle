@@ -5,7 +5,7 @@ The latter changes the bank and inserts the audit row together. Both use the sam
 
 1. Add a library and tests in `parts/NAME`. Give it a `route` function with the signature in `hero`.
    Register its library in `app/BUILD.bazel` and both `handles(&Route) -> bool` and `route` in
-   `app/src/entry.rt`. Replace the temporary family selector for a part when it exports `handles`.
+   `app/src/entry.rt`. Use the same selector in dispatch and in the test.
    Match the method and route pattern. The app test counts owners for all 238 table entries.
    A unique owner can still have unfinished handlers. Check the responses in replay.
 2. Entry has already found the pattern, checked the token and guards in order, and called `api::routes::check`.
@@ -32,6 +32,6 @@ separately. A password request goes to the preparation queue first and returns t
 as every other write. Socket actions also use the board. Send a committed event to a room, an
 individual socket or a session revocation target through `Done.live`.
 
-Apply the original migrations and [private receipts, counters and cooldowns](trial/receipts.sql) before starting the server.
+Apply the original migrations and [private receipts, counters, cooldowns and room fights](trial/receipts.sql) before starting the server.
 The comparison program accepts only the disposable database. The prototype spend endpoint requires that
 database and `ONLINE_TRIAL=1`. It exists for the contention and recovery trials.

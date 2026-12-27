@@ -72,11 +72,16 @@ def shop(program):
     print("  shop passed simultaneous purchases and lost COMMIT before and after")
 
 
-def expedition(program):
+def expedition_fixture():
     with gzip.open(rows.RECORDINGS / "conquest.json.gz") as stream:
         setup = json.load(stream)["steps"][0]["setup"]
     rows.load(rows.tables(), setup)
     actors = sql("SELECT p.id,p.account_id FROM players p JOIN guild_members m ON m.player_id=p.id ORDER BY m.role")
+    return actors
+
+
+def expedition(program):
+    actors = expedition_fixture()
     a, b = (actor[0] for actor in actors)
     for who in (a, b):
         put(who, 1000)
@@ -116,7 +121,76 @@ def expedition(program):
     print("  one launch across lost COMMIT, two paid signups, two refusals and two cooldowns")
 
 
-TESTS = {"events": events, "shop": shop, "expedition": expedition}
+def admin(program):
+    actors = expedition_fixture()
+    leader, account = actors[0]
+    sql(f"UPDATE accounts SET role='admin' WHERE id='{account}';")
+    proxy = Proxy()
+    with server(program, proxy.url, WORKERS=4) as s:
+        s.tokens[leader] = token(leader, accountId=account, role="admin")
+
+        def post(path, args=None, expected=200):
+            status, body, _ = s.ask("POST", "/api/v1/" + path, leader, args or {})
+            assert status == expected, (path, status, body)
+            return body
+
+        fill = "admin/expedition/fill"
+        assert post(fill, expected=404)["error"]["code"] == "NO_EXPEDITION"
+        post("expedition/launch", {"tier": 1}, 201)
+        before = receipts()
+        proxy.plan = "after"
+        result = post(fill)
+        assert result["botsCreated"] == 5 and result["totalParticipants"] == 5 and proxy.plan is None
+        assert receipts() == before + 1
+        assert post(fill)["botsCreated"] == 0
+        assert sql("""SELECT count(DISTINCT m.player_id),count(s.player_id)
+            FROM guild_expedition_members m JOIN players p ON p.id=m.player_id
+            JOIN player_skills s ON s.player_id=m.player_id WHERE p.is_bot AND s.level=10;""") == [["5", "75"]]
+        assert sql("""SELECT count(*) FROM combat_template_slots s JOIN combat_templates t ON t.id=s.template_id
+            JOIN guild_expedition_members m ON t.player_id=m.player_id WHERE t.is_active;""") == [["25"]]
+        assert post("admin/expedition/reset-cooldowns")["expeditionsReset"] == 0
+    print("  admin created five bots once across lost COMMIT, 75 skills and 25 slots")
+
+
+def round_view(program):
+    rows.load(rows.tables())
+    actors = sql("SELECT id,account_id FROM players WHERE NOT is_bot ORDER BY id LIMIT 3")
+    (admin_id, account), (fighter, _), (visitor, _) = actors
+    sql(f"UPDATE accounts SET role='admin' WHERE id='{account}';")
+    mob = sql("SELECT id FROM mob_templates WHERE boss_base_hp IS NOT NULL LIMIT 1;")[0][0]
+    zone = sql("SELECT id FROM zones WHERE zone_type='wild' LIMIT 1;")[0][0]
+    proxy = Proxy()
+    with server(program, proxy.url, WORKERS=4) as s:
+        for who, owner in actors:
+            s.tokens[who] = token(who, accountId=owner, role="admin" if who == admin_id else "player")
+        status, body, _ = s.ask("POST", "/api/v1/admin/boss/spawn", admin_id, {"mobTemplateId": mob, "zoneId": zone})
+        assert status == 200, (status, body)
+        encounter = body["encounter"]["id"]
+        path = "/api/v1/boss/" + encounter + "/round/1"
+        assert s.ask("GET", path, visitor)[0] == 404
+        sql(f"""INSERT INTO boss_participants(id, encounter_id, player_id, round_number, turns_committed,
+                total_damage, auto_sign_up, current_hp, threat)
+            VALUES(gen_random_uuid()::text,'{encounter}','{fighter}',1,200,12,true,91,23),
+                (gen_random_uuid()::text,'{encounter}','{admin_id}',1,200,17,true,87,37);""")
+        for who in (fighter, visitor):
+            status, body, _ = s.ask("GET", path, who)
+            assert status == 200 and body["round"] == 1, (status, body)
+            first, second = body["participants"]
+            assert [first["totalDamage"], second["totalDamage"]] == [17, 12]
+            assert "encounterId" not in first and "roundNumber" not in first
+            if who == fighter:
+                assert first["playerId"] == admin_id and second["playerId"] == fighter
+                assert first["currentHp"] == 87 and second["autoSignUp"]
+            else:
+                for index, row in enumerate((first, second), 1):
+                    assert row["id"] == row["playerId"] == f"participant-{index}"
+                    assert not row["autoSignUp"]
+                    assert all(row[k] == 0 for k in ("turnsCommitted", "currentHp", "currentStamina",
+                                                     "currentMana", "threat", "templateRound"))
+    print("  empty, private and public boss round views passed")
+
+
+TESTS = {"events": events, "shop": shop, "expedition": expedition, "admin": admin, "round": round_view}
 
 
 def main():

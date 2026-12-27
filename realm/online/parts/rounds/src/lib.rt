@@ -3,6 +3,7 @@
 //! World events, world bosses and guild expeditions.
 
 mod admin;
+mod rules;
 mod boss;
 mod events;
 mod shop;
@@ -31,6 +32,7 @@ enum Action {
     AdminBossSpawn(String, String),
     Fill,
     Reset,
+    BossRound(String, f64),
     BossHistory(u32, u32),
     Cooldowns,
     History(u32, u32),
@@ -43,6 +45,43 @@ struct Rounds {
     request: String,
     seed: u32,
     action: Action,
+}
+
+/// Address ownership is independent of request validation and authentication.
+pub fn handles(route: &Route) -> bool {
+    matches!((route.method, route.path),
+        (Method::Post, "/api/v1/admin/boss/spawn") |
+        (Method::Post, "/api/v1/admin/events/:id/cancel") |
+        (Method::Get, "/api/v1/admin/events/active") |
+        (Method::Post, "/api/v1/admin/events/spawn") |
+        (Method::Get, "/api/v1/admin/events/templates") |
+        (Method::Post, "/api/v1/admin/expedition/fill") |
+        (Method::Post, "/api/v1/admin/expedition/reset-cooldowns") |
+        (Method::Get, "/api/v1/admin/scheduler-status") |
+        (Method::Get, "/api/v1/boss/:id") |
+        (Method::Get, "/api/v1/boss/:id/round/:num") |
+        (Method::Post, "/api/v1/boss/:id/signup") |
+        (Method::Get, "/api/v1/boss/active") |
+        (Method::Get, "/api/v1/boss/history") |
+        (Method::Get, "/api/v1/events") |
+        (Method::Get, "/api/v1/events/:id") |
+        (Method::Get, "/api/v1/events/zone/:zoneId") |
+        (Method::Get, "/api/v1/expedition/:id") |
+        (Method::Post, "/api/v1/expedition/:id/abandon") |
+        (Method::Post, "/api/v1/expedition/:id/auto-resolve") |
+        (Method::Post, "/api/v1/expedition/:id/force-round") |
+        (Method::Post, "/api/v1/expedition/:id/force-start") |
+        (Method::Patch, "/api/v1/expedition/:id/heal-target") |
+        (Method::Post, "/api/v1/expedition/:id/recover") |
+        (Method::Post, "/api/v1/expedition/:id/signup") |
+        (Method::Patch, "/api/v1/expedition/:id/target") |
+        (Method::Get, "/api/v1/expedition/active") |
+        (Method::Get, "/api/v1/expedition/cooldowns") |
+        (Method::Get, "/api/v1/expedition/history") |
+        (Method::Post, "/api/v1/expedition/launch") |
+        (Method::Get, "/api/v1/expedition/shop") |
+        (Method::Post, "/api/v1/expedition/shop/purchase")
+    )
 }
 
 /// The action behind a checked request, or None if the address belongs to another part.
@@ -80,6 +119,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
             Action::AdminBossSpawn(mob_template_id.clone(), zone_id.clone()),
         (Method::Post, "/api/v1/admin/expedition/reset-cooldowns", Input::Empty) => Action::Reset,
         (Method::Post, "/api/v1/admin/expedition/fill", Input::Empty) => Action::Fill,
+        (Method::Get, "/api/v1/boss/:id/round/:num", Input::BossRound { id, num }) => Action::BossRound(id.clone(), *num),
         (Method::Get, "/api/v1/boss/history", Input::Pagination { page, page_size }) => Action::BossHistory(*page as u32, *page_size as u32),
         _ => return Ok(None),
     };
@@ -113,7 +153,8 @@ impl Act for Rounds {
         match self.action {
             Action::EventsByZone(_) | Action::EventDetail(_) | Action::AdminEventTemplates
             | Action::AdminEventsActive => Mode::Snapshot,
-            Action::AdminSchedulerStatus | Action::Shop(None) | Action::Cooldowns | Action::History(..) | Action::BossHistory(..) => Mode::Snapshot,
+            Action::AdminSchedulerStatus | Action::Shop(None) | Action::Cooldowns | Action::History(..) | Action::BossHistory(..)
+            | Action::BossRound(..) => Mode::Snapshot,
             _ => Mode::Write,
         }
     }
@@ -170,6 +211,7 @@ impl Act for Rounds {
             Action::AdminBossSpawn(mob, zone) => admin::spawn_boss(tx, &self.player, mob, zone),
             Action::Fill => admin::fill_expedition(tx, &self.player, &self.request),
             Action::Reset => admin::reset_expedition_cooldowns(tx, &self.player, &self.request),
+            Action::BossRound(id, num) => boss::round_detail(tx, id, *num, &self.player, &self.request),
             Action::BossHistory(page, size) => boss::history(tx, &self.player, *page, *size),
             Action::Cooldowns => self.cooldowns(tx),
             Action::History(page, size) => self.history(tx, *page, *size),
@@ -177,5 +219,21 @@ impl Act for Rounds {
             Action::Command(id, cmd) => self.command(tx, id, cmd),
             Action::Shop(buy) => shop::visit(tx, &self.player, buy.as_deref(), &self.request),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shared_combat_pools() {
+        use super::rules::pools;
+        assert_eq!(pools(20, 20, 20, 0), (139, 110));
+        assert_eq!(pools(u32::MAX, 101, 110, 161), pools(100, 100, 100, 160));
+    }
+
+    #[test]
+    fn owns_rounds_addresses() {
+        let owned = api::routes::ROUTES.iter().filter(|route| super::handles(route)).count();
+        assert_eq!(owned, 31);
     }
 }

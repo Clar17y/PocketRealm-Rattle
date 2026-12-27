@@ -1,6 +1,7 @@
 """Exercise the real office routes and receipts against the disposable trial database."""
 
 from concurrent.futures import ThreadPoolExecutor
+import subprocess
 import sys
 import time
 
@@ -53,8 +54,17 @@ def wagers(s, other, pool):
     status, body, _ = s.ask("POST", WHEEL + "bet", player(3), {"betType": "straight", "betValue": "0", "amount": 10})
     assert status == 200, body
     sql("UPDATE roulette_rounds SET started_at=now() AT TIME ZONE 'UTC' - interval '61 seconds'")
-    time.sleep(2)
-    clock = sql("SELECT result IS NOT NULL FROM roulette_rounds") == [["t"]]
+    subprocess.run(["./bin/office_clock", str(time.time_ns() // 1_000_000)], check=True, timeout=30)
+    assert sql("SELECT result IS NOT NULL FROM roulette_rounds") == [["t"]]
+    assert sql("""SELECT action,request_count,success_count,client_error_count,server_error_count,avg_ms,min_ms,max_ms,p95_ms
+                  FROM api_latency_snapshots ORDER BY action""") == [
+        ["combat.site", "1", "1", "0", "0", "44", "44", "44", "44"],
+        ["combat.start", "4", "2", "1", "1", "40", "10", "100", "100"]]
+    status, report, _ = s.ask("GET", "/api/v1/admin/analytics/latency?period=24h&action=combat.start", ADMIN)
+    assert status == 200 and len(report["actions"]) == len(report["series"]) == 1, report
+    for point in (report["actions"][0], report["series"][0]):
+        assert point["requestCount"] == 4 and point["avgMs"] == 40 and point["errorRate"] == 0.5, point
+        assert point["p50Ms"] == 25 and point["p95Ms"] == 100, point
 
     def settle(i):
         status, body, _ = (s, other)[i % 2].ask("GET", WHEEL + "round", player(1 + i % 3))
@@ -71,7 +81,7 @@ def wagers(s, other, pool):
     expected = [[10000 - count * 10 + paid, count, count * 10, paid] for count, paid in zip((12, 6, 1), totals)]
     assert [list(map(int, row)) for row in actual] == expected, (actual, expected)
     print("19 bets paid once across three accounts, one excess bet refused, eight readers agree",
-          "clock settled" if clock else "HTTP settled, clock hook absent")
+          "two clock submissions, one result event, five samples in two competing flushes")
 
 
 def season(s, proxy):
@@ -120,6 +130,34 @@ def season(s, proxy):
     print("bootstrap cut before COMMIT, rewards twice, merge cut after COMMIT, one transfer and archive")
 
 
+def partial_merge(s, other, pool):
+    sql("""
+        INSERT INTO seasons (id,name,status,starts_at,ends_at) VALUES ('mixed','Mixed','ended',now()-interval '1 day',now());
+        INSERT INTO players (id,account_id,season_id,username,gold) VALUES
+            ('fighter','account-5','mixed','Fighter',350),
+            ('bettor','account-6','mixed','Bettor',400),
+            ('free','account-7','mixed','Free',500);
+        INSERT INTO pvp_matches (id,attacker_id,defender_id,attacker_rating,defender_rating,attacker_rating_change,
+            defender_rating_change,combat_log,attacker_style,defender_style,turns_spent)
+            SELECT 'arena','fighter',id,1000,1000,0,0,'[]','melee','melee',500 FROM players WHERE account_id='account-97';
+        INSERT INTO roulette_bets (id,round_id,player_id,bet_type,bet_value,amount,payout)
+            SELECT 'wager',id,'bettor','red','red',50,0 FROM roulette_rounds;
+        INSERT INTO items (id,owner_id,template_id) VALUES ('held','bettor','gift'),('moved','free','gift');
+    """)
+    results = list(pool.map(lambda app: post(app, SEASONS + "/mixed/merge"), (s, other)))
+    assert sorted(result["merged"] for result in results) == [0, 1], results
+    for result in results:
+        errors = result["errors"]
+        assert len(errors) == 2 and any("pvp_matches_attacker_id_fkey" in e for e in errors), errors
+        assert any("roulette_bets_player_id_fkey" in e for e in errors), errors
+    assert sql("SELECT status FROM seasons WHERE id='mixed'") == [["ended"]]
+    assert sql("SELECT id,gold FROM players WHERE season_id='mixed' ORDER BY id") == [["bettor", "400"], ["fighter", "350"]]
+    assert sql("SELECT account_id FROM season_archives WHERE season_id='mixed'") == [["account-7"]]
+    assert sql("SELECT gold FROM players WHERE season_id IS NULL AND account_id='account-7'") == [["500"]]
+    assert sql("SELECT id,owner_id FROM items WHERE id IN ('held','moved') ORDER BY id") == [["held", "bettor"], ["moved", player(7)]]
+    print("two concurrent merges, two blocked histories preserved, one character transferred once")
+
+
 def main(program):
     seed()
     proxy = Proxy()
@@ -128,6 +166,7 @@ def main(program):
         client(other)
         wagers(s, other, pool)
         season(s, proxy)
+        partial_merge(s, other, pool)
 
 
 if __name__ == "__main__":
