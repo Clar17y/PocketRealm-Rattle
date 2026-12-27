@@ -174,8 +174,26 @@ pub fn try_spawn_boss(tx: &mut Tx<'_>, zone_id: &str, zone_name: &str, live: &mu
     Ok(true)
 }
 
+// The caller holds SPAWN_SLOT for writes. The clocks commit with the event.
+const SCHEDULER: &str = "events:scheduler";
+const BOSS: &str = "events:boss";
+
+fn ready(tx: &mut Tx<'_>, subject: &str) -> Work<bool> {
+    let now = time_ms(tx.now)?;
+    Ok(tx.ask("SELECT 1 FROM rattle.cooldowns WHERE subject=$1::text AND until_ms>$2::bigint",
+        &[&subject, &now])?.is_empty())
+}
+
+fn postpone(tx: &mut Tx<'_>, subject: &str, delay: u64) -> Work<()> {
+    let until = time_ms(tx.now.saturating_add(delay))?;
+    tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms) VALUES($1::text,$2::bigint)
+        ON CONFLICT(subject) DO UPDATE SET until_ms=excluded.until_ms", &[&subject, &until])?;
+    Ok(())
+}
+
 /// eventSchedulerService.ts:269
 pub fn check_and_spawn_boss(tx: &mut Tx<'_>, live: &mut Vec<Live>) -> Work<bool> {
+    if !ready(tx, BOSS)? { return Ok(false); }
     let active_rows = tx.ask(
         "SELECT count(*) FROM boss_encounters WHERE status IN ('waiting', 'in_progress')",
         &[],
@@ -194,6 +212,8 @@ pub fn check_and_spawn_boss(tx: &mut Tx<'_>, live: &mut Vec<Live>) -> Work<bool>
 
     let zones = wild_zones(tx)?;
     let Some((zone_id, zone_name)) = pick_random(tx, &zones)? else { return Ok(false) };
+    // A zone without a boss still consumes the attempt.
+    postpone(tx, BOSS, BOSS_SPAWN_INTERVAL_MS)?;
     try_spawn_boss(tx, zone_id, zone_name, live)
 }
 
@@ -335,6 +355,8 @@ where
 {
     expire_stale(tx, live)?;
     resolve_due_bosses(tx, live)?;
+    if !ready(tx, SCHEDULER)? { return Ok(()); }
+    postpone(tx, SCHEDULER, 60_000)?;
     check_and_spawn_boss(tx, live)?;
 
     let cutoff = time_ms(tx.now.saturating_sub(EVENT_RESPAWN_DELAY_MS))?;
