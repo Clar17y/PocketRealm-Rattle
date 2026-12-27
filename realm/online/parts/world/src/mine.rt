@@ -48,6 +48,12 @@ impl World {
             let items = onlinebag::items(tx, &list, None)?;
             if !items.is_empty() { put(&mut data, key, Json::List(items)); }
         }
+        // Gathering puts item changes first and progression before resources.
+        if let Json::Object(fields) = &mut data {
+            fields.sort_by_key(|(key, _)| match key.as_str() {
+                "inventoryAdded" | "inventoryUpdated" => 0, "skills" => 1, "characterProgression" => 2, _ => 3,
+            });
+        }
         Ok(data)
     }
 
@@ -149,11 +155,13 @@ impl World {
         let results = object! { "actions": actions, "baseYield": base, "yieldMultiplier": scale, "totalMultiplier": total,
             "championMultiplier": champion, "totalYield": plan.quantity, "capacityLimited": limited,
             "itemTemplateId": resource, "itemId": stack.item_id };
-        let mut body = object! { "logId": log.id, "turns": spend, "node": view, "results": results, "xp": xp,
-            "yieldBreakdown": breakdown, "tax": onlinetax::info(&tax)?, "stateUpdates": updates };
+        let mut body = object! { "logId": log.id, "turns": spend, "node": view, "results": results, "xp": xp };
         if let Some((_, data)) = crit { put(&mut body, "gemCrit", data); }
         if !badges.is_empty() { put(&mut body, "activeEvents", Json::List(badges)); }
+        put(&mut body, "yieldBreakdown", breakdown);
+        put(&mut body, "tax", onlinetax::info(&tax)?);
         if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
+        put(&mut body, "stateUpdates", updates);
         dues.tax = Some(tax);
         dues.contracts.push(("gather_actions", actions));
         Ok(Done { live, ..json(200, &body) })
