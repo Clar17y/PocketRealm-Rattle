@@ -55,8 +55,8 @@ bonuses, then sets a 60 second cooldown. It never pays turns, grants XP or persi
 
 ## Integration and limits
 
-The waiting time after a practice fight is a row in `rattle.cooldowns`, which the application installs. The first room
-installs `rattle.room_fights` under a transaction lock. The public schema stays unchanged.
+The waiting time after a practice fight is a row in `rattle.cooldowns`, which the application installs. The application also
+checks `rattle.room_fights` at startup. The public schema stays unchanged.
 Room play accepts the catalog of siteplay, at most five living enemies at entry. Gear, effects
 and consumables must be representable by the kernel. A custom mob absent from the roster cannot
 be played. Room logs for special actions and effects still need comparison beyond the recorded
