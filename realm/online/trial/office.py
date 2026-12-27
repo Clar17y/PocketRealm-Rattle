@@ -414,6 +414,10 @@ def capped(s):
 
 
 def main(program):
+    # The replay resets all public tables with TRUNCATE after clearing the private rows.
+    assert not sql("""SELECT conname FROM pg_constraint c JOIN pg_class target ON target.oid=c.confrelid
+                      WHERE c.connamespace='rattle'::regnamespace AND target.relnamespace='public'::regnamespace"""), \
+        "private foreign key prevents the public table reset"
     seed()
     proxy = Proxy()
     with server(program, proxy.url, WORKERS=4) as s, server(program, WORKERS=4) as other, ThreadPoolExecutor(20) as pool:

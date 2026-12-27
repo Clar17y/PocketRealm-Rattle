@@ -41,7 +41,7 @@ CREATE TABLE rattle.roulette_phase (
 
 -- End-time ranks outlive the seasonal characters. Never cascade a player deletion here.
 CREATE TABLE rattle.season_board (
-    season_id text NOT NULL REFERENCES seasons(id) ON DELETE CASCADE,
+    season_id text NOT NULL,
     category text NOT NULL,
     place bigint NOT NULL,
     player_id text NOT NULL,

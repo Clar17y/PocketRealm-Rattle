@@ -5,6 +5,10 @@ the database role check, the season guard and field validation. These actions us
 the transaction clock and the request's random stream. Administrative changes include an audit entry.
 Character creation, switching and the account archive page belong to entry.
 
+Install the private tables in `trial/receipts.sql` before startup. In the disposable comparison
+database with the reference clock, office supplies missing board and phase tables for older
+comparison hosts. No public table depends on this setup.
+
 ## The wheel
 
 An advisory slot protects creation, wagers and turnover across processes. Only bets share a board
@@ -99,8 +103,10 @@ connection counts, event loop lag and memory until the host supplies those measu
   and achievements together. The original can interleave both bet events before either achievement.
   Lists preserve the database's physical bet order within the round.
 - The `seasons` recording has empty archive `leaderboard_ranks` because nobody opened a ranking
-  before the merge. Here ranks are saved even without a prior page view or reward tiers. An earlier
-  cached score in the original can also differ from the end-time score.
+  before the merge. Here ranks are saved even without a prior page view or reward tiers.
+  The merge stores 17 categories per archive and the account history returns them in
+  `leaderboardRanks` for that recording. An earlier cached score in the original can also differ
+  from the end-time score.
 - Merge uses one receipt and transaction per portion. Unexpected errors roll back that portion.
   The original commits each character separately. One very expensive character or a long lock wait
   can still exceed the deadline. Evaluation still grants all eligible prizes in one request.
