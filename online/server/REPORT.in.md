@@ -180,7 +180,9 @@ bash scripts/verify-server.sh
 bash scripts/verify-server.sh sources replay
 ```
 
-The steps are `sources prove compare trials replay faults records`. Build dependencies are fetched
+The steps are `sources prove compare trials replay faults records`. `SERVER_JOBS` sets how many build steps
+run at a time, three by default. With `SERVER_WORK` naming an existing folder outside `/mnt` the build results stay
+there, and another run repeats only what a change touches. Build dependencies are fetched
 before isolation. Programs run with private loopback and no host home. Each replay gets a fresh server,
 including draining and degraded. The last step reads the logs in `ordered/server`, checks the same
 inputs were used throughout and writes the [records](results/baseline.json) and this report.
