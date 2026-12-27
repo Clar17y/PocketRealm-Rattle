@@ -4,6 +4,7 @@
 //! Source locations below are relative to apps/api/src/services.
 
 mod book;
+pub use book::title as contract_title;
 
 use book::{Book, Contract, Sums};
 use onlinebase::{Row, Rows};

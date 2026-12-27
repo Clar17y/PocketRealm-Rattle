@@ -222,7 +222,7 @@ impl Goods {
                     let rem = item.quantity.checked_sub(q).ok_or(Fault::BadRow)?;
                     let res = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&item.id, &rem])?;
                     if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-                    let inv = bag::state(tx, p)?;
+                    let used = bag::used_slots(tx, p)?;
                     let updated = bag::items(tx, std::slice::from_ref(&item.id), None)?;
                     let totals = bag::material_totals(tx, p)?;
                     return Ok(json(200, &object! {
@@ -230,7 +230,7 @@ impl Goods {
                         "itemId": item.id,
                         "remainingQuantity": f64::from(rem),
                         "stateUpdates": object! {
-                            "inventoryUsedSlots": inv.used_slots,
+                            "inventoryUsedSlots": used,
                             "inventoryUpdated": Json::List(updated),
                             "materialTotals": totals,
                         },
@@ -241,14 +241,14 @@ impl Goods {
 
         let res = tx.ask("DELETE FROM public.items WHERE id=$1::text", &[&item.id])?;
         if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-        let inv = bag::state(tx, p)?;
+        let used = bag::used_slots(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
         Ok(json(200, &object! {
             "destroyed": true,
             "itemId": item.id.clone(),
             "stateUpdates": object! {
                 "inventoryRemoved": vec![item.id],
-                "inventoryUsedSlots": inv.used_slots,
+                "inventoryUsedSlots": used,
                 "materialTotals": totals,
             },
         }))
@@ -397,13 +397,13 @@ impl Goods {
             slots_used = slots_used.saturating_add(1);
         }
         let added = bag::items(tx, &claimed_ids, None)?;
-        let inv_after = bag::state(tx, p)?;
+        let used = bag::used_slots(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
         Ok(json(200, &object! {
             "success": true,
             "stateUpdates": object! {
                 "inventoryAdded": Json::List(added),
-                "inventoryUsedSlots": inv_after.used_slots,
+                "inventoryUsedSlots": used,
                 "materialTotals": totals,
             },
         }))
