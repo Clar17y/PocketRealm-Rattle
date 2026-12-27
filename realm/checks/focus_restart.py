@@ -263,7 +263,10 @@ def interruption(app, counts, digest):
             page = a.page(a.request(EXPLORE, form)).html
             require("You triggered a world event" in page and "Prospecting for" in page, "focused find")
         after = {p.name: row[2] for p, row in party.saves(save).items()}
-    require({p for p in after if folder.get(p) != after[p]} == {events.EVENTS, events.FINDER}, "only two files")
+    # The announcement follows the decision. An interruption in either
+    # earlier write recovers the find but cannot replay that announcement.
+    texts = events.forecast(events.HERE.parents[1] / "game", A, [1], NOW)["found"]
+    decided = events.check_find(folder, after, texts)
     pending = events.events_file(events.QUIET, (1, 2500 | (32 << 16), 1, NOW, folder[events.FINDER]))
     with controlled(app[0]) as (command, hand):
         hand.clock(NOW)
@@ -278,13 +281,13 @@ def interruption(app, counts, digest):
                             pass
                         else:
                             raise AssertionError("answer before interruption")
-                expected = folder if wrote == 1 else after
+                expected = folder if wrote == 1 else decided
                 events.killed(save, expected | {events.EVENTS: pending}, False)
-                events.again(app, save, after)
+                events.again(app, save, decided)
                 with party.server(app, save, ("party",)) as live:
                     a = live.login(A, 4)
                     expect(a.request(EXPLORE, a.fields(3, tier=1, turns=2500, focus=32)), 409, "STALE_FORM")
-                    events.verify(save, after)
+                    events.verify(save, decided)
                 counts["kills"] += 1
                 counts["stale"] += 1
     digest.update(after[events.FINDER])

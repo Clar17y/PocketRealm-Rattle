@@ -672,7 +672,8 @@ def home(t, robes, spare, shield, worn):
     m = t.members[0]
     t.errand(0, "/play/travel", ("PR5", "PR9", "PR12"), destination=0)
     shelf = t.read(0, "/equipment")
-    require(STONE[4] in shelf and STONE[5] in shelf and "Soulbound · Cannot be sold." in shelf, "Vex's work on the equipment page")
+    require(STONE[4] in shelf and STONE[5] in shelf and "Soulbound · Cannot be sold or salvaged." in shelf,
+            "Vex's work on the equipment page")
     for piece in worn:
         require(piece.current < 100*piece.maximum, "wear")
         fixed = t.source.ask("repair", piece=vars(piece), seed=m.base[WORDS["seed"]])
