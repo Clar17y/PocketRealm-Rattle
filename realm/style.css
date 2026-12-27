@@ -904,6 +904,8 @@ footer span {color:var(--accent); margin:0 7px}
   display:grid; grid-template-columns:3rem minmax(0,1fr) auto; align-items:center; gap:4px 12px;
   padding:14px 8px; border-top:1px solid var(--edge); font-size:.92rem; color:var(--muted);
 }
+/* A row without a place begins with its text. */
+.rank-page article>div:first-child {grid-column:1/3}
 .rank-page .rank-place {text-align:center; color:var(--ink); font-size:1rem}
 .rank-page .rank-place span {display:block; font-size:1.25rem}
 .rank-page .rank-me {background:#413421; box-shadow:inset 3px 0 var(--accent)}

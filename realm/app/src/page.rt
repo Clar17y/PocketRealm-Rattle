@@ -1991,7 +1991,7 @@ fn character(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     } else if can_spend {
         // Use the submission rule before offering the entire unspent balance.
         attributes::rewarded(&g.stats, balance, 0, balance, g.origin.is_some(), g.hero.earned)?;
-        out.push_str(r#"<p class="spend-note">Allocations are permanent. You can save points for later.</p>"#);
+        out.push_str(r#"<p class="spend-note">Only an Attribute Reset Scroll from the <a href="/quest-shop">token shop</a> returns spent points. You can save points for later.</p>"#);
     }
     out.push_str(r#"<div class="pieces">"#);
     for (id, &(name, value, icon, effect)) in attribute_rows(&g.stats).iter().enumerate() {
@@ -2007,7 +2007,7 @@ fn character(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
                 let _ = write!(out, r#"<option value="{}">{} point{} → {} {}</option>"#,
                     n, n, if n == 1 { "" } else { "s" }, value + n, name);
             }
-            let _ = write!(out, r#"</select></label><p>This spend is permanent.</p>
+            let _ = write!(out, r#"</select></label><p>Only an Attribute Reset Scroll takes it back.</p>
 <button>Confirm {}</button></form></details>"#, name);
         }
         out.push_str("</article>");
@@ -2523,7 +2523,8 @@ fn local_sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -
     }
     let ready = site_rules(out, g, v, time, blocked);
     let marks = event_page::around(g);
-    for l in list.iter().rev() { site_card(out, g, v, l, time, &marks, ready)?; }
+    for l in list.iter().rev().take(journeys::ROWS) { site_card(out, g, v, l, time, &marks, ready)?; }
+    if list.len() > journeys::ROWS { let _ = write!(out, r#"<p><a href="/sites">View all {} sites here</a></p>"#, list.len()); }
     out.push_str("</section>");
     Ok(())
 }
@@ -3938,7 +3939,7 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "NAME_TAKEN" => r#"That name is in use. <a href="/characters">Open the character or choose a different name</a>."#,
         "WRONG_CHARACTER" => r#"This form belongs to another character. <a href="/characters">Choose a character</a> and try again."#,
         "SAVE_UNCONFIRMED" => r#"The change may have been saved. <a href="/characters">Reopen your character</a> and check before trying again."#,
-        "CHARACTER_UNAVAILABLE" => r#"This character could not be opened. <a href="/characters">Return to Characters</a>."#,
+        "CHARACTER_UNAVAILABLE" => r#"This character could not be opened. If the clock of this computer is behind your last action, set it right or wait. <a href="/characters">Return to Characters</a>."#,
         "INVALID_STEP" => r#"Check the current step in your <a href="/">guide</a> before continuing."#,
         "TUTORIAL_COMPLETE" => "The guide is no longer active. You can keep playing on your own.",
         "INVALID_STYLE" => r#"Choose a sword, bow or staff from <a href="/weapons">Kessa Ironweld</a>."#,
@@ -6222,7 +6223,7 @@ mod tests {
         assert_eq!(page.matches(r#"<select name="points" required>"#).count(), 6);
         assert_eq!(page.matches(r#"<option value="1">"#).count(), 6);
         assert!(!page.contains(r#"<option value="2">"#) && !page.contains("<script"));
-        assert!(page.contains("permanent") && page.contains("Crafting Fortune"));
+        assert!(page.contains(r#"Only an Attribute Reset Scroll from the <a href="/quest-shop">token shop</a>"#) && page.contains("Crafting Fortune"));
         for (id, name) in ["Vitality", "Strength", "Dexterity", "Intelligence", "Luck", "Evasion"].iter().enumerate() {
             let control = format!("name=\"attribute\" value=\"{}\">\n<label>Points to spend on {}", id, name);
             assert!(page.contains(control.as_str()));

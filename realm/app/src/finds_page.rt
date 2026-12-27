@@ -413,6 +413,20 @@ mod tests {
     }
 
     #[test]
+    fn the_explore_page_shows_the_newest_sites_and_leads_to_all() {
+        let (start, at) = hunter("Hazel", NOW);
+        for count in [8, 9, 33] {
+            let g = crowd(&start, count, 0, at, at);
+            let local = lairs(&g, at).unwrap().iter().filter(|l| l.zone == 2).count();
+            let read = |path: &str| render(&g, path, at, None).unwrap();
+            let html = read("/explore");
+            assert!(html.contains(&format!("Discovered sites · {}<", local)));
+            assert_eq!(cards(&html), cards(&read("/sites/2/all/recent/1")));
+            assert_eq!(html.contains(&format!(r#"<a href="/sites">View all {} sites here</a>"#, local)), local > 8);
+        }
+    }
+
+    #[test]
     fn a_place_shows_what_its_turns_would_bring() {
         let (g, at) = hunter("Hazel", NOW);
         let mut g = crowd(&g, 0, 0, at, at);

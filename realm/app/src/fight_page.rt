@@ -143,7 +143,7 @@ pub fn render(out: &mut String, g: &Game, path: &str, now: u64) -> Outcome<()> {
     let view = view(path)?;
     out.push_str(r#"<section class="rank-page fights"><small>Battle log</small><h1>Combat history</h1>
 <div class="row tools"><a href="/encounter">Last hunt</a><a href="/room-log">Room log</a><a href="/journey">Last journey</a><a href="/travel-log">Travel log</a></div>"#);
-    let _ = write!(out, "<p>Your last {} hunts, ambushes and room fights. The newest fight of each kind also has a full log.</p>", salvage::FIGHTS);
+    let _ = write!(out, "<p>Up to {} of your last hunts, ambushes and room fights. A nearly full save keeps fewer. The newest fight of each kind also has a full log.</p>", salvage::FIGHTS);
     if g.past.fights.is_empty() {
         out.push_str(r#"<p>No fights yet. <a href="/hunt">Choose an opponent</a> or explore the wilderness.</p></section>"#);
         return Ok(());

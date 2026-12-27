@@ -429,7 +429,7 @@ mod tests {
         let g = act(&g, Action::SiteStart(false, id), boundary - 1);
         let g = Game::decode(&g.encode(), boundary).unwrap();
         let page = render(&g, "/site-fight", boundary, None).unwrap();
-        assert!(page.contains("This room costs 50 turns"));
+        assert!(page.contains("This fight keeps its own health, stamina and mana.") && page.contains("This room costs 50 turns"));
         assert!(page.contains(&format!("Auto-fight room 2 · {} turns", second * 50)));
         let offer = |room, count| crate::api::form("/play/world-room",
             &format!("rev={}&site={id}&room={room}&count={count}", g.version)).unwrap().1;

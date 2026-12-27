@@ -6,7 +6,7 @@ Choose **Skills → Character** or use the **Character** link in your adventurer
 
 A [new named character](../arrival/README.md) has five unspent points and zero Vitality. The existing adventurer keeps the original five in Vitality. Each character level earned after that gives you one point. Some [achievements](../rewards/README.md) give extra points. Earlier campaigns keep the unspent balance they already earned. A level in a skill such as Mining or Melee has its own separate progression.
 
-Choose **Raise** under an attribute and select how many points to spend. Check the new total in the menu before you confirm. **Spending is permanent.** You can leave points unspent as long as you like. A second tab with an old form needs a refresh.
+Choose **Raise** under an attribute and select how many points to spend. Check the new total in the menu before you confirm. **Only an Attribute Reset Scroll from the [token shop](../shop/README.md) returns spent points.** You can leave points unspent as long as you like. A second tab with an old form needs a refresh.
 
 | Attribute | Effect in this build |
 |---|---|

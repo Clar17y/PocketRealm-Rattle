@@ -1009,6 +1009,24 @@ mod tests {
     }
 
     #[test]
+    fn a_name_in_the_log_is_escaped_once() {
+        for row in host_items::all() {
+            let key = host_items::key(row.key, 4).unwrap();
+            let said = host_page::words(&entry(2, Deed::Item(key, 1), 0));
+            assert!(said.ends_with(&format!("{} given", row.name)), "{}", said);
+        }
+        let (group, members, at) = hunters();
+        let camp = Camp::new("names", &group, &members);
+        let mut p = opened(&camp, at);
+        let ring = host_items::all().into_iter().find(|r| r.name == "Death Knight's Ring").unwrap();
+        let body = format!("item={}&rarity=4&quantity=1&player=Briar&reason=", ring.key);
+        for html in [post(&mut p, &camp, "item", &body, at).unwrap(), p.look(&camp.store, "/log", at, 0).unwrap()] {
+            assert!(html.contains("1 × Epic Death Knight&#39;s Ring given") && !html.contains("&amp;#39;"), "{}", html);
+        }
+        camp.close();
+    }
+
+    #[test]
     fn the_host_starts_and_ends_events_and_calls_a_boss() {
         let (group, members, at) = hunters();
         let camp = Camp::new("events", &group, &members);

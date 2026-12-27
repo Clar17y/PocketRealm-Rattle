@@ -12,7 +12,7 @@ use crate::rankings::Summary;
 use crate::report_page;
 use crate::report_store::{STATES, title};
 use crate::state::{Game, Outcome};
-use crate::{study, world};
+use crate::{goods, study, world};
 use std::fmt::Write as _;
 use worldevents::{Event, NONE, World};
 
@@ -101,7 +101,8 @@ pub fn words(e: &Entry) -> String {
             let set: Vec<String> = study::NAMES.iter().zip(levels).filter(|(_, n)| *n != 0).map(|(name, n)| format!("{} {}", name, n)).collect();
             format!("Skills set: {}", set.join(", "))
         }
-        Deed::Item(key, n) => format!("{} × {} given", amount(n as u64), page::rolled_item(key).1),
+        // The pages escape the whole sentence.
+        Deed::Item(key, n) => format!("{} × {} given", amount(n as u64), if goods::extra(key) { goods::label(key) } else { page::rolled_item(key).1 }),
         Deed::Champion(n) => format!("{} day{} of Champion time given", amount(n as u64), if n == 1 { "" } else { "s" }),
         Deed::Zones => format!("All zones discovered ({} new)", e.effect),
         Deed::Teleport(zone) => format!("Moved from {} to {}", atlas::name(e.effect), atlas::name(zone)),
