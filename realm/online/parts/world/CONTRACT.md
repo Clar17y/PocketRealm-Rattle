@@ -16,6 +16,7 @@ The actor and the guards come from the authenticated route. The eight admin rout
   A refusal after combat preparation retains newly created skill allocations and any scheduler changes.
   Ordinary exploration draws the six event channels in traversal order. A successful exit or event closes its channel.
   The second pass chooses enemies, rooms, resources, caches and exits in turn order. Open caches after combat.
+  Roll cache equipment rarity with the character's Luck attribute. Mining still uses equipment luck for gems.
 - Ambushes retain fractional stamina and mana, HP and the remaining potions. Stop on defeat and refund the unused
   simulation turns. The unused-turn rule has a separate specification. Knockouts start recovery and return home.
   A tracked family shifts the weights only if it is among the monsters of the drawn tier, and never those of a monster
