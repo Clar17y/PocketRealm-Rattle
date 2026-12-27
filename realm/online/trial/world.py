@@ -387,6 +387,69 @@ def laden():
     print("The loot of", fights, "fights on a road waits in one session")
 
 
+def guarded():
+    """An exploration counts the defence scroll, rounded down, but not the defence of the guild. A damage scroll is used up
+    without any effect on the strikes. A road counts only the guild."""
+    meadow()
+    tutorial(A)
+    there = player(243)
+    sql(f"""
+        UPDATE mob_templates SET hp=300,accuracy=60,damage_max=2 WHERE id='{MOUSE}';
+        INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at) VALUES ('other','{B}','melee',{NOW});
+        UPDATE player_skills SET level=50 WHERE skill_type='melee';
+        UPDATE players SET tutorial_step=6,current_hp=100,last_hp_regen_at={NOW} WHERE id IN ('{A}','{B}');
+        INSERT INTO guilds(id,name,tag,leader_id,tax_rate,specialization,level)
+        VALUES ('guards','Guards','GRD','{A}',0,'warfare',40);
+        INSERT INTO guild_members(guild_id,player_id,last_active_at) VALUES ('guards','{A}',{NOW}),('guards','{B}',{NOW});
+        INSERT INTO item_templates(id,name,item_type,slot,tier,required_level,base_stats)
+        VALUES ('scales','Naga Scale Armour','armor','chest',5,30,'{{"armor":18,"dodge":5}}');
+        INSERT INTO items(id,template_id,owner_id) VALUES ('mail1','scales','{A}'),('mail2','scales','{B}');
+        INSERT INTO player_equipment(player_id,slot,item_id) VALUES ('{A}','chest','mail1'),('{B}','chest','mail2')
+        ON CONFLICT (player_id,slot) DO UPDATE SET item_id=EXCLUDED.item_id;
+        INSERT INTO shop_items(id,key,name,description,cost,category) VALUES ('scroll','scroll','Scroll','',30,'buff');
+        INSERT INTO player_buffs(id,player_id,buff_type,remaining_uses,bonus_value,shop_item_id) VALUES
+        ('b1','{A}','combat_damage',1,0.5,'scroll'),('b2','{A}','combat_defence',1,0.1,'scroll'),
+        ('b3','{A}','durability_shield',1,1,'scroll');
+        INSERT INTO zones(id,name,zone_type,travel_cost) VALUES ('{there}','Lair','wild',1);
+        INSERT INTO zone_connections(id,from_zone_id,to_zone_id) VALUES ('path','{ZONE}','{there}');
+        INSERT INTO player_zone_discoveries(id,player_id,zone_id) VALUES ('known','{B}','{there}');
+    """)
+    scrolls = ["Combat Power Scroll", "Iron Skin Scroll", "Durability Shield Scroll"]
+    strikes = []
+    with server("./standstill", WORKERS=2) as one:
+        for who, defence, shown in ((A, 19, scrolls), (B, 18, [])):
+            status, data, _ = one.ask("POST", "/api/v1/exploration/start", who, {"zoneId": ZONE, "turns": 100},
+                                      headers={"x-request-id": player(1)})
+            assert status == 200, (status, data.get("error", {}).get("code"))
+            event, = data["events"]
+            details = event["details"]
+            assert [b["title"] for b in details["eventModifiers"]] == shown and (details["durabilityLost"] == []) == (who == A)
+            log = f"""FROM activity_logs,jsonb_array_elements(result->'log') WITH ORDINALITY t(e,n)
+                      WHERE player_id='{who}' AND activity_type='combat' AND e ? 'rawDamage' AND e->>'actor'="""
+            assert sql(f"SELECT DISTINCT e->>'targetDefence' {log}'combatantB'") == [[str(defence)]]
+            strikes.append(sql(f"SELECT e->>'rawDamage' {log}'combatantA' ORDER BY n"))
+        assert strikes[0] == strikes[1] and len(strikes[0]) > 3, strikes
+        assert sql("SELECT count(*) FROM player_buffs") == [["0"]]
+        # The road takes 200 turns, so that several monsters come.
+        sql(f"UPDATE zones SET travel_cost=200 WHERE id='{ZONE}'")
+        status, data, _ = one.ask("POST", "/api/v1/zones/travel", B, {"zoneId": there})
+        assert status == 200 and data["events"], (status, data.get("error", {}).get("code"))
+        hits = {e["targetDefence"] for event in data["events"] for e in event["details"]["log"]
+                if e["actor"] == "combatantB" and "rawDamage" in e}
+        assert hits == {19}, hits
+        # A shield for one fight stays on show for the whole trip of somebody who wears nothing.
+        sql(f"""
+            DELETE FROM player_equipment WHERE player_id='{A}';
+            UPDATE players SET tutorial_step=0 WHERE id='{A}';
+            UPDATE mob_templates SET hp=1,accuracy=1,damage_max=1 WHERE id='{MOUSE}';
+            INSERT INTO player_buffs(id,player_id,buff_type,remaining_uses,bonus_value,shop_item_id)
+            VALUES ('b4','{A}','durability_shield',1,1,'scroll');
+        """)
+        fights = [e["details"] for e in trip(one, 1, 2500)["events"] if e["type"].startswith("ambush")]
+        assert len(fights) > 1 and all([b["title"] for b in d["eventModifiers"]] == scrolls[2:] for d in fights), len(fights)
+    print("Scrolls and the guild count where the original counts them:", len(strikes[0]), "equal strikes")
+
+
 def journey():
     """Check guided combat at the daily cap, then a paid road knockout and its recovery guard."""
     meadow()
@@ -467,8 +530,8 @@ def tax():
 
 if __name__ == "__main__":
     trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked,
-              "beaten": beaten, "found": found, "chosen": chosen, "laden": laden, "journey": journey,
-              "tax": tax}
+              "beaten": beaten, "found": found, "chosen": chosen, "laden": laden, "guarded": guarded,
+              "journey": journey, "tax": tax}
     if len(sys.argv) != 2 or sys.argv[1] not in trials:
         raise SystemExit("world.py " + "|".join(trials))
     trials[sys.argv[1]]()

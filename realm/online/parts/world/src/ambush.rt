@@ -81,6 +81,7 @@ pub(super) struct Party {
     stamina: F<f64>,
     mana: F<f64>,
     buffs: onlinegrowth::CombatBuffs,
+    shield: f64,
     pool: Option<Vec<Candidate>>,
     potions: Vec<String>,
     history: Vec<(usize, Json)>,
@@ -121,8 +122,9 @@ fn injury(tx: &mut Tx<'_>, player: &str, mob: &Mob, hp: u32, max: u32) -> Work<(
 
 impl Party {
     pub fn new(prep: fighters::Prepared, hp: onlinepools::Hp, buffs: Option<onlinegrowth::CombatBuffs>) -> Self {
+        let buffs = buffs.unwrap_or_default();
         Self { stamina: F::new(f64::from(prep.resources.stamina.current)), mana: F::new(f64::from(prep.resources.mana.current)),
-            prep, max: hp.max, hp: hp.current, buffs: buffs.unwrap_or_default(), pool: None, potions: Vec::new(), history: Vec::new(),
+            prep, max: hp.max, hp: hp.current, shield: buffs.durability.bonus, buffs, pool: None, potions: Vec::new(), history: Vec::new(),
             stopped: None, respawn: None, kills: 0, granted: Default::default(), sessions: Vec::new(),
             overflow: Vec::new(), quests: Vec::new(), families: Vec::new() }
     }
@@ -175,8 +177,9 @@ impl Party {
         let title = if elite == 1 { format!("Elite {}", mob.name) } else { mob.name.clone() };
         let name = load::display(&title, key.as_deref());
         let stats = frontier::stats(enemy, prefix, elite);
+        let might = load::might(&self.prep, &self.buffs, area.road)?;
         let result = load::play(tx, player, &world.username, self.hp, &self.prep, self.stamina, self.mana,
-            &self.buffs, enemy, &name, prefix, elite)?;
+            might, enemy, &name, prefix, elite)?;
         let fight = &result.battle.fight;
         self.stamina = result.stamina;
         self.mana = result.mana;
@@ -191,7 +194,10 @@ impl Party {
             onlinegear::degrade(tx, player, fight.player_hits, fight.mob_hits, rate)?
         };
         if !area.road {
-            badges.extend(onlinegrowth::badges(&self.buffs)?);
+            // A used up shield stays on show as long as nothing wears out.
+            let mut shown = self.buffs;
+            shown.durability.bonus = if wear.is_empty() { self.shield } else { 0.0 };
+            badges.extend(onlinegrowth::badges(&shown)?);
             onlinegrowth::consume_combat(tx, player, &mut self.buffs, true)?;
         }
         self.granted.updated_item_ids.extend(wear.iter().map(|l| l.item_id.clone()));
