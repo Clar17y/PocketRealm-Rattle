@@ -55,7 +55,11 @@ pub struct After { pub bank: onlineturns::State, pub hp: Hp, pub resources: Reso
 
 /// hpService.ts:32
 pub fn hp(tx: &mut Tx<'_>, player: &str) -> Work<Option<Hp>> {
-    Ok(hp_for_rest(tx, player)?.map(|(view, _, _)| view))
+    load(tx, player)?.map(|p| hp_from(tx, &p)).transpose()
+}
+
+pub fn hp_from(tx: &mut Tx<'_>, p: &Player) -> Work<Hp> {
+    Ok(hp_view(p, &health(tx, p)?))
 }
 
 /// Return the rate and recovery exit from the same projection as the HP view.
@@ -74,9 +78,12 @@ fn hp_view(p: &Player, pool: &resources::Pool) -> Hp {
 
 /// resourceService.ts:64 None loads stored skills including evasion (default one).
 pub fn resources(tx: &mut Tx<'_>, player: &str, levels: Option<Levels>) -> Work<Option<Resources>> {
-    let Some(p) = load(tx, player)? else { return Ok(None) };
-    let (stamina, mana) = energy(tx, &p, levels)?;
-    Ok(Some(Resources { stamina: view(&stamina, p.last_stamina_regen_at), mana: view(&mana, p.last_mana_regen_at) }))
+    load(tx, player)?.map(|p| resources_from(tx, &p, levels)).transpose()
+}
+
+pub fn resources_from(tx: &mut Tx<'_>, p: &Player, levels: Option<Levels>) -> Work<Resources> {
+    let (stamina, mana) = energy(tx, p, levels)?;
+    Ok(Resources { stamina: view(&stamina, p.last_stamina_regen_at), mana: view(&mana, p.last_mana_regen_at) })
 }
 
 fn amount(value: f64) -> Work<i32> {
@@ -201,7 +208,7 @@ pub fn recover(tx: &mut Tx<'_>, player: &str) -> Work<Result<Recovery, api::Refu
 
 fn missing() -> api::Refusal { api::refusal(404, "NOT_FOUND", "Player not found") }
 
-fn load(tx: &mut Tx<'_>, player: &str) -> Work<Option<Player>> {
+pub fn load(tx: &mut Tx<'_>, player: &str) -> Work<Option<Player>> {
     let sql = format!("{} WHERE id=$1::text", players::TABLE.select());
     tx.ask(&sql, &[&player])?.get(0).map(Player::read).transpose()
 }

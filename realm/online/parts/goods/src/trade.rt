@@ -128,7 +128,7 @@ impl Goods {
         let new_gold = rowbase::int(g_rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
 
         let remaining_dtos = bag::items(tx, &[item_id.to_string()], None)?;
-        let inv = bag::state(tx, p)?;
+        let used = bag::used_slots(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
         let mut state_updates = Json::Object(Vec::new());
         if remaining_dtos.is_empty() {
@@ -137,7 +137,7 @@ impl Goods {
             append(&mut state_updates, "inventoryUpdated", Json::List(remaining_dtos));
         }
         append(&mut state_updates, "gold", Json::from(f64::from(new_gold)));
-        append(&mut state_updates, "inventoryUsedSlots", Json::from(inv.used_slots));
+        append(&mut state_updates, "inventoryUsedSlots", Json::from(used));
         append(&mut state_updates, "materialTotals", totals);
 
         Ok(json(200, &object! {
@@ -174,7 +174,7 @@ impl Goods {
             &[&p, &delta],
         )?;
         let new_gold = rowbase::int(g_rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
-        let inv = bag::state(tx, p)?;
+        let used = bag::used_slots(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
 
         Ok(json(200, &object! {
@@ -184,7 +184,7 @@ impl Goods {
             "stateUpdates": object! {
                 "inventoryRemoved": item_ids.to_vec(),
                 "gold": f64::from(new_gold),
-                "inventoryUsedSlots": inv.used_slots,
+                "inventoryUsedSlots": used,
                 "materialTotals": totals,
             },
         }))
@@ -227,11 +227,11 @@ impl Goods {
         let gold = player_gold(tx, p)?;
 
         let state_updates = if outcome.destroyed {
-            let inv = bag::state(tx, p)?;
+            let used = bag::used_slots(tx, p)?;
             let totals = bag::material_totals(tx, p)?;
             object! {
                 "inventoryRemoved": vec![item.id.clone()],
-                "inventoryUsedSlots": inv.used_slots,
+                "inventoryUsedSlots": used,
                 "gold": f64::from(gold),
                 "materialTotals": totals,
             }
