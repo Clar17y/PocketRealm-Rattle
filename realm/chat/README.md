@@ -19,4 +19,4 @@ In **Settings**, turn off **NPC Dialogue** to silence the townspeople. The occas
 
 Under **Notifications**, choose which updates appear on your **Notices** page. These choices follow the active character. You can silence attacks, scouts, boss appearances, boss defeats, a full turn bank and the launch or end of an expedition without changing anyone else's chat. Use **Save settings** to apply all your choices together.
 
-Solo characters can hear the townspeople but have no chat page. Restarting forgets visits, pins and unread marks. Group messages and waiting times remain in the private folder. Keep the entire folder private and back it up together with its season folders.
+Solo characters can hear the townspeople but have no chat page. Restarting forgets visits and unread marks. Group messages and waiting times remain in the private folder. Keep the entire folder private and back it up together with its season folders.

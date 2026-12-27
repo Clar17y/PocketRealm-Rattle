@@ -89,9 +89,9 @@ No proof covers the pages, the forms, the order of the writes, the replacement o
 ## Limits
 
 - The desk changes permanent characters only. It can't help a character of a running season, and it has no page for the seasons themselves.
-- Guild treasuries and the waiting times of expeditions are not on the desk yet. A boss fight can't be ended.
+- Guild treasuries, the waiting times of expeditions and pinned chat messages are not on the desk yet. A boss fight can't be ended.
 - A copy of the save folder is complete. It holds the members' letters and the salted check values of their passwords, because nobody could play on from it without them. No page of the desk shows either. Only the user who runs the game can open the files.
 - The export replaces addresses, tokens and passwords by the original's rules. As in the original, the summary and the page of a private report stay in it. No rule finds every private word, so read the file before you pass it on.
 - Nobody is locked out after wrong codes. A code has 256 random bits and changes with every start, so guessing it is hopeless.
-- The game answers nobody while it makes the copy of the day, because it waits for the disk after each file. We tried this twelve times with small saves on a busy machine. The first request of the day took 0.3 seconds with 8 members and 2.3 seconds with 64 in the median, and 5 seconds at worst.
+- The game answers nobody while it makes the copy of the day, because it waits for the disk after each file. The wait grows with the number of members. We did not time it.
 - We didn't measure what else the desk costs. Each request is counted for the response times, and the counts are written once a minute.

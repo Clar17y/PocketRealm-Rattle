@@ -94,4 +94,4 @@ The settings page gets its two switches together with the other new ones. The sa
 - A driver opens all pages over loopback HTTP in solo and in party mode without a session, follows every link, asks for wrong addresses, looks for names, tokens and codes of the members, and shows that no file in the save folder changed.
 - The pages fit a screen of 360 pixels without sideways scrolling of the page. A wide table scrolls inside its own frame.
 - The file of descriptions holds exactly the texts that the pinned TypeScript has when Node runs it. Every item, creature and place of the native game is looked up in it. A driver opens the pages before the first and after 1, 10 and 25 victories, each time with a real fight for the last one, and with both settings off. It also shows that the file cannot be requested, that the game does not start without it, and that reading changes no save.
-- The report gives the size of the pages. The size of the program and the time of its build follow with the release.
+- The report gives the size of the pages.

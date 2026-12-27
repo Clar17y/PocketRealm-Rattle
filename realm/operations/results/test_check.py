@@ -31,7 +31,7 @@ class Desk(unittest.TestCase):
         report = (check.HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
         table = check.coverage_table()
         check_table(report, table, "coverage")
-        for wrong in (table[:-1] + [table[-1].replace("refused", "accepted")], table[:2] + table[:1:-1]):
+        for wrong in ([row.replace("refused", "accepted") for row in table], table[:2] + table[:1:-1]):
             with self.assertRaisesRegex(ValueError, "coverage"):
                 check_table(report, wrong, "coverage")
 

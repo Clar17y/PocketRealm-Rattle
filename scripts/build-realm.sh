@@ -50,11 +50,11 @@ ba940dde9175cbf02562eb834872daba2894cfcbdb95415040f04c2671f5411a  realm/connecti
 c5c6890c850b89bdd7e576991f030655983e12acf76926fe6e2055bf918c4f5b  realm/operations/CONTRACT.md
 e285a63231931b040a958d0a4c74bcf3b09d279280f92a8df146510049fcc53c  realm/siteplay/CONTRACT.md
 c913251f9e0ebfd86ffd62ad3d50b49cf33c3b31493e516b87abaacf1a3639cc  realm/raids/CONTRACT.md
-e23d4cd47ea2900981ec71ee601a7ec54a67158622ea90c61ab8a5b191cbc8cf  realm/wiki/CONTRACT.md
+2583ce9b1e238cba54778be58e73abde17346e268b33898a8b0e5e4a3a03cb4f  realm/wiki/CONTRACT.md
 cf5d68a67f37e69c8e24fb5df40294297902a4a4df1082c4a06bee97104eef45  realm/tutorial/CONTRACT.md
 f1bd79ed69430a8860ba13d9e82e3165b01eecae2b326aacca7aab5d262fee38  realm/journeys/CONTRACT.md
 70fa590bc590ccdc90f137a9d2949418dcf9d43ac0dd35cb0f7d2540823bf944  realm/seasons/CONTRACT.md
-f0428f1e8c2c9c0317c2089aa13cc7e9d155e3a9e97e9f1f1f3f2f7aa04777ef  realm/chat/CONTRACT.md
+2565939bea8b2087083d4376c9ad70e98713a4940d3819508494a11b47ad29be  realm/chat/CONTRACT.md
 42f6a1d59f600fb45973f2aa6c27cf77a68200418df4094ea479d16f76f68a58  realm/gate/specs/Lib.antt
 HASHES
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/app:pocketrealm

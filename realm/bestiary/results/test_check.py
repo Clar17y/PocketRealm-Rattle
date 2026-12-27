@@ -41,7 +41,7 @@ class Bestiary(unittest.TestCase):
         self.assertRegex(played["saves_sha256"], r"^[0-9a-f]{64}$")
 
     def test_arrival_changed_only_the_http_replay(self):
-        before = read("arrival_compare", check.HERE.parents[1] / "wiki/results")
+        before = read("arrival_compare", check.HERE.parents[1] / "siteplay/results")
         after = read("arrival_compare", check.HERE)
         self.assertRegex(after["replay_sha256"], r"^[0-9a-f]{64}$")
         self.assertNotEqual(before["replay_sha256"], after["replay_sha256"])

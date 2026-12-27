@@ -35,13 +35,10 @@ class Chat(unittest.TestCase):
     def test_changes_to_earlier_campaigns(self):
         realm = check.HERE.parents[1]
         for area, name, changes in (
-            ("accounts", "account_restart", {"replies": 10}),
             ("encounters", "boss_restart", {"saves_sha256": None}),
             ("pvp", "pvp_restart", {"damaged": 1, "saves_sha256": None}),
             ("standings", "rank_restart", {"corruptions": 1}),
             ("worldevents", "event_restart", {"kills": 1}),
-            ("seasons", "season_restart", {"stops": 4, "saves_sha256": None}),
-            ("wiki", "arrival_compare", {"replay_sha256": None}),
             ("vex", "vex_restart", {"saves_sha256": None}),
         ):
             with self.subTest(campaign=name):
@@ -54,6 +51,11 @@ class Chat(unittest.TestCase):
                         self.assertRegex(after[key], r"^[0-9a-f]{64}$")
                     else:
                         self.assertEqual(after[key], before[key] + extra)
+
+    def test_areas_measured_with_chat_keep_the_same_records(self):
+        realm = check.HERE.parents[1]
+        for area, name in (("accounts", "account_restart"), ("seasons", "season_restart"), ("wiki", "arrival_compare")):
+            self.assertEqual(read(name, realm / area / "results"), read(name, check.HERE), name)
 
     def test_report_quotes_the_records(self):
         lines = (check.HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
