@@ -23,6 +23,7 @@ from types import SimpleNamespace
 
 from boss_restart import RESUME, clock
 from chat_records import CHAT, announcements
+from compare import stopped
 import friend_restart as party
 from friend_restart import A, B, C, NAMES, NOW, campaign, expect, frame, player, require
 from hunt_restart import patch
@@ -254,8 +255,11 @@ def supplied(raw, xp, mined, gold):
 
 # The host at the command line.
 
-def run(app, save, at, *step, stop=None):
-    """One step while nobody plays, killed right after its nth file if wanted. Returns its answer and its files."""
+def run(app, save, at, *step, stop=None, lost=False):
+    """One step while nobody plays, killed right after its nth file if wanted. Returns its answer and its files.
+
+    The question before a merge has to warn if the rewards of the season would be lost.
+    """
     with watched(save) as read, TemporaryFile() as answer:
         # A missing season exits before reading stdin. Have the answer ready
         # before launch so even that refusal cannot race a write to a pipe.
@@ -272,6 +276,7 @@ def run(app, save, at, *step, stop=None):
             prompt, _, why = why.partition(b"\n")
             require(prompt.startswith(f"Confirm {step[0]} season {step[1]} ".encode()) and
                     (step[0] != "merge" or b"permanent realm" in prompt), "the selected season and action")
+            require((b"lost for good" in prompt) == lost, "a warning about rewards")
         return proc.returncode, said.decode(), why.decode(), read()
 
 
@@ -351,7 +356,7 @@ class Story:
     def refuse(self, at, *rows):
         with root(self.state) as save, guard(save):
             for *step, reason in rows:
-                require(run(self.app, save, at, *step) == (1, "", f"PocketRealm stopped. {reason}\n", []), "refused step")
+                require(run(self.app, save, at, *step) == (1, "", stopped(reason), []), "refused step")
                 self.refusals += 1
 
     @contextmanager
@@ -621,7 +626,7 @@ def ended(story):
     s.status, s.ended = ENDED, END
     s.finals = [scores(story.state[inside(1, name)], final=True) if seat else {} for name, seat in zip(MEMBERS, s.seats)]
     book.write(END)
-    story.host(END, "end", 1, said="Season ended. Run merge when ready.\n", wrote=[SEASONS])
+    story.host(END, "end", 1, said="Season ended. Run evaluate first to give out its rewards, then merge.\n", wrote=[SEASONS])
     story.refuse(END, ("end", 1, "Season is not active"), ("activate", 1, "Season must be upcoming"))
     with story.server(END) as (live, save):
         a, b = Seat(live, A), Seat(live, B)
@@ -637,6 +642,14 @@ def ended(story):
         book.write(END)
         with guard(save):
             a.act("season-switch", 400, "SEASON_CHARACTER_UNPLAYABLE", rev=0, season=1)
+
+
+def hasty(story):
+    """A merge before the evaluation is possible after a warning. Then nobody can get the rewards any more."""
+    with root(story.state) as save:
+        require(run(story.app, save, END, "merge", 1, lost=True)[:3] == (0, "Merge complete. Merged: 2\n", ""), "a merge without rewards")
+        with guard(save):
+            require(run(story.app, save, END, "evaluate", 1) == (1, "", stopped("Season must be ended first"), []), "too late for rewards")
 
 
 def rewarded(story):
@@ -774,7 +787,7 @@ def damaged(story):
               (state | {inside(2, "mail.save"): b"x"}, at, "INVALID_SAVE")]
     for files_, now, reason in cases:
         with root(files_) as save, guard(save):
-            require(run(app, save, now, "list") == (1, "", f"PocketRealm stopped. {reason}\n", []), "refused start")
+            require(run(app, save, now, "list") == (1, "", stopped(reason), []), "refused start")
     # Nobody needs the folder of a season that is over.
     with root({k: v for k, v in state.items() if not k.startswith("season-1/")}) as save, guard(save):
         require(run(app, save, at, "list")[0] == 0, "a season that is over")
@@ -801,6 +814,7 @@ def play(app):
     watching(story)
     fought(story)
     ended(story)
+    hasty(story)
     rewarded(story)
     merged(story)
     missed(story)

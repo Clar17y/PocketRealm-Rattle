@@ -422,8 +422,9 @@ impl Store {
 
     /// Copies every save file of this folder and of its seasons to
     /// `copies/DATE`, which appears only when it is complete. A copy with that
-    /// date stays as it is. Of all copies, the newest `keep` and this one
-    /// remain. Returns whether this call made one.
+    /// date stays as it is. This copy and the newest `keep - 1` others remain,
+    /// also if a clock that was set back makes this one the oldest. Returns
+    /// whether this call made one.
     pub fn copy(&self, date: &str, keep: usize) -> Result<bool, &'static str> {
         if !valid_date(date) {
             return Err("invalid date of a copy");

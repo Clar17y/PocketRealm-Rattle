@@ -31,7 +31,7 @@ from build_restart import player, split_outer
 from casino_restart import tabled
 from event_restart import events_file
 from hunt_restart import patch
-from lifecycle import HERO, encode, instance, request
+from lifecycle import HERO, encode, instance, request, stopped
 from mail_restart import mailbox, text_bytes
 from world_compare import prefix
 
@@ -107,7 +107,7 @@ def refused(app, save, at, reason):
     with TemporaryFile() as log, replaced.object(party, "ERRORS", log), clock(at):
         party.refused(app, save, RESUME)
         log.seek(0)
-        require(log.read() == f"PocketRealm stopped. {reason}\n".encode(), "reason of a refused start")
+        require(log.read() == stopped(reason).encode(), "reason of a refused start")
 
 
 class Seat:

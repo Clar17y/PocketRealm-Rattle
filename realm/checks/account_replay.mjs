@@ -180,20 +180,21 @@ export async function corpus(options) {
     }
 
     marks.rest = inputs.length;
-    async function rest(percent,hp,stamina,mana,turns) {
-      const expected = await f.rest(percent,hp,stamina,mana,turns);
-      if (expected !== null) add('rests',['REST',percent,...hp,...stamina,...mana,turns],expected);
+    async function rest(percent,hp,stamina,mana,tax,turns) {
+      const expected = await f.rest(percent,hp,stamina,mana,tax,turns);
+      if (expected !== null) add('rests',['REST',percent,...hp,...stamina,...mana,tax,turns],expected);
     }
     for (const percent of [25,50,75,100]) {
       for (let vitality = 0; vitality <= 160; vitality++) {
         for (let missing = health(vitality); missing > 0; missing -= 7) {
-          await rest(percent,[vitality,missing],[1,0],[1,0],95042);
+          await rest(percent,[vitality,missing],[1,0],[1,0],0,95042);
         }
       }
+      // A guild takes at most 20 percent.
       for (let i = 0; i < 4000; i++) {
         const [a,b,c] = [160,99,99].map(most => Math.floor(next()*(most+1)));
         const some = most => next() < 0.3 ? 0 : 1+Math.floor(next()*most);
-        await rest(percent,[a,some(health(a))],[b+1,some(400)],[c+1,some(400)],[1,9,10,11,95042][i % 5]);
+        await rest(percent,[a,some(health(a))],[b+1,some(400)],[c+1,some(400)],[0,1,3,7,10,15,20][i % 7],[1,9,10,11,95042][i % 5]);
       }
     }
 

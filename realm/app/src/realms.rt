@@ -101,7 +101,7 @@ impl Open {
 /// can still sort, sell and use what it owns.
 fn calm(path: &str) -> bool {
     path.strip_prefix("/play/").is_some_and(|action| action.starts_with("template-") || (action.starts_with("guild-") && action != "guild-reroll") || matches!(action,
-        "claim" | "claim-all" | "deposit" | "withdraw" | "deposit-batch" | "withdraw-batch" | "discard" | "settings" | "use-stored" |
+        "claim" | "claim-all" | "claim-group" | "deposit" | "withdraw" | "deposit-batch" | "withdraw-batch" | "discard" | "settings" | "use-stored" |
         "estimate-rest" | "estimate-explore" | "estimate-gather" | "estimate-gather-world" |
         "drink" | "drink-stored" | "use" | "sell-world" | "sell" | "sell-goods" | "sell-gear" | "sell-loot" | "allocate" | "talent" | "respec" |
         "achievement-start" | "achievement-title" | "achievement-claim" | "tutorial" | "starter-weapon" |
@@ -119,6 +119,15 @@ impl Realms {
     pub fn unsent(&self, save: &Store, actor: u32, form: &str, code: &str, time: u64, now: u64) -> Outcome<String> {
         let (g, _) = characters::open_as(save, &member_key(actor), self.home.group.name(actor)?, time)?;
         self.home.mailbox.unsent(&self.home.group.shown(&self.crowd(now).seats), actor, &g, form, code, time)
+    }
+
+    /// Remove what an interrupted write left behind, also in every season.
+    pub fn tidy(&self, save: &Store) {
+        save.tidy();
+        for number in 1..=self.seasons.book.seasons.len() as u32 {
+            if let Some(realm) = self.open.iter().find(|realm| realm.number == number) { realm.store.tidy(); }
+            else if let Ok((store, _)) = save.season(number, false) { store.tidy(); }
+        }
     }
 
     /// Finish every interrupted step, then look at the clock.
@@ -1083,6 +1092,7 @@ mod tests {
         });
         f.host(|r, s| r.end(s, 1, BORN)).unwrap();
         f.open(BORN).unwrap();
+        let waiting = f.disk();
         let g = f.game(1, 1);
         let claim = |g: &Game, id| g.change(g.version, crate::state::Action::Claim(id, vec![0]), BORN).unwrap().0;
         let singles = claim(&claim(&g, 1), 2);
@@ -1093,8 +1103,79 @@ mod tests {
         assert!(after.bag.pending.is_empty());
         let before = f.disk();
         assert_eq!(f.play(1, "/play/claim-all", "", BORN).err(), Some("LOOT_EXPIRED"));
-        assert!(calm("/play/claim") && !calm("/play/salvage") && !calm("/play/salvage-batch"));
         assert!(f.disk() == before);
+        // One form can also pick from both sessions, and only once.
+        f.restore(&waiting);
+        f.open(BORN).unwrap();
+        let picks = "first=1&through=2&pick=1.0&pick=2.0";
+        let form = format!("player=Moss&rev={}&{picks}", g.version);
+        let send = |f: &mut Folder| f.host(|r, s| r.member(s, 1, "/play/claim-group", Some(&form), BORN, BORN, &mut 0));
+        assert!(send(&mut f).unwrap().contains("2 claimed"));
+        f.open(BORN).unwrap();
+        assert_eq!(f.game(1, 1).encode(), after.encode());
+        let before = f.disk();
+        assert_eq!(send(&mut f).err(), Some("STALE_FORM"));
+        assert_eq!(f.play(1, "/play/claim-group", picks, BORN).err(), Some("STALE_FORM"));
+        assert!(f.disk() == before);
+    }
+
+    // The routes of the original behind its season guard.
+    fn guarded(action: &str) -> bool {
+        ["boss-", "casino-", "expedition-", "forge-", "quest-", "salvage", "site-"].iter().any(|kind| action.starts_with(kind)) || matches!(action,
+            "abandon" | "abandon-world" | "arena-fight" | "arena-scout" | "buy-scroll" | "craft" | "explore" | "fight" | "gather" | "gather-world" |
+            "guild-reroll" | "recover" | "rest" | "review-trade" | "room" | "trade" | "train" | "train-creature" | "travel" | "world-room")
+    }
+
+    // Every other form that the pages of a frozen character show has to work,
+    // so this follows their links, up to eight pages of each kind.
+    #[test]
+    fn frozen_pages_refuse_only_what_the_season_guard_covers() {
+        use crate::host_act::Deed;
+        use crate::state::Action;
+        use std::collections::BTreeSet;
+        let mut f = Folder::new("frozen-pages");
+        f.season("Winter", BORN);
+        f.join(1, 1, "Moss", BORN).unwrap();
+        f.join(2, 1, "Fern", BORN).unwrap();
+        f.play(1, "/play/travel", "destination=0", BORN).unwrap();
+        f.guild(BORN);
+        f.supply(1, 1, BORN, |g| {
+            let loot = format!("3 0 0 2 1 {BORN} 1 1 1 2 {BORN} 1 2 1");
+            g.bag = crate::cargo::Bag::decode(&mut loot.split(' '), BORN).unwrap();
+            for deed in [Deed::Turns(50_000), Deed::Item(1, 5), Deed::Item(crate::goods::piece(30, 1), 3), Deed::Item(crate::goods::piece(36, 5), 3)] {
+                *g = g.change(g.version, Action::Host(deed), BORN).unwrap().0;
+            }
+            g.rack.items[0].current -= 10;
+        });
+        for (action, values) in [("deposit", "item=1&quantity=2"), ("talent", "node=0")] {
+            f.play(1, &format!("/play/{action}"), values, BORN).unwrap();
+        }
+        f.host(|r, s| r.end(s, 1, BORN)).unwrap();
+        let mut offered = BTreeSet::new();
+        for (actor, name) in [(1, "Moss"), (2, "Fern")] {
+            let (link, form) = (format!("href=\"/c/{name}"), format!("action=\"/c/{name}/play/"));
+            let mut paths = vec!["/".to_string()];
+            let mut next = 0;
+            while let Some(path) = paths.get(next).cloned() {
+                next += 1;
+                let Ok(html) = f.host(|r, s| r.member(s, actor, &path, None, BORN, BORN, &mut 0)) else { continue };
+                let ends = |rest: &str| rest.split(['"', '#']).next().unwrap().to_string();
+                for path in html.split(&link).skip(1).map(ends) {
+                    let kind = path.split('/').nth(1);
+                    if !paths.contains(&path) && paths.iter().filter(|p| p.split('/').nth(1) == kind).count() < 8 { paths.push(path); }
+                }
+                offered.extend(html.split(&form).skip(1).map(ends));
+            }
+        }
+        for action in ["claim", "claim-all", "claim-group", "deposit-batch", "discard", "equip", "gather", "guild-settings", "repair-all",
+            "respec", "salvage", "sell-gear", "settings", "starter-weapon", "template-new", "travel", "tutorial", "withdraw"] {
+            assert!(offered.contains(action), "{action} is not in {offered:?}");
+        }
+        // A form with a wrong field changes nothing, so its refusal says who looked first.
+        for action in offered {
+            let refused = f.play(1, &format!("/play/{action}"), "x=1", BORN).err() == Some("SEASON_ENDED");
+            assert_eq!(refused, guarded(&action), "{action}");
+        }
     }
 
     #[test]
@@ -1242,6 +1323,24 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_writes_are_removed_from_every_season() {
+        let mut f = Folder::new("tidy");
+        f.season("Winter", BORN);
+        f.host(|r, s| r.end(s, 1, BORN)).unwrap();
+        f.host(|r, s| r.merge(s, 1, BORN)).unwrap();
+        // Winter is archived and its folder closed. Spring is played.
+        assert_eq!((f.season("Spring", BORN), f.realms().open.len()), (2, 1));
+        let before = f.disk();
+        let folders = ["", "season-1/", "season-2/"].map(|folder| format!("{}/{}", f.dir, folder));
+        for folder in &folders { fs::copy(format!("{}realm.save", folder), format!("{}.realm.save.tmp.7.0", folder)).unwrap(); }
+        f.host(|r, s| Ok(r.tidy(s))).unwrap();
+        let left: Vec<&String> = folders.iter().filter(|folder| std::path::Path::new(&format!("{}.realm.save.tmp.7.0", folder)).exists()).collect();
+        assert!(left.is_empty(), "{:?}", left);
+        assert!(before == f.disk());
+        f.open(BORN).unwrap();
+    }
+
+    #[test]
     fn access_pause_preserves_chat_without_sending_or_marking() {
         let mut f = Folder::new("paused-draft");
         assert_eq!(f.message(2, 0, WORLD, 0, "hello", BORN).0, 200);
@@ -1322,6 +1421,11 @@ mod tests {
         let before = f.disk();
         assert_eq!(f.host(|r, s| r.merge(s, 1, at)).err(), Some("GAME_PAUSED"));
         assert!(before == f.disk());
+        // Rewards do not wait for the end of a pause.
+        f.realms.as_mut().unwrap().seasons.book.seasons[0].tiers.push(best(21, 1));
+        assert_eq!(f.host(|r, s| r.evaluate(s, 1, at)), Ok(1));
+        assert_eq!(f.game(0, 1).badges.unwrap().book.at[10], at);
+        assert_eq!(f.host(|r, s| r.merge(s, 1, at)).err(), Some("GAME_PAUSED"));
         f.rule(at, Deed::Resume);
         assert_eq!(f.host(|r, s| r.merge(s, 1, at)), Ok((1, Vec::new())));
         assert_eq!(f.game(0, 1).seasons.crowns, [0, 0, 0, 1, 0, 3, 0]);

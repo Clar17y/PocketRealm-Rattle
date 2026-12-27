@@ -545,7 +545,7 @@ fn run() -> Outcome<()> {
         Mode::Shared(realms::Realms::new(&save, &args[1], &args[6..], now)?)
     } else { Mode::Solo(Game::open(&save, now, profile)?) };
     // A game that did not open may still need them for a repair.
-    save.tidy();
+    match &mode { Mode::Shared(party) => party.tidy(&save), Mode::Solo(_) => save.tidy() }
     let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default(), folk:Solo::default(), health:health::Health::default(), recent:activity::Recent::default() };
     // Unlike println!, this gives a reason instead of a panic.
     let mut terminal = io::stdout();
@@ -561,9 +561,25 @@ fn run() -> Outcome<()> {
     end
 }
 
+// Only the code of a clock has a cause outside of the save folder.
+fn stopped(reason: &str) -> String {
+    let more = if reason == "CLOCK_RANGE" {
+        "\nThe clock of this computer is behind the newest save, or outside the years 2000 to 2099. Check the clock and start again."
+    } else { "" };
+    format!("PocketRealm stopped. {}{}", reason, more)
+}
+
+#[cfg(test)]
+#[test]
+fn a_refused_start_explains_the_clock() {
+    assert_eq!(stopped("INVALID_SAVE"), "PocketRealm stopped. INVALID_SAVE");
+    assert_eq!(stopped("CLOCK_RANGE"), "PocketRealm stopped. CLOCK_RANGE\n\
+The clock of this computer is behind the newest save, or outside the years 2000 to 2099. Check the clock and start again.");
+}
+
 fn main() {
     if let Err(reason) = run() {
-        eprintln!("PocketRealm stopped. {}", reason);
+        eprintln!("{}", stopped(reason));
         std::process::exit(1);
     }
 }

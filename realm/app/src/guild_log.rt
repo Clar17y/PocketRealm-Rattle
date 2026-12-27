@@ -625,6 +625,28 @@ mod tests {
     }
 
     #[test]
+    fn prices_repair_all_names_what_single_repairs_cost() {
+        let mut camp = Camp::new("repair-prices");
+        camp.guild(5);
+        let mut g = camp.game(2);
+        crate::rack::crafted(&mut g.rack, smith::Roll { code:0xff00 | 37, rarity:1, maximum:70, next:0, draws:0 }).unwrap();
+        let blade = g.rack.items.last_mut().unwrap();
+        (blade.current, blade.worn) = (100, true);
+        let page = |g: &Game| crate::page::render(g, "/equipment", camp.now, None).unwrap();
+        let single = crate::gear::repair_cost(&g, 37, false);
+        let price = format!("Repair all · {} turns", single);
+        assert!(page(&g).contains(&price) && !page(&g).contains("one by one"));
+        g.guild.tie.as_mut().unwrap().boon.bonus[REPAIR as usize].path = 20;
+        let less = crate::gear::repair_cost(&g, 37, false);
+        let hint = format!("Your guild’s discount holds only for single repairs, so one by one they cost {} turns.", less);
+        assert!(less < single && page(&g).contains(&price) && page(&g).contains(&hint));
+        g.hero.turns = less as u64;
+        g.hero.turn_at = camp.now;
+        assert!(page(&g).contains(&format!("Repair all costs {} turns.", single)) && page(&g).contains(&hint));
+        camp.close();
+    }
+
+    #[test]
     fn prices_quote_one_batch_on_both_craft_pages() {
         let mut camp = Camp::new("craft-prices");
         camp.guild(5);

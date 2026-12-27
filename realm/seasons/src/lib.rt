@@ -260,12 +260,14 @@ pub struct Growth {
 }
 
 /// Level and attribute points after a merge. `reached` is the level of the
-/// new experience.
+/// new experience, which is never below the old one. As in the original, a
+/// lower level would be taken as it is, and it would cost no points.
 #[total]
 pub fn grow(level: u32, spare: u32, earned: u64, reached: u32) -> Growth
     requires levels { (level ≤ 100) × (reached ≤ 100) × (spare ≤ 4294967195) }
     ensures none { earned ≡ 0 → (result.level ≡ level) × (result.points ≡ spare) }
     ensures gained { 0 < earned → (result.level ≡ reached) × (result.points ≡ spare + specs.points level reached) }
+    ensures rising { level ≤ reached → (level ≤ result.level) × (result.points + level ≡ spare + result.level) }
 {
     if earned == 0 { return Growth { level, points: spare }; }
     Growth { level: reached, points: spare + points(level, reached) }

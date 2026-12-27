@@ -7,7 +7,7 @@ use std::fmt::Write;
 const FEATURES: [(&str, &str, &str); 4] = [
     ("attack", "Fight", "Battle 80+ monsters across 11 zones. D&amp;D-style combat with crits, spells, and boss raids."),
     ("explore", "Explore", "Discover hidden caches, encounter sites, and zone exits. Every turn spent is a roll of the dice."),
-    ("inventory", "Craft", "Forge weapons, brew potions, salvage loot. 14 skills to master from weaponsmithing to alchemy."),
+    ("inventory", "Craft", "Forge weapons, brew potions, salvage loot. 15 skills to master from weaponsmithing to alchemy."),
     ("turn", "Play Your Way", "Turns regenerate in real-time. Play in bursts or binge your bank — no energy walls, no waiting rooms."),
 ];
 /// Ancient Grove, Crystal Caverns, Haunted Marsh, Sunken Ruins and Deep Forest.
@@ -17,7 +17,7 @@ const CREATURES: [u32; 6] = [86, 94, 14, 26, 34, 74];
 /// The original sells this time. Here it can only be a gift.
 const PERKS: [&str; 7] = [
     "10% more turns (24h bank cap)", "10% faster turn regen", "10% crafting crit bonus", "10% gathering yield &amp; crit",
-    "10% more chest &amp; cache loot", "10% boss reward bonus", "The title Champion",
+    "10% more hidden caches, one more gem in each", "10% boss reward bonus", "The title Champion",
 ];
 
 /// The first page of a group for a browser without a session.
@@ -66,7 +66,10 @@ mod tests {
         // The numbers in the text.
         assert!(roster::MOB_COUNT >= 80 && (0..roster::MOB_COUNT).all(|mob| roster::mob(mob).is_some()));
         assert_eq!((atlas::ZONE_COUNT, crate::boss_log::BOSSES.len()), (11, 2));
-        assert_eq!(crate::rank_page::METRICS.iter().filter(|m| m.0.starts_with("skill_")).count(), 14);
+        assert!(html.contains(&format!("{} skills to master", crate::study::NAMES.len())));
+        let (family, seed) = relics::family(2, 1).unwrap();
+        let gems = |champion| relics::open(2, family, champion, seed).unwrap().gems.len();
+        assert!(html.contains("one more gem in each") && gems(true) == gems(false) + 1);
         for name in ["Ancient Grove", "Crystal Caverns", "Haunted Marsh", "Sunken Ruins", "Deep Forest", "Goblin King",
             "Crystal Titan", "Alpha Wolf", "Ancient Spirit", "Fae Queen", "Death Knight"] {
             assert_eq!(html.matches(&format!(">{}<", name)).count(), 1, "{}", name);
