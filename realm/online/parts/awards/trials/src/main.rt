@@ -1,0 +1,36 @@
+#![dialect(Rust)]
+
+//! Drive the Monday clock job through the ordinary board in the disposable trial database.
+use onlinebase::{Limits, Source};
+use onlineworks::{Settings, start};
+use std::env;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+use storageclient::Address;
+
+fn main() {
+    let address = Address::read(&env::var("DATABASE_URL").unwrap()).unwrap();
+    assert_eq!(address.database, "pocketrealm_parity");
+    let now = env::args().nth(1).unwrap().parse::<u64>().unwrap();
+    let expected = env::args().nth(2).unwrap().parse::<usize>().unwrap();
+    let source = Source::new(&address, Limits::default()).unwrap();
+    let (board, workers) = start(&source, Settings { workers: 2, ..Settings::default() }, Arc::new(move || now));
+    let (send, recv) = mpsc::channel();
+    for _ in 0..2 {
+        let reply = send.clone();
+        board.put(onlineawards::weekly(now).unwrap(), move |result| { let _ = reply.send(result); }).unwrap();
+    }
+    let mut events = 0;
+    for _ in 0..2 {
+        let done = recv.recv_timeout(Duration::from_secs(45)).unwrap().unwrap();
+        assert_eq!(done.status, 204);
+        for event in done.live {
+            assert_eq!(event.event, "chat:message");
+            assert!(event.json.contains("Weekly crowns awarded!"));
+            events += 1;
+        }
+    }
+    assert_eq!(events, expected);
+    board.close();
+    workers.join();
+}
