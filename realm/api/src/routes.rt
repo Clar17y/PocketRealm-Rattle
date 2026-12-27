@@ -1,5 +1,6 @@
-//! The original's routes that belong to the game (`online/reference/COVERAGE.md` names the others), one line each: the
-//! method, the address, what has to hold before the route's own function runs, in the original's order, and that function.
+//! The original's routes that belong to the game, one line each: the method, the address, what has to hold before the
+//! route's own function runs, in the original's order, and that function. The routes that are left out, for example
+//! payments, are under `excluded` in `online/reference/recordings/routes.json`.
 
 use json::Json;
 

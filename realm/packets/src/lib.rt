@@ -77,7 +77,7 @@ pub fn push_packet(out: &mut Vec<u8>, packet: &Packet) {
     }
 }
 
-/// Socket.IO keeps these names for itself, so no packet may bring an event with one of them.
+/// Socket.IO keeps these names for itself and refuses an event with one of them.
 #[never_panics]
 fn reserved(name: &str) -> bool {
     matches!(name, "connect" | "connect_error" | "disconnect" | "disconnecting" | "newListener" | "removeListener")

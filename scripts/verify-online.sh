@@ -14,7 +14,8 @@ for area in "${areas[@]}"; do
     tests+=("//realm/$area:${area}_test")
     probes+=("//realm/$area/probe:probe")
 done
-download='--remote_download_regex=.*[.]verdict([.]axioms)?$'
+# The programs of the tests are compared with their verdicts below, also when the tests come from a cache.
+download='--remote_download_regex=.*(_harness|[.]verdict([.]axioms)?)$'
 "${bazel_cmd[@]}" test "$download" --test_output=errors "${tests[@]}"
 "${bazel_cmd[@]}" build "$download" "${probes[@]}"
 

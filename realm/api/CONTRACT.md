@@ -4,8 +4,9 @@ The source is the API and shared constants at 49b2bb4e. [ROUTES.md](ROUTES.md) l
 The caller supplies a matched route, its decoded address, the parsed query and the JSON body.
 An absent or ignored body is an empty object. The HTTP reader handles malformed JSON, scalar bodies and byte limits.
 For repeated query keys supply one list of strings. Headers, token verification, seasons and counters belong to the caller.
-Sender::Admin stands for the role that the account has at the time of the request. The original reads it from the database
-each time. A token keeps its old role until it expires, so its role alone is not enough.
+Sender::Admin stands for the role that the account has at the time of the request. For the administrator's routes the
+original reads it from the database each time. A token keeps its old role until it expires, so its role alone is not enough.
+Only the original's view of a boss fight trusts the role in the token. That route has no administrator guard in this table.
 
 Call routes::check with the result of routes::find. The local guard checks run in table order.
 On success retain the route and its owned [Input](src/input.rt) together. Several operations share a field set.
