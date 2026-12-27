@@ -7,17 +7,25 @@ Discord, payments and push are unavailable. Verification and password resets nee
 ## Build on x86-64 Linux
 
 Use Bazel 9.3.1 and Rattle `3237c149` bootstrapped in `deps/rattle`. From the repository root in
-the isolated build environment, run these commands. Skip the last one for a plain Linux host.
+the isolated build environment, check the [third-party code](../foreign/openrattle/README.md) before compiling.
+Bazel alone skips that check. Stop on any failure.
 
 ```sh
-bazel build //realm/online/app:online
-cp bazel-bin/realm/online/app/online realm/online/hosting/online
-cd realm/online/hosting
-docker build -t realm-online .
+python3 -B realm/checks/foreign.py realm/foreign/openrattle &&
+  bazel build //realm/online/app:online &&
+  cp bazel-bin/realm/online/app/online realm/online/hosting/online
 ```
 
-Run the server commands below from this directory. The image copies only the executable and the public CA bundle.
-On Linux without Docker, install the CA bundle on the host. Keep the binary and secrets out of Git.
+For Docker, use BuildKit with the repository root as the context. The Dockerfile checks the same sources
+before packaging. It cannot establish which sources produced the supplied binary. Use the fresh build above.
+The final image contains the executable, public CA bundle, Apache licence and notice.
+
+```sh
+docker build -f realm/online/hosting/Dockerfile -t realm-online .
+```
+
+Run the server commands below from `realm/online/hosting`. On Linux without Docker, install the CA bundle
+on the host. Keep the binary and secrets out of Git.
 
 ## Prepare PostgreSQL
 

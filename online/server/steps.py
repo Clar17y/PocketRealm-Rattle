@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sys
 
@@ -55,11 +56,42 @@ def inputs():
     return fingerprint(files)
 
 
+def callers(readme=None):
+    """Match the table to direct BUILD dependencies and the files that use them."""
+    online = REALM / "online"
+    if readme is None:
+        readme = (REALM / "foreign/openrattle/README.md").read_text(encoding="utf8")
+    rows = [line for line in readme.splitlines() if line.startswith("| [`")]
+    documented = set()
+    for row in rows:
+        link, packages, _ = row.strip("| ").split(" | ")
+        path = link.split("`")[1]
+        if link != f"[`{path}`](../../online/{path})":
+            raise ValueError(f"broken caller link {link}")
+        for package in packages.split(", "):
+            entry = (path, package.strip("`"))
+            if entry in documented:
+                raise ValueError(f"duplicate entry in Open Rattle callers {entry}")
+            documented.add(entry)
+    actual = set()
+    for build in online.rglob("BUILD.bazel"):
+        text = build.read_text(encoding="utf8")
+        for package in set(re.findall(r"//realm/foreign/openrattle/(\w+)", text)):
+            uses = {p.relative_to(online).as_posix() for p in (build.parent / "src").rglob("*.rt")
+                    if re.search(rf"\b{package}::", p.read_text(encoding="utf8"))}
+            if not uses:
+                raise ValueError(f"check callers of {package} in {build}")
+            actual.update((path, package) for path in uses)
+    if not actual or actual != documented:
+        raise ValueError(f"check Open Rattle callers {sorted(actual ^ documented)}")
+    return rows
+
+
 def sources():
     folder = REALM / "foreign/openrattle"
     doc = read(folder / "SOURCES.json")
-    own = {"LICENSE", "NOTICE", "README.md", "SOURCES.json"} | {
-        f"{part}/BUILD.bazel" for part in ("crypto", "tls", "x509", "postgres")}
+    own = foreign.OWN
+    callers()
     files = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
     if files != own.union(doc["files"]) or not all((folder / f).read_bytes().strip() for f in own):
         raise ValueError("missing notice, licence or unexpected foreign file")

@@ -1,0 +1,70 @@
+"""Check the repository's additions to the upstream sources."""
+from pathlib import Path
+from shutil import copytree
+from tempfile import TemporaryDirectory
+import unittest
+
+from steps import REALM, callers, foreign
+
+CLIENT = REALM / "foreign/openrattle"
+
+
+class Client(unittest.TestCase):
+    def setUp(self):
+        place = TemporaryDirectory()
+        self.addCleanup(place.cleanup)
+        self.folder = copytree(CLIENT, Path(place.name) / "client")
+
+    def test_same_name_elsewhere(self):
+        for name in ("LICENSE", "NOTICE", "README.md", "SOURCES.json", "BUILD.bazel"):
+            with self.subTest(name=name):
+                path = self.folder / "tls/src" / name
+                path.write_bytes(b"extra")
+                try:
+                    with self.assertRaisesRegex(foreign.Refused, "tls/src/" + name):
+                        foreign.check(self.folder)
+                finally:
+                    path.unlink()
+
+    def test_builds(self):
+        for part in ("crypto", "postgres", "tls", "x509"):
+            path = self.folder / part / "BUILD.bazel"
+            original = path.read_bytes()
+            for data in (original + b"# changed", None):
+                with self.subTest(part=part, missing=data is None):
+                    if data is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(data)
+                    try:
+                        with self.assertRaisesRegex(foreign.Refused, part + "/BUILD.bazel"):
+                            foreign.check(self.folder)
+                    finally:
+                        path.write_bytes(original)
+
+
+class Documentation(unittest.TestCase):
+    def test_documented_dependencies(self):
+        rows = callers()
+        self.assertTrue(rows)
+        with self.assertRaisesRegex(ValueError, "callers"):
+            callers("\n".join(rows[1:]))
+        with self.assertRaisesRegex(ValueError, "callers"):
+            callers("\n".join(rows).replace("`crypto`", "`postgres`", 1))
+
+    def test_reviews(self):
+        for path in (CLIENT / "README.md", REALM.parent / "online/server/REPORT.md"):
+            with self.subTest(path=path):
+                self.assertIn("unpublished", path.read_text(encoding="utf8").lower())
+
+    def test_build_entry_points(self):
+        command = "python3 -B realm/checks/foreign.py realm/foreign/openrattle"
+        guide = (REALM / "online/HOSTING.md").read_text(encoding="utf8")
+        image = (REALM / "online/hosting/Dockerfile").read_text(encoding="utf8")
+        with self.subTest("host"):
+            self.assertLess(guide.index(command), guide.index("bazel build"))
+        with self.subTest("image"):
+            self.assertLess(image.index(command), image.index("FROM scratch"))
+        for name in ("LICENSE", "NOTICE"):
+            with self.subTest(file=name):
+                self.assertIn(f"COPY --from=checked /realm/foreign/openrattle/{name} /{name}", image)

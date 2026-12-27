@@ -57,6 +57,8 @@ Of @@READS@@ timed reads, @@LIMITED@@ hit the request limit. Warm-up also counts
 that limit, so these timings cannot establish the speed of a successful read.
 The trial-only spend route is exempt. All @@WRITES@@ writes succeeded, with a 95th percentile of @@WRITE_P95@@ ms.
 The [SQL trial](../../realm/online/trial/statements.py) counts statements for @@STATEMENTS@@ requests.
+The [hosting trial](near.py) also measures full rosters and season transfers.
+See the [statement counts](../../realm/online/trial/STATEMENTS.md) for a separate sample and its conditions.
 The first public ranking summary took @@PAGES@@ characters. On 20,000 characters the slower
 weekly job took @@WEEKLY@@ seconds. Closing that season took @@END@@ requests with a deliberate
 pause to test recovery across restarts. A separate 1,000-character season
@@ -113,6 +115,12 @@ In `versions`, the extra item rows for `crafting-forge-reroll-no-turns-retry-3` 
 `crafting-forge-upgrade-no-turns-retry-3` can appear in either order. The [lab](../reference/compare.mjs)
 appends unmatched rows in snapshot order. Only the two named item positions may trade places in
 each of those steps. Both complete row changes must match. Replies and live events keep their order.
+
+The table describes the earlier runs. In `seasons` the two characters tie in every recorded category.
+[Standings](../../realm/online/parts/office/src/rewards.rt) break ties by descending player ID.
+Registration assigns random UUIDs. Either character can lead, but every category in both archive rows
+and the account reply must agree on the order. The replay record marks a reversal with `reversed_tie`.
+The comparison maps generated IDs to recorded IDs, so the deltas alone cannot verify their original byte order.
 
 | Suite | Step | Why it differs |
 | --- | --- | --- |
@@ -199,13 +207,29 @@ stand-in. No real mail service was called.
 
 ## Third-party code
 
-The [Open Rattle client](../../realm/foreign/openrattle/README.md), revision `f9cd6f89d1423695806cc7320c71807d98fb471c`,
-supplies the PostgreSQL client, TLS, certificate checks and their cryptographic operations.
-Mail also uses TLS. The HTTP layer uses the package for entity tags.
-The [Apache 2.0 licence](../../realm/foreign/openrattle/LICENSE) and [notice](../../realm/foreign/openrattle/NOTICE)
-accompany the 73 source files. Two independent automated readings covered the source.
-Neither reported a backdoor. No person read every line. The build checks source hashes and recorded external
-operations. The foreign libraries opt out of their own build-time proofs. This does not prove the client, its cryptography or its safety.
+The [Open Rattle packages](../../realm/foreign/openrattle/README.md) at revision `f9cd6f89d1423695806cc7320c71807d98fb471c`
+come with the [Apache 2.0 licence](../../realm/foreign/openrattle/LICENSE) and
+[notice](../../realm/foreign/openrattle/NOTICE). Two independent automated reviews of the 73 files
+reported no backdoor. No person read every line. The reviews and the log of the first isolated runs are unpublished.
+The release check compares the source and build file hashes, recorded external operations and direct dependencies.
+The foreign libraries disable their own build-time proofs. Their correctness and safety remain unproved.
+
+| File under `realm/online` | Package | Use |
+|---|---|---|
+| [`base/src/lib.rt`](../../realm/online/base/src/lib.rt) | `postgres` | Database sessions, queries and certificate roots |
+| [`mail/src/transport.rt`](../../realm/online/mail/src/transport.rt) | `tls`, `x509` | Encrypted mail delivery and server certificate checks |
+| [`parts/entry/src/links.rt`](../../realm/online/parts/entry/src/links.rt) | `crypto` | Random verification and password reset links |
+| [`parts/entry/src/lib.rt`](../../realm/online/parts/entry/src/lib.rt) | `crypto` | Random password salts |
+| [`parts/entry/src/identity.rt`](../../realm/online/parts/entry/src/identity.rt) | `crypto` | Random identifier in refresh tokens |
+| [`live/bridge/src/lib.rt`](../../realm/online/live/bridge/src/lib.rt) | `crypto` | Random live session and socket IDs |
+| [`door/src/policy.rt`](../../realm/online/door/src/policy.rt) | `crypto` | Random HTTP request IDs |
+| [`app/src/lib.rt`](../../realm/online/app/src/lib.rt) | `crypto` | Fallback request IDs |
+| [`app/src/chat.rt`](../../realm/online/app/src/chat.rt) | `crypto` | Random IDs for pinned messages |
+| [`app/src/main.rt`](../../realm/online/app/src/main.rt) | `crypto` | Random seeds for game draws |
+| [`door/src/wire.rt`](../../realm/online/door/src/wire.rt) | `crypto` | SHA-1 for HTTP entity tags |
+| [`parts/office/src/support.rt`](../../realm/online/parts/office/src/support.rt) | `crypto` | Random public ticket IDs |
+| [`rows/common/src/write.rt`](../../realm/online/rows/common/src/write.rt) | `crypto` | Random bytes for row IDs |
+| [`shared/news/src/lib.rt`](../../realm/online/shared/news/src/lib.rt) | `crypto` | UUIDs for friendships, blocks, duels and loot sessions |
 
 ## Reproduce
 
