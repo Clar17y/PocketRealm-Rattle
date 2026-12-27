@@ -162,8 +162,16 @@ impl Week {
 
 pub fn periodic(board: &Arc<Board>, publish: &Publish, bell: &Bell, slot: Slot, now: u64, seed: fn(&str) -> Option<u32>) {
     let (name, job): (&'static str, fn(u32) -> Job) = match slot {
-        Slot::BossRounds => ("boss", onlinerounds::due_boss_job),
-        Slot::ExpeditionRounds => ("expedition", onlinerounds::due_expedition_job),
+        Slot::BossRounds | Slot::ExpeditionRounds => {
+            let bosses = slot == Slot::BossRounds;
+            let Some(draw) = seed("") else {
+                Trace::background("-", if bosses { "boss" } else { "expedition" }).failed(&Failure::new(Why::Broken, "random", ""));
+                return;
+            };
+            let (publish, bell) = (publish.clone(), bell.clone());
+            onlinerounds::schedule_rounds(board, bosses, draw, move |live| messages::send(&publish, &bell, live));
+            return;
+        }
         Slot::Roulette => ("roulette", onlineoffice::due_roulette),
         Slot::Spawns => ("events", onlinerounds::spawn_job),
         Slot::Weekly => {
