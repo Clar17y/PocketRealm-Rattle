@@ -843,6 +843,16 @@ impl Game {
         Ok(game)
     }
 
+    // Receipts also read the pools after untouched clocks have been restored.
+    pub(crate) fn projected_hero(&self, time: u64) -> Outcome<Player> {
+        let mut p = self.hero;
+        p.turn_at = kernel_stamp(p.turn_at, time)?;
+        p.hp_at = kernel_stamp(p.hp_at, time)?;
+        p.stamina_at = kernel_stamp(p.stamina_at, time)?;
+        p.mana_at = kernel_stamp(p.mana_at, time)?;
+        Ok(p)
+    }
+
     // Only the temporary kernel inputs use bounded ages. Expiry and training
     // use the real clock. Never persist these representative timestamps.
     pub fn projected(&self, time: u64) -> Outcome<Game> {
@@ -869,11 +879,7 @@ impl Game {
         let mut copy = self.clone();
         crate::quest_store::project(&mut copy, time)?;
         copy.field.boost = crate::wares::uses(&copy, shop::XP);
-        let p = &mut copy.hero;
-        p.turn_at = kernel_stamp(p.turn_at, time)?;
-        p.hp_at = kernel_stamp(p.hp_at, time)?;
-        p.stamina_at = kernel_stamp(p.stamina_at, time)?;
-        p.mana_at = kernel_stamp(p.mana_at, time)?;
+        copy.hero = copy.projected_hero(time)?;
         if copy.field.discovered_at != 0 {
             copy.field.discovered_at = kernel_stamp(copy.field.discovered_at, time)?;
         }

@@ -919,6 +919,8 @@ mod tests {
     #[test]
     fn rooms_discard_failure_keeps_the_suffix_and_first_error() {
         let mut g = full_pack_in_town();
+        // A long-unused pool keeps its real timestamp across every discard.
+        g.hero.mana_at = NOW - camp::MAX_ELAPSED_MS - 1;
         for code in [1, 2, 3] {
             let mut a = Awards::new(&g, NOW);
             assert!(!a.receive(&mut g, code, 1).unwrap());
@@ -930,6 +932,7 @@ mod tests {
         let (rev, action) = crate::api::form("/play/travel", &form).unwrap();
         let (stopped, receipt) = g.change(rev, action, NOW).unwrap();
         assert_eq!(crate::world::zone(&stopped), 0);
+        assert_eq!(stopped.hero.mana_at, g.hero.mana_at);
         assert_eq!(stopped.bag.pending.iter().map(|s| s.id).collect::<Vec<_>>(), [2, 3]);
         assert!(crate::page::activity(&stopped, &receipt, NOW).unwrap().contains("REVISION_LIMIT"));
     }
