@@ -22,9 +22,10 @@ validation, spin and payment come from the casino and roulette crates. Wagers ad
 quest counters and both achievement counters. The responses and casino room events use the
 original public shapes.
 
-`due_roulette(seed)` is a periodic worker action. The host supplies the seed and submits it once
-per second. The clock and a page can both observe an expired round, but only one can pay.
-The app must dispatch the returned live events after commit.
+`due_roulette(seed)` is a periodic worker action. The host must supply the seed, submit it once
+per second and dispatch the returned live events after commit. The clock and a page can both
+observe an expired round, but only one can pay. The trial runs the periodic worker directly.
+Production scheduling and the latency callback belong to the app.
 
 ## Seasons
 
@@ -75,10 +76,9 @@ connection counts, event loop lag and memory until the host supplies those measu
   ranks after a partial merge, can differ. The worker uses one receipt for the request. It handles
   the known per-character failures before transfer. An unexpected database error rolls back the
   request together, whereas the original commits each character separately.
-- The finale needs the people part's Arena challenge. If that action returns 404, the missing match
-  makes one extra character eligible for merge and adds that account's archive. The office trial
-  creates both kinds of restricted history directly and checks that neither character transfers.
-- Balance counts depend on earlier administrative actions by other parts. Missing accounts and
-  activity rows change these counts. The comparisons include those differences.
+- In the finale, the people part's Arena challenge returned 500 before saving a match. Without
+  that foreign key the merge accepts the fighter as well as the free character, so the response,
+  audit, transferred rows and fighter's archive differ. The office trial creates both match and
+  roulette history directly and checks that neither restricted character transfers.
 - Phase announcements and pending latency samples are process-local. A failed flush or restart
   can lose samples. The receipt protects committed money and archive changes.
