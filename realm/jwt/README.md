@@ -18,4 +18,4 @@ The [unit tests](src/tests.rt) include a published signature and two tokens from
 The [Node comparison](../checks/jwt_replay.mjs) checks issuance, acceptance and refusal, and UUID formatting.
 The checks of UUID spelling and compatibility with the original are examples.
 
-The proof build passed for the library, test and probe. Node 24.24.0 agreed on all 180,000 cases.
+See the [record](../../online/base/results/jwt.json) for the comparison counts.
