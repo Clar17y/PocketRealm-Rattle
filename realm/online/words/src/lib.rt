@@ -39,7 +39,8 @@ pub struct Head {
     pub expect: bool,
     pub origin: Option<String>,
     pub allow_headers: Option<String>,
-    pub forwarded: Option<String>,
+    /// The lines of X-Forwarded-For.
+    pub forwarded: Vec<String>,
     pub tags: Option<String>,
     pub no_cache: bool,
     pub key: Option<String>,
@@ -108,7 +109,7 @@ pub fn head(bytes: &[u8]) -> Result<Head, u16> {
     let (request, old) = start(lines.next().ok_or(400u16)?)?;
     let mut h = Head {
         request, length: 0, chunked: false, last: false, expect: false, origin: None, allow_headers: None,
-        forwarded: None, tags: None, no_cache: false, key: None, encoded: false,
+        forwarded: Vec::new(), tags: None, no_cache: false, key: None, encoded: false,
     };
     let (mut host, mut length, mut keep, mut kind, mut auth) = (false, false, false, false, false);
     let (mut change, mut websocket, mut version) = (false, false, false);
@@ -159,7 +160,7 @@ pub fn head(bytes: &[u8]) -> Result<Head, u16> {
             "x-request-id" => if is_uuid(value) { unique(&mut h.request.id, value)?; },
             "origin" => if !value.is_empty() { unique(&mut h.origin, value)?; },
             "access-control-request-headers" => unique(&mut h.allow_headers, value)?,
-            "x-forwarded-for" => h.forwarded = value.rsplit(',').next().map(|v| v.trim().to_string()),
+            "x-forwarded-for" => h.forwarded.push(value.to_string()),
             "if-none-match" => unique(&mut h.tags, value)?,
             "cache-control" => h.no_cache |= has(value, "no-cache"),
             "upgrade" => {

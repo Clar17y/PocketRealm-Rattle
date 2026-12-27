@@ -139,7 +139,7 @@ impl Rounds {
         let Some(mut e) = expedition::find(tx, id)? else { return Ok(self.absent()) };
         if let Some(refusal) = self.authority(tx, &e)? { return Ok(refusal); }
         let current = match seen {
-            _ if attempt.order.late() => false,
+            _ if attempt.order.late().is_some() => false,
             Seen::Running { round, .. } if auto && round != 0 => {
                 return Ok(self.fail(400, "ROUND_IN_PROGRESS", "Room already has rounds resolved \u{2014} cannot auto-resolve"));
             }
@@ -211,7 +211,7 @@ impl Rounds {
         let mut team = expedition::members(tx, &e.id)?;
         let tokens = if cleared { raid_finish::clear(tx, e, &mut team, auto, credits)? } else { 0 };
         if wiped { raid_finish::wipe(tx, e, &team)?; }
-        orders::step(tx, orders::run(&e.id))?;
+        orders::step(tx, orders::run(&e.id), e.round_number)?;
         if !auto { return Ok(crate::empty()); }
         Ok(json(200, &object! {
             "success": true, "outcome": if cleared { "cleared" } else { "wiped" },

@@ -33,10 +33,12 @@ spent preparing. Overload gets a busy answer.
 CONNECTIONS (default 4096) limits the open connections, and seven eighths of them can be live. An open page of
 the website holds one live connection, so by default at most 3,584 pages can be open. The connections to the database
 and the letters need open files too. If the system's limit of open files leaves less than CONNECTIONS beside them, the
-server says so at its start and takes only what is left, but at least 8. It can't raise that limit itself.
+server says so at its start and takes only what is left. With fewer than 8 left it doesn't start. It can't raise that
+limit itself.
 
-PER_ADDRESS (default 256) limits the connections of one address. See the door and the live part for
-the other limits of connections and events.
+PER_ADDRESS (default 256) limits the connections of one address. It stays the same with fewer CONNECTIONS, so
+lower it too if one address may not take them all. See the door and the live part for the other limits of
+connections and events.
 
 A committed action queues its answer and live batch before releasing the board keys. The bridge
 handles upgrades, heartbeats and session revocation. Membership reads and chat commands run on
@@ -67,7 +69,7 @@ For the routes selected by Office, production records one sample when the final 
 This includes guard waits, queueing and worker time, excluding the socket write. Samples use the
 matched route pattern and status. A minute tick sends a nonempty batch to the board, independently
 of spawning. These measurements are best effort. A failed submission or write loses that batch,
-and stopping can lose a partial minute. Neither standstill nor the contention fixture records samples.
+and stopping can lose a partial minute. Standstill and the contention fixture record samples but never save them.
 
 ## One line for each failure
 

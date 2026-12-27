@@ -257,7 +257,7 @@ pub fn start(tx: &mut Tx<'_>, e: &Run, party: &[Member], forced: bool) -> Work<(
     onlinetax::add_log(tx, &e.guild_id, "expedition_started",
         &format!("Tier {} expedition {verb} with {} members", e.tier, party.len()),
         Some(&object! { "expeditionId": e.id.as_str() }))?;
-    orders::step(tx, orders::run(&e.id))
+    orders::step(tx, orders::run(&e.id), e.round_number)
 }
 
 fn abandon(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<Done> {
@@ -276,7 +276,7 @@ fn abandon(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<Done> {
     onlinetax::add_log(tx, &e.guild_id, "expedition_failed", "Expedition abandoned by officer",
         Some(&object! { "expeditionId": e.id.as_str() }))?;
     cooldown(tx, e, party)?;
-    orders::step(tx, orders::run(&e.id))?;
+    orders::step(tx, orders::run(&e.id), e.round_number)?;
     Ok(json(200, &object! { "data": object! { "success": true } }))
 }
 

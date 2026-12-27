@@ -15,7 +15,7 @@ Each attempt starts its draw stream at the admission seed. The reducer gets its 
 Only a successful write or an explicitly saved refusal commits. All other results discard live events.
 `Tx::after_commit` is called when a success is saved, also if only the receipt shows it. `Tx::if_undone` is called
 when nothing of the transaction can have been saved, and always before the next try. Without that call its changes
-are saved or could be.
+are saved or could be. An action of the mode `One` has no transaction, so it can't ask for that call.
 The unique receipt insert resolves an uncertain commit even if the roster is empty. A probe always rolls back.
 A `View` runs in a read-only snapshot without locks and without a receipt. If the database refuses a write there
 (SQLSTATE 25006), the snapshot ends and the same action starts again as `Write`, with the same draws and a new time.
