@@ -81,13 +81,15 @@ export function spent(before, after) {
     [name, { cpuMs: (cpuUs - before[name].cpuUs) / 1000, memoryMiB: +(memoryBytes / 2 ** 20).toFixed(1) }]))
 }
 
+export const percentile = (sorted, share) => sorted[Math.ceil(share * sorted.length) - 1]
+
 export function stats(samples, elapsed) {
   const times = samples.map(x => x.us).sort((a, b) => a - b)
   const statuses = {}
   for (const { code } of samples) statuses[code] = (statuses[code] ?? 0) + 1
   const ok = samples.filter(x => x.code === '200').length
   const ms = n => +(n / 1000).toFixed(3)
-  const pct = q => ms(times[Math.ceil(q * times.length) - 1])
+  const pct = share => ms(percentile(times, share))
   return {
     requests: times.length, successes: ok, statuses,
     ...(elapsed ? { elapsedMs: +elapsed.toFixed(3), requestsPerSec: +(times.length * 1000 / elapsed).toFixed(2),

@@ -136,8 +136,9 @@ def flooded(program, n):
     assert {status for got in answers.values() for status, _ in got} <= {200, 503}, answers
     # The two others asked all the time, and the flood filled the queue.
     pressed = sum(status == 503 or seconds > 1 for status, seconds in answers["flood"])
-    counts = len(answers["play"]), len(answers["visitor"]), pressed
-    assert counts[0] > lasted/2-1 and counts[1] > lasted/(1+PATIENCE+STATEMENT)-1 and pressed >= 20, (lasted, counts)
+    plays, visits = len(answers["play"]), len(answers["visitor"])
+    assert (plays > lasted/2-1 and visits > lasted/(1+PATIENCE+STATEMENT)-1
+            and pressed >= 20), (lasted, plays, visits, pressed)
     assert all(status == 200 and seconds < 1 for status, seconds in answers["play"]), answers["play"]
     assert all(seconds < PATIENCE+(STATEMENT if status == 200 else 1) for got in answers.values() for status, seconds in got)
 

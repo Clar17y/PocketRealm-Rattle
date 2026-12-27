@@ -10,7 +10,7 @@ import re
 import sys
 
 import controls
-from steps import (ARCHIVES, COMPARE, CUTS, HERE, REALM, RECOVERY, RESULTS, ROOT, STEPS, catalogue, digest, expected,
+from steps import (ARCHIVES, COMPARE, CUTS, HERE, LISTED, REALM, RECOVERY, RESULTS, ROOT, STEPS, catalogue, digest, expected,
                    inputs, named, read, sources, stated, statement_counts, trial_cases, trials)
 
 
@@ -243,7 +243,7 @@ def trial_results(text):
             if observed != RECOVERY[cmd]:
                 raise ValueError(f"missing or repeated recovery result in {cmd}")
             result["recovery"][cmd] = observed
-        if script in ("check.py", "people.py", "hall.py", "rounds.py"):
+        if script in (*LISTED, "rounds.py"):
             cases[script] = CASE_OK.findall(part)
             if script == "check.py":
                 result["core"] = core_results(part)

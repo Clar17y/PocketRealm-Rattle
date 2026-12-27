@@ -516,10 +516,10 @@ def load(path):
              (SELECT 'account-' || i FROM generate_series(100,699) i)""")
     # Two equal servers on a shared machine already differ by up to 0.6 ms in the p50 and by up to 6 ms in the p95.
     # What the sender causes is there again in two more runs.
-    assert even(path, 0) or even(path, 2), 'play latency rose twice'
+    assert same_latency(path, 0) or same_latency(path, 2), 'play latency rose twice'
 
 
-def even(path, first):
+def same_latency(path, first):
     samples = {False: ([], []), True: ([], [])}
     for run in (first, first + 1):
         together(path, run, samples)

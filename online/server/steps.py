@@ -169,8 +169,12 @@ def assignment(script, name):
     return value
 
 
+# These scripts name their cases in a list.
+LISTED = ("check.py", "people.py", "hall.py")
+
+
 def trial_cases():
-    cases = {file: [test.id for test in assignment(file, "TESTS").elts] for file in ("check.py", "people.py", "hall.py")}
+    cases = {file: [test.id for test in assignment(file, "TESTS").elts] for file in LISTED}
     cases["rounds.py"] = [key.value for key in assignment("rounds.py", "TESTS").keys]
     cases["statements.py"] = [label for label, _, _ in ast.literal_eval(assignment("statements.py", "CASES"))]
     if any(not names or len(set(names)) != len(names) for names in cases.values()):
