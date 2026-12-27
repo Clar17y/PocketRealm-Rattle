@@ -71,6 +71,6 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
 - A contended spar can succeed where the original lost its bank update and returned 409.
   This moves initialization and spending to the earlier step. A won revenge returns 200
   after saving. Concurrent wins against two attackers keep both rating changes and streaks.
-- Stored combat logs retain the live answer's numbers. The original's storage conversion
-  uses 16 significant digits, also visible on history reads and read-flag updates. Some
-  values differ by more than one representable step. The handover counts them separately.
+- Live combat results keep full precision. Match history uses the original driver's 16
+  significant digits. Storage preserves an exact live number when the conversion would
+  move it by one representable step. Larger changes follow the driver's conversion.

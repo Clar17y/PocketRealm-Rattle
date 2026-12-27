@@ -81,6 +81,16 @@ fn live_chat_entry_handles_only_chat_events() {
 }
 
 #[test]
+fn arena_numbers_keep_live_precision_and_match_the_history_driver() {
+    let combat = object! { "log": vec![object! { "hitRollValue": 0.15031233290210366, "staminaAfter": 110.39999999999998 }] };
+    let mut saved = json::read(journal::stored(&combat).unwrap().as_bytes()).unwrap();
+    assert!(combat == object! { "log": vec![object! { "hitRollValue": 0.15031233290210366, "staminaAfter": 110.39999999999998 }] });
+    assert!(saved == object! { "log": vec![object! { "hitRollValue": 0.15031233290210366, "staminaAfter": 110.4 }] });
+    journal::history_numbers(&mut saved, false).unwrap();
+    assert!(saved == object! { "log": vec![object! { "hitRollValue": 0.1503123329021037, "staminaAfter": 110.4 }] });
+}
+
+#[test]
 fn ownership_and_state_first_validation() {
     let owned = api::routes::ROUTES.iter().filter(|r| handles(r)).count();
     assert_eq!(owned, 33);

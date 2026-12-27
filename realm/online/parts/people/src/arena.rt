@@ -31,14 +31,18 @@ pub fn standings(tx: &mut Tx<'_>, player: &str, ladder: bool) -> Work<Done> {
     let r = rating(tx, player)?;
     if !ladder { return Ok(json(200, &summary(&r))); }
     let now = tx.now;
+    let own = u32::try_from(r.rating).map_err(|_| Fault::BadRow)?;
+    // Ten expansions of 50 points are the most the ladder can ever show.
+    let lower = i64::from(pvp::lower(own).saturating_sub(500));
+    let upper = i64::try_from(pvp::upper(own).saturating_add(500)).map_err(|_| Fault::BadRow)?;
     let rows = tx.ask("SELECT p.id,p.username,r.rating,p.character_level,a.role='admin',p.active_title
         FROM pvp_ratings r JOIN players p ON p.id=r.player_id JOIN accounts a ON a.id=p.account_id
         WHERE p.id<>$1::text AND p.character_level >= $2::integer
+        AND r.rating BETWEEN $4::bigint AND $5::bigint
         AND NOT EXISTS (SELECT 1 FROM pvp_cooldowns c JOIN players me ON me.id=c.attacker_id
             JOIN accounts own ON own.id=me.account_id WHERE c.attacker_id=$1 AND c.defender_id=p.id
             AND own.role<>'admin' AND c.expires_at > TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms')
-        ORDER BY r.rating DESC", &[&player, &(pvp::LEVEL as i32), &now])?;
-    let own = r.rating as u32;
+        ORDER BY r.rating DESC", &[&player, &(pvp::LEVEL as i32), &now, &lower, &upper])?;
     let mut ratings = Vec::new();
     for row in &rows { ratings.push(number(row, 2)? as u32); }
     // The kernel counts at most 64 opponents. A full server can have more.
@@ -79,7 +83,9 @@ fn entry(row: &Row) -> Work<Json> {
         "isRevenge": flag(row, 12)?.ok_or(Fault::BadRow)?, "turnsSpent": f64::from(number(row, 13)?), "createdAt": time(row, 14)?
     };
     if let (Some(log), Json::Object(fields)) = (text(row, 15)?, &mut value) {
-        fields.push(("combatLog".into(), json::read(log.as_bytes()).ok_or(Fault::BadRow)?));
+        let mut combat = json::read(log.as_bytes()).ok_or(Fault::BadRow)?;
+        crate::journal::history_numbers(&mut combat, false)?;
+        fields.push(("combatLog".into(), combat));
     }
     Ok(value)
 }

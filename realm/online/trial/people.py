@@ -5,6 +5,9 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import json
+import math
+import subprocess
 import sys
 import time
 import uuid
@@ -358,6 +361,74 @@ def chat_history_and_npc_reactions(program: str) -> None:
         assert rows == 1, rows
 
 
+def live_actions(program: str) -> None:
+    """Check the part's board actions independently of the application's socket adapter."""
+    setup_active_players()
+    actor = player(191)
+    sql(
+        "INSERT INTO zones (id,name,travel_cost) VALUES ('here','Live Trial',1);"
+        f"UPDATE players SET current_zone_id='here',active_title='support_pocketrealm_title' WHERE id='{actor}';"
+        f"INSERT INTO guilds (id,name,tag,leader_id) VALUES ('here','Chat Trial','CHAT','{actor}');"
+        f"INSERT INTO guild_members (guild_id,player_id,role) VALUES ('here','{actor}','leader');"
+        "INSERT INTO friendships (id,sender_id,receiver_id,status,accepted_at) "
+        "VALUES (gen_random_uuid()::text,'account-191','account-192','accepted',now());"
+    )
+    subprocess.run(["./bin/people_trial"], check=True, timeout=60)
+    rows = sql(f"SELECT channel_id,count(*) FROM chat_messages WHERE player_id='{actor}' GROUP BY channel_id ORDER BY channel_id;")
+    assert rows == [["guild:here", "1"], ["world", "2"], ["zone:here", "2"]], rows
+
+
+def guild_credit(program: str) -> None:
+    """The winning guild earns one point in either role. Damage is never a guild contract."""
+    weak, strong = 193, 194
+    sql("INSERT INTO zones (id,name,travel_cost,zone_type) VALUES ('arena-town','Arena Town',1,'town');")
+    for who, hp, level in [(weak, 1, 1), (strong, 100, 90)]:
+        pid = player(who)
+        sql(
+            f"UPDATE players SET current_zone_id='arena-town',character_level=20,current_hp={hp},"
+            f"last_hp_regen_at='2026-06-17 12:00' WHERE id='{pid}';"
+            "INSERT INTO player_skills (id,player_id,skill_type,level) "
+            f"VALUES (gen_random_uuid()::text,'{pid}','melee',{level});"
+            f"INSERT INTO guilds (id,name,tag,leader_id) VALUES ('g{who}','Arena {who}','T{who}','{pid}');"
+            f"INSERT INTO guild_members (guild_id,player_id,role) VALUES ('g{who}','{pid}','leader');"
+            "INSERT INTO guild_contracts (id,guild_id,contract_key,target_value,week_started_at,expires_at) "
+            f"VALUES (gen_random_uuid()::text,'g{who}','pvp_wins',10,'2026-06-15','2026-06-22');"
+        )
+    with server("./standstill") as s:
+        for n, (actor, target) in enumerate([(weak, strong), (strong, weak)], 1):
+            headers = auth_headers(actor)
+            headers["x-request-id"] = f"49b2bb4e-0000-4000-8000-{n:012}"
+            status, result, _ = s.ask("POST", "/api/v1/pvp/challenge", None, {"targetId": player(target)}, headers=headers)
+            assert status == 200 and result["winnerId"] == player(strong), (status, str(result)[:300])
+            counters = sql("SELECT current_value FROM guild_contracts WHERE guild_id IN ('g193','g194') ORDER BY guild_id;")
+            assert counters == [["0"], [str(n)]], counters
+
+
+def ladder(program: str) -> None:
+    """Include both outer bounds, then stop widening as soon as ten opponents qualify."""
+    owner = 120
+    ratings = [4000, 2499, 2500, 5500, 5501]
+    ids = [player(owner + n) for n in range(70)]
+    players = ",".join(f"'{pid}'" for pid in ids)
+
+    def add(first, values):
+        rows = ",".join(f"(gen_random_uuid()::text,'{ids[i]}',{r},now())" for i, r in enumerate(values, first))
+        sql("INSERT INTO pvp_ratings (id,player_id,rating,updated_at) VALUES " + rows + ";")
+
+    sql(f"UPDATE players SET character_level=20 WHERE id IN ({players});")
+    add(0, ratings)
+    with server(program) as s:
+        def listed():
+            status, data, _ = call(s, "GET", "/api/v1/pvp/ladder", owner)
+            assert status == 200, data
+            return [x["rating"] for x in data["opponents"]]
+
+        assert listed() == [5500, 2500]
+        # More than 64 candidates. Nine are initially close, two more enter at the first step.
+        add(5, [4001] * 9 + [2950, 5050] + [5051] * 54)
+        assert listed() == [5050] + [4001] * 9 + [2950]
+
+
 def arena(program: str) -> None:
     """Two challenges to one defender. Preserve both results, debits, privacy and cooldowns."""
     a, b, c = 115, 116, 117
@@ -392,7 +463,17 @@ def arena(program: str) -> None:
         status, error, _ = call(s, "POST", path + "/challenge", a, {"targetId": player(c)}, role="admin")
         assert status == 400 and error["error"]["code"] == "ON_COOLDOWN", error
         assert call(s, "GET", path + "/history/" + first, b)[0] == 403
-        assert call(s, "GET", path + "/history/" + first, c)[1]["combatLog"] == results[0][1]["combat"]
+        combat = results[0][1]["combat"]
+        stored = sql(f"SELECT combat_log::text FROM pvp_matches WHERE id='{first}';")[0][0]
+        history = call(s, "GET", path + "/history/" + first, c)[1]["combatLog"]
+        assert history == json.loads(json.dumps(combat), parse_float=lambda n: float(format(float(n), ".15e")))
+
+        def persisted(n):
+            value = float(n)
+            rounded = float(format(value, ".15e"))
+            return value if math.nextafter(value, rounded) == rounded else rounded
+
+        assert json.loads(stored) == json.loads(json.dumps(combat), parse_float=persisted)
 
     # A fresh server per phase keeps this one client within the ten-request Arena limit.
     with server(program) as s:
@@ -426,6 +507,9 @@ TESTS = (
     lost_commit,
     chat_history_and_npc_reactions,
     arena,
+    ladder,
+    live_actions,
+    guild_credit,
 )
 
 
