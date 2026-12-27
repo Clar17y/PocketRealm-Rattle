@@ -1,11 +1,32 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlineawards",
     deps = [
         "//realm/api:api",
+        "//realm/badges:badges",
+        "//realm/guildworks:guildworks",
+        "//realm/json:json",
         "//realm/jwt:jwt",
+        "//realm/online/base:onlinebase",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/bag:onlinebag",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/progress:onlineprogress",
+        "//realm/online/turns:onlineturns",
         "//realm/online/works:onlineworks",
+        "//realm/quests:quests",
+        "//realm/standings:standings",
+        "//realm/tokens:tokens",
+        "//realm/wilds:wilds",
         "@rattle//library/std",
     ],
+)
+
+rattle_test(
+    name = "onlineawards_test",
+    size = "small",
+    crate = ":onlineawards",
 )

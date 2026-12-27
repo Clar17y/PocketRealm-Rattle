@@ -33,7 +33,7 @@ pub struct Limits {
 }
 
 impl Default for Limits {
-    fn default() -> Self { Self { statement: 5_000, lock: 3_000, idle: 5_000, kept: 64 } }
+    fn default() -> Self { Self { statement: 5_000, lock: 3_000, idle: 5_000, kept: 512 } }
 }
 
 /// Where new connections come from.
@@ -45,7 +45,12 @@ pub struct Base {
     connection: Connection,
     timeout: Duration,
     deadline: Option<Instant>,
+    // Some texts are put together from the fixed names of a table, so this is a copy.
+    last: String,
 }
+
+/// How much of a statement `last` shows.
+const SHOWN: usize = 120;
 
 pub const BEGIN: &str = "BEGIN ISOLATION LEVEL READ COMMITTED, READ WRITE";
 pub const SNAPSHOT: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
@@ -92,7 +97,7 @@ impl Source {
     fn open(&self, options: Options, deadline: Option<Instant>) -> Result<Base, Trouble> {
         let mut base = Base {
             connection: Connection::connect(&self.config, &options).map_err(trouble)?,
-            timeout: options.timeout, deadline,
+            timeout: options.timeout, deadline, last: String::new(),
         };
         let Limits { statement, lock, idle, .. } = self.limits;
         base.ask("SELECT set_config('statement_timeout', $1::text, false), set_config('lock_timeout', $2::text, false), \
@@ -134,10 +139,14 @@ impl Base {
     /// Never reuse a recovery connection with a shortened socket timeout.
     pub fn reusable(&self, source: &Source) -> bool { self.timeout == source.options.timeout && !self.is_open() }
 
+    /// The beginning of the last statement. It has none of the values, so it may go into a log.
+    pub fn last(&self) -> &str { &self.last }
 
     /// Sends one statement and waits a limited time for its answer. The values travel as text
     /// beside the statement, never inside it.
     pub fn ask(&mut self, statement: &str, values: &[&dyn ToParam]) -> Result<Rows, Trouble> {
+        self.last.clear();
+        self.last.extend(statement.chars().take(SHOWN).map(|c| if c.is_control() { ' ' } else { c }));
         // The driver fixes its timeout at connect. Reserve that much before each call, even COMMIT.
         // If there is no time for ROLLBACK the caller drops the connection.
         if self.deadline.is_some_and(|end| end.saturating_duration_since(Instant::now()) < self.timeout) {

@@ -1,0 +1,5 @@
+from std.Bool use Bool, cond, false, true
+
+-- Several contributors suppress the otherwise observable zero grant.
+abbrev pub several : Bool → Bool → Bool → Bool
+several melee ranged magic = cond melee (cond ranged true magic) (cond ranged magic false)

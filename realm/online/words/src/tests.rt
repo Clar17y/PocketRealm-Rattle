@@ -44,6 +44,22 @@ fn no_ambiguous_heads()
     }
 }
 
+// A usual setting of proxies sends the word with every request.
+#[test]
+fn upgrade_without_an_offer_is_nothing()
+    panics_only_if { ⊤ }
+{
+    let text = "POST /a HTTP/1.1\r\nhost: a\r\ncontent-length: 2\r\nconnection: upgrade";
+    let h = head(text.as_bytes()).unwrap();
+    assert!(!h.request.upgrade && !h.last && h.length == 2);
+    let key = "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==";
+    for extra in ["upgrade: websocket", "sec-websocket-version: 13", key] {
+        assert!(head(format!("GET / HTTP/1.1\r\nhost: a\r\nconnection: upgrade\r\n{extra}").as_bytes()).is_err(), "{extra}");
+    }
+    let offer = format!("GET / HTTP/1.1\r\nhost: a\r\nconnection: upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\n{key}");
+    assert!(head(offer.as_bytes()).unwrap().request.upgrade);
+}
+
 #[test]
 fn split_at_every_byte_and_leave_the_pipeline()
     panics_only_if { ⊤ }

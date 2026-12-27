@@ -7,7 +7,9 @@ mod rest;
 mod skill;
 
 use json::Json;
+use onlinebag::{Field, updates};
 use onlinegrowth as growth;
+use onlineprogress::log;
 use onlinepools::{self as pools, Kind};
 use rows::{Record, players};
 use rows::players::Player;
@@ -33,6 +35,18 @@ struct Hero {
     request: String,
     seed: u32,
     action: Action,
+}
+
+/// None of these addresses has a second owner for another method.
+pub fn handles(route: &Route) -> bool {
+    matches!(route.path,
+        "/api/v1/turns" | "/api/v1/player" | "/api/v1/player/skills" | "/api/v1/player/buffs" |
+        "/api/v1/player/attributes" | "/api/v1/player/starter-weapon" | "/api/v1/player/tutorial" |
+        "/api/v1/player/settings" | "/api/v1/skillpoints" | "/api/v1/skillpoints/allocate" | "/api/v1/skillpoints/respec" |
+        "/api/v1/hp" | "/api/v1/hp/recover" | "/api/v1/hp/rest" | "/api/v1/hp/rest/estimate" |
+        "/api/v1/resources" | "/api/v1/resources/rest" | "/api/v1/resources/estimate" |
+        "/api/v1/admin/turns/grant" | "/api/v1/admin/player/level" | "/api/v1/admin/player/xp" |
+        "/api/v1/admin/player/attributes" | "/api/v1/admin/set-skill-level" | "/api/v1/admin/set-skill-levels")
 }
 
 pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
@@ -83,15 +97,6 @@ pub fn spend(call: &Call, sender: &Claims, id: &str, seed: u32) -> Result<Box<dy
     Ok(Box::new(Hero { player: sender.player.clone(), request: id.to_string(), seed, action }))
 }
 
-fn log(tx: &mut Tx<'_>, player: &str, kind: &str, turns: u32, details: &Json) -> Work<()> {
-    let row = rows::activity_logs::ActivityLog {
-        player_id: player.to_string(), activity_type: kind.to_string(), result: encode(details),
-        turns_spent: i32::try_from(turns).map_err(|_| Fault::BadRow)?, ..Default::default()
-    };
-    row.create(tx, &[])?;
-    Ok(())
-}
-
 fn load(tx: &mut Tx<'_>, id: &str) -> Work<Option<Player>> {
     let sql = format!("{} WHERE id=$1::text", players::TABLE.select());
     tx.ask(&sql, &[&id])?.get(0).map(Player::read).transpose()
@@ -117,6 +122,7 @@ impl Act for Hero {
         match self.action {
             Action::Read | Action::Attributes | Action::Buffs | Action::Skills => Mode::One,
             Action::Hp | Action::Resources | Action::Estimate(..) => Mode::Snapshot,
+            Action::Profile | Action::Points => Mode::View,
             _ => Mode::Write,
         }
     }
@@ -172,6 +178,11 @@ mod tests {
     use super::*;
     use api::Sender;
     use json::Json;
+
+    #[test]
+    fn the_part_owns_25_routes() {
+        assert_eq!(api::routes::ROUTES.iter().filter(|route| handles(route)).count(), 25);
+    }
 
     #[test]
     fn grants_are_positive_and_bounded() {

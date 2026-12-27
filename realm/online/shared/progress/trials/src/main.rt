@@ -1,0 +1,132 @@
+#![dialect(Rust)]
+
+//! Real-database trial for onlineprogress (track, count, check, achieve, emit, log, admin_audit).
+use json::{Json, object};
+use onlinebase::{Limits, Source};
+use onlineprogress::{Metadata, achieve, admin_audit, check, count, emit, log, track};
+use onlineworks::{Act, Clock, Done, Fault, Mode, Settings, Tx, Work, start};
+use std::env;
+use std::process::ExitCode;
+use std::sync::{Arc, mpsc};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+use storageclient::Address;
+
+struct Case {
+    player: String,
+    family_id: String,
+    step: u32,
+}
+
+impl Act for Case {
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let mut live = Vec::new();
+        match self.step {
+            1 => {
+                // Step 1: track partial progress + prefix mismatch + prefix match
+                let none = track(tx, &self.player, "kill_count", 0, &Metadata::default())?;
+                assert!(none.is_empty());
+
+                let miss = track(tx, &self.player, "kill_prefix", 1, &Metadata { prefix: Some("weak".to_string()), ..Default::default() })?;
+                assert!(miss.is_empty());
+
+                let hit = track(tx, &self.player, "kill_prefix", 1, &Metadata { prefix: Some("tough".to_string()), ..Default::default() })?;
+                assert_eq!(hit.len(), 1);
+                assert!(hit[0].get("questName") == Some(&Json::from("Hunt the {prefix}")));
+                assert!(hit[0].get("current") == Some(&Json::from(1.0)));
+                assert!(hit[0].get("completed") == Some(&Json::from(false)));
+
+                let done = track(tx, &self.player, "kill_prefix", 3, &Metadata { prefix: Some("tough".to_string()), ..Default::default() })?;
+                assert_eq!(done.len(), 1);
+                assert!(done[0].get("current") == Some(&Json::from(2.0)));
+                assert!(done[0].get("completed") == Some(&Json::from(true)));
+
+                // The daily quest completes. The guild's contract waits for the settlement
+                let kills = track(tx, &self.player, "kill_count", 5, &Metadata::default())?;
+                assert_eq!(kills.len(), 1);
+                assert!(kills[0].get("completed") == Some(&Json::from(true)));
+
+                // Log & admin_audit
+                let entry = log(tx, &self.player, "combat", 10, &object! { "outcome": "victory" })?;
+                assert_eq!(entry.activity_type, "combat");
+                assert_eq!(entry.turns_spent, 10);
+                admin_audit(tx, &self.player, "grant_tokens", &object! { "amount": 50.0 })?;
+            }
+            2 => {
+                // Step 2: check + emit multiple achievements, only the first one speaks in the zone
+                let unlocked = check(tx, &self.player, &["totalCrafts", "totalRaresCrafted"], Some(&self.family_id))?;
+                assert_eq!(unlocked.len(), 3, "expected craft_total_1, craft_rare_1, family_vermin_500, got {:?}", unlocked);
+                assert_eq!(unlocked[0].id, "craft_total_1");
+                assert_eq!(unlocked[1].id, "craft_rare_1");
+                assert_eq!(unlocked[2].id, "family_vermin_500");
+                emit(tx, &self.player, &unlocked, &mut live)?;
+                // 3 achievement_unlocked + 1 chat:message (2nd and 3rd suppressed by 60s cooldown)
+                assert_eq!(live.len(), 4);
+                assert_eq!(live[0].event, "achievement_unlocked");
+                assert_eq!(live[1].event, "chat:message");
+                assert_eq!(live[2].event, "achievement_unlocked");
+                assert_eq!(live[3].event, "achievement_unlocked");
+
+                // Re-running check returns empty (already unlocked)
+                let repeat = check(tx, &self.player, &["totalCrafts", "totalRaresCrafted"], Some(&self.family_id))?;
+                assert!(repeat.is_empty());
+            }
+            3 => {
+                // Step 3: exactly 60 seconds later the zone is still silent. The counters choose the achievements
+                achieve(tx, &self.player, &[("totalForgeUpgrades", 25), ("totalTurnsSpent", 7)], None, &[], &mut live)?;
+                assert_eq!(live.len(), 1);
+                assert!(live[0].event == "achievement_unlocked" && live[0].json.contains("craft_forge_25"));
+            }
+            4 => {
+                // Step 4: one millisecond later it speaks. Only the given keys and families are checked
+                let families = [self.family_id.clone()];
+                achieve(tx, &self.player, &[("totalDeaths", 1)], Some(&["totalEpicsCrafted"]), &families, &mut live)?;
+                assert_eq!(live.len(), 2);
+                assert!(live[0].event == "achievement_unlocked" && live[0].json.contains("craft_epic_1"));
+                assert_eq!(live[1].event, "chat:message");
+                count(tx, &self.player, &[("totalDeaths", 2), ("totalSalvages", 0)])?;
+                assert!(matches!(count(tx, &self.player, &[("peakGoldHeld", 1)]), Err(Fault::BadRow)));
+            }
+            _ => return Err(Fault::BadRow),
+        }
+        Ok(Done { status: 200, body: "ok".to_string(), live, ..Done::default() })
+    }
+}
+
+fn run(address: &Address, player: String, family_id: String) -> Result<(), String> {
+    let source = Source::new(address, Limits::default()).ok_or("source")?;
+    let base_time = 1_781_697_600_000u64; // 2026-06-17T12:00:00Z
+    let clock_ms = Arc::new(AtomicU64::new(base_time));
+    let reader = clock_ms.clone();
+    let clock: Arc<Clock> = Arc::new(move || reader.load(Ordering::SeqCst));
+    let (board, workers) = start(&source, Settings { workers: 1, ..Settings::default() }, clock);
+
+    for (step, now) in [(1, base_time), (2, base_time + 61_000), (3, base_time + 121_000), (4, base_time + 121_001)] {
+        clock_ms.store(now, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel();
+        let act = Case { player: player.clone(), family_id: family_id.clone(), step };
+        board.put(Box::new(act), move |res| { let _ = tx.send(res); }).map_err(|e| format!("put {step}: {e:?}"))?;
+        let res = rx.recv_timeout(Duration::from_secs(30)).map_err(|e| format!("recv {step}: {e}"))?;
+        res.map_err(|e| format!("step {step}: {e:?}"))?;
+    }
+    board.close();
+    workers.join();
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let Some(address) = env::var("DATABASE_URL").ok().and_then(|s| Address::read(&s)) else { return ExitCode::from(2) };
+    if address.database != "pocketrealm_parity" { return ExitCode::from(2); }
+    let Some(player) = env::args().nth(1) else { return ExitCode::from(2) };
+    let Some(family_id) = env::args().nth(2) else { return ExitCode::from(2) };
+    if let Err(e) = run(&address, player, family_id) {
+        eprintln!("progress_trial failed: {e}");
+        return ExitCode::from(1);
+    }
+    println!("ok progress_trial");
+    ExitCode::from(0)
+}

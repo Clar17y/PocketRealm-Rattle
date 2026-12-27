@@ -223,6 +223,8 @@ check_probe rotations choice_replay
 check_campaign rotations rotations_restart
 node realm/checks/tactics_data.mjs
 check_probe tactics tactics_replay
+node realm/checks/fightlog_replay.mjs bazel-bin/realm/tactics/probe/probe bazel-bin/realm/pvp/probe/probe > "$out/fightlog_replay.json"
+cmp realm/tactics/results/fightlog_replay.json "$out/fightlog_replay.json"
 compare_probe tactics shares shares_replay
 python3 -B realm/checks/tactics_restart.py --reference-only --game game > "$out/hunt-plans.json"
 cmp realm/tactics/results/hunt-plans.json "$out/hunt-plans.json"

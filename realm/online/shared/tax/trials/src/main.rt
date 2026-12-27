@@ -1,0 +1,120 @@
+#![dialect(Rust)]
+
+//! Exercise every function of onlinetax against real PostgreSQL tables.
+
+use json::{Json, object};
+use onlinebase::{Limits, Source};
+use onlineworks::{Act, Clock, Done, Fault, Mode, Settings, Tx, Work, start};
+use std::env;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+use storageclient::Address;
+
+const NOW: u64 = 1_781_697_600_000;
+const ALICE: &str = "49b2bb4e-beef-4000-8000-000000000001";
+const BOB: &str = "49b2bb4e-beef-4000-8000-000000000002";
+const CAROL: &str = "49b2bb4e-beef-4000-8000-000000000003";
+const DAVE: &str = "49b2bb4e-beef-4000-8000-000000000004";
+const GUILD: &str = "11111111-1111-4111-8111-111111111111";
+
+struct TaxSuite { players: Vec<String> }
+
+/// Treasury, total and weekly contribution. Only the settlement may change them.
+fn paid_in(tx: &mut Tx<'_>, player: &str) -> Work<[Option<i32>; 3]> {
+    let rows = tx.ask("SELECT g.treasury_turns,m.total_turns_contributed,m.weekly_turns_contributed
+        FROM guilds g JOIN guild_members m ON m.guild_id=g.id WHERE m.player_id=$1::text", &[&player])?;
+    let row = rows.get(0).ok_or(Fault::BadRow)?;
+    Ok([0, 1, 2].map(|i| row.get_i32(i).unwrap()))
+}
+
+impl Act for TaxSuite {
+    fn players(&self) -> &[String] { &self.players }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 1 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        // 1. guild_id and rate without guild
+        assert_eq!(onlinetax::guild_id(tx, DAVE)?, None);
+        let r_none = onlinetax::rate(tx, DAVE)?;
+        assert_eq!(r_none.percent, 0);
+        assert_eq!(r_none.guild_id, None);
+
+        // 2. guild_id and rate with 10% guild
+        assert_eq!(onlinetax::guild_id(tx, BOB)?.as_deref(), Some(GUILD));
+        let r_bob = onlinetax::rate(tx, BOB)?;
+        assert_eq!(r_bob.percent, 10);
+        assert_eq!(r_bob.guild_id.as_deref(), Some(GUILD));
+
+        // 3. require_role checks
+        assert_eq!(onlinetax::require_role(tx, DAVE, onlinetax::Role::Officer)?.err().unwrap().code, "NOT_IN_GUILD");
+        assert_eq!(onlinetax::require_role(tx, CAROL, onlinetax::Role::Officer)?.err().unwrap().code, "INSUFFICIENT_ROLE");
+        assert_eq!(onlinetax::require_role(tx, BOB, onlinetax::Role::Leader)?.err().unwrap().code, "NOT_LEADER");
+        let off = onlinetax::require_role(tx, BOB, onlinetax::Role::Officer)?.ok().unwrap();
+        assert_eq!(off.member.role, "officer");
+        assert_eq!(off.guild.id, GUILD);
+        let ldr = onlinetax::require_role(tx, ALICE, onlinetax::Role::Leader)?.ok().unwrap();
+        assert_eq!(ldr.member.role, "leader");
+
+        // 4. spend zero base reads bank without debit or tax
+        let zero = onlinetax::spend(tx, BOB, 0)?.ok().unwrap();
+        assert_eq!(zero.spent, 0);
+        assert_eq!(zero.previous, zero.current);
+        assert!(onlinetax::info(&zero.tax)? == Json::Null);
+
+        // 5. spend positive base inflates and debits, the guild still has nothing
+        let paid = onlinetax::spend(tx, BOB, 50)?.ok().unwrap();
+        assert_eq!(paid.spent, 56);
+        assert_eq!(paid.previous - paid.current, 56);
+        assert_eq!(paid.tax.pre_tax_amount, 56);
+        assert_eq!(paid.tax.tax_amount, 5);
+        assert_eq!(paid.tax.post_tax_amount, 51);
+        assert!(onlinetax::info(&paid.tax)? == object! { "rate": 10u32, "amount": 5u32, "guildId": GUILD });
+        assert_eq!(paid_in(tx, BOB)?, [Some(0); 3]);
+
+        // 6. assess calculates and writes nothing
+        let assessed = onlinetax::assess(onlinetax::rate(tx, BOB)?, 100);
+        assert_eq!((assessed.pre_tax_amount, assessed.tax_amount, assessed.post_tax_amount), (100, 10, 90));
+        assert_eq!(onlinetax::assess(onlinetax::rate(tx, DAVE)?, 100).tax_amount, 0);
+        assert_eq!(paid_in(tx, BOB)?, [Some(0); 3]);
+
+        // 7. modifiers: inactive member gets zeroes; active member gets scaled upgrade + project + spec
+        let inactive_mods = onlinetax::modifiers(tx, CAROL)?;
+        assert_eq!(inactive_mods.xp_boost, 0.0);
+        assert_eq!(inactive_mods.crafting_crit, 0.0);
+
+        let active_mods = onlinetax::modifiers(tx, BOB)?;
+        // Active members: ALICE and BOB (2 => scale 0.2).
+        // Upgrade xp_boost tier 1 (0.05 * 0.2 = 0.01) + project war_room (0.05) + spec warfare lvl 10 tier 1 (0.05) = 0.11.
+        // Upgrade gathering_yield tier 10 (0.20 * 0.2 = 0.04).
+        // Spec warfare tier 1 combatDamage = 0.05.
+        // Projects guild_forge (0.05) and advanced_forge (0.10) => best is 0.10.
+        assert!((active_mods.xp_boost - 0.11).abs() < 1e-12, "xp_boost={}", active_mods.xp_boost);
+        assert!((active_mods.gathering_yield - 0.04).abs() < 1e-12, "gathering={}", active_mods.gathering_yield);
+        assert!((active_mods.crafting_crit - 0.10).abs() < 1e-12, "crit={}", active_mods.crafting_crit);
+        assert!((active_mods.combat_damage - 0.05).abs() < 1e-12, "dmg={}", active_mods.combat_damage);
+
+        // 8. add_log
+        onlinetax::add_log(tx, GUILD, "trial_event", "Trial log", Some(&object! { "k": 1u32 }))?;
+
+        // 9. spend insufficient turns returns refusal
+        let poor = onlinetax::spend(tx, BOB, 95_000)?;
+        assert_eq!(poor.err().ok_or(Fault::BadRow)?.code, "INSUFFICIENT_TURNS");
+
+        Ok(Done { status: 200, body: "ok".to_string(), ..Done::default() })
+    }
+}
+
+fn main() {
+    let address = Address::read(&env::var("DATABASE_URL").unwrap()).unwrap();
+    assert_eq!(address.database, "pocketrealm_parity");
+    let source = Source::new(&address, Limits { kept: 0, ..Limits::default() }).unwrap();
+    let clock: Arc<Clock> = Arc::new(|| NOW);
+    let (board, workers) = start(&source, Settings { workers: 1, ..Settings::default() }, clock);
+    let (tx, rx) = mpsc::channel();
+    let act = TaxSuite { players: vec![ALICE.to_string(), BOB.to_string(), CAROL.to_string(), DAVE.to_string()] };
+    board.put(Box::new(act), move |res| { tx.send(res).unwrap(); }).unwrap();
+    let result = rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap();
+    assert_eq!(result.status, 200);
+    board.close();
+    workers.join();
+    println!("tax_trial ok");
+}

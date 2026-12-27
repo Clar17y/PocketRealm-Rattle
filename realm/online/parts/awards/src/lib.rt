@@ -2,14 +2,283 @@
 
 //! Quests, achievements, titles, rankings, crowns and the token shop.
 
-use api::routes::Route;
+mod achievements;
+mod leaderboard;
+mod quests;
+mod shop;
+
+use api::routes::{Method, Route};
 use api::{Input, Refusal};
+use json::Json;
 use jwt::Claims;
-use onlineworks::Act;
+use onlinebase::Base;
+use onlineparts::{encode, json, refused};
+use onlineturns::iso;
+use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+
+enum Action {
+    QuestsList,
+    QuestBonus,
+    QuestClaim(String),
+    QuestReroll(String),
+    AdminGrantTokens(i32),
+    AchievementsList,
+    AchievementsUnclaimed,
+    AchievementClaim(String),
+    TitleGet,
+    TitleSet(Option<String>),
+    ShopList,
+    ShopPurchase {
+        item_id: String,
+        target_zone_id: Option<String>,
+        target_mob_template_id: Option<String>,
+        target_contract_id: Option<String>,
+    },
+    LeaderboardCategories,
+    LeaderboardSummary,
+    LeaderboardCrowns {
+        around_me: bool,
+        limit: Option<usize>,
+    },
+    LeaderboardCategory {
+        category: String,
+        around_me: bool,
+        period: String,
+        season_id: Option<String>,
+    },
+}
+
+struct Awards {
+    players: Vec<String>,
+    viewer_id: Option<String>,
+    viewer_season: Option<String>,
+    request: String,
+    seed: u32,
+    action: Action,
+}
 
 /// The action behind a checked request, or None if the address belongs to another part.
-pub fn route(_route: &Route, _input: &Input, _claims: Option<&Claims>, _id: &str, _seed: u32)
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
-    Ok(None)
+    let action = match (route.method, route.path, input) {
+        (Method::Get, "/api/v1/quests", Input::Empty) => Action::QuestsList,
+        (Method::Post, "/api/v1/quests/bonus", Input::Empty) => Action::QuestBonus,
+        (Method::Post, "/api/v1/quests/:id/claim", Input::Id { id }) => Action::QuestClaim(id.clone()),
+        (Method::Post, "/api/v1/quests/:id/reroll", Input::Id { id }) => Action::QuestReroll(id.clone()),
+        (Method::Post, "/api/v1/admin/tokens/grant", Input::Amount { amount }) => Action::AdminGrantTokens(*amount as i32),
+        (Method::Get, "/api/v1/achievements", Input::Empty) => Action::AchievementsList,
+        (Method::Get, "/api/v1/achievements/unclaimed-count", Input::Empty) => Action::AchievementsUnclaimed,
+        (Method::Post, "/api/v1/achievements/:id/claim", Input::Id { id }) => Action::AchievementClaim(id.clone()),
+        (Method::Get, "/api/v1/achievements/title", Input::Empty) => Action::TitleGet,
+        (Method::Put, "/api/v1/achievements/title", Input::Title { achievement_id }) => {
+            let target = achievement_id.clone().flatten().filter(|s| !s.is_empty());
+            Action::TitleSet(target)
+        }
+        (Method::Get, "/api/v1/shop", Input::Empty) => Action::ShopList,
+        (Method::Post, "/api/v1/shop/purchase/:itemId", Input::Purchase {
+            item_id, target_zone_id, target_mob_template_id, target_contract_id,
+        }) => Action::ShopPurchase {
+            item_id: item_id.clone(),
+            target_zone_id: target_zone_id.clone(),
+            target_mob_template_id: target_mob_template_id.clone(),
+            target_contract_id: target_contract_id.clone(),
+        },
+        (Method::Get, "/api/v1/leaderboard/categories", Input::Empty) => Action::LeaderboardCategories,
+        (Method::Get, "/api/v1/leaderboard/public-summary", Input::Empty) => Action::LeaderboardSummary,
+        (Method::Get, "/api/v1/leaderboard/crowns", Input::Crowns { around_me, limit }) => {
+            let parsed = limit.and_then(|v| if v.is_finite() && v >= 1.0 { Some(v.trunc() as usize) } else { None });
+            Action::LeaderboardCrowns { around_me: *around_me, limit: parsed }
+        }
+        (Method::Get, "/api/v1/leaderboard/:category", Input::Ranking { category, around_me, period, season_id }) => {
+            Action::LeaderboardCategory {
+                category: category.clone(),
+                around_me: *around_me,
+                period: period.clone(),
+                season_id: season_id.clone(),
+            }
+        }
+        _ => return Ok(None),
+    };
+
+    let anonymous = matches!(
+        action,
+        Action::LeaderboardCategories
+            | Action::LeaderboardSummary
+            | Action::LeaderboardCrowns { .. }
+            | Action::LeaderboardCategory { .. }
+    );
+    if !anonymous && claims.is_none() {
+        return Ok(None);
+    }
+
+    let players = if anonymous {
+        Vec::new()
+    } else if let Some(c) = claims {
+        vec![c.player.clone()]
+    } else {
+        Vec::new()
+    };
+
+    Ok(Some(Box::new(Awards {
+        players,
+        viewer_id: claims.map(|c| c.player.clone()),
+        viewer_season: claims.and_then(|c| c.season.clone()),
+        request: id.to_string(),
+        seed,
+        action,
+    })))
+}
+
+fn now_ms(tx: &Tx<'_>) -> Work<i64> {
+    i64::try_from(tx.now).map_err(|_| Fault::BadRow)
+}
+
+fn date(ms: i64) -> Work<String> {
+    Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
+}
+
+fn roll_inclusive(tx: &mut Tx<'_>, low: u32, high: u32) -> Work<u32> {
+    if low > high {
+        return Err(Fault::BadRow);
+    }
+    tx.rng.x = wilds::next(tx.rng.x);
+    tx.rng.count = tx.rng.count.saturating_add(1);
+    Ok(wilds::roll(low, high, tx.rng.x))
+}
+
+fn append(value: &mut Json, key: &str, field: Json) {
+    if let Json::Object(fields) = value {
+        fields.push((key.to_string(), field));
+    }
+}
+
+impl Awards {
+    fn player(&self) -> Work<&str> {
+        self.players.first().map(String::as_str).ok_or(Fault::BadRow)
+    }
+
+    fn error(&self, status: u16, code: &'static str, message: &str) -> Done {
+        refused(&api::refusal(status, code, message), &self.request)
+    }
+
+    fn cached(&self, value: &Json, cache_control: &str) -> Done {
+        let mut done = json(200, value);
+        done.headers.push(("cache-control".to_string(), cache_control.to_string()));
+        done
+    }
+}
+
+impl Act for Awards {
+    fn players(&self) -> &[String] { &self.players }
+
+    fn mode(&self) -> Mode {
+        match self.action {
+            Action::AchievementsUnclaimed | Action::TitleGet | Action::LeaderboardCategories => Mode::One,
+            Action::AchievementsList
+            | Action::ShopList
+            | Action::LeaderboardSummary
+            | Action::LeaderboardCrowns { .. }
+            | Action::LeaderboardCategory { .. } => Mode::Snapshot,
+            _ => Mode::Write,
+        }
+    }
+
+    fn seed(&self) -> u32 { self.seed }
+
+    fn guilds(&self, db: &mut Base, ids: &[String]) -> Work<Vec<String>> {
+        if let Action::ShopPurchase { target_contract_id: Some(_), .. } = &self.action {
+            if let Some(player) = ids.first() {
+                let rows = db.ask("SELECT guild_id FROM guild_members WHERE player_id=$1::text LIMIT 1", &[player])?;
+                if let Some(row) = rows.get(0) {
+                    if let Some(gid) = row.get_text(0).map_err(|_| Fault::BadRow)? {
+                        return Ok(vec![gid.to_string()]);
+                    }
+                }
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.action {
+            Action::QuestsList => self.quests_list(tx),
+            Action::QuestBonus => self.quest_bonus(tx),
+            Action::QuestClaim(id) => self.quest_claim(tx, id),
+            Action::QuestReroll(id) => self.quest_reroll(tx, id),
+            Action::AdminGrantTokens(amount) => self.admin_grant_tokens(tx, *amount),
+            Action::AchievementsList => self.achievements_list(tx),
+            Action::AchievementsUnclaimed => self.achievements_unclaimed(tx),
+            Action::AchievementClaim(id) => self.achievement_claim(tx, id),
+            Action::TitleGet => self.title_get(tx),
+            Action::TitleSet(target) => self.title_set(tx, target.as_deref()),
+            Action::ShopList => self.shop_list(tx),
+            Action::ShopPurchase { item_id, target_zone_id, target_mob_template_id, target_contract_id } => {
+                self.shop_purchase(
+                    tx,
+                    item_id,
+                    target_zone_id.as_deref(),
+                    target_mob_template_id.as_deref(),
+                    target_contract_id.as_deref(),
+                )
+            }
+            Action::LeaderboardCategories => Ok(self.leaderboard_categories()),
+            Action::LeaderboardSummary => self.leaderboard_summary(tx),
+            Action::LeaderboardCrowns { around_me, limit } => self.leaderboard_crowns(tx, *around_me, *limit),
+            Action::LeaderboardCategory { category, around_me, period, season_id } => {
+                self.leaderboard_category(tx, category, *around_me, period, season_id.as_deref())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::Call;
+    use api::Sender;
+
+    #[test]
+    fn routes_dispatch_all_sixteen_endpoints() {
+        let claims = Claims {
+            account: "acc".to_string(),
+            player: "00000000-0000-4000-8000-000000000001".to_string(),
+            username: "Hero".to_string(),
+            role: "admin".to_string(),
+            season: None,
+            name: None,
+        };
+        let cases = [
+            (Method::Get, "/api/v1/quests", Input::Empty, false),
+            (Method::Post, "/api/v1/quests/bonus", Input::Empty, false),
+            (Method::Post, "/api/v1/quests/:id/claim", Input::Id { id: "a".to_string() }, false),
+            (Method::Post, "/api/v1/quests/:id/reroll", Input::Id { id: "a".to_string() }, false),
+            (Method::Post, "/api/v1/admin/tokens/grant", Input::Amount { amount: 10.0 }, false),
+            (Method::Get, "/api/v1/achievements", Input::Empty, false),
+            (Method::Get, "/api/v1/achievements/unclaimed-count", Input::Empty, false),
+            (Method::Post, "/api/v1/achievements/:id/claim", Input::Id { id: "x".to_string() }, false),
+            (Method::Get, "/api/v1/achievements/title", Input::Empty, false),
+            (Method::Put, "/api/v1/achievements/title", Input::Title { achievement_id: None }, false),
+            (Method::Get, "/api/v1/shop", Input::Empty, false),
+            (Method::Post, "/api/v1/shop/purchase/:itemId", Input::Purchase {
+                item_id: "x".to_string(), target_zone_id: None, target_mob_template_id: None, target_contract_id: None,
+            }, false),
+            (Method::Get, "/api/v1/leaderboard/categories", Input::Empty, true),
+            (Method::Get, "/api/v1/leaderboard/public-summary", Input::Empty, true),
+            (Method::Get, "/api/v1/leaderboard/crowns", Input::Crowns { around_me: false, limit: None }, true),
+            (Method::Get, "/api/v1/leaderboard/:category", Input::Ranking {
+                category: "character_level".to_string(), around_me: false, period: "alltime".to_string(), season_id: None,
+            }, true),
+        ];
+        for (method, path, input, anon) in cases {
+            let (r, _) = api::routes::find(method, path).unwrap();
+            let got = route(r, &input, if anon { None } else { Some(&claims) }, "req", 1).ok().flatten();
+            assert!(got.is_some(), "missing route {path}");
+        }
+        let (other, _) = api::routes::find(Method::Get, "/api/v1/turns").unwrap();
+        assert!(route(other, &Input::Empty, Some(&claims), "req", 1).ok().flatten().is_none());
+        let call = Call { sender: Sender::Nobody, address: json::object! { "category": "missing" }, query: Json::Null, body: Json::Null };
+        let (lb, _) = api::routes::find(Method::Get, "/api/v1/leaderboard/missing").unwrap();
+        assert!(api::routes::check(lb, &call).is_err());
+    }
 }

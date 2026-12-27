@@ -12,11 +12,13 @@ pub use clients::{Bell, Door, Event, Limits, Ticket};
 pub use onlinewords::{Method, Request};
 
 /// A JSON answer, or the raw polling packet for Socket.IO.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Answer {
     pub status: u16,
     pub id: String,
     /// Seconds until the client should try again.
     pub later: Option<u32>,
+    /// They take the place of the door's headers with the same names.
+    pub headers: Vec<(String, String)>,
     pub body: String,
 }
