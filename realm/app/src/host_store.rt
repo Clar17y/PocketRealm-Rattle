@@ -325,7 +325,7 @@ impl State {
             if let Deed::Undo(serial) = d.entry.deed { if change != Some((serial, d.entry.target)) { return Err(BAD_SAVE); } }
             state.pending = Some(d);
         }
-        state.reports = Reports::decode(&mut input, members, group.created, updated)?;
+        state.reports = Reports::decode(&mut input, members, group.created, updated, modern)?;
         state.rows = figures::decode(&mut input, members, group.created)?;
         for entry in &state.log {
             if entry.target != 0 { state.seats[entry.target as usize - 1].remember(entry); }
@@ -478,16 +478,12 @@ mod tests {
         let mut desk = State::new(&group);
         desk.record(Entry { reason:String::new(), ..entry(1, 1, Deed::Report(7, 0, 1)) });
         desk.seats[0].seen = CREATED;
-        // With empty reasons the earlier file has the same layout up to
-        // the figures. Its read time covered every realm.
-        let mut old = desk.encode(&group);
-        old[3] = b'1';
-        old.truncate(old.len() - 2 * NAMES.len() - 13);
         // Earlier reasons count UTF-8 bytes, including supplementary characters.
         let mut text = Reader { rest:b"\x04\0\xf0\x9f\x94\xa5" };
         assert_eq!(read_text(&mut text, false).unwrap(), "\u{1F525}");
         assert!(text.rest.is_empty());
-        let mut back = State::decode(&group, &old, CREATED + 1).unwrap();
+        // Its read time covered every realm.
+        let mut back = State::decode(&group, &earlier(&desk, &group), CREATED + 1).unwrap();
         assert_eq!(back, desk);
         back.seats[0].read(1, CREATED + 1).unwrap();
         let bytes = back.encode(&group);
@@ -497,6 +493,34 @@ mod tests {
         let at = bad.len() - 2 * (NAMES.len() - 1) - 1;
         bad[at] = 2;
         assert!(State::decode(&group, &bad, CREATED + 1).is_err());
+    }
+
+    /// The file before realm marks and references of reports, for a desk with empty reasons and at most one report.
+    fn earlier(s: &State, group: &Circle) -> Vec<u8> {
+        let mut old = s.encode(group);
+        old[3] = b'1';
+        let marks: usize = s.seats.iter().map(|seat| 2 + 8 * seat.realms.len() + 13 * seat.changes.len()).sum();
+        old.truncate(old.len() - marks);
+        let mut reports = Vec::new();
+        s.reports.encode(&mut reports);
+        let row = old.windows(reports.len()).position(|w| w == reports).unwrap() + 5;
+        // Behind its number stand 16 bytes of the reference and one for the season.
+        if !s.reports.rows.is_empty() { old.drain(row + 4..row + 21); }
+        old
+    }
+
+    #[test]
+    fn desk_an_old_report_survives_a_new_one() {
+        let group = Circle::fixture(&NAMES, 0, Vec::new());
+        let mut s = State::new(&group);
+        s.reports.written = 1;
+        s.reports.rows.push(Report { serial:1, updated:CREATED, ..report(1, "Earlier", CREATED) });
+        let mut back = State::decode(&group, &earlier(&s, &group), CREATED).unwrap();
+        assert_eq!(back, s);
+        back.reports.add(report(2, "Later", CREATED), 1).unwrap();
+        let bytes = back.encode(&group);
+        assert_eq!(&bytes[..4], b"PRO2");
+        assert_eq!(State::decode(&group, &bytes, CREATED).unwrap(), back);
     }
 
     #[test]
@@ -520,7 +544,7 @@ mod tests {
         s.pending = Some(Decision { entry:Entry { reason:long, ..entry(1_002, 0, Deed::Event(17, 0, 8)) }, before:vec![0; localsave::MAX_EVENTS_LEN] });
         s.reports.written = 200;
         for serial in 1..=200 {
-            let mut r = Report { serial, updated:CREATED, duplicates:vec![1; 20], ..report(1, "Sword", CREATED) };
+            let mut r = Report { serial, reference:[serial as u8; 16], updated:CREATED, duplicates:vec![1; 20], ..report(1, "Sword", CREATED) };
             r.texts[DESCRIPTION] = "\u{4e00}".repeat(3_493);
             s.reports.rows.push(r);
         }

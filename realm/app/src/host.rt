@@ -118,11 +118,30 @@ impl Office {
         Ok(Made { game, bytes, effect })
     }
 
+    // Before zero credits preserved the bank, a completed grant at cap
+    // materialised the projected balance. Accept only its exact saved bytes
+    // when finishing an interrupted grant or checking whether it can be undone.
+    fn replay(&self, group: &Circle, d: &Decision, actual: &[u8]) -> Outcome<Made> {
+        let mut made = self.made(group, &d.entry, &d.before)?;
+        if let Deed::Turns(amount) = d.entry.deed {
+            if made.effect == 0 && actual != made.bytes && actual != d.before {
+                let at = d.entry.at;
+                let old = made.game.projected(at)?;
+                let (bank, _) = camp::refund(&old.hero, at, amount.min(camp::MAX_REQUEST_TURNS))?;
+                made.game.hero.turns = bank.turns;
+                made.game.hero.carry = bank.carry;
+                made.game.hero.turn_at = bank.turn_at;
+                made.bytes = made.game.encode();
+            }
+        }
+        Ok(made)
+    }
+
     // The character before the latest change, unless something happened since.
     fn earlier(&self, group: &Circle, serial: u64, e: &Entry, g: &Game, bytes: &[u8]) -> Outcome<Game> {
         let (number, last) = self.state.last.as_ref().ok_or("NOTHING_TO_TAKE_BACK")?;
         if *number != serial || last.entry.target != e.target { return Err("NOTHING_TO_TAKE_BACK"); }
-        if self.made(group, &last.entry, &last.before)?.bytes != bytes { return Err("PLAYED_SINCE"); }
+        if self.replay(group, last, bytes)?.bytes != bytes { return Err("PLAYED_SINCE"); }
         let mut earlier = Game::decode(&last.before, e.at)?;
         // Every page that was opened in between is out of date.
         earlier.version = g.version.checked_add(1).ok_or("REVISION_LIMIT")?;
@@ -219,8 +238,8 @@ impl Office {
     pub fn resume(&mut self, files: &mut Files, bosses: &mut Ledger, calendar: &mut Calendar) -> Outcome<Option<(u32, Game)>> {
         let Some(d) = self.state.pending.clone() else { return Ok(None) };
         if d.entry.deed.worldly() { return self.perform(files, bosses, calendar, d).map(|_| None); }
-        let made = self.made(files.group, &d.entry, &d.before)?;
         let now = &files.members[d.entry.target as usize - 1];
+        let made = self.replay(files.group, &d, now)?;
         if made.effect != d.entry.effect || operations::resume(*now == d.before, *now == made.bytes) == 2 { return Err("SAVE_CONFLICT"); }
         let target = d.entry.target;
         self.finish(files, d, made).map(|g| Some((target, g)))
@@ -244,11 +263,11 @@ impl Office {
     }
 
     /// Keep the report of a member and return its number.
-    pub fn hear(&mut self, files: &mut Files, report: Report) -> Outcome<u32> {
+    pub fn hear(&mut self, files: &mut Files, report: Report, after: u32) -> Outcome<u32> {
         if report.at < self.state.updated { return Err("CLOCK_RANGE"); }
         let mut next = self.state.clone();
         next.updated = report.at;
-        let (serial, new) = next.reports.add(report)?;
+        let (serial, new) = next.reports.add(report, after)?;
         if new { self.publish(files, next)?; }
         Ok(serial)
     }
@@ -336,18 +355,21 @@ impl Realms {
         host_page::member(&self.view(time, now)?, actor, g.as_ref(), search, notice)
     }
 
+    fn export(&self, path: &str) -> Outcome<(String, bool)> {
+        let (name, query) = path.split_once('?').unwrap_or((path, ""));
+        let selection = self.office.state.reports.select(name, query)?;
+        Ok((selection.rows.iter().map(|r| r.line()).collect(), selection.more))
+    }
+
     fn look(&self, save: &Store, path: &str, time: u64, now: u64) -> Outcome<String> {
         self.home.shared.intact(save, Shared::Operations)?;
-        if let Some(name) = path.strip_prefix(EXPORT) {
-            return self.office.state.reports.list(name).map(|rows| rows.iter().map(|r| r.line()).collect()).ok_or("NOT_FOUND");
-        }
         if let Some(list) = path.strip_prefix("/reports") { return report_page::list(&self.view(time, now)?, list, ""); }
         if let Some(serial) = path.strip_prefix("/report/") {
             let serial = serial.parse::<u32>().ok().filter(|n| n.to_string() == serial).ok_or("NOT_FOUND")?;
             return report_page::one(&self.view(time, now)?, serial, "");
         }
         if path == "/decisions" { return Ok(report_page::decisions(&self.view(time, now)?, "", "")); }
-        if path.is_empty() { return Ok(host_page::overview(&self.view(time, now)?, "")); }
+        if path.is_empty() { return Ok(host_page::overview(&self.view(time, now)?, &self.schedule(time), "")); }
         if let Some(page) = path.strip_prefix("/times") { return figures_page::times(&self.view(time, now)?, page, self.office.figures.rows()); }
         if path == "/figures" { return self.members(time, now); }
         if let Some(name) = path.strip_prefix("/member/") { return self.about(self.enrolled(name)?, None, "", time, now); }
@@ -403,6 +425,14 @@ impl Realms {
     fn decide(&mut self, save: &Store, path: &str, form: &mut Form, time: u64, now: u64) -> Outcome<String> {
         let action = path.strip_prefix("/do/").ok_or("NOT_FOUND")?;
         let deed = deed(action, form)?;
+        if let Deed::End(template, zone, target) = deed {
+            let start = crate::state::number(form.value("start=")?).ok_or("INVALID_FORM")?;
+            let land = self.home.calendar.land.ok_or("EVENTS_NOT_STARTED")?;
+            if !worldevents::active(land, time).events.iter().any(|e|
+                (e.template, e.zone, e.target, e.start) == (template, zone, target, start)) {
+                return Err("STALE_FORM");
+            }
+        }
         let name = if deed.shared() { "" } else { form.value("player=")? };
         let reason = decoded(form.value("reason=")?)?.trim().to_string();
         form.end()?;
@@ -418,14 +448,17 @@ impl Realms {
             self.office.shape(&mut files, bosses, calendar, entry)?;
         } else if deed.personal() {
             let g = self.office.change(&mut files, entry)?;
-            self.home.standings[target as usize - 1] = Summary::from_game(&g);
+            let summary = Summary::from_game(&g);
+            let old = &mut self.home.standings[target as usize - 1];
+            self.home.chat.moved(target, old, &summary);
+            *old = summary;
         } else {
             self.office.rule(&mut files, entry)?;
             if deed == Deed::Ban { self.desk.sessions.banned(target)?; }
             if deed == Deed::Resume { self.jobs(save, time)?; }
         }
         let notice = self.office.state.log.back().map(host_page::words).unwrap_or_default();
-        if target == 0 { return Ok(host_page::overview(&self.view(time, now)?, &notice)); }
+        if target == 0 { return Ok(host_page::overview(&self.view(time, now)?, &self.schedule(time), &notice)); }
         self.about(target, None, &notice, time, now)
     }
 
@@ -461,6 +494,7 @@ impl Realms {
         let path = req.target.strip_prefix(DESK).unwrap_or("");
         let decides = req.post && !matches!(path, "/items" | "/leave");
         let fresh = !decides || form.value("rev=") == Ok(self.office.state.written.to_string().as_str());
+        let mut truncated = false;
         let result = match operations::gate(hosting, body.is_some(), fresh) {
             0 if req.post && path == "/leave" => {
                 let _ = redirect_host(stream, DESK, &sessions.world, Some(""));
@@ -469,6 +503,12 @@ impl Realms {
             }
             0 => self.jobs(save, time).and_then(|_| {
                 if matches!(path, "/do/report" | "/do/decisions") { return self.triage(save, path == "/do/report", &mut form, time, now); }
+                if let Some(name) = path.strip_prefix(EXPORT).filter(|_| !req.post) {
+                    self.home.shared.intact(save, Shared::Operations)?;
+                    let (lines, more) = self.export(name)?;
+                    truncated = more;
+                    return Ok((200, lines));
+                }
                 let html = if decides { self.decide(save, path, &mut form, time, now) }
                     else if req.post { self.search(&mut form, time, now) }
                     else { self.look(save, path, time, now) };
@@ -484,7 +524,8 @@ impl Realms {
             Err(code) if party::fatal(code) => return party::stop(stream, code),
             Err(code) => (Server::status(code), host_page::error(code)),
         };
-        let _ = reply(stream, status, media, html.as_bytes());
+        let _ = if truncated { localhttp::reply_truncated(stream, media, html.as_bytes()) }
+            else { reply(stream, status, media, html.as_bytes()) };
         Ok(())
     }
 }
@@ -684,6 +725,35 @@ mod tests {
     }
 
     #[test]
+    fn desk_resume_a_zero_grant_from_an_older_game() {
+        // Start below cap so the first grant, not natural recovery on a
+        // journey, establishes the saved time of the full bank.
+        let group = Circle::fixture(&["Hazel", "Briar"], 0, Vec::new());
+        let at = group.created;
+        let first = act(&Game::create(at, "Hazel").unwrap(), Action::Gather(0, 30), at);
+        let members = [first.encode(), Game::create(at, "Briar").unwrap().encode()];
+        let mut t = Table::new("prior_grant", &group, &members, at);
+        let full = t.change(entry(1, Deed::Turns(1_000_000), at)).unwrap();
+        assert_eq!((full.hero.turns, full.hero.turn_at), (camp::FREE_CAP, at));
+        let later = at + 1_000;
+        let d = Decision { entry:entry(1, Deed::Turns(1), later), before:full.encode() };
+        let mut next = t.office.state.clone();
+        next.pending = Some(d.clone());
+        next.updated = later;
+        t.publish(next);
+        let mut old = t.office.made(&group, &d.entry, &d.before).unwrap().game;
+        assert_eq!(old.hero.turn_at, at);
+        let (bank, added) = camp::refund(&full.hero, later, 1).unwrap();
+        assert_eq!((added, bank.turn_at), (0, later));
+        old.hero = bank;
+        t.write(1, old.encode());
+        let (_, restored) = t.restart(later).unwrap().unwrap();
+        assert!(restored.encode() == old.encode());
+        assert_eq!(t.change(entry(1, Deed::Undo(2), later)).unwrap().hero.turn_at, at);
+        t.camp.close();
+    }
+
+    #[test]
     fn champion_time_belongs_to_the_desk() {
         let (group, members, at) = hunters();
         let mut t = Table::new("champion", &group, &members, at);
@@ -795,6 +865,95 @@ mod tests {
     }
 
     #[test]
+    fn desk_zone_marks_follow_teleport_and_undo() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("zone_marks", &group, &members);
+        let mut p = opened(&camp, at);
+        let old = p.home.standings[1].zone;
+        let announce = |p: &mut Realms, zone| {
+            let scope = crate::chat_news::scope(zone);
+            p.home.chat.hear(vec![crate::chat_news::News::Notice(chat::ZONE, scope, "The land is quiet.".to_string())]);
+            p.home.chat.tell(&camp.store, &group, &mut p.home.shared, at).unwrap();
+        };
+        post(&mut p, &camp, "zones", "player=Briar&reason=", at).unwrap();
+        for (zone, action, body) in [(0, "teleport", "zone=0&player=Briar&reason="), (old, "undo", "entry=2&player=Briar&reason=")] {
+            announce(&mut p, zone);
+            post(&mut p, &camp, action, body, at).unwrap();
+            assert_eq!(p.unread_chat(2, at)[chat::ZONE as usize], 0);
+            announce(&mut p, zone);
+            assert_eq!(p.unread_chat(2, at)[chat::ZONE as usize], 1);
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn desk_schedule_is_visible() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("schedule", &group, &members);
+        let mut p = opened(&camp, at);
+        assert!(p.look(&camp.store, "", at, 0).unwrap().contains("Job schedule"));
+        post(&mut p, &camp, "pause", "reason=", at).unwrap();
+        assert!(opened(&camp, at).look(&camp.store, "", at, 0).unwrap().contains("Jobs paused"));
+        camp.close();
+    }
+
+    #[test]
+    fn desk_guide_beyond_the_first_steps() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("guide_steps", &group, &members);
+        let p = opened(&camp, at);
+        let mut g = crate::guide_store::tests::pupil(Game::create(at, "Hazel").unwrap(), at);
+        for (step, label) in [(5, "Step 5"), (6, "Step 6"), (12, "Step 12"), (arrival::FINISHED, "Completed"), (arrival::SKIPPED, "Skipped")] {
+            if step != 5 { g.guide = Some(crate::guide_store::Guide { step, mark:0 }); }
+            let html = figures_page::members(&p.view(at, 0).unwrap(), &[(Some(g.clone()), 0)], &[]).unwrap();
+            assert!(html.contains(&format!("<td>{}</td>", label)), "{}", step);
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn desk_exports_only_the_requested_window() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("export_window", &group, &members);
+        let mut p = opened(&camp, at);
+        for i in 0..101 {
+            let mut r = report_store::tests::report(1, "A report", at + i);
+            r.serial = i as u32 + 1;
+            p.office.state.reports.rows.push(r);
+        }
+        let export = |path: &str| p.export(path.strip_prefix(EXPORT).unwrap()).unwrap().0;
+        assert_eq!(export("/export/open").lines().count(), 100);
+        assert!(p.export("open").unwrap().1);
+        for args in ["open?limit=0", "open?limit=501", "open?limit=2&limit=2", "open?createdAfter=wrong", "open?other=1"] {
+            assert_eq!(p.export(args).err(), Some("INVALID_FORM"));
+        }
+        for n in 1..=3 {
+            let query = format!("open?createdAfter={}&limit={}", crate::api::iso(at + 98), n);
+            let (lines, more) = p.export(&query).unwrap();
+            assert_eq!((lines.lines().count(), more), (n, n < 3));
+        }
+        assert_eq!(p.export("open?after=100").unwrap().0.lines().count(), 1);
+        let lines = export(&format!("/export/open?createdAfter={}&limit=2", crate::api::iso(at + 98)));
+        assert_eq!(lines.lines().count(), 2);
+        assert!(lines.contains("SUP-00000099") && !lines.contains("SUP-00000101"));
+        camp.close();
+    }
+
+    #[test]
+    fn desk_old_decision_cannot_change_a_reused_serial() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("old_decision", &group, &members);
+        let mut p = opened(&camp, at);
+        let r = report_store::tests::report(2, "Different report", at);
+        p.office.hear(&mut p.home.parts(&camp.store).0, r, 0).unwrap();
+        let before = p.office.state.clone();
+        let body = format!("list={}", encoded(r#"{"id":"SUP-1","reference":"0000000000000001","status":"closed"}"#));
+        assert_eq!(p.triage(&camp.store, false, &mut Form::new(&body), at, 0).unwrap().0, 400);
+        assert!(p.office.state == before);
+        camp.close();
+    }
+
+    #[test]
     fn every_form_of_the_desk_does_what_it_says() {
         let (group, members, at) = hunters();
         let camp = Camp::new("forms", &group, &members);
@@ -880,9 +1039,15 @@ mod tests {
         for left in (0..4).rev() {
             let html = p.look(&camp.store, "", at, 0).unwrap();
             let (_, rest) = html.split_once(r#"name="event" value=""#).unwrap();
-            let body = format!("event={}&reason=", rest.split('"').next().unwrap());
+            let code = rest.split('"').next().unwrap();
+            let stale = format!("event={}&start={}&reason=", code, at - 86_400_000);
+            let before = p.office.state.clone();
+            assert_eq!(post(&mut p, &camp, "end", &stale, at).err(), Some("STALE_FORM"));
+            assert!(before == p.office.state);
+            let start = rest.split_once(r#"name="start" value=""#).unwrap().1.split('"').next().unwrap();
+            let body = format!("event={}&start={}&reason=", code, start);
             assert!(post(&mut p, &camp, "end", &body, at).unwrap().contains("World event ended early: "));
-            assert_eq!((active(&p), post(&mut p, &camp, "end", &body, at).err()), (left, Some("NOT_FOUND")));
+            assert_eq!((active(&p), post(&mut p, &camp, "end", &body, at).err()), (left, Some("STALE_FORM")));
         }
         assert!(p.look(&camp.store, "", at, 0).unwrap().contains("No active events."));
         if p.home.bosses.state.open().is_none() { assert!(post(&mut p, &camp, "boss", "zone=2&reason=", at).unwrap().contains(" called to ")); }
@@ -964,7 +1129,7 @@ mod tests {
         let mut p = opened(&camp, at);
         // The session and the address say who sends it.
         let send = |p: &mut Realms, actor: u32, title: &str| {
-            let form = format!("privacy=0&category=0&area=1&title={}&description=It+was+gone+%3Cb%3E&expected=&actual=&steps=&screen=", title);
+            let form = format!("after=0&privacy=0&category=0&area=1&title={}&description=It+was+gone+%3Cb%3E&expected=&actual=&steps=&screen=", title);
             p.member(&camp.store, actor, "/play/report-send", Some(&form), at, 0, &mut 0)
         };
         for _ in 0..2 {
@@ -990,21 +1155,23 @@ mod tests {
 
         // One wrong line, and nothing of the list happens.
         let before = p.office.state.clone();
-        let lines = |second: &str| format!("list={}", encoded(&format!("{{\"id\":\"SUP-00000002\",\"status\":\"closed\"}}\n{}", second)));
-        for (second, words) in [("{\"id\":\"SUP-3\",\"status\":\"new\"}", "Decision 2: There is no report with this id."), ("<i>", "Decision 2: This line is not JSON."),
-            ("{\"id\":\"SUP-1\",\"duplicateTicketIds\":[\"SUP-9\"]}", "Decision 2: One of its values is outside its limits.")] {
+        let key = |id| before.reports.find(id).unwrap().reference();
+        let lines = |second: &str| format!("list={}", encoded(&format!("{{\"id\":\"SUP-00000002\",\"reference\":\"{}\",\"status\":\"closed\"}}\n{}", key(2), second.replace("KEY", &key(1)))));
+        for (second, words) in [("{\"id\":\"SUP-3\",\"reference\":\"KEY\",\"status\":\"new\"}", "Decision 2: There is no report with this id."), ("<i>", "Decision 2: This line is not JSON."),
+            ("{\"id\":\"SUP-1\",\"reference\":\"KEY\",\"duplicateTicketIds\":[\"SUP-9\"]}", "Decision 2: One of its values is outside its limits.")] {
             let (status, html) = decide(&mut p, false, &lines(second)).unwrap();
             assert!(status == 400 && html.contains(words) && !html.contains("<i>") && html.contains("SUP-00000002"), "{}", second);
         }
         assert!(p.office.state == before);
-        let (status, html) = decide(&mut p, false, &lines("{\"id\":\"SUP-1\",\"note\":\"Found\"}")).unwrap();
+        let (status, html) = decide(&mut p, false, &lines("{\"id\":\"SUP-1\",\"reference\":\"KEY\",\"note\":\"Found\"}")).unwrap();
         assert!(status == 200 && html.contains("Applied 2 decisions"));
         assert_eq!((p.office.state.written, p.office.state.reports.find(2).unwrap().closed), (3, at));
 
-        let lines = p.look(&camp.store, "/export/all", at, 0).unwrap();
+        let lines = p.export("all").unwrap().0;
         assert!(lines.lines().count() == 2 && lines.lines().all(|line| crate::json::read(line).is_some()));
         assert!(!lines.contains("Briar") && !lines.contains("Hazel") && !lines.contains("Found") && lines.contains("It was gone <b>"));
-        assert_eq!(p.look(&camp.store, "/export/open", at, 0).unwrap().lines().count(), 1);
+        assert_eq!(p.export("open").unwrap().0.lines().count(), 1);
+        for name in ["", "x"] { assert_eq!(p.export(name).err(), Some("NOT_FOUND")); }
         for path in ["/report/0", "/report/3", "/report/01", "/report/", "/reports/x", "/reports/new/2", "/reports/open/01", "/export/", "/export/x", "/export"] {
             assert_eq!(p.look(&camp.store, path, at, 0).err(), Some("NOT_FOUND"), "{}", path);
         }

@@ -112,20 +112,20 @@ The text above was agreed before the rules were connected to the game. It stays 
 
 **The new character.** A seasonal character records achievements from its first moment. A permanent character that does not record them yet starts to when a season brings the first one. In the original every character always records them.
 
-**Host steps.** Every step of the life cycle is one public function. Until the operator screens exist, the program also runs one step from the command line while the game is not running.
+**Host steps.** Every step of the life cycle is one public function. Until the operator screens exist, the program also runs one step from the command line while the game is not running. Activate, end, evaluate and merge require confirmation with the number and name displayed, including the permanent destination for merge. Declining or closing input starts no operation.
 
 **Reward tiers.** The host adds up to 50 tiers to an upcoming season, each with a title text of up to 64 characters and up to 8 achievements. Items are left out, because no list of reward items exists and nothing in the game could name one. The reward of an achievement that a tier gives still has to be claimed.
 
 **The off-hand.** It goes to storage with its condition and its Forge upgrades. What Vex did to it stays behind.
 
-**The archive.** It shows name, level, experience and final board positions. The folder of the season stays as it was at the merge and holds everything else: attributes, skills, statistics, fight templates. Whatever old fights of the seasonal character still pay after its merge does not cross.
+**The archive.** The most recent merge comes first. It shows name, level, experience and final board positions. The folder of the season stays as it was at the merge and holds everything else: attributes, skills, statistics, fight templates. Whatever old fights of the seasonal character still pay after its merge does not cross.
 
 **Interruptions.** This replaces the section of that name. There is no pending decision and no copy of a character in the season file. All season records live in `seasons.save`. A life cycle step, a weekly run and an evaluation each replace it once. Four steps also change other files. Each is a row of single-file writes in a fixed order, and what a write adds is recorded in the same file as the addition. So every step can be repeated from what the files say, and a repeated step adds nothing twice.
 
 - *Prepare.* Create the folder and the birth file of every seat, then store that the season is prepared. A stop before the last write leaves the season not prepared. The next attempt continues with the folder that is there.
 - *Join.* Store name, time and the active character, then replace the birth file of this seat by the new character. After a stop the game finishes the second write before anything else.
 - *Crowns and rewards.* Store the crowns or the evaluation, then give each character its counts and achievements. A character that has them already is left alone. A character whose file is full or whose clock lies ahead gets them at a later attempt.
-- *Merge.* For each member replace the permanent character by the merged one, which also records the number of the season. Then store the archive row, move the crowns and make the permanent character active, in one write. After a stop the game finds the number of the season in the permanent character and writes the row that is missing. The seasonal file is never written by a merge.
+- *Merge.* For each member replace the permanent character by the merged one, which also records the number of the season. Then store the archive row, move the crowns and make the permanent character active, in one write. After a stop the game finds the number of the season in the permanent character and writes the row that is missing. The seasonal file is never written by a merge. An unsettled bet holds only that member out of the merge (`PAYMENT_WAITING`). A direct encounter counts for the kills board even at zero. Bit zero in the returned sighting mask marks a confirmed plain encounter and grants no variant access.
 
 Every write compares the file with the bytes the game last saw. If anything else changed a file, the game stops with `SAVE_CONFLICT` and reads everything again at the next start.
 

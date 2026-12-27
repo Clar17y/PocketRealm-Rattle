@@ -101,7 +101,12 @@ class Reader:
         return self.entry(), self.bytes(self.word("I"))
 
     def report(self):
-        serial, actor, state, privacy, category, area, flags, count, at, updated, closed = self.words("I7B3Q")
+        serial = self.word("I")
+        if self.version == b"PRO2":
+            self.bytes(16)
+            if self.word("B"):
+                self.bytes(self.word("B")).decode()
+        actor, state, privacy, category, area, flags, count, at, updated, closed = self.words("7B3Q")
         duplicates = [self.word("I") for _ in range(count)]
         return dict(serial=serial, actor=actor, state=state, privacy=privacy, category=category, area=area, flags=flags, at=at,
                     updated=updated, closed=closed, duplicates=duplicates, texts=[self.text() for _ in range(8)])
@@ -721,6 +726,11 @@ def reports(app):
                 page = host.page("/reports")
                 require(DESK+"/report/1" in page.links and DESK+"/report/2" in page.links, "the list")
                 require("Mail me at hazel@example.com" in host.page("/report/1").html, "the whole text for the host")
+                for limit in (1, 2, 3):
+                    reply = host.request(f"/export/all?limit={limit}")
+                    selected = expect(reply, 200).decode().splitlines()
+                    require(len(selected) == min(2, limit) and reply[1].get("X-Truncated") == ("true" if limit == 1 else None),
+                            "download size and truncation header")
                 lines = expect(host.request("/export/all"), 200).decode().splitlines()
                 rows = [json.loads(line) for line in lines]
                 require([row["id"] for row in rows] == ["SUP-00000001", "SUP-00000002"] and "hazel" not in lines[0], "without an address")
@@ -732,7 +742,7 @@ def reports(app):
             for client, said in ((a, True), (b, False)):
                 html = expect(client.request("/notices"), 200).decode()
                 require(("SUP-00000001 is now: Needs information" in html) == said and "Which" not in html, "a notice for the member")
-            many = [json.dumps(dict(id="SUP-00000001", status="accepted")), json.dumps(dict(id="SUP-2", duplicateTicketIds=["SUP-00000001"], status="duplicate"))]
+            many = [json.dumps(dict(id="SUP-00000001", reference=rows[0]["reference"], status="accepted")), json.dumps(dict(id="SUP-2", reference=rows[1]["reference"], duplicateTicketIds=["SUP-00000001"], status="duplicate"))]
             with guard(save):
                 for bad in ("{}", "x", json.dumps(dict(id="SUP-3", status="new")), json.dumps(dict(id="SUP-1", status="open"))):
                     page = host.page(reply=host.send("/decisions", "decisions", list="\n".join([many[0], bad])), status=400)

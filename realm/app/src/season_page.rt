@@ -96,15 +96,14 @@ pub fn all(book: &Book, home: &Circle, actor: u32, levels: &[u32], now: u64, mes
             i + 1, s.status, i + 1, escape_html(&s.name), day(s.starts), day(s.ends), count, if count == 1 { "" } else { "s" }, state(s));
     }
     out.push_str(r#"</section><section class="panel" id="archives"><h2>Season Archives</h2>"#);
-    let mut empty = true;
-    for s in book.seasons.iter().rev() {
-        let (Some(seat), Some(row)) = (s.seat(actor), s.row(actor)) else { continue };
-        empty = false;
+    let mut archives: Vec<_> = book.seasons.iter().rev().filter_map(|s| Some((s, s.seat(actor)?, s.row(actor)?))).collect();
+    archives.sort_by_key(|(_, _, row)| std::cmp::Reverse(row.at));
+    if archives.is_empty() { out.push_str("<p>No past seasons yet.</p>"); }
+    for (s, seat, row) in archives {
         let ranks = s.finals[actor as usize - 1].iter().flatten().count();
         let _ = write!(out, r#"<article><div><h3>{}</h3><bdi>{}</bdi> · Level {}<br>{} tracked rank{} · {} XP</div><div class="rank-score">Archived</div></article>"#,
             escape_html(&s.name), escape_html(&seat.name), row.level, ranks, if ranks == 1 { "" } else { "s" }, amount(row.xp));
     }
-    if empty { out.push_str("<p>No past seasons yet.</p>"); }
     out.push_str("</section></div>");
     page::finish(&mut out);
     out

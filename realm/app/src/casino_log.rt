@@ -62,6 +62,8 @@ pub struct Chips {
 }
 
 impl Chips {
+    pub fn payment(&self) -> Option<u64> { self.due }
+
     pub fn due(&self, now: u64) -> bool { self.due.is_some_and(|at| at <= now) }
 
     /// Whether the player's file shows that the wheel has stopped in that round.
@@ -306,7 +308,7 @@ pub mod tests {
         next
     }
 
-    fn alone(g: &Game, bet: Bet, word: u32) -> Action {
+    pub fn alone(g: &Game, bet: Bet, word: u32) -> Action {
         at_table(g, bet, word, g.casino.begun)
     }
 

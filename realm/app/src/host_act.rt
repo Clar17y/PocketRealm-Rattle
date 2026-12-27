@@ -213,9 +213,7 @@ pub fn apply(g: &mut Game, deed: Deed, now: u64) -> Outcome<u32> {
     match deed {
         Deed::Turns(amount) => {
             // The bank holds less than the largest request.
-            let (player, added) = camp::refund(&g.hero, now, amount.min(camp::MAX_REQUEST_TURNS))?;
-            g.hero = player;
-            Ok(added)
+            crate::state::award_turns(&mut g.hero, amount.min(camp::MAX_REQUEST_TURNS), now)
         }
         Deed::Level(level) => {
             if level > 100 { return Err("INVALID_FORM"); }
@@ -290,6 +288,13 @@ pub mod tests {
             Err(code) => code,
             Ok((next, _)) => Game::decode(&next.encode(), at).err().unwrap_or("allowed"),
         }
+    }
+
+    #[test]
+    fn desk_no_new_full_bank_episode() {
+        let (full, _) = done(&fresh(), Deed::Turns(1_000_000), NOW);
+        let (same, added) = done(&full, Deed::Turns(1), NOW + 60_000);
+        assert_eq!((added, same.hero.turn_at), (0, full.hero.turn_at));
     }
 
     #[test]

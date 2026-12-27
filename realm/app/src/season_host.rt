@@ -7,6 +7,7 @@ use crate::season_store::{Book, CATEGORIES, Tier};
 use crate::state::Outcome;
 use localsave::Store;
 use std::fmt::Write;
+use std::io::{self, BufRead, Write as _};
 
 const USAGE: &str = "usage: pocketrealm SAVE_DIRECTORY --season live|EPOCH_MS list | create NAME START END | reward SEASON CATEGORY FIRST LAST TITLE [ACHIEVEMENT ...] | unreward SEASON NUMBER | prepare SEASON | activate SEASON | end SEASON | evaluate SEASON | merge SEASON (dates in UTC as 2026-01-05 or 2026-01-05T18:00)";
 
@@ -45,10 +46,10 @@ pub fn moment(text: &str) -> Outcome<u64> {
 
 fn list(book: &Book) -> String {
     let mut out = String::new();
-    for (i, s) in book.seasons.iter().enumerate() {
+    for (i, s) in book.seasons.iter().enumerate().rev() {
         let state = ["upcoming", "active", "ended", "archived"].get(s.status as usize).copied().unwrap_or("");
         let _ = writeln!(out, "Season {}: {} · {}{} · {} to {} · {} characters", i + 1, s.name, state,
-            if s.status == 0 && s.prepared != 0 { ", bootstrapped" } else { "" }, timestamp(s.starts), timestamp(s.ends),
+            if s.prepared != 0 { ", bootstrapped" } else { ", not bootstrapped" }, timestamp(s.starts), timestamp(s.ends),
             s.seats.iter().flatten().count());
         for (k, t) in s.tiers.iter().enumerate() {
             let _ = writeln!(out, "  Reward {}: {} · places {} to {} · {} · achievements {:?}", k + 1, slug(t.category), t.first, t.last, t.title, t.achievements);
@@ -60,6 +61,25 @@ fn list(book: &Book) -> String {
 
 fn number(text: &str) -> Outcome<u32> { text.parse().map_err(|_| "NOT_FOUND") }
 
+// Read only the identity and the season book under the directory lock.
+// Opening all realms would also run jobs and finish interrupted writes.
+fn confirm(save: &Store, step: &str, season: u32, now: u64) -> Outcome<bool> {
+    use crate::circle::Circle;
+    use localsave::Shared;
+    let raw = save.read()?.ok_or("INVALID_ROSTER")?;
+    let (group, _) = Circle::decode(&raw, now)?;
+    let bytes = save.read_shared(Shared::Seasons)?.ok_or("NOT_FOUND")?;
+    let book = Book::decode(&group, &bytes, now)?;
+    let selected = book.season(season)?;
+    let destination = if step == "merge" { " into the permanent realm" } else { "" };
+    let mut out = io::stderr();
+    writeln!(out, "Confirm {} season {} {:?}{}? Type yes to proceed.", step, season, selected.name, destination)
+        .and_then(|_| out.flush()).map_err(|_| "CANNOT_PRINT_ANSWER")?;
+    let mut answer = String::new();
+    io::stdin().lock().read_line(&mut answer).map_err(|_| "CANNOT_READ_ANSWER")?;
+    Ok(answer.trim() == "yes")
+}
+
 pub fn run(save: &Store, directory: &str, words: &[String], now: u64) -> Outcome<String> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (step, values) = words.split_first().ok_or(USAGE)?;
@@ -70,6 +90,9 @@ pub fn run(save: &Store, directory: &str, words: &[String], now: u64) -> Outcome
         _ => false,
     };
     if !known { return Err(USAGE); }
+    if matches!(*step, "activate" | "end" | "evaluate" | "merge") && !confirm(save, step, number(values[0])?, now)? {
+        return Ok("Cancelled.\n".to_string());
+    }
     let mut realms = Realms::new(save, directory, &[], now)?;
     if *step == "list" { return Ok(list(&realms.seasons.book)); }
     if *step == "create" {
@@ -110,6 +133,40 @@ pub fn run(save: &Store, directory: &str, words: &[String], now: u64) -> Outcome
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desk_season_numbers_stay_with_their_names() {
+        let mut b = Book::new(2);
+        b.create("First", 10, 20, 1).unwrap();
+        b.create("Second", 10, 20, 2).unwrap();
+        b.prepare(2, 3).unwrap();
+        for active in [false, true] {
+            if active { b.activate(2, 4).unwrap(); }
+            let text = list(&b);
+            assert!(text.starts_with("Season 2: Second") && text.lines().next().unwrap().contains(", bootstrapped"));
+            assert!(text.contains("Season 1: First · upcoming, not bootstrapped"));
+        }
+    }
+
+    #[test]
+    fn desk_latest_return_first() {
+        use crate::season_store::{Row, NOTHING};
+        let group = crate::circle::Circle::fixture(&["Hazel", "Briar"], 0, Vec::new());
+        for times in [[90, 80], [80, 90], [90, 90]] {
+            let mut b = Book::new(2);
+            for name in ["First", "Second"] {
+                let id = b.create(name, 10, 20, 1).unwrap();
+                b.prepare(id, 2).unwrap();
+                b.activate(id, 3).unwrap();
+                b.join(1, "Moss", 4).unwrap();
+                b.end(id, &[NOTHING; 2], Vec::new(), 5).unwrap();
+                b.merged(id, 1, Row { level:1, xp:0, at:times[id as usize - 1] }).unwrap();
+            }
+            let html = crate::season_page::all(&b, &group, 1, &[1; 3], 100, "", None);
+            let section = html.split_once("Season Archives</h2>").unwrap().1;
+            assert_eq!(section.find("First").unwrap() < section.find("Second").unwrap(), times[0] > times[1]);
+        }
+    }
 
     #[test]
     fn season_dates_are_real_days_in_utc() {

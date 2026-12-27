@@ -406,9 +406,7 @@ impl Ledger {
 
     fn view(&self, state: &State, group: &Circle, actor: u32, g: &Game, path: &str, now: u64,
         notice: Option<&str>) -> Outcome<String> {
-        let retry = if self.held_back(now) && self.retrying.is_some() {
-            self.held.min(self.looked.saturating_add(MINUTE)).saturating_sub(now)
-        } else { 0 };
+        let retry = if self.held_back(now) && self.retrying.is_some() { self.retry().saturating_sub(now) } else { 0 };
         let html = boss_page::render(group, state, actor, g, path, now, notice, retry)?;
         Ok(characters::scoped(html, Some(group.name(actor)?)))
     }
@@ -450,6 +448,16 @@ impl Ledger {
         self.backoff = 0;
         self.retrying = None;
         self.delay = "";
+    }
+
+    /// When a failed round is tried again. The minute scan may come first.
+    fn retry(&self) -> u64 { self.held.min(self.looked.saturating_add(MINUTE)) }
+
+    /// The last look for a boss, the next one and the next round.
+    pub fn schedule(&self, now: u64) -> (u64, u64, Option<u64>) {
+        let (search, ready) = if self.held_back(now) { (self.held, self.retry()) } else { (self.state.updated, self.state.updated) };
+        let round = self.state.open().filter(|f| !f.queue.is_empty()).map(|f| f.deadline().max(ready));
+        (self.looked, (self.looked + MINUTE).max(search), round)
     }
 
     /// The minute scan and the round timer can each resolve a due fight.
@@ -1346,6 +1354,7 @@ pub mod tests {
             ledger.run(&mut camp.files(), Job::Round, now).unwrap();
             timer += delay;
             assert_eq!(ledger.held, due + timer * 1000);
+            assert_eq!(ledger.schedule(now).2, Some(due + timer.min(scan) * 1000));
             assert!(ledger.next_job(now + 1).is_none());
         }
         let next = due + scan * 1000;

@@ -140,7 +140,7 @@ fn realm(v: &View, out: &mut String) {
     for e in &active {
         let minutes = worldevents::left(*e, v.now).div_ceil(60_000);
         let _ = write!(out, "<details><summary>{} ({}), {} h {} min left</summary>", what(e), area(e.zone), minutes / 60, minutes % 60);
-        v.form(out, "end", None, &format!(r#"<input type="hidden" name="event" value="{}">"#, code(e)), "End this event now");
+        v.form(out, "end", None, &format!(r#"<input type="hidden" name="event" value="{}"><input type="hidden" name="start" value="{}">"#, code(e), e.start), "End this event now");
         out.push_str("</details>");
     }
     out.push_str("<p>Start an event:");
@@ -241,7 +241,7 @@ impl View<'_> {
     }
 }
 
-pub fn overview(v: &View, notice: &str) -> String {
+pub fn overview(v: &View, jobs: &[(&str, u64, Option<u64>)], notice: &str) -> String {
     let mut out = v.open("Your group", notice);
     match v.state.paused {
         None => {
@@ -263,6 +263,15 @@ pub fn overview(v: &View, notice: &str) -> String {
     out.push_str("</tbody></table></div>");
     out.push_str(&report_page::count(&v.state.reports));
     realm(v, &mut out);
+    out.push_str("<h2>Job schedule</h2><p>Permanent realm. Times are UTC.</p>");
+    if v.state.paused.is_some() { out.push_str("<p>Jobs paused. Due work waits until you continue.</p>"); }
+    out.push_str(r#"<div class="scroll"><table><thead><tr><th>Job</th><th>Last run or check</th><th>Next due</th></tr></thead><tbody>"#);
+    for &(name, last, next) in jobs {
+        let last = if last == 0 { "Never".to_string() } else { timestamp(last) };
+        let next = next.map_or_else(|| "Nothing pending".to_string(), timestamp);
+        let _ = write!(out, "<tr><th>{}</th><td>{}</td><td>{}</td></tr>", name, last, next);
+    }
+    out.push_str("</tbody></table></div><p>Champion expiry and full turn banks are checked by comparison with the clock. They need no scheduled run.</p>");
     let _ = match v.copy {
         Some(Ok(date)) => write!(out, "<h2>Copies</h2><p>The newest copy of the save folder is from {}. The last {} stay in its folder <b>copies</b>.</p>", date, crate::copies::KEPT),
         Some(Err(why)) => write!(out, r#"<h2>Copies</h2><p class="wear-alert">There is no copy of the save folder from today. The game tries again each hour. Reason: {}.</p>"#, why),

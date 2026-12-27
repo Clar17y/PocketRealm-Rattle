@@ -69,10 +69,15 @@ impl Chatroom {
         if let Some((scope, deed)) = feat { self.news.push(News::Deed(ZONE, scope, Deed { actor, ..deed })); }
     }
 
+    /// A move, including one the host makes or undoes, starts the zone count over.
+    pub fn moved(&mut self, actor: u32, before: &Summary, after: &Summary) {
+        if after.zone != before.zone { self.marks[actor as usize - 1][ZONE as usize] = self.ledger.room.revision; }
+    }
+
     /// A character has changed. New achievements are told where it is now.
     pub fn follow(&mut self, actor: u32, before: &Summary, after: &Summary) {
         let scope = chat_news::scope(after.zone);
-        if after.zone != before.zone { self.marks[actor as usize - 1][ZONE as usize] = self.ledger.room.revision; }
+        self.moved(actor, before, after);
         for subject in honors::gained(&before.unlocked, &after.unlocked) {
             self.news.push(News::Deed(ZONE, scope, Deed { event:ACHIEVEMENT, actor, subject, rarity:0, craft:0, place:0 }));
         }

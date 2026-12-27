@@ -617,6 +617,11 @@ impl Ledger {
         Ok(())
     }
 
+    pub fn next_step(&self, now: u64) -> Option<u64> {
+        self.state.runs.iter().filter(|r| r.open())
+            .map(|r| self.waits(r.id, now).map_or(r.step.next, |h| h.until).max(self.state.updated)).min()
+    }
+
     /// The step that has waited longest. After a long stop an expedition takes
     /// one, and the next follows from then.
     pub fn due(&self, hall: &Hall, now: u64, allow_start: bool) -> Option<Job> {

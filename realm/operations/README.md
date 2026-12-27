@@ -44,13 +44,13 @@ Under **World events** you start an event for one zone (six hours) or for everyb
 
 Members choose **Report** at the top of their pages. They see the state of their own reports, never your notes or the reports of others. Each member can have 20 reports waiting. A new state also appears under **Notices**, where a member reads what happened meanwhile: somebody scouted or challenged them, a boss came or fell, their guild launched an expedition, one they fought in was won or lost, or the turn bank is full.
 
-Open **Reports** at the desk, read one and decide: its state, a note for yourself, duplicates and flags. **Export this list** gives one line of JSON for each report without a name. Addresses, tokens and passwords are replaced. Of a report that the member didn't call public it holds only the summary and the page, as in the original. Read the file before you pass it on, because no rule finds every private word.
+Open **Reports** at the desk, read one and decide: its state, a note for yourself, duplicates and flags. Select the status, an optional inclusive UTC start date and a limit from 1 to 500. The default is 100. The page says how many will be sent and whether more match. **Export this list** gives one line of JSON for each report without a name. Addresses, tokens and passwords are replaced. Of a report that the member didn't call public it holds only the summary and the page, as in the original. Read the file before you pass it on, because no rule finds every private word.
 
-Somebody else, or an assistant, can sort the export. Paste the answer under **Decide several at once**, one line for each report:
+Somebody else, or an assistant, can sort the export. Keep the `id` and `reference` of each report together. A number alone may refer to a different report after a restore. Paste the answer under **Decide several at once**, one line for each report:
 
 ```json
-{"id": "SUP-00000001", "status": "accepted", "note": "Seen in the forest too"}
-{"id": "SUP-00000002", "status": "duplicate", "duplicateTicketIds": ["SUP-00000001"]}
+{"id": "SUP-00000001", "reference": "fa654401e26a958a012a0111340acb54", "status": "accepted", "note": "Seen in the forest too"}
+{"id": "SUP-00000002", "reference": "bb4756a77e3e49e08b47159fdf44b55d", "status": "duplicate", "duplicateTicketIds": ["SUP-00000001"]}
 ```
 
 All lines are checked first. If one is wrong, the page names it and nothing changes.
@@ -67,16 +67,16 @@ On each day on which the game runs, it copies the whole save folder into `copies
 
 A copy holds all that the game keeps, so also the members' letters and the salted check values of their passwords. Without them nobody could play on from it. Only your user account can open the files. Keep a copy that you take elsewhere just as private.
 
-To go back to a copy, stop the game first. Then put the present files aside and the old ones in their place, always all of them together:
+Stop the game. Keep the current folder intact and restore **one complete date** to a new, empty directory with private permissions. For example, from the parent of the game folder, run
 
 ```sh
-cd "$HOME/.local/share/pocketrealm-friends"
-mkdir -m 700 ../pocketrealm-aside
-mv *.save ../pocketrealm-aside/
-cp -p copies/2026-12-24/*.save .
+cd "$HOME/.local/share" &&
+mkdir -m 700 pocketrealm-restored &&
+cp -a pocketrealm-friends/copies/2026-12-24/. pocketrealm-restored/ &&
+diff -qr pocketrealm-friends/copies/2026-12-24 pocketrealm-restored
 ```
 
-If the group has played seasons, move and copy the folders `season-…` in the same way. Start the game as always. Everybody has the character and the password of that day. The game doesn't start with a mixture of two days, because its files refer to each other.
+Check that every command succeeded, the comparison reported no differences, and the copy contains the expected roster, member files, shared files and season folders. Start the game with the restored directory only after these checks. Never fill a gap with a file from another day. A same-party mixture may load even if the files disagree. An older `accounts.save`, for instance, can restore an earlier password while leaving later progress in place.
 
 ## For a program that watches the game
 

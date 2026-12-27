@@ -18,7 +18,7 @@ import select
 from stat import S_IMODE
 from struct import pack, unpack_from
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from types import SimpleNamespace
 
 from boss_restart import RESUME, clock
@@ -256,13 +256,22 @@ def supplied(raw, xp, mined, gold):
 
 def run(app, save, at, *step, stop=None):
     """One step while nobody plays, killed right after its nth file if wanted. Returns its answer and its files."""
-    with watched(save) as read:
+    with watched(save) as read, TemporaryFile() as answer:
+        # A missing season exits before reading stdin. Have the answer ready
+        # before launch so even that refusal cannot race a write to a pipe.
+        if step[0] in ("activate", "end", "evaluate", "merge"):
+            answer.write(b"yes\n")
+            answer.seek(0)
         proc = subprocess.Popen([app[0], save.parent, "--season", str(at), *map(str, step)], cwd=save.parent, env={},
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                stdin=answer, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         while proc.poll() is None:
             if len(read(0.02)) >= (stop or 1_000):
                 proc.kill()
         said, why = proc.communicate(timeout=30)
+        if why.startswith(b"Confirm "):
+            prompt, _, why = why.partition(b"\n")
+            require(prompt.startswith(f"Confirm {step[0]} season {step[1]} ".encode()) and
+                    (step[0] != "merge" or b"permanent realm" in prompt), "the selected season and action")
         return proc.returncode, said.decode(), why.decode(), read()
 
 
@@ -550,7 +559,7 @@ def contested(story):
 def listed(story):
     s = story.book.seasons[0]
     state = ("upcoming", "active", "ended", "archived")[s.status]
-    return (f"Season 1: Frost · {state} · 2023-11-14 00:00:00 UTC to 2023-12-14 18:00:00 UTC · {sum(map(bool, s.seats))} characters\n"
+    return (f"Season 1: Frost · {state}, bootstrapped · 2023-11-14 00:00:00 UTC to 2023-12-14 18:00:00 UTC · {sum(map(bool, s.seats))} characters\n"
             "  Reward 1: character_xp · places 1 to 1 · Frost Crown · achievements [32, 13]\n"
             "  Reward 2: skill_mining · places 2 to 3 ·  · achievements [13]\n")
 
