@@ -27,7 +27,7 @@ async function until(moment) {
   if (ms > 0) await wait(Math.ceil(ms))
 }
 
-/** The clicks of one person and the requests of their page, in milliseconds after the start. */
+// The clicks of one person and the requests of their page, in milliseconds after the start.
 export function plan(number, { pauseMs, warmMs, measuredMs }) {
   const endMs = warmMs + measuredMs
   let drawn = 0
@@ -45,7 +45,7 @@ export function plan(number, { pauseMs, warmMs, measuredMs }) {
   return { place: draw(), clicks, asks }
 }
 
-/** Reads the options, and refuses a run that the servers' limit for one address would spoil. */
+// Reads the options, and refuses a run that the servers' limit for one address would spoil.
 export function schedule({ people, pause = '5', seconds = '60', timeoutMs }) {
   const steps = people.split(',').map(Number)
   if (!steps.every((n, i) => Number.isInteger(n) && n > (steps[i - 1] ?? 0) && n <= 10000))
@@ -63,7 +63,7 @@ export function schedule({ people, pause = '5', seconds = '60', timeoutMs }) {
   return { steps, settings }
 }
 
-/** The part of one thread. `ready` tells the others that everybody is signed in and returns the common start. */
+// The part of one thread. `ready` tells the others that everybody is signed in and returns the common start.
 export async function visit({ base, people, from, settings }, ready) {
   const live = await connectedPlayers(base, people)
   try {
@@ -146,7 +146,7 @@ function summarize(samples, measuredMs) {
   }
 }
 
-/** Lets everybody click for a fixed time and tells what all of them saw together. */
+// Lets everybody click for a fixed time and tells what all of them saw together.
 export async function crowd(base, actors, settings, lab, open = thread, share = 500) {
   const threads = []
   try {
