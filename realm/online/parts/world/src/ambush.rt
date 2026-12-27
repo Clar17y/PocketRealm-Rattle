@@ -129,7 +129,7 @@ impl Party {
             overflow: Vec::new(), quests: Vec::new(), families: Vec::new() }
     }
 
-    pub fn luck(&self) -> f64 { self.prep.equipment.luck }
+    pub fn luck(&self) -> f64 { f64::from(self.prep.progression.attributes.luck) }
 
     pub fn save(&self, tx: &mut Tx<'_>, player: &str) -> Work<()> {
         if !self.potions.is_empty() { onlinebag::deduct_potions(tx, player, &self.potions)?; }
@@ -204,16 +204,14 @@ impl Party {
         let wear: Vec<_> = wear.iter().map(loss).collect();
         let win = fight.outcome == 1;
         let outcome = match fight.outcome { 1 => "victory", 2 => "defeat", _ => "draw" };
-        let mut details = object! { "mobName": mob.name.as_str(), "mobDisplayName": name.as_str(), "outcome": outcome,
-            "playerMaxHp": result.battle.hp_cap, "mobMaxHp": fight.maximum, "durabilityLost": wear.clone() };
-        if area.road {
-            put(&mut details, "log", result.log.clone());
-            put(&mut details, "mobRole", if elite == 1 { "elite" } else { "trash" });
+        let mut details = if area.road {
+            object! { "mobName": mob.name.as_str(), "mobDisplayName": name.as_str(), "outcome": outcome,
+                "playerMaxHp": result.battle.hp_cap, "mobMaxHp": fight.maximum, "durabilityLost": wear.clone(),
+                "log": result.log.clone(), "mobRole": if elite == 1 { "elite" } else { "trash" } }
         } else {
-            put(&mut details, "mobTemplateId", mob.id.as_str());
-            put(&mut details, "mobPrefix", key.clone());
-            put(&mut details, "eventModifiers", badges.clone());
-        }
+            object! { "mobTemplateId": mob.id.as_str(), "mobName": mob.name.as_str(), "mobPrefix": key.clone(),
+                "mobDisplayName": name.as_str(), "outcome": outcome, "playerMaxHp": result.battle.hp_cap, "mobMaxHp": fight.maximum }
+        };
         let mut loot = Vec::new();
         let mut grants = Vec::new();
         let xp = if win { stats.xp } else { 0 };
@@ -242,12 +240,14 @@ impl Party {
             }
             let gain = rewards.xp.iter().fold(0u32, |n, g| n.saturating_add(g.boosted_xp_after_efficiency));
             grants.extend(rewards.xp.iter().map(action::xp));
+            if !area.road { put(&mut details, "playerHpRemaining", self.hp); }
             put(&mut details, "xp", gain);
             put(&mut details, "loot", loot.clone());
             if area.road { format!("Ambushed by {name}! You defeated it. (+{gain} XP)") }
             else { format!("A {name} ambushed you - you defeated it! (+{gain} XP)") }
         } else {
             let flee = self.flee(tx, player, enemy.level, turn, area.road)?;
+            if !area.road { put(&mut details, "playerHpRemaining", self.hp); }
             put(&mut details, "fleeResult", flee);
             if !area.road && fight.enemy > 0 { injury(tx, player, &mob, fight.enemy, stats.hp)?; }
             match (area.road, self.respawn.is_some()) {
@@ -260,7 +260,10 @@ impl Party {
                 (false, false) => format!("A {name} ambushed you - you were defeated but escaped with {} HP.", self.hp),
             }
         };
-        if !area.road { put(&mut details, "playerHpRemaining", self.hp); }
+        if !area.road {
+            put(&mut details, "durabilityLost", wear.clone());
+            put(&mut details, "eventModifiers", badges.clone());
+        }
         let rewards = object! { "xp": xp, "baseXp": xp, "loot": loot, "durabilityLost": wear, "skillXpGrants": grants };
         let source = if area.road { "travel_ambush" } else { "exploration_ambush" };
         let history = object! { "zoneId": area.zone.id.as_str(), "zoneName": area.zone.name.as_str(), "mobTemplateId": mob.id,

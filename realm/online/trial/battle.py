@@ -153,6 +153,52 @@ def plans(s):
     print("templates and practice including cooldown, no payment or persistent damage")
 
 
+def wounded(s):
+    """A returning mouse has regenerated two HP. Only a win against that mouse removes the wound."""
+    who, _ = site(533)
+    sql(f"""
+        UPDATE mob_templates SET hp=100 WHERE id='{MOUSE}';
+        INSERT INTO item_templates(id,name,item_type,stackable) VALUES ('tail','Mouse Tail','resource',true);
+        INSERT INTO drop_tables(id,mob_template_id,item_template_id,drop_chance) VALUES ('tail-drop','{MOUSE}','tail',1);
+        INSERT INTO persisted_mobs(id,player_id,mob_template_id,zone_id,current_hp,max_hp,damaged_at)
+            VALUES ('wound','{who}','{MOUSE}','{ZONE}',60,100,{NOW}-interval '2 minutes');
+    """)
+    # The first seed misses the re-encounter, the second meets the wounded mouse.
+    for n, seed in enumerate((2001, 2008), 1):
+        status, data, _ = s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE, "mobTemplateId": MOUSE},
+                                headers={"x-request-id": player(seed)})
+        assert status == 200 and data["combat"]["outcome"] == "victory", (n, status, data.get("error"))
+        assert data["rewards"]["loot"][0]["itemTemplateId"] == "tail"
+        assert turns(who) == 1000 - 50 * n
+        wound = sql("SELECT current_hp,max_hp FROM persisted_mobs WHERE id='wound'")
+        if n == 1:
+            assert wound == [["60", "100"]]
+        else:
+            first = data["combat"]["log"][0]
+            dealt = first.get("damage", 0) if first["actor"] == "combatantA" else 0
+            assert first["combatantBHpAfter"] + dealt == 62 and data["combat"]["mobMaxHp"] == 100
+            assert not wound
+    assert sql(f"SELECT quantity FROM items WHERE owner_id='{who}' AND template_id='tail'") == [["2"]]
+    assert sql(f"SELECT kills FROM player_bestiary WHERE player_id='{who}' AND mob_template_id='{MOUSE}'") == [["2"]]
+    sql(f"DELETE FROM drop_tables WHERE id='tail-drop'; UPDATE mob_templates SET hp=8 WHERE id='{MOUSE}'")
+    print("Wound retained on a miss, healed from 60 to 62 on return and cleared on victory, two payments")
+
+
+def exhausted(s):
+    who = player(532)
+    sql(f"""UPDATE players SET current_zone_id='town',current_hp=0,last_hp_regen_at={NOW},is_recovering=true WHERE id='{who}';
+        INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at) VALUES ('{who}','{MOUSE}',1,{NOW});""")
+    before = turns(who)
+    status, data, _ = s.ask("POST", "/api/v1/training/fight", who, {"mobTemplateId": MOUSE})
+    assert (status, data["error"]["code"]) == (400, "NO_HP"), (status, data.get("error"))
+    assert s.ask("GET", "/api/v1/training/cooldown", who)[1]["cooldownSeconds"] == 0
+    assert sql(f"SELECT current_hp,is_recovering FROM players WHERE id='{who}'") == [["0", "t"]]
+    sql(f"UPDATE players SET current_hp=50,is_recovering=false WHERE id='{who}'")
+    assert s.ask("POST", "/api/v1/training/fight", who, {"mobTemplateId": MOUSE})[0] == 200
+    assert turns(who) == before
+    print("Zero HP refused without a cooldown, practice succeeds after recovery")
+
+
 def wilds(s):
     """A guild member wins one fight. Then the mouse grows until it knocks him out, and keeps its wounds."""
     who, _ = site(529)
@@ -221,11 +267,46 @@ def views(s):
     print("sites are read without a write until one decays")
 
 
+def order(s):
+    """Compare the ordered keys of the site, manual response and JSONB history."""
+    who, path = site(534)
+    site_row = s.ask("GET", "/api/v1/combat/sites", who)[1]["encounterSites"][0]
+    assert s.ask("POST", path + "start-room", who, {})[0] == 200
+    for _ in range(100):
+        status, reply, _ = s.ask("POST", path + "round", who, {})
+        assert status == 200
+        if reply["outcome"] != "ongoing":
+            break
+    assert reply["siteCleared"]
+    attack = reply["roundLog"]["phases"]["playerAttacks"][0]
+    log_id = player(9001)
+    loot = [{"itemTemplateId": "unknown", "quantity": 1, "rarity": "common", "itemName": "Tail"}]
+    result = {"source": "zone_combat", "outcome": "victory", "log": [{"actor": "combatantA", "round": 1,
+              "combatantAAction": "light_attack", "actionId": "light_attack", "combatantAStaminaAfter": 12,
+              "staminaAfter": 12, "manaCost": 0, "staminaCost": 0, "actionName": "Light Attack"}],
+              "rewards": {"loot": loot}, "chestReward": {"loot": loot}}
+    sql(f"""INSERT INTO activity_logs(id,player_id,activity_type,turns_spent,result)
+        VALUES ('{log_id}','{who}','combat',50,'{json.dumps(result)}')""")
+    summary = s.ask("GET", "/api/v1/combat/logs", who)[1]["logs"][0]
+    combat = s.ask("GET", "/api/v1/combat/logs/" + log_id, who)[1]["combat"]
+    entry = list(combat["log"][0])
+    assert combat["log"][0]["staminaCost"] == 10 and combat["log"][0]["staminaAfter"] == 12
+    actual = (list(site_row["currentRoomMobs"][0]), list(reply), list(attack)[7:11], list(summary)[9:11],
+              list(combat["rewards"]["loot"][0]), list(combat["chestReward"]["loot"][0]), entry)
+    expected = (["slot", "name", "prefix", "role", "hp", "maxHp"],
+                ["roundNumber", "roundLog", "mobStates", "playerState", "outcome", "defeated", "roomCleared",
+                 "siteCleared", "chestReward", "skillXpGrants", "fleeResult", "respawnedTo", "stateUpdates"],
+                ["hitChance", "hitRollValue", "attackerHitScore", "defenderAvoidScore"], ["roundCount", "xpGained"],
+                list(loot[0]), list(loot[0]), sorted(result["log"][0], key=lambda k: (len(k), k)))
+    assert actual == expected, actual
+    print("Site, manual round, log list and log detail field order passed")
+
+
 def routes(names):
     prepare()
     proxy = Proxy()
     with server("./standstill", proxy.url, WORKERS=4) as s:
-        for test in (contest, adjacent, manual, lost, plans, refusals, views, wilds):
+        for test in (contest, adjacent, manual, lost, plans, refusals, views, wounded, exhausted, order, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
 

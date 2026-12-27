@@ -17,7 +17,8 @@ tactics and render its journal without drawing more words. Charge 50 turns befor
 Settle potion use, wear, resources, loot, XP, sightings, quest progress, achievements and history.
 After defeat use the escape result for remaining health, gold and recovery. The original
 deducts gold and applies normal wear and potion consumption without dropping carried gear.
-Returning enemies keep their stored maximum in the response and log. A fresh injury uses
+Returning enemies start with regenerated HP and keep their stored maximum in the response and log.
+Victory deletes the original wound using the stored HP as the guard. A fresh injury uses
 the new prefix. The history list, individual log and exploration fights belong to their player.
 The stored history keeps 16 significant digits of a number, as the original's database driver does.
 The answer has them all.
@@ -50,7 +51,9 @@ The first template is active. Check the limit before validating each slot and it
 Replacement edits delete old slots together. A player can only edit or activate their own plans
 and cannot delete their active plan. Without a plan use a light attack.
 
-Town training checks cooldown and bestiary, plays the current plan without carried potions or guild
+Town training checks cooldown and bestiary first. At zero HP it returns 400 `NO_HP` without starting a cooldown.
+The original lets the player act at zero HP, which the combat kernel cannot do.
+With positive HP training plays the current plan without carried potions or guild
 bonuses, then sets a 60 second cooldown. It never pays turns, grants XP or persists wounds.
 
 ## Integration and limits
