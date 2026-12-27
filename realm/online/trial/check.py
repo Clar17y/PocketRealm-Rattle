@@ -452,26 +452,29 @@ def limits(program):
 def circle(program):
     """Two transactions wait for each other. The database undoes one, and the server does it again."""
     a = player(71)
-    put(a, 1000)
     with server(program) as s, ThreadPoolExecutor(2) as pool:
         for attempt in range(4):
+            put(a, 1000, 0, "now() AT TIME ZONE 'UTC' + INTERVAL '1 hour'")
+            before = receipts()
             other = Session()
             try:
                 other.ask(f"BEGIN; SET LOCAL deadlock_timeout = '2s'; UPDATE turn_banks SET current_turns = current_turns WHERE player_id = '{a}';")
                 answer = pool.submit(s.spend, a, 1)
                 waits()
+                client_aborted = False
                 try:
                     other.ask(f"SELECT 1 FROM players WHERE id = '{a}' FOR UPDATE;")
                     other.ask("COMMIT;")
                 except RuntimeError as error:
                     if "deadlock detected" not in str(error):
                         raise
-                    # The test client was the victim. Its failed transaction has already ended.
-                    assert answer.result()[0] == 200
-                    put(a, 1000)
-                    continue
+                    client_aborted = True
                 status, body, seconds = answer.result()
-                assert status == 200 and seconds > 0.9 and 999 <= turns(a) <= 1005, (status, body, seconds)
+                assert status == 200 and body["previousTurns"] == 1000 and body["currentTurns"] == 999, (status, body, seconds)
+                assert turns(a) == 999 and receipts() == before + 1
+                if client_aborted:
+                    continue
+                assert seconds > 0.9, seconds
                 print(f"  server retried a deadlock after {seconds * 1000:.0f} ms")
                 return
             finally:
@@ -875,7 +878,7 @@ def admission(program):
 
 def startup(program):
     for table, column in [("rattle.receipts", "action"), ("rattle.attempts", "tries"), ("rattle.cooldowns", "until_ms"),
-                          ("turn_banks", "regen_progress")]:
+                          ("rattle.room_fights", "state"), ("turn_banks", "regen_progress")]:
         sql(f"ALTER TABLE {table} RENAME COLUMN {column} TO trial_hidden;")
         try:
             env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0"}

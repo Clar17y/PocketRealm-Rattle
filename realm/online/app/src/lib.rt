@@ -45,11 +45,17 @@ fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
             tries integer NOT NULL)", &[]).map_err(|_| "Cannot prepare login counters.")?;
         base.ask("CREATE TABLE IF NOT EXISTS rattle.cooldowns (subject text PRIMARY KEY, until_ms bigint NOT NULL)", &[])
             .map_err(|_| "Cannot prepare the cooldowns.")?;
+        base.ask("CREATE TABLE IF NOT EXISTS rattle.room_fights (player_id text NOT NULL, site_id text NOT NULL, \
+            expires_ms bigint NOT NULL, state jsonb NOT NULL, PRIMARY KEY (player_id, site_id))", &[])
+            .map_err(|_| "Cannot prepare room fights.")?;
     }
     base.ask("SELECT subject, until_ms, tries FROM rattle.attempts LIMIT 0", &[])
         .map_err(|_| "Check rattle.attempts. Apply trial/receipts.sql.")?;
     base.ask("SELECT subject, until_ms FROM rattle.cooldowns LIMIT 0", &[])
         .map_err(|_| "Check rattle.cooldowns. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.room_fights (player_id, site_id, expires_ms, state) \
+        VALUES ('', '', 0, '{}'::jsonb) ON CONFLICT (player_id, site_id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.room_fights. Apply trial/receipts.sql.")?;
     base.ask("EXPLAIN INSERT INTO rattle.receipts(action) VALUES (gen_random_uuid()) \
         ON CONFLICT(action) DO NOTHING RETURNING action, made", &[]).map_err(|_| receipts)?;
     let differences = rows::check(&mut base).map_err(|_| "Cannot check the game tables.")?;
@@ -193,12 +199,13 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 Dispatch::Do(act, catch_up) => {
                     let (publish, jobs, runs, now) = (publish.clone(), board.clone(), runs.clone(), clock());
                     if board.put_since(since, act, move |result| {
-                        let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200) && (fixture || due(&runs, now)));
+                        let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200));
                         let trace = Trace::background(&own.id, "events");
                         tell(&bell, ticket, result, own, &publish);
                         if let Some(seed) = seed {
                             let own = trace.clone();
-                            if jobs.put(Box::new(onlineentry::CatchUp(seed)), move |result| match result {
+                            let check = onlineentry::CatchUp { seed, spawn: fixture || due(&runs, now) };
+                            if jobs.put(Box::new(check), move |result| match result {
                                 Ok(done) => messages::send(&publish, &bell, done.live),
                                 Err(failure) => own.failed(&failure),
                             }).is_err() { trace.crowded(); }

@@ -36,8 +36,10 @@ has no mail service.
   full item and template fields, including stash and soulbound flags. Profile, talents,
   recipes, zone map, guild, cooldown and combat views await shared projections.
 - Successful login and refresh separately schedule best-effort catch-up. The current action
-  can create a boss or ambient event and its announcements. Expiry and round processing belong
-  to rounds. They are outside the account transaction.
+  uses the shared event scheduler to expire stale events and announce their end. Only the
+  spawn check for bosses and ambient events waits a minute between runs. An expiry check
+  with nothing to expire during that minute stays read-only. Due boss rounds await rounds.
+  None of this work belongs to the account transaction.
 
 ## Checks
 
