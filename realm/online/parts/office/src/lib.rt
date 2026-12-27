@@ -5,6 +5,10 @@
 mod admin;
 mod casino;
 mod pure;
+mod season;
+mod catalog;
+
+use season::{Change, Page};
 mod support;
 
 pub use admin::{flush_latency, record_latency};
@@ -20,6 +24,9 @@ use onlineturns::iso;
 use onlineworks::{Act, Done, Fault, Locks, Mode, Root, Tx, Work};
 
 enum Action {
+    SeasonPage(Page),
+    NewSeason(rows::seasons::Season),
+    ChangeSeason(String, Change),
     CreateTicket(support::CreateTicket),
     PatchTicket(support::PatchTicket),
     ListTickets(support::ListTickets),
@@ -42,11 +49,38 @@ struct Office {
     action: Action,
 }
 
+pub fn handles(route: &Route) -> bool {
+    matches!(route.path,
+        "/api/v1/admin/analytics/balance" | "/api/v1/admin/analytics/latency" | "/api/v1/admin/analytics/latency/actions" |
+        "/api/v1/admin/premium/grant" | "/api/v1/admin/seasons" | "/api/v1/admin/seasons/:id/activate" |
+        "/api/v1/admin/seasons/:id/bootstrap" | "/api/v1/admin/seasons/:id/end" |
+        "/api/v1/casino/exchange" | "/api/v1/casino/roulette/bet" | "/api/v1/casino/roulette/history" |
+        "/api/v1/casino/roulette/round" | "/api/v1/casino/roulette/stats" | "/api/v1/seasons/:id/hall-of-fame" |
+        "/api/v1/seasons/active" | "/api/v1/seasons/archives" | "/api/v1/support/tickets" |
+        "/api/v1/support/tickets/:publicId" | "/api/v1/support/tickets/export")
+}
+
 pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
     let mut players = Vec::new();
     let action = match (route.method, route.path, input) {
+        (Method::Get, "/api/v1/admin/seasons", Input::Empty) => Action::SeasonPage(Page::List),
+        (Method::Get, "/api/v1/seasons/active", Input::Empty) => Action::SeasonPage(Page::Active),
+        (Method::Get, "/api/v1/seasons/archives", Input::Empty) => Action::SeasonPage(Page::Archives),
+        (Method::Get, "/api/v1/seasons/:id/hall-of-fame", Input::Id { id }) => Action::SeasonPage(Page::Hall(id.clone())),
+        (Method::Post, "/api/v1/admin/seasons", Input::Season { name, starts_at, ends_at, constant_overrides, features }) => {
+            Action::NewSeason(season::new_season(name, starts_at, ends_at, constant_overrides, features))
+        }
+        (Method::Post, path, Input::Id { id }) => {
+            let change = match path {
+                "/api/v1/admin/seasons/:id/bootstrap" => Change::Bootstrap,
+                "/api/v1/admin/seasons/:id/activate" => Change::Activate,
+                "/api/v1/admin/seasons/:id/end" => Change::End,
+                _ => return Ok(None),
+            };
+            Action::ChangeSeason(id.clone(), change)
+        }
         (Method::Post, "/api/v1/support/tickets", Input::Ticket {
             privacy, category, area, title, description, expected_behavior, actual_behavior,
             reproduction_steps, screen, app_version, api_version, browser, device, request_id,
@@ -145,6 +179,9 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Get, "/api/v1/casino/roulette/stats", Input::Empty) => Action::RouletteStats,
         _ => return Ok(None),
     };
+    if matches!(action, Action::NewSeason(_) | Action::ChangeSeason(_, _)) {
+        if let Some(sender) = claims { players.push(sender.player.clone()); }
+    }
     Ok(Some(Box::new(Office {
         claims: claims.cloned(),
         players,
@@ -186,13 +223,16 @@ impl Act for Office {
 
     fn mode(&self) -> Mode {
         match self.action {
-            Action::ListTickets(_)
+            Action::SeasonPage(_)
+            | Action::ListTickets(_)
             | Action::AnalyticsLatencyActions(_)
             | Action::RouletteHistory
             | Action::RouletteStats => Mode::One,
             Action::AnalyticsBalance(_) | Action::AnalyticsLatency(_) => Mode::Snapshot,
             Action::RouletteRound => Mode::View,
-            Action::CreateTicket(_)
+            Action::NewSeason(_)
+            | Action::ChangeSeason(_, _)
+            | Action::CreateTicket(_)
             | Action::PatchTicket(_)
             | Action::GrantPremium(_)
             | Action::CasinoExchange(_)
@@ -204,6 +244,7 @@ impl Act for Office {
 
     fn locks(&self, db: &mut Base, _as_of: u64) -> Work<Locks> {
         match self.action {
+            Action::ChangeSeason(ref id, change) => Ok(season::locks(id, change)),
             Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_locks(db, false),
             _ => Ok(Locks::default()),
         }
@@ -218,6 +259,9 @@ impl Act for Office {
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         match &self.action {
+            Action::SeasonPage(page) => season::page(tx, page),
+            Action::NewSeason(input) => self.create_season(tx, input),
+            Action::ChangeSeason(id, change) => self.change_season(tx, id, *change),
             Action::CreateTicket(input) => self.create_ticket(tx, input),
             Action::PatchTicket(input) => self.patch_ticket(tx, input),
             Action::ListTickets(input) => self.list_tickets(tx, input),
