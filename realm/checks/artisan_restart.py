@@ -325,7 +325,7 @@ def replay(binary, assets, rows, steps):
                         check("sale price", f'{row["price"]} gold each' in page, True)
                         check("sale key", f'name="item" value="{item}"' in page, True)
                         if item == MANA:
-                            check("mana", "1 in pack · 2 gold each · Combat only" in page, True)
+                            check("mana", "1 in pack · 2 gold each</p><p>Restores 25 mana · Combat only</p>" in page, True)
                     reject(port, save, path, dict(body, quantity=99), 400, "INVALID_QUANTITY")
                 page = commit(port, save, path, body, raw)
                 if path == "/play/sell-world":
@@ -542,7 +542,7 @@ def characters(binary, assets, start, timeline):
                 check("starter recipes", page.values(path, "recipe"), ["0", "4"])
                 copied = next({field["name"]: field["value"] for field in controls}
                               for action, controls in page.forms if action == path)
-                check("starter submission", copied, dict(player=name, rev="3", recipe="0", quantity="1"))
+                check("starter submission", copied, named.priced(dict(player=name, rev=3, recipe=0, quantity=1)))
                 with named.untouched(save):
                     error(request(port, f"/c/{other}"+CRAFT, copied), 400, "WRONG_CHARACTER")
                     error(request(port, CRAFT, copied), 400, "INVALID_FORM")

@@ -218,6 +218,8 @@ def rendered(response, name, rev):
 def button(page, expected):
     """Require an exact form, including its own editable options and label."""
     path, args = expected
+    achievement = args.get("achievement")
+    args = named.priced(args, explore=path.endswith("/play/explore"))
     forms = re.findall(r"<form\b.*?</form>", page.html, re.S)
     check("form count", len(forms), len(page.forms))
     matches = []
@@ -228,7 +230,7 @@ def button(page, expected):
         for control in controls:
             key = control["name"]
             value = str(args[key])
-            if key in ("points", "pool", "tier"):
+            if key in ("points", "pool", "tier", "focus"):
                 if f'<option value="{value}"' not in html:
                     break
             elif key == "turns":
@@ -238,8 +240,8 @@ def button(page, expected):
                 break
             inputs[key] = value
         else:
-            if path.endswith(CLAIM) and args["achievement"] != 13:
-                prize = "gear" if args["achievement"] == 54 else "point"
+            if path.endswith(CLAIM) and achievement != 13:
+                prize = "gear" if achievement == 54 else "point"
                 check("reward button", bool(re.search(r"<button\b[^>]*>[^<]*claim[^<]*" + prize, html, re.I)), True)
             matches.append(inputs)
     check("one offered action " + str(expected), len(matches), 1)
@@ -545,10 +547,12 @@ def controls(data, games, bad):
     for raw in saves | {raw for _, _, raw in bad}:
         check("one bounded line", raw.count(b"\n") == 1 and raw.endswith(b"\n") and len(raw) <= LIMIT, True)
     html = ('<form method="post" action="/play/achievement-claim"><input type="hidden" name="rev" value="7">'
+            '<input type="hidden" name="terms" value="0-0-0">'
             '<input type="hidden" name="achievement" value="3"><button>Claim points</button></form>')
     expected = form("", 7, CLAIM, achievement=3)
     button(named.Page(html), expected)
-    for wrong in (html*2, html.replace('"7"', '"6"'), html.replace('"3"', '"2"'), html.replace("points", "turns")):
+    for wrong in (html*2, html.replace('"7"', '"6"'), html.replace("0-0-0", "5-0-0"),
+                  html.replace('"3"', '"2"'), html.replace("points", "turns")):
         detect("claim control", button, named.Page(wrong), expected)
     receipt("Reward claimed · +2 attribute points", 2)
     detect("plural", receipt, "Reward claimed · +2 attribute point", 2)

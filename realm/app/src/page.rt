@@ -3487,7 +3487,7 @@ pub fn activity(g: &Game, receipt: &Receipt, at: u64) -> Outcome<String> {
         Receipt::Training => "Trained",
         Receipt::Bet(_) => "Placed a bet",
         _ => {
-            notice(&mut message, receipt.clone(), g, &camp::view(&g.hero, at)?);
+            notice(&mut message, receipt.clone(), g, &g.view(at)?);
             return Ok(crate::characters::scoped(message, g.origin.as_ref().map(|o| o.name.as_str())));
         }
     };

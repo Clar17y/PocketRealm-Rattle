@@ -339,8 +339,10 @@ def first_day(binary, assets, pupil, texts, counts):
                     error(request(port, post.path, post.form), 409, "STALE_FORM")
                 counts["STALE_FORM"] += 1
                 counts["restarted"] += 1
+        # Keep the full solo result for the byte-for-byte party replay, including fight history.
+        explored = target.read_bytes()
     kept[EXPLORING+1] = pupil.steps[-1].raw
-    return kept
+    return kept, explored
 
 
 def renamed(raw, name, old=FIRST):
@@ -540,7 +542,7 @@ def skips(binary, assets, kept, counts):
                 if step == EXPLORING:
                     page = who.look("/explore")
                     check("ordinary offer", [f["name"] for action, fields in page.forms
-                          if action == who.path(EXPLORE) for f in fields[2:]], ["terms", "tier", "turns"])
+                          if action == who.path(EXPLORE) for f in fields[2:]], ["terms", "tier", "focus", "turns"])
                     check("free amount", 'name="turns" min="100" max="2500"' in page.html, True)
 
 
@@ -705,7 +707,7 @@ def shared(client, texts, step, *paths):
         check("no form of the guide", client.base+GUIDE in html, False)
 
 
-def together(binary, assets, pupil, twelve, texts, counts):
+def together(binary, assets, pupil, explored, twelve, texts, counts):
     """Three members of one group stand at different steps. Nobody moves another one."""
     app = binary, assets
     starts = {party.A: renamed(birth(), party.A), party.B: renamed(pupil.ready, party.B),
@@ -743,7 +745,7 @@ def together(binary, assets, pupil, twelve, texts, counts):
                 party.expect(b.request(GUIDE, b.fields(b.rev, step=7)), 400, "INVALID_STEP")
             reply, first = act(a, GUIDE, advanced(starts[party.A], 1), step=1)
             check("old news of a new player", cookie(reply), SEEN)
-            reply, last = act(b, EXPLORE, renamed(pupil.steps[-1].raw, party.B), tier=1, turns=100)
+            reply, last = act(b, EXPLORE, renamed(explored, party.B), tier=1, turns=100)
             check("no other mark", cookie(reply), None)
             # A member starts without achievements and can begin before the end.
             form = c.fields(c.rev)
@@ -1120,7 +1122,7 @@ def run(binary, assets):
     BROWSER.clear()
 
     pupil = pupils[0]
-    kept = first_day(binary, assets, pupil, texts, counts)
+    kept, explored = first_day(binary, assets, pupil, texts, counts)
     kept |= deeds(binary, assets, kept[EXPLORING+1], texts, counts)
     for raw in [step.raw for game in (*pupils, *others) for step in game.steps] + [kept[step] for step in sorted(kept)]:
         saves.update(raw)
@@ -1134,7 +1136,7 @@ def run(binary, assets):
     skips(binary, assets, kept, counts)
     finish(binary, assets, kept[DONE], texts, counts)
     undisturbed(binary, assets, ordinary["games"], sword, counts)
-    together(binary, assets, pupil, kept[DONE], texts, counts)
+    together(binary, assets, pupil, explored, kept[DONE], texts, counts)
     field = advanced(kept[EXPLORING], SKIPPED)
     explained(binary, assets, advanced(kept[DONE], SKIPPED), field, counts)
     loot(binary, assets, advanced(kept[DONE], SKIPPED), counts)
