@@ -44,11 +44,15 @@ the bridge supplies the distinct player IDs for friends lists and profiles in th
 This update is independent of the one-second delay on chat presence broadcasts.
 
 Production has one periodic thread. Due seconds cover boss and expedition rounds and roulette,
-minutes cover spawns, hours cover cleanup. A skipped interval produces one scan per slot.
+minutes cover spawns, latency writes and weekly jobs, hours cover private cleanup and days cover latency retention. A skipped interval produces one scan per slot.
 Cleanup removes receipts older than an hour, 10,000 in each second until none is left. It needs the
 index on `made`. The rounds service supplies the boss, expedition and spawn actions. Office
 settles expired roulette rounds. All four jobs publish their messages only after the board reports success.
-Standstill disables this timer. The disposable contention fixture with
+The weekly plan schedules just one category at a time by completion callback. Each commit can
+publish its events. Failure of a piece still lets its siblings run. A full board leaves the rest for
+the next scan. Each piece rechecks the week and completion marker under the same database slot.
+Each sweep retries failed or full batches on the next second. A locked session is skipped until
+a later sweep. Sessions expire on read regardless of the sweep. Standstill disables this timer. The disposable contention fixture with
 ONLINE_TRIAL=1 runs cleanup alone so that unrelated clock writes cannot take its COMMIT cuts.
 
 For the routes selected by Office, production records one sample when the final response is ready.

@@ -5,7 +5,8 @@
 pub mod turn_banks {
     use rowbase::*;
     table!(TurnBank, "turn_banks",
-        "player_id,current_turns,regen_progress,(extract(epoch from last_regen_at)*1000)::bigint AS last_regen_at",
+        "player_id,current_turns,regen_progress,\
+        (extract(epoch from last_regen_at)*1000)::bigint AS rattle_last_regen_at",
         [];
         0 player_id PLAYER_ID: String, req text, "player_id", "text", 1, Required, "text NOT NULL -";
         1 current_turns CURRENT_TURNS: i32, req int, "current_turns", "integer", 0, Database, "integer NOT NULL 86400";
@@ -19,7 +20,7 @@ pub mod player_skills {
     use rowbase::*;
     table!(PlayerSkill, "player_skills",
         "id,player_id,skill_type,level,xp,daily_xp_gained,\
-        (extract(epoch from last_xp_reset_at)*1000)::bigint AS last_xp_reset_at",
+        (extract(epoch from last_xp_reset_at)*1000)::bigint AS rattle_last_xp_reset_at",
         ["player_id+skill_type"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";
@@ -73,8 +74,8 @@ pub mod items {
     use rowbase::*;
     table!(Item, "items",
         "id,template_id,owner_id,rarity,current_durability,max_durability,quantity,\
-        bonus_stats::text AS bonus_stats,(extract(epoch from created_at)*1000)::bigint AS created_at,in_stash,\
-        is_soulbound",
+        bonus_stats::text AS bonus_stats,(extract(epoch from created_at)*1000)::bigint AS rattle_created_at,\
+        in_stash,is_soulbound",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 template_id TEMPLATE_ID: String, req text, "template_id", "text", 0, Required, "text NOT NULL -";
@@ -95,7 +96,7 @@ pub mod item_augments {
     use rowbase::*;
     table!(ItemAugment, "item_augments",
         "id,item_id,augment_type,source_key,metadata::text AS metadata,\
-        (extract(epoch from applied_at)*1000)::bigint AS applied_at",
+        (extract(epoch from applied_at)*1000)::bigint AS rattle_applied_at",
         ["item_id+augment_type"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 item_id ITEM_ID: String, req text, "item_id", "text", 0, Required, "text NOT NULL -";
@@ -149,7 +150,7 @@ pub mod zone_connections {
 pub mod player_zone_discoveries {
     use rowbase::*;
     table!(PlayerZoneDiscovery, "player_zone_discoveries",
-        "id,player_id,zone_id,(extract(epoch from discovered_at)*1000)::bigint AS discovered_at",
+        "id,player_id,zone_id,(extract(epoch from discovered_at)*1000)::bigint AS rattle_discovered_at",
         ["player_id+zone_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";

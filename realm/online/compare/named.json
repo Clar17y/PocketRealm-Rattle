@@ -1510,5 +1510,120 @@
       {"path":"/rows/16","expected":{"$absent":true},"update":"players","actual":{"sha256":"dc66dc7f1fbf51a726a188e09a186fbd3dbda689c6bcefc11b478803bc3ac705"}},
       {"path":"/rows/17","expected":{"$absent":true},"update":"turn_banks","actual":{"sha256":"81b359b3254be28d2b398c2a4ace3694ac1e6a85010c5a78610767ff33bb30d9"}}
     ]
+  },
+  {
+    "suite": "quests",
+    "step": "quests-list-b",
+    "reason": "Daily quests use consecutive milliseconds to keep their draw order. The reference clock gives all three the same time.",
+    "reference": "parts/awards/CONTRACT.md, Replay boundaries",
+    "fields": [
+      {"path":"/responses/0/json/quests/0/assignedAt","expected":"2026-06-17T12:00:00.000Z","actual":"2026-06-17T12:00:00.003Z"},
+      {"path":"/responses/0/json/quests/1/assignedAt","expected":"2026-06-17T12:00:00.000Z","actual":"2026-06-17T12:00:00.002Z"},
+      {"path":"/responses/0/json/quests/2/assignedAt","expected":"2026-06-17T12:00:00.000Z","actual":"2026-06-17T12:00:00.001Z"},
+      {"path":"/rows/1/after/assigned_at","table":"player_quests","primaryKey":{"id":"5a21de71-44f7-42d5-b857-a9e653603c99"},"expected":"2026-06-17T12:00:00","actual":"2026-06-17T12:00:00.003"},
+      {"path":"/rows/2/after/assigned_at","table":"player_quests","primaryKey":{"id":"022aee93-edae-4796-be43-ca2d4529fd77"},"expected":"2026-06-17T12:00:00","actual":"2026-06-17T12:00:00.002"},
+      {"path":"/rows/3/after/assigned_at","table":"player_quests","primaryKey":{"id":"d40d80f7-86f2-47d4-adec-ff8894d26016"},"expected":"2026-06-17T12:00:00","actual":"2026-06-17T12:00:00.001"}
+    ]
+  },
+  {
+    "suite": "quests",
+    "step": "quests-list-init",
+    "reason": "Daily quests use consecutive milliseconds to keep their draw order. The reference clock gives all three the same time.",
+    "reference": "parts/awards/CONTRACT.md, Replay boundaries",
+    "fields": [
+      {"path":"/responses/0/json/quests/0/assignedAt","expected":"2026-06-17T12:00:00.000Z","actual":"2026-06-17T12:00:00.003Z"},
+      {"path":"/responses/0/json/quests/1/assignedAt","expected":"2026-06-17T12:00:00.000Z","actual":"2026-06-17T12:00:00.002Z"},
+      {"path":"/responses/0/json/quests/2/assignedAt","expected":"2026-06-17T12:00:00.000Z","actual":"2026-06-17T12:00:00.001Z"},
+      {"path":"/rows/1/after/assigned_at","table":"player_quests","primaryKey":{"id":"93ababe7-0d8d-44b3-afd6-39c005054708"},"expected":"2026-06-17T12:00:00","actual":"2026-06-17T12:00:00.003"},
+      {"path":"/rows/2/after/assigned_at","table":"player_quests","primaryKey":{"id":"0db1970e-4849-453c-ab82-031b962493ab"},"expected":"2026-06-17T12:00:00","actual":"2026-06-17T12:00:00.002"},
+      {"path":"/rows/3/after/assigned_at","table":"player_quests","primaryKey":{"id":"f68475d9-e204-4c79-b16c-95a7a771aa8b"},"expected":"2026-06-17T12:00:00","actual":"2026-06-17T12:00:00.001"}
+    ]
+  },
+  {
+    "suite": "quests",
+    "step": "quests-list-repeat",
+    "reason": "Daily quests use consecutive milliseconds to keep their draw order. The reference clock gives all three the same time.",
+    "reference": "parts/awards/CONTRACT.md, Replay boundaries",
+    "fields": [
+      {"path":"/responses/0/json/quests/0/assignedAt","expected":"2026-06-17T12:00:00.000Z","actual":"2026-06-17T12:00:00.003Z"},
+      {"path":"/responses/0/json/quests/1/assignedAt","expected":"2026-06-17T12:00:00.000Z","actual":"2026-06-17T12:00:00.002Z"},
+      {"path":"/responses/0/json/quests/2/assignedAt","expected":"2026-06-17T12:00:00.000Z","actual":"2026-06-17T12:00:00.001Z"}
+    ]
+  },
+  {
+    "suite": "quests",
+    "step": "reroll-daily",
+    "reason": "Daily quests use consecutive milliseconds to keep their draw order. The reference clock gives all three the same time.",
+    "reference": "parts/awards/CONTRACT.md, Replay boundaries",
+    "fields": [
+      {"path":"/rows/1/before/assigned_at","table":"player_quests","primaryKey":{"id":"93ababe7-0d8d-44b3-afd6-39c005054708"},"expected":"2026-06-17T12:00:00","actual":"2026-06-17T12:00:00.003"}
+    ]
+  },
+  {
+    "suite": "seasons",
+    "step": "admin-seasons-merge-1",
+    "reason": "Season end freezes 17 tied boards in descending player ID order. The recording had no cached boards, so the archives and their account view lack these ranks.",
+    "reference": "parts/office/CONTRACT.md, Seasons",
+    "fields": [
+      {"path":"/rows/71/after/leaderboard_ranks/skill_magic","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_melee","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/character_xp","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_mining","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_ranged","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_alchemy","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_tanning","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_weaving","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_foraging","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_refining","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/character_level","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_tailoring","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_woodcutting","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/total_skill_level","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_armorsmithing","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_leatherworking","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/71/after/leaderboard_ranks/skill_weaponsmithing","table":"season_archives","primaryKey":{"id":"4e898aa9-c801-4277-966c-8cf5ad8a32c5"},"expected":{"$absent":true},"actual":1},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_magic","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_melee","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/character_xp","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_mining","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_ranged","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_alchemy","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_tanning","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_weaving","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_foraging","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_refining","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/character_level","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_tailoring","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_woodcutting","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/total_skill_level","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_armorsmithing","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_leatherworking","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2},
+      {"path":"/rows/72/after/leaderboard_ranks/skill_weaponsmithing","table":"season_archives","primaryKey":{"id":"22a1d84c-b428-437f-a765-cdff31db6d15"},"expected":{"$absent":true},"actual":2}
+    ]
+  },
+  {
+    "suite": "seasons",
+    "step": "auth-season-archives-a",
+    "reason": "Season end freezes 17 tied boards in descending player ID order. The recording had no cached boards, so the archives and their account view lack these ranks.",
+    "reference": "parts/office/CONTRACT.md, Seasons",
+    "fields": [
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_magic","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_melee","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/character_xp","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_mining","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_ranged","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_alchemy","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_tanning","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_weaving","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_foraging","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_refining","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/character_level","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_tailoring","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_woodcutting","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/total_skill_level","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_armorsmithing","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_leatherworking","expected":{"$absent":true},"actual":1},
+      {"path":"/responses/0/json/archives/0/leaderboardRanks/skill_weaponsmithing","expected":{"$absent":true},"actual":1}
+    ]
   }
 ]

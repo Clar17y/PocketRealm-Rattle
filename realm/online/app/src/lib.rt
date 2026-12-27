@@ -132,12 +132,9 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let production = only.is_none() && !trial;
     let _timer = if only.is_none() {
         let mut slots = schedule::Schedule::default();
-        let (publish, bell) = (publish.clone(), bell.clone());
+        let (publish, bell, jobs) = (publish.clone(), bell.clone(), board.clone());
         Some(board.periodic(clock.clone(), move |board, now| {
-            slots.tick(board, now, |slot| {
-                // The contention trials count their own writes and deliberately cut connections at COMMIT.
-                if production { schedule::periodic(board, &publish, &bell, slot, now, seed); }
-            });
+            slots.tick(board, now, production, |slot| schedule::periodic(&jobs, &publish, &bell, slot, now, seed));
         }))
     } else { None };
     let (resume, ready) = mpsc::channel::<(Ticket, Instant, Admission, Result<u16, Failure>)>();
@@ -212,7 +209,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                         let trace = Trace::background(&own.id, "events");
                         tell(&bell, ticket, result, own, &publish);
                         if let Some(seed) = seed {
-                            schedule::submit(&jobs, &publish, &bell, trace, schedule::spawn(seed));
+                            schedule::submit(&jobs, &publish, &bell, trace, onlinerounds::spawn_job(seed));
                         }
                     }).is_ok() { continue; }
                     failure = Some(full());
