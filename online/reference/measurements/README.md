@@ -93,7 +93,9 @@ python -B -m online.reference.timings people-disk
 
 Each number is a step, and in each step both servers get the same people. A step runs once per
 server. Data, warm-up players, fresh copies and fresh processes are the same as
-[above](#compare-both-servers), and so are the options for storage and settings.
+[above](#compare-both-servers), and so are the options for storage and settings. These five steps
+take about 20 minutes. If a server breaks down in a step, the results of the steps before it
+are still copied to the output directory.
 
 | Option of `bench` | Default | Meaning |
 | --- | --- | --- |
@@ -144,7 +146,7 @@ every 15 seconds, a guild expedition every 30 seconds, and the roulette table ev
 | Late | Clicks at a moment when the answer to the click before was still open. They leave right after it, or never if the measured time is over. |
 | Dropped | Live connections that closed before the end. They aren't opened again. |
 | Client delay ms | p99 of the time by which the client itself sent too late |
-| CPU | CPU time as a share of the measured time. 100% is one processor. |
+| CPU | CPU time as a share of the measured time. 100% is one processor. A server that runs without Redis has `none` there. |
 | MiB | Memory at the end of the measured time. What it leaves out is [explained above](#redis-cpu-time-and-memory). |
 
 Below the table stand all other results by status and the highest step in which p95 stays below
@@ -325,10 +327,12 @@ python -B -m online.reference.timings candidate --players 100
 ## Files
 
 Each `N.json` contains the trial durations, status counts, aggregate and per-route timings.
-With `--people`, `N` is the number of people. Its samples begin with the warm-up. `wanted` and `sent`
-are milliseconds from the start of the measured time, and `late` marks a click that had to wait.
 In the private lab it also holds the [CPU time and memory](#redis-cpu-time-and-memory) of each trial.
 Each `N.samples.json.gz` holds three arrays of observations. The fields are the zero-based
 actor, zero-based trace position, route, result code and elapsed microseconds. The independent
 [checker](../timings.py) validates the request sequence for every actor and recomputes counts,
 rates, means and percentiles. There is no retry of a failed HTTP action.
+
+With `--people`, `N` is the number of people, and the samples are one array that begins with the
+warm-up. `wanted` and `sent` are milliseconds from the start of the measured time, and `late`
+marks a click that had to wait.

@@ -77,7 +77,8 @@ reconnections and refusals, token signatures and password hashes. It verifies th
 reset restores the roulette sequence after a transaction advances it and rolls back.
 Reset must also empty the tables that a server keeps in a schema of its own, and a run against
 an external server must refuse to start while they hold rows. Redis must be idle between
-requests although its clock stands still.
+requests although its clock stands still. At the end three people click for two seconds in a
+thread of their own, as in `bench --people`.
 
 ## Compare another server
 
