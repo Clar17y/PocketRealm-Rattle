@@ -18,7 +18,7 @@ import select
 from stat import S_IMODE
 from struct import pack, unpack_from
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from types import SimpleNamespace
 
 from boss_restart import RESUME, clock
@@ -256,12 +256,14 @@ def supplied(raw, xp, mined, gold):
 
 def run(app, save, at, *step, stop=None):
     """One step while nobody plays, killed right after its nth file if wanted. Returns its answer and its files."""
-    with watched(save) as read:
-        proc = subprocess.Popen([app[0], save.parent, "--season", str(at), *map(str, step)], cwd=save.parent, env={},
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    with watched(save) as read, TemporaryFile() as answer:
+        # A missing season exits before reading stdin. Have the answer ready
+        # before launch so even that refusal cannot race a write to a pipe.
         if step[0] in ("activate", "end", "evaluate", "merge"):
-            proc.stdin.write(b"yes\n")
-            proc.stdin.flush()
+            answer.write(b"yes\n")
+            answer.seek(0)
+        proc = subprocess.Popen([app[0], save.parent, "--season", str(at), *map(str, step)], cwd=save.parent, env={},
+                                stdin=answer, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         while proc.poll() is None:
             if len(read(0.02)) >= (stop or 1_000):
                 proc.kill()

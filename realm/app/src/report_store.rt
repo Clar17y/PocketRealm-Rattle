@@ -207,13 +207,14 @@ impl Reports {
     /// the same report, and then nothing changes.
     pub fn add(&mut self, report: Report, after: u32) -> Outcome<(u32, bool)> {
         if !report.fits() { return Err("INVALID_FORM"); }
-        // Only reports at or after the form's cursor can be retries. If any
-        // disappeared, this form may have lost its receipt. Ask for a new one.
-        let first = after.max(1);
-        let recent = &self.rows[self.rows.partition_point(|r| r.serial < first)..];
-        if after > self.written || recent.len() != (self.written - (first - 1)) as usize {
+        // Only a missing report written after issue can be a lost submission.
+        // The cursor itself can already be absent when a fresh form is opened.
+        let newer = self.rows.partition_point(|r| r.serial <= after);
+        if after > self.written || self.rows.len() - newer != (self.written - after) as usize {
             return Err("STALE_FORM");
         }
+        // Also recognise an immediate repeat from the page returned on success.
+        let recent = &self.rows[self.rows.partition_point(|r| r.serial < after)..];
         if let Some(prior) = recent.iter().find(|r| r.reporter == report.reporter && r.season == report.season
             && r.texts[..NOTE] == report.texts[..NOTE] && (r.privacy, r.category, r.area) == (report.privacy, report.category, report.area)) {
             return Ok((prior.serial, false));
@@ -450,17 +451,34 @@ pub mod tests {
         assert_eq!(all.change(2, Update { duplicates:Some(vec![1]), ..Update::default() }, AT), Err("INVALID_FORM"));
     }
 
-    #[test]
-    fn desk_a_note_must_not_trim_its_own_duplicate_target() {
+    fn nearly_full(state: u32) -> Reports {
         let mut all = Reports::default();
         for i in 0..64 {
             let mut r = report(1, &format!("Report {}", i), AT);
             for (n, size) in [(1, 4000), (2, 2000), (3, 2000), (4, 3000)] { r.texts[n] = "\u{4e00}".repeat(size); }
             if i == 63 { r.texts[DESCRIPTION] = "x".repeat(100); r.texts[2].clear(); }
             let (serial, _) = all.add(r, all.written).unwrap();
-            all.change(serial, Update { state:Some(7), ..Update::default() }, AT).unwrap();
+            all.change(serial, Update { state:Some(state), ..Update::default() }, AT).unwrap();
         }
         assert!(all.find(1).is_some());
+        all
+    }
+
+    #[test]
+    fn desk_fresh_form_after_the_latest_report_is_trimmed() {
+        let mut all = nearly_full(3);
+        all.change(64, Update { state:Some(7), ..Update::default() }, AT).unwrap();
+        all.change(1, Update { note:Some("\u{4e00}".repeat(2_000)), ..Update::default() }, AT).unwrap();
+        assert!(all.find(64).is_none());
+        let mut read = back(&all, AT).unwrap();
+        assert_eq!(read.add(report(2, "Lost item", AT), 63), Err("STALE_FORM"));
+        assert_eq!(read.add(report(2, "Lost item", AT), 64), Ok((65, true)));
+        assert_eq!(read.add(report(2, "Lost item", AT), 64), Ok((65, false)));
+    }
+
+    #[test]
+    fn desk_a_note_must_not_trim_its_own_duplicate_target() {
+        let mut all = nearly_full(7);
         let note = Update { note:Some("\u{4e00}".repeat(2_000)), duplicates:Some(vec![1]), ..Update::default() };
         assert_eq!(all.change(64, note, AT), Err("INVALID_FORM"));
     }

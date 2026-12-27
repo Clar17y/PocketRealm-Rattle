@@ -730,8 +730,7 @@ mod tests {
         // journey, establishes the saved time of the full bank.
         let group = Circle::fixture(&["Hazel", "Briar"], 0, Vec::new());
         let at = group.created;
-        let mut first = Game::create(at, "Hazel").unwrap();
-        first.hero.turns = 1_000;
+        let first = act(&Game::create(at, "Hazel").unwrap(), Action::Gather(0, 30), at);
         let members = [first.encode(), Game::create(at, "Briar").unwrap().encode()];
         let mut t = Table::new("prior_grant", &group, &members, at);
         let full = t.change(entry(1, Deed::Turns(1_000_000), at)).unwrap();

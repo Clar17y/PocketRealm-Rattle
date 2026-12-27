@@ -423,19 +423,22 @@ impl Server {
         let mut next = None;
         loop {
             let (time, calendar) = clock.sample(self.clock)?;
-            if let Mode::Shared(party) = &mut self.mode {
+            let check_clock = if let Mode::Shared(party) = &mut self.mode {
                 party.jobs(&self.save, time)?;
                 party.copies.run(&self.save, calendar);
+                true
             } else {
                 solo.run(&self.save, calendar);
-            }
+                // A fixed date cannot change while idle. Only a failed copy
+                // needs another look in that case, for its elapsed-hour retry.
+                self.clock.is_none() || !matches!(solo.last, Some(Ok(_)))
+            };
             if let Some((mut client, received)) = next {
                 let served = self.serve(&mut client, received, time);
                 clients.keep(client);
                 served?;
             }
-            // Look before the first request and at least once a second when idle.
-            next = clients.next(Some(Duration::from_secs(1))).map_err(|_| "ACCEPT_FAILED")?;
+            next = clients.next(check_clock.then_some(Duration::from_secs(1))).map_err(|_| "ACCEPT_FAILED")?;
         }
     }
 
