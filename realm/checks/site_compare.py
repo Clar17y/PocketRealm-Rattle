@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from compare import ROOT, canonical, check, request, server, unchanged
-from hunt_compare import encode as hunt_save
+from hunt_compare import before_history, encode as hunt_save
 from journey_compare import encode as journey_save, journal, LIMIT
 from lifecycle import error, fixture, ok, preserved
 
@@ -121,7 +121,7 @@ def replay(binary, assets, epoch, game, digest, counts):
                     previous = save.stat()
                     response = request(port, "/play/" + action, form)
                     check("HTTP status", response[0], step["status"])
-                    actual = save.read_bytes()
+                    actual = before_history(save.read_bytes())
                     compare_bytes(actual, projected, after)
                     if code:
                         error(response, step["status"], code)

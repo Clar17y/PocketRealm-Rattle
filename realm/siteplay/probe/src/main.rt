@@ -7,6 +7,9 @@
 //! has one template and no rounds. A slot is normal, condition, pool,
 //! threshold, then and effect with a dash for none.
 //! S settles, A admits, L locks, N names a move and R reserves words.
+//! P plays a training fight. The character as above, then the creature, its
+//! prefix, the word before the first draw, four talent books and one template.
+//! T admits a training fight and shows the seconds that are left.
 #![dialect(Rust)]
 
 use rotations::Slot;
@@ -80,17 +83,53 @@ fn details(out: &mut String, row: &Row) {
     }
 }
 
-fn fight(fields: &mut Fields<'_>, detail: bool) -> Result<String, &'static str> {
+struct Character {
+    stats: attributes::Stats,
+    levels: [u32; 3],
+    mask: u32,
+    worn: [u32; 12],
+    form: styles::Form,
+    hp: u32,
+    stamina: u32,
+    mana: u32,
+}
+
+fn character(fields: &mut Fields<'_>) -> Result<Character, &'static str> {
     let stats = attributes::Stats {
         vitality: word(fields)?, strength: word(fields)?, dexterity: word(fields)?,
         intelligence: word(fields)?, luck: word(fields)?, evasion: word(fields)?,
     };
-    let (melee, ranged, magic) = (word(fields)?, word(fields)?, word(fields)?);
+    let levels = [word(fields)?, word(fields)?, word(fields)?];
     let (mask, main) = (word(fields)?, word(fields)?);
     let mut worn = [0u32; 12];
     for id in &mut worn { *id = word(fields)?; }
-    let form = styles::award_snapshot(mask, &worn, ranged, magic, main)?;
-    let (hp, stamina, mana) = (word(fields)?, word(fields)?, word(fields)?);
+    let form = styles::award_snapshot(mask, &worn, levels[1], levels[2], main)?;
+    Ok(Character { stats, levels, mask, worn, form, hp: word(fields)?, stamina: word(fields)?, mana: word(fields)? })
+}
+
+fn training(fields: &mut Fields<'_>) -> Result<String, &'static str> {
+    let c = character(fields)?;
+    let (mob, prefix, seed) = (word(fields)?, word(fields)?, word(fields)?);
+    let mut book = talents::EMPTY;
+    for bits in &mut book { *bits = word(fields)?; }
+    let slots = template(fields)?;
+    if fields.next().is_some() { return Err("extra fields"); }
+    let b = siteplay::training(&c.stats, c.hp, c.stamina, c.mana, c.levels[0], c.mask, &c.worn, c.form,
+        mob, prefix, seed, &slots, &book)?;
+    if b.consumed != [0; 14] { return Err("a potion was used"); }
+    let f = &b.fight;
+    let mut out = format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", f.outcome, f.rounds, f.used, f.seed,
+        f.hp, f.stamina, f.mana, f.enemy, f.maximum, f.first, f.player_hits, f.mob_hits);
+    for n in b.damage.iter().chain(&b.cost) { let _ = write!(out, "\t{}", n); }
+    for (r, s) in f.log.iter().zip(&b.steps) {
+        for n in [r.player, r.mob, r.hp, r.enemy, r.stamina, r.mana, r.defend, r.spell, s.intended, s.action, s.reason,
+            s.executed as u32, s.healed, s.enemy_healed, s.player_tick, s.enemy_tick] { let _ = write!(out, "\t{}", n); }
+    }
+    Ok(out)
+}
+
+fn fight(fields: &mut Fields<'_>, detail: bool) -> Result<String, &'static str> {
+    let Character { stats, levels: [melee, ranged, magic], mask, worn, form, hp, stamina, mana } = character(fields)?;
     let mut stock = [0u32; 14];
     for n in &mut stock { *n = word(fields)?; }
     let seed = word(fields)?;
@@ -189,6 +228,13 @@ fn request(line: &str) -> Result<String, &'static str> {
     let reply = match fields.next() {
         Some("F") => return fight(fields, false),
         Some("D") => return fight(fields, true),
+        Some("P") => return training(fields),
+        Some("T") => {
+            let town = flag(fields)?;
+            let wait = siteplay::wait(number(fields)?, number(fields)?);
+            siteplay::train(town, wait, flag(fields)?, flag(fields)?, word(fields)?)?;
+            format!("OK\t{}", wait)
+        }
         Some("S") => settle(fields)?,
         Some("A") => {
             siteplay::admit(flag(fields)?, flag(fields)?, word(fields)?, flag(fields)?, word(fields)?)?;

@@ -3,7 +3,7 @@ import { lockInExpedition, stateFixtures } from '../fixtures.mjs'
 export default async function ({ db, users, call, now, missing }) {
   const { a, b, c } = users
 
-  const { setTurns } = stateFixtures(db)
+  const { setTurns, setRecovering } = stateFixtures(db)
   const zoneId = a.currentZoneId
   const townId = a.homeTownId
   const mouse = await db.mobTemplate.findFirstOrThrow({ where: { zoneId, name: 'Field Mouse' } })
@@ -37,12 +37,13 @@ export default async function ({ db, users, call, now, missing }) {
   await call('start-no-mobs-in-town', 'a', 'POST /combat/start', { zoneId: townId })
   await db.player.update({ where: { id: a.id }, data: { currentZoneId: zoneId } })
 
-  await db.player.update({ where: { id: a.id }, data: { isRecovering: true, recoveryCost: 50, currentHp: 0, lastHpRegenAt: now } })
+  await setRecovering(a, true)
   await call('start-recovering', 'a', 'POST /combat/start', { zoneId, mobTemplateId: mouse.id })
 
+  // Synthetic zero HP without recovery isolates the independent HP guard.
   await db.player.update({ where: { id: a.id }, data: { isRecovering: false, recoveryCost: null, currentHp: 0, lastHpRegenAt: now } })
   await call('start-zero-hp', 'a', 'POST /combat/start', { zoneId, mobTemplateId: mouse.id })
-  await db.player.update({ where: { id: a.id }, data: { currentHp: 200, lastHpRegenAt: now } })
+  await db.player.update({ where: { id: a.id }, data: { currentHp: 100, lastHpRegenAt: now } })
 
   await db.item.createMany({
     data: Array.from({ length: 25 }, () => ({ ownerId: a.id, templateId: nonStackItem.id, inStash: false })),
@@ -86,7 +87,7 @@ export default async function ({ db, users, call, now, missing }) {
   if (saved.currentHp <= 0 || saved.currentHp >= saved.maxHp) throw Error('Expected a wounded survivor')
   await db.player.update({
     where: { id: b.id },
-    data: { currentZoneId: zoneId, isRecovering: false, recoveryCost: null, currentHp: 200, lastHpRegenAt: now },
+    data: { currentZoneId: zoneId, isRecovering: false, recoveryCost: null, currentHp: 100, lastHpRegenAt: now },
   })
 
   // ── Encounter sites: GET /combat/sites & abandon ───────────────────────────
@@ -131,12 +132,13 @@ export default async function ({ db, users, call, now, missing }) {
   await call('auto-resolve-wrong-zone', 'a', `POST /combat/sites/${autoSite.id}/auto-resolve`)
   await db.player.update({ where: { id: a.id }, data: { currentZoneId: zoneId } })
 
-  await db.player.update({ where: { id: a.id }, data: { isRecovering: true, recoveryCost: 50, currentHp: 0, lastHpRegenAt: now } })
+  await setRecovering(a, true)
   await call('auto-resolve-recovering', 'a', `POST /combat/sites/${autoSite.id}/auto-resolve`)
 
+  // Synthetic zero HP without recovery isolates the independent HP guard.
   await db.player.update({ where: { id: a.id }, data: { isRecovering: false, recoveryCost: null, currentHp: 0, lastHpRegenAt: now } })
   await call('auto-resolve-zero-hp', 'a', `POST /combat/sites/${autoSite.id}/auto-resolve`)
-  await db.player.update({ where: { id: a.id }, data: { currentHp: 200, lastHpRegenAt: now } })
+  await db.player.update({ where: { id: a.id }, data: { currentHp: 100, lastHpRegenAt: now } })
 
   await setTurns(a, 10, { lastRegenAt: now })
   await call('auto-resolve-insufficient-turns', 'a', `POST /combat/sites/${autoSite.id}/auto-resolve`)
@@ -170,12 +172,13 @@ export default async function ({ db, users, call, now, missing }) {
   await call('manual-start-wrong-zone', 'c', `POST /combat/sites/${manualSite.id}/start-room`)
   await db.player.update({ where: { id: c.id }, data: { currentZoneId: zoneId } })
 
-  await db.player.update({ where: { id: c.id }, data: { isRecovering: true, recoveryCost: 50, currentHp: 0, lastHpRegenAt: now } })
+  await setRecovering(c, true)
   await call('manual-start-recovering', 'c', `POST /combat/sites/${manualSite.id}/start-room`)
 
+  // Same synthetic zero-HP guard for manual combat.
   await db.player.update({ where: { id: c.id }, data: { isRecovering: false, recoveryCost: null, currentHp: 0, lastHpRegenAt: now } })
   await call('manual-start-zero-hp', 'c', `POST /combat/sites/${manualSite.id}/start-room`)
-  await db.player.update({ where: { id: c.id }, data: { currentHp: 200, lastHpRegenAt: now } })
+  await db.player.update({ where: { id: c.id }, data: { currentHp: 100, lastHpRegenAt: now } })
 
   await call('manual-start-room', 'c', `POST /combat/sites/${manualSite.id}/start-room`)
   await call('manual-resume-room', 'c', `POST /combat/sites/${manualSite.id}/start-room`)

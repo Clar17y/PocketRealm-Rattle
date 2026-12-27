@@ -215,6 +215,11 @@ class Story:
             return
         guilds = [self.chronicle(LEADERS[i]) for i in range(len(self.guilds))]
         require(self.same(self.path(RAIDS).read_bytes(), self.people(), guilds), "files as the original's tables")
+        if not self.counts["kit controls"] and "kit" in self.original.answer:
+            wrong = bytearray(self.path(RAIDS).read_bytes())
+            wrong[self.original.answer["kit"]] ^= 2
+            require(not self.same(wrong, self.people(), guilds), "a kit flag of three is refused")
+            self.counts["kit controls"] += 1
         self.counts["compared"] += 1
 
     def forms(self, actor, verb):
@@ -227,7 +232,7 @@ class Story:
     def press(self, actor, verb, form=None):
         """Send one form and give the original the same order. Both must answer alike. Tells whether they accept."""
         path, fields = form
-        values = {key: int(value) for key, value in fields if key not in ("csrf", "player")}
+        values = {key: int(value) for key, value in fields if key not in ("csrf", "player", "terms")}
         what = {key: values[key] for key in ("run", "tier", "choice") if key in values}
         if verb == "target":
             what["choice"] = what["choice"] - 1 if what["choice"] else NOBODY
@@ -248,8 +253,9 @@ class Story:
         self.agree()
         if verb in VERBS and self.rng.random() < .15:
             run, tier = what.get("run", 0), what.get("tier", 0)
-            command = dict(launch=(0, actor, tier, 0), join=(1, actor, run, 0), start=(2, run, 1, 0), round=(3, run, 0, 0),
-                           sweep=(4, run, 0, 0), abandon=(5, run, 0, 0))[verb]
+            guild = self.seats[actor-1]["guild"]
+            command = dict(launch=(0, actor, tier, guild), join=(1, actor, run, guild), start=(2, run, 1, 0),
+                           round=(3, run, 0, 0), sweep=(4, run, 0, 0), abandon=(5, run, 0, 0))[verb]
             self.interrupt(before, was, command)
         return True
 
@@ -262,7 +268,7 @@ class Story:
         own = self.seats[actor-1]["guild"]
         v = self.view(guild or own or 1)
         if verb == "launch":
-            fields = dict(rev=self.view(own)["id"] if own else 0, tier=1, confirm=1)
+            fields = dict(rev=self.view(own)["id"] if own else 0, guild=own, tier=1, confirm=1)
         else:
             begun = v["status"] == RUNNING
             place = begun << 31 | v["wipes"] << 29 | v["room"] << 26 | (v["round"] if begun else 0) if v["id"] else 0
@@ -405,11 +411,21 @@ class Story:
     def control(self, tries):
         """Change single bits of the record. The comparison must notice every one."""
         raw, people = self.path(RAIDS).read_bytes(), self.people()
-        for at in self.rng.sample(range(len(raw)), min(tries, len(raw))):
+        # Keep the same sample of the original fields. This generator also
+        # chooses the orders after the test, including a wrong-guild sign-up.
+        count = raid_restart.head(PEOPLE) + 17 + 4*len(PEOPLE)
+        runs = int.from_bytes(raw[count:count+2], "little")
+        end = len(raw) - 8*runs
+        for at in self.rng.sample(range(end), min(tries, end)):
             wrong = bytearray(raw)
             wrong[at] ^= 1 << self.rng.randrange(8)
             require(not self.same(wrong, people), "a changed bit is noticed")
             self.counts["changed bits"] += 1
+        # Check each launch roster separately, without consuming a draw.
+        for at in range(end, len(raw), 8):
+            wrong = bytearray(raw)
+            wrong[at] ^= 1
+            require(not self.same(wrong, people), "a changed invitation is noticed")
         self.agree()
 
 
@@ -541,7 +557,7 @@ def run(app, campaigns=CAMPAIGNS):
         finally:
             original.proc.kill()
     seen = original.answer["counted"]
-    return dict(sorted(counts.items()), campaigns=len(campaigns), rounds=seen["rounds"], bonuses=seen["bonuses"])
+    return dict(sorted(counts.items()), campaigns=len(campaigns), rounds=seen["rounds"], bonuses=seen["bonuses"], keys=seen["keys"])
 
 
 if __name__ == "__main__":

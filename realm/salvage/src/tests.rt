@@ -1,0 +1,225 @@
+#![dialect(Rust)]
+use super::*;
+
+const LAST: u32 = u32::MAX;
+
+#[test]
+fn a_recipe_returns_three_fifths() {
+    assert_eq!(returns((5, 3, 1)), (3, 1, 0));
+    assert_eq!(returns((1, 4, 0)), (0, 2, 0));
+    assert_eq!(returns((LAST, 2, 0)), (2_576_980_377, 1, 0));
+}
+
+#[test]
+fn the_first_material_survives_small_recipes() {
+    assert_eq!(returns((1, 1, 1)), (1, 0, 0));
+    assert_eq!(returns((0, 1, 1)), (0, 1, 0));
+    assert_eq!(returns((0, 0, 1)), (0, 0, 1));
+    assert_eq!(returns((0, 0, 0)), (0, 0, 0));
+}
+
+#[test]
+fn skill_above_the_recipe_makes_a_known_piece_cheaper() {
+    let turns = [0, 7, 8, 9, 11, 12, 13, LAST].map(|skill| cost(true, skill, 8));
+    assert_eq!(turns, [50, 50, 50, 40, 20, 10, 0, 0]);
+    assert_eq!(cost(false, LAST, 0), 50);
+    assert_eq!(cost(true, LAST, LAST), 50);
+}
+
+#[test]
+fn a_piece_names_its_first_obstacle() {
+    let some = (0, 0, 1);
+    assert_eq!(reason(false, true, true, (0, 0, 0)), 3);
+    assert_eq!(reason(true, true, true, (0, 0, 0)), 4);
+    assert_eq!(reason(true, false, true, (0, 0, 0)), 5);
+    assert_eq!(reason(true, false, false, (0, 0, 0)), 6);
+    assert_eq!(reason(true, false, false, some), 0);
+}
+
+#[test]
+fn the_place_is_checked_before_the_piece() {
+    assert_eq!(single(false, false, 3), Err("NO_CRAFTING_FACILITY"));
+    assert_eq!(single(true, false, 3), Err("NOT_FOUND"));
+    let codes = [3, 4, 5, 6].map(|why| single(true, true, why).err());
+    assert_eq!(codes, [Some("INVALID_ITEM_TYPE"), Some("ITEM_EQUIPPED"), Some("ITEM_SOULBOUND"), Some("NOT_SALVAGEABLE")]);
+    assert_eq!(single(true, true, 0), Ok(()));
+    for code in [7, 8, 9, 10, 11, 12, 13, LAST] {
+        assert_eq!(single(false, false, code), Err("NO_CRAFTING_FACILITY"));
+        assert_eq!(single(true, false, code), Err("NOT_FOUND"));
+        assert_eq!(single(true, true, code), Err("INVALID_STATE"));
+    }
+}
+
+#[test]
+fn a_batch_leaves_out_what_it_cannot_take() {
+    let offers = [(0, 50), (4, 50), (0, 0), (6, 50), (0, 20)];
+    assert_eq!(batch(true, &offers), Ok((3, 70)));
+    assert_eq!(batch(false, &offers), Err("NO_CRAFTING_FACILITY"));
+    assert_eq!(batch(true, &[(3, 50), (5, 10)]), Err("NO_SALVAGEABLE_ITEMS"));
+}
+
+#[test]
+fn a_batch_holds_one_to_fifty_pieces() {
+    let many = [(0, 50); 51];
+    assert_eq!(batch(false, &[]), Err("INVALID_FORM"));
+    assert_eq!(batch(false, &many), Err("INVALID_FORM"));
+    assert_eq!(batch(true, &many[..50]), Ok((50, 2500)));
+    assert_eq!(batch(true, &many[..1]), Ok((1, 50)));
+}
+
+#[test]
+fn equal_materials_are_added_up() {
+    let rows = [(7, 3), (9, 1), (7, LAST), (7, 1)];
+    assert_eq!(gathered(7, &rows), LAST as u64 + 4);
+    assert_eq!(gathered(9, &rows), 1);
+    assert_eq!(gathered(8, &rows), 0);
+    assert_eq!(gathered(7, &[(7, LAST); 150]), 150 * LAST as u64);
+}
+
+#[test]
+fn only_damaged_pieces_are_on_the_bill() {
+    assert!(damaged((50, 1, 9_999, 100)));
+    assert!(!damaged((50, 1, 10_000, 100)));
+    assert!(!damaged((50, 1, 0, 0)));
+    assert!(damaged((50, 1, LAST, LAST)));
+    let worn = [(75, 1, 0, 60), (100, 2, 6_000, 60), (150, 5, 1, 60)];
+    assert_eq!(repairs(&worn), 225);
+    assert_eq!(repairs(&[]), 0);
+}
+
+#[test]
+fn each_damaged_piece_takes_one_draw_in_order() {
+    let (first, second) = (wilds::next(7), wilds::next(wilds::next(7)));
+    let worn = [(50, 1, 0, 60), (50, 1, 6_000, 60), (50, 3, 10, 90)];
+    let (maxima, word) = mend(7, &worn);
+    assert_eq!(maxima, [60 - kit::decay(5, first), 60, 90 - kit::decay(3, second)]);
+    assert_eq!(word, second);
+    assert_eq!(mend(7, &worn[1..2]), (vec![60], 7));
+    assert_eq!(mend(7, &[]), (vec![], 7));
+}
+
+#[test]
+fn a_weak_piece_does_not_survive_the_repair() {
+    // The word before one whose draw is almost one.
+    let mut word = 0;
+    while kit::decay(5, wilds::next(word)) < 5 { word += 1; }
+    assert_eq!(mend(word, &[(50, 1, 0, 5), (50, 1, 0, 1)]).0, [0, 0]);
+    assert_eq!(mend(word, &[(50, 1, 0, 6)]).0, [1]);
+    // A legendary piece always loses exactly one point.
+    assert_eq!(mend(word, &[(50, 5, 0, 1)]).0, [0]);
+    assert_eq!(mend(word, &[(50, 5, 0, 2)]).0, [1]);
+    // An unknown rarity wears like a common one.
+    assert_eq!(mend(word, &[(50, 0, 0, 9)]).0, [4]);
+    assert_eq!(mend(word, &[(50, 6, 0, 9)]).0, [4]);
+}
+
+#[test]
+fn a_record_claims_only_what_its_fight_could_give() {
+    // Source, outcome, rounds, experience, lost gold and finds.
+    for source in 1..=4 {
+        assert!(sound(source, 1, 1, false, 0, 0, 0) && sound(source, 1, 100, false, 90, 0, 5));
+        assert!(!sound(source, 1, 5, false, 90, 1, 0));
+        assert!(sound(source, 2, 5, false, 0, 0, 0) && sound(source, 2, 5, false, 0, 70, 0));
+        assert!(!sound(source, 2, 5, false, 1, 0, 0) && !sound(source, 2, 5, false, 0, 0, 1));
+        assert!(!sound(source, 0, 5, false, 0, 0, 0) && !sound(source, 4, 5, false, 0, 0, 0));
+        assert!(!sound(source, 1, 0, false, 0, 0, 0) && !sound(source, 1, 101, false, 0, 0, 0));
+    }
+    assert!(sound(4, 2, 1000, true, 0, 0, 0));
+    assert!(!sound(4, 2, 1001, true, 0, 0, 0) && !sound(1, 2, 101, true, 0, 0, 0));
+    assert!(!sound(0, 1, 5, false, 0, 0, 0) && !sound(5, 1, 5, false, 0, 0, 0));
+}
+
+#[test]
+fn only_an_ambush_nobody_wins_can_cost_gold() {
+    assert!(sound(1, 3, 100, false, 0, 0, 0) && !sound(1, 3, 100, false, 0, 1, 0));
+    assert!(sound(2, 3, 100, false, 0, 1, 0) && sound(3, 3, 100, false, 0, 1, 0));
+    assert!(!sound(4, 3, 100, false, 0, 0, 0));
+}
+
+#[test]
+fn the_newest_records_stay_while_they_fit() {
+    let sizes = [40, 30, 50, 1];
+    assert_eq!([0, 39, 40, 69, 70, 119, 120, 121].map(|room| kept(room, &sizes)), [0, 0, 1, 1, 2, 2, 3, 4]);
+    // A small old record does not jump over a large one.
+    assert_eq!(kept(71, &sizes), 2);
+    assert_eq!(kept(LAST, &[1; 120]), 100);
+    assert_eq!(kept(0, &[0; 120]), 100);
+    assert_eq!(kept(LAST, &[]), 0);
+}
+
+#[test]
+fn filters_work_together_and_zero_admits_everything() {
+    let fight = (1, 4, 3, 0);
+    for filter in [(0, 0, 0, 0), (1, 0, 0, 0), (0, 4, 0, 0), (0, 0, 3, 0), (1, 4, 3, 0)] {
+        assert!(shows(filter, fight));
+    }
+    for filter in [(2, 0, 0, 0), (0, 1, 0, 0), (0, 0, 2, 0), (0, 0, 0, 7), (1, 4, 2, 0), (4, 0, 0, 0)] {
+        assert!(!shows(filter, fight));
+    }
+}
+
+#[test]
+fn equal_experience_is_ordered_by_age() {
+    let rows = [(0, 5), (1, 9), (2, 5), (3, 0), (4, 9)];
+    assert_eq!(rows.map(|row| ahead(false, &rows, row)), [0, 1, 2, 3, 4]);
+    assert_eq!(rows.map(|row| ahead(true, &rows, row)), [2, 0, 3, 4, 1]);
+    assert_eq!(ahead(true, &[], (0, 0)), 0);
+}
+
+#[test]
+fn eight_fights_fill_a_page() {
+    assert_eq!([0, 7, 8, 15, 16, 99].map(page), [1, 1, 2, 2, 3, 13]);
+    assert_eq!([0, 1, 8, 9, 16, 17, 100].map(pages), [1, 1, 1, 2, 2, 3, 13]);
+}
+
+#[test]
+fn a_spare_piece_gains_or_loses() {
+    assert_eq!(change(7, 4), (true, 3));
+    assert_eq!(change(4, 7), (false, 3));
+    assert_eq!(change(5, 5), (true, 0));
+    assert_eq!(change(LAST, 0), (true, LAST));
+    assert_eq!(change(0, LAST), (false, LAST));
+}
+
+#[test]
+fn a_sale_leaves_out_what_has_no_price() {
+    let lots = [(2, 30), (0, 500), (120, 1), (7, 0), (1, 1_000_000)];
+    assert_eq!(sale(true, 5, &lots), Ok((3, 1_000_180)));
+    assert_eq!(sale(true, 5, &[(0, 9), (3, 0)]), Ok((0, 0)));
+    assert_eq!(sale(false, 5, &lots), Err("NOT_IN_TOWN"));
+}
+
+#[test]
+fn a_sale_holds_one_to_fifty_goods() {
+    let many = [(3, 2); 51];
+    assert_eq!(sale(false, 0, &[]), Err("INVALID_FORM"));
+    assert_eq!(sale(false, 0, &many), Err("INVALID_FORM"));
+    assert_eq!(sale(true, 0, &many[1..]), Ok((50, 300)));
+}
+
+#[test]
+fn a_purse_has_a_limit() {
+    let full = 2_147_483_647;
+    assert_eq!(sale(true, full - 6, &[(3, 2)]), Ok((1, 6)));
+    assert_eq!(sale(true, full - 5, &[(3, 2)]), Err("GOLD_LIMIT"));
+    assert_eq!(sale(true, full, &[(0, 2)]), Ok((0, 0)));
+    assert_eq!(sale(true, LAST, &[(LAST, LAST); 50]), Err("GOLD_LIMIT"));
+}
+
+#[test]
+fn a_potion_names_its_first_obstacle() {
+    assert_eq!(drink(false, 0, true, 50, 9, 9), Err("NOT_FOUND"));
+    assert_eq!(drink(true, 0, true, 50, 9, 9), Err("INVALID_ITEM_TYPE"));
+    assert_eq!(drink(true, 2, true, 50, 9, 9), Err("COMBAT_ONLY"));
+    assert_eq!(drink(true, 1, true, 50, 9, 9), Err("IS_RECOVERING"));
+    assert_eq!(drink(true, 1, false, 50, 9, 9), Err("FULL_HP"));
+    assert_eq!(drink(true, 1, false, 50, 10, 9), Err("FULL_HP"));
+}
+
+#[test]
+fn a_potion_never_heals_above_the_maximum() {
+    assert_eq!(drink(true, 1, false, 150, 1, 200), Ok(150));
+    assert_eq!(drink(true, 1, false, 150, 50, 200), Ok(150));
+    assert_eq!(drink(true, 1, false, 150, 51, 200), Ok(149));
+    assert_eq!(drink(true, 1, false, 400, 199, 200), Ok(1));
+}

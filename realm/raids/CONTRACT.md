@@ -33,9 +33,9 @@ Sign-up is refused in this order: unknown expedition, not recruiting, another gu
 
 At the deadline an expedition with at least five members starts. With fewer it fails, gives no lockout, returns nothing and still begins the 18 hour pause. An officer may start early with one member or more. The first round follows after the interval of the first room.
 
-A weekly lockout lasts seven days from the end of the expedition for its tier. It falls on everyone signed up when the expedition is completed, fails by its third wipe or is abandoned, even while recruiting. It has passed when the clock reaches it. The pause of 18 hours counts from every end, whatever the reason.
+A weekly lockout lasts seven days from the end of the expedition for its tier. It falls on everyone signed up when the expedition is completed, fails by its third wipe or is abandoned, even while recruiting. It has passed when the clock reaches it. The pause of 18 hours counts from every end, whatever the reason. Each officer sees the weekly wait or, once that expires, the guild pause, even for unavailable tiers.
 
-A member of a running expedition cannot start a fight, exploration, gathering, crafting, forging, salvage, training, travel, a duel or a quest shop purchase. Recruiting does not lock. Equipment, templates, talents and potions may change at any time. Leaving the guild does not leave the expedition.
+A member of a running expedition cannot start a fight, exploration, gathering, crafting, forging, salvage, training, travel, a duel or a quest shop purchase. Recruiting does not lock. Equipment, templates, talents and potions may change at any time. Leaving the guild does not leave the expedition. Explain the lock in terms of the player's participation until the expedition ends.
 
 ## Rooms
 
@@ -62,23 +62,23 @@ The order inside a round is fixed: taunts, stances, attacks member by member, th
 
 A round ends the room when no enemy stands, even if no member stands either. Otherwise it is a wipe when no member stands.
 
-An instant room resolves up to 100 rounds at once before its first round. Templates and potions are locked at the start. Taunts and fractions of stamina and mana carry between these rounds, while a timed round stores whole numbers and forgets the taunt. A room that is not cleared after 100 rounds counts as a wipe. The log of the attempt keeps only the rounds of its latest instant room and what follows, because the original replaces the earlier ones.
+An instant room resolves up to 100 rounds at once before its first round. A later attempt explains why the option is gone for this room. Templates and potions are locked at the start. Taunts and fractions of stamina and mana carry between these rounds, while a timed round stores whole numbers and forgets the taunt. A room that is not cleared after 100 rounds counts as a wipe. The log of the attempt keeps only the rounds of its latest instant room and what follows, because the original replaces the earlier ones.
 
 ## Between rooms, wipes and the end
 
-A cleared room pays every member the tokens of its kind, standing or not, and gives the guild 25 experience. The party then rests for five minutes: every member stands, regains a fifth of maximum health and three tenths of stamina and mana up to the maxima of the sign-up, and loses threat, targets and effects.
+A cleared room pays every member the tokens of its kind, standing or not, and gives the guild 25 experience. The party then rests for five minutes: every member stands, regains a fifth of maximum health and three tenths of stamina and mana up to the maxima of the sign-up, and loses threat, the chosen enemy and effects. The chosen ally for healing stays.
 
 A wipe ends the attempt. After the first and second the expedition recruits again for ten minutes with new rooms, and everybody must sign up and pay again. The third wipe ends it with lockouts. An officer may abandon at any time.
 
 The last room completes the expedition. Every member receives once more the sum of the tokens of all rooms, the guild another 100 experience, and lockouts begin. A room resolved instantly adds a quarter of its tokens, rounded down.
 
-The guild history keeps launches, starts, wipes and ends with the words of the original. Each attempt keeps the room it reached, its rounds and what every member contributed.
+The guild history keeps launches, starts, wipes and ends with the words of the original. Each attempt keeps the room it reached, its rounds and what every member contributed. Across attempts retain the latest 10,000 rounds by resolution time. Keep full logs for the newest rounds within 98,304 lines and always retain their outcomes. Label the count as rounds retained and show gaps even on the first page.
 
 ## Tokens and the shop
 
 Trash rooms pay 5 tokens, elites and events 8, mini bosses 12 and the final boss 20, times 1, 2 or 4 for the tier. Tokens belong to the character and survive the guild.
 
-The shop sells three sets of five epic soulbound pieces for 60 to 120 tokens. A purchase is refused in this order: unknown item, too few tokens, not in a town, no free inventory slot, no template for the item. It takes the tokens and gives one item with twice the durability of its template and the bonuses of the shop entry.
+The shop sells three sets of five epic soulbound pieces for 60 to 120 tokens. A purchase is refused in this order: unknown item, too few tokens, not in a town, no free inventory slot, no template for the item. It takes the tokens and gives one item with twice the durability of its template and the bonuses of the shop entry. For an unknown entry direct the buyer back to the expedition shop.
 
 ## Local adaptations
 
@@ -96,13 +96,13 @@ No enemy of an expedition has a drop table, so rooms give no items. No item temp
 
 ## Left out
 
-Push notifications, invitations by link, bots, administrator commands and the public wiki. Expeditions change no character experience, achievement or quest, in the original and here.
+Invitations by link, bots and administrator commands. The [notices](../operations/CONTRACT.md) of a launch and of the end belong to the host desk, and the [wiki](../wiki/CONTRACT.md) has a page about expeditions. Expeditions change no character experience, achievement or quest, in the original and here.
 
 ## Evidence
 
 Run the original services with their database, clock and draws replaced, and compare every decision, refusal and transition, including equal clocks, one unit on either side of each limit, one to 64 members, all kinds of rooms and three wipes. Compare every generated layout for the same draws. Compare whole rounds of the original resolver with real equipment, attributes, talents, all 50 actions, all potions, all enemy patterns, all phases, summons, area attacks, stacked effects, falling health, event rooms and instant rooms, in state, contribution, potion use and the order of what happened. Expected values come only from the original.
 
-Prove the decisions outside combat, the amounts of damage, healing, pools and bonuses, and whom an enemy attacks against their rules. Prove that a stopped clock pays nothing twice: the step after a start, a cleared room or a wipe is not due at the same moment, and the time to the next round is never zero. The other choices inside a round are compared only: conditions, whom a member hits, how threat grows, the end of a taunt, the strongest potion, cures and the order of it all. Change important rules on purpose and show that the named clause refuses each change. Keep what is proved, what was compared and what is assumed apart. The database's handling of fractions is an assumption until it is observed.
+Prove the decisions outside combat, the amounts of damage, healing, pools and bonuses, and the score of one possible target of an enemy against their rules. Prove that the first highest score in a list wins. Compare the order of the scores and the member who receives the attack with the original. Prove that a stopped clock pays nothing twice: the step after a start, a cleared room or a wipe is not due at the same moment, and the time to the next round is never zero. The other choices inside a round are compared only: conditions, whom a member hits, how threat grows, the end of a taunt, the strongest potion, cures and the order of it all. Change important rules on purpose and show that the named clause refuses each change. Keep what is proved, what was compared and what is assumed apart. The database's handling of fractions is an assumption until it is observed.
 
 ## Additions
 
@@ -114,8 +114,8 @@ The guilds of the [guild contract](../guilds/CONTRACT.md) are part of the game n
 - What a step gives to or takes from the guild is saved in the campaign of one member. This is the launcher, or later the first of the party who is still in the guild, or else the first member of the guild. If that save has no room for another entry, the guild's own file is written first, which changes nothing anybody sees.
 - The bonus of a member at the start of a room is that of the guild this member is in at that moment. It is nothing for somebody without a guild.
 - The 300 turns of a sign-up pay no guild tax, as in the original. An expedition makes nobody active for the 48 hours that a guild bonus asks for.
-- Whoever left the guild fights on and is paid, but sees the expedition no longer and gives no orders. A disbanded guild takes its expeditions with it, without tokens or lockouts.
-- Both areas share their refusals. A launch without a guild is refused with status 400 as in the original, and every other order by somebody outside the guild with 403. The original answers a sign-up for another guild's expedition with 400.
+- Whoever left the guild fights on and is paid, but can no longer see the expedition. A standing participant can still choose an enemy or an ally to heal from a page kept open. These two orders check participation alone. A disbanded guild takes its expeditions with it, without tokens or lockouts.
+- Both areas share their refusals. A launch without a guild is refused with status 400 as in the original, and an officer’s order from outside the expedition’s guild with 403. A sign-up for another guild’s expedition returns 403 here and 400 in the original.
 
 Two gaps in the pages are closed:
 
@@ -131,14 +131,22 @@ The [Arena](../pvp/CONTRACT.md) and the [fights in sites](../siteplay/CONTRACT.m
 - Somebody with an open fight in a site of the same zone meets the lock of that fight first, as in the original. The rooms of that site stay open, also during an expedition.
 - Without such a fight, a running expedition refuses every room of a site, at once and by hand. The original's server does not ask. Its page does, and for the whole guild as soon as an expedition recruits. Here the game refuses rooms to those who are on the running expedition and to nobody else.
 - A challenge or a scouting is refused before any other reason except the site fight. A friendly spar is not refused.
-- Of the token shop, only the Teleport Scroll and the Hearthstone are refused, as in the original. This replaces "a quest shop purchase" above. This version sells neither, so nothing in that shop is refused yet.
+- Of the token shop, only the Teleport Scroll and the Hearthstone are refused, as in the original. This replaces "a quest shop purchase" above.
 
 **26 December 2026, full saves and orders that come late**
 
 - An action that needs more than 64 KiB for a save is refused, also a launch and a sign-up. The file of a member of a party has room for two KiB more, which no action can use. They are for the steps of an expedition and for the world boss in the next point. All that these can add to a save together is less, so a full save stops neither a step nor the end, and an officer can always abandon. Compute the longest possible addition from the fields themselves and check it against the two KiB. Whoever comes back with a longer save can make it shorter step by step.
 - The rounds at a world boss follow the same rule, because a member of a running expedition can fight there too. A defeat and a victory may use the two KiB, so a full save never stops the other fighters. Until now such a round waited for room. Every sign-up needs its 64 KiB again. If an automatic one doesn't fit, that member is left out of the next round. At most one defeat and one victory can follow a sign-up before the next one.
 - What the guild gains from a step never uses the two KiB. It goes into the first save of the party, or else of the guild, that can be read at that moment and has a KiB free below the 64. If there is none, the step goes on, the guild gets nothing and the terminal says so.
-- A step that cannot be saved is tried again a minute later. If the reason is a save of the party that cannot be read at that moment, the page names its owner and the terminal gives the reason. The usual cause is a clock that was set back. After that nothing waits for the old time.
-- An order counts for the state in which its form was made: sign-up or under way, attempt, room and round. To abandon a sign-up does not abandon the expedition that has started since.
+- A step that cannot be saved is tried again a minute later. If the reason is a save of the party that cannot be read at that moment, the page names its owner and the terminal gives the reason. A clock that was set back is no cause any more, because a running game [keeps its latest time](../operations/CONTRACT.md).
+- An officer’s order for an expedition must match its status, attempt, room and round. Forms to choose an enemy or an ally stay valid across rounds of the same room and attempt. To abandon a sign-up does not abandon the expedition that has started since.
 - A member of a running expedition can sign up for a world boss and fight there. The original doesn't refuse it either.
 - A new step of a combat template takes the name of an effect up to 64 bytes. The original takes any length, and then a few forms fill a whole save. Older saves keep their templates.
+
+**26 December 2026, confirmations and recovery**
+
+- A launch confirmation names the guild and its latest expedition. Changing guilds invalidates the confirmation even if neither guild has ever launched. A member of another guild gets `STALE_FORM` before any rule of the launch is asked, also for an unknown tier.
+- The party keeps the 200 most recent finishes in launch order. When the history fills, the earliest finish goes first. A late recall still starts the full 18 hour pause.
+- An interrupted launch or sign-up names the guild. On restart the game checks the original member, guild and eligibility at the time of the decision before writing any file. A conflict stops the start. Every current place requires a paid sign-up, and a stored theme must belong to its tier.
+- An expedition purchase outside town returns 400 when the member has enough tokens.
+- Each guild in a world boss round earns ten experience once. In sign-up order, the first fighter of that guild whose save can hold the entry carries it. The game uses the files from before the round even after a stop. If none can carry it, the round continues and the terminal reports the loss. A change to automatic sign-up is refused if its contract entry cannot be saved.

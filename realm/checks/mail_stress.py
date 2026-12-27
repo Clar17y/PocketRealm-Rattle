@@ -12,6 +12,7 @@ import sys
 from urllib.parse import urlencode
 
 import friend_restart as party
+from chat_records import forest_home
 from friend_restart import NOW, expect, require
 
 
@@ -318,8 +319,9 @@ class Live(Forecast):
 
     def private(self, p):
         """This player's own pages in full. Mail between other people must not show."""
-        return [expect(self.get(p, path), 200)
-                for path in ("/", "/mail", "/mail/sent/1", "/mail/sent/2", "/mail/sent/3", "/mail/compose")]
+        home = forest_home(expect(self.get(p, "/"), 200))
+        pages = ("/mail", "/mail/sent/1", "/mail/sent/2", "/mail/sent/3", "/mail/compose")
+        return [home, *(expect(self.get(p, path), 200) for path in pages)]
 
     def send(self, p, to, subject, body):
         reply = self.clients[p].request(SEND, self.form(p, to, subject, body))

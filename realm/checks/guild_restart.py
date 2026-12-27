@@ -24,6 +24,7 @@ from boss_saves import hunter
 from build_restart import player
 from hunt_restart import patch
 from lifecycle import HERO, encode, instance, request
+from mail_restart import REPLY, interrupted
 
 HALL = "guilds.save"
 GROUP = "realm.save"
@@ -34,7 +35,7 @@ MONDAY = 1_699_833_600_000  # Of the week with this clock.
 ENTRIES = 32
 HOUR = 3_600_000
 FORBIDDEN = ("NOT_LEADER", "INSUFFICIENT_ROLE", "CANNOT_KICK_LEADER", "OFFICER_CANNOT_KICK", "WRONG_GUILD", "NOT_IN_THIS_GUILD")
-ABSENT = ("GUILD_NOT_FOUND", "REQUEST_NOT_FOUND", "TARGET_NOT_IN_GUILD", "PROJECT_NOT_ACTIVE")
+ABSENT = ("NOT_FOUND", "GUILD_NOT_FOUND", "REQUEST_NOT_FOUND", "TARGET_NOT_IN_GUILD", "PROJECT_NOT_ACTIVE")
 
 
 # ------------------------------------------------------------- the file
@@ -198,8 +199,7 @@ def offered(client, view, action):
     return any(path == client.base+"/play/guild-"+action for path, _ in view.forms)
 
 
-def press(client, path, action, notice, /, **chosen):
-    form = fields(client, look(client, path), action, **chosen)
+def submit(client, action, form, notice):
     reply = client.request("/play/guild-"+action, form)
     if action in ("create", "turns", "materials", "reroll"):
         client.rev += 1
@@ -208,10 +208,33 @@ def press(client, path, action, notice, /, **chosen):
     return view
 
 
+def press(client, path, action, notice, /, **chosen):
+    return submit(client, action, fields(client, look(client, path), action, **chosen), notice)
+
+
+def reduced(client, save, action, limit, **chosen):
+    path = "/play/guild-" + action
+    with guard(save):
+        form = fields(client, look(client, "/guild/projects"), action, **chosen)
+        view = look(client, reply=client.request(path, form), notice=f"You can contribute {limit:,} ")
+        return fields(client, view, action, amount=limit)
+
+
+def confirm_gift(client, save, action, limit, notice, **chosen):
+    form = reduced(client, save, action, limit, **chosen)
+    return submit(client, action, form, notice)
+
+
 def deny(client, action, form, status, code):
     expect(client.request("/play/guild-"+action, form), status, code)
     if code:
         denied.add(code)
+
+
+def after_leaving(client, action, form, status, code):
+    """Losing the guild rate invalidates the page. Older forms still check the action."""
+    deny(client, action, form, 409, "STALE_FORM")
+    deny(client, action, [(k, v) for k, v in form if k != "terms"], status, code)
 
 
 def facts(client):
@@ -269,7 +292,11 @@ def founding(app):
                 expect(a.request(path), status, code)
             good = dict(fields(a, look(a), "create", name="  Iron <oath>  ", tag="io", text="For & all"))
             for change, code in ((dict(name="ab"), "INVALID_GUILD_NAME"), (dict(name="x"*33), "INVALID_GUILD_NAME"),
-                                 (dict(tag="x"), "INVALID_TAG"), (dict(text="x"*201), "INVALID_DESCRIPTION")):
+                                 (dict(tag="x"), "INVALID_TAG"), (dict(tag="ß"), "INVALID_TAG"),
+                                 (dict(text="x"*201), "INVALID_DESCRIPTION"),
+                                 # The first wrong field names the refusal.
+                                 (dict(name="ab", tag="x", text="x"*201), "INVALID_GUILD_NAME"),
+                                 (dict(tag=" x", text="x"*201), "INVALID_TAG")):
                 deny(a, "create", {**good, **change}, 400, code)
             deny(a, "create", {**good, "rev": 1}, 409, "STALE_FORM")
             deny(a, "create", {**good, "player": B}, 400, "WRONG_CHARACTER")
@@ -359,6 +386,81 @@ def ranking(app):
             require(ranked(live.login(C, c.rev)) == last, "after a restart")
 
 
+def destinations(app):
+    """Keep both contribution forms while moving between two Guild Forges."""
+    project = dict(key=0, started=NOW, turns=49_500, goods=[190]+[0]*6,
+                   shares=[[2, 49_500, 190, 0, 0, 0, 0, 0, 0]])
+    state = hall(project=project)
+    state["last"] = 2
+    state["guilds"].append(state["guilds"][0] | dict(id=2, name="Red Oak", tag="RO", leader=3))
+    state["seats"][2][:2] = [2, 3]
+    records = group(state)
+    outer, base = player(records[BRIAR])
+    records[BRIAR] = outer + patch(base, {42: 50, 48: 35})
+    with root(records) as save:
+        with party.server(app, save) as live:
+            b = live.login(B, 2)
+            play(b, "gather", node=0, turns=150)
+            page = look(b, "/guild/projects")
+            gifts = [("turns", fields(b, page, "turns", amount=50_000)),
+                     ("materials", fields(b, page, "materials", item=1, amount=1))]
+            press(b, "/guild/members", "leave", "You left the guild", guild=1)
+            with guard(save):
+                for action, form in gifts:
+                    after_leaving(b, action, form, 400, "NOT_IN_GUILD")
+            press(b, "/guild", "join", "Joined the guild", guild=2)
+            with guard(save):
+                for action, form in gifts:
+                    deny(b, action, form, 409, "STALE_FORM")
+            bank = turns(b)
+            ore = reduced(b, save, "materials", 10, item=1, amount=25)
+            with writes(save, BRIAR):
+                confirm_gift(b, save, "turns", 500, "Contributed 500 turns", amount=1000)
+            require(turns(b) == bank-500, "only the remaining turns")
+            with guard(save):
+                deny(b, "materials", ore, 409, "STALE_FORM")
+            with writes(save, BRIAR):
+                view = confirm_gift(b, save, "materials", 10, "Contributed 10 ore", item=1, amount=25)
+            require("You: 200 / 200 ore" in view.html and "Copper Ore" not in view.html, "category limit")
+            with writes(save, BRIAR):
+                confirm_gift(b, save, "materials", 35, "Contributed 35 ingot", item=7, amount=40)
+            # Ore is left. Change the price of smelting it twice in the new guild.
+            play(b, "travel", destination=0)
+            leader = live.login(C, 2)
+            with writes(save, HALL):
+                press(leader, "/guild/settings", "settings", "Settings saved", mode=0, tax=0, minimum=0, text="")
+            paid = open_prices(save, leader, b)
+        with guard(save), party.server(app, save, ("party",)) as live:
+            require(turns(live.login(B, b.rev)) == paid, "one charge after restart")
+
+
+def open_prices(save, leader, b):
+    """Changing only the guild file must not change a buyer's accepted price."""
+    def copper(page):
+        view = b.page(b.request(page))
+        form = next({c["name"]: c["value"] for c in controls} for path, controls in view.forms
+                    if path == b.base+"/play/craft" and any(c["name"] == "recipe" and c["value"] == "0" for c in controls))
+        require(list(form) == ["csrf", "player", "rev", "terms", "recipe", "quantity"], "priced batch")
+        return form
+
+    old = [copper(page) for page in ("/workshop", "/recipes/0")]
+    before = turns(b)
+    with writes(save, HALL):
+        press(leader, "/guild/settings", "settings", "Settings saved", mode=0, tax=20, minimum=0, text="")
+    with guard(save):
+        for order in old:
+            expect(b.request("/play/craft", order), 409, "STALE_FORM")
+        fresh = copper("/workshop")
+        require(fresh["terms"] != old[0]["terms"] and turns(b) == before, "new terms before payment")
+    with writes(save, BRIAR):
+        expect(b.request("/play/craft", fresh), 200)
+        b.rev += 1
+    with guard(save):
+        expect(b.request("/play/craft", fresh), 409, "STALE_FORM")
+        require(turns(b) == before-7, "one batch at the new price")
+    return before-7
+
+
 def money(app):
     """Everybody pays with ordinary actions, and one press fills every page."""
     with root(group(hall(tax=10))) as save:
@@ -387,12 +489,13 @@ def money(app):
             with guard(save):
                 require("1,500 / 150,000" in look(a, "/guild/projects").html, "project of everybody")
                 form = dict(fields(b, look(b, "/guild/projects"), "turns", amount=0))
+                form.pop("edit")  # Raw orders still go through the server's cap checks.
                 for amount, code in (("0", "INVALID_AMOUNT"), ("-1", "INVALID_AMOUNT"), ("x", "INVALID_AMOUNT"), ("49000", "TURN_CAP_EXCEEDED")):
                     deny(b, "turns", {**form, "amount": amount}, 400, code)
                 deny(a, "bank", order(a, project=0, amount=1), 400, "INVALID_TURN_SOURCE")
             # The ore from the first node.
             view = look(b, "/guild/projects")
-            owned = re.search(r'<option value="1">Copper Ore \(ore\) — (\d+) owned, max (\d+)</option>', view.html)
+            owned = re.search(r'Copper Ore \(ore\) — (\d+) owned</p><label>Amount \(max (\d+)\)', view.html)
             require(owned and owned[1] == owned[2], "own materials")
             with writes(save, BRIAR):
                 view = press(b, "/guild/projects", "materials", f"Contributed {owned[1]} ore", item=1, amount=owned[1])
@@ -452,10 +555,71 @@ def spending(app):
                 press(a, "/guild/members", action, "Cedar "+notice, target=3)
         with guard(save):
             require("You are not in a guild" in look(c).html, "removed")
-            expect(c.request("/guild/projects"), 400, "NOT_IN_GUILD")
+            for tab in ("log", "upgrades", "contracts", "projects", "specialization"):
+                expect(c.request("/guild/"+tab), 403, "NOT_IN_GUILD")
         with writes(save, HALL):
             press(c, "/guild", "join", "Joined the guild", guild=1)
         require(facts(c)["members"] == "3/22", "a member again")
+
+
+def replacements(app):
+    """Two replacements can bring the old kind back. So can a new board."""
+    sunday = MONDAY + 14*86_400_000 - 1
+    state = hall(level=10)
+    state["seed"] = 19
+    for seat in state["seats"][1:]:
+        seat[1] = 2
+    with root(group(state)) as save:
+        with party.server(app, save) as live:
+            for name in NAMES:
+                play(live.login(name, 2), "quest-open")
+        with replaced.object(party, "NOW", sunday):
+            with party.server(app, save, ("party",)) as live:
+                for name in NAMES:
+                    play(live.login(name, 3), "travel", destination=0)
+            for member in (ALDER, BRIAR, CEDAR):
+                fund_tokens(save.with_name(member))
+            funded = contents(save)
+            with party.server(app, save, ("party",)) as live:
+                a, b, c = (live.login(name, 11) for name in NAMES)
+                board = press(a, "/guild/contracts", "contracts", "This week’s contracts are on the board", guild=1)
+                saved = fields(a, board, "reroll", contract=2)
+                for officer in (b, c):
+                    press(officer, "/guild/contracts", "reroll", "Spent 20 tokens", contract=2)
+                with guard(save):
+                    fresh = fields(a, look(a, "/guild/contracts"), "reroll", contract=2)
+                    require(dict(saved)["kind"] == dict(fresh)["kind"] == "2", "same kind again")
+                    deny(a, "reroll", saved, 400, "INVALID_CONTRACT")
+                used = fields(c, look(c, "/guild/contracts"), "reroll", contract=2)
+                press(a, "/guild/members", "transfer", "Leadership transferred to Briar", target=2)
+                press(b, "/guild/members", "kick", "Alder was kicked", target=1)
+                press(b, "/guild/members", "kick", "Cedar was kicked", target=3)
+                with guard(save):
+                    after_leaving(a, "reroll", saved, 403, "INSUFFICIENT_GUILD_ROLE")
+                    after_leaving(c, "reroll", used, 400, "WEEKLY_LIMIT_REACHED")
+    # Fork the same group before the first draw, with the Sunday seed.
+    state["seed"] = 11
+    with root(funded | {HALL: encode_hall(state)}) as save:
+        with replaced.object(party, "NOW", sunday), party.server(app, save, ("party",)) as live:
+            a = live.login(A, 11)
+            board = press(a, "/guild/contracts", "contracts", "This week’s contracts are on the board", guild=1)
+            old = fields(a, board, "reroll", contract=0)
+        with replaced.object(party, "NOW", sunday+1), party.server(app, save, ("party",)) as live:
+            a, b = live.login(A, 11), live.login(B, 11)
+            press(b, "/guild/contracts", "contracts", "This week’s contracts are on the board", guild=1)
+            with guard(save):
+                fresh = fields(a, look(a, "/guild/contracts"), "reroll", contract=0)
+                require(dict(old)["kind"] == dict(fresh)["kind"] == "6", "same kind next week")
+                deny(a, "reroll", [*fresh[:2], *old[2:]], 400, "INVALID_CONTRACT")
+
+
+def fund_tokens(path):
+    outer, base = player(path.read_bytes())
+    words = outer.split(b" ")
+    at = words.index(b"PR22")
+    for place, new in ((2, int(words[at+2])+7), (5, 45), (6, 45)):  # Paid actions, tokens, their sum.
+        words[at+place] = str(new).encode()
+    path.write_bytes(b" ".join(words) + patch(base, {0: 11}))
 
 
 def rerolls(app):
@@ -467,13 +631,7 @@ def rerolls(app):
         with replaced.object(party, "NOW", later):
             with party.server(app, save, ("party",)) as live, writes(save, ALDER):
                 play(live.login(A, 3), "travel", destination=0)
-            path = save.with_name(ALDER)
-            outer, base = player(path.read_bytes())
-            words = outer.split(b" ")
-            at = words.index(b"PR22")
-            for place, new in ((2, int(words[at+2])+7), (5, 45), (6, 45)):  # Paid actions, tokens, their sum.
-                words[at+place] = str(new).encode()
-            path.write_bytes(b" ".join(words) + patch(base, {0: 11}))
+            fund_tokens(save.with_name(ALDER))
             with party.server(app, save, ("party",)) as live:
                 a, b = live.login(A, 11), live.login(B, 2)
                 with writes(save, HALL):
@@ -483,8 +641,15 @@ def rerolls(app):
                 with guard(save):
                     require(not offered(b, look(b, "/guild/contracts"), "reroll"), "for officers")
                     deny(b, "reroll", [("csrf", b.csrf), ("player", B), ("rev", 2), *form[3:]], 400, "INSUFFICIENT_TOKENS")
-                    other = [(k, (int(v)+1) % 8 if k == "kind" else v) for k, v in form]
-                    deny(a, "reroll", other, 400, "INVALID_CONTRACT")
+                    for field in ("guild", "week", "kind", "target", "xp", "treasury", "renown"):
+                        other = [(k, int(v)+1 if k == field else v) for k, v in form]
+                        deny(a, "reroll", other, 400, "INVALID_CONTRACT")
+                press(a, "/guild/members", "promote", "Briar promoted to officer", target=2)
+                empty = fields(b, look(b, "/guild/contracts"), "reroll", contract=0)
+                press(a, "/guild/members", "kick", "Briar was kicked", target=2)
+                with guard(save):
+                    after_leaving(b, "reroll", empty, 400, "INSUFFICIENT_TOKENS")
+                press(b, "/guild", "join", "Joined the guild", guild=1)
                 with writes(save, ALDER):
                     after = press(a, "/guild/contracts", "reroll", "Spent 20 tokens", contract=0)
                 require(before.html.count("Renown</p>") == after.html.count("Renown</p>") == 3
@@ -497,6 +662,9 @@ def rerolls(app):
                 last = a.rev
             with guard(save), party.server(app, save, ("party",)) as live:
                 require(look(live.login(A, last), "/guild/contracts").html.count("+0 Renown") == 1, "after a restart")
+                log = look(live.login(B, 2), "/guild/log").html
+                require(re.search(r"Contract rerolled from [^<]+ to [^<]+ by " + re.escape(A) + r"</p>", log),
+                        "another member can identify the buyer and both contracts")
 
 
 def edges(app):
@@ -545,10 +713,17 @@ def bonuses(app):
         a, d = live.login(A, 2), live.login("Dogwood", 2)
         with writes(save, HALL):
             press(a, "/guild/upgrades", "upgrade", "XP Boost (Tier 25) activated for 2h", kind=0, tier=25)
-        # No page offers more than the project needs. A form made by hand can, and the project takes the rest.
+        # Another member gives turns while Dogwood is reading the reduced offer.
+        pending = reduced(d, save, "turns", 10_000, amount=60_000)
+        c = live.login(C, 2)
+        with writes(save, CEDAR):
+            press(c, "/guild/projects", "turns", "Contributed 1,000 turns", amount=1_000)
+        with guard(save):
+            view = look(d, reply=d.request("/play/guild-turns", pending), notice="You can contribute 9,000 turns")
+            updated = fields(d, view, "turns", amount=9_000)
         with writes(save, DOGWOOD):
-            press(d, "/guild/projects", "turns", "Contributed 10,000 turns", amount=60_000)
-            view = press(d, "/guild/projects", "materials", "Contributed 3 herb", item=3, amount=201)
+            submit(d, "turns", updated, "Contributed 9,000 turns")
+            view = confirm_gift(d, save, "materials", 3, "Contributed 3 herb", item=3, amount=201)
         require("Completed Projects" in view.html and "Scout Network · Done" in look(a, "/guild/projects").html, "the last herb")
         last = contents(save)
 
@@ -665,7 +840,8 @@ Fern request guild=1 NOT_INVITE_ONLY
 Fern request guild=2 LEVEL_TOO_LOW
 Fern request guild=3 REQUEST_ALREADY_SENT
 Fern leave guild=0 NOT_IN_GUILD
-Fern turns project=0 amount=1 NOT_IN_THIS_GUILD
+Fern turns guild=1 project=0 amount=1 NOT_IN_GUILD
+Fern bank project=1 amount=1 NOT_IN_THIS_GUILD
 Gorse join guild=1 GUILD_MEMBER_LEVEL
 Alder accept target=6 REQUEST_NOT_FOUND
 Alder kick target=1 SELF_KICK
@@ -686,11 +862,13 @@ Alder start project=10 INVALID_PROJECT
 Alder start project=1 PROJECT_ALREADY_ACTIVE
 Elder start project=3 PREREQUISITES_NOT_MET
 Hazel start project=0 PROJECT_ALREADY_COMPLETED
-Alder turns project=1 amount=1 PROJECT_NOT_ACTIVE
-Alder turns project=0 amount=1 TURN_GOAL_COMPLETE
-Alder materials project=0 item=1 amount=1 CATEGORY_COMPLETE
-Alder materials project=0 item=2 amount=1 INVALID_MATERIAL
-Alder materials project=0 item=7 amount=1 MATERIAL_CAP_EXCEEDED
+Alder turns guild=1 project=1 amount=1 PROJECT_NOT_ACTIVE
+Alder turns guild=1 project=0 amount=1 TURN_GOAL_COMPLETE
+Alder materials guild=1 project=0 item=1 amount=1 CATEGORY_COMPLETE
+Alder materials guild=1 project=0 item=2 amount=1 INVALID_MATERIAL
+Alder materials guild=1 project=0 item=4294967295 amount=1 NOT_FOUND
+Alder materials guild=1 project=1 item=4294967295 amount=1 PROJECT_NOT_ACTIVE
+Alder materials guild=1 project=0 item=7 amount=1 MATERIAL_CAP_EXCEEDED
 Alder choose path=4 INVALID_SPECIALIZATION
 Alder respec path=1 NO_SPECIALIZATION
 Elder choose path=1 SPECIALIZATION_LOCKED
@@ -871,6 +1049,11 @@ def damaged():
 
 def parted(app):
     """A campaign and a guild file that do not belong together are refused."""
+    state = hall()
+    state.update(through=1, marks=[1, 0, 0])
+    for paid in (False, True):
+        with root(interrupted(REPLY, paid) | {HALL: encode_hall(state)}) as save:
+            pvp.refused(app, save, NOW, "INVALID_SAVE")
     with root(group(hall(tax=10))) as save:
         with party.server(app, save) as live:
             a, b = live.login(A, 2), live.login(B, 2)
@@ -891,7 +1074,7 @@ def parted(app):
         for records in (old, paid, stored, last):
             with root(records) as copy, guard(copy), party.server(app, copy, ("party",)):
                 pass
-        return len(pairs)
+        return len(pairs) + 2
 
 
 def compatibility(app):
@@ -912,9 +1095,11 @@ def run(app):
     compatibility(app)
     founding(app)
     ranking(app)
+    destinations(app)
     money(app)
     spending(app)
     rerolls(app)
+    replacements(app)
     edges(app)
     bonuses(app)
     arena(app)
@@ -938,7 +1123,7 @@ def run(app):
                 pvp.refused(app, save, NOW, "INVALID_SAVE" if index else "save file is empty")
         except Exception:
             raise SystemExit(f"guild_restart damaged root {index+1}") from None
-    return dict(campaigns=12, refusals=len(denied), damaged=len(bad), parted=pairs, conflicts=3, races=1, lostReplies=1,
+    return dict(campaigns=15, refusals=len(denied), damaged=len(bad), parted=pairs, conflicts=3, races=1, lostReplies=1,
                 damaged_sha256=digest.hexdigest(), http=True)
 
 

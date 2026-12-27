@@ -80,7 +80,7 @@ issued claims now lifetime key =
 abbrev pub field : Json → List ℕ → Option (List ℕ)
 field value name = elim (Values.get value name) [ some (Text it) ↦ some it | _ ↦ none ]
 
-abbrev pub claims_of : Json → ℕ → Option Claims
+abbrev pub claims_of : Json → ℕ → Option (Claims × Float)
 claims_of value now =
     elim (Values.get value exp) [
       | some (Number end) ↦ cond (le end (seconds now)) none (
@@ -89,9 +89,12 @@ claims_of value now =
         with (field value username) (λ user.
         with (field value role) (λ rank.
           some (record { account = account; player = player; username = user; role = rank;
-            season = field value seasonId; name = field value jti; }))))))
+            season = field value seasonId; name = field value jti; }, end))))))
       | _ ↦ none
     ]
 
+abbrev pub checked_with_exp : List ℕ → ℕ → Option (Claims × Float)
+checked_with_exp bytes now = with (read bytes) (λ value. claims_of value now)
+
 abbrev pub checked : List ℕ → ℕ → Option Claims
-checked bytes now = with (read bytes) (λ value. claims_of value now)
+checked bytes now = with (checked_with_exp bytes now) (λ it. some it.0)

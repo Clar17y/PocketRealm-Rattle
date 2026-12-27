@@ -1,0 +1,835 @@
+//! Messages oldest first, numbered by the change that stored them. The host
+//! authenticates the member, looks up their zone and guild, cleans the text
+//! and supplies the clock. It publishes the new record as one file.
+
+mod pins;
+mod text;
+pub use pins::{Pin, Pins};
+pub use text::{clean, units};
+
+#[cfg(test)]
+mod tests;
+
+pub const WORLD: u32 = 0;
+pub const ZONE: u32 = 1;
+pub const GUILD: u32 = 2;
+pub const CASINO: u32 = 3;
+
+pub const PLAYER: u32 = 0;
+pub const SYSTEM: u32 = 1;
+pub const ACTIVITY: u32 = 2;
+
+pub const LOOT: u32 = 0;
+pub const CRAFT: u32 = 1;
+pub const DISCOVERY: u32 = 2;
+pub const ACHIEVEMENT: u32 = 3;
+pub const BOSS: u32 = 4;
+
+/// What a townsperson listens for. Zero is everybody who never reacts.
+pub const SMITH: u32 = 1;
+pub const ARTISAN: u32 = 2;
+pub const JEWELLER: u32 = 3;
+pub const HERBALIST: u32 = 4;
+pub const STOREKEEPER: u32 = 5;
+pub const CAPTAIN: u32 = 6;
+pub const BOARD: u32 = 7;
+
+pub const ZONES: u32 = 11;
+pub const HISTORY: u32 = 50;
+pub const SHELF: usize = 3;
+/// World, Casino, every zone and one guild for each of 64 members, with
+/// 50 messages of each of three kinds, and 200 activities for the townspeople.
+pub const CAPACITY: usize = 11_750;
+const END: u64 = 4_102_444_800_000;
+
+/// What somebody achieved. The sentence is made when it is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Deed {
+    pub event: u32,
+    /// Zero only for a boss that nobody is known to have felled.
+    pub actor: u32,
+    /// The item, zone, achievement or boss, as the game numbers it.
+    pub subject: u32,
+    /// Of an item, otherwise zero.
+    pub rarity: u32,
+    /// What made an item, as the game numbers its crafts, otherwise zero.
+    pub craft: u32,
+    /// Where a boss fell, if the whole world hears of it, otherwise zero.
+    pub place: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub enum Body {
+    /// The member and what they wrote.
+    Player(u32, String),
+    System(String),
+    Activity(Deed),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Message {
+    pub id: u32,
+    pub channel: u32,
+    pub scope: u32,
+    pub at: u64,
+    pub body: Body,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Member {
+    /// Accepted messages, which every send form carries.
+    pub sent: u32,
+    /// The last of them, to recognize its form sent twice.
+    pub last: u32,
+    /// When the last message of each channel kind was accepted.
+    pub said: [u64; 4],
+    /// When the last activity of each event with an actor was told.
+    pub told: [u64; 4],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Room {
+    pub revision: u32,
+    pub updated: u64,
+    pub members: Vec<Member>,
+    pub messages: Vec<Message>,
+}
+
+#[total]
+pub fn access(kind: u32, scope: u32, zone: u32, guild: u32) -> bool
+    ensures exact { result ≡ specs.access kind scope zone guild }
+    ensures local { (kind ≡ 1) × (result ≡ true) → (0 < scope) × (scope ≡ zone) }
+    ensures guilded { (kind ≡ 2) × (result ≡ true) → (0 < scope) × (scope ≡ guild) }
+    ensures common { (result ≡ true) × ((kind ≡ 0) ⊎ (kind ≡ 3)) → scope ≡ 0 }
+    ensures known { result ≡ true → kind < 4 }
+{
+    if kind == 1 { return scope != 0 && scope == zone; }
+    if kind == 2 { return scope != 0 && scope == guild; }
+    kind < 4 && scope == 0
+}
+
+#[total]
+pub fn limit(kind: u32) -> u64
+    ensures exact { result ≡ specs.limit kind }
+    ensures bound { result ≤ 2000 }
+{
+    if kind == 0 { 2000 } else { 1000 }
+}
+
+#[total]
+pub fn free(last: u64, wait: u64, now: u64) -> bool
+    requires bound { (last ≤ 4102444800000) × (wait ≤ 172800000) }
+    ensures exact { result ≡ specs.free last wait now }
+    ensures first { last ≡ 0 → result ≡ true }
+    ensures strict { 0 < last → (result ≡ true ↔ last + wait < now) }
+{
+    last == 0 || last + wait < now
+}
+
+#[total]
+pub fn form(rev: u32, count: u32, same: bool) -> u32
+    ensures exact { result ≡ specs.form rev count same }
+    ensures fresh { result ≡ 0 ↔ rev ≡ count }
+    ensures again { result ≡ 1 → (rev + 1 ≡ count) × (same ≡ true) }
+    ensures range { result ≤ 2 }
+{
+    if rev == count { return 0; }
+    if rev as u64 + 1 == count as u64 && same { 1 } else { 2 }
+}
+
+#[total]
+pub fn verdict(form: u32, joined: bool, units: u32, free: bool) -> u32
+    ensures exact { result ≡ specs.verdict form joined units free }
+    ensures stored { result ≡ 0 → (form ≡ 0) × (joined ≡ true) × (0 < units) × (units ≤ 200) × (free ≡ true) }
+    ensures earlier { 0 < form → result ≡ form }
+    ensures closed { (form ≡ 0) × (joined ≡ false) → result ≡ 3 }
+    ensures hurried { (form ≡ 0) × (result ≡ 6) → (0 < units) × (units ≤ 200) × (free ≡ false) }
+{
+    if form != 0 { return form; }
+    if !joined { return 3; }
+    if units == 0 { return 4; }
+    if units > 200 { return 5; }
+    if free { 0 } else { 6 }
+}
+
+#[total]
+fn advance(revision: u32) -> u32
+    ensures exact { result ≡ specs.advance revision }
+    ensures exhausted { result ≡ 0 ↔ revision ≡ 4294967295 }
+    ensures fresh { 0 < result → result ≡ revision + 1 }
+{
+    if revision == u32::MAX { 0 } else { revision + 1 }
+}
+
+#[total]
+fn clock(updated: u64, now: u64) -> bool
+    ensures range { result ≡ true ↔ ((946684800000 ≤ updated) × (updated ≤ now) × (now < 4102444800000)) }
+{
+    updated >= 946_684_800_000 && updated <= now && now < 4_102_444_800_000
+}
+
+#[total]
+pub fn expired(at: u64, now: u64) -> bool
+    requires bound { at ≤ 4102444800000 }
+    ensures exact { result ≡ specs.expired at now }
+    ensures strict { result ≡ true ↔ at + 172800000 < now }
+{
+    at + 172_800_000 < now
+}
+
+#[total]
+pub fn shown(filter: u32, kind: u32, old: bool) -> bool
+    requires known { kind ≤ 2 }
+    ensures exact { result ≡ specs.shown filter kind old }
+    ensures lapsed { (kind ≡ 2) × (old ≡ true) → result ≡ false }
+    ensures all { (filter ≡ 0) × (kind < 2) → result ≡ true }
+    ensures only { (0 < filter) × (filter < 4) × (result ≡ true) → filter ≡ kind + 1 }
+    ensures other { filter ≡ 4 → (result ≡ true ↔ kind < 2) }
+    ensures unknown { 4 < filter → result ≡ false }
+{
+    if kind == 2 { return (filter == 0 || filter == 3) && !old; }
+    if filter == 0 || filter == 4 { return true; }
+    filter != 3 && filter == kind + 1
+}
+
+#[total]
+pub fn keep(kind: u32, newer: u32, deeds: u32, old: bool) -> bool
+    ensures exact { result ≡ specs.keep kind newer deeds old }
+    ensures shown { (newer < 50) × ((kind < 2) ⊎ (old ≡ false)) → result ≡ true }
+    ensures heard { (kind ≡ 2) × (old ≡ false) × (deeds < 200) → result ≡ true }
+    ensures lapsed { (kind ≡ 2) × (old ≡ true) → result ≡ false }
+    ensures bound { result ≡ true → (newer < 50) ⊎ ((kind ≡ 2) × (deeds < 200)) }
+{
+    if kind == 2 { return !old && (newer < 50 || deeds < 200); }
+    newer < 50
+}
+
+#[total]
+pub fn unread(channel: u32, kind: u32, id: u32, mark: u32) -> bool
+    ensures exact { result ≡ specs.unread channel kind id mark }
+    ensures later { result ≡ true → mark < id }
+    ensures shelf { (channel ≡ 0) × (kind ≡ 2) → result ≡ false }
+{
+    if channel == 0 && kind == 2 { return false; }
+    mark < id
+}
+
+#[total]
+pub fn badge(count: u32) -> u32
+    ensures exact { result ≡ specs.badge count }
+    ensures capped { result ≤ 100 }
+{
+    if count > 100 { 100 } else { count }
+}
+
+#[total]
+pub fn notable(rarity: u32) -> bool
+    ensures exact { result ≡ specs.notable rarity }
+    ensures rare { result ≡ true ↔ ((3 ≤ rarity) × (rarity ≤ 5)) }
+{
+    rarity >= 3 && rarity <= 5
+}
+
+#[total]
+fn choose(loot: &[u32], best: u32, at: u32, index: u32) -> u32
+    requires room { index + length loot.now ≤ 4294967295 }
+    ensures exact { result ≡ specs.choose loot.now best at index }
+{
+    match loot {
+        [] => at,
+        [rarity, rest @ ..] => {
+            if notable(*rarity) {
+                if best < *rarity { choose(rest, *rarity, index, index + 1) }
+                else { choose(rest, best, at, index + 1) }
+            } else { choose(rest, best, at, index + 1) }
+        }
+    }
+}
+
+/// Which drop an activity names, counted from one. Zero for none. A drop
+/// without a name has rarity zero.
+#[total]
+pub fn pick(loot: &[u32]) -> u32
+    requires size { length loot.now ≤ 1000 }
+    ensures exact { result ≡ specs.pick loot.now }
+{
+    choose(loot, 0, 0, 1)
+}
+
+#[total]
+pub fn tell(actor: u32, last: u64, now: u64) -> bool
+    requires bound { last ≤ 4102444800000 }
+    ensures exact { result ≡ specs.tell actor last now }
+    ensures nobody { actor ≡ 0 → result ≡ true }
+    ensures strict { (0 < actor) × (0 < last) → (result ≡ true ↔ last + 60000 < now) }
+{
+    actor == 0 || free(last, 60_000, now)
+}
+
+#[total]
+pub fn present(online: bool, kind: u32, scope: u32, zone: u32) -> bool
+    ensures exact { result ≡ specs.present online kind scope zone }
+    ensures away { online ≡ false → result ≡ false }
+    ensures here { (kind ≡ 1) × (result ≡ true) → scope ≡ zone }
+{
+    online && (kind == 0 || (kind == 1 && scope == zone))
+}
+
+/// Who listens for the items of this craft.
+#[total]
+fn craftsman(craft: u32) -> u32
+    ensures exact { result ≡ specs.craftsman craft }
+{
+    match craft {
+        0 | 4 | 5 => 1,
+        2 | 3 | 6 | 7 => 2,
+        8 => 3,
+        1 => 4,
+        _ => 0,
+    }
+}
+
+/// Whether somebody of this role reacts to an event. `own` means that the
+/// listener did it.
+#[total]
+pub fn concerns(role: u32, event: u32, craft: u32, own: bool) -> bool
+    ensures exact { result ≡ specs.concerns role event craft own }
+    ensures silent { role ≡ 0 → result ≡ false }
+    ensures private { (event < 2) × (own ≡ false) → result ≡ false }
+    ensures common { (1 < event) × (result ≡ true) → (role ≡ 6) ⊎ (role ≡ 7) }
+{
+    match event {
+        0 => own && role == 5,
+        1 => own && role != 0 && role == craftsman(craft),
+        2 | 4 => role == 6,
+        3 => role == 7,
+        _ => false,
+    }
+}
+
+/// Zero to look at the next activity, one to mention this one, two to stop.
+#[total]
+fn mention(looked: u32, said: bool, concerned: bool) -> u32
+    ensures exact { result ≡ specs.mention looked said concerned }
+    ensures fresh { result ≡ 1 → (said ≡ false) × (concerned ≡ true) × (looked < 200) }
+    ensures patience { result ≡ 2 ↔ 200 ≤ looked }
+{
+    if looked >= 200 { return 2; }
+    if concerned && !said { 1 } else { 0 }
+}
+
+fn exists(kind: u32, scope: u32) -> bool {
+    if kind == ZONE { return scope >= 1 && scope <= ZONES; }
+    if kind == GUILD { return scope >= 1; }
+    (kind == WORLD || kind == CASINO) && scope == 0
+}
+
+#[derive(Drop)]
+struct Tally {
+    kind: u32,
+    channel: u32,
+    scope: u32,
+    count: u32,
+}
+
+// How many newer rows of this kind and channel, and how many newer
+// activities anywhere, the walk has passed.
+fn passed(seen: &mut Vec<Tally>, row: &Message) -> (u32, u32) {
+    let kind = row.kind();
+    let mut deeds = 0u32;
+    for t in seen.iter() {
+        if t.kind == ACTIVITY { deeds = deeds.saturating_add(t.count); }
+    }
+    for t in seen.iter_mut() {
+        if t.kind == kind && t.channel == row.channel && t.scope == row.scope {
+            let before = t.count;
+            t.count = before.saturating_add(1);
+            return (before, deeds);
+        }
+    }
+    seen.push(Tally { kind, channel:row.channel, scope:row.scope, count:1 });
+    (0, deeds)
+}
+
+// Drop what nobody can see any more. Report whether any row goes.
+fn retire(rows: &mut [Message], now: u64) -> bool {
+    let mut seen = Vec::new();
+    let mut retired = false;
+    let n = rows.len();
+    for i in 0..n {
+        let row = &mut rows[n - 1 - i];
+        let mut old = true;
+        if row.at < END { old = expired(row.at, now); }
+        let (newer, deeds) = passed(&mut seen, row);
+        if !keep(row.kind(), newer, deeds, old) {
+            row.id = 0;
+            retired = true;
+        }
+    }
+    retired
+}
+
+impl Message {
+    #[total]
+    pub fn kind(&self) -> u32
+        ensures known { result ≤ 2 }
+    {
+        match &self.body {
+            Body::Player(..) => 0,
+            Body::System(_) => 1,
+            Body::Activity(_) => 2,
+        }
+    }
+}
+
+impl Deed {
+    // Whether the facts belong together and into this channel. The host
+    // checks that the subject exists.
+    fn fits(&self, channel: u32) -> bool {
+        if self.event == BOSS {
+            if self.rarity != 0 || self.craft != 0 { return false; }
+            if channel == WORLD { return self.place >= 1 && self.place <= ZONES; }
+            return channel == ZONE && self.place == 0;
+        }
+        if channel != ZONE || self.place != 0 || self.actor == 0 { return false; }
+        if self.event == CRAFT { return notable(self.rarity) && craftsman(self.craft) != 0; }
+        if self.craft != 0 { return false; }
+        if self.event == LOOT { return notable(self.rarity); }
+        (self.event == DISCOVERY || self.event == ACHIEVEMENT) && self.rarity == 0
+    }
+
+    // When this member's last event of the kind was told. Nobody waits after
+    // a boss, so it has no such moment.
+    fn told(&self, member: &Member) -> u64 {
+        match member.told.get(self.event as usize) {
+            Some(at) => *at,
+            None => 0,
+        }
+    }
+}
+
+fn stamp(at: u64, created: u64, updated: u64) -> bool {
+    at == 0 || (at >= created && at <= updated)
+}
+
+impl Member {
+    fn new() -> Self {
+        Self { sent:0, last:0, said:[0; 4], told:[0; 4] }
+    }
+
+    fn valid(&self, created: u64, revision: u32, updated: u64) -> bool {
+        if self.sent > revision || self.last > revision || (self.last == 0) != (self.sent == 0) {
+            return false;
+        }
+        let mut spoken = false;
+        for &at in self.said.iter() {
+            if !stamp(at, created, updated) { return false; }
+            if at != 0 { spoken = true; }
+        }
+        if spoken != (self.sent != 0) { return false; }
+        for &at in self.told.iter() {
+            if !stamp(at, created, updated) { return false; }
+        }
+        true
+    }
+}
+
+impl Room {
+    pub fn new(players: u32, created: u64) -> Self {
+        let mut members = Vec::new();
+        for _ in 0..players.min(64) { members.push(Member::new()); }
+        Self { revision:0, updated:created, members, messages:Vec::new() }
+    }
+
+    fn member(&self, actor: u32) -> Option<Member> {
+        if actor == 0 { return None; }
+        self.members.get((actor - 1) as usize).copied()
+    }
+
+    pub fn get(&self, id: u32) -> Option<&Message> {
+        for row in self.messages.iter() {
+            if row.id == id { return Some(row); }
+        }
+        None
+    }
+
+    fn repeats(&self, actor: u32, last: u32, channel: u32, scope: u32, text: &str) -> bool {
+        if last == 0 { return false; }
+        match self.get(last) {
+            Some(row) => match &row.body {
+                Body::Player(sender, sent) => *sender == actor && row.channel == channel && row.scope == scope
+                    && sent.as_str() == text,
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    fn append(&mut self, channel: u32, scope: u32, at: u64, body: Body) -> Result<u32, &'static str> {
+        if !clock(self.updated, at) { return Err("CLOCK_RANGE"); }
+        let id = advance(self.revision);
+        if id == 0 { return Err("REVISION_LIMIT"); }
+        self.messages.push(Message { id, channel, scope, at, body });
+        self.settle(id, at);
+        Ok(id)
+    }
+
+    // Every change drops what nobody can see any more.
+    fn settle(&mut self, revision: u32, at: u64) {
+        if retire(self.messages.as_mut_slice(), at) {
+            self.messages.retain(|r| r.id != 0);
+        }
+        self.revision = revision;
+        self.updated = at;
+    }
+
+    /// A member's message. `zone` and `guild` are where the member is now,
+    /// `rev` what the form carried. Ok(false) means this form was already
+    /// stored and nothing changed.
+    pub fn send(
+        &mut self, actor: u32, rev: u32, channel: u32, scope: u32, zone: u32, guild: u32,
+        at: u64, text: String,
+    ) -> Result<bool, &'static str> {
+        if actor == 0 { return Err("NOT_FOUND"); }
+        let m = match self.member(actor) {
+            Some(m) => m,
+            None => return Err("NOT_FOUND"),
+        };
+        let same = self.repeats(actor, m.last, channel, scope, text.as_str());
+        let last = match m.said.get(channel as usize) {
+            Some(at) => *at,
+            None => 0,
+        };
+        if last >= END { return Err("INVALID_STATE"); }
+        let joined = access(channel, scope, zone, guild);
+        match verdict(form(rev, m.sent, same), joined, units(text.as_str()), free(last, limit(channel), at)) {
+            0 => (),
+            1 => return Ok(false),
+            2 => return Err("STALE_FORM"),
+            3 => return Err("NOT_IN_CHANNEL"),
+            4 => return Err("EMPTY_MESSAGE"),
+            5 => return Err("MESSAGE_TOO_LONG"),
+            _ => return Err("RATE_LIMITED"),
+        }
+        if !exists(channel, scope) || !clean(text.as_str()) { return Err("INVALID_STATE"); }
+        if m.sent == u32::MAX { return Err("REVISION_LIMIT"); }
+        let id = self.append(channel, scope, at, Body::Player(actor, text))?;
+        let mut next = Member { sent:m.sent + 1, last:id, said:m.said, told:m.told };
+        if let Some(said) = next.said.get_mut(channel as usize) { *said = at; }
+        if let Some(slot) = self.members.get_mut((actor - 1) as usize) { *slot = next; }
+        Ok(true)
+    }
+
+    /// A system message of another part of the game.
+    pub fn notice(&mut self, channel: u32, scope: u32, at: u64, text: String) -> Result<u32, &'static str> {
+        if !exists(channel, scope) || !clean(text.as_str()) { return Err("INVALID_STATE"); }
+        self.append(channel, scope, at, Body::System(text))
+    }
+
+    /// Ok(false) means that the actor's wait for this event still runs and
+    /// nothing changed.
+    pub fn activity(&mut self, deed: Deed, channel: u32, scope: u32, at: u64) -> Result<bool, &'static str> {
+        if !exists(channel, scope) || !deed.fits(channel) { return Err("INVALID_STATE"); }
+        let mut last = 0u64;
+        if deed.actor != 0 {
+            match self.member(deed.actor) {
+                Some(m) => last = deed.told(&m),
+                None => return Err("NOT_FOUND"),
+            }
+        }
+        if last >= END { return Err("INVALID_STATE"); }
+        if !tell(deed.actor, last, at) { return Ok(false); }
+        self.append(channel, scope, at, Body::Activity(deed))?;
+        if deed.actor != 0 {
+            if let Some(m) = self.members.get_mut((deed.actor - 1) as usize) {
+                if let Some(told) = m.told.get_mut(deed.event as usize) { *told = at; }
+            }
+        }
+        Ok(true)
+    }
+
+    /// The newest activity that somebody of this role mentions to `actor`
+    /// next, given what they `said` before.
+    pub fn react(&self, role: u32, actor: u32, said: &[u32], now: u64) -> Option<u32> {
+        let mut looked = 0u32;
+        let n = self.messages.len();
+        for i in 0..n {
+            if i >= self.messages.len() { break; }
+            let row = &self.messages[n - 1 - i];
+            let deed = match &row.body {
+                Body::Activity(deed) => deed,
+                _ => continue,
+            };
+            // Everything before an expired one has expired as well.
+            if row.at >= END || expired(row.at, now) { break; }
+            let mut known = false;
+            for &id in said { if id == row.id { known = true; } }
+            match mention(looked, known, concerns(role, deed.event, deed.craft, deed.actor == actor)) {
+                0 => looked = looked.saturating_add(1),
+                1 => return Some(row.id),
+                _ => break,
+            }
+        }
+        None
+    }
+
+    /// Nobody can read the channel of a guild that is gone.
+    pub fn dissolve(&mut self, guild: u32, at: u64) -> Result<(), &'static str> {
+        if guild == 0 { return Err("INVALID_STATE"); }
+        if !clock(self.updated, at) { return Err("CLOCK_RANGE"); }
+        let next = advance(self.revision);
+        if next == 0 { return Err("REVISION_LIMIT"); }
+        self.messages.retain(|r| r.channel != GUILD || r.scope != guild);
+        self.settle(next, at);
+        Ok(())
+    }
+
+    /// Up to fifty message numbers of one channel, oldest first.
+    pub fn history(&self, channel: u32, scope: u32, filter: u32, now: u64) -> Vec<u32> {
+        let mut newest = Vec::new();
+        let n = self.messages.len();
+        for i in 0..n {
+            if newest.len() >= HISTORY as usize { break; }
+            if i >= self.messages.len() { break; }
+            let row = &self.messages[n - 1 - i];
+            if row.channel != channel || row.scope != scope || row.at >= END { continue; }
+            if shown(filter, row.kind(), expired(row.at, now)) { newest.push(row.id); }
+        }
+        let mut ids = Vec::new();
+        let count = newest.len();
+        for i in 0..count {
+            if let Some(id) = newest.get(count - 1 - i) { ids.push(*id); }
+        }
+        ids
+    }
+
+    /// The newest activity of the world, below its stream.
+    pub fn shelf(&self, now: u64) -> Vec<u32> {
+        let all = self.history(WORLD, 0, 3, now);
+        let skip = all.len().saturating_sub(SHELF);
+        let mut ids = Vec::new();
+        for i in skip..all.len() {
+            if let Some(id) = all.get(i) { ids.push(*id); }
+        }
+        ids
+    }
+
+    /// Messages of one channel after the member's mark, at most 100.
+    pub fn unread(&self, channel: u32, scope: u32, mark: u32, now: u64) -> u32 {
+        let mut count = 0u32;
+        for row in self.messages.iter() {
+            if row.channel != channel || row.scope != scope || row.at >= END { continue; }
+            if unread(channel, row.kind(), row.id, mark) && shown(0, row.kind(), expired(row.at, now)) {
+                count = count.saturating_add(1);
+            }
+        }
+        badge(count)
+    }
+
+    // What a message says fits its channel and its member's record.
+    fn vouches(&self, row: &Message) -> bool {
+        match &row.body {
+            Body::System(text) => clean(text.as_str()),
+            Body::Player(sender, text) => match self.member(*sender) {
+                Some(m) => match m.said.get(row.channel as usize) {
+                    Some(at) => clean(text.as_str()) && row.id <= m.last && row.at <= *at,
+                    None => false,
+                },
+                None => false,
+            },
+            Body::Activity(deed) => {
+                if !deed.fits(row.channel) { return false; }
+                match self.member(deed.actor) {
+                    Some(m) => deed.event == BOSS || row.at <= deed.told(&m),
+                    None => deed.actor == 0,
+                }
+            }
+        }
+    }
+
+    // Each member's last message is their own, if it is still kept.
+    fn owned(&self) -> bool {
+        let mut actor = 0u32;
+        for m in self.members.iter() {
+            actor = actor.saturating_add(1);
+            if let Some(row) = self.get(m.last) {
+                match &row.body {
+                    Body::Player(sender, _) => if *sender != actor { return false; },
+                    _ => return false,
+                }
+            }
+        }
+        true
+    }
+
+    pub fn valid(&self, players: u32, created: u64, now: u64) -> bool {
+        if players < 2 || players > 64 || self.members.len() != players as usize
+            || self.messages.len() > CAPACITY {
+            return false;
+        }
+        if !clock(created, self.updated) || !clock(self.updated, now) { return false; }
+        let mut total = 0u64;
+        for m in self.members.iter() {
+            if !m.valid(created, self.revision, self.updated) { return false; }
+            total = total.saturating_add(m.sent as u64);
+        }
+        if total > self.revision as u64 { return false; }
+        if self.revision == 0 {
+            for m in self.members.iter() {
+                for &at in m.told.iter() {
+                    if at != 0 { return false; }
+                }
+            }
+            return self.messages.len() == 0 && self.updated == created;
+        }
+
+        let mut last = 0u32;
+        let mut latest = created;
+        for row in self.messages.iter() {
+            if row.id <= last || row.id > self.revision || row.at < latest || row.at > self.updated {
+                return false;
+            }
+            last = row.id;
+            latest = row.at;
+            if !exists(row.channel, row.scope) || row.at >= END || !self.vouches(row) { return false; }
+            if row.kind() == ACTIVITY && expired(row.at, self.updated) { return false; }
+        }
+        if (last == self.revision && latest != self.updated) || !self.owned() { return false; }
+
+        let mut seen = Vec::new();
+        let n = self.messages.len();
+        for i in 0..n {
+            if i >= self.messages.len() { return false; }
+            let row = &self.messages[n - 1 - i];
+            let (newer, deeds) = passed(&mut seen, row);
+            if !keep(row.kind(), newer, deeds, false) { return false; }
+        }
+        true
+    }
+}
+
+/// How many signed-in members a channel's tab shows. `zones` is where each
+/// member is.
+pub fn crowd(online: &[bool], zones: &[u32], kind: u32, scope: u32) -> u32 {
+    let mut count = 0u32;
+    for i in 0..online.len() {
+        if let (Some(here), Some(zone)) = (online.get(i), zones.get(i)) {
+            if present(*here, kind, scope, *zone) { count = count.saturating_add(1); }
+        }
+    }
+    count
+}
+
+// What a townsperson says to a player who stands there. The host keeps the
+// time: `stay` is how long the visit lasts, `said` how long ago the person
+// greeted or last answered.
+
+pub const GREETING: u32 = 0;
+pub const IDLE: u32 = 1;
+/// The two answers to something the player did.
+pub const BUY: u32 = 2;
+pub const SELL: u32 = 3;
+pub const FAREWELL: u32 = 4;
+
+/// Whether a player who last looked at `seen` is still there.
+#[total]
+pub fn stays(seen: u64, now: u64) -> bool
+    ensures exact { result ≡ specs.stays seen now }
+    ensures back { now < seen → result ≡ false }
+{
+    seen <= now && now - seen < 120_000
+}
+
+/// A return can use the previous answer, including an empty one.
+#[total]
+pub fn cached(asked: u64, now: u64) -> bool
+    ensures exact { result ≡ specs.cached asked now }
+{
+    asked <= now && now - asked < 10_000
+}
+
+/// Did the farewell timer run just before the answer gave way to idle talk?
+#[total]
+pub fn displaced(previous: u64, stay: u64, said: u64) -> bool
+    ensures exact { result ≡ specs.displaced previous stay said }
+{
+    previous < 60_000 && stay >= 60_000 && stay - 50_000 == said
+}
+
+/// The occasion now. `first` is the greeting or the answer from `said` ago.
+#[total]
+pub fn occasion(stay: u64, said: u64, first: u32) -> u32
+    ensures exact { result ≡ specs.occasion stay said first }
+    ensures fresh { (stay < 60000) × (said < 10000) → result ≡ first }
+    ensures calm { (stay < 60000) × (10000 ≤ said) → result ≡ 1 }
+{
+    let latest = if said < 10_000 { said } else { said - 10_000 };
+    if stay >= 60_000 && stay - 60_000 < latest { return 4; }
+    if said < 10_000 { first } else { 1 }
+}
+
+/// How long the line of this occasion has stood there. Idle talk changes
+/// every 20 seconds.
+#[total]
+pub fn age(occasion: u32, stay: u64, said: u64) -> u64
+    ensures exact { result ≡ specs.age occasion stay said }
+    ensures turn { occasion ≡ 1 → result < 20000 }
+{
+    match occasion {
+        1 => said.saturating_sub(10_000) % 20_000,
+        4 => stay.saturating_sub(60_000),
+        _ => said,
+    }
+}
+
+#[total]
+fn size(heard: &[bool]) -> u32
+    requires bound { length heard.now ≤ 1000 }
+    ensures exact { result ≡ length heard.now }
+{
+    match heard {
+        [] => 0,
+        [_, rest @ ..] => size(rest) + 1,
+    }
+}
+
+/// How many lines the player has not heard.
+#[total]
+fn left(heard: &[bool]) -> u32
+    requires bound { length heard.now ≤ 1000 }
+    ensures exact { result ≡ specs.left heard.now }
+    ensures most { result ≤ length heard.now }
+{
+    match heard {
+        [] => 0,
+        [known, rest @ ..] => if *known { left(rest) } else { left(rest) + 1 },
+    }
+}
+
+#[total]
+fn nth(heard: &[bool], lot: u32, index: u32) -> u32
+    requires room { index + length heard.now ≤ 4294967295 }
+    ensures exact { result ≡ specs.nth heard.now lot index }
+{
+    match heard {
+        [] => index,
+        [known, rest @ ..] => {
+            if *known { nth(rest, lot, index + 1) }
+            else if lot == 0 { index }
+            else { nth(rest, lot - 1, index + 1) }
+        }
+    }
+}
+
+/// The next line by any number: one that was not heard, or any if all were.
+/// No list is longer than 1,000.
+#[total]
+pub fn draw(heard: &[bool], lot: u32) -> u32
+    ensures exact { result ≡ specs.draw heard.now lot }
+{
+    if heard.len() > 1000 { return 0; }
+    let left = left(heard);
+    if left > 0 { return nth(heard, lot % left, 0); }
+    let all = size(heard);
+    if all == 0 { 0 } else { lot % all }
+}

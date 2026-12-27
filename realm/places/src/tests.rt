@@ -16,7 +16,7 @@ fn reject_invalid_requests_and_empty_pools() {
     for tier in [0, 5, u32::MAX] {
         assert_eq!(discover(2, tier, 0), Err("INVALID_TIER"));
     }
-    assert!(matches!(family(&[], 9, 0, 0), Err("NO_FAMILY")));
+    assert!(matches!(family(0, &[], 9, 0, 0), Err("NO_FAMILY")));
     assert_eq!(member(&[], 1, 0, 0), Err("NO_MEMBER"));
 }
 

@@ -15,7 +15,7 @@ from realm.results.offline import Recorded
 
 
 class Seasons(Recorded, unittest.TestCase):
-    check, added = check, len(check.LIBRARY) + 15
+    check, added = check, len(check.LIBRARY) + 16
     needed = ("realm/app/src/shared_files.rt", "realm/app/src/party.rt", "realm/app/src/pvp_ledger.rt", "realm/app/src/rankings.rt",
               "realm/app/src/account_store.rt", "realm/save/src/lib.rt", "realm/badges/src/lib.rt", "realm/standings/src/lib.rt")
 

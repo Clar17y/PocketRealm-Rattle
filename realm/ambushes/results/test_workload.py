@@ -32,7 +32,9 @@ def body(name, preview):
         return (html + f'<a href="{base}/journey">Log</a><a href="{base}/templates/1">Patrol</a>'
                 f'<form method="post" action="{base}/play/explore">'
                 f'<input type="hidden" name="player" value="{name}"><input type="hidden" name="rev" value="42">'
+                '<input type="hidden" name="terms" value="0-0-0">'
                 '<select name="tier"><option value="1">Tier 1</option><option value="4" selected>Tier 4</option>'
+                '</select><select name="focus"><option value="0" selected>None</option><option value="2">Track Rats</option>'
                 '</select><input type="number" name="turns" min="100" max="2500" value="100" required></form>').encode()
     html += ('<h2>Tier 1 · 100 turns spent of 100 offered</h2><p>Health 60 → 90 HP</p>'
              '<div>+7 Ranged XP · +1 Magic XP · +1 character XP</div>')
@@ -143,7 +145,7 @@ class Workload(unittest.TestCase):
             return 200, body(name, False) + (b"!" if fault == "restart" else b"")
 
         def fields(name):
-            return [("player", name), ("rev", "42"), ("tier", "1"), ("turns", "100")]
+            return [("player", name), ("rev", "42"), ("terms", "0-0-0"), ("tier", "1"), ("focus", "0"), ("turns", "100")]
 
         def submit(port, path, form):
             nonlocal clock, calls
@@ -204,6 +206,7 @@ class Workload(unittest.TestCase):
                   **dict.fromkeys(MODES, "positive request"),
                   (0, "/templates/1", "/templates/2"): "served link", (0, 'value="42"', 'value="41"'): "play/explore",
                   (0, 'name="tier"', 'disabled name="tier"'): "enabled", (0, 'value="1"', 'value="2"'): "tier offered",
+                  (0, '0" selected>None</option><option value="2"', '0">None</option><option value="2" selected'): "nothing to look for",
                   (0, 'min="100"', 'min="101"'): "turn offer", (1, "63,900", "64,000"): "turn bank",
                   (1, "<b>114 ", "<b>115 "): "player pools", (2, "<b>38 ", "<b>50 "): "player pools",
                   (1, "100 turns spent", "99 turns spent"): "trip charge", (1, "90 HP", "89 HP"): "health",

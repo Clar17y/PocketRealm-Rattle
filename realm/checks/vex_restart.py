@@ -26,6 +26,7 @@ from time import monotonic, sleep
 
 from artisan_restart import PIN, ledger
 from compare import ROOT, canonical, check, request
+from controlled import controlled
 import arrival_restart as named
 from boss_restart import clock, root
 from boss_saves import EXPLORED, LAST_LEG, MINUTE, TROPHIES, WALKS, threshold
@@ -384,7 +385,7 @@ class Table:
         reasons = re.findall(r'<p class="wear-alert">(.*?)</p>', body)
         crowded = full and n == 0 and not o["reason"]
         require(reasons == ([o["reason"]] if o["reason"] else []) or crowded and "Your backpack is full" in reasons[0], "reason")
-        require(("disabled>Trade</button>" in body) == bool(o["reason"]), "button")
+        require(("disabled>Review trade</button>" in body) == bool(o["reason"]), "button")
         shown = re.findall(r'<option value="(\d+)"( disabled)?>(.*?)</option>', body)
         listed = {t["id"]: t["done"] for t in o["targets"]}
         require({int(number): bool(done) for number, done, _ in shown} == listed, "targets")
@@ -393,7 +394,7 @@ class Table:
             require(f"{p.current/100:.2f}/{p.maximum} durability" in label and ("Equipped" in label) == p.worn
                     and ("already applied" in label) == bool(done), "target label")
         controls = re.findall(r'name="(\w+)"', body)
-        require(controls == ["csrf", "player", "rev", "offer", "item"], "fields of the form")
+        require(controls == ["csrf", "player", "rev", "terms", "offer", "item"], "fields of the form")
 
 
 def crafted(source, number, recipe, skill, rarity=1):
@@ -671,7 +672,7 @@ def home(t, robes, spare, shield, worn):
     m = t.members[0]
     t.errand(0, "/play/travel", ("PR5", "PR9", "PR12"), destination=0)
     shelf = t.read(0, "/equipment")
-    require(STONE[4] in shelf and STONE[5] in shelf and "Soulbound · Cannot be sold." in shelf, "Vex's work on the equipment page")
+    require(STONE[4] in shelf and STONE[5] in shelf and "Soulbound · Cannot be sold or salvaged." in shelf, "Vex's work on the equipment page")
     for piece in worn:
         require(piece.current < 100*piece.maximum, "wear")
         fixed = t.source.ask("repair", piece=vars(piece), seed=m.base[WORDS["seed"]])
@@ -752,16 +753,21 @@ def killed(app, source, report):
     trader.project()
     after, aim = t.files(), Aim(Random(1))
     form["rev"] = trader.rev - 1
-    while aim.missing():
+
+    def trial(binary, hand=None):
         with root(before) as t.save, clock(NOW):
-            with party.server(app, t.save, ("party",), t.names) as live:
+            with party.server((binary, app[1]), t.save, ("party",), t.names) as live:
                 client = live.login(trader.name, form["rev"])
-                with dying(live.proc, aim.delay()):
+                with hand.replacing(live.proc, 0) if hand else dying(live.proc, aim.delay()):
                     reply = attempt(client, form, path=TRADE)
             unfinished = list(t.save.parent.glob(".realm.save.tmp.*"))
-            done = t.path(0).read_bytes() == trader.encode()
+            raw = t.path(0).read_bytes()
+            done = raw == trader.encode()
+            require(done or raw == before[t.path(0).name], "old character or finished trade")
             require(done or not reply, "an answer is a promise")
             require(len(unfinished) <= (not done), "at most one new file beside the old one")
+            if hand:
+                require(unfinished and unfinished[0].read_bytes() == trader.encode(), "trade ready to replace the save")
             aim.saw("after" if done else "between" if unfinished else "before")
             # The same form pays now, unless it has paid already.
             with party.server(app, t.save, ("party",), t.names) as live:
@@ -769,6 +775,15 @@ def killed(app, source, report):
                 expect(client.request(TRADE, client.fields(**form)), *((409, "STALE_FORM") if done else (200,)))
             # This start has also removed the unfinished file.
             verify(t.save, after)
+
+    # Race real requests on both sides. A fast rename can evade every timer in the middle.
+    with controlled(app[0]) as (command, hand):
+        hand.clock(NOW)
+        while aim.missing():
+            if aim.seen["before"] and aim.seen["after"]:
+                trial(command, hand)
+            else:
+                trial(app[0])
     report["kills"] = aim.hits
     return after
 
@@ -885,7 +900,7 @@ def alone(app, source, report):
     with root(files) as save, guard(save):
         with resume(*app, save, NOW) as port:
             html = named.scoped(request(port, f"/c/{name}/vex"), name, 1).html
-            require(html.count("Not enough gold") == html.count("disabled>Trade</button>") == 6, "six offers out of reach")
+            require(html.count("Not enough gold") == html.count("disabled>Review trade</button>") == 6, "six offers out of reach")
             status, body = request(port, f"/c/{name}{TRADE}", dict(player=name, rev=1, offer=0, item=0))
             require(status == 400 and b"INSUFFICIENT_GOLD" in body, "no trade")
             status, body = request(port, f"/c/{name}/bestiary/bosses")

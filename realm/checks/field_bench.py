@@ -51,7 +51,7 @@ def schedule():
         if state["seed"] / 2**32 < 0.03:
             state["stock"][node + 3] += 1
             loot += f" · 1 × {bonus}"
-        gather = step("gather", "gather", f"Gathered {loot} · +5 {skill} XP · +1 character XP"
+        gather = step("gather", "gather", f"Gathered {loot} · {state['nodes'][node]['remaining']} left at this spot · +5 {skill} XP · +1 character XP"
                       f" · Spent 30 turns · {state['turns']:,} remaining", node=node, turns=30)
 
         state.update(zone=0, previous=1)

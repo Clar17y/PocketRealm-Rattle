@@ -3,7 +3,7 @@ import { lockInExpedition, stateFixtures } from '../fixtures.mjs'
 export default async function ({ db, users, call, race, now, missing }) {
   const { a, b, c, d } = users
 
-  const { setLevel, setTurns } = stateFixtures(db)
+  const { setLevel, setTurns, setRecovering } = stateFixtures(db)
 
   // 1. Not-in-town refusals while players start in Forest Edge
   await call('scout-not-in-town', 'a', 'POST /pvp/scout', { targetId: b.id })
@@ -34,6 +34,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   await call('ladder-a-initial', 'a', 'GET /pvp/ladder')
 
   // 3. Activity lockout (active encounter site)
+  // Synthetic town site without mobs isolates the activity lock.
   const mobFamily = await db.mobFamily.findFirst()
   if (!mobFamily) throw Error('expected at least one mobFamily in seed database')
   const site = await db.encounterSite.create({
@@ -64,22 +65,20 @@ export default async function ({ db, users, call, race, now, missing }) {
   await db.guild.delete({ where: { id: guild.id } })
 
   // 4. HP & recovery refusals
-  await db.player.update({
-    where: { id: a.id },
-    data: { isRecovering: true, recoveryCost: 10, currentHp: 0, lastHpRegenAt: now },
-  })
+  await setRecovering(a, true)
   await call('scout-recovering', 'a', 'POST /pvp/scout', { targetId: b.id })
   await call('challenge-recovering', 'a', 'POST /pvp/challenge', { targetId: b.id })
 
   await db.player.update({
     where: { id: a.id },
-    data: { isRecovering: false, recoveryCost: 0, currentHp: 0, lastHpRegenAt: now },
+    // Synthetic zero HP outside recovery tests the separate challenge guard.
+    data: { isRecovering: false, recoveryCost: null, currentHp: 0, lastHpRegenAt: now },
   })
   await call('challenge-no-hp', 'a', 'POST /pvp/challenge', { targetId: b.id })
 
   await db.player.update({
     where: { id: a.id },
-    data: { currentHp: 200, lastHpRegenAt: now },
+    data: { currentHp: 100, lastHpRegenAt: now },
   })
 
   // 5. Target / level / bracket / turn refusals
@@ -145,7 +144,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   }
 
   // 8. Concurrent challenges from a and b on overlapping target c
-  await db.player.updateMany({ where: { id: { in: [a.id, b.id] } }, data: { currentHp: 1, isRecovering: false } })
+  await db.player.updateMany({ where: { id: { in: [a.id, b.id] } }, data: { currentHp: 1, isRecovering: false, recoveryCost: null } })
   await race('race-challenge-c', [
     ['a', 'POST /pvp/challenge', { targetId: c.id }],
     ['b', 'POST /pvp/challenge', { targetId: c.id }],

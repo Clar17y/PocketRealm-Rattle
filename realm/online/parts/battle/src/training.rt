@@ -54,7 +54,7 @@ impl Battle {
         let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
         if hp.current == 0 { return Ok(self.error(400, "NO_HP", "Cannot fight with 0 HP. Rest to recover health.")); }
         let prep = fighters::practice(tx, player)?;
-        let result = load::play(tx, player, &username, hp, &prep, opponent, &name, sites::prefix(prefix), 0,
+        let result = load::play(tx, player, &username, hp, &prep, opponent, &name, sites::prefix(prefix), 0, 0,
             &onlinegrowth::CombatBuffs::default())?;
         let until = i64::try_from(tx.now.saturating_add(60_000)).map_err(|_| Fault::BadRow)?;
         tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ($1::text,$2::bigint)

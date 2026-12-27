@@ -1,0 +1,39 @@
+//! One pinned message for each channel. It is forgotten with the program.
+
+use crate::{clean, exists};
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Pin {
+    pub channel: u32,
+    pub scope: u32,
+    pub text: String,
+    /// The administrator's name.
+    pub by: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Pins(Vec<Pin>);
+
+impl Pins {
+    pub fn new() -> Self { Self(Vec::new()) }
+
+    pub fn get(&self, channel: u32, scope: u32) -> Option<&Pin> {
+        for pin in self.0.iter() {
+            if pin.channel == channel && pin.scope == scope { return Some(pin); }
+        }
+        None
+    }
+
+    /// Takes the place of the channel's earlier pin.
+    pub fn set(&mut self, channel: u32, scope: u32, text: String, by: String) -> Result<(), &'static str> {
+        if !exists(channel, scope) { return Err("NOT_FOUND"); }
+        if !clean(text.as_str()) || !clean(by.as_str()) { return Err("INVALID_STATE"); }
+        self.clear(channel, scope);
+        self.0.push(Pin { channel, scope, text, by });
+        Ok(())
+    }
+
+    pub fn clear(&mut self, channel: u32, scope: u32) {
+        self.0.retain(|p| p.channel != channel || p.scope != scope);
+    }
+}

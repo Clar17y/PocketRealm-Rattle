@@ -3,7 +3,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
 import { delta, load, save } from './storage.mjs'
-import { http, original, password, request, serve } from './session.mjs'
+import { http, now, original, password, request, serve } from './session.mjs'
 
 // Two migrations install seven templates and five recipes on an empty cluster.
 // Compare every field, binding only the SQL-generated UUIDs via backpack names.
@@ -117,6 +117,7 @@ export async function prepare(store, suite) {
   return users
 }
 
+// Limit tests use placeholder credentials and omit normal registration rows.
 export async function createSyntheticAccounts(db, prefix, count) {
   const accounts = []
   for (let i = 0; i < count; i++) {
@@ -132,6 +133,12 @@ export async function cleanupSyntheticAccounts(db, accounts) {
   if (accounts.length) await db.account.deleteMany({ where: { id: { in: accounts.map(a => a.id) } } })
 }
 
+// hpCalculator: 100 + 5 per vitality (zero here) + 4 from the starter buckler.
+// The original charges one turn per maximum HP after a knockout.
+export const starterMaxHp = 104
+export const starterMaxStamina = 139
+export const starterMaxMana = 110
+
 export function stateFixtures(db) {
   const player = ({ id }, data) => db.player.update({ where: { id }, data })
   const guild = (id, data) => db.guild.update({ where: { id }, data })
@@ -140,10 +147,14 @@ export function stateFixtures(db) {
       db.turnBank.update({ where: { playerId: id }, data: { currentTurns, ...extra } }),
     setLevel: (user, characterLevel) => player(user, { characterLevel, characterXp: levelXp(characterLevel) }),
     setZone: (user, currentZoneId) => player(user, { currentZoneId }),
-    setRecovering: (user, isRecovering) => player(user, { isRecovering }),
+    setRecovering: (user, isRecovering) => player(user, {
+      isRecovering, lastHpRegenAt: now, currentHp: isRecovering ? 0 : 100,
+      recoveryCost: isRecovering ? starterMaxHp : null,
+    }),
     setGold: (user, gold) => player(user, { gold }),
     setGuildTreasury: (id, treasuryTurns) => guild(id, { treasuryTurns }),
-    setGuildLevel: (id, level) => guild(id, { level }),
+    // addGuildXp subtracts each level's cost. Zero is valid at every new level.
+    setGuildLevel: (id, level) => guild(id, { level, xp: 0n }),
   }
 }
 
@@ -185,16 +196,22 @@ export async function tierOneRooms(db) {
   return { tier: 1, themeId: theme.id, currentRoom: 0, totalRooms: roomDefinitions.length, roomDefinitions }
 }
 
+// Same pools as a tier-one signup with the starting kit and level-20 skills.
+export function expeditionMember(playerId) {
+  return {
+    playerId, currentHp: starterMaxHp, maxHp: starterMaxHp,
+    currentStamina: starterMaxStamina, maxStamina: starterMaxStamina,
+    currentMana: starterMaxMana, maxMana: starterMaxMana,
+  }
+}
+
 export async function lockInExpedition(db, playerId, name, tag) {
   const guild = await db.guild.create({ data: {
     name, tag, leaderId: playerId, members: { create: { playerId, role: 'leader' } },
   } })
   await db.guildExpedition.create({ data: {
     guildId: guild.id, launchedBy: playerId, status: 'in_progress', ...await tierOneRooms(db),
-    members: { create: {
-      playerId, currentHp: 100, currentStamina: 100, currentMana: 50,
-      maxHp: 100, maxStamina: 100, maxMana: 50,
-    } },
+    members: { create: expeditionMember(playerId) },
   } })
   return guild
 }

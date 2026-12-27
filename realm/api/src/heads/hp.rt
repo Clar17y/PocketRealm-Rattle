@@ -2,14 +2,6 @@ use super::Checked;
 use crate::{Call, Input};
 use crate::check::Fields;
 
-pub fn get_hp(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn post_recover(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
 pub fn post_hp_rest(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let turns = body.at("turns").whole().positive().get();

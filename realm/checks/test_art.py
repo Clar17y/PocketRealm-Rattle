@@ -95,6 +95,11 @@ class ArtTests(unittest.TestCase):
             self.assertNotIn(key, assets.IMAGES)
         self.assertEqual(ART.count('if matches!(key, "arena" | "guild") { return true; }'), 1)
 
+    def test_inventory_and_trade_scenes(self):
+        for name in ("inventory", "equipment", "forge", "alchemy", "refining", "tanning", "weaving",
+                     "weaponsmithing", "armorsmithing", "leatherworking", "tailoring", "jewelcrafting"):
+            self.assertEqual(assets.ALL_IMAGES[f"screen_{name}"], f"screens/screen_{name}")
+
     def test_casino_picture(self):
         self.assertEqual(assets.ALL_IMAGES["casino"], "screens/screen_casino")
         self.assertEqual(ART.count('if matches!(key, "casino") { return true; }'), 1)

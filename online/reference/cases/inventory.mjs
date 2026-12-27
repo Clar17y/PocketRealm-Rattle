@@ -1,4 +1,4 @@
-import { itemFixtures } from '../fixtures.mjs'
+import { itemFixtures, starterMaxHp, stateFixtures } from '../fixtures.mjs'
 
 export default async function ({ db, users, call, refuse, missing, now }) {
   let acquired = now.getTime() - 60000
@@ -62,13 +62,14 @@ export default async function ({ db, users, call, refuse, missing, now }) {
   await refuse(400, 'INSUFFICIENT_LEVEL', 'equip-weapon-level', 'a', 'POST /equipment/equip', { itemId: highWepA.id, slot: 'main_hand' });
   await refuse(400, 'INSUFFICIENT_LEVEL', 'equip-armor-level', 'a', 'POST /equipment/equip', { itemId: highRingA.id, slot: 'ring' });
 
+  const { setRecovering } = stateFixtures(db)
   const cSword = await giveItem(c.id, swordTpl.id, { currentDurability: 40, maxDurability: 100 });
   const cHeal = await giveItem(c.id, healPotTpl.id, { quantity: 1 });
-  await db.player.update({ where: { id: c.id }, data: { isRecovering: true } });
+  await setRecovering(c, true);
   await refuse(400, 'IS_RECOVERING', 'equip-recovering', 'c', 'POST /equipment/equip', { itemId: cSword.id, slot: 'main_hand' });
   await refuse(400, 'IS_RECOVERING', 'unequip-recovering', 'c', 'POST /equipment/unequip', { slot: 'main_hand' });
   await refuse(400, 'IS_RECOVERING', 'use-recovering', 'c', 'POST /inventory/use', { itemId: cHeal.id });
-  await db.player.update({ where: { id: c.id }, data: { isRecovering: false } });
+  await setRecovering(c, false);
 
   await call('equip-sword', 'a', 'POST /equipment/equip', { itemId: swordA.id, slot: 'main_hand' });
   await call('equip-swap', 'a', 'POST /equipment/equip', { itemId: swordA2.id, slot: 'main_hand' });
@@ -81,7 +82,7 @@ export default async function ({ db, users, call, refuse, missing, now }) {
   await refuse(404, 'NOT_FOUND', 'use-other-owner', 'a', 'POST /inventory/use', { itemId: otherItemB.id });
   await refuse(400, 'INVALID_ITEM_TYPE', 'use-non-consumable', 'a', 'POST /inventory/use', { itemId: swordA.id });
   await refuse(400, 'COMBAT_ONLY', 'use-combat-only', 'a', 'POST /inventory/use', { itemId: stamPotA.id });
-  await db.player.update({ where: { id: a.id }, data: { currentHp: 1000 } });
+  await db.player.update({ where: { id: a.id }, data: { currentHp: starterMaxHp } });
   await refuse(400, 'FULL_HP', 'use-full-hp', 'a', 'POST /inventory/use', { itemId: healStackA.id });
 
   await db.player.update({ where: { id: a.id }, data: { currentHp: 50 } });
