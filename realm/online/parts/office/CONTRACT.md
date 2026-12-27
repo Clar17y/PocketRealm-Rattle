@@ -5,9 +5,8 @@ the database role check, the season guard and field validation. These actions us
 the transaction clock and the request's random stream. Administrative changes include an audit entry.
 Character creation, switching and the account archive page belong to entry.
 
-Install the private tables in `trial/receipts.sql` before startup. In the disposable comparison
-database with the reference clock, office supplies missing board and phase tables for older
-comparison hosts. No public table depends on this setup.
+Startup installs the private board and phase tables from the same schema as the trial.
+No public table depends on this setup.
 
 ## The wheel
 
@@ -35,7 +34,7 @@ original public shapes.
 `due_roulette(seed)` is a periodic worker action. The host must supply the seed, submit it once
 per second and dispatch the returned live events after commit. The clock and a page can both
 observe an expired round, but only one can pay. The trial runs the periodic worker directly.
-Production scheduling and the latency callback belong to the app.
+The app starts the production clock, records request latencies and sweeps samples older than 30 days.
 
 ## Seasons
 

@@ -202,7 +202,7 @@ impl Act for Rounds {
             Action::AdminSchedulerStatus | Action::Shop(None) | Action::Cooldowns | Action::History(..) | Action::BossHistory(..)
             | Action::BossRound(..) | Action::HistoryRefused(_) => Mode::Snapshot,
             Action::Events | Action::BossActive | Action::BossDetail(_) | Action::RaidPage(_)
-            | Action::BossClock | Action::RaidClock => Mode::View,
+            | Action::BossClock | Action::RaidClock | Action::SpawnClock => Mode::View,
             _ => Mode::Write,
         }
     }
