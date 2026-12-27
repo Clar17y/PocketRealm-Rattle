@@ -1,4 +1,14 @@
 {
+  "bootstrap": {
+    "projections": {
+      "game-bootstrap": 15,
+      "premium-status-after": 1,
+      "premium-status-before": 1
+    },
+    "tables": 87,
+    "visible": 200,
+    "zones": 9
+  },
   "capacity": 64,
   "changed": 78,
   "client": {
@@ -572,6 +582,7 @@
       "steps": 26
     }
   },
-  "template": "0a7800b36e2f19b32b8935807ad14c1ee5cb0e382c3128307e13b1a306beba0f",
+  "template": "65978e1294233ff0ac2946fc8ee99b89ec6f7bb8fa807bdb18b601e2c87ac54c",
+  "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000
 }
