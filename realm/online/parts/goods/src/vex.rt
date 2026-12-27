@@ -258,7 +258,7 @@ fn item_has_augment(tx: &mut Tx<'_>, item_id: &str, augment: &str) -> Work<bool>
     Ok(rows.get(0).is_some())
 }
 
-fn total_owned_by_template(tx: &mut Tx<'_>, player: &str, template_id: &str) -> Work<i64> {
+pub(super) fn total_owned_by_template(tx: &mut Tx<'_>, player: &str, template_id: &str) -> Work<i64> {
     let rows = tx.ask(
         "SELECT COALESCE(SUM(quantity), 0)::bigint FROM public.items WHERE owner_id=$1::text AND template_id=$2::text",
         &[&player, &template_id],

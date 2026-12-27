@@ -3,6 +3,8 @@
 //! Bag, gear, stash, selling, repair, pending loot, Vex and crafting.
 
 mod inventory;
+mod make;
+mod roll;
 mod stash;
 mod trade;
 mod vex;
@@ -57,12 +59,15 @@ enum Action {
     RepairEquipped,
     VexList,
     VexPurchase { exchange_key: String, target_item_id: Option<String> },
+    Craft(String, u32),
+    Grant(String, String, u32),
     CraftingRecipes,
     AdminTemplates { search: Option<String>, kind: Option<String> },
 }
 
 struct Goods {
     player: String,
+    username: String,
     request: String,
     seed: u32,
     action: Action,
@@ -70,6 +75,18 @@ struct Goods {
 
 fn opt_qty(q: Option<f64>) -> Option<i32> {
     q.map(|n| n as i32)
+}
+
+pub fn handles(route: &Route) -> bool {
+    matches!(route.path,
+        "/api/v1/inventory" | "/api/v1/player/equipment" | "/api/v1/equipment/init" |
+        "/api/v1/equipment/equip" | "/api/v1/equipment/unequip" | "/api/v1/inventory/:id" |
+        "/api/v1/inventory/use" | "/api/v1/inventory/loot/:sessionId" | "/api/v1/inventory/loot/claim" |
+        "/api/v1/inventory/stash" | "/api/v1/inventory/stash/deposit" | "/api/v1/inventory/stash/deposit/batch" |
+        "/api/v1/inventory/stash/withdraw" | "/api/v1/inventory/stash/withdraw/batch" | "/api/v1/inventory/sell" |
+        "/api/v1/inventory/sell/bulk" | "/api/v1/inventory/repair" | "/api/v1/inventory/repair-equipped" |
+        "/api/v1/vex/exchanges" | "/api/v1/vex/exchanges/:exchangeKey/purchase" | "/api/v1/crafting/craft" |
+        "/api/v1/admin/items/grant" | "/api/v1/crafting/recipes" | "/api/v1/admin/items/templates")
 }
 
 /// The action behind a checked request, or None if the address belongs to another part.
@@ -114,13 +131,18 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Get, "/api/v1/vex/exchanges", Input::Empty) => Action::VexList,
         (Method::Post, "/api/v1/vex/exchanges/:exchangeKey/purchase", Input::Vex { exchange_key, target_item_id }) =>
             Action::VexPurchase { exchange_key: exchange_key.clone(), target_item_id: target_item_id.clone() },
+        (Method::Post, "/api/v1/crafting/craft", Input::Craft { recipe_id, quantity }) =>
+            Action::Craft(recipe_id.clone(), *quantity as u32),
+        (Method::Post, "/api/v1/admin/items/grant", Input::GrantItem { template_id, rarity, quantity }) =>
+            Action::Grant(template_id.clone(), rarity.clone(), *quantity as u32),
         (Method::Get, "/api/v1/crafting/recipes", Input::Empty) => Action::CraftingRecipes,
         (Method::Get, "/api/v1/admin/items/templates", Input::ItemFilter { search, kind }) =>
             Action::AdminTemplates { search: search.clone(), kind: kind.clone() },
         _ => return Ok(None),
     };
     let Some(sender) = claims else { return Ok(None) };
-    Ok(Some(Box::new(Goods { player: sender.player.clone(), request: id.to_string(), seed, action })))
+    Ok(Some(Box::new(Goods { player: sender.player.clone(), username: sender.username.clone(),
+        request: id.to_string(), seed, action })))
 }
 
 impl Act for Goods {
@@ -159,6 +181,8 @@ impl Act for Goods {
             Action::VexList => self.vex_list(tx),
             Action::VexPurchase { exchange_key, target_item_id } =>
                 self.vex_purchase(tx, exchange_key, target_item_id.as_deref()),
+            Action::Craft(..) => self.workshop(tx),
+            Action::Grant(id, rank, qty) => self.grant(tx, id, rank, *qty),
             Action::CraftingRecipes => self.crafting_recipes(tx),
             Action::AdminTemplates { search, kind } =>
                 self.admin_templates(tx, search.as_deref(), kind.as_deref()),
@@ -251,12 +275,12 @@ fn raw_template(t: &ItemTemplate) -> Work<Json> {
     })
 }
 
-fn raw_item_with_template(item: &Item, template: &ItemTemplate, equipped_slot: Option<Option<&str>>) -> Work<Json> {
+fn raw_item(item: &Item) -> Work<Json> {
     let bonus_stats = match &item.bonus_stats {
         Some(raw) => json::read(raw.as_bytes()).ok_or(Fault::BadRow)?,
         None => Json::Null,
     };
-    let mut obj = object! {
+    Ok(object! {
         "id": item.id.clone(),
         "templateId": item.template_id.clone(),
         "ownerId": item.owner_id.clone(),
@@ -268,8 +292,12 @@ fn raw_item_with_template(item: &Item, template: &ItemTemplate, equipped_slot: O
         "createdAt": date(item.created_at)?,
         "inStash": item.in_stash,
         "isSoulbound": item.is_soulbound,
-        "template": raw_template(template)?,
-    };
+    })
+}
+
+fn raw_item_with_template(item: &Item, template: &ItemTemplate, equipped_slot: Option<Option<&str>>) -> Work<Json> {
+    let mut obj = raw_item(item)?;
+    append(&mut obj, "template", raw_template(template)?);
     if let Some(slot) = equipped_slot {
         append(&mut obj, "equippedSlot", Json::from(slot.map(str::to_string)));
     }

@@ -64,7 +64,7 @@ fn apply_repair_durability(tx: &mut Tx<'_>, item: &Item, tpl: &ItemTemplate) -> 
     };
     let roll = tx.rng.unit();
     let decay = ((roll * f64::from(max_decay + 1)).floor() as i32).clamp(1, max_decay);
-    let new_max = (max - decay).max(0);
+    let new_max = max.saturating_sub(decay).max(0);
 
     if new_max <= 0 {
         tx.ask("UPDATE public.player_equipment SET item_id = NULL WHERE item_id = $1::text", &[&item.id])?;
@@ -263,7 +263,7 @@ impl Goods {
             }
         };
 
-        Ok(json(200, &object! {
+        let mut done = json(200, &object! {
             "repaired": true,
             "turns": turns,
             "turnCost": turn_cost,
@@ -274,7 +274,12 @@ impl Goods {
             "maxDurabilityDecay": f64::from(outcome.decay),
             "destroyed": outcome.destroyed,
             "stateUpdates": state_updates,
-        }))
+        });
+        let dues = onlinesettle::Dues {
+            tax: Some(tax::assess(tax::rate(tx, p)?, turn_cost)), xp: 0, contracts: Vec::new(), joined: false,
+        };
+        onlinesettle::settle(tx, p, &dues, &mut done.live)?;
+        Ok(done)
     }
 
     pub(super) fn repair_equipped(&self, tx: &mut Tx<'_>) -> Work<Done> {
@@ -357,12 +362,17 @@ impl Goods {
             append(&mut state_updates, "materialTotals", bag::material_totals(tx, p)?);
         }
 
-        Ok(json(200, &object! {
+        let mut done = json(200, &object! {
             "repaired": true,
             "turns": turns,
             "totalTurnCost": total_turn_cost,
             "items": Json::List(repaired_json),
             "stateUpdates": state_updates,
-        }))
+        });
+        let dues = onlinesettle::Dues {
+            tax: Some(tax::assess(tax::rate(tx, p)?, total_turn_cost)), xp: 0, contracts: Vec::new(), joined: false,
+        };
+        onlinesettle::settle(tx, p, &dues, &mut done.live)?;
+        Ok(done)
     }
 }

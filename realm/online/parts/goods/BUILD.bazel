@@ -3,6 +3,13 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "onlinegoods",
     deps = [
+        "//craft:craft",
+        "//realm/smith:smith",
+        "//realm/wilds:wilds",
+        "//realm/online/shared/events:onlineevents",
+        "//realm/online/shared/news:onlinenews",
+        "//realm/online/shared/progress:onlineprogress",
+        "//realm/online/shared/settle:onlinesettle",
         "//realm/api:api",
         "//realm/json:json",
         "//realm/jwt:jwt",
