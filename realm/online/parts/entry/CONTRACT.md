@@ -26,8 +26,8 @@ has no mail service.
   Malformed refresh JWTs return the recorded 500. Logout is idempotent. A consumed logout
   token revokes the player's live sessions. Password changes and resets remove all refresh
   tokens for the account and revoke its live sessions. Revocation reaches sockets connected
-  to the process that committed the change. A used
-  reset link cannot be used again. Verification consumes the link and grants at most one trial.
+  to the process that committed the change. A reset link works once. Verification consumes
+  the link and grants at most one trial.
 - Bootstrap starts in a read-only snapshot. Creating missing slots or discoveries or clearing
   a stale encounter restarts it as a write through View. The response includes the player, bank, skills, map, inventory, equipment, HP,
   resources, talents, buffs, cooldowns, zone events, crafting, combat templates and guild.
@@ -41,15 +41,16 @@ has no mail service.
 
 ## Checks
 
-The journey registration compares the public rows as well as the response. The first travel
-and subsequent exploration and combat belong to other parts. The fight stores two hit rolls
-one floating-point step away from the original's stored JSON. We keep the value returned to
-the player. The unseeded fixture exercises the no-zone case. Its two Vex requests depend on
-goods and return 404 until that part is available. Auth covers account responses including
-refusals. The bootstrap trial restores the state before the first page and before both
+Journey compares the registration response and 38 rows in 11 public tables. The off-hand
+slot is updated last when the shield is equipped. All 15 steps match through travel,
+exploration and combat, including the stored fight log. Unseeded matches the no-zone
+responses and both Vex configuration errors. Auth covers account responses and refusals.
+The bootstrap trial restores the state before the first page and before both
 premium status requests in admin. It compares each response and checks that all 87 public
-tables stay unchanged. The session, rotation, stale_password and lockout trials cover live revocation,
-competing refreshes, lost commit replies, stale comparisons and expiration of a failure window.
+tables stay unchanged. The session and presence trials check that a refusal leaves chat
+usable and a friend stays online until the last device leaves. Rotation, stale_password
+and lockout cover competing refreshes, lost commit replies, stale comparisons and expiry
+of the failure window.
 The lifetimes trial checks signed and persisted expiration on registration and rotation.
 The entry trial cuts the registration connection on either side of COMMIT and races two
 processes with one reset link. It checks the winning password and the winning process's sockets.
