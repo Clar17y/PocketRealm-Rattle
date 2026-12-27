@@ -78,10 +78,16 @@ pub fn available(id: &str) -> bool {
     matches!(id, "light_attack" | "normal_attack" | "heavy_attack" | "defend" | "counter" | "ward") || potion_action(id)
 }
 
+/// The common actions, the unlocked ones and those that the plan names.
+pub(super) fn usable(unlocked: &[String], plan: &[Slot]) -> Work<Json> {
+    let Json::Object(mut actions) = definitions()? else { return Err(Fault::BadRow); };
+    actions.retain(|(id, _)| available(id) || unlocked.contains(id)
+        || plan.iter().any(|s| s.action_id == *id || s.then_action_id.as_ref() == Some(id)));
+    Ok(Json::Object(actions))
+}
+
 /// combatOrchestrationService.ts:157
 pub fn combatant(player: &str, username: &str, stats: &Json, prepared: &Prepared) -> Work<Json> {
-    let Json::Object(mut actions) = definitions()? else { return Err(Fault::BadRow); };
-    actions.retain(|(id, _)| available(id) || prepared.unlocked_actions.contains(id));
     let stamina = prepared.resources.stamina;
     let mana = prepared.resources.mana;
     Ok(object! {
@@ -89,7 +95,7 @@ pub fn combatant(player: &str, username: &str, stats: &Json, prepared: &Prepared
         "template": prepared.template.iter().map(slot_json).collect::<Vec<_>>(),
         "stamina": stamina.current, "maxStamina": stamina.max, "staminaRegenPerRound": stamina.regen_per_round,
         "mana": mana.current, "maxMana": mana.max, "manaRegenPerRound": mana.regen_per_round,
-        "actionDefinitions": Json::Object(actions), "perActionScaling": scaling_json(&prepared.scaling)
+        "actionDefinitions": usable(&prepared.unlocked_actions, &[])?, "perActionScaling": scaling_json(&prepared.scaling)
     })
 }
 

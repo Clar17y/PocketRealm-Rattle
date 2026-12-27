@@ -13,7 +13,7 @@ pub struct SettingsPatch {
     pub description: Option<Option<String>>,
 }
 
-fn err(req_id: &str, status: u16, code: &'static str, msg: &str) -> Done {
+pub fn err(req_id: &str, status: u16, code: &'static str, msg: &str) -> Done {
     refused(&api::refusal(status, code, msg), req_id)
 }
 

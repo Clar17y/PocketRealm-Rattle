@@ -254,6 +254,40 @@ def test_many_players_simultaneous(standstill: str):
         cleanup_guild(gid, members)
 
 
+def test_competing_acceptances(standstill: str):
+    applicant = player(620)
+    guilds = []
+    try:
+        with server(standstill, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
+            jobs = []
+            for i in (1, 2):
+                leader = player(620 + i)
+                gid = sql(f"""INSERT INTO guilds(id, name, tag, leader_id, recruitment_mode)
+                    VALUES(gen_random_uuid()::text, 'Invite {i}', 'IV{i}', '{leader}', 'request_to_join') RETURNING id;""")[0][0]
+                guilds.append((gid, leader))
+                sql(f"INSERT INTO guild_members(guild_id, player_id, role) VALUES('{gid}', '{leader}', 'leader');")
+                request = sql(f"""INSERT INTO guild_join_requests(id, guild_id, player_id)
+                    VALUES(gen_random_uuid()::text, '{gid}', '{applicant}') RETURNING id;""")[0][0]
+                jobs.append((leader, f"/api/v1/guild/{gid}/requests/{request}/accept"))
+            before = receipts()
+            pending = [pool.submit(s.ask, "POST", path, who) for who, path in jobs]
+            responses = [job.result() for job in pending]
+            assert sorted(r[0] for r in responses) == [200, 400], responses
+            for (gid, _), (status, body, _) in zip(guilds, responses):
+                if status == 400:
+                    assert body["error"]["code"] == "ALREADY_IN_GUILD", body
+                expected = ["accepted", "50", "1"] if status == 200 else ["rejected", "0", "0"]
+                assert sql(f"""SELECT r.status, g.xp, count(m.player_id) FROM guild_join_requests r
+                    JOIN guilds g ON g.id = r.guild_id
+                    LEFT JOIN guild_members m ON m.guild_id = g.id AND m.player_id = r.player_id
+                    WHERE r.guild_id = '{gid}' GROUP BY r.status, g.xp;""") == [expected]
+            assert receipts() == before + 2
+        print("ok competing acceptances save one membership, one XP award and the losing rejection")
+    finally:
+        for gid, leader in guilds:
+            cleanup_guild(gid, [leader, applicant])
+
+
 def warm_visit(s, who: str):
     """Trigger and wait for the throttled last_active_at Visit write so Proxy cuts the target action's COMMIT."""
     status, _, _ = s.ask("GET", "/api/v1/turns", who)
@@ -320,4 +354,5 @@ if __name__ == "__main__":
     test_tax_service(standstill)
     test_one_player_simultaneous(standstill)
     test_many_players_simultaneous(standstill)
+    test_competing_acceptances(standstill)
     test_lost_commit_expensive(standstill)
