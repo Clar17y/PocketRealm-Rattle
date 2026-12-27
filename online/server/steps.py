@@ -131,7 +131,7 @@ def catalogue(groups):
 
 
 def expected():
-    groups = read(HERE / "differences.json")
+    groups = read(named.DEFAULT)
     named.names(groups)
     if len({(g["suite"], g["step"]) for g in groups}) != len(groups):
         raise ValueError("duplicate step")

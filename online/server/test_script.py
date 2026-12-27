@@ -52,6 +52,26 @@ class Script(unittest.TestCase):
         self.run_script(self.LAB + "answer=2 replays", code=2)
         self.assertEqual(len((self.box / "calls").read_text().splitlines()), 1)
 
+    # The call that contains $broken fails.
+    SOURCES = '''python3() {
+                     echo "$*" >> "$box/calls"
+                     [[ -z $broken || $* != *"$broken"* ]]
+                 }
+              '''
+
+    def test_the_sources_are_checked_without_a_build(self):
+        self.run_script(self.SOURCES + "broken= sources")
+        calls = (self.box / "calls").read_text().splitlines()
+        self.assertEqual(calls, ["-B -m unittest discover -s realm/online/compare",
+                                 "-B -m unittest discover -s realm/online/tools",
+                                 "-B realm/online/tools/private.py --check",
+                                 "-B realm/online/tools/rows.py --check --schema game/packages/database/prisma/schema.prisma"])
+        for number, broken in enumerate(("online/compare", "online/tools", "private.py", "rows.py"), 1):
+            with self.subTest(broken=broken):
+                (self.box / "calls").unlink()
+                self.run_script(self.SOURCES + f"broken={broken}\nsources", code=1)
+                self.assertEqual((self.box / "calls").read_text().splitlines(), calls[:number])
+
 
 if __name__ == "__main__":
     unittest.main()

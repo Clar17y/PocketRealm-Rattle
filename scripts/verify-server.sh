@@ -150,6 +150,14 @@ replays() {
     while read -ra suites; do replay "${suites[@]}"; done < "$box/suites"
 }
 
+# What needs no build: the tests of the comparison, and the files that our own programs have written.
+sources() {
+    local folder
+    for folder in compare tools; do python3 -B -m unittest discover -s "realm/online/$folder"; done
+    python3 -B realm/online/tools/private.py --check
+    python3 -B realm/online/tools/rows.py --check --schema game/packages/database/prisma/schema.prisma
+}
+
 # test_script.py reads the functions above without starting a step.
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 trap cleanup EXIT
@@ -172,7 +180,7 @@ for step in "$@"; do
     if [[ -z $checks ]]; then checks=$(record inputs); fi
     if [[ $step != sources ]]; then build; fi
     case "$step" in
-        sources) record sources > "$log" ;;
+        sources) sources; record sources > "$log" ;;
         prove) cp "$box/prove.json" "$log" ;;
         compare)
             record comparisons > "$box/commands"

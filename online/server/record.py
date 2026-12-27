@@ -55,38 +55,8 @@ def proof(events, bin_dir):
     return {"tests": sorted(passed), "programs": programs, "axioms": []}
 
 
-def season_tie(groups):
-    # Equal scores sort by descending freshly generated player UUID. The account
-    # view and the two archives must all reflect the same order in every category.
-    paths = {("admin-seasons-merge-1", "/rows/71/after/leaderboard_ranks"): 2,
-             ("admin-seasons-merge-1", "/rows/72/after/leaderboard_ranks"): 1,
-             ("auth-season-archives-a", "/responses/0/json/archives/0/leaderboardRanks"): 2}
-    categories = {key: set() for key in paths}
-    result = []
-    for group in groups:
-        if group["suite"] != "seasons":
-            result.append(group)
-            continue
-        fields = []
-        for field in group["fields"]:
-            prefix, _, category = field["path"].rpartition("/")
-            key = group["step"], prefix
-            if key not in paths or field["actual"] != paths[key] or field["expected"] != {"$absent": True}:
-                raise ValueError("review the named season tie")
-            categories[key].add(category)
-            fields.append(dict(field, actual=3 - paths[key]))
-        result.append(dict(group, fields=fields))
-    first, second, account = categories.values()
-    if not (len(first) == 17 and first == second == account):
-        raise ValueError("incomplete season tie")
-    return result
-
-
 def replay(lines, groups, suites):
-    errors = named.check(lines, groups)
-    reversed_tie = any(s == "seasons" and c == "admin-seasons-merge-1" for _, s, c, _ in errors)
-    if reversed_tie:
-        errors = named.check(lines, season_tie(groups))
+    errors, reversed_tie = named.compare(lines, groups)
     if errors:
         raise ValueError(f"replay exceptions changed: {errors[:8]}")
     totals = {}
