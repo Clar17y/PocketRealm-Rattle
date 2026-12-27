@@ -92,5 +92,6 @@ including a boss kill, a wipe, a forced expedition round and five room clears. T
 Its trials `twice`, `behind_clock`, `behind_page`, `during` and `signup_twice` hold the first order back
 until the second one waits, and count rounds, rooms and turns. `beside` shows a harmless command in front.
 In `undone_auto`, `undone_force` and `signup_undone` the first order has done its work when the database refuses
-its last lock, and the second one finds everything as it was.
+its last lock, and the second one finds everything as it was. In `signup_lost` nobody hears how the first COMMIT
+ended, once with a place saved and once without.
 SQL, network delivery and comparison with the original are runtime checks.
