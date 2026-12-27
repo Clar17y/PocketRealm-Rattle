@@ -17,6 +17,8 @@ from compare import ROOT, canonical, check, request, server, unchanged
 from lifecycle import fixture, ok, preserved, reject
 from work_compare import encode as workshop_save
 
+OUTCOMES = ("victory", "defeat", "draw")
+
 
 def encode(state):
     if "last" not in state:
@@ -56,7 +58,7 @@ def before_history(raw):
 
     These fixtures never salvage. Only a well-formed list of fights may
     precede the bytes they compare. Restart and refusal checks keep the
-    entire file, and salvage_restart checks the summaries themselves.
+    entire file, and replay compares every new fight with the original.
     """
     start = history_at(raw)
     if start is None:
@@ -100,6 +102,12 @@ def before_history(raw):
     return raw[:start] + b"PR" + rest
 
 
+def newest(raw):
+    """The length of the history, and outcome, rounds and XP of its newest fight."""
+    _, _, _, count, _, _, outcome, rounds, xp, _ = raw[history_at(raw):].split(maxsplit=9)
+    return [int(field) for field in (count, outcome, rounds, xp)]
+
+
 def compare_bytes(actual, expected):
     if history_at(expected) is None:
         actual = before_history(actual)
@@ -123,8 +131,8 @@ def verify_saves(expected, previous, changed=None):
         compare_bytes(path.read_bytes(), raw)
 
 
-def replay(binary, assets, epoch, game, digest, accepted, refused, outcomes):
-    rev = game["initial"]["rev"]
+def replay(binary, assets, epoch, game, rounds, digest, accepted, refused, outcomes):
+    rev, fights = game["initial"]["rev"], 0
     expected = encode(game["initial"])
     with fixture(expected) as save, server(binary, assets, save.parent, epoch) as port:
         compare_bytes(save.read_bytes(), expected)
@@ -151,6 +159,9 @@ def replay(binary, assets, epoch, game, digest, accepted, refused, outcomes):
                     if action == "fight":
                         result = step["result"]
                         outcomes[result["flee"] or result["outcome"]] += 1
+                        fights += 1
+                        check("newest fight", newest(save.read_bytes()),
+                              [fights, OUTCOMES.index(result["outcome"]) + 1, next(rounds), result["xp"]])
                         with preserved(save):
                             ok(request(port, "/encounter"))
                 check("projected revision", step["stored"]["rev"], rev)
@@ -170,23 +181,25 @@ def compare(binary, assets):
         env={"PATH": os.environ["PATH"]}, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, timeout=60,
     ).stdout
-    oracle = json.loads(raw)
+    transcript, rounds = raw.splitlines()
+    oracle, rounds = json.loads(transcript), iter(json.loads(rounds))
     accepted, refused, outcomes = Counter(), Counter(), Counter()
     digest = sha256()
     for game in oracle["games"]:
-        replay(binary, assets, oracle["epoch"], game, digest, accepted, refused, outcomes)
+        replay(binary, assets, oracle["epoch"], game, rounds, digest, accepted, refused, outcomes)
     summary = {
         "games": len(oracle["games"]), "submissions": sum(accepted.values()) + sum(refused.values()),
         "accepted": accepted, "refused": refused, "outcomes": outcomes,
     }
     check("case summary", summary, oracle["summary"])
+    check("rounds of every fight", next(rounds, None), None)
     check("minimum fights", accepted["fight"] >= 120, True)
     check("outcomes", set(outcomes), {"victory", "draw", "knockout", "wounded_escape", "clean_escape"})
     check("refusals", set(refused), {"STALE_FORM", "INVALID_MOB", "INSUFFICIENT_TURNS",
                                      "IS_RECOVERING", "WRONG_ZONE", "STOCK_LIMIT"})
     return {
         "revision": oracle["revision"], **summary,
-        "oracle_sha256": sha256(raw.strip()).hexdigest(), "replay_sha256": digest.hexdigest(),
+        "oracle_sha256": sha256(transcript).hexdigest(), "replay_sha256": digest.hexdigest(),
     }
 
 
