@@ -393,7 +393,10 @@ def guarded():
     meadow()
     tutorial(A)
     there = player(243)
+    # Both fights must start at the same draw. Otherwise the first trip alone rolls for ambient events.
     sql(f"""
+        INSERT INTO rattle.cooldowns(subject,until_ms)
+        VALUES ('events:scheduler', (extract(epoch FROM {NOW} + interval '1 minute') * 1000)::bigint);
         UPDATE mob_templates SET hp=300,accuracy=60,damage_max=2 WHERE id='{MOUSE}';
         INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at) VALUES ('other','{B}','melee',{NOW});
         UPDATE player_skills SET level=50 WHERE skill_type='melee';
