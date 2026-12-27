@@ -21,7 +21,7 @@ from unittest.mock import patch as replaced
 import arrival_restart as named
 import friend_restart as party
 from artisan_restart import birth
-from build_restart import player
+from build_restart import player, split_outer
 from chat_records import CHAT, ZONES, announcements
 from compare import canonical, check, request
 from controlled import controlled
@@ -151,7 +151,8 @@ def journeys(app, texts):
                     noted = "Local record only" in page
                     outcome = 0
                     if record:
-                        head = raw.split(b" PR", 1)[0].split()
+                        head = split_outer(raw, 29)[1].split(b" PR", 1)[0].split()
+                        require(head[:2] == [b"PR29", b"1"], "solo event record")
                         outcome = int(head[-2])
                         count = int(head[4])
                         check("nothing else started", count, record[2] + (outcome == 2))
@@ -185,7 +186,7 @@ def influence(app):
             fought = named.view(port, name, 3, "/play/fight", mob=1).html
             require("+30% HP" in fought, "badge of the fight")
             marks = {0: [(6, 0), (8, 0)]}
-            check("kept", target.read_bytes().startswith(header(strong, marks)), True)
+            check("kept", split_outer(target.read_bytes(), 29)[1].startswith(header(strong, marks)), True)
         with resume(*app, save, NOW + 7 * HOUR) as port:
             again = named.view(port, name, 4, "/encounter").html
             require("+30% HP" in again and "+25% DMG" in again, "badge of the old fight")
@@ -404,7 +405,7 @@ def finds_together(app, held, hand, texts):
         after = {path.name: info[2] for path, info in party.saves(save).items()}
     require({name for name in after.keys() | folder.keys() if after.get(name) != folder.get(name)}
             == {EVENTS, FINDER, CHAT}, "two files and a notice")
-    require(after[FINDER].startswith(header(None, found=(2, 0))), "finder's note")
+    require(split_outer(after[FINDER], 29)[1].startswith(header(None, found=(2, 0))), "finder's note")
     checked, drawn, count, template, zone, target, start = unpack_from("<QIBBBBQ", after[EVENTS], len(quiet) - 13)
     check("the find", (checked, drawn, count, zone, target, start), (NOW, 7, 1, 1, 0, NOW))
     title, about = next((title, about) for i, title, about in texts if i == template)
