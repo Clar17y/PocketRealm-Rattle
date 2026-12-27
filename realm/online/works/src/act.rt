@@ -339,7 +339,10 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
                     Fault::Replan => (Reply::Clash, "replan"),
                     Fault::BadRow => (Reply::Refused, "row"),
                 };
-                failure = slow.unwrap_or_else(|| Failure::new(Why::Busy, state, open.last()));
+                failure = match slow {
+                    Some(first) if said == Reply::Slow => first,
+                    _ => Failure::new(Why::Busy, state, open.last()),
+                };
                 (Step::Body, said, None)
             }
         };

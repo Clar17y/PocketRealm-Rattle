@@ -21,8 +21,8 @@ A `View` runs in a read-only snapshot without locks and without a receipt. If th
 (SQLSTATE 25006), the snapshot ends and the same action starts again as `Write`, with the same draws and a new time.
 Such an action has to look before it writes, because the database refuses even an UPDATE that finds no row.
 If a lock or a statement then takes too long, a page that knows `as_saved` shows what is saved instead of 503 `BUSY`.
-Its try is rolled back, and it starts again in the read-only snapshot, once. If that fails too, the failure names
-the first cause.
+Its try is rolled back, and it starts again in the read-only snapshot, once. If that takes too long too, the
+failure names the first cause.
 Probe errors leave the outcome unknown. A retry needs evidence that the previous attempt did not commit.
 The admission budget includes queueing, retries and receipt recovery. SQL calls reserve their socket timeout.
 After a deadlock (40P01) the worker rolls back and waits up to 20 ms before retrying, within the same

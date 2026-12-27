@@ -25,7 +25,7 @@ impl Act for Example {
     fn mode(&self) -> Mode {
         match self.name.as_str() {
             "snapshot" => Mode::Snapshot,
-            "view" | "change" | "kept" | "kept-late" => Mode::View,
+            "view" | "change" | "kept" | "kept-late" | "kept-bad" => Mode::View,
             _ => Mode::Write,
         }
     }
@@ -72,6 +72,7 @@ impl Act for Example {
             let b = tx.ask("SHOW transaction_read_only", &[])?;
             assert_eq!(a.get(0).unwrap().get_text(0).unwrap(), Some("repeatable read"));
             assert_eq!(b.get(0).unwrap().get_text(0).unwrap(), Some("on"));
+            if self.name == "kept-bad" { return Err(Fault::BadRow); }
         } else {
             if self.name == "roster" {
                 assert_eq!(tx.roots, vec![Root::Slot(42), Root::Season("trial".to_string()), Root::Boss("boss".to_string()),
@@ -143,7 +144,7 @@ fn main() {
         } else {
             let known = if name == "roster" { vec![BOB.to_string()] } else { vec![] };
             // It has almost used up its time in the queue.
-            let queued = Duration::from_secs(if name == "kept-late" { 7 } else { 0 });
+            let queued = Duration::from_millis(if name == "kept-late" { 6_600 } else { 0 });
             let since = Instant::now().checked_sub(queued).unwrap();
             board.put_since(since, Box::new(Example::new(&name, known)), report).unwrap();
         }
