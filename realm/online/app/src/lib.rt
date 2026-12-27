@@ -17,7 +17,7 @@ mod tests;
 use entry::{Admission, Dispatch, Game};
 pub use log::say;
 use log::Trace;
-use onlinebase::{Limits, Source};
+use onlinebase::{Base, Limits, Source};
 use onlinedoor::{Answer, Bell, Door, Ticket};
 use onlineworks::{Clock, Done, Failure, Settings, Why, start};
 use std::collections::VecDeque;
@@ -37,13 +37,29 @@ const FAREWELL: u64 = 20;
 // Only the fixed, embedded schema script goes into the installation block.
 const PRIVATE: &str = include_str!("sql/receipts.sql");
 
+// Indexes that are missing on tables of the game, if this role cannot act for their owner.
+const UNBUILT: &str = "SELECT i.name FROM (VALUES
+    ('rattle_encounter_sites_source_log_id', 'encounter_sites'),
+    ('rattle_player_equipment_item_id', 'player_equipment')) AS i(name, place)
+    JOIN pg_catalog.pg_class t ON t.oid = to_regclass(i.place)
+    WHERE to_regclass(i.name) IS NULL AND NOT pg_has_role(t.relowner, 'USAGE')";
+
+/// The refusal of the database has only a code. Say which index it was about.
+fn unbuilt(base: &mut Base) -> Option<&'static str> {
+    let missing = base.ask(UNBUILT, &[]).ok()?;
+    for row in &missing { say(&format!("Missing index {}.", row.get_text(0).ok().flatten()?)); }
+    (!missing.is_empty()).then_some("Only the owner of a table can build its index. \
+        Have the owner of the game tables run the two CREATE INDEX statements of HOSTING.md.")
+}
+
 fn schema(source: &Source) -> Result<(), &'static str> {
     let mut base = source.connect().map_err(|_| "Cannot connect to DATABASE_URL for the schema check.")?;
     let receipts = "Check rattle.receipts, its action UUID primary key and made column. Apply trial/receipts.sql.";
-    let install = "Cannot install missing private tables. Apply trial/receipts.sql.";
     // One round trip and one implicit transaction, including the lock, even on a remote database.
     let ddl = format!("DO $install$ BEGIN PERFORM pg_advisory_xact_lock(73829104::bigint);\n{PRIVATE}\nEND; $install$");
-    base.ask(&ddl, &[]).map_err(|_| install)?;
+    if base.ask(&ddl, &[]).is_err() {
+        return Err(unbuilt(&mut base).unwrap_or("Cannot install missing private tables. Apply trial/receipts.sql."));
+    }
     base.ask("EXPLAIN INSERT INTO rattle.week_jobs (monday, realm, category, earned) \
         VALUES (0, '', '', NULL) ON CONFLICT (monday, realm, category) DO NOTHING RETURNING job", &[])
         .map_err(|_| "Check rattle.week_jobs. Apply trial/receipts.sql.")?;

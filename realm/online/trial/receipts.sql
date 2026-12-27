@@ -8,7 +8,6 @@ CREATE TABLE IF NOT EXISTS rattle.receipts (
     action uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     made timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS receipts_made ON rattle.receipts (made);
 
 -- Fixed windows per account for login and per email digest for password reset.
 CREATE TABLE IF NOT EXISTS rattle.attempts (
@@ -49,8 +48,20 @@ CREATE TABLE IF NOT EXISTS rattle.roulette_phase (
     phase text NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS rattle_encounter_sites_source_log_id ON encounter_sites(source_log_id);
-CREATE INDEX IF NOT EXISTS rattle_player_equipment_item_id ON player_equipment(item_id);
+-- CREATE INDEX IF NOT EXISTS asks for the owner of the table and waits for all open writes to it
+-- before it looks for the index. So look first. Then a start beside a running server holds up nobody.
+DO $indexes$ BEGIN
+    IF to_regclass('rattle.receipts_made') IS NULL THEN
+        CREATE INDEX receipts_made ON rattle.receipts (made);
+    END IF;
+    IF to_regclass('rattle_encounter_sites_source_log_id') IS NULL THEN
+        CREATE INDEX rattle_encounter_sites_source_log_id ON encounter_sites(source_log_id);
+    END IF;
+    IF to_regclass('rattle_player_equipment_item_id') IS NULL THEN
+        CREATE INDEX rattle_player_equipment_item_id ON player_equipment(item_id);
+    END IF;
+END $indexes$;
+
 CREATE TABLE IF NOT EXISTS rattle.merge_failures (
     season_id text NOT NULL, player_id text NOT NULL, failed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (season_id,player_id)

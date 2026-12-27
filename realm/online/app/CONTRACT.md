@@ -96,8 +96,10 @@ Startup checks the private schema and the generated game table descriptions befo
 The application installs absent private tables and the receipts index in one PL/pgSQL block under
 a transaction advisory lock, including weekly jobs and scores, seasonal ranks, pending loot, both fight sessions,
 attempts, cooldowns, the season merge failure queue and the roulette phase.
-The same block adds two nonunique indexes for season merges. The merge budget starts before
-the role check. A season that is ending refuses the same actions as one that has ended.
+The same block builds two nonunique indexes on game tables for season merges, each only if it is
+missing. So a start beside a running server waits for no open write, and a role that does not own
+those tables can start once their owner has built both. Without one the startup names it and stops.
+The merge budget starts before the role check. A season that is ending refuses the same actions as one that has ended.
 Existing rows survive. Incompatible columns or missing conflict keys fail the startup probes. The private tables have no references to public rows.
 The same script serves live and frozen clocks. Liveness is independent of the database.
 Readiness requires a connected worker and a recent database response. Draining takes precedence.

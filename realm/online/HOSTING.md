@@ -100,10 +100,12 @@ Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program
 2. Allow **only the HTTPS proxy** to reach the HTTP port. Forward upgrades and long polling.
    Replace incoming `X-Forwarded-For` with the client IP. Limits use the last address or the socket peer
    if missing or invalid. IPv6 shares a /56. Direct access would allow spoofing.
-3. Run `./online` unprivileged or run the image as one Render Web Service. Grant game table read/write
-   and permission to create the private `rattle` schema and tables. Startup installs missing private tables.
-   Season merges need permission to create two indexes on the original tables. For a large database,
-   have the table owner build them before startup. Both can stay when switching back.
+3. Run `./online` unprivileged or run the image as one Render Web Service. Its database role needs
+   `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the game tables, `USAGE` on their sequences and `CREATE` on
+   the database. It owns the private `rattle` schema, where startup installs missing tables.
+   Season merges need two indexes on the original tables. Startup builds a missing one if the role owns
+   the table. Otherwise it stops and names the index, and the owner of the tables has to run these two
+   statements first. For a large database do that in any case. Both can stay when switching back.
 
    ```sql
    CREATE INDEX IF NOT EXISTS rattle_encounter_sites_source_log_id ON encounter_sites(source_log_id);
