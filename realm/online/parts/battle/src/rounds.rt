@@ -86,9 +86,10 @@ impl Room {
         for (m, foe) in list(&self.base, "party")?.iter().zip(&self.fight.foes) {
             if self.fight.by_hand && foe.hp == 0 { continue; }
             let effects = if foe.hp == 0 { Vec::new() } else { active(&foe.effects) };
-            let mut item = object! { "slot": uint(m, "slot")?, "hp": foe.hp, "maxHp": foe.cap,
-                "alive": foe.hp != 0, "activeEffects": effects };
+            let mut item = object! { "slot": uint(m, "slot")?, "hp": foe.hp, "maxHp": foe.cap };
             if self.fight.by_hand { put(&mut item, "role", text(m, "role")?); }
+            put(&mut item, "alive", foe.hp != 0);
+            put(&mut item, "activeEffects", effects);
             result.push(item);
         }
         Ok(result)
@@ -180,12 +181,13 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize) -> Work<
         let mut targets = Vec::new();
         if r.result != 0 {
             let mut target = object! { "playerId": id, "username": user, "damageTaken": r.damage,
-                "blocked": r.result == 1, "dodged": r.result == 2, "knockedOut": r.after == 0,
-                "mobHitScore": r.aim.score, "playerAvoidScore": r.aim.avoid };
+                "blocked": r.result == 1, "dodged": r.result == 2, "knockedOut": r.after == 0 };
             if let Some(word) = r.aim.word {
                 put(&mut target, "hitChance", real(r.aim.chance()));
                 put(&mut target, "hitRollValue", real(wilds::draw(word)));
             }
+            put(&mut target, "mobHitScore", r.aim.score);
+            put(&mut target, "playerAvoidScore", r.aim.avoid);
             if r.result == 3 { put(&mut target, "damageRoll", r.raw); }
             targets.push(target);
         }

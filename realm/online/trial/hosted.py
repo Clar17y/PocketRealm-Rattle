@@ -57,6 +57,8 @@ def settings():
     except AssertionError:
         failed.append("plaintext")
     refused("DATABASE_URL", DATABASE_URL=PLAIN + "&sslmode=disable")
+    refused("DATABASE_URL", PORT="0", ONLINE_TRIAL="0", ALLOW_INSECURE_DATABASE=None)
+    refused("PORT", PORT="0", ONLINE_TRIAL="0")
     assert not failed, failed
     with socket.create_server(("127.0.0.1", 0)) as reserve:
         port = reserve.getsockname()[1]
@@ -212,6 +214,12 @@ def hosted(url=PLAIN, **options):
     return server(PROGRAM, url, PORT=port, ONLINE_TRIAL=0, **(HOSTED | options))
 
 
+def season_indexes():
+    return sql("""SELECT indexname FROM pg_indexes WHERE schemaname='public' AND
+        ((tablename='encounter_sites' AND indexname='rattle_encounter_sites_source_log_id' AND indexdef LIKE '%(source_log_id)') OR
+         (tablename='player_equipment' AND indexname='rattle_player_equipment_item_id' AND indexdef LIKE '%(item_id)'))""")
+
+
 def lifecycle():
     names = rows.tables()
     count = rows.load(names)
@@ -219,13 +227,17 @@ def lifecycle():
     sql("ALTER SCHEMA rattle RENAME TO trial_saved;")
     try:
         # A conflict on the last table must roll back the earlier tables too.
-        sql("CREATE SCHEMA rattle; CREATE TYPE rattle.pending_loot AS ENUM ('occupied');")
+        sql("""DROP INDEX IF EXISTS public.rattle_encounter_sites_source_log_id;
+               DROP INDEX IF EXISTS public.rattle_player_equipment_item_id;
+               CREATE SCHEMA rattle; CREATE TYPE rattle.pending_loot AS ENUM ('occupied');""")
         refused("Cannot install missing private tables")
         assert not sql("SELECT tablename FROM pg_tables WHERE schemaname='rattle';")
+        assert not season_indexes()
         sql("DROP TYPE rattle.pending_loot; DROP SCHEMA rattle;")
         with hosted() as one, hosted() as two:
             assert rows.snapshot(["accounts", "players", "turn_banks"]) == accounts
-            assert sql("SELECT count(*) FROM pg_tables WHERE schemaname='rattle';") == [["10"]]
+            assert sql("SELECT count(*) FROM pg_tables WHERE schemaname='rattle';") == [["11"]]
+            assert len(season_indexes()) == 2
             people = sql("SELECT id,low_hp_warning FROM players ORDER BY id LIMIT 2;")
             assert len(people) == 2
             with closing(Session()) as holder, ThreadPoolExecutor(2) as pool:
@@ -245,8 +257,59 @@ def lifecycle():
             assert now == [[who, "f" if old == "t" else "t"] for who, old in people]
             assert two.ask("GET", "/api/v1/turns", people[0][0])[0] == 200
             print(f"started on {count} original records twice, two writes drained during SIGTERM and second process answered")
+        sql("""INSERT INTO rattle.merge_failures(season_id, player_id) VALUES ('old', 'kept');
+               ALTER TABLE rattle.merge_failures RENAME COLUMN failed_at TO hidden;""")
+        refused("Check rattle.merge_failures")
+        sql("ALTER TABLE rattle.merge_failures RENAME COLUMN hidden TO failed_at;")
+        with hosted():
+            assert sql("SELECT season_id, player_id FROM rattle.merge_failures WHERE failed_at IS NOT NULL;") == [["old", "kept"]]
+        print("late conflict rolled back both indexes, malformed queue refused, earlier failure kept on restart")
     finally:
         sql("DROP SCHEMA IF EXISTS rattle CASCADE; ALTER SCHEMA trial_saved RENAME TO rattle;")
+
+
+def batches():
+    from check import example, player, token
+    from statements import Meter
+
+    def measured(name):
+        meter = Meter()
+        meter.reset()
+        assert example(name, 1, meter)[1] == "answer 200 " + name
+        # Ignore initial setup on worker and monitor connections.
+        assert meter.held > 0
+        return meter.held
+
+    sql("""INSERT INTO seasons(id,name,starts_at,ends_at)
+           VALUES ('host-a','A',now(),now()),('host-b','B',now(),now());""")
+    try:
+        assert measured("single") == measured("batch")
+
+        def frozen(app):
+            status, body, _ = app.ask("POST", "/api/v1/casino/exchange", who, {})
+            assert status == 403 and body["error"]["code"] == "SEASON_ENDED", (status, body)
+
+        who = player(99)
+        with server(PROGRAM) as app:
+            app.tokens[who] = token(who, seasonId="host-a")
+            sql("UPDATE seasons SET status='ending' WHERE id='host-a';")
+            frozen(app)
+            sql("UPDATE seasons SET status='ended' WHERE id='host-a';")
+            frozen(app)
+        with closing(Session()) as holder:
+            holder.ask("BEGIN; SELECT id FROM seasons WHERE id='host-b' FOR UPDATE;")
+            try:
+                assert example("due", 0) == ["answer 204 "]
+                assert sql("SELECT id FROM seasons WHERE id='host-a' FOR UPDATE NOWAIT;") == [["host-a"]]
+            finally:
+                holder.ask("ROLLBACK;")
+        assert example("due", 1)[1] == "answer 200 due"
+        sql("DELETE FROM seasons WHERE id='host-a';")
+        assert example("due", 0) == ["answer 204 "]
+        assert example("batch", 1)[1] == "answer 200 batch"
+    finally:
+        sql("DELETE FROM seasons WHERE id IN ('host-a','host-b');")
+    print("one lock statement per kind, locked and absent timer targets skipped, ordinary action retained")
 
 
 def outage():
@@ -304,6 +367,6 @@ def memory():
 
 
 if __name__ == "__main__":
-    for case in (settings, health, tls, memory, outage, lifecycle, local_site, preflight):
+    for case in (settings, health, tls, memory, outage, batches, lifecycle, local_site, preflight):
         if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
             case()

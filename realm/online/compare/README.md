@@ -33,16 +33,31 @@ differences. Exit 1 reports unnamed, repeated or unused fields. Exit 2 indicates
 invalid rules, a read problem or an incomplete replay. A passing subset says
 nothing about suites outside that replay.
 
-## Game mail and PvP
+## Friends, game mail and PvP
 
 The lab stages executables from online trial packages. The [trial target](trials/BUILD.bazel)
-copies the two game probes under distinct names. The separate email renderer uses `mail-probe`.
-Run these service requests in order on the same revision.
+copies the three game probes under distinct names. The separate email renderer uses `mail-probe`.
+The service checks both server binaries against their proof outputs even after a probe-only build.
+Include both binaries to refresh those outputs after a quick build. Run these requests on the same revision.
 
 ```text
-proved //realm/online/compare/trials:game_probes
+proved //realm/online/compare/trials:game_probes //realm/online/app:onlineapp_test //realm/online/app:online //realm/online/app:standstill
+compare friend_replay.mjs friends
 compare mail_replay.mjs gamemail
 compare pvp_replay.mjs gamepvp
 ```
 
 For each comparison require exit 0 and a JSON result with `compared` set to `true`.
+
+## Response field order
+
+Run `python -B realm/online/compare/order.py ORIGINAL CANDIDATE` on two website capture directories.
+Each holds the journey and group record.jsonl files and the optional knock.json requests.
+The check compares the relative order of names on the listed routes, including nested objects.
+It skips truncated 400,000-byte captures and material totals keyed by item ID.
+It fails on a reversed pair with consistent order on both sides or a missing route.
+It does not check values, row order or fields absent from either side. Use replay for those.
+
+For live checks against the disposable database use `try order.py ./online`,
+`try battle.py routes order` and `try world.py order`. The equipment update map uses the
+website's alphabetical slot order. The list from GET /player/equipment keeps the database row order.

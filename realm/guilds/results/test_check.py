@@ -15,7 +15,7 @@ from realm.results.offline import Recorded
 
 
 class Guilds(Recorded, unittest.TestCase):
-    check, added = check, 39
+    check, added = check, 40
     needed = ("realm/app/src/shared_files.rt", "realm/app/src/pvp_ledger.rt", "realm/app/src/site_log.rt", "realm/app/src/party.rt",
               "realm/app/src/bosses.rt", "realm/app/src/account_store.rt", "realm/save/src/lib.rt", "realm/tokens/src/lib.rt",
               "realm/checks/friend_restart.py", "realm/checks/pvp_restart.py")

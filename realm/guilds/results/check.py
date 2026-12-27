@@ -15,14 +15,13 @@ from realm.wilds.results.check import exact
 
 PROBES = ("guild_replay", "guildworks_replay", "guildhall_replay", "guild_fight_replay", "guild_gather_replay")
 GAMES = ("guild_restart", "guild_stress")
-CONTRACT = "56bb0e1309042c0b6a4dc3c0373355682dfddb78"
+CONTRACT = "e689f6c437eaa039fd3d61dfbed2e6d2f174ca4d"
 BUILD, CRATE, TESTS, PROOFS, SPECS = LIBRARY[1:]
 PROBE = ("probe/BUILD.bazel", "probe/src/main.rt")
 ADDED = (
     *(f"realm/guilds/{path}" for path in (*LIBRARY, *PROBE)),
     *(f"realm/guildworks/{path}" for path in (*LIBRARY[1:], *PROBE, "proofs/Invariants.antt", "probe/proofs/Lib.antt")),
-    # The state of all guilds has no rules of its own to state.
-    *(f"realm/guildhall/{path}" for path in (BUILD, CRATE, TESTS, PROOFS, *PROBE, "src/ledger.rt", "src/words.rt",
+    *(f"realm/guildhall/{path}" for path in (BUILD, CRATE, TESTS, PROOFS, SPECS, *PROBE, "src/ledger.rt", "src/words.rt",
                                             "probe/proofs/Lib.antt")),
     *(f"realm/app/src/{name}.rt" for name in ("guild", "guild_log", "guild_page", "guild_store")),
     *(f"realm/checks/{name}.mjs" for name in (*PROBES, "guild-reference")),
@@ -75,7 +74,7 @@ EXPECTED = {
     "guildhall_replay": "3faf87b1895ee71baf56f073bddfe347ad302d9b06cf37a49a54073452e3ede2",
     "guild_fight_replay": "384fd2b8ef50f96f00a7379b41a5da67493820caf27670a5845e3cf95fed4a8c",
     "guild_gather_replay": "781b6b48e70986cced32d1d6edef1ddef584eeedb64005b875d6d38fcddc89e1",
-    "guild_restart": "94506a340289a69e11b0623796f8b40ded69e5e11ceb8f51d5881b5b4abf4623",
+    "guild_restart": "d3cf0c2e12ac235b24f55d7a97ad6470e69b454ff6f4bd61d9571ca59e7b22d3",
     "guild_stress": "a9516327f51574377916430f494ee99c67a6ac37c37073fbbc992efff9ea3922",
 }
 

@@ -1,6 +1,7 @@
 //! Read side of zoneRoutesService until shared/ground supplies the discovered map.
 
 use super::*;
+use std::collections::BTreeMap;
 use views::value;
 
 const ZONES: &str = "SELECT z.id, z.zone_type = 'wild' AND d.zone_id IS NOT NULL, \
@@ -15,21 +16,21 @@ const ZONES: &str = "SELECT z.id, z.zone_type = 'wild' AND d.zone_id IS NOT NULL
     'ambientTexts', CASE WHEN d.zone_id IS NOT NULL THEN z.ambient_texts END, \
     'environmentalTexts', CASE WHEN d.zone_id IS NOT NULL THEN z.environmental_texts END, \
     'exploration', CASE WHEN z.zone_type <> 'town' THEN json_build_object('turnsExplored', coalesce(e.turns_explored, 0), \
-    'turnsToExplore', z.turns_to_explore, 'tiers', z.exploration_tiers, 'percent', CASE WHEN z.turns_to_explore > 0 \
-    THEN least(100, coalesce(e.turns_explored, 0)::float8 / z.turns_to_explore * 100) ELSE 100 END) END)::text \
+    'turnsToExplore', z.turns_to_explore, 'percent', CASE WHEN z.turns_to_explore > 0 \
+    THEN least(100, coalesce(e.turns_explored, 0)::float8 / z.turns_to_explore * 100) ELSE 100 END, 'tiers', z.exploration_tiers) END)::text \
     FROM zones z LEFT JOIN player_zone_discoveries d ON d.zone_id = z.id AND d.player_id = $1 \
     LEFT JOIN player_zone_explorations e ON e.zone_id = z.id AND e.player_id = $1 \
     ORDER BY z.is_starter DESC, z.difficulty, z.name";
 
-const FAMILIES: &str = "SELECT json_build_object('mobFamilyId', f.id, 'name', f.name, \
+const FAMILIES: &str = "SELECT m.zone_id, json_build_object('mobFamilyId', f.id, 'name', f.name, \
     'minTier', min(coalesce(m.exploration_tier, 1)))::text FROM mob_templates m \
     JOIN mob_family_members mm ON mm.mob_template_id = m.id JOIN mob_families f ON f.id = mm.mob_family_id \
     LEFT JOIN player_bestiary b ON b.mob_template_id = m.id AND b.player_id = $1 \
-    WHERE m.zone_id = $2 GROUP BY f.id HAVING bool_or(b.kills > 0) ORDER BY f.name";
+    WHERE m.zone_id = ANY($2::text[]) GROUP BY m.zone_id, f.id HAVING bool_or(b.kills > 0) ORDER BY f.name";
 
-const NODES: &str = "SELECT json_build_object('resourceNodeId', id, 'resourceType', resource_type, \
+const NODES: &str = "SELECT zone_id, json_build_object('resourceNodeId', id, 'resourceType', resource_type, \
     'skillRequired', skill_required, 'levelRequired', level_required)::text FROM resource_nodes \
-    WHERE zone_id = $1 ORDER BY level_required, resource_type";
+    WHERE zone_id = ANY($1::text[]) ORDER BY level_required, resource_type";
 
 const PATHS: &str = "SELECT c.from_zone_id, c.to_zone_id, c.exploration_threshold, \
     EXISTS (SELECT 1 FROM player_zone_discoveries WHERE player_id = $1 AND zone_id = c.to_zone_id) \
@@ -51,6 +52,12 @@ pub fn list(rows: onlinebase::Rows) -> Work<Json> {
     Ok(Json::List(items))
 }
 
+fn by_zone(rows: onlinebase::Rows) -> Work<BTreeMap<String, Vec<Json>>> {
+    let mut result = BTreeMap::<String, Vec<Json>>::new();
+    for row in &rows { result.entry(text(row, 0)?).or_default().push(value(row, 1)?); }
+    Ok(result)
+}
+
 fn current_zone(tx: &mut Tx<'_>, id: &str) -> Work<Option<String>> {
     let player = tx.ask(CURRENT, &[&id])?;
     Ok(player.get(0).ok_or(Fault::BadRow)?.get_text(0).map_err(|_| Fault::BadRow)?.map(String::from))
@@ -63,14 +70,23 @@ pub fn map(tx: &mut Tx<'_>, id: &str) -> Work<Option<(Json, Option<String>)>> {
     }
     let rows = tx.ask(ZONES, &[&id])?;
     if rows.is_empty() { return Ok(None); }
+    let mut wild = Vec::new();
+    for row in &rows {
+        if row.get_bool(1).ok().flatten() == Some(true) { wild.push(text(row, 0)?); }
+    }
+    let (mut families, mut nodes) = if wild.is_empty() { (BTreeMap::new(), BTreeMap::new()) } else {
+        (by_zone(tx.ask(FAMILIES, &[&id, &wild])?)?, by_zone(tx.ask(NODES, &[&wild])?)?)
+    };
     let mut zones = Vec::new();
     for row in &rows {
         let mut zone = value(row, 2)?;
         if row.get_bool(1).ok().flatten() == Some(true) {
             let key = text(row, 0)?;
             let Json::Object(fields) = &mut zone else { return Err(Fault::BadRow) };
-            fields.push(("trackableMobFamilies".to_string(), list(tx.ask(FAMILIES, &[&id, &key])?)?));
-            fields.push(("prospectableResourceNodes".to_string(), list(tx.ask(NODES, &[&key])?)?));
+            let exploration = fields.pop().ok_or(Fault::BadRow)?;
+            fields.push(("trackableMobFamilies".to_string(), Json::List(families.remove(&key).unwrap_or_default())));
+            fields.push(("prospectableResourceNodes".to_string(), Json::List(nodes.remove(&key).unwrap_or_default())));
+            fields.push(exploration);
         }
         zones.push(zone);
     }

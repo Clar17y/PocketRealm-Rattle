@@ -17,15 +17,3 @@ pub fn bet(call: &Call) -> Checked {
     body.end()?;
     Ok(Input::Bet { bet_type, bet_value, amount })
 }
-
-pub fn get_roulette_history(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn get_roulette_round(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn get_roulette_stats(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}

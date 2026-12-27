@@ -140,15 +140,6 @@ pub struct Messages {
     rates: chat::Rates,
 }
 
-fn save(board: &Board, bell: Bell, publish: Publish, message: Box<dyn Act + Send>) {
-    let trace = Trace::background("-", "chat");
-    let own = trace.clone();
-    if board.put(message, move |result| match result {
-        Ok(done) => send(&publish, &bell, done.live),
-        Err(failure) => own.failed(&failure),
-    }).is_err() { trace.crowded(); }
-}
-
 // Nobody is an administrator as long as the database doesn't say so.
 fn pin(board: &Board, bell: Bell, publish: Publish, socket: String, actor: Claims, event: String, value: Json) {
     let trace = Trace::background("-", "chat");
@@ -241,7 +232,7 @@ impl Messages {
                             pin(board, door.bell(), publish.clone(), socket, actor, event, value);
                         } else if self.rates.admits(&actor.player, chat::text(&value, "channelType").unwrap_or_default(), clock()) {
                             if let Some(message) = onlinepeople::chat(socket, actor, event, value, 0) {
-                                save(board, door.bell(), publish.clone(), message);
+                                crate::schedule::submit(board, publish, &door.bell(), Trace::background("-", "chat"), message);
                             }
                         } else {
                             live.apply(door, requests, clock(), chat::early(socket));
@@ -264,7 +255,10 @@ impl Messages {
             if inputs.is_empty() && live.jobs.is_empty() { break; }
             for input in inputs { live.apply(door, requests, clock(), input); }
         }
-        if let Some(players) = live.take_online() { onlinepeople::set_online_players(&players); }
+        if let Some((sessions, players)) = live.take_online() {
+            crate::schedule::presence(sessions, players.len());
+            onlinepeople::set_online_players(&players);
+        }
     }
 }
 

@@ -17,8 +17,8 @@ pub fn get_nodes(call: &Call) -> Checked {
         .map(|it| it.text().trim().lower().like(crate::text::is_name, "Invalid").most(32).get());
     let skill_required = query.at("skillRequired").given()
         .map(|it| it.text().trim().lower().like(is_gathering_skill, "Invalid gathering skill").get());
-    let page = query.at("page").given().map(|it| it.coerced().least(1).get()).unwrap_or(1.0);
-    let page_size = query.at("pageSize").given().map(|it| it.coerced().least(1).most(50).get()).unwrap_or(10.0);
+    let page = super::page(&mut query);
+    let page_size = super::page_size(&mut query);
     query.end()?;
     Ok(Input::Nodes { zone_id, resource_type, skill_required, page, page_size })
 }

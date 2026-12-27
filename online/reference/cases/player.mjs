@@ -20,6 +20,7 @@ export default async function ({ db, users, call, now, missing }) {
     select: { id: true },
   })
   const mobFamily = await db.mobFamily.findFirstOrThrow({ select: { id: true } })
+  // Synthetic empty site in a different zone tests stale-lock cleanup.
   const staleSite = await db.encounterSite.create({
     data: {
       playerId: b.id,

@@ -26,7 +26,7 @@ Every twelve hours the game picks one of nine wild zones. Three of them have a b
 
 Keep the game running for rounds to start on time. If it was stopped when a round was due, it plays that one round at the next start.
 
-A full save file never stops a round. Its owner still gets everything from the fight, but can't sign up again before the file has room, and the automatic sign-up leaves them out. The game makes room by itself where it can, and abandoning old [sites](../rooms/README.md) helps too. On an expedition that may have to wait until it has ended. If the save of the first fighter of a guild is full, the guild gets no experience for that round.
+A full save file never stops a round. Its owner still gets everything from the fight, but can't sign up again before the file has room, and the automatic sign-up leaves them out. The game makes room by itself where it can, and abandoning old [sites](../rooms/README.md) helps too. On an expedition that may have to wait until it has ended. Each guild earns ten experience per round. The game tries its fighters in sign-up order until one can save the entry. If none can, the round goes on and the terminal reports the missed experience. Changing automatic sign-up also needs room to record your request for the guild contract.
 
 Rounds and sign-ups also stop while the computer's clock is behind the last saved change to the fight or to one of its players, for example after it was set back. They go on when the clock reaches that time again. Don't stop the game before then, because it can't start again until it does.
 

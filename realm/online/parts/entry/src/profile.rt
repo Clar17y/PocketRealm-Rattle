@@ -24,24 +24,26 @@ const PROFILE: &str = "SELECT json_build_object( \
     FROM players p JOIN accounts a ON a.id = p.account_id WHERE p.id = $1";
 
 pub fn profile(tx: &mut Tx<'_>, id: &str) -> Work<Option<Json>> {
-    onlineevents::clear_stale_site(tx, id)?;
     let rows = tx.ask(PROFILE, &[&id])?;
     let Some(row) = rows.get(0) else { return Ok(None) };
     let Json::Object(mut fields) = value(row, 0)? else { return Err(Fault::BadRow) };
     for (key, raw) in &mut fields {
-        if key == "attributes" {
+        if key == "activeEncounterSiteId" && !matches!(raw, Json::Null) && onlineevents::clear_stale_site(tx, id)? {
+            *raw = Json::Null;
+        } else if key == "attributes" {
             let a = onlinegrowth::normalize(raw)?;
-            *raw = object! { "strength": a.strength, "dexterity": a.dexterity, "vitality": a.vitality,
-                "intelligence": a.intelligence, "evasion": a.evasion, "luck": a.luck };
+            *raw = object! { "vitality": a.vitality, "strength": a.strength, "dexterity": a.dexterity,
+                "intelligence": a.intelligence, "luck": a.luck, "evasion": a.evasion };
         }
     }
     let account = value(row, 1)?;
-    if let Json::Object(extra) = &account { fields.extend(extra.iter().cloned()); }
-    fields.push(("account".to_string(), account));
+    fields.push(("account".to_string(), account.clone()));
+    if let Json::Object(extra) = account { fields.extend(extra); }
     let title = row.get_text(2).map_err(|_| Fault::BadRow)?.and_then(|name| {
         (0..badges::COUNT).filter_map(badges::definition).find(|b| b.id == name && !b.honor.is_empty())
     });
-    fields.push(("activeTitle".to_string(), Json::from(title.map(|b| b.honor))));
+    let gold = fields.iter().position(|(k, _)| k == "gold").ok_or(Fault::BadRow)?;
+    fields.insert(gold, ("activeTitle".to_string(), Json::from(title.map(|b| b.honor))));
     fields.push(("activeTitleStyle".to_string(), Json::from(title.filter(|b| !b.style.is_empty()).map(|b| b.style))));
     Ok(Some(object! { "player": Json::Object(fields) }))
 }

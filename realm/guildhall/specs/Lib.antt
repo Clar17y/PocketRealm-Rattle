@@ -1,0 +1,5 @@
+from Prim.Native.Nat use ℕ, max
+
+-- A clock correction cannot make a project finish before it started.
+abbrev pub completion : ℕ → ℕ → ℕ
+completion started paid = max started paid

@@ -3,7 +3,7 @@
 use crate::core::{err, load_guild, member_count, require_member};
 use crate::defs::{
     CONTRACT_KEYS, PER_PROJECT_MATERIAL_CAP, PER_PROJECT_TURN_CAP, PROJECTS, RESPEC_COST, UPGRADES,
-    WEEK_MS, bonuses_json, contract_json, date, find_project, find_spec, find_upgrade, guild_json,
+    WEEK_MS, bonuses_json, contract_json, find_project, find_spec, find_upgrade, guild_json,
     material_category, materials_map_json, parse_materials_map, project_json, upgrade_json,
 };
 use json::{Json, object};
@@ -511,11 +511,8 @@ pub fn contribute_turns(
             ));
         }
         let eff_u32 = u32::try_from(effective).map_err(|_| Fault::BadRow)?;
-        match onlineturns::change(tx, player, eff_u32, false)? {
-            onlineturns::Change::Invalid => return Ok(err(req_id, 400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
-            onlineturns::Change::Missing => return Ok(err(req_id, 404, "NOT_FOUND", "Turn bank not found")),
-            onlineturns::Change::Insufficient => return Ok(err(req_id, 400, "INSUFFICIENT_TURNS", "Insufficient turns")),
-            onlineturns::Change::Saved(_) => {}
+        if let Err(r) = onlineturns::checked_change(tx, player, eff_u32, false)? {
+            return Ok(refused(&r, req_id));
         }
     }
 
@@ -553,23 +550,7 @@ pub fn contribute_turns(
     let mut body = project_json(&project, Some(def))?;
 
     if source == "player" {
-        let res = onlinepools::resources(tx, player, None)?.ok_or(Fault::BadRow)?;
-        let state_updates = object! {
-            "resources": object! {
-                "stamina": object! {
-                    "current": res.stamina.current,
-                    "max": res.stamina.max,
-                    "regenPerSecond": res.stamina.regen_per_second,
-                    "lastRegenAt": date(res.stamina.last)?,
-                },
-                "mana": object! {
-                    "current": res.mana.current,
-                    "max": res.mana.max,
-                    "regenPerSecond": res.mana.regen_per_second,
-                    "lastRegenAt": date(res.mana.last)?,
-                },
-            },
-        };
+        let state_updates = onlinebag::updates(tx, player, &[onlinebag::Field::Resources])?;
         append_field(&mut body, "stateUpdates", state_updates);
     }
 
@@ -683,11 +664,7 @@ pub fn contribute_materials(
     check_and_complete_project(tx, &mut project, def, guild_id, player, &mut live)?;
 
     let updated_items = onlinebag::items(tx, &consumed.partially_consumed_ids, None)?;
-    let inv_meta = onlinebag::inventory_meta(tx, player)?;
-    let used_slots = match inv_meta.get("inventoryUsedSlots") {
-        Some(Json::Number(n)) if n.is_finite() && *n >= 0.0 => *n as u32,
-        _ => return Err(Fault::BadRow),
-    };
+    let used_slots = onlinebag::used_slots(tx, player)?;
     let mat_totals = onlinebag::material_totals(tx, player)?;
     let state_updates = onlinebag::inventory_updates(
         &consumed.fully_consumed_ids,

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /postgres/lib/ld-musl-x86_64.so.1 --library-path /postgres/usr/local/lib:/postgres/usr/lib:/postgres/lib /postgres/usr/local/bin/psql "$@"

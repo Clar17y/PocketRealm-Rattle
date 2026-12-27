@@ -492,7 +492,7 @@ pub fn equipment_map(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
          FROM public.player_equipment e \
          LEFT JOIN public.items i ON i.id = e.item_id \
          LEFT JOIN public.item_templates t ON t.id = i.template_id \
-         WHERE e.player_id = $1::text"
+         WHERE e.player_id = $1::text ORDER BY e.slot COLLATE \"C\""
     );
     let rows = tx.ask(&sql, &[&player])?;
     let mut map = Vec::with_capacity(rows.len());
@@ -754,5 +754,49 @@ mod tests {
         assert!(full.get("inventoryAdded").is_some());
         assert!(full.get("inventoryUpdated").is_none());
         assert!(full.get("materialTotals").is_some());
+    }
+}
+
+/// Preserve drop order and existing names. Missing templates give a null name.
+pub fn names(tx: &mut Tx<'_>, drops: &mut [Json]) -> Work<()> {
+    let mut ids = Vec::new();
+    let mut missing = Vec::new();
+    for drop in drops {
+        if matches!(drop.get("itemName"), Some(Json::Text(s)) if !s.is_empty()) { continue; }
+        let Some(Json::Text(id)) = drop.get("itemTemplateId") else { return Err(Fault::BadRow) };
+        ids.push(id.clone());
+        missing.push(drop);
+    }
+    if ids.is_empty() { return Ok(()); }
+    let names = template_names(tx, &ids)?;
+    for (drop, id) in missing.into_iter().zip(ids) {
+        set_field(drop, "itemName", Json::from(names.get(&id).cloned()))?;
+    }
+    Ok(())
+}
+
+pub fn template_names(tx: &mut Tx<'_>, ids: &Vec<String>) -> Work<std::collections::HashMap<String, String>> {
+    let mut names = std::collections::HashMap::new();
+    if !ids.is_empty() {
+        for row in &tx.ask("SELECT id,name FROM item_templates WHERE id=ANY($1::text[])", &[ids])? {
+            names.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, rowbase::text(row, 1)?.ok_or(Fault::BadRow)?);
+        }
+    }
+    Ok(names)
+}
+
+pub fn learned(tx: &mut Tx<'_>, player: &str) -> Work<Vec<String>> {
+    let rows = tx.ask("SELECT recipe_id FROM player_recipes WHERE player_id=$1::text", &[&player])?;
+    rows.iter().map(|r| rowbase::text(r, 0)?.ok_or(Fault::BadRow)).collect()
+}
+
+pub fn singular_family(name: &str) -> String {
+    let trimmed = name.trim();
+    if let Some(stem) = trimmed.strip_suffix("ies") {
+        format!("{stem}y")
+    } else if trimmed.ends_with('s') && !trimmed.ends_with("ss") {
+        trimmed.strip_suffix('s').unwrap_or(trimmed).to_string()
+    } else {
+        trimmed.to_string()
     }
 }

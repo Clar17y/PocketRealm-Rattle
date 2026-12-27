@@ -263,13 +263,9 @@ fn heal(kind: u32, pool: &resources::Pool, turns: u32) -> Work<Heal> {
 }
 
 pub fn debit(tx: &mut Tx<'_>, player: &str, amount: u32) -> Work<Result<onlineturns::State, api::Refusal>> {
-    use onlineturns::Change;
-    Ok(match onlineturns::change(tx, player, amount, false)? {
-        Change::Invalid => Err(api::refusal(400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
-        Change::Missing => Err(api::refusal(404, "NOT_FOUND", "Turn bank not found")),
-        Change::Insufficient => Err(api::refusal(400, "INSUFFICIENT_TURNS", "Insufficient turns")),
-        Change::Saved(step) => Ok(onlineturns::State { turns: step.balance, wait: step.wait, last: tx.now }),
-    })
+    Ok(onlineturns::checked_change(tx, player, amount, false)?.map(|step| onlineturns::State {
+        turns: step.balance, wait: step.wait, last: tx.now,
+    }))
 }
 
 #[cfg(test)]

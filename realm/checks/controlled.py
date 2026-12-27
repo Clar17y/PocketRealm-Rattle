@@ -45,6 +45,17 @@ class Hand:
     def stop(self, after=-1):
         self.write(8, pack("<q", after))
 
+    @contextmanager
+    def replacing(self, proc, after):
+        """Arm only for this request, after startup and any sign-in writes."""
+        self.stop(after)
+        try:
+            yield
+            if proc.wait(timeout=60) != (-signal.SIGKILL & 255):
+                raise AssertionError("game did not die at the replacement")
+        finally:
+            self.stop()
+
 
 @contextmanager
 def controlled(program):

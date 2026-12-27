@@ -7,12 +7,10 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import json
 import subprocess
-import sys
-import time
 import uuid
 
 from gear import ring
-from check import Proxy, Server, player, receipts, server, sql, token
+from check import Proxy, Server, player, receipts, run_tests, server, sql, standstill, token, warm_visit
 
 
 def setup_active_players() -> None:
@@ -242,10 +240,7 @@ def lost_commit(program: str) -> None:
     a, b = 111, 112
     proxy = Proxy()
     with server(program, proxy.url, WORKERS=2) as s:
-        # Warm up both accounts so entry's background last_active_at touch is throttled for 60s.
-        assert call(s, "GET", "/api/v1/friends/mail/unread-count", a)[0] == 200
-        assert call(s, "GET", "/api/v1/friends/mail/unread-count", b)[0] == 200
-        time.sleep(0.2)
+        warm_visit(s, player(a), player(b), fixed=False)
         for plan in ("before", "after", "late"):
             reset_social([a, b])
             before = receipts()
@@ -325,6 +320,8 @@ def chat_history_and_npc_reactions(program: str) -> None:
         ids = [m["id"] for m in body["messages"]]
         assert m_player in ids and m_act_live in ids and m_act_exp not in ids, body
         pmsg = [m for m in body["messages"] if m["id"] == m_player][0]
+        assert list(pmsg) == ["id", "channelType", "channelId", "playerId", "username", "title", "titleTier", "titleStyle",
+                              "message", "messageType", "createdAt"], list(pmsg)
         assert pmsg["title"] == "Champion" and pmsg["titleTier"] == 5 and pmsg["titleStyle"] == "rainbow", pmsg
 
         # Filter non_activity excludes activity
@@ -397,7 +394,7 @@ def guild_credit(program: str) -> None:
             f"VALUES (gen_random_uuid()::text,'g{who}','pvp_wins',10,'2026-06-15','2026-06-22');"
         )
     sql(f"UPDATE players SET is_bot=true,character_level=20,current_zone_id='arena-town' WHERE id='{player(bot)}';")
-    with server("./standstill") as s:
+    with server(standstill(program)) as s:
         for n, (actor, target, credit) in enumerate([(weak, strong, 1), (strong, weak, 1), (strong, bot, 2)], 1):
             headers = auth_headers(actor)
             headers["x-request-id"] = f"49b2bb4e-0000-4000-8000-{n:012}"
@@ -526,23 +523,5 @@ TESTS = (
 )
 
 
-def main() -> None:
-    program, *names = sys.argv[1:]
-    failed = 0
-    for test in TESTS:
-        if names and test.__name__ not in names:
-            continue
-        start = time.monotonic()
-        try:
-            test(program)
-            print(f"ok {test.__name__} ({time.monotonic() - start:.1f} s)", flush=True)
-        except Exception as error:
-            failed += 1
-            import traceback
-            traceback.print_exc()
-            print(f"FAILED {test.__name__}: {error!r}", flush=True)
-    sys.exit(bool(failed))
-
-
 if __name__ == "__main__":
-    main()
+    run_tests(TESTS)

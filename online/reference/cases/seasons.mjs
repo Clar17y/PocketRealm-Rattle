@@ -146,6 +146,7 @@ export default async function ({ db, users, call, now, missing }) {
 
   await call('seasons-archives-ended', 'a', 'GET /seasons/archives');
 
+  // Synthetic prior winner before the reward evaluation.
   await db.hallOfFameEntry.create({
     data: {
       seasonId: s1Id,

@@ -18,7 +18,7 @@ use api::routes::{Method, Route};
 use api::{Call, Input, Refusal};
 use json::object;
 use onlineparts::{encode, json, refused};
-use onlineturns::{Change, iso};
+use onlineturns::iso;
 use jwt::Claims;
 use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 
@@ -154,11 +154,9 @@ impl Hero {
             Action::Grant(amount) => (amount, true),
             _ => return Err(Fault::BadRow),
         };
-        let step = match onlineturns::change(tx, &self.player, amount, refund)? {
-            Change::Invalid => return Ok(error(400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
-            Change::Missing => return Ok(missing()),
-            Change::Insufficient => return Ok(error(400, "INSUFFICIENT_TURNS", "Insufficient turns")),
-            Change::Saved(step) => step,
+        let step = match onlineturns::checked_change(tx, &self.player, amount, refund)? {
+            Ok(step) => step,
+            Err(r) => return Ok(refused(&r, &self.request)),
         };
         let now = tx.now;
         let body = if refund {

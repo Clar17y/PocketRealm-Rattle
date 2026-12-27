@@ -725,7 +725,7 @@ pub mod tests {
             if won[0] == 1 && !full {
                 let mut g = camp.game(2, at);
                 g.guild.tie = Some(camp.guilds.tie(2, at));
-                let note = guildhall::Act::Note { kind:guildhall::EXPEDITION, facts:[1, 0, 0, 0] };
+                let note = guildhall::Act::Note { kind:crate::raid_hall::COMPLETED, facts:[1, 0, 0, 0] };
                 // The first victory already takes one place.
                 guild_log::enter(&mut g, &vec![note; guildhall::ledger::ENTRIES - 1], at).unwrap();
                 g.version += 1;
