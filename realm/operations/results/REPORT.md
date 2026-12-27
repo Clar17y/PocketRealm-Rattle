@@ -76,6 +76,10 @@ The [HTTP driver](../../checks/operations_restart.py) plays the host and three m
 
 The first run of this driver found what all application tests had missed. The game refused **Leave the desk**, **Mark all as read** and a member's report when they came from the real page. Our tests had written the report by hand, a little differently from the page, and had never sent the other two. Two refusals had the status 422 where the original answers 409. All five are repaired. The driver takes these forms from the page.
 
+## A change to an earlier campaign
+
+The notice about a full turn bank comes once, until turns are spent. A reward that adds no turns therefore leaves the time at which the bank was full. The [achievement campaign](badge_restart.json) expects such saves now, and only their digest changes. Its older record stays [in its own area](../../badges/results/badge_restart.json).
+
 ## What is proved
 
 The [formal rules](../specs/Lib.antt) state who may act, what a changed level or a gift of Champion time gives, how an interrupted decision goes on, when a report closes and what an export withholds, in which group, bucket and period a response time counts, and when the notice about a full turn bank comes. The [library](../src/lib.rt) carries 82 clauses for them.

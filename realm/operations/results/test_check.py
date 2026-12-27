@@ -27,6 +27,11 @@ class Desk(unittest.TestCase):
         kept = read("desk_restart", check.HERE)
         self.assertEqual(kept, dict(idle=1, rotation=7, confirm=12, support=3))
 
+    def test_achievement_campaign_changed_only_its_saves(self):
+        old, new = read("badge_restart", check.HERE.parents[1] / "badges/results"), read("badge_restart", check.HERE)
+        self.assertNotEqual(old["saves_sha256"], new["saves_sha256"])
+        self.assertEqual(dict(old, saves_sha256=new["saves_sha256"]), new)
+
     def test_report_quotes_the_table(self):
         report = (check.HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
         table = check.coverage_table()

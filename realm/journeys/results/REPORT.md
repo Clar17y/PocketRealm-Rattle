@@ -17,7 +17,7 @@ The [comparison](../../checks/focus_replay.mjs) runs the [pinned sources](https:
 | Lists over HTTP | 24 site pages and 12 gathering pages |
 | Recovery | 19 stale forms, 12 damaged saves, 2 interrupted event writes and 4 interrupted trips |
 
-The HTTP rows describe the campaign cases. Confirmation with the proved application is open. A discovery writes the event and the member before the World announcement. A restart between those writes finishes the discovery without inventing an announcement.
+The HTTP rows describe the campaign cases. The proved application repeated them with the same record. A discovery writes the event and the member before the World announcement. A restart between those writes finishes the discovery without inventing an announcement.
 
 ## What the original does
 
@@ -33,4 +33,4 @@ The [rules](../CONTRACT.md) describe the differences. Server-rendered forms use 
 
 Auto-travel checks each fare and saves completed hops together. The original browser sends a request per hop. A free return stays available even with an empty turn bank. Earlier reports give way to usable items when a save is full. A save keeps a journeys record only for earlier hops, the latest focus or a tracked family still needed to replay template fights. Forest Edge and the rest of the map have separate reports. Each uses its own family when replaying ambushes and sites between fights.
 
-The [HTTP campaign](../../checks/focus_restart.py) compares a whole trip with its separate hops and interrupts the replacement of both complete and partial trips. It also checks for the same files after a shared discovery is interrupted. It uses temporary folders, a fixed clock and synthetic characters.
+The [HTTP campaign](../../checks/focus_restart.py) compares a whole trip with its separate hops and interrupts the replacement of both complete and partial trips. When a shared discovery is interrupted, it also checks that the character and the event come back as they were decided. The notice in the World chat is a later write and is not repeated. It uses temporary folders, a fixed clock and synthetic characters.

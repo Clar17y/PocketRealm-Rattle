@@ -264,7 +264,7 @@ node realm/checks/badge_data.mjs
 check_probe salvage salvage_replay
 check_campaign salvage salvage_restart
 check_probe badges badge_replay
-check_campaign badges badge_restart
+check_campaign badges
 check_campaign rewards reward_restart
 check_probe gifts gift_replay
 check_campaign gifts gift_restart
@@ -326,6 +326,7 @@ check_probe chat chat_replay
 # Chat adds dialogue to the first journey and announcements to the shared files.
 check_campaign chat chat_restart account_restart boss_restart pvp_restart rank_restart event_restart season_restart arrival_compare vex_restart
 check_probe operations operations_replay
-check_campaign operations operations_restart desk_restart
+# A reward that adds no turns leaves the time at which the bank was full, so the achievement campaign expects other saves.
+check_campaign operations operations_restart desk_restart badge_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'
