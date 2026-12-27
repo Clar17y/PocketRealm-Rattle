@@ -33,7 +33,7 @@ def seed_bag_gear(who: str) -> None:
     """)
 
 
-def test_bag_gear() -> None:
+def test_bag_gear(program) -> None:
     who = player(601)
     seed_bag_gear(who)
     subprocess.run(["bin/goods_trial", who], check=True)
@@ -42,7 +42,17 @@ def test_bag_gear() -> None:
     assert sword == [["0"]], sword
     chest = sql("SELECT current_durability, max_durability FROM items WHERE id='trial-item-chest'")
     assert chest == [["9.88", "100"]], chest
-    print("ok bag and gear shared services against real tables")
+    # Read the slots without a join, as the original does before fetching the items.
+    slots = sql(f"SELECT slot FROM player_equipment WHERE player_id='{who}' ORDER BY ctid")
+    put(who, 1000, last=FUTURE)
+    with server(program) as s:
+        code, body, _ = s.ask("GET", "/api/v1/player/equipment", who)
+        assert code == 200 and [e["slot"] for e in body["equipment"]] == [slot for slot, in slots], body
+        code, body, _ = s.ask("POST", "/api/v1/inventory/repair-equipped", who, {})
+        damaged = [slot for slot, in slots if slot in ("main_hand", "chest", "belt")]
+        assert code == 200 and [e["slot"] for e in body["items"]] == damaged, body
+        assert body["totalTurnCost"] == 175 and turns(who) == 825
+    print("ok bag and gear shared services, equipment listing and multi-slot repair order")
 
 
 ORE, BAR, RECIPE = player(7101), player(7102), player(7103)
@@ -225,7 +235,7 @@ def accounts_and_loot(program, owner, guest):
 
 
 if __name__ == "__main__":
-    test_bag_gear()
+    test_bag_gear(sys.argv[1])
     group = [player(i) for i in (602, 603, 604, 605)]
     seed_workshop(*group)
     race_craft(sys.argv[1], group)

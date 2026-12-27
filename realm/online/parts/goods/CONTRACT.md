@@ -9,6 +9,9 @@ one audit entry, including when the grant adds to an existing stack.
 - A page reads carried items, slots, capacity and material totals from a single snapshot. Equipment initialization
   creates missing slots. Equipping checks recovery, ownership, type, slot, quantity and the relevant level in that order.
   When a piece replaces another, the update includes both pieces.
+- The equipment page and equipped repair follow the physical order of the current slot rows. The original reads
+  those rows before fetching items. The joined queries order by the slot row's `ctid` within that statement only.
+  Updates can move a slot, so this is not a fixed display order.
 - A partial stash transfer leaves the old identity on the remainder. A full transfer keeps the identity unless it merges.
   Batch withdrawal counts new stacks against free slots and can merge into a carried stack even when full.
   Withdrawal responses only expose items owned by the requesting player. This closes a gap in the original batch read,
