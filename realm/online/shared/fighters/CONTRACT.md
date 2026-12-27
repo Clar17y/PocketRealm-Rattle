@@ -31,3 +31,8 @@ A database or data error aborts settlement. The caller commits messages only wit
 The unit cases cover XP, actor mapping, rounding and healing. The fighter trial exercises actual worker
 transactions on the disposable tables. Its settle mode adds a victory with its dues, a changed plan, a full bag and
 every end of a lost fight.
+
+Battle, world and Arena use the same slot, unlock and equipment adapter. The first four pieces use
+a mask. Other working pieces use the catalogue slot and the gear service's combat code, including
+unrolled crafts and active boss stones. A broken main hand supplies only the broken weapon kind.
+Missing durability on both instance and template means the item does not wear out.

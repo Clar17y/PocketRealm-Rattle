@@ -4,7 +4,8 @@ Call with the same transaction as the action. Reads do not write projections bac
 its own clock. Negative ages count as zero. The rules see at most 31,536,000,999 milliseconds and
 at most the derived cap for the stored amount. The projection specification states this minimum.
 
-Use vitality up to 160 and integral equipment health up to 137. Combat skills range from 1 through 100.
+Use vitality up to 160 and integral equipment health up to 65,535, including rerolled awards
+above the usual 137. Larger bonuses fail the load with 500. Combat keeps its separate equipment limit. Combat skills range from 1 through 100.
 Use the evasion skill, defaulting to one. The independent resource rules support online rows with
 unrelated point totals, overfull pools and premium entitlement. Estimates use the projected rates.
 

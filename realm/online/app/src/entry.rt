@@ -201,13 +201,6 @@ struct Part {
     route: fn(&Route, &Input, Option<&Claims>, &str, u32) -> Result<Option<Box<dyn Act + Send>>, Refusal>,
 }
 
-// Rounds still defines its routes inline. Use its handles function here when it is exported.
-fn rounds(route: &Route) -> bool {
-    let path = route.path.strip_prefix("/api/v1/").unwrap_or("");
-    let roots = ["boss", "events", "expedition", "admin/boss", "admin/events", "admin/expedition", "admin/scheduler-status"];
-    roots.iter().any(|root| path.strip_prefix(*root).is_some_and(|tail| tail.is_empty() || tail.starts_with('/')))
-}
-
 const PARTS: &[Part] = &[
     Part { route: onlineawards::route, handles: onlineawards::handles },
     Part { route: onlinebattle::route, handles: onlinebattle::handles },
@@ -216,7 +209,7 @@ const PARTS: &[Part] = &[
     Part { route: onlinehero::route, handles: onlinehero::handles },
     Part { route: onlineoffice::route, handles: onlineoffice::handles },
     Part { route: onlinepeople::route, handles: onlinepeople::handles },
-    Part { route: onlinerounds::route, handles: rounds },
+    Part { route: onlinerounds::route, handles: onlinerounds::handles },
     Part { route: onlineworld::route, handles: onlineworld::handles },
 ];
 
@@ -360,6 +353,11 @@ impl Game {
             }
         }
         let input = routes::check(a.route, &a.call)?;
+        if let ("/api/v1/guild/:id/log", Input::Refused(error)) = (a.route.path, &input) {
+            let Some(Json::Text(guild)) = a.call.address.get("id") else { return Err(internal().into()); };
+            let sender = a.claims.as_ref().ok_or_else(internal)?;
+            return Ok(Dispatch::Do(onlinehall::refused_log(sender, guild, error, &a.trace.id, a.seed), None));
+        }
         if onlineentry::handles(a.route) {
             let request = onlineentry::route(a.route, input, a.claims, a.trace.id, a.seed, &self.secret, now, self.ttl)?;
             return Ok(if request.password() { Dispatch::Password(request) } else { Dispatch::prepared(request) });

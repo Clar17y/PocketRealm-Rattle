@@ -25,6 +25,11 @@ settle_all(tx, &[(attacker, &dues), (defender, &others)], &mut done.live)?;
 - `joined` is set by the action that adds the member. The size of the guild is checked for everybody.
 - A refusal owes nothing. Don't call `settle` for it.
 
+For expeditions only, call `settle_expeditions(tx, &[(guild_id, amount)])` once at the end instead.
+Room and completion awards add directly to the guild's XP. Repeated guild IDs sum, zero entries do
+nothing and each guild is updated once in byte order. No levels, logs or achievements arise from
+this increment. A missing guild or overflow fails the whole transaction. Bosses still use `settle_all`.
+
 ## Order
 
 1. Dues without an amount return at once. No row is read, and a player without a guild costs one query.

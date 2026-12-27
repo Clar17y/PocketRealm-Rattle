@@ -357,3 +357,20 @@ fn route_rate_headers_replace_global_only_when_reached() {
         }
     }
 }
+
+#[test]
+fn opening_window_uses_the_ticket_address() {
+    let limits = Limits { openings: 2, ..Limits::default() };
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), limits).unwrap();
+    let from = |ip: &str| format!("GET /socket.io/ HTTP/1.1\r\nhost: a\r\nx-forwarded-for: {ip}\r\n\r\n");
+    let (_a, a, _) = ask(&mut door, &from("192.0.2.7:4711"));
+    let (_b, b, _) = ask(&mut door, &from("192.0.2.7"));
+    let (_c, c, _) = ask(&mut door, &from("192.0.2.8"));
+    door.set_clock(std::sync::Arc::new(|| 0));
+    assert!(door.opening(a).is_none() && door.opening(b).is_none());
+    door.set_clock(std::sync::Arc::new(|| 999));
+    assert_eq!(door.opening(a).map(|answer| answer.status), Some(429));
+    assert!(door.opening(c).is_none());
+    door.set_clock(std::sync::Arc::new(|| 1000));
+    assert!(door.opening(a).is_none());
+}

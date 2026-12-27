@@ -5,8 +5,8 @@
 pub mod friendships {
     use rowbase::*;
     table!(Friendship, "friendships",
-        "id,sender_id,receiver_id,status,(extract(epoch from created_at)*1000)::bigint AS created_at,\
-        (extract(epoch from accepted_at)*1000)::bigint AS accepted_at",
+        "id,sender_id,receiver_id,status,(extract(epoch from created_at)*1000)::bigint AS rattle_created_at,\
+        (extract(epoch from accepted_at)*1000)::bigint AS rattle_accepted_at",
         ["sender_id+receiver_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 sender_id SENDER_ID: String, req text, "sender_id", "text", 0, Required, "text NOT NULL -";
@@ -20,7 +20,7 @@ pub mod friendships {
 pub mod player_blocks {
     use rowbase::*;
     table!(PlayerBlock, "player_blocks",
-        "id,blocker_id,blocked_id,(extract(epoch from created_at)*1000)::bigint AS created_at",
+        "id,blocker_id,blocked_id,(extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         ["blocker_id+blocked_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 blocker_id BLOCKER_ID: String, req text, "blocker_id", "text", 0, Required, "text NOT NULL -";
@@ -33,7 +33,7 @@ pub mod friend_mails {
     use rowbase::*;
     table!(FriendMail, "friend_mails",
         "id,sender_id,recipient_id,subject,body,gold_cost,is_system,is_read,is_deleted_by_sender,\
-        is_deleted_by_recipient,(extract(epoch from created_at)*1000)::bigint AS created_at",
+        is_deleted_by_recipient,(extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 sender_id SENDER_ID: String, req text, "sender_id", "text", 0, Required, "text NOT NULL -";
@@ -59,9 +59,9 @@ pub mod support_tickets {
         reporter_display_name,realm_label,screen,app_version,api_version,browser,device,request_id,\
         sentry_event_id,attachment_metadata::text AS attachment_metadata,duplicate_ticket_ids,github_issue_url,\
         staff_notes,discord_message_id,discord_reporter_guild_id,discord_reporter_user_id,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at,\
-        (extract(epoch from updated_at)*1000)::bigint AS updated_at,\
-        (extract(epoch from closed_at)*1000)::bigint AS closed_at",
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at,\
+        (extract(epoch from updated_at)*1000)::bigint AS rattle_updated_at,\
+        (extract(epoch from closed_at)*1000)::bigint AS rattle_closed_at",
         ["public_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 public_id PUBLIC_ID: String, req text, "public_id", "text", 0, Required, "character varying(24) NOT NULL -";
@@ -116,7 +116,7 @@ pub mod support_ticket_events {
     use rowbase::*;
     table!(SupportTicketEvent, "support_ticket_events",
         "id,ticket_id,actor_account_id,event_type,from_status,to_status,note,metadata::text AS metadata,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 ticket_id TICKET_ID: String, req text, "ticket_id", "text", 0, Required, "text NOT NULL -";
@@ -133,11 +133,11 @@ pub mod support_ticket_events {
 pub mod api_latency_snapshots {
     use rowbase::*;
     table!(ApiLatencySnapshot, "api_latency_snapshots",
-        "id,(extract(epoch from bucket_start)*1000)::bigint AS bucket_start,bucket_size_seconds,action,method,\
-        route,request_count,success_count,client_error_count,server_error_count,avg_ms,min_ms,max_ms,p50_ms,\
-        p75_ms,p90_ms,p95_ms,p99_ms,duration_histogram::text AS duration_histogram,active_connections,\
+        "id,(extract(epoch from bucket_start)*1000)::bigint AS rattle_bucket_start,bucket_size_seconds,action,\
+        method,route,request_count,success_count,client_error_count,server_error_count,avg_ms,min_ms,max_ms,\
+        p50_ms,p75_ms,p90_ms,p95_ms,p99_ms,duration_histogram::text AS duration_histogram,active_connections,\
         connected_players,event_loop_lag_ms,memory_usage_mb,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         ["bucket_start+bucket_size_seconds+action+method+route"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 bucket_start BUCKET_START: i64, req ms, "bucket_start", "ms", 0, Required, "timestamp(3) without time zone NOT NULL -";

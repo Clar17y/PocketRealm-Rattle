@@ -1,98 +1,90 @@
-# Part `people` (`onlinepeople`)
+# People, mail, chat and the Arena
 
-Friends, blocks, friend mail, chat history, NPC activity reactions and live chat
-actions (`chat:send`, `chat:pin`, `chat:unpin`). Sparring and the PvP Arena wait
-for the shared `fighters` service.
+`onlinepeople::handles(&Route)` owns 33 signed-in HTTP routes under `/api/v1/friends`,
+`/api/v1/chat/` and `/api/v1/pvp/`. The application gives `route(route, input, claims, id, seed)`
+a checked request. It gets an action for this part or `Ok(None)` for another part.
 
-## Application Entry Points
+## Friends and letters
 
-### HTTP routes
+Requests, acceptance, refusal, removal and directional blocks belong to accounts. Name search
+escapes wildcard characters. Lists and profiles show active characters and their presence.
+A block removes friendships in both directions. Sending a letter requires distinct accounts,
+an accepted friendship, no block in either direction and enough gold on the sending character.
+The fee is `mail::PRICE`. Payment, insertion and trimming to 100 received and 50 sent letters
+share a transaction. System mail is excluded from Sent. Pages hold 20 letters. A recipient
+opening an unread letter marks it read. Deletion hides only that side until both sides delete it.
 
-```rust
-pub fn route(
-    route: &Route,
-    input: &Input,
-    claims: Option<&Claims>,
-    id: &str,
-    seed: u32,
-) -> Result<Option<Box<dyn Act + Send>>, Refusal>
-```
+The worker locks players and banks in ID order. For pair writes, the roster includes players
+from both accounts, resolved through the friendship, block or letter for requests by row ID.
+All checks run against the locked state. Two simultaneous opposite requests leave one pending
+row. A second removal sees a missing friendship. If a block wins the lock, no postage is taken.
 
-Handles 20 routes (all require `SignedIn` claims):
-- Friends & blocks:
-  - `POST /api/v1/friends/request`
-  - `POST /api/v1/friends/request/search`
-  - `GET /api/v1/friends/requests/incoming`
-  - `GET /api/v1/friends/requests/outgoing`
-  - `POST /api/v1/friends/requests/:id/accept`
-  - `POST /api/v1/friends/requests/:id/decline`
-  - `GET /api/v1/friends`
-  - `DELETE /api/v1/friends/:id`
-  - `GET /api/v1/friends/:id/profile`
-  - `POST /api/v1/friends/block`
-  - `DELETE /api/v1/friends/block/:id`
-  - `GET /api/v1/friends/block`
-- Friend mail:
-  - `POST /api/v1/friends/mail`
-  - `GET /api/v1/friends/mail/inbox`
-  - `GET /api/v1/friends/mail/sent`
-  - `GET /api/v1/friends/mail/unread-count`
-  - `GET /api/v1/friends/mail/:id`
-  - `DELETE /api/v1/friends/mail/:id`
-- Chat:
-  - `GET /api/v1/chat/history`
-  - `GET /api/v1/chat/activity/npc-reaction`
+## Chat
 
-Returns `Ok(None)` for other routes (including `/api/v1/friends/:id/spar` and `/api/v1/pvp/*`).
-
-### Live chat events (`Effect::Chat`)
+History verifies the room, excludes expired activity, applies the message filter and returns
+the latest messages in chronological order with current titles. An NPC reaction is a write.
+`onlinenews` records the first relevant unseen announcement for the player and NPC.
 
 ```rust
-pub fn chat(
-    socket: String,
-    actor: Claims,
-    event: String,
-    value: Json,
-    seed: u32,
-) -> Option<Box<dyn Act + Send>>
+pub fn chat(socket: String, actor: Claims, event: String, value: Json,
+            seed: u32) -> Option<Box<dyn Act + Send>>
 ```
 
-Called by the application door loop whenever `onlinelive::Hub` emits
-`Effect::Chat { socket, actor, event, value }`. Returns `Some(act)` for
-`"chat:send"`, `"chat:pin"` and `"chat:unpin"`, and `None` for unknown events.
-Submit `act` through `Board::put` and deliver every `Live` event in `Done.live`
-to `livebridge::Bridge` after `COMMIT`:
-- `chat:send`: verifies channel membership (`world`, `casino`, current `zone:ID`,
-  current `guild:ID`), trims and strips C0/C1/DEL control characters, enforces
-  the 200 UTF-16 code unit bound and per-channel rate limit (`2000 ms` world,
-  `1000 ms` zone/guild/casino), inserts into `chat_messages`, resolves any active
-  achievement title via `realm/badges`, and emits `chat:message` to
-  `Target::Room("chat:<channelId>")`. On authorization or rate-limit failure
-  emits `chat:error` to `Target::Socket(socket)`.
-- `chat:pin` / `chat:unpin`: confirms `accounts.role = 'admin'` before validating
-  payload fields, emits `chat:error` (`FORBIDDEN`) to `Target::Socket(socket)` on
-  refusal, and otherwise emits `chat:pinned` to `Target::Room("chat:<channelId>")`
-  with a fresh UUID on pin or `id: null, message: null` on unpin.
+The hub trims the text, removes controls and checks membership. The application limits
+sends by player and channel type before asking the board. It submits the returned action
+once for `chat:send`. Only sends create board writes. Other event names return `None`.
 
-### Online presence
+- The action rechecks the world, casino, current zone or guild channel. Clean text must
+  contain 1 to 200 UTF-16 units. A saved player line within the past 2 seconds for world
+  or 1 second otherwise also prevents a send. Room and rate errors reach only the sender.
+  On commit the bridge delivers `chat:message` with any active title to `chat:CHANNEL`.
+- The application handles `chat:pin` and `chat:unpin` directly through its read-only
+  administrator lookup. It rejects a non-admin before checking fields. A valid pin emits
+  `chat:pinned` with an ID and message. Unpin clears both fields. Pins are transient.
+- The bridge calls `onlinepeople::set_online_players(&ids)` when the set of players with
+  authenticated live sessions changes. The initial set is empty. No friend-specific socket
+  event appears in the friends recording. Push and Discord are outside the server.
 
-`onlinepeople::set_online_players(&[String])` (re-exported from `onlinenews`)
-updates the process-wide online player set read by `GET /api/v1/friends` and
-`GET /api/v1/friends/:id/profile` for `isOnline`.
+## Sparring and Arena
 
-## Concurrency & Parity Guarantees
+Spar checks the accepted friendship as the legacy endpoint does, using player IDs in the
+account columns. It spends turns and sends the result by system letter. It leaves ratings alone.
+Scout and challenge check activity lockout before field errors. Ratings are created on demand.
+Bracket and turn refusals retain the applicable initialization writes. A challenge that moves
+outside the bracket while waiting for the bank gets 409. The locked pair decides both ratings,
+streaks and the match. Account roles from the database govern cooldown and rating exemptions.
+Combat uses `onlinefighters` preparation and log mapping and the `pvp` kernel. The adapter
+requires equipment and plans representable by the kernel. Damage advances quests. Only wins
+count for guild contracts and settlement comes last. The live result retains full precision.
+The stored match and subsequent history responses use 16 significant digits for fractions.
 
-- Every two-player write (`request`, `accept`, `decline`, `unfriend`, `block`,
-  `unblock`, `send mail`, `read mail`, `delete mail`) locks all characters of both
-  accounts in canonical `COLLATE "C"` order via `Act::players` and `Act::roster`
-  before reading or writing.
-- Named parity differences from the original's unserialized recordings:
-  - Mutual concurrent friend requests (`friends/friends-request-mutual-race`)
-    serialize cleanly: one request succeeds (`200`) and the second is refused
-    with `400 ALREADY_PENDING`, creating exactly one pending friendship instead
-    of two duplicate rows. Subsequent steps that depended on the original's
-    leftover duplicate row (`friends-requests-outgoing-a`, `friends-block-c-blocks-a`)
-    reflect the single-row state.
-  - Until `onlineapp` wires `livebridge`, `isOnline` defaults to `false` and
-    Socket.IO steps in `chat` cannot connect through `/socket.io/`.
-  - `/api/v1/friends/:id/spar` and `/api/v1/pvp/*` await the `fighters` service.
+The ladder considers only ratings inside the maximum expansion of 500 points on each side.
+It widens in steps of 50 until ten opponents qualify or it reaches those bounds.
+Match details are for participants only. Notification reads leave flags untouched. Acknowledgements
+affect only the defender or scout target. Omitted IDs select all, empty match IDs select none
+and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
+
+## Recording differences
+
+- In `friends-request-mutual-race` the original saved both directions. Serial execution
+  returns `ALREADY_PENDING` to the second sender. The later `friends-block-c-blocks-a`
+  therefore removes one row.
+- In `contended-spar` the original lost its bank update and returned 409. The board waits,
+  initializes the skills and spends 200 turns. The subsequent `fight` starts with those
+  skills and 200 fewer turns.
+- In `challenge-revenge-b-vs-a` a saved victory returns 200. The original returned 500.
+  In `race-challenge-c` both wins count toward rating and streak. The second match starts
+  at the updated rating, which also appears when `notif-read-all-c` acknowledges the match.
+  The bridge checks current zone membership. Three former listeners received the Gladiator
+  announcement in the recording after leaving the zone.
+- In the tavern's `discover-neighbors` the actor receives the achievement before the discovery.
+  All eight NPC reactions match, including repeated visits and expired announcements.
+- In the shared rechecks, `opponent-moved` matches. The expedition's `round-advanced` matches
+  its recorded refusal. The combat site's `abandon-in-progress` completes before abandonment (see battle).
+
+## Checks
+
+Build `//realm/online/parts/people/trials:people_trial` together with `online` and `standstill`
+before running `trial/people.py ./online` in the disposable database. The trial checks simultaneous
+requests and removals, delivery against a block, postage, folder limits, interrupted commits,
+chat and NPC reactions, ladder expansion, rival challenges, privacy, notifications and guild wins.

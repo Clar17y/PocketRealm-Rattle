@@ -39,7 +39,7 @@ pub mod mob_templates {
 pub mod drop_tables {
     use rowbase::*;
     table!(DropTable, "drop_tables",
-        "id,mob_template_id,item_template_id,drop_chance::text AS drop_chance,min_quantity,max_quantity",
+        "id,mob_template_id,item_template_id,drop_chance::text AS rattle_drop_chance,min_quantity,max_quantity",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 mob_template_id MOB_TEMPLATE_ID: String, req text, "mob_template_id", "text", 0, Required, "text NOT NULL -";
@@ -54,7 +54,7 @@ pub mod player_bestiary {
     use rowbase::*;
     table!(PlayerBestiary, "player_bestiary",
         "player_id,mob_template_id,kills,\
-        (extract(epoch from first_encountered_at)*1000)::bigint AS first_encountered_at",
+        (extract(epoch from first_encountered_at)*1000)::bigint AS rattle_first_encountered_at",
         [];
         0 player_id PLAYER_ID: String, req text, "player_id", "text", 1, Required, "text NOT NULL -";
         1 mob_template_id MOB_TEMPLATE_ID: String, req text, "mob_template_id", "text", 2, Required, "text NOT NULL -";
@@ -67,7 +67,8 @@ pub mod player_bestiary {
 pub mod player_bestiary_prefixes {
     use rowbase::*;
     table!(PlayerBestiaryPrefix, "player_bestiary_prefixes",
-        "player_id,mob_template_id,prefix,kills,(extract(epoch from first_seen_at)*1000)::bigint AS first_seen_at",
+        "player_id,mob_template_id,prefix,kills,\
+        (extract(epoch from first_seen_at)*1000)::bigint AS rattle_first_seen_at",
         [];
         0 player_id PLAYER_ID: String, req text, "player_id", "text", 1, Required, "text NOT NULL -";
         1 mob_template_id MOB_TEMPLATE_ID: String, req text, "mob_template_id", "text", 2, Required, "text NOT NULL -";
@@ -82,7 +83,7 @@ pub mod player_expedition_bestiary {
     use rowbase::*;
     table!(PlayerExpeditionBestiary, "player_expedition_bestiary",
         "player_id,mob_template_id,theme,kill_count,\
-        (extract(epoch from first_encountered_at)*1000)::bigint AS first_encountered_at",
+        (extract(epoch from first_encountered_at)*1000)::bigint AS rattle_first_encountered_at",
         [];
         0 player_id PLAYER_ID: String, req text, "player_id", "text", 1, Required, "text NOT NULL -";
         1 mob_template_id MOB_TEMPLATE_ID: String, req text, "mob_template_id", "text", 2, Required, "character varying(64) NOT NULL -";
@@ -97,7 +98,7 @@ pub mod resource_nodes {
     use rowbase::*;
     table!(ResourceNode, "resource_nodes",
         "id,zone_id,resource_type,skill_required,level_required,base_yield,\
-        discovery_chance::text AS discovery_chance,min_capacity,max_capacity,discovery_weight",
+        discovery_chance::text AS rattle_discovery_chance,min_capacity,max_capacity,discovery_weight",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 zone_id ZONE_ID: String, req text, "zone_id", "text", 0, Required, "text NOT NULL -";
@@ -116,7 +117,7 @@ pub mod player_resource_nodes {
     use rowbase::*;
     table!(PlayerResourceNode, "player_resource_nodes",
         "id,player_id,resource_node_id,remaining_capacity,decayed_capacity,\
-        (extract(epoch from discovered_at)*1000)::bigint AS discovered_at",
+        (extract(epoch from discovered_at)*1000)::bigint AS rattle_discovered_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";
@@ -152,7 +153,7 @@ pub mod activity_logs {
     use rowbase::*;
     table!(ActivityLog, "activity_logs",
         "id,player_id,activity_type,turns_spent,result::text AS result,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";
@@ -206,7 +207,7 @@ pub mod encounter_sites {
     use rowbase::*;
     table!(EncounterSite, "encounter_sites",
         "id,player_id,zone_id,mob_family_id,name,size,mobs::text AS mobs,\
-        (extract(epoch from discovered_at)*1000)::bigint AS discovered_at,source_log_id,current_room,\
+        (extract(epoch from discovered_at)*1000)::bigint AS rattle_discovered_at,source_log_id,current_room,\
         room_strategy::text AS room_strategy,room_carry_state::text AS room_carry_state,total_rooms",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
@@ -229,7 +230,7 @@ pub mod encounter_sites {
 pub mod player_recipes {
     use rowbase::*;
     table!(PlayerRecipe, "player_recipes",
-        "player_id,recipe_id,(extract(epoch from learned_at)*1000)::bigint AS learned_at",
+        "player_id,recipe_id,(extract(epoch from learned_at)*1000)::bigint AS rattle_learned_at",
         [];
         0 player_id PLAYER_ID: String, req text, "player_id", "text", 1, Required, "text NOT NULL -";
         1 recipe_id RECIPE_ID: String, req text, "recipe_id", "text", 2, Required, "text NOT NULL -";
@@ -240,8 +241,8 @@ pub mod player_recipes {
 pub mod chest_drop_tables {
     use rowbase::*;
     table!(ChestDropTable, "chest_drop_tables",
-        "id,mob_family_id,zone_id,chest_rarity,item_template_id,drop_chance::text AS drop_chance,min_quantity,\
-        max_quantity",
+        "id,mob_family_id,zone_id,chest_rarity,item_template_id,drop_chance::text AS rattle_drop_chance,\
+        min_quantity,max_quantity",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 mob_family_id MOB_FAMILY_ID: String, req text, "mob_family_id", "text", 0, Required, "text NOT NULL -";

@@ -12,7 +12,7 @@ use api::{Input, Refusal};
 use core::SettingsPatch;
 use jwt::Claims;
 use onlinebase::Base;
-use onlineworks::{Act, Done, Fault, Mode, Root, Tx, Work};
+use onlineworks::{Act, Done, Fault, Locks, Mode, Root, Tx, Work};
 
 enum Action {
     AdminTreasury(i32),
@@ -31,7 +31,7 @@ enum Action {
     Promote { id: String, target_id: String },
     Demote { id: String, target_id: String },
     Transfer { id: String, target_id: String },
-    Log { id: Option<String>, page: Result<i64, Refusal> },
+    Log { id: String, page: Result<i64, Refusal> },
     GetUpgrades(String),
     ActivateUpgrade { id: String, upgrade_key: String, tier: i32 },
     GetContracts(String),
@@ -68,6 +68,14 @@ fn whole_i64(value: f64) -> Result<i64, Refusal> {
 
 pub fn handles(route: &Route) -> bool {
     matches!(route.path, "/api/v1/admin/guild/treasury" | "/api/v1/guild") || route.path.starts_with("/api/v1/guild/")
+}
+
+/// A refused page has lost the path in the checked input. Admission still has both.
+pub fn refused_log(sender: &Claims, guild: &str, error: &Refusal, request: &str, seed: u32) -> Box<dyn Act + Send> {
+    Box::new(Hall {
+        player: sender.player.clone(), players: vec![sender.player.clone()], request: request.to_string(), seed,
+        action: Action::Log { id: guild.to_string(), page: Err(error.clone()) },
+    })
 }
 
 /// The action behind a checked request, or None if the address belongs to another part.
@@ -112,9 +120,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/guild/:id/transfer", Input::GuildTarget { id: gid, target_id }) =>
             Action::Transfer { id: gid.clone(), target_id: target_id.clone() },
         (Method::Get, "/api/v1/guild/:id/log", Input::GuildLog { id: gid, page }) =>
-            Action::Log { id: Some(gid.clone()), page: whole_i64(*page) },
-        (Method::Get, "/api/v1/guild/:id/log", Input::Refused(error)) =>
-            Action::Log { id: None, page: Err(error.clone()) },
+            Action::Log { id: gid.clone(), page: whole_i64(*page) },
         (Method::Get, "/api/v1/guild/:id/upgrades", Input::Id { id: gid }) => Action::GetUpgrades(gid.clone()),
         (Method::Post, "/api/v1/guild/:id/upgrades/activate", Input::Upgrade { id: gid, upgrade_key, tier }) =>
             Action::ActivateUpgrade { id: gid.clone(), upgrade_key: upgrade_key.clone(), tier: whole_i32(*tier)? },
@@ -125,13 +131,13 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/guild/:id/projects/:projectId/contribute/turns",
             Input::ContributeTurns { id: gid, project_id, amount, source }) =>
             Action::ContributeTurns {
-                id: gid.clone(), project_id: project_id.clone(), amount: whole_i32(*amount)?, source: source.clone(),
+                id: gid.clone(), project_id: project_id.clone(), amount: whole_i32(amount.min(f64::from(i32::MAX)))?, source: source.clone(),
             },
         (Method::Post, "/api/v1/guild/:id/projects/:projectId/contribute/materials",
             Input::ContributeMaterials { id: gid, project_id, template_id, quantity }) =>
             Action::ContributeMaterials {
                 id: gid.clone(), project_id: project_id.clone(), template_id: template_id.clone(),
-                quantity: whole_i32(*quantity)?,
+                quantity: whole_i32(quantity.min(f64::from(i32::MAX)))?,
             },
         (Method::Get, "/api/v1/guild/:id/specialization", Input::Id { id: gid }) =>
             Action::GetSpecialization(gid.clone()),
@@ -191,6 +197,17 @@ impl Act for Hall {
 
     fn seed(&self) -> u32 { self.seed }
 
+    fn locks(&self, db: &mut Base, _as_of: u64) -> Work<Locks> {
+        let mut locks = Locks::default();
+        if let Action::Disband(id) = &self.action {
+            for row in &db.ask(core::OPEN_RUNS, &[id, &self.player])? {
+                let run = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+                locks.roots.push(Root::Run(run.to_string()));
+            }
+        }
+        Ok(locks)
+    }
+
     fn roster(&self, db: &mut Base, _roots: &[Root]) -> Work<Vec<String>> {
         let mut ids = Vec::new();
         if let Action::RespondRequest { request_id, accept: true, .. } = &self.action {
@@ -247,7 +264,7 @@ impl Act for Hall {
             Action::Promote { target_id, .. } => membership::promote_member(tx, req, me, target_id),
             Action::Demote { target_id, .. } => membership::demote_member(tx, req, me, target_id),
             Action::Transfer { target_id, .. } => membership::transfer_leadership(tx, req, me, target_id),
-            Action::Log { id, page } => core::get_guild_log(tx, req, me, id.as_deref(), page),
+            Action::Log { id, page } => core::get_guild_log(tx, req, me, id, page),
             Action::GetUpgrades(gid) => works::get_upgrades(tx, req, me, gid),
             Action::ActivateUpgrade { id, upgrade_key, tier } =>
                 works::activate_upgrade(tx, req, me, id, upgrade_key, *tier),

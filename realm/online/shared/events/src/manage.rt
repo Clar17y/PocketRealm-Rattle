@@ -3,16 +3,15 @@
 
 use crate::Event;
 use json::{Json, object};
-use onlineparts::encode;
 use onlineturns::iso;
-use onlineworks::{Fault, Live, Target, Tx, Work};
-use rows::{Record, chat_messages::ChatMessage, world_events::WorldEvent};
+use onlineworks::{Fault, Live, Tx, Work};
+use rows::{Record, world_events::WorldEvent};
 use std::collections::BTreeMap;
 
 pub const MAX_ZONE_EVENTS: i64 = 2;
 pub const MAX_WORLD_EVENTS: i64 = 1;
 pub const MAX_ACTIVE_EVENTS: i64 = 4;
-pub const SYSTEM_PLAYER_ID: &str = "00000000-0000-0000-0000-000000000000";
+pub use onlinenews::SYSTEM_PLAYER_ID;
 
 pub struct SpawnRates {
     pub by_family: BTreeMap<String, f64>,
@@ -100,7 +99,7 @@ fn read_with_zone(tx: &mut Tx<'_>, where_clause: &str, args: &[&dyn rowbase::ToP
 
 /// worldEventService.ts:214
 pub fn all_active(tx: &mut Tx<'_>) -> Work<Vec<Event>> {
-    read_with_zone(tx, " WHERE status='active' ORDER BY started_at DESC", &[])
+    read_with_zone(tx, " WHERE status='active' ORDER BY world_events.started_at DESC", &[])
 }
 
 /// worldEventService.ts:346
@@ -201,32 +200,7 @@ pub fn system_message(
     activity: bool,
     live: &mut Vec<Live>,
 ) -> Work<(String, i64)> {
-    let msg_type = if activity { "activity" } else { "system" };
-    let stored: String = message.chars().take(200).collect();
-    let row = ChatMessage {
-        channel_type: channel_type.to_string(),
-        channel_id: channel_id.to_string(),
-        player_id: SYSTEM_PLAYER_ID.to_string(),
-        username: "System".to_string(),
-        message: stored,
-        message_type: msg_type.to_string(),
-        ..Default::default()
-    }.create(tx, &["message_type"])?;
-    let payload = object! {
-        "id": row.id.as_str(),
-        "channelType": channel_type,
-        "channelId": channel_id,
-        "playerId": SYSTEM_PLAYER_ID,
-        "username": "System",
-        "message": message,
-        "messageType": msg_type,
-        "createdAt": iso_ms(row.created_at)?
-    };
-    live.push(Live {
-        to: Target::Room(format!("chat:{channel_id}")),
-        event: "chat:message".to_string(),
-        json: encode(&payload),
-    });
+    let row = onlinenews::system(tx, channel_type, channel_id, message, activity, live)?;
     Ok((row.id, row.created_at))
 }
 

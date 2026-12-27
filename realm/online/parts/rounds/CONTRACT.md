@@ -1,41 +1,56 @@
 # World events, world bosses and guild expeditions
 
-## Implemented surface
+## Requests and clocks
 
-The part owns the 31 method and path pairs in the server plan. `handles` identifies that ownership.
-This checkpoint implements 23 handlers. Authentication, administrator access and season checks belong to the app.
+This part handles 31 method and route pairs. The application authenticates the caller, checks the season
+and guards administrator actions. A malformed boss detail or signup still checks for due rounds before
+returning its validation error. Expedition history checks guild membership before pagination.
 
-* Read events by zone or identifier. List templates and active events for administration, spawn or cancel
-  an event, and read the scheduler status. The shared events service owns effect and capacity checks.
-* Spawn a boss, read a player's boss history, and read saved rounds ranked by damage. Participants can
-  see the full round. Other players see numbered aliases in place of both identifiers, zero private
-  counters and no automatic signup flag. The history response includes only the caller's rewards.
-* List expedition gear, purchase gear, inspect cooldowns and history, launch a run, sign up, choose a
-  target or healing target, start early, recover, and abandon. Administrators can fill a recruiting run
-  and reset the guild's between-run timer.
+The public jobs `due_boss_job`, `due_expedition_job` and `spawn_job` run through the same board and
+transactions as requests. A clock skips a busy root. A page read starts in a snapshot and retries as a
+write when there is work to do. Each writer locks encounter or expedition rows before discovering
+players, then locks players and banks. It rechecks status, deadline and membership. A roster change
+outside the locks requires a new plan. Boss credits go through `settle_all`.
+Expeditions use `settle_expeditions` to increment XP without applying the level curve. A receipt covers the
+entire change, including rewards, and the board delivers messages after commit.
 
-The request seed determines the layout. The run row is locked before discovering its roster, and the
-transaction locks players and turn banks together. Launch checks the guild balance under its lock.
-Signup checks admission before debiting and inserting a member. Abandonment archives the attempt and
-sets a cooldown for each member. Shop debits and issued equipment share one transaction and receipt.
-The PostgreSQL trial checks duplicate purchases, admission and recovery, a lost commit during launch,
-and the creation and cleanup of five temporary fighters. It checks public and private boss round reads.
+* Event list and catch-up use the shared events service. Zone and detail reads, template and active lists,
+  manual spawn and cancellation, boss spawn and scheduler status are also available. Spawn and cancel
+  share the scheduler slot. Eligibility and limits are in the events contract.
+* Boss signup costs 200 turns. Updating a signup changes its automatic renewal preference without a
+  second debit. A new 65th fighter receives 409 `ROUND_FULL` before any debit. A round without signups
+  stays open. A living automatic participant with sufficient turns can join the next round while the
+  fight continues. Each represented guild receives 10 XP per round, once even with multiple fighters.
+* Boss views show private fields to participants and database administrators. Other viewers see
+  numbered aliases and zero private counters. Detail and history return only the caller's rewards.
+  A wipe retains the weakened boss and applies defeat without moving players home. A kill closes the
+  event and awards ordinary drops, trophies, skill XP, recipes and achievements to contributors.
+* Expedition launch checks treasury under the guild lock. Admission, targets, recovery, early start,
+  abandonment, bot fill, cooldown reset, shop purchases and gear grants are atomic. Active and detail
+  reads can close recruitment or play due rounds. A forced action remembers the room and round before
+  waiting for its lock so a competing clock cannot turn one request into an extra step.
+* Each room fixes combat stats for up to two hours. Plans and potions refresh every turn. The private
+  table `rattle.expedition_fights` stores stats across requests. A cache miss reloads from player rows.
+  Clearing a room, wiping or abandoning drops the cache. Automatic resolution runs up to 100 rounds.
+  The response keeps full precision, while stored round logs use 16 significant digits. Clearing awards
+  loot and tokens, then rests the party or archives completion. A wipe reopens recruitment until the
+  third attempt. Terminal attempts set cooldowns and remove bots.
 
-The combat adapters currently build in the test target. Recorded seeds exercise a boss kill and wipe,
-a forced expedition turn, a five-round wipe and all five rooms of Bandit Camp. These checks cover
-damage and selected log fields. They do not exercise database settlement or clock races.
+## Boundaries and known differences
 
-## Open differences
+* The 64-player capacity is intentional. Administrative boss spawns require one of the two combat
+  templates supported by `bossfight`, Alpha Wolf or Ancient Spirit. An unsupported mob receives 400
+  `INVALID_BOSS` instead of creating an encounter that cannot be resolved.
+* The application checks zone membership asynchronously. On a boss kill private achievements and
+  world chat can reach the client before earlier zone messages. This changes delivery order and the
+  comparison's mapping of chat IDs in messages and activity rows. The part queues each achievement and
+  its zone message before the world and zone defeat announcements.
+* The combat-site interruption and abandonment cases in the mixed suites belong to battle.
 
-The full list of events, active boss list, individual boss status, signup, active expedition and detail,
-forced round and automatic resolution need the shared combat and settlement services on the integrated
-server. The corresponding routes and clock jobs are absent from this checkpoint. Subsequent history,
-cooldowns, logs and rewards can differ when those earlier steps are missing. These are implementation gaps.
+## Evidence
 
-A nonparticipating administrator currently sees the public round. The app needs to convey trusted viewer
-privileges for public boss reads. A role supplied in a token cannot grant this access.
-The earlier base also lacks the deferred validation input for a malformed history request without a guild.
-
-The agreed upper limit is 64 fighters per boss round. The intended refusal for a new 65th fighter is HTTP
-409 with code `ROUND_FULL`. It must precede the turn debit and allow an existing fighter to change the
-automatic signup flag. This limit still needs an integrated signup test.
+The vacancies specification describes the remaining places in a round by natural subtraction.
+The combat kernels specify their own limits and outcomes. The adapters exercise recorded seeds,
+including a boss kill, a wipe, a forced expedition round and five room clears. The database trial
+`rounds.py` checks the transaction boundaries separately, including contention and lost commits.
+SQL, network delivery and comparison with the original are runtime checks.

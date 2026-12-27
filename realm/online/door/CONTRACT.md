@@ -94,9 +94,14 @@ No WebSocket frame decoding or heartbeat policy belongs here.
 - Strict framing and finite timeouts take priority over accepting every input Node tolerates.
   Early refusals can end a connection. The application supplies complete bodies. A support
   export uses NDJSON and a length, without streaming.
-- Built-in SHA-1 from the existing foreign crypto package serves protocol compatibility only
-  for the WebSocket accept value and Express tags. That implementation and OS behaviour are
-  outside the parser proofs. Socket scheduling, HTTP equivalence and headers are test claims.
+- The bridge calls Door::opening after handshake validation, before inserting a new session.
+  LIVE_OPENINGS sets the number per address per fixed one-second window (default 10, HTTP 429
+  on excess). Polls, posts and upgrades of an existing session spend nothing. The same proxy
+  address and IPv6 grouping as HTTP limits apply. Configure the proxy to replace forwarded addresses.
+- WebSocket accept uses realm/sha::accept on the validated key. Express tags still use
+  foreign SHA-1. That implementation and OS behaviour are outside the parser proofs.
+  A JSON body with malformed UTF-8 fails in onlinewords and gets 500 here. The original
+  middleware may instead substitute U+FFFD (package behaviour not verified). Socket scheduling, HTTP equivalence and headers are test claims.
 - The trial compares headers in the limits and protocol suites and on cached reads and
   exports. It compares the full JSON error for middleware refusals. The probe uses the
   route table and assumes earlier guards passed for the limiters it exercises. Its 200

@@ -5,14 +5,23 @@ the database role check, the season guard and field validation. These actions us
 the transaction clock and the request's random stream. Administrative changes include an audit entry.
 Character creation, switching and the account archive page belong to entry.
 
+Startup installs the private board and phase tables from the same schema as the trial.
+No public table depends on this setup.
+
 ## The wheel
 
-An advisory slot protects first creation and turnover across processes. Within a process the wheel
-also has a board key. A page reads a snapshot until it needs a new round, a phase message or settlement.
+An advisory slot protects creation, wagers and turnover across processes. Only bets share a board
+key. An open wager locks its own player. A page reads a snapshot until it needs a new round, a
+phase message or settlement.
 The worker then retries in write mode. Before crediting anyone it locks the current round, bettors
 and banks and checks the entire roster. It draws one word, changes only an unresolved round,
-saves each payout including zero, then credits the sum per winner and checks peak gold.
-A refused late bet that performed settlement keeps that settlement.
+writes all payouts including zero in one statement, then credits each winner and checks peak gold.
+A credit stops at 2,147,483,647 gold. The wager retains the full calculated payout.
+A refused late bet that settles a round keeps the payment and sends the result. The next page
+announces the phase. Pages and the clock save the latest announcement in `rattle.roulette_phase`
+in their transaction. A rollback leaves the phase available to the retry. Delivery after commit
+still depends on the host. Exchange and betting require a town. A missing player or absent zone
+returns 400 NO_ZONE.
 
 The phase decision in `specs/Lib.antt` uses milliseconds from the start and from actual payment.
 Betting ends at 50,000. An unpaid round at or beyond 60,000 still needs its draw. A paid round
@@ -25,7 +34,7 @@ original public shapes.
 `due_roulette(seed)` is a periodic worker action. The host must supply the seed, submit it once
 per second and dispatch the returned live events after commit. The clock and a page can both
 observe an expired round, but only one can pay. The trial runs the periodic worker directly.
-Production scheduling and the latency callback belong to the app.
+The app starts the production clock, records request latencies and sweeps samples older than 30 days.
 
 ## Seasons
 
@@ -36,16 +45,31 @@ keys local to the copy. Activation checks status, starter and content, then any 
 Closure cancels active events only in that season's zones. Archive and hall pages are public for
 one hour in HTTP caches.
 
-Rewards and merge require an ended season. The roster includes the permanent recipients.
-Rank ties follow descending byte order of player ID. Reward evaluation upserts hall entries,
-adds missing achievements and soulbound items, and updates only existing archives.
-Merge reads standings before removing anyone. It skips characters without permanent recipients
+Closure saves scores, names, accounts and places in `rattle.season_board` in the same transaction,
+including seasons without reward tiers. Ties follow descending byte order of player ID. Rewards
+and merge require an ended season. For a season ended before the table existed the first evaluation
+or merge builds the board from surviving players. Both operations read these saved places. A removed
+character leaves a gap. Place zero marks an empty board and grants nothing. Evaluation upserts
+hall entries for surviving winners, adds missing achievements and soulbound items to permanent
+recipients and updates only existing archives.
+
+Merge locks the season and its guild expeditions before players. It attempts the first character
+and starts no further character at or after six seconds from action creation. The first pair waits with the
+sender in the usual sorted player and bank locks. Later pairs lock players in byte order, followed
+by their banks. If another transaction holds a player lock in a later pair, merge defers that
+pair to avoid waiting out of order. A fresh statement
+reads the balances and restrictions. Merge skips characters without permanent recipients
 and those whose deletion is restricted by Arena history, roulette or an expedition launch.
 The archive retains the seasonal skills, attributes, stats, combat templates, ranks and transfer log.
 Permanent-template items go to the stash, seasonal-template items disappear. The transfer includes
 gold, experience, level gains, achievements, crowns, bestiary records, permanent recipes and discoveries.
 Only the active character pointer that still names the departing character changes.
-A partial merge leaves the season ended. A clean merge removes seasonal bots and guilds and archives it.
+Each request commits its transfers and audit together. When the sender merges, the permanent
+recipient gets the audit, including later portions requested with the same seasonal identity.
+Time or lock deferrals add a remaining count to `errors`. A partial merge leaves the season ended.
+A clean merge locks the bots and their banks, then the guilds,
+checks again for new expeditions, removes seasonal bots and guilds and archives the season.
+A missed launch restarts the transaction.
 
 ## Support, premium and reports
 
@@ -54,7 +78,13 @@ Staff lists retain report details. NDJSON replaces private and undecided bodies,
 and uses the public ID for the reporter label. Both lists fetch one extra row to detect truncation.
 Premium grants lock the account and extend the later of now and the current expiry.
 
-Balance analytics read one consistent snapshot. `record_latency` takes a method, route pattern,
+Balance analytics cache one consistent snapshot per period in the process for ten minutes.
+Concurrent misses can both compute a report. A cold request still runs eleven sequential queries
+and a long log can exhaust the action deadline. Latency reports aggregate counts, weighted durations,
+gauges and histogram buckets in SQL by action and by time step. Large scans still have the statement
+deadline, and the result must fit the driver limit of 100,000 grouped rows.
+
+`record_latency` takes a method, route pattern,
 status and elapsed milliseconds for an eligible request. `flush_latency(now)` returns a worker action
 for a nonempty minute. A shared slot serializes flushes. The first snapshot stores exact sample
 percentiles. Further batches for the same minute, action, method and route add to that snapshot.
@@ -71,14 +101,14 @@ connection counts, event loop lag and memory until the host supplies those measu
 - In the simultaneous casino bets, player order can differ. The worker delivers one action's bet
   and achievements together. The original can interleave both bet events before either achievement.
   Lists preserve the database's physical bet order within the round.
-- The server has no Redis leaderboard cache. For reward seasons it reconstructs ranks from locked
-  rows. For seasons without tiers it leaves archive ranks empty. Previously cached scores, including
-  ranks after a partial merge, can differ. The worker uses one receipt for the request. It handles
-  the known per-character failures before transfer. An unexpected database error rolls back the
-  request together, whereas the original commits each character separately.
-- In the finale, the people part's Arena challenge returned 500 before saving a match. Without
-  that foreign key the merge accepts the fighter as well as the free character, so the response,
-  audit, transferred rows and fighter's archive differ. The office trial creates both match and
-  roulette history directly and checks that neither restricted character transfers.
-- Phase announcements and pending latency samples are process-local. A failed flush or restart
-  can lose samples. The receipt protects committed money and archive changes.
+- The `seasons` recording has empty archive `leaderboard_ranks` because nobody opened a ranking
+  before the merge. Here ranks are saved even without a prior page view or reward tiers.
+  The merge stores 17 categories per archive and the account history returns them in
+  `leaderboardRanks` for that recording. An earlier cached score in the original can also differ
+  from the end-time score.
+- Merge uses one receipt and transaction per portion. Unexpected errors roll back that portion.
+  The original commits each character separately. One very expensive character or a long lock wait
+  can still exceed the deadline. Evaluation still grants all eligible prizes in one request.
+- Fractional season overrides are stored with 16 significant digits. Season dates before 1970
+  cannot be formatted by this server and creation returns 500 where the original accepts them.
+- A failed flush or restart can lose pending latency samples.

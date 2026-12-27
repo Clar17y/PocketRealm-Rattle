@@ -1,0 +1,66 @@
+#![dialect(Rust)]
+
+//! Translate the bonuses stored on an equipped item into the combat kernel's gear code.
+use super::*;
+
+fn plain(kind: u32) -> u32 {
+    let crafted = kind.saturating_add(0xFF00);
+    if kind > 36 && forge::decode(crafted).is_some() { crafted } else { kind }
+}
+
+fn rolled(kind: u32, rarity: &str, stats: &[u32; 12]) -> Option<u32> {
+    let mut picks = [(0, 0); 4];
+    let mut used = 0usize;
+    for (index, &value) in stats.iter().enumerate() {
+        if value == 0 { continue; }
+        *picks.get_mut(used)? = ((index as u32).saturating_add(1), value);
+        used = used.saturating_add(1);
+    }
+    if used == 0 { return Some(plain(kind)); }
+    let rarity = match rarity { "uncommon" => 2, "rare" => 3, "epic" => 4, "legendary" => 5, _ => return None };
+    forge::encode(forge::Details { kind, rarity, picks })
+}
+
+pub fn combat_code(kind: u32, rarity: &str, bonus: Option<&str>) -> Work<u32> {
+    let Some(raw) = bonus else { return Ok(plain(kind)); };
+    let Some(Json::Object(fields)) = json::read(raw.as_bytes()) else { return Err(Fault::BadRow); };
+    let keys = ["attack", "magicPower", "rangedPower", "armor", "health", "dodge", "accuracy", "luck",
+        "magicDefence", "critChance", "critDamage", "inventorySlots"];
+    let mut stats = [0u32; 12];
+    for (name, value) in fields {
+        let index = keys.iter().position(|k| *k == name).ok_or(Fault::BadRow)?;
+        let Json::Number(n) = value else { return Err(Fault::BadRow); };
+        let amount = if matches!(index, 9 | 10) { (n * 100.0).round() } else { n };
+        if !amount.is_finite() || amount < 0.0 || amount.fract() != 0.0 || amount > f64::from(u32::MAX) {
+            return Err(Fault::BadRow);
+        }
+        *stats.get_mut(index).ok_or(Fault::BadRow)? = amount as u32;
+    }
+    if let Some(code) = rolled(kind, rarity, &stats) { return Ok(code); }
+    // A reroll spends the stone but leaves its augment row. Only the merged bonuses show a working stone.
+    if !(33..=36).contains(&kind) { return Err(Fault::BadRow); }
+    let s = vex::stone(kind);
+    let extra = [s.attack, s.magic_power, 0, s.armour, s.health, 0, s.accuracy, 0, s.magic_defence, 0, 0, 0];
+    for (value, added) in stats.iter_mut().zip(extra) {
+        *value = value.checked_sub(added).ok_or(Fault::BadRow)?;
+    }
+    rolled(kind, rarity, &stats).map(vex::set).ok_or(Fault::BadRow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forged_and_augmented_gear() {
+        assert_eq!(combat_code(37, "common", None).unwrap(), 0xFF25);
+        assert_eq!(combat_code(37, "common", Some("{}")).unwrap(), 0xFF25);
+        let physical = r#"{"attack":2,"accuracy":2,"armor":1,"health":3}"#;
+        let magic = r#"{"magicPower":3,"accuracy":2,"magicDefence":2,"health":4}"#;
+        for (kind, stats) in [(33, physical), (34, physical), (35, magic), (36, magic)] {
+            assert_eq!(combat_code(kind, "common", Some(stats)).unwrap(), vex::set(kind));
+            assert_eq!(combat_code(kind, "common", None).unwrap(), kind);
+        }
+        assert!(combat_code(33, "common", Some(magic)).is_err());
+    }
+}

@@ -4,7 +4,7 @@ mod names;
 #[cfg(test)]
 mod tests;
 
-use accounts::same;
+ghost { use Rattle.accounts.specs as Accounts };
 use core::num::casts::FloatCast;
 use base64::{URL, push_base64, read_base64};
 use digest::hmac;
@@ -30,6 +30,26 @@ fn signed(payload: &[u8], key: &[u8]) -> Vec<u8>
     token.push(b'.');
     push_base64(&mut token, &signature, &URL);
     token
+}
+
+/// Compare every paired byte with constant stack use, even for a full request body.
+#[total]
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures exact { result ≡ Accounts.same a.now b.now }
+{
+    let mut left = a;
+    let mut right = b;
+    let mut equal = true;
+    while let [x, xs @ ..] = left {
+        let [y, ys @ ..] = right else { return false; };
+        equal = equal & (*x == *y);
+        left = xs;
+        right = ys;
+    }
+    match right {
+        [] => equal,
+        _ => false,
+    }
 }
 
 /// What was signed, if the token is one that `signed` makes with this key.

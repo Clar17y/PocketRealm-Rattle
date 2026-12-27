@@ -1,0 +1,4 @@
+from Prim.Native.Nat use ℕ, ◌-◌
+
+abbrev pub vacancies : ℕ → ℕ → ℕ
+vacancies capacity count = capacity - count

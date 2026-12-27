@@ -72,3 +72,6 @@ are checked by running the trial in the disposable database. Build `rows_test` a
 start recordings, commits a rewrite of every row and compares sorted composite text with
 duplicates intact. Synthetic writes and schema drift tests roll back. Sequence allocation
 itself is outside PostgreSQL rollback.
+
+Timestamp and decimal projections use a separate `rattle_` alias. Unqualified ORDER BY
+therefore uses the native input column. Row readers always use positions.

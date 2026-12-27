@@ -1,0 +1,76 @@
+#![dialect(Rust)]
+
+//! Equipment, guild bonuses and resource limits belong to the room. Plans and supplies belong to the turn.
+use crate::combat;
+use core::num::MaybeNan;
+use json::{Json, object};
+use onlineworks::{Fault, Tx, Work};
+use raidfight::Fighter;
+
+pub fn clear(tx: &mut Tx<'_>, run: &str) -> Work<()> {
+    tx.ask("DELETE FROM rattle.expedition_fights WHERE expedition_id=$1::text", &[&run])?;
+    Ok(())
+}
+
+fn pack(f: &Fighter) -> Json {
+    let p = &f.stats;
+    object! {
+        "skill": p.skill, "cap": p.cap, "attack": p.attack, "accuracy": p.accuracy, "defence": p.defence,
+        "magicDefence": p.magic_defence, "dodge": p.dodge, "evasion": p.evasion, "low": p.low,
+        "high": p.high, "speed": p.speed, "magical": p.magical, "critChance": f64::from_bits(p.crit_chance.to_bits()),
+        "critDamage": f64::from_bits(p.crit_damage.to_bits()), "stamina": f.stamina, "mana": f.mana,
+        "energy": f64::from_bits(f.energy.to_bits()), "magic": f64::from_bits(f.magic.to_bits())
+    }
+}
+
+fn unpack(raw: &str) -> Option<Fighter> {
+    let data = json::read(raw.as_bytes())?;
+    let number = |key: &str| match data.get(key) { Some(Json::Number(n)) => Some(*n), _ => None };
+    let field = |key: &str| number(key).map(|v| v as u32);
+    let real = |key: &str| number(key).map(MaybeNan::new);
+    Some(Fighter {
+        stats: damage::Player {
+            skill: field("skill")?, hp: field("cap")?, cap: field("cap")?, attack: field("attack")?, accuracy: field("accuracy")?,
+            defence: field("defence")?, magic_defence: field("magicDefence")?, dodge: field("dodge")?, evasion: field("evasion")?,
+            low: field("low")?, high: field("high")?, speed: field("speed")?, magical: field("magical")?,
+            crit_chance: real("critChance")?, crit_damage: real("critDamage")?,
+        },
+        stamina: field("stamina")?, mana: field("mana")?, energy: real("energy")?, magic: real("magic")?,
+    })
+}
+
+pub fn fighter(tx: &mut Tx<'_>, id: &str, run: &str, room: u32, first: bool) -> Work<Fighter> {
+    let now = tx.now;
+    if !first {
+        let rows = tx.ask("SELECT state::text FROM rattle.expedition_fights
+            WHERE expedition_id=$1::text AND player_id=$2::text AND room=$3::integer AND expires_ms>$4::bigint",
+            &[&run, &id, &room, &now])?;
+        if let Some(row) = rows.get(0) {
+            if let Some(f) = rowbase::text(row, 0)?.as_deref().and_then(unpack) { return Ok(f); }
+        }
+    }
+    let hp = onlinepools::hp(tx, id)?.ok_or(Fault::BadRow)?.max;
+    let p = onlinefighters::prepare(tx, id, None, hp)?;
+    let mut stats = combat::stats(hp, &p.attack_skill, p.attack_level.clamp(1,100) as u32, &p.progression.attributes, &p.equipment);
+    let mut modifiers = object! {
+        "damageMin": stats.low, "damageMax": stats.high, "defence": stats.defence, "magicDefence": stats.magic_defence
+    };
+    onlinefighters::apply_guild(&mut modifiers, &p.guild)?;
+    let get = |key: &str| match modifiers.get(key) { Some(Json::Number(n)) => Ok(*n as u32), _ => Err(Fault::BadRow) };
+    stats.low = get("damageMin")?;
+    stats.high = get("damageMax")?;
+    stats.defence = get("defence")?;
+    stats.magic_defence = get("magicDefence")?;
+    let f = Fighter {
+        stats, stamina: p.resources.stamina.max, mana: p.resources.mana.max,
+        energy: MaybeNan::new(p.resources.stamina.regen_per_round), magic: MaybeNan::new(p.resources.mana.regen_per_round),
+    };
+    if first {
+        let state = onlineparts::encode(&pack(&f));
+        tx.ask("INSERT INTO rattle.expedition_fights(expedition_id,player_id,room,expires_ms,state)
+            VALUES($1::text,$2::text,$3::integer,$4::bigint,$5::jsonb)
+            ON CONFLICT(expedition_id,player_id) DO UPDATE SET room=EXCLUDED.room,expires_ms=EXCLUDED.expires_ms,state=EXCLUDED.state",
+            &[&run, &id, &room, &now.saturating_add(7_200_000), &state])?;
+    }
+    Ok(f)
+}
