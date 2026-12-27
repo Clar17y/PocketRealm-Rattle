@@ -31,3 +31,12 @@ CREATE TABLE rattle.room_fights (
     state jsonb NOT NULL,
     PRIMARY KEY (player_id, site_id)
 );
+
+CREATE TABLE rattle.expedition_fights (
+    expedition_id text NOT NULL,
+    player_id text NOT NULL,
+    room integer NOT NULL,
+    expires_ms bigint NOT NULL,
+    state jsonb NOT NULL,
+    PRIMARY KEY (expedition_id, player_id)
+);

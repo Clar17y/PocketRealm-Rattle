@@ -1,0 +1,33 @@
+# Check a replay
+
+Run from the repository root.
+
+```sh
+python -B realm/online/compare/named.py results/full-1.txt
+python -B -m unittest discover -s realm/online/compare
+```
+
+The number above is illustrative. Supply one or more complete lab summaries. Each
+`full-N.txt` is read with its sibling `out-N.txt` and, if present, the suite selection
+in `ask-N.txt`. A combined text file may instead contain the summaries and JSON
+difference lines together. Do not include the truncated preview from a lab answer.
+A suite may occur only once per invocation. Run different schedules separately.
+
+The default list is `named.json`. Override it with `--names FILE`. Each group names a
+suite and a step, gives a reason and identifies its decision or contract. Each entry
+in `fields` is one name. Its path is a literal JSON pointer relative to the step,
+including response number or row number. There are no wildcards or prefix matches.
+Changed rows require the table and recorded primary key. For extra inserts with no
+recording key, `insert` names the table. The entire inserted row is compared, with
+a newly generated version-4 UUID in its top-level after.id normalized for replay.
+
+A scalar or absence marker is compared directly. Larger objects and arrays use the
+SHA-256 of sorted, compact JSON as calculated by `compact`. These checks prevent a
+different error, payment or nested object at a known path from being accepted.
+A different race winner can require a fresh assessment. Never name a field
+solely because it appeared in a log.
+
+Exit 0 means a one-to-one match for the suites present, including suites with zero
+differences. Exit 1 reports unnamed, repeated or unused fields. Exit 2 indicates
+invalid rules, a read problem or an incomplete replay. A passing subset says
+nothing about suites outside that replay.
