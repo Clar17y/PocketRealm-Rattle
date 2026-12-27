@@ -28,7 +28,15 @@ impl Default for Settings {
 }
 
 /// What a worker is asked, and who gets the answer.
-struct Job { act: Box<dyn Act + Send>, keys: Vec<u64>, since: Instant, tell: Box<dyn FnOnce(Result<Done, Failure>) + Send> }
+struct Job { act: Box<dyn Act + Send>, keys: Vec<u64>, since: Instant, tell: Tell }
+
+type Tell = Box<dyn FnOnce(Result<Done, Failure>) + Send>;
+
+// The claims of an order end before anybody hears its answer, so that the next click finds the way free.
+fn answer(act: Box<dyn Act + Send>, tell: Tell, result: Result<Done, Failure>) {
+    drop(act);
+    tell(result);
+}
 
 struct Waiting {
     jobs: VecDeque<Job>,
@@ -161,7 +169,7 @@ impl Board {
         drop(waiting);
         // Somebody may have waited only for one of these.
         if !late.is_empty() { self.news.notify_one(); }
-        for job in late { (job.tell)(Err(Failure::new(Why::Busy, "late", ""))); }
+        for Job { act, tell, .. } in late { answer(act, tell, Err(Failure::new(Why::Busy, "late", ""))); }
     }
 
     /// A tick submits ordinary actions. Their reducers must recheck the deadline and round
@@ -236,15 +244,15 @@ fn work(board: &Board, source: &Source, clock: &Clock) {
                 }
             }
         }
-        let Some(job) = board.take() else { return };
-        let result = if job.since.elapsed() >= board.settings.patience {
+        let Some(Job { act, keys, since, tell }) = board.take() else { return };
+        let result = if since.elapsed() >= board.settings.patience {
             Err(Failure::new(Why::Busy, "late", ""))
         } else {
-            perform(&*job.act, &mut base, source, clock, job.since)
+            perform(&*act, &mut base, source, clock, since)
         };
         if base.is_none() { board.pulse.connected.fetch_sub(1, Ordering::SeqCst); } else { board.alive(); }
-        (job.tell)(result);
-        board.done(&job.keys);
+        answer(act, tell, result);
+        board.done(&keys);
     }
 }
 
