@@ -33,7 +33,7 @@ Sign-up is refused in this order: unknown expedition, not recruiting, another gu
 
 At the deadline an expedition with at least five members starts. With fewer it fails, gives no lockout, returns nothing and still begins the 18 hour pause. An officer may start early with one member or more. The first round follows after the interval of the first room.
 
-A weekly lockout lasts seven days from the end of the expedition for its tier. It falls on everyone signed up when the expedition is completed, fails by its third wipe or is abandoned, even while recruiting. It has passed when the clock reaches it. The pause of 18 hours counts from every end, whatever the reason.
+A weekly lockout lasts seven days from the end of the expedition for its tier. It falls on everyone signed up when the expedition is completed, fails by its third wipe or is abandoned, even while recruiting. It has passed when the clock reaches it. The pause of 18 hours counts from every end, whatever the reason. Each officer sees the weekly wait or, once that expires, the guild pause, even for unavailable tiers.
 
 A member of a running expedition cannot start a fight, exploration, gathering, crafting, forging, salvage, training, travel, a duel or a quest shop purchase. Recruiting does not lock. Equipment, templates, talents and potions may change at any time. Leaving the guild does not leave the expedition.
 
@@ -72,7 +72,7 @@ A wipe ends the attempt. After the first and second the expedition recruits agai
 
 The last room completes the expedition. Every member receives once more the sum of the tokens of all rooms, the guild another 100 experience, and lockouts begin. A room resolved instantly adds a quarter of its tokens, rounded down.
 
-The guild history keeps launches, starts, wipes and ends with the words of the original. Each attempt keeps the room it reached, its rounds and what every member contributed.
+The guild history keeps launches, starts, wipes and ends with the words of the original. Each attempt keeps the room it reached, its rounds and what every member contributed. Across attempts retain the latest 10,000 rounds by resolution time. Keep full logs for the newest rounds within 98,304 lines and always retain their outcomes. Label the count as rounds retained and show gaps even on the first page.
 
 ## Tokens and the shop
 
