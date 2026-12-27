@@ -18,7 +18,7 @@ docker build -t realm-online realm/online/hosting
 
 ## Prepare PostgreSQL
 
-Use PostgreSQL 16 with TLS 1.3, password login and a trusted certificate. Choose Neon's direct hostname
+Use PostgreSQL 16 with PL/pgSQL enabled, TLS 1.3, password login and a trusted certificate. Choose Neon's direct hostname
 without `-pooler` for long-lived sessions. Allow connections for workers, password threads and maintenance.
 Timers query even an idle world.
 

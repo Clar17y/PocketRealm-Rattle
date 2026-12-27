@@ -218,6 +218,11 @@ def lifecycle():
     accounts = rows.snapshot(["accounts", "players", "turn_banks"])
     sql("ALTER SCHEMA rattle RENAME TO trial_saved;")
     try:
+        # A conflict on the last table must roll back the earlier tables too.
+        sql("CREATE SCHEMA rattle; CREATE TYPE rattle.pending_loot AS ENUM ('occupied');")
+        refused("Cannot install missing private tables")
+        assert not sql("SELECT tablename FROM pg_tables WHERE schemaname='rattle';")
+        sql("DROP TYPE rattle.pending_loot; DROP SCHEMA rattle;")
         with hosted() as one, hosted() as two:
             assert rows.snapshot(["accounts", "players", "turn_banks"]) == accounts
             assert sql("SELECT count(*) FROM pg_tables WHERE schemaname='rattle';") == [["10"]]
