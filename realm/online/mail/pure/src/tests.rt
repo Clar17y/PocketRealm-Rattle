@@ -3,7 +3,9 @@
 use super::*;
 
 #[test]
-fn bounds() {
+fn bounds()
+    panics_only_if { ⊤ }
+{
     assert!(space(255) && !space(256) && !space(usize::MAX));
     assert_eq!(remaining(65535), 1);
     assert_eq!(remaining(65536), 0);
