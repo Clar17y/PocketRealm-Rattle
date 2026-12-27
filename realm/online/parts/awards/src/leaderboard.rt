@@ -53,17 +53,8 @@ struct Collector {
 }
 
 fn append_title(obj: &mut Json, active_title: Option<&str>) {
-    let Some(aid) = active_title else { return };
-    let Some(def) = achievements::find_badge(aid) else { return };
-    if def.honor.is_empty() {
-        return;
-    }
-    append(obj, "title", Json::from(def.honor));
-    if def.tier > 0 {
-        append(obj, "titleTier", Json::from(def.tier as f64));
-    }
-    if !def.style.is_empty() {
-        append(obj, "titleStyle", Json::from(def.style));
+    if let Json::Object(fields) = obj {
+        onlinenews::push_title_fields(fields, active_title);
     }
 }
 

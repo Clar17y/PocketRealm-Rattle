@@ -5,7 +5,7 @@ rattle_library(
     deps = [
         "//realm/foreign/openrattle/tls",
         "//realm/foreign/openrattle/x509",
-        "//realm/json:json",
+        "//realm/online/mail/pure:mailpure",
         "@rattle//library/std",
     ],
 )
