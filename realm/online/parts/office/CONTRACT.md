@@ -69,7 +69,9 @@ Closure, evaluation and merge share the live ranking queue because each can buil
 This reserves the queue for the whole request even if a board already exists. Ordinary play uses other keys.
 Closure saves one category at a time, including seasons without reward tiers. Ties follow
 descending byte order of player ID. At six seconds it stops starting categories. A partial response
-gives `categoriesRemaining`. Place zero of the empty category in `rattle.season_board`
+gives `categoriesRemaining`. Each category is one statement that reads its table as a whole, other seasons
+included. With 500,000 bets that took 0.16 seconds on the test machine, so the limit of 5 seconds for a
+statement lies near 15 million. Place zero of the empty category in `rattle.season_board`
 stores the one-based next category, including when previous categories had no rows. A zero score
 marks completion. Existing boards without a marker and with positive places are already complete.
 The cursor, names, scores, accounts and places commit together. Subsequent calls resume from that cursor.
@@ -148,9 +150,9 @@ GET /admin/premium/purchases/:playerId is outside the server with payments. No w
 - The closed suite installs a Redis resolver lock. The database worker has no such lock to observe.
   It pays on the first due request, so that request's seed and event timing carry through the result
   and history. The malformed Redis loot steps belong to inventory.
-- In the simultaneous casino bets, player order can differ. The worker delivers one action's bet
-  and achievements together. The original can interleave both bet events before either achievement.
-  Lists preserve the database's physical bet order within the round.
+- Simultaneous bets: the order of the players can differ in the simultaneous casino bets of `race-roulette-bets`.
+  The worker delivers one action's bet and achievements together. The original can interleave both bet events
+  before either achievement. Lists preserve the database's physical bet order within the round.
 - The `seasons` recording has empty archive `leaderboard_ranks` because nobody opened a ranking
   before the merge. Here ranks are saved even without a prior page view or reward tiers.
   The merge stores 17 categories per archive and the account history returns them in

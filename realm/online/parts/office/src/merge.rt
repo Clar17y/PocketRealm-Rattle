@@ -20,28 +20,22 @@ const FIND: &str = "INSERT INTO rattle.receipts(action) VALUES ($1::uuid)
 const RUNS: &str = r#"SELECT e.id FROM guild_expeditions e JOIN guilds g ON g.id=e.guild_id
     WHERE g.season_id=$1::text ORDER BY e.id COLLATE "C" FOR NO KEY UPDATE OF e"#;
 
-// The histories hold the rows of all players and seasons. Joined to the characters of this season they are read through
-// their indexes, or once as a whole if that is cheaper. A search per character can read them once for each.
+// The histories hold the rows of all players and seasons, millions in an old game. One index entry for each character of this
+// season is enough: the first that is not below its ID. ORDER BY with LIMIT makes PostgreSQL take the index however the rows
+// are spread. For EXISTS it can read a history once per character. Expeditions have no such index and are read once.
 const CANDIDATES: &str = r#"
-WITH own AS NOT MATERIALIZED (
-    SELECT id FROM players WHERE season_id=$1::text AND NOT is_bot
-), blocked AS (
-    SELECT player_id,min(reason) AS reason FROM (
-        SELECT attacker_id AS player_id,1 AS reason FROM pvp_matches JOIN own ON own.id=attacker_id
-        UNION ALL SELECT defender_id,2 FROM pvp_matches JOIN own ON own.id=defender_id
-        UNION ALL SELECT player_id,3 FROM roulette_bets JOIN own ON own.id=player_id
-        UNION ALL SELECT launched_by,4 FROM guild_expeditions JOIN own ON own.id=launched_by
-    ) sources GROUP BY player_id
-)
 SELECT s.id,(SELECT p.id FROM players p WHERE p.account_id=s.account_id AND p.season_id IS NULL AND NOT p.is_bot LIMIT 1),
-       CASE b.reason
-         WHEN 1 THEN 'pvp_matches_attacker_id_fkey'
-         WHEN 2 THEN 'pvp_matches_defender_id_fkey'
-         WHEN 3 THEN 'roulette_bets_player_id_fkey'
-         WHEN 4 THEN 'guild_expeditions_launched_by_fkey'
+       CASE
+         WHEN s.id=(SELECT attacker_id FROM pvp_matches WHERE attacker_id>=s.id ORDER BY attacker_id LIMIT 1)
+           THEN 'pvp_matches_attacker_id_fkey'
+         WHEN s.id=(SELECT defender_id FROM pvp_matches WHERE defender_id>=s.id ORDER BY defender_id LIMIT 1)
+           THEN 'pvp_matches_defender_id_fkey'
+         WHEN s.id=(SELECT player_id FROM roulette_bets WHERE player_id>=s.id ORDER BY player_id LIMIT 1)
+           THEN 'roulette_bets_player_id_fkey'
+         WHEN e.launched_by IS NOT NULL THEN 'guild_expeditions_launched_by_fkey'
        END
-FROM players s LEFT JOIN blocked b ON b.player_id=s.id
-LEFT JOIN rattle.merge_failures f ON f.season_id=s.season_id AND f.player_id=s.id
+FROM players s LEFT JOIN rattle.merge_failures f ON f.season_id=s.season_id AND f.player_id=s.id
+LEFT JOIN (SELECT DISTINCT launched_by FROM guild_expeditions) e ON e.launched_by=s.id
 WHERE s.season_id=$1::text AND NOT s.is_bot
 ORDER BY f.failed_at NULLS FIRST,s.created_at,s.username,s.id COLLATE "C""#;
 
