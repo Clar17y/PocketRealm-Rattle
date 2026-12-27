@@ -23,6 +23,12 @@ here. The other 28 steps are 16 in `versions`, four in `recovery`, three in
 `contention` three simultaneous exchanges of turns for gold took effect in
 another order.
 
+On 27 December 2026 the suite `outside` was recorded for eight addresses that the
+website asks for even when Discord, payments and push messages are switched off.
+`guards` gained 21 steps for the same addresses, its other 799 steps came out the
+same as before apart from generated IDs. The original then matched all 860 steps of
+these two suites in one replay.
+
 | Source of variation | Steps | Fields |
 | --- | ---: | ---: |
 | Competing turn-bank writers and their retries | 25 | 382 |

@@ -9,7 +9,7 @@ from realm.field.results.check import read, require
 
 AREAS = ("json", "api", "jwt", "bcrypt", "base64", "sha", "frames", "packets")
 ORIGINAL = "https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src"
-RECORDS = "1e3ff5839332b66a104efd2b797bc1efb41450db0ac0e4dedcc514fa3292498f"
+RECORDS = "5ec6f395ffaa6bd0e232f9e301ce43e35b98da291e66863574e7145eaeebf4dc"
 
 
 def results(folder):
@@ -40,7 +40,7 @@ def report(data):
 
 A player sends a travel request with an empty body. Without a sign-in, the [original route]({ORIGINAL}/routes/zones.ts) asks the player to sign in. For a signed-in player in an active season, the route can check the body and report the missing destination. The [request tests](../../realm/api/src/tests.rt) check both answers with the sender supplied. The caller checks the season.
 
-These {len(AREAS)} libraries read requests, check credentials and write replies and live messages. This release contains no running server. The proofs check the rules linked below under the language's resource assumptions. The [comparisons](../../realm/checks/) test whether those rules match examples from outside the libraries.
+These {len(AREAS)} libraries read requests, check credentials and write replies and live messages. The [online server](../server/REPORT.md) is built on them and has a report of its own. The proofs check the rules linked below under the language's resource assumptions. The [comparisons](../../realm/checks/) test whether those rules match examples from outside the libraries.
 
 ## What matched
 

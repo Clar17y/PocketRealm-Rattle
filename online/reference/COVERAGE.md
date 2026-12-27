@@ -2,7 +2,7 @@
 
 PocketRealm `49b2bb4e` exposed 278 Express routes. The [inventory](recordings/routes.json) gives each exclusion and its reason.
 
-The fixtures exercise **238 of 238** in-scope routes. **236** returned at least one 2xx response. 2,682 HTTP requests, 3 refused Socket.IO connections and 25 client events produced 300 observed deliveries and 7,487 row changes. Counts exclude fixture setup and opening presence messages.
+The fixtures exercise **246 of 246** in-scope routes. **241** returned at least one 2xx response. 2,743 HTTP requests, 3 refused Socket.IO connections and 25 client events produced 300 observed deliveries and 7,490 row changes. Counts exclude fixture setup and opening presence messages.
 
 Each row lists observed status and error codes. A dash means there is no recording of that kind. Several validation messages can share one code. Use `python -m online.reference.report --route 'POST /api/v1/zones/travel'` for the individual case names and `--show journey/fight` for the full request, response, events and row values.
 
@@ -129,6 +129,8 @@ Responses are in request order. The row count covers the whole group.
 | `GET /api/v1/crafting/recipes` | 200 | 401 INVALID\_TOKEN, 401 UNAUTHORIZED |
 | `POST /api/v1/crafting/salvage` | 200 | 400 ENCOUNTER\_SITE\_LOCKED, 400 EXPEDITION\_LOCKED, 400 INSUFFICIENT\_TURNS, 400 INVALID\_ITEM\_TYPE, 400 INVALID\_RECIPE, 400 INVALID\_STACK, 400 ITEM\_EQUIPPED, 400 ITEM\_SOULBOUND, 400 NOT\_SALVAGEABLE, 400 NO\_CRAFTING\_FACILITY, 400 NO\_ZONE, 400 VALIDATION\_ERROR, 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 403 SEASON\_ENDED, 404 NOT\_FOUND, 409 SALVAGE\_ITEM\_UNAVAILABLE, 409 TURN\_STATE\_CHANGED, 503 SEASON\_STATE\_UNAVAILABLE |
 | `POST /api/v1/crafting/salvage/batch` | 200 | 400 ENCOUNTER\_SITE\_LOCKED, 400 EXPEDITION\_LOCKED, 400 INSUFFICIENT\_TURNS, 400 INVALID\_RECIPE, 400 NO\_CRAFTING\_FACILITY, 400 NO\_SALVAGEABLE\_ITEMS, 400 NO\_ZONE, 400 VALIDATION\_ERROR, 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 403 SEASON\_ENDED, 404 NOT\_FOUND, 409 SALVAGE\_ITEMS\_UNAVAILABLE, 409 TURN\_STATE\_CHANGED, 503 SEASON\_STATE\_UNAVAILABLE |
+| `GET /api/v1/discord/link` | 200 | 401 INVALID\_TOKEN, 401 UNAUTHORIZED |
+| `POST /api/v1/discord/link` | — | 400 VALIDATION\_ERROR, 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 500 DISCORD\_LINK\_CODE\_HMAC\_NOT\_CONFIGURED |
 | `POST /api/v1/equipment/equip` | 200 | 400 INSUFFICIENT\_LEVEL, 400 INVALID\_ITEM\_TYPE, 400 INVALID\_SLOT, 400 INVALID\_STACK, 400 INVALID\_TEMPLATE, 400 IS\_RECOVERING, 400 NOT\_EQUIPABLE, 400 VALIDATION\_ERROR, 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 404 NOT\_FOUND |
 | `POST /api/v1/equipment/init` | 200 | 401 INVALID\_TOKEN, 401 UNAUTHORIZED |
 | `POST /api/v1/equipment/unequip` | 200 | 400 IS\_RECOVERING, 400 VALIDATION\_ERROR, 401 INVALID\_TOKEN, 401 UNAUTHORIZED |
@@ -223,6 +225,9 @@ Responses are in request order. The row count covers the whole group.
 | `GET /api/v1/leaderboard/categories` | 200 | — |
 | `GET /api/v1/leaderboard/crowns` | 200 | — |
 | `GET /api/v1/leaderboard/public-summary` | 200 | — |
+| `GET /api/v1/notifications/status` | 200 | 401 INVALID\_TOKEN, 401 UNAUTHORIZED |
+| `POST /api/v1/notifications/subscribe` | 200 | 400 VALIDATION\_ERROR, 401 INVALID\_TOKEN, 401 UNAUTHORIZED |
+| `DELETE /api/v1/notifications/unsubscribe` | 200 | 400 VALIDATION\_ERROR, 401 INVALID\_TOKEN, 401 UNAUTHORIZED |
 | `GET /api/v1/player` | 200 | 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 404 NOT\_FOUND, 429 RATE\_LIMITED, 500 INTERNAL\_ERROR |
 | `GET /api/v1/player/attributes` | 200 | 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 404 NOT\_FOUND |
 | `POST /api/v1/player/attributes` | 200 | 400 INSUFFICIENT\_ATTRIBUTE\_POINTS, 400 VALIDATION\_ERROR, 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 404 NOT\_FOUND |
@@ -232,6 +237,9 @@ Responses are in request order. The row count covers the whole group.
 | `GET /api/v1/player/skills` | 200 | 401 INVALID\_TOKEN, 401 UNAUTHORIZED |
 | `POST /api/v1/player/starter-weapon` | 200 | 400 ALREADY\_CLAIMED, 400 VALIDATION\_ERROR, 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 500 MISSING\_TEMPLATE |
 | `PATCH /api/v1/player/tutorial` | 200 | 400 INVALID\_STEP, 400 TUTORIAL\_COMPLETE, 400 VALIDATION\_ERROR, 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 404 NOT\_FOUND |
+| `POST /api/v1/premium/checkout` | — | 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 503 STRIPE\_NOT\_CONFIGURED |
+| `POST /api/v1/premium/confirm` | — | 400 VALIDATION\_ERROR, 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 503 STRIPE\_NOT\_CONFIGURED |
+| `GET /api/v1/premium/purchases` | 200 | 401 INVALID\_TOKEN, 401 UNAUTHORIZED |
 | `GET /api/v1/premium/status` | 200 | 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 404 NOT\_FOUND |
 | `POST /api/v1/pvp/challenge` | 200 | 400 ENCOUNTER\_SITE\_LOCKED, 400 EXPEDITION\_LOCKED, 400 INSUFFICIENT\_LEVEL, 400 INSUFFICIENT\_TURNS, 400 IS\_RECOVERING, 400 NOT\_IN\_TOWN, 400 NO\_HP, 400 ON\_COOLDOWN, 400 OUT\_OF\_BRACKET, 400 SELF\_CHALLENGE, 400 TARGET\_INSUFFICIENT\_LEVEL, 400 VALIDATION\_ERROR, 401 INVALID\_TOKEN, 401 UNAUTHORIZED, 403 SEASON\_ENDED, 404 NOT\_FOUND, 409 OUT\_OF\_BRACKET, 409 TURN\_STATE\_CHANGED, 429 RATE\_LIMITED, 500 INTERNAL\_ERROR, 503 SEASON\_STATE\_UNAVAILABLE |
 | `GET /api/v1/pvp/history` | 200 | 401 INVALID\_TOKEN, 401 UNAUTHORIZED |

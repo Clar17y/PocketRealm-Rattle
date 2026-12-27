@@ -42,7 +42,7 @@ the resulting requests and setup rows without running the scenario code again.
 ## Synthetic states
 
 This inventory covers deliberate departures from normal play. To check it,
-we grouped the setup rows of all 55 recordings by table and changed column,
+we grouped the setup rows of the first 55 recordings by table and changed column,
 then checked the scenario writes, shared fixtures, cache entries and concurrent
 writers against the original handlers. Responses and their side effects are
 observations, even when the original itself leaves an inconsistent state.
@@ -91,6 +91,8 @@ observations, even when the original itself leaves an inconsistent state.
   cooldown histories. `admin` adds empty and roaming-only mob families,
   omits recruiting room details, disables potion stacking and seeds latency data.
   `interruptions` uses a retired theme after a wipe and an unreadable session.
+* `outside` stores one purchase that an administrator granted. Its keys for push
+  messages are no real keys, nothing is ever sent.
 * `rechecks` installs a retired project and changes a rating or round under
   a lock without playing the intervening match or round. `versions`, `rooms`
   and `spar` advance fractional regeneration with competing writers.

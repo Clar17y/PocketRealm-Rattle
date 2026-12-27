@@ -53,8 +53,8 @@ It handles the declaration forms at that pin without executing application code 
 refinements and catalog cases are explicit. A new pin requires checking those mappings again.
 
 The [generated requests](../checks/api_boundaries.mjs) compare typed values after conversion and rejection
-status and code. The original 1,573 cases cover 238 routes, 287 field omissions, 29 field defaults, two object defaults
-and 187 bounds, including repeated uses of shared schemas. Logout uses the refresh schema with
+status and code. The 1,602 cases cover 246 routes, 294 field omissions, 29 field defaults, two object defaults
+and 190 bounds, including repeated uses of shared schemas. Logout uses the refresh schema with
 safeParse, so a missing or invalid token disappears from its typed arguments.
 Probe the inclusive endpoint and the next disallowed value, using a
 step for multiples and adjacent binary64 values for decimal limits. For a zero-length array minimum no shorter
@@ -71,7 +71,8 @@ Registration, password changes and resets check length before looking up the low
 [generated list](src/common.rt). Keep it in sync with the [accounts list](../accounts/src/common.rt).
 The two files were byte-identical at verification. A test checks that accounts rejects all 838 entries as common.
 
-The website adds eight signed-in operations to the original 238. The schema comparison reads the
+Eight of the routes belong to push messages, payments and the Discord bot, which this port leaves out. The website
+asks for them, so they are checked like the others. The schema comparison reads the
 inline unsubscribe expression and the Discord service schema at the pin. Push keys are checked
 after the endpoint, in p256dh then auth order, and passed as two separate strings. The strict
 Discord schema trims and uppercases its code before checking ASCII letters and digits. The proved

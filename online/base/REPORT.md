@@ -2,14 +2,14 @@
 
 A player sends a travel request with an empty body. Without a sign-in, the [original route](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/zones.ts) asks the player to sign in. For a signed-in player in an active season, the route can check the body and report the missing destination. The [request tests](../../realm/api/src/tests.rt) check both answers with the sender supplied. The caller checks the season.
 
-These 8 libraries read requests, check credentials and write replies and live messages. This release contains no running server. The proofs check the rules linked below under the language's resource assumptions. The [comparisons](../../realm/checks/) test whether those rules match examples from outside the libraries.
+These 8 libraries read requests, check credentials and write replies and live messages. The [online server](../server/REPORT.md) is built on them and has a report of its own. The proofs check the rules linked below under the language's resource assumptions. The [comparisons](../../realm/checks/) test whether those rules match examples from outside the libraries.
 
 ## What matched
 
 | Library | Proved | Compared | Limits of the check |
 | --- | --- | --- | --- |
 | [JSON](../../realm/json/CONTRACT.md) | Reading, writing, termination and last matching name | 65,297 cases against Node and the stated input limits | The request code's ordering of numeric and repeated names is tested |
-| [Requests](../../realm/api/CONTRACT.md) | No panics and the predicate that skips a cross-field error after a type error | 238 routes, 2,682 recorded requests before exclusions and 1,573 generated cases | Routing, field checks, defaults and error order are tested |
+| [Requests](../../realm/api/CONTRACT.md) | No panics and the predicate that skips a cross-field error after a type error | 246 routes, 2,743 recorded requests before exclusions and 1,602 generated cases | Routing, field checks, defaults and error order are tested |
 | [Tokens](../../realm/jwt/CONTRACT.md) | Signed bytes, claims and expiry in both directions within the size limits | Node HMAC and JavaScript, 20,000 tokens issued, 140,006 checks and 20,000 UUIDs | UUID spelling is tested. Revocation belongs to the caller |
 | [Passwords](../../realm/bcrypt/CONTRACT.md) | Hash and match against the specified algorithm | 1,506 cases for 303 passwords using system crypt | Embedded zeros use equivalent byte streams. The 1,042 starting words agree with an integer calculation whose real-number error bound is unproved |
 | [Base64](../../realm/base64/CONTRACT.md) | Exact output and acceptance of canonical text for distinct alphabets | 1,026 encodings and round trips against Node with alphabet substitution | The comparison samples valid inputs |
@@ -17,9 +17,9 @@ These 8 libraries read requests, check credentials and write replies and live me
 | [Frames](../../realm/frames/CONTRACT.md) | Masking a byte, length width and close codes | 1,732 cases against a separate reader that sees the whole buffer | Fragmentation, errors and wire bytes are tested |
 | [Packets](../../realm/packets/CONTRACT.md) | Type marks, separator and appending a JSON body | 386 cases including 300 recorded deliveries | The recordings hold decoded events, so their text was rebuilt, read and written again. Event formatting, parsing and joining batches are tested. No session ran |
 
-The [records](results/) show no differences among the cases checked. Of the recorded requests, 966 matched the exact refusal status and JSON. For 1,619 the check compared the route and input variant or confirmed that no route matched. It skipped 92 that needed state and 5 handled before field checks. No later game answer was compared.
+The [records](results/) show no differences among the cases checked. Of the recorded requests, 1,009 matched the exact refusal status and JSON. For 1,637 the check compared the route and input variant or confirmed that no route matched. It skipped 92 that needed state and 5 handled before field checks. No later game answer was compared.
 
-The [schema reader](../../realm/checks/api_schemas.mjs) reads the pinned TypeScript as text. The [generated cases](../../realm/checks/api_boundaries.mjs) check converted values or refusal status and code. They cover 187 bounds, 287 field omissions, 29 field defaults and 2 object defaults. The expected handlers and some rules are [listed by hand](../../realm/checks/api_routes.txt).
+The [schema reader](../../realm/checks/api_schemas.mjs) reads the pinned TypeScript as text. The [generated cases](../../realm/checks/api_boundaries.mjs) check converted values or refusal status and code. They cover 190 bounds, 294 field omissions, 29 field defaults and 2 object defaults. The expected handlers and some rules are [listed by hand](../../realm/checks/api_routes.txt).
 
 ## Details that affect clients
 

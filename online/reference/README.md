@@ -6,7 +6,8 @@ Replay sends the saved requests to a test server and reports differences.
 
 In one full replay, the original matched the recordings exactly on 2,648
 of 2,684 steps across 55 suites. The [replay report](verification/README.md)
-explains the 36 differing steps and why the count varies. See the [route matrix](COVERAGE.md) for outcomes and the
+explains the 36 differing steps and why the count varies. It also covers the 61 steps
+recorded since, 40 of them in a 56th suite, `outside`. See the [route matrix](COVERAGE.md) for outcomes and the
 [contract](CONTRACT.md) for scenario checks. The [speed tests](measurements/README.md)
 use a separate workload and random stream.
 
