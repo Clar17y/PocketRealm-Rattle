@@ -10,9 +10,16 @@ No public table depends on this setup.
 
 ## The wheel
 
-An advisory slot protects creation, wagers and turnover across processes. Only bets share a board
-key. An open wager locks its own player. A page reads a snapshot until it needs a new round, a
-phase message or settlement.
+The board queues wagers by player. On a running round each wager takes `FOR SHARE` before its
+player and bank. Other wagers can proceed. A draw takes `FOR NO KEY UPDATE` before reading the
+roster, so it sees every committed bet. A clock tick skips a busy round and can retry next tick.
+After waiting for another draw, a late request omits the bettors of an already paid round.
+If payment becomes due while a wager waits for its player, the transaction restarts with the
+draw locks. It never upgrades a shared lock. The advisory slot protects creation and turnover
+when there is no running round to share. If a competing opener created the round while a wager
+waited for the slot, the wager releases the slot and retries with the shared round lock.
+
+A page reads a snapshot until it needs a new round, a phase message or settlement.
 The worker then retries in write mode. Before crediting anyone it locks the current round, bettors
 and banks and checks the entire roster. It draws one word, changes only an unresolved round,
 writes all payouts including zero in one statement, then credits each winner and checks peak gold.
