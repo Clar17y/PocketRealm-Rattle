@@ -231,6 +231,8 @@ def equipment(s):
     assert read(s, who, "hp")["maxHp"] == 107
     sql("UPDATE items SET current_durability=0.5 WHERE id='broken'")
     assert read(s, who, "hp")["maxHp"] == 119
+    sql("""UPDATE items SET bonus_stats='{"health":134}' WHERE id='worn'""")
+    assert read(s, who, "hp")["maxHp"] == 250
     assert sql("SELECT count(*) FROM items WHERE id='worn' AND current_durability IS NULL") == [["1"]]
     print("ok template and bonus, missing durability, broken gear and a fractional repair")
 
