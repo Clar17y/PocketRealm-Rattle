@@ -228,6 +228,7 @@ impl Act for Office {
 
     fn mode(&self) -> Mode {
         match self.action {
+            Action::SeasonPage(Page::List) => Mode::Snapshot,
             Action::SeasonPage(_)
             | Action::ListTickets(_)
             | Action::AnalyticsLatencyActions(_)

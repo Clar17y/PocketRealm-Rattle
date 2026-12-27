@@ -102,7 +102,7 @@ fn public_bets(tx: &mut Tx<'_>, round_id: &str) -> Work<Vec<Json>> {
     let rows = tx.ask(
         "SELECT p.username, b.bet_type, b.bet_value, b.amount \
          FROM roulette_bets b JOIN players p ON p.id = b.player_id \
-         WHERE b.round_id = $1::text",
+         WHERE b.round_id = $1::text ORDER BY b.ctid",
         &[&round_id],
     )?;
     let mut out = Vec::with_capacity(rows.len());
@@ -157,7 +157,7 @@ fn settle_round(tx: &mut Tx<'_>, round: &RouletteRound, live: &mut Vec<Live>) ->
     let bet_rows = tx.ask(
         "SELECT b.id, b.player_id, p.username, b.bet_type, b.bet_value, b.amount \
          FROM roulette_bets b JOIN players p ON p.id = b.player_id \
-         WHERE b.round_id = $1::text",
+         WHERE b.round_id = $1::text ORDER BY b.ctid",
         &[&round.id],
     )?;
 
@@ -170,8 +170,8 @@ fn settle_round(tx: &mut Tx<'_>, round: &RouletteRound, live: &mut Vec<Live>) ->
     }
 
     // Advance the request cursor once for the spin result.
-    let draw = tx.rng.unit();
-    let spin_u32 = ((draw * 37.0).floor() as u32).min(36);
+    tx.rng.unit();
+    let spin_u32 = ::casino::reveal(60_000, tx.rng.x).ok_or(Fault::BadRow)?;
     let spin_i32 = i32::try_from(spin_u32).map_err(|_| Fault::BadRow)?;
     let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
 
