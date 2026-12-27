@@ -1,0 +1,79 @@
+# Host PocketRealm
+
+Use **one API process per world**. It runs timers, queues, limits, presence and Socket.IO locally.
+Two processes can open the database but cannot share live messages or limits. No Redis is needed.
+Discord, payments and push are unavailable. This build has no mail service for verification or password resets.
+
+## Build on x86-64 Linux
+
+Use Bazel 9.3.1 and Rattle `3237c149` bootstrapped in `deps/rattle`. From the repository root in
+the isolated build environment, run the first two commands. The last two package the binary for Docker.
+
+```sh
+bazel build //realm/online/app:online
+cp bazel-bin/realm/online/app/online ./online
+cp ./online realm/online/hosting/online
+docker build -t realm-online realm/online/hosting
+```
+
+## Prepare PostgreSQL
+
+Use PostgreSQL 16 with PL/pgSQL enabled, TLS 1.3, password login and a trusted certificate. Choose Neon's direct hostname
+without `-pooler` for long-lived sessions. Allow connections for workers, password threads and maintenance.
+Timers query even an idle world.
+
+In the original PocketRealm checkout at `49b2bb4e` with Node 22+, set Prisma's `DATABASE_URL` and
+`DIRECT_DATABASE_URL` to the direct URL. Run `npm ci`, `npm run db:generate`, then
+`npm run db:migrate:deploy` for the 87 game tables. **Only on a new database** run `npm run db:seed` once.
+
+## Set the server environment
+
+| Variable | Default | Example |
+| --- | --- | --- |
+| `DATABASE_URL` | required | `postgresql://game:PASS@db.example.org/realm?sslmode=verify-full` |
+| `ALLOW_INSECURE_DATABASE` | 0 | 1 permits plaintext. Use only on a private network with `sslmode=disable` |
+| `JWT_SECRET` | required | Generate once with `openssl rand -hex 32`. Minimum 32 characters |
+| `NODE_ENV` | required | `production` |
+| `CORS_ORIGINS` | required, falls back to `CORS_ORIGIN` | `https://play.example.org` or comma-separated origins without paths |
+| `TRUST_PROXY` | required | 1 confirms the isolation below |
+| `HOST` | 127.0.0.1 | `0.0.0.0` on Render or inside a protected container |
+| `PORT` | 4000 | 10000 or the port Render supplies |
+| `WORKERS` / `PASSWORD_THREADS` | 8 / 2 | 4 workers (1 to 256) / 1 password thread (1 to 64) |
+| `PLACES` / `KEPT_STATEMENTS` | 2048 / 512 | 1024 queued actions / 0 disables statement caching |
+| `PER_ADDRESS` / `LIVE_OPENINGS` | 256 / 10 | 128 connections / 5 new live sessions per second per address |
+| `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | 15 / 30 | 10 minutes / 7 days |
+
+URL-encode credentials. Omit Prisma pool options. The default CA file is `/etc/ssl/certs/ca-certificates.crt`. For a private CA
+append `&sslrootcert=/run/ca.pem`. Add `&channel_binding=require` for SCRAM channel binding.
+Keep secrets out of builds. Refresh tokens also grant access until expiry, even after rotation.
+Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program reads
+`REFERENCE_DEGRADED` and `REFERENCE_DRAINING` (unset by default, `1` simulates each condition).
+
+## Start and connect
+
+1. Run `./online check` with the database settings. It reads one snapshot without installing anything.
+   Exit 0 means the stored checks passed, 1 means incompatible rows or schema, 2 means incomplete.
+   Fix reported rows on a copy first. The check covers stored limits and catalogues.
+2. Allow **only the HTTPS proxy** to reach the HTTP port. Forward upgrades and long polling.
+   Replace incoming `X-Forwarded-For` with the client IP. Limits use the last address or the socket peer
+   if missing or invalid. IPv6 shares a /56. Direct access would allow spoofing.
+3. Run `./online` unprivileged or run the image as one Render Web Service. Grant game table read/write
+   and permission to create the private `rattle` schema and tables. Startup installs missing private
+   objects. Monitor `/health/live`. Wait for `/health/ready` to return 200 before routing traffic.
+4. Set **`NEXT_PUBLIC_API_URL=https://api.example.org` before building** the original website for HTTP
+   and sockets. Use the website origin for `CORS_ORIGINS`. Rebuild after URL changes.
+   On Vercel use `apps/web` with monorepo access. Start the build manually because the pinned
+   `vercel.json` sets Git `deploymentEnabled` to false.
+   On Linux run `npm run build:web` then `PORT=3002 npm run start -w apps/web` from the original root.
+
+## Move, update or return
+
+Finish fights and collect pending loot before changing servers. Redis sessions and private tables do
+not transfer between implementations. Pause new requests at the proxy and wait for outstanding replies
+before sending SIGTERM to `online`. Its drain timeout is 20 seconds. Give it longer before a forced stop.
+Check saved state before retrying a lost reply. Wait for all writers to exit before starting a replacement.
+
+Back up the database. Reuse it or restore into an empty database. Keep the signing key. Run the check,
+start the replacement and verify readiness, login and chat before reopening traffic. To switch back, drain again and restart
+the original API with its own settings, Redis and the current game tables. Leave `rattle` alone.
+Restoring an older backup loses later writes.

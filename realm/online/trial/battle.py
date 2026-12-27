@@ -155,7 +155,7 @@ def plans(s):
 
 def wounded(s):
     """A returning mouse has regenerated two HP. Only a win against that mouse removes the wound."""
-    who, _ = site(531)
+    who, _ = site(533)
     sql(f"""
         UPDATE mob_templates SET hp=100 WHERE id='{MOUSE}';
         INSERT INTO item_templates(id,name,item_type,stackable) VALUES ('tail','Mouse Tail','resource',true);
@@ -267,11 +267,46 @@ def views(s):
     print("sites are read without a write until one decays")
 
 
+def order(s):
+    """Compare the ordered keys of the site, manual response and JSONB history."""
+    who, path = site(534)
+    site_row = s.ask("GET", "/api/v1/combat/sites", who)[1]["encounterSites"][0]
+    assert s.ask("POST", path + "start-room", who, {})[0] == 200
+    for _ in range(100):
+        status, reply, _ = s.ask("POST", path + "round", who, {})
+        assert status == 200
+        if reply["outcome"] != "ongoing":
+            break
+    assert reply["siteCleared"]
+    attack = reply["roundLog"]["phases"]["playerAttacks"][0]
+    log_id = player(9001)
+    loot = [{"itemTemplateId": "unknown", "quantity": 1, "rarity": "common", "itemName": "Tail"}]
+    result = {"source": "zone_combat", "outcome": "victory", "log": [{"actor": "combatantA", "round": 1,
+              "combatantAAction": "light_attack", "actionId": "light_attack", "combatantAStaminaAfter": 12,
+              "staminaAfter": 12, "manaCost": 0, "staminaCost": 0, "actionName": "Light Attack"}],
+              "rewards": {"loot": loot}, "chestReward": {"loot": loot}}
+    sql(f"""INSERT INTO activity_logs(id,player_id,activity_type,turns_spent,result)
+        VALUES ('{log_id}','{who}','combat',50,'{json.dumps(result)}')""")
+    summary = s.ask("GET", "/api/v1/combat/logs", who)[1]["logs"][0]
+    combat = s.ask("GET", "/api/v1/combat/logs/" + log_id, who)[1]["combat"]
+    entry = list(combat["log"][0])
+    assert combat["log"][0]["staminaCost"] == 10 and combat["log"][0]["staminaAfter"] == 12
+    actual = (list(site_row["currentRoomMobs"][0]), list(reply), list(attack)[7:11], list(summary)[9:11],
+              list(combat["rewards"]["loot"][0]), list(combat["chestReward"]["loot"][0]), entry)
+    expected = (["slot", "name", "prefix", "role", "hp", "maxHp"],
+                ["roundNumber", "roundLog", "mobStates", "playerState", "outcome", "defeated", "roomCleared",
+                 "siteCleared", "chestReward", "skillXpGrants", "fleeResult", "respawnedTo", "stateUpdates"],
+                ["hitChance", "hitRollValue", "attackerHitScore", "defenderAvoidScore"], ["roundCount", "xpGained"],
+                list(loot[0]), list(loot[0]), sorted(result["log"][0], key=lambda k: (len(k), k)))
+    assert actual == expected, actual
+    print("Site, manual round, log list and log detail field order passed")
+
+
 def routes(names):
     prepare()
     proxy = Proxy()
     with server("./standstill", proxy.url, WORKERS=4) as s:
-        for test in (contest, adjacent, manual, lost, plans, refusals, views, wounded, exhausted, wilds):
+        for test in (contest, adjacent, manual, lost, plans, refusals, views, wounded, exhausted, order, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
 

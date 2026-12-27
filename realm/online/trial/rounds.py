@@ -8,6 +8,8 @@ import gzip
 import json
 import subprocess
 import sys
+import tempfile
+import time
 import traceback
 
 from concurrent.futures import ThreadPoolExecutor
@@ -159,6 +161,19 @@ def admin(program):
     print("  admin created five bots once across lost COMMIT, checked skills, slots, abandonment and cleanup")
 
 
+def active_order(program):
+    path = before_step("boss", "boss-active-waiting")
+    with gzip.open(rows.RECORDINGS / "boss.json.gz") as stream:
+        step = next(s for s in json.load(stream)["steps"] if s["name"] == "boss-active-waiting")
+    expected = step["responses"][0]["json"]["encounters"][0]
+    with server(program) as s:
+        status, answer, _ = s.ask("GET", path, login(s)[0])
+        assert status == 200
+        actual = answer["encounters"][0]
+        assert list(actual) == list(expected), list(actual)
+    print("  active boss field order matches the recording")
+
+
 def round_view(program):
     rows.load(rows.tables())
     actors = sql("SELECT id,account_id FROM players WHERE NOT is_bot ORDER BY id LIMIT 3")
@@ -216,6 +231,8 @@ def before_step(suite, name):
         changes.extend(step.get("setup", ()))
         if step["name"] == name:
             rows.load(rows.tables(), changes)
+            # Replacing the public runs invalidates every cached fight from the previous fixture.
+            sql("TRUNCATE rattle.expedition_fights")
             return step["requests"][0]["url"]
         changes.extend(step["rows"])
     raise AssertionError(name)
@@ -488,7 +505,8 @@ def boss_race(program):
     sql(f"""INSERT INTO guilds(id,name,tag,leader_id) VALUES('{second}','River Watch','RIV','{c}');
             INSERT INTO guild_members(guild_id,player_id,role) VALUES('{second}','{c}','leader');""")
     for player in (a, b, c, admin_id):
-        put(player, 10000)
+        # No passive regeneration before the first debit, even on a slow server start.
+        put(player, 10000, last="TIMESTAMP '2099-01-01'")
         sql(f"UPDATE players SET current_zone_id='{spawn['zoneId']}' WHERE id='{player}';")
     proxy = Proxy()
     with server(program, proxy.url, WORKERS=6) as s:
@@ -506,7 +524,7 @@ def boss_race(program):
 
         with ThreadPoolExecutor(5) as pool:
             assert list(pool.map(join, [a, b, a, b])) == [1, 1, 1, 1]
-            assert 19600 <= turns(a) + turns(b) <= 19610
+            assert turns(a) == turns(b) == 9800
             assert join(a, True) == join(c) == 1
             assert s.ask("GET", path, admin_id)[0] == 200
             assert sql("SELECT xp FROM guilds") == [["0"], ["0"]]
@@ -632,13 +650,18 @@ def page(s, boss, pair, active=False):
     return elapsed
 
 
-def isolated(program, boss):
+def broken_pair(boss):
     bad, good = batch(boss, 2)[:2]
     if boss:
         sql(f"""UPDATE boss_encounters SET mob_template_id=(SELECT id FROM mob_templates WHERE name NOT IN
                 ('Alpha Wolf','Ancient Spirit') LIMIT 1) WHERE id='{bad[0]}'""")
     else:
         sql(f"UPDATE guild_expeditions SET theme_id='missing' WHERE id='{bad[0]}'")
+    return bad, good
+
+
+def isolated(program, boss):
+    bad, good = broken_pair(boss)
     table = "boss_encounters" if boss else "guild_expeditions"
     with server(program) as s:
         page(s, boss, good, not boss)
@@ -656,7 +679,15 @@ def isolated(program, boss):
     assert run.returncode == 0, run.stderr
     assert sql(f"SELECT round_number FROM {table} WHERE id='{good[0]}'") == [["2"]]
     assert sum(bad[0] in line for line in run.stderr.splitlines()) == 1, run.stderr
-    print(f"  {kind} corrupt peer isolated from page and clock, one logged failure across repeated scans")
+    # The application must also dispatch both IDs without any player request.
+    bad, good = broken_pair(boss)
+    with tempfile.TemporaryFile(mode="w+") as log:
+        with server(program, ONLINE_TRIAL=0, log=log):
+            soon(f"SELECT round_number FROM {table} WHERE id='{good[0]}'", [["1"]])
+            time.sleep(1.1)
+        log.seek(0)
+        assert sum(bad[0] in line for line in log) == 1
+    print(f"  {kind} corrupt peer isolated from page and both clocks, one logged failure across repeated scans")
 
 
 def locked(program, boss):
@@ -735,7 +766,7 @@ def event_failure(program):
 
 
 TESTS = {
-    "event_failure": event_failure, "champion": champion,
+    "active_order": active_order, "event_failure": event_failure, "champion": champion,
     "bad_run": lambda p: isolated(p, False), "bad_boss": lambda p: isolated(p, True),
     "busy_run": lambda p: locked(p, False), "busy_boss": lambda p: locked(p, True),
     "many_runs": lambda p: backlog(p, False), "many_bosses": lambda p: backlog(p, True),

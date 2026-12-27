@@ -103,6 +103,27 @@ def together(one, request):
         return list(pool.map(run, group))
 
 
+def order():
+    """Object order is visible on the wire even when replay compares by key."""
+    meadow()
+    tutorial(A)
+    sql(f"""INSERT INTO player_quests(id,player_id,quest_key,cadence,target_value,current_value,reward_amount,status,assigned_at,expires_at)
+        VALUES ('quest','{A}','explore_turns','daily',500,0,4,'active',{NOW},{NOW}+interval '1 day')""")
+    with server("./standstill", WORKERS=2) as one:
+        zone = one.ask("GET", "/api/v1/zones", A)[1]["zones"][0]
+        data = trip(one, 4, 100)
+        details = data["events"][0]["details"]
+        status, mine, _ = one.ask("POST", "/api/v1/gathering/mine", B, {"playerNodeId": player(221), "turns": 60})
+        assert status == 200
+    actual = list(zone)[-3:], list(data)[-2:], list(details), list(mine["stateUpdates"])
+    expected = (["trackableMobFamilies", "prospectableResourceNodes", "exploration"], ["questProgress", "stateUpdates"],
+                ["mobTemplateId", "mobName", "mobPrefix", "mobDisplayName", "outcome", "playerMaxHp", "mobMaxHp",
+                 "playerHpRemaining", "xp", "loot", "durabilityLost", "eventModifiers", "combatLogId"],
+                ["inventoryAdded", "skills", "characterProgression", "resources", "inventoryUsedSlots", "materialTotals"])
+    assert actual == expected, actual
+    print("Zone, exploration and mining field order passed")
+
+
 def crowd():
     """A hundred simultaneous long trips in a zone with monsters, and the events page alongside."""
     meadow()
@@ -572,7 +593,8 @@ def guarded():
         INSERT INTO player_buffs(id,player_id,buff_type,remaining_uses,bonus_value,shop_item_id) VALUES
         ('b1','{A}','combat_damage',1,0.5,'scroll'),('b2','{A}','combat_defence',1,0.1,'scroll'),
         ('b3','{A}','durability_shield',1,1,'scroll');
-        INSERT INTO zones(id,name,zone_type,travel_cost) VALUES ('{there}','Lair','wild',1);
+        INSERT INTO zones(id,name,zone_type,travel_cost) VALUES ('{there}','Lair','wild',1),('home','Haven','town',1);
+        UPDATE players SET home_town_id='home' WHERE id IN ('{A}','{B}');
         INSERT INTO zone_connections(id,from_zone_id,to_zone_id) VALUES ('path','{ZONE}','{there}');
         INSERT INTO player_zone_discoveries(id,player_id,zone_id) VALUES ('known','{B}','{there}');
     """)
@@ -594,7 +616,7 @@ def guarded():
         assert sql("SELECT count(*) FROM player_buffs") == [["0"]]
         # The road takes 200 turns, so that several monsters come.
         sql(f"UPDATE zones SET travel_cost=200 WHERE id='{ZONE}'")
-        status, data, _ = one.ask("POST", "/api/v1/zones/travel", B, {"zoneId": there})
+        status, data, _ = one.ask("POST", "/api/v1/zones/travel", B, {"zoneId": there}, headers={"x-request-id": player(3)})
         assert status == 200 and data["events"], (status, data.get("error", {}).get("code"))
         hits = {e["targetDefence"] for event in data["events"] for e in event["details"]["log"]
                 if e["actor"] == "combatantB" and "rawDamage" in e}
@@ -693,7 +715,7 @@ def tax():
 if __name__ == "__main__":
     trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked,
               "beaten": beaten, "found": found, "chosen": chosen, "laden": laden, "guarded": guarded,
-              "journey": journey, "tax": tax, "crowd": crowd, "parallel": parallel, "page": page, "luck": luck}
+              "journey": journey, "tax": tax, "crowd": crowd, "parallel": parallel, "page": page, "luck": luck, "order": order}
     if len(sys.argv) != 2 or sys.argv[1] not in trials:
         raise SystemExit("world.py " + "|".join(trials))
     trials[sys.argv[1]]()
