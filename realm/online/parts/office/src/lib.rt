@@ -219,13 +219,6 @@ impl Office {
 impl Act for Office {
     fn players(&self) -> &[String] { &self.players }
 
-    fn shared_keys(&self) -> Vec<String> {
-        match self.action {
-            Action::RouletteBet(_) => vec!["wheel/roulette".to_string()],
-            _ => Vec::new(),
-        }
-    }
-
     fn mode(&self) -> Mode {
         match self.action {
             Action::SeasonPage(Page::List) => Mode::Snapshot,
@@ -251,7 +244,8 @@ impl Act for Office {
     fn locks(&self, db: &mut Base, as_of: u64) -> Work<Locks> {
         match self.action {
             Action::ChangeSeason(ref id, change) => season::locks(db, id, change),
-            Action::RouletteRound | Action::RouletteBet(_) => casino::wheel_locks(db, false, as_of),
+            Action::RouletteBet(_) => casino::bet_locks(db, as_of),
+            Action::RouletteRound => casino::wheel_locks(db, false, as_of),
             _ => Ok(Locks::default()),
         }
     }
@@ -335,9 +329,12 @@ mod tests {
     }
 
     #[test]
-    fn wheel_views_do_not_queue_behind_bets() {
+    fn wheel_views_and_bets_have_no_shared_board_key() {
         let page = Office { claims: None, players: Vec::new(), request: String::new(), seed: 0, action: Action::RouletteRound };
         assert!(page.shared_keys().is_empty());
+        let bet = casino::PlaceBet { bet_type: "red".to_string(), bet_value: "red".to_string(), amount: 10 };
+        let wager = Office { action: Action::RouletteBet(bet), ..page };
+        assert!(wager.shared_keys().is_empty());
     }
 
     #[test]

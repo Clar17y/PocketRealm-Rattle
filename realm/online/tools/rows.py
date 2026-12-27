@@ -195,9 +195,12 @@ def fill(c):
 
 
 def projection(c):
+    # ORDER BY must resolve to the indexed input, never a millisecond or text projection.
     if c.kind == "DateTime":
-        return f"(extract(epoch from {c.name})*1000)::bigint AS {c.name}"
-    if c.kind in ("Json", "Decimal", "ConditionType", "ResourceType"):
+        return f"(extract(epoch from {c.name})*1000)::bigint AS rattle_{c.name}"
+    if c.kind == "Decimal":
+        return f"{c.name}::text AS rattle_{c.name}"
+    if c.kind in ("Json", "ConditionType", "ResourceType"):
         return f"{c.name}::text AS {c.name}"
     return c.name
 

@@ -1,7 +1,7 @@
 # Roads, exploration, gathering and bestiaries
 
 All writes run in the acting player's transaction. The board serializes requests for that player.
-Exploration also takes the scheduler slot before the player lock. Emit messages after commit.
+Explorations of different players share no board key. Emit messages after commit.
 The actor and the guards come from the authenticated route. The eight admin routes rely on its admin guard.
 
 - The map and the node list begin as a read-only snapshot without locks. Only a new discovery or newly weathered
@@ -16,6 +16,7 @@ The actor and the guards come from the authenticated route. The eight admin rout
   A refusal after combat preparation retains newly created skill allocations and any scheduler changes.
   Ordinary exploration draws the six event channels in traversal order. A successful exit or event closes its channel.
   The second pass chooses enemies, rooms, resources, caches and exits in turn order. Open caches after combat.
+  Roll cache equipment rarity with the character's Luck attribute. Mining still uses equipment luck for gems.
 - Ambushes retain fractional stamina and mana, HP and the remaining potions. Stop on defeat and refund the unused
   simulation turns. The unused-turn rule has a separate specification. Knockouts start recovery and return home.
   A tracked family shifts the weights only if it is among the monsters of the drawn tier, and never those of a monster
@@ -45,10 +46,17 @@ factor for both defences, so while a defence scroll lasts a spell of a monster m
 The road returns one session ID for all overflow from its fights. The loot service also stores each fight's
 overflow separately, as in the original. The road keeps those individual session IDs out of the response.
 
-The shared scheduler expires stale events on every check. A recent system spawn also suppresses another
-attempt when the private clocks are absent. The clocks block retries for one minute after a scheduler run and
+Exploration checks for expiry and a due clock without locking. Only when work is due or a discovery roll
+selects an event or boss does it try the transaction slot, without waiting. A winner holds it through commit.
+A busy clock skips that check. The trip uses the active rows visible when it reads them, so an event awaiting
+expiry may still apply and a concurrent spawn may be absent. The next check can catch up. A lost discovery
+adds no event, announcement or discovery entry to the answer, just as when the cap is full. The trip continues
+and pays normally. There is no deferred discovery.
+
+A recent system spawn also suppresses another attempt when the private clocks are absent.
+The clocks block retries for one minute after a scheduler run and
 12 hours after choosing a boss zone, even if nothing spawned. They survive a restart, unlike the original's
-in-memory timers. Resolving due boss rounds still needs a shared resolver and a locked roster.
+in-memory timers. Rounds supplies the locked roster and the callback for due boss rounds.
 
 World collects tax, the point for each victory and contract counts. `onlinesettle` writes them as the last
 step of the action. The live transaction is atomic across logging and grants, including
@@ -66,8 +74,6 @@ stale, recovery, contracts, brews, pvp, casino, crafting and versions-missing.
 - In baglimits, both requests in mine-node-race mine the same node in sequence. The original refuses one with
   409 NODE_STATE_CHANGED. The inventory also shows one fewer occupied slot because both earlier requests
   in use-hp-race consumed potions, emptying the stack.
-- In conquest, five expedition room requests returned 404. Without the corresponding writes to
-  player_expedition_bestiary, bestiary-a and bestiary-b show attempted as false for Bandit Camp.
 - In versions, mining, travel and exploration wait for competing writes to the turn bank and then succeed.
   The original gives up after three tries with 409 TURN_STATE_CHANGED.
 - In tavern, discover-neighbors sends the chat line about a new zone before the achievements. It arrives

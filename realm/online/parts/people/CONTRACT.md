@@ -35,7 +35,7 @@ sends by player and channel type before asking the board. It submits the returne
 once for `chat:send`. Only sends create board writes. Other event names return `None`.
 
 - The action rechecks the world, casino, current zone or guild channel. Clean text must
-  contain 1 to 200 UTF-16 units. A saved player line within the past 2 seconds for world
+  contain 1 to 200 UTF-16 units. A saved player line in that channel within the past 2 seconds for world
   or 1 second otherwise also prevents a send. Room and rate errors reach only the sender.
   On commit the bridge delivers `chat:message` with any active title to `chat:CHANNEL`.
 - The application handles `chat:pin` and `chat:unpin` directly through its read-only
@@ -54,8 +54,11 @@ Bracket and turn refusals retain the applicable initialization writes. A challen
 outside the bracket while waiting for the bank gets 409. The locked pair decides both ratings,
 streaks and the match. Account roles from the database govern cooldown and rating exemptions.
 Combat uses `onlinefighters` preparation and log mapping and the `pvp` kernel. The adapter
-requires equipment and plans representable by the kernel. Damage advances quests. Only wins
-count for guild contracts and settlement comes last. The live result retains full precision.
+requires equipment and plans representable by the kernel. After a win against a human, the
+attacker gets the saved result with status 200. Neither side receives quest, badge or guild
+credit, matching the writes before the original failed. For a draw, a successful defence or
+a fight against a bot, damage advances quests. Only wins count for guild contracts and
+settlement comes last. The live result retains full precision.
 The stored match and subsequent history responses use 16 significant digits for fractions.
 
 The ladder considers only ratings inside the maximum expansion of 500 points on each side.
@@ -79,8 +82,8 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
   announcement in the recording after leaving the zone.
 - In the tavern's `discover-neighbors` the actor receives the achievement before the discovery.
   All eight NPC reactions match, including repeated visits and expired announcements.
-- In the shared rechecks, `opponent-moved` matches. The expedition's `round-advanced` returns
-  404 and the combat site's `abandon-in-progress` returns 200. Both recorded responses were 409.
+- In the shared rechecks, `opponent-moved` matches. The expedition's `round-advanced` matches
+  its recorded refusal. The combat site's `abandon-in-progress` completes before abandonment (see battle).
 
 ## Checks
 

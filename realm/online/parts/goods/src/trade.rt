@@ -243,7 +243,7 @@ impl Goods {
             }
         };
 
-        let mut done = json(200, &object! {
+        Ok(json(200, &object! {
             "repaired": true,
             "turns": turns,
             "turnCost": turn_cost,
@@ -254,12 +254,7 @@ impl Goods {
             "maxDurabilityDecay": f64::from(outcome.decay),
             "destroyed": outcome.destroyed,
             "stateUpdates": state_updates,
-        });
-        let dues = onlinesettle::Dues {
-            tax: Some(tax::assess(tax::rate(tx, p)?, turn_cost)), xp: 0, contracts: Vec::new(), joined: false,
-        };
-        onlinesettle::settle(tx, p, &dues, &mut done.live)?;
-        Ok(done)
+        }))
     }
 
     pub(super) fn repair_equipped(&self, tx: &mut Tx<'_>) -> Work<Done> {
@@ -342,17 +337,12 @@ impl Goods {
             append(&mut state_updates, "materialTotals", bag::material_totals(tx, p)?);
         }
 
-        let mut done = json(200, &object! {
+        Ok(json(200, &object! {
             "repaired": true,
             "turns": turns,
             "totalTurnCost": total_turn_cost,
             "items": Json::List(repaired_json),
             "stateUpdates": state_updates,
-        });
-        let dues = onlinesettle::Dues {
-            tax: Some(tax::assess(tax::rate(tx, p)?, total_turn_cost)), xp: 0, contracts: Vec::new(), joined: false,
-        };
-        onlinesettle::settle(tx, p, &dues, &mut done.live)?;
-        Ok(done)
+        }))
     }
 }

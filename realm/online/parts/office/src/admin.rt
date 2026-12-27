@@ -239,8 +239,6 @@ impl Act for FlushLatency {
             };
             save_samples(tx, row)?;
         }
-        tx.ask("DELETE FROM api_latency_snapshots WHERE bucket_start < TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'
-                - INTERVAL '30 days'", &[&bucket_start])?;
         Ok(no_content(Vec::new()))
     }
 }

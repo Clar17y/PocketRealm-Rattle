@@ -1147,7 +1147,7 @@ def presence(program):
 def crowd(program):
     """Whoever never signs in and whoever sends without end takes nothing from the others."""
     guest = player(41)
-    with newcomer(program, "CrowdOwner") as (s, who, _, _):
+    with newcomer(program, "CrowdOwner", LIVE_OPENINGS=1000) as (s, who, _, _):
         mine = signed_in(s, who)
         strangers = [json.loads(polling(s)[1:])["sid"] for _ in range(300)]
         assert polling(s, strangers[-1], "40") == "ok"
@@ -1316,6 +1316,19 @@ def rotation(program):
     proxy = Proxy()
     with newcomer(program, "RotateOwner", proxy) as (s, who, refresh, _), server(program) as other, ThreadPoolExecutor(2) as pool:
         path = "/api/v1/auth/refresh"
+        # A failure after consumption must restore both the old session and the account.
+        state = f"""SELECT a.xmin,t.xmin,t.id FROM accounts a JOIN refresh_tokens t ON t.account_id=a.id
+                    WHERE a.id=(SELECT account_id FROM players WHERE id='{who}')"""
+        before = sql(state)
+        assert len(before) == 1
+        sql("""CREATE FUNCTION refuse_rotation() RETURNS trigger LANGUAGE plpgsql AS $$
+               BEGIN RAISE EXCEPTION 'test rotation'; END $$;
+               CREATE TRIGGER no_rotation BEFORE INSERT ON refresh_tokens FOR EACH ROW EXECUTE FUNCTION refuse_rotation()""")
+        try:
+            assert s.ask("POST", path, body=refresh)[0] == 500
+            assert sql(state) == before
+        finally:
+            sql("DROP TRIGGER no_rotation ON refresh_tokens; DROP FUNCTION refuse_rotation()")
         for second in [s, other]:
             pair = [pool.submit(one.ask, "POST", path, None, refresh) for one in (s, second)]
             answers = sorted((f.result() for f in pair), key=lambda a: a[0])

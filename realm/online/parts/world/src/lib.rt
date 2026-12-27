@@ -99,13 +99,6 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
 
 impl Act for World {
     fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
-    fn shared_keys(&self) -> Vec<String> {
-        if matches!(self.action, Action::Explore(_)) { vec!["events/spawn".into()] } else { Vec::new() }
-    }
-    fn locks(&self, _: &mut onlinebase::Base, _: u64) -> Work<onlineworks::Locks> {
-        let roots = if matches!(self.action, Action::Explore(_)) { vec![onlineworks::Root::Slot(onlineevents::SPAWN_SLOT)] } else { Vec::new() };
-        Ok(onlineworks::Locks { roots, due: false })
-    }
     fn mode(&self) -> Mode {
         match self.action {
             Action::Estimate(..) | Action::Bestiary(_) => Mode::Snapshot,
