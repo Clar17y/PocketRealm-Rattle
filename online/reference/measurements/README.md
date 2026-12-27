@@ -33,7 +33,8 @@ python -B -m online.reference.timings people-1 people-2
 
 Each number is a step, and in each step both servers get the same people. The servers take turns in going
 first from step to step. `--reverse` turns this order round, so over two runs each server goes first
-once in every step. Five steps take about 20 minutes.
+once in every step. Five steps take about 20 minutes. Another program that writes to the same disk in the
+meantime can slow a server down a lot, because each saved action waits until the disk has it.
 
 | Option of `bench` | Default | Meaning |
 | --- | --- | --- |
