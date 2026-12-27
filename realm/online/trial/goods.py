@@ -181,6 +181,9 @@ def accounts_and_loot(program, owner, guest):
         s.tokens[guest] = token(guest, accountId=account)
         assert s.ask("POST", grant, guest, payload)[0] == 403
         sql(f"UPDATE accounts SET role='admin' WHERE id=(SELECT account_id FROM players WHERE id='{guest}')")
+        for query in ("_", "%25"):
+            status, body, _ = s.ask("GET", "/api/v1/admin/items/templates?search=" + query, guest)
+            assert status == 200 and body["templates"] == [], body
         status, body, _ = s.ask("POST", grant, guest, payload)
         assert status == 200 and len(body["items"]) == 2, body
         assert all(piece["rarity"] == "rare" and piece["bonusStats"] for piece in body["items"])
