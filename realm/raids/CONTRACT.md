@@ -96,7 +96,7 @@ No enemy of an expedition has a drop table, so rooms give no items. No item temp
 
 ## Left out
 
-Push notifications, invitations by link, bots, administrator commands and the public wiki. Expeditions change no character experience, achievement or quest, in the original and here.
+Invitations by link, bots and administrator commands. The [notices](../operations/CONTRACT.md) of a launch and of the end belong to the host desk, and the [wiki](../wiki/CONTRACT.md) has a page about expeditions. Expeditions change no character experience, achievement or quest, in the original and here.
 
 ## Evidence
 

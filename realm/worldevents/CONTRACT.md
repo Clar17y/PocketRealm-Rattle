@@ -62,7 +62,7 @@ Compare the [formal rules](specs/Lib.antt) with the implementation and the origi
 
 **25 December 2026**
 
-- This version has no guided first exploration yet. It comes with the tutorial in a later release. That journey then reads no events when it starts, so its chances and enemies stay as they are without any.
+- The guided first exploration of the [tutorial](../tutorial/CONTRACT.md) reads no events when it starts, so its chances and enemies stay as they are without any.
 - A journey can find an event up to a minute after the last check. A character or a party is refused until the clock has reached both. Otherwise a clock that was set back a little could put a second find before the first, and no later start would accept that order.
 - The report of a journey between two zones names the events of the zone where it began if there was an ambush. A quiet journey names none.
 - A party is refused if its shared record is missing while the file of a member still shows an event.

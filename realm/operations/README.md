@@ -42,7 +42,7 @@ Under **World events** you start an event for one zone (six hours) or for everyb
 
 ## Reports
 
-Members choose **Report** at the top of their pages. They see the state of their own reports, never your notes or the reports of others. Each member can have 20 reports waiting. A new state also appears under **Notices**, where a member reads what happened meanwhile: somebody scouted or challenged them, a boss came or fell, or the turn bank is full.
+Members choose **Report** at the top of their pages. They see the state of their own reports, never your notes or the reports of others. Each member can have 20 reports waiting. A new state also appears under **Notices**, where a member reads what happened meanwhile: somebody scouted or challenged them, a boss came or fell, their guild launched an expedition, one they fought in was won or lost, or the turn bank is full.
 
 Open **Reports** at the desk, read one and decide: its state, a note for yourself, duplicates and flags. **Export this list** gives one line of JSON for each report without a name. Addresses, tokens and passwords are replaced. Of a report that the member didn't call public it holds only the summary and the page, as in the original. Read the file before you pass it on, because no rule finds every private word.
 

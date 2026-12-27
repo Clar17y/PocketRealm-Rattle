@@ -48,7 +48,7 @@ pub struct Party {
     pub calendar: Calendar,
     casino: casino_store::Ledger,
     pub chat: Chatroom,
-    raids: expeditions::Ledger,
+    pub raids: expeditions::Ledger,
     // A command must build on the exact campaign last admitted. Reading
     // a different file with the same revision is not a fresh submission.
     pub admitted: Vec<Vec<u8>>,

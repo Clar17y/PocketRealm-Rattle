@@ -7,10 +7,13 @@ use crate::host_store::State as Desk;
 use crate::page::{self, amount};
 use crate::post_page::age;
 use crate::pvp_store::{ATTACKER, DEFENDER, State as Arena};
+use crate::raid_store::Run;
 use crate::report_page::STATE_WORDS;
 use crate::report_store::title;
 use crate::state::kernel_stamp;
 use camp::Player;
+use guildhall::Seat;
+use raids::{COMPLETED, FAILED};
 use std::cmp::Reverse;
 use std::fmt::Write as _;
 
@@ -18,12 +21,13 @@ use std::fmt::Write as _;
 const KEPT: usize = 50;
 
 /// The settings of the original in its order. Each can silence its notices.
-/// The expeditions have the others.
 const PVP_ATTACK: usize = 0;
 const PVP_SCOUT: usize = 1;
 const BOSS_APPEARED: usize = 2;
 const BOSS_KILLED: usize = 3;
 const TURNS_FULL: usize = 4;
+const EXPEDITION_LAUNCHED: usize = 5;
+const EXPEDITION_ENDED: usize = 6;
 
 pub struct Notice {
     pub at: u64,
@@ -50,9 +54,21 @@ fn full(p: &Player, now: u64) -> Option<(u64, u64)> {
     Some((high, cap))
 }
 
+// How an expedition ended for those who were in its last attempt. The original
+// says nothing about one that was called back or that too few had joined.
+fn outcome(r: &Run, actor: u32) -> Option<(&'static str, String)> {
+    if !r.tries.last()?.sides.iter().any(|side| side.0 == actor) { return None; }
+    match (r.step.status, r.step.wipes) {
+        (COMPLETED, _) => Some(("Expedition Complete!", format!("Your Tier {} expedition was victorious!", r.tier))),
+        (FAILED, 3) => Some(("Expedition Failed", format!("Your Tier {} expedition failed after 3 attempts.", r.tier))),
+        _ => None,
+    }
+}
+
 /// Everything that happened to this member, the newest first. A feature that
 /// saves something about a member who is away adds it here.
-pub fn all(group: &Circle, fights: &[Fight], arena: &Arena, desk: &Desk, hero: &Player, wanted: [bool; 7], actor: u32, now: u64) -> Vec<Notice> {
+pub fn all(group: &Circle, fights: &[Fight], arena: &Arena, runs: &[Run], seat: Seat, desk: &Desk, hero: &Player,
+    wanted: [bool; 7], actor: u32, now: u64) -> Vec<Notice> {
     let told = |kind: usize| operations::told(wanted[kind], true);
     let other = |id| group.name(id).unwrap_or("Somebody");
     let mut all = Vec::new();
@@ -70,6 +86,16 @@ pub fn all(group: &Circle, fights: &[Fight], arena: &Arena, desk: &Desk, hero: &
         }
         if let Some(end) = f.past.last().filter(|_| f.beaten() && f.side(actor).is_some() && told(BOSS_KILLED)) {
             all.push(Notice { at:end.at, title:"Boss Defeated!", text:format!("{} has been slain!", name), link:"/bosses/history" });
+        }
+    }
+    for r in runs {
+        // Nobody keeps who was in the guild at the launch, so whoever has left it since does not hear of it.
+        if r.guild == seat.guild && seat.joined <= r.start && told(EXPEDITION_LAUNCHED) {
+            let text = format!("A Tier {} guild expedition is recruiting — sign up now!", r.tier);
+            all.push(Notice { at:r.start, title:"Expedition Launched!", text, link:"/expeditions" });
+        }
+        if let Some((title, text)) = outcome(r, actor).filter(|_| told(EXPEDITION_ENDED)) {
+            all.push(Notice { at:r.ended, title, text, link:"/expeditions" });
         }
     }
     for e in desk.log.iter().filter(|e| e.target == actor) {
@@ -147,16 +173,47 @@ mod tests {
         arena.matches.push(Match { id:2, at:NOW + 3, actors:[2, 1], loadouts:[l.clone(), l], start:[100, 100, 50], seed:1, outcome:0, left:0,
             ratings:[1000, 1000], level:12, revenge:false, read:true });
         let (scout, attack) = ((2, "Briar is sizing you up in the arena!".to_string()), (3, "Briar challenged you in the arena!".to_string()));
-        let texts = |actor, wanted| all(&group, &fights, &arena, &desk, &hero, wanted, actor, NOW + 10).iter().map(|n| (n.at - NOW, n.text.clone())).collect::<Vec<_>>();
+        let texts = |actor, wanted| all(&group, &fights, &arena, &[], Seat::default(), &desk, &hero, wanted, actor, NOW + 10).iter().map(|n| (n.at - NOW, n.text.clone())).collect::<Vec<_>>();
         let (came, won) = ((1, "Alpha Wolf has appeared in Deep Forest!".to_string()), (9, "Alpha Wolf has been slain!".to_string()));
         assert_eq!(texts(1, [true; 7]), [won.clone(), (5, "SUP-00000001 is now: Needs information".to_string()), attack.clone(), scout, came.clone()]);
         assert_eq!(texts(2, [true; 7]), [(5, "SUP-00000002 is now: Closed".to_string()), came.clone()]);
         assert_eq!(texts(1, [false; 7]).len(), 1);
         assert_eq!(texts(1, [true, false, false, true, true, true, true]), [won, (5, "SUP-00000001 is now: Needs information".to_string()), attack]);
-        let list = all(&group, &fights, &arena, &desk, &hero, [true; 7], 1, NOW + 10);
+        let list = all(&group, &fights, &arena, &[], Seat::default(), &desk, &hero, [true; 7], 1, NOW + 10);
         let html = render(&list, NOW + 5, NOW + 10);
         assert!(html.matches(">New<").count() == 1 && html.contains("/play/notices-read") && !html.contains("Secret"));
         assert!(!render(&list, NOW + 9, NOW + 10).contains("/play/notices-read"));
         assert!(render(&[], 0, NOW).contains("Nothing has happened yet."));
+    }
+
+    // Hazel and Briar were on the first expedition, Rowan and Cedar are on the second.
+    #[test]
+    fn a_guild_hears_of_a_launch_and_its_fighters_of_the_end() {
+        let (group, mut s) = crate::expeditions::tests::sample("notices");
+        let (first, second) = (s.runs[0].start, s.runs[1].start);
+        let end = first + 5;
+        s.runs[0].ended = end;
+        let (arena, desk) = (Arena::new(&group), Desk::new(&group));
+        let mut hero = Game::create(NOW, "Hazel").unwrap().hero;
+        hero.turns = 0;
+        let mut seat = Seat { guild:1, joined:first, ..Seat::default() };
+        let texts = |runs: &[Run], seat: Seat, wanted, actor| all(&group, &[], &arena, runs, seat, &desk, &hero, wanted, actor, NOW)
+            .into_iter().map(|n| (n.at, n.title, n.text)).collect::<Vec<_>>();
+        let call = |at| (at, "Expedition Launched!", "A Tier 1 guild expedition is recruiting — sign up now!".to_string());
+        // The first one was called back.
+        assert_eq!(texts(&s.runs, seat, [true; 7], 1), [call(second), call(first)]);
+        s.runs[0].step.status = COMPLETED;
+        let won = (end, "Expedition Complete!", "Your Tier 1 expedition was victorious!".to_string());
+        assert_eq!(texts(&s.runs, seat, [true; 7], 1), [call(second), won.clone(), call(first)]);
+        assert_eq!(texts(&s.runs, seat, [true; 7], 3), [call(second), call(first)]);
+        assert_eq!(texts(&s.runs, seat, [true, true, true, true, true, false, true], 2), [won.clone()]);
+        assert_eq!(texts(&s.runs, seat, [true, true, true, true, true, true, false], 2), [call(second), call(first)]);
+        // Someone who joined later or left hears of no launch, but of an own end.
+        seat.joined += 1;
+        assert_eq!(texts(&s.runs, seat, [true; 7], 3), [call(second)]);
+        assert_eq!(texts(&s.runs, Seat::default(), [true; 7], 1), [won]);
+        (s.runs[0].step.status, s.runs[0].step.wipes) = (FAILED, 3);
+        assert_eq!(texts(&s.runs, Seat::default(), [true; 7], 2),
+            [(end, "Expedition Failed", "Your Tier 1 expedition failed after 3 attempts.".to_string())]);
     }
 }

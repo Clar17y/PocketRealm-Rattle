@@ -251,8 +251,8 @@ impl Realms {
     fn notices(&self, actor: u32, now: u64) -> Vec<Notice> {
         let party = self.playing(actor);
         let player = &party.standings[actor as usize - 1];
-        notices::all(&party.group, &party.bosses.state.fights, &party.arena.state, &self.office.state,
-            &player.hero, player.notices, actor, now)
+        notices::all(&party.group, &party.bosses.state.fights, &party.arena.state, &party.raids.state.runs,
+            party.guilds.present.hall.seat(actor), &self.office.state, &player.hero, player.notices, actor, now)
     }
 
     fn seen(&self, actor: u32) -> u64 { self.office.state.seats[actor as usize - 1].seen }
