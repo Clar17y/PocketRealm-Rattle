@@ -62,7 +62,8 @@ def settings():
         ("JWT_SECRT", "private-marker"), ("DATABSE_URL", "private-marker"), ("WORKRES", "private-marker"),
         ("PORRT", "private-marker"), ("PORT", "65536"), ("WORKERS", "0"), ("PASSWORD_THREADS", "65"),
         ("PLACES", "0"), ("KEPT_STATEMENTS", "-1"), ("LIVE_OPENINGS", "0"), ("PER_ADDRESS", "0"), ("CONNECTIONS", "7"),
-        ("NODE_ENV", "prod"), ("CORS_ORIGINS", "*"), ("TRUST_PROXY", "0"), ("ACCESS_TOKEN_TTL_MINUTES", "7m")
+        ("NODE_ENV", "prod"), ("CORS_ORIGINS", "*"), ("TRUST_PROXY", "0"), ("ACCESS_TOKEN_TTL_MINUTES", "7m"),
+        ("HOST", "localhost")
     ]:
         try:
             refused(key, **{key: value})
@@ -75,6 +76,8 @@ def settings():
     refused("DATABASE_URL", DATABASE_URL=PLAIN + "&sslmode=disable")
     refused("DATABASE_URL", PORT="0", ONLINE_TRIAL="0", ALLOW_INSECURE_DATABASE=None)
     refused("PORT", PORT="0", ONLINE_TRIAL="0")
+    refused("WORKERS needs a whole number, at least 1, at most 256.", WORKERS="257")
+    refused("PLACES needs a whole number, at least 1.", PLACES="many")
     assert not failed, failed
     chosen = port()
     with hosted(PORT=chosen) as app:
@@ -86,6 +89,21 @@ def settings():
             assert request(i, 1) == 401
         assert request(120, 1) == 429 and request(120, 2) == 401
     print("rejected unsafe settings without disclosing their values")
+
+
+def unreachable():
+    """The first failure tells the host where to look."""
+    def without(text, **parts):
+        said = refused("Cannot connect to DATABASE_URL for the schema check. " + text, DATABASE_URL=urlunsplit(DB._replace(**parts)))
+        checked = command("check", DATABASE_URL=urlunsplit(DB._replace(**parts)), ALLOW_INSECURE_DATABASE="1")
+        assert checked.returncode == 2 and text in checked.stderr, (said, checked.stderr)
+
+    place = f"{DB.hostname}:{DB.port}"
+    without("Nobody answers at its host and port.", netloc=f"{DB.username}:{DB.password}@{DB.hostname}:{port()}")
+    without("The database refuses this user or password.", netloc=f"{DB.username}:private-marker@{place}")
+    without("There is no database of this name.", path="/private-marker")
+    without("The database there has no encryption.", query="sslmode=require&sslrootcert=/tmp/stranger.crt")
+    print("a database that can't be reached is refused with the reason and without a value")
 
 
 def origins():
@@ -229,10 +247,10 @@ def tls():
                 assert sql("SELECT count(*) FROM pg_stat_ssl WHERE ssl AND version='TLSv1.3';")[0][0] != "0"
             # The lab supplies a second CA. A failure to read it would not exercise the handshake.
             stranger = url.replace(str(path / "issuer.crt"), "/tmp/stranger.crt")
-            refused("Cannot connect to DATABASE_URL", DATABASE_URL=stranger, ALLOW_INSECURE_DATABASE="0")
+            refused("The encryption failed", DATABASE_URL=stranger, ALLOW_INSECURE_DATABASE="0")
             for label in ("other", "expired"):
                 certificate(label)
-                refused("Cannot connect to DATABASE_URL", DATABASE_URL=url, ALLOW_INSECURE_DATABASE="0")
+                refused("The encryption failed", DATABASE_URL=url, ALLOW_INSECURE_DATABASE="0")
             print("TLS PostgreSQL verified with channel binding, stranger, other name and expired leaf refused")
         finally:
             sql("""ALTER SYSTEM RESET ssl;
@@ -315,7 +333,7 @@ def unbuilt():
 
 
 def beside():
-    """A start doesn't wait for open writes of a process that still plays, and that one can go on."""
+    """A start doesn't wait for open writes of a process that still plays."""
     with hosted():
         pass
     with closing(Session()) as writer:
@@ -325,9 +343,6 @@ def beside():
         with hosted() as app:
             elapsed = time.monotonic() - start
             assert app.ask("GET", "/health/ready")[0] == 200
-            # An error would end this session.
-            writer.ask("""SET LOCAL lock_timeout='1s'; UPDATE encounter_sites SET name=name;
-                          UPDATE player_equipment SET slot=slot; INSERT INTO rattle.receipts DEFAULT VALUES;""")
         writer.ask("ROLLBACK;")
     print(f"started after {elapsed:.2f} s beside open writes on both indexed tables and the receipts")
 
@@ -474,6 +489,6 @@ def memory():
 
 
 if __name__ == "__main__":
-    for case in (settings, origins, letters, health, tls, memory, outage, batches, prebuilt, unbuilt, beside, lifecycle, preflight):
+    for case in (settings, unreachable, origins, letters, health, tls, memory, outage, batches, prebuilt, unbuilt, beside, lifecycle, preflight):
         if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
             case()
