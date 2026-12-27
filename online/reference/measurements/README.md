@@ -20,7 +20,8 @@ less than 500 ms, in each of two runs. [All steps](#all-steps-with-people) stand
 <!-- end -->
 
 Repeat this from the repository root with the [images](../README.md) built, while the machine does
-nothing else:
+nothing else. `./server` is `standstill`, the Rattle server's program for the lab. Build
+`//realm/online/app:standstill` like [the real one](../../../realm/online/HOSTING.md#build-on-x86-64-linux).
 
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server \
@@ -237,7 +238,7 @@ server that didn't connect to it. The comparison without pauses shows:
 ### What still differs
 
 * The original runs its periodic jobs. Within a trial it saves its response times and counts its live connections
-  once a minute. The Rattle server's program for the lab, `standstill`, runs none. The real one looks
+  once a minute. `standstill`, the Rattle server's program for the lab, runs none. The real one looks
   for due rounds of bosses, expeditions and roulette every second. Every minute it saves its response times and looks
   for weekly prizes and new world events, and every hour and every day it deletes old rows. `standstill` records its response times
   too but doesn't save them. Nobody has measured what these jobs cost.

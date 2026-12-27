@@ -322,7 +322,7 @@ def summary(folders):
 
 def images(folders, n=500):
     """The original with the same people in different images, while everything else is the same."""
-    rows, known = [], []
+    rows, notes, known = [], [], []
     for _, runs in groupby(folders, series):
         servers, about = collect([*runs], read_step)
         for (step, run), report in servers["original"].items():
@@ -330,9 +330,12 @@ def images(folders, n=500):
                 server = dict(report["server"])
                 (image,) = server.pop("image")
                 known.append((about, server))
-                rows.append([f"`{image}`", str(run), *step_cells(report["trials"][0])])
+                if "broken" in report:
+                    notes.append(f"* `{image}` in run {run}: broke down, because {report['broken']}")
+                else:
+                    rows.append([f"`{image}`", str(run), *step_cells(report["trials"][0])])
     assert all(surroundings == known[0] for surroundings in known), "the images had different surroundings"
-    return step_table(("Image", "Run"), rows)
+    return "\n\n".join([step_table(("Image", "Run"), rows)] * bool(rows) + ["\n".join(notes)] * bool(notes))
 
 
 PAGES = {"work": lambda folders: work(*folders), "people": people, "summary": summary, "images": images}
