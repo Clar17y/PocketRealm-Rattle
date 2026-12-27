@@ -13,6 +13,10 @@ Open **Hunt** in any wilderness. The active template tells your character what t
 
 ## Reading a result
 
+Expand a round to follow both fighters in initiative order. Each line shows health against the original maximum and your remaining stamina and mana. Read the d20 alongside the chance and sample. A natural 1 misses and a natural 20 hits without another sample. Counter and Ward can prevent the roll entirely. The damage line shows the raw strike, any critical multiplier, the defence used and the final damage. The displayed reduction rounds separately, and Defend can reduce damage further.
+
+A drink shows the amount restored after the cost and cap. A new effect shows its target, strength and starting duration. Each ongoing damage or healing tick has its own line. If your opponent defeats you before you can act, the final balance can include a cost that was still unpaid on the defeat line.
+
 The preview uses your current resources for every slot. A fight checks conditions again against the live effects and fractional pools each round. A locked or unaffordable action can become Defend. When a selected potion is unavailable the character can instead use the affordable alternative on the step. Only carried supplies count. The [expanded workshop](../artisan/README.md) offers fourteen potion recipes across the map. A missing item is never supplied by the action.
 
 A weapon still influences weapon attacks. A spell can earn Magic XP in the same fight as a sword swing earns Melee XP. A victory divides its combat XP among the contributors. Each skill applies its own efficiency window and character XP rounding. A defeat or draw pays no XP.
@@ -38,6 +42,7 @@ node realm/checks/tactics_replay.mjs --reference-only
 node realm/checks/shares_replay.mjs --reference-only
 python3 -B realm/checks/tactics_restart.py --reference-only --game game
 bash scripts/verify-realm.sh
+node realm/checks/fightlog_replay.mjs bazel-bin/realm/tactics/probe/probe bazel-bin/realm/pvp/probe/probe
 bash scripts/benchmark-realm.sh
 python3 -B realm/tactics/results/check.py --timings ordered/realm/tactics
 ```

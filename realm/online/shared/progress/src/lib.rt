@@ -1,0 +1,386 @@
+#![dialect(Rust)]
+
+//! Counters, quest progress, achievements with their messages, and action logs.
+//! Contracts belong to the guild and are written by `onlinesettle`.
+//! Source locations below are relative to apps/api/src/services.
+
+mod stats;
+
+pub use stats::{
+    FAMILY_NAMES, family_metric_by_name, metric_family_key, metric_stat_key, resolve_all_values,
+    resolve_family_kills, resolve_stats_values, stat_metric,
+};
+
+use json::{Json, object};
+use onlineparts::encode;
+use onlineworks::{Fault, Live, Target, Tx, Work};
+use rows::Record;
+use std::collections::HashSet;
+
+/// The counters of player_stats by the original's names. The peak of gold is a maximum, so it is not among them.
+const COUNTERS: [&str; 13] = [
+    "totalCrafts", "totalRaresCrafted", "totalEpicsCrafted", "totalLegendariesCrafted", "totalSalvages",
+    "totalForgeUpgrades", "totalGatheringActions", "totalTurnsSpent", "totalDeaths", "tutorialCompleted",
+    "totalBetsPlaced", "totalGoldWagered", "totalTurnsExchanged",
+];
+
+#[derive(Default)]
+pub struct Metadata {
+    pub prefix: Option<String>,
+    pub zone_id: Option<String>,
+    pub rarity: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Achievement {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+}
+
+fn now_ms(tx: &Tx<'_>) -> Work<i64> {
+    i64::try_from(tx.now).map_err(|_| Fault::BadRow)
+}
+
+fn quest_template(key: &str) -> Option<(&'static str, &'static str, bool)> {
+    // (progressType, name, has_prefix_filter) matching QUEST_TEMPLATE_DEFINITIONS
+    match key {
+        "kill_mobs" => Some(("kill_count", "Slay Monsters", false)),
+        "kill_prefix" => Some(("kill_prefix", "Hunt the {prefix}", true)),
+        "explore_turns" => Some(("exploration_turns", "Explore the Wilds", false)),
+        "open_chests" => Some(("chest_open", "Treasure Seeker", false)),
+        "travel_zones" => Some(("zone_travel", "Wanderer", false)),
+        "gather_resources" => Some(("gather_actions", "Resource Run", false)),
+        "craft_items" => Some(("craft_items", "Busy Hands", false)),
+        "pvp_wins" => Some(("pvp_wins", "Arena Victor", false)),
+        "pvp_damage" => Some(("pvp_damage", "Arena Brawler", false)),
+        "casino_wager" => Some(("casino_wagers", "High Roller", false)),
+        "casino_bets" => Some(("casino_bets", "Gambler", false)),
+        "weekly_kills" => Some(("kill_count", "Weekly Bounty", false)),
+        "weekly_gather" => Some(("gather_actions", "Stockpile", false)),
+        "weekly_explore" => Some(("exploration_turns", "Cartographer", false)),
+        "weekly_craft" => Some(("craft_rare", "Quality Crafter", false)),
+        _ => None,
+    }
+}
+
+/// progressService.ts:13. Quests only. The same call for a contract goes into `onlinesettle::Dues`.
+pub fn track(tx: &mut Tx<'_>, player: &str, kind: &str, amount: u32, metadata: &Metadata) -> Work<Vec<Json>> {
+    if amount == 0 {
+        return Ok(Vec::new());
+    }
+    let delta = i32::try_from(amount).map_err(|_| Fault::BadRow)?;
+
+    let active = tx.ask(
+        "SELECT id,quest_key,target_value,current_value,filter_value \
+         FROM player_quests WHERE player_id=$1::text AND status='active'",
+        &[&player],
+    )?;
+    let now = now_ms(tx)?;
+    let mut updates = Vec::new();
+
+    for row in &active {
+        let quest_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let quest_key = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let target_value = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
+        let _current_value = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
+        let filter_value = rowbase::text(row, 4)?;
+
+        let Some((progress_type, quest_name, has_prefix_filter)) = quest_template(&quest_key) else {
+            continue;
+        };
+        if progress_type != kind {
+            continue;
+        }
+        if has_prefix_filter {
+            if let Some(ref expected) = filter_value {
+                if !expected.is_empty() && metadata.prefix.as_deref() != Some(expected.as_str()) {
+                    continue;
+                }
+            }
+        }
+
+        let incremented = tx.ask(
+            "UPDATE player_quests SET current_value=current_value+$2::integer WHERE id=$1::text RETURNING current_value",
+            &[&quest_id, &delta],
+        )?;
+        let updated_val = rowbase::int(incremented.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+        let new_value = updated_val.min(target_value);
+        let completed = updated_val >= target_value;
+
+        if completed {
+            tx.ask(
+                "UPDATE player_quests SET current_value=$2::integer,status='completed',\
+                 completed_at=(TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms') \
+                 WHERE id=$1::text AND status='active'",
+                &[&quest_id, &target_value, &now],
+            )?;
+        }
+
+        updates.push(object! {
+            "questId": quest_id,
+            "questName": quest_name,
+            "current": new_value as f64,
+            "target": target_value as f64,
+            "completed": completed
+        });
+    }
+
+    Ok(updates)
+}
+
+fn amounts(counters: &[(&str, u32)]) -> Work<[i32; 13]> {
+    let mut sums = [0; 13];
+    for (name, amount) in counters {
+        let place = COUNTERS.iter().position(|known| known == name).ok_or(Fault::BadRow)?;
+        let sum: &mut i32 = sums.get_mut(place).ok_or(Fault::BadRow)?;
+        *sum = i32::try_from(*amount).ok().and_then(|n| sum.checked_add(n)).ok_or(Fault::BadRow)?;
+    }
+    Ok(sums)
+}
+
+/// statsService.ts:41. Adds to the player's counters by the original's names. Zeros alone write nothing.
+pub fn count(tx: &mut Tx<'_>, player: &str, counters: &[(&str, u32)]) -> Work<()> {
+    let sums = amounts(counters)?;
+    if sums.iter().all(|sum| *sum == 0) { return Ok(()); }
+    let [crafts, rares, epics, legendaries, salvages, upgrades, gathered, spent, deaths, tutorial, bets, wagered, exchanged] = sums;
+    let now = now_ms(tx)?;
+    tx.ask(
+        "INSERT INTO player_stats AS s (player_id,total_crafts,total_rares_crafted,total_epics_crafted,\
+         total_legendaries_crafted,total_salvages,total_forge_upgrades,total_gathering_actions,total_turns_spent,\
+         total_deaths,tutorial_completed,total_bets_placed,total_gold_wagered,total_turns_exchanged,updated_at) \
+         VALUES ($1::text,$2::integer,$3::integer,$4::integer,$5::integer,$6::integer,$7::integer,$8::integer,$9::integer,\
+         $10::integer,$11::integer,$12::integer,$13::integer,$14::integer,\
+         TIMESTAMP 'epoch'+($15::bigint/86400000)*INTERVAL '1 day'+($15::bigint%86400000)*INTERVAL '1 ms') \
+         ON CONFLICT (player_id) DO UPDATE SET total_crafts=s.total_crafts+EXCLUDED.total_crafts,\
+         total_rares_crafted=s.total_rares_crafted+EXCLUDED.total_rares_crafted,\
+         total_epics_crafted=s.total_epics_crafted+EXCLUDED.total_epics_crafted,\
+         total_legendaries_crafted=s.total_legendaries_crafted+EXCLUDED.total_legendaries_crafted,\
+         total_salvages=s.total_salvages+EXCLUDED.total_salvages,\
+         total_forge_upgrades=s.total_forge_upgrades+EXCLUDED.total_forge_upgrades,\
+         total_gathering_actions=s.total_gathering_actions+EXCLUDED.total_gathering_actions,\
+         total_turns_spent=s.total_turns_spent+EXCLUDED.total_turns_spent,\
+         total_deaths=s.total_deaths+EXCLUDED.total_deaths,\
+         tutorial_completed=s.tutorial_completed+EXCLUDED.tutorial_completed,\
+         total_bets_placed=s.total_bets_placed+EXCLUDED.total_bets_placed,\
+         total_gold_wagered=s.total_gold_wagered+EXCLUDED.total_gold_wagered,\
+         total_turns_exchanged=s.total_turns_exchanged+EXCLUDED.total_turns_exchanged,updated_at=EXCLUDED.updated_at",
+        &[&player, &crafts, &rares, &epics, &legendaries, &salvages, &upgrades, &gathered, &spent,
+            &deaths, &tutorial, &bets, &wagered, &exchanged, &now],
+    )?;
+    Ok(())
+}
+
+/// utils/routeHelpers.ts:119. Count, check, then announce everything together. Without `stat_keys` the names of the
+/// counters are checked. An empty list checks families only.
+pub fn achieve(
+    tx: &mut Tx<'_>,
+    player: &str,
+    counters: &[(&str, u32)],
+    stat_keys: Option<&[&str]>,
+    families: &[String],
+    live: &mut Vec<Live>,
+) -> Work<()> {
+    count(tx, player, counters)?;
+    let counted: Vec<&str> = counters.iter().map(|(name, _)| *name).collect();
+    let mut unlocked = check(tx, player, stat_keys.unwrap_or(&counted), None)?;
+    for family in families { unlocked.extend(check(tx, player, &[], Some(family))?); }
+    emit(tx, player, &unlocked, live)
+}
+
+/// achievementService.ts:32 Insert and return newly unlocked achievements.
+pub fn check(tx: &mut Tx<'_>, player: &str, stat_keys: &[&str], family_id: Option<&str>) -> Work<Vec<Achievement>> {
+    if stat_keys.is_empty() && family_id.is_none() {
+        return Ok(Vec::new());
+    }
+
+    let unlocked_rows = tx.ask("SELECT achievement_id FROM player_achievements WHERE player_id=$1::text", &[&player])?;
+    let mut unlocked = HashSet::new();
+    for row in &unlocked_rows {
+        unlocked.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
+    }
+
+    let mut values: badges::Values = if stat_keys.is_empty() {
+        [0; badges::METRICS]
+    } else {
+        stats::resolve_stats_values(tx, player)?
+    };
+
+    // Preserve exact candidate order: stat_keys in caller order, then family_id.
+    let mut candidate_metrics = Vec::new();
+    for key in stat_keys {
+        if let Some(metric) = stats::stat_metric(key) {
+            candidate_metrics.push(metric);
+        }
+    }
+
+    if let Some(fid) = family_id {
+        let fam = tx.ask("SELECT name FROM mob_families WHERE id=$1::text", &[&fid])?;
+        if let Some(row) = fam.get(0) {
+            let name = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            if let Some(metric) = stats::family_metric_by_name(&name) {
+                let kills = stats::resolve_family_kills(tx, player, fid)?;
+                if let Some(slot) = values.get_mut(metric as usize) {
+                    *slot = kills;
+                }
+                candidate_metrics.push(metric);
+            }
+        }
+    }
+
+    let mut to_unlock = Vec::new();
+    let mut seen = HashSet::new();
+    for metric in candidate_metrics {
+        for index in 0..badges::COUNT {
+            let Some(def) = badges::definition(index) else { continue };
+            if def.metric != metric {
+                continue;
+            }
+            if unlocked.contains(def.id) || !seen.insert(def.id) {
+                continue;
+            }
+            if badges::progress(&def, &values) >= def.threshold {
+                to_unlock.push(def);
+            }
+        }
+    }
+
+    if to_unlock.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let now = now_ms(tx)?;
+    let mut inserted = Vec::new();
+    for def in to_unlock {
+        let rows = tx.ask(
+            "INSERT INTO player_achievements(player_id,achievement_id,unlocked_at) \
+             VALUES($1::text,$2::text,\
+                (TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms')) \
+             ON CONFLICT (player_id,achievement_id) DO NOTHING RETURNING achievement_id",
+            &[&player, &def.id, &now],
+        )?;
+        if rows.get(0).is_some() {
+            inserted.push(Achievement {
+                id: def.id.to_string(),
+                title: def.title.to_string(),
+                category: def.category.to_string(),
+            });
+        }
+    }
+
+    Ok(inserted)
+}
+
+/// achievementService.ts:270 for one player.
+pub fn emit(tx: &mut Tx<'_>, player: &str, achievements: &[Achievement], live: &mut Vec<Live>) -> Work<()> {
+    announce(tx, &[(player.to_string(), achievements.to_vec())], live)
+}
+
+/// achievementService.ts:270 for several players, in the given order. All logs come before the first message.
+pub fn announce(tx: &mut Tx<'_>, unlocked: &[(String, Vec<Achievement>)], live: &mut Vec<Live>) -> Work<()> {
+    for (player, achievements) in unlocked {
+        for item in achievements {
+            let result = object! { "achievementId": item.id.as_str(), "title": item.title.as_str() };
+            log(tx, player, "achievement", 0, &result)?;
+        }
+    }
+    for (player, achievements) in unlocked.iter().filter(|(_, list)| !list.is_empty()) {
+        let found = tx.ask("SELECT username,current_zone_id FROM players WHERE id=$1::text", &[player])?;
+        let row = found.get(0).ok_or(Fault::BadRow)?;
+        let username = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let zone = rowbase::text(row, 1)?.filter(|id| !id.is_empty());
+        for item in achievements {
+            live.push(Live {
+                to: Target::Room(player.clone()),
+                event: "achievement_unlocked".to_string(),
+                json: encode(&object! {
+                    "id": item.id.as_str(), "title": item.title.as_str(), "category": item.category.as_str(),
+                }),
+            });
+            if zone.is_none() { continue; }
+            onlinenews::activity(tx, &onlinenews::Activity {
+                event_type: "achievement".to_string(),
+                global: false,
+                zone_id: zone.clone(),
+                actor_player_id: Some(player.clone()),
+                actor_username: Some(username.clone()),
+                subject_name: Some(item.title.clone()),
+                subject_rarity: None,
+                metadata: Json::Null,
+            }, live)?;
+        }
+    }
+    Ok(())
+}
+
+/// activityLogService.ts:22
+pub fn log(tx: &mut Tx<'_>, player: &str, kind: &str, turns: u32, result: &Json) -> Work<rows::activity_logs::ActivityLog> {
+    let row = rows::activity_logs::ActivityLog {
+        player_id: player.to_string(),
+        activity_type: kind.to_string(),
+        turns_spent: i32::try_from(turns).map_err(|_| Fault::BadRow)?,
+        result: encode(result),
+        ..Default::default()
+    };
+    row.create(tx, &[])
+}
+
+/// admin/adminAuditService.ts:4
+pub fn admin_audit(tx: &mut Tx<'_>, admin: &str, action: &str, details: &Json) -> Work<()> {
+    let mut fields = vec![("action".to_string(), Json::Text(action.to_string()))];
+    if let Json::Object(extra) = details {
+        for (k, v) in extra {
+            if k == "action" {
+                if let Some(first) = fields.first_mut() { first.1 = v.clone(); }
+            } else {
+                fields.push((k.clone(), v.clone()));
+            }
+        }
+    }
+    log(tx, admin, "admin_action", 0, &Json::Object(fields))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metric_mappings_cover_all_badge_definitions() {
+        for index in 0..badges::COUNT {
+            let def = badges::definition(index).unwrap();
+            if def.metric < 36 {
+                let key = metric_stat_key(def.metric).unwrap();
+                assert_eq!(stat_metric(key), Some(def.metric));
+            } else if def.metric < 55 {
+                let key = metric_family_key(def.metric).unwrap();
+                let expected = format!("family_{key}_");
+                assert!(def.id.starts_with(&expected), "mismatch for {} metric {}", def.id, def.metric);
+            } else {
+                assert_eq!(def.metric, 55);
+            }
+        }
+    }
+
+    #[test]
+    fn quest_templates_match_kernel_keys() {
+        for kind in 0..15 {
+            let key = quests::key(kind);
+            let (_, name, _) = quest_template(key).unwrap();
+            assert_eq!(name, quests::title(kind));
+        }
+    }
+
+    #[test]
+    fn counters_add_up_under_their_own_names() {
+        for (place, name) in COUNTERS.iter().enumerate() {
+            let sums = amounts(&[(*name, 2), (*name, 3)]).unwrap();
+            assert!(sums.iter().enumerate().all(|(i, sum)| *sum == if i == place { 5 } else { 0 }), "{name}");
+            assert!(stat_metric(name).is_some(), "{name}");
+        }
+        assert_eq!(amounts(&[]).unwrap(), [0; 13]);
+        assert!(amounts(&[("peakGoldHeld", 1)]).is_err());
+        assert!(amounts(&[("totalTurnsSpent", u32::MAX)]).is_err());
+        assert!(amounts(&[("totalTurnsSpent", i32::MAX as u32), ("totalTurnsSpent", 1)]).is_err());
+    }
+}

@@ -38,6 +38,15 @@ struct Group {
     order: VecDeque<(u128, u64)>,
 }
 
+impl Group {
+    // A renewal leaves the old place of its address in the queue, never a second live window.
+    fn forget(&mut self) -> bool {
+        let Some((first, since)) = self.order.pop_front() else { return false };
+        if self.windows.get(&first).is_some_and(|w| w.since == since) { self.windows.remove(&first); }
+        true
+    }
+}
+
 #[derive(Drop)]
 pub struct Counters {
     groups: Vec<Group>,
@@ -56,16 +65,17 @@ impl Counters {
         }
         let Some(group) = self.groups.iter_mut().find(|group| group.name == name) else { return full };
         let limit = Limit { most, span: u64::from(span).saturating_mul(1000) };
-        // Remove up to two expired starts for each new one. A renewal behind another
-        // expired start leaves its old place in the queue, never a second live window.
+        // Remove up to two expired starts for each new one.
         for _ in 0..2 {
-            let Some((first, since)) = group.order.front().copied() else { break };
+            let Some((_, since)) = group.order.front().copied() else { break };
             if now.saturating_sub(since) < limit.span { break; }
-            group.order.pop_front();
-            if group.windows.get(&first).is_some_and(|w| w.since == since) { group.windows.remove(&first); }
+            group.forget();
         }
         let old = group.windows.get(&ip).copied().unwrap_or(Window { count: 0, since: 0 });
-        if old.count == 0 && group.windows.len() >= self.capacity { return full; }
+        // Many addresses at once shut nobody out. The one that began first loses its count.
+        while old.count == 0 && group.windows.len() >= self.capacity {
+            if !group.forget() { return full; }
+        }
         let (next, allowed) = admit(old, now, limit);
         if next.count == 1 {
             group.order.push_back((ip, now));

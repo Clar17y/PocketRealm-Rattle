@@ -5,6 +5,7 @@
 //! A wrong field doesn't stop the check, because the original names them all. It then has a harmless value, and
 //! `Fields::end` refuses the request.
 
+use core::num::MaybeNan;
 use json::Json;
 
 use crate::text::{is_date_time, is_email, is_url, is_uuid, trimmed};
@@ -272,7 +273,7 @@ impl<'c, 'a> Field<'c, 'a> {
     }
 
     /// A record checks each key before its value. An empty choice list allows every key.
-    pub fn record<T: Drop>(self, names: &[&str], read: impl FnMut(Field<'_, 'a>) -> T + Drop) -> Vec<(String, T)> {
+    pub fn record<T: Drop>(self, names: &[&str], read: impl FnMut(Field<'_, 'a>) -> T + Drop + Unconditional) -> Vec<(String, T)> {
         let (mut place, mut read) = (self, read);
         let mut values = Vec::new();
         let Some(Json::Object(members)) = place.value else {
@@ -293,7 +294,7 @@ impl<'c, 'a> Field<'c, 'a> {
         values
     }
 
-    pub fn list<T>(self, least: usize, most: usize, read: impl FnMut(Field<'_, 'a>) -> T + Drop) -> Vec<T> {
+    pub fn list<T>(self, least: usize, most: usize, read: impl FnMut(Field<'_, 'a>) -> T + Drop + Unconditional) -> Vec<T> {
         let (mut place, mut read) = (self, read);
         let mut values = Vec::new();
         let Some(Json::List(items)) = place.value else {
@@ -315,7 +316,17 @@ impl<'c, 'a> Field<'c, 'a> {
         values
     }
 
-    pub fn object<T>(self, read: impl FnOnce(&mut Fields<'a>) -> T + Drop) -> Option<T> {
+    pub fn objects<T: Drop>(self, least: usize, most: usize, read: impl Fn(&mut Fields<'a>) -> T + Drop + Unconditional) -> Vec<T> {
+        let mut values = Vec::new();
+        for item in self.list(least, most, |item| item.object(&read)) {
+            if let Some(value) = item {
+                values.push(value);
+            }
+        }
+        values
+    }
+
+    pub fn object<T>(self, read: impl FnOnce(&mut Fields<'a>) -> T + Drop + Unconditional) -> Option<T> {
         let mut place = self;
         let Some(value) = place.value else {
             place.break_off("Required");
@@ -344,7 +355,7 @@ pub struct Text<'c, 'a> {
 
 impl<'c, 'a> Text<'c, 'a> {
     /// `regex(…)` and the like, with its message.
-    pub fn like(self, is_like: impl FnOnce(&str) -> bool + Drop, problem: &str) -> Text<'c, 'a> {
+    pub fn like(self, is_like: impl FnOnce(&str) -> bool + Drop + Unconditional, problem: &str) -> Text<'c, 'a> {
         let mut text = self;
         if text.value.as_ref().is_some_and(|value| !is_like(value)) {
             text.place.note(problem);
@@ -411,7 +422,7 @@ pub struct Number<'c, 'a> {
 }
 
 impl<'c, 'a> Number<'c, 'a> {
-    fn check(&mut self, is_fine: impl FnOnce(f64) -> bool + Drop, problem: &str) {
+    fn check(&mut self, is_fine: impl FnOnce(f64) -> bool + Drop + Unconditional, problem: &str) {
         if self.value.is_some_and(|value| !is_fine(value)) {
             self.place.note(problem);
         }
@@ -444,7 +455,12 @@ impl<'c, 'a> Number<'c, 'a> {
     /// A rule of the original's own, so its text is another one than zod's.
     pub fn multiple_of(self, step: i32) -> Number<'c, 'a> {
         let mut number = self;
-        number.check(|value| value % step as f64 == 0.0, &format!("Must be a multiple of {step}"));
+        // A zero step or infinite value gives a NaN remainder and fails the check.
+        let divides = |value: f64| {
+            let rest = MaybeNan::new(value) % MaybeNan::new(step as f64);
+            f64::from_bits(rest.to_bits()) == 0.0
+        };
+        number.check(divides, &format!("Must be a multiple of {step}"));
         number
     }
 
@@ -491,14 +507,14 @@ fn number_of(text: &str) -> f64 {
         _ => 0,
     };
     if radix != 0 {
-        let mut number = 0.0;
+        let mut number: MaybeNan<f64> = 0.0;
         let mut any = false;
         for letter in text.chars().skip(2) {
             let Some(digit) = letter.to_digit(radix) else { return f64::NAN; };
-            number = number * radix as f64 + digit as f64;
+            number = number * MaybeNan::new(radix as f64) + MaybeNan::new(digit as f64);
             any = true;
         }
-        return if any { number } else { f64::NAN };
+        return if any { f64::from_bits(number.to_bits()) } else { f64::NAN };
     }
     if text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'.' | b'+' | b'-' | b'e' | b'E')) {
         text.parse().unwrap_or(f64::NAN)

@@ -8,7 +8,7 @@ mod mail;
 #[cfg(test)]
 mod tests;
 
-pub use onlinenews::{is_online, mark_offline, mark_online, set_online_players};
+pub use onlinenews::{is_online, set_online_players};
 
 use api::routes::{Method, Route};
 use api::{Input, Refusal};
@@ -178,6 +178,11 @@ impl Act for PeopleAct {
             PeopleAction::NpcReaction { npc_key } => chat::npc_reaction(tx, actor, npc_key),
         }
     }
+}
+
+pub fn handles(route: &Route) -> bool {
+    route.path == "/api/v1/friends" || route.path.starts_with("/api/v1/friends/")
+        || route.path.starts_with("/api/v1/chat/") || route.path.starts_with("/api/v1/pvp/")
 }
 
 /// The action behind a checked HTTP request, or `None` if the route belongs to another part.

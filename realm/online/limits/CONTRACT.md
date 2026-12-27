@@ -9,5 +9,5 @@ Refusals count without extending it. Remaining saturates at zero and reset round
 The first request exactly at expiry opens a new window. There is no external store.
 
 The caller chooses the address capacity per group. At most 16 groups are stored (11 today).
-At capacity a new address can replace an expired entry only. Otherwise it gets a refusal with
-one second to retry. No address strings or per-request history are kept.
+At capacity a new address takes the place of the one whose window began first, which then begins
+again. So many addresses at once shut nobody out. No address strings or per-request history are kept.

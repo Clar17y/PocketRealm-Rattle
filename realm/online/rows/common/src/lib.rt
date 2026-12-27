@@ -57,8 +57,16 @@ pub trait Record: Sized {
     }
 
     /// Supply required fields and the listed overrides. Fill the remaining defaults.
-    fn create(&self, t: &mut dyn Session, overrides: &[&str]) -> Work<Self> {
-        let rows = write::insert(t, Self::table(), self.values(), Some(overrides))?;
+    fn create(&self, t: &mut dyn Session, overrides: &[&str]) -> Work<Self> where Self: Default {
+        let values = self.values();
+        let defaults = Self::default().values();
+        if defaults.len() != values.len() { return Err(Fault::BadRow); }
+        for ((col, value), default) in Self::table().columns.iter().zip(&values).zip(&defaults) {
+            if col.fill != Fill::Required && !overrides.contains(&col.name) && value != default {
+                return Err(Fault::BadRow);
+            }
+        }
+        let rows = write::insert(t, Self::table(), values, Some(overrides))?;
         Self::read(rows.get(0).ok_or(Fault::BadRow)?)
     }
 

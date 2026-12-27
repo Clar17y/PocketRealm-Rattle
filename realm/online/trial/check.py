@@ -21,6 +21,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from urllib.parse import urlsplit, urlunsplit
@@ -156,11 +157,11 @@ class Proxy:
 
 
 class Server:
-    def __init__(self, program: str, url: str = DATABASE, **settings):
+    def __init__(self, program: str, url: str = DATABASE, log=None, **settings):
         env = {"PATH": "/usr/bin:/bin", "DATABASE_URL": url, "JWT_SECRET": SECRET, "PORT": "0", "ONLINE_TRIAL": "1", **{k: str(v) for k, v in settings.items()}}
         if program == "./bin/faulty":
             env["TRIAL_FAULT"] = os.environ["TRIAL_FAULT"]
-        self.process = subprocess.Popen([program], env=env, stdout=subprocess.PIPE, text=True)
+        self.process = subprocess.Popen([program], env=env, stdout=subprocess.PIPE, stderr=log, text=True)
         self.port = int(self.process.stdout.readline().rsplit(":", 1)[1].rstrip(".\n"))
         self.tokens = {}
 
@@ -250,6 +251,8 @@ def health(program):
         assert s.ask("GET", "/health/ready")[:2] == (200, {"status": "ok"})
         status, page, _ = s.ask("GET", "/nothing?test=a")
         assert status == 404 and "<pre>Cannot GET /nothing</pre>" in page
+        assert s.headers["content-type"] == "text/html; charset=utf-8" and s.headers["etag"] is None
+        assert s.headers["content-security-policy"] == "default-src 'none'"
         status, body, _ = s.ask("GET", "/api/v1/turns", headers={"x-request-id": "00000000-0000-4000-8000-0000000000ab"})
         assert (status, body["error"]["code"], body["error"]["requestId"]) == (401, "UNAUTHORIZED", "00000000-0000-4000-8000-0000000000ab")
         for bad in (token(player(1), "x" * 40), token(player(1), exp=1), "a.b.c", ""):
@@ -277,7 +280,7 @@ def rules(program):
             elapsed = chance.choice([0, 999, 1_000, chance.randrange(90_000_000), 31_536_001_000, chance.randrange(10 ** 12)])
             put(player(i), stored, progress, f"TIMESTAMP 'epoch' + {now - elapsed} * INTERVAL '1 ms'")
             current, part = snapshot(stored, progress, elapsed, rate, cap)
-            status, body, _ = s.ask("GET", "/api/v1/turns", player(i))
+            status, body, _ = s.ask("GET", "/api/v1/turns", player(i), headers={"x-forwarded-for": f"10.0.{i // 256}.{i % 256}"})
             assert status == 200 and (body["currentTurns"], body["timeToCapMs"]) == (current, left(current, rate, cap, part)), (stored, progress, elapsed, body)
             amount = chance.choice([1, 100, current, current + 1, 10 ** 9, chance.randrange(1, 70_000)]) or 1
             status, body, _ = s.spend(player(i), amount)
@@ -528,7 +531,35 @@ def farewell(program):
         holder.ask("COMMIT;")
         assert [one.result()[0] for one in asked] == [200] * 2
     assert s.process.wait(5) == 0 and receipts() == before + 42
-    holder.close()
+    # Whoever listens hears at once that it ends. A request between its checks is still answered.
+    who = player(240)
+    sql("""INSERT INTO seasons(id, name, status, starts_at, ends_at)
+           VALUES ('trial', 'Trial', 'active', TIMESTAMP '2026-05-01', TIMESTAMP '2027-06-01');""")
+    try:
+        s = Server(program, WORKERS=4)
+        s.ready()
+        sid = signed_in(s, who, accountId="account-240", seasonId="trial")
+        while "presence" not in polling(s, sid):
+            pass
+        holder.ask("BEGIN; LOCK TABLE seasons IN ACCESS EXCLUSIVE MODE;")
+        with ThreadPoolExecutor(2) as pool, socket.create_connection(("127.0.0.1", s.port), 5) as stream:
+            stream.sendall(b"GET /socket.io/?EIO=4&transport=websocket HTTP/1.1\r\nHost: trial\r\nConnection: Upgrade\r\n"
+                           b"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+            assert stream.recv(4096).startswith(b"HTTP/1.1 101")
+            listens = pool.submit(polling, s, sid)
+            asks = pool.submit(s.ask, "POST", "/api/v1/casino/exchange", who, {})
+            waits()
+            s.process.send_signal(signal.SIGTERM)
+            assert listens.result(2) == "1"
+            # The last frame says that the server goes away.
+            with stream.makefile("rb") as incoming:
+                assert incoming.read().endswith(b"\x88\x02\x03\xe9")
+            holder.ask("COMMIT;")
+            assert asks.result()[1]["error"]["code"] == "VALIDATION_ERROR"
+        assert s.process.wait(5) == 0
+    finally:
+        holder.close()
+        sql("DELETE FROM seasons WHERE id = 'trial';")
 
 
 def crash(program):
@@ -555,8 +586,8 @@ def crash(program):
     while int(sql("SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND backend_type = 'client backend';")[0][0]):
         time.sleep(0.02)
     saved = receipts() - before
-    # Each worker can have had one action whose answer nobody got.
-    assert len(told) <= saved <= len(told) + 4, (len(told), saved)
+    # Each player can have had one action whose answer never came. A worker doesn't wait until an answer is written.
+    assert len(told) <= saved <= len(told) + 40, (len(told), saved)
     spent = sum(1000 - turns(player(i)) for i in range(300, 340))
     # Everybody gets about a turn for each second.
     assert saved - 40 * 4 <= spent <= saved, (saved, spent)
@@ -696,11 +727,14 @@ def input_edges(program):
             client.close()
             assert response.status == 500 and body["error"]["code"] == "INTERNAL_ERROR"
             assert body["error"]["requestId"] == response.headers["x-request-id"] != "not-a-uuid"
+        # The sign-in counts before a query that nobody can decode.
+        assert s.ask("GET", "/api/v1/turns?x=%&y=%zz")[0] == 401
         with socket.create_connection(address, 5) as large:
-            large.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\nContent-Length: 102401\r\n\r\n")
+            large.sendall(b"POST /api/v1/admin/turns/grant HTTP/1.1\r\nHost: test\r\n"
+                          b"Content-Type: application/json\r\nContent-Length: 102401\r\n\r\n" + b" " * 102401)
             response = http.client.HTTPResponse(large)
             response.begin()
-            assert response.status == 413
+            assert response.status == 500
             response.read()
         assert s.ask("GET", "/health/live")[0] == 200
 
@@ -713,32 +747,100 @@ def grant(program):
     with server(program) as s:
         assert s.ask("POST", path, None, {})[0] == 401
         assert s.ask("POST", path, who, {})[0] == 403
-        s.tokens[who] = token(who, role="admin")
-        for bad in ({}, {"amount": 0}, {"amount": 1.2}, {"amount": 1000001}):
-            assert s.ask("POST", path, who, bad)[1]["error"]["code"] == "VALIDATION_ERROR"
-        assert turns(who) == 10000
-        status, body, _ = s.ask("POST", path, who, {"amount": 500}, headers={"x-request-id": number})
-        assert s.headers["x-request-id"] == number
-        assert status == 200 and body == {"success": True, "previousTurns": 10000, "refunded": 500, "currentTurns": 10500,
-                                         "lastRegenAt": "2026-06-17T12:00:00.000Z", "timeToCapMs": 54300000}, body
-        assert turns(who) == 10500
-        assert sql(f"""SELECT activity_type, turns_spent, result->>'action', result->>'amount', created_at
-                       FROM activity_logs WHERE player_id = '{who}';""") == [
-            ["admin_action", "0", "grant_turns", "500", "2026-06-17 12:00:00"]]
-        assert sql(f"SELECT last_active_at FROM players WHERE id = '{who}';") == [["2026-06-17 12:00:00"]]
-        assert s.ask("GET", "/api/v1/turns", who)[1]["currentTurns"] == 10500
-        before = receipts()
-        assert s.ask("POST", path, who, {"amount": 1000000})[1]["timeToCapMs"] is None
-        assert turns(who) == 64800 and receipts() == before + 1
-        # An audit failure must undo the bank update too.
-        put(who, 10, 0, "TIMESTAMP '2026-06-17 12:00'")
-        sql("ALTER TABLE activity_logs ADD CONSTRAINT trial_no_audit CHECK (activity_type <> 'admin_action') NOT VALID;")
+        s.tokens[who] = token(who, accountId="account-97", role="admin")
+        assert s.ask("POST", path, who, {"amount": 1})[0] == 403
+        s.tokens[who] = token(who, accountId="account-97", role="player")
+        assert s.ask("POST", path, who, {"amount": 1})[0] == 403
+        sql("UPDATE accounts SET role = 'admin' WHERE id = 'account-97';")
         try:
-            assert s.ask("POST", path, who, {"amount": 10})[0] == 500
-            assert turns(who) == 10 and receipts() == before + 1
+            for bad in ({}, {"amount": 0}, {"amount": 1.2}, {"amount": 1000001}):
+                assert s.ask("POST", path, who, bad)[1]["error"]["code"] == "VALIDATION_ERROR"
+            assert turns(who) == 10000
+            status, body, _ = s.ask("POST", path, who, {"amount": 500}, headers={"x-request-id": number})
+            assert s.headers["x-request-id"] == number
+            assert status == 200 and body == {"success": True, "previousTurns": 10000, "refunded": 500, "currentTurns": 10500,
+                                             "lastRegenAt": "2026-06-17T12:00:00.000Z", "timeToCapMs": 54300000}, body
+            assert turns(who) == 10500
+            assert sql(f"""SELECT activity_type, turns_spent, result->>'action', result->>'amount', created_at
+                           FROM activity_logs WHERE player_id = '{who}';""") == [
+                ["admin_action", "0", "grant_turns", "500", "2026-06-17 12:00:00"]]
+            assert sql(f"SELECT last_active_at FROM players WHERE id = '{who}';") == [["2026-06-17 12:00:00"]]
+            assert s.ask("GET", "/api/v1/turns", who)[1]["currentTurns"] == 10500
+            before = receipts()
+            assert s.ask("POST", path, who, {"amount": 1000000})[1]["timeToCapMs"] is None
+            assert turns(who) == 64800 and receipts() == before + 1
+            # Without an answer from the database nobody is an administrator.
+            sql("ALTER TABLE accounts RENAME COLUMN role TO trial_role;")
+            try:
+                assert s.ask("POST", path, who, {"amount": 1})[1]["error"]["code"] == "INTERNAL_ERROR"
+            finally:
+                sql("ALTER TABLE accounts RENAME COLUMN trial_role TO role;")
+            # An audit failure must undo the bank update too.
+            put(who, 10, 0, "TIMESTAMP '2026-06-17 12:00'")
+            sql("ALTER TABLE activity_logs ADD CONSTRAINT trial_no_audit CHECK (activity_type <> 'admin_action') NOT VALID;")
+            try:
+                assert s.ask("POST", path, who, {"amount": 10})[0] == 500
+                assert turns(who) == 10 and receipts() == before + 1
+            finally:
+                sql("ALTER TABLE activity_logs DROP CONSTRAINT trial_no_audit;")
         finally:
-            sql("ALTER TABLE activity_logs DROP CONSTRAINT trial_no_audit;")
+            sql("UPDATE accounts SET role = 'player' WHERE id = 'account-97';")
+        assert s.ask("POST", path, who, {"amount": 1})[0] == 403
+        assert turns(who) == 10
     sql(f"DELETE FROM activity_logs WHERE player_id = '{who}';")
+
+
+def traces(program):
+    """One line for each 5xx and each failed action in the background, and nothing in it that a player has sent."""
+    who, path, secret = player(98), "/api/v1/turns", "never-in-a-log"
+    numbers = [f"49b2bb4e-0000-4000-8000-0000000050{i:02}" for i in range(4)]
+    with tempfile.TemporaryFile("w+") as log:
+        def lines(number: str, wanted: int) -> list[str]:
+            for _ in range(200):
+                log.seek(0)
+                found = [line.split(" ", 2)[2] for line in log.read().splitlines() if f" {number} " in line]
+                if len(found) >= wanted:
+                    break
+                time.sleep(0.01)
+            return found
+
+        with server(program, log=log) as s:
+            def ask(number: str, **more) -> int:
+                return s.ask("GET", f"{path}?note={secret}", who, headers={"x-request-id": number}, **more)[0]
+            # The answer is right, and only the visit fails.
+            sql("ALTER TABLE players RENAME COLUMN last_active_at TO trial_gone;")
+            try:
+                assert ask(numbers[0]) == 200
+                found = lines(numbers[0], 1)
+                assert len(found) == 1 and found[0].startswith("background visit 500 INTERNAL_ERROR 42703 UPDATE players SET last_active_at"), found
+            finally:
+                sql("ALTER TABLE players RENAME COLUMN trial_gone TO last_active_at;")
+            assert ask(numbers[1]) == 200
+            sql("ALTER TABLE turn_banks RENAME COLUMN regen_progress TO trial_gone;")
+            try:
+                assert ask(numbers[2]) == 500
+                found = lines(numbers[2], 1)
+                assert len(found) == 1 and found[0].startswith(f"GET {path} 500 INTERNAL_ERROR 42703 SELECT"), found
+            finally:
+                sql("ALTER TABLE turn_banks RENAME COLUMN trial_gone TO regen_progress;")
+            client = http.client.HTTPConnection("127.0.0.1", s.port, timeout=5)
+            client.request("POST", f"{path}?note={secret}", secret, {"content-type": "application/json", "x-request-id": numbers[3]})
+            assert client.getresponse().status == 500
+            client.close()
+            assert lines(numbers[3], 1) == ["door json 500 INTERNAL_ERROR - -"]
+        assert lines(numbers[1], 0) == []
+        log.seek(0)
+        text = log.read()
+        assert secret not in text and s.tokens[who] not in text and who not in text and "Stopping." in text
+
+
+def soon(question, rows):
+    """Work behind the answer is done within two seconds."""
+    for _ in range(200):
+        if sql(question) == rows:
+            return
+        time.sleep(0.01)
+    assert sql(question) == rows
 
 
 def admission(program):
@@ -746,11 +848,15 @@ def admission(program):
     with server(program) as s:
         s.tokens[who] = token(who, seasonId="missing")
         assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "SEASON_STATE_UNAVAILABLE"
+        # Whoever is refused has been here all the same.
+        soon(f"SELECT last_active_at IS NOT NULL FROM players WHERE id = '{who}';", [["t"]])
         sql("""INSERT INTO seasons(id, name, status, starts_at, ends_at)
                VALUES ('trial', 'Trial', 'ended', TIMESTAMP '2026-05-01', TIMESTAMP '2026-06-01');""")
         try:
             s.tokens[who] = token(who, seasonId="trial")
             assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "SEASON_ENDED"
+            sql("UPDATE seasons SET status = 'archived' WHERE id = 'trial';")
+            assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "SEASON_STATE_UNAVAILABLE"
             sql("UPDATE seasons SET status = 'active' WHERE id = 'trial';")
             for _ in range(30):
                 assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "VALIDATION_ERROR"
@@ -760,7 +866,8 @@ def admission(program):
 
 
 def startup(program):
-    for table, column in [("rattle.receipts", "action"), ("turn_banks", "regen_progress")]:
+    for table, column in [("rattle.receipts", "action"), ("rattle.attempts", "tries"), ("rattle.cooldowns", "until_ms"),
+                          ("turn_banks", "regen_progress")]:
         sql(f"ALTER TABLE {table} RENAME COLUMN {column} TO trial_hidden;")
         try:
             env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0"}
@@ -790,7 +897,17 @@ def example(name, saves, proxy=None):
 def empty(_program):
     assert example("empty", 1)[1:] == ["answer 200 empty", "live empty first", "live empty second"]
     assert example("snapshot", 0)[1:] == ["answer 200 snapshot"]
-    assert example("bad", 0)[1:] == ["error Broken"]
+    assert example("bad", 0)[1:] == ["error Broken row UPDATE rattle.example SET n = n + 1 WHERE id = 1"]
+
+
+def view(_program):
+    """Without a write there is no lock and no receipt. The first write starts the action again."""
+    lines = example("view", 0)
+    assert len(lines) == 2 and lines[1] == "answer 200 view", lines
+    lines = example("change", 1)
+    assert [line.split()[0] for line in lines] == ["run", "run", "answer", "live", "live"], lines
+    first, second = (line.split()[2:] for line in lines[:2])
+    assert first[0] != second[0] and first[1:] == second[1:], lines
 
 
 def unique(_program):
@@ -846,7 +963,8 @@ def repeat(_program):
         draws = [line.split()[2:] for line in lines if line.startswith("run ")]
         assert len(draws) == attempts and len(set(row[0] for row in draws)) == attempts, lines
         assert all(row[1:] == ["1196435762", "2"] for row in draws), lines
-        assert lines[-1] == ("error Busy" if not saves else "live retry second"), lines
+        assert lines[-1] == ("error Busy replan UPDATE rattle.example SET n = n + 1 WHERE id = 1" if not saves
+                             else "live retry second"), lines
 
 
 def timer(_program):
@@ -860,8 +978,276 @@ def timer(_program):
         holder.close()
 
 
+def cleanup(program):
+    """Receipts that nobody can ask for any more leave in batches, and younger ones stay."""
+    young = "49b2bb4e-0000-4000-8000-00000000c1ea"
+    old = "SELECT count(*) FROM rattle.receipts WHERE made < now() - INTERVAL '1 hour';"
+    sql(f"""INSERT INTO rattle.receipts(made) SELECT now() - INTERVAL '2 hours' FROM generate_series(1, 25000);
+            INSERT INTO rattle.receipts(action, made) VALUES ('{young}', now() - INTERVAL '50 minutes');""")
+    try:
+        with server(program):
+            for _ in range(100):
+                if sql(old) == [["0"]]:
+                    break
+                time.sleep(0.1)
+            assert sql(old) == [["0"]] and sql(f"SELECT count(*) FROM rattle.receipts WHERE action = '{young}';") == [["1"]]
+    finally:
+        sql(f"DELETE FROM rattle.receipts WHERE action = '{young}' OR made < now() - INTERVAL '1 hour';")
+
+
+@contextmanager
+def newcomer(program, name, proxy=None):
+    sql("""INSERT INTO zones(id,name,zone_type,is_starter,travel_cost) VALUES('home','Home','town',true,10);
+           INSERT INTO item_templates(id,name,item_type,max_durability)
+           VALUES('starter_wayfinder_buckler','Trial buckler','armor',40) ON CONFLICT(id) DO NOTHING;""")
+    try:
+        with server(program, proxy.url if proxy else DATABASE) as s:
+            credentials = {"username": name, "email": name + "@example.invalid", "password": "Some-Long-Secret-5178"}
+            code, result, _ = s.ask("POST", "/api/v1/auth/register", body=credentials)
+            assert code == 201, code
+            who = result["player"]["id"]
+            s.tokens[who] = result["accessToken"]
+            assert sql(f"""SELECT count(*) FROM player_skills WHERE player_id = '{who}';
+                           SELECT count(*) FROM player_equipment WHERE player_id = '{who}';
+                           SELECT count(*) FROM player_equipment WHERE player_id = '{who}' AND item_id IS NOT NULL;""") == [
+                               ["15"], ["12"], ["1"]]
+            yield s, who, {"refreshToken": result["refreshToken"]}, credentials
+    finally:
+        sql(f"""DELETE FROM accounts WHERE email = '{name}@example.invalid';
+                DELETE FROM zones WHERE id = 'home';""")
+
+
+def polling(s, sid=None, data=None):
+    path = "/socket.io/?EIO=4&transport=polling" + ("&sid=" + sid if sid else "")
+    c = http.client.HTTPConnection("127.0.0.1", s.port, timeout=6)
+    try:
+        c.request("GET" if data is None else "POST", path, data, {"content-type": "text/plain"})
+        r = c.getresponse()
+        assert r.status == 200, r.status
+        return r.read().decode()
+    finally:
+        c.close()
+
+
+def session(program):
+    """A refused request leaves the same socket usable. Only successful deletion revokes it."""
+    with newcomer(program, "SocketOwner") as (s, who, refresh, _):
+        sid = json.loads(polling(s)[1:])["sid"]
+        assert polling(s, sid, "40" + json.dumps({"token": s.tokens[who]})) == "ok"
+        assert polling(s, sid).startswith("40")
+        assert s.ask("POST", "/api/v1/auth/refresh", body={"refreshToken": s.tokens[who]})[0] == 401
+        assert s.ask("POST", "/api/v1/auth/logout", body={"refreshToken": "invalid"})[0] == 200
+        payload = {"channelType": "world", "channelId": "world", "message": " Hello "}
+        polling(s, sid, "42" + json.dumps(["chat:send", payload]))
+        packets = polling(s, sid)
+        if "chat:message" not in packets:
+            packets = polling(s, sid)
+        assert 'chat:message' in packets and '"Hello"' in packets
+        assert sql(f"SELECT message FROM chat_messages WHERE player_id = '{who}';") == [["Hello"]]
+        assert s.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
+        last = polling(s, sid)
+        assert 'session:revoked' in last and '"logout"' in last and '\x1e41' in last
+        assert s.ask("POST", "/api/v1/auth/refresh", body=refresh)[0] == 401
+
+
+def signed_in(s, who, **claims) -> str:
+    """One more device of this player."""
+    sid = json.loads(polling(s)[1:])["sid"]
+    if claims:
+        s.tokens[who] = token(who, **claims)
+    assert polling(s, sid, "40" + json.dumps({"token": s.tokens[who]})) == "ok"
+    assert polling(s, sid).startswith("40")
+    return sid
+
+
+def listen(s, sid, enough) -> str:
+    """What a device hears until it is enough."""
+    heard = ""
+    for _ in range(200):
+        heard += polling(s, sid) + "\x1e"
+        if enough(heard):
+            return heard
+    raise AssertionError(heard[:500])
+
+
+def said(name, **value) -> str:
+    return "42" + json.dumps([name, value])
+
+
+def crowd(program):
+    """Whoever never signs in and whoever sends without end takes nothing from the others."""
+    guest = player(41)
+    with newcomer(program, "CrowdOwner") as (s, who, _, _):
+        mine = signed_in(s, who)
+        strangers = [json.loads(polling(s)[1:])["sid"] for _ in range(300)]
+        assert polling(s, strangers[-1], "40") == "ok"
+        try:
+            polling(s, strangers[0], "40")
+            raise RuntimeError("the oldest stranger is still there")
+        except AssertionError as error:
+            assert error.args == (400,)
+        # Twenty of these reach the database, as reads. The others don't.
+        before = receipts()
+        polling(s, mine, "\x1e".join([said("chat:pin", channelId="world", message="x")] * 60))
+        heard = listen(s, mine, lambda text: text.count("chat:error") == 60)
+        assert heard.count('"RATE_LIMITED"') == 40 and heard.count('"FORBIDDEN"') == 20 and receipts() == before
+        # Another player isn't affected. Only what is saved leaves a receipt.
+        first = signed_in(s, guest, accountId="account-41")
+        send = lambda text: said("chat:send", channelType="world", channelId="world", message=text)
+        polling(s, first, send("one") + "\x1e" + send("two"))
+        heard = listen(s, first, lambda text: '"one"' in text and '"RATE_LIMITED"' in text)
+        assert '"two"' not in heard and receipts() == before + 1
+        assert sql(f"SELECT message FROM chat_messages WHERE player_id = '{guest}';") == [["one"]]
+        # The ninth device sends the first one away for good.
+        for _ in range(8):
+            signed_in(s, guest)
+        assert "41" in listen(s, first, lambda text: "\x1e1\x1e" in text).split("\x1e")
+    sql(f"DELETE FROM chat_messages WHERE player_id = '{guest}';")
+
+
+def hashes(program):
+    """One account cannot take both password threads and all their places from the others."""
+    path = "/api/v1/auth/change-password"
+    with newcomer(program, "HashOwner") as (s, who, _, good), ThreadPoolExecutor(12) as pool:
+        wrong = {"currentPassword": "wrong", "newPassword": "Another-Long-Secret-5178"}
+        many = [pool.submit(s.ask, "POST", path, who, wrong) for _ in range(10)]
+        time.sleep(0.02)
+        status, _, seconds = s.ask("POST", "/api/v1/auth/login", body=good)
+        answers = [one.result()[0] for one in many]
+        assert status == 200 and set(answers) == {401, 503} and answers.count(401) < 6, (status, answers)
+        # The next one waits for nobody.
+        assert s.ask("POST", path, who, wrong)[0] == 401
+        print(f"  {answers.count(401)} of 10 password changes at once were tried, and a sign-in took {seconds * 1000:.0f} ms")
+
+
+def forgotten(program):
+    """The answer comes before the work, whether somebody has this address or not."""
+    path, sent = "/api/v1/auth/forgot-password", {"message": "If that email is verified with us, we've sent a reset link."}
+    with newcomer(program, "ForgetfulOwner") as (s, who, _, good):
+        sql(f"UPDATE accounts SET email_verified = true WHERE id = (SELECT account_id FROM players WHERE id = '{who}');")
+        count = f"""SELECT count(*) FROM password_reset_tokens t JOIN players p USING (account_id) WHERE p.id = '{who}';"""
+        holder = Session()
+        try:
+            holder.ask("BEGIN; LOCK TABLE accounts IN ACCESS EXCLUSIVE MODE;")
+            for mail in (good["email"], "nobody@trial.invalid"):
+                assert s.ask("POST", path, body={"email": mail}, timeout=3)[:2] == (200, sent)
+            holder.ask("COMMIT;")
+        finally:
+            holder.close()
+        soon(count, [["1"]])
+
+
+def runs(program):
+    """Many sign-ins look for new events once a minute, and a visit has no receipt."""
+    with newcomer(program, "EventfulOwner") as (s, who, _, good):
+        last = f"SELECT last_active_at IS NOT NULL FROM players WHERE id = '{who}';"
+        time.sleep(0.2)
+        before = receipts()
+        for _ in range(3):
+            assert s.ask("POST", "/api/v1/auth/login", body=good)[0] == 200
+        time.sleep(0.3)
+        assert receipts() - before in (3, 4), receipts() - before
+        sql(f"UPDATE players SET last_active_at = NULL WHERE id = '{who}';")
+        before = receipts()
+        s.ask("GET", "/api/v1/leaderboard/categories", who)
+        soon(last, [["t"]])
+        assert receipts() == before
+
+
+def rooms(program):
+    """The room of a guild waits for the database alone, and its messages outlive a failed read."""
+    friend = player(42)
+    with newcomer(program, "RoomOwner") as (s, who, refresh, _):
+        sql(f"""UPDATE accounts SET role = 'admin' WHERE id = (SELECT account_id FROM players WHERE id = '{who}');
+                INSERT INTO guilds(id, name, tag, leader_id) VALUES ('trial', 'Trial', 'TR', '{who}');
+                INSERT INTO guild_members(guild_id, player_id, role) VALUES ('trial', '{who}', 'leader'), ('trial', '{friend}', 'member');""")
+        holder = Session()
+        try:
+            mine, other = signed_in(s, who), signed_in(s, friend, accountId="account-42")
+            pin = lambda text: polling(s, mine, said("chat:pin", channelId="guild:trial", message=text))
+            # A device is in the room after its membership was read. Its own message waits for that and comes back.
+            for sid, word in ((mine, "Mine"), (other, "Other")):
+                polling(s, sid, said("chat:send", channelType="guild", channelId="guild:trial", message=word))
+                listen(s, sid, lambda text: f'"{word}"' in text)
+            pin("First")
+            for sid in (mine, other):
+                listen(s, sid, lambda text: '"First"' in text)
+            sql("ALTER TABLE guild_members RENAME COLUMN guild_id TO trial_gone;")
+            try:
+                pin("Second")
+                time.sleep(0.6)
+            finally:
+                sql("ALTER TABLE guild_members RENAME COLUMN trial_gone TO guild_id;")
+            for sid in (mine, other):
+                listen(s, sid, lambda text: '"Second"' in text)
+            # Nobody can read who is in the guild now. A sign-out still ends the session at once.
+            holder.ask("BEGIN; LOCK TABLE guild_members IN ACCESS EXCLUSIVE MODE;")
+            pin("Third")
+            waits()
+            assert s.ask("POST", "/api/v1/auth/logout", body=refresh)[0] == 200
+            assert '"Third"' not in listen(s, mine, lambda text: "session:revoked" in text)
+            holder.ask("COMMIT;")
+            listen(s, other, lambda text: '"Third"' in text)
+        finally:
+            holder.close()
+            sql("""DELETE FROM guild_members WHERE guild_id = 'trial'; DELETE FROM guilds WHERE id = 'trial';
+                   DELETE FROM chat_messages WHERE channel_id = 'guild:trial';""")
+
+
+def rotation(program):
+    """Two servers consume the same verifier. A lost COMMIT still returns the persisted successor."""
+    proxy = Proxy()
+    with newcomer(program, "RotateOwner", proxy) as (s, who, refresh, _), server(program) as other, ThreadPoolExecutor(2) as pool:
+        path = "/api/v1/auth/refresh"
+        for second in [s, other]:
+            pair = [pool.submit(one.ask, "POST", path, None, refresh) for one in (s, second)]
+            answers = sorted((f.result() for f in pair), key=lambda a: a[0])
+            assert [x[0] for x in answers] == [200, 401]
+            assert answers[1][1]["error"]["code"] == "INVALID_TOKEN"
+            refresh = {"refreshToken": answers[0][1]["refreshToken"]}
+        time.sleep(0.3)
+        proxy.plan = "after"
+        status, answer, _ = s.ask("POST", path, body=refresh)
+        assert proxy.plan is None and status == 200 and proxy.probes > 0
+        expected = hashlib.sha256(answer["refreshToken"].encode()).hexdigest()
+        assert sql(f"""SELECT token_hash FROM refresh_tokens
+                       WHERE account_id = (SELECT account_id FROM players WHERE id = '{who}');""") == [[expected]]
+        assert s.ask("POST", path, body=refresh)[0] == 401
+
+
+def stale_password(program):
+    """A comparison can finish while a password update holds the account lock."""
+    with newcomer(program, "StaleOwner") as (s, who, _, good), ThreadPoolExecutor(1) as pool:
+        holder = Session()
+        try:
+            holder.ask(f"""BEGIN; UPDATE accounts SET password_hash = 'replaced'
+                           WHERE id = (SELECT account_id FROM players WHERE id = '{who}');""")
+            pending = pool.submit(s.ask, "POST", "/api/v1/auth/login", None, good)
+            waits()
+            assert s.ask("GET", "/health/live", timeout=3)[0] == 200
+            holder.ask("COMMIT;")
+            status, body, _ = pending.result()
+            assert status == 401 and body["error"]["code"] == "INVALID_CREDENTIALS"
+            assert sql(f"""SELECT count(*) FROM refresh_tokens
+                           WHERE account_id = (SELECT account_id FROM players WHERE id = '{who}');""") == [["1"]]
+        finally:
+            holder.close()
+
+
+def lockout(program):
+    with newcomer(program, "LockedOwner") as (s, who, _, good):
+        path = "/api/v1/auth/login"
+        for _ in range(5):
+            assert s.ask("POST", path, body={**good, "password": "wrong"})[0] == 401
+        assert s.ask("POST", path, body=good)[0] == 423
+        assert s.ask("POST", path, body={**good, "password": "wrong"})[0] == 401
+        sql(f"UPDATE rattle.attempts SET until_ms = 0 WHERE subject = 'login/' || (SELECT account_id FROM players WHERE id = '{who}');")
+        assert s.ask("POST", path, body=good)[0] == 200
+
+
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges)
+         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session,
+         crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout)
 
 
 def main() -> None:

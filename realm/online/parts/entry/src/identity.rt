@@ -1,0 +1,126 @@
+use super::*;
+use rows::refresh_tokens::RefreshToken;
+
+pub(super) fn bad_refresh() -> Refusal { refusal(401, "INVALID_TOKEN", "Invalid or expired refresh token") }
+
+// login:lockout and password-reset:email, in the same transaction as the decision.
+// Only the first failure starts the window. A retry after rollback counts once.
+pub(super) fn count(tx: &mut Tx<'_>, subject: &str, span: u64) -> Work<i64> {
+    let now = tx.now;
+    let rows = tx.ask("INSERT INTO rattle.attempts AS a(subject, until_ms, tries) VALUES ($1, $2, 1) \
+        ON CONFLICT(subject) DO UPDATE SET tries = CASE WHEN a.until_ms <= $3 THEN 1 ELSE least(a.tries, 5) + 1 END, \
+        until_ms = CASE WHEN a.until_ms <= $3 THEN excluded.until_ms ELSE a.until_ms END RETURNING tries",
+        &[&subject, &now.saturating_add(span), &now])?;
+    rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)
+}
+
+fn character(tx: &mut Tx<'_>, a: &Account, id: Option<&str>) -> Work<Option<(Claims, bool)>> {
+    let rows = tx.ask("SELECT p.id, p.username, p.season_id, coalesce(s.status = 'active', true) \
+        FROM players p LEFT JOIN seasons s ON s.id = p.season_id WHERE p.account_id = $1 \
+        AND NOT p.is_bot AND ($2::text IS NULL OR p.id = $2) ORDER BY p.created_at LIMIT 1", &[&a.id, &id])?;
+    let Some(row) = rows.get(0) else { return Ok(None) };
+    let season = row.get_text(2).map_err(|_| Fault::BadRow)?.map(String::from);
+    let active = row.get_bool(3).ok().flatten().ok_or(Fault::BadRow)?;
+    Ok(Some((Claims { account: a.id.clone(), role: a.role.clone(), name: None,
+        player: text(row, 0)?, username: text(row, 1)?, season }, active)))
+}
+
+#[total]
+fn lifetime(refresh: bool) -> u64
+    ensures access { refresh ≡ false → result ≡ specs.access }
+    ensures rotation { refresh ≡ true → result ≡ specs.refresh }
+{
+    if refresh { 2_592_000 } else { 900 }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Session { Register, Login, Refresh, Switch, Join }
+
+impl Request {
+    pub(super) fn issue(&self, tx: &mut Tx<'_>, a: &Account, mut who: Claims, kind: Session) -> Work<Done> {
+        let now = tx.now;
+        match kind {
+            Session::Register | Session::Join | Session::Switch => {
+                tx.ask("UPDATE accounts SET active_player_id = $2 WHERE id = $1", &[&a.id, &who.player])?;
+            }
+            Session::Login | Session::Refresh => {
+                tx.ask("UPDATE accounts SET last_active_at = TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms', \
+                    active_player_id = CASE WHEN $3::boolean THEN $4 ELSE active_player_id END WHERE id = $1",
+                    &[&a.id, &now, &(kind == Session::Login), &who.player])?;
+            }
+        }
+        let access = String::from_utf8(jwt::issue(&who, now / 1000, lifetime(false), &self.key)).map_err(|_| Fault::BadRow)?;
+        who.name = Some(jwt::uuid(crypto::random::array::<16>().map_err(|_| Fault::BadRow)?));
+        let refresh = String::from_utf8(jwt::issue(&who, now / 1000, lifetime(true), &self.key)).map_err(|_| Fault::BadRow)?;
+        let all = matches!(kind, Session::Switch | Session::Join);
+        tx.ask("DELETE FROM refresh_tokens WHERE account_id = $1 AND \
+            ($2::boolean OR expires_at < TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms')", &[&a.id, &all, &now])?;
+        RefreshToken { account_id: a.id.clone(), token_hash: digest(&refresh),
+            expires_at: time(now.saturating_add(lifetime(true).saturating_mul(1000)))?,
+            ..Default::default() }.create(tx, &[])?;
+        let summary = object! { "id": who.player, "username": who.username };
+        let body = match kind {
+            Session::Refresh => object! { "accessToken": access, "refreshToken": refresh },
+            Session::Join => object! { "player": summary, "seasonId": who.season, "accessToken": access, "refreshToken": refresh },
+            Session::Switch => object! { "player": summary, "accessToken": access, "refreshToken": refresh },
+            Session::Login | Session::Register => {
+                let Json::Object(mut fields) = summary else { return Err(Fault::BadRow) };
+                let expires = a.premium_expires_at.and_then(|ms| u64::try_from(ms).ok()).map(onlineturns::iso);
+                fields.extend([
+                    ("email".to_string(), Json::from(a.email.as_str())), ("role".to_string(), Json::from(a.role.as_str())),
+                    ("emailVerified".to_string(), Json::from(a.email_verified)), ("seasonId".to_string(), Json::from(who.season)),
+                    ("isPremium".to_string(), Json::from(a.is_premium)), ("premiumExpiresAt".to_string(), Json::from(expires)),
+                ]);
+                object! { "player": Json::Object(fields), "accessToken": access, "refreshToken": refresh }
+            }
+        };
+        Ok(json(if matches!(kind, Session::Register | Session::Join) { 201 } else { 200 }, &body))
+    }
+
+    pub(super) fn login(&self, tx: &mut Tx<'_>, a: &Account, email: &str) -> Work<Done> {
+        if email != a.email { return Ok(self.error(invalid())); }
+        let key = format!("login/{}", a.id);
+        if !self.valid {
+            count(tx, &key, 900_000)?;
+            let mut done = self.error(invalid());
+            done.save_refusal = true;
+            return Ok(done);
+        }
+        let now = tx.now;
+        if !tx.ask("SELECT 1 FROM rattle.attempts WHERE subject = $1 AND until_ms > $2 AND tries >= 5",
+                &[&key, &now])?.is_empty() {
+            return Ok(self.error(refusal(423, "ACCOUNT_LOCKED", "Account temporarily locked, try again later")));
+        }
+        let Some((who, _)) = character(tx, a, a.active_player_id.as_deref())? else { return Ok(self.error(invalid())) };
+        tx.ask("DELETE FROM rattle.attempts WHERE subject = $1", &[&key])?;
+        self.issue(tx, a, who, Session::Login)
+    }
+
+    pub(super) fn refresh(&self, tx: &mut Tx<'_>, a: &Account, token: &str) -> Work<Done> {
+        let Some((who, _)) = character(tx, a, Some(self.player()?))? else { return Ok(self.error(bad_refresh())) };
+        let now = tx.now;
+        let consumed = tx.ask("DELETE FROM refresh_tokens WHERE account_id = $1 AND token_hash = $2 \
+            AND expires_at >= TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms'", &[&a.id, &digest(token), &now])?;
+        if consumed.rows_affected() != Some(1) { return Ok(self.error(bad_refresh())); }
+        self.issue(tx, a, who, Session::Refresh)
+    }
+
+    pub(super) fn logout(&self, tx: &mut Tx<'_>, token: Option<&str>) -> Work<Done> {
+        let mut done = json(200, &object! { "success": true });
+        if let Some(token) = token {
+            let removed = tx.ask("DELETE FROM refresh_tokens WHERE token_hash = $1", &[&digest(token)])?;
+            if removed.rows_affected() == Some(1) {
+                if let Some(id) = self.players.first() { done.live.push(revoke(id, "logout")); }
+            }
+        }
+        Ok(done)
+    }
+
+    pub(super) fn switch(&self, tx: &mut Tx<'_>, a: &Account, id: &str) -> Work<Done> {
+        let Some((who, active)) = character(tx, a, Some(id))? else {
+            return Ok(self.error(refusal(404, "NOT_FOUND", "Character not found")));
+        };
+        if !active { return Ok(self.error(refusal(400, "SEASON_CHARACTER_UNPLAYABLE", "This seasonal character is no longer playable"))); }
+        self.issue(tx, a, who, Session::Switch)
+    }
+}

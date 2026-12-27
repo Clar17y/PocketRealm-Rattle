@@ -1,0 +1,56 @@
+#![dialect(Rust)]
+
+use super::*;
+use core::num::MaybeNan;
+
+fn number(n: MaybeNan<f64>) -> f64 { f64::from_bits(n.to_bits()) }
+
+fn preview(turns: f64, exit: f64, spawn: f64, premium: bool) -> Json {
+    let one = MaybeNan::new(1.0);
+    let rates = exploration::rates(turns as u32, MaybeNan::new(spawn), one, one, u32::from(premium),
+        MaybeNan::new(0.0002 * 1.1), MaybeNan::new(exit), MaybeNan::new(0.0));
+    let chance = |p| {
+        let view = exploration::preview(turns as u32, p);
+        let power = exploration::native_power(number(view.base), turns);
+        number(exploration::probability(view.kind, power))
+    };
+    object! { "turns": turns, "ambushChance": chance(rates.ambush), "encounterSiteChance": chance(rates.site),
+        "resourceNodeChance": chance(rates.resource), "hiddenCacheChance": chance(rates.cache), "zoneExitChance": chance(rates.exit),
+        "expectedAmbushes": turns * number(rates.ambush), "expectedEncounterSites": turns * number(rates.site) }
+}
+
+impl World {
+    pub(super) fn estimate(&self, tx: &mut Tx<'_>, turns: f64, id: Option<&str>) -> Work<Done> {
+        let mut spawn = 1.0;
+        let mut exit = 0.0;
+        if let Some(id) = id {
+            if !self.discovered(tx, id)? {
+                return Ok(self.error(403, "ZONE_NOT_DISCOVERED", "Zone has not been discovered"));
+            }
+            exit = zone(tx, ZoneKey::Id(id))?.and_then(|z| z.zone_exit_chance).unwrap_or_default();
+            let here = onlineevents::active(tx, Some(id))?;
+            let global = onlineevents::active(tx, None)?;
+            spawn = onlineevents::effects(&here, &global, None, None)?.multipliers.mob_spawn_rate;
+        }
+        let rate = onlinetax::rate(tx, &self.player)?.percent;
+        let effective = if turns.fract() == 0.0 {
+            f64::from(onlinetax::effective_turns(turns as u32, rate)?)
+        } else if rate == 0 { turns } else { (turns * (1.0 - f64::from(rate) / 100.0)).floor() };
+        let estimate = preview(effective, exit, spawn, onlinegrowth::premium(tx, &self.player)?);
+        Ok(json(200, &object! { "estimate": estimate, "taxRate": rate, "effectiveTurns": effective }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recorded_estimates() {
+        let small = preview(100.0, 0.0, 1.0, false);
+        assert!(small.get("expectedAmbushes") == Some(&Json::Number(0.5)));
+        assert!(small.get("zoneExitChance") == Some(&Json::Number(0.0)));
+        let large = preview(2500.0, 0.0001, 1.0, false);
+        assert!(large.get("zoneExitChance") == Some(&Json::Number(0.2212089525265597)));
+    }
+}

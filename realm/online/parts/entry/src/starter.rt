@@ -1,0 +1,109 @@
+//! authRouteService and zoneDiscoveryService. Both kinds of character use the same setup.
+
+use super::*;
+use identity::Session;
+use rows::{encounter_sites::EncounterSite, items::Item, player_resource_nodes::PlayerResourceNode,
+    players::Player, turn_banks::TurnBank};
+
+const SHIELD: &str = "starter_wayfinder_buckler";
+
+fn equip(tx: &mut Tx<'_>, player: &str, durability: Option<i32>) -> Work<()> {
+    TurnBank { player_id: player.to_string(), ..Default::default() }.create(tx, &[])?;
+    let now = tx.now;
+    tx.ask("INSERT INTO player_skills(id, player_id, skill_type, last_xp_reset_at) SELECT gen_random_uuid()::text, \
+        $1, skill, TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' FROM unnest(ARRAY['melee','ranged','magic','mining',\
+        'foraging','woodcutting','refining','tanning','weaving','weaponsmithing','armorsmithing','leatherworking',\
+        'tailoring','alchemy','jewelcrafting']) AS skill", &[&player, &now])?;
+    onlinegear::ensure_slots(tx, player)?;
+    let item = Item { template_id: SHIELD.to_string(), owner_id: player.to_string(), max_durability: durability,
+        current_durability: durability.map(f64::from), ..Default::default() }.create(tx, &[])?;
+    tx.ask("UPDATE player_equipment SET item_id = $2 WHERE player_id = $1 AND slot = 'off_hand'", &[&player, &item.id])?;
+    Ok(())
+}
+
+fn discoveries(tx: &mut Tx<'_>, player: &str, town: &str, season: &Option<String>) -> Work<()> {
+    let towns = tx.ask("SELECT id FROM zones WHERE is_starter AND season_id IS NOT DISTINCT FROM $2::text \
+        ORDER BY (id = $1) DESC LIMIT 1", &[&town, season])?;
+    let Some(row) = towns.get(0) else { return Ok(()) };
+    let home = text(row, 0)?;
+    let now = tx.now;
+    tx.ask("INSERT INTO player_zone_discoveries(id, player_id, zone_id, discovered_at) SELECT gen_random_uuid()::text, \
+        $1, zone, TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms' FROM (SELECT $2::text AS zone UNION ALL \
+        SELECT to_zone_id FROM zone_connections WHERE from_zone_id = $2) z ON CONFLICT DO NOTHING", &[&player, &home, &now])?;
+    let wild = tx.ask("SELECT id FROM zones WHERE zone_type = 'wild' AND id IN \
+        (SELECT to_zone_id FROM zone_connections WHERE from_zone_id = $1) LIMIT 1", &[&home])?;
+    let Some(row) = wild.get(0) else { return Ok(()) };
+    let zone = text(row, 0)?;
+    for resource in ["Copper Ore", "Oak Log"] {
+        let nodes = tx.ask("SELECT id FROM resource_nodes WHERE zone_id = $1 AND resource_type = $2 LIMIT 1", &[&zone, &resource])?;
+        if let Some(node) = nodes.get(0) {
+            PlayerResourceNode { player_id: player.to_string(), resource_node_id: text(node, 0)?, remaining_capacity: 6,
+                ..Default::default() }.create(tx, &[])?;
+        }
+    }
+    let families = tx.ask("SELECT f.id, f.name, f.site_noun_small, m.id FROM zone_mob_families z \
+        JOIN mob_families f ON f.id = z.mob_family_id JOIN mob_templates m ON m.zone_id = z.zone_id \
+        WHERE z.zone_id = $1 AND m.name = 'Field Mouse' ORDER BY z.discovery_weight DESC LIMIT 1", &[&zone])?;
+    if let Some(row) = families.get(0) {
+        let mob = object! { "slot": 0u32, "mobTemplateId": text(row, 3)?, "role": "trash",
+            "prefix": Json::Null, "status": "alive", "room": 1u32 };
+        EncounterSite { player_id: player.to_string(), zone_id: zone, mob_family_id: text(row, 0)?,
+            name: format!("Small {} {}", text(row, 1)?, text(row, 2)?), size: "small".to_string(),
+            mobs: encode(&object! { "mobs": vec![mob] }), ..Default::default() }.create(tx, &[])?;
+    }
+    Ok(())
+}
+
+impl Request {
+    pub(super) fn start(&self, tx: &mut Tx<'_>, name: &str, email: Option<&String>, existing: Option<&Account>) -> Work<Done> {
+        let season = if let Some(a) = existing {
+            let active = tx.ask("SELECT id FROM seasons WHERE status = 'active' LIMIT 1", &[])?;
+            let Some(row) = active.get(0) else { return Ok(self.error(refusal(400, "NO_ACTIVE_SEASON", "No active season"))) };
+            let id = text(row, 0)?;
+            if !tx.ask("SELECT 1 FROM players WHERE account_id = $1 AND season_id = $2", &[&a.id, &id])?.is_empty() {
+                return Ok(self.error(refusal(409, "SEASON_CHARACTER_EXISTS", "Already have a character for this season")));
+            }
+            Some(id)
+        } else { None };
+        let taken = || self.error(if season.is_some() { refusal(409, "USERNAME_TAKEN", "Username already taken") } else { duplicate() });
+        if !tx.ask("SELECT 1 FROM players WHERE username = $1 AND season_id IS NOT DISTINCT FROM $2::text", &[&name, &season])?.is_empty() {
+            return Ok(taken());
+        }
+        let towns = tx.ask("SELECT id FROM zones WHERE is_starter AND ($1::text IS NULL OR season_id = $1) LIMIT 1", &[&season])?;
+        let Some(row) = towns.get(0) else { return Ok(self.error(refusal(500, "NO_STARTER_ZONE", "No starter zone configured"))) };
+        let town = text(row, 0)?;
+        let wild = tx.ask("SELECT z.id FROM zone_connections c JOIN zones z ON c.to_zone_id = z.id \
+            WHERE c.from_zone_id = $1 AND z.zone_type = 'wild' LIMIT 1", &[&town])?;
+        let zone = wild.get(0).map(|r| text(r, 0)).transpose()?.unwrap_or_else(|| town.clone());
+        let templates = tx.ask("SELECT max_durability FROM item_templates WHERE id = $1", &[&SHIELD])?;
+        let Some(template) = templates.get(0) else {
+            return Ok(self.error(refusal(500, "MISSING_STARTER_ITEM", "Starter off-hand template is missing")));
+        };
+        let durability = template.get_i32(0).map_err(|_| Fault::BadRow)?;
+        let now = Some(time(tx.now)?);
+        let created;
+        let a = if let Some(account) = existing { account } else {
+            let new = Account { email: email.ok_or(Fault::BadRow)?.clone(), password_hash: self.hash()?.to_string(),
+                last_active_at: now, ..Default::default() };
+            created = match new.create(tx, &[]) {
+                Err(Fault::Db(onlinebase::Trouble::Refused(code))) if code == "23505" => return Ok(taken()),
+                other => other?,
+            };
+            &created
+        };
+        let new = Player { account_id: a.id.clone(), username: name.to_string(), season_id: season.clone(), last_active_at: now,
+            home_town_id: Some(town.clone()), last_travelled_from_zone_id: Some(town.clone()), current_zone_id: Some(zone),
+            attribute_points: 5, ..Default::default() };
+        let player = match new.create(tx, &["attribute_points"]) {
+            Err(Fault::Db(onlinebase::Trouble::Refused(code))) if code == "23505" => return Ok(taken()),
+            other => other?,
+        };
+        equip(tx, &player.id, durability)?;
+        discoveries(tx, &player.id, &town, &season)?;
+        let who = Claims { account: a.id.clone(), player: player.id, username: player.username, season, role: a.role.clone(), name: None };
+        let kind = if existing.is_some() { Session::Join } else { Session::Register };
+        let done = self.issue(tx, a, who, kind)?;
+        if existing.is_none() { links::confirmation(tx, &a.id)?; }
+        Ok(done)
+    }
+}

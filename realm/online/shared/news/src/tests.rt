@@ -7,9 +7,8 @@ fn presence_registry_tracks_online_players() {
     assert!(is_online("p1"));
     assert!(is_online("p2"));
     assert!(!is_online("p3"));
-    mark_online("p3");
+    set_online_players(&["p3".to_string()]);
     assert!(is_online("p3"));
-    mark_offline("p2");
     assert!(!is_online("p2"));
     set_online_players(&[]);
     assert!(!is_online("p1"));
@@ -18,7 +17,7 @@ fn presence_registry_tracks_online_players() {
 #[test]
 fn live_helpers_encode_targets_and_title_fields() {
     let mut live = Vec::new();
-    notify_player(&mut live, "player-1", "achievement_unlocked", &object! { "id": "skill_any_10" });
+    emit_room(&mut live, "player-1", "achievement_unlocked", &object! { "id": "skill_any_10" });
     emit_socket(&mut live, "sock-1", "chat:error", &object! { "code": "FORBIDDEN" });
     assert_eq!(live.len(), 2);
     assert_eq!(live[0].to, Target::Room("player-1".to_string()));

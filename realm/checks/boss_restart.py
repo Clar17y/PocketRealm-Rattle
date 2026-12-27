@@ -222,10 +222,16 @@ class Game:
         says(html, "round", dealt=past["dealt"], taken=past["taken"])
         if "percent" in past:
             says(html, "left", **{key: past[key] for key in ("percent", "alive", "dead")})
-        for actor, auto, hp, _, _, _, _, action, _, _, _, damage, *_ in past["rows"]:
+        for actor, auto, hp, _, _, _, _, action, tired, critical, targeted, damage, _, taken, _ in past["rows"]:
             notes = " (auto)" * (auto and inside) + TEXT["fallen"] * (hp == 0)
             says(html, "turn", name=self.party.names[actor-1], notes=notes, damage=damage,
                  action=self.party.source.actions[action] + " · " if inside else "")
+            if targeted:
+                require((f" · Targeted · Took {taken} damage" in html) == inside, "target details for participants")
+            if critical:
+                require((" · Critical hit" in html) == inside, "critical marker for participants")
+            if tired:
+                require((" · Exhausted → Defend" in html) == inside, "exhaustion for participants")
 
     def receipt(self, html, spoils):
         names = spoils["names"]

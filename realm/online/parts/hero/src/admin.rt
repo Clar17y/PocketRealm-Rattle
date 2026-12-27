@@ -1,0 +1,98 @@
+#![dialect(Rust)]
+
+//! services/admin/playerAdminService.ts:77-180. Every host change has one audit row.
+use super::*;
+
+impl Hero {
+    fn outside_limits(&self) -> Done {
+        self.error(400, "VALIDATION_ERROR", "Character XP or attribute total exceeds the supported limit")
+    }
+
+    pub(super) fn admin(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let player = &self.player;
+        let mut p = growth::progression(tx, player)?.ok_or(Fault::BadRow)?;
+        let (details, mut reply) = match &self.action {
+            Action::SetSkills(names, level, multiple) => {
+                if *level > 100 { return Err(Fault::BadRow); }
+                let xp = progression::threshold(*level);
+                let now = tx.now;
+                for name in names {
+                    tx.ask("INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
+                        VALUES(gen_random_uuid()::text,$1::text,$2::text,$3::integer,$4::bigint,TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms')
+                        ON CONFLICT(player_id,skill_type) DO UPDATE SET level=excluded.level,xp=excluded.xp",
+                        &[player, name, level, &xp, &now])?;
+                }
+                let (action, key, value) = if *multiple {
+                    ("set_skill_levels", "skillTypes", Json::from(names.clone()))
+                } else {
+                    ("set_skill_level", "skillType", Json::from(names.first().ok_or(Fault::BadRow)?.clone()))
+                };
+                let mut details = object! { "action": action, "level": *level };
+                append(&mut details, key, value.clone());
+                let updates = updates(tx, player, &[Field::Skills, Field::Resources])?;
+                let mut response = object! { "level": *level, "stateUpdates": updates };
+                append(&mut response, key, value);
+                (details, response)
+            }
+            Action::SetAttributes(balance, attributes) => {
+                let mut merged = profile::attributes(&p.attributes);
+                if let Some(fields) = attributes {
+                    if let Json::Object(values) = &mut merged {
+                        for (name, number) in fields {
+                            if *number > 160.0 { return Ok(self.outside_limits()); }
+                            if let Some((_, value)) = values.iter_mut().find(|(key, _)| key == name) {
+                                *value = Json::Number(*number);
+                            }
+                        }
+                    }
+                }
+                let mut audit = object! { "action": "set_attributes", "attributes": merged.clone() };
+                if let Some(n) = balance {
+                    if *n > 160.0 { return Ok(self.outside_limits()); }
+                    p.attribute_points = *n as i32;
+                    append(&mut audit, "attributePoints", Json::Number(*n));
+                }
+                if !attributes::funded(&growth::normalize(&merged)?, p.attribute_points as u32, true, 56) {
+                    return Ok(self.outside_limits());
+                }
+                let data = attributes.as_ref().map(|_| encode(&merged));
+                tx.ask("UPDATE players SET attributes=COALESCE($2::jsonb,attributes),attribute_points=$3::integer
+                    WHERE id=$1::text", &[player, &data, &p.attribute_points])?;
+                let mut updates = updates(tx, player, &[Field::Hp, Field::Resources])?;
+                append(&mut updates, "characterProgression", profile::progression(&p, false));
+                (audit, object! { "attributes": merged, "attributePoints": p.attribute_points as f64, "stateUpdates": updates })
+            }
+            Action::Level(_) | Action::Xp(_) => {
+                let (level, xp) = match self.action {
+                    Action::Level(n) if n <= 100 => (n, progression::threshold(n) as i64),
+                    Action::Xp(amount) => {
+                        let xp = p.character_xp as f64 + amount;
+                        if !(0.0..=1_000_000_000.0).contains(&xp) { return Ok(self.outside_limits()); }
+                        (progression::level_from_xp(xp as u64), xp as i64)
+                    }
+                    _ => return Err(Fault::BadRow),
+                };
+                let gained = (level as i32).saturating_sub(p.character_level).max(0);
+                let Some(points) = p.attribute_points.checked_add(gained) else { return Ok(self.outside_limits()) };
+                if !attributes::funded(&p.attributes, points as u32, true, 56) { return Ok(self.outside_limits()); }
+                p.attribute_points = points;
+                p.character_level = level as i32;
+                p.character_xp = xp;
+                tx.ask("UPDATE players SET character_xp=$2::bigint,character_level=$3::integer,attribute_points=$4::integer
+                    WHERE id=$1::text", &[player, &xp, &level, &p.attribute_points])?;
+                let updates = object! { "characterProgression": profile::progression(&p, false) };
+                if let Action::Xp(amount) = self.action {
+                    (object! { "action": "grant_xp", "amount": amount, "newLevel": level, "levelUps": gained as f64 },
+                        object! { "characterXp": xp as f64, "characterLevel": level, "levelUps": gained as f64, "stateUpdates": updates })
+                } else {
+                    (object! { "action": "set_level", "level": level },
+                        object! { "level": level, "characterXp": xp as f64, "stateUpdates": updates })
+                }
+            }
+            _ => return Err(Fault::BadRow),
+        };
+        log(tx, player, "admin_action", 0, &details)?;
+        append(&mut reply, "success", true.into());
+        Ok(json(200, &reply))
+    }
+}

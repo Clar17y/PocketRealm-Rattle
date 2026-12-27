@@ -46,7 +46,8 @@ before.patch(tx, &after, &[players::GOLD], false)?;
   missing required values and conversion errors return `BadRow`.
 - `insert(tx)` uses all values exactly. `create(tx, overrides)` takes all fields without
   defaults and only the listed fields with defaults. Use `..Default::default()` for
-  placeholders. UUIDv4 and CUID1 use operating system randomness. A generated ID collision
+  placeholders. A non-placeholder value in an omitted defaulted field returns `BadRow`
+  before issuing SQL. UUIDv4 and CUID1 use operating system randomness. A generated ID collision
   gets another attempt, up to four attempts. The transaction clock supplies creation and
   update times. Both inserts return the row via `RETURNING`, including sequence values.
 - `patch(tx, next, mask, force)` updates selected changed columns only. Force selects

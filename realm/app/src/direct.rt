@@ -77,14 +77,18 @@ impl Record {
     }
 
     pub fn replay(&self, b: &Log) -> Outcome<tactics::Battle> {
-        tactics::hunt_changed(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
-            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.seed, &self.slots, &self.book, &self.stock, b.boon.might())
+        self.simulate(b, true)
+    }
+
+    fn simulate(&self, b: &Log, details: bool) -> Outcome<tactics::Battle> {
+        tactics::hunt_detail(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
+            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.seed, &self.slots, &self.book, &self.stock, b.boon.might(), details)
     }
 
     // Earlier efficiency windows may have expired. Bound each actual payment
     // by its own replayed share, and check the three separate character floors.
     fn checked(&self, b: &Log) -> Outcome<wilds::Fight> {
-        let battle = self.replay(b).map_err(|_| BAD_SAVE)?;
+        let battle = self.simulate(b, false).map_err(|_| BAD_SAVE)?;
         let shares = raw(b, &battle).map_err(|_| BAD_SAVE)?;
         let mut total = 0u64;
         let mut character = 0u64;
@@ -159,7 +163,7 @@ pub fn resolve(
         if active.updated > now { return Err("CLOCK_RANGE"); }
         if active.slots.is_empty() { return Err("INVALID_STATE"); }
         let r = Record { slots:active.slots.clone(), book:g.talents, stock:stock(g), paid:[0;3] };
-        let battle = r.replay(&b)?;
+        let battle = r.simulate(&b, false)?;
         grants = raw(&b, &battle)?;
         for (i, &used) in battle.consumed.iter().enumerate() {
             if used != 0 { cargo::consume(g, potion_key(i), used)?; }

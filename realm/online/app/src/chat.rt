@@ -1,0 +1,120 @@
+//! Socket actions for the live bridge. The people part owns chat history and title display.
+
+use json::{Json, object};
+use jwt::Claims;
+use onlinelive::Input;
+use onlineworks::{Act, Done, Fault, Live, Mode, Target, Tx, Work};
+use std::collections::BTreeMap;
+
+/// When each player may send to each kind of channel again.
+#[derive(Default)]
+pub struct Rates(BTreeMap<(String, String), u64>);
+
+/// A message that is saved before anybody sees it.
+pub struct Message { pub socket: String, pub actor: Claims, pub value: Json }
+
+pub fn text<'a>(value: &'a Json, name: &str) -> Option<&'a str> {
+    if let Json::Text(s) = value.get(name)? { Some(s) } else { None }
+}
+
+#[total]
+fn cooldown(world: bool) -> u64
+    ensures global { world ≡ true → result ≡ specs.world }
+    ensures other { world ≡ false → result ≡ specs.other }
+{
+    if world { 2000 } else { 1000 }
+}
+
+impl Rates {
+    /// Asked before the database, because nobody who sends too fast may keep it busy.
+    pub fn admits(&mut self, player: &str, kind: &str, now: u64) -> bool {
+        let key = (player.to_string(), kind.to_string());
+        if self.0.len() >= 65_536 { self.0.retain(|_, end| *end > now); }
+        if self.0.len() >= 65_536 || self.0.get(&key).is_some_and(|end| *end > now) { return false; }
+        self.0.insert(key, now.saturating_add(cooldown(kind == "world")));
+        true
+    }
+}
+
+fn error(code: &str, message: &str) -> Json { object! { "code": code, "message": message } }
+
+fn live(to: Target, name: &str, value: &Json) -> Live { Live { to, event: name.to_string(), json: onlineparts::encode(value) } }
+
+/// The answer to a message that has come too early.
+pub fn early(socket: String) -> Input {
+    Input::Direct(socket, "chat:error".to_string(), error("RATE_LIMITED", "Sending too fast, slow down."))
+}
+
+/// What becomes of a pin or of its removal once the role is known. An incomplete one has no answer.
+pub fn pinned(socket: String, actor: &Claims, event: &str, value: &Json, admin: bool) -> Option<Live> {
+    let pin = event == "chat:pin";
+    if !admin {
+        let message = format!("Only admins can {} messages.", if pin { "pin" } else { "unpin" });
+        return Some(live(Target::Socket(socket), "chat:error", &error("FORBIDDEN", &message)));
+    }
+    let channel = text(value, "channelId")?;
+    let message = if pin { Some(text(value, "message")?) } else { None };
+    let id = if pin { Some(jwt::uuid(crypto::random::array::<16>().ok()?)) } else { None };
+    Some(live(Target::Room(format!("chat:{channel}")), "chat:pinned", &object! { "id": id, "message": message,
+        "pinnedBy": actor.username.as_str(), "channelId": channel }))
+}
+
+impl Act for Message {
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.actor.player) }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let actor = &self.actor;
+        let kind = text(&self.value, "channelType").ok_or(Fault::BadRow)?;
+        let channel = text(&self.value, "channelId").ok_or(Fault::BadRow)?;
+        let body = text(&self.value, "message").ok_or(Fault::BadRow)?;
+        let now = tx.now;
+        let rows = tx.ask("INSERT INTO chat_messages (id, channel_type, channel_id, player_id, username, message, created_at) \
+            SELECT gen_random_uuid()::text, $1::text, $2::text, id, $4::text, $5::text, TIMESTAMP 'epoch' + $6::bigint * INTERVAL '1 ms' \
+            FROM players WHERE id = $3 AND ($1 IN ('world','casino') OR ($1 = 'zone' AND $2 = 'zone:' || current_zone_id) OR \
+            ($1 = 'guild' AND EXISTS (SELECT 1 FROM guild_members WHERE player_id = $3 AND $2 = 'guild:' || guild_id))) RETURNING id",
+            &[&kind, &channel, &actor.player, &actor.username, &body, &now])?;
+        let event = if let Some(id) = rows.get(0).and_then(|r| r.get_text(0).ok().flatten()) {
+            live(Target::Room(format!("chat:{channel}")), "chat:message", &object! { "id": id, "channelType": kind, "channelId": channel,
+                "playerId": actor.player.as_str(), "username": actor.username.as_str(), "message": body,
+                "createdAt": onlineturns::iso(now), "role": actor.role.as_str() })
+        } else {
+            live(Target::Socket(self.socket.clone()), "chat:error", &error("NOT_IN_CHANNEL", "You are not in that channel."))
+        };
+        Ok(Done { status: 204, live: vec![event], ..Done::default() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn actor() -> Claims {
+        Claims { player: "p".to_string(), account: "a".to_string(), role: "admin".to_string(), username: "Name".to_string(),
+            season: None, name: None }
+    }
+
+    #[test]
+    fn a_channel_rests_for_one_player_only() {
+        let mut rates = Rates::default();
+        assert!(rates.admits("a", "world", 0) && rates.admits("a", "zone", 0) && rates.admits("b", "world", 0));
+        assert!(!rates.admits("a", "zone", 999) && rates.admits("a", "zone", 1000));
+        assert!(!rates.admits("a", "world", 1999) && rates.admits("a", "world", 2000));
+    }
+
+    #[test]
+    fn a_pin_needs_the_role_of_the_database() {
+        let value = object! { "channelId": "guild:g", "message": "Hello" };
+        let json = |live: &Live| json::read(live.json.as_bytes()).unwrap();
+        // The token says that this one is an administrator.
+        let refused = pinned("s".to_string(), &actor(), "chat:unpin", &value, false).unwrap();
+        assert!(matches!(&refused.to, Target::Socket(id) if id == "s") && refused.event == "chat:error");
+        assert!(json(&refused) == object! { "code": "FORBIDDEN", "message": "Only admins can unpin messages." });
+        let done = pinned("s".to_string(), &actor(), "chat:pin", &value, true).unwrap();
+        assert!(matches!(&done.to, Target::Room(id) if id == "chat:guild:g") && done.event == "chat:pinned");
+        assert!(json(&done).get("message") == Some(&Json::from("Hello")) && json(&done).get("id").is_some_and(|id| *id != Json::Null));
+        let gone = pinned("s".to_string(), &actor(), "chat:unpin", &value, true).unwrap();
+        assert!(json(&gone).get("message") == Some(&Json::Null) && json(&gone).get("id") == Some(&Json::Null));
+        assert!(pinned("s".to_string(), &actor(), "chat:pin", &object! { "channelId": "world" }, true).is_none());
+    }
+}

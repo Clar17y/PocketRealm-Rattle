@@ -205,6 +205,10 @@ fn is_confirmed_admin(tx: &mut Tx<'_>, account_id: &str) -> Work<bool> {
     Ok(rows.get(0).and_then(|r| r.get_text(0).ok().flatten()) == Some("admin"))
 }
 
+fn reply(live: Vec<onlineworks::Live>) -> Done {
+    Done { status: 204, body: String::new(), headers: Vec::new(), live, save_refusal: false }
+}
+
 impl Act for LiveChatAct {
     fn players(&self) -> &[String] {
         std::slice::from_ref(&self.actor.player)
@@ -228,21 +232,21 @@ impl Act for LiveChatAct {
                     text_field(&self.value, "channelId"),
                     text_field(&self.value, "message"),
                 ) else {
-                    return Ok(Done { status: 200, ..Done::default() });
+                    return Ok(reply(live));
                 };
                 if !is_valid_channel_type(channel_type) {
-                    return Ok(Done { status: 200, ..Done::default() });
+                    return Ok(reply(live));
                 }
                 if !can_access_channel(tx, &self.actor.player, channel_type, channel_id)? {
                     emit_socket(&mut live, &self.socket, "chat:error", &object! {
                         "code": "NOT_IN_CHANNEL",
                         "message": "You are not in that channel."
                     });
-                    return Ok(Done { status: 200, live, ..Done::default() });
+                    return Ok(reply(live));
                 }
                 let cleaned = sanitize_user_text(trimmed(raw_message));
                 if cleaned.is_empty() || utf16_len(&cleaned) > MAX_MESSAGE_LENGTH {
-                    return Ok(Done { status: 200, ..Done::default() });
+                    return Ok(reply(live));
                 }
                 let cutoff = i64::try_from(rate_limit_cutoff(tx.now, chat_rate_limit_ms(channel_type)))
                     .map_err(|_| Fault::BadRow)?;
@@ -252,7 +256,7 @@ impl Act for LiveChatAct {
                         "code": "RATE_LIMITED",
                         "message": "Sending too fast, slow down."
                     });
-                    return Ok(Done { status: 200, live, ..Done::default() });
+                    return Ok(reply(live));
                 }
 
                 let saved = save_message(
@@ -275,7 +279,7 @@ impl Act for LiveChatAct {
                 fields.push(("username".to_string(), Json::from(self.actor.username.as_str())));
                 push_title_fields(&mut fields, active_title);
                 fields.push(("message".to_string(), Json::from(cleaned.as_str())));
-                fields.push(("createdAt".to_string(), Json::from(iso(saved.created_at))));
+                fields.push(("createdAt".to_string(), Json::from(iso(tx.now))));
                 fields.push(("role".to_string(), Json::from(self.actor.role.as_str())));
                 let room = format!("chat:{channel_id}");
                 emit_room(&mut live, &room, "chat:message", &Json::Object(fields));
@@ -286,12 +290,12 @@ impl Act for LiveChatAct {
                         "code": "FORBIDDEN",
                         "message": "Only admins can pin messages."
                     });
-                    return Ok(Done { status: 200, live, ..Done::default() });
+                    return Ok(reply(live));
                 }
                 let (Some(channel_id), Some(message)) =
                     (text_field(&self.value, "channelId"), text_field(&self.value, "message"))
                 else {
-                    return Ok(Done { status: 200, ..Done::default() });
+                    return Ok(reply(live));
                 };
                 let id = fresh_uuid()?;
                 let room = format!("chat:{channel_id}");
@@ -308,10 +312,10 @@ impl Act for LiveChatAct {
                         "code": "FORBIDDEN",
                         "message": "Only admins can unpin messages."
                     });
-                    return Ok(Done { status: 200, live, ..Done::default() });
+                    return Ok(reply(live));
                 }
                 let Some(channel_id) = text_field(&self.value, "channelId") else {
-                    return Ok(Done { status: 200, ..Done::default() });
+                    return Ok(reply(live));
                 };
                 let room = format!("chat:{channel_id}");
                 emit_room(&mut live, &room, "chat:pinned", &object! {
@@ -322,6 +326,6 @@ impl Act for LiveChatAct {
                 });
             }
         }
-        Ok(Done { status: 200, live, ..Done::default() })
+        Ok(reply(live))
     }
 }

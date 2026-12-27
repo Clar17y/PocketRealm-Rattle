@@ -7,3 +7,17 @@ CREATE TABLE rattle.receipts (
     action uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     made timestamptz NOT NULL DEFAULT now()
 );
+
+-- Fixed windows per account for login and per email digest for password reset.
+CREATE TABLE rattle.attempts (
+    subject text PRIMARY KEY,
+    until_ms bigint NOT NULL,
+    tries integer NOT NULL
+);
+
+-- Who may speak or train again at which time of the server's clock. The original keeps these keys in Redis.
+-- The chat uses chat_activity:PLAYER:KIND, a practice fight training:cooldown:PLAYER.
+CREATE TABLE rattle.cooldowns (
+    subject text PRIMARY KEY,
+    until_ms bigint NOT NULL
+);

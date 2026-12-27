@@ -83,7 +83,7 @@ fn first_frame_failed_write_and_reuse() {
     let mut peer = server.upgrade("", &auth());
     let opening = server.read(&mut peer, b"\"}");
     assert!(opening.starts_with(b"HTTP/1.1 101"));
-    let old = server.live.routes[0].1;
+    let old = *server.live.routes.values().next().unwrap();
     let Some(Effect::Lookup { socket, player, .. }) = server.live.jobs.pop() else { panic!("no lookup") };
     assert_eq!(player, "p");
     let large = Input::Direct(socket, "event".into(), json::Json::Text("z".repeat(262144)));
@@ -129,4 +129,18 @@ fn pipelined_login_and_upgrade_with_a_waiting_poll() {
     let end = server.read(&mut peer, b"\x81\x0241\x88\x02\x03\xe8");
     assert!(String::from_utf8_lossy(&end).contains("session:revoked"));
     assert!(server.live.routes.is_empty() && server.live.hub.count() == 0);
+}
+
+#[test]
+fn a_stop_says_goodbye_to_streams_and_polls() {
+    let mut server = Server::new();
+    let mut stream = server.upgrade("", &auth());
+    server.read(&mut stream, b"\"}");
+    server.door.shut();
+    let mut requests = Requests::new();
+    server.live.stop(&mut server.door, &mut requests, 100_000);
+    // Going away. The client comes back by itself, to the next process.
+    server.read(&mut stream, &[136, 2, 3, 233]);
+    server.step();
+    assert!(server.door.clients() == 0 && !server.door.under_way());
 }

@@ -140,7 +140,11 @@ fn line(out: &mut String, theme: u32, names: &[String], l: &Line) {
             if l.mark != 0 { " × crit" } else { "" }, l.amount),
         STANCE => write!(out, "{}: {}", person(l.who), action(l.what)),
         HELP => write!(out, "{}: {} → {} +{} HP", person(l.who), action(l.what), person(l.whom), l.amount),
-        POTION => write!(out, "{}: {} +{} HP", person(l.who), escape_html(&goods::label(direct::potion_key(l.what as usize))), l.amount),
+        POTION => {
+            let _ = write!(out, "{}: {}", person(l.who), escape_html(&goods::label(direct::potion_key(l.what as usize))));
+            crate::fight_log::tonic(out, l.what);
+            if l.amount > 0 { write!(out, " +{} HP", l.amount) } else { Ok(()) }
+        }
         CURED => write!(out, "{}: cured of {}x {}", person(l.who), l.amount, raidfight::nature(l.what).map_or("", |e| e.name)),
         MOVE => write!(out, "<strong>{}</strong> uses {}{}{}", creature(theme, l.who), deed(l.what),
             if l.mark & ANNOUNCED != 0 { " · TELEGRAPHED" } else { "" }, if l.mark & EVERYONE != 0 { " · AOE" } else { "" }),

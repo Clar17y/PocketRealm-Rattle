@@ -1,35 +1,188 @@
 #![dialect(Rust)]
 
-//! Shared service `news`: system messages, player notifications, block checks,
-//! chat activities, NPC reactions and online presence.
-
-mod activity;
-#[cfg(test)]
-mod tests;
-
-pub use activity::{
-    BaseActivityInput, LootActivityItem, NpcReaction, broadcast_achievement_activity,
-    broadcast_boss_defeat_activity, broadcast_craft_activity, broadcast_rare_loot_activity,
-    broadcast_zone_discovery_activity, get_npc_activity_reaction,
-};
-pub use newspure::*;
+//! What the server itself says in the chat. Messages are appended to Done.live in order.
+//! Source locations below are relative to apps/api/src/services.
 
 use json::{Json, object};
-use onlineturns::iso;
-use onlineworks::{Fault, Live, Target, Tx, Work};
+pub use newspure::*;
+mod activity;
+pub use activity::{get_npc_activity_reaction, NpcReaction};
 use std::collections::BTreeSet;
 use std::sync::{Mutex, OnceLock};
+use onlineparts::encode;
+use onlineturns::iso;
+use onlineworks::{Fault, Live, Target, Tx, Work};
+use rows::{Record, chat_activities, chat_messages};
 
-pub(crate) fn encode(value: &Json) -> String {
-    let mut bytes = Vec::new();
-    json::push_value(&mut bytes, value);
-    String::from_utf8(bytes).unwrap_or_default()
+pub struct Message { pub id: String, pub created_at: i64 }
+
+pub struct Activity {
+    pub event_type: String,
+    pub global: bool,
+    pub zone_id: Option<String>,
+    pub actor_player_id: Option<String>,
+    pub actor_username: Option<String>,
+    pub subject_name: Option<String>,
+    pub subject_rarity: Option<String>,
+    pub metadata: Json,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SavedMessage {
-    pub id: String,
-    pub created_at: u64,
+/// Two-number advisory locks of this class belong to rows of rattle.cooldowns.
+const SILENCE: i32 = 71_002;
+/// Practice fights create the same table under the same lock.
+const INSTALL: i64 = 73_829_105;
+
+/// systemMessageService.ts:9. A longer text is cut for the table and the room alike.
+pub fn system(
+    tx: &mut Tx<'_>,
+    channel_type: &str,
+    channel_id: &str,
+    message: &str,
+    activity: bool,
+    live: &mut Vec<Live>,
+) -> Work<Message> {
+    let row = chat_messages::ChatMessage {
+        channel_type: channel_type.to_string(),
+        channel_id: channel_id.to_string(),
+        player_id: SYSTEM_PLAYER_ID.to_string(),
+        username: SYSTEM_USERNAME.to_string(),
+        message: truncate_utf16(message, MAX_MESSAGE_LENGTH),
+        message_type: if activity { "activity" } else { "system" }.to_string(),
+        ..Default::default()
+    }.create(tx, &[chat_messages::MESSAGE_TYPE])?;
+    live.push(Live {
+        to: Target::Room(format!("chat:{channel_id}")),
+        event: "chat:message".to_string(),
+        json: encode(&object! {
+            "id": row.id.as_str(),
+            "channelType": channel_type,
+            "channelId": channel_id,
+            "playerId": SYSTEM_PLAYER_ID,
+            "username": SYSTEM_USERNAME,
+            "message": row.message.as_str(),
+            "messageType": row.message_type.as_str(),
+            "createdAt": iso(u64::try_from(row.created_at).map_err(|_| Fault::BadRow)?),
+        }),
+    });
+    Ok(Message { id: row.id, created_at: row.created_at })
+}
+
+/// playerNotifier.ts:17. Push and Discord are out of scope, and nothing goes to a socket.
+pub fn notify_player(_player: &str, _kind: &str, _payload: &Json) -> Work<()> { Ok(()) }
+
+/// blockService.ts:14. Blocks belong to accounts and have a direction. A missing player blocks nobody.
+pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool> {
+    let found = tx.ask(
+        "SELECT 1 FROM player_blocks b JOIN players a ON a.account_id=b.blocker_id \
+         JOIN players o ON o.account_id=b.blocked_id WHERE a.id=$1::text AND o.id=$2::text LIMIT 1",
+        &[&blocker, &blocked],
+    )?;
+    Ok(!found.is_empty())
+}
+
+// receipts.sql has this table. An older installation gets it with its first activity.
+fn prepare(tx: &mut Tx<'_>) -> Work<()> {
+    let found = tx.ask("SELECT to_regclass('rattle.cooldowns') IS NOT NULL", &[])?;
+    if rowbase::flag(found.get(0).ok_or(Fault::BadRow)?, 0)? == Some(true) { return Ok(()); }
+    tx.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[&INSTALL])?;
+    tx.ask("CREATE TABLE IF NOT EXISTS rattle.cooldowns (subject text PRIMARY KEY, until_ms bigint NOT NULL)", &[])?;
+    Ok(())
+}
+
+// chatActivityService.ts:151. The lock is only tried. An action that holds the guild and speaks for another member
+// must not wait for that member's own action, which may be waiting for the guild. Whoever has the lock speaks in this
+// minute, so everybody else stays silent.
+fn allowed(tx: &mut Tx<'_>, actor: &str, event: &str) -> Work<bool> {
+    prepare(tx)?;
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let until = i64::try_from(tx.now.saturating_add(ACTIVITY_COOLDOWN_MS)).map_err(|_| Fault::BadRow)?;
+    let subject = format!("chat_activity:{actor}:{event}");
+    let mine = tx.ask(
+        "INSERT INTO rattle.cooldowns AS c (subject,until_ms) SELECT $1::text,$3::bigint \
+         WHERE pg_try_advisory_xact_lock($4::integer,hashtext($1::text)) \
+         ON CONFLICT (subject) DO UPDATE SET until_ms=EXCLUDED.until_ms WHERE c.until_ms<$2::bigint RETURNING 1",
+        &[&subject, &now, &until, &SILENCE],
+    )?;
+    Ok(!mine.is_empty())
+}
+
+struct Place { kind: &'static str, channel: String, scope: &'static str }
+
+fn place(item: &Activity) -> Work<Place> {
+    if item.global { return Ok(Place { kind: "world", channel: "world".to_string(), scope: "global" }); }
+    let zone = item.zone_id.as_deref().filter(|id| !id.is_empty()).ok_or(Fault::BadRow)?;
+    Ok(Place { kind: "zone", channel: format!("zone:{zone}"), scope: "zone" })
+}
+
+fn sentence(item: &Activity) -> String {
+    let zone = match item.metadata.get("zoneName") { Some(Json::Text(name)) => Some(name.as_str()), _ => None };
+    let text = format_activity_message(&item.event_type, item.actor_username.as_deref(), item.subject_name.as_deref(),
+        item.subject_rarity.as_deref(), zone);
+    truncate_utf16(&text, MAX_MESSAGE_LENGTH)
+}
+
+/// chatActivityService.ts:167. One line per player and kind in 60 seconds. Without a player there is no limit.
+pub fn activity(tx: &mut Tx<'_>, item: &Activity, live: &mut Vec<Live>) -> Work<()> {
+    if !is_activity_event_type(&item.event_type) { return Err(Fault::BadRow); }
+    let place = place(item)?;
+    if let Some(actor) = item.actor_player_id.as_deref().filter(|id| !id.is_empty()) {
+        if !allowed(tx, actor, &item.event_type)? { return Ok(()); }
+    }
+    let message = sentence(item);
+    let saved = system(tx, place.kind, &place.channel, &message, true, live)?;
+    let expires = i64::try_from(tx.now.saturating_add(NPC_REACTION_LOOKBACK_MS)).map_err(|_| Fault::BadRow)?;
+    chat_activities::ChatActivity {
+        chat_message_id: Some(saved.id),
+        event_type: item.event_type.clone(),
+        scope: place.scope.to_string(),
+        zone_id: item.zone_id.clone(),
+        actor_player_id: item.actor_player_id.clone(),
+        actor_username: item.actor_username.clone(),
+        subject_name: item.subject_name.clone(),
+        subject_rarity: item.subject_rarity.clone(),
+        message,
+        metadata: if matches!(item.metadata, Json::Object(_)) { encode(&item.metadata) } else { "{}".to_string() },
+        expires_at: Some(expires),
+        ..Default::default()
+    }.create(tx, &[chat_activities::METADATA])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod system_tests {
+    use super::*;
+
+    fn defeat(global: bool, zone: Option<&str>, metadata: Json) -> Activity {
+        Activity {
+            event_type: "boss_defeat".to_string(), global, zone_id: zone.map(String::from),
+            actor_player_id: None, actor_username: Some("AmberOak".to_string()),
+            subject_name: Some("Alpha Wolf".to_string()), subject_rarity: None, metadata,
+        }
+    }
+
+    #[test]
+    fn channels_follow_the_scope() {
+        let world = place(&defeat(true, Some("z1"), Json::Null)).unwrap();
+        assert_eq!((world.kind, world.channel.as_str(), world.scope), ("world", "world", "global"));
+        let zone = place(&defeat(false, Some("z1"), Json::Null)).unwrap();
+        assert_eq!((zone.kind, zone.channel.as_str(), zone.scope), ("zone", "zone:z1", "zone"));
+        assert!(matches!(place(&defeat(false, None, Json::Null)), Err(Fault::BadRow)));
+        assert!(matches!(place(&defeat(false, Some(""), Json::Null)), Err(Fault::BadRow)));
+    }
+
+    #[test]
+    fn a_boss_falls_in_the_zone_of_its_metadata() {
+        let named = defeat(true, None, object! { "zoneName": "Forest Edge" });
+        assert_eq!(sentence(&named), "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow.");
+        assert_eq!(sentence(&defeat(true, None, Json::Null)), "Alpha Wolf has been defeated. AmberOak dealt the final blow.");
+    }
+
+    #[test]
+    fn long_sentences_end_after_200_units() {
+        let mut item = defeat(true, None, Json::Null);
+        item.subject_name = Some("\u{1f43a}".repeat(150));
+        assert_eq!(sentence(&item).encode_utf16().count(), 200);
+    }
 }
 
 static PRESENCE: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
@@ -50,37 +203,14 @@ pub fn set_online_players(players: &[String]) {
     }
 }
 
-pub fn mark_online(player_id: &str) {
-    if !player_id.is_empty() {
-        if let Ok(mut set) = presence().lock() {
-            set.insert(player_id.to_string());
-        }
-    }
-}
-
-pub fn mark_offline(player_id: &str) {
-    if let Ok(mut set) = presence().lock() {
-        set.remove(player_id);
-    }
-}
-
 pub fn is_online(player_id: &str) -> bool {
     presence().lock().is_ok_and(|set| set.contains(player_id))
-}
-
-pub fn online_players() -> BTreeSet<String> {
-    presence().lock().map(|set| set.clone()).unwrap_or_default()
 }
 
 pub fn fresh_uuid() -> Work<String> {
     crypto::random::array::<16>()
         .map(rowbase::pure::uuid)
         .map_err(|_| Fault::BadRow)
-}
-
-/// Queue a live event to a single player's personal room (`io.to(playerId).emit(...)`).
-pub fn notify_player(live: &mut Vec<Live>, player_id: &str, event: &str, payload: &Json) {
-    emit_room(live, player_id, event, payload);
 }
 
 /// Queue a live event to a named Socket.IO room (`io.to(room).emit(...)`).
@@ -131,13 +261,6 @@ pub fn is_blocked_accounts(tx: &mut Tx<'_>, blocker_account_id: &str, blocked_ac
     Ok(!rows.is_empty())
 }
 
-/// `apps/api/src/services/blockService.ts:15`
-pub fn is_blocked(tx: &mut Tx<'_>, blocker_player_id: &str, blocked_player_id: &str) -> Work<bool> {
-    let Some(blocker_account) = player_account(tx, blocker_player_id)? else { return Ok(false); };
-    let Some(blocked_account) = player_account(tx, blocked_player_id)? else { return Ok(false); };
-    is_blocked_accounts(tx, &blocker_account, &blocked_account)
-}
-
 const INSERT_CHAT_MESSAGE: &str = "INSERT INTO chat_messages \
     (id, channel_type, channel_id, player_id, username, message, message_type, created_at) \
     VALUES ($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, \
@@ -152,7 +275,7 @@ pub fn save_message(
     username: &str,
     message: &str,
     message_type: &str,
-) -> Work<SavedMessage> {
+) -> Work<Message> {
     let id = fresh_uuid()?;
     let truncated = truncate_utf16(message, MAX_MESSAGE_LENGTH);
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
@@ -163,38 +286,9 @@ pub fn save_message(
     if saved.rows_affected() != Some(1) {
         return Err(Fault::BadRow);
     }
-    Ok(SavedMessage { id, created_at: tx.now })
+    Ok(Message { id, created_at: now })
 }
 
-/// `apps/api/src/services/systemMessageService.ts:10`
-pub fn emit_system_message(
-    tx: &mut Tx<'_>,
-    live: &mut Vec<Live>,
-    channel_type: &str,
-    channel_id: &str,
-    message: &str,
-    message_type: &str,
-) -> Work<SavedMessage> {
-    let saved = save_message(
-        tx,
-        channel_type,
-        channel_id,
-        SYSTEM_PLAYER_ID,
-        SYSTEM_USERNAME,
-        message,
-        message_type,
-    )?;
-    let payload = object! {
-        "id": saved.id.as_str(),
-        "channelType": channel_type,
-        "channelId": channel_id,
-        "playerId": SYSTEM_PLAYER_ID,
-        "username": SYSTEM_USERNAME,
-        "message": message,
-        "messageType": message_type,
-        "createdAt": iso(saved.created_at)
-    };
-    let room = format!("chat:{channel_id}");
-    emit_room(live, &room, "chat:message", &payload);
-    Ok(saved)
-}
+
+#[cfg(test)]
+mod tests;

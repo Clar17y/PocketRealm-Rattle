@@ -123,6 +123,17 @@ fn extremes(db: &mut Trial) -> Work<()> {
     let template_id = id(db, "SELECT id FROM item_templates LIMIT 1")?;
     let mob_template_id = id(db, "SELECT id FROM mob_templates LIMIT 1")?;
     let reporter_account_id = id(db, "SELECT id FROM accounts LIMIT 1")?;
+    let reward = items::Item {
+        template_id: template_id.clone(), owner_id: player_id.clone(), quantity: 3,
+        rarity: "legendary".to_string(), ..Default::default()
+    };
+    let writes = db.writes;
+    assert!(matches!(reward.create(db, &[]), Err(Fault::BadRow)));
+    assert!(matches!(reward.create(db, &[items::RARITY]), Err(Fault::BadRow)));
+    assert!(matches!(reward.create(db, &[items::QUANTITY]), Err(Fault::BadRow)));
+    assert!(db.writes == writes);
+    let saved = reward.create(db, &[items::RARITY, items::QUANTITY])?;
+    assert!(saved.quantity == 3 && saved.rarity == "legendary");
     for amount in ["-9.9999", "0.0001", "9.9999"] {
         let drop = drop_tables::DropTable {
             mob_template_id: mob_template_id.clone(), item_template_id: template_id.clone(),

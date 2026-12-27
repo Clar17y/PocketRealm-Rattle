@@ -6,7 +6,9 @@ rattle_library(
     deps = [
         "//realm/foreign/openrattle/crypto",
         "//realm/json:json",
+        "//realm/online/parts:onlineparts",
         "//realm/online/rows/common:rowbase",
+        "//realm/online/rows:rows",
         "//realm/online/shared/news/pure:newspure",
         "//realm/online/turns:onlineturns",
         "//realm/online/works:onlineworks",

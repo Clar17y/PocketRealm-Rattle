@@ -64,7 +64,7 @@ pub fn open_ticket(call: &Call) -> Checked {
     let request_id = body.at("requestId").given().map(|it| it.text().trim().most(64).get());
     let sentry_event_id = body.at("sentryEventId").given().map(|it| it.text().trim().most(64).get());
     let attachments = body.at("attachments").given()
-        .map(|it| it.list(0, 5, |item| item.object(read_attachment)).into_iter().flatten().collect());
+        .map(|it| it.objects(0, 5, read_attachment));
     body.nothing_else();
     body.end()?;
     Ok(Input::Ticket {
