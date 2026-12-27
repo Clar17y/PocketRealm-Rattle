@@ -9,7 +9,6 @@ unset PYTHONOPTIMIZE PYTHONPATH PYTHONHOME NODE_OPTIONS NODE_PATH NODE_COMPILE_C
 export LC_ALL=C.UTF-8
 server=online/server
 out=$PWD/ordered/server
-mkdir -p "$out"
 jobs=${SERVER_JOBS:-3}
 box= container= built= runtime= postgres= checks=
 # Bazel makes its results read-only.
@@ -23,7 +22,6 @@ cleanup() {
     if [[ -n $container ]]; then docker rm -v "$container" >/dev/null; fi
     if [[ -n $box && $box == "$out"/work.* ]]; then discard "$box"; fi
 }
-trap cleanup EXIT
 record() { python3 -B "$server/record.py" "$@"; }
 closed() { python3 -B "$server/closed.py" "$@"; }
 
@@ -136,14 +134,26 @@ runtime_faults() {
 replay() {
     local code=0 mode=()
     if [[ $1 == draining || $1 == degraded ]]; then mode=(--server-env "REFERENCE_${1^^}=1"); fi
+    # The lab hands its input on to a container, which would empty the caller's list of suites.
     # A summary on stderr must never split a large JSON row on stdout.
+    # With RANKING_SECONDS=0 no ranking is answered from the result of an earlier request.
     (cd "$tree" && python3 -B -m online.reference.lab --game game --server "$box/run/standstill" \
-        --server-env HOME=/nonexistent --server-env RESEND_API_KEY=re_local_fixture "${mode[@]}" replay "$@") \
-        > "$box/fields" 2> "$box/summary" || code=$?
+        --server-env HOME=/nonexistent --server-env RESEND_API_KEY=re_local_fixture --server-env RANKING_SECONDS=0 \
+        "${mode[@]}" replay "$@") < /dev/null > "$box/fields" 2> "$box/summary" || code=$?
     cat "$box/summary" "$box/fields" >> "$log"
     if (( code > 1 )); then tail -n 12 "$box/summary" >&2; exit "$code"; fi
 }
 
+replays() {
+    local suites
+    record suites > "$box/suites"
+    while read -ra suites; do replay "${suites[@]}"; done < "$box/suites"
+}
+
+# test_script.py reads the functions above without starting a step.
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+trap cleanup EXIT
+mkdir -p "$out"
 if (( !$# )); then set -- sources prove compare trials replay faults records; fi
 for step in "$@"; do
     printf '\n== %s ==\n' "$step"
@@ -178,9 +188,7 @@ for step in "$@"; do
                 trial "${args[@]}"
                 printf 'PASS %s\n' "${args[*]}" >> "$log"
             done < "$box/commands" ;;
-        replay)
-            record suites > "$box/suites"
-            while read -ra suites; do replay "${suites[@]}"; done < "$box/suites" ;;
+        replay) replays ;;
         faults)
             prepare_trials
             runtime_faults
