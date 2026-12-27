@@ -139,6 +139,10 @@ pub fn try_spawn_boss(tx: &mut Tx<'_>, zone_id: &str, zone_name: &str, live: &mu
     let active = active_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
     if active >= MAX_BOSS_ENCOUNTERS { return Ok(false); }
 
+    spawn_boss(tx, zone_id, zone_name, live)
+}
+
+fn spawn_boss(tx: &mut Tx<'_>, zone_id: &str, zone_name: &str, live: &mut Vec<Live>) -> Work<bool> {
     let mob_rows = tx.ask(
         "SELECT id, name, coalesce(boss_base_hp, hp) FROM mob_templates \
          WHERE is_boss AND id IN (SELECT m.mob_template_id FROM mob_family_members m \
@@ -214,28 +218,21 @@ fn postpone(tx: &mut Tx<'_>, subject: &str, delay: u64) -> Work<()> {
 
 /// eventSchedulerService.ts:269
 pub fn check_and_spawn_boss(tx: &mut Tx<'_>, live: &mut Vec<Live>) -> Work<bool> {
-    if !ready(tx, BOSS)? { return Ok(false); }
-    let active_rows = tx.ask(
-        "SELECT count(*) FROM boss_encounters WHERE status IN ('waiting', 'in_progress')",
-        &[],
-    )?;
-    let active = active_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
-    if active >= MAX_BOSS_ENCOUNTERS { return Ok(false); }
-
+    let now = time_ms(tx.now)?;
     let cutoff = time_ms(tx.now.saturating_sub(BOSS_SPAWN_INTERVAL_MS))?;
-    let recent = tx.ask(
-        "SELECT b.id FROM boss_encounters b JOIN world_events e ON e.id=b.event_id \
-         WHERE e.started_at >= (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
-         + ($1::bigint % 86400000) * INTERVAL '1 ms') LIMIT 1",
-        &[&cutoff],
-    )?;
-    if !recent.is_empty() { return Ok(false); }
+    let blocked = tx.ask("SELECT 1 WHERE
+        EXISTS (SELECT 1 FROM rattle.cooldowns WHERE subject=$1::text AND until_ms>$2::bigint)
+        OR (SELECT count(*) FROM boss_encounters WHERE status IN ('waiting','in_progress')) >= $3::bigint
+        OR EXISTS (SELECT 1 FROM boss_encounters b JOIN world_events e ON e.id=b.event_id
+            WHERE e.started_at >= TIMESTAMP 'epoch' + ($4::bigint / 86400000) * INTERVAL '1 day'
+            + ($4::bigint % 86400000) * INTERVAL '1 ms')", &[&BOSS, &now, &MAX_BOSS_ENCOUNTERS, &cutoff])?;
+    if !blocked.is_empty() { return Ok(false); }
 
     let zones = wild_zones(tx)?;
     let Some((zone_id, zone_name)) = pick_random(tx, &zones)? else { return Ok(false) };
     // A zone without a boss still consumes the attempt.
     postpone(tx, BOSS, BOSS_SPAWN_INTERVAL_MS)?;
-    try_spawn_boss(tx, zone_id, zone_name, live)
+    spawn_boss(tx, zone_id, zone_name, live)
 }
 
 /// eventSchedulerService.ts:152
@@ -376,24 +373,19 @@ where
 {
     expire_stale(tx, live)?;
     resolve_due_bosses(tx, live)?;
+    // A conditional upsert would force even idle events pages out of their read-only snapshot.
     if !ready(tx, SCHEDULER)? { return Ok(()); }
     postpone(tx, SCHEDULER, 60_000)?;
     check_and_spawn_boss(tx, live)?;
 
     let cutoff = time_ms(tx.now.saturating_sub(EVENT_RESPAWN_DELAY_MS))?;
-    let recent = tx.ask(
-        "SELECT id FROM world_events WHERE started_at >= (TIMESTAMP 'epoch' \
-         + ($1::bigint / 86400000) * INTERVAL '1 day' + ($1::bigint % 86400000) * INTERVAL '1 ms') LIMIT 1",
-        &[&cutoff],
-    )?;
-    if !recent.is_empty() { return Ok(()); }
-
-    let active_rows = tx.ask(
-        "SELECT count(*) FROM world_events WHERE status='active' AND type <> 'boss'",
-        &[],
-    )?;
-    let active = active_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
-    if active >= MAX_ACTIVE_EVENTS { return Ok(()); }
+    // Check the cap before drawing, even though spawn also checks it with the other limits.
+    let blocked = tx.ask("SELECT 1 WHERE
+        EXISTS (SELECT 1 FROM world_events WHERE started_at >= TIMESTAMP 'epoch'
+            + ($1::bigint / 86400000) * INTERVAL '1 day' + ($1::bigint % 86400000) * INTERVAL '1 ms')
+        OR (SELECT count(*) FROM world_events WHERE status='active' AND type <> 'boss') >= $2::bigint",
+        &[&cutoff, &MAX_ACTIVE_EVENTS])?;
+    if !blocked.is_empty() { return Ok(()); }
 
     if tx.rng.unit() < 0.5 {
         try_spawn_world_wide(tx, live)?;

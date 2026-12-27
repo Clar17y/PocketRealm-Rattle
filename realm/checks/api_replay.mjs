@@ -28,7 +28,7 @@ for (const [route, guards] of Object.entries(known.guards)) assert.deepEqual(tab
 
 const plan = routes();
 const wrong = [], codes = {};
-assert.equal(plan.length, 238);
+assert.equal(plan.length, 246);
 assert.deepEqual(plan.map(r => r.method + ' ' + r.path).sort(), [...known.included].sort());
 for (const {method, path, head} of plan) {
   if (handlers.get(method + ' ' + path) !== head) wrong.push([method + ' ' + path, 'wrong handler']);

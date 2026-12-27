@@ -21,7 +21,7 @@ fn equip(tx: &mut Tx<'_>, player: &str, durability: Option<i32>) -> Work<()> {
     Ok(())
 }
 
-fn discoveries(tx: &mut Tx<'_>, player: &str, town: &str, season: &Option<String>) -> Work<()> {
+fn discoveries(tx: &mut Tx<'_>, player: &str, town: &str, season: &Option<String>, wild: &onlinebase::Rows) -> Work<()> {
     let towns = tx.ask("SELECT id FROM zones WHERE is_starter AND season_id IS NOT DISTINCT FROM $2::text \
         ORDER BY (id = $1) DESC LIMIT 1", &[&town, season])?;
     let Some(row) = towns.get(0) else { return Ok(()) };
@@ -30,16 +30,21 @@ fn discoveries(tx: &mut Tx<'_>, player: &str, town: &str, season: &Option<String
     tx.ask("INSERT INTO player_zone_discoveries(id, player_id, zone_id, discovered_at) SELECT gen_random_uuid()::text, \
         $1, zone, TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms' FROM (SELECT $2::text AS zone UNION ALL \
         SELECT to_zone_id FROM zone_connections WHERE from_zone_id = $2) z ON CONFLICT DO NOTHING", &[&player, &home, &now])?;
-    let wild = tx.ask("SELECT id FROM zones WHERE zone_type = 'wild' AND id IN \
-        (SELECT to_zone_id FROM zone_connections WHERE from_zone_id = $1) LIMIT 1", &[&home])?;
-    let Some(row) = wild.get(0) else { return Ok(()) };
+    // Registration can pick a seasonal town. With multiple exits the two unordered lookups may also disagree.
+    let alternatives;
+    let exits = if home == town && wild.len() <= 1 { wild } else {
+        alternatives = tx.ask("SELECT id FROM zones WHERE zone_type = 'wild' AND id IN \
+            (SELECT to_zone_id FROM zone_connections WHERE from_zone_id = $1) LIMIT 1", &[&home])?;
+        &alternatives
+    };
+    let Some(row) = exits.get(0) else { return Ok(()) };
     let zone = text(row, 0)?;
-    for resource in ["Copper Ore", "Oak Log"] {
-        let nodes = tx.ask("SELECT id FROM resource_nodes WHERE zone_id = $1 AND resource_type = $2 LIMIT 1", &[&zone, &resource])?;
-        if let Some(node) = nodes.get(0) {
-            PlayerResourceNode { player_id: player.to_string(), resource_node_id: text(node, 0)?, remaining_capacity: 6,
-                ..Default::default() }.create(tx, &[])?;
-        }
+    let nodes = tx.ask("SELECT n.id FROM (VALUES (1, 'Copper Ore'), (2, 'Oak Log')) AS wanted(pos, kind) \
+        CROSS JOIN LATERAL (SELECT id FROM resource_nodes WHERE zone_id = $1 AND resource_type = wanted.kind LIMIT 1) n \
+        ORDER BY wanted.pos", &[&zone])?;
+    for node in &nodes {
+        PlayerResourceNode { player_id: player.to_string(), resource_node_id: text(node, 0)?, remaining_capacity: 6,
+            ..Default::default() }.create(tx, &[])?;
     }
     let families = tx.ask("SELECT f.id, f.name, f.site_noun_small, m.id FROM zone_mob_families z \
         JOIN mob_families f ON f.id = z.mob_family_id JOIN mob_templates m ON m.zone_id = z.zone_id \
@@ -73,7 +78,7 @@ impl Request {
         let Some(row) = towns.get(0) else { return Ok(self.error(refusal(500, "NO_STARTER_ZONE", "No starter zone configured"))) };
         let town = text(row, 0)?;
         let wild = tx.ask("SELECT z.id FROM zone_connections c JOIN zones z ON c.to_zone_id = z.id \
-            WHERE c.from_zone_id = $1 AND z.zone_type = 'wild' LIMIT 1", &[&town])?;
+            WHERE c.from_zone_id = $1 AND z.zone_type = 'wild' LIMIT 2", &[&town])?;
         let zone = wild.get(0).map(|r| text(r, 0)).transpose()?.unwrap_or_else(|| town.clone());
         let templates = tx.ask("SELECT max_durability FROM item_templates WHERE id = $1", &[&SHIELD])?;
         let Some(template) = templates.get(0) else {
@@ -99,11 +104,11 @@ impl Request {
             other => other?,
         };
         equip(tx, &player.id, durability)?;
-        discoveries(tx, &player.id, &town, &season)?;
+        discoveries(tx, &player.id, &town, &season, &wild)?;
         let who = Claims { account: a.id.clone(), player: player.id, username: player.username, season, role: a.role.clone(), name: None };
         let kind = if existing.is_some() { Session::Join } else { Session::Register };
         let done = self.issue(tx, a, who, kind)?;
-        if existing.is_none() { links::confirmation(tx, &a.id)?; }
+        if existing.is_none() { self.confirmation(tx, &a.id, &a.email, name)?; }
         Ok(done)
     }
 }

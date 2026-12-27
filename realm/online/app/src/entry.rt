@@ -10,11 +10,12 @@ use onlineentry::Stop;
 use onlineworks::{Act, Board, Done, Failure, Mode, Tx, Work};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Visits = Arc<Mutex<BTreeMap<String, u64>>>;
 
 pub struct Game {
+    pub mail: Option<onlinemail::Mailbox>,
     pub board: Arc<Board>,
     pub secret: Vec<u8>,
     pub ttl: onlineentry::Lifetimes,
@@ -80,7 +81,7 @@ impl Act for Lookup {
                 let rows = tx.ask("SELECT status FROM seasons WHERE id = $1::text", &[id])?;
                 match rows.get(0).and_then(|row| row.get_text(0).ok().flatten()) {
                     Some("active") => 200,
-                    Some("ended") => 403,
+                    Some("ended" | "ending") => 403,
                     _ => 503,
                 }
             }
@@ -90,6 +91,7 @@ impl Act for Lookup {
 }
 
 pub struct Admission {
+    pub since: Instant,
     pub trace: Trace,
     route: &'static Route,
     call: Call,
@@ -207,7 +209,6 @@ const PARTS: &[Part] = &[
     Part { route: onlinegoods::route, handles: onlinegoods::handles },
     Part { route: onlinehall::route, handles: onlinehall::handles },
     Part { route: onlinehero::route, handles: onlinehero::handles },
-    Part { route: onlineoffice::route, handles: onlineoffice::handles },
     Part { route: onlinepeople::route, handles: onlinepeople::handles },
     Part { route: onlinerounds::route, handles: onlinerounds::handles },
     Part { route: onlineworld::route, handles: onlineworld::handles },
@@ -271,7 +272,7 @@ impl Game {
     }
 
     pub fn route(&mut self, request: &Request, matched: Option<(&'static Route, Json)>, trace: &Trace, now: u64, door: &mut Door,
-                 ticket: Ticket) -> Result<Dispatch, Stop> {
+                 ticket: Ticket, since: Instant) -> Result<Dispatch, Stop> {
         if let Some((route, _)) = &matched {
             if route.path.starts_with("/health") {
                 let well = self.board.connected() > 0 && self.board.beat().is_some_and(|beat| beat < Duration::from_secs(3));
@@ -299,7 +300,7 @@ impl Game {
             signed_in(sender)?;
             return Ok(Dispatch::Do(onlinehero::spend(&call, claims.as_ref().ok_or_else(internal)?, &trace.id, seed)?, None));
         }
-        self.advance(Admission { trace: trace.clone(), route, call, claims, next: 0, seed }, now, door, ticket)
+        self.advance(Admission { since, trace: trace.clone(), route, call, claims, next: 0, seed }, now, door, ticket)
     }
 
     pub fn resume(&mut self, mut admission: Admission, result: Result<u16, Failure>, now: u64, door: &mut Door, ticket: Ticket)
@@ -325,7 +326,8 @@ impl Game {
     }
 
     fn advance(&mut self, a: Admission, now: u64, door: &mut Door, ticket: Ticket) -> Result<Dispatch, Stop> {
-        let visitor = visitor(&a);
+        let disabled = self.mail.is_none() && onlineentry::needs_mail(a.route.path);
+        let visitor = visitor(&a).filter(|_| !disabled);
         let result = self.walk(a, now, door, ticket);
         self.visitor = visitor.filter(|_| !matches!(&result, Ok(Dispatch::Lookup(..))));
         result
@@ -359,8 +361,14 @@ impl Game {
             return Ok(Dispatch::Do(onlinehall::refused_log(sender, guild, error, &a.trace.id, a.seed), None));
         }
         if onlineentry::handles(a.route) {
-            let request = onlineentry::route(a.route, input, a.claims, a.trace.id, a.seed, &self.secret, now, self.ttl)?;
+            let request = onlineentry::route(a.route, input, a.claims, a.trace.id, a.seed, &self.secret, now, self.ttl)?
+                .with_mail(self.mail.clone())?;
             return Ok(if request.password() { Dispatch::Password(request) } else { Dispatch::prepared(request) });
+        }
+        if onlineoffice::handles(a.route) {
+            if let Some(act) = onlineoffice::route_since(a.route, &input, a.claims.as_ref(), &a.trace.id, a.seed, a.since)? {
+                return Ok(Dispatch::Do(act, None));
+            }
         }
         Ok(Dispatch::Do(action(PARTS, a.route, input, a.claims.as_ref(), &a.trace.id, a.seed)?, None))
     }
@@ -374,15 +382,15 @@ mod tests {
 
     #[test]
     fn exactly_one_owner_for_each_route() {
-        assert_eq!(routes::ROUTES.len(), 238);
+        assert_eq!(routes::ROUTES.len(), 246);
         let mut entry = 0;
         for route in routes::ROUTES {
             let here = usize::from(health(route.path, false, true).is_some()) + usize::from(onlineentry::handles(route));
-            let others = PARTS.iter().filter(|part| (part.handles)(route)).count();
+            let others = usize::from(onlineoffice::handles(route)) + PARTS.iter().filter(|part| (part.handles)(route)).count();
             assert_eq!(here + others, 1, "{}", route.path);
             entry += here;
         }
-        assert_eq!(entry, 19);
+        assert_eq!(entry, 27);
     }
 
     fn owner(_: &Route, input: &Input, _: Option<&Claims>, _: &str, _: u32) -> Taken {

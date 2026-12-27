@@ -5,6 +5,13 @@
 use super::*;
 use rows::Record;
 
+fn equipped_in_slot(tx: &mut Tx<'_>, player: &str, slot: &str) -> Work<Option<(Item, ItemTemplate)>> {
+    let sql = format!("SELECT {JOINED_ITEM_COLS}
+        FROM player_equipment e JOIN items i ON i.id=e.item_id JOIN item_templates t ON t.id=i.template_id
+        WHERE e.player_id=$1::text AND e.slot=$2::text");
+    tx.ask(&sql, &[&player, &slot])?.get(0).map(|row| read_joined(row, 0)).transpose()
+}
+
 impl Goods {
     pub(super) fn inventory_list(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let p = &self.player;
@@ -131,18 +138,7 @@ impl Goods {
         gear::ensure_slots(tx, p)?;
 
         // Capture previously equipped item in target slot (swap detection).
-        let prev_sql = format!(
-            "SELECT {JOINED_ITEM_COLS} \
-             FROM public.player_equipment e \
-             JOIN public.items i ON i.id = e.item_id \
-             JOIN public.item_templates t ON t.id = i.template_id \
-             WHERE e.player_id = $1::text AND e.slot = $2::text"
-        );
-        let prev_rows = tx.ask(&prev_sql, &[&p, &slot])?;
-        let previous = match prev_rows.get(0) {
-            Some(row) => Some(read_joined(row, 0)?),
-            None => None,
-        };
+        let previous = equipped_in_slot(tx, p, slot)?;
 
         tx.ask(
             "UPDATE public.player_equipment SET item_id = NULL WHERE player_id = $1::text AND item_id = $2::text",
@@ -184,18 +180,7 @@ impl Goods {
         }
         gear::ensure_slots(tx, p)?;
 
-        let prev_sql = format!(
-            "SELECT {JOINED_ITEM_COLS} \
-             FROM public.player_equipment e \
-             JOIN public.items i ON i.id = e.item_id \
-             JOIN public.item_templates t ON t.id = i.template_id \
-             WHERE e.player_id = $1::text AND e.slot = $2::text"
-        );
-        let prev_rows = tx.ask(&prev_sql, &[&p, &slot])?;
-        let unequipped = match prev_rows.get(0) {
-            Some(row) => Some(read_joined(row, 0)?),
-            None => None,
-        };
+        let unequipped = equipped_in_slot(tx, p, slot)?;
 
         tx.ask(
             "UPDATE public.player_equipment SET item_id = NULL WHERE player_id = $1::text AND slot = $2::text",
@@ -237,7 +222,7 @@ impl Goods {
                     let rem = item.quantity.checked_sub(q).ok_or(Fault::BadRow)?;
                     let res = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&item.id, &rem])?;
                     if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-                    let inv = bag::state(tx, p)?;
+                    let used = bag::used_slots(tx, p)?;
                     let updated = bag::items(tx, std::slice::from_ref(&item.id), None)?;
                     let totals = bag::material_totals(tx, p)?;
                     return Ok(json(200, &object! {
@@ -245,7 +230,7 @@ impl Goods {
                         "itemId": item.id,
                         "remainingQuantity": f64::from(rem),
                         "stateUpdates": object! {
-                            "inventoryUsedSlots": inv.used_slots,
+                            "inventoryUsedSlots": used,
                             "inventoryUpdated": Json::List(updated),
                             "materialTotals": totals,
                         },
@@ -256,14 +241,14 @@ impl Goods {
 
         let res = tx.ask("DELETE FROM public.items WHERE id=$1::text", &[&item.id])?;
         if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
-        let inv = bag::state(tx, p)?;
+        let used = bag::used_slots(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
         Ok(json(200, &object! {
             "destroyed": true,
             "itemId": item.id.clone(),
             "stateUpdates": object! {
                 "inventoryRemoved": vec![item.id],
-                "inventoryUsedSlots": inv.used_slots,
+                "inventoryUsedSlots": used,
                 "materialTotals": totals,
             },
         }))
@@ -412,13 +397,13 @@ impl Goods {
             slots_used = slots_used.saturating_add(1);
         }
         let added = bag::items(tx, &claimed_ids, None)?;
-        let inv_after = bag::state(tx, p)?;
+        let used = bag::used_slots(tx, p)?;
         let totals = bag::material_totals(tx, p)?;
         Ok(json(200, &object! {
             "success": true,
             "stateUpdates": object! {
                 "inventoryAdded": Json::List(added),
-                "inventoryUsedSlots": inv_after.used_slots,
+                "inventoryUsedSlots": used,
                 "materialTotals": totals,
             },
         }))
@@ -426,16 +411,7 @@ impl Goods {
 
     pub(super) fn crafting_recipes(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let p = &self.player;
-        let learned_rows = tx.ask(
-            "SELECT recipe_id FROM public.player_recipes WHERE player_id = $1::text",
-            &[&p],
-        )?;
-        let mut learned: Vec<String> = Vec::new();
-        for row in &learned_rows {
-            if let Some(rid) = rowbase::text(row, 0)? {
-                learned.push(rid);
-            }
-        }
+        let learned = bag::learned(tx, p)?;
         let zone_rows = tx.ask(
             "SELECT z.name, z.max_crafting_level \
              FROM public.players p JOIN public.zones z ON z.id = p.current_zone_id \
@@ -576,7 +552,7 @@ impl Goods {
     pub(super) fn admin_templates(&self, tx: &mut Tx<'_>, search: Option<&str>, kind: Option<&str>) -> Work<Done> {
         let rows = match (search, kind) {
             (Some(s), Some(k)) => {
-                let pat = format!("%{}%", escape_like(s));
+                let pat = onlinenews::escape_like(s);
                 tx.ask(
                     &format!("{} WHERE name ILIKE $1::text ESCAPE '\\' AND item_type = $2::text \
                         ORDER BY item_type ASC, tier ASC, name ASC LIMIT 100", rows::item_templates::TABLE.select()),
@@ -584,7 +560,7 @@ impl Goods {
                 )?
             }
             (Some(s), None) => {
-                let pat = format!("%{}%", escape_like(s));
+                let pat = onlinenews::escape_like(s);
                 tx.ask(
                     &format!("{} WHERE name ILIKE $1::text ESCAPE '\\' \
                         ORDER BY item_type ASC, tier ASC, name ASC LIMIT 100", rows::item_templates::TABLE.select()),
@@ -614,27 +590,7 @@ impl Goods {
     }
 }
 
-fn escape_like(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        if matches!(ch, '\\' | '%' | '_') {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-fn singular_family(name: &str) -> String {
-    let trimmed = name.trim();
-    if let Some(stem) = trimmed.strip_suffix("ies") {
-        format!("{stem}y")
-    } else if trimmed.ends_with('s') && !trimmed.ends_with("ss") {
-        trimmed.strip_suffix('s').unwrap_or(trimmed).to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
+use onlinebag::singular_family;
 
 fn discovery_hint_text(family_name: Option<&str>, site_noun_large: Option<&str>) -> String {
     match (family_name, site_noun_large) {

@@ -7,6 +7,10 @@ itself have only the common limit. Whatever gets no place has not begun.
 One board key runs at a time. The worker invokes the result callback before releasing its keys.
 A hash collision can delay unrelated actions. Consistency across processes depends on PostgreSQL locks.
 
+After advisory slots, a write locks each nonempty set of seasons, bosses, expeditions and roulette
+rounds in that order, one statement per table with IDs in byte order. A timer skips the entire attempt
+if any requested row is absent or already locked. Ordinary actions handle missing rows themselves.
+
 Each attempt starts its draw stream at the admission seed. The reducer gets its time after all locks.
 Only a successful write or an explicitly saved refusal commits. All other results discard live events.
 The unique receipt insert resolves an uncertain commit even if the roster is empty. A probe always rolls back.

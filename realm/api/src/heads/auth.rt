@@ -11,11 +11,7 @@ fn strength(password: &str) -> Result<(), crate::Refusal> {
     Ok(())
 }
 
-pub fn change_email(call: &Call) -> Checked {
-    credentials(call)
-}
-
-fn credentials(call: &Call) -> Checked {
+pub fn credentials(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let email = body.at("email").text().email().get();
     let password = body.at("password").text().get();
@@ -32,10 +28,6 @@ pub fn change_password(call: &Call) -> Checked {
     Ok(Input::ChangePassword { current_password, new_password })
 }
 
-pub fn get_characters(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
 pub fn forgot_password(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let email = body.at("email").text().email().get();
@@ -48,10 +40,6 @@ pub fn join_season(call: &Call) -> Checked {
     let username = body.at("username").text().least(3).most(32).like(crate::text::is_name, "Invalid").get();
     body.end()?;
     Ok(Input::Username { username })
-}
-
-pub fn login(call: &Call) -> Checked {
-    credentials(call)
 }
 
 pub fn post_logout(call: &Call) -> Checked {
@@ -76,10 +64,6 @@ pub fn register(call: &Call) -> Checked {
     Ok(Input::Register { username, email, password })
 }
 
-pub fn post_resend_verification(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
 pub fn reset_password(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let token = body.at("token").text().least(1).get();
@@ -87,10 +71,6 @@ pub fn reset_password(call: &Call) -> Checked {
     body.end()?;
     strength(&password)?;
     Ok(Input::ResetPassword { token, password })
-}
-
-pub fn get_season_archives(_call: &Call) -> Checked {
-    Ok(Input::Empty)
 }
 
 pub fn post_switch_player(call: &Call) -> Checked {

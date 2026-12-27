@@ -92,8 +92,8 @@ def collect():
 
 def check_coverage(collected):
     manifest, results, stats, races = collected
-    assert len(results) == len(set(manifest["included"])) == 238
-    assert len(manifest["excluded"]) == 40
+    assert len(results) == len(set(manifest["included"])) == 246
+    assert len(manifest["excluded"]) == 32
     assert not set(results).intersection(manifest["excluded"])
     assert set(names()) == {path.stem for path in (HERE / "cases").glob("*.mjs")}
     assert stats["handshakes"] >= 3
@@ -113,9 +113,11 @@ def check_coverage(collected):
     assert {"503", "200"}.issubset(results["GET /health/ready"])
     missing = {k for k, v in results.items() if not any(s.startswith("2") for s in v)}
     # The original returns a post-commit BigInt serialization error for both.
-    expected = {"POST /api/v1/guild/:id/specialization/" + op for op in ("select", "respec")}
-    assert missing == expected, missing
-    for route in missing:
+    broken = {"POST /api/v1/guild/:id/specialization/" + op for op in ("select", "respec")}
+    # These need a payment service or a code from the Discord bot. The recording has neither.
+    outside = {"POST /api/v1/premium/checkout", "POST /api/v1/premium/confirm", "POST /api/v1/discord/link"}
+    assert missing == broken | outside, missing
+    for route in broken:
         assert results[route].get("500 INTERNAL_ERROR"), route
     return stats
 

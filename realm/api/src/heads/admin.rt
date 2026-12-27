@@ -46,10 +46,6 @@ pub fn post_encounter_spawn(call: &Call) -> Checked {
     Ok(Input::SpawnEncounter { mob_family_id, zone_id, size })
 }
 
-pub fn get_events_active(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
 pub fn post_events_spawn(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let template_index = body.at("templateIndex").whole().least(0).get();
@@ -62,22 +58,6 @@ pub fn post_events_spawn(call: &Call) -> Checked {
         return Err(crate::direct("INVALID_TEMPLATE", "Invalid template index"));
     }
     Ok(Input::SpawnEvent { template_index, zone_id, duration_hours, target })
-}
-
-pub fn get_events_templates(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn post_events_id_cancel(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn post_expedition_fill(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn post_expedition_reset_cooldowns(_call: &Call) -> Checked {
-    Ok(Input::Empty)
 }
 
 pub fn post_guild_treasury(call: &Call) -> Checked {
@@ -103,17 +83,9 @@ pub fn get_items_templates(call: &Call) -> Checked {
     Ok(Input::ItemFilter { search, kind })
 }
 
-pub fn get_mob_families(call: &Call) -> Checked {
-    zone_filter(call)
-}
-
-fn zone_filter(call: &Call) -> Checked {
+pub fn zone_filter(call: &Call) -> Checked {
     let zone_id = super::string(&call.query, "zoneId");
     Ok(Input::ZoneFilter { zone_id })
-}
-
-pub fn get_mobs(_call: &Call) -> Checked {
-    Ok(Input::Empty)
 }
 
 pub fn post_player_attributes(call: &Call) -> Checked {
@@ -147,24 +119,12 @@ pub fn post_premium_grant(call: &Call) -> Checked {
     Ok(Input::Premium { player_id, days, reason })
 }
 
-pub fn get_resource_nodes(call: &Call) -> Checked {
-    zone_filter(call)
-}
-
 pub fn post_resource_nodes_spawn(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let resource_node_id = body.at("resourceNodeId").text().uuid().get();
     let capacity = body.at("capacity").given().map(|it| it.whole().least(1).most(10000).get());
     body.end()?;
     Ok(Input::SpawnNode { resource_node_id, capacity })
-}
-
-pub fn get_scheduler_status(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn get_seasons(_call: &Call) -> Checked {
-    Ok(Input::Empty)
 }
 
 pub fn post_seasons(call: &Call) -> Checked {
@@ -177,26 +137,6 @@ pub fn post_seasons(call: &Call) -> Checked {
     let features = body.at("features").given().map(|it| it.list(0, usize::MAX, |item| item.text().get()));
     body.end()?;
     Ok(Input::Season { name, starts_at, ends_at, constant_overrides, features })
-}
-
-pub fn post_seasons_id_activate(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn post_seasons_id_bootstrap(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn post_seasons_id_end(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn post_seasons_id_evaluate_rewards(call: &Call) -> Checked {
-    super::raw_id(call)
-}
-
-pub fn post_seasons_id_merge(call: &Call) -> Checked {
-    super::raw_id(call)
 }
 
 pub fn post_set_skill_level(call: &Call) -> Checked {
@@ -227,14 +167,6 @@ pub fn post_turns_grant(call: &Call) -> Checked {
     let amount = body.at("amount").whole().least(1).most(1000000).get();
     body.end()?;
     Ok(Input::Amount { amount })
-}
-
-pub fn get_zones(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn post_zones_discover_all(_call: &Call) -> Checked {
-    Ok(Input::Empty)
 }
 
 pub fn post_zones_teleport(call: &Call) -> Checked {

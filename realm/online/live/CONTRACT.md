@@ -35,11 +35,11 @@ in order before the next input. Report lost streams and requests with Gone.
   members nobody receives it. Boss and expedition events
   use chat. Publish chat:pinned with null id to clear a pin.
 - Presence counts sockets and coalesces changes for one second. Separately, take_online
-  returns distinct authenticated players on its first call and after a sign-in or detach.
+  returns the signed-in session count and distinct authenticated players on its first call and after a sign-in or detach.
   It includes a player until the last device leaves, even before a zone lookup succeeds.
   Revoke addresses
   an account or player. It detaches immediately, emits session:revoked before
-  41, then closes. Pending terminal polling data expires after 20 seconds.
+  41, then closes. The WebSocket close after revocation carries code 1000. The original sends no code. Pending terminal polling data expires after 20 seconds.
 
 Resource limits beyond the original are explicit. The caller bounds sessions.
 At most 256 sessions are without a sign-in. At admission, if this pool or the entire hub

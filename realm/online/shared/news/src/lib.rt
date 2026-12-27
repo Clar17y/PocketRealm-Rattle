@@ -10,7 +10,7 @@ pub use activity::{get_npc_activity_reaction, NpcReaction};
 use std::collections::BTreeSet;
 use std::sync::{Mutex, OnceLock};
 use onlineparts::encode;
-use onlineturns::iso;
+use onlineturns::iso_ms;
 use onlineworks::{Fault, Live, Target, Tx, Work};
 use rows::{Record, chat_activities, chat_messages};
 
@@ -47,19 +47,15 @@ pub fn system(
         message_type: if activity { "activity" } else { "system" }.to_string(),
         ..Default::default()
     }.create(tx, &[chat_messages::MESSAGE_TYPE])?;
-    live.push(Live {
-        to: Target::Room(format!("chat:{channel_id}")),
-        event: "chat:message".to_string(),
-        json: encode(&object! {
-            "id": row.id.as_str(),
-            "channelType": channel_type,
-            "channelId": channel_id,
-            "playerId": SYSTEM_PLAYER_ID,
-            "username": SYSTEM_USERNAME,
-            "message": row.message.as_str(),
-            "messageType": row.message_type.as_str(),
-            "createdAt": iso(u64::try_from(row.created_at).map_err(|_| Fault::BadRow)?),
-        }),
+    emit_room(live, &format!("chat:{channel_id}"), "chat:message", &object! {
+        "id": row.id.as_str(),
+        "channelType": channel_type,
+        "channelId": channel_id,
+        "playerId": SYSTEM_PLAYER_ID,
+        "username": SYSTEM_USERNAME,
+        "message": row.message.as_str(),
+        "messageType": row.message_type.as_str(),
+        "createdAt": iso_ms(row.created_at)?,
     });
     Ok(Message { id: row.id, created_at: row.created_at })
 }
@@ -262,3 +258,26 @@ pub fn save_message(tx: &mut Tx<'_>, channel_type: &str, channel_id: &str,
 
 #[cfg(test)]
 mod tests;
+
+/// The first item wins a tie at the highest rare tier.
+pub fn rare_loot(tx: &mut Tx<'_>, player: &str, username: &str, zone: &str, loot: &[Json], live: &mut Vec<Live>) -> Work<()> {
+    let mut best = None;
+    let mut rank = 1;
+    for drop in loot {
+        let Some(Json::Text(name)) = drop.get("itemName") else { continue };
+        if name.is_empty() { continue; }
+        let Some(Json::Text(rarity)) = drop.get("rarity") else { return Err(Fault::BadRow) };
+        let value = rarity_rank(rarity).unwrap_or(0);
+        if value > rank { rank = value; best = Some((drop, name, rarity)); }
+    }
+    if let Some((drop, name, rarity)) = best {
+        let Some(Json::Text(id)) = drop.get("itemTemplateId") else { return Err(Fault::BadRow) };
+        activity(tx, &Activity {
+            event_type: "rare_loot".into(), global: false, zone_id: Some(zone.into()),
+            actor_player_id: Some(player.into()), actor_username: Some(username.into()),
+            subject_name: Some(name.clone()), subject_rarity: Some(rarity.clone()),
+            metadata: object! { "itemTemplateId": id.as_str(), "quantity": drop.get("quantity").ok_or(Fault::BadRow)?.clone() },
+        }, live)?;
+    }
+    Ok(())
+}

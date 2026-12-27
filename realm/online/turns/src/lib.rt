@@ -44,6 +44,10 @@ fn known(elapsed: u64) -> u64
     if elapsed <= LONGEST { elapsed } else { 31_535_990_000 + elapsed % 10_000 }
 }
 
+pub fn iso_ms(ms: i64) -> Work<String> {
+    Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
+}
+
 /// The form that JavaScript gives a date.
 pub fn iso(millis: u64) -> String {
     let (days, rest) = (millis / 86_400_000, millis % 86_400_000);
@@ -61,6 +65,16 @@ pub fn iso(millis: u64) -> String {
 pub struct State { pub turns: u64, pub wait: Option<u64>, pub last: u64 }
 
 pub enum Change { Invalid, Missing, Insufficient, Saved(bank::Step) }
+
+/// The common HTTP result. Credits and callers with a different zero-cost rule check that first.
+pub fn checked_change(tx: &mut Tx<'_>, player: &str, amount: u32, refund: bool) -> Work<Result<bank::Step, api::Refusal>> {
+    Ok(match change(tx, player, amount, refund)? {
+        Change::Invalid => Err(api::refusal(400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
+        Change::Missing => Err(api::refusal(404, "NOT_FOUND", "Turn bank not found")),
+        Change::Insufficient => Err(api::refusal(400, "INSUFFICIENT_TURNS", "Insufficient turns")),
+        Change::Saved(step) => Ok(step),
+    })
+}
 
 pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Option<State>> {
     let now = tx.now;

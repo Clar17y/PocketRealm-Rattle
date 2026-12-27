@@ -144,6 +144,8 @@ pub enum Command {
 pub struct Decision {
     pub at: u64,
     pub what: Command,
+    /// Guild confirmed for a launch or sign-up. Other steps identify the run.
+    pub guild: u32,
     /// The member of the guild whose save carries what the guild receives. Zero
     /// for a sign-up, which brings the guild nothing.
     pub carrier: u32,
@@ -449,7 +451,7 @@ impl Run {
     fn valid(&self, members: u32, updated: u64) -> bool {
         let s = &self.step;
         let open = self.open();
-        if self.guild == 0 || !(1..=3).contains(&self.tier) || self.theme > 3 || self.by == 0 || self.by > members
+        if self.guild == 0 || !(1..=3).contains(&self.tier) || self.theme >= raids::themes(self.tier) || self.by == 0 || self.by > members
             || self.start > updated || !(RECRUITING..=FAILED).contains(&s.status) || s.wipes > 3
             || (s.next == 0) == open || s.next > END + raids::LOCKOUT || (self.ended == 0) != open
             || (!open && (self.ended < self.start || self.ended > updated)) { return false; }
@@ -503,6 +505,11 @@ impl State {
         self.runs.iter().rev().filter(move |r| r.guild == guild && !r.open())
     }
 
+    /// One member can have places in several guilds after changing seats.
+    pub fn places(&self, actor: u32) -> u32 {
+        self.runs.iter().filter(|r| r.open() && r.mate(actor).is_some()).count() as u32
+    }
+
     /// Everyone whose file a decision reads, each once.
     pub fn involved(&self, what: Command, carrier: u32) -> Vec<u32> {
         let mut all = match what {
@@ -518,12 +525,13 @@ impl State {
 
     /// Forget the oldest ended expeditions, rounds and log lines above the limits.
     pub fn trim(&mut self) {
-        let mut spare = self.runs.iter().filter(|r| !r.open()).count().saturating_sub(RUNS);
-        self.runs.retain(|r| {
-            let gone = spare > 0 && !r.open();
-            if gone { spare -= 1; }
-            !gone
-        });
+        // A long expedition can finish after hundreds of later launches.
+        let ended = self.runs.iter().filter(|r| !r.open()).count();
+        for _ in RUNS..ended {
+            if let Some((i, _)) = self.runs.iter().enumerate().filter(|(_, r)| !r.open()).min_by_key(|(_, r)| r.ended) {
+                self.runs.remove(i);
+            }
+        }
         let (mut rounds, mut lines) = (ROUNDS, LINES);
         for r in self.runs.iter_mut().rev() {
             keep(&mut r.bouts, &mut rounds, &mut lines);
@@ -571,8 +579,8 @@ impl State {
         if let Some(d) = decision {
             long(&mut out, d.at);
             let what = match d.what {
-                Command::Launch(actor, tier) => [0, actor, tier, 0],
-                Command::Join(actor, id) => [1, actor, id, 0],
+                Command::Launch(actor, tier) => [0, actor, tier, d.guild],
+                Command::Join(actor, id) => [1, actor, id, d.guild],
                 Command::Start(id, early) => [2, id, early as u32, 0],
                 Command::Round(id) => [3, id, 0, 0],
                 Command::Sweep(id) => [4, id, 0, 0],
@@ -609,9 +617,11 @@ impl State {
 
     fn pending(&self, group: &Circle, input: &mut Reader, now: u64) -> Outcome<Decision> {
         let at = input.long()?;
-        let what = match [input.word()?, input.word()?, input.word()?, input.word()?] {
-            [0, actor, tier, 0] => Command::Launch(actor, tier),
-            [1, actor, id, 0] => Command::Join(actor, id),
+        let fields = [input.word()?, input.word()?, input.word()?, input.word()?];
+        let guild = fields[3];
+        let what = match fields {
+            [0, actor, tier, _] if guild != 0 => Command::Launch(actor, tier),
+            [1, actor, id, _] if guild != 0 => Command::Join(actor, id),
             [2, id, early, 0] if early <= 1 => Command::Start(id, early == 1),
             [3, id, 0, 0] => Command::Round(id),
             [4, id, 0, 0] => Command::Sweep(id),
@@ -626,7 +636,7 @@ impl State {
             if group.name(actor).is_err() || size == 0 || size > localsave::MAX_MEMBER_LEN { return Err(BAD_SAVE); }
             before.push((actor, input.take(size)?.to_vec()));
         }
-        Ok(Decision { at, what, carrier, before })
+        Ok(Decision { at, what, guild, carrier, before })
     }
 }
 
@@ -660,12 +670,13 @@ mod tests {
             (Command::Abandon(id), 0, vec![4, 3])] {
             assert_eq!(s.involved(what, carrier), actors);
             let before: Vec<(u32, Vec<u8>)> = actors.iter().map(|&a| (a, vec![a as u8; 9])).collect();
-            let d = Decision { at:s.updated + 5, what, carrier, before:before.clone() };
+            let guild = if matches!(what, Command::Launch(..) | Command::Join(..)) { 7 } else { 0 };
+            let d = Decision { at:s.updated + 5, what, guild, carrier, before:before.clone() };
             let bytes = s.encode(&g, Some(&d));
             let (back, found) = State::decode(&g, &bytes, d.at).unwrap();
             let found = found.unwrap();
             assert_eq!((found.at, found.what, found.carrier), (d.at, what, carrier));
-            assert!(found.before == before && back.encode(&g, Some(&found)) == bytes);
+            assert!(found.guild == guild && found.before == before && back.encode(&g, Some(&found)) == bytes);
             assert!(State::decode(&g, &bytes, d.at - 1).is_err());
             assert!(State::decode(&g, &bytes[..bytes.len() - 1], d.at).is_err());
         }
@@ -781,7 +792,7 @@ mod tests {
         s.runs.push(open);
         s.marks = vec![most; 64];
         let before = (1..=64).map(|a| (a, vec![7; localsave::MAX_MEMBER_LEN])).collect();
-        let size = s.encode(&g, Some(&Decision { at:s.updated, what, carrier:1, before })).len();
+        let size = s.encode(&g, Some(&Decision { at:s.updated, what, guild:0, carrier:1, before })).len();
         assert!(size > 10_000_000 && size <= localsave::MAX_EXPEDITION_LEN, "{} bytes", size);
     }
 

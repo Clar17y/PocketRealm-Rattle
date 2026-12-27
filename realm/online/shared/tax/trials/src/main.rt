@@ -92,6 +92,19 @@ impl Act for TaxSuite {
         assert!((active_mods.crafting_crit - 0.10).abs() < 1e-12, "crit={}", active_mods.crafting_crit);
         assert!((active_mods.combat_damage - 0.05).abs() < 1e-12, "dmg={}", active_mods.combat_damage);
 
+        // Exactly 48 hours is inactive for both the eligibility test and the SQL count.
+        for (offset, eligible) in [(-1i32, false), (0, false), (1, true)] {
+            let saved = tx.ask("UPDATE guild_members SET last_active_at =
+                TIMESTAMP '2026-06-15 12:00:00' + $2::integer * INTERVAL '1 ms' WHERE player_id=$1::text",
+                &[&CAROL, &offset])?;
+            assert_eq!(saved.rows_affected(), Some(1));
+            let bob = onlinetax::modifiers(tx, BOB)?;
+            let carol = onlinetax::modifiers(tx, CAROL)?;
+            let expected = if eligible { 0.2 * (3.0 * 0.1) } else { 0.2 * (2.0 * 0.1) };
+            assert_eq!(bob.gathering_yield, expected);
+            assert_eq!(carol.gathering_yield, if eligible { expected } else { 0.0 });
+        }
+
         // 8. add_log
         onlinetax::add_log(tx, GUILD, "trial_event", "Trial log", Some(&object! { "k": 1u32 }))?;
 

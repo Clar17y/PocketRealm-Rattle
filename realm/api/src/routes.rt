@@ -1,9 +1,10 @@
-//! Every route that the website or an administrator uses, one line each: the method, the address, what has to hold
-//! before the route's own function runs, in the original's order, and that function.
+//! The original's routes that the game and its website use, one line each: the method, the address, what has to hold
+//! before the route's own function runs, in the original's order, and that function. The routes that are left out, for
+//! example the Discord bot's, are under `excluded` in `online/reference/recordings/routes.json`.
 
 use json::Json;
 
-use crate::heads::{self, Checked};
+use crate::heads::{Checked, Head};
 use crate::{Call, Input, Refusal, Sender, refusal};
 use Guard::*;
 use Method::*;
@@ -43,7 +44,6 @@ const COMBAT: Limiter = limiter("combat", 30, 60, OFTEN);
 const CRAFTING: Limiter = limiter("crafting", 20, 60, OFTEN);
 const EXPLORATION: Limiter = limiter("exploration", 30, 60, OFTEN);
 const CASINO: Limiter = limiter("casino", 30, 60, OFTEN);
-const PAYMENTS: Limiter = limiter("premium-webhook", 60, 60, OFTEN);
 
 pub enum Guard {
     SignedIn,
@@ -81,26 +81,12 @@ macro_rules! marked {
     (state_first) => { true };
 }
 
-// A direct call keeps each handler's panic guarantee. Generate the table and dispatch together.
 macro_rules! routes {
     ($($(#[$mark:ident])? row($method:ident, $path:literal, $guards:expr, heads::$group:ident::$name:ident),)*) => {
-        #[allow(non_camel_case_types)]
-        enum Head {
-            $($name,)*
-        }
-
         /// The first line that fits counts, so a fixed part stands before a variable one.
         pub const ROUTES: &[Route] = &[
             $(Route { method: $method, path: $path, guards: $guards, state_first: marked!($($mark)?), head: Head::$name },)*
         ];
-
-        impl Head {
-            fn check(&self, call: &Call) -> Checked {
-                match self {
-                    $(Head::$name => heads::$group::$name(call),)*
-                }
-            }
-        }
     };
 }
 
@@ -301,6 +287,14 @@ routes! {
     row(Get, "/api/v1/player/skills", &[SignedIn], heads::player::get_skills),
     row(Post, "/api/v1/player/starter-weapon", &[SignedIn], heads::player::claim_starter_weapon),
     row(Patch, "/api/v1/player/tutorial", &[SignedIn], heads::player::advance_tutorial),
+    row(Get, "/api/v1/notifications/status", &[SignedIn], heads::outside::get_notifications_status),
+    row(Post, "/api/v1/notifications/subscribe", &[SignedIn], heads::outside::post_subscribe),
+    row(Delete, "/api/v1/notifications/unsubscribe", &[SignedIn], heads::outside::delete_unsubscribe),
+    row(Get, "/api/v1/premium/purchases", &[SignedIn], heads::outside::get_purchases),
+    row(Post, "/api/v1/premium/checkout", &[SignedIn], heads::outside::post_checkout),
+    row(Post, "/api/v1/premium/confirm", &[SignedIn], heads::outside::post_confirm),
+    row(Get, "/api/v1/discord/link", &[SignedIn], heads::outside::get_link),
+    row(Post, "/api/v1/discord/link", &[SignedIn], heads::outside::post_link),
     row(Get, "/api/v1/premium/status", &[SignedIn], heads::premium::get_status),
     #[state_first]
     row(Post, "/api/v1/pvp/challenge", &[SignedIn, Limit(PVP), Season], heads::pvp::post_challenge),
@@ -354,27 +348,32 @@ routes! {
     row(Get, "/health/ready", &[], heads::health::get_ready),
 }
 
-/// The variable parts of an address by their names, if it has this form.
-fn fit(form: &str, path: &str) -> Option<Json> {
-    let mut address = Vec::new();
+fn fits(form: &str, path: &str) -> bool {
     let mut parts = path.split('/');
     for wanted in form.split('/') {
-        let part = parts.next()?;
-        match wanted.strip_prefix(':') {
-            Some(name) if !part.is_empty() => address.push((String::from(name), Json::from(part))),
-            None if wanted == part => {}
-            _ => return None,
+        let Some(part) = parts.next() else { return false; };
+        if wanted.starts_with(':') {
+            if part.is_empty() { return false; }
+        } else if wanted != part {
+            return false;
         }
     }
-    if parts.next().is_none() { Some(Json::Object(address)) } else { None }
+    parts.next().is_none()
 }
 
+/// Only the first match needs to own its address fields.
 pub fn find(method: Method, path: &str) -> Option<(&'static Route, Json)> {
     for route in ROUTES {
-        if route.method == method {
-            if let Some(address) = fit(route.path, path) {
-                return Some((route, address));
+        if route.method == method && fits(route.path, path) {
+            let mut address = Vec::new();
+            let mut parts = path.split('/');
+            for wanted in route.path.split('/') {
+                let part = parts.next()?;
+                if let Some(name) = wanted.strip_prefix(':') {
+                    address.push((String::from(name), Json::from(part)));
+                }
             }
+            return Some((route, Json::Object(address)));
         }
     }
     None

@@ -1,10 +1,9 @@
 # Accounts and first page
 
 The application answers three health requests. This crate handles fourteen auth routes, premium
-status and game bootstrap. It accepts checked fields and claims. It uses the server clock for
+status, game bootstrap and the eight website routes below. It accepts checked fields and claims. It uses the server clock for
 lifetimes, a fresh random salt for each password, and independent randomness for each refresh ID
-and mail link. Only digests of links and refresh tokens are persisted. The comparison environment
-has no mail service.
+and mail link. Only digests of links and refresh tokens are persisted. The comparison program routes mail to a closed loopback port.
 
 ## State transitions
 
@@ -62,3 +61,30 @@ The proof clauses cover the defaults. Settings, database behavior and HTTP parit
 
 For compatibility the signed tokens have no type check on the access path. A refresh token
 can authorize requests until its signed expiry, even after rotation. This is a risk for public deployment.
+
+## Outside services without keys
+
+Push status, subscription upsert and removal use the signed-in player and endpoint. Status always
+returns a null VAPID key. Purchases are the player's rows newest first. Checkout looks up the player
+before the Stripe configuration error, confirm validates the session ID first. Discord status reads the
+account's current link. A valid Discord code returns 400 DISCORD_LINK_CODE_INVALID in place of the
+original's missing-key failure. These routes never contact a provider.
+
+## Email links
+
+With RESEND_API_KEY set, registration, change of address and resend issue a verification link
+valid for 24 hours. A verified account can request up to three password reset links in one hour.
+Each replaces its predecessor and lasts an hour. The database stores only the SHA-256 digest of
+the 32 random bytes encoded as hexadecimal text. The [sender](../../mail/CONTRACT.md) receives
+the matching plaintext only once the transaction is known to have committed.
+
+Without a key, registration and changing the address still work. The named difference is that
+POST /auth/resend-verification and POST /auth/forgot-password return 503 EMAIL_NOT_CONFIGURED,
+"This server sends no mail.", after guards and validation but before any account lookup or visit.
+The answer cannot reveal whether an address exists or is verified.
+
+On the host, run `online link verify NAME` or `online link reset NAME` with the same DATABASE_URL,
+database TLS settings and APP_URL as the server. These commands need the private receipt table
+installed at server startup. A successful command prints the link once. Treat it as a secret.
+Reset confirms the address in that transaction without granting a trial. A missing player, a bot,
+a name shared by different accounts or a database failure gives one diagnostic and exit status 1.

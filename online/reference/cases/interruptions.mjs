@@ -1,3 +1,5 @@
+import { expeditionMember, tierOneRooms } from '../fixtures.mjs'
+
 export default async function ({ db, users, cache, call, now }) {
   const { a, c } = users
   const site = await db.encounterSite.findFirstOrThrow({ where: { playerId: c.id } })
@@ -14,8 +16,8 @@ export default async function ({ db, users, cache, call, now }) {
   const guild = await db.guild.create({ data: { leaderId: a.id, name: 'Old Patrol', tag: 'OLD' } })
   await db.guildMember.create({ data: { guildId: guild.id, playerId: a.id, role: 'leader' } })
   const expedition = await db.guildExpedition.create({ data: {
-    guildId: guild.id, tier: 1, themeId: 'retired', launchedBy: a.id, status: 'in_progress',
-    totalRooms: 1, currentRoom: 0, roomDefinitions: [{ mobs: [] }],
+    guildId: guild.id, ...await tierOneRooms(db), themeId: 'retired', launchedBy: a.id, status: 'in_progress',
+    members: { create: { ...expeditionMember(a.id), currentHp: 0, isKnockedOut: true } },
     nextRoundAt: new Date(now.getTime() - 10000),
   } })
   const id = expedition.id

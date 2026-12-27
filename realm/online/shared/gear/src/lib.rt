@@ -36,6 +36,12 @@ pub struct Loss {
     pub crossed_warning_threshold: bool,
 }
 
+pub fn loss(l: &Loss) -> Json {
+    json::object! { "itemId": l.item_id.as_str(), "amount": l.amount, "itemName": l.item_name.as_str(),
+        "newDurability": l.new_durability, "maxDurability": l.max_durability, "isBroken": l.is_broken,
+        "crossedWarningThreshold": l.crossed_warning_threshold }
+}
+
 /// All 12 equipment slots in original creation order (player.types.ts:107).
 pub const ALL_SLOTS: [&str; 12] = [
     "head", "neck", "chest", "gloves", "belt", "legs",
@@ -65,19 +71,17 @@ pub fn stats(tx: &mut Tx<'_>, player: &str) -> Work<Stats> {
 /// equipmentService.ts:33 Create only missing slots.
 pub fn ensure_slots(tx: &mut Tx<'_>, player: &str) -> Work<()> {
     let rows = tx.ask("SELECT slot FROM public.player_equipment WHERE player_id=$1::text", &[&player])?;
-    let mut existing = Vec::new();
+    let mut missing: Vec<String> = ALL_SLOTS.iter().map(|s| s.to_string()).collect();
     for row in &rows {
-        if let Some(slot) = rowbase::text(row, 0)? {
-            existing.push(slot);
-        }
+        let slot = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        missing.retain(|key| key != &slot);
     }
-    for slot in ALL_SLOTS {
-        if !existing.iter().any(|s| s == slot) {
-            tx.ask(
-                "INSERT INTO public.player_equipment (player_id, slot, item_id) VALUES ($1::text, $2::text, NULL)",
-                &[&player, &slot],
-            )?;
-        }
+    // A complete set must stay read-only on a View.
+    if !missing.is_empty() {
+        let saved = tx.ask("INSERT INTO public.player_equipment(player_id,slot,item_id)
+            SELECT $1::text,slot,NULL FROM unnest($2::text[]) WITH ORDINALITY AS slots(slot,place)
+            ORDER BY place", &[&player, &missing])?;
+        if saved.rows_affected() != Some(missing.len() as u64) { return Err(Fault::BadRow); }
     }
     Ok(())
 }

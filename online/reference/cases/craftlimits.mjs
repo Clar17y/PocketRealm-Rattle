@@ -33,6 +33,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   // ── 1. NO_ZONE across all 5 /crafting endpoints ──────────────────────────
   const aSwordNoZone = await giveItem(a.id, swordTpl.id, { rarity: 'uncommon', currentDurability: 100, maxDurability: 100 });
   const aSacNoZone = await giveItem(a.id, swordTpl.id, { rarity: 'uncommon', currentDurability: 100, maxDurability: 100 });
+  // Synthetic missing zone for the NO_ZONE guards.
   await db.player.update({ where: { id: a.id }, data: { currentZoneId: null } });
 
   await callCraftingGate('no-zone', 'a', aSwordNoZone.id, aSacNoZone.id);
@@ -121,7 +122,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   await race('forge-upgrade-sacrifice-race', [
     ['a', 'POST /crafting/forge/upgrade', { itemId: uncTarget1.id, sacrificialItemId: uncSac.id }],
     ['a', 'POST /crafting/forge/upgrade', { itemId: uncTarget2.id, sacrificialItemId: uncSac.id }],
-  ]);
+  ], '409 FORGE_SACRIFICE_UNAVAILABLE');
 
   const rerollTarget1 = await giveItem(a.id, swordTpl.id, { rarity: 'uncommon', currentDurability: 100, maxDurability: 100 });
   const rerollTarget2 = await giveItem(a.id, swordTpl.id, { rarity: 'uncommon', currentDurability: 100, maxDurability: 100 });
@@ -129,7 +130,7 @@ export default async function ({ db, users, call, race, now, missing }) {
   await race('forge-reroll-sacrifice-race', [
     ['a', 'POST /crafting/forge/reroll', { itemId: rerollTarget1.id, sacrificialItemId: rerollSac.id }],
     ['a', 'POST /crafting/forge/reroll', { itemId: rerollTarget2.id, sacrificialItemId: rerollSac.id }],
-  ]);
+  ], '409 FORGE_SACRIFICE_UNAVAILABLE');
 
   // ── 6. /crafting/salvage & salvage/batch: INVALID_STACK, INVALID_RECIPE, SALVAGE_*_UNAVAILABLE ──
   await call('salvage-stacked', 'a', 'POST /crafting/salvage', { itemId: stackedSword.id });
@@ -165,11 +166,11 @@ export default async function ({ db, users, call, race, now, missing }) {
   await race('salvage-race', [
     ['a', 'POST /crafting/salvage', { itemId: salvageRaceItem.id }],
     ['a', 'POST /crafting/salvage', { itemId: salvageRaceItem.id }],
-  ]);
+  ], '409 SALVAGE_ITEM_UNAVAILABLE');
 
   const salvageBatchRaceItem = await giveItem(a.id, swordTpl.id, { currentDurability: 100, maxDurability: 100 });
   await race('salvage-batch-race', [
     ['a', 'POST /crafting/salvage/batch', { itemIds: [salvageBatchRaceItem.id] }],
     ['a', 'POST /crafting/salvage/batch', { itemIds: [salvageBatchRaceItem.id] }],
-  ]);
+  ], '409 SALVAGE_ITEMS_UNAVAILABLE');
 }

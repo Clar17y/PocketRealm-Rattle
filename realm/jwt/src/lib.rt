@@ -122,7 +122,7 @@ fn field(payload: &Json, name: &str) -> Option<String>
 }
 
 #[total]
-fn claims_of(payload: &Json, now: u64) -> Option<Claims>
+fn claims_of(payload: &Json, now: u64) -> Option<(Claims, f64)>
     ensures exact { result ≡ specs.claims_of payload.now now }
 {
     let Some(Json::Number(end)) = payload.get("exp") else {
@@ -131,14 +131,34 @@ fn claims_of(payload: &Json, now: u64) -> Option<Claims>
     if seconds(now) >= *end {
         return None;
     }
-    Some(Claims {
+    let claims = Claims {
         account: field(payload, "accountId")?,
         player: field(payload, "playerId")?,
         username: field(payload, "username")?,
         season: field(payload, "seasonId"),
         role: field(payload, "role")?,
         name: field(payload, "jti"),
-    })
+    };
+    Some((claims, *end))
+}
+
+/// Return the signed expiry in seconds alongside the claims.
+#[total]
+pub fn check_with_exp(token: &[u8], now: u64, key: &[u8]) -> Option<(Claims, f64)>
+    ensures sound {
+        elim result [
+          | Some it ↦ (bytes : List ℕ) × (token.now ≡ specs.signed key.now bytes) × (specs.checked_with_exp bytes now ≡ Some it)
+          | None ↦ ⊤
+        ]
+    }
+    ensures complete {
+        length token.now < 2 ^ 50 → length key.now < 2 ^ 50 →
+        (bytes : List ℕ) → Bytes.AreBytes bytes → token.now ≡ specs.signed key.now bytes → result ≡ specs.checked_with_exp bytes now
+    }
+{
+    if token.len() as u64 >= 1 << 50 || key.len() as u64 >= 1 << 50 { return None; }
+    let payload = json::read(&payload(token, key)?)?;
+    claims_of(&payload, now)
 }
 
 /// The claims of a token that this key has signed, until its time is over.
@@ -155,7 +175,6 @@ pub fn check(token: &[u8], now: u64, key: &[u8]) -> Option<Claims>
         (bytes : List ℕ) → Bytes.AreBytes bytes → token.now ≡ specs.signed key.now bytes → result ≡ specs.checked bytes now
     }
 {
-    if token.len() as u64 >= 1 << 50 || key.len() as u64 >= 1 << 50 { return None; }
-    let payload = json::read(&payload(token, key)?)?;
-    claims_of(&payload, now)
+    let (claims, _) = check_with_exp(token, now, key)?;
+    Some(claims)
 }

@@ -1,0 +1,411 @@
+"""Regression tests use short invented logs and the real exception inventory."""
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+import check
+import controls
+import exercise
+import record
+from steps import RECOVERY, RESULTS, expected, named, read, trial_cases, trials
+
+
+def storm_log(players=40, seed=51):
+    return ["lost COMMIT probes 2",
+            *(f"audit {n} kills 3 waves 22 requests 0 faults" for n in (0, 0, 1, 2, 2)),
+            f"seed {seed} players {players} requests 22 max 1.5 events {{}} SIGKILL 2 abandoned 4 faults 0"]
+
+
+CORE = {
+    "strangers": ["  while one player waited, 50 actions of another took at most 106 ms, a read 5 ms"],
+    "lost": [f"  cut {cut} the COMMIT: one action, one receipt, 75 ms" for cut in ("before", "after", "late")],
+    "killed": ["  killed inside the COMMIT: undone, done again, 1900 ms"],
+    "gone": ["  away for 1.5 s: found the receipt after 1910 ms",
+             "  away for good: the answer after 15 s is that the result is unknown",
+             "  ready again 101 ms after it came back"],
+    "circle": ["  server retried a deadlock after 1130 ms"],
+}
+
+
+BOOTSTRAP = [
+    "game-bootstrap status, 15 projections and 87 public tables match",
+    "premium-status-before status, 1 projections and 87 public tables match",
+    "premium-status-after status, 1 projections and 87 public tables match",
+    "Bootstrap filters by zone and returns the complete recorded event",
+    "Bootstrap clears a stale encounter site and writes nothing else",
+    "Bootstrap keeps equipped stash and overflow, 200 visible items and 9 wild zones in order",
+]
+
+
+def trial_log():
+    cases = trial_cases()
+    log = []
+    for cmd in trials():
+        script = cmd.split()[0]
+        log.append("BEGIN " + cmd)
+        log.extend(RECOVERY.get(cmd, []))
+        if script in ("check.py", "people.py", "rounds.py"):
+            for name in cases[script]:
+                if script == "check.py":
+                    log.extend(CORE.get(name, []))
+                if script == "rounds.py":
+                    log.append("trial " + name)
+                log.append(f"ok {name} (1.0 s)")
+        elif script == "bootstrap.py":
+            log.extend(BOOTSTRAP)
+        elif script == "statements.py":
+            log.extend(f"| {name} | 300 | 294 | 595 |" for name in cases[script])
+        elif script == "awards_scale.py":
+            size, mode = cmd.split()[2:]
+            if cmd.endswith(" end"):
+                log.extend(["end 0 remaining 3 seconds 0.2", "end 1 remaining 0 seconds 1.2"])
+            else:
+                log.extend([size + " characters", "public-summary 64.2 ms"])
+                if size == "1000":
+                    log.extend(["public-summary 61.4 ms", "8 ranking reads, one worker waiting, ordinary action alone / busy ms 1.4 2.3"])
+                if mode == "weekly":
+                    log.extend(["weekly job 123 1.2 s", "weekly job 456 3.4 s"])
+        elif cmd == "office.py ./online integration":
+            log.append("startup objects [['t', 't', 't']] delayed merge 200 "
+                       "{'merged': 0, 'errors': ['1 characters remaining']} seconds 6.5")
+        elif cmd == "office.py ./online winners":
+            log.append("3000 winners, only new peaks unlock, statements 24 seconds 2.4")
+        elif cmd == "office.py ./online":
+            log.extend(["large portion 30 remaining 970 seconds 0.2", "large portion 970 remaining 0 seconds 1.2"])
+        elif cmd == "office.py ./online repairs":
+            log.extend(["free characters merged 10 remaining 40 seconds 0.25",
+                        "free characters merged 40 remaining 0 seconds 1.75",
+                        "3000 blocked before 50 free, 6500 expeditions, 5000 logs beside 10000 sites, seconds 2.0",
+                        "all blocked, expedition lock observed, statements 14"])
+        elif script == "storm.py":
+            log.extend(storm_log(40, 51) if "players=40" in cmd else storm_log(200, 202))
+        elif script == "measure.py":
+            kind = "read" if " read " in cmd else "write"
+            log.append(json.dumps(dict(workers=8, clients=10, kind=kind, p95=3, requests=7, statuses={"200": 7})))
+        log.append("PASS " + cmd)
+    return "\n".join(log)
+
+
+class Records(unittest.TestCase):
+    def setUp(self):
+        self.base = read(RESULTS / "baseline.json")
+        self.groups = [g for g in expected() if g["suite"] == "outside"]
+        self.lines = ["outside 40 steps, 6 differences in 2 cases", "draining 3 steps, 0 differences in 0 cases"]
+        for group in self.groups:
+            for field in group["fields"]:
+                row = dict(field, suite="outside", case=group["step"], path="/" + group["step"] + field["path"])
+                self.lines.append(json.dumps(row))
+        self.suites = {key: self.base["suites"][key] for key in ("outside", "draining")}
+
+    def test_changed_number(self):
+        text = check.render(self.base, {})
+        check.check_report(text, self.base, {})
+        with self.assertRaisesRegex(ValueError, "report differs"):
+            check.check_report(text.replace("56 suites", "55 suites"), self.base, {})
+
+    def test_missing_suite(self):
+        self.assertEqual(len(record.replay(self.lines, self.groups, self.suites)), 2)
+        with self.assertRaisesRegex(ValueError, "missing suite"):
+            record.replay(self.lines[:1] + self.lines[2:], self.groups, self.suites)
+        with self.assertRaisesRegex(ValueError, "wrong step count"):
+            record.replay([self.lines[0].replace("40 steps", "39 steps"), *self.lines[1:]], self.groups, self.suites)
+
+    def test_extra_difference(self):
+        self.lines[0] = self.lines[0].replace("6 differences", "7 differences")
+        self.lines.append(json.dumps(dict(suite="outside", case="link", path="/link/responses/0/json/new", expected=0, actual=1)))
+        with self.assertRaisesRegex(ValueError, "unnamed"):
+            record.replay(self.lines, self.groups, self.suites)
+
+    def test_replaced_and_repeated(self):
+        for entry in (json.dumps(dict(named.decode(self.lines[2]), actual=409)), self.lines[3]):
+            with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "exceptions changed"):
+                record.replay([*self.lines[:2], entry, *self.lines[3:]], self.groups, self.suites)
+
+    def test_only_the_named_item_pairs_can_trade_places(self):
+        for step in (*record.ITEM_PAIRS, "unrelated"):
+            with self.subTest(step=step):
+                rows = [dict(suite="versions", case=step, path=f"/{step}/rows/{i}", expected={"$absent": True},
+                             actual=dict(table="items", before=dict(id=i, quantity=1), after=None)) for i in (1, 2)]
+                fields = [dict(named.observation(row), path=f"/rows/{i}") for i, row in enumerate(rows, 1)]
+                groups = [dict(suite="versions", step=step, fields=fields, reference="test", reason="test")]
+
+                def run():
+                    lines = ["versions 1 steps, 2 differences in 1 case", *map(json.dumps, rows)]
+                    return record.replay(lines, groups, {"versions": {"steps": 1}})["versions"]
+
+                self.assertNotIn("reversed_items", run())
+                a, b = rows
+                a["path"], b["path"] = b["path"], a["path"]
+                if step == "unrelated":
+                    with self.assertRaisesRegex(ValueError, "unnamed"):
+                        run()
+                    continue
+                self.assertEqual(run()["reversed_items"], [step])
+                a["actual"]["before"]["quantity"] = 2
+                with self.assertRaisesRegex(ValueError, "unnamed"):
+                    run()
+                a["actual"]["before"]["quantity"] = 1
+                a["path"] = b["path"]
+                with self.assertRaisesRegex(ValueError, "unnamed"):
+                    run()
+
+    def test_shared_read_quota_and_trial_writes(self):
+        samples = [dict(kind=kind, clients=10, workers=8, requests=20, statuses={"200": 20}) for kind in ("read", "write")]
+        for counts in ({"429": 20}, {"200": 5, "429": 15}, {"200": 20}):
+            samples[0]["statuses"] = counts
+            check.check_load(samples)
+        for index, counts in ((1, {"429": 20}), (0, {"200": 19}), (0, {"503": 20})):
+            with self.subTest(counts=counts), self.assertRaisesRegex(ValueError, "load errors"):
+                check.check_load([dict(row, statuses=counts) if i == index else row for i, row in enumerate(samples)])
+
+    def test_controls(self):
+        plan = controls.plan()
+        self.assertEqual(self.base["plan"], plan)
+        self.assertEqual(plan["harmless"], sorted(set(plan["harmless"])))
+        for root in ("lib", "main", "standstill"):
+            self.assertIn(f"app/src/{root}.rt", plan["harmless"])
+        log = ["harmless " + package for package in plan["harmless"]]
+        log += ["refused " + " ".join(name.rsplit("/", 1)) for name in plan["proof"]]
+        log += [f"{fault} detected by {case}" for fault, case in plan["check.py"].items()]
+        log += ["letter detected by deferred refusal"]
+        log += ["settlement clean", "settlement twice detected", "settlement reverse detected"]
+        log += storm_log()
+        log += [f"caught {key} 1" for key in plan["storm.py"]]
+        self.assertEqual(record.faults("\n".join(log)), plan)
+        with self.assertRaisesRegex(ValueError, "incomplete fault"):
+            record.faults("\n".join(log[:-1]))
+        with self.assertRaisesRegex(ValueError, "incomplete fault"):
+            record.faults("\n".join(log).replace("settlement reverse detected", "settlement twice detected"))
+
+    def test_wrong_theorem_or_compile_failure(self):
+        message = "error executing RattleTheorem\nerror: `rules-level` has goals\n    goal returns-clause-bounded, line 1\n"
+        self.assertTrue(controls.rejected(message, "level.bounded"))
+        self.assertFalse(controls.rejected(message, "level.exact"))
+        self.assertFalse(controls.rejected(message, "other.bounded"))
+        self.assertFalse(controls.rejected(message + "error: unrelated\n", "level.bounded"))
+        self.assertFalse(controls.rejected(message.replace("RattleTheorem", "Rust"), "level.bounded"))
+
+    def test_settlement_needs_the_intended_failure(self):
+        settle = Mock()
+        settle.done.return_value = ["contract_completed"]
+        with patch.dict(sys.modules, settle=settle), patch.dict(exercise.os.environ), patch.object(exercise.os, "chdir"), \
+                patch("builtins.print"):
+            exercise.settlement("clean")
+            with self.assertRaisesRegex(ValueError, "missed"):
+                exercise.settlement("twice")
+            settle.rise.side_effect = AssertionError([5, 41, 250, 7])
+            exercise.settlement("twice")
+            with self.assertRaises(AssertionError):
+                exercise.settlement("reverse")
+            settle.rise.side_effect = AssertionError([["guild_level_up", "Guild reached level 5", None], ["contract_completed"]])
+            exercise.settlement("reverse")
+            settle.rise.side_effect = AssertionError("unrelated")
+            with self.assertRaisesRegex(AssertionError, "unrelated"):
+                exercise.settlement("twice")
+
+    def test_build_evidence(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            app = root / "realm/online/app"
+            app.mkdir(parents=True)
+            for name in ("online", "standstill"):
+                (app / name).write_bytes(name.encode())
+                (app / (name + ".verdict")).write_bytes(name.encode())
+            events = root / "events.json"
+            rows = [json.dumps({"id": {"testSummary": {"label": label}}, "testSummary": {"overallStatus": "PASSED"}})
+                    for label in record.test_labels()]
+            events.write_text("\n".join(rows))
+            self.assertEqual(record.proof(events, root)["tests"], record.test_labels())
+            axioms = root / "other.verdict.axioms"
+            axioms.touch()
+            with self.assertRaisesRegex(ValueError, "axioms"):
+                record.proof(events, root)
+            axioms.unlink()
+            (app / "online").write_bytes(b"different")
+            with self.assertRaisesRegex(ValueError, "verdict mismatch"):
+                record.proof(events, root)
+            (app / "online").write_bytes(b"online")
+            events.write_text("\n".join(rows[1:]))
+            with self.assertRaisesRegex(ValueError, "missing"):
+                record.proof(events, root)
+
+    def test_rules_require_distinct_complete_comparisons(self):
+        summary = dict(different=0, routes=246, generated=5, rules=7, compared=6, requests=16,
+                       needsState=2, unreadable=1, codes={"FORBIDDEN": 6})
+        lines = ["10 native comparisons passed", "2 letters equal to emailService.ts"]
+        rules = record.rule_records()
+        rows = list(rules.values())
+
+        def run(results, **changes):
+            return record.comparison("\n".join([json.dumps(dict(summary, **changes)), *lines, *map(json.dumps, results)]))
+
+        self.assertEqual(run(rows)["friends"], rules["friends"]["rows"])
+        for changes in (dict(requests=15), dict(rules=5), dict(codes={"FORBIDDEN": 5}), dict(different=1)):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "comparison"):
+                run(rows, **changes)
+        for other in (dict(rows[0], compared=False), dict(rows[0], output_sha256="0"*64), rows[1]):
+            with self.assertRaisesRegex(ValueError, "comparison"):
+                run([other, *rows[1:]])
+
+    def test_partial_trial_output(self):
+        good = trial_log()
+        for line in ("ok lost (1.0 s)", "trial periodic", "ok bad_run (1.0 s)", "| boss 40 | 300 | 294 | 595 |",
+                     "audit 1 kills 3 waves 22 requests 0 faults", "lost COMMIT probes 2", "PASS check.py ./online",
+                     "public-summary 61.4 ms", "weekly job 123 1.2 s", "end 1 remaining 0 seconds 1.2",
+                     "end 0 remaining 3 seconds 0.2", "delayed merge 200"):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                record.trial_results(good.replace(line, "", 1))
+        with self.assertRaisesRegex(ValueError, "storm audit"):
+            record.trial_results(good.replace("22 requests 0 faults", "22 requests 1 faults", 1))
+        start, finish = "trial bad_run", "ok bad_run (1.0 s)"
+        for changed in (start, finish, start + "\n" + start, finish + "\n" + start, "trial bad_boss\n" + finish):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                record.trial_results(good.replace(start + "\n" + finish, changed))
+
+    def test_first_page(self):
+        text = "\n".join(BOOTSTRAP)
+        self.assertEqual(record.bootstrap_results(text), self.base["bootstrap"])
+        for line in BOOTSTRAP:
+            for change in ("", line + "\n" + line):
+                with self.subTest(line=line, change=change), self.assertRaises(ValueError):
+                    record.bootstrap_results(text.replace(line, change))
+        with self.assertRaisesRegex(ValueError, "first page"):
+            record.bootstrap_results(text.replace("87 public", "86 public", 1))
+
+    def test_browser_sample(self):
+        text = check.render(self.base, {})
+        self.assertIn("87 steps and 80 checks", text)
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            record.save(folder / "journey.json", [dict(number="01", name="page", ok=True)])
+            record.save(folder / "checks.json", [dict(what="note"), dict(what="price", ok=True)])
+            self.assertEqual(record.browser_checks(folder), ([("01", "page")], ["price"]))
+            for name in ("journey", "checks"):
+                record.save(folder / (name + ".json"), [dict(number="01", name="page", what="price", ok=False)])
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "failed website"):
+                    record.browser_checks(folder)
+                record.save(folder / (name + ".json"), [dict(number="01", name="page", what="price", ok=True)])
+
+    def test_core_results_belong_to_each_case(self):
+        good = trial_log()
+        core = record.core_results(good)
+        self.assertEqual(core["cut_ms"], {"before": 75, "after": 75, "late": 75})
+        self.assertEqual((core["other_actions"], core["slowest_ms"], core["unknown_seconds"]), (50, 106, 15))
+        for lines in CORE.values():
+            for line in lines:
+                with self.subTest(line=line), self.assertRaisesRegex(ValueError, "core"):
+                    record.core_results(good.replace(line + "\n", ""))
+        cut = CORE["lost"][-1]
+        for bad in (good.replace(cut, cut + "\n" + cut), good.replace("cut late", "cut before"),
+                    good.replace("cut late", "cut after").replace("cut after", "cut late", 1),
+                    good.replace(cut, "").replace("ok alone", cut + "\nok alone")):
+            with self.assertRaisesRegex(ValueError, "core"):
+                record.core_results(bad)
+
+    def test_office_trial_evidence(self):
+        good = trial_log()
+        locked = "all blocked, expedition lock observed, statements 14"
+        wheel = "3000 winners, only new peaks unlock, statements 24 seconds 2.4"
+        for line in (locked, wheel):
+            for replacement in ("", line + "\n" + line):
+                with self.subTest(line=line, replacement=replacement), self.assertRaises(ValueError):
+                    record.trial_results(good.replace(line, replacement))
+        swapped = good.replace(locked, "placeholder").replace(wheel, locked).replace("placeholder", wheel)
+        with self.assertRaises(ValueError):
+            record.trial_results(swapped)
+        for old, new in (("'merged': 0", "'merged': 1"), ("1 characters remaining", "2 characters remaining"),
+                         ("'t', 't', 't'", "'t', 'f', 't'"), ("delayed merge 200", "delayed merge 503")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                record.delayed_merge(good.replace(old, new))
+
+    def test_recovery_evidence_belongs_to_each_command(self):
+        good = trial_log()
+        self.assertEqual(record.trial_results(good)["recovery"], RECOVERY)
+        for cmd, lines in RECOVERY.items():
+            with self.subTest(cmd=cmd), self.assertRaisesRegex(ValueError, "recovery"):
+                record.trial_results(good.replace(lines[-1], ""))
+        cut = "late COMMIT, one receipt, 250 turns spent, 20 XP granted"
+        for bad in (good.replace(cut, cut + "\n" + cut),
+                    good.replace(cut, "").replace("BEGIN world.py lost", "BEGIN world.py lost\n" + cut)):
+            with self.assertRaisesRegex(ValueError, "recovery"):
+                record.trial_results(bad)
+        with self.assertRaisesRegex(ValueError, "backlog"):
+            record.trial_results(good.replace("free characters merged 10 remaining 40 seconds 0.25", ""))
+
+    def test_complete_report(self):
+        groups = expected()
+        replay = {name: dict(steps=item["steps"], fields=0, changed=0) for name, item in self.base["suites"].items()}
+        for group in groups:
+            entry = replay[group["suite"]]
+            entry["changed"] += 1
+            entry["fields"] += len(group["fields"])
+        fake = {"sources": self.base["client"], "prove": dict(tests=record.test_labels(), axioms=[],
+                programs={"online": "a"*64, "standstill": "b"*64}), "trials": record.trial_results(trial_log()),
+                "compare": dict(api=3, generated=6, live=5, letters=4, routes=self.base["routes"], state=2, unreadable=1,
+                                routed=sum(s["requests"] for s in self.base["suites"].values()) - 6,
+                                **{name: row["rows"] for name, row in record.rule_records().items()}),
+                "replay": replay, "faults": self.base["plan"]}
+        entries = {k: dict(input="test", log="0"*64, result=v, checksum=record.checksum(v)) for k, v in fake.items()}
+        check.validate(entries, self.base, "test")
+        report = check.render(self.base, entries)
+        self.assertNotIn("@@", report)
+        self.assertIn("another completed 50 actions. The slowest took about 106 ms", report)
+        self.assertIn("unknown result after about 15 seconds", report)
+        self.assertIn("ran 14 statements", report)
+        self.assertIn("paying 3,000 winners\ntook 24 statements and 2.4 seconds", report)
+        for section, key, bad in (("bootstrap", "zones", 8), ("bootstrap", "visible", 199), ("bootstrap", "projections", {}),
+                                  ("backlog", "blocked_statements", 30), ("backlog", "blocked_statements", 0),
+                                  ("roulette", "statements", 40), ("roulette", "winners", 2999),
+                                  ("delayed_merge", "seconds", 5), ("delayed_merge", "merged", 1)):
+            with self.subTest(section=section, key=key, bad=bad), patch.dict(fake["trials"][section], {key: bad}):
+                entries["trials"]["checksum"] = record.checksum(fake["trials"])
+                with self.assertRaisesRegex(ValueError, "first page|blocked merge|roulette|admission delay"):
+                    check.validate(entries, self.base, "test")
+        entries["trials"]["checksum"] = record.checksum(fake["trials"])
+        core = fake["trials"]["core"]
+        for key, value in (("other_actions", 49), ("unknown_seconds", 1), ("cut_ms", {"late": 16})):
+            old = core[key]
+            core[key] = value
+            entries["trials"]["checksum"] = record.checksum(fake["trials"])
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "core trial"):
+                check.validate(entries, self.base, "test")
+            core[key] = old
+        entries["trials"]["checksum"] = record.checksum(fake["trials"])
+        with self.assertRaisesRegex(ValueError, "report differs"):
+            check.check_report(report.replace("22 requests", "23 requests"), self.base, entries)
+        with self.assertRaisesRegex(ValueError, "stale"):
+            check.validate(entries, self.base, "other")
+        fake["compare"]["api"] += 1
+        with self.assertRaisesRegex(ValueError, "altered compare"):
+            check.validate(entries, self.base, "test")
+        fake["compare"]["api"] -= 1
+        fake["compare"]["routed"] -= 1
+        entries["compare"]["checksum"] = record.checksum(fake["compare"])
+        with self.assertRaisesRegex(ValueError, "incomplete comparison"):
+            check.validate(entries, self.base, "test")
+        fake["compare"]["routed"] += 1
+        entries["compare"]["checksum"] = record.checksum(fake["compare"])
+        merge = fake["trials"]["merge"]
+        first = merge.pop(0)
+        entries["trials"]["checksum"] = record.checksum(fake["trials"])
+        with self.assertRaisesRegex(ValueError, "season merge"):
+            check.validate(entries, self.base, "test")
+        merge.insert(0, first)
+        queue = fake["trials"]["backlog"]
+        queue["portions"][0]["left"] += 1
+        entries["trials"]["checksum"] = record.checksum(fake["trials"])
+        with self.assertRaisesRegex(ValueError, "inconsistent season merge"):
+            check.validate(entries, self.base, "test")
+        queue["portions"][0]["left"] -= 1
+        entries["trials"]["checksum"] = record.checksum(fake["trials"])
+        del replay["guards"]
+        entries["replay"]["checksum"] = record.checksum(replay)
+        with self.assertRaisesRegex(ValueError, "missing suite"):
+            check.validate(entries, self.base, "test")
+
+
+if __name__ == "__main__":
+    unittest.main()

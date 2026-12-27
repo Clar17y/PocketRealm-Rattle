@@ -15,8 +15,7 @@ import subprocess
 import sys
 import time
 
-from check import DATABASE, Proxy, Session, player, receipts, server, sql, turns, waits
-import hall
+from check import DATABASE, Proxy, Session, ids, player, receipts, server, sql, turns, waits, warm_visit
 import world
 
 NOW = 1_781_697_600_000
@@ -61,9 +60,8 @@ def guild(name: str, *members: str, level=1, xp=0, treasury=0, tax=0, contracts=
 
 
 def zone(*people: str) -> None:
-    sql("INSERT INTO zones(id,name,zone_type,travel_cost) VALUES('settle-zone','Settle zone','wild',1) ON CONFLICT DO NOTHING;")
-    for who in people:
-        sql(f"UPDATE players SET current_zone_id='settle-zone' WHERE id='{who}';")
+    sql(f"""INSERT INTO zones(id,name,zone_type,travel_cost) VALUES('settle-zone','Settle zone','wild',1) ON CONFLICT DO NOTHING;
+            UPDATE players SET current_zone_id='settle-zone' WHERE id IN ({ids(people)});""")
 
 
 def line(who: str, title: str) -> tuple[str, str]:
@@ -303,11 +301,10 @@ def mine():
 
     with server("./standstill", WORKERS=4) as one:
         results = world.together(one, dig)
-    sql(f"UPDATE players SET last_active_at=NULL WHERE id='{a}';")
     proxy = Proxy()
     with server("./standstill", proxy.url, WORKERS=2) as one:
         # Otherwise the cut hits the COMMIT of the player's first visit.
-        hall.warm_visit(one, a)
+        warm_visit(one, a)
         for plan in ("before", "after"):
             before, proxy.plan = receipts(), plan
             status, data, _ = dig(one, a)

@@ -65,6 +65,10 @@ impl Act for Trial {
         assert_eq!(hand.as_deref(), Some("magic"));
         let default = fighters::active_template(tx, player)?;
         assert_eq!(default.first().unwrap().action_id, "light_attack");
+        tx.ask("INSERT INTO combat_templates(id,player_id,name,is_active,updated_at)
+            VALUES ('empty',$1::text,'Empty',true,now())", &[&player])?;
+        assert!(fighters::active_template(tx, player)?.is_empty());
+        tx.ask("DELETE FROM combat_templates WHERE id='empty'", &[])?;
         tx.ask("UPDATE combat_templates SET is_active=true WHERE id='plan'", &[])?;
         let slots = fighters::active_template(tx, player)?;
         assert_eq!(slots.first().unwrap().action_id, "defend");
@@ -78,6 +82,9 @@ impl Act for Trial {
         if self.settle {
             let prepared = fighters::prepare(tx, player, Some("ranged"), 103)?;
             assert_eq!(prepared.attack_skill, "magic");
+            assert_eq!((prepared.attack_level, prepared.scaling.levels.magic), (2, 2.0));
+            let empty = fighters::loot(tx, player, "absent", 1, 1.0, true)?;
+            assert!(empty.drops.is_empty() && empty.overflow.is_empty() && empty.pending_session.is_none());
             let fighter = fighters::combatant(player, "Trial", &json::object! {}, &prepared)?;
             let actions = fighter.get("actionDefinitions").unwrap();
             assert!(actions.get("defend").is_some() && actions.get("power_strike").is_none());

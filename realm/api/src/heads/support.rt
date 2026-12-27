@@ -32,11 +32,7 @@ fn statuses(field: crate::check::Field) -> Vec<String> {
     statuses
 }
 
-pub fn list_tickets(call: &Call) -> Checked {
-    tickets(call)
-}
-
-fn tickets(call: &Call) -> Checked {
+pub fn tickets(call: &Call) -> Checked {
     let mut query = Fields::new(&call.query);
     let status = query.at("status").given().map(statuses);
     let limit = query.at("limit").given().map(|it| it.coerced().least(1).most(500).get());
@@ -71,10 +67,6 @@ pub fn open_ticket(call: &Call) -> Checked {
         privacy, category, area, title, description, expected_behavior, actual_behavior, reproduction_steps,
         screen, app_version, api_version, browser, device, request_id, sentry_event_id, attachments,
     })
-}
-
-pub fn export_tickets(call: &Call) -> Checked {
-    tickets(call)
 }
 
 pub fn change_ticket(call: &Call) -> Checked {

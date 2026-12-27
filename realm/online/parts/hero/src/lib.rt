@@ -18,7 +18,7 @@ use api::routes::{Method, Route};
 use api::{Call, Input, Refusal};
 use json::object;
 use onlineparts::{encode, json, refused};
-use onlineturns::{Change, iso};
+use onlineturns::iso;
 use jwt::Claims;
 use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 
@@ -106,7 +106,7 @@ fn append(value: &mut Json, name: &str, field: Json) {
     if let Json::Object(fields) = value { fields.push((name.to_string(), field)); }
 }
 
-fn date(ms: i64) -> Work<String> { Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?)) }
+use onlineturns::iso_ms as date;
 
 impl Hero {
     fn error(&self, status: u16, code: &'static str, message: &str) -> Done {
@@ -154,11 +154,9 @@ impl Hero {
             Action::Grant(amount) => (amount, true),
             _ => return Err(Fault::BadRow),
         };
-        let step = match onlineturns::change(tx, &self.player, amount, refund)? {
-            Change::Invalid => return Ok(error(400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
-            Change::Missing => return Ok(missing()),
-            Change::Insufficient => return Ok(error(400, "INSUFFICIENT_TURNS", "Insufficient turns")),
-            Change::Saved(step) => step,
+        let step = match onlineturns::checked_change(tx, &self.player, amount, refund)? {
+            Ok(step) => step,
+            Err(r) => return Ok(refused(&r, &self.request)),
         };
         let now = tx.now;
         let body = if refund {

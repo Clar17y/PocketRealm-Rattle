@@ -27,6 +27,11 @@ for (const {steps} of recorded.all) for (const {messages, requests} of steps) {
   }
 }
 assert.equal(count, recorded.deliveries);
-for (const bad of ['', '2\x1e', '2probe3', '40{', '42[]', '42[0]', '43[]', '42/a,[]', '42["a"]\x1e!']) rows.push([bad, 'ERR']);
+// The last ones are refused by socket.io-parser 4.2.6, which the original uses.
+for (const bad of ['', '2\x1e', '2probe3', '40{', '42[]', '42[0]', '43[]', '42/a,[]', '42["a"]\x1e!', '40[]', '40null', '40"a"',
+  ...['connect', 'connect_error', 'disconnect', 'disconnecting', 'newListener', 'removeListener'].map(name => `42["${name}",{}]`)]) {
+  rows.push([bad, 'ERR']);
+}
+rows.push(['42["connected",{}]', '42["connected",{}]']);
 console.log(count, 'deliveries');
 compare(rows);

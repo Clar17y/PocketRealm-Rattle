@@ -6,7 +6,7 @@ use json::{Json, object};
 use onlineturns::iso;
 use onlineworks::{Fault, Live, Tx, Work};
 use rows::{Record, world_events::WorldEvent};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_ZONE_EVENTS: i64 = 2;
 pub const MAX_WORLD_EVENTS: i64 = 1;
@@ -144,21 +144,16 @@ pub fn summaries(zone: &[Event], world: &[Event]) -> Vec<Json> {
 /// worldEventService.ts:223. Enforces per-zone cap, global ambient cap and per-zone effect uniqueness.
 pub fn spawn(tx: &mut Tx<'_>, params: &SpawnParams) -> Work<Option<Event>> {
     if !params.effect_value.is_finite() { return Err(Fault::BadRow); }
-    if let Some(zone_id) = params.zone_id.as_deref() {
-        let count_rows = tx.ask("SELECT count(*) FROM world_events WHERE zone_id=$1::text AND status='active'", &[&zone_id])?;
-        let count = count_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
-        if count >= MAX_ZONE_EVENTS { return Ok(None); }
+    let limits = tx.ask("SELECT count(*) FILTER (WHERE zone_id=$1::text),
+        count(*) FILTER (WHERE type <> 'boss'), count(*) FILTER (WHERE zone_id=$1::text AND effect_type=$2::text),
+        (SELECT name FROM zones WHERE id=$1::text)
+        FROM world_events WHERE status='active'", &[&params.zone_id, &params.effect_type])?;
+    let row = limits.get(0).ok_or(Fault::BadRow)?;
+    let count = |i| rowbase::big(row, i)?.ok_or(Fault::BadRow);
+    if count(0)? >= MAX_ZONE_EVENTS || (params.kind != "boss" && count(1)? >= MAX_ACTIVE_EVENTS) || count(2)? > 0 {
+        return Ok(None);
     }
-    if params.kind != "boss" {
-        let count_rows = tx.ask("SELECT count(*) FROM world_events WHERE status='active' AND type <> 'boss'", &[])?;
-        let count = count_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
-        if count >= MAX_ACTIVE_EVENTS { return Ok(None); }
-    }
-    if let Some(zone_id) = params.zone_id.as_deref() {
-        let dup = tx.ask("SELECT id FROM world_events WHERE zone_id=$1::text AND effect_type=$2::text AND status='active' LIMIT 1",
-            &[&zone_id, &params.effect_type])?;
-        if !dup.is_empty() { return Ok(None); }
-    }
+    let zone_name = rowbase::text(row, 3)?;
     let expires_at = match params.duration_hours {
         Some(hours) => {
             if !hours.is_finite() || hours < 0.0 { return Err(Fault::BadRow); }
@@ -181,13 +176,6 @@ pub fn spawn(tx: &mut Tx<'_>, params: &SpawnParams) -> Work<Option<Event>> {
         created_by: params.created_by.clone(),
         ..Default::default()
     }.create(tx, &["created_by"])?;
-    let zone_name = match created.zone_id.as_deref() {
-        Some(zid) => {
-            let zrows = tx.ask("SELECT name FROM zones WHERE id=$1::text", &[&zid])?;
-            zrows.get(0).map(|r| rowbase::text(r, 0)).transpose()?.flatten()
-        }
-        None => None,
-    };
     Ok(Some(Event { row: created, zone_name }))
 }
 
@@ -215,14 +203,17 @@ pub fn expire_stale(tx: &mut Tx<'_>, live: &mut Vec<Live>) -> Work<Vec<Event>> {
         &[&now],
     )?;
     if stale.is_empty() { return Ok(Vec::new()); }
+    let ids: Vec<_> = stale.iter().map(|event| event.row.id.clone()).collect();
+    let updated = tx.ask("WITH locked AS (SELECT id FROM world_events WHERE id=ANY($1::text[]) AND status='active'
+        ORDER BY id COLLATE \"C\" FOR UPDATE)
+        UPDATE world_events e SET status='expired' FROM locked WHERE e.id=locked.id RETURNING e.id", &[&ids])?;
+    let mut changed = BTreeSet::new();
+    for row in &updated { changed.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
+    // RETURNING has no order. Announce exactly the transitions in the original read order.
     let mut transitioned = Vec::new();
     let mut stale_boss_events = Vec::new();
     for mut event in stale {
-        let updated = tx.ask(
-            "UPDATE world_events SET status='expired' WHERE id=$1::text AND status='active' RETURNING id",
-            &[&event.row.id],
-        )?;
-        if updated.len() == 1 {
+        if changed.contains(&event.row.id) {
             event.row.status = "expired".to_string();
             if event.row.kind == "boss" {
                 stale_boss_events.push(event.row.id.clone());

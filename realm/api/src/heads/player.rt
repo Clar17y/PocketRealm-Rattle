@@ -6,28 +6,12 @@ const RARITIES: &[&str] = &[
     "none", "common", "uncommon", "rare", "epic", "legendary",
 ];
 
-pub fn get_player(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn get_attributes(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
 pub fn spend_attribute_points(call: &Call) -> Checked {
     let mut body = Fields::new(&call.body);
     let attribute = body.at("attribute").attribute(super::ATTRIBUTES);
     let points = body.at("points").given().map(|it| it.whole().positive().get()).unwrap_or(1.0);
     body.end()?;
     Ok(Input::Spend { attribute, points })
-}
-
-pub fn get_buffs(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
-pub fn get_equipment(_call: &Call) -> Checked {
-    Ok(Input::Empty)
 }
 
 pub fn change_settings(call: &Call) -> Checked {
@@ -66,10 +50,6 @@ pub fn change_settings(call: &Call) -> Checked {
         notify_pvp_attack, notify_pvp_scout, notify_boss_appeared, notify_boss_killed, notify_turn_bank_full,
         notify_expedition_started, notify_expedition_finished,
     })
-}
-
-pub fn get_skills(_call: &Call) -> Checked {
-    Ok(Input::Empty)
 }
 
 pub fn claim_starter_weapon(call: &Call) -> Checked {

@@ -26,6 +26,7 @@ from time import monotonic, sleep
 
 from artisan_restart import PIN, ledger
 from compare import ROOT, canonical, check, request
+from controlled import controlled
 import arrival_restart as named
 from boss_restart import clock, root
 from boss_saves import EXPLORED, LAST_LEG, MINUTE, TROPHIES, WALKS, threshold
@@ -752,16 +753,21 @@ def killed(app, source, report):
     trader.project()
     after, aim = t.files(), Aim(Random(1))
     form["rev"] = trader.rev - 1
-    while aim.missing():
+
+    def trial(binary, hand=None):
         with root(before) as t.save, clock(NOW):
-            with party.server(app, t.save, ("party",), t.names) as live:
+            with party.server((binary, app[1]), t.save, ("party",), t.names) as live:
                 client = live.login(trader.name, form["rev"])
-                with dying(live.proc, aim.delay()):
+                with hand.replacing(live.proc, 0) if hand else dying(live.proc, aim.delay()):
                     reply = attempt(client, form, path=TRADE)
             unfinished = list(t.save.parent.glob(".realm.save.tmp.*"))
-            done = t.path(0).read_bytes() == trader.encode()
+            raw = t.path(0).read_bytes()
+            done = raw == trader.encode()
+            require(done or raw == before[t.path(0).name], "old character or finished trade")
             require(done or not reply, "an answer is a promise")
             require(len(unfinished) <= (not done), "at most one new file beside the old one")
+            if hand:
+                require(unfinished and unfinished[0].read_bytes() == trader.encode(), "trade ready to replace the save")
             aim.saw("after" if done else "between" if unfinished else "before")
             # The same form pays now, unless it has paid already.
             with party.server(app, t.save, ("party",), t.names) as live:
@@ -769,6 +775,15 @@ def killed(app, source, report):
                 expect(client.request(TRADE, client.fields(**form)), *((409, "STALE_FORM") if done else (200,)))
             # This start has also removed the unfinished file.
             verify(t.save, after)
+
+    # Race real requests on both sides. A fast rename can evade every timer in the middle.
+    with controlled(app[0]) as (command, hand):
+        hand.clock(NOW)
+        while aim.missing():
+            if aim.seen["before"] and aim.seen["after"]:
+                trial(command, hand)
+            else:
+                trial(app[0])
     report["kills"] = aim.hits
     return after
 

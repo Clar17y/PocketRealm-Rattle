@@ -5,6 +5,7 @@ export default async function ({ db, users, call, now }) {
     name: 'Hill Watch', tag: 'HILL', leaderId: a.id, treasuryTurns: 200000, renown: 17,
     members: { create: [{ playerId: a.id, role: 'leader' }, { playerId: b.id }] },
   } })
+  // Synthetic attribute budget and one-HP enemies isolate room rewards.
   await db.player.updateMany({ where: { id: { in: [a.id, b.id] } }, data: {
     attributes: { vitality: 80, strength: 40, dexterity: 20, intelligence: 0, luck: 0, evasion: 20 },
   } })

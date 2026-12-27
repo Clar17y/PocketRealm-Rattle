@@ -4,6 +4,8 @@
 
 mod identity;
 mod links;
+pub use links::{Manual, needs_mail};
+mod outside;
 mod starter;
 mod views;
 mod profile;
@@ -35,6 +37,7 @@ fn failed(error: &Trouble, statement: &str) -> Stop {
 }
 
 pub struct Request {
+    mail: Option<onlinemail::Mailbox>,
     path: &'static str,
     input: Input,
     id: String,
@@ -49,7 +52,8 @@ pub struct Request {
 }
 
 pub fn handles(route: &Route) -> bool {
-    route.path.starts_with("/api/v1/auth/") || matches!(route.path, "/api/v1/game/bootstrap" | "/api/v1/premium/status")
+    outside::handles(route.path) || route.path.starts_with("/api/v1/auth/")
+        || matches!(route.path, "/api/v1/game/bootstrap" | "/api/v1/premium/status")
 }
 
 pub fn route(route: &Route, input: Input, claims: Option<Claims>, id: String, seed: u32, key: &[u8], now: u64, ttl: Lifetimes)
@@ -66,7 +70,7 @@ pub fn route(route: &Route, input: Input, claims: Option<Claims>, id: String, se
     let mut players = Vec::new();
     if let Some(actor) = actor { account = actor.account; players.push(actor.player); }
     if let Input::SwitchPlayer { player_id } = &input { players.push(player_id.clone()); }
-    Ok(Request { path: route.path, input, id, seed, key: key.to_vec(), ttl, account, players,
+    Ok(Request { mail: None, path: route.path, input, id, seed, key: key.to_vec(), ttl, account, players,
         previous: None, valid: false, replacement: None })
 }
 
@@ -188,11 +192,14 @@ impl Act for Request {
         match self.path {
             "/api/v1/auth/characters" | "/api/v1/auth/season-archives" | "/api/v1/premium/status" => Mode::One,
             "/api/v1/game/bootstrap" => Mode::View,
+            "/api/v1/notifications/subscribe" | "/api/v1/notifications/unsubscribe" => Mode::Write,
+            path if outside::handles(path) => Mode::One,
             _ => Mode::Write,
         }
     }
     fn seed(&self) -> u32 { self.seed }
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        if outside::handles(self.path) { return self.outside(tx); }
         match &self.input {
             Input::Register { username, email, .. } => return self.start(tx, username, Some(email), None),
             Input::Logout { refresh_token } => return self.logout(tx, refresh_token.as_deref()),

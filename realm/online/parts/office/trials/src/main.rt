@@ -18,6 +18,22 @@ fn main() {
     let Some(now) = env::args().nth(1).and_then(|v| v.parse::<u64>().ok()) else { panic!("trial time missing") };
     let clock: Arc<Clock> = Arc::new(move || now);
     let (board, workers) = start(&source, Settings { workers: 2, ..Settings::default() }, clock.clone());
+    if env::args().nth(2).as_deref() == Some("late") {
+        let since = std::time::Instant::now().checked_sub(Duration::from_millis(6100)).unwrap();
+        let (route, _) = api::routes::find(api::routes::Method::Post, "/api/v1/admin/seasons/late/merge").unwrap();
+        let claims = jwt::Claims { player: "49b2bb4e-beef-4000-8000-000000000097".to_string(), account: "account-97".to_string(),
+            username: "Admin".to_string(), role: "admin".to_string(), name: None, season: None };
+        let input = api::Input::Id { id: "late".to_string() };
+        let act = onlineoffice::route_since(route, &input, Some(&claims), "late", 0, since).ok().flatten().unwrap();
+        let (send, receive) = mpsc::channel();
+        board.put_since(since, act, move |result| { let _ = send.send(result); }).unwrap();
+        let done = receive.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        assert_eq!(done.status, 200);
+        assert!(done.body.contains("1 characters remaining"), "{}", done.body);
+        board.close();
+        workers.join();
+        return;
+    }
     if env::args().nth(2).as_deref() == Some("retry") {
         let (send, receive) = mpsc::channel();
         assert!(board.put(due_roulette(1), move |result| { let _ = send.send(result); }).is_ok());
@@ -38,10 +54,10 @@ fn main() {
     let timer = board.periodic(clock, move |board, tick| {
         if !first { return; }
         first = false;
-        let Some(flush) = flush_latency(tick) else { panic!("missing samples") };
-        assert!(flush_latency(tick).is_none());
+        let Some(flush) = flush_latency(tick, 4, 2, 12.5) else { panic!("missing samples") };
+        assert!(flush_latency(tick, 0, 0, 0.0).is_none());
         record_latency("POST", "/api/v1/combat/start", 200, 100);
-        let Some(second) = flush_latency(tick) else { panic!("missing second batch") };
+        let Some(second) = flush_latency(tick, 3, 3, 11.0) else { panic!("missing second batch") };
         for action in [due_roulette(1), due_roulette(2), flush, second] {
             let reply = send.clone();
             assert!(board.put(action, move |result| { let _ = reply.send(result); }).is_ok());

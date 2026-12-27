@@ -1,7 +1,7 @@
 export default async function ({ db, users, call, race, now, emit }) {
   const { a, b } = users
 
-  // Seed resolved roulette rounds so history & stats return non-empty data
+  // Synthetic history: three simultaneous settlements without bets.
   await db.rouletteRound.createMany({
     data: [
       { result: 17, startedAt: now, resolvedAt: now },

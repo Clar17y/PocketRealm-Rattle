@@ -2,6 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinefighters",
+    const_eval = True,
     deps = [
         "//escape:escape",
         "//realm/json:json",
@@ -10,6 +11,7 @@ rattle_library(
         "//realm/wardrobe:wardrobe",
         "//realm/styles:styles",
         "//realm/rotations:rotations",
+        "//realm/online/parts:onlineparts",
         "//realm/online/rows/common:rowbase",
         "//realm/online/shared/progress:onlineprogress",
         "//realm/online/rows:rows",

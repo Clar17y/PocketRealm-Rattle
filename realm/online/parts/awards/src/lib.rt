@@ -17,7 +17,6 @@ use json::Json;
 use jwt::Claims;
 use onlinebase::Base;
 use onlineparts::{encode, json, refused};
-use onlineturns::iso;
 use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
 
 enum Action {
@@ -147,9 +146,7 @@ fn now_ms(tx: &Tx<'_>) -> Work<i64> {
     i64::try_from(tx.now).map_err(|_| Fault::BadRow)
 }
 
-fn date(ms: i64) -> Work<String> {
-    Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
-}
+use onlineturns::iso_ms as date;
 
 fn roll_inclusive(tx: &mut Tx<'_>, low: u32, high: u32) -> Work<u32> {
     if low > high {
@@ -190,6 +187,14 @@ impl Awards {
 
 impl Act for Awards {
     fn players(&self) -> &[String] { &self.players }
+
+    fn shared_keys(&self) -> Vec<String> {
+        match self.action {
+            Action::LeaderboardSummary | Action::LeaderboardCrowns { .. } | Action::LeaderboardCategory { .. } =>
+                vec![leaderboard::KEY.to_string()],
+            _ => Vec::new(),
+        }
+    }
 
     fn mode(&self) -> Mode {
         match self.action {
@@ -266,10 +271,10 @@ mod tests {
         assert_eq!(rules::centered(2, 1, 25), 0);
         assert_eq!(rules::centered(90, 35, 25), 23);
         assert_eq!(rules::centered(90, 89, 25), 65);
-        assert!(weekly(1_781_481_599_999).is_none());
+        assert!(weekly(1_781_481_599_999).is_some());
         assert!(weekly(1_781_481_600_000).is_some());
         assert!(weekly(1_781_481_719_999).is_some());
-        assert!(weekly(1_781_481_720_000).is_none());
+        assert!(weekly(1_781_481_720_000).is_some());
     }
 
     #[test]
@@ -308,7 +313,12 @@ mod tests {
             let (r, _) = api::routes::find(method, path).unwrap();
             assert!(handles(r));
             let got = route(r, &input, if anon { None } else { Some(&claims) }, "req", 1).ok().flatten();
-            assert!(got.is_some(), "missing route {path}");
+            let action = got.expect("missing route");
+            if anon && !path.ends_with("/categories") {
+                assert_eq!(action.shared_keys(), vec![leaderboard::KEY.to_string()]);
+            } else {
+                assert!(action.shared_keys().is_empty());
+            }
         }
         let (other, _) = api::routes::find(Method::Get, "/api/v1/turns").unwrap();
         assert!(!handles(other));

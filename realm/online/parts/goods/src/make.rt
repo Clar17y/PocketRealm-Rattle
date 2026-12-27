@@ -5,12 +5,18 @@ use super::*;
 use rows::{Record, crafting_recipes::CraftingRecipe};
 use onlinesettle::Dues;
 use onlineprogress as progress;
+use std::collections::HashMap;
 
 struct Zone { id: String, name: String, limit: Option<i32> }
 
-pub(super) fn template(tx: &mut Tx<'_>, id: &str) -> Work<Option<ItemTemplate>> {
-    let sql = format!("{} WHERE id=$1::text", rows::item_templates::TABLE.select());
-    tx.ask(&sql, &[&id])?.get(0).map(ItemTemplate::read).transpose()
+pub(super) fn templates(tx: &mut Tx<'_>, ids: Vec<String>) -> Work<HashMap<String, ItemTemplate>> {
+    let sql = format!("{} WHERE id=ANY($1::text[])", rows::item_templates::TABLE.select());
+    let mut result = HashMap::new();
+    for row in &tx.ask(&sql, &[&ids])? {
+        let t = ItemTemplate::read(row)?;
+        result.insert(t.id.clone(), t);
+    }
+    Ok(result)
 }
 
 fn known(tx: &mut Tx<'_>, player: &str, r: &CraftingRecipe) -> Work<bool> {
@@ -41,7 +47,7 @@ impl Changes {
     pub(super) fn state(&self, tx: &mut Tx<'_>, player: &str) -> Work<Json> {
         let added = bag::items(tx, &self.added, None)?;
         let updated = bag::items(tx, &self.updated, None)?;
-        let used = bag::state(tx, player)?.used_slots;
+        let used = bag::used_slots(tx, player)?;
         let totals = bag::material_totals(tx, player)?;
         bag::inventory_updates(&self.removed, &added, &updated, used, Some(&totals))
     }
@@ -55,17 +61,7 @@ pub(super) fn extend(target: &mut Json, extra: Json) {
     if let (Json::Object(fields), Json::Object(other)) = (target, extra) { fields.extend(other); }
 }
 
-fn xp(g: &growth::Grant) -> Json {
-    object! {
-        "skillType": g.skill_type.as_str(), "xpGained": g.xp_gained, "xpAfterEfficiency": g.boosted_xp_after_efficiency,
-        "efficiency": g.efficiency, "leveledUp": g.skill_leveled_up, "newLevel": g.new_level, "atDailyCap": g.at_daily_cap,
-        "newTotalXp": g.new_total_xp as f64, "newDailyXpGained": f64::from(g.new_daily_xp_gained), "characterXpGain": g.character_xp_gain,
-        "characterXpAfter": g.character_xp_after as f64, "characterLevelBefore": f64::from(g.character_level_before),
-        "characterLevelAfter": g.character_level_after, "attributePointsAfter": f64::from(g.attribute_points_after),
-        "characterLeveledUp": g.character_leveled_up,
-    }
-}
-
+use onlinegrowth::grant_json as xp;
 
 pub(super) fn owned_gear(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Result<(Item, ItemTemplate), Refusal>> {
     let Some((item, t)) = load_item_with_template(tx, id)?.filter(|(i, _)| i.owner_id == player) else {
@@ -83,15 +79,39 @@ pub(super) fn owned_gear(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Result
     Ok(Ok((item, t)))
 }
 
-pub(super) fn recipe_for(tx: &mut Tx<'_>, id: &str) -> Work<Option<CraftingRecipe>> {
-    let sql = format!("{} WHERE result_template_id=$1::text LIMIT 1", rows::crafting_recipes::TABLE.select());
-    tx.ask(&sql, &[&id])?.get(0).map(CraftingRecipe::read).transpose()
+pub(super) struct Quote {
+    pub(super) id: String,
+    pub(super) materials: String,
+    pub(super) cost: u32,
 }
 
-pub(super) fn discounted(tx: &mut Tx<'_>, player: &str, r: &CraftingRecipe, price: u32) -> Work<u32> {
-    if !is_skill_type(&r.skill_type) || !known(tx, player, r)? { return Ok(price); }
-    let level = growth::skill_level(tx, player, &r.skill_type)?;
-    Ok(rarity::discounted(price, level.max(0) as u32, r.required_level.max(0) as u32))
+pub(super) fn quotes(tx: &mut Tx<'_>, player: &str, ids: Vec<String>, price: u32) -> Work<HashMap<String, Quote>> {
+    let mut result = HashMap::new();
+    if ids.is_empty() { return Ok(result); }
+    let rows = tx.ask(
+        "SELECT DISTINCT ON (r.result_template_id) r.result_template_id,r.id,r.materials::text,r.skill_type,r.required_level,
+                NOT r.is_advanced OR k.recipe_id IS NOT NULL,COALESCE(s.level,1)
+         FROM crafting_recipes r
+         LEFT JOIN player_recipes k ON k.player_id=$1::text AND k.recipe_id=r.id
+         LEFT JOIN player_skills s ON s.player_id=$1::text AND s.skill_type=r.skill_type
+         WHERE r.result_template_id=ANY($2::text[]) ORDER BY r.result_template_id,r.ctid",
+        &[&player, &ids],
+    )?;
+    for row in &rows {
+        let template = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let skill = rowbase::text(row, 3)?.ok_or(Fault::BadRow)?;
+        let cost = if is_skill_type(&skill) && rowbase::flag(row, 5)?.ok_or(Fault::BadRow)? {
+            let need = rowbase::int(row, 4)?.ok_or(Fault::BadRow)?;
+            let level = rowbase::int(row, 6)?.ok_or(Fault::BadRow)?;
+            rarity::discounted(price, level.max(0) as u32, need.max(0) as u32)
+        } else { price };
+        result.insert(template, Quote {
+            id: rowbase::text(row, 1)?.ok_or(Fault::BadRow)?,
+            materials: rowbase::text(row, 2)?.ok_or(Fault::BadRow)?,
+            cost,
+        });
+    }
+    Ok(result)
 }
 
 impl Goods {
@@ -135,7 +155,7 @@ impl Goods {
 
     pub(super) fn grant(&self, tx: &mut Tx<'_>, id: &str, rarity: &str, qty: u32) -> Work<Done> {
         let p = &self.player;
-        let t = template(tx, id)?.ok_or(Fault::BadRow)?;
+        let t = templates(tx, vec![id.to_string()])?.remove(id).ok_or(Fault::BadRow)?;
         let mut changes = Changes::default();
         let mut audit = object! { "templateId": id, "templateName": t.name.as_str(), "rarity": rarity, "quantity": qty };
         let mut answer = object! { "success": true };
@@ -197,12 +217,20 @@ impl Goods {
                 required.push((id.clone(), n));
             }
         }
-        for (id, amount) in &required {
-            if vex::total_owned_by_template(tx, p, id)? < i64::from(*amount) {
+        if !required.is_empty() {
+            let ids: Vec<String> = required.iter().map(|(id, _)| id.clone()).collect();
+            let amounts: Vec<String> = required.iter().map(|(_, n)| n.to_string()).collect();
+            let missing = tx.ask(
+                "SELECT 1 FROM unnest($2::text[], $3::text[]) AS need(id,qty)
+                 LEFT JOIN items i ON i.owner_id=$1::text AND i.template_id=need.id
+                 GROUP BY need.id,need.qty HAVING COALESCE(SUM(i.quantity),0)<need.qty::bigint LIMIT 1",
+                &[p, &ids, &amounts],
+            )?;
+            if !missing.is_empty() {
                 return Ok(self.error(400, "INSUFFICIENT_ITEMS", "Insufficient materials"));
             }
         }
-        let t = template(tx, &r.result_template_id)?.ok_or(Fault::BadRow)?;
+        let t = templates(tx, vec![r.result_template_id.clone()])?.remove(&r.result_template_id).ok_or(Fault::BadRow)?;
         let slots = if t.stackable {
             let existing = tx.ask("SELECT 1 FROM items WHERE owner_id=$1::text AND template_id=$2::text AND NOT in_stash LIMIT 1",
                 &[&p, &t.id])?;
@@ -310,9 +338,10 @@ impl Goods {
         extend(&mut state, bag::updates(tx, p, &[bag::Field::Skills, bag::Field::CharacterProgression])?);
         let mut answer = object! {
             "logId": log.id, "turns": turns(&spent), "crafted": crafted, "craftedItemDetails": details,
-            "xp": xp, "tax": tax::info(&spent.tax)?, "stateUpdates": state,
+            "xp": xp, "tax": tax::info(&spent.tax)?,
         };
         if !quests.is_empty() { append(&mut answer, "questProgress", Json::List(quests)); }
+        append(&mut answer, "stateUpdates", state);
         if scroll > 0.0 {
             append(&mut answer, "activeEvents", Json::List(vec![object! {
                 "title": "Crafting Crit Scroll", "effectType": "crafting_crit_up", "effectValue": scroll, "isGlobal": false,

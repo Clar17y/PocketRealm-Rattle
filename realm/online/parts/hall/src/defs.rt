@@ -10,9 +10,9 @@ use rows::guilds::Guild;
 pub const TWO_HOURS_MS: i64 = 7_200_000;
 pub const WEEK_MS: i64 = 7 * 86_400_000;
 pub const PAGE_SIZE: i64 = 50;
-pub const CREATION_COST: u32 = 50_000;
+pub const CREATION_COST: u32 = guilds::PRICE as u32;
 pub const JOIN_XP: u32 = 50;
-pub const RESPEC_COST: i32 = 500_000;
+pub const RESPEC_COST: i32 = guildworks::RESPEC as i32;
 pub const PER_PROJECT_TURN_CAP: i32 = 50_000;
 pub const PER_PROJECT_MATERIAL_CAP: i32 = 200;
 
@@ -87,30 +87,7 @@ pub fn find_upgrade(key: &str) -> Option<&'static UpgradeDef> {
     UPGRADES.iter().find(|d| d.key == key)
 }
 
-pub const CONTRACT_KEYS: [&str; 8] = [
-    "kill_count",
-    "kill_family",
-    "boss_rounds",
-    "craft_items",
-    "craft_rare",
-    "gather_actions",
-    "exploration_turns",
-    "pvp_wins",
-];
-
-pub fn contract_name(key: &str) -> &str {
-    match key {
-        "kill_count" => "Mob Slayer",
-        "kill_family" => "Family Hunter",
-        "boss_rounds" => "Boss Challenger",
-        "craft_items" => "Master Crafter",
-        "craft_rare" => "Rare Artisan",
-        "gather_actions" => "Resource Gatherer",
-        "exploration_turns" => "Pathfinder",
-        "pvp_wins" => "Arena Champion",
-        _ => key,
-    }
-}
+pub use onlinetax::CONTRACT_KEYS;
 
 pub struct ProjectDef {
     pub index: u32,
@@ -321,9 +298,7 @@ pub fn find_spec(path: &str) -> Option<&'static SpecDef> {
     SPECIALIZATIONS.iter().find(|s| s.path == path)
 }
 
-pub fn date(ms: i64) -> Work<String> {
-    Ok(onlineturns::iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
-}
+pub use onlineturns::iso_ms as date;
 
 pub fn guild_json(guild: &Guild, member_count: i64, leader_username: Option<&str>) -> Work<Json> {
     let level_u32 = u32::try_from(guild.level.max(0)).map_err(|_| Fault::BadRow)?;
@@ -376,7 +351,7 @@ pub fn contract_json(row: &GuildContract) -> Work<Json> {
     Ok(object! {
         "id": row.id.as_str(),
         "contractKey": row.contract_key.as_str(),
-        "name": contract_name(&row.contract_key),
+        "name": onlinesettle::contract_title(&row.contract_key).unwrap_or(&row.contract_key),
         "targetValue": f64::from(row.target_value),
         "currentValue": f64::from(row.current_value),
         "status": row.status.as_str(),

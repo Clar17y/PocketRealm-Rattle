@@ -2,10 +2,6 @@ use super::Checked;
 use crate::{Call, Input};
 use crate::check::Fields;
 
-pub fn get_exchanges(_call: &Call) -> Checked {
-    Ok(Input::Empty)
-}
-
 pub fn post_exchanges_exchange_key_purchase(call: &Call) -> Checked {
     let mut address = Fields::new(&call.address);
     let exchange_key = address.at("exchangeKey").text().least(1).get();
