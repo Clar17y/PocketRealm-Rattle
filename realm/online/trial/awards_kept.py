@@ -20,7 +20,7 @@ TOP, LOW, ADMIN = player(10), player(500), player(97)
 
 
 class Count(Proxy):
-    """Counts questions and calculations. Without kept statements each one sends its text."""
+    """Counts calculations and every SELECT of both sides. Without kept statements each question sends its text."""
     questions = boards = 0
 
     def write(self, stream, data):

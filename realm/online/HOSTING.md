@@ -90,7 +90,7 @@ npm ci && npm run db:generate && npm run db:migrate:deploy
 npm run build -w packages/shared && npm run db:seed
 ```
 
-Then run this in the database `realm` as `realm_owner`, and the three grants again after new migrations:
+Then run this in the database `realm` as `realm_owner`, and once more after new migrations:
 
 ```sql
 GRANT CREATE ON DATABASE realm TO realm_game;
@@ -220,12 +220,14 @@ the program unprivileged from `realm/online/hosting`.
 3. Start the server. Publish no port. A proxy in the same Docker network reaches it as `http://realm:4000`.
 
    ```sh
-   docker network create realm
+   docker network inspect realm > /dev/null 2>&1 || docker network create realm
    docker run -d --name realm --network realm --restart unless-stopped --stop-timeout 30 --env-file /etc/realm.env realm-online
    ```
 
    On Render run the image as one Web Service. Render can't build it from Git, which doesn't have the program, so push the
-   image to a private registry. Monitor `/health/live`. Wait for `/health/ready` to return 200 before routing traffic.
+   image to a private registry.
+
+   Monitor `/health/live`. Wait for `/health/ready` to return 200 before routing traffic.
 4. Set **`NEXT_PUBLIC_API_URL=https://api.example.org` before building** the original website for HTTP
    and sockets. Use the website origin for `CORS_ORIGINS`. Rebuild after URL changes.
    On Vercel use `apps/web` with monorepo access. Start the build manually because the pinned
@@ -281,7 +283,8 @@ events or abandon affected expeditions, correct the reported rows and rerun the 
 ### Back up and restore
 
 `realm_owner` can save the game tables and `rattle` together, also while the server runs. `pg_dump` must not be older
-than PostgreSQL. For a private CA write the path of `ca.pem` in place of `system`.
+than PostgreSQL. For a private CA write the path of `ca.pem` in place of `system`. Other users of the machine can see an
+address with a password while a command runs. On a shared machine leave the password out and put it into `~/.pgpass`.
 
 ```sh
 pg_dump -Fc -f realm.dump 'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
@@ -293,7 +296,8 @@ pg_dump -Fc -f realm.dump 'postgresql://realm_owner:OWNER_PASS@db.example.org/re
 CREATE DATABASE realm_copy OWNER realm_owner;
 ```
 
-Restore the backup into it and run the check there. It only reads. Both commands have to end with exit 0.
+Restore the backup into it and run the check there. It only reads. Both commands have to end with exit 0. For a private CA
+the second one needs `-v` from above and `&sslrootcert=/run/ca.pem` at the end of the address.
 
 ```sh
 pg_restore --exit-on-error -d 'postgresql://realm_owner:OWNER_PASS@db.example.org/realm_copy?sslmode=verify-full&sslrootcert=system' realm.dump

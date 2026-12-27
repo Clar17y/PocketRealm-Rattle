@@ -298,6 +298,18 @@ def waits(who_waits: int = 1) -> None:
     raise AssertionError("nobody waits")
 
 
+@contextmanager
+def held(rows_of):
+    """Somebody else keeps these rows during the block."""
+    holder = Session()
+    try:
+        holder.ask(f"BEGIN; SELECT 1 FROM {rows_of} FOR NO KEY UPDATE;")
+        yield
+    finally:
+        holder.ask("ROLLBACK;")
+        holder.close()
+
+
 # The original's rule, written again from its TypeScript.
 def snapshot(stored, progress, elapsed_ms, rate, cap):
     if stored >= cap:

@@ -20,6 +20,8 @@ pub struct Config {
     pub trial: bool,
 }
 
+pub const FEWEST_CONNECTIONS: usize = 8;
+
 const KEYS: &[&str] = &[
     "RESEND_API_KEY", "EMAIL_FROM", "APP_URL", "RESEND_URL", "SSL_CERT_FILE",
     "HOST", "PORT", "NODE_ENV", "TRUST_PROXY", "CORS_ORIGINS", "CORS_ORIGIN", "DATABASE_URL", "ALLOW_INSECURE_DATABASE",
@@ -166,7 +168,7 @@ pub fn load(only: Option<&str>) -> Result<Config, String> {
         host, port, address, secret, trial,
         workers: number("WORKERS", "8", 1, 256)?,
         hashes: number("PASSWORD_THREADS", "2", 1, 64)?,
-        connections: number("CONNECTIONS", "4096", 8, 1_000_000)?,
+        connections: number("CONNECTIONS", "4096", FEWEST_CONNECTIONS, 1_000_000)?,
         each: number("PER_ADDRESS", "256", 1, usize::MAX)?,
         places: number("PLACES", "2048", 1, usize::MAX)?,
         kept: number("KEPT_STATEMENTS", "512", 0, usize::MAX)?,

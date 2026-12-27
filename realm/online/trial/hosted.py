@@ -38,7 +38,7 @@ def port():
         return reserve.getsockname()[1]
 
 
-def refused(key, **changes):
+def refused(expected, **changes):
     env = {"DATABASE_URL": PLAIN, "JWT_SECRET": SECRET, **HOSTED, **changes}
     env = {name: value for name, value in env.items() if value is not None}
     with subprocess.Popen([PROGRAM], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
@@ -47,8 +47,8 @@ def refused(key, **changes):
         except subprocess.TimeoutExpired:
             child.kill()
             child.communicate()
-            raise AssertionError(f"accepted {key}") from None
-    assert child.returncode == 2 and key in err and not out, (key, child.returncode)
+            raise AssertionError(f"accepted instead of {expected}") from None
+    assert child.returncode == 2 and expected in err and not out, (expected, child.returncode)
     for value in (DB.password, SECRET, "private-marker"):
         assert value not in err
     return err
@@ -94,9 +94,11 @@ def settings():
 def unreachable():
     """The first failure tells the host where to look."""
     def without(text, **parts):
-        said = refused("Cannot connect to DATABASE_URL for the schema check. " + text, DATABASE_URL=urlunsplit(DB._replace(**parts)))
-        checked = command("check", DATABASE_URL=urlunsplit(DB._replace(**parts)), ALLOW_INSECURE_DATABASE="1")
-        assert checked.returncode == 2 and text in checked.stderr, (said, checked.stderr)
+        url = urlunsplit(DB._replace(**parts))
+        refused("Cannot connect to DATABASE_URL for the schema check. " + text, DATABASE_URL=url)
+        checked = command("check", DATABASE_URL=url, ALLOW_INSECURE_DATABASE="1")
+        assert checked.returncode == 2 and text in checked.stderr and not checked.stdout, checked
+        assert not any(value in checked.stderr for value in (DB.password, "private-marker")), checked
 
     place = f"{DB.hostname}:{DB.port}"
     without("Nobody answers at its host and port.", netloc=f"{DB.username}:{DB.password}@{DB.hostname}:{port()}")
