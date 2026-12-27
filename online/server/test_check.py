@@ -32,10 +32,17 @@ def trial_log():
         elif script == "statements.py":
             log.extend(f"| {name} | 300 | 294 | 595 |" for name in cases[script])
         elif script == "awards_scale.py":
+            size, mode = cmd.split()[2:]
             if cmd.endswith(" end"):
                 log.extend(["end 0 remaining 3 seconds 0.2", "end 1 remaining 0 seconds 1.2"])
             else:
-                log.extend(["weekly job 123 1.2 s", "weekly job 456 3.4 s", "public-summary 64.2 ms"])
+                log.extend([size + " characters", "public-summary 64.2 ms"])
+                if size == "1000":
+                    log.extend(["public-summary 61.4 ms", "8 ranking reads, one worker waiting, ordinary action alone / busy ms 1.4 2.3"])
+                if mode == "weekly":
+                    log.extend(["weekly job 123 1.2 s", "weekly job 456 3.4 s"])
+        elif cmd == "office.py ./online integration":
+            log.append("startup objects [['t', 't', 't']] delayed merge 200 {} seconds 6.5")
         elif cmd == "office.py ./online":
             log.extend(["large portion 30 remaining 970 seconds 0.2", "large portion 970 remaining 0 seconds 1.2"])
         elif script == "storm.py":
@@ -191,15 +198,19 @@ class Records(unittest.TestCase):
                 record.proof(events, root)
 
     def test_rules_require_distinct_complete_comparisons(self):
-        summary = json.dumps(dict(different=0, routes=246, generated=5, rules=5, compared=6))
-        lines = [summary, "10 native comparisons passed", "2 letters equal to emailService.ts"]
+        summary = dict(different=0, routes=246, generated=5, rules=7, compared=6, requests=16,
+                       needsState=2, unreadable=1, codes={"FORBIDDEN": 6})
+        lines = ["10 native comparisons passed", "2 letters equal to emailService.ts"]
         rules = record.rule_records()
         rows = list(rules.values())
 
-        def run(results):
-            return record.comparison("\n".join([*lines, *map(json.dumps, results)]))
+        def run(results, **changes):
+            return record.comparison("\n".join([json.dumps(dict(summary, **changes)), *lines, *map(json.dumps, results)]))
 
         self.assertEqual(run(rows)["friends"], rules["friends"]["rows"])
+        for changes in (dict(requests=15), dict(rules=5), dict(codes={"FORBIDDEN": 5}), dict(different=1)):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "comparison"):
+                run(rows, **changes)
         for other in (dict(rows[0], compared=False), dict(rows[0], output_sha256="0"*64), rows[1]):
             with self.assertRaisesRegex(ValueError, "comparison"):
                 run([other, *rows[1:]])
@@ -207,7 +218,9 @@ class Records(unittest.TestCase):
     def test_partial_trial_output(self):
         good = trial_log()
         for line in ("ok lost (1.0 s)", "trial periodic", "| boss 40 | 300 | 294 | 595 |",
-                     "audit 1 kills 3 waves 22 requests 0 faults", "lost COMMIT probes 2", "PASS check.py ./online"):
+                     "audit 1 kills 3 waves 22 requests 0 faults", "lost COMMIT probes 2", "PASS check.py ./online",
+                     "public-summary 61.4 ms", "weekly job 123 1.2 s", "end 1 remaining 0 seconds 1.2",
+                     "end 0 remaining 3 seconds 0.2", "delayed merge 200"):
             with self.subTest(line=line), self.assertRaises(ValueError):
                 record.trial_results(good.replace(line, "", 1))
         with self.assertRaisesRegex(ValueError, "storm audit"):
@@ -222,7 +235,8 @@ class Records(unittest.TestCase):
             entry["fields"] += len(group["fields"])
         fake = {"sources": self.base["client"], "prove": dict(tests=record.test_labels(), axioms=[],
                 programs={"online": "a"*64, "standstill": "b"*64}), "trials": record.trial_results(trial_log()),
-                "compare": dict(api=3, generated=6, live=5, letters=4, routes=self.base["routes"],
+                "compare": dict(api=3, generated=6, live=5, letters=4, routes=self.base["routes"], state=2, unreadable=1,
+                                routed=sum(s["requests"] for s in self.base["suites"].values()) - 6,
                                 **{name: row["rows"] for name, row in record.rule_records().items()}),
                 "replay": replay, "faults": self.base["plan"]}
         entries = {k: dict(input="test", log="0"*64, result=v, checksum=record.checksum(v)) for k, v in fake.items()}
@@ -237,6 +251,12 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "altered compare"):
             check.validate(entries, self.base, "test")
         fake["compare"]["api"] -= 1
+        fake["compare"]["routed"] -= 1
+        entries["compare"]["checksum"] = record.checksum(fake["compare"])
+        with self.assertRaisesRegex(ValueError, "incomplete comparison"):
+            check.validate(entries, self.base, "test")
+        fake["compare"]["routed"] += 1
+        entries["compare"]["checksum"] = record.checksum(fake["compare"])
         merge = fake["trials"]["merge"]
         first = merge.pop(0)
         entries["trials"]["checksum"] = record.checksum(fake["trials"])

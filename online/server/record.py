@@ -105,10 +105,13 @@ def rule_records():
 def comparison(text):
     api, *rules = [named.decode(line) for line in text.splitlines() if line.startswith("{")]
     expected_rules = rule_records()
-    if (api["different"] or api["rules"] != api["generated"] or any(r["compared"] is not True for r in rules)
+    if (api["different"] != 0 or api["compared"] != sum(api["codes"].values())
+            or api["requests"] != api["compared"] + api["rules"] + api["needsState"] + api["unreadable"]
+            or any(r["compared"] is not True for r in rules)
             or encode(rules) != encode(list(expected_rules.values()))):
         raise ValueError("comparison did not match")
     return {"api": api["compared"], "routes": api["routes"], "generated": api["generated"],
+            "routed": api["rules"], "state": api["needsState"], "unreadable": api["unreadable"],
             "live": int(one(r"^(\d+) native comparisons passed$", text)),
             "letters": int(one(r"^(\d+) letters equal to emailService.ts$", text)),
             **{name: result["rows"] for name, result in zip(expected_rules, rules)}}
@@ -126,13 +129,40 @@ def storm_result(text):
                 kills=int(kills), abandoned=int(lost), probes=probes, audits=len(audits))
 
 
+def scale_result(cmd, text):
+    _, _, size, mode = cmd.split()
+    n = int(size)
+    if mode == "end":
+        portions = re.findall(r"^end (\d+) remaining (\d+) seconds ([\d.]+)$", text, re.M)
+        if len(portions) < 2 or portions[-1][1] != "0":
+            raise ValueError("missing season-end restart")
+        before = 25
+        for index, (part, left, _) in enumerate(portions):
+            if int(part) != index or int(left) >= before:
+                raise ValueError("missing or stalled season-end portion")
+            before = int(left)
+        return dict(characters=n, mode=mode, remaining=[int(left) for _, left, _ in portions],
+                    seconds=[float(t) for _, _, t in portions])
+    if int(one(r"^(\d+) characters$", text)) != n:
+        raise ValueError("wrong ranking population")
+    summaries = re.findall(r"^public-summary ([\d.]+) ms$", text, re.M)
+    jobs = re.findall(r"^weekly job \d+ ([\d.]+) s$", text, re.M)
+    if len(summaries) != (2 if n == 1000 else 1) or len(jobs) != (2 if mode == "weekly" else 0):
+        raise ValueError("missing or repeated ranking measurement")
+    result = dict(characters=n, mode=mode, summary_ms=list(map(float, summaries)), weekly_seconds=list(map(float, jobs)))
+    if n == 1000:
+        alone, busy = one(r"^8 ranking reads, one worker waiting, ordinary action alone / busy ms ([\d.]+) ([\d.]+)$", text)
+        result.update(alone_ms=float(alone), busy_ms=float(busy))
+    return result
+
+
 def trial_results(text):
     runs = trials()
     markers = list(re.finditer(r"^(BEGIN|PASS) (.*)$", text, re.M))
     if [m.groups() for m in markers] != [(kind, cmd) for cmd in runs for kind in ("BEGIN", "PASS")]:
         raise ValueError("incomplete trials")
     cases = {}
-    result = dict(runs=runs, cases=cases, storm=[], load=[], summary_ms=[], end_seconds=[], weekly_seconds=[], merge=[])
+    result = dict(runs=runs, cases=cases, storm=[], load=[], scale=[], merge=[])
     for begin, end in zip(markers[::2], markers[1::2]):
         cmd = begin[2]
         script = cmd.split()[0]
@@ -150,17 +180,10 @@ def trial_results(text):
         elif script == "storm.py":
             result["storm"].append(storm_result(part))
         elif script == "awards_scale.py":
-            if cmd.endswith(" end"):
-                ends = re.findall(r"^end \d+ remaining (\d+) seconds ([\d.]+)$", part, re.M)
-                if len(ends) < 2 or ends[-1][0] != "0":
-                    raise ValueError("missing season-end restart")
-                result["end_seconds"] = [float(seconds) for _, seconds in ends]
-            else:
-                jobs = re.findall(r"^weekly job \d+ ([\d.]+) s$", part, re.M)
-                if len(jobs) != 2:
-                    raise ValueError("missing weekly measurement")
-                result["weekly_seconds"].extend(map(float, jobs))
-                result["summary_ms"].append(float(one(r"^public-summary ([\d.]+) ms$", part)))
+            result["scale"].append(scale_result(cmd, part))
+        elif cmd == "office.py ./online integration":
+            result["delayed_merge_seconds"] = float(one(
+                r"^startup objects \[\['t', 't', 't'\]\] delayed merge 200 .* seconds ([\d.]+)$", part))
         elif cmd == "office.py ./online":
             portions = re.findall(r"^large portion (\d+) remaining (\d+) seconds ([\d.]+)$", part, re.M)
             result["merge"] = [dict(merged=int(n), left=int(left), seconds=float(t)) for n, left, t in portions]
@@ -249,8 +272,7 @@ def baseline():
         raise ValueError("check the historical storm table")
     folder = REALM / "online/trial"
     scores = (folder / "awards_scale.py").read_text(encoding="utf8")
-    world = one(r"^    n = int\(sys.argv\[2\]\) if len\(sys.argv\) > 2 else (\d+)$", scores) if "def end_season(" in scores else one(
-        r'assert sql\("SELECT count\(\*\) FROM players"\) == \[\["(\d+)"\]\]', scores)
+    world = one(r"^    n = int\(sys.argv\[2\]\) if len\(sys.argv\) > 2 else (\d+)$", scores)
     season = one(r"'large','Large'.*?FROM generate_series\(1,(\d+)\)", (folder / "office.py").read_text(encoding="utf8"))
     capacity = one(r"The (\d+)-player capacity", (REALM / "online/parts/rounds/CONTRACT.md").read_text(encoding="utf8"))
     sample = read(RESULTS / "storm-sample.json")

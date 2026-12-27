@@ -25,7 +25,9 @@ def validate(records, base, current):
     require(set(proof["programs"]) == {"online", "standstill"} and
             all(re.fullmatch("[0-9a-f]{64}", h) for h in proof["programs"].values()), "missing program digest")
     compared = data["compare"]
-    require(set(compared) == {"api", "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
+    outcomes = ("api", "routed", "state", "unreadable")
+    require(set(compared) == {*outcomes, "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
+            and sum(compared[k] for k in outcomes) == sum(row["requests"] for row in base["suites"].values())
             and compared["routes"] == base["routes"] and all(type(n) is int and n > 0 for n in compared.values()),
             "incomplete comparison")
     require(all(compared[name] == result["rows"] for name, result in record.rule_records().items()),
@@ -36,16 +38,21 @@ def validate(records, base, current):
             and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5
                     for r in trial["storm"]), "incomplete storm")
     check_load(trial["load"])
-    scales = sum(cmd.startswith("awards_scale.py ") and not cmd.endswith(" end") for cmd in trial["runs"])
-    require(len(trial["weekly_seconds"]) == 2 * scales and len(trial["summary_ms"]) == scales
-            and set(trial["statements"]) == set(trial["cases"]["statements.py"]), "missing scale trials")
+    scales = [(int(size), mode) for cmd in trial["runs"] if cmd.startswith("awards_scale.py ")
+              for size, mode in [cmd.split()[2:]]]
+    require([(row["characters"], row["mode"]) for row in trial["scale"]] == scales
+            and scales[-2:] == [(base["world"], "weekly"), (base["world"], "end")]
+            and len(trial["scale"][-2]["weekly_seconds"]) == 2, "missing scale trials")
+    end = trial["scale"][-1]
+    require(len(end["seconds"]) == len(end["remaining"]) > 1 and end["remaining"][-1] == 0,
+            "missing season-end restart")
+    require(set(trial["statements"]) == set(trial["cases"]["statements.py"]), "missing statement count")
+    require(trial["delayed_merge_seconds"] >= 6, "missing admission delay")
     left = base["season"]
     for portion in trial["merge"]:
         left -= portion["merged"]
         require(portion["merged"] > 0 and left == portion["left"], "inconsistent season merge")
     require(len(trial["merge"]) > 1 and left == 0, "missing season merge portion")
-    if any(cmd.endswith(" end") for cmd in trial["runs"]):
-        require(len(trial["end_seconds"]) > 1, "missing season-end restart")
     totals = totals_for(base)
     if swapped := data["replay"].get("versions", {}).get("reversed_items"):
         totals["versions"]["reversed_items"] = [step for step in base["item_pairs"] if step in swapped]
@@ -109,13 +116,16 @@ def render(base, records):
                       EQUAL=values["STEPS"] - values["CHANGED"],
                       STORM=", ".join(f"{s['players']} players made {s['requests']} requests (slowest {s['maximum']} s)"
                                      for s in trial["storm"]),
-                      WEEKLY=max(trial["weekly_seconds"][-2:]), MERGE=max(p["seconds"] for p in trial["merge"]),
+                      WEEKLY=max(trial["scale"][-2]["weekly_seconds"]), MERGE=max(p["seconds"] for p in trial["merge"]),
+                      END=len(trial["scale"][-1]["seconds"]),
+                      PAGES=", ".join(f"{row['summary_ms'][0]:,} ms at {row['characters']:,}"
+                                      for row in trial["scale"] if row["mode"] == "pages"),
                       PORTIONS=len(trial["merge"]), CHECKS=len(trial["cases"]["check.py"]),
                       STATEMENTS=len(trial["statements"]), PROBES=sum(s["probes"] for s in trial["storm"]),
                       CONTROLS=", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),
                       READS=trial["load"][0]["requests"], LIMITED=trial["load"][0]["statuses"].get("429", 0),
                       WRITES=trial["load"][1]["requests"], WRITE_P95=trial["load"][1]["p95"])
-        for key in ("api", "live", "letters", "mail", "pvp", "friends"):
+        for key in ("api", "generated", "routed", "state", "unreadable", "live", "letters", "mail", "pvp", "friends"):
             values[key.upper()] = data["compare"][key]
     else:
         values["STATUS"] = "Draft. The table lists earlier observations. Release measurements are pending."
