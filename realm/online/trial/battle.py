@@ -189,7 +189,7 @@ def wilds(s):
 
 
 def refusals(s):
-    """A site counts before wrong fields. A lock on a site that is gone falls with the refusal."""
+    """A site counts before wrong fields. The lock on a site in another zone falls with the refusal."""
     who, path = site(530)
     def expect(code):
         for place in ("combat/start", "training/fight"):

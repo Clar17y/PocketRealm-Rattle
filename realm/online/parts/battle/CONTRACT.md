@@ -6,8 +6,8 @@ Live messages leave with the action. What an action owes to the guild is settled
 A refusal and a lost fight owe nothing. A cleared room counts its victims for the contracts without a point for the guild.
 
 Wrong fields of a fight or a practice fight count after the activity: inside a site or an expedition the player hears
-about that, and a lock on a site that is gone is cleared. The list of sites is a plain read. It becomes a write only
-when a monster has left meanwhile.
+about that, and the lock on a site that is gone or lies in another zone is cleared. The list of sites is a plain read.
+It becomes a write only when a monster has left meanwhile.
 
 ## Fights
 
