@@ -142,16 +142,14 @@ fn totals(f: &Fight, style: &str, cost: bool) -> Json {
 }
 
 // The original database driver serializes fractional JSON at 16 significant digits.
-// Keep the exact live value on disk when only the last bit differs (server decision 13).
-// History clients see the driver's precision. The live result is never modified.
-pub fn history_numbers(value: &mut Json, storing: bool) -> Work<()> {
+// Round the storage copy only. The immediate response keeps full precision.
+fn history_numbers(value: &mut Json) -> Work<()> {
     match value {
         Json::Number(n) if n.fract() != 0.0 => {
-            let rounded: f64 = format!("{n:.15e}").parse().map_err(|_| Fault::BadRow)?;
-            if !storing || n.to_bits().abs_diff(rounded.to_bits()) > 1 { *n = rounded; }
+            *n = format!("{n:.15e}").parse().map_err(|_| Fault::BadRow)?;
         }
-        Json::List(items) => for item in items { history_numbers(item, storing)?; },
-        Json::Object(fields) => for (_, item) in fields { history_numbers(item, storing)?; },
+        Json::List(items) => for item in items { history_numbers(item)?; },
+        Json::Object(fields) => for (_, item) in fields { history_numbers(item)?; },
         _ => {}
     }
     Ok(())
@@ -159,7 +157,7 @@ pub fn history_numbers(value: &mut Json, storing: bool) -> Work<()> {
 
 pub fn stored(combat: &Json) -> Work<String> {
     let mut copy = combat.clone();
-    history_numbers(&mut copy, true)?;
+    history_numbers(&mut copy)?;
     Ok(onlineparts::encode(&copy))
 }
 

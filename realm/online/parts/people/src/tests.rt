@@ -72,21 +72,20 @@ fn spar_uses_a_write_transaction() {
 }
 
 #[test]
-fn live_chat_entry_handles_only_chat_events() {
+fn only_sends_create_board_writes() {
     let claims = sample_claims("admin");
-    assert!(chat("s1".to_string(), claims.clone(), "chat:send".to_string(), object! {}, 0, false).is_some());
-    assert!(chat("s1".to_string(), claims.clone(), "chat:pin".to_string(), object! {}, 0, false).is_some());
-    assert!(chat("s1".to_string(), claims.clone(), "chat:unpin".to_string(), object! {}, 0, false).is_some());
-    assert!(chat("s1".to_string(), claims, "chat:unknown".to_string(), object! {}, 0, false).is_none());
+    let action = |event: &str| chat("s1".into(), claims.clone(), event.into(), object! {}, 0);
+    assert_eq!(action("chat:send").unwrap().mode(), Mode::Write);
+    for event in ["chat:pin", "chat:unpin", "chat:unknown"] {
+        assert!(action(event).is_none());
+    }
 }
 
 #[test]
 fn arena_numbers_keep_live_precision_and_match_the_history_driver() {
     let combat = object! { "log": vec![object! { "hitRollValue": 0.15031233290210366, "staminaAfter": 110.39999999999998 }] };
-    let mut saved = json::read(journal::stored(&combat).unwrap().as_bytes()).unwrap();
+    let saved = json::read(journal::stored(&combat).unwrap().as_bytes()).unwrap();
     assert!(combat == object! { "log": vec![object! { "hitRollValue": 0.15031233290210366, "staminaAfter": 110.39999999999998 }] });
-    assert!(saved == object! { "log": vec![object! { "hitRollValue": 0.15031233290210366, "staminaAfter": 110.4 }] });
-    journal::history_numbers(&mut saved, false).unwrap();
     assert!(saved == object! { "log": vec![object! { "hitRollValue": 0.1503123329021037, "staminaAfter": 110.4 }] });
 }
 

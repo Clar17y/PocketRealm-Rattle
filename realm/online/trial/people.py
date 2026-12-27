@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import json
-import math
 import subprocess
 import sys
 import time
@@ -466,14 +465,9 @@ def arena(program: str) -> None:
         combat = results[0][1]["combat"]
         stored = sql(f"SELECT combat_log::text FROM pvp_matches WHERE id='{first}';")[0][0]
         history = call(s, "GET", path + "/history/" + first, c)[1]["combatLog"]
-        assert history == json.loads(json.dumps(combat), parse_float=lambda n: float(format(float(n), ".15e")))
-
-        def persisted(n):
-            value = float(n)
-            rounded = float(format(value, ".15e"))
-            return value if math.nextafter(value, rounded) == rounded else rounded
-
-        assert json.loads(stored) == json.loads(json.dumps(combat), parse_float=persisted)
+        rounded = json.loads(json.dumps(combat), parse_float=lambda n: float(format(float(n), ".15e")))
+        assert json.loads(stored) == rounded
+        assert history == rounded
 
     # A fresh server per phase keeps this one client within the ten-request Arena limit.
     with server(program) as s:

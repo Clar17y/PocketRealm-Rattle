@@ -5,7 +5,7 @@ use crate::err_done;
 use json::{Json, object};
 use jwt::Claims;
 use onlinenews::{
-    HISTORY_LIMIT, MAX_MESSAGE_LENGTH, chat_rate_limit_ms, emit_room, emit_socket, fresh_uuid,
+    HISTORY_LIMIT, MAX_MESSAGE_LENGTH, chat_rate_limit_ms, emit_room, emit_socket,
     get_npc_activity_reaction, is_valid_channel_type, parse_scoped_channel, push_title_fields,
     rate_limit_cutoff, sanitize_user_text, save_message, utf16_len,
 };
@@ -98,19 +98,11 @@ pub(crate) fn npc_reaction(tx: &mut Tx<'_>, actor_id: &str, npc_key: &str) -> Wo
     Ok(json(200, &object! { "reaction": reaction }))
 }
 
-enum ChatOp {
-    Send,
-    Pin,
-    Unpin,
-}
-
 struct LiveChatAct {
     socket: String,
     actor: Claims,
-    op: ChatOp,
     value: Json,
     seed: u32,
-    confirmed_admin: bool,
 }
 
 pub(crate) fn live_action(
@@ -119,15 +111,9 @@ pub(crate) fn live_action(
     event: String,
     value: Json,
     seed: u32,
-    confirmed_admin: bool,
 ) -> Option<Box<dyn Act + Send>> {
-    let op = match event.as_str() {
-        "chat:send" => ChatOp::Send,
-        "chat:pin" => ChatOp::Pin,
-        "chat:unpin" => ChatOp::Unpin,
-        _ => return None,
-    };
-    Some(Box::new(LiveChatAct { socket, actor, op, value, seed, confirmed_admin }))
+    if event != "chat:send" { return None; }
+    Some(Box::new(LiveChatAct { socket, actor, value, seed }))
 }
 
 fn text_field<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
@@ -139,26 +125,6 @@ fn text_field<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
 
 fn reply(live: Vec<onlineworks::Live>) -> Done {
     Done { status: 204, body: String::new(), headers: Vec::new(), live, save_refusal: false }
-}
-
-fn pin_event(socket: &str, username: &str, value: &Json, pin: bool, confirmed_admin: bool) -> Work<Done> {
-    let mut live = Vec::new();
-    if !confirmed_admin {
-        let verb = if pin { "pin" } else { "unpin" };
-        emit_socket(&mut live, socket, "chat:error", &object! {
-            "code": "FORBIDDEN", "message": format!("Only admins can {verb} messages.")
-        });
-        return Ok(reply(live));
-    }
-    let Some(channel) = text_field(value, "channelId") else { return Ok(reply(live)); };
-    let (id, message) = if pin {
-        let Some(message) = text_field(value, "message") else { return Ok(reply(live)); };
-        (Some(fresh_uuid()?), Some(message))
-    } else { (None, None) };
-    emit_room(&mut live, &format!("chat:{channel}"), "chat:pinned", &object! {
-        "id": id, "message": message, "pinnedBy": username, "channelId": channel
-    });
-    Ok(reply(live))
 }
 
 impl Act for LiveChatAct {
@@ -177,100 +143,64 @@ impl Act for LiveChatAct {
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let mut live = Vec::new();
-        match self.op {
-            ChatOp::Send => {
-                let (Some(channel_type), Some(channel_id), Some(raw_message)) = (
-                    text_field(&self.value, "channelType"),
-                    text_field(&self.value, "channelId"),
-                    text_field(&self.value, "message"),
-                ) else {
-                    return Ok(reply(live));
-                };
-                if !is_valid_channel_type(channel_type) {
-                    return Ok(reply(live));
-                }
-                if !can_access_channel(tx, &self.actor.player, channel_type, channel_id)? {
-                    emit_socket(&mut live, &self.socket, "chat:error", &object! {
-                        "code": "NOT_IN_CHANNEL",
-                        "message": "You are not in that channel."
-                    });
-                    return Ok(reply(live));
-                }
-                // The hub trims before removing controls. Trimming again would remove
-                // spaces originally protected by a leading or trailing control.
-                let cleaned = sanitize_user_text(raw_message);
-                if cleaned.is_empty() || utf16_len(&cleaned) > MAX_MESSAGE_LENGTH {
-                    return Ok(reply(live));
-                }
-                let cutoff = i64::try_from(rate_limit_cutoff(tx.now, chat_rate_limit_ms(channel_type)))
-                    .map_err(|_| Fault::BadRow)?;
-                let recent = tx.ask(CHECK_CHAT_RATE_LIMIT, &[&self.actor.player, &channel_type, &cutoff])?;
-                if !recent.is_empty() {
-                    emit_socket(&mut live, &self.socket, "chat:error", &object! {
-                        "code": "RATE_LIMITED",
-                        "message": "Sending too fast, slow down."
-                    });
-                    return Ok(reply(live));
-                }
-
-                let saved = save_message(
-                    tx,
-                    channel_type,
-                    channel_id,
-                    &self.actor.player,
-                    &self.actor.username,
-                    &cleaned,
-                )?;
-                let title_rows = tx.ask(SELECT_ACTIVE_TITLE, &[&self.actor.player])?;
-                let title = title_rows.get(0).ok_or(Fault::BadRow)?;
-                let active_title = title.get_text(0).map_err(|_| Fault::BadRow)?;
-
-                let mut fields = Vec::with_capacity(11);
-                fields.push(("id".to_string(), Json::from(saved.id.as_str())));
-                fields.push(("channelType".to_string(), Json::from(channel_type)));
-                fields.push(("channelId".to_string(), Json::from(channel_id)));
-                fields.push(("playerId".to_string(), Json::from(self.actor.player.as_str())));
-                fields.push(("username".to_string(), Json::from(self.actor.username.as_str())));
-                push_title_fields(&mut fields, active_title);
-                fields.push(("message".to_string(), Json::from(cleaned.as_str())));
-                fields.push(("createdAt".to_string(), Json::from(iso(tx.now))));
-                fields.push(("role".to_string(), Json::from(self.actor.role.as_str())));
-                let room = format!("chat:{channel_id}");
-                emit_room(&mut live, &room, "chat:message", &Json::Object(fields));
-            }
-            ChatOp::Pin | ChatOp::Unpin => {
-                return pin_event(&self.socket, &self.actor.username, &self.value,
-                    matches!(self.op, ChatOp::Pin), self.confirmed_admin);
-            }
+        let (Some(channel_type), Some(channel_id), Some(raw_message)) = (
+            text_field(&self.value, "channelType"),
+            text_field(&self.value, "channelId"),
+            text_field(&self.value, "message"),
+        ) else {
+            return Ok(reply(live));
+        };
+        if !is_valid_channel_type(channel_type) {
+            return Ok(reply(live));
         }
+        if !can_access_channel(tx, &self.actor.player, channel_type, channel_id)? {
+            emit_socket(&mut live, &self.socket, "chat:error", &object! {
+                "code": "NOT_IN_CHANNEL",
+                "message": "You are not in that channel."
+            });
+            return Ok(reply(live));
+        }
+        // The hub trims before removing controls. Trimming again would remove
+        // spaces originally protected by a leading or trailing control.
+        let cleaned = sanitize_user_text(raw_message);
+        if cleaned.is_empty() || utf16_len(&cleaned) > MAX_MESSAGE_LENGTH {
+            return Ok(reply(live));
+        }
+        let cutoff = i64::try_from(rate_limit_cutoff(tx.now, chat_rate_limit_ms(channel_type)))
+            .map_err(|_| Fault::BadRow)?;
+        let recent = tx.ask(CHECK_CHAT_RATE_LIMIT, &[&self.actor.player, &channel_type, &cutoff])?;
+        if !recent.is_empty() {
+            emit_socket(&mut live, &self.socket, "chat:error", &object! {
+                "code": "RATE_LIMITED",
+                "message": "Sending too fast, slow down."
+            });
+            return Ok(reply(live));
+        }
+
+        let saved = save_message(
+            tx,
+            channel_type,
+            channel_id,
+            &self.actor.player,
+            &self.actor.username,
+            &cleaned,
+        )?;
+        let title_rows = tx.ask(SELECT_ACTIVE_TITLE, &[&self.actor.player])?;
+        let title = title_rows.get(0).ok_or(Fault::BadRow)?;
+        let active_title = title.get_text(0).map_err(|_| Fault::BadRow)?;
+
+        let mut fields = Vec::with_capacity(11);
+        fields.push(("id".to_string(), Json::from(saved.id.as_str())));
+        fields.push(("channelType".to_string(), Json::from(channel_type)));
+        fields.push(("channelId".to_string(), Json::from(channel_id)));
+        fields.push(("playerId".to_string(), Json::from(self.actor.player.as_str())));
+        fields.push(("username".to_string(), Json::from(self.actor.username.as_str())));
+        push_title_fields(&mut fields, active_title);
+        fields.push(("message".to_string(), Json::from(cleaned.as_str())));
+        fields.push(("createdAt".to_string(), Json::from(iso(tx.now))));
+        fields.push(("role".to_string(), Json::from(self.actor.role.as_str())));
+        let room = format!("chat:{channel_id}");
+        emit_room(&mut live, &room, "chat:message", &Json::Object(fields));
         Ok(reply(live))
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn pins_require_confirmation_before_fields_and_only_reach_the_room() {
-    use onlineworks::Target;
-    let value = object! { "channelId": "guild:g", "message": "Meeting" };
-    for pin in [true, false] {
-        let denied = pin_event("s", "Ada", &Json::Null, pin, false).unwrap();
-        let [error] = denied.live.as_slice() else { panic!("expected one error"); };
-        assert_eq!(error.to, Target::Socket("s".into()));
-        assert_eq!(error.event, "chat:error");
-        assert_eq!(text_field(&json::read(error.json.as_bytes()).unwrap(), "code"), Some("FORBIDDEN"));
-        assert!(pin_event("s", "Ada", &Json::Null, pin, true).unwrap().live.is_empty());
-        let done = pin_event("s", "Ada", &value, pin, true).unwrap();
-        let [event] = done.live.as_slice() else { panic!("expected one pin event"); };
-        assert_eq!(event.to, Target::Room("chat:guild:g".into()));
-        assert_eq!(event.event, "chat:pinned");
-        let fields = json::read(event.json.as_bytes()).unwrap();
-        assert_eq!(text_field(&fields, "pinnedBy"), Some("Ada"));
-        if pin {
-            assert_eq!(text_field(&fields, "id").unwrap().len(), 36);
-            assert_eq!(text_field(&fields, "message"), Some("Meeting"));
-        } else {
-            assert!(matches!(fields.get("id"), Some(Json::Null)));
-            assert!(matches!(fields.get("message"), Some(Json::Null)));
-        }
     }
 }

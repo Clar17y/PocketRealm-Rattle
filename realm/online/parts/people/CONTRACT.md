@@ -26,29 +26,24 @@ the latest messages in chronological order with current titles. An NPC reaction 
 `onlinenews` records the first relevant unseen announcement for the player and NPC.
 
 ```rust
-pub fn chat(socket: String, actor: Claims, event: String, value: Json, seed: u32,
-            confirmed_admin: bool) -> Option<Box<dyn Act + Send>>
+pub fn chat(socket: String, actor: Claims, event: String, value: Json,
+            seed: u32) -> Option<Box<dyn Act + Send>>
 ```
 
-For a checked `Effect::Chat`, submit the returned action once through the board. Deliver
-`Done.live` through the bridge after commit. Unknown events return `None`. Keep the hub's
-room membership checks. Supply the application's current database role decision for pins
-and false for sends. The role in the claims is display data only. The hub trims text before removing controls.
+The hub trims the text, removes controls and checks membership. The application limits
+sends by player and channel type before asking the board. It submits the returned action
+once for `chat:send`. Only sends create board writes. Other event names return `None`.
 
-- `chat:send` checks world, casino, current zone or guild, cleans text and accepts 1 to
-  200 UTF-16 units. It checks saved player messages per actor and channel type in the last
-  2 seconds for world or 1 second otherwise. A successful send saves a message and emits
-  `chat:message` with any active title to `chat:CHANNEL`. Room and rate errors reach the sender.
-- `chat:pin` and `chat:unpin` reject a non-admin before checking fields. A valid pin emits
+- The action rechecks the world, casino, current zone or guild channel. Clean text must
+  contain 1 to 200 UTF-16 units. A saved player line within the past 2 seconds for world
+  or 1 second otherwise also prevents a send. Room and rate errors reach only the sender.
+  On commit the bridge delivers `chat:message` with any active title to `chat:CHANNEL`.
+- The application handles `chat:pin` and `chat:unpin` directly through its read-only
+  administrator lookup. It rejects a non-admin before checking fields. A valid pin emits
   `chat:pinned` with an ID and message. Unpin clears both fields. Pins are transient.
-- Call `onlinepeople::set_online_players(&ids)` on a change to the set of players with
-  authenticated live sessions. The initial set is empty. No friend-specific socket event
-  appears in the friends recording. Push and Discord are outside the server.
-
-The application currently handles live chat directly. Its socket replay exercises that path.
-It still needs to publish presence and use the part's action for live title enrichment.
-The separate `people_trial` binary submits chat actions directly to the board. It tests
-the hub-to-part interface with supplied presence snapshots, including a disconnect.
+- The bridge calls `onlinepeople::set_online_players(&ids)` when the set of players with
+  authenticated live sessions changes. The initial set is empty. No friend-specific socket
+  event appears in the friends recording. Push and Discord are outside the server.
 
 ## Sparring and Arena
 
@@ -71,14 +66,12 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
 ## Recording differences
 
 - Mutual requests serialize. The original saved both directions, changing later list or block
-  rows. Two presence fields stay false until the hub publishes its snapshot.
+  rows.
 - A contended spar can succeed where the original lost its bank update and returned 409.
   This moves initialization and spending to the earlier step. A won revenge returns 200
   after saving. Concurrent wins against two attackers keep both rating changes and streaks.
-- Live combat results keep full precision. Match history uses the original driver's 16
-  significant digits. Storage preserves an exact live number when the conversion would
-  move it by one representable step. Larger changes follow the driver's conversion.
-  A read acknowledgement can show that same stored difference before and after setting the flag.
+- Live combat results keep full precision. Fractional numbers in the stored match and
+  subsequent history responses have the original driver's 16 significant digits.
 - In the concurrent Arena challenges the recording sends the Gladiator announcement to three
   sockets whose players have already left the zone. The bridge checks current membership.
 - In the tavern series, exploration sends an achievement and a discovery in a different order.

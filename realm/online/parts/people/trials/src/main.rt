@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-//! Exercise the public socket action even in applications that handle chat themselves.
+//! Exercise the socket action and presence snapshots on the worker board.
 use api::routes::{Method, find};
 use json::{Json, object};
 use jwt::Claims;
@@ -31,7 +31,7 @@ fn main() {
     };
     let send = |kind: &str, channel: &str, message: &str| {
         let value = object! { "channelType": kind, "channelId": channel, "message": message };
-        let act = onlinepeople::chat("s".into(), actor.clone(), "chat:send".into(), value, 0, false).unwrap();
+        let act = onlinepeople::chat("s".into(), actor.clone(), "chat:send".into(), value, 0).unwrap();
         let done = submit(&board, act);
         assert_eq!(done.status, 204);
         done.live

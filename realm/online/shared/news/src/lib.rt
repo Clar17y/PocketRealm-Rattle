@@ -29,9 +29,6 @@ pub struct Activity {
 
 /// Two-number advisory locks of this class belong to rows of rattle.cooldowns.
 const SILENCE: i32 = 71_002;
-/// Practice fights create the same table under the same lock.
-const INSTALL: i64 = 73_829_105;
-
 /// systemMessageService.ts:9. A longer text is cut for the table and the room alike.
 pub fn system(
     tx: &mut Tx<'_>,
@@ -80,20 +77,10 @@ pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool> {
     Ok(!found.is_empty())
 }
 
-// receipts.sql has this table. An older installation gets it with its first activity.
-fn prepare(tx: &mut Tx<'_>) -> Work<()> {
-    let found = tx.ask("SELECT to_regclass('rattle.cooldowns') IS NOT NULL", &[])?;
-    if rowbase::flag(found.get(0).ok_or(Fault::BadRow)?, 0)? == Some(true) { return Ok(()); }
-    tx.ask("SELECT pg_advisory_xact_lock($1::bigint)", &[&INSTALL])?;
-    tx.ask("CREATE TABLE IF NOT EXISTS rattle.cooldowns (subject text PRIMARY KEY, until_ms bigint NOT NULL)", &[])?;
-    Ok(())
-}
-
 // chatActivityService.ts:151. The lock is only tried. An action that holds the guild and speaks for another member
 // must not wait for that member's own action, which may be waiting for the guild. Whoever has the lock speaks in this
 // minute, so everybody else stays silent.
 fn allowed(tx: &mut Tx<'_>, actor: &str, event: &str) -> Work<bool> {
-    prepare(tx)?;
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
     let until = i64::try_from(tx.now.saturating_add(ACTIVITY_COOLDOWN_MS)).map_err(|_| Fault::BadRow)?;
     let subject = format!("chat_activity:{actor}:{event}");

@@ -83,8 +83,7 @@ fn entry(row: &Row) -> Work<Json> {
         "isRevenge": flag(row, 12)?.ok_or(Fault::BadRow)?, "turnsSpent": f64::from(number(row, 13)?), "createdAt": time(row, 14)?
     };
     if let (Some(log), Json::Object(fields)) = (text(row, 15)?, &mut value) {
-        let mut combat = json::read(log.as_bytes()).ok_or(Fault::BadRow)?;
-        crate::journal::history_numbers(&mut combat, false)?;
+        let combat = json::read(log.as_bytes()).ok_or(Fault::BadRow)?;
         fields.push(("combatLog".into(), combat));
     }
     Ok(value)
