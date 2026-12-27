@@ -209,24 +209,24 @@ impl Rounds {
 }
 
 pub fn pools(tx: &mut Tx<'_>, player: &str) -> Work<(i32, i32)> {
-    let stats = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes;
-    let melee = onlinegrowth::skill_level(tx, player, "melee")?.max(1) as u32;
-    let ranged = onlinegrowth::skill_level(tx, player, "ranged")?.max(1) as u32;
-    let magic = onlinegrowth::skill_level(tx, player, "magic")?.max(1) as u32;
-    let (stamina, mana) = crate::rules::pools(melee, ranged, magic, stats.evasion);
+    let p = crate::combat::profiles(tx, &vec![player.to_string()])?.remove(player).ok_or(Fault::BadRow)?;
+    let (stamina, mana) = crate::rules::pools(p.melee, p.ranged, p.magic, p.attributes.evasion);
     Ok((stamina as i32, mana as i32))
 }
 
 pub fn cooldown(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<()> {
     let ids: Vec<String> = party.iter().map(|m| m.player_id.clone()).collect();
     if ids.is_empty() { return Ok(()); }
-    let expires = i64::try_from(tx.now.saturating_add(raids::LOCKOUT)).map_err(|_| Fault::BadRow)?;
+    let expires = tx.now.saturating_add(raids::LOCKOUT);
+    if !rowbase::pure::in_range(expires) { return Err(Fault::BadRow); }
     tx.ask("DELETE FROM expedition_cooldowns WHERE player_id=ANY($1::text[]) AND tier=$2::integer", &[&ids, &e.tier])?;
-    for id in &ids {
-        rows::expedition_cooldowns::ExpeditionCooldown {
-            player_id: id.clone(), tier: e.tier, expires_at: expires, ..Default::default()
-        }.create(tx, &[])?;
-    }
+    let added = tx.ask("INSERT INTO expedition_cooldowns(id,player_id,tier,expires_at)
+        SELECT gen_random_uuid()::text,player,$2::integer,
+            TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms'
+        FROM unnest($1::text[]) WITH ORDINALITY AS party(player,pos) ORDER BY pos
+        ON CONFLICT(id) DO NOTHING", &[&ids, &e.tier, &expires])?;
+    // A UUID collision must retry the whole party before any bots are removed.
+    if added.rows_affected() != Some(ids.len() as u64) { return Err(Fault::Replan); }
     tx.ask("DELETE FROM players WHERE id=ANY($1::text[]) AND is_bot", &[&ids])?;
     Ok(())
 }
