@@ -93,6 +93,8 @@ observations, even when the original itself leaves an inconsistent state.
   `interruptions` uses a retired theme after a wipe and an unreadable session.
 * `outside` stores one purchase that an administrator granted. Its keys for push
   messages are no real keys, nothing is ever sent.
+* `ranks` puts a mini-boss and an elite in front of two ordinary enemies of one
+  room and hurts a Dryad that had fewer health points than a new one has.
 * `rechecks` installs a retired project and changes a rating or round under
   a lock without playing the intervening match or round. `versions`, `rooms`
   and `spar` advance fractional regeneration with competing writers.

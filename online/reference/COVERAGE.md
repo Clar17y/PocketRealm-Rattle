@@ -2,7 +2,7 @@
 
 PocketRealm `49b2bb4e` exposed 278 Express routes. The [inventory](recordings/routes.json) gives each exclusion and its reason.
 
-The fixtures exercise **246 of 246** in-scope routes. **241** returned at least one 2xx response. 2,743 HTTP requests, 3 refused Socket.IO connections and 25 client events produced 300 observed deliveries and 7,490 row changes. Counts exclude fixture setup and opening presence messages.
+The fixtures exercise **246 of 246** in-scope routes. **241** returned at least one 2xx response. 2,747 HTTP requests, 3 refused Socket.IO connections and 25 client events produced 301 observed deliveries and 7,509 row changes. Counts exclude fixture setup and opening presence messages.
 
 Each row lists observed status and error codes. A dash means there is no recording of that kind. Several validation messages can share one code. Use `python -m online.reference.report --route 'POST /api/v1/zones/travel'` for the individual case names and `--show journey/fight` for the full request, response, events and row values.
 
