@@ -123,6 +123,15 @@ pub fn fatal(code: &str) -> bool {
     matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") || Server::status(code) == 500
 }
 
+// Two refusals have another status on these pages, as in the original.
+pub fn refusal_status(code: &str, path: &str) -> u16 {
+    match code {
+        "NOT_IN_GUILD" if guild_page::private_read(path) => 403,
+        "NOT_IN_TOWN" if path == "/play/expedition-buy" => 400,
+        _ => Server::status(code),
+    }
+}
+
 pub fn stop(stream: &mut Client, code: &'static str) -> Outcome<()> {
     let known = matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED");
     let (status, safe) = if known { (503, code) } else { (500, "SAVE_FAILURE") };
@@ -808,7 +817,7 @@ impl Realms {
             Err(code) if fatal(code) => return stop(stream, code),
             Err(code) => {
                 let letter = fields.filter(|_| path == "/play/mail-send").and_then(|form| self.unsent(save, actor, form, code, time, now).ok());
-                (Server::status(code), letter.unwrap_or_else(|| characters::scoped(page::error(code, path), Some(&owner))))
+                (refusal_status(code, path), letter.unwrap_or_else(|| characters::scoped(page::error(code, path), Some(&owner))))
             }
         };
         let body = member_page(&html, &self.desk.sessions.world, &owner, self.desk.sessions.csrf(caller)?,
@@ -860,6 +869,16 @@ mod tests {
     const MINUTE: u64 = 60_000;
     const HOUR: u64 = 60 * MINUTE;
     const PASSWORD: &str = "correct-horse";
+
+    #[test]
+    fn private_guild_reads_require_membership() {
+        for tab in ["log", "log/2", "upgrades", "contracts", "projects", "specialization"] {
+            assert_eq!(refusal_status("NOT_IN_GUILD", &format!("/guild/{tab}")), 403);
+        }
+        for path in ["/play/guild-leave", "/play/guild-turns", "/guild/members"] {
+            assert_eq!(refusal_status("NOT_IN_GUILD", path), 400);
+        }
+    }
 
     // Every file of a party, in a fixed order.
     fn disk(dir: &str) -> Vec<(String, Vec<u8>)> {
@@ -1262,6 +1281,19 @@ mod tests {
             (Shared::Encounters, bosses.encode(&group, Some(&join))),
             (Shared::Events, calendar::encode(&group, &w, Some(&journey))),
             (Shared::Arena, pvp_store::State::new(&group).encode(&group, Some(&spar)))];
+        // A single pending letter is valid, but the guild file has seen
+        // a later campaign than the one still waiting for the debit.
+        let mut stored = guildhall::ledger::Stored::new(3, 7);
+        stored.place = guildhall::ledger::Place { revision:1, through:1 };
+        stored.marks[0] = 1;
+        let hall = crate::guild_store::encode(&group, &stored);
+        let camp = Camp::with("mail-guild", &group, &members, Some(&hall));
+        assert_eq!(camp.store.commit_shared(Shared::Mail, None, &records[0].1, &group.encode(false), &[], &[]), Ok(true));
+        let before = disk(&camp.dir);
+        assert_eq!(Party::new(&camp.store, &camp.dir, &[], at).err(), Some(state::BAD_SAVE));
+        assert!(disk(&camp.dir) == before);
+        camp.close();
+
         for bits in 1..16u32 {
             let camp = Camp::new("several", &group, &members);
             for (i, (kind, bytes)) in records.iter().enumerate() {

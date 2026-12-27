@@ -59,6 +59,8 @@ pub struct Change {
 pub struct Settled {
     pub next: State,
     pub changes: Vec<Change>,
+    /// At least one guild had no fighter able to save its experience.
+    pub forgone: bool,
 }
 
 struct Settling {
@@ -131,7 +133,7 @@ pub fn settle(state: &State, group: &Circle, land: Option<World>, d: &Decision, 
         Command::Round => s.round()?,
         Command::Find(actor, turns, tier) => s.find(actor, turns, tier)?,
     }
-    Ok(Settled { next:s.next, changes:s.changes })
+    Ok(Settled { next:s.next, changes:s.changes, forgone:!s.carriers.is_empty() })
 }
 
 impl Settling {
@@ -172,14 +174,6 @@ impl Settling {
         }
     }
 
-    // Only the guild gains something. A campaign at its limit cannot carry it.
-    fn credit(&mut self, actor: u32, signups: u32) -> Outcome<()> {
-        match self.affect(actor, Effect::Credit, signups) {
-            Ok(_) | Err("REVISION_LIMIT") | Err("CAMPAIGN_LIMIT") => Ok(()),
-            Err(code) => Err(code),
-        }
-    }
-
     fn find(&mut self, actor: u32, turns: u32, tier: u32) -> Outcome<()> {
         if self.next.open().is_some() { return Err("INVALID_STATE"); }
         let zone = world::zone(self.game(actor)?);
@@ -204,7 +198,7 @@ impl Settling {
             1 => {
                 for p in f.queue.iter_mut() { if p.actor == actor { p.auto = auto; } }
                 // A contract counts every request at the boss, also this one.
-                if self.guild.hall.seat(actor).guild != 0 { self.credit(actor, 1)?; }
+                if self.guild.hall.seat(actor).guild != 0 { self.affect(actor, Effect::Credit, 1)?; }
             }
             code => return Err(refusal(code)),
         }
@@ -236,12 +230,10 @@ impl Settling {
             if r.turn.after.hp > 0 { m.seen[kind] = m.seen[kind].max(f.round); }
         }
         // Every guild learns once from a round, however many of it fought.
-        let mut taught = Vec::new();
         for r in &rows {
-            let guild = self.guild.hall.seat(r.actor).guild;
-            if guild == 0 || taught.contains(&guild) { continue; }
-            taught.push(guild);
-            self.carriers.push(r.actor);
+            let guild = self.first.hall.seat(r.actor).guild;
+            let taught = self.carriers.iter().any(|&actor| self.first.hall.seat(actor).guild == guild);
+            if guild != 0 && !taught { self.carriers.push(r.actor); }
         }
         let mut seed = result.seed;
         match encounters::outcome(count, result.hp == 0, alive == 0) {
@@ -251,16 +243,31 @@ impl Settling {
                 r.fate = Some((outcome, lost, hp));
             },
             3 => seed = self.pay(&mut f, seed)?,
-            _ => for r in &rows {
+            _ => for (i, r) in rows.iter().enumerate() {
                 if self.stays(r)? { f.queue.push(Place { actor:r.actor, auto:true, now:r.turn.after }); }
+                else if self.carriers.contains(&r.actor) { self.credit(r.actor, &rows[i + 1..])?; }
             },
         }
-        // Nothing else happened to these characters.
-        for actor in self.carriers.clone() { self.credit(actor, 0)?; }
         f.past.push(Past { at:self.at, hp:result.hp, dealt, taken, alive, dead:count - alive, rows });
         self.next.seed = seed;
         self.next.fights.push(f);
         self.next.trim();
+        Ok(())
+    }
+
+    // A successful automatic sign-up already carried the experience. Otherwise
+    // try it alone, passing it to the next fighter only when this save is full.
+    fn credit(&mut self, actor: u32, later: &[Row]) -> Outcome<()> {
+        match self.affect(actor, Effect::Credit, 0) {
+            Ok(_) => return Ok(()),
+            Err("REVISION_LIMIT") | Err("CAMPAIGN_LIMIT") => {}
+            Err(code) => return Err(code),
+        }
+        let guild = self.first.hall.seat(actor).guild;
+        if let Some(next) = later.iter().find(|r| self.first.hall.seat(r.actor).guild == guild) {
+            self.carriers.retain(|&a| a != actor);
+            self.carriers.push(next.actor);
+        }
         Ok(())
     }
 
@@ -380,6 +387,10 @@ impl Ledger {
 
     fn finish(&mut self, files: &mut Files, s: Settled, last: Vec<u8>) -> Outcome<Vec<Change>> {
         files.guilds.keep(files.store, files.members, &s.changes)?;
+        if s.forgone {
+            let line = "A guild missed the experience of a world boss round. None of its fighters could save the entry.";
+            let _ = terminal::tell(&mut io::stderr(), line.to_string());
+        }
         publish(files, last)?;
         self.state = s.next;
         Ok(s.changes)
@@ -479,7 +490,7 @@ impl Ledger {
 
     fn spawn(&mut self, files: &mut Files, mob: u32, zone: u32, seed: u32, now: u64) -> Outcome<Vec<Change>> {
         let (next, last) = self.haunted(files.group, mob, zone, seed, now)?;
-        self.finish(files, Settled { next, changes:Vec::new() }, last)
+        self.finish(files, Settled { next, changes:Vec::new(), forgone:false }, last)
     }
 
     // The host draws nothing, but the stream moves on as in a search.
@@ -1016,6 +1027,7 @@ pub mod tests {
             }
             let next = ledger.state.open().unwrap().deadline();
             let (d, s) = ledger.prepare(&mut camp.files(), Command::Round, next).unwrap();
+            assert_eq!(s.forgone, full);
             if !full { interrupt("guilds", &ledger.state, &group, &camp.members, Some(&file), &d, &s); }
             ledger.run(&mut camp.files(), Job::Round, next).unwrap();
             camp.check(&ledger);
@@ -1030,6 +1042,45 @@ pub mod tests {
             assert!(camp.guilds.present.hall == hall);
             camp.close();
         }
+    }
+
+    #[test]
+    fn a_full_fighter_can_leave_the_credit_to_a_guildmate() {
+        for auto in [false, true] {
+            let (group, members, at) = hunters();
+            let file = halls(&group, at);
+            let mut camp = Camp::with("credit", &group, &members, Some(&file));
+            let mut ledger = camp.start(at).unwrap();
+            ledger.run(&mut camp.files(), Job::Spawn(WOLF, 2, 7), at).unwrap();
+            for actor in [1, 2] {
+                let (d, s) = ledger.prepare(&mut camp.files(), Command::Join(actor, actor == 2 && auto), at).unwrap();
+                ledger.commit(&mut camp.files(), &d, s).unwrap();
+            }
+            camp.put(1, crate::pvp_ledger::tests::brimming(&camp.members[0], at));
+            let first = standing(&camp)[0].1;
+            let next = ledger.state.open().unwrap().deadline();
+            let (d, s) = ledger.prepare(&mut camp.files(), Command::Round, next).unwrap();
+            assert!(s.changes.len() == 1 && s.changes[0].actor == 2);
+            interrupt("credit", &ledger.state, &group, &camp.members, Some(&file), &d, &s);
+            ledger.commit(&mut camp.files(), &d, s).unwrap();
+            camp.start(next).unwrap();
+            assert_eq!(standing(&camp)[0], (2, first + 10));
+            camp.close();
+        }
+    }
+
+    #[test]
+    fn a_preference_needs_room_for_its_contract_entry() {
+        let (group, members, at) = hunters();
+        let mut camp = Camp::with("preference", &group, &members, Some(&halls(&group, at)));
+        let mut ledger = camp.start(at).unwrap();
+        ledger.run(&mut camp.files(), Job::Spawn(WOLF, 2, 7), at).unwrap();
+        let (d, s) = ledger.prepare(&mut camp.files(), Command::Join(1, false), at).unwrap();
+        ledger.commit(&mut camp.files(), &d, s).unwrap();
+        camp.put(1, crate::pvp_ledger::tests::brimming(&camp.members[0], at));
+        assert!(matches!(ledger.prepare(&mut camp.files(), Command::Join(1, true), at), Err("CAMPAIGN_LIMIT")));
+        camp.check(&ledger);
+        camp.close();
     }
 
     #[test]

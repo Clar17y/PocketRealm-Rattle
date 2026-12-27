@@ -499,6 +499,7 @@ def killed(binary, assets):
             now, left = player.file.read_bytes(), copies()
             check("old or new", now in (before, after), True)
             end = "saved" if now == after else "unfinished" if left else "not begun"
+            check("copies left by the kill", len(left), int(end == "unfinished"))
             if hand:
                 check("interrupted at replacement", end, "saved" if wrote else "unfinished")
             # Nobody reads the unfinished copy that a dead process can leave. The lost round can be played once more.

@@ -165,6 +165,8 @@ fn metric(d: &Definition, owned: bool) -> &'static str {
         10 => "Monster types slain", 11 => "Bestiary entries completed", 12 => "Turns spent",
         13 => "Deaths", 14 => "Recipes learned", 16 => "Items salvaged", 17 => "World bosses defeated",
         18 => "Arena wins", 19 => "Longest Arena win streak",
+        20 => "Guild contracts completed", 21 => "Highest guild level",
+        22 => "Most guild members", 23 => "Turns given to the treasury",
         24 => "Most gold held", 25 => "Bets placed", 26 => "Gold wagered", 27 => "Turns exchanged",
         28 => "Guide finished", 36..=54 => "Family kills", _ => "Progress",
     }
@@ -234,10 +236,11 @@ fn card(out: &mut String, g: &Game, v: &camp::View, values: &Values, e: &Entry,
     }
     if !e.owned {
         match d.metric {
-            0..=13 | 16 | 20..=23 | 25..=27 | 29..=54 => {}
+            0..=13 | 16 | 25..=27 | 29..=54 => {}
             14 => out.push_str("<p>Every recipe counts, but the tier unlocks only when a world boss teaches you one.</p>"),
             17 => out.push_str("<p>World bosses appear in private groups.</p>"),
             18 | 19 => out.push_str("<p>The Arena is in private groups. Every win counts, but a tier unlocks only when you win a fight that somebody else started.</p>"),
+            20..=23 => out.push_str("<p>Guild achievements count in private groups. Your next action records progress made by other members.</p>"),
             24 => out.push_str("<p>Only the gold you hold after an exchange or a win at the casino counts.</p>"),
             28 => out.push_str("<p>Follow the guide of a new character to its end. Skipping it does not count.</p>"),
             _ if matches!(e.id, 153 | 154) => out.push_str(r#"<p><a href="/quest-shop">Visit the token shop</a></p>"#),
@@ -323,6 +326,13 @@ mod tests {
     fn view(g: &Game, route: &str, receipt: Option<Receipt>) -> String {
         let html = page::render(g, route, NOW, receipt).unwrap();
         characters::scoped(html, g.origin.as_ref().map(|o| o.name.as_str()))
+    }
+
+    #[test]
+    fn guild_achievements_explain_when_they_count() {
+        let html = view(&tracked(), "/achievements/guild", None);
+        assert!(!html.contains("Unavailable in the local game"));
+        assert_eq!(html.matches("Guild achievements").count(), 4);
     }
 
     #[test]
