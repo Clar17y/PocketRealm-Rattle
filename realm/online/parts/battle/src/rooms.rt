@@ -67,14 +67,20 @@ fn plan(slots: &[fighters::Slot]) -> Work<Vec<rotations::Slot>> { slots.iter().m
 fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, zone: &str, multiplier: f64) -> Work<(Vec<Json>, u32)> {
     let mut result = Vec::new();
     let mut family = 0;
+    // Combat uses role order. Decay still consumes the stored slots in order.
+    let mut living = Vec::new();
     for m in mobs.iter().filter(|m| m.room == room && m.status == Status::Alive) {
+        let (rank, label) = match m.role.as_str() {
+            "elite" => (1u32, "Elite "), "mini_boss" => (2, "Mini-Boss "), _ => (0, ""),
+        };
+        living.push((rank, label, m));
+    }
+    living.sort_by_key(|(rank, _, m)| (*rank, m.slot));
+    for (rank, label, m) in living {
         let Some(row) = wild::find(tx, &m.template_id)? else { continue; };
         let mob = load::mob(&row, zone, 1.0, 1.0)?;
         let (cap, xp) = sites::vitals(&row, m, multiplier)?;
         family = mob.family;
-        let (rank, label) = match m.role.as_str() {
-            "elite" => (1u32, "Elite "), "mini_boss" => (2, "Mini-Boss "), _ => (0, ""),
-        };
         result.push(object! { "slot": f64::from(m.slot), "mobId": format!("encounter-mob-{}", m.slot), "mob": mob.id,
             "name": row.name.clone(), "role": m.role.clone(), "rank": rank, "prefix": m.prefix.clone(), "cap": cap, "xp": xp,
             "display": load::display(&format!("{label}{}", row.name), m.prefix.as_deref()), "modifier": sites::prefix(m.prefix.as_deref()) });

@@ -255,6 +255,10 @@ impl Act for Office {
         }
     }
 
+    fn may_have_saved(&self) -> bool {
+        matches!(&self.action, Action::Merge(portion) if portion.may_have_saved())
+    }
+
     fn seed(&self) -> u32 { self.seed }
 
     fn locks(&self, db: &mut Base, as_of: u64) -> Work<Locks> {

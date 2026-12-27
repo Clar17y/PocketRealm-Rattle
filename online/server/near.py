@@ -1,0 +1,90 @@
+"""Extra measurements for the hosting guide. Run beside statements.py in a fresh trial database."""
+import socket
+
+import office
+from check import recording, server, sql, token
+from rows import load, tables
+from statements import Meter, prepare
+
+
+class LocalMeter(Meter):
+    # Forward each short message promptly, even when a previous one awaits acknowledgement.
+    def up(self, near, far):
+        for sock in (near, far):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        super().up(near, far)
+
+
+def report(label, meter):
+    assert meter.total == meter.completed > 0, (label, meter.total, meter.completed)
+    print(f"| {label} | {meter.total} | {meter.held} | {meter.rows} |", flush=True)
+    return meter.total
+
+
+def warm(app, who):
+    # Complete the first visit and a second trip through the single worker before counting.
+    for _ in range(2):
+        assert app.ask("GET", "/api/v1/turns", who)[0] == 200
+
+
+def merges(meter):
+    office.seed()
+    with server("./standstill", meter.url, WORKERS=1) as app:
+        office.client(app)
+        warm(app, office.ADMIN)
+        totals = []
+        for count in (1, 2, 3):
+            key = f"near{count}"
+            sql(f"""
+                INSERT INTO seasons(id,name,status,starts_at,ends_at)
+                VALUES ('{key}','Near {count}','ended',now()-interval '1 day',now());
+                INSERT INTO players(id,account_id,season_id,username,gold)
+                SELECT '{key}'||i,'account-'||i,'{key}','Near{count}User'||i,3 FROM generate_series(1,{count}) i;
+            """)
+            path = office.SEASONS + "/" + key
+            office.post(app, path + "/evaluate-rewards")
+            meter.reset()
+            result = office.post(app, path + "/merge")
+            assert result["merged"] == count and not result["errors"], result
+            assert sql(f"SELECT count(*) FROM season_archives WHERE season_id='{key}'") == [[str(count)]]
+            totals.append(report(f"merge {count}", meter))
+        assert totals[2] - totals[1] == totals[1] - totals[0] > 0, totals
+
+
+def rounds(meter):
+    names = tables()
+    actor = recording("players")["users"]["a"]
+    who = actor["id"]
+    load(names)
+    with server("./standstill", meter.url, WORKERS=1) as app:
+        app.tokens[who] = token(who, accountId=actor["accountId"], username=actor["username"])
+        warm(app, who)
+        for count in (40, 64):
+            request, _ = prepare(names, "boss 40", "bossfall", "finish-wolf-1-resolve", who)
+            if count == 64:
+                sql("""INSERT INTO boss_participants(id,encounter_id,player_id,round_number,turns_committed,current_hp)
+                       SELECT p.id,b.id,p.id,1,200,100 FROM players p CROSS JOIN boss_encounters b
+                       WHERE p.is_bot ORDER BY p.id COLLATE "C" LIMIT 24 OFFSET 38""")
+            meter.reset()
+            status, result, _ = app.ask(request["method"], request["url"], who, request.get("body"), headers=request["headers"])
+            assert status == 200 and result["encounter"]["roundNumber"] == 1 and len(result["participants"]) == count, status
+            report(f"boss {count}", meter)
+        request, _ = prepare(names, "expedition 5", "conquest", "clear-room-1", who)
+        sql("""INSERT INTO guild_expedition_members(id,expedition_id,player_id,current_hp,max_hp,
+                   current_stamina,max_stamina,current_mana,max_mana)
+               SELECT p.id,e.id,p.id,504,504,160,160,110,110 FROM players p CROSS JOIN guild_expeditions e
+               WHERE p.is_bot ORDER BY p.id COLLATE "C" LIMIT 59 OFFSET 3""")
+        assert sql("SELECT count(*) FROM guild_expedition_members") == [["64"]]
+        meter.reset()
+        status, result, elapsed = app.ask(request["method"], request["url"], who, request.get("body"), headers=request["headers"])
+        assert status == 200 and result["success"], (status, elapsed, meter.total)
+        assert (result["currentRoom"], result["roundNumber"]) == (1, 0), "expected a clear on the first round"
+        report("expedition 64", meter)
+
+
+if __name__ == "__main__":
+    assert sql("SELECT current_database()") == [["pocketrealm_parity"]]
+    for measure in (merges, rounds):
+        meter = LocalMeter()
+        meter.reset()
+        measure(meter)

@@ -8,7 +8,10 @@ one audit entry, including when the grant adds to an existing stack.
 
 - A page reads carried items, slots, capacity and material totals from a single snapshot. Equipment initialization
   creates missing slots. Equipping checks recovery, ownership, type, slot, quantity and the relevant level in that order.
+  A refused equip leaves missing slots absent. The original initializes them before checking the piece.
   When a piece replaces another, the update includes both pieces.
+- With all twelve slots present, the equipment page reads a snapshot without locking the player or writing a receipt.
+  If slots are missing it retries as a write, fills the gaps and saves one receipt.
 - The equipment page and equipped repair follow the physical order of the current slot rows. The original reads
   those rows before fetching items. The joined queries order by the slot row's `ctid` within that statement only.
   Updates can move a slot, so this is not a fixed display order.
@@ -43,6 +46,8 @@ forging. Over-encumbrance blocks crafting. All five actions check the current fa
 - Salvage skips ineligible pieces in a batch. A single request reports the first invalid condition. Refunds use 60%
   rounded down per ingredient, or one of the largest ingredient if all would round to zero. A batch aggregates the
   refunds by template and destination and spends once. Each refund returns to the storage location of its input.
+  For two recipes with the same result template, batch salvage uses the first recipe for both materials and price.
+  The original can mix the two. The original seed has 196 recipes with 196 distinct result templates.
 - Crafting, forging and salvage use `onlinetax::spend`. Zero cost reads the bank without changing it. Each action
   calls `onlinesettle::settle` last. The board and receipt cover the player's whole write and any late guild credit.
 
@@ -52,6 +57,9 @@ forging. Over-encumbrance blocks crafting. All five actions check the current fa
 The cap applies only to the roll. Template reads, SQL ordering, messages and the contents of
 transactional responses are checked with the database trials and the reference replay. The proofs do not establish
 equivalence of SQL or JSON to the original server.
+
+The database client refuses a query result over 16 MiB or 100,000 rows. An unbounded stash listing or
+a list of individual items can exceed either limit. Such a request fails instead of returning a partial list.
 
 Two requests for one player run in sequence. In `baglimits` the later use, repair or gathering request sees the first
 result. This also changes later HP and potion totals. In `craftlimits` a second attempt to spend the same sacrifice

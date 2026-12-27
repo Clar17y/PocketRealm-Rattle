@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Run from any directory. Only the preparation of dependencies can use the network.
+# SERVER_JOBS is the number of build steps at a time, 3 by default. One proof can use 12 threads and 20 GiB.
+# SERVER_WORK names an existing folder for the work. It is kept, so another run repeats only the proofs that a change touches.
 set -euo pipefail
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -8,10 +10,18 @@ export LC_ALL=C.UTF-8
 server=online/server
 out=$PWD/ordered/server
 mkdir -p "$out"
+jobs=${SERVER_JOBS:-3}
 box= container= built= runtime= postgres= checks=
+# Bazel makes its results read-only.
+discard() {
+    local path
+    for path in "$@"; do
+        if [[ -e $path ]]; then chmod -R u+w -- "$path"; rm -rf -- "$path"; fi
+    done
+}
 cleanup() {
     if [[ -n $container ]]; then docker rm -v "$container" >/dev/null; fi
-    if [[ -n $box && $box == "$out"/work.* ]]; then rm -rf -- "$box"; fi
+    if [[ -n $box && $box == "$out"/work.* ]]; then discard "$box"; fi
 }
 trap cleanup EXIT
 record() { python3 -B "$server/record.py" "$@"; }
@@ -22,7 +32,12 @@ prepare() {
     source scripts/common.sh
     check_compiler
     check_node
-    box=$(mktemp -d "$out/work.XXXXXXXX")
+    if [[ -n ${SERVER_WORK:-} ]]; then
+        box=$(realpath -e -- "$SERVER_WORK")
+        discard "$box"/{tree,run,bin,bazelisk,postgres}
+    else
+        box=$(mktemp -d "$out/work.XXXXXXXX")
+    fi
     tree=$box/tree
     mkdir -p "$tree" "$box/run/bin" "$box/bin"
     # A separate tree, without the caller's Git metadata, home or credentials.
@@ -48,10 +63,11 @@ prepare() {
     local real
     real=$(find "$box/bazelisk" -type f -name bazel -print -quit 2>/dev/null || true)
     cp -L "${real:-$launcher}" "$box/bin/real-bazel"
-    cat > "$box/bin/bazel" <<'END'
+    cat > "$box/bin/bazel" <<END
 #!/bin/bash
-dir=$(dirname "$0")
-exec "$dir/real-bazel" --output_user_root="${dir%/*}/cache" "$@"
+# Called as bazel --batch --ignore_all_rc_files COMMAND ...
+dir=\$(dirname "\$0")
+exec "\$dir/real-bazel" --output_user_root="\${dir%/*}/cache" "\${@:1:3}" --jobs=$jobs "\${@:4}"
 END
     chmod 700 "$box/bin/bazel"
 }
@@ -86,7 +102,7 @@ prepare_trials() {
     docker rm -v "$container" >/dev/null
     container=
     mkdir -p "$box/postgres"/{dev,proc,tmp,run,var/lib/postgresql/data}
-    cp realm/online/trial/*.{py,sql,rs} "$server"/{exercise.py,psql} "$box/run/"
+    cp realm/online/trial/*.{py,sql,rs} "$server"/{exercise.py,near.py,psql} "$box/run/"
     python3 -B -c 'from online.postgres.schema import bootstrap; from pathlib import Path
 import sys
 sys.stdout.buffer.write(bootstrap(Path("game")))' > "$box/run/schema.sql"
@@ -98,7 +114,10 @@ sys.stdout.buffer.write(bootstrap(Path("game")))' > "$box/run/schema.sql"
             if [[ -f $file && -x $file && ${file##*/} != *.* ]]; then cp -L "$file" "$box/run/bin/"; fi
         done
     done < <(find realm/online -path '*/trials/BUILD.bazel')
-    inside /usr/bin/rustc --edition 2021 -O ../run/load.rs -o ../run/load
+    # rustc in the PATH can be a launcher that needs the caller's home.
+    local rust
+    rust=$(realpath -- "$(rustc --print sysroot)")
+    closed --build --work "$box" --read "$rust" -- "$rust/bin/rustc" --edition 2021 -O run/load.rs -o run/load
     postgres=1
 }
 

@@ -22,7 +22,9 @@ fn chest(tx: &mut Tx<'_>, site: &EncounterSite, mobs: &[Occupant], modes: &[Json
         zone_id: Some(site.zone_id.clone()), available_slots: Some(slots), elites: count("elite"), mini_bosses: count("mini_boss"),
     };
     let reward = onlineground::chest(tx, &site.player_id, &request)?;
-    site.delete(tx)?;
+    // The locked site may already have a new mobs value after decay.
+    let deleted = tx.ask("DELETE FROM encounter_sites WHERE id=$1::text AND player_id=$2::text", &[&site.id, &site.player_id])?;
+    if deleted.rows_affected() != Some(1) { return Err(Fault::Replan); }
     Ok(reward)
 }
 

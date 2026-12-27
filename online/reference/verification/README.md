@@ -29,6 +29,10 @@ website asks for even when Discord, payments and push messages are switched off.
 same as before apart from generated IDs. The original then matched all 860 steps of
 these two suites in one replay.
 
+On the same day the suite `ranks` was recorded, because no recording had an elite or a
+mini-boss in a room or a wounded enemy that returns in another form. The original
+matched its four steps in one replay too.
+
 | Source of variation | Steps | Fields |
 | --- | ---: | ---: |
 | Competing turn-bank writers and their retries | 25 | 382 |

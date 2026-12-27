@@ -18,7 +18,7 @@
     "metadata": {
       "LICENSE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
       "NOTICE": "c7e65f611fbac35e0f370176f361c247d971dbd43068b2bd5c5fc6dfea29b7f6",
-      "README.md": "57e3eb495cbec751c5afd7f96b0f9e77f4dfe09857e80c2417ce2adcb1b4a485",
+      "README.md": "d2bc8ec70fd8e283045ff4077aa0c1c597bde3abfd8a433aed0ac087d305670c",
       "SOURCES.json": "b82dbe4c7a03b8dbe665b9d962fb62dad0491757a3f539b40cd700e7d833bcea",
       "crypto/BUILD.bazel": "e5d362bf0e05479959473a8efb53e3708105874c01d8d84e5427787e1abb4668",
       "postgres/BUILD.bazel": "d7d61131e7d2cb6599868e0734bf93f288203155f332b18929eb54b8c2511d6c",
@@ -28,10 +28,6 @@
   },
   "differences": "f4feda114500a2b966b863f6acced953fd43cbe0e584ef9954a57ace19911711",
   "fields": 1048,
-  "item_pairs": [
-    "crafting-forge-reroll-no-turns-retry-3",
-    "crafting-forge-upgrade-no-turns-retry-3"
-  ],
   "observations": "476642a63d7eda633044ddfdfcc44eb59ec77d0fe579b3120e931623e3b6424b",
   "plan": {
     "check.py": {
@@ -501,6 +497,11 @@
       "sha256": "3292cd8c9a609e1f91ca375c7b1ef3a66023edba9632b871a0c231ee9e4237f7",
       "steps": 38
     },
+    "ranks": {
+      "requests": 4,
+      "sha256": "c3d19bdc107df71dc3b745c12e1ef3f76600080dde7c819235acee5587e873f6",
+      "steps": 4
+    },
     "rechecks": {
       "requests": 5,
       "sha256": "2318fc21c646bf8605a59d9cae43b2dfbe3864e70aba6a243d018fb7a6d85c83",
@@ -582,7 +583,7 @@
       "steps": 26
     }
   },
-  "template": "65978e1294233ff0ac2946fc8ee99b89ec6f7bb8fa807bdb18b601e2c87ac54c",
+  "template": "c5b120314c2ca2a1bfb9246f7bf2855f44cebabc4d14e7c3676f6fca6bf9747a",
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000
 }

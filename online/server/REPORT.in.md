@@ -57,6 +57,8 @@ Of @@READS@@ timed reads, @@LIMITED@@ hit the request limit. Warm-up also counts
 that limit, so these timings cannot establish the speed of a successful read.
 The trial-only spend route is exempt. All @@WRITES@@ writes succeeded, with a 95th percentile of @@WRITE_P95@@ ms.
 The [SQL trial](../../realm/online/trial/statements.py) counts statements for @@STATEMENTS@@ requests.
+The [hosting trial](near.py) also measures full rosters and season transfers.
+See the [statement counts](../../realm/online/trial/STATEMENTS.md) for a separate sample and its conditions.
 The first public ranking summary took @@PAGES@@ characters. On @@WORLD@@ characters the slower
 weekly job took @@WEEKLY@@ seconds. Closing that season took @@END@@ requests with a deliberate
 pause to test recovery across restarts. A separate @@SEASON@@-character season
@@ -103,14 +105,19 @@ Requests for the same player wait for each other. Private PostgreSQL rows replac
 ### Named replay differences
 
 The [earlier runs](results/observations.json) combine the original series on `14eb5756` with the
-outside suite on `eccc3c82`. The older series had 799 guards. The release check requires all @@GUARDS@@.
+outside suite on `eccc3c82`. The older series had 799 guards and predates `ranks`.
+The release check requires `ranks` and all @@GUARDS@@ guards.
 The [exact list](differences.json) covers @@FIELDS@@ fields at @@CHANGED@@ steps. Each entry pins a
 field path, both values or their digests, and row identity where applicable. The checker rejects
 extra, missing or repeated observations. Another race winner needs investigation even if totals match.
-In `versions`, the extra item rows for `crafting-forge-reroll-no-turns-retry-3` and
-`crafting-forge-upgrade-no-turns-retry-3` can appear in either order. The [lab](../reference/compare.mjs)
-appends unmatched rows in snapshot order. Only the two named item positions may trade places in
-each of those steps. Both complete row changes must match. Replies and live events keep their order.
+Within a step and table, the [checker](../../realm/online/compare/named.py) matches row changes
+one to one because database snapshot order can vary. Row contents, replies and live event order still matter.
+
+The table describes the earlier runs. In `seasons` the two characters tie in every recorded category.
+[Standings](../../realm/online/parts/office/src/rewards.rt) break ties by descending player ID.
+Registration assigns random UUIDs. Either character can lead, but every category in both archive rows
+and the account reply must agree on the order. The replay record marks a reversal with `reversed_tie`.
+The comparison maps generated IDs to recorded IDs, so the deltas alone cannot verify their original byte order.
 
 @@NAMES@@
 
@@ -149,19 +156,22 @@ stand-in. No real mail service was called.
 
 ## Third-party code
 
-The [Open Rattle client](../../realm/foreign/openrattle/README.md), revision `@@COMMIT@@`,
-supplies the PostgreSQL client, TLS, certificate checks and their cryptographic operations.
-Mail also uses TLS. The HTTP layer uses the package for entity tags.
-The [Apache 2.0 licence](../../realm/foreign/openrattle/LICENSE) and [notice](../../realm/foreign/openrattle/NOTICE)
-accompany the @@FILES@@ source files. Two independent automated readings covered the source.
-Neither reported a backdoor. No person read every line. The build checks source hashes and recorded external
-operations. The foreign libraries opt out of their own build-time proofs. This does not prove the client, its cryptography or its safety.
+The [Open Rattle packages](../../realm/foreign/openrattle/README.md) at revision `@@COMMIT@@`
+come with the [Apache 2.0 licence](../../realm/foreign/openrattle/LICENSE) and
+[notice](../../realm/foreign/openrattle/NOTICE). Two independent automated reviews of the @@FILES@@ files
+reported no backdoor. No person read every line. The reviews and the log of the first isolated runs are unpublished.
+The release check compares the source and build file hashes, recorded external operations and direct dependencies.
+The foreign libraries disable their own build-time proofs. Their correctness and safety remain unproved.
+
+| File under `realm/online` | Package | Use |
+|---|---|---|
+@@CALLERS@@
 
 ## Reproduce
 
 Use the [repository toolchain](../../README.md) on Linux x86-64, Python 3.12 and unprivileged user namespaces,
 a merged `/usr`, system Rust and OpenSSL, Docker and the [local reference images](../reference/README.md).
-Build the compiler and reference image first. If the checkout predates the outside suite,
+Build the compiler and reference image first. If the checkout predates the ranks suite,
 set `SERVER_REFERENCE` to the complete matching `online/reference` directory before any step. Use an ordinary user, a clean checkout and a filesystem
 outside `/mnt`. Run from the repository root.
 
@@ -170,7 +180,9 @@ bash scripts/verify-server.sh
 bash scripts/verify-server.sh sources replay
 ```
 
-The steps are `sources prove compare trials replay faults records`. Build dependencies are fetched
+The steps are `sources prove compare trials replay faults records`. `SERVER_JOBS` sets how many build steps
+run at a time, three by default. With `SERVER_WORK` naming an existing folder outside `/mnt` the build results stay
+there, and another run repeats only what a change touches. Build dependencies are fetched
 before isolation. Programs run with private loopback and no host home. Each replay gets a fresh server,
 including draining and degraded. The last step reads the logs in `ordered/server`, checks the same
 inputs were used throughout and writes the [records](results/baseline.json) and this report.
