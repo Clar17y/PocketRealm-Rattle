@@ -542,7 +542,44 @@ def boss_race(program):
     print("  duplicate signups, competing due requests, 10 XP per guild once, one auto signup, round capacity enforced")
 
 
+def history(program):
+    before_step("conquest", "completed-history")
+    # A projection that reads a log fails. The summary never needs that column.
+    with server(program) as s:
+        sql("""INSERT INTO guild_expeditions(id,guild_id,tier,status,total_rooms,room_definitions,started_at,completed_at,launched_by)
+           SELECT gen_random_uuid()::text,guild_id,tier,'failed',total_rooms,room_definitions,started_at,
+                  completed_at - n * interval '1 day',launched_by FROM guild_expeditions CROSS JOIN generate_series(1,53) n;
+           ALTER TABLE guild_expeditions RENAME TO history_runs;
+           CREATE VIEW guild_expeditions AS SELECT id,guild_id,tier,status,current_room,total_rooms,room_definitions,
+               room_start_snapshot,round_number,round_summaries,next_round_at,started_at,completed_at,launched_by,
+               to_jsonb(1 / (tier-tier)) AS expedition_attempt_logs,wipe_count,theme_id FROM history_runs;""")
+        try:
+            who = login(s)[0]
+            for page in (2, 6, 7):
+                status, answer, _ = s.ask("GET", f"/api/v1/expedition/history?page={page}&pageSize=10", who)
+                assert status == 200, (status, answer)
+                assert answer["pagination"] == dict(page=page, pageSize=10, total=54, totalPages=6,
+                                                    hasNext=page < 6, hasPrevious=True)
+                expected = sql(f"SELECT id FROM history_runs ORDER BY completed_at DESC LIMIT 10 OFFSET {(page-1)*10}")
+                assert [[r["id"]] for r in answer["expeditions"]] == expected
+        finally:
+            sql("DROP VIEW guild_expeditions; ALTER TABLE history_runs RENAME TO guild_expeditions;")
+    print("  history middle, partial and empty pages, exact count, no attempt logs loaded")
+
+
+def timers(program):
+    before_step("conquest", "clear-room-1")
+    with server(program) as s:
+        who = login(s)[3]
+        sql(f"UPDATE accounts SET role='admin' WHERE id=(SELECT account_id FROM players WHERE id='{who}')")
+        status, body, _ = s.ask("GET", "/api/v1/admin/scheduler-status", who)
+        assert status == 200 and body["pendingGuildExpeditions"] == 1, (status, body)
+        assert body["pendingTimers"] == body["pendingEnumeratedFromDb"] == 1 and not body["hasDrift"], body
+    print("  real pending expedition reported without timer drift")
+
+
 TESTS = {
+    "history": history, "timers": timers,
     "events": events, "shop": shop, "expedition": expedition, "admin": admin, "round": round_view, "recover": recover,
     "boss": boss_race, "fall": boss_fall, "raid": raid_race, "final": final_room, "snapshot": snapshot, "clocks": clocks, "periodic": periodic,
 }
