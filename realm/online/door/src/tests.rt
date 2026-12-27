@@ -70,6 +70,25 @@ fn one_connection_has_many_requests_in_order() {
 }
 
 #[test]
+fn shut_waits_for_the_rest_of_a_body() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
+    let mut stream = TcpStream::connect(door.address().unwrap()).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    stream.write_all(b"POST /data HTTP/1.1\r\nhost: a\r\ncontent-length: 4\r\n\r\nab").unwrap();
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    assert!(door.under_way());
+    door.shut();
+    assert!(door.under_way());
+    stream.write_all(b"cd").unwrap();
+    let (ticket, request) = (0..20).find_map(|_| door.look(50).pop()).unwrap();
+    assert!(request.body == b"abcd" && door.under_way());
+    assert!(door.reply(ticket, answer("done")).is_empty());
+    let reply = read(&mut stream, "until closed");
+    assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("connection: close\r\n") && reply.ends_with("done"));
+    assert!(!door.under_way() && door.clients() == 0);
+}
+
+#[test]
 fn a_silent_client_leaves_and_a_waiting_one_stays() {
     let (address, bell, requests) = open(Limits {
         patience: Duration::from_millis(300), rest: Duration::from_millis(300), clients: 2, ..Limits::default()
@@ -126,6 +145,33 @@ fn one_address_has_only_some_of_the_places() {
     for _ in 0..5 { assert!(door.look(20).is_empty()); }
     assert!(door.clients() == 2);
     let _fourth = ask(&mut door, request);
+}
+
+#[test]
+fn a_draining_refusal_takes_no_address_place() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits { address: 2, ..Limits::default() }).unwrap();
+    let request = "GET /a HTTP/1.1\r\nhost: a\r\n\r\n";
+    let (mut a, first, _) = ask(&mut door, request);
+    let (mut b, second, _) = ask(&mut door, request);
+    let mut c = TcpStream::connect(door.address().unwrap()).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    c.write_all(b"POST /c HTTP/1.1\r\nhost: a\r\ncontent-length: 2\r\n\r\nx").unwrap();
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    assert!(read(&mut c, "until closed").starts_with("HTTP/1.1 429"));
+    for (stream, ticket) in [(&mut a, first), (&mut b, second)] {
+        door.reply(ticket, answer("first"));
+        stream.write_all(request.as_bytes()).unwrap();
+        let (next, _) = (0..10).find_map(|_| door.look(20).pop()).expect("existing connection refused");
+        door.reply(next, answer("again"));
+        assert!(read(stream, "again").ends_with("again"));
+    }
+    // A changes address. The fourth can take its place even while C is still draining.
+    a.write_all(b"GET /a HTTP/1.1\r\nhost: a\r\nx-forwarded-for: 192.0.2.7\r\n\r\n").unwrap();
+    let (moved, _) = (0..10).find_map(|_| door.look(20).pop()).unwrap();
+    assert_ne!(moved.address(), first.address());
+    let (_d, fourth, _) = ask(&mut door, request);
+    assert_eq!(fourth.address(), second.address());
+    assert_eq!(door.clients(), 4);
 }
 
 #[test]
@@ -293,6 +339,18 @@ fn headers_of_an_answer_replace_ours_and_cannot_begin_another() {
     assert!(lines.contains("vary: Origin\r\n") && lines.contains("x-truncated: true\r\n") && !lines.contains("etag"));
     let broken = reply("/page", &[("x-one\r\nx-two", "1"), ("x-three", "1\r\nx-four: 2"), ("", "x-five")]);
     assert!(!["x-one", "x-two", "x-three", "x-four", "x-five"].iter().any(|text| broken.contains(text)));
+}
+
+#[test]
+fn oversized_polling_body_is_not_a_server_fault() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
+    let mut stream = TcpStream::connect(door.address().unwrap()).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    stream.write_all(b"POST /socket.io/ HTTP/1.1\r\nhost: a\r\ncontent-length: 1000001\r\n\r\n").unwrap();
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    let reply = read(&mut stream, "until closed");
+    assert!(reply.starts_with("HTTP/1.1 413") && reply.contains("cache-control: no-store\r\n"));
+    assert!(door.faults().is_empty());
 }
 
 #[test]

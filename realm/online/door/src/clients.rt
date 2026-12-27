@@ -208,8 +208,7 @@ impl Door {
 
     /// Somebody is sending a request or waits for the answer.
     pub fn under_way(&self) -> bool {
-        self.clients.iter().flatten().any(|client| !client.upgraded && !client.draining
-            && (client.asked || client.incoming.is_some() || !client.bytes.is_empty()))
+        self.clients.iter().flatten().any(|client| !client.upgraded && !client.draining && client.pending())
     }
 
     /// Lets nobody else in. Those who are here get their answers, and then the connection ends.
@@ -217,7 +216,7 @@ impl Door {
     pub fn shut(&mut self) {
         self.listener = None;
         for client in self.clients.iter_mut().flatten() { client.last |= !client.upgraded; }
-        self.drop_where(|client, _, _| !client.upgraded && !client.asked && client.out.is_empty() && client.bytes.is_empty());
+        self.drop_where(|client, _, _| !client.upgraded && !client.pending() && client.out.is_empty());
     }
 
     /// Waits at most this long for something to do, and does it. The new complete requests come back.
@@ -492,6 +491,8 @@ impl Door {
 }
 
 impl Client {
+    fn pending(&self) -> bool { self.asked || self.incoming.is_some() || !self.bytes.is_empty() }
+
     fn ticket(&self, place: usize) -> Ticket { Ticket { place, turn: self.turn, ip: self.address.unwrap_or(0) } }
 
     fn watch(&mut self, set: &Watch, place: usize, looks_for: u32) -> bool {
@@ -587,7 +588,11 @@ impl Client {
         self.incoming = None;
         if status == 413 || status == 500 {
             if let Some(headers) = &self.headers {
-                let answer = policy.refuse(&headers.id, if status == 413 { "size" } else { "encoding" });
+                let answer = if status == 413 && headers.polling {
+                    Answer { status, ..Answer::default() }
+                } else {
+                    policy.refuse(&headers.id, if status == 413 { "size" } else { "encoding" })
+                };
                 self.respond(answer, limits);
                 return;
             }
@@ -604,11 +609,14 @@ impl Client {
             let (headers, mut early) = policy.begin(&mut head, self.peer);
             let longest = if headers.polling { 1_000_000 } else { limits.body };
             let address = Some(headers.ip);
-            if policy.seat(self.address, address) > limits.address {
+            if self.address != address && policy.seat(self.address, address) > limits.address {
+                policy.seat(address, None);
+                self.address = None;
                 early = Some(policy::crowded(&headers.id));
                 self.last = true;
+            } else {
+                self.address = address;
             }
-            self.address = address;
             self.headers = Some(headers);
             if let Some(answer) = early {
                 self.draining = head.length > 0 || head.chunked || head.request.upgrade;
