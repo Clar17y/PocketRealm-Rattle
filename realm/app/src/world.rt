@@ -342,7 +342,8 @@ pub fn fight(g: &mut Game, mob: u32, now: u64) -> Outcome<()> {
         if check.used == 1 { seed = word; }
         enemy = check.returned;
     }
-    let (input, f, loot) = crate::direct::resolve(g, &v, now, mob, prefix, enemy, seed)?;
+    let cap = if enemy == 0 { 0 } else { old.maximum };
+    let (input, f, loot) = crate::direct::resolve(g, &v, now, mob, prefix, enemy, cap, seed)?;
     if f.outcome == 1 && enemy != 0 { entry(g, mob)?.injury = spoils::saved(0, 0, now); }
     let mut lost = 0;
     if f.outcome == 2 { lost = lose(g, mob, &f, input.mask, &input.worn, now, true)?.lost; }
@@ -519,7 +520,8 @@ pub fn travel(g: &mut Game, destination: u32, now: u64) -> Outcome<()> {
     if !r.events.is_empty() { r.marks = g.events.here(origin.zone)?; }
     party.finish(g, now, patrol::TRAVEL, !r.events.is_empty())?.flush(&mut g.bag, now)?;
     g.travels.hops.clear();
-    g.wares.moved = false;
+    // An escape keeps the departure, including a scroll's missing return path.
+    if arrival.zone != origin.zone || g.hero.recovery != 0 { g.wares.moved = false; }
     let w = map(g)?;
     w.pos = arrival;
     r.end = arrival.zone;

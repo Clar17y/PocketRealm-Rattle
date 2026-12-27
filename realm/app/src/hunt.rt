@@ -27,6 +27,8 @@ pub struct Log {
     pub mana: u32,
     pub level: u32,
     pub enemy: u32,
+    /// Zero on a fresh encounter or a replay written without a saved cap.
+    pub enemy_cap: u32,
     pub seed: u32,
     pub gold: u32,
     pub skill_xp: u32,
@@ -72,7 +74,7 @@ pub struct Hunt {
 impl Hunt {
     pub fn new(now: u64) -> Hunt {
         let last = Log {
-            stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, boon:Boon::NONE, mask:0, at:0, mob:0, prefix:0, hp:0, stamina:0, mana:0, level:0, enemy:0,
+            stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, boon:Boon::NONE, mask:0, at:0, mob:0, prefix:0, hp:0, stamina:0, mana:0, level:0, enemy:0, enemy_cap:0,
             seed:0, gold:0, skill_xp:0, character_xp:0, marks:CALM, cover:BARE,
         };
         Hunt { melee:field::Skill { xp:0, window:0, reset_at:now, points:0 },
@@ -125,7 +127,7 @@ impl Hunt {
         let last = Log {
             stats, worn, form, boon, mask, at:a[0], mob:as_u32(a[1])?, prefix:as_u32(a[2])?, hp:as_u32(a[3])?,
             stamina:as_u32(a[4])?, mana:as_u32(a[5])?, level:as_u32(a[6])?,
-            enemy:as_u32(a[7])?, seed:as_u32(a[8])?, gold:as_u32(a[9])?,
+            enemy:as_u32(a[7])?, enemy_cap:0, seed:as_u32(a[8])?, gold:as_u32(a[9])?,
             skill_xp:as_u32(a[10])?, character_xp:as_u32(a[11])?, marks, cover,
         };
         // Exploration can record multiple kills in one accepted form. A
@@ -228,7 +230,7 @@ pub fn encounter(g: &mut Game, mob: u32, now: u64) -> Outcome<Receipt> {
     let (stored, enemy, seed) = spoils::encounter(row.injury, now, word)?;
     row.seen |= 1 << prefix;
     row.injury = stored;
-    let (last, f, loot) = crate::direct::resolve(g, &v, now, mob, prefix, enemy, seed)?;
+    let (last, f, loot) = crate::direct::resolve(g, &v, now, mob, prefix, enemy, 0, seed)?;
     let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
     let row = &mut h.entries[mob as usize];
     if f.outcome == 1 && enemy != 0 { row.injury = empty().injury; }

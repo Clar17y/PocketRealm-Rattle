@@ -42,6 +42,7 @@ pub struct Site {
 pub struct Open {
     /// The last round, or the start.
     pub touched: u64,
+    pub detached: bool,
     pub room: Entry,
 }
 
@@ -306,7 +307,8 @@ impl Log {
     }
 
     pub fn encode(&self, text: &mut String) {
-        let _ = write!(text, "PR35 {} {}", self.recipes, self.sites.len());
+        let tag = if self.open.as_ref().is_some_and(|o| o.detached) { "PR35D" } else { "PR35" };
+        let _ = write!(text, "{} {} {}", tag, self.recipes, self.sites.len());
         for s in &self.sites {
             let _ = write!(text, " {} {} {} {} {} {}", !s.forest as u32, s.id,
                 s.now.killed, s.now.decayed, s.now.automatic, s.by_hand);
@@ -340,7 +342,7 @@ impl Log {
         if parts > 3 { return Err(BAD_SAVE); }
         if parts & 1 != 0 {
             let touched = time(x, now)?;
-            log.open = Some(Open { touched, room:Entry::decode(x, now)? });
+            log.open = Some(Open { touched, detached:false, room:Entry::decode(x, now)? });
         }
         if parts & 2 != 0 {
             let room = Entry::decode(x, now)?;

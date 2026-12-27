@@ -1826,6 +1826,23 @@ pub mod tests {
     }
 
     #[test]
+    fn rooms_disabled_tiers_show_the_guild_pause() {
+        let mut t = Trip::new("pausecards", 40);
+        let id = t.launch(1);
+        t.join(1, id);
+        t.take(Command::Abandon(id));
+        let idle = t.page(1, "/expeditions").unwrap();
+        assert!(idle.contains("Weekly: until"));
+        assert_eq!(idle.matches("Cooldown: until").count(), 2);
+        t.at += raids::PAUSE;
+        let later = t.page(1, "/expeditions").unwrap();
+        assert!(later.contains("Weekly: until") && !later.contains("Cooldown: until"));
+        t.at += raids::LOCKOUT;
+        assert!(!t.page(1, "/expeditions").unwrap().contains("Weekly: until"));
+        t.camp.close();
+    }
+
+    #[test]
     fn every_page_shows_only_the_guild_what_it_did() {
         let mut t = Trip::new("pages", 40);
         assert!(t.page(1, "/expeditions").unwrap().contains(r#"action="/c/Hazel/play/expedition-launch""#));
@@ -1841,6 +1858,7 @@ pub mod tests {
         for text in ["Mobs Remaining", "Contributions", "Round Log", "Enemy Actions", "% chance ("] {
             assert!(page.contains(text), "{text}");
         }
+        assert!(page.contains("rounds retained"));
         assert!(!page.contains("expedition-target"));
         assert_eq!(t.page(6, "/expeditions/1/1"), Err("NOT_FOUND"));
         assert_eq!(t.page(4, "/expeditions/1/2"), Err("NOT_FOUND"));

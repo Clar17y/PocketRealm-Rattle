@@ -623,6 +623,26 @@ mod tests {
     }
 
     #[test]
+    fn rooms_escape_keeps_the_teleported_departure() {
+        let mut g = paid(&funded(), TELEPORT, Some(1));
+        g.hero.hp = 1;
+        g.hero.hp_at = NOW;
+        g.hero.turns = 50;
+        g.hero.turn_at = NOW;
+        for seed in 0..2000 {
+            g.field.seed = seed;
+            let next = g.change(g.version, Action::Travel(0), NOW).unwrap().0;
+            if world::zone(&next) != 1 || next.hero.turns == 0 { continue; }
+            let loaded = Game::decode(&next.encode(), NOW).unwrap();
+            assert!(loaded.wares.moved);
+            assert_eq!(world::position(&loaded).previous, atlas::NO_RETURN);
+            assert_eq!(loaded.hero.turns + loaded.world.unwrap().trip.unwrap().spent as u64, 50);
+            return;
+        }
+        panic!("no surviving escape");
+    }
+
+    #[test]
     fn moving_checks_the_expedition_after_health_but_before_the_zone() {
         let mut g = funded();
         g.raids.away = true;

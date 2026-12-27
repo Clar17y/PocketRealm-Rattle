@@ -106,14 +106,14 @@ def lost(player, action, form):
         sleep(.01)
 
 
-def fight(player, target=0, epoch=NOW):
+def fight(player, target=0, epoch=NOW, live_room=True):
     """Every round in a new process. Returns the report and the round count."""
     rounds = 0
     while True:
         with player.serve(epoch):
             page = player.get("/site-fight")
             check("round shown", f"<h1>Round {rounds + 1}</h1>" in page.html, True)
-            check("automatic offer", player.automatic(page), rounds == 0)
+            check("automatic offer", player.automatic(page), live_room and rounds == 0)
             form = player.form(page, ROUND, target=target)
             turns = player.turns()
             if rounds == 1:
@@ -172,7 +172,7 @@ def by_hand(binary, assets):
         report = fight(player, target=2)
         result = re.search(r"<h1>([^<]*)</h1>", report)[1]
         results[result] = results.get(result, 0) + 1
-        check("no reward", "No XP this attempt. Everyone you fought here is back" in report, True)
+        check("no reward", "No XP this attempt. No kills were saved. Only enemies still at the site" in report, True)
         with player.serve():
             sites = player.get("/sites").html
             check("escaped or sent home", 'id="site-4"' in sites, result.startswith("Defeated"))
@@ -401,7 +401,8 @@ def under_events(binary, assets):
         with player.serve(late):
             check("over", "Fortified Beasts" in player.get("/events").html, False)
             check("not in the fight", f"/ {seen[record]} HP" in foes(player.get("/site-fight")), True)
-        report = fight(player, epoch=late)
+        # The last mouse left after four hours. Only the manual snapshot remains.
+        report = fight(player, epoch=late, live_room=False)
         for event in ("Fortified Beasts (+30%)", "Frenzy (+25%)"):
             check(event, f"World event at the time: {event}" in report, True)
 

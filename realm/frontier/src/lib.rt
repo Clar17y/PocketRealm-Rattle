@@ -295,6 +295,16 @@ fn strike(a: Attack, defend: u32, bonus: bool, seed: u32) -> (u32, u32, u32)
     (dealt, crit_word, used + 2)
 }
 
+/// Old reports and new encounters carry zero. On a return, the creature
+/// heals against its earlier health limit even if its prefix changed.
+#[total]
+pub fn healing_cap(rolled: u32, saved: u32) -> u32
+    ensures fresh { saved ≡ 0 → result ≡ rolled }
+    ensures returning { 0 < saved → result ≡ saved }
+{
+    if saved == 0 { rolled } else { saved }
+}
+
 #[total]
 fn heal(hp: u32, amount: u32, cap: u32) -> u32
     ensures unchanged { amount ≡ 0 → result ≡ hp }
@@ -508,7 +518,7 @@ fn melee(
 ) -> Result<(Fight, F, F), &'static str> {
     if hero.skill != 0 { return Err("invalid combat stats"); }
     let levels = Levels { character: 1, melee: level, ranged: 1, magic: 1 };
-    resolve(hero, species, prefix, elite, stamina, mana, levels, enemy, usual(species.id), seed, 99)
+    resolve(hero, species, prefix, elite, stamina, mana, levels, enemy, 0, usual(species.id), seed, 99)
 }
 
 /// Hunt with the caller's weapon-scaled Light Attack and optional returning enemy.
@@ -566,10 +576,10 @@ pub fn rewarded_ambush(
 /// validated profile. A fresh creature has no injury.
 pub fn changed(
     p: damage::Player, m: roster::Mob, prefix: u32, elite: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
-    levels: Levels, enemy: u32, seed: u32,
+    levels: Levels, enemy: u32, enemy_cap: u32, seed: u32,
 ) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
     if p.cap > 1037 || prefix > 10 || elite > 1 { return Err("invalid combat stats"); }
-    resolve(p, m, prefix, elite, stamina, mana, levels, enemy, TOUGHEST, seed, 160)
+    resolve(p, m, prefix, elite, stamina, mana, levels, enemy, enemy_cap, TOUGHEST, seed, 160)
 }
 
 fn prepared(
@@ -578,12 +588,12 @@ fn prepared(
 ) -> Result<(Fight, F, F), &'static str> {
     let species = encounter(mob, prefix, elite)?;
     if p.cap > cap_limit { return Err("invalid combat stats"); }
-    resolve(p, species, prefix, elite, stamina, mana, levels, enemy, usual(mob), seed, evasion_limit)
+    resolve(p, species, prefix, elite, stamina, mana, levels, enemy, 0, usual(mob), seed, evasion_limit)
 }
 
 fn resolve(
     hero: damage::Player, species: roster::Mob, prefix: u32, elite: u32, stamina: F, mana: F,
-    levels: Levels, enemy: u32, toughest: u32, seed: u32, evasion_limit: u32,
+    levels: Levels, enemy: u32, enemy_cap: u32, toughest: u32, seed: u32, evasion_limit: u32,
 ) -> Result<(Fight, F, F), &'static str> {
     let mob = species.id;
     let hp = hero.hp;
@@ -595,7 +605,7 @@ fn resolve(
         return Err("invalid combat stats");
     }
     // Persisted HP may come from another prefix, an elite or earlier events.
-    if enemy > toughest || levels.melee == 0 || levels.melee > 100 || levels.ranged == 0
+    if enemy > toughest || enemy_cap > toughest || levels.melee == 0 || levels.melee > 100 || levels.ranged == 0
         || levels.ranged > 100 || levels.magic == 0 || levels.magic > 100
     {
         return Err("invalid combat stats");
@@ -621,7 +631,7 @@ fn resolve(
             crit_chance: fp(0), crit_damage: fp(0),
             armour: hero.defence, light: false,
         },
-        accuracy: hero.accuracy, avoid: foe.evasion, maximum: foe.hp, first,
+        accuracy: hero.accuracy, avoid: foe.evasion, maximum: healing_cap(foe.hp, enemy_cap), first,
         mob_accuracy: foe.accuracy, dodge: hero.dodge, evasion: hero.evasion,
         magical, foe_magic_defence: foe.magic_defence, magic_defence: hero.magic_defence,
         pattern: rotation(mob, prefix), max_stamina: energy.maximum, max_mana: magic.maximum,

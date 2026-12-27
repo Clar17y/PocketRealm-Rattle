@@ -1325,6 +1325,8 @@ WORLD_CONTROLS = {
         "short-elite-hp": ("stats", "base.hp, 160", "base.hp, 159", "elite_hp"),
         "extra-elite-grant": ("stats", "base.xp, 140", "base.xp, 141", "elite_xp"),
         "spell-uses-armour": ("outgoing", "{ f.foe_magic_defence }", "{ player.armour }", "magic"),
+        "empty-fresh-cap": ("healing_cap", "{ rolled }", "{ 0 }", "fresh"),
+        "forget-injury-cap": ("healing_cap", "else { saved }", "else { rolled }", "returning"),
         "uncapped-heal": ("heal", "hp.saturating_add(amount).min(cap)", "hp.saturating_add(amount)", "capped"),
         "wrong-channel": ("channel", "fp(6) / fp(10)", "fp(5) / fp(10)", "exact"),
         "ignore-curse": ("incoming", "mob.armour.saturating_sub(active.curse)", "mob.armour", "physical"),

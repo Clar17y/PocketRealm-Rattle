@@ -375,8 +375,9 @@ impl Game {
             tag = fields.next();
             choices
         } else { crate::settings::Settings::new() };
-        let mut sites = if tag == Some("PR35") {
-            let log = site_log::Log::decode(&mut fields, time)?;
+        let mut sites = if matches!(tag, Some("PR35" | "PR35D")) {
+            let mut log = site_log::Log::decode(&mut fields, time)?;
+            if tag == Some("PR35D") { log.open.as_mut().ok_or(BAD_SAVE)?.detached = true; }
             tag = fields.next();
             Some(log)
         } else { None };
@@ -537,18 +538,26 @@ impl Game {
         // A family reward can issue the first serial before a trip to the
         // wider map. rack::validate checks every such serial's source.
         if rack.next > 1 && practice.is_none() && !deliveries.any()
-            && !matches!(tag, Some("PR9") | Some("PR10")) { return Err(BAD_SAVE); }
+            && !matches!(tag, Some("PR9" | "PR9H" | "PR10")) { return Err(BAD_SAVE); }
         let stats = profiles.current;
         let (ruins, changes) = if tag == Some("PR10") {
             let (log, changes) = ruins::History::decode(&mut fields, time, profiles.past[profile::WORLD_ROOM], profiles.worn[profile::WORLD_ROOM], profiles.forms[profile::WORLD_ROOM],
                 boons[profile::WORLD_ROOM], marks[profile::WORLD_ROOM], covers[profile::WORLD_ROOM])?;
             tag = fields.next();
-            if tag != Some("PR9") { return Err(BAD_SAVE); }
+            if !matches!(tag, Some("PR9" | "PR9H")) { return Err(BAD_SAVE); }
             (Some(log), changes)
         } else { (None, Vec::new()) };
-        let world = if tag == Some("PR9") {
+        let world = if matches!(tag, Some("PR9" | "PR9H")) {
+            let cap = if tag == Some("PR9H") { Some(as_u32(word(fields.next())?)?) } else { None };
             let guided = guide.is_some_and(|r| r.marked(crate::patrol::WORLD));
             let mut w = world_store::decode(&mut fields, time, &profiles, &patrol, guided, wares.as_ref())?;
+            if let Some(cap) = cap {
+                let b = &mut w.hunt.as_mut().ok_or(BAD_SAVE)?.input;
+                let possible = if events.kept { crate::event_log::possible(b.mob, cap) }
+                    else { crate::event_log::ordinary(b.mob, cap) };
+                if b.enemy == 0 || b.enemy >= cap || !possible { return Err(BAD_SAVE); }
+                b.enemy_cap = cap;
+            }
             ruins::restore(&mut w, changes, time)?;
             tag = fields.next();
             Some(w)
@@ -834,6 +843,16 @@ impl Game {
         Ok(game)
     }
 
+    // Receipts also read the pools after untouched clocks have been restored.
+    pub(crate) fn projected_hero(&self, time: u64) -> Outcome<Player> {
+        let mut p = self.hero;
+        p.turn_at = kernel_stamp(p.turn_at, time)?;
+        p.hp_at = kernel_stamp(p.hp_at, time)?;
+        p.stamina_at = kernel_stamp(p.stamina_at, time)?;
+        p.mana_at = kernel_stamp(p.mana_at, time)?;
+        Ok(p)
+    }
+
     // Only the temporary kernel inputs use bounded ages. Expiry and training
     // use the real clock. Never persist these representative timestamps.
     pub fn projected(&self, time: u64) -> Outcome<Game> {
@@ -860,11 +879,7 @@ impl Game {
         let mut copy = self.clone();
         crate::quest_store::project(&mut copy, time)?;
         copy.field.boost = crate::wares::uses(&copy, shop::XP);
-        let p = &mut copy.hero;
-        p.turn_at = kernel_stamp(p.turn_at, time)?;
-        p.hp_at = kernel_stamp(p.hp_at, time)?;
-        p.stamina_at = kernel_stamp(p.stamina_at, time)?;
-        p.mana_at = kernel_stamp(p.mana_at, time)?;
+        copy.hero = copy.projected_hero(time)?;
         if copy.field.discovered_at != 0 {
             copy.field.discovered_at = kernel_stamp(copy.field.discovered_at, time)?;
         }
@@ -909,6 +924,16 @@ impl Game {
     /// A finished casino round is paid before anything else happens. While its
     /// payment has no room, everything that still fits stays possible.
     pub fn change(&self, submitted: u32, action: Action, time: u64) -> Outcome<(Game, Receipt)> {
+        match action {
+            Action::Depart(to, route, first, last) => crate::travels::depart(self, submitted, to, route, first, last, time),
+            Action::Way(to) => crate::travels::go(self, submitted, to, time),
+            Action::Travel(_) if submitted == self.version && cargo::bundle(self, time).is_some() => Err("PENDING_LOOT"),
+            _ => self.change_one(submitted, action, time),
+        }
+    }
+
+    // A later hop must not abandon loot from an earlier hop of this trip.
+    pub(crate) fn change_one(&self, submitted: u32, action: Action, time: u64) -> Outcome<(Game, Receipt)> {
         match crate::casino_log::settled(self, time) {
             Some((paid, _)) => paid.act(submitted, action, time),
             None => self.act(submitted, action, time),
@@ -927,7 +952,8 @@ impl Game {
             crate::estimates::check(&bounded, draft, time)?;
             return Ok((bounded, Receipt::Estimate(draft)));
         }
-        let claim = matches!(&action, Action::Claim(..));
+        let claim = matches!(&action, Action::Claim(..) | Action::ClaimGroup(..));
+        site_fight::retire(&mut bounded, time);
         let boost = bounded.field.boost;
         let (mut next, receipt) = bounded.plan(version, action, time)?;
         crate::wares::settle(&mut next, boost, &receipt)?;
@@ -972,6 +998,7 @@ impl Game {
         if next.hero.hp != 0 || next.hero.recovery != 0 { next.hero.cleared_at_zero = false; }
         if next.gear.is_some() { site::open_rooms(&mut next); }
         world::sync(&mut next);
+        site_fight::retire(&mut next, time);
         crate::trades::settle(&mut next, time);
         crate::season_log::settle(&mut next, time);
         attire::update(&mut next)?;
@@ -994,12 +1021,31 @@ impl Game {
         next.version = version;
         next.legacy = false;
         let recovering = next.hero.recovery > 0;
+        let action = match action {
+            Action::ResumeSite(forest, id) => {
+                if !site_fight::current(&next, time).is_some_and(|o|
+                    (o.room.forest(), o.room.id) == (forest, id)) { return Err("STALE_FORM"); }
+                Action::SiteStart(forest, id)
+            }
+            Action::QuotedRoom(forest, id, room, count, manual) => {
+                if manual && site_fight::current(&next, time).is_some_and(|o|
+                    (o.room.forest(), o.room.id) == (forest, id)) { return Err("STALE_FORM"); }
+                let p = crate::site_log::place(&mut next, forest, id).ok_or("STALE_FORM")?;
+                let plan = sitegate::world_plan(p.slots, *p.status, p.at, time)?;
+                if count == 0 || (room, count) != (plan.room, plan.count) { return Err("STALE_FORM"); }
+                if manual { Action::SiteStart(forest, id) }
+                else if forest { Action::Room(id) } else { Action::WorldRoom(id) }
+            }
+            other => other,
+        };
+        if let Action::Travel(to) = &action {
+            if *to == world::zone(&next) { return Err("ALREADY_IN_ZONE"); }
+            if recovering || current.hp == 0 { return Err("IS_RECOVERING"); }
+        }
         if site_fight::refuses(&next, &action, time) { return Err("ENCOUNTER_SITE_LOCKED"); }
         let custom = site_fight::custom(&next);
         match &action {
-            // The new rooms have their own order of refusals.
-            Action::Room(_) if custom => {}
-            Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) | Action::Room(_) =>
+            Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) =>
                 cargo::admit(&next, time, 0, false)?,
             Action::Gather(node, _) if world::zone(&next) < 2 => {
                 let kind = if *node < 3 { *node } else {
@@ -1117,7 +1163,8 @@ impl Game {
             Action::SiteTemplate(id) => {
                 let champion = next.hero.champion_until > time;
                 next.templates.apply(crate::playbook::Edit::Activate(id), &next.talents, champion, time)?;
-                return Ok((next, Receipt::Site(false)));
+                let live = site_fight::locked(&next, time);
+                return Ok((next, if live { Receipt::Site(false) } else { Receipt::Template(id, false) }));
             }
             Action::WorldRoom(id) => {
                 ruins::play(&mut next, id, time)?;
@@ -1137,6 +1184,10 @@ impl Game {
             }
             Action::Discard(key, amount, stash) => {
                 let r = cargo::discard(&mut next, key, amount, stash)?;
+                return Ok((next, r));
+            }
+            Action::ClaimGroup(first, last, picks) => {
+                let r = cargo::group(&mut next, time, Some((first, last, &picks)))?;
                 return Ok((next, r));
             }
             Action::Claim(session, picks) => {
@@ -1187,7 +1238,6 @@ impl Game {
                 return Ok((next, receipt));
             }
             Action::Room(id) => {
-                if location >= 2 { return Err("WRONG_ZONE"); }
                 site::play(&mut next, id, time)?;
                 return Ok((next, Receipt::Room));
             }
@@ -1196,7 +1246,7 @@ impl Game {
                 site::abandon(&mut next, id)?;
                 return Ok((next, Receipt::Abandoned(id)));
             }
-            Action::Estimate(_) | Action::Way(_) => return Err("INVALID_STATE"),
+            Action::Estimate(_) | Action::ResumeSite(..) | Action::QuotedRoom(..) | Action::Way(_) | Action::Depart(..) => return Err("INVALID_STATE"),
             Action::Explore(offer, tier) if location >= 2 => {
                 world::explore(&mut next, time, offer, tier, true)?;
                 return Ok((next, Receipt::WorldJourney));
@@ -1362,6 +1412,8 @@ pub enum Action {
     WorldRoom(u32),
     /// A fight by hand. True is a Forest Edge site.
     SiteStart(bool, u32),
+    ResumeSite(bool, u32),
+    QuotedRoom(bool, u32, u32, u32, bool),
     /// The chosen enemy in combat order, or zero.
     SiteRound(u32),
     SiteTemplate(u32),
@@ -1372,6 +1424,7 @@ pub enum Action {
     Batch(bool, Vec<u32>),
     Discard(u32, u32, bool),
     Claim(u32, Vec<u32>),
+    ClaimGroup(u32, u32, Vec<(u32, u32)>),
     DrinkStored,
     Potion(u32, bool),
     SellBatch(Vec<u32>),
@@ -1395,6 +1448,7 @@ pub enum Action {
     /// A creature of the bestiary and one of its variants.
     TrainOn(u32, u32),
     Travel(u32),
+    Depart(u32, bool, u32, u32),
     /// A route submitted as one form and settled as individual Travel actions.
     Way(u32),
     Gather(u32, u32),
@@ -1447,6 +1501,8 @@ pub enum Receipt {
     Batch(bool, u32),
     Discarded(u32, u32),
     Claimed(u32, u32),
+    ClaimNotice(u32, u32, bool, Option<&'static str>),
+    DepartureStopped(u32, &'static str),
     DrankStored(u32),
     Drank(u32, bool, u32),
     SoldBatch(u32, u64),

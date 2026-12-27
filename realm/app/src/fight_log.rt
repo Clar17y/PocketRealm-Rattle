@@ -11,21 +11,25 @@ fn stat(name: &str) -> &str {
         "defence" => "Defence",
         "evasion" => "Evasion",
         "magicDefence" => "Magic Defence",
-        "pinned" => "Forced to defend",
+        "pinned" | "rooted" => "Forced to defend",
+        "marked_for_death" => "Marked for death",
+        "nature_cursed" => "Nature's curse",
         other => other,
     }
 }
 
 // The words of formatCombatEffectDescription, for the effects of player actions.
 pub fn describe(e: &tactics::Effect) -> String {
-    let lasts = format!(" for {} round{}", e.duration, if e.duration == 1 { "" } else { "s" });
+    let lasts = if e.duration >= 999 { String::new() }
+        else { format!(" for {} round{}", e.duration, if e.duration == 1 { "" } else { "s" }) };
     let shift = format!("{} {}{}{}", stat(e.stat), if e.modifier > 0 { "+" } else { "" }, e.modifier,
         if e.stat == "attackPercent" { "%" } else { "" });
     if e.flat > 0 || e.percent > 0 {
         let mut parts = Vec::new();
         if e.flat > 0 { parts.push(format!("{} damage", e.flat)); }
         if e.percent > 0 { parts.push(format!("{}% of hit damage", e.percent)); }
-        let over = format!("{} DoT: {} per round{}", if e.physical { "Physical" } else { "Magic" }, parts.join(" + "), lasts);
+        let rate = if e.stat == "stacking_dot" { "per stack each round" } else { "per round" };
+        let over = format!("{} DoT: {} {}{}", if e.physical { "Physical" } else { "Magic" }, parts.join(" + "), rate, lasts);
         return if e.modifier != 0 { format!("{} and {}", shift, over) } else { over };
     }
     if e.heal > 0 { return format!("Restores {} HP per round{}", e.heal, lasts); }
@@ -136,7 +140,7 @@ pub fn hunt_round(out: &mut String, index: usize, battle: &Battle, name: &str, w
     };
     let start = battle.events.partition_point(|e| (e.round as usize) < number);
     for e in battle.events[start..].iter().take_while(|e| e.round as usize == number) {
-        event(out, e, step, name, skill, [battle.hp_cap, battle.fight.maximum]);
+        event(out, e, step, name, skill, [battle.hp_cap, battle.enemy_cap]);
     }
     if !step.executed {
         out.push_str("<p>Interrupted before acting");
