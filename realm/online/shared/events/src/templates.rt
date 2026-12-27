@@ -94,7 +94,7 @@ pub fn all() -> Vec<Template> {
 }
 
 pub fn duration_hours(index: usize) -> f64 {
-    if index >= 15 { 4.0 } else { 6.0 }
+    worldevents::lifetime(u32::try_from(index).unwrap_or(u32::MAX)) as f64 / 3_600_000.0
 }
 
 pub fn to_json(t: &Template) -> Json {
