@@ -265,7 +265,7 @@ def verdict(reports, p95, answered):
     best, top = highest(reports, p95, answered)
     limits = (f"p95 below {p95:g} ms and at least {answered:g}% of the requests answered" +
               " in every run" * (len({run for _, run in reports}) > 1))
-    text = f"The highest step with {limits}: **{best:,} people**." if best else f"No step has {limits}."
+    text = f"The highest step with {limits}: **{best:,} people**." if best else f"No finished step has {limits}."
     if missed := [f"{n:,} people in run {run}" for (n, run), report in reports.items()
                   if n < best and not within(report, p95, answered)]:
         text += f" These lower steps are outside the limits: {', '.join(missed)}."

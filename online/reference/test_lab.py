@@ -452,7 +452,7 @@ class PeopleTests(unittest.TestCase):
             self.assertNotIn("may bear more", part)
         self.assertIn("p95 below 700 ms and at least 99% of the requests answered: **250 people**. No higher step",
                       self.page(700, 99))
-        self.assertIn("No step has p95 below 100 ms", self.page(100))
+        self.assertIn("No finished step has p95 below 100 ms", self.page(100))
 
     def test_time_counts_from_the_click_and_an_unsent_request_waits_longest(self):
         # Sent at once, these requests took 98 ms. Their people had waited 900 ms for the answer before.
@@ -461,7 +461,7 @@ class PeopleTests(unittest.TestCase):
         self.step("candidate", 20, unsent=51)
         page = self.page(500, 90)
         self.assertIn("| 94.90% | 100.0 | – | – | 51 |", page)
-        self.assertIn("No step has", page)
+        self.assertIn("No finished step has", page)
 
     def test_a_step_counts_only_if_every_run_reached_it(self):
         for n, slow in [(20, 0), (100, 0), (250, 51)]:
@@ -482,7 +482,7 @@ class PeopleTests(unittest.TestCase):
         self.step("candidate", 100)
         self.write("original", 20, broken="never ready")
         first, second = self.page().split("**Candidate**\n")
-        self.assertTrue(first.endswith("**Original**\n\nNo step has p95 below 500 ms and at least 99.9% of the requests answered. "
+        self.assertTrue(first.endswith("**Original**\n\nNo finished step has p95 below 500 ms and at least 99.9% of the requests answered. "
                                        "In run 1 it broke down at 20 people: never ready.\n\n"), first)
         self.assertIn("**100 people**. No higher step was measured", second)
         # What is known about the last step is checked too, but it isn't a result.
