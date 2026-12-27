@@ -246,9 +246,7 @@ def beaten():
     print("Knockout, wounded and clean escape, and a monster that keeps its wounds until the next fight passed")
 
 
-def found():
-    """A long trip wakes a boss or starts an event of its zone, with the rows and messages that belong to it.
-    Without gems in the zone every hidden cache holds the soulbound weapon of its family."""
+def wolves():
     meadow()
     sql(f"""
         INSERT INTO zones(id,name,zone_type,travel_cost) VALUES ('lair','Lair','wild',1);
@@ -263,6 +261,38 @@ def found():
         INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,soulbound,mob_family_id,turn_cost,materials,xp_reward)
         VALUES ('tooth','weaponsmithing',1,'fang',true,'wolves',1,'[]',1);
     """)
+
+
+def luck():
+    """Repeat the same caches with Luck on the character alone, then on equipment alone."""
+    wolves()
+    sql(f"""
+        INSERT INTO item_templates(id,name,item_type,base_stats) VALUES ('ring','Copper Ring','armor','{{"luck":90}}');
+        INSERT INTO items(id,template_id,owner_id) VALUES ('lucky','ring','{A}');
+    """)
+    with server("./standstill", WORKERS=2) as one:
+        def awards():
+            put(A, 10000, last=NOW)
+            sql("DELETE FROM items WHERE template_id='fang'")
+            pieces = [cache["soulboundItem"]["rarity"] for number in range(4)
+                      for cache in trip(one, number, 2500)["hiddenCaches"]]
+            assert sql("SELECT rarity FROM items WHERE template_id='fang' ORDER BY rarity") == [[r] for r in sorted(pieces)]
+            return pieces
+        plain = awards()
+        sql(f"""UPDATE players SET attributes='{{"luck":90}}' WHERE id='{A}'""")
+        character = awards()
+        sql(f"""UPDATE players SET attributes='{{}}' WHERE id='{A}';
+            INSERT INTO player_equipment(player_id,slot,item_id) VALUES ('{A}','ring','lucky')""")
+        gear = awards()
+        assert plain == gear == ["common", "rare", "common", "common", "rare"], (plain, gear)
+        assert character == ["uncommon", "epic", "common", "uncommon", "epic"], character
+    print("Rarities without Luck, with character Luck and with gear Luck", plain, character, gear)
+
+
+def found():
+    """A long trip wakes a boss or starts an event of its zone, with the rows and messages that belong to it.
+    Without gems in the zone every hidden cache holds the soulbound weapon of its family."""
+    wolves()
     seen, fangs = {}, []
     with server("./standstill", WORKERS=2) as one:
         for i in range(800):
@@ -534,7 +564,7 @@ def tax():
 if __name__ == "__main__":
     trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked,
               "beaten": beaten, "found": found, "chosen": chosen, "laden": laden, "guarded": guarded,
-              "journey": journey, "tax": tax}
+              "journey": journey, "tax": tax, "luck": luck}
     if len(sys.argv) != 2 or sys.argv[1] not in trials:
         raise SystemExit("world.py " + "|".join(trials))
     trials[sys.argv[1]]()
