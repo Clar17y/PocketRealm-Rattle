@@ -729,6 +729,8 @@ impl Realms {
 mod tests {
     use super::*;
     use crate::circle::member_key;
+    use crate::host_act::Deed;
+    use crate::host_store::Entry;
     use crate::state::Game;
     use std::fs;
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -766,6 +768,11 @@ mod tests {
 
         fn host<T>(&mut self, step: impl FnOnce(&mut Realms, &Store) -> Outcome<T>) -> Outcome<T> {
             step(self.realms.as_mut().unwrap(), self.store.as_ref().unwrap())
+        }
+
+        fn rule(&mut self, at: u64, deed: Deed) {
+            let entry = Entry { at, target:0, deed, effect:0, reason:String::new() };
+            self.host(|r, s| r.office.rule(&mut r.home.parts(s).0, entry)).unwrap();
         }
 
         fn realms(&self) -> &Realms { self.realms.as_ref().unwrap() }
@@ -1184,28 +1191,22 @@ mod tests {
 
     #[test]
     fn a_pause_holds_both_realms_and_the_week_across_a_restart() {
-        use crate::host_act::Deed;
-        use crate::host_store::Entry;
         let mut f = Folder::new("pause");
         let start = BORN + QUIET;
         let monday = BORN - HOUR + WEEK;
-        let rule = |f: &mut Folder, at, deed| f.host(|r, s| {
-            let entry = Entry { at, target:0, deed, effect:0, reason:String::new() };
-            r.office.rule(&mut r.home.parts(s).0, entry)
-        }).unwrap();
         f.see(1, "/crowns", start);
         f.season("Winter", start);
         f.join(1, 1, "Moss", start).unwrap();
         f.gather(1, 60, BORN + HOUR).unwrap();
         f.gather(2, 60, BORN + HOUR).unwrap();
         assert!(f.see(1, "/reports", BORN + HOUR).contains(r#"action="/c/Moss/play/report-send""#));
-        rule(&mut f, BORN + HOUR, Deed::Pause);
+        f.rule(BORN + HOUR, Deed::Pause);
         let before = f.disk();
         f.host(|r, s| r.jobs(s, monday)).unwrap();
         f.open(monday).unwrap();
         assert!(f.realms().office.paused() && before == f.disk());
         assert_eq!(f.realms().seasons.book.week, BORN - HOUR);
-        rule(&mut f, monday, Deed::Resume);
+        f.rule(monday, Deed::Resume);
         f.host(|r, s| r.jobs(s, monday)).unwrap();
         assert_eq!(f.realms().seasons.book.week, monday);
         assert_ne!(f.game(0, 2).seasons.crowns, [0; 7]);
@@ -1224,35 +1225,63 @@ mod tests {
 
     #[test]
     fn a_pause_blocks_end_and_merge_until_the_week_is_paid() {
-        use crate::host_act::Deed;
-        use crate::host_store::Entry;
         let mut f = Folder::new("pause-end");
         let monday = BORN - HOUR + WEEK;
         let at = monday + WEEK;
-        let rule = |f: &mut Folder, time, deed| f.host(|r, s| {
-            let entry = Entry { at:time, target:0, deed, effect:0, reason:String::new() };
-            r.office.rule(&mut r.home.parts(s).0, entry)
-        }).unwrap();
         f.season("Winter", BORN);
         f.join(1, 1, "Moss", BORN).unwrap();
         f.gather(1, 60, BORN + HOUR).unwrap();
         f.see(1, "/crowns", monday);
         f.smelt(1, monday + HOUR);
-        rule(&mut f, monday + HOUR, Deed::Pause);
+        f.rule(monday + HOUR, Deed::Pause);
         f.open(at).unwrap();
         let before = f.disk();
         assert_eq!(f.host(|r, s| r.end(s, 1, at)), Err("GAME_PAUSED"));
         assert!(before == f.disk());
-        rule(&mut f, at, Deed::Resume);
+        f.rule(at, Deed::Resume);
         f.host(|r, s| r.end(s, 1, at)).unwrap();
-        rule(&mut f, at, Deed::Pause);
+        f.rule(at, Deed::Pause);
         f.open(at).unwrap();
         let before = f.disk();
         assert_eq!(f.host(|r, s| r.merge(s, 1, at)).err(), Some("GAME_PAUSED"));
         assert!(before == f.disk());
-        rule(&mut f, at, Deed::Resume);
+        f.rule(at, Deed::Resume);
         assert_eq!(f.host(|r, s| r.merge(s, 1, at)), Ok((1, Vec::new())));
         assert_eq!(f.game(0, 1).seasons.crowns, [0, 0, 0, 1, 0, 3, 0]);
+    }
+
+    #[test]
+    fn a_round_due_during_a_pause_runs_before_the_first_merge() {
+        let mut f = Folder::new("pause-round");
+        f.season("Winter", BORN);
+        f.join(1, 1, "Moss", BORN).unwrap();
+        let (hunter, at) = crate::boss_log::tests::hunter("Moss", BORN);
+        f.host(|r, _| {
+            let realm = &mut r.open[0];
+            let (mut files, bosses, ..) = realm.party.parts(&realm.store);
+            bosses.run(&mut files, crate::bosses::Job::Spawn(bossfight::ALPHA_WOLF, 2, 7), at)
+        }).unwrap();
+        f.supply(1, 1, at, |g| *g = hunter.clone());
+        let form = "player=Moss&rev=1&fight=1&row=0";
+        f.host(|r, s| r.member(s, 1, "/play/boss-join", Some(form), at, at, &mut 0)).unwrap();
+        let due = f.realms().fight(1).unwrap().deadline();
+        f.host(|r, s| r.end(s, 1, at)).unwrap();
+        f.rule(at, Deed::Pause);
+        let before = f.disk();
+        f.open(due).unwrap();
+        assert_eq!(f.host(|r, s| r.merge(s, 1, due)).err(), Some("GAME_PAUSED"));
+        assert!(before == f.disk());
+        let group = f.realms().playing(1).group.clone();
+        f.rule(due, Deed::Resume);
+        assert_eq!(f.host(|r, s| r.merge(s, 1, due)), Ok((1, Vec::new())));
+        let path = "season-1/encounters.save";
+        let bytes = file(&f.disk(), path);
+        let (state, pending) = crate::boss_store::State::decode(&group, &bytes, due).unwrap();
+        assert!(pending.is_none());
+        assert_eq!(state.fights[0].round, 1);
+        assert_eq!(state.fights[0].past[0].at, due);
+        f.open(due + HOUR).unwrap();
+        assert!(file(&f.disk(), path) == bytes);
     }
 
     #[test]
