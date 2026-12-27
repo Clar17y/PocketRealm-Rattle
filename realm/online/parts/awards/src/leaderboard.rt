@@ -80,10 +80,7 @@ fn window_start(total: usize, my_index: Option<usize>, around_me: bool, page_siz
         return 0;
     }
     let Some(idx) = my_index else { return 0 };
-    let half = page_size / 2;
-    let centered = idx.saturating_sub(half);
-    let max_start = total.saturating_sub(page_size);
-    centered.min(max_start)
+    rules::centered(total, idx, page_size)
 }
 
 fn query_crowns(tx: &mut Tx<'_>) -> Work<Vec<Collector>> {

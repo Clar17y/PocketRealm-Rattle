@@ -302,10 +302,20 @@ def test_weekly_crowns(s):
         WHERE id IN ('{first}','{second}','{third}')
         ON CONFLICT (player_id,skill_type) DO UPDATE SET level=10,xp=1000;
     """)
+    # A six-way tie in the seasonal realm exercises the cap of five crowns.
+    contestants = [player(i) for i in range(660, 666)]
+    sql(f"""
+        INSERT INTO seasons(id,name,status,starts_at,ends_at)
+        VALUES('awards-season','Summer','active',{PREV_MONDAY},{WEEK_END}+INTERVAL '1 day'),
+              ('past-season','Spring','ended',{PREV_MONDAY},{WEEK_START});
+        UPDATE players SET season_id='awards-season' WHERE id BETWEEN '{contestants[0]}' AND '{contestants[-1]}';
+        UPDATE players SET season_id='past-season' WHERE id='{player(666)}';
+    """)
     # The first two simultaneous jobs establish one baseline and pay nobody.
     subprocess.run(["bin/awards_trial", str(monday), "0"], check=True)
     assert sql("SELECT count(*) FROM player_crowns") == [["5"]]
     sql(f"""
+        UPDATE players SET character_xp=character_xp+200 WHERE season_id IN ('awards-season','past-season');
         UPDATE players SET character_xp=character_xp+100 WHERE id IN ('{first}','{second}');
         UPDATE players SET character_xp=character_xp+50 WHERE id='{third}';
         UPDATE pvp_ratings SET rating=rating+CASE WHEN player_id='{bot}' THEN 100 ELSE 1 END
@@ -327,6 +337,9 @@ def test_weekly_crowns(s):
         ("character_xp", 100), ("pvp_rating", 100)
     ], summary
 
+    st, seasonal, _ = s.ask("GET", "/api/v1/leaderboard/character_xp?period=weekly&seasonId=awards-season", first)
+    assert st == 200 and seasonal["totalPlayers"] == 6 and seasonal["myRank"] is None, seasonal
+    assert sql("SELECT count(*) FROM rattle.week_scores WHERE realm='past-season'") == [["0"]]
     # The following Monday pays once. A tied first place skips silver. The PvP bot cannot earn a crown.
     next_monday = monday + 604_800_000
     subprocess.run(["bin/awards_trial", str(next_monday), "1"], check=True)
@@ -340,7 +353,9 @@ def test_weekly_crowns(s):
     assert earned == expected, earned
     assert sql(f"""SELECT count(*) FROM player_achievements
         WHERE player_id='{first}' AND achievement_id='crowns_progression_3'""") == [["1"]]
-    assert sql("SELECT count(*) FROM chat_messages WHERE message='Weekly crowns awarded! 9 crowns earned this week.'") == [["1"]]
+    seasonal = sql("SELECT player_id,rank,count(*) FROM player_crowns WHERE realm_id='awards-season' GROUP BY player_id,rank ORDER BY player_id")
+    assert seasonal == [[pid, "1", "2"] for pid in contestants[1:]], seasonal
+    assert sql("SELECT count(*) FROM chat_messages WHERE message='Weekly crowns awarded! 19 crowns earned this week.'") == [["1"]]
     print("ok weekly XP deltas, bot filtering, ties, duplicate clock jobs, achievements and world message")
 
 
