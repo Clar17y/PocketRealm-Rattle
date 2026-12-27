@@ -102,13 +102,16 @@ def unreachable():
         assert checked.returncode == 2 and text in checked.stderr and not checked.stdout, checked
         assert not any(value in checked.stderr for value in (DB.password, "private-marker")), checked
 
+    def at(number):
+        return f"{DB.username}:{DB.password}@{DB.hostname}:{number}"
+
     place = f"{DB.hostname}:{DB.port}"
-    without("Nobody answers at its host and port.", netloc=f"{DB.username}:{DB.password}@{DB.hostname}:{port()}")
+    without("Nobody answers at its host and port.", netloc=at(port()))
     without("The database refuses this user or password.", netloc=f"{DB.username}:private-marker@{place}")
     without("There is no database of this name.", path="/private-marker")
     without("The database there has no encryption.", query="sslmode=require&sslrootcert=/tmp/stranger.crt")
     with socket.create_server(("127.0.0.1", 0)) as silent:
-        without("There was no answer in time.", netloc=f"{DB.username}:{DB.password}@{DB.hostname}:{silent.getsockname()[1]}")
+        without("There was no answer in time.", netloc=at(silent.getsockname()[1]))
     with socket.create_server(("127.0.0.1", 0)) as web, ThreadPoolExecutor(1) as pool:
         def website():
             for _ in ("the server", "the check"):
@@ -116,8 +119,7 @@ def unreachable():
                     visitor.recv(1000)
                     visitor.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
         both = pool.submit(website)
-        without("Its host and port answer, but not as PostgreSQL does.",
-                netloc=f"{DB.username}:{DB.password}@{DB.hostname}:{web.getsockname()[1]}")
+        without("Its host and port answer, but not as PostgreSQL does.", netloc=at(web.getsockname()[1]))
         both.result()
     sql("CREATE ROLE outsider NOLOGIN PASSWORD 'private-marker';")
     try:
