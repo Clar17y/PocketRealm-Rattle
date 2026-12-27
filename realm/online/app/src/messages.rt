@@ -140,10 +140,10 @@ pub struct Messages {
     rates: chat::Rates,
 }
 
-fn save(board: &Board, bell: Bell, publish: Publish, message: chat::Message) {
+fn save(board: &Board, bell: Bell, publish: Publish, message: Box<dyn Act + Send>) {
     let trace = Trace::background("-", "chat");
     let own = trace.clone();
-    if board.put(Box::new(message), move |result| match result {
+    if board.put(message, move |result| match result {
         Ok(done) => send(&publish, &bell, done.live),
         Err(failure) => own.failed(&failure),
     }).is_err() { trace.crowded(); }
@@ -240,7 +240,9 @@ impl Messages {
                         if event != "chat:send" {
                             pin(board, door.bell(), publish.clone(), socket, actor, event, value);
                         } else if self.rates.admits(&actor.player, chat::text(&value, "channelType").unwrap_or_default(), clock()) {
-                            save(board, door.bell(), publish.clone(), chat::Message { socket, actor, value });
+                            if let Some(message) = onlinepeople::chat(socket, actor, event, value, 0) {
+                                save(board, door.bell(), publish.clone(), message);
+                            }
                         } else {
                             live.apply(door, requests, clock(), chat::early(socket));
                         }
@@ -262,6 +264,7 @@ impl Messages {
             if inputs.is_empty() && live.jobs.is_empty() { break; }
             for input in inputs { live.apply(door, requests, clock(), input); }
         }
+        if let Some(players) = live.take_online() { onlinepeople::set_online_players(&players); }
     }
 }
 

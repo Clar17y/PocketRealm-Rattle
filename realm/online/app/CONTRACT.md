@@ -38,7 +38,9 @@ and it is asked again after 250 ms. It leaves after 30 seconds, and beyond 256 i
 does. Delivery is best effort.
 The send cooldown is two seconds for world and one second for each other channel type. Whoever is
 too fast hears so without the database. Pins read the role and nothing else, without a lock or a receipt.
-The temporary chat action lives in the application until the people part exports its action.
+The people part saves admitted sends and reads the current title. After a sign-in or detach,
+the bridge supplies the distinct player IDs for friends lists and profiles in this process.
+This update is independent of the one-second delay on chat presence broadcasts.
 
 Production has one periodic thread. Due seconds cover boss and expedition rounds and roulette,
 minutes cover spawns, hours cover cleanup. A skipped interval produces one scan per slot.

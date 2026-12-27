@@ -32,7 +32,10 @@ in order before the next input. Report lost streams and requests with Gone.
   leaves the room. Somebody who came after the question gets nothing and stays. Without
   members nobody receives it. Boss and expedition events
   use chat. Publish chat:pinned with null id to clear a pin.
-- Presence counts sockets and coalesces changes for one second. Revoke addresses
+- Presence counts sockets and coalesces changes for one second. Separately, take_online
+  returns distinct authenticated players on its first call and after a sign-in or detach.
+  It includes a player until the last device leaves, even before a zone lookup succeeds.
+  Revoke addresses
   an account or player. It detaches immediately, emits session:revoked before
   41, then closes. Pending terminal polling data expires after 20 seconds.
 
