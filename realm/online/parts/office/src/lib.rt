@@ -314,6 +314,32 @@ mod tests {
     }
 
     #[test]
+    fn long_ticket_with_no_domain_dot() {
+        let text = format!("{}@{}b", "a-".repeat(1000), "b-".repeat(999));
+        let start = std::time::Instant::now();
+        assert_eq!(pure::redact_support_text(&text), text);
+        assert!(start.elapsed().as_secs() < 2);
+        assert_eq!(pure::redact_support_text("a@b+c@d.uk! a@b.co.x a@b.co_"), "a@[redacted-email]! [redacted-email].x a@b.co_");
+    }
+
+    #[test]
+    fn javascript_spaces_in_export() {
+        for gap in ["\u{a0}", "\u{b}", "\u{2007}\u{2028}", "\u{feff}"] {
+            let ticket = format!("Bearer{gap}abc password=x{gap}end");
+            assert_eq!(pure::redact_support_text(&ticket), format!("Bearer [redacted-token] password=[redacted]{gap}end"));
+        }
+        assert_eq!(pure::redact_support_text("Bearer\u{85}abc"), "Bearer\u{85}abc");
+    }
+
+    #[test]
+    fn stored_overrides_have_sixteen_digits() {
+        let fields = vec![("rate".to_string(), 0.15031233290210366)];
+        let values = Some(vec![("growth".to_string(), fields)]);
+        let row = season::new_season("Season", "", "", &values, &None);
+        assert_eq!(row.constant_overrides.as_deref(), Some(r#"{"growth":{"rate":0.1503123329021037}}"#));
+    }
+
+    #[test]
     fn parses_iso_timestamps() {
         assert_eq!(pure::parse_iso_ms("1970-01-01T00:00:00.000Z"), Some(0));
         assert_eq!(pure::parse_iso_ms("2026-06-17T12:00:00.000Z"), Some(1_781_697_600_000));
