@@ -27,7 +27,7 @@ bounds, bag space and email limits. Proofs apply to those functions under their 
 They cannot establish SQL effects, thread scheduling, network delivery or agreement with the original.
 
 The comparison programs check @@API@@ API refusals, @@LIVE@@ live cases, @@LETTERS@@ email bodies,
-@@MAIL@@ game mail cases and @@PVP@@ player combat cases. The [lab](../reference/README.md) replays
+@@MAIL@@ game mail cases, @@FRIENDS@@ friendship cases and @@PVP@@ player combat cases. The [lab](../reference/README.md) replays
 @@ROUTES@@ routes across @@SUITES@@ suites and @@STEPS@@ steps. @@EQUAL@@ steps match completely.
 It checks parsed replies, selected headers, changes to public rows and messages in order on each
 socket. It misses writes that cancel within a step and activity after its observation window.
@@ -41,6 +41,12 @@ before, during and after commit and check receipts, balances and delivery. In th
 The slowest weekly job on @@WORLD@@ characters took @@WEEKLY@@ seconds. The slowest portion of a
 @@SEASON@@-character season merge took @@MERGE@@ seconds. The trials do not establish capacity limits.
 Long lock waits, a costly character or a large ranking scan can still miss a deadline.
+In a separate [ranking trial](results/scale-sample.json) the public summary took
+@@SCALE@@ characters. Each time is one read on a shared machine, excluding fixture setup.
+
+On `eccc3c82`, [two runs](results/storm-sample.json) used @@SAMPLE_PLAYERS@@ players and seed @@SEED@@.
+The first failed with two `503 BUSY` expedition reads in @@SAMPLE@@ requests. The repeat passed
+@@REPEAT@@ requests. Both detected all @@CAUGHT@@ deliberate SQL faults. The retry does not erase the failure.
 
 Earlier [storm runs](../../realm/online/trial/STORM.md) on `e427410f` included two process kills per run.
 An older build returned busy errors at 200 players. Repeating a seed does not repeat thread timing.

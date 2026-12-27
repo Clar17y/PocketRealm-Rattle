@@ -4297,7 +4297,7 @@
     "suite": "versions",
     "step": "admin-admin-turns-grant",
     "reason": "Administrative grant commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 10500.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -4381,7 +4381,7 @@
     "suite": "versions",
     "step": "boss-boss-signup-concurrent-ab",
     "reason": "Boss signup commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9800.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -4442,7 +4442,7 @@
     "suite": "versions",
     "step": "casino-exchange-success-a",
     "reason": "Casino exchange commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9900.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -4522,7 +4522,7 @@
     "suite": "versions",
     "step": "combat-auto-resolve-room-1",
     "reason": "First auto-resolved room commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -4687,7 +4687,7 @@
     "suite": "versions",
     "step": "combat-start-melee-victory",
     "reason": "Melee victory commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -4860,7 +4860,7 @@
     "suite": "versions",
     "step": "crafting-craft-no-turns",
     "reason": "Craft and Dedicated badge commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9995.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5082,7 +5082,7 @@
     "suite": "versions",
     "step": "crafting-forge-reroll-no-turns-retry-3",
     "reason": "Forge reroll commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9925.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5187,7 +5187,7 @@
     "suite": "versions",
     "step": "crafting-forge-upgrade-no-turns-retry-3",
     "reason": "Forge upgrade commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9750. The two unchanged sacrifice identities appear in reversed deletion order in this run.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5302,7 +5302,7 @@
     "suite": "versions",
     "step": "crafting-salvage-batch-no-turns",
     "reason": "Batch salvage commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5433,7 +5433,7 @@
     "suite": "versions",
     "step": "crafting-salvage-no-turns-retry-2",
     "reason": "Salvage commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5548,7 +5548,7 @@
     "suite": "versions",
     "step": "expedition-expedition-recover-ko-success-retry-2",
     "reason": "Expedition recovery commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9500.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5608,7 +5608,7 @@
     "suite": "versions",
     "step": "expedition-expedition-signup-2-b-retry-3",
     "reason": "Expedition signup commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9700.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5668,7 +5668,7 @@
     "suite": "versions",
     "step": "forage-hp-recover-success-retry-3",
     "reason": "HP recovery commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9896.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5766,7 +5766,7 @@
     "suite": "versions",
     "step": "forage-hp-rest-success",
     "reason": "HP rest commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9990.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5878,7 +5878,7 @@
     "suite": "versions",
     "step": "forage-mine-partial",
     "reason": "Partial mining and Dedicated badge commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9940.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6116,7 +6116,7 @@
     "suite": "versions",
     "step": "forage-resources-rest-stamina-retry-2",
     "reason": "Stamina rest commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9990.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6235,7 +6235,7 @@
     "suite": "versions",
     "step": "guild-guild-create-a",
     "reason": "Guild creation commits under the bank lock instead of TURN_STATE_CHANGED. Balance 60000 to 10000.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6425,7 +6425,7 @@
     "suite": "versions",
     "step": "guild-guild-project-turns-player-a",
     "reason": "Personal project payment commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9900.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6583,7 +6583,7 @@
     "suite": "versions",
     "step": "inventory-repair-damaged-retry-2",
     "reason": "Item repair commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6699,7 +6699,7 @@
     "suite": "versions",
     "step": "inventory-repair-equipped-damaged",
     "reason": "Outfit repair commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6782,7 +6782,7 @@
     "suite": "versions",
     "step": "player-skillpoints-respec-success-retry-2",
     "reason": "Skill point reset commits under the bank lock instead of TURN_STATE_CHANGED. Balance 60000 to 10000.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6913,7 +6913,7 @@
     "suite": "versions",
     "step": "pvp-challenge-a-vs-b-retry-2",
     "reason": "Arena challenge commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9500.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -7213,7 +7213,7 @@
     "suite": "versions",
     "step": "pvp-scout-b",
     "reason": "Arena scouting commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9900.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -7308,7 +7308,7 @@
     "suite": "versions",
     "step": "quests-ach-claim-turns-retry-2",
     "reason": "Achievement claim commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 11000.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -7366,7 +7366,7 @@
     "suite": "versions",
     "step": "travel-explore",
     "reason": "Exploration commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9500.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -7647,7 +7647,7 @@
     "suite": "versions",
     "step": "travel-wild-travel",
     "reason": "Travel and encounter commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank and server brief decision 1",
+    "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {
         "path": "/responses/0/status",

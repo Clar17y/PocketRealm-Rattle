@@ -40,7 +40,7 @@ prepare() {
     local launcher
     launcher=$(command -v bazel)
     (cd "$tree" && "$launcher" --output_user_root="$box/cache" --batch --ignore_all_rc_files fetch \
-        //realm/online/... //realm/storage/... //realm/foreign/... //realm/{api,mail,pvp}/probe:probe)
+        //realm/online/... //realm/storage/... //realm/foreign/... //realm/{api,friends,mail,pvp}/probe:probe)
     local real
     real=$(find "$box/bazelisk" -type f -name bazel -print -quit 2>/dev/null || true)
     cp -L "${real:-$launcher}" "$box/bin/real-bazel"
@@ -62,7 +62,7 @@ build() {
     prepare
     inside bazel --batch --ignore_all_rc_files test --test_output=errors --build_event_json_file="$box/tests.json" \
         --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/online/... //realm/storage/... //realm/foreign/... \
-        //realm/{api,mail,pvp}/probe:probe
+        //realm/{api,friends,mail,pvp}/probe:probe
     bin=$tree/bazel-bin/realm
     local program
     for program in online standstill; do

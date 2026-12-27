@@ -73,13 +73,13 @@ def one(pattern, text):
 
 
 def comparison(text):
-    api, mail, pvp = [named.decode(line) for line in text.splitlines() if line.startswith("{")]
-    if api["different"] or any(r["compared"] is not True for r in (mail, pvp)):
+    api, mail, pvp, friends = [named.decode(line) for line in text.splitlines() if line.startswith("{")]
+    if api["different"] or any(r["compared"] is not True for r in (mail, pvp, friends)):
         raise ValueError("comparison did not match")
     return {"api": api["compared"], "routes": api["routes"], "generated": api["generated"],
             "live": int(one(r"^(\d+) native comparisons passed$", text)),
             "letters": int(one(r"^(\d+) letters equal to emailService.ts$", text)),
-            "mail": mail["rows"], "pvp": pvp["rows"]}
+            "mail": mail["rows"], "pvp": pvp["rows"], "friends": friends["rows"]}
 
 
 def trial_results(text):
@@ -97,6 +97,8 @@ def trial_results(text):
                            kills=int(kills), abandoned=int(lost)))
     counts = re.findall(r"^\| (.+?) \| (\d+) \| (\d+) \| (\d+) \|$", text, re.M)
     return {"runs": runs, "storm": storms, "load": samples,
+            "summary_ms": list(map(float, re.findall(r"^public-summary ([\d.]+) ms$", text, re.M))),
+            "end_seconds": list(map(float, re.findall(r"^end \d+ remaining \d+ seconds ([\d.]+)$", text, re.M))),
             "weekly_seconds": list(map(float, re.findall(r"^weekly job \d+ ([\d.]+) s$", text, re.M))),
             "merge_seconds": list(map(float, re.findall(r"^large portion \d+ remaining \d+ seconds ([\d.]+)$", text, re.M))),
             "statements": {label: list(map(int, values)) for label, *values in counts}}
@@ -143,6 +145,32 @@ def observe(paths):
             "series": "14eb5756", "outside": "eccc3c82"}
 
 
+def storm_sample(path):
+    """Keep the failed run alongside its repeat. Omit generated player and expedition IDs."""
+    text = path.read_text(encoding="utf8")
+    seed, players, requests, maximum, faults = one(
+        r"^seed (\d+) players (\d+) requests (\d+) max ([\d.]+) events .* SIGKILL 2 abandoned 20 faults (\d+)$", text)
+    busy = re.findall(r"^FAULT \d+ wave=\d+ GET /expedition/[^ ]+ status=503 code=BUSY elapsed=([\d.]+)$", text, re.M)
+    caught = sorted(re.findall(r"^caught (\w+) [1-9]\d*$", text, re.M))
+    if len(busy) != int(faults) or caught != controls.plan()["storm.py"]:
+        raise ValueError("unaccounted storm failure or missed mutation")
+    return {"seed": int(seed), "players": int(players), "requests": int(requests), "maximum": float(maximum),
+            "expedition_busy_seconds": list(map(float, busy)), "caught": caught, "log": digest(path)}
+
+
+def scale_sample(paths):
+    """Read earlier measurements, excluding fixture setup and the forced season pause."""
+    world = []
+    for path in paths:
+        text = path.read_text(encoding="utf8")
+        jobs = list(map(float, re.findall(r"^weekly job \d+ ([\d.]+) s$", text, re.M)))
+        if len(jobs) != 2:
+            raise ValueError("missing weekly measurement")
+        world.append({"characters": int(one(r"^(\d+) characters$", text)), "weekly_seconds": jobs,
+                      "summary_ms": float(one(r"^public-summary ([\d.]+) ms$", text)), "log": digest(path)})
+    return world
+
+
 def baseline():
     groups = expected()
     suites = catalogue(groups)
@@ -151,10 +179,16 @@ def baseline():
     if len(prior) != 3:
         raise ValueError("check the historical storm table")
     folder = REALM / "online/trial"
-    world = one(r'assert sql\("SELECT count\(\*\) FROM players"\) == \[\["(\d+)"\]\]', (folder / "awards_scale.py").read_text(encoding="utf8"))
+    scores = (folder / "awards_scale.py").read_text(encoding="utf8")
+    world = one(r"^    n = int\(sys.argv\[2\]\) if len\(sys.argv\) > 2 else (\d+)$", scores) if "def end_season(" in scores else one(
+        r'assert sql\("SELECT count\(\*\) FROM players"\) == \[\["(\d+)"\]\]', scores)
     season = one(r"'large','Large'.*?FROM generate_series\(1,(\d+)\)", (folder / "office.py").read_text(encoding="utf8"))
     capacity = one(r"The (\d+)-player capacity", (REALM / "online/parts/rounds/CONTRACT.md").read_text(encoding="utf8"))
-    return {"world": int(world), "season": int(season), "capacity": int(capacity),
+    sample = read(RESULTS / "storm-sample.json")
+    if [len(run["expedition_busy_seconds"]) for run in sample] != [2, 0] or any(
+            run["players"] != 40 or run["seed"] != 51 for run in sample):
+        raise ValueError("expected the busy expedition sample and its repeat")
+    return {"scale": read(RESULTS / "scale-sample.json"), "sample": sample, "world": int(world), "season": int(season), "capacity": int(capacity),
             "observations": digest(RESULTS / "observations.json"), "storm_history": list(map(list, prior)),
             "client": sources(), "suites": suites, "routes": len(read(ARCHIVES / "routes.json")["included"]),
             "differences": digest(HERE / "differences.json"), "fields": len(named.names(groups)), "changed": len(groups),
@@ -204,6 +238,10 @@ def main(command, *args):
     elif command == "capture":
         step, log, before = args
         print(encode(capture(step, Path(log), before)))
+    elif command == "scale-sample":
+        save(RESULTS / "scale-sample.json", scale_sample(map(Path, args)))
+    elif command == "storm-sample":
+        save(RESULTS / "storm-sample.json", [storm_sample(Path(path)) for path in args])
     elif command == "observations":
         save(RESULTS / "observations.json", observe(map(Path, args)))
     elif command == "draft":

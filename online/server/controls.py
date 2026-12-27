@@ -198,7 +198,7 @@ def prove(parent):
         copy_crate(crate, dest)
         kind, _ = names[0]
         with (dest / "src" / ("lib.rt" if kind == "library" else "main.rt")).open("a", encoding="utf8") as file:
-            file.write("\n// Equivalent spelling of a Boolean.\npub fn unchanged(value: bool) -> bool { !!value }\n")
+            file.write("\npub fn unchanged(value: bool) -> bool { if value { true } else { false } }\n")
         good.extend(label(dest, name) for _, name in names)
     subprocess.run([*BAZEL, *good], cwd=ROOT, check=True)
     for crate in targets:

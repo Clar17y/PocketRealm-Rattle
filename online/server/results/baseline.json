@@ -16,9 +16,9 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "0c56424d68a43d883b8fe658a7b32eb3bf7ace69f66c99cd544972532f5a118f",
+  "differences": "f4feda114500a2b966b863f6acced953fd43cbe0e584ef9954a57ace19911711",
   "fields": 1048,
-  "observations": "188761c58675353fa824aa517ed7471a5af4cc0b3946605e958912be5bf28610",
+  "observations": "476642a63d7eda633044ddfdfcc44eb59ec77d0fe579b3120e931623e3b6424b",
   "plan": {
     "check.py": {
       "assume": "lost",
@@ -185,6 +185,80 @@
     ]
   },
   "routes": 246,
+  "sample": [
+    {
+      "caught": [
+        "boss",
+        "crowns",
+        "expedition",
+        "guild",
+        "items",
+        "letters",
+        "levels",
+        "quests",
+        "receipts",
+        "turns"
+      ],
+      "expedition_busy_seconds": [
+        3.045,
+        3.449
+      ],
+      "log": "49f2a4d35d47343523040410e4f5ca0130689e08d38ba1f3301dd5ca2681fdad",
+      "maximum": 8.039,
+      "players": 40,
+      "requests": 1740,
+      "seed": 51
+    },
+    {
+      "caught": [
+        "boss",
+        "crowns",
+        "expedition",
+        "guild",
+        "items",
+        "letters",
+        "levels",
+        "quests",
+        "receipts",
+        "turns"
+      ],
+      "expedition_busy_seconds": [],
+      "log": "95af850de0a3b6edf905cc83795d47f6b66adfd3003a3061b09be7cea29e5862",
+      "maximum": 3.032,
+      "players": 40,
+      "requests": 1860,
+      "seed": 51
+    }
+  ],
+  "scale": [
+    {
+      "characters": 1000,
+      "log": "a84f3a1bbd88f89dacc18d1da942e17f651527c4e7e05a28055bfba317d7d8dc",
+      "summary_ms": 64.8,
+      "weekly_seconds": [
+        3.386,
+        5.057
+      ]
+    },
+    {
+      "characters": 5000,
+      "log": "89e2061f3b34184fffe5d174aba13e0df083eee074e74758442fc7167494aaaf",
+      "summary_ms": 657.6,
+      "weekly_seconds": [
+        15.68,
+        23.818
+      ]
+    },
+    {
+      "characters": 20000,
+      "log": "4b3037f2b81196c58556c42d6e48d3b6181fb042b47c4e01579d2697980bf5ab",
+      "summary_ms": 2423.5,
+      "weekly_seconds": [
+        43.947,
+        75.229
+      ]
+    }
+  ],
   "season": 1000,
   "storm_history": [
     [
@@ -432,6 +506,6 @@
       "steps": 26
     }
   },
-  "template": "a529951291e88953993b74cb6c9d4c84f79baa630f26dd9f7e444f10697cc28f",
+  "template": "f75e80d66e49d86078f92742901ae1922b3ffb7c12b849a67d9308f2fbe940c2",
   "world": 20000
 }

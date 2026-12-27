@@ -3,7 +3,6 @@ from collections import Counter, defaultdict
 import re
 import sys
 
-import controls
 import record
 from steps import HERE, RESULTS, STEPS, expected, inputs, read, trials
 
@@ -26,7 +25,7 @@ def validate(records, base, current):
     require(set(proof["programs"]) == {"online", "standstill"} and
             all(re.fullmatch("[0-9a-f]{64}", h) for h in proof["programs"].values()), "missing program digest")
     compared = data["compare"]
-    require(set(compared) == {"api", "routes", "generated", "live", "letters", "mail", "pvp"}
+    require(set(compared) == {"api", "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
             and compared["routes"] == base["routes"] and all(type(n) is int and n > 0 for n in compared.values()),
             "incomplete comparison")
     trial = data["trials"]
@@ -35,7 +34,11 @@ def validate(records, base, current):
             and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 for r in trial["storm"]), "incomplete storm")
     require([r["kind"] for r in trial["load"]] == ["read", "write"] and
             all(r["requests"] > 0 and r["statuses"] == {"200": r["requests"]} for r in trial["load"]), "load errors")
-    require(len(trial["weekly_seconds"]) == 2 and trial["merge_seconds"] and trial["statements"], "missing scale trials")
+    scales = sum(cmd.startswith("awards_scale.py ") and not cmd.endswith(" end") for cmd in trial["runs"])
+    require(len(trial["weekly_seconds"]) == 2 * scales and len(trial["summary_ms"]) == scales
+            and trial["merge_seconds"] and trial["statements"], "missing scale trials")
+    if any(cmd.endswith(" end") for cmd in trial["runs"]):
+        require(len(trial["end_seconds"]) > 1, "missing season-end restart")
     require(data["replay"] == totals_for(base), "missing suite, extra difference or wrong count")
 
 
@@ -63,6 +66,7 @@ def table(groups):
 
 def render(base, records):
     history = base["storm_history"]
+    failed, repeated = base["sample"]
     values = {"FILES": base["client"]["files"], "COMMIT": base["client"]["commit"],
               "ROUTES": base["routes"], "SUITES": len(base["suites"]),
               "STEPS": sum(s["steps"] for s in base["suites"].values()),
@@ -70,6 +74,9 @@ def render(base, records):
               "NAMES": table(expected()), "CAPACITY": base["capacity"],
               "WORLD": f"{base['world']:,}", "SEASON": f"{base['season']:,}",
               "GUARDS": base["suites"]["guards"]["steps"],
+              "SCALE": ", ".join(f"{r['summary_ms']:,} ms at {r['characters']:,}" for r in base["scale"]),
+              "SAMPLE": f"{failed['requests']:,}", "REPEAT": f"{repeated['requests']:,}",
+              "SAMPLE_PLAYERS": failed["players"], "SEED": failed["seed"], "CAUGHT": len(failed["caught"]),
               "HISTORY": "\n".join("| " + " | ".join(row) + " |" for row in history)}
     if records:
         data = {k: v["result"] for k, v in records.items()}
@@ -82,9 +89,9 @@ def render(base, records):
                       EQUAL=values["STEPS"] - values["CHANGED"],
                       STORM=", ".join(f"{s['players']} players made {s['requests']} requests (slowest {s['maximum']} s)"
                                      for s in trial["storm"]),
-                      WEEKLY=max(trial["weekly_seconds"]), MERGE=max(trial["merge_seconds"]),
+                      WEEKLY=max(trial["weekly_seconds"][-2:]), MERGE=max(trial["merge_seconds"]),
                       LOAD=", ".join(f"{s['kind']} {s['p95']} ms" for s in trial["load"]))
-        for key in ("api", "live", "letters", "mail", "pvp"):
+        for key in ("api", "live", "letters", "mail", "pvp", "friends"):
             values[key.upper()] = data["compare"][key]
     else:
         values["STATUS"] = "Draft. The table lists earlier observations. Release measurements are pending."
@@ -110,7 +117,7 @@ def main(draft=False):
     require(read(RESULTS / "observations.json") == {"suites": historical, "differences": base["differences"],
                                                    "series": "14eb5756", "outside": "eccc3c82"},
             "historical observations changed")
-    keys = {path.stem for path in RESULTS.glob("*.json")} - {"baseline", "observations"}
+    keys = {path.stem for path in RESULTS.glob("*.json")} - {"baseline", "observations", "storm-sample", "scale-sample"}
     records = {key: read(RESULTS / f"{key}.json") for key in keys}
     if draft:
         require(not records, "use release mode")

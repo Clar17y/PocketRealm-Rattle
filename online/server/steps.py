@@ -108,17 +108,26 @@ def trials():
     tree = ast.parse((folder / "world.py").read_text(encoding="utf8"))
     modes, = [node.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
               and any(isinstance(t, ast.Name) and t.id == "trials" for t in node.targets)]
-    special = {"world": [key.value for key in modes.keys], "battle": ["", "settle", "routes"],
+    special = {"world": [key.value for key in modes.keys], "battle": ["read", "settle", "routes"],
                "storm": ["./online players=40 seconds=2 seed=51", "./online players=200 seconds=2 seed=202"],
                "measure": ["./online ./load 10 8 read 2 1", "./online ./load 10 8 write 2 1"],
                "settle": [""], "statements": [""], "bootstrap": [""], "gear": [""], "rows": [""],
                "faults": ["check"]}
+    if "end_season" in functions(folder / "awards_scale.py"):
+        special["awards_scale"] = ["./online 1000", "./online 5000", "./online 20000", "./online 20000 end"]
+    office = functions(folder / "office.py")
+    if {"late_portion", "winners"} <= office:
+        special["office"] = ["./online", "./online repairs", "./online winners"]
     scripts = {path.stem for path in folder.glob("*.py")}
     if special.keys() - scripts:
         raise ValueError("missing trial script")
     return [f"{name}.py {args}".strip() for name in sorted(scripts) for args in special.get(name, ["./online"])]
 
 
+def functions(script):
+    return {node.name for node in ast.parse(script.read_text(encoding="utf8")).body if isinstance(node, ast.FunctionDef)}
+
+
 COMPARE = {"api_replay": ("api", "online/reference/recordings"), "live_replay": ("online/live",),
-           "mail-reference": ("online/mail",), "mail_replay": ("mail",), "pvp_replay": ("pvp",)}
-STORM = "storm.py ./online players=40 seconds=2 seed=51 mutations"
+           "mail-reference": ("online/mail",), "mail_replay": ("mail",), "pvp_replay": ("pvp",),
+           "friend_replay": ("friends",)}
