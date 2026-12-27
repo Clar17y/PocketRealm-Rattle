@@ -60,7 +60,7 @@ When the season is over, stop the game again.
 ./pocketrealm "$party" --season live merge 1
 ```
 
-`evaluate` fills the Hall of Fame and gives the achievements. Each winner still claims what an achievement pays. Run it before `merge`: once everybody has come home, the season is archived and can give no more rewards. `merge` names those who could not come. Run it again when they have room.
+`evaluate` fills the Hall of Fame and gives the achievements. Each winner still claims what an achievement pays. Run it before `merge`: once everybody has come home, the season is archived and can give no more rewards. If the season has rewards, `end` reminds you of it, and `merge` warns you before you type `yes`. `merge` names those who could not come. Run it again when they have room.
 
 A refused step says why and changes nothing. If the computer stops during a step, start the game or run the same step again. It goes on where it stopped and gives nothing twice.
 

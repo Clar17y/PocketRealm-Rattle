@@ -32,7 +32,7 @@ A character's save explains everything in it, and the game replays much of it wh
 | Active events, end one | Covered | |
 | Call a boss | Adapted | The zone's own boss. A boss fight can't be ended, only won |
 | **Zones:** discover all | Covered | After the first journey |
-| Move to a zone | Adapted | Only to a zone the member knows, and not during recovery or a shared fight |
+| Move to a zone | Adapted | Only to a zone the member knows, and not during recovery, a guild expedition or a shared fight |
 | Spawn an encounter site | Left out | Each site belongs to the journey that found it, and that journey is replayed |
 | **Resources:** spawn a node | Left out | The same reason |
 | **Guild:** fill the treasury | Missing | The guild fills it with its tax |
