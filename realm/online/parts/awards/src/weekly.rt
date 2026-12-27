@@ -121,7 +121,7 @@ impl Act for Monday {
         for row in &winners {
             let player = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
             let category = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
-            let Some(group) = leaderboard::crown_group(&category) else { continue };
+            let Some(group) = onlineprogress::crown_group(&category) else { continue };
             // A score may have changed while we waited for the players. Retry with the new winners.
             if tx.players.binary_search(&player).is_err() { return Err(Fault::Replan); }
             let realm = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;

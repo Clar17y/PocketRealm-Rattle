@@ -38,6 +38,7 @@ amount of zero does nothing.
   player and achievement the event `achievement_unlocked` to the player, followed by the line in the zone's chat if the
   player is in a zone. `onlinenews` keeps the 60 seconds, so of several achievements only the first gets a line.
 - `emit` is `announce` for one player.
+- `crown_group` uses the same category mapping as the crown counters. Guild categories have no player badge.
 
 ## Logs
 
@@ -47,5 +48,7 @@ Its `action` comes first, a field with that name in the details replaces the val
 ## Checks
 
 The unit tests compare all achievements and quest templates with the kernels and cover the names and sums of the
-counters. `bin/progress_trial`, started by `trial/awards.py`, checks prefix quests, a finished quest, counters, families, the 60 seconds and the audit against real
-tables, and that a guild with a matching contract stays unchanged.
+counters. `bin/progress_trial`, started by `trial/awards.py`, checks prefix quests, counters, families,
+the 60 seconds and the audit against real tables. It checks that a guild with a matching contract stays
+unchanged. Two defender victories advance the win and damage quests to completion with one personal
+badge notification. The damage counter stops at 25 after hits of 4 and 42.
