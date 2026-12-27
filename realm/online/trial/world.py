@@ -6,7 +6,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from check import Proxy, Session, player, put, receipts, server, sql, turns, waits
+from check import Proxy, Session, player, put, receipts, server, sql, token, turns, waits
 from hall import warm_visit
 
 
@@ -146,6 +146,25 @@ def crowd():
     assert fights > 100 and 0 < events <= 2, (fights, events)
     assert sql("SELECT count(*),count(DISTINCT effect_type) FROM world_events WHERE status='active'") == [[str(events)] * 2]
     print(f"{fights} victories and {events} distinct discoveries")
+
+
+def page():
+    """A read of the events page does not queue behind an administrator holding the spawn key."""
+    sql("""UPDATE accounts SET role='admin' WHERE id='account-4';
+        INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ('events:scheduler',1781697660000)""")
+    with server("./standstill", WORKERS=4) as one, ThreadPoolExecutor(1) as pool:
+        one.tokens[player(4)] = token(player(4), accountId="account-4", role="admin")
+        holder = Session()
+        try:
+            holder.ask("BEGIN; SELECT pg_advisory_xact_lock(-21::bigint);")
+            cancel = pool.submit(one.ask, "POST", f"/api/v1/admin/events/{player(555)}/cancel", player(4), {})
+            waits()
+            status, data, _ = one.ask("GET", "/api/v1/events", A, timeout=2)
+            assert status == 200 and data["events"] == [] and not cancel.done()
+        finally:
+            holder.close()
+        assert cancel.result()[0] == 404
+    print("Events page completed while an administrator waited for the spawn slot")
 
 
 def parallel():
@@ -674,7 +693,7 @@ def tax():
 if __name__ == "__main__":
     trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked,
               "beaten": beaten, "found": found, "chosen": chosen, "laden": laden, "guarded": guarded,
-              "journey": journey, "tax": tax, "crowd": crowd, "parallel": parallel, "luck": luck}
+              "journey": journey, "tax": tax, "crowd": crowd, "parallel": parallel, "page": page, "luck": luck}
     if len(sys.argv) != 2 or sys.argv[1] not in trials:
         raise SystemExit("world.py " + "|".join(trials))
     trials[sys.argv[1]]()
