@@ -1,5 +1,6 @@
 """Turn complete step outputs into public records. Never learn exceptions from a replay."""
 import ast
+from collections import Counter
 import gzip
 import hashlib
 import json
@@ -10,7 +11,7 @@ import sys
 
 import controls
 from steps import (ARCHIVES, COMPARE, CUTS, HERE, REALM, RECOVERY, RESULTS, ROOT, STEPS, catalogue, digest, expected,
-                   inputs, named, read, sources, trial_cases, trials)
+                   inputs, named, read, sources, stated, statement_counts, trial_cases, trials)
 
 
 def encode(data):
@@ -232,7 +233,7 @@ def trial_results(text):
     if [m.groups() for m in markers] != [(kind, cmd) for cmd in runs for kind in ("BEGIN", "PASS")]:
         raise ValueError("incomplete trials")
     cases = {}
-    result = dict(runs=runs, cases=cases, storm=[], load=[], scale=[], merge=[], recovery={})
+    result = dict(runs=runs, cases=cases, storm=[], load=[], scale=[], merge=[], recovery={}, statements={})
     for begin, end in zip(markers[::2], markers[1::2]):
         cmd = begin[2]
         script = cmd.split()[0]
@@ -252,10 +253,14 @@ def trial_results(text):
                     raise ValueError("incomplete rounds trial")
         elif script == "bootstrap.py":
             result["bootstrap"] = bootstrap_results(part)
-        elif script == "statements.py":
-            rows = re.findall(r"^\| (.+?) \| (\d+) \| (\d+) \| (\d+) \|$", part, re.M)
-            cases[script] = [label for label, *_ in rows]
-            result["statements"] = {label: list(map(int, values)) for label, *values in rows}
+        elif script in ("statements.py", "near.py"):
+            counts = statement_counts(part)
+            if script == "statements.py":
+                cases[script] = list(counts)
+            # Both measure the boss round with 40 fighters.
+            for label, values in counts.items():
+                if result["statements"].setdefault(label, values) != values:
+                    raise ValueError(f"two different counts for {label}")
         elif script == "measure.py":
             result["load"].append(named.decode(one(r'^\{"workers":.*\}$', part)))
         elif script == "storm.py":
@@ -274,6 +279,9 @@ def trial_results(text):
             result["backlog"] = backlog(part)
     if cases != trial_cases() or result["recovery"] != RECOVERY:
         raise ValueError("missing or repeated trial case")
+    if (counts := result["statements"]) != (known := stated()):
+        changed = {label: counts.get(label) for label in counts.keys() | known.keys() if counts.get(label) != known.get(label)}
+        raise ValueError(f"other counts than in STATEMENTS.md and the hosting guide: {changed}")
     return result
 
 
@@ -292,8 +300,10 @@ def faults(text):
     return plan
 
 
-def checksum(value):
-    return hashlib.sha256(encode(value).encode()).hexdigest()
+def seal(entry, **more):
+    """The record with a checksum of everything that it says."""
+    entry = {key: value for key, value in {**entry, **more}.items() if key != "checksum"}
+    return dict(entry, checksum=hashlib.sha256(encode(entry).encode()).hexdigest())
 
 
 def capture(step, path, before):
@@ -307,7 +317,7 @@ def capture(step, path, before):
         result = replay(text.splitlines(), groups, catalogue(groups))
     else:
         result = {"trials": trial_results, "compare": comparison, "faults": faults}[step](text)
-    return {"input": before, "log": digest(path), "result": result, "checksum": checksum(result)}
+    return seal({"input": before, "log": digest(path), "result": result})
 
 
 def earlier_series(suites):
@@ -317,17 +327,24 @@ def earlier_series(suites):
     return suites
 
 
-def observe(paths):
+def dated(args):
+    """COMMIT=LOG for each log. A log does not name its build, so the author of the record does."""
+    return [(commit, Path(path)) for commit, path in (arg.split("=", 1) for arg in args)]
+
+
+def observe(runs):
     """Retain earlier, separately run suites as historical evidence only."""
     groups = expected()
     suites = earlier_series(catalogue(groups))
-    logs = [line for path in paths for line in named.records(path)]
-    totals = replay(logs, groups, suites)
+    totals = replay([line for _, path in runs for line in named.records(path)], groups, suites)
+    logs = {}
+    for commit, path in runs:
+        logs.setdefault(commit, {}).update({part.name: digest(part) for part in named.files(path)})
     return {"suites": totals, "differences": digest(HERE / "differences.json"),
-            "series": "14eb5756", "outside": "eccc3c82"}
+            "runs": [{"commit": commit, "logs": files} for commit, files in logs.items()]}
 
 
-def storm_sample(path):
+def storm_sample(commit, path):
     """Keep the failed run alongside its repeat. Omit generated player and expedition IDs."""
     text = path.read_text(encoding="utf8")
     seed, players, requests, maximum, faults = one(
@@ -337,7 +354,7 @@ def storm_sample(path):
     if len(busy) != int(faults) or caught != controls.plan()["storm.py"]:
         raise ValueError("unaccounted storm failure or missed mutation")
     return {"seed": int(seed), "players": int(players), "requests": int(requests), "maximum": float(maximum),
-            "expedition_busy_seconds": list(map(float, busy)), "caught": caught, "log": digest(path)}
+            "expedition_busy_seconds": list(map(float, busy)), "caught": caught, "commit": commit, "log": digest(path)}
 
 
 def scale_sample(paths):
@@ -404,26 +421,39 @@ def baseline():
     website = read(RESULTS / "website-sample.json")
     if set(website["chapters"]) != set(CHAPTERS):
         raise ValueError("missing website chapter")
+    routes = read(ARCHIVES / "routes.json")
     return {"scale": read(RESULTS / "scale-sample.json"), "sample": sample, "world": int(world), "season": int(season), "capacity": int(capacity),
             "website": digest(RESULTS / "website-sample.json"), "bootstrap": bootstrap_expected(),
             "observations": digest(RESULTS / "observations.json"), "storm_history": list(map(list, prior)),
-            "client": sources(), "suites": suites, "routes": len(read(ARCHIVES / "routes.json")["included"]),
+            "client": sources(), "suites": suites,
+            "routes": len(routes["included"]), "unserved": Counter(routes["excluded"].values()),
             "differences": digest(HERE / "differences.json"), "fields": len(named.names(groups)), "changed": len(groups),
             "plan": controls.plan(), "template": digest(HERE / "REPORT.in.md")}
 
 
+def runs_of(step, out):
+    """The logs of all runs in order. The last one must have passed, which its record shows."""
+    found = {path.name for path in out.glob(f"{step}-*.log")}
+    logs = [out / f"{step}-{number}.log" for number in range(1, len(found) + 1)]
+    if not logs or {log.name for log in logs} != found or not logs[-1].with_suffix(".json").exists():
+        raise ValueError(f"the last run of {step} did not pass, or a log is missing")
+    return logs
+
+
 def publish(out):
-    from check import render, validate
+    from check import labelled, render, validate
     base = baseline()
     records = {}
     if out:
         if base != read(RESULTS / "baseline.json"):
             raise ValueError("review the changed baseline before publishing")
         for step in STEPS:
-            record = read(out / f"{step}.json")
-            if record != capture(step, out / f"{step}.log", record["input"]):
+            *earlier, last = runs_of(step, out)
+            entry = read(last.with_suffix(".json"))
+            if entry != capture(step, last, entry["input"]):
                 raise ValueError(f"{step} log changed")
-            records[step] = record
+            failed = [digest(log) for log in earlier if not log.with_suffix(".json").exists()]
+            records[step] = seal(entry, runs=len(earlier) + 1, failed=failed)
         validate(records, base, inputs())
     RESULTS.mkdir(exist_ok=True)
     if not records and any((RESULTS / f"{step}.json").exists() for step in STEPS):
@@ -433,6 +463,8 @@ def publish(out):
         for step, record in records.items():
             save(RESULTS / f"{step}.json", record)
     (HERE / "REPORT.md").write_text(render(base, records), encoding="utf8", newline="\n")
+    readme = ROOT / "README.md"
+    readme.write_text(labelled(readme.read_text(encoding="utf8"), not records), encoding="utf8", newline="\n")
 
 
 def main(command, *args):
@@ -460,9 +492,9 @@ def main(command, *args):
     elif command == "website-sample":
         save(RESULTS / "website-sample.json", website_sample(Path(args[0])))
     elif command == "storm-sample":
-        save(RESULTS / "storm-sample.json", [storm_sample(Path(path)) for path in args])
+        save(RESULTS / "storm-sample.json", [storm_sample(*run) for run in dated(args)])
     elif command == "observations":
-        save(RESULTS / "observations.json", observe(map(Path, args)))
+        save(RESULTS / "observations.json", observe(dated(args)))
     elif command == "draft":
         publish(None)
     elif command == "publish":

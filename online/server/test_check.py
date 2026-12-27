@@ -13,7 +13,7 @@ import check
 import controls
 import exercise
 import record
-from steps import RECOVERY, RESULTS, expected, named, read, trial_cases, trials
+from steps import RECOVERY, RESULTS, STEPS, digest, expected, named, read, stated, trial_cases, trials
 
 
 def storm_log(players=40, seed=51):
@@ -46,6 +46,7 @@ BOOTSTRAP = [
 
 def trial_log():
     cases = trial_cases()
+    counts = {label: "| " + " | ".join(map(str, [label, *row])) + " |" for label, row in stated().items()}
     log = []
     for cmd in trials():
         script = cmd.split()[0]
@@ -61,7 +62,9 @@ def trial_log():
         elif script == "bootstrap.py":
             log.extend(BOOTSTRAP)
         elif script == "statements.py":
-            log.extend(f"| {name} | 300 | 294 | 595 |" for name in cases[script])
+            log.extend(counts[name] for name in cases[script])
+        elif script == "near.py":
+            log.extend(row for label, row in counts.items() if label == "boss 40" or label not in cases["statements.py"])
         elif script == "awards_scale.py":
             size, mode = cmd.split()[2:]
             if cmd.endswith(" end"):
@@ -110,6 +113,56 @@ class Records(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "report differs"):
             n = len(self.base["suites"])
             check.check_report(text.replace(f"{n} suites", f"{n - 1} suites"), self.base, {})
+
+    def test_a_draft_has_no_unfilled_results(self):
+        self.assertEqual(check.pending("a\n\n@@B@@ c\n\nd @@E@@\n\nf\n\n@@G@@\n"), "a\n\n{0}\n\nf\n\n{0}".format(check.PENDING))
+        draft = check.render(self.base, {})
+        self.assertNotIn("@@", draft)
+        self.assertIn(f"\n\n{check.PENDING}\n\nThe logs must contain", draft)
+        self.assertNotIn("writes succeeded", draft)
+
+    def test_the_link_says_whether_the_report_is_a_draft(self):
+        text = f"# Name\n\n{check.LINK} replaces it.\n"
+        draft = check.labelled(text, True)
+        self.assertEqual(draft, f"# Name\n\n{check.LINK}{check.DRAFT} replaces it.\n")
+        self.assertEqual((check.labelled(draft, True), check.labelled(draft, False)), (draft, text))
+        with self.assertRaises(ValueError):
+            check.labelled("# Name\n", True)
+
+    def test_the_table_keeps_the_remark_on_one_step(self):
+        rows = check.table(expected()).splitlines()
+        locked = [row for row in rows if "The original ran out of retries." in row]
+        remark = "The two unchanged sacrifice identities appear in reversed deletion order in this run. |"
+        self.assertEqual([row.endswith(remark) for row in locked], [False, True])
+        self.assertEqual(locked[1].count("`"), 4)
+        self.assertIn("`crafting-forge-upgrade-no-turns-retry-3`", locked[1])
+
+    def test_a_release_counts_every_run(self):
+        with TemporaryDirectory() as temp:
+            out = Path(temp)
+
+            def run(number, text, passed=True, step="prove"):
+                (out / f"{step}-{number}.log").write_text(text)
+                if passed:
+                    (out / f"{step}-{number}.json").touch()
+
+            def fails():
+                with self.assertRaisesRegex(ValueError, "last run of prove"):
+                    record.runs_of("prove", out)
+
+            fails()
+            run(1, "broken", passed=False)
+            run(1, "of another step", step="faults")
+            fails()
+            run(2, "good")
+            self.assertEqual([log.name for log in record.runs_of("prove", out)], ["prove-1.log", "prove-2.log"])
+            run(3, "broken again", passed=False)
+            fails()
+            for number in range(4, 12):
+                run(number, "good")
+            self.assertEqual(len(record.runs_of("prove", out)), 11)
+            (out / "prove-1.log").unlink()
+            fails()
 
     def test_new_recording_is_required_only_for_the_release(self):
         current = check.totals_for(self.base)
@@ -318,7 +371,7 @@ class Records(unittest.TestCase):
 
     def test_partial_trial_output(self):
         good = trial_log()
-        for line in ("ok lost (1.0 s)", "trial periodic", "ok bad_run (1.0 s)", "| boss 40 | 300 | 294 | 595 |",
+        for line in ("ok lost (1.0 s)", "trial periodic", "ok bad_run (1.0 s)",
                      "audit 1 kills 3 waves 22 requests 0 faults", "lost COMMIT probes 2", "PASS check.py ./online",
                      "public-summary 61.4 ms", "weekly job 123 1.2 s", "end 1 remaining 0 seconds 1.2",
                      "end 0 remaining 3 seconds 0.2", "delayed merge 200"):
@@ -330,6 +383,15 @@ class Records(unittest.TestCase):
         for changed in (start, finish, start + "\n" + start, finish + "\n" + start, "trial bad_boss\n" + finish):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 record.trial_results(good.replace(start + "\n" + finish, changed))
+
+    def test_statement_counts_are_those_of_the_documents(self):
+        good = trial_log()
+        self.assertEqual(record.trial_results(good)["statements"], stated())
+        for label, (total, held, rows) in stated().items():
+            row = f"| {label} | {total} | {held} | {rows} |"
+            for change in ("", f"| {label} | {total + 1} | {held} | {rows} |", row + "\n" + row):
+                with self.subTest(row=row, change=change), self.assertRaises(ValueError):
+                    record.trial_results(good.replace(row, change, 1))
 
     def test_first_page(self):
         text = "\n".join(BOOTSTRAP)
@@ -414,10 +476,16 @@ class Records(unittest.TestCase):
                                 routed=sum(s["requests"] for s in self.base["suites"].values()) - 6,
                                 **{name: row["rows"] for name, row in record.rule_records().items()}),
                 "replay": replay, "faults": self.base["plan"]}
-        entries = {k: dict(input="test", log="0"*64, result=v, checksum=record.checksum(v)) for k, v in fake.items()}
+        entries = {k: record.seal(dict(input="test", log="0"*64, result=v), runs=1, failed=[]) for k, v in fake.items()}
+        entries["trials"] = record.seal(entries["trials"], runs=3, failed=["1"*64])
+
+        def seal(step):
+            entries[step] = record.seal(entries[step])
+
         check.validate(entries, self.base, "test")
         report = check.render(self.base, entries)
-        self.assertNotIn("@@", report)
+        self.assertNotIn(check.PENDING, report)
+        self.assertIn("`sources` 1, `prove` 1, `compare` 1, `trials` 3 (1 failed), `replay` 1, `faults` 1.", report)
         self.assertIn("another completed 50 actions. The slowest took about 106 ms", report)
         self.assertIn("unknown result after about 15 seconds", report)
         self.assertIn("ended 22 connections in five cuts. 1,290 of the actions", report)
@@ -428,20 +496,27 @@ class Records(unittest.TestCase):
                                   ("roulette", "statements", 40), ("roulette", "winners", 2999),
                                   ("delayed_merge", "seconds", 5), ("delayed_merge", "merged", 1)):
             with self.subTest(section=section, key=key, bad=bad), patch.dict(fake["trials"][section], {key: bad}):
-                entries["trials"]["checksum"] = record.checksum(fake["trials"])
+                seal("trials")
                 with self.assertRaisesRegex(ValueError, "first page|blocked merge|roulette|admission delay"):
                     check.validate(entries, self.base, "test")
-        entries["trials"]["checksum"] = record.checksum(fake["trials"])
         core = fake["trials"]["core"]
         for key, value in (("other_actions", 49), ("unknown_seconds", 1), ("cut_ms", {"late": 16}),
                            ("ended", 4), ("asked", 999), ("saved", 1286), ("saved", 1292)):
-            old = core[key]
-            core[key] = value
-            entries["trials"]["checksum"] = record.checksum(fake["trials"])
-            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "core trial"):
+            with self.subTest(key=key), patch.dict(core, {key: value}):
+                seal("trials")
+                with self.assertRaisesRegex(ValueError, "core trial"):
+                    check.validate(entries, self.base, "test")
+        with patch.dict(fake["trials"]["statements"], {"explore": [92, 90, 204]}):
+            seal("trials")
+            with self.assertRaisesRegex(ValueError, "STATEMENTS.md"):
                 check.validate(entries, self.base, "test")
-            core[key] = old
-        entries["trials"]["checksum"] = record.checksum(fake["trials"])
+        seal("trials")
+        for changes in (dict(runs=1), dict(failed=["1"*64]*3), dict(failed=["none"])):
+            with self.subTest(changes=changes), patch.dict(entries, trials=record.seal(entries["trials"], **changes)), \
+                    self.assertRaisesRegex(ValueError, "number of runs"):
+                check.validate(entries, self.base, "test")
+        with patch.dict(entries["trials"], runs=2), self.assertRaisesRegex(ValueError, "altered trials"):
+            check.validate(entries, self.base, "test")
         with self.assertRaisesRegex(ValueError, "report differs"):
             check.check_report(report.replace("22 requests", "23 requests"), self.base, entries)
         with self.assertRaisesRegex(ValueError, "stale"):
@@ -451,26 +526,26 @@ class Records(unittest.TestCase):
             check.validate(entries, self.base, "test")
         fake["compare"]["api"] -= 1
         fake["compare"]["routed"] -= 1
-        entries["compare"]["checksum"] = record.checksum(fake["compare"])
+        seal("compare")
         with self.assertRaisesRegex(ValueError, "incomplete comparison"):
             check.validate(entries, self.base, "test")
         fake["compare"]["routed"] += 1
-        entries["compare"]["checksum"] = record.checksum(fake["compare"])
+        seal("compare")
         merge = fake["trials"]["merge"]
         first = merge.pop(0)
-        entries["trials"]["checksum"] = record.checksum(fake["trials"])
+        seal("trials")
         with self.assertRaisesRegex(ValueError, "season merge"):
             check.validate(entries, self.base, "test")
         merge.insert(0, first)
         queue = fake["trials"]["backlog"]
         queue["portions"][0]["left"] += 1
-        entries["trials"]["checksum"] = record.checksum(fake["trials"])
+        seal("trials")
         with self.assertRaisesRegex(ValueError, "inconsistent season merge"):
             check.validate(entries, self.base, "test")
         queue["portions"][0]["left"] -= 1
-        entries["trials"]["checksum"] = record.checksum(fake["trials"])
+        seal("trials")
         del replay["guards"]
-        entries["replay"]["checksum"] = record.checksum(replay)
+        seal("replay")
         with self.assertRaisesRegex(ValueError, "missing suite"):
             check.validate(entries, self.base, "test")
 

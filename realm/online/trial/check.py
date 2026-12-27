@@ -309,6 +309,10 @@ def health(program):
         assert s.spend("nobody", 1)[1]["error"]["code"] == "NOT_FOUND"
         for bad in ({}, {"amount": 1.5}, {"amount": "1"}, {"amount": -1}, []):
             assert s.ask("POST", "/api/v1/turns/spend", player(1), bad)[1]["error"]["code"] == "VALIDATION_ERROR"
+        # The report says that this server does not have these addresses.
+        for route in json.loads((RECORDINGS / "routes.json").read_text())["excluded"]:
+            method, path = route.split(" ")
+            assert s.ask(method, path, player(1))[:2] == (404, page.replace("GET /nothing", route)), route
 
 
 def rules(program):

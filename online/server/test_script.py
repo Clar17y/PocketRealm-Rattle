@@ -38,7 +38,7 @@ class Script(unittest.TestCase):
 
     def test_every_suite_is_replayed(self):
         # 1 says that there are differences. The record decides whether they are named.
-        self.run_script(self.LAB + "answer=1 replays")
+        self.run_script(self.LAB + "answer=1 step_replay")
         self.assertEqual((self.box / "log").read_text().splitlines(),
                          ["admin 3 steps, 1 differences in 1 cases", '{"row": 1}',
                           "draining 3 steps, 1 differences in 1 cases", '{"row": 1}'])
@@ -49,7 +49,7 @@ class Script(unittest.TestCase):
             self.assertIn("--server-env RANKING_SECONDS=0 ", call)
 
     def test_a_broken_replay_ends_the_run(self):
-        self.run_script(self.LAB + "answer=2 replays", code=2)
+        self.run_script(self.LAB + "answer=2 step_replay", code=2)
         self.assertEqual(len((self.box / "calls").read_text().splitlines()), 1)
 
     # The call that contains $broken fails.
@@ -60,17 +60,38 @@ class Script(unittest.TestCase):
               '''
 
     def test_the_sources_are_checked_without_a_build(self):
-        self.run_script(self.SOURCES + "broken= sources")
+        self.run_script(self.SOURCES + "broken= step_sources")
         calls = (self.box / "calls").read_text().splitlines()
         self.assertEqual(calls, ["-B -m unittest discover -s realm/online/compare",
                                  "-B -m unittest discover -s realm/online/tools",
                                  "-B realm/online/tools/private.py --check",
-                                 "-B realm/online/tools/rows.py --check --schema game/packages/database/prisma/schema.prisma"])
-        for number, broken in enumerate(("online/compare", "online/tools", "private.py", "rows.py"), 1):
+                                 "-B realm/online/tools/rows.py --check --schema game/packages/database/prisma/schema.prisma",
+                                 "-B online/server/record.py sources"])
+        for number, broken in enumerate(("online/compare", "online/tools", "private.py", "rows.py", "record.py"), 1):
             with self.subTest(broken=broken):
                 (self.box / "calls").unlink()
-                self.run_script(self.SOURCES + f"broken={broken}\nsources", code=1)
+                self.run_script(self.SOURCES + f"broken={broken}\nstep_sources", code=1)
                 self.assertEqual((self.box / "calls").read_text().splitlines(), calls[:number])
+
+    # A step whose log says what became of it, and a record only of a good log.
+    STEP = '''out=$box checks=digest
+              prepare() { :; }
+              inside() { echo "the build of $says"; [[ $says != "no proof" ]]; }
+              test() { :; }; cmp() { :; }; cp() { :; }
+              step_trials() { echo "$says" >> "$log"; [[ $says != "no trial" ]]; }
+              record() {
+                  if [[ $1 != capture ]]; then return 0; fi
+                  [[ $(< "$3") == good ]] && echo "$2 ${3##*/} $4"
+              }
+           '''
+
+    def test_every_run_of_a_step_keeps_its_log(self):
+        for says, code in (("no proof", 1), ("no trial", 1), ("no record", 1), ("good", 0), ("good", 0)):
+            self.run_script(self.STEP + f"says='{says}'\nrun trials", code)
+        files = {path.name: path.read_text().strip() for path in self.box.glob("trials-*")}
+        self.assertEqual(files, {"trials-1.log": "the build of no proof", "trials-2.log": "no trial", "trials-3.log": "no record",
+                                 "trials-4.log": "good", "trials-4.json": "trials trials-4.log digest",
+                                 "trials-5.log": "good", "trials-5.json": "trials trials-5.log digest"})
 
 
 if __name__ == "__main__":

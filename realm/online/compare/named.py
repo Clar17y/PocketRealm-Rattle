@@ -310,22 +310,23 @@ def compare(lines, groups):
     return errors, False
 
 
-def records(path):
-    """Accept a combined stream or a lab full-N.txt with its matching out-N.txt."""
+def files(path):
+    """The files of one output: a combined stream, or a lab full-N.txt with its matching out-N.txt."""
     match = re.fullmatch(r"full-(\d+)\.txt", path.name)
-    if not match:
-        yield from path.read_text(encoding="utf-8").splitlines()
-        return
-    number = match[1]
-    lines = path.read_text(encoding="utf-8").splitlines()
-    request = path.with_name(f"ask-{number}.txt")
-    if request.exists():
+    return [path, path.with_name(f"out-{match[1]}.txt")] if match else [path]
+
+
+def records(path):
+    """The lines of one output. It must have a summary of every suite that the lab was asked for."""
+    parts = files(path)
+    lines = [line for part in parts for line in part.read_text(encoding="utf-8").splitlines()]
+    request = path.with_name(path.name.replace("full-", "ask-"))
+    if len(parts) > 1 and request.exists():
         words = request.read_text(encoding="utf-8").split()
         suites = [m[1] for line in lines if (m := SUMMARY.fullmatch(line.strip()))]
         if not words or words[0] != "replay" or sorted(words[1:]) != sorted(suites):
             raise ValueError(f"incomplete replay in {path}")
-    yield from lines
-    yield from path.with_name(f"out-{number}.txt").read_text(encoding="utf-8").splitlines()
+    return lines
 
 
 def main():
