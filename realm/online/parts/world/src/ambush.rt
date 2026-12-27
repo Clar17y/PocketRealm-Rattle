@@ -90,15 +90,22 @@ fn by_skill([melee, ranged, magic]: [u32; 3]) -> fighters::BySkill {
     fighters::BySkill { melee: f64::from(melee), ranged: f64::from(ranged), magic: f64::from(magic) }
 }
 
+/// persistedMobService.ts:26. No unique rule guards the table. The lock on the player keeps it at one row.
 fn injury(tx: &mut Tx<'_>, player: &str, mob: &Mob, hp: u32, max: u32) -> Work<()> {
     if hp >= max {
         tx.ask("DELETE FROM persisted_mobs WHERE player_id=$1::text AND mob_template_id=$2::text AND zone_id=$3::text",
             &[&player, &mob.id, &mob.zone_id])?;
-    } else {
+        return Ok(());
+    }
+    let now = tx.now;
+    let changed = tx.ask("UPDATE persisted_mobs SET current_hp=$2::integer,max_hp=$3::integer,
+        damaged_at=timestamp 'epoch'+$4::bigint*interval '1 ms' WHERE id=(SELECT id FROM persisted_mobs
+        WHERE player_id=$1::text AND mob_template_id=$5::text AND zone_id=$6::text LIMIT 1)",
+        &[&player, &hp, &max, &now, &mob.id, &mob.zone_id])?;
+    if changed.rows_affected() == Some(0) {
         tx.ask("INSERT INTO persisted_mobs(id,player_id,mob_template_id,zone_id,current_hp,max_hp,damaged_at)
-            VALUES(gen_random_uuid()::text,$1::text,$2::text,$3::text,$4::integer,$5::integer,timestamp 'epoch'+$6::bigint*interval '1 ms')
-            ON CONFLICT(player_id,mob_template_id,zone_id) DO UPDATE SET current_hp=excluded.current_hp,
-            max_hp=excluded.max_hp,damaged_at=excluded.damaged_at", &[&player, &mob.id, &mob.zone_id, &hp, &max, &tx.now.to_string()])?;
+            VALUES(gen_random_uuid()::text,$1::text,$5::text,$6::text,$2::integer,$3::integer,
+            timestamp 'epoch'+$4::bigint*interval '1 ms')", &[&player, &hp, &max, &now, &mob.id, &mob.zone_id])?;
     }
     Ok(())
 }
@@ -128,32 +135,18 @@ impl Party {
     }
 
     fn flee(&mut self, tx: &mut Tx<'_>, player: &str, level: u32, turn: u32, road: bool) -> Work<Json> {
-        let rows = tx.ask("SELECT gold,home_town_id FROM players WHERE id=$1::text", &[&player])?;
-        let row = rows.get(0).ok_or(Fault::BadRow)?;
-        let gold = integer(row, 0)?.max(0) as u32;
-        let evade = self.prep.progression.attributes.evasion;
-        let f = escape::defeat(evade, level, self.max, gold, F::new(tx.rng.unit()));
-        if f.lost > 0 { tx.ask("UPDATE players SET gold=gold-$2::integer WHERE id=$1::text", &[&player, &f.lost])?; }
-        self.hp = f.hp;
+        let evasion = self.prep.progression.attributes.evasion;
+        let end = fighters::defeat(tx, player, evasion, level, self.max, true)?;
+        self.hp = end.hp;
         self.stopped = Some(turn);
-        if f.outcome == 0 {
-            onlinepools::enter_recovering(tx, player, self.max)?;
-            let home = rowbase::text(row, 1)?;
-            let zones = tx.ask("SELECT id,name FROM zones WHERE id=$1::text OR ($1::text IS NULL AND is_starter) LIMIT 1", &[&home])?;
-            let town = zones.get(0).ok_or(Fault::BadRow)?;
-            let id = string(town, 0)?;
-            tx.ask("UPDATE players SET current_zone_id=$2::text,last_travelled_from_zone_id=NULL WHERE id=$1::text", &[&player, &id])?;
-            self.respawn = Some(object! { "townId": id, "townName": string(town, 1)? });
-        }
-        let kind = match f.outcome { 0 => "knockout", 1 => "wounded_escape", _ => "clean_escape" };
-        let mut result = object! { "outcome": kind, "remainingHp": f.hp };
+        self.respawn = end.town.map(|(id, name)| object! { "townId": id, "townName": name });
+        let mut result = object! { "outcome": end.outcome, "remainingHp": end.hp };
         if !road {
-            put(&mut result, "goldLost", f.lost);
-            put(&mut result, "recoveryCost", f.cost);
+            put(&mut result, "goldLost", end.gold_lost);
+            put(&mut result, "recoveryCost", end.recovery_cost);
         }
         Ok(result)
     }
-
 
     pub fn fight(&mut self, tx: &mut Tx<'_>, world: &World, area: &Context<'_>, turn: u32,
         events: &mut Vec<Json>, live: &mut Vec<Live>) -> Work<()> {

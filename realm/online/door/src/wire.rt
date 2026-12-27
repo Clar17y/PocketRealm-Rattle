@@ -205,7 +205,7 @@ impl Headers {
     pub fn write(&self, answer: &Answer, last: bool, rest: u64) -> Vec<u8> {
         let mut status = answer.status;
         let preflight = self.method == Method::Options && !self.denied;
-        let express = !self.polling || self.denied;
+        let express = !self.polling;
         let given = given(answer);
         let kind = given.iter().find(|(name, _)| name == "content-type").map(|(_, value)| *value);
         let mut fields = String::new();
@@ -222,8 +222,9 @@ impl Headers {
                 fields.push_str(&format!("etag: W/{tag}\r\n"));
             }
             // The compression filter skips NDJSON and responses without an entity type.
-            if self.denied { fields.push_str("vary: Accept-Encoding\r\n"); }
-            else if !express || ndjson || matches!(status, 204 | 304) { fields.push_str("vary: Origin\r\n"); }
+            if self.denied {
+                if express { fields.push_str("vary: Accept-Encoding\r\n"); }
+            } else if !express || ndjson || matches!(status, 204 | 304) { fields.push_str("vary: Origin\r\n"); }
             else { fields.push_str("vary: Origin, Accept-Encoding\r\n"); }
             self.standard(&mut fields, answer, status);
         }

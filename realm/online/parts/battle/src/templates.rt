@@ -67,7 +67,7 @@ impl Battle {
                 Ok(json(200, &object! { "slots": slots.iter().map(fighters::slot_json).collect::<Vec<_>>() }))
             }
             Command::List => {
-                let sql = format!("{} WHERE player_id=$1::text ORDER BY created_at", combat_templates::TABLE.select());
+                let sql = format!("{} WHERE player_id=$1::text ORDER BY combat_templates.created_at", combat_templates::TABLE.select());
                 let mut templates = Vec::new();
                 for row in &tx.ask(&sql, &[&player])? { templates.push(show(tx, CombatTemplate::read(row)?)?); }
                 Ok(json(200, &object! { "templates": templates }))

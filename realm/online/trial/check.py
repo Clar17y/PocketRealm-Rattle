@@ -682,9 +682,9 @@ def rounds(_program):
 
 
 def probes(program):
-    """Set the preconditions which a replay against one healthy process cannot set."""
+    """A real outage and recovery, then the two isolated replay conditions."""
     proxy = Proxy()
-    with server(program, proxy.url) as s:
+    with server(program, proxy.url, REFERENCE_DEGRADED=1, REFERENCE_DRAINING=1) as s:
         proxy.plan = "closed"
         with proxy.lock:
             proxy.cut(*proxy.open)
@@ -695,6 +695,14 @@ def probes(program):
         proxy.plan = None
         s.ready()
     fixed = os.path.join(os.path.dirname(program), "standstill")
+    s = Server(fixed, REFERENCE_DEGRADED=1)
+    try:
+        assert s.ask("GET", "/health/live")[:2] == (200, {"status": "ok"})
+        assert s.ask("GET", "/health/ready")[:2] == (503, {"status": "error"})
+        assert s.ask("GET", "/health")[:2] == (200, {"status": "degraded"})
+        assert s.ask("GET", "/api/v1/turns", player(1))[0] == 503
+    finally:
+        assert s.stop() == 0
     s = Server(fixed, REFERENCE_DRAINING=1)
     try:
         deadline = time.monotonic() + 10
@@ -996,12 +1004,12 @@ def cleanup(program):
 
 
 @contextmanager
-def newcomer(program, name, proxy=None):
+def newcomer(program, name, proxy=None, **settings):
     sql("""INSERT INTO zones(id,name,zone_type,is_starter,travel_cost) VALUES('home','Home','town',true,10);
            INSERT INTO item_templates(id,name,item_type,max_durability)
            VALUES('starter_wayfinder_buckler','Trial buckler','armor',40) ON CONFLICT(id) DO NOTHING;""")
     try:
-        with server(program, proxy.url if proxy else DATABASE) as s:
+        with server(program, proxy.url if proxy else DATABASE, **settings) as s:
             credentials = {"username": name, "email": name + "@example.invalid", "password": "Some-Long-Secret-5178"}
             code, result, _ = s.ask("POST", "/api/v1/auth/register", body=credentials)
             assert code == 201, code
@@ -1234,6 +1242,24 @@ def stale_password(program):
             holder.close()
 
 
+def lifetimes(program):
+    def claims(encoded):
+        return json.loads(base64.urlsafe_b64decode(encoded.split(".")[1] + "=="))
+
+    for minutes, days, access, refresh in [(" +7m", "2", 420, 172800), ("-1", "0", 900, 2592000)]:
+        with newcomer(program, "TimedOwner", ACCESS_TOKEN_TTL_MINUTES=minutes, REFRESH_TOKEN_TTL_DAYS=days) as (s, who, pair, _):
+            for rotated in (False, True):
+                if rotated:
+                    status, result, _ = s.ask("POST", "/api/v1/auth/refresh", body=pair)
+                    assert status == 200
+                    s.tokens[who] = result["accessToken"]
+                    pair = {"refreshToken": result["refreshToken"]}
+                a, r = claims(s.tokens[who]), claims(pair["refreshToken"])
+                assert a["exp"] - a["iat"] == access and r["exp"] - r["iat"] == refresh
+                assert sql(f"""SELECT floor(extract(epoch FROM expires_at))::bigint FROM refresh_tokens
+                               WHERE account_id = (SELECT account_id FROM players WHERE id = '{who}');""") == [[str(r["exp"])]]
+
+
 def lockout(program):
     with newcomer(program, "LockedOwner") as (s, who, _, good):
         path = "/api/v1/auth/login"
@@ -1247,7 +1273,7 @@ def lockout(program):
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
          empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session,
-         crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout)
+         crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes)
 
 
 def main() -> None:

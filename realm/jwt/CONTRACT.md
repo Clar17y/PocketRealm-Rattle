@@ -36,6 +36,7 @@ They give no timing guarantee.
 The tests exercise [RFC 7515, appendix A.1](https://www.rfc-editor.org/rfc/rfc7515#appendix-A.1),
 the original's recorded access and refresh tokens, expiry, overflow, rounding and damaged tokens.
 The proof build passed for the library, test and probe. The comparison with Node 24.24.0 found zero
-differences in 20,000 issued tokens, 20,145 acceptances, 119,855 refusals and 20,000 UUIDs.
+differences in 20,000 issued tokens, 20,134 acceptances, 119,866 refusals and 20,000 UUIDs. It draws new
+cases for each run, so the two counts in the middle vary a little.
 
 Whoever calls this crate has to take keys, names and `jti` from the system's random source, and to store refresh tokens only as SHA-256.

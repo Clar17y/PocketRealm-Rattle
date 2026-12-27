@@ -196,6 +196,49 @@ def locked():
     print("A lockout before wrong fields, and a lost site left by a refusal passed")
 
 
+def beaten():
+    """Every end of a lost ambush. Only a knockout costs recovery and leads home. Only a hurt monster is remembered."""
+    meadow()
+    tutorial(A)
+    home = player(242)
+    sql(f"""
+        INSERT INTO zones(id,name,zone_type,travel_cost,is_starter) VALUES ('{home}','Haven','town',1,true);
+        UPDATE mob_templates SET hp=1000,accuracy=100 WHERE id='{MOUSE}';
+    """)
+    ends, wounds, before = set(), set(), False
+    with server("./standstill", WORKERS=2) as one:
+        for i in range(90):
+            blow = 20 if i % 3 else 100
+            sql(f"""UPDATE players SET tutorial_step=6,current_hp=100,last_hp_regen_at={NOW},gold=1000,is_recovering=false,
+                    recovery_cost=NULL,current_zone_id='{ZONE}' WHERE id='{A}';
+                    UPDATE mob_templates SET damage_min={blow},damage_max={blow} WHERE id='{MOUSE}';
+                    DELETE FROM activity_logs WHERE player_id='{A}'""")
+            status, data, _ = one.ask("POST", "/api/v1/exploration/start", A, {"zoneId": ZONE, "turns": 100})
+            assert status == 200, status
+            event, = data["events"]
+            flee = event["details"]["fleeResult"]
+            fallen = flee["outcome"] == "knockout"
+            assert event["type"] == "ambush_defeat" and data["aborted"] and data["refundedTurns"] == 50
+            assert (flee["remainingHp"] == 0) == (flee["recoveryCost"] is not None) == fallen, flee
+            assert ("respawnedTo" in data) == fallen and data.get("respawnedTo", {}).get("townId", home) == home
+            row, = sql(f"SELECT current_hp,1000-gold,is_recovering,coalesce(recovery_cost,0),current_zone_id FROM players WHERE id='{A}'")
+            assert row == [str(flee["remainingHp"]), str(flee["goldLost"]), "t" if fallen else "f", str(flee["recoveryCost"] or 0),
+                           home if fallen else ZONE], (row, flee)
+            (left,), = sql(f"""SELECT result->'log'->-1->>'combatantBHpAfter' FROM activity_logs
+                               WHERE player_id='{A}' AND result->>'source'='exploration_ambush'""")
+            mob = sql(f"SELECT current_hp,max_hp,damaged_at={NOW} FROM persisted_mobs WHERE player_id='{A}'")
+            hurt = left != "1000"
+            assert mob == ([[left, "1000", "t"]] if hurt else []), (mob, left)
+            ends.add(flee["outcome"])
+            wounds.add((before, hurt))
+            before = hurt
+            if len(ends) == 3 and wounds >= {(False, True), (True, True), (True, False)}:
+                break
+        else:
+            raise AssertionError((ends, wounds))
+    print("Knockout, wounded and clean escape, and a monster that keeps its wounds until the next fight passed")
+
+
 def journey():
     """Check guided combat at the daily cap, then a paid road knockout and its recovery guard."""
     meadow()
@@ -275,7 +318,8 @@ def tax():
 
 
 if __name__ == "__main__":
-    trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked, "journey": journey, "tax": tax}
+    trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked,
+              "beaten": beaten, "journey": journey, "tax": tax}
     if len(sys.argv) != 2 or sys.argv[1] not in trials:
-        raise SystemExit("world.py ground|nodes|mining|lost|locked|journey|tax")
+        raise SystemExit("world.py " + "|".join(trials))
     trials[sys.argv[1]]()

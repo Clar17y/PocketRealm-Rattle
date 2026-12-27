@@ -15,6 +15,7 @@ from Rattle.json.types use
     tree-Json-Object-pair-list-nil as Json-Object-pair-list-nil, tree-Json-Object-pair-make as Json-Object-pair-make,
     tree-Json-list as Json-list, tree-Json-list-back as Json-list-back, tree-Json-list-cons as Json-list-cons,
     tree-Json-list-nil as Json-list-nil
+from Rattle.std.contracts use string-String-read-Hidden
 from RattleOwnership.References use MutValue, RefValue
 from native.List use length
 from std.Bool use false
@@ -108,6 +109,17 @@ tree-push_value = record {
       × (now.out.old ++ Values.members now.is_first rest ++ [ 125 ]
           ≡ now.args.out.old ++ Values.written now.args.value.now);
   loop-name-measure = λ now. length now.name-iterator;
+}
+
+-- ---- Lists from Rattle's own values
+
+abbrev pub build-impl-From-Vec-T-for-Json-from {𝓁}
+    : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → (generics : _) → given.build-impl-From-Vec-T-for-Json-from-given {𝓁, _} generics
+build-impl-From-Vec-T-for-Json-from generics = record {
+  loop-value = λ now.
+      (done : List generics.T.Value) × (done ++ now.value-iterator ≡ now.args.values)
+      × Values.Each generics.Json-From.from_gives done now.items;
 }
 
 -- ---- The reader

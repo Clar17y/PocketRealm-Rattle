@@ -107,7 +107,7 @@ impl Battle {
         Ok(())
     }
 
-    pub(super) fn finish_room(&self, tx: &mut Tx<'_>, id: &str, room: &Room, mut reply: Json) -> Work<Done> {
+    pub(super) fn finish_room(&self, tx: &mut Tx<'_>, id: &str, room: &Room, mut reply: Json, dues: &mut Dues) -> Work<Done> {
         let player = self.player.as_str();
         let f = &room.fight;
         let base = &room.base;
@@ -156,7 +156,7 @@ impl Battle {
             "outcome": if won { "cleared" } else { "defeated" }, "mode": mode, "roundsResolved": f.rounds,
             "rounds": rounds, "initialMobs": room.initial(false)?, "siteCleared": cleared,
             "chestReward": reward.as_ref().map(recorded), "rewards": object! { "xp": xp } };
-        onlineprogress::log(tx, player, "combat", price, &log)?;
+        settle::log(tx, player, price, log)?;
         onlinepools::set_all(tx, player, f64::from(f.hp), real(f.stamina), real(f.mana))?;
         let losses = onlinegear::degrade(tx, player, f.player_hits, f.mob_hits, 1.0)?;
         let mut grant = deliver(tx, player, reward, &mut reply)?;
@@ -190,8 +190,7 @@ impl Battle {
         }
         // encounterSiteProgressService.ts:11. A site pays no experience to the guild.
         let killed = kills.len() as u32;
-        let dues = onlinesettle::Dues { contracts: vec![("kill_count", killed), ("kill_family", killed)], ..Default::default() };
-        onlinesettle::settle(tx, player, &dues, &mut live)?;
+        dues.contracts.extend([("kill_count", killed), ("kill_family", killed)]);
         let mut done = json(200, &reply);
         done.live = live;
         Ok(done)

@@ -13,7 +13,7 @@ pub struct SettingsPatch {
     pub description: Option<Option<String>>,
 }
 
-fn err(req_id: &str, status: u16, code: &'static str, msg: &str) -> Done {
+pub fn err(req_id: &str, status: u16, code: &'static str, msg: &str) -> Done {
     refused(&api::refusal(status, code, msg), req_id)
 }
 
@@ -292,10 +292,19 @@ pub fn disband_guild(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str
     Ok(json(200, &object! { "success": true }))
 }
 
-pub fn get_guild_log(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str, page: i64) -> Work<Done> {
-    if let Err(r) = require_member(tx, player, guild_id, "Not a member of this guild")? {
-        return Ok(refused(&r, req_id));
+pub fn get_guild_log(
+    tx: &mut Tx<'_>, req_id: &str, player: &str, requested: Option<&str>, page: &Result<i64, api::Refusal>,
+) -> Work<Done> {
+    // A deferred validation error carries no address. Never return entries without a matching address.
+    let membership = onlinetax::guild_id(tx, player)?;
+    if membership.is_none() || (requested.is_some() && requested != membership.as_deref()) {
+        return Ok(err(req_id, 403, "NOT_IN_GUILD", "Not a member of this guild"));
     }
+    let page = match page {
+        Err(r) => return Ok(refused(r, req_id)),
+        Ok(page) => *page,
+    };
+    let guild_id = requested.ok_or(Fault::BadRow)?;
     let offset = page.saturating_sub(1).saturating_mul(PAGE_SIZE);
     let sql = format!(
         "{} WHERE guild_id = $1::text ORDER BY created_at DESC, ctid DESC LIMIT $2::bigint OFFSET $3::bigint",
