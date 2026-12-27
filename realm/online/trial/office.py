@@ -10,6 +10,7 @@ from check import Proxy, Session, player, server, sql, token, waits
 
 ADMIN = player(97)
 WHEEL = "/api/v1/casino/roulette/"
+RED = (1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36)
 SEASONS = "/api/v1/admin/seasons"
 
 
@@ -78,7 +79,7 @@ def wagers(s, other, pool):
     results = set(pool.map(settle, range(8)))
     assert len(results) == 1, results
     number = results.pop()
-    red = number in (1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36)
+    red = number in RED
     totals = [240 if red else 0, 120 if number and not red else 0, 360 if not number else 0]
     actual = sql("""SELECT p.gold,count(b.payout),sum(b.amount),sum(b.payout) FROM roulette_bets b JOIN players p ON p.id=b.player_id
                     GROUP BY p.id ORDER BY p.account_id""")
@@ -374,6 +375,7 @@ def many_samples(s):
 def wheel_retry(s):
     sql("""UPDATE roulette_rounds SET resolved_at=resolved_at-interval '10 seconds',started_at=started_at-interval '10 seconds'""")
     assert s.ask("GET", WHEEL + "round", player(2))[0] == 200
+    assert s.ask("POST", WHEEL + "bet", player(2), {"betType": "black", "betValue": "black", "amount": 10})[0] == 200
     sql("UPDATE roulette_rounds SET started_at=now()-interval '61 seconds' WHERE result IS NULL")
     proxy = Proxy()
     proxy.plan = "before"
@@ -404,6 +406,31 @@ def independent_bet(s, pool):
         holder.close()
     assert pending.result()[0] == 200
     print("a wager blocked on its player excludes a draw but leaves other players free")
+
+
+def racing_draw(s, pool):
+    # This time both the clock and a late wager see a payment due. Queue an unrelated action
+    # immediately behind the clock on the first bettor. Only the draw needs that player.
+    sql("UPDATE roulette_rounds SET started_at=now()-interval '61 seconds' WHERE result IS NULL")
+    gate, next_action = Session(), Session()
+    try:
+        lock = f"BEGIN; SELECT id FROM players WHERE id='{player(1)}' FOR UPDATE;"
+        gate.ask(lock)
+        draw = pool.submit(subprocess.run, ["./bin/office_clock", str(time.time_ns() // 1_000_000), "retry"], check=True, timeout=30)
+        waits()
+        next_action.send(lock)
+        waits(2)
+        bet = {"betType": "red", "betValue": "red", "amount": 10}
+        late = pool.submit(s.ask, "POST", WHEEL + "bet", player(3), bet)
+        waits(3)
+        gate.ask("COMMIT;")
+        draw.result()
+        status, body, _ = late.result(timeout=2)
+        assert status == 400 and body["error"]["code"] == "BETTING_CLOSED", (status, body)
+    finally:
+        gate.close()
+        next_action.close()
+    print("late wager drops the paid roster after waiting for the clock")
 
 
 def crowded_wheel(program):
@@ -449,9 +476,10 @@ def crowded_wheel(program):
                   FROM players p JOIN roulette_bets b ON b.player_id=p.id JOIN player_stats s ON s.player_id=p.id
                   WHERE p.username IN (SELECT 'Trial'||i FROM generate_series(101,300) i) ORDER BY p.id""")
     assert len(rows) == 200, len(rows)
-    result, = sql("SELECT result FROM roulette_rounds ORDER BY spin_number DESC LIMIT 1")[0]
+    latest, result = sql("SELECT id,result FROM roulette_rounds ORDER BY spin_number DESC LIMIT 1")[0]
+    assert latest == page["roundId"]
     number = int(result)
-    red = number in (1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36)
+    red = number in RED
     paid = (200 if red else 0, 200 if number and not red else 0, 3600 if not number else 0)
     for i, row in zip(people, rows):
         payout = paid[i % 3]
@@ -487,6 +515,7 @@ def main(program):
         client(other)
         if "wheel" in sys.argv[2:]:
             independent_bet(s, pool)
+            racing_draw(s, pool)
             wheel_retry(s)
             crowded_wheel(program)
             return
@@ -512,6 +541,7 @@ def main(program):
         empty_board(s)
         own_season(s)
         independent_bet(s, pool)
+        racing_draw(s, pool)
         wheel_retry(s)
         large(s)
         capped(s)

@@ -13,6 +13,7 @@ No public table depends on this setup.
 The board queues wagers by player. On a running round each wager takes `FOR SHARE` before its
 player and bank. Other wagers can proceed. A draw takes `FOR NO KEY UPDATE` before reading the
 roster, so it sees every committed bet. A clock tick skips a busy round and can retry next tick.
+After waiting for another draw, a late request omits the bettors of an already paid round.
 If payment becomes due while a wager waits for its player, the transaction restarts with the
 draw locks. It never upgrades a shared lock. The advisory slot protects creation and turnover
 when there is no running round to share.

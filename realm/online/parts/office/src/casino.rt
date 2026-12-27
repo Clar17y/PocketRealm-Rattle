@@ -149,7 +149,9 @@ pub(super) fn wheel_roster(db: &mut Base, roots: &[Root], base_players: &[String
     let mut out = base_players.to_vec();
     for root in roots {
         if let Root::Wheel(round_id) = root {
-            let rows = db.ask("SELECT DISTINCT player_id FROM roulette_bets WHERE round_id = $1::text", &[round_id])?;
+            // A competing draw may have finished while this action waited for the round.
+            let rows = db.ask("SELECT DISTINCT b.player_id FROM roulette_bets b JOIN roulette_rounds r ON r.id=b.round_id
+                WHERE r.id=$1::text AND r.result IS NULL", &[round_id])?;
             for row in &rows {
                 if let Some(pid) = row.get_text(0).map_err(|_| Fault::BadRow)? {
                     out.push(pid.to_string());
