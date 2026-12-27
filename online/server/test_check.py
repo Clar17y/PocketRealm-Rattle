@@ -456,24 +456,29 @@ class Records(unittest.TestCase):
             rows = [json.dumps({"id": {"testSummary": {"label": label}}, "testSummary": {"overallStatus": "PASSED"}})
                     for label in record.test_labels()]
             events.write_text("\n".join(rows))
-            proof = record.proof(events, root)
+            proof = record.proof(events, root, 75, False)
             self.assertEqual(proof["tests"], record.test_labels())
+            self.assertEqual(proof["bytes"], {"online": 6, "standstill": 10})
             record.save(root / "prove.json", proof)
+            for earlier, words in ((False, ""), (True, "1")):
+                with self.subTest(earlier=earlier), redirect_stdout(io.StringIO()) as said:
+                    record.main("prove", events, root, "75", words)
+                    self.assertEqual(json.loads(said.getvalue()), dict(proof, earlier_results=earlier))
             with redirect_stdout(io.StringIO()) as said:
                 record.main("programs", root / "prove.json")
             self.assertEqual(said.getvalue(), "".join(f"{digest(app / name)}  {name}\n" for name in ("online", "standstill")))
             axioms = root / "other.verdict.axioms"
             axioms.touch()
             with self.assertRaisesRegex(ValueError, "axioms"):
-                record.proof(events, root)
+                record.proof(events, root, 75, False)
             axioms.unlink()
             (app / "online").write_bytes(b"different")
             with self.assertRaisesRegex(ValueError, "verdict mismatch"):
-                record.proof(events, root)
+                record.proof(events, root, 75, False)
             (app / "online").write_bytes(b"online")
             events.write_text("\n".join(rows[1:]))
             with self.assertRaisesRegex(ValueError, "missing"):
-                record.proof(events, root)
+                record.proof(events, root, 75, False)
 
     def test_rules_require_distinct_complete_comparisons(self):
         summary = dict(different=0, routes=246, generated=5, rules=7, compared=6, requests=16,
@@ -596,7 +601,9 @@ class Records(unittest.TestCase):
             entry = replay[group["suite"]]
             entry["changed"] += 1
             entry["fields"] += len(group["fields"])
-        fake = {"sources": self.base["client"], "prove": dict(tests=record.test_labels(), axioms=[], programs=PROGRAMS),
+        proof = dict(tests=record.test_labels(), axioms=[], programs=PROGRAMS, bytes=dict(online=9950456, standstill=9940000),
+                     seconds=5400, earlier_results=False)
+        fake = {"sources": self.base["client"], "prove": proof,
                 "trials": record.trial_results(trial_log()),
                 "compare": dict(api=3, generated=6, live=5, letters=4, routes=self.base["routes"], state=2, unreadable=1,
                                 routed=sum(s["requests"] for s in self.base["suites"].values()) - 6,
@@ -615,6 +622,16 @@ class Records(unittest.TestCase):
         self.assertNotIn(check.PENDING, report)
         self.assertIn("`sources` 1, `prove` 1, `compare` 1, `trials` 3 (1 failed), `replay` 1, `faults` 1.", report)
         self.assertIn(f"`{IMAGE}`", report)
+        self.assertIn("took 5,400 seconds in an empty folder.\nIts programs `online` with 9,950,456 bytes", report)
+        with patch.dict(proof, earlier_results=True):
+            self.assertIn("took 5,400 seconds in a folder with results of earlier builds", check.render(self.base, entries))
+        for changes in (dict(seconds=0), dict(seconds=None), dict(earlier_results=None), dict(bytes={}),
+                        dict(bytes=dict(online=0, standstill=1))):
+            with self.subTest(changes=changes), patch.dict(proof, changes):
+                seal("prove")
+                with self.assertRaisesRegex(ValueError, "incomplete build"):
+                    check.validate(entries, self.base, "test")
+        seal("prove")
         for step in WITH_POSTGRES:
             for changes in (dict(image="sha256:" + "d"*64), dict(programs=dict(PROGRAMS, online="d"*64))):
                 with self.subTest(step=step, changes=changes), patch.dict(entries, {step: record.seal(entries[step], **changes)}), \

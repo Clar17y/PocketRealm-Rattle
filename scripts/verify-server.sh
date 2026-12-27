@@ -11,7 +11,7 @@ export LC_ALL=C.UTF-8
 server=online/server
 out=$PWD/ordered/server
 jobs=${SERVER_JOBS:-3}
-box= temporary= container= image= built= programs= runtime= postgres= checks=
+box= temporary= container= image= earlier= built= programs= runtime= postgres= checks=
 # In a kept folder this file says that the script has made it.
 marker=made-by-verify-server
 discard() {
@@ -55,6 +55,8 @@ workplace() {
             > "$box/$marker"
     fi
     discard "$box"/{tree,run,bin,bazelisk,postgres}
+    # The record tells whether the build could use earlier results.
+    if [[ -e $box/cache ]]; then earlier=1; fi
 }
 
 prepare() {
@@ -104,10 +106,12 @@ inside() {
 
 build() {
     [[ -z $built ]] || return 0
+    local begun=$SECONDS seconds
     # A build that fails stays in the log of the step that needed it.
     inside bazel --batch --ignore_all_rc_files test --test_output=errors --build_event_json_file="$box/tests.json" \
         --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/online/... //realm/storage/... //realm/foreign/... \
         //realm/{api,friends,mail,pvp}/probe:probe 2>&1 | tee "$log"
+    seconds=$((SECONDS - begun))
     bin=$tree/bazel-bin/realm
     local program
     for program in online standstill; do
@@ -115,7 +119,7 @@ build() {
         cmp "$bin/online/app/$program" "$bin/online/app/$program.verdict"
         cp -L "$bin/online/app/$program" "$box/run/"
     done
-    record prove "$box/tests.json" "$tree/bazel-bin" > "$box/prove.json"
+    record prove "$box/tests.json" "$tree/bazel-bin" "$seconds" "$earlier" > "$box/prove.json"
     programs=$(record programs "$box/prove.json")
     : > "$log"
     built=1

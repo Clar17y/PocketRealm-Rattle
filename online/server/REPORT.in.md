@@ -41,7 +41,9 @@ The other probes check @@LIVE@@ live cases, @@LETTERS@@ email bodies,
 @@MAIL@@ game mail cases, @@FRIENDS@@ friendship cases and @@PVP@@ player combat cases.
 
 Runs of each step with exactly these inputs: @@STEP_RUNS@@.
-The newest trials, replay and fault run used the proved programs and PostgreSQL from the image `@@IMAGE@@`.
+The newest build with all proofs and tests took @@BUILD@@ seconds in @@FOLDER@@.
+Its programs `online` with @@ONLINE@@ bytes and `standstill` with @@STANDSTILL@@ bytes ran in the newest trials, replay
+and fault run, with PostgreSQL from the image `@@IMAGE@@`.
 
 The inputs are our [sources, build rules, checks and recordings](steps.py). A run that failed or was stopped keeps
 its numbered log, and the record of the step has its digest. Every change of an input starts the count again, so runs
