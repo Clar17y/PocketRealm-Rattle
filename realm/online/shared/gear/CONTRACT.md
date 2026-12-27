@@ -17,6 +17,10 @@ All operations use the caller's transaction. The caller holds the player for wri
 `src/rules.rt` specifies the warning predicate. The database trial in `parts/goods/trials` checks slot initialization,
 real stat totals, wear, broken equipment and missing durability.
 
-Combat uses the forge code for a plain crafted piece. A boss item whose merged bonuses do not form a
+Combat uses the forge code for a plain crafted piece. Repeated rolls are stored as a sum per stat.
+The adapter splits each sum into the fewest legal picks within the rarity budget. Critical bonuses
+use integer hundredths, so adding the picks may differ in the last floating-point bit. Reinforcement
+changes durability only and a Vex shield transformation clears rolls. Family rewards (144 to 162)
+with host-added rolls are outside the Forge catalogue. A boss item whose merged bonuses do not form a
 normal roll is tried after subtracting its exact stone bonuses. A reroll can leave an inactive augment
 row, so the row alone does not grant stone stats. Unrepresentable bonuses fail the load.

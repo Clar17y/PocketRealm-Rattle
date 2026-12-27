@@ -287,6 +287,8 @@ fn challenge(tx: &mut Tx<'_>, bout: &Bout<'_>, a: &PvpRating, b: &PvpRating, adm
         "durability": object! { "attacker": Json::List(left), "defender": Json::List(right) },
         "stateUpdates": onlinebag::updates(tx, actor, &fields)?
     });
+    // challenge.ts:257 fails after a human opponent loses, before either side earns route credit.
+    if !other.bot && !pvp::credited(fight.outcome) { return Ok(done); }
     let [dealt, received] = fight.damage;
     let mut dues = Dues::default();
     if let Some(id) = winner {

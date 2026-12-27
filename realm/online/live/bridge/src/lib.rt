@@ -125,7 +125,7 @@ impl Bridge {
         match handshake(id, ticket.address(), method, &req.query, req.upgrade, req.body, pair) {
             Ok(input) => {
                 if matches!(&input, Input::Open { .. }) {
-                    if let Some(answer) = door.opening(ticket) {
+                    if let Some(answer) = door.opening(ticket, self.time(unix).elapsed) {
                         requests.extend(door.reply(ticket, answer));
                         return;
                     }

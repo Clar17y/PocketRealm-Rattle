@@ -170,12 +170,15 @@ def repair_dues(program, who):
     sql(f"UPDATE items SET current_durability=50 WHERE id='{sword}'")
     put(who, 125, last=FUTURE)
     start = treasury()
+    member = f"SELECT total_turns_contributed,weekly_turns_contributed,last_active_at FROM guild_members WHERE player_id='{who}';"
+    before = sql(member)
+    assert before[0][:2] == ["20", "20"]
     with server(program) as s, ThreadPoolExecutor(2) as pool:
         jobs = [pool.submit(s.ask, "POST", "/api/v1/inventory/repair", who, {"itemId": sword}) for _ in range(2)]
         answers = [job.result() for job in jobs]
         assert all(code == 200 for code, _, _ in answers), answers
         assert sorted(body["repaired"] for _, body, _ in answers) == [False, True], answers
-        assert turns(who) == 75 and treasury() == start + 5
+        assert turns(who) == 75 and treasury() == start and sql(member) == before
         sql(f"""
             UPDATE items SET current_durability=0, max_durability=1 WHERE id='{sword}';
             INSERT INTO player_equipment(player_id,slot,item_id) VALUES ('{who}','main_hand','{sword}')
@@ -187,13 +190,12 @@ def repair_dues(program, who):
             assert body["totalTurnCost"] == (75 if paid else 0), body
             if paid:
                 assert body["items"][0]["destroyed"] and body["stateUpdates"]["inventoryRemoved"] == [sword], body
-            assert turns(who) == 0 and treasury() == start + 12
+            assert turns(who) == 0 and treasury() == start and sql(member) == before
         assert sql(f"""
             SELECT count(*) FROM items WHERE id='{sword}';
             SELECT item_id IS NULL FROM player_equipment WHERE player_id='{who}' AND slot='main_hand';
-            SELECT total_turns_contributed,weekly_turns_contributed FROM guild_members WHERE player_id='{who}';
-        """) == [["0"], ["t"], ["32", "32"]]
-    print("ok duplicate and equipped repairs, 125 turns debited, 12 credited, broken item and slot cleared")
+        """) == [["0"], ["t"]]
+    print("ok duplicate and equipped repairs, 125 turns debited, no guild credit, broken item and slot cleared")
 
 
 def accounts_and_loot(program, owner, guest):

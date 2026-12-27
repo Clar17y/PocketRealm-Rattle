@@ -30,10 +30,10 @@ use onlineevents::SPAWN_SLOT;
 use onlineworks::{Act, Done, Locks, Mode, Root, Tx, Work};
 
 enum Action {
-    RaidClock(Option<String>),
+    RaidClock(String),
     RaidPage(Option<String>),
     Force(raid::Attempt),
-    BossClock(Option<String>),
+    BossClock(String),
     SpawnClock,
     BossActive,
     BossDetail(String),
@@ -169,8 +169,6 @@ fn clock(action: Action, seed: u32) -> Box<dyn Act + Send> {
     Box::new(Rounds { player: String::new(), request: String::new(), seed, action })
 }
 
-pub fn due_expedition_job(seed: u32) -> Box<dyn Act + Send> { clock(Action::RaidClock(None), seed) }
-pub fn due_boss_job(seed: u32) -> Box<dyn Act + Send> { clock(Action::BossClock(None), seed) }
 pub fn spawn_job(seed: u32) -> Box<dyn Act + Send> { clock(Action::SpawnClock, seed) }
 
 fn empty() -> Done {
@@ -191,8 +189,8 @@ impl Act for Rounds {
         match &self.action {
             Action::SpawnClock | Action::AdminEventSpawn { .. }
             | Action::AdminEventCancel(_) | Action::AdminBossSpawn(..) => vec!["events/spawn".to_string()],
-            Action::BossClock(Some(id)) | Action::BossSignup(id, _) | Action::BossDetail(id) => vec![format!("boss/{id}")],
-            Action::RaidClock(Some(id)) | Action::Command(id, _) => vec![format!("run/{id}")],
+            Action::BossClock(id) | Action::BossSignup(id, _) | Action::BossDetail(id) => vec![format!("boss/{id}")],
+            Action::RaidClock(id) | Action::Command(id, _) => vec![format!("run/{id}")],
             Action::Force(attempt) => vec![format!("run/{}", attempt.id)],
             _ => Vec::new(),
         }
@@ -205,8 +203,7 @@ impl Act for Rounds {
             Action::AdminSchedulerStatus | Action::Shop(None) | Action::Cooldowns | Action::History(..) | Action::BossHistory(..)
             | Action::BossRound(..) | Action::HistoryRefused(_) => Mode::Snapshot,
             Action::BossActive | Action::BossRefused(_) => Mode::Snapshot,
-            Action::Events(_) | Action::BossDetail(_) | Action::RaidPage(_) | Action::SpawnClock
-            | Action::BossClock(None) | Action::RaidClock(None) => Mode::View,
+            Action::Events(_) | Action::BossDetail(_) | Action::RaidPage(_) | Action::SpawnClock => Mode::View,
             _ => Mode::Write,
         }
     }
@@ -216,12 +213,9 @@ impl Act for Rounds {
     fn locks(&self, db: &mut Base, as_of: u64) -> Work<Locks> {
         let mut roots = Vec::new();
         match &self.action {
-            Action::BossClock(Some(id)) | Action::BossDetail(id) | Action::BossSignup(id, _) => roots.push(Root::Boss(id.clone())),
-            Action::RaidClock(Some(id)) => roots.push(Root::Run(id.clone())),
+            Action::BossClock(id) | Action::BossDetail(id) | Action::BossSignup(id, _) => roots.push(Root::Boss(id.clone())),
+            Action::RaidClock(id) => roots.push(Root::Run(id.clone())),
             Action::RaidPage(id) => raid::plan(db, &self.player, id.as_deref(), &mut roots)?,
-            Action::BossClock(None) | Action::RaidClock(None) => {
-                roots.extend(clock::first(db, as_of, matches!(self.action, Action::BossClock(_)))?);
-            }
             _ => {}
         }
         if let Action::Events(skip) = &self.action {
@@ -282,22 +276,13 @@ impl Act for Rounds {
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         match &self.action {
             Action::RaidPage(id) => self.raids(tx, id.as_deref(), false),
-            Action::RaidClock(_) | Action::BossClock(_) => {
-                let Some(root) = tx.roots.first().cloned() else {
-                    return clock::probe(tx, matches!(self.action, Action::BossClock(_)));
-                };
-                match root {
-                    Root::Run(id) => self.raids(tx, Some(&id), true),
-                    Root::Boss(id) => self.boss(tx, &id),
-                    _ => Err(onlineworks::Fault::BadRow),
-                }
-            }
+            Action::RaidClock(id) => self.raids(tx, Some(id), true),
             Action::Force(attempt) => self.forced(tx, attempt),
             Action::HistoryRefused(refusal) => {
                 if onlinetax::guild_id(tx, &self.player)?.is_none() { self.history(tx, 1, 10) } else { Ok(refusal.clone()) }
             }
             Action::BossActive => boss::active(tx),
-            Action::BossDetail(id) | Action::BossSignup(id, _) => self.boss(tx, id),
+            Action::BossClock(id) | Action::BossDetail(id) | Action::BossSignup(id, _) => self.boss(tx, id),
             Action::BossRefused(refusal) => Ok(refusal.clone()),
             Action::Events(skip) => events::page(tx, skip),
             Action::SpawnClock => events::background(tx),

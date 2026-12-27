@@ -52,6 +52,7 @@ impl Battle {
         let name = load::display(&mob.name, prefix);
         let username = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
         let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
+        if hp.current == 0 { return Ok(self.error(400, "NO_HP", "Cannot fight with 0 HP. Rest to recover health.")); }
         let prep = fighters::practice(tx, player)?;
         let result = load::play(tx, player, &username, hp, &prep, opponent, &name, sites::prefix(prefix), 0,
             &onlinegrowth::CombatBuffs::default())?;

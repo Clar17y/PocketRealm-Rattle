@@ -1,5 +1,7 @@
 """Run the production timer against a disposable database, without advancing the server clock."""
 import sys
+import tempfile
+import time
 
 import check
 import rounds
@@ -59,9 +61,23 @@ def weekly(program):
     print("ok weekly sibling after failure, resume on restart, one crown and one announcement", flush=True)
 
 
+def failed_round(program):
+    (bad, _), (good, _) = rounds.batch(False, 2)[:2]
+    sql(f"UPDATE guild_expeditions SET theme_id='unrecognized' WHERE id='{bad}'")
+    with tempfile.TemporaryFile("w+") as log:
+        with server(program, log=log, ONLINE_TRIAL=0):
+            soon(f"SELECT round_number FROM guild_expeditions WHERE id='{good}'", [["1"]])
+            time.sleep(1.2)  # At least one more scan, within the five-second retry delay.
+        log.seek(0)
+        lines = [line.strip() for line in log if line.startswith("background run/")]
+    assert lines == [f"background run/{bad} 500 retry=5s"], lines
+    assert sql(f"SELECT round_number FROM guild_expeditions WHERE id='{bad}'") == [["0"]]
+    print("ok one logged expedition failure, healthy peer advanced independently", flush=True)
+
+
 if __name__ == "__main__":
     program, *selected = sys.argv[1:]
-    for test in (weekly, retention, check.cleanup, check.periodic, check.latency, rounds.periodic):
+    for test in (weekly, retention, check.cleanup, check.periodic, check.latency, rounds.periodic, failed_round, rounds.champion):
         if not selected or test.__name__ in selected:
             if test is check.periodic:
                 sql("DELETE FROM rattle.cooldowns WHERE subject='events:scheduler'")

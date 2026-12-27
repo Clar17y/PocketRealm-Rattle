@@ -18,8 +18,8 @@ one audit entry, including when the grant adds to an existing stack.
   which looked up every supplied ID after skipping foreign items during the move.
 - Sales check town access, ownership and eligibility. Equipment in use, soulbound pieces and stashed pieces earn no
   gold. A paid repair takes one draw per damaged piece and uses `kit::decay`. A new maximum of zero destroys the piece
-  and clears its slot. The single repair applies the guild reduction. Both repairs keep the original price and assess
-  dues on the direct debit under the server settlement decision. The original did not credit repair tax to the guild.
+  and clears its slot. The single repair applies the guild reduction. Both repairs debit the quoted price directly.
+  Neither pays tax, changes guild contributions nor renews membership activity.
 - Vex uses the six kernel offers, prices and listing rules. It matches targets against actual templates and resolves
   seasonal templates before permanent templates. It checks the target and existing augment, then gold and ingredients.
   Gold, consumption, creation or transformation, reinforcement and stones use the same transaction.
