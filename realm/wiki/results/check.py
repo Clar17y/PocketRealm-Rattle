@@ -17,7 +17,7 @@ from realm.wilds.results.check import exact
 PROBES = ("wiki_replay",)
 # The footer of every page leads to the wiki, so the earlier path is recorded again.
 GAMES = ("arrival_compare", "wiki_read", "lore_read")
-CONTRACT = "93482ac66cef828653cbbb57ca78a2ca232794d6"
+CONTRACT = "f22f225d8b5f8eb3077123cfea2f6765c404a9a1"
 ADDED = (
     *(f"realm/wiki/{path}" for path in LIBRARY if path != "specs/Lib.antt"),
     *(f"realm/wiki/src/{name}.rt" for name in ("combat", "goods", "growth", "missing", "paper", "war", "wild")),
@@ -42,9 +42,9 @@ def verify_build(build, verify_sources=False):
 
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
-    "wiki_replay": "de83262a433408e86a535a86d458d6d4f8ff8012a840cca84178181973733dda",
-    "arrival_compare": "4aad75c67f172007607c6d3f1583230320d1fba3777520ac6435e7fa74fcf088",
-    "wiki_read": "1bc911c1e296b20c892aa85d27507dc9df06856365436e52bd76492fbdc12935",
+    "wiki_replay": "3dbc7be1b929c504d4f6a092436f2f6cfa7f1bda826f544c48b7130918468167",
+    "arrival_compare": "0ac8da232e9a6c83dd09beca7d98eaeaad44b9a456bfb8489d8dc3d277bbc89b",
+    "wiki_read": "9c3c89a28025e25d37d80ea55910f656ae3c5da47e56ccc07231a17abe28756a",
     "lore_read": "47da3cca992397023fc679f6cb123d23bfb62d99b1d397074e2c30bff760a70a",
 }
 

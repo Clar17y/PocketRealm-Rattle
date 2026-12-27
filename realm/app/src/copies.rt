@@ -1,0 +1,119 @@
+//! A copy of the save folder for each day on which somebody plays.
+use crate::post_page::timestamp;
+use crate::terminal;
+use localsave::Store;
+use std::io;
+use std::time::Instant;
+
+const DAY: u64 = 86_400_000;
+const HOUR: u64 = 3_600_000;
+/// How many copies stay.
+pub const KEPT: usize = 7;
+
+#[derive(Default)]
+pub struct Copies {
+    day: Option<u64>,
+    failed: Option<Instant>,
+    /// The date of the newest copy, or why there is none.
+    pub last: Option<Result<String, &'static str>>,
+}
+
+impl Copies {
+    /// Copy the folder at the first moment of a day. Without space or rights
+    /// the game goes on, says so in its terminal and tries again in an hour.
+    pub fn run(&mut self, store: &Store, now: u64) {
+        let elapsed = self.failed.map_or(0, |at| at.elapsed().as_millis() as u64);
+        self.check(store, now, elapsed);
+    }
+
+    fn check(&mut self, store: &Store, now: u64, elapsed: u64) {
+        let day = now / DAY;
+        if self.day == Some(day) && (self.failed.is_none() || elapsed < HOUR) { return; }
+        self.day = Some(day);
+        let date = timestamp(now)[..10].to_string();
+        let made = store.copy(&date, KEPT);
+        self.failed = made.is_err().then(Instant::now);
+        if let Err(why) = made {
+            let _ = terminal::tell(&mut io::stderr(), format!("The copy of the save folder was not made. {}", why));
+        }
+        self.last = Some(made.map(|_| date));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::DirBuilderExt;
+
+    #[test]
+    fn desk_copies_follow_calendar_corrections() {
+        let dir = format!("/tmp/pocketrealm-correction-{}", std::process::id());
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.commit(None, b"one"), Ok(true));
+        let noon = 1_798_200_000_000;
+        let mut copies = Copies::default();
+        for day in [0, 7, 0, 1, 2] {
+            let at = noon + day * DAY;
+            copies.run(&store, at);
+            assert_eq!(copies.last, Some(Ok(timestamp(at)[..10].to_string())));
+        }
+        assert_eq!(fs::read_dir(format!("{}/copies", dir)).unwrap().count(), 4);
+        fs::write(format!("{}/copies/{}", dir, &timestamp(noon + 8 * DAY)[..10]), b"x").unwrap();
+        copies.run(&store, noon + 8 * DAY);
+        assert!(copies.last.as_ref().unwrap().is_err());
+        copies.run(&store, noon + 3 * DAY);
+        assert!(copies.last.as_ref().unwrap().is_ok());
+        drop(store);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn desk_retry_finishes_rotation_after_publication() {
+        let dir = format!("/tmp/pocketrealm-rotation-{}", std::process::id());
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.commit(None, b"one"), Ok(true));
+        for n in 1..=8 { store.copy(&format!("2026-01-0{}", n), 8).unwrap(); }
+        assert_eq!(store.copy("2026-01-08", KEPT), Ok(false));
+        assert_eq!(fs::read_dir(format!("{}/copies", dir)).unwrap().count(), KEPT);
+        drop(store);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_day_gets_one_copy_and_a_failure_waits_an_hour() {
+        let dir = format!("/tmp/pocketrealm-copies-{}", std::process::id());
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.commit(None, b"one"), Ok(true));
+        let noon = 1_798_200_000_000 / DAY * DAY + DAY / 2;
+        let count = || fs::read_dir(format!("{}/copies", dir)).unwrap().count();
+        let mut copies = Copies::default();
+        copies.run(&store, noon);
+        let date = copies.last.clone().unwrap().unwrap();
+        assert_eq!((date.as_str(), count()), (&timestamp(noon)[..10], 1));
+        copies.run(&store, noon + DAY / 2 - 1);
+        assert_eq!(count(), 1);
+        // A restart on the same day finds the copy.
+        let mut copies = Copies::default();
+        copies.run(&store, noon + HOUR);
+        assert!(copies.last == Some(Ok(date)) && count() == 1);
+        for day in 1..=9 { copies.run(&store, noon + day * DAY); }
+        assert_eq!(count(), KEPT);
+        // Something else has the place of the copies.
+        fs::rename(format!("{}/copies", dir), format!("{}/moved", dir)).unwrap();
+        fs::write(format!("{}/copies", dir), b"x").unwrap();
+        let later = noon + 10 * DAY;
+        copies.run(&store, later);
+        assert!(copies.last.as_ref().unwrap().is_err());
+        fs::remove_file(format!("{}/copies", dir)).unwrap();
+        copies.check(&store, later + HOUR - 1, HOUR - 1);
+        assert!(copies.last.as_ref().unwrap().is_err());
+        copies.check(&store, later, HOUR);
+        assert!(copies.last.as_ref().unwrap().is_ok() && count() == 1);
+        drop(store);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

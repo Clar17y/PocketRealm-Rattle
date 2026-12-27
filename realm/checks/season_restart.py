@@ -18,10 +18,11 @@ import select
 from stat import S_IMODE
 from struct import pack, unpack_from
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from types import SimpleNamespace
 
 from boss_restart import RESUME, clock
+from chat_records import CHAT, announcements
 import friend_restart as party
 from friend_restart import A, B, C, NAMES, NOW, campaign, expect, frame, player, require
 from hunt_restart import patch
@@ -68,6 +69,9 @@ def root(files, accounts=PASSWORDS):
 def entries(save):
     found = {}
     for path in save.parent.rglob("*"):
+        # Daily copies include their own historic season folders.
+        if path.relative_to(save.parent).parts[0] == "copies" and path.name != "copies":
+            continue
         st = path.lstat()
         if path.is_dir():
             require(S_IMODE(st.st_mode) == 0o700, "private folder")
@@ -192,11 +196,27 @@ class Book:
 
     def new_week(self, state, at):
         """The first start of a week."""
-        self.week, self.crowned = MONDAY + (at-MONDAY)//WEEK*WEEK, self.home.week([scores(state[name]) for name in MEMBERS], at)
+        self.notices = {}
+        def award(tally, scores, folder=""):
+            old = [tally.groups(i) for i in range(len(NAMES))]
+            count = tally.week(scores, at)
+            for i, name in enumerate(MEMBERS):
+                # Everyone earns these crowns in Forest Edge. Only the first
+                # new achievement escapes the one-minute wait.
+                new = tally.groups(i)
+                first = next((131 + 3*g + n for g in range(7) for n, limit in enumerate((1, 3, 10))
+                              if old[i][g] < limit <= new[g]), None)
+                if first is not None:
+                    self.notices[folder + name] = (folder + CHAT, (at, 2, (3, i+1, first, 0)))
+            return count
+        self.week = MONDAY + (at-MONDAY)//WEEK*WEEK
+        self.crowned = award(self.home, [scores(state[name]) for name in MEMBERS])
         for number, s in enumerate(self.seasons, 1):
             if s.status == ACTIVE:
-                self.crowned += s.tally.week([scores(state[inside(number, name)]) if seat else {}
-                                              for name, seat in zip(MEMBERS, s.seats)], at)
+                self.crowned += award(s.tally, [scores(state[inside(number, name)]) if seat else {}
+                                                for name, seat in zip(MEMBERS, s.seats)], inside(number, ""))
+        if self.crowned:
+            self.notices[SEASONS] = (CHAT, (at, 0, f"Weekly crowns awarded! {self.crowned} crowns earned this week."))
         self.write(at)
 
     def merge(self, number, i, state, at):
@@ -236,13 +256,22 @@ def supplied(raw, xp, mined, gold):
 
 def run(app, save, at, *step, stop=None):
     """One step while nobody plays, killed right after its nth file if wanted. Returns its answer and its files."""
-    with watched(save) as read:
+    with watched(save) as read, TemporaryFile() as answer:
+        # A missing season exits before reading stdin. Have the answer ready
+        # before launch so even that refusal cannot race a write to a pipe.
+        if step[0] in ("activate", "end", "evaluate", "merge"):
+            answer.write(b"yes\n")
+            answer.seek(0)
         proc = subprocess.Popen([app[0], save.parent, "--season", str(at), *map(str, step)], cwd=save.parent, env={},
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                stdin=answer, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         while proc.poll() is None:
             if len(read(0.02)) >= (stop or 1_000):
                 proc.kill()
         said, why = proc.communicate(timeout=30)
+        if why.startswith(b"Confirm "):
+            prompt, _, why = why.partition(b"\n")
+            require(prompt.startswith(f"Confirm {step[0]} season {step[1]} ".encode()) and
+                    (step[0] != "merge" or b"permanent realm" in prompt), "the selected season and action")
         return proc.returncode, said.decode(), why.decode(), read()
 
 
@@ -251,6 +280,7 @@ class Story:
 
     def __init__(self, app):
         self.app, self.book, self.steps, self.stops, self.refusals = app, Book(), 0, 0, 0
+        self.streams = {}
         self.state = {GROUP: party.world(), **{key: campaign(name) for key, name in zip(MEMBERS, NAMES)}}
 
     def start(self, save, at):
@@ -266,11 +296,33 @@ class Story:
             self.start(save, at)
         self.stops += 1
 
+    def news(self, writes):
+        """A restart announces only awards whose character files still need writing."""
+        streams = {path: list(rows) for path, rows in self.streams.items()}
+        for path in writes:
+            if path in self.book.notices:
+                channel, row = self.book.notices[path]
+                streams.setdefault(channel, []).append(row)
+        return streams
+
+    @staticmethod
+    def chats(streams):
+        return {path: announcements(rows)[CHAT] for path, rows in streams.items()}
+
     def host(self, at, *step, said, wrote):
+        weekly = step == ("list",) and self.book.crowned
+        if weekly:
+            streams = self.news(wrote)
+            changes = {name for name, _ in self.book.notices.values()}
+            # Local news precedes the permanent realm, which holds World.
+            wrote = wrote + sorted(changes, reverse=True)
         with root(self.state) as save:
             require(run(self.app, save, at, *step) == (0, said, "", wrote), "answer and files of a step")
             after = files(save)
             later = self.start(save, at)
+        if weekly:
+            require({k: v for k, v in after.items() if k.split("/")[-1] == CHAT} == self.chats(streams),
+                    "weekly news in both realms")
         require(after[SEASONS] == self.book.encode(), "season file")
         # A new folder stands for all files in it.
         require({k for k in after if after[k] != self.state.get(k)} == {k for k in after if {k, k.split("/")[0]} & set(wrote)}, "changed files")
@@ -279,10 +331,20 @@ class Story:
                 with root(self.state) as save:
                     # On a busy machine a second file can be there before the game ends.
                     if len(run(self.app, save, at, *step, stop=k)[3]) == k:
-                        self.finish(save, at, later, *step)
+                        expected = later
+                        if weekly:
+                            # The crown decision is durable from the first write.
+                            # The optional news may be lost up to its own replacement.
+                            recovered = self.news(wrote[k:])
+                            for path in changes.intersection(wrote[:k]):
+                                recovered[path] = streams[path]
+                            expected = {key: data for key, data in later.items() if key not in changes} | self.chats(recovered)
+                        self.finish(save, at, expected, *step)
                         break
             else:
                 raise AssertionError("no stop between two files")
+        if weekly:
+            self.streams = streams
         self.state = after
         self.steps += 1
 
@@ -445,7 +507,11 @@ def joined(story):
             book.write(at)
             require(a.name == name, "chosen character")
             expect(old.request("/"), 403)
-        require("Alder" not in a.get("/leaderboard") and "Moss" in a.get("/leaderboard"), "boards of the own realm first")
+        board = a.get("/leaderboard")
+        require('id="rank-metric">PvP Rating<' in board and "/leaderboard/pvp_rating/party/top/realm/1" in board,
+                "member entry in the current realm")
+        level = a.get("/leaderboard/character_level/party/top")
+        require("Alder" not in level and "Moss" in level, "boards of the own realm first")
     # A stop between the seat and the birth of its character.
     with root(before) as twin:
         with clock(at), party.server(story.app, twin, RESUME, known=NAMES) as live:
@@ -453,14 +519,15 @@ def joined(story):
         whole = files(twin)
     for _ in range(50):
         with root(before) as save:
-            with clock(at), party.server(story.app, save, RESUME, known=NAMES) as live, watched(save) as read:
+            with clock(at), watched(save) as read, party.server(story.app, save, RESUME, known=NAMES) as live:
                 a = Seat(live, A)
+                require(read() == ["copies"], "only the copy of the day before the seat")
                 a.client.request("/play/season-join", a.client.fields(1, name="Moss"), abandon=True)
-                while not read(0.02):
+                while len(read(0.02)) == 1:
                     require(live.proc.poll() is None, "running game")
                 live.proc.kill()
                 live.proc.wait(timeout=5)
-                wrote = read()
+                wrote = read()[1:]
             require(wrote[0] == SEASONS, "the seat is the first file")
             if len(wrote) == 1:
                 story.finish(save, at, whole)
@@ -492,7 +559,7 @@ def contested(story):
 def listed(story):
     s = story.book.seasons[0]
     state = ("upcoming", "active", "ended", "archived")[s.status]
-    return (f"Season 1: Frost · {state} · 2023-11-14 00:00:00 UTC to 2023-12-14 18:00:00 UTC · {sum(map(bool, s.seats))} characters\n"
+    return (f"Season 1: Frost · {state}, bootstrapped · 2023-11-14 00:00:00 UTC to 2023-12-14 18:00:00 UTC · {sum(map(bool, s.seats))} characters\n"
             "  Reward 1: character_xp · places 1 to 1 · Frost Crown · achievements [32, 13]\n"
             "  Reward 2: skill_mining · places 2 to 3 ·  · achievements [13]\n")
 
@@ -652,7 +719,7 @@ def missed(story):
     state[MEMBERS[2]] = supplied(state[MEMBERS[2]], 900, 700, 0)
     kept, raw = book.encode(), dict(state)
     with root(state) as save:
-        require(run(story.app, save, LATE + 2*WEEK - 1, "list")[3] == [SEASONS, MEMBERS[2]], "crowns after nearly two weeks")
+        require(run(story.app, save, LATE + 2*WEEK - 1, "list")[3] == [SEASONS, MEMBERS[2], CHAT], "crowns after nearly two weeks")
     require(book.encode() == kept and state == raw, "a look aside")
     book.new_week(state, LATE + 2*WEEK)
     require(book.crowned == 0, "nothing after two weeks")

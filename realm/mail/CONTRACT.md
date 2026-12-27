@@ -4,7 +4,7 @@ Use the [original mail screen](https://github.com/Clar17y/PocketRealm/blob/49b2b
 
 ## Writing a letter
 
-Check the actual session owner, target, current relationship, gold, shared history and campaign. A sender and recipient must be different valid accounts. Check for an accepted friendship in either direction before checking for a block in either direction. Pending requests and a previous friendship do not authorize a send. Recheck on submission even if the composer was opened earlier. Charge exactly 25 gold once, including a reply, without spending turns. Do not charge the recipient. Only the sender's game and the shared mail change. A recipient can be offline.
+Check the actual session owner, target, current relationship, gold, shared history and campaign. A sender and recipient must be different valid accounts. Check for an accepted friendship in either direction before checking for a block in either direction. Pending requests and a previous friendship do not authorize a send. Recheck on submission even if the composer was opened earlier. Charge exactly 25 gold once, including a reply, without spending turns. Do not charge the recipient. Only the sender's game and the shared mail change. A new debit also catches up the sender's guild achievements like any other campaign action. A pending send from an earlier version finishes under its original rules. A recipient can be offline.
 
 Accept a nonblank subject of up to 100 UTF-16 code units and a nonblank body of up to 1,000. Follow the web client's trim and length behavior. Strip C0 and C1 controls and DEL except tab, carriage return and line feed. Reject empty results. Keep valid multilingual text, supplementary characters, punctuation and line breaks intact. Escape all output as text. Permit the largest valid URL-encoded request on the private send route without raising unrelated limits. Reject malformed encodings, conflicting fields, forged parties and stale versions.
 
@@ -16,7 +16,9 @@ Reading a visible letter as its recipient sets the read flag once. The sender ca
 
 ## Payment and delivery across restart
 
-Keep each ordinary campaign at or below 65,536 bytes. Store mail separately with a bound derived from the 64-member roster and both retention limits. Keep the previous solo format and private party files usable. A world that has never sent mail must need no migration to play. Reject missing or mismatched histories, foreign owners and malformed data before use.
+Keep each ordinary campaign at or below 65,536 bytes. Store mail separately with a bound derived from the 64-member roster and both retention limits. Keep the previous solo format and private party files usable. A world that has never sent mail must need no migration to play. Reject missing or mismatched histories, foreign owners and malformed data before use. When all relationship changes are accounted for by surviving rows, every retained paid letter must connect an accepted pair. After removal, an old letter remains readable.
+
+At the mailbox revision limit of 4,294,967,295, an unread letter can no longer be opened, even if the last revision paid for it.
 
 A successful send durably publishes one paid letter. Failure before its durable decision leaves both previous records untouched. Interrupted publication after that point must finish the recorded decision once before further play. Preserve the previous member save and the exact new payment information necessary for recovery. A mismatched state must stop recovery without overwriting a third version. Do not report success before durability. Restart, interrupted delivery, a second client and a repeated submission must never give a free letter or a double charge. Separate storage failure, indeterminate replies and orderly refusal in the evidence.
 

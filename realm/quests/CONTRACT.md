@@ -8,7 +8,7 @@ Use the original fifteen template keys, categories, targets, descriptions, eligi
 
 The original service assigns lazily. The local game keeps ordinary GETs read-only. Open an unstarted board with a revision-bearing action available from the player pages. Keep older campaign bytes untouched until the feature is used. Thereafter project calendar updates on reads and settle them on the next successful action. Daily reset is at midnight UTC. Weekly reset is Monday midnight UTC. Expire incomplete and unclaimed rows at reset and retain earned balances. Never count work done before assignment. Keep quest selection on an independent reproducible stream so an opening, replacement or calendar reset cannot reroll the next enemy.
 
-One free replacement per day is shared between daily and weekly assignments. Only an active quest is eligible. Exclude every current key of the same cadence, use the current bracket and keep the original expiry. Never let an expired form refer to a different assignment in the same position.
+One free replacement per day is shared between daily and weekly assignments. A replacement form names the displayed UTC day as well as the assignment. A different day gives STALE_FORM even if the projected identifier repeats. Only an active quest is eligible. Exclude every current key of the same cadence, use the current bracket and keep the original expiry. Never let an expired form refer to a different assignment in the same position.
 
 ## Actual progress
 

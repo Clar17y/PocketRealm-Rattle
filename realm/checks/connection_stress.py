@@ -38,11 +38,10 @@ import friend_restart as party
 from friend_restart import NOW, require
 from boss_restart import RESUME, clock, playing
 from boss_saves import BOSS_FILE, FIRST_WAIT, MINUTE, Original, deadline, decode, fought, remembered
-from boss_stress import FIGHTERS, WATCHER, again, dying, hardy, replay, storm
+from boss_stress import FIGHTERS, WATCHER, again, check_announced, dying, hardy, replay, storm
 from compare import BROWSER, canonical, instance, server as solo
 from journey_bench import checked_binary
 from lifecycle import FORM, RECOVER, fixture
-from mail_restart import verify
 
 KINDS = ("silent", "slow", "half", "deaf", "hasty")
 # More than the places of the program, so that every crowd also fills them.
@@ -394,7 +393,7 @@ def late(app, source, kind, size):
             sleep(.01)
         record = decode(raw)[0]
         require(game.party.round(record["updated"]) is not None, "due for the original")
-        verify(game.save, game.party.files())
+        check_announced(game, due + 60_000)
         return record["updated"] - due
 
 

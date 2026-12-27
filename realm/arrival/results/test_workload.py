@@ -48,7 +48,8 @@ def body(plan, mode):
         if not paid:
             page += (f'<form method="post" action="{path}/play/allocate">\n'
                      f'<input type="hidden" name="player" value="{plan.name}">'
-                     f'<input type="hidden" name="rev" value="1"><input type="hidden" name="attribute" value="{i}">\n'
+                     f'<input type="hidden" name="rev" value="1"><input type="hidden" name="terms" value="0-0-0">'
+                     f'<input type="hidden" name="attribute" value="{i}">\n'
                      f'<label>Points to spend on {name}<select name="points" required>')
             for n in range(1, 6):
                 page += f'<option value="{n}">{n} point{"s" if n > 1 else ""} → {n} {name}</option>'
@@ -95,7 +96,7 @@ class Workload(unittest.TestCase):
         for mode, markers in (
             ("create", (">Rowan_01</a>", "Save 1", "Forest Edge", "5 unspent", "Equipped", "/ 104", "64,800")),
             ("character", ("5 attribute points", "100 / 104", "0 from Vitality", 'player" value="Rowan_01',
-                           'action="/c/Rowan_01', 'rev" value="1', 'attribute" value="1', "5 points → 5 Strength")),
+                           'action="/c/Rowan_01', 'rev" value="1', 'terms" value="0-0-0', 'attribute" value="1', "5 points → 5 Strength")),
             ("allocate", ("Save 2", "New total 5", "0 attribute points", "Strength</h3><strong>5", "+5 Strength")),
         ):
             page = body(plan, mode)

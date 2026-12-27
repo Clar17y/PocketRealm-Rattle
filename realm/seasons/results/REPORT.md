@@ -18,7 +18,7 @@ One small file next to it lists all seasons. It holds who plays which character,
 
 Weekly crowns, rewards and the way home change several files, up to one for each member. The game has no undo record for that. Each step is a row of writes in a fixed order, and what a write adds to a character is noted in the same file. So a step that was cut off can simply run again, and gives nothing twice.
 
-The [campaign](../../checks/season_restart.py) kills the game after each file that a step of the host puts in place, and a member's join between its two files. Then it starts the game again. All 45 interrupted steps ended with the same files as a step without a stop. A stop inside a write or a loss of power is not simulated.
+The [campaign](../../checks/season_restart.py) kills the game after each file that a step of the host puts in place, and a member's join between its two files. Then it starts the game again. All 49 interrupted steps ended with the same files as a step without a stop. A stop inside a write or a loss of power is not simulated.
 
 While writing this check we found a case that we had missed. A stop in the very first write of a new season left a temporary file. The game then took the folder for somebody else's and refused to prepare that season forever. Now it goes on, and the campaign prepares a season with such a file in its folder.
 
@@ -37,7 +37,7 @@ A reward for the hall of fame waits in the same way. Once the save has room agai
 | [Coming home](season_replay.json) | 200 merges, and 40 at a limit |
 | [Order and places](season_replay.json) | 300 pairs of names, 123 pages of collectors and 68 rewards |
 | [A season played over HTTP](season_restart.json) | 22 steps of the host with 28 crowns, 2 merged characters and 3 seasons |
-| [Interrupted steps](season_restart.json) | 45 stops, one after each file, all finished |
+| [Interrupted steps](season_restart.json) | 49 stops, one after each file, all finished |
 | [Refused steps](season_restart.json) | 32, each without a changed file |
 | [Refused starts](season_restart.json) | 22 folders with a changed, missing or foreign file |
 

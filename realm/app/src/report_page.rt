@@ -1,0 +1,147 @@
+//! The report form of a member and the list of the host. Only the host sees
+//! whole texts and notes.
+use crate::host_page::{View, page_number};
+use crate::page::{self, amount, escape_html};
+use crate::post_page::{age, timestamp};
+use crate::report_store::{self, FLAGS, NOTE, Report, Reports, STATES, TITLE};
+use crate::state::Outcome;
+use std::fmt::Write as _;
+
+const ROWS: usize = 50;
+pub const STATE_WORDS: [&str; 8] = ["New", "Needs information", "Duplicate", "Accepted", "Rejected", "Security", "Known issue", "Closed"];
+const PRIVACY_WORDS: [&str; 3] = ["Safe to discuss publicly", "Private or sensitive", "Not sure"];
+const CATEGORY_WORDS: [&str; 7] = ["Bug", "Suggestion", "Balance", "Account", "Security", "Abuse or harassment", "Other"];
+const AREA_WORDS: [&str; 12] = ["Combat", "Exploration", "Crafting", "Inventory", "Social", "Guild", "Casino", "Payments", "Login or account",
+    "Mobile", "Performance", "Other"];
+
+fn choice(out: &mut String, label: &str, name: &str, words: &[&str], chosen: u32) {
+    let _ = write!(out, r#"<label>{}<select name="{}">"#, label, name);
+    for (i, word) in words.iter().enumerate() {
+        let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, i, if i as u32 == chosen { " selected" } else { "" }, word);
+    }
+    out.push_str("</select></label>");
+}
+
+fn area(out: &mut String, label: &str, name: &str, least: u32, most: u32) {
+    let need = if least > 0 { format!(r#" required minlength="{}""#, least) } else { String::new() };
+    let _ = write!(out, r#"<label>{}<textarea name="{}" rows="4" maxlength="{}"{} dir="auto"></textarea></label>"#, label, name, most, need);
+}
+
+/// The form of a member and what became of earlier reports.
+pub fn mine(reports: &Reports, actor: u32, now: u64, notice: &str) -> String {
+    let mut out = page::start("Report a problem", "/reports");
+    out.push_str(r#"<section class="panel mail-page"><small>Help and support</small><h1>Report a problem</h1>"#);
+    if !notice.is_empty() { let _ = write!(out, r#"<p role="status">{}</p>"#, notice); }
+    out.push_str("<p>Only the host of this group can open your report. When the host exports reports to get help, your summary and page go along, and the rest only if you call it safe to discuss publicly. Never write a password into it.</p><form method=\"post\" action=\"/play/report-send\">");
+    let _ = write!(out, r#"<input type="hidden" name="after" value="{}">"#, reports.written);
+    choice(&mut out, "Can this be discussed in public?", "privacy", &PRIVACY_WORDS, 2);
+    choice(&mut out, "What is it about?", "category", &CATEGORY_WORDS, 0);
+    choice(&mut out, "Part of the game", "area", &AREA_WORDS, 11);
+    out.push_str(r#"<label>Summary (at least 5 characters)<input name="title" required minlength="5" maxlength="120" autocomplete="off" dir="auto"></label>"#);
+    area(&mut out, "What happened? (at least 10 characters)", "description", 10, 4000);
+    area(&mut out, "What did you expect? (optional)", "expected", 0, 2000);
+    area(&mut out, "What came instead? (optional)", "actual", 0, 2000);
+    area(&mut out, "Steps to see it again (optional)", "steps", 0, 3000);
+    out.push_str(r#"<label>Page of the game (optional)<input name="screen" maxlength="80" autocomplete="off" dir="auto"></label><button class="primary">Send the report</button></form>"#);
+    let rows: Vec<&Report> = reports.rows.iter().rev().filter(|r| r.reporter == actor).collect();
+    if !rows.is_empty() {
+        out.push_str("<h2>Your reports</h2><ul>");
+        for r in rows {
+            let _ = write!(out, "<li><b>{}</b> · {} · {} · {}</li>", report_store::title(r.serial), STATE_WORDS[r.state as usize],
+                age(now, r.updated), escape_html(&r.texts[TITLE]));
+        }
+        out.push_str("</ul><p>A report that needs information waits for you. Write to the host, or send another report.</p>");
+    }
+    out.push_str("</section>");
+    page::finish(&mut out);
+    out
+}
+
+// Its name with a link for the host.
+fn link(r: &Report) -> String { format!(r#"<a href="/host/report/{}">{}</a>"#, r.serial, report_store::title(r.serial)) }
+
+/// One line on the first page of the desk.
+pub fn count(reports: &Reports) -> String {
+    let of = |state: u32| reports.rows.iter().filter(|r| r.state == state).count() as u64;
+    format!(r#"<h2>Reports</h2><p>{} new, {} waiting for information. <a href="/host/reports">Read the reports</a></p>"#, amount(of(0)), amount(of(1)))
+}
+
+/// `path` names a list and its page.
+pub fn list(v: &View, path: &str, notice: &str) -> Outcome<String> {
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let mut parts = path.trim_start_matches('/').splitn(2, '/');
+    let name = parts.next().filter(|name| !name.is_empty()).unwrap_or("open");
+    let selected = v.state.reports.select(name, query)?;
+    let rows = &selected.rows;
+    let since = if selected.since == 0 { String::new() } else { crate::api::iso(selected.since) };
+    let args = format!("?createdAfter={}&amp;limit={}&amp;after={}", since, selected.limit, selected.after);
+    let pages = rows.len().div_ceil(ROWS).max(1);
+    let number = page_number(parts.next(), pages)?;
+    let mut out = v.open("Reports", notice);
+    out.push_str(r#"<p class="row tools">"#);
+    for (key, label) in [("open", "New and waiting"), ("all", "All")].into_iter().chain(STATES.into_iter().zip(STATE_WORDS)) {
+        if key == name { let _ = write!(out, "<b>{}</b>", label); } else { let _ = write!(out, r#"<a href="/host/reports/{}">{}</a>"#, key, label); }
+    }
+    let _ = write!(out, r#"</p><form method="get" action="/host/reports/{}"><label>From (UTC date or timestamp)<input name="createdAfter" value="{}" placeholder="2026-01-05"></label><label>Limit<input name="limit" type="number" min="1" max="500" required value="{}"></label><button>Show reports</button></form>
+<p><a href="/host/decisions">Decide several at once</a> | <a href="/host/export/{}{}">Export this list</a> ({} reports)</p>"#,
+        name, since, selected.limit, name, args, rows.len());
+    if selected.more {
+        let _ = write!(out, r#"<p>More reports match. <a href="/host/reports/{}?createdAfter={}&amp;limit={}&amp;after={}">Next set</a></p>"#,
+            name, since, selected.limit, rows.last().map_or(0, |r| r.serial));
+    }
+    if rows.is_empty() { out.push_str("<p>No reports here.</p>"); } else {
+        out.push_str(r#"<div class="scroll"><table><thead><tr><th scope="col">Report</th><th scope="col">State</th><th scope="col">About</th><th scope="col">Summary</th><th scope="col">Member</th><th scope="col">Sent</th></tr></thead><tbody>"#);
+        for r in rows.iter().skip((number - 1) * ROWS).take(ROWS) {
+            let _ = write!(out, r#"<tr><td>{}</td><td>{}</td><td>{} · {}</td><td dir="auto">{}</td><td>{}</td><td>{}</td></tr>"#, link(r), STATE_WORDS[r.state as usize],
+                CATEGORY_WORDS[r.category as usize], AREA_WORDS[r.area as usize], escape_html(&r.texts[TITLE]), v.group.name(r.reporter)?, age(v.now, r.at));
+        }
+        out.push_str("</tbody></table></div>");
+        if pages > 1 {
+            out.push_str(r#"<div class="row tools">"#);
+            if number > 1 { let _ = write!(out, r#"<a href="/host/reports/{}/{}{}">Prev</a>"#, name, number - 1, args); }
+            let _ = write!(out, "<span>Page {} of {}</span>", number, pages);
+            if number < pages { let _ = write!(out, r#"<a href="/host/reports/{}/{}{}">Next</a>"#, name, number + 1, args); }
+            out.push_str("</div>");
+        }
+    }
+    out.push_str("</section>");
+    page::finish(&mut out);
+    Ok(out)
+}
+
+pub fn one(v: &View, serial: u32, notice: &str) -> Outcome<String> {
+    let r = v.state.reports.find(serial).ok_or("NOT_FOUND")?;
+    let mut out = v.open(&report_store::title(serial), notice);
+    let _ = write!(out, r#"<div class="mail-page"><h2 dir="auto">{}</h2><p>{} · {} · {} · {}</p><p>From <a href="/host/member/{}">{}</a>, {} ({}). Last change {}.</p>"#,
+        escape_html(&r.texts[TITLE]), STATE_WORDS[r.state as usize], CATEGORY_WORDS[r.category as usize], AREA_WORDS[r.area as usize],
+        PRIVACY_WORDS[r.privacy as usize], v.group.name(r.reporter)?, v.group.name(r.reporter)?, age(v.now, r.at).to_lowercase(), timestamp(r.at),
+        age(v.now, r.updated).to_lowercase());
+    if !r.texts[5].is_empty() { let _ = write!(out, "<p>Page: {}</p>", escape_html(&r.texts[5])); }
+    let _ = write!(out, "<p>Realm: {}</p>", escape_html(r.label()));
+    let _ = write!(out, r#"<p class="message" dir="auto">{}</p>"#, escape_html(&r.body(str::to_string)));
+    if !r.texts[NOTE].is_empty() { let _ = write!(out, r#"<h3>Your saved note</h3><p class="message" dir="auto">{}</p>"#, escape_html(&r.texts[NOTE])); }
+    out.push_str("</div><h2>Decide</h2>");
+    let mut fields = format!(r#"<input type="hidden" name="report" value="{}">"#, serial);
+    choice(&mut fields, "State", "state", &STATE_WORDS, r.state);
+    fields.push_str(r#"<label>Note, only for you (it replaces the saved one, empty keeps it)<textarea name="note" rows="4" maxlength="2000" dir="auto"></textarea></label>"#);
+    let _ = write!(fields, r#"<label>Duplicates (identifiers with commas)<input name="duplicates" maxlength="280" value="{}" autocomplete="off"></label>
+<label>Sensitivity flags ({})<input name="flags" maxlength="80" value="{}" autocomplete="off"></label>"#, r.duplicates(), FLAGS.join(", "), r.flags());
+    v.bare(&mut out, "report", &fields, "Save this decision");
+    out.push_str("</section>");
+    page::finish(&mut out);
+    Ok(out)
+}
+
+/// The list of decisions, again with what was wrong about it.
+pub fn decisions(v: &View, text: &str, wrong: &str) -> String {
+    let mut out = v.open("Several decisions at once", "");
+    if !wrong.is_empty() { let _ = write!(out, r#"<p class="wear-alert" role="alert">{} Nothing has changed.</p>"#, escape_html(wrong)); }
+    out.push_str("<ol><li>Export the list of reports. The game adds no names, and of a report that is not public it gives only the summary and the page. Read the list before you pass it on.</li>
+<li>Give it to somebody who sorts it, or to an assistant.</li><li>Paste the decisions here: one JSON object on each line, or one JSON list.</li></ol>");
+    let _ = write!(out, r#"<p>Each needs the <b>id</b> and <b>reference</b> from the export and one of <b>status</b> ({}), <b>note</b>, <b>duplicateTicketIds</b> (a list) and <b>sensitivityFlags</b> (a list of {}). Everything is checked first and then changed together.</p>"#,
+        STATES.join(", "), FLAGS.join(", "));
+    v.bare(&mut out, "decisions", &format!(r#"<label>Decisions<textarea name="list" rows="10" required spellcheck="false">{}</textarea></label>"#, escape_html(text)), "Apply all decisions");
+    out.push_str("</section>");
+    page::finish(&mut out);
+    out
+}

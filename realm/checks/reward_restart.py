@@ -6,7 +6,6 @@ python3 -B realm/checks/reward_restart.py BINARY ASSETS [--game PATH]
 Initial levels, prior kills, turn counter and old journals are supplied.
 No request, server output or native save feeds the projections.
 """
-import argparse
 from contextlib import nullcontext
 from dataclasses import dataclass
 from hashlib import sha256
@@ -20,7 +19,7 @@ import arrival_restart as named
 from artisan_restart import PIN, birth
 from build_compare import NAMES, STARTER
 from build_restart import journal, player
-from compare import ROOT, canonical, check, instance, request
+from compare import ROOT, check, instance, request, restart_cli
 from hunt_bench import schedule
 from hunt_compare import compare_bytes
 from hunt_restart import FIGHT, patch
@@ -195,7 +194,7 @@ def expedition(data):
     x[249:251] = [30000, 3]
     x[278] = 29900
     x[-1:] = [1, 100, 5, 3, 1, 0, 0, 0, 0]
-    g.play("exits", "/explore", "/play/explore", body=journey.pack(x), tier=4, turns=100, spent=1000000)
+    g.play("exits", "/explore", "/play/explore", body=journey.pack(x), tier=4, focus=0, turns=100, spent=1000000)
     refund = update(g.body, {1: x[1]+data["rewards"][13][1]})
     g.play("refund", PAGE, CLAIM, body=refund, spent=1000000)
     g.play("mixed", PAGE, CLAIM, at=NOW+1500, spent=1000000)
@@ -218,6 +217,8 @@ def rendered(response, name, rev):
 def button(page, expected):
     """Require an exact form, including its own editable options and label."""
     path, args = expected
+    achievement = args.get("achievement")
+    args = named.priced(args, explore=path.endswith("/play/explore"))
     forms = re.findall(r"<form\b.*?</form>", page.html, re.S)
     check("form count", len(forms), len(page.forms))
     matches = []
@@ -231,6 +232,9 @@ def button(page, expected):
             if key in ("points", "pool", "tier"):
                 if f'<option value="{value}"' not in html:
                     break
+            elif key == "focus":
+                if f'<option value="{value}" selected>None</option>' not in html:
+                    break
             elif key == "turns":
                 if not int(control["min"]) <= int(value) <= int(control["max"]):
                     break
@@ -238,8 +242,8 @@ def button(page, expected):
                 break
             inputs[key] = value
         else:
-            if path.endswith(CLAIM) and args["achievement"] != 13:
-                prize = "gear" if args["achievement"] == 54 else "point"
+            if path.endswith(CLAIM) and achievement != 13:
+                prize = "gear" if achievement == 54 else "point"
                 check("reward button", bool(re.search(r"<button\b[^>]*>[^<]*claim[^<]*" + prize, html, re.I)), True)
             matches.append(inputs)
     check("one offered action " + str(expected), len(matches), 1)
@@ -545,10 +549,12 @@ def controls(data, games, bad):
     for raw in saves | {raw for _, _, raw in bad}:
         check("one bounded line", raw.count(b"\n") == 1 and raw.endswith(b"\n") and len(raw) <= LIMIT, True)
     html = ('<form method="post" action="/play/achievement-claim"><input type="hidden" name="rev" value="7">'
+            '<input type="hidden" name="terms" value="0-0-0">'
             '<input type="hidden" name="achievement" value="3"><button>Claim points</button></form>')
     expected = form("", 7, CLAIM, achievement=3)
     button(named.Page(html), expected)
-    for wrong in (html*2, html.replace('"7"', '"6"'), html.replace('"3"', '"2"'), html.replace("points", "turns")):
+    for wrong in (html*2, html.replace('"7"', '"6"'), html.replace("0-0-0", "5-0-0"),
+                  html.replace('"3"', '"2"'), html.replace("points", "turns")):
         detect("claim control", button, named.Page(wrong), expected)
     receipt("Reward claimed · +2 attribute points", 2)
     detect("plural", receipt, "Reward claimed · +2 attribute point", 2)
@@ -591,17 +597,4 @@ def run(game, binary=None, assets=None):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference-only", action="store_true")
-    parser.add_argument("--game", type=Path, default=ROOT / "game")
-    parser.add_argument("binary", type=Path, nargs="?")
-    parser.add_argument("assets", type=Path, nargs="?")
-    args = parser.parse_args()
-    if args.reference_only:
-        if args.binary or args.assets:
-            parser.error("--reference-only takes no binary or assets")
-        print(canonical(run(args.game)))
-    else:
-        if not args.binary or not args.assets:
-            parser.error("supply BINARY ASSETS or --reference-only")
-        print(canonical(run(args.game, args.binary.resolve(), args.assets.resolve())))
+    restart_cli(__doc__, run, ROOT / "game")

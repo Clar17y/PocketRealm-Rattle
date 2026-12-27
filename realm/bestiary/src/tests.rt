@@ -1,0 +1,92 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn a_victory_opens_an_entry_even_behind_a_closed_tier() {
+    for tier in 1..=4 {
+        for open in 0..=4 {
+            assert_eq!(entry(0, tier, open), if tier <= open { UNKNOWN } else { LOCKED });
+            for kills in [1, 2, u64::MAX] { assert_eq!(entry(kills, tier, open), BEATEN); }
+        }
+    }
+}
+
+#[test]
+fn every_part_of_a_page_appears_at_its_own_victory() {
+    let parts = |n| {
+        let f = facts(n);
+        [f.health, f.appearance, f.drops, f.accuracy, f.defence, f.behaviour, f.lore]
+    };
+    for (part, limit) in [1, 1, 3, 5, 10, 10, 25].into_iter().enumerate() {
+        assert!(!parts(limit - 1)[part] && parts(limit)[part] && parts(u64::MAX)[part], "{part}");
+    }
+}
+
+#[test]
+fn variants_count_down_to_their_effects() {
+    let known = |n| { let v = variant(n); (v.name, v.effects, v.spell, v.missing) };
+    assert_eq!([0, 1, 2, 3].map(known),
+        [(false, false, false, 3), (true, false, false, 2), (true, false, false, 1), (true, true, false, 0)]);
+    assert_eq!([9, 10, u64::MAX].map(known), [(true, true, false, 0), (true, true, true, 0), (true, true, true, 0)]);
+}
+
+#[test]
+fn sums_hold_the_largest_counts() {
+    assert_eq!((total(&[0; 11]), total(&[u32::MAX; 11])), (0, 11 * u32::MAX as u64));
+    assert_eq!(total(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5]), 6);
+    assert_eq!((among(&[0; 107]), among(&[u32::MAX; 107])), (0, 107 * u32::MAX as u64));
+    let mut kills = [0u64; 107];
+    assert_eq!(beaten(&kills), 0);
+    kills[0] = 1;
+    kills[106] = u64::MAX;
+    assert_eq!((beaten(&kills), beaten(&[1; 107])), (2, 107));
+    let mut forms = [false; 10];
+    assert_eq!((met(&forms), met(&[true; 10])), (0, VARIANTS));
+    forms[9] = true;
+    assert_eq!(met(&forms), 1);
+}
+
+#[test]
+fn zones_give_the_level_and_items_the_frame() {
+    assert_eq!([0, 1, 2, 3, 4, 5, u32::MAX].map(level), [1, 5, 10, 15, 20, 25, u32::MAX]);
+    assert_eq!([0, 1, 2, 3, 4, 5, 6, u32::MAX].map(rarity), [1, 1, 2, 3, 4, 5, 5, 5]);
+    // The level on the page is never the one of the fight.
+    for m in (0..roster::MOB_COUNT).filter_map(roster::mob) {
+        assert_ne!(m.level, level(atlas::difficulty(m.zone)), "{}", m.name);
+    }
+}
+
+#[test]
+fn beaten_creatures_lead_a_list_by_zone_and_name() {
+    let rows = |kills: &[u64; 107]| list(kills).into_iter().filter_map(roster::mob)
+        .map(|m| (kills[m.id as usize] == 0, m.zone, m.name)).collect::<Vec<_>>();
+    let mut kills = [0; 107];
+    let fresh = rows(&kills);
+    assert_eq!((fresh.len(), fresh[0], fresh[106].1), (107, (true, 1, "Brood Mother"), 10));
+    kills[106] = 1;
+    kills[3] = 9;
+    let mixed = rows(&kills);
+    assert!(mixed.windows(2).all(|w| w[0] < w[1]) && !mixed[1].0 && mixed[2].0);
+    assert_eq!((mixed[0].1, mixed[1].1), (1, 10));
+    let mut ids = list(&kills);
+    ids.sort();
+    assert!(ids.into_iter().eq(0..roster::MOB_COUNT));
+}
+
+#[test]
+fn each_variant_has_its_own_text_factors_and_spell() {
+    let all: Vec<_> = (1..=VARIANTS).filter_map(traits).collect();
+    let mut texts: Vec<_> = all.iter().map(|t| t.about).collect();
+    texts.sort();
+    texts.dedup();
+    assert_eq!(texts.len(), 10);
+    assert!(traits(0).is_none() && traits(11).is_none());
+    // A factor of one is only shown for loot.
+    assert_eq!(all[1].effects, [("HP", 80), ("DEF", 50), ("EVA", 50), ("XP", 90), ("LOOT", 100)]);
+    assert_eq!(all[7].effects, [("HP", 110), ("XP", 130), ("LOOT", 120)]);
+    assert_eq!(all[8].effects.len(), 7);
+    let spells: Vec<_> = all.iter().filter_map(|t| t.spell.as_ref()).map(|s| (s.name, s.first, s.gap, s.damage)).collect();
+    assert_eq!(spells, [("Shamanic Bolt", 3, 3, 120), ("Venom Spit", 2, 4, 90), ("Spectral Burst", 2, 2, 80)]);
+    assert_eq!([0, 5, 95, 100, 150, 200, 1000].map(times), ["0x", "0.05x", "0.95x", "1x", "1.5x", "2x", "10x"]);
+}

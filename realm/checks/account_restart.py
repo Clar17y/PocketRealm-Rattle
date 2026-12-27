@@ -51,7 +51,8 @@ CHANGED = "Your password changed. Sign in again."
 RESET = "Password reset successfully. Please log in with your new password."
 UPDATED = "Password updated. Please log in again."
 FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"
-DEFAULTS = dict(explore=100, rest=100, batch=0, health=1, confirm=2, forge=3)
+SWITCHES = "people texts lore attacks scouts bosses victories bank recruits expeditions".split()
+DEFAULTS = dict(explore=100, rest=100, batch=0, health=1, confirm=2, forge=3, **dict.fromkeys(SWITCHES, 1))
 
 # Everything that must never appear in a reply or a file, and every reply.
 secrets, replies = {party.PASSWORD}, []
@@ -264,7 +265,7 @@ def sessions(app):
             require(not left, "only session")
             for browser in browsers[1:-2]:
                 told(browser.request("/"), 403, ENDED)
-            for path, fields, status in (("/play/end-session", {}, 403), ("/play/end-session", dict(session="x"), 400),
+            for path, fields, status in (("/play/end-session", {}, 400), ("/play/end-session", dict(session="x"), 400),
                                          ("/play/end-sessions", dict(others=2), 404),
                                          ("/play/password", dict(current="x"), 400)):
                 expect(last.request(path, dict(csrf=last.csrf, **fields)), status)
@@ -579,7 +580,7 @@ def crashes(app):
 
 
 def settings(app):
-    chosen = dict(explore=250, rest=50, batch=1, health=0, confirm=5, forge=0)
+    chosen = dict(explore=250, rest=50, batch=1, health=0, confirm=5, forge=0, **dict.fromkeys(SWITCHES, 0))
 
     def shown(client):
         page = client.page(client.request("/settings"))
@@ -596,14 +597,14 @@ def settings(app):
             require(shown(a) == DEFAULTS, "original defaults")
             with party.guard(save):
                 for bad in (dict(explore=255), dict(explore=90), dict(explore=2510), dict(rest=0), dict(rest=60),
-                            dict(batch=2), dict(health=2), dict(confirm=6), dict(forge=6), dict(explore="x")):
+                            dict(batch=2), dict(health=2), dict(confirm=6), dict(forge=6), dict(explore="x"), *({key: 2} for key in SWITCHES)):
                     expect(a.request("/play/settings", a.fields(1, **{**DEFAULTS, **bad})), 400, "INVALID_FORM")
                 expect(a.request("/play/settings", a.fields(1, explore=100)), 400, "INVALID_FORM")
             reply = a.request("/play/settings", a.fields(1, **chosen))
             a.rev = 2
             a.page(reply, saved=True)
             raw = file.read_bytes()
-            require(split_outer(raw, 36)[1].startswith(b"PR36 6 4 250 5 50 6 1 7 0 8 5 10 0 ") and shown(a) == chosen, "saved settings")
+            require(split_outer(raw, 36)[1].startswith(b"PR36 16 4 250 5 50 6 1 7 0 8 5 10 0 11 0 12 0 13 0 14 0 15 0 16 0 17 0 18 0 19 0 20 0 ") and shown(a) == chosen, "saved settings")
             with party.guard(save):
                 expect(a.request("/play/settings", a.fields(1, **DEFAULTS)), 409, "STALE_FORM")
             require(shown(b) == DEFAULTS, "personal settings")

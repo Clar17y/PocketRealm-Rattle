@@ -23,6 +23,13 @@ def identity():
 
 
 class Journeys(unittest.TestCase):
+    def test_measured_campaigns(self):
+        build = check.recorded.read("build", check.HERE)
+        check.observations(build)
+        for name in ("patrol_restart", "patrol_varied"):
+            with patch.dict(build["observations"][name], result_sha256="e"*64), self.assertRaisesRegex(ValueError, name):
+                check.observations(build)
+
     def test_required_sources(self):
         build = identity()
         check.verify_build(build)

@@ -96,6 +96,9 @@ def snapshot(save):
         files = {}
         try:
             for path in save.parent.iterdir():
+                if path.name == "copies":
+                    require(path.is_dir() and not path.is_symlink() and path.stat().st_mode & 0o777 == 0o700, "private copies")
+                    continue
                 if unfinished(path):
                     break
                 st = path.lstat()
@@ -166,17 +169,22 @@ def records(save, group, strengths=None, names=NAMES):
 
 
 @contextmanager
-def guard(save, change=None, expected=None):
+def guard(save, change=None, expected=None, *, added=None):
     before = snapshot(save)
     yield
     after = snapshot(save)
     # A first sign-in adds an account. It never touches an older one.
     require(passwords(before, save).items() <= passwords(after, save).items(), "changed account")
+    for name, raw in (added or {}).items():
+        path = save.with_name(name)
+        require(path not in before and after.pop(path)[2] == raw, "exact new file")
     if change is not None:
         old = before.pop(change)
         new = after.pop(change)
+        # A function decides when a part of the record is checked elsewhere.
         choices = expected if isinstance(expected, tuple) else (expected,)
-        require(old[0] != new[0] and new[2] in choices, "atomic replacement and exact record")
+        exact = expected(new[2]) if callable(expected) else new[2] in choices
+        require(old[0] != new[0] and exact, "atomic replacement and exact record")
     require(before == after, "unrelated or refused write")
 
 
@@ -249,6 +257,10 @@ class Server:
             require(invite and invite[1] not in self.seen, "fresh ordered invitation")
             self.codes[name] = invite[1]
             self.seen.add(invite[1])
+        host = re.fullmatch(f"Host ({HEX})", line(self.proc.stdout))
+        require(host and host[1] not in self.seen, "code of the host after the invitations")
+        self.host = host[1]
+        self.seen.add(host[1])
 
     def submit(self, path, **fields):
         return frame(self.port, path, fields, timeout=SLOW)
@@ -329,7 +341,7 @@ def session(headers, clear=False):
     match = re.fullmatch(r"pr_session_([a-f0-9]{32})=(.*)", pair)
     require(match and (not match[2] if clear else re.fullmatch(HEX, match[2])), "session syntax")
     scope = f"/w/{match[1]}/"
-    age = 0 if clear else 30*24*3600
+    age = 0 if clear else 31*24*3600
     require(sorted(attrs) == sorted(["HttpOnly", "SameSite=Strict", f"Path={scope}", f"Max-Age={age}"]),
             "cookie scope and lifetime")
     return scope, pair

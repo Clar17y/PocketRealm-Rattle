@@ -198,7 +198,7 @@ class Workload(unittest.TestCase):
             world_sha256="722ae11f99c81305506632b03c2362fcdf7fd47d1b74e02241cc9e5e8cbe00da",
             initial_sha256="91d9abe1d9551f9fbe5fa2377b0d0f76d6a17bb1f9bfe0aaedad53bcb3e734d7",
             members_sha256="e83c9c59c9317f2841c432528516265c87834df30317ccd2dca6088e089d0750",
-            schedule_sha256="fb57374d586299e7115d7695806ffb50680e579b29c8395b235b0679858277b9"))
+            schedule_sha256="b4f4b7e682b3e0d4b6c4902dfa4b8d841dd5139851c862862c2419c4284bf2ca"))
 
         # Compare every card with the restart fixture's independent social filter and window.
         edges = ((1, 27, 28, 2), (3, 40, 27, 2), (5, 27, 4, 2), (7, 28, 64, 2),
@@ -215,8 +215,7 @@ class Workload(unittest.TestCase):
                         (27, 1, "friends", "top"), (28, 1, "friends", "me"), (27, 17, "party", "me")]
             for step, request in zip(steps, requests):
                 view = restart.forecast(players, edges, *request)
-                path = "/leaderboard" if step.mode == "level" else view.path()
-                self.assertEqual((step.actor, step.path), (view.actor, path))
+                self.assertEqual((step.actor, step.path), (view.actor, view.path()))
                 self.assertEqual(step.summary, (view.total, view.rank, view.score))
                 self.assertEqual(step.rows, tuple((r.place, r.name, r.level, r.score) for r in view.rows))
             self.assertEqual(steps[1].summary, (62, rank, xp))

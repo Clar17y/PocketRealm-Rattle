@@ -1,6 +1,6 @@
-//! Sign-ins, one-use codes and attempt counts of a private group. They live
-//! only in memory. The clock counts milliseconds since the start and is
-//! independent of the campaign clock.
+//! Sign-ins, one-use codes and attempt counts of a private group, and the
+//! separate sign-in of its host. They live only in memory. The clock counts
+//! milliseconds since the start and is independent of the campaign clock.
 use crate::account_store::random;
 use crate::state::Outcome;
 use crate::terminal;
@@ -20,6 +20,7 @@ pub const REPLACED: &str = "You signed in somewhere else, which ended this sessi
 pub const CLOSED: &str = "You ended this session from another one.";
 pub const CHANGED: &str = "Your password changed. Sign in again.";
 pub const MOVED: &str = "You play another character now. Sign in again.";
+pub const BANNED: &str = "The host closed this account.";
 const UNKNOWN: &str = "Sign in to continue.";
 
 fn hex(bytes: &[u8]) -> String {
@@ -35,6 +36,15 @@ fn same(a: &str, b: &str) -> bool { accounts::same(a.as_bytes(), b.as_bytes()) }
 /// Fresh chance for one casino round. Unlike the game generator, no earlier
 /// result says anything about it.
 pub fn word() -> Outcome<u32> { Ok(u32::from_le_bytes(random()?)) }
+
+// The fields after the form token, which must come first and only once. A form
+// that is only a button has no other field.
+fn fields<'a>(csrf: &str, body: &'a str) -> Option<&'a str> {
+    let (first, fields) = body.split_once('&').unwrap_or((body, ""));
+    if !first.strip_prefix("csrf=").is_some_and(|token| same(csrf, token))
+        || fields.split('&').any(|pair| pair.starts_with("csrf=")) { return None; }
+    Some(fields)
+}
 
 struct Session {
     id: u32,
@@ -92,9 +102,19 @@ struct Member {
     recovery: Option<(String, Ticket)>,
     // In order of last use, so the first is the one to end.
     sessions: Vec<Session>,
+    ended: Vec<(String, &'static str)>,
     // Counted for each member, so a number tells nothing about the others.
     last: u32,
     guard: Guard,
+}
+
+impl Member {
+    fn remember(&mut self, cookies: Vec<String>, why: &'static str) {
+        for cookie in cookies {
+            if self.ended.len() >= ENDED { self.ended.remove(0); }
+            self.ended.push((cookie, why));
+        }
+    }
 }
 
 // Take out the sessions that match and return their cookies. Both lists keep
@@ -123,12 +143,20 @@ pub struct Row {
     pub browser: String,
 }
 
+/// The person who runs the game. The code is printed once at the start and
+/// works until the game stops. It belongs to no member. Nobody can guess 256
+/// random bits, and a limit on attempts would let a member lock out the host.
+struct Host {
+    code: String,
+    session: Option<Session>,
+}
+
 pub struct Sessions {
     start: Instant,
     pub world: String,
+    host: Host,
     members: Vec<Member>,
     others: Guard,
-    ended: Vec<(String, &'static str)>,
 }
 
 impl Sessions {
@@ -136,11 +164,12 @@ impl Sessions {
         let mut members = Vec::new();
         for &known in registered {
             let invite = if known { None } else { Some(code()?) };
-            members.push(Member { invite, recovery:None, sessions:Vec::new(), last:0, guard:Guard::default() });
+            members.push(Member { invite, recovery:None, sessions:Vec::new(), ended:Vec::new(), last:0, guard:Guard::default() });
         }
         Ok(Self {
             start:Instant::try_now().map_err(|_| "CLOCK_RANGE")?,
-            world:hex(&random::<16>()?), members, others:Guard::default(), ended:Vec::new(),
+            world:hex(&random::<16>()?), host:Host { code:code()?, session:None },
+            members, others:Guard::default(),
         })
     }
 
@@ -160,13 +189,41 @@ impl Sessions {
 
     // This is the private local operator's channel. Never use it for a
     // session cookie, a form token or a value sent by a client.
-    fn tell(kind: &str, name: &str, code: &str) -> Outcome<()> {
-        terminal::tell(&mut io::stdout(), format!("{} {} {}", kind, name, code))
-    }
+    fn tell(line: String) -> Outcome<()> { terminal::tell(&mut io::stdout(), line) }
 
     pub fn announce(&self, actor: u32, name: &str) -> Outcome<()> {
-        self.member(actor)?.invite.as_ref().map_or(Ok(()), |code| Self::tell("Invite", name, code))
+        self.member(actor)?.invite.as_ref().map_or(Ok(()), |code| Self::tell(format!("Invite {} {}", name, code)))
     }
+
+    pub fn announce_host(&self) -> Outcome<()> { Self::tell(format!("Host {}", self.host.code)) }
+
+    /// Sign in the host and end their older session. A wrong code changes
+    /// nothing.
+    pub fn open_host(&mut self, code: &str, now: u64) -> Outcome<Option<&str>> {
+        if !same(&self.host.code, code) { return Ok(None); }
+        let (cookie, csrf) = (self::code()?, self::code()?);
+        self.host.session = Some(Session { id:0, cookie, csrf, issued:now, used:now, browser:String::new() });
+        Ok(self.host.session.as_ref().map(|s| s.cookie.as_str()))
+    }
+
+    /// Whether this browser is the one of the host. The answer never depends
+    /// on the address or the form.
+    pub fn hosting(&mut self, cookie: Option<&str>, now: u64) -> bool {
+        if self.host.session.as_ref().is_some_and(|s| !accounts::active(s.issued, s.used, now)) { self.leave_host(); }
+        match (&mut self.host.session, cookie) {
+            (Some(s), Some(cookie)) if same(&s.cookie, cookie) => { s.used = now; true }
+            _ => false,
+        }
+    }
+
+    pub fn host_token(&self) -> Outcome<&str> {
+        self.host.session.as_ref().map(|s| s.csrf.as_str()).ok_or("HOST_REQUIRED")
+    }
+
+    pub fn leave_host(&mut self) { self.host.session = None; }
+
+    #[cfg(test)]
+    pub fn host_code(&self) -> String { self.host.code.clone() }
 
     /// Count one attempt. False means that it must be refused unseen.
     pub fn attempt(&mut self, actor: Option<u32>, kind: Try, now: u64) -> Outcome<bool> {
@@ -210,7 +267,7 @@ impl Sessions {
     /// the game. Then nothing changes, because nobody has seen the new code.
     pub fn recover(&mut self, actor: u32, name: &str, now: u64) -> Outcome<()> {
         let code = code()?;
-        if Self::tell("Recovery", name, &code).is_ok() {
+        if Self::tell(format!("Recovery {} {}", name, code)).is_ok() {
             self.member_mut(actor)?.recovery = Some((code, Ticket { unused:true, issued:now }));
         }
         Ok(())
@@ -229,20 +286,11 @@ impl Sessions {
         Ok(opened)
     }
 
-    fn remember(&mut self, cookies: Vec<String>, why: &'static str) {
-        for cookie in cookies {
-            if self.ended.len() >= ENDED { self.ended.remove(0); }
-            self.ended.push((cookie, why));
-        }
-    }
-
-    // Every request starts here, so no later step meets an old session.
     fn sweep(&mut self, now: u64) {
-        let mut old = Vec::new();
         for member in &mut self.members {
-            old.extend(take(&mut member.sessions, |s| !accounts::active(s.issued, s.used, now)));
+            let old = take(&mut member.sessions, |s| !accounts::active(s.issued, s.used, now));
+            member.remember(old, EXPIRED);
         }
-        self.remember(old, EXPIRED);
     }
 
     pub fn open(&mut self, actor: u32, agent: &str, now: u64) -> Outcome<Caller> {
@@ -254,7 +302,7 @@ impl Sessions {
         let session = Session { id, cookie, csrf, issued:now, used:now, browser:browser(agent) };
         let old = if member.sessions.len() >= SESSIONS { vec![member.sessions.remove(0).cookie] } else { Vec::new() };
         member.sessions.push(session);
-        self.remember(old, REPLACED);
+        member.remember(old, REPLACED);
         Ok(Caller { actor, session:id })
     }
 
@@ -271,7 +319,7 @@ impl Sessions {
                 return Ok(caller);
             }
         }
-        Err(self.ended.iter().find(|(old, _)| same(old, cookie)).map_or(UNKNOWN, |&(_, why)| why))
+        Err(self.members.iter().flat_map(|m| &m.ended).find(|(old, _)| same(old, cookie)).map_or(UNKNOWN, |&(_, why)| why))
     }
 
     fn session(&self, caller: Caller) -> Outcome<&Session> {
@@ -283,10 +331,12 @@ impl Sessions {
     pub fn csrf(&self, caller: Caller) -> Outcome<&str> { Ok(&self.session(caller)?.csrf) }
 
     pub fn submitted<'a>(&self, caller: Caller, body: &'a str) -> Outcome<&'a str> {
-        let (first, fields) = body.split_once('&').ok_or(DENIED)?;
-        if !first.strip_prefix("csrf=").is_some_and(|token| self.csrf(caller).is_ok_and(|csrf| same(csrf, token)))
-            || fields.split('&').any(|pair| pair.starts_with("csrf=")) { return Err(DENIED); }
-        Ok(fields)
+        self.csrf(caller).ok().and_then(|csrf| fields(csrf, body)).ok_or(DENIED)
+    }
+
+    /// The fields of a form of the desk, if it carries the token of the host.
+    pub fn host_submitted<'a>(&self, body: &'a str) -> Option<&'a str> {
+        self.host_token().ok().and_then(|csrf| fields(csrf, body))
     }
 
     pub fn online(&self, now: u64) -> Vec<bool> {
@@ -302,9 +352,10 @@ impl Sessions {
 
     /// End the member's sessions that match, and tell their browsers why.
     fn end(&mut self, actor: u32, why: &'static str, matching: impl Fn(&Session) -> bool) -> Outcome<u32> {
-        let old = take(&mut self.member_mut(actor)?.sessions, matching);
+        let member = self.member_mut(actor)?;
+        let old = take(&mut member.sessions, matching);
         let count = old.len() as u32;
-        self.remember(old, why);
+        member.remember(old, why);
         Ok(count)
     }
 
@@ -319,7 +370,8 @@ impl Sessions {
     /// This member has a new password. It works at once, whatever anybody has
     /// guessed before, and no older session or code outlives it. Only the
     /// limit on asking for codes goes on.
-    pub fn renewed(&mut self, actor: u32) -> Outcome<()> {
+    pub fn renewed(&mut self, actor: u32, now: u64) -> Outcome<()> {
+        self.sweep(now);
         let member = self.member_mut(actor)?;
         member.invite = None;
         member.recovery = None;
@@ -329,6 +381,7 @@ impl Sessions {
 
     /// This member plays another character, so no page of the old one goes on.
     pub fn moved(&mut self, actor: u32) -> Outcome<()> { self.end(actor, MOVED, |_| true).map(|_| ()) }
+    pub fn banned(&mut self, actor: u32) -> Outcome<()> { self.end(actor, BANNED, |_| true).map(|_| ()) }
 
     pub fn logout(&mut self, caller: Caller) -> Outcome<()> {
         let member = self.member_mut(caller.actor)?;
@@ -351,6 +404,23 @@ mod tests {
     }
 
     #[test]
+    fn access_expiry_reasons_belong_to_each_member() {
+        let mut s = Sessions::new(&[true; 9]).unwrap();
+        let cookies: Vec<_> = (0..65).map(|i| signed_in(&mut s, i / 8 + 1, 0).1).collect();
+        for cookie in cookies { assert_eq!(s.caller(Some(&cookie), DAY), Err(EXPIRED)); }
+    }
+
+    #[test]
+    fn access_recovery_distinguishes_idle_from_live_sessions() {
+        let mut s = Sessions::new(&[true]).unwrap();
+        let idle = signed_in(&mut s, 1, 0).1;
+        let live = signed_in(&mut s, 1, 1).1;
+        s.renewed(1, DAY).unwrap();
+        assert_eq!(s.caller(Some(&idle), DAY), Err(EXPIRED));
+        assert_eq!(s.caller(Some(&live), DAY), Err(CHANGED));
+    }
+
+    #[test]
     fn invitations_belong_to_one_name_and_only_to_members_without_an_account() {
         let mut s = Sessions::new(&[false, true, false]).unwrap();
         let first = s.members[0].invite.clone().unwrap();
@@ -361,7 +431,7 @@ mod tests {
                               (Some(1), &first[..63]), (Some(0), &first), (Some(4), &first)] {
             assert!(!s.invited(actor, code));
         }
-        s.renewed(1).unwrap();
+        s.renewed(1, 9).unwrap();
         assert!(!s.invited(Some(1), &first) && s.invited(Some(3), &third));
     }
 
@@ -410,7 +480,7 @@ mod tests {
         s.logout(one).unwrap();
         assert_eq!(s.caller(Some(&cookie_one), 11), Err(UNKNOWN));
         let (_, cookie) = signed_in(&mut s, 2, 12);
-        s.renewed(2).unwrap();
+        s.renewed(2, 13).unwrap();
         assert_eq!(s.caller(Some(&cookie), 13), Err(CHANGED));
         assert_eq!(s.caller(Some(&cookie_other), 13), Err(CHANGED));
         let mut fresh = Sessions::new(&[true, true]).unwrap();
@@ -439,6 +509,57 @@ mod tests {
         assert_eq!(s.end_others(all[0].0), Ok(7));
         assert_eq!(s.online(start + 11), vec![true]);
         assert_eq!(s.online(start + 11 + PRESENT), vec![false]);
+    }
+
+    #[test]
+    fn the_host_signs_in_with_a_code_of_their_own() {
+        let mut s = Sessions::new(&[false, true]).unwrap();
+        let host = s.host.code.clone();
+        let invite = s.members[0].invite.clone().unwrap();
+        assert!(host.len() == 64 && host != invite && !s.invited(Some(1), &host));
+        assert!(!s.hosting(None, 0) && !s.hosting(Some(&host), 0) && !s.hosting(Some(""), 0));
+        assert!(s.host_token().is_err() && s.host_submitted("csrf=&a=1").is_none());
+        for wrong in ["", &host[..63], &invite, &format!("{}0", host)] {
+            assert_eq!(s.open_host(wrong, 0), Ok(None));
+        }
+        // No number of attempts keeps the host out.
+        for _ in 0..1000 { assert_eq!(s.open_host("0", 0), Ok(None)); }
+        let first = s.open_host(&host, 1).unwrap().unwrap().to_string();
+        assert!(s.hosting(Some(&first), 2) && !s.hosting(None, 2));
+        let body = format!("csrf={}&rev=0", s.host_token().unwrap());
+        assert_eq!(s.host_submitted(&body), Some("rev=0"));
+        assert_eq!(s.host_submitted(body.strip_suffix("&rev=0").unwrap()), Some(""));
+        assert!(s.host_submitted("").is_none() && s.host_submitted("csrf=").is_none());
+        assert!(!body.contains(&first) && !body.contains(&host));
+        assert!(s.host_submitted(&format!("{}&csrf=1", body)).is_none());
+        assert!(s.host_submitted("rev=0").is_none() && s.host_submitted("csrf=1&rev=0").is_none());
+        // Members and the host never stand in for each other.
+        let (member, cookie) = signed_in(&mut s, 1, 3);
+        assert!(!s.hosting(Some(&cookie), 4));
+        assert_eq!(s.caller(Some(&first), 4), Err(UNKNOWN));
+        let own = format!("csrf={}&rev=0", s.csrf(member).unwrap());
+        assert!(s.host_submitted(&own).is_none() && s.submitted(member, &body).is_err());
+        // The code still works, and a new sign-in ends the older one.
+        let second = s.open_host(&host, 5).unwrap().unwrap().to_string();
+        assert!(!s.hosting(Some(&first), 6) && s.hosting(Some(&second), 6) && s.host_submitted(&body).is_none());
+        assert_eq!(s.open_host("0", 7), Ok(None));
+        assert!(s.hosting(Some(&second), 6 + DAY - 1));
+        assert!(!s.hosting(Some(&second), 6 + 2 * DAY - 1));
+        let third = s.open_host(&host, 3 * DAY).unwrap().unwrap().to_string();
+        s.leave_host();
+        assert!(!s.hosting(Some(&third), 3 * DAY) && s.host_token().is_err());
+        assert_eq!(s.caller(Some(&cookie), 4), Ok(member));
+    }
+
+    #[test]
+    fn a_banned_member_is_told_so_on_every_browser() {
+        let mut s = Sessions::new(&[true, true]).unwrap();
+        let (_, one) = signed_in(&mut s, 1, 0);
+        let (_, two) = signed_in(&mut s, 1, 1);
+        let (other, three) = signed_in(&mut s, 2, 2);
+        s.banned(1).unwrap();
+        for cookie in [one, two] { assert_eq!(s.caller(Some(&cookie), 3), Err(BANNED)); }
+        assert_eq!(s.caller(Some(&three), 3), Ok(other));
     }
 
     #[test]
@@ -494,7 +615,7 @@ mod tests {
             for i in 0..5 { for place in [Place::Door, Place::Inside] { s.failed(actor, place, i).unwrap(); } }
         }
         let codes: Vec<String> = s.members.iter().map(|m| m.recovery.as_ref().unwrap().0.clone()).collect();
-        s.renewed(1).unwrap();
+        s.renewed(1, 9).unwrap();
         for (i, old) in [(0, false), (1, true)] {
             let actor = Some(i as u32 + 1);
             assert_eq!((s.invited(actor, &invites[i]), s.recoverable(actor, &codes[i], 9)), (old, old));

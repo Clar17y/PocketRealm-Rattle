@@ -2,7 +2,7 @@
 //! achievements of a reward and everything that a seasonal character left when
 //! it was merged. The other records explain what a character did itself. What
 //! came from elsewhere is only counted here, so none of them has to lie.
-use crate::badge_events::{self, PREFIXES};
+use crate::known::{self, VARIANTS};
 use crate::deliveries::Spares;
 use crate::honors::{PRESTIGE, Record};
 use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
@@ -24,7 +24,7 @@ struct Given {
     id: u32,
     /// It came claimed, so nothing here paid its reward.
     claimed: bool,
-    /// When this character bought the title itself, if the date has changed.
+    /// When this character paid for the title itself, or zero for a gift only.
     bought: u64,
 }
 
@@ -94,6 +94,8 @@ impl Log {
     /// The seasons whose character has come home, one bit for each number.
     pub fn merged(&self) -> u64 { self.merges.iter().fold(0, |mask, m| mask | bit(m.season - 1)) }
 
+    pub fn has_bestiary(&self) -> bool { !self.kills.is_empty() }
+
     pub fn kills(&self, mob: usize) -> Option<&Kills> {
         self.kills.binary_search_by_key(&(mob as u32), |k| k.mob).ok().map(|i| &self.kills[i])
     }
@@ -120,6 +122,13 @@ impl Log {
         match self.gift(id) {
             Some(row) => row.bought,
             None => book.at.get(id as usize).copied().unwrap_or(0),
+        }
+    }
+
+    /// An inherited unlock keeps its original date even after a local purchase.
+    pub fn purchase(&mut self, id: u32, now: u64) {
+        if let Ok(i) = self.given.binary_search_by_key(&id, |row| row.id) {
+            self.given[i].bought = now;
         }
     }
 
@@ -182,7 +191,7 @@ impl Log {
             let mut k = Kills { mob:as_u32(word()?)?, seen:as_u32(word()?)?, count:[0; 11] };
             let beaten = as_u32(word()?)?;
             if k.mob >= roster::MOB_COUNT || log.kills.last().is_some_and(|last| k.mob <= last.mob)
-                || k.seen & !PREFIXES != 0 || beaten >= 1 << 11 || (k.seen == 0 && beaten == 0) { return Err(BAD_SAVE); }
+                || k.seen & !(VARIANTS | 1) != 0 || beaten >= 1 << 11 || (k.seen == 0 && beaten == 0) { return Err(BAD_SAVE); }
             for (i, n) in k.count.iter_mut().enumerate() {
                 if beaten & (1 << i) == 0 { continue; }
                 *n = as_u32(word()?)?;
@@ -228,8 +237,10 @@ pub fn opening(own: &Book, started: u64, expected: &mut Book) {
 pub fn apply(g: &mut Game, step: Step, now: u64) -> Outcome<u64> {
     if g.origin.is_none() { return Err("INVALID_STATE"); }
     // The first step can start the record of achievements at the same revision.
-    if g.badges.is_none() { g.badges = Some(Record::new(g, now)); }
-    else { g.seasons.steps = g.seasons.steps.checked_add(1).ok_or("PROGRESS_LIMIT")?; }
+    if g.badges.is_none() {
+        g.badges = Some(Record::new(g, now));
+        if g.hero.champion_until != 0 { crate::honors::support(g, now); }
+    } else { g.seasons.steps = g.seasons.steps.checked_add(1).ok_or("PROGRESS_LIMIT")?; }
     match step {
         Step::Crowns(held) => {
             let mut mask = 0;
@@ -325,9 +336,12 @@ fn achievements(g: &mut Game, theirs: &Book) -> Outcome<()> {
 fn bestiary(g: &mut Game, s: &Game) -> Outcome<()> {
     for mob in 0..roster::MOB_COUNT {
         let mut row = Kills { mob, seen:s.badges.as_ref().map_or(0, |r| r.counters.seen[mob as usize]), count:[0; 11] };
-        if let Some(entry) = badge_events::entry(s, mob as usize) { row.count = entry.kills; }
+        if let Some(entry) = known::row(s, mob) { row.count = entry.kills; }
+        // Lost ambushes also set the raw sighting bit. Only a direct log
+        // witnesses a plain loss. Existing victories already establish a row.
+        if row.total() == 0 && crate::badge_events::plain_hunt(s, mob) { row.seen |= 1; }
         if row.met() == 0 { continue; }
-        let own = badge_events::entry(g, mob as usize).map_or(0, badge_events::total) + g.seasons.kills(mob as usize).map_or(0, Kills::total);
+        let own = known::victories(g, mob, 0).kills;
         if !seasons::add(own, row.total(), COLUMN).fits { return Err("PROGRESS_LIMIT"); }
         match g.seasons.kills.binary_search_by_key(&mob, |k| k.mob) {
             Ok(i) => {
@@ -361,10 +375,12 @@ fn merge(g: &mut Game, season: u32, from: &Game, won: [u32; 7], now: u64) -> Out
     // The wheel can have stopped without a visit since. Its payment is gold too.
     let settled = crate::casino_log::settled(from, now);
     let s = settled.as_ref().map_or(from, |(paid, _)| paid);
+    if !s.casino.bets.is_empty() { return Err("PAYMENT_WAITING"); }
     character(g, s)?;
     if let Some(r) = &s.badges { achievements(g, &r.book)?; }
     for (count, more) in g.seasons.crowns.iter_mut().zip(&won) { *count = count.saturating_add(*more); }
     bestiary(g, s)?;
+    crate::wares::inherit(g, s);
     g.seasons.recipes |= ruins::learned(s) & !ruins::learned(g);
     offhand(g, s, now)?;
     g.seasons.merges.push(Merge { season, rev:g.version, at:now });
@@ -408,10 +424,68 @@ mod tests {
     fn book(g: &Game) -> &Book { &g.badges.as_ref().unwrap().book }
 
     #[test]
+    fn an_inherited_title_is_not_a_purchase_by_the_recipient() {
+        let ready = |name| {
+            let g = act(&born(name), Action::Track, NOW);
+            let g = act(&g, Action::QuestOpen, NOW);
+            act(&g, Action::Host(crate::host_act::Deed::Tokens(1_000)), NOW)
+        };
+        let buy = Action::BuyScroll(16, None);
+        let donor = act(&ready("Moss"), buy.clone(), NOW + 1);
+        let g = ready("Hazel");
+        let merged = home(&g, 1, &donor, 0, NOW + 3).unwrap();
+        let title = badges::prestige_id(16);
+        assert_eq!((merged.seasons.bought(book(&merged), title), crate::scrolls::spent(&merged)), (0, 0));
+        assert_eq!(crate::scrolls::offer(&merged, 16), Ok(500));
+        let page = crate::page::render(&merged, "/quest-shop", NOW + 3, None).unwrap();
+        assert!(page.contains("already have this title") && page.contains("Buy Questmaster"));
+        let paid = act(&merged, buy.clone(), NOW + 4);
+        let prior = act(&g, buy.clone(), NOW + 2);
+        for (g, when) in [(paid, NOW + 4), (home(&prior, 1, &donor, 0, NOW + 3).unwrap(), NOW + 2)] {
+            let g = Game::decode(&g.encode(), NOW + 5).unwrap();
+            assert_eq!((book(&g).at[title as usize], g.seasons.bought(book(&g), title)), (NOW + 1, when));
+            assert_eq!(crate::scrolls::balance(&g), 500);
+            assert_eq!(g.change(g.version, buy.clone(), NOW + 5).err(), Some("LIFETIME_LIMIT_REACHED"));
+        }
+    }
+
+    #[test]
+    fn desk_wait_for_the_wheel_before_merging() {
+        use crate::casino_log::tests::{rich, alone};
+        let g = born("Hazel");
+        let s = rich("Moss");
+        let bet = act(&s, alone(&s, (0, 10), 0), NOW);
+        assert_eq!(home(&g, 1, &bet, 0, NOW + 59_999).err(), Some("PAYMENT_WAITING"));
+        let back = home(&g, 1, &bet, 0, NOW + 60_000).unwrap();
+        assert_eq!(back.field.gold, g.field.gold + bet.field.gold + 360);
+        assert!(home(&back, 1, &bet, 0, NOW + 60_001).is_err());
+    }
+
+    #[test]
+    fn desk_a_direct_loss_still_ranks_after_merge() {
+        let g = born("Hazel");
+        for prefix in [0, 7] {
+            let mut s = act(&born("Moss"), Action::Track, NOW);
+            let hunt = s.hunt.as_mut().unwrap();
+            hunt.entries[0].seen = 1 << prefix;
+            let back = home(&g, 1, &s, 0, NOW + 1).unwrap();
+            assert_eq!(crate::badge_events::bestiary(&back), None);
+            let hunt = s.hunt.as_mut().unwrap();
+            hunt.last.at = NOW;
+            hunt.last.mob = 0;
+            hunt.last.prefix = prefix;
+            if prefix != 0 { s.badges.as_mut().unwrap().counters.seen[0] = 1 << prefix; }
+            let back = home(&g, 1, &s, 0, NOW + 1).unwrap();
+            assert_eq!(crate::badge_events::bestiary(&back), Some(0));
+            assert_eq!(crate::quest_events::has_prefix_access(&back), prefix != 0);
+        }
+    }
+
+    #[test]
     fn the_guide_wraps_crowns_and_settings() {
         let pupil = crate::guide_store::tests::pupil(Game::create(NOW, "Hazel").unwrap(), NOW);
         let guided = act(&pupil, Action::Tutorial(6), NOW);
-        let changed = act(&guided, Action::Settings([110, 100, 0, 1, 2, 3]), NOW);
+        let changed = act(&guided, Action::Settings(crate::settings::choices([110, 100, 0, 1, 2, 3])), NOW);
         let paid = bring(&changed, Step::Crowns([0, 1, 0, 0, 0, 0, 0]), NOW + 1).unwrap();
         let text = String::from_utf8(paid.encode()).unwrap();
         assert!(text.starts_with("PR50 6 0 PR38 0 1 ") && text.contains(" PR36 1 4 110 "));
@@ -439,7 +513,7 @@ mod tests {
         assert_eq!((next.hero.melee, melee.points), (field::level(melee.xp), field::level(melee.xp) - 1));
         assert!(next.hero.melee >= 20);
         // A bestiary counts both, and the page shows it.
-        let kills = |g: &Game| badge_events::bestiary(g).unwrap_or(0);
+        let kills = |g: &Game| crate::badge_events::bestiary(g).unwrap_or(0);
         assert!(kills(&s) > 0 && kills(&next) == kills(&g) + kills(&s));
         let known = |g: &Game| crate::page::render(g, "/hunt", at, None).unwrap().matches("Previous encounters").count();
         assert!(known(&next) > known(&g));
@@ -454,6 +528,45 @@ mod tests {
         assert_eq!((twice.seasons.merged(), kills(&twice), twice.deliveries.spares.count()), (1 | 1 << 63, kills(&next) + kills(&s), 2));
         let later = act(&twice, Action::Explore(100, 1), at + 2);
         assert_eq!(later.seasons.merged(), twice.seasons.merged());
+    }
+
+    #[test]
+    fn returned_variants_open_the_book_without_changing_the_hunt_record() {
+        let mut s = born("Moss");
+        let row = &mut s.hunt.as_mut().unwrap().entries[0];
+        row.seen = 1 << 7;
+        row.kills[7] = 9;
+        let mut g = born("Hazel");
+        let row = &mut g.hunt.as_mut().unwrap().entries[0];
+        row.seen = 1 << 7;
+        row.kills[7] = 1;
+        let next = home(&g, 1, &s, 0, NOW + 1).unwrap();
+        let k = known::of(&next, 0);
+        assert_eq!((k.kills, k.each[7], k.met), (10, 10, 1 << 7));
+        assert_eq!(known::row(&next, 0).unwrap().kills[7], 1);
+        let show = |path| crate::bestiary_page::render(&next, path, [0; 2]).unwrap();
+        assert!(show("/bestiary/0").contains("Defeated 10 times"));
+        assert!(show("/bestiary/prefixes").contains("Shamanic Bolt"));
+        assert!(crate::quest_events::has_prefix_access(&next));
+    }
+
+    #[test]
+    fn a_returned_variant_unlocks_quests_without_a_local_sighting() {
+        let mut s = born("Moss");
+        let row = &mut s.hunt.as_mut().unwrap().entries[0];
+        row.seen = 1 << 7;
+        row.kills[7] = 1;
+        let g = born("Hazel");
+        for before in [true, false] {
+            let start = if before { act(&g, Action::QuestOpen, NOW) } else { g.clone() };
+            assert!(!crate::quest_events::has_prefix_access(&start));
+            let merged = home(&start, 1, &s, 0, NOW + 1).unwrap();
+            let mut next = if before { merged } else { act(&merged, Action::QuestOpen, NOW + 1) };
+            assert!(crate::quest_events::access(&next).prefixed && !next.quest_prefix);
+            assert_eq!(known::of(&next, 0).met, 1 << 7);
+            next.quest_prefix = true;
+            assert_eq!(Game::decode(&next.encode(), NOW + 1).err(), Some(BAD_SAVE));
+        }
     }
 
     #[test]

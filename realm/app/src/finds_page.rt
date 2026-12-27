@@ -1,0 +1,463 @@
+//! Sites and gathering places of all zones, eight to a page. The address holds
+//! the filters. What time has emptied stays out of both lists, and looking at
+//! them writes nothing.
+use crate::cargo::in_town;
+use crate::event_log::Marks;
+use crate::page::{self, amount, escape_html, pager};
+use crate::post_page::age;
+use crate::state::{Game, Outcome};
+use crate::{estimates, event_page, site_fight, world};
+use camp::View;
+use journeys::Row;
+use std::fmt::Write;
+use worldevents::{ENEMY, RESOURCE};
+
+pub struct Lair<'a> {
+    pub forest: bool,
+    pub id: u32,
+    pub at: u64,
+    pub zone: u32,
+    pub family: u32,
+    pub size: u32,
+    pub slots: &'a [dens::Slot],
+    pub status: sitegate::Status,
+    pub plan: sitegate::Plan,
+}
+
+/// Every site with a living creature, and one in which a fight is going on.
+pub fn lairs(g: &Game, now: u64) -> Outcome<Vec<Lair<'_>>> {
+    let mut found = Vec::new();
+    for den in g.journey.iter().flat_map(|j| &j.sites) {
+        let slots = den.site.slots.get(..den.site.count as usize).ok_or("INVALID_SITE")?;
+        found.push(Lair { forest:true, id:den.id, at:den.at, zone:1, family:den.site.family, size:den.site.size, slots,
+            status:den.status, plan:sitegate::plan(&den.site, den.status, den.at, now)? });
+    }
+    for den in g.world.iter().flat_map(|w| &w.sites) {
+        found.push(Lair { forest:false, id:den.id, at:den.at, zone:den.zone, family:den.family, size:den.size, slots:&den.slots,
+            status:den.status, plan:sitegate::world_plan(&den.slots, den.status, den.at, now)? });
+    }
+    let fight = site_fight::current(g, now).map(|open| (open.room.forest(), open.room.id));
+    found.retain(|l| l.plan.live != 0 || fight == Some((l.forest, l.id)));
+    Ok(found)
+}
+
+pub struct Place {
+    pub forest: bool,
+    pub id: u32,
+    pub at: u64,
+    pub resource: roster::Resource,
+    pub left: u32,
+    pub weathered: bool,
+}
+
+/// Every gathering place with something left.
+pub fn places(g: &Game, now: u64) -> Outcome<Vec<Place>> {
+    let mut found = Vec::new();
+    let mut add = |forest: bool, id: u32, kind: u32, at: u64, node: field::Node, left: u32| -> Outcome<()> {
+        let resource = roster::resource(kind).ok_or("INVALID_NODE")?;
+        if left != 0 { found.push(Place { forest, id, at, resource, left, weathered:node.decayed != 0 || left < node.remaining }); }
+        Ok(())
+    };
+    // The first places of Forest Edge. A named character has two of them.
+    for (id, &node) in (0..page::forest_places(g)).zip(&g.field.nodes) {
+        add(true, id, id, g.field.discovered_at, node, field::available(&g.field, now, id)?)?;
+    }
+    for s in g.journey.iter().flat_map(|j| &j.nodes) {
+        add(true, s.id, s.kind, s.at, s.node, field::available_one(s.node, s.at, now)?)?;
+    }
+    for s in g.world.iter().flat_map(|w| &w.spots) {
+        add(false, s.id, s.resource, s.at, s.node, harvest::available(s.resource, s.node, s.at, now)?)?;
+    }
+    Ok(found)
+}
+
+fn lair_row(l: &Lair) -> Row { (l.plan.live.count_ones(), l.at, l.id) }
+
+fn place_row(p: &Place) -> Row { (0, p.at, p.id) }
+
+/// Reports link into the current list, after expired sites have been removed.
+/// Within a zone IDs increase in discovery order, even for tied times.
+pub fn site_link(g: &Game, id: u32) -> Option<String> {
+    let zone = world::zone(g);
+    let forest = g.journey.iter().filter(|_| zone == atlas::FOREST_EDGE).flat_map(|j| &j.sites).map(|s| s.id);
+    let world = g.world.iter().flat_map(|w| &w.sites).filter(|s| s.zone == zone).map(|s| s.id);
+    let mut ids = forest.chain(world).rev();
+    let newer = ids.position(|other| other == id)?;
+    if newer + ids.take(journeys::ROWS.saturating_sub(newer)).count() < journeys::ROWS { return Some(format!("/sites#site-{}", id)); }
+    Some(format!("/sites/{}/all/recent/{}#site-{}", zone, newer / journeys::ROWS + 1, id))
+}
+
+// The two maps allocate full-width IDs independently. Break exact ties
+// separately so high identifiers cannot collide at the end of a campaign.
+fn sort<T>(list: &mut [T], row: impl Fn(&T) -> (Row, bool), danger: bool) {
+    list.sort_by(|a, b| {
+        let ((a, first), (b, second)) = (row(a), row(b));
+        journeys::before(&[b], a, danger).cmp(&journeys::before(&[a], b, danger))
+            .then(first.cmp(&second))
+    });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum List {
+    /// The zone and the family, or all of them, and the most dangerous first.
+    Sites(Option<u32>, Option<u32>, bool),
+    /// The skill, and the zone or all of them.
+    Places(u32, Option<u32>),
+}
+
+fn choice(value: Option<u32>) -> String { value.map_or("all".to_string(), |n| n.to_string()) }
+
+impl List {
+    fn address(self) -> String {
+        match self {
+            Self::Sites(zone, family, danger) =>
+                format!("/sites/{}/{}/{}", choice(zone), choice(family), if danger { "danger" } else { "recent" }),
+            Self::Places(skill, zone) => format!("/gathering/{}/{}", roster::skill_name(skill), choice(zone)),
+        }
+    }
+
+    fn zone(self) -> Option<u32> { match self { Self::Sites(zone, ..) | Self::Places(_, zone) => zone } }
+}
+
+// Only an address that a link can have, so each view has exactly one.
+fn parse(path: &str) -> Option<(List, u32)> {
+    let some = |text: &str| if text == "all" { Some(None) } else { text.parse::<u32>().ok().map(Some) };
+    let mut words = path.split('/').skip(1);
+    let list = match words.next()? {
+        "sites" => List::Sites(some(words.next()?)?, some(words.next()?)?, words.next()? == "danger"),
+        "gathering" => {
+            let name = words.next()?;
+            List::Places((0..3).find(|&s| roster::skill_name(s) == name)?, some(words.next()?)?)
+        }
+        _ => return None,
+    };
+    let page = words.next()?.parse::<u32>().ok().filter(|&n| n != 0)?;
+    (format!("{}/{}", list.address(), page) == path).then_some((list, page))
+}
+
+pub fn is_sites(path: &str) -> bool { path == "/sites" || path.starts_with("/sites/") && parse(path).is_some() }
+
+pub fn is_places(path: &str) -> bool { path == "/gathering" || path.starts_with("/gathering/") && parse(path).is_some() }
+
+fn view(g: &Game, path: &str) -> Outcome<(List, u32)> {
+    let here = world::zone(g);
+    let (list, page) = match path {
+        "/sites" => (List::Sites(Some(here), None, true), 1),
+        "/gathering" => (List::Places(0, Some(here)), 1),
+        _ => parse(path).ok_or("NOT_FOUND")?,
+    };
+    // Nothing tells the name of a place that the player has not discovered.
+    if list.zone().is_some_and(|zone| !atlas::known(world::position(g).known, zone)) { return Err("NOT_FOUND"); }
+    Ok((list, page))
+}
+
+fn filter(out: &mut String, label: &str, options: &[(List, &str)], chosen: List) {
+    let _ = write!(out, r#"<div class="filter" role="group" aria-label="{}"><b>{}</b>"#, label, label);
+    for &(list, name) in options {
+        let _ = write!(out, r#"<a href="{}/1"{}>{}</a>"#, list.address(), if list == chosen { r#" aria-current="true""# } else { "" }, escape_html(name));
+    }
+    out.push_str("</div>");
+}
+
+// All of them and each with a find, by name. The chosen one stays on offer.
+fn offers<'a>(ids: impl Iterator<Item = u32>, chosen: Option<u32>, name: impl Fn(u32) -> &'a str) -> Vec<(Option<u32>, &'a str)> {
+    let mut list: Vec<u32> = ids.chain(chosen).collect();
+    list.sort_by_key(|&id| (name(id), id));
+    list.dedup();
+    [(None, "All")].into_iter().chain(list.into_iter().map(|id| (Some(id), name(id)))).collect()
+}
+
+fn family_name(id: u32) -> &'static str { roster::family(id).map_or("", |f| f.name) }
+
+/// The part of the list that belongs on this page, and its number.
+fn part<T>(list: &[T], asked: u32) -> (&[T], u32, u32) {
+    let total = list.len() as u32;
+    let page = journeys::page(asked, total);
+    let from = (page as usize - 1) * journeys::ROWS;
+    (list.get(from..).unwrap_or(&[]).chunks(journeys::ROWS).next().unwrap_or(&[]), page, journeys::pages(total))
+}
+
+pub fn title(l: &Lair) -> String {
+    let Some(f) = roster::family(l.family) else { return String::new() };
+    let (size, noun) = match l.size { 0 => ("Small ", f.small), 1 => ("", f.medium), _ => ("Large ", f.large) };
+    escape_html(&format!("{}{} {}", size, f.name, noun))
+}
+
+/// What the original shows about every site in its list.
+pub fn facts(l: &Lair, now: u64) -> String {
+    if l.plan.room == 0 {
+        return format!("No live room remains · Manual fight in progress · Found {}", age(now, l.at));
+    }
+    let count = l.plan.live.count_ones();
+    format!("Room {} of {} · {} of {} creatures alive · {} turns for all of them<br>{} decayed · Found {}", l.plan.room,
+        l.slots.last().map_or(0, |s| s.room), count, l.slots.len(), count * 50, l.plan.decayed.count_ones(), age(now, l.at))
+}
+
+// Ordinary creatures come before elites, and those before a mini-boss.
+fn next_foe(l: &Lair) -> Option<roster::Mob> {
+    let living = l.slots.iter().enumerate().filter(|(i, _)| l.plan.live >> *i & 1 == 1);
+    living.min_by_key(|(i, s)| (s.role, *i)).and_then(|(_, s)| roster::mob(s.mob))
+}
+
+fn distant(out: &mut String, g: &Game, l: &Lair, now: u64) -> Outcome<()> {
+    let marks = g.events.here(l.zone)?;
+    let icon = roster::family(l.family).map_or("sword", |f| f.icon);
+    let _ = write!(out, r#"<article class="panel site"><small>{}</small><div class="drop"><img alt="" src="/{}.webp"><h3>{}{}</h3></div>
+<p>{}<br>Next monster: {}</p><a href="/map#place-{}">Travel to {}</a></article>"#, atlas::name(l.zone), icon, title(l),
+        event_page::badges(&marks, ENEMY, l.family), facts(l, now),
+        next_foe(l).map_or("None (site decayed)".to_string(), |m| escape_html(m.name)), l.zone, atlas::name(l.zone));
+    Ok(())
+}
+
+pub fn sites(out: &mut String, g: &Game, v: &View, path: &str, now: u64, blocked: bool) -> Outcome<()> {
+    let (list, asked) = view(g, path)?;
+    let List::Sites(zone, family, danger) = list else { return Err("NOT_FOUND") };
+    let here = world::zone(g);
+    let all = lairs(g, now)?;
+    let zones = offers(all.iter().map(|l| l.zone), zone, atlas::name);
+    let families = offers(all.iter().map(|l| l.family), family, family_name);
+    let mut rows: Vec<Lair> = all.into_iter()
+        .filter(|l| zone.is_none_or(|z| l.zone == z) && family.is_none_or(|f| l.family == f)).collect();
+    sort(&mut rows, |l| (lair_row(l), l.forest), danger);
+    let _ = write!(out, r#"<section class="sites"><h2>Discovered sites · {}</h2>"#, rows.len());
+    filter(out, "Zone", &zones.iter().map(|o| (List::Sites(o.0, family, danger), o.1)).collect::<Vec<_>>(), list);
+    filter(out, "Family", &families.iter().map(|o| (List::Sites(zone, o.0, danger), o.1)).collect::<Vec<_>>(), list);
+    filter(out, "Sort", &[(List::Sites(zone, family, true), "Most dangerous"), (List::Sites(zone, family, false), "Most recent")], list);
+    let (shown, page, pages) = part(&rows, asked);
+    if shown.is_empty() {
+        if zone == Some(here) && family.is_none() && in_town(g) {
+            out.push_str(r#"<p><a href="/map">Travel to the wilderness</a> to view local sites.</p>"#);
+        } else if zone == Some(here) && family.is_none() {
+            let _ = write!(out, r#"<p>No sites to visit. <a href="/explore">Explore {}</a> to discover one.</p>"#, atlas::name(here));
+        } else {
+            out.push_str("<p>No encounter sites match these filters.</p>");
+        }
+    }
+    let ready = shown.iter().any(|l| l.zone == here) && page::site_rules(out, g, v, now, blocked);
+    let marks = event_page::around(g);
+    for l in shown {
+        if l.zone == here { page::site_card(out, g, v, l, now, &marks, ready)?; } else { distant(out, g, l, now)?; }
+    }
+    pager(out, &list.address(), page, pages);
+    out.push_str("</section>");
+    Ok(())
+}
+
+fn size(p: &Place) -> &'static str {
+    match journeys::size(p.left, p.resource.max_capacity) { 0 => "Tiny", 1 => "Small", 2 => "Medium", 3 => "Large", _ => "Huge" }
+}
+
+/// A gathering place, if it still has something.
+pub fn find(g: &Game, forest: bool, id: u32, now: u64) -> Outcome<Option<Place>> {
+    Ok(places(g, now)?.into_iter().find(|p| p.forest == forest && p.id == id))
+}
+
+/// The page on which a gathering place stands in the list of its zone.
+pub fn whereabouts(g: &Game, forest: bool, id: u32, now: u64) -> Outcome<String> {
+    let all = places(g, now)?;
+    let p = all.iter().find(|p| p.forest == forest && p.id == id).ok_or("NODE_NOT_FOUND")?;
+    let rows: Vec<Row> = all.iter().filter(|q| (q.resource.zone, q.resource.skill) == (p.resource.zone, p.resource.skill)).map(place_row).collect();
+    let before = journeys::before(&rows, place_row(p), false);
+    Ok(format!("{}/{}", List::Places(p.resource.skill, Some(p.resource.zone)).address(), before / journeys::ROWS as u32 + 1))
+}
+
+fn place_card(out: &mut String, g: &Game, v: &View, p: &Place, full: bool, asked: Option<u32>, now: u64) -> Outcome<()> {
+    let r = &p.resource;
+    let here = r.zone == world::zone(g);
+    let marks: Marks = g.events.here(r.zone)?;
+    let item = roster::item(r.item).ok_or("INVALID_ITEM")?;
+    let level = field::level(g.field.skills[r.skill as usize].xp);
+    let (unit, hint) = event_page::gathering(&marks, r.item, &g.guild.boon());
+    let label = format!("{} {}", size(p), escape_html(item.name));
+    let each = journeys::harvest(unit, unit, p.left, r.base_yield, level, r.level, marks.harvest(r.item)).each;
+    let _ = write!(out, r#"<article class="panel site find"><small>{}{}</small><div class="drop"><img alt="" src="/{}.webp"><h3>{}{}</h3></div>
+<div class="track"><i style="width:{}%"></i></div>
+<p>Lv. {} · {} / {} remaining{} · {} per action{}</p>"#, atlas::name(r.zone), if here { "" } else { " (travel here to gather)" }, item.icon, label,
+        event_page::badges(&marks, RESOURCE, r.item), estimates::share(p.left, r.max_capacity), r.level, p.left, r.max_capacity,
+        if p.weathered { " · Weathered" } else { "" }, each, hint);
+    if !here {
+        let _ = write!(out, r#"<a href="/map#place-{}">Travel to {}</a></article>"#, r.zone, atlas::name(r.zone));
+        return Ok(());
+    }
+    if let Some(why) = page::withheld(g, v, r, unit, full, now) {
+        out.push_str(&why);
+        out.push_str("</article>");
+        return Ok(());
+    }
+    let available = v.turns.min(95_040) as u32;
+    // Inflate the whole batch once. Charging a rounded unit price for
+    // every action can put the last one beyond the player's balance.
+    let cost = marks.price(r.item);
+    let gross = |net: u64| g.guild.boon().price(net.min(95_040) as u32).min(available) as u64;
+    let full_cost = g.guild.boon().price(journeys::proposed(cost, p.left, each, 95_040) as u32);
+    let turns = asked.unwrap_or(full_cost.min(available));
+    let _ = write!(out, "<p>Turn Investment · {} turns to exhaust this place</p>", amount(full_cost as u64));
+    let path = if p.forest { "gather" } else { "gather-world" };
+    let key = 2 * p.id as u64 + !p.forest as u64;
+    let _ = write!(out, r#"<form method="post" action="/play/{}">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="node" value="{}">
+<label>Turns to spend<input type="number" name="turns" list="turns-{}" min="{}" max="{}" value="{}" required></label>
+<button formaction="/play/estimate-{}">Estimate</button><button aria-label="Gather {}">Gather</button></form>"#,
+        path, g.version, p.id, key, unit, available, turns, path, label);
+    let offers = [1, 2, 3, 4].map(|n| gross(journeys::suggested(n, cost, p.left, each, available)));
+    estimates::presets(out, &format!("turns-{}", key), offers, estimates::QUARTERS);
+    estimates::gathering(out, p, turns, level, &marks, g.guild.tax(), &hint);
+    out.push_str("</article>");
+    Ok(())
+}
+
+pub fn gathering(out: &mut String, g: &Game, v: &View, path: &str, now: u64, full: bool, draft: Option<estimates::Draft>) -> Outcome<()> {
+    let (list, asked) = view(g, path)?;
+    let List::Places(skill, zone) = list else { return Err("NOT_FOUND") };
+    let mut rows = places(g, now)?;
+    rows.retain(|p| p.resource.skill == skill && zone.is_none_or(|z| p.resource.zone == z));
+    sort(&mut rows, |p| (place_row(p), p.forest), false);
+    let (icon, name) = page::skill(skill);
+    out.push_str(r#"<section class="sites">"#);
+    page::scene(out, world::zone(g), page::here(g), "Gathering", true);
+    let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/explore">Explore</a><a href="/skills">Skills ›</a></div>
+<h2><img alt="" src="/{}.webp">{} level {} · Places · {}</h2>
+<p>{} turns available.</p>"#, page::here(g), icon, name,
+        field::level(g.field.skills[skill as usize].xp), rows.len(), amount(v.turns));
+    event_page::gather_prices(out, &g.guild.boon());
+    filter(out, "Skill", &[0, 1, 2].map(|s| (List::Places(s, zone), page::skill(s).1)), list);
+    let zones = offers(rows.iter().map(|p| p.resource.zone), zone, atlas::name);
+    filter(out, "Zone", &zones.iter().map(|o| (List::Places(skill, o.0), o.1)).collect::<Vec<_>>(), list);
+    let (shown, page, pages) = part(&rows, asked);
+    if shown.is_empty() { out.push_str("<p>No resource nodes match these filters.</p>"); }
+    for p in shown {
+        let own = match draft { Some(estimates::Draft::Gather(forest, id, turns)) if (forest, id) == (p.forest, p.id) => Some(turns), _ => None };
+        place_card(out, g, v, p, full, own, now)?;
+    }
+    pager(out, &list.address(), page, pages);
+    out.push_str("</section>");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boss_log::tests::{crowd, hunter};
+    use crate::estimates::Draft;
+    use crate::page::render;
+    use crate::state::{Action, Receipt};
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    #[test]
+    fn tied_times_keep_large_identifiers_and_both_maps_distinct() {
+        let mut rows = [((1, NOW, u32::MAX - 2), false), ((1, NOW, u32::MAX - 1), true), ((1, NOW, u32::MAX - 1), false)];
+        for danger in [false, true] {
+            sort(&mut rows, |r| *r, danger);
+            assert_eq!(rows.map(|(r, forest)| (r.2, forest)), [(u32::MAX - 1, false), (u32::MAX - 1, true), (u32::MAX - 2, false)]);
+            rows.reverse();
+        }
+    }
+
+    #[test]
+    fn every_view_has_one_address() {
+        for path in ["/sites", "/sites/all/all/danger/1", "/sites/2/4/recent/12", "/gathering", "/gathering/mining/all/1",
+            "/gathering/foraging/10/4294967295"] { assert!(is_sites(path) != is_places(path), "{path}"); }
+        for path in ["/sites/", "/sites/2", "/sites/02/all/danger/1", "/sites/+2/all/danger/1", "/sites/-1/all/danger/1",
+            "/sites/all/all/danger/0", "/sites/all/all/danger/01", "/sites/all/all/Danger/1", "/sites/all/all/danger/1/",
+            "/sites/4294967296/all/danger/1", "/gathering/", "/gathering/mining/all", "/gathering/refining/all/1",
+            "/gathering/mining/all/1/"] { assert!(!is_sites(path) && !is_places(path), "{path}"); }
+    }
+
+    // The numbers behind each card, in the order of the page.
+    fn cards(html: &str) -> Vec<u32> {
+        html.split(r#"id="site-"#).skip(1).map(|text| text.split('"').next().unwrap().parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn all_pages_together_show_every_site_once_and_in_order() {
+        let (g, at) = hunter("Hazel", NOW);
+        let later = at + 9 * 3_600_000;
+        let g = crowd(&g, 20, 13, at, later);
+        let all = lairs(&g, later).unwrap();
+        let local: Vec<&Lair> = all.iter().filter(|l| l.zone == 2).collect();
+        assert!(local.len() > 16);
+        let read = |path: &str| render(&g, path, later, None).unwrap();
+        for (order, danger) in [("danger", true), ("recent", false)] {
+            let mut seen = Vec::new();
+            for page in 1..=local.len().div_ceil(8) {
+                let html = read(&format!("/sites/2/all/{order}/{page}"));
+                assert!(html.contains(&format!("Discovered sites · {}<", local.len())));
+                seen.extend(cards(&html));
+            }
+            assert_eq!(cards(&read(&format!("/sites/2/all/{order}/99"))), seen[seen.len().next_multiple_of(8) - 8..].to_vec());
+            let rows: Vec<Row> = seen.iter().map(|id| lair_row(local.iter().find(|l| l.id == *id).unwrap())).collect();
+            assert_eq!(rows.len(), local.len());
+            for pair in rows.windows(2) {
+                let key = |r: Row| (if danger { r.0 } else { 0 }, r.1, r.2);
+                assert!(key(pair[0]) > key(pair[1]), "{pair:?}");
+            }
+        }
+        assert_eq!(cards(&read("/sites")), cards(&read("/sites/2/all/danger/1")));
+        let mut visible = g.clone();
+        world::clear(&mut visible, later);
+        for l in &local {
+            let link = site_link(&visible, l.id).unwrap();
+            let (path, anchor) = link.split_once('#').unwrap();
+            assert!(read(path).contains(&format!(r#"id="{}""#, anchor)));
+        }
+        // Another family leaves nothing, and an undiscovered zone keeps its name.
+        assert!(read("/sites/2/18/danger/1").contains("No encounter sites match these filters."));
+        assert_eq!(render(&g, "/sites/9/all/danger/1", later, None).err(), Some("NOT_FOUND"));
+        // Whoever is somewhere else can only travel there.
+        let mut away = g.clone();
+        away.world.as_mut().unwrap().pos.zone = 1;
+        let html = render(&away, "/sites/2/all/danger/1", later, None).unwrap();
+        assert!(cards(&html).is_empty() && html.matches(r##"href="/map#place-2""##).count() == 8 && html.contains("Next monster: "));
+        assert!(!html.contains("/play/world-room"));
+    }
+
+    #[test]
+    fn the_explore_page_shows_the_newest_sites_and_leads_to_all() {
+        let (start, at) = hunter("Hazel", NOW);
+        for count in [8, 9, 33] {
+            let g = crowd(&start, count, 0, at, at);
+            let local = lairs(&g, at).unwrap().iter().filter(|l| l.zone == 2).count();
+            let read = |path: &str| render(&g, path, at, None).unwrap();
+            let html = read("/explore");
+            assert!(html.contains(&format!("Discovered sites · {}<", local)));
+            assert_eq!(cards(&html), cards(&read("/sites/2/all/recent/1")));
+            assert_eq!(html.contains(&format!(r#"<a href="/sites">View all {} sites here</a>"#, local)), local > 8);
+        }
+    }
+
+    #[test]
+    fn a_place_shows_what_its_turns_would_bring() {
+        let (g, at) = hunter("Hazel", NOW);
+        let mut g = crowd(&g, 0, 0, at, at);
+        g.hero.turns = 60_000;
+        let id = g.world.as_ref().unwrap().spots.last().unwrap().id;
+        let read = |g: &Game, path: &str| render(g, path, at, None).unwrap();
+        let locked = read(&g, "/gathering");
+        assert!(locked.contains("Requires Mining level 5") && !locked.contains("/play/estimate-gather"));
+        g.field.skills[0].xp = progression::threshold(25);
+        // 20 units at three for each action take seven actions.
+        let html = read(&g, "/gathering");
+        assert!(html.contains("Places · 2<") && html.contains(r#"value="210" required"#) && html.contains("Will exhaust node completely"));
+        assert!(html.contains("210 turns to exhaust this place"));
+        assert!(html.contains("7 actions x 1 base x 3.0") && html.contains("20 / 100 remaining") && html.contains("Tiny Tin Ore"));
+        let ask = |turns| g.change(g.version, Action::Estimate(Draft::Gather(false, id, turns)), at);
+        assert_eq!((ask(0).err(), ask(95_041).err()), (Some("INVALID_TURNS"), Some("INVALID_TURNS")));
+        let (same, receipt) = ask(89).unwrap();
+        assert_eq!(same.version, g.version);
+        let Receipt::Estimate(draft) = &receipt else { panic!() };
+        let path = crate::estimates::page(&same, *draft, at).unwrap();
+        assert_eq!(path, "/gathering/mining/2/1");
+        let html = render(&same, &path, at, Some(receipt)).unwrap();
+        assert!(html.contains(r#"value="89" required"#) && html.contains("<b>6</b> · 2 actions x 1 base x 3.0"));
+        // The first place of Forest Edge is in the list of all zones.
+        g.field.discovered_at = at;
+        g.field.nodes[0] = field::Node { remaining:80, decayed:0 };
+        for (draft, code) in [(Draft::Gather(true, 0, 30), "WRONG_ZONE"), (Draft::Gather(false, 9_999, 30), "NODE_NOT_FOUND")] {
+            assert_eq!(g.change(g.version, Action::Estimate(draft), at).err(), Some(code));
+        }
+        let far = read(&g, "/gathering/mining/all/1");
+        assert!(far.contains("travel here to gather") && far.contains(r##"href="/map#place-1""##));
+        assert!(read(&g, "/gathering/woodcutting/2/1").contains("No resource nodes match these filters."));
+    }
+}

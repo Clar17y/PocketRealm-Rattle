@@ -63,9 +63,9 @@ def measure(app, source, n):
                     samples["signup"].append(time)
                 verify(save, signed)
             samples["round"].append(timed(start, app, save, fight.at)[1])
-            verify(save, fight.after)
+            verify(save, p.announced())
             samples["idle_start"].append(timed(start, app, save, fight.at)[1])
-            verify(save, fight.after)
+            verify(save, p.announced())
     digest = sha256(b"".join(raw for _, raw in sorted(fight.after.items()))).hexdigest()
     return dict(fighters=n, saves_sha256=digest, counts=counts, samples_ns=samples)
 

@@ -6,7 +6,6 @@ python3 -B realm/checks/token_restart.py BINARY ASSETS [--game PATH]
 Objective progress and underlying campaigns are supplied. Awards and debits
 are projected by the pinned services. Only the replay opens loopback sockets.
 """
-import argparse
 from contextlib import nullcontext
 from hashlib import sha256
 import json
@@ -16,7 +15,7 @@ import subprocess
 import arrival_restart as named
 from artisan_restart import PIN, birth, town, world
 from build_restart import player
-from compare import ROOT, canonical, check, encode, request
+from compare import ROOT, canonical, check, encode, request, restart_cli
 import forge_restart as forge
 from hunt_compare import compare_bytes
 from hunt_restart import patch
@@ -179,7 +178,7 @@ def project(key_name, plan):
             old[7] -= order["consumed"] >> 1
         else:
             check("earned award offered", (op, item) in quests.offers(before["board"]), True)
-            post = quests.submission(name, rev, op, item)
+            post = quests.submission(name, rev, op, item, event["at"])
         if op not in quests.VERBS:
             check("unchanged board after refresh", after["board"], before["board"])
         check("stock transition", after["counts"], old)
@@ -201,11 +200,11 @@ def inspect_shop(response, name, rev, state):
     check("shop revision", f"<span>Save {rev}</span>" in page.html, True)
     check("board link", quests.scope(name)+"/quests" in page.links, True)
     cards = page.html.split("<article")[1:]
-    check("local catalogue", len(cards), len(COST))
+    check("local catalogue", len(cards), 15)
     expected = []
     counts = state["counts"]
     for i, item in enumerate(COST):
-        card = cards[i].split("</article>")[0]
+        card, = [part.split("</article>")[0] for part in cards if f'id="scroll-{item}"' in part]
         check("product identity", f'id="scroll-{item}"' in card, True)
         check("product name", NAMES[item] in card, True)
         check("price", f"{COST[item]} tokens" in card, True)
@@ -217,9 +216,10 @@ def inspect_shop(response, name, rev, state):
             check("charges", f"Active · {uses} charge" in card, True)
         if not state["offers"][str(item)]:
             path, form = purchase(name, rev, item)
-            expected.append((path, [(k, str(v)) for k, v in form.items()]))
+            expected.append((path, list(named.priced(form).items())))
     offered = named.Page(named.unguided(page.html)).forms
-    actual = [(path, [(a["name"], a["value"]) for a in fields]) for path, fields in offered]
+    actual = [(path, [(a["name"], a["value"]) for a in fields]) for path, fields in offered
+              if any(a["name"] == "item" and int(a["value"]) in COST for a in fields)]
     check("offered scroll controls", actual, expected)
     return page.html
 
@@ -236,7 +236,7 @@ def quote(port, post, order):
     path, form = post
     page = named.Page(ok(request(port, f'/forge/{form["item"]}')))
     forms = [[(a["name"], a["value"]) for a in controls] for p, controls in page.forms if p == path]
-    check("one Forge confirmation", forms.count([(k, str(v)) for k, v in form.items()]), 1)
+    check("one Forge confirmation", forms.count(list(named.priced(form).items())), 1)
     check("quoted turns", f'<b>{order["cost"]:,} turns</b>' in page.html, True)
     if path == forge.UP:
         check("quoted chance", f'{100*order["chance"]:.1f}% success' in page.html, True)
@@ -353,7 +353,14 @@ def barriers(games):
                    dict(rev=rev, item=2**32), dict(rev=rev, item=3, cost=0),
                    [("rev", rev), ("item", 3), ("item", 1)]):
         yield ready.initial, at, BUY, fields, 400, "INVALID_FORM"
-    for item in [0, 2, *range(5, 19), MAX_REV]:
+    # These products now exist. Keep a refusal for every one on the same
+    # saved game, including missing and unexpected destinations.
+    yield ready.initial, at, BUY, dict(rev=rev, item=0), 400, "INSUFFICIENT_TOKENS"
+    for item in (2, 5, 6, 7, 8, 9, 10, 12, 14):
+        yield ready.initial, at, BUY, dict(rev=rev, item=item, target=0), 400, "INVALID_FORM"
+    for item, code in [(11, "MISSING_TARGET_ZONE"), (13, "MISSING_TARGET_MOB")]:
+        yield ready.initial, at, BUY, dict(rev=rev, item=item), 400, code
+    for item in (15, 16, 17, 18, MAX_REV):
         yield ready.initial, at, BUY, dict(rev=rev, item=item), 404, "SHOP_ITEM_NOT_FOUND"
     for item in COST:
         yield encode(7, HERO), NOW, BUY, dict(rev=7, item=item), 400, "INSUFFICIENT_TOKENS"
@@ -473,17 +480,4 @@ def run(game, binary=None, assets=None):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference-only", action="store_true")
-    parser.add_argument("--game", type=Path)
-    parser.add_argument("binary", type=Path, nargs="?")
-    parser.add_argument("assets", type=Path, nargs="?")
-    args = parser.parse_args()
-    if args.reference_only:
-        if args.binary or args.assets:
-            parser.error("--reference-only takes no binary or assets")
-        print(canonical(run(args.game)))
-    else:
-        if not args.binary or not args.assets:
-            parser.error("supply BINARY ASSETS or --reference-only")
-        print(canonical(run(args.game, args.binary.resolve(), args.assets.resolve())))
+    restart_cli(__doc__, run)

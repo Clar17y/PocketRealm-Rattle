@@ -30,6 +30,17 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Write numbers for [`Reader::word`].
+pub fn words(out: &mut Vec<u8>, values: &[u32]) {
+    for v in values { out.extend_from_slice(&v.to_le_bytes()); }
+}
+
+/// Write a text for [`Reader::text`].
+pub fn write_text(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&(text.len() as u16).to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+
 /// One field as the browser encoded it, exactly as it was typed.
 pub fn decoded(raw: &str) -> Outcome<String> {
     let digit = |byte: Option<u8>| match byte {
