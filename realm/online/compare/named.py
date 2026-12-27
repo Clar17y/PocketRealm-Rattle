@@ -1,7 +1,7 @@
 """Check full replay logs against a closed list of exact differences."""
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import hashlib
 import json
 from pathlib import Path
@@ -141,7 +141,10 @@ def names(groups):
     return result
 
 
-def difference(row, generated=None):
+ROW = re.compile(r"^(/(?:late/)?rows/)\d+(?=/|$)")
+
+
+def difference(row, generated=None, target=None):
     if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k] for k in ("suite", "case", "path")):
         raise ValueError("missing suite, case or path in replay")
     step = row["case"]
@@ -150,7 +153,69 @@ def difference(row, generated=None):
         raise ValueError(f"case disagrees with path {row['path']}")
     field = observation(row, generated)
     field["path"] = row["path"][len(prefix) - 1:]
+    if target is not None:
+        field["path"] = ROW.sub(target, field["path"], count=1)
     return signature(row["suite"], step, field)
+
+
+def match_rows(step, rows, expected, ids):
+    """Try a bijection of whole row positions within one step, phase and table."""
+    if len(rows) != len(expected):
+        return False
+    blocks = defaultdict(list)
+    pools = {}
+    slots = defaultdict(set)
+    fixed = []
+    for row, item in rows:
+        path = item[2]
+        match = ROW.match(path)
+        if not match:
+            fixed.append((row, None))
+            continue
+        table = row["actual"]["table"] if extra(row) else row["table"]
+        source = match[0]
+        pool = match[1], table
+        if pools.setdefault(source, pool) != pool:
+            return False
+        slots[pool].add(source)
+        blocks[source].append(row)
+
+    # Bind inserts before comparing anything that can refer to them. A choice
+    # is valid only if all references (including replies) agree with it.
+    inserts = {path: identity for identity, path in ids.items()}
+    if len(inserts) != len(ids):
+        return False
+    # Check independent inserts immediately to prune the search.
+    dependencies = {source: ids.keys() & set(UUID4.findall(json.dumps(blocks[source])))
+                    for source in inserts}
+    order = sorted(blocks, key=lambda source: len(dependencies[source]) if source in inserts else len(ids) + 1)
+    bound = {}
+
+    def assign(index, pending, remaining):
+        if index == len(order):
+            return not remaining
+        source = order[index]
+        choices = slots[pools[source]]
+        for target in sorted(choices):
+            if source in inserts:
+                bound[inserts[source]] = target
+            fields = [(row, target) for row in blocks[source]]
+            if len(bound) == len(ids):
+                ready, deferred = pending + fields, []
+            elif dependencies[source] <= bound.keys():
+                ready, deferred = fields, pending
+            else:
+                ready, deferred = [], pending + fields
+            items = {difference(row, {step: bound}, dest) for row, dest in ready}
+            choices.remove(target)
+            if len(items) == len(ready) and items <= remaining and assign(index + 1, deferred, remaining - items):
+                return True
+            if source in inserts:
+                del bound[inserts[source]]
+            choices.add(target)
+        return False
+
+    return assign(0, fixed, expected)
 
 
 def check(lines, groups):
@@ -173,9 +238,10 @@ def check(lines, groups):
         else:
             rows.append(decode(line))
     generated = generated_ids(rows)
+    by_step = defaultdict(list)
     for row in rows:
         item = difference(row, generated)
-        found[item] += 1
+        by_step[item[:2]].append((row, item))
         counts[item[0]] += 1
         cases.setdefault(item[0], set()).add(item[1])
     if not totals or counts.keys() - totals.keys():
@@ -184,6 +250,13 @@ def check(lines, groups):
         if (counts[suite], len(cases.get(suite, ()))) != total:
             raise ValueError(f"incomplete or inconsistent results for {suite}")
     needed = {item for item in expected if item[0] in totals}
+    for step, fields in by_step.items():
+        items = [item for _, item in fields]
+        if any(item not in needed for item in items):
+            wanted = {item for item in needed if item[:2] == step}
+            if match_rows(step, fields, wanted, generated.get(step, {})):
+                items = wanted
+        found.update(items)
     errors = []
     for item, count in found.items():
         if item not in needed:
