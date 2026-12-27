@@ -82,6 +82,43 @@ class Records(unittest.TestCase):
             with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "exceptions changed"):
                 record.replay([*self.lines[:2], entry, *self.lines[3:]], self.groups, self.suites)
 
+    def test_only_the_named_item_pairs_can_trade_places(self):
+        for step in (*record.ITEM_PAIRS, "unrelated"):
+            with self.subTest(step=step):
+                rows = [dict(suite="versions", case=step, path=f"/{step}/rows/{i}", expected={"$absent": True},
+                             actual=dict(table="items", before=dict(id=i, quantity=1), after=None)) for i in (1, 2)]
+                fields = [dict(named.observation(row), path=f"/rows/{i}") for i, row in enumerate(rows, 1)]
+                groups = [dict(suite="versions", step=step, fields=fields, reference="test", reason="test")]
+
+                def run():
+                    lines = ["versions 1 steps, 2 differences in 1 case", *map(json.dumps, rows)]
+                    return record.replay(lines, groups, {"versions": {"steps": 1}})["versions"]
+
+                self.assertNotIn("reversed_items", run())
+                a, b = rows
+                a["path"], b["path"] = b["path"], a["path"]
+                if step == "unrelated":
+                    with self.assertRaisesRegex(ValueError, "unnamed"):
+                        run()
+                    continue
+                self.assertEqual(run()["reversed_items"], [step])
+                a["actual"]["before"]["quantity"] = 2
+                with self.assertRaisesRegex(ValueError, "unnamed"):
+                    run()
+                a["actual"]["before"]["quantity"] = 1
+                a["path"] = b["path"]
+                with self.assertRaisesRegex(ValueError, "unnamed"):
+                    run()
+
+    def test_shared_read_quota_and_trial_writes(self):
+        samples = [dict(kind=kind, clients=10, workers=8, requests=20, statuses={"200": 20}) for kind in ("read", "write")]
+        for counts in ({"429": 20}, {"200": 5, "429": 15}, {"200": 20}):
+            samples[0]["statuses"] = counts
+            check.check_load(samples)
+        for index, counts in ((1, {"429": 20}), (0, {"200": 19}), (0, {"503": 20})):
+            with self.subTest(counts=counts), self.assertRaisesRegex(ValueError, "load errors"):
+                check.check_load([dict(row, statuses=counts) if i == index else row for i, row in enumerate(samples)])
+
     def test_controls(self):
         plan = controls.plan()
         self.assertEqual(self.base["plan"], plan)

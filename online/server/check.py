@@ -33,9 +33,7 @@ def validate(records, base, current):
     require([(r["players"], r["seed"]) for r in trial["storm"]] == [(40, 51), (200, 202)]
             and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5
                     for r in trial["storm"]), "incomplete storm")
-    require([r["kind"] for r in trial["load"]] == ["read", "write"] and
-            all(r["clients"] == 10 and r["workers"] == 8 and r["requests"] > 0 and r["statuses"] == {"200": r["requests"]}
-                for r in trial["load"]), "load errors")
+    check_load(trial["load"])
     scales = sum(cmd.startswith("awards_scale.py ") and not cmd.endswith(" end") for cmd in trial["runs"])
     require(len(trial["weekly_seconds"]) == 2 * scales and len(trial["summary_ms"]) == scales
             and set(trial["statements"]) == set(trial["cases"]["statements.py"]), "missing scale trials")
@@ -46,7 +44,20 @@ def validate(records, base, current):
     require(len(trial["merge"]) > 1 and left == 0, "missing season merge portion")
     if any(cmd.endswith(" end") for cmd in trial["runs"]):
         require(len(trial["end_seconds"]) > 1, "missing season-end restart")
-    require(data["replay"] == totals_for(base), "missing suite, extra difference or wrong count")
+    totals = totals_for(base)
+    if swapped := data["replay"].get("versions", {}).get("reversed_items"):
+        totals["versions"]["reversed_items"] = [step for step in base["item_pairs"] if step in swapped]
+    require(data["replay"] == totals, "missing suite, extra difference or wrong count")
+
+
+def check_load(samples):
+    require([r["kind"] for r in samples] == ["read", "write"], "missing load sample")
+    for row in samples:
+        allowed = {"200", "429"} if row["kind"] == "read" else {"200"}
+        counts = row["statuses"]
+        require(row["clients"] == 10 and row["workers"] == 8 and row["requests"] > 0
+                and counts.keys() <= allowed and all(type(n) is int and n > 0 for n in counts.values())
+                and sum(counts.values()) == row["requests"], "load errors")
 
 
 def totals_for(base):
@@ -100,7 +111,8 @@ def render(base, records):
                       PORTIONS=len(trial["merge"]), CHECKS=len(trial["cases"]["check.py"]),
                       STATEMENTS=len(trial["statements"]), PROBES=sum(s["probes"] for s in trial["storm"]),
                       CONTROLS=", ".join(f"{len(plan[k])} by `{k}`" for k in sorted(plan) if k.endswith(".py")),
-                      LOAD=", ".join(f"{s['kind']} {s['p95']} ms" for s in trial["load"]))
+                      READS=trial["load"][0]["requests"], LIMITED=trial["load"][0]["statuses"].get("429", 0),
+                      WRITES=trial["load"][1]["requests"], WRITE_P95=trial["load"][1]["p95"])
         for key in ("api", "live", "letters", "mail", "pvp", "friends"):
             values[key.upper()] = data["compare"][key]
     else:

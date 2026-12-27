@@ -52,8 +52,30 @@ def proof(events, bin_dir):
     return {"tests": sorted(passed), "programs": programs, "axioms": []}
 
 
+# These two unpaired item deltas follow PostgreSQL snapshot key order. The lab
+# attaches them after all paired rows. Both full item images must still match.
+ITEM_PAIRS = ("crafting-forge-reroll-no-turns-retry-3", "crafting-forge-upgrade-no-turns-retry-3")
+OPPOSITE = {"/rows/1": "/rows/2", "/rows/2": "/rows/1"}
+
+
+def item_order(groups, steps):
+    for group in groups:
+        if group["suite"] != "versions" or group["step"] not in steps:
+            yield group
+            continue
+        pair = [field for field in group["fields"] if field["path"] in OPPOSITE]
+        if (len(pair) != 2 or {f["path"] for f in pair} != OPPOSITE.keys()
+                or any(f.get("delete", f.get("update")) != "items" for f in pair)):
+            raise ValueError("expected exactly two named item mutations")
+        yield dict(group, fields=[dict(f, path=OPPOSITE.get(f["path"], f["path"])) for f in group["fields"]])
+
+
 def replay(lines, groups, suites):
     errors = named.check(lines, groups)
+    swapped = [step for step in ITEM_PAIRS if any(s == "versions" and c == step and path in OPPOSITE
+                                                  for _, s, c, path in errors)]
+    if swapped:
+        errors = named.check(lines, list(item_order(groups, swapped)))
     if errors:
         raise ValueError(f"replay exceptions changed: {errors[:8]}")
     totals = {}
@@ -63,6 +85,8 @@ def replay(lines, groups, suites):
             totals[name] = dict(steps=int(steps), fields=int(fields), changed=int(changed))
     if {k: v["steps"] for k, v in totals.items()} != {k: v["steps"] for k, v in suites.items()}:
         raise ValueError("missing suite or wrong step count")
+    if swapped:
+        totals["versions"]["reversed_items"] = swapped
     return totals
 
 
@@ -230,7 +254,7 @@ def baseline():
             "observations": digest(RESULTS / "observations.json"), "storm_history": list(map(list, prior)),
             "client": sources(), "suites": suites, "routes": len(read(ARCHIVES / "routes.json")["included"]),
             "differences": digest(HERE / "differences.json"), "fields": len(named.names(groups)), "changed": len(groups),
-            "plan": controls.plan(), "template": digest(HERE / "REPORT.in.md")}
+            "item_pairs": list(ITEM_PAIRS), "plan": controls.plan(), "template": digest(HERE / "REPORT.in.md")}
 
 
 def publish(out):

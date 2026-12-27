@@ -40,7 +40,10 @@ player and for different players. They cut connections before, during and after 
 receipts and balances. The mixed game runs recorded @@PROBES@@ receipt probes after lost replies.
 In those runs @@STORM@@.
 
-The small load sample uses ten clients. The 95th percentile was @@LOAD@@.
+Ten clients share one address in the [load trial](../../realm/online/trial/measure.py).
+Of @@READS@@ timed reads, @@LIMITED@@ hit the request limit. Warm-up also counts against
+that limit, so these timings cannot establish the speed of a successful read.
+The trial-only spend route is exempt. All @@WRITES@@ writes succeeded, with a 95th percentile of @@WRITE_P95@@ ms.
 The [SQL trial](../../realm/online/trial/statements.py) counts statements for @@STATEMENTS@@ requests.
 The slowest weekly job on 20,000 characters took @@WEEKLY@@ seconds. A 1,000-character season
 merge took @@PORTIONS@@ portions, the slowest @@MERGE@@ seconds, including a deliberate lock wait.
@@ -87,6 +90,10 @@ outside suite on `eccc3c82`. The older series had 799 guards. The release check 
 The [exact list](differences.json) covers 1048 fields at 78 steps. Each entry pins a
 field path, both values or their digests, and row identity where applicable. The checker rejects
 extra, missing or repeated observations. Another race winner needs investigation even if totals match.
+In `versions`, the extra item rows for `crafting-forge-reroll-no-turns-retry-3` and
+`crafting-forge-upgrade-no-turns-retry-3` can appear in either order. The [lab](../reference/compare.mjs)
+appends unmatched rows in snapshot order. Only the two named item positions may trade places in
+each of those steps. Both complete row changes must match. Replies and live events keep their order.
 
 | Suite | Step | Why it differs |
 | --- | --- | --- |
