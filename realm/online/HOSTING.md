@@ -198,7 +198,8 @@ the program unprivileged from `realm/online/hosting`.
    Exit 0 means the stored checks passed, 1 means incompatible rows or schema, 2 means incomplete.
    Fix reported rows on a copy first. The check covers stored limits and catalogues.
 2. Allow **only the HTTPS proxy** to reach the HTTP port. Forward upgrades and long polling. Both can be silent for
-   25 seconds, so let the proxy wait longer than that. The server closes an idle connection after 75 seconds.
+   25 seconds, so let the proxy wait longer than that. The server closes an idle connection after 75 seconds, so let the
+   proxy give it up earlier.
    Replace incoming `X-Forwarded-For` with the client IP. Limits use the last address or the socket peer
    if missing or invalid. IPv6 shares a /56. Direct access would allow spoofing.
 3. Start the server. Publish no port. A proxy in the same Docker network reaches it as `http://realm:4000`.
@@ -230,23 +231,61 @@ Mail delivery is best effort. SIGTERM discards queued mail. Check the dropped co
 
 ## Update, move or return
 
-`online` drains for up to 20 seconds after SIGTERM. Give it longer before a forced stop.
-For an update, a host such as Render starts the new process before it stops the old one. The rows stay
+`online` drains for up to 20 seconds after SIGTERM. It exits with 0 if every accepted action is finished, otherwise
+with 1. Give it 30 seconds before a forced stop. Docker alone gives it less, version 29 only 3 seconds in a test, so keep
+`--stop-timeout 30`.
+For an update build the new image, run `docker stop realm && docker rm realm` and start it as above.
+
+A host such as Render starts the new process before it stops the old one. The rows stay
 right, because every action locks what it changes. For those seconds presence, live messages and the
 limits per address are split between the two. That is no danger. To avoid it, stop the old process
 and wait for its exit before starting the new one.
 
 When you change between this server and the original, **never** let the two overlap. Finish fights and collect
-pending loot first. Redis sessions and private tables do not transfer between implementations. Pause new requests at the
-proxy, wait for outstanding replies, stop the old server and wait for its exit before starting the other.
-Check saved state before retrying a lost reply.
+pending loot first. Redis sessions and private tables do not transfer between implementations. This shows what
+is still open here. Loot expires after 10 minutes, an expedition's state after 2 hours, a room fight after 84 hours.
 
-When taking over a database, run `./online check` on a copy first. Look for bosses other than Alpha Wolf or
+```sql
+WITH clock AS (SELECT extract(epoch FROM now()) * 1000 AS ms)
+SELECT (SELECT count(*) FROM rattle.room_fights WHERE expires_ms > ms) AS room_fights,
+       (SELECT count(*) FROM rattle.expedition_fights WHERE expires_ms > ms) AS expedition_fights,
+       (SELECT count(*) FROM rattle.pending_loot WHERE expires_at > ms) AS pending_loot
+FROM clock;
+```
+
+Pause new requests at the proxy, wait for outstanding replies, stop the old server and wait for its exit before
+starting the other. Check saved state before retrying a lost reply.
+
+When taking over a database, run `./online check` on a copy first. It also names bosses other than Alpha Wolf or
 Ancient Spirit, more than 64 signups in a boss round and missing or unknown expedition themes.
 These can stall a fight and an open boss can block the next one. Have an administrator cancel affected
 events or abandon affected expeditions, correct the reported rows and rerun the check.
 
-Back up the database. Reuse it or restore into an empty database. Keep the signing key. Run the check,
-start the replacement and verify readiness, login and chat before reopening traffic. To switch back, drain again and restart
-the original API with its own settings, Redis and the current game tables. Leave `rattle` alone.
+### Back up and restore
+
+`realm_owner` can save the game tables and `rattle` together. `pg_dump` must not be older than PostgreSQL.
+
+```sh
+pg_dump -Fc -f realm.dump 'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
+```
+
+Reuse the database or restore into an empty one. As the administrator run the first statement, and on another
+PostgreSQL create the roles before. The second one is missing in every backup.
+
+```sql
+CREATE DATABASE realm_copy OWNER realm_owner;
+GRANT CREATE ON DATABASE realm_copy TO realm_game;
+```
+
+```sh
+pg_restore --exit-on-error -d 'postgresql://realm_owner:OWNER_PASS@db.example.org/realm_copy?sslmode=verify-full&sslrootcert=system' realm.dump
+```
+
+Keep the signing key. Run the check, start the replacement and verify readiness, login and chat before reopening traffic.
+
+### Return to the original
+
+Drain again and restart the original API with its own settings, Redis and the current game tables. Its database address
+needs Prisma's options from above, the role `realm_game` is enough, and it doesn't start without a `RESEND_API_KEY`.
+Leave `rattle` alone.
 Restoring an older backup loses later writes.
