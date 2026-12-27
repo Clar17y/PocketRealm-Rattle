@@ -282,7 +282,7 @@ def inspect_board(response, name, rev, board, award=None):
     expected = []
     for op, target in offers(board):
         path, form = submission(name, rev, op, target)
-        expected.append((path, [(key, str(value)) for key, value in form.items()]))
+        expected.append((path, list(named.priced(form).items())))
     actual = []
     for action, controls in page.forms:
         if QUEST in action:

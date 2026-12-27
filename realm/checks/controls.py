@@ -552,6 +552,7 @@ WORLD_CONTROLS = {
         "off-still-asks": ("asks", "threshold > 0 && ", "", "exact"),
         "quarter-is-hurt": ("hurt", "< maximum", "<= maximum", "exact"),
         "rest-rounds-down": ("needed", "turns.ceil()", "turns.floor()", "exact"),
+        "rest-without-tax": ("offer", "guildworks::raised(effective, tax)", "effective", "exact"),
         "rest-past-the-bank": ("offer", ".min(available)", "", "exact affordable"),
         "share-of-mana": ("quick_rest", "needed(mana.missing, 100,", "needed(mana.missing, percent,", "exact"),
     }),

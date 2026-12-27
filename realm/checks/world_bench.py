@@ -120,7 +120,7 @@ def verify_map(response, plan):
     check("routes", re.findall(
         r'<small>Travel · ([^<]+)</small><h3>([^<]+)</h3><p>Safe passage</p></div>'
         r'<form method="post" action="/play/travel">\s*'
-        r'<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="destination" value="(\d+)">\s*'
+        r'<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="terms" value="0-0-0"><input type="hidden" name="destination" value="(\d+)">\s*'
         r'<button>([^<]+)</button></form>', page), routes)
 
 

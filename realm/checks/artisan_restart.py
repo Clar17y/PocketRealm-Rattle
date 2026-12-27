@@ -136,8 +136,9 @@ def offers(html, rev):
     for action, fields in named.Page(html).forms:
         if action != CRAFT:
             continue
-        check("craft controls", [a["name"] for a in fields], ["rev", "recipe", "quantity"])
-        r, item, batch = fields
+        check("craft controls", [a["name"] for a in fields], ["rev", "terms", "recipe", "quantity"])
+        r, terms, item, batch = fields
+        check("solo terms", (terms["type"], terms["value"]), ("hidden", "0-0-0"))
         check("hidden controls", (r["type"], item["type"]), ("hidden", "hidden"))
         check("form revision", r["value"], str(rev))
         check("batch", (batch["min"], batch["value"], batch["type"]), ("1", "1", "number"))

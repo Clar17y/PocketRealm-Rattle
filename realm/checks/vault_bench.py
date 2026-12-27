@@ -174,7 +174,7 @@ def verify_sites(response, plan):
     check("world actions", page.count('action="/play/world-room"'), 5)
     check("opening rooms", re.findall(
         r'<p>Room 1 · 2 opponents · 100 turns</p><form method="post" action="/play/world-room">\s*'
-        r'<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="site" value="(\d+)">\s*'
+        r'<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="terms" value="0-0-0"><input type="hidden" name="site" value="(\d+)">\s*'
         r'<button aria-label="Auto-fight room 1 at site #(\d+) for 100 turns">Auto-fight room 1 · 100 turns</button>',
         page), [(str(plan.rev), str(i), str(i)) for i in range(7, 2, -1)])
 

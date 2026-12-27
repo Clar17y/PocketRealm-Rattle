@@ -184,7 +184,15 @@ fn proposal(g: &Game, limit: Budget, id: u32, quantity: u32) -> Outcome<Proposal
     Ok(Proposal { recipe:r, plan, field, trained, xp, character })
 }
 
+/// The same activity locks apply to all gathering and crafting offers.
+pub fn work_lock(g: &Game, time: u64) -> Option<&'static str> {
+    if crate::site_fight::locked(g, time) { Some("ENCOUNTER_SITE_LOCKED") }
+    else if g.raids.away { Some("EXPEDITION_LOCKED") }
+    else { None }
+}
+
 pub fn preview(g: &Game, limit: Budget, id: u32, quantity: u32) -> Outcome<Plan> {
+    if let Some(code) = work_lock(g, limit.time) { return Err(code); }
     Ok(proposal(g, limit, id, quantity)?.plan)
 }
 

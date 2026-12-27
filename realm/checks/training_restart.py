@@ -347,7 +347,7 @@ def members(app):
             page = Page(seat.get("/training"))
             controls = next(fields for path, fields in page.forms if path == seat.client.base + TRAIN)
             values = {c["name"]: c.get("value", "0") for c in controls}
-            check("ordered party form", list(values), ["csrf", "player", "rev", "mob", "prefix"])
+            check("ordered party form", list(values), ["csrf", "player", "rev", "terms", "mob", "prefix"])
             return values
 
         def send(seat, values):

@@ -174,7 +174,7 @@ def fight_form(port, rev, plan, player=""):
     path = prefix + FIGHT
     bodies = [[(a["name"], a["value"]) for a in fields] for action, fields in page.forms
               if action == path]
-    expected = ([("player", player)] if player else []) + [("rev", str(rev)), ("mob", str(plan.mob))]
+    expected = ([("player", player)] if player else []) + [("rev", str(rev)), ("terms", "0-0-0"), ("mob", str(plan.mob))]
     check("one matching hunt form", bodies.count(expected), 1)
     return path, dict(expected)
 

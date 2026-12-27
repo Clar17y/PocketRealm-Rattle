@@ -119,14 +119,14 @@ def controls(page, path, maximum, quantity):
              (craft or any(a.get("value") == value and a["name"] == key for a in fields))]
     check("offer count " + path, len(forms), 1)
     fields = forms[0]
-    check("controls", [a["name"] for a in fields], ["player", "rev", key, "quantity"])
+    check("controls", [a["name"] for a in fields], ["player", "rev", "terms", key, "quantity"])
     check("enabled", all("disabled" not in a and "form" not in a for a in fields), True)
-    check("offer key", (fields[2].get("type"), fields[2].get("value")), ("hidden", value))
-    number = fields[3]
+    check("offer key", (fields[3].get("type"), fields[3].get("value")), ("hidden", value))
+    number = fields[4]
     check("batch bounds", [number.get(k) for k in ("type", "min", "max", "value")],
           ["number", "1", str(maximum), "1" if craft else str(maximum)])
     check("quantity", "required" in number and 1 <= quantity <= maximum, True)
-    return [(a["name"], a["value"]) for a in fields[:3]] + [("quantity", str(quantity))]
+    return [(a["name"], a["value"]) for a in fields[:4]] + [("quantity", str(quantity))]
 
 
 def recipes(page, name, state, quantity):

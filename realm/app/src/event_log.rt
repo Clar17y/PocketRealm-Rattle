@@ -106,10 +106,14 @@ pub fn seed(name: &str) -> u32 {
 fn facts(g: &Game) -> Facts { Facts { zones:worldevents::bit(world::zone(g)), boss:0, seen:0 } }
 
 /// Bring a character's own events up to this moment.
-pub fn settle(g: &mut Game, now: u64) -> Outcome<()> {
-    let Some(&w) = g.events.own() else { return Ok(()) };
+pub fn current(g: &Game, now: u64) -> Outcome<Option<World>> {
+    let Some(&w) = g.events.own() else { return Ok(g.events.world) };
     if !worldevents::reached(&w, now) { return Err("CLOCK_RANGE"); }
-    g.events.world = Some(worldevents::settle(w, facts(g), now));
+    Ok(Some(worldevents::settle(w, facts(g), now)))
+}
+
+pub fn settle(g: &mut Game, now: u64) -> Outcome<()> {
+    g.events.world = current(g, now)?;
     Ok(())
 }
 

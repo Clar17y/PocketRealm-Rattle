@@ -269,6 +269,7 @@ def rendered(response, name, rev):
 def button(page, post):
     """Copy the browser's hidden inputs. Change only user-editable amounts."""
     path, params = post
+    params = named.priced(params)
     matches = []
     for action, fields in page.forms:
         if action != path or [f["name"] for f in fields] != list(params):

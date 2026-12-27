@@ -66,7 +66,8 @@ def solo(app, digest):
             with preserved(save):
                 old = ok(request(port, "/salvage/all"))
                 controls = Page(old).named["salvage-0"]
-                selected = [(c["name"], int(c["value"])) for c in controls if c["type"] == "hidden" or "checked" in c]
+                selected = [(c["name"], int(c["value"])) for c in controls if c["name"] == "rev" or "checked" in c]
+                require([c["name"] for c in controls[:2]] == ["rev", "terms"], "salvage price")
                 require(selected == selection(rev, GEAR, GEAR, GEAR, STASH, STASH), "revision before three carried and two stored")
                 require("Compared with equipped gear" in ok(request(port, "/equipment")), "preview before equip")
                 require("No fights yet" in ok(request(port, "/fights")), "empty list")
@@ -98,7 +99,7 @@ def solo(app, digest):
             sale = selection(rev+3, HEALTH, HEALTH, GEAR)
             with preserved(save):
                 rows = Page(ok(request(port, "/inventory"))).named["sale-0"]
-                require(rows[0]["name"] == "rev" and {HEALTH, GEAR} <= {int(c["value"]) for c in rows[1:]}, "sale selection")
+                require([c["name"] for c in rows[:2]] == ["rev", "terms"] and {HEALTH, GEAR} <= {int(c["value"]) for c in rows[2:]}, "sale selection")
             require("Sold 2 items" in ok(request(port, "/play/sell-batch", sale)), "whole stack and one piece")
             reject(port, save, "/play/sell-batch", sale, 409, "STALE_FORM")
             head(save, 2, 4)

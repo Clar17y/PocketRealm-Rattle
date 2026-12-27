@@ -116,9 +116,10 @@ def offer(page, action, expected):
     forms = [fields for path, fields in page.forms if path == action]
     check("one offer " + action, len(forms), 1)
     fields = forms[0]
-    check("rendered order", tuple((f["name"], f.get("value")) for f in fields), expected)
+    priced = (*expected[:2], ("terms", "0-0-0"), *expected[2:])
+    check("rendered order", tuple((f["name"], f.get("value")) for f in fields), priced)
     check("enabled", all("disabled" not in f and "form" not in f for f in fields), True)
-    check("hidden identity", fields[2].get("type"), "hidden")
+    check("hidden identity", fields[3].get("type"), "hidden")
     if action.endswith(CRAFT):
         qty = fields[-1]
         check("batch bounds", [qty.get(k) for k in ("type", "min", "max", "value")],

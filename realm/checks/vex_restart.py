@@ -394,7 +394,7 @@ class Table:
             require(f"{p.current/100:.2f}/{p.maximum} durability" in label and ("Equipped" in label) == p.worn
                     and ("already applied" in label) == bool(done), "target label")
         controls = re.findall(r'name="(\w+)"', body)
-        require(controls == ["csrf", "player", "rev", "offer", "item"], "fields of the form")
+        require(controls == ["csrf", "player", "rev", "terms", "offer", "item"], "fields of the form")
 
 
 def crafted(source, number, recipe, skill, rarity=1):

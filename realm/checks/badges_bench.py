@@ -147,9 +147,9 @@ def forest(page, base, x):
     check("available nodes", page.values(action, "node"), list(map(str, nodes)))
     markup = re.findall(r'<form [^>]*action="' + action + r'"[^>]*>(.*?)</form>', page.html, re.S)
     for node, fields, form in zip(nodes, forms, markup, strict=True):
-        check("gather fields", [f["name"] for f in fields], ["player", "rev", "node", "turns"])
-        check("hidden node", fields[2].get("type"), "hidden")
-        check("turn limit", [fields[3].get(k) for k in ("type", "min", "max", "value")],
+        check("gather fields", [f["name"] for f in fields], ["player", "rev", "terms", "node", "turns"])
+        check("hidden node", fields[3].get("type"), "hidden")
+        check("turn limit", [fields[4].get(k) for k in ("type", "min", "max", "value")],
               ["number", "30", "95040", "30"])
         check("enabled gather", re.search(r"\b(disabled|readonly|formaction|formmethod|form=)", form), None)
         once(form, f'<button aria-label="Gather {NODES[node][0]}">Gather</button>')

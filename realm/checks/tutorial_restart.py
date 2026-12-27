@@ -22,7 +22,7 @@ from time import sleep
 
 import friend_restart as party
 import patrol_restart as patrol
-from arrival_restart import BUCKLER, CREATE, FIRST, ROOT as ROOT_SAVE, SECOND, Page, scoped, sibling, unread, untouched
+from arrival_restart import BUCKLER, CREATE, FIRST, ROOT as ROOT_SAVE, SECOND, Page, priced, scoped, sibling, unread, untouched
 from artisan_restart import PIN, birth
 from build_restart import player, split_outer
 from chat_records import announcements
@@ -316,7 +316,7 @@ def first_day(binary, assets, pupil, texts, counts):
                     page = who.look(EXPLORE.removeprefix("/play"))
                     check("fixed offer", [[(f["name"], f["value"], f["type"]) for f in fields[2:]]
                           for action, fields in page.forms if action == post.path],
-                          [[("tier", "1", "hidden"), ("turns", "100", "hidden")]])
+                          [[("terms", "0-0-0", "hidden"), ("tier", "1", "hidden"), ("turns", "100", "hidden")]])
                     turn_back(who, [(dict(tier=1, turns=99), "INVALID_TURNS"), (dict(tier=1, turns=2501), "INVALID_TURNS"),
                                     (dict(tier=0, turns=100), "INVALID_TIER"), (dict(tier=2, turns=100), "INVALID_TIER")])
                 guided(who, texts, step, ready)
@@ -540,7 +540,7 @@ def skips(binary, assets, kept, counts):
                 if step == EXPLORING:
                     page = who.look("/explore")
                     check("ordinary offer", [f["name"] for action, fields in page.forms
-                          if action == who.path(EXPLORE) for f in fields[2:]], ["tier", "turns"])
+                          if action == who.path(EXPLORE) for f in fields[2:]], ["terms", "tier", "turns"])
                     check("free amount", 'name="turns" min="100" max="2500"' in page.html, True)
 
 
@@ -604,7 +604,7 @@ def replay(binary, assets, start, steps, name, counts):
                     page = who.look("/explore")
                     check("one fixed offer", [[(f["name"], f["value"], f["type"]) for f in fields]
                           for action, fields in page.forms if action == post.path],
-                          [[(key, str(value), "hidden") for key, value in form.items()]])
+                          [[(key, value, "hidden") for key, value in priced(form).items()]])
                     # An old page can still ask for another amount.
                     form = form | dict(turns=2500)
                 with untouched(save, name):
@@ -812,7 +812,7 @@ class Browser:
         html = self.html = unescape(party.expect(self.send(path), 200).decode())
         page = scoped((200, html.encode()), self.name, self.rev)
         prefix = f"/c/{self.name}{HINT}{path}"
-        forms = [int(fields[2]["value"]) for action, fields in page.forms if action == prefix]
+        forms = [int(fields[3]["value"]) for action, fields in page.forms if action == prefix]
         found = [part.split("</h2>")[0].split("<h2>")[1] for part in html.split('<section class="panel guide feature">')[1:]]
         check("a button for each explanation", len(forms), len(found))
         return dict(zip(forms, found))

@@ -215,6 +215,12 @@ def deny(client, action, form, status, code):
         denied.add(code)
 
 
+def after_leaving(client, action, form, status, code):
+    """Losing the guild rate invalidates the page. Older forms still check the action."""
+    deny(client, action, form, 409, "STALE_FORM")
+    deny(client, action, [(k, v) for k, v in form if k != "terms"], status, code)
+
+
 def facts(client):
     view = look(client)
     found = dict(re.findall(r"<dt>([^<]+)</dt><dd>([^<]+)</dd>", view.html))
@@ -371,20 +377,56 @@ def destinations(app):
     state["last"] = 2
     state["guilds"].append(state["guilds"][0] | dict(id=2, name="Red Oak", tag="RO", leader=3))
     state["seats"][2][:2] = [2, 3]
-    with root(group(state)) as save, party.server(app, save) as live:
-        b = live.login(B, 2)
-        play(b, "gather", node=0, turns=150)
-        page = look(b, "/guild/projects")
-        gifts = [("turns", fields(b, page, "turns", amount=50_000)),
-                 ("materials", fields(b, page, "materials", item=1, amount=1))]
-        press(b, "/guild/members", "leave", "You left the guild", guild=1)
-        with guard(save):
-            for action, form in gifts:
-                deny(b, action, form, 400, "NOT_IN_GUILD")
-        press(b, "/guild", "join", "Joined the guild", guild=2)
-        with guard(save):
-            for action, form in gifts:
-                deny(b, action, form, 409, "STALE_FORM")
+    with root(group(state)) as save:
+        with party.server(app, save) as live:
+            b = live.login(B, 2)
+            play(b, "gather", node=0, turns=150)
+            page = look(b, "/guild/projects")
+            gifts = [("turns", fields(b, page, "turns", amount=50_000)),
+                     ("materials", fields(b, page, "materials", item=1, amount=1))]
+            press(b, "/guild/members", "leave", "You left the guild", guild=1)
+            with guard(save):
+                for action, form in gifts:
+                    after_leaving(b, action, form, 400, "NOT_IN_GUILD")
+            press(b, "/guild", "join", "Joined the guild", guild=2)
+            with guard(save):
+                for action, form in gifts:
+                    deny(b, action, form, 409, "STALE_FORM")
+            # Keep the ore, change the price twice in the new guild.
+            play(b, "travel", destination=0)
+            leader = live.login(C, 2)
+            with writes(save, HALL):
+                press(leader, "/guild/settings", "settings", "Settings saved", mode=0, tax=0, minimum=0, text="")
+            paid = open_prices(save, leader, b)
+        with guard(save), party.server(app, save, ("party",)) as live:
+            require(turns(live.login(B, b.rev)) == paid, "one charge after restart")
+
+
+def open_prices(save, leader, b):
+    """Changing only the guild file must not change a buyer's accepted price."""
+    def copper(page):
+        view = b.page(b.request(page))
+        form = next({c["name"]: c["value"] for c in controls} for path, controls in view.forms
+                    if path == b.base+"/play/craft" and any(c["name"] == "recipe" and c["value"] == "0" for c in controls))
+        require(list(form) == ["csrf", "player", "rev", "terms", "recipe", "quantity"], "priced batch")
+        return form
+
+    old = [copper(page) for page in ("/workshop", "/recipes/0")]
+    before = turns(b)
+    with writes(save, HALL):
+        press(leader, "/guild/settings", "settings", "Settings saved", mode=0, tax=20, minimum=0, text="")
+    with guard(save):
+        for order in old:
+            expect(b.request("/play/craft", order), 409, "STALE_FORM")
+        fresh = copper("/workshop")
+        require(fresh["terms"] != old[0]["terms"] and turns(b) == before, "new terms before payment")
+    with writes(save, BRIAR):
+        expect(b.request("/play/craft", fresh), 200)
+        b.rev += 1
+    with guard(save):
+        expect(b.request("/play/craft", fresh), 409, "STALE_FORM")
+        require(turns(b) == before-7, "one batch at the new price")
+    return before-7
 
 
 def money(app):
@@ -520,8 +562,8 @@ def replacements(app):
                 press(b, "/guild/members", "kick", "Alder was kicked", target=1)
                 press(b, "/guild/members", "kick", "Cedar was kicked", target=3)
                 with guard(save):
-                    deny(a, "reroll", saved, 403, "INSUFFICIENT_GUILD_ROLE")
-                    deny(c, "reroll", used, 400, "WEEKLY_LIMIT_REACHED")
+                    after_leaving(a, "reroll", saved, 403, "INSUFFICIENT_GUILD_ROLE")
+                    after_leaving(c, "reroll", used, 400, "WEEKLY_LIMIT_REACHED")
     # Fork the same group before the first draw, with the Sunday seed.
     state["seed"] = 11
     with root(funded | {HALL: encode_hall(state)}) as save:
@@ -573,7 +615,7 @@ def rerolls(app):
                 empty = fields(b, look(b, "/guild/contracts"), "reroll", contract=0)
                 press(a, "/guild/members", "kick", "Briar was kicked", target=2)
                 with guard(save):
-                    deny(b, "reroll", empty, 400, "INSUFFICIENT_TOKENS")
+                    after_leaving(b, "reroll", empty, 400, "INSUFFICIENT_TOKENS")
                 press(b, "/guild", "join", "Joined the guild", guild=1)
                 with writes(save, ALDER):
                     after = press(a, "/guild/contracts", "reroll", "Spent 20 tokens", contract=0)

@@ -112,7 +112,7 @@ def verify_equipment(response, plan):
     cards = [worn, *spares] if worn else spares
     check("equipment cards", re.findall(r'id="gear-(\d+)"', page), list(map(str, cards)))
     controls = re.findall(
-        r'action="/play/(equip|unequip)">\s*<input type="hidden" name="rev" value="(\d+)">'
+        r'action="/play/(equip|unequip)">\s*<input type="hidden" name="rev" value="(\d+)"><input type="hidden" name="terms" value="0-0-0">'
         r'<input type="hidden" name="(item|slot)" value="(\d+)">', page)
     expected = [("unequip", str(plan.rev), "slot", "110")] if worn else []
     expected.extend(("equip", str(plan.rev), "item", str(i)) for i in spares)

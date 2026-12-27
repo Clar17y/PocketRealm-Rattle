@@ -109,7 +109,7 @@ def verify_character(response, plan, *, paid=False):
     choices = NAMES if plan.balance else ()
     check("allocation forms", page.count(f'action="{PLAY}"'), len(choices))
     check("allocation controls", re.findall(
-        r'name="rev" value="(\d+)"><input type="hidden" name="attribute" value="(\d+)">\s*'
+        r'name="rev" value="(\d+)"><input type="hidden" name="terms" value="0-0-0"><input type="hidden" name="attribute" value="(\d+)">\s*'
         r'<label>Points to spend on (\w+)<select name="points" required>', page),
         [(str(plan.rev), str(i), name) for i, name in enumerate(choices)])
     check("spend options", re.findall(r'<option value="(\d+)">([^<]+)</option>', page),

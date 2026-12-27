@@ -232,7 +232,7 @@ class Story:
     def press(self, actor, verb, form=None):
         """Send one form and give the original the same order. Both must answer alike. Tells whether they accept."""
         path, fields = form
-        values = {key: int(value) for key, value in fields if key not in ("csrf", "player")}
+        values = {key: int(value) for key, value in fields if key not in ("csrf", "player", "terms")}
         what = {key: values[key] for key in ("run", "tier", "choice") if key in values}
         if verb == "target":
             what["choice"] = what["choice"] - 1 if what["choice"] else NOBODY

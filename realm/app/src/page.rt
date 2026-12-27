@@ -453,9 +453,8 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
     event_page::active(out, &marks, false);
     paths(out, g, v, space.blocked != 0, false);
     let _ = write!(out, r#"<div class="panel ledger" id="gather"><small>Gathering · {} turns available · <a href="/gathering">All gathering places</a></small>
-<p>Each action costs {} turns{}. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#,
-        amount(v.turns), g.guild.boon().price(30), if marks.any() { " unless a world event changes it" } else { "" });
-    tax_note(out, g, "Included in the cost of an action");
+<p>Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
+    event_page::gather_prices(out, &g.guild.boon());
     if zone == 1 {
         forest_spots(out, g, v, time, full, &marks)?;
     } else if let Some(w) = &g.world {
@@ -464,7 +463,7 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
             let resource = roster::resource(spot.resource).ok_or("INVALID_NODE")?;
             if resource.zone != zone { continue; }
             let remaining = harvest::available(spot.resource, spot.node, spot.at, time)?;
-            gathering_spot(out, g, v, spot.id, resource, remaining, full, &marks)?;
+            gathering_spot(out, g, v, spot.id, resource, remaining, full, &marks, time)?;
             found = true;
         }
         if !found {
@@ -488,7 +487,8 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
 pub fn forest_places(g: &Game) -> u32 { if g.origin.is_some() { 2 } else { 3 } }
 
 /// Why this character cannot gather a resource now, if that is so.
-pub fn withheld(g: &Game, v: &View, r: &roster::Resource, cost: u32, full: bool) -> Option<String> {
+pub fn withheld(g: &Game, v: &View, r: &roster::Resource, cost: u32, full: bool, time: u64) -> Option<String> {
+    if let Some(code) = production::work_lock(g, time) { return Some(reason(code, "/play/gather").to_string()); }
     let stock = cargo::carried(g, cargo_goods::item(r.item));
     if field::level(g.field.skills[r.skill as usize].xp) < r.level {
         Some(format!(r#"<a href="/skills">Requires {} level {}</a>"#, skill(r.skill).1, r.level))
@@ -508,7 +508,7 @@ pub fn withheld(g: &Game, v: &View, r: &roster::Resource, cost: u32, full: bool)
 fn forest_spots(out: &mut String, g: &Game, v: &View, time: u64, full: bool, marks: &Marks) -> Outcome<()> {
     for node in 0..forest_places(g) {
         gathering_spot(out, g, v, node, roster::resource(node).ok_or("INVALID_NODE")?,
-            field::available(&g.field, time, node)?, full, marks)?;
+            field::available(&g.field, time, node)?, full, marks, time)?;
     }
     if let Some(j) = &g.journey {
         if !j.nodes.is_empty() {
@@ -516,14 +516,14 @@ fn forest_spots(out: &mut String, g: &Game, v: &View, time: u64, full: bool, mar
         }
         for spot in j.nodes.iter().rev() {
             let remaining = field::available_one(spot.node, spot.at, time)?;
-            gathering_spot(out, g, v, spot.id, roster::resource(spot.kind).ok_or("INVALID_NODE")?, remaining, full, marks)?;
+            gathering_spot(out, g, v, spot.id, roster::resource(spot.kind).ok_or("INVALID_NODE")?, remaining, full, marks, time)?;
         }
     }
     Ok(())
 }
 
 fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Resource, remaining: u32, full: bool,
-    marks: &Marks) -> Outcome<()> {
+    marks: &Marks, time: u64) -> Outcome<()> {
     let t = roster::item(r.item).ok_or("INVALID_ITEM")?;
     let name = escape_html(t.name);
     let label = if id < 3 { name } else { format!("{} · Spot #{}", name, id) };
@@ -536,7 +536,7 @@ fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Reso
     let _ = write!(out, "<br>{} remaining{}</p></div>", remaining, hint);
     if remaining == 0 {
         out.push_str(if id < 3 { "<strong>Depleted</strong>" } else { "<strong>Expired</strong>" });
-    } else if let Some(why) = withheld(g, v, &r, cost, full) {
+    } else if let Some(why) = withheld(g, v, &r, cost, full, time) {
         out.push_str(&why);
     } else {
         let path = if r.zone == 1 { "/play/gather" } else { "/play/gather-world" };
@@ -549,10 +549,14 @@ fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Reso
     Ok(())
 }
 
-fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, time: u64, space: &Capacity) {
+fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, time: u64, space: &Capacity) -> Outcome<()> {
     let _ = write!(out, r#"<section><div class="scene workshop"><div><small>{}</small><h1>Workshop</h1></div></div>
 <div class="row tools"><a href="/">‹ {}</a><a href="/forge">Forge</a><a href="/recipes">All {} recipes</a><a href="/inventory">Inventory ›</a></div>"#, here(g), here(g), artisan::COUNT);
-    let locked = if g.version == u32::MAX {
+    production_page::batch_note(out, g);
+    let budget = production::budget(time, v, space);
+    let locked = if let Some(code) = production::work_lock(g, time) {
+        reason(code, "/play/craft")
+    } else if g.version == u32::MAX {
         "This save has reached its limit for changes."
     } else if g.hero.recovery > 0 {
         r#"<a href="/rest">Recover at camp</a> before crafting."#
@@ -587,17 +591,18 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
             let room = field::MAX_STOCK - shop.stock[recipe as usize];
             let limit = (stock / 2).min(room).min((v.turns / 5) as u32);
             let max = if locked.is_empty() && limit > 0 {
-                production_page::offer(g, production::budget(time, v, space), recipe, limit).unwrap_or(0)
+                production_page::offer(g, budget, recipe, limit).unwrap_or(0)
             } else { 0 };
             let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div class="detail">
 <h3>{}</h3><p><img alt="" src="/{}.webp">2 × {} · {} in pack"#, art, name, material, label, amount(carried as u64));
             if stored > 0 { let _ = write!(out, " · {} in stash", amount(stored as u64)); }
-            let _ = write!(out, "</p><p>{} turns · {} base XP each</p>", g.guild.boon().price(5), workshop::raw_xp(recipe));
+            let _ = write!(out, "</p><p>5 turns · {} base XP each{}</p>", workshop::raw_xp(recipe),
+                if g.guild.tax() == 0 { "" } else { " before tax" });
             if recipe == 2 { out.push_str("<p>Restores up to 50 HP</p>"); }
             if recipe == 3 { out.push_str("<p>Combat only</p>"); }
             out.push_str("</div>");
             if max > 0 {
-                production_page::craft_form(out, g, recipe, name, max, true);
+                production_page::craft_form(out, g, budget, recipe, name, max, true)?;
             } else {
                 let reason = if !locked.is_empty() { "" } else if room == 0 { " · Stack full" }
                     else if space.available == 0 && shop.stock[recipe as usize] == 0 { " · Needs a free slot" }
@@ -610,6 +615,7 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
         out.push_str("</section>");
     }
     out.push_str("</section>");
+    Ok(())
 }
 
 // Caches, chests and recipes share one-based gear codes.
@@ -3769,7 +3775,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/weapons" => weapons(&mut out, g, &space),
         "/catalog" => catalog(&mut out, g),
         _ if path == "/storage" || stash_letter(path).is_some() => storage(&mut out, g, &v, time, used, &space, pending, stash_letter(path)),
-        "/workshop" => workshop_page(&mut out, g, &v, &shop, time, &space),
+        "/workshop" => workshop_page(&mut out, g, &v, &shop, time, &space)?,
         _ if smithy::path(path) => forge_page::render(&mut out, g, &v, path, time)?,
         _ if crate::vex_page::path(path) => crate::vex_page::render(&mut out, g, path, space.available)?,
         _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time, &space)?,
@@ -4020,6 +4026,7 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "FULLY_RESTED" | "RESOURCE_FULL" => "The selected resources are already full.",
         "REVISION_LIMIT" => "This save has reached its limit for changes.",
         "INVALID_STATE" | "INVALID_SAVE" => "The saved game could not be read safely.",
+        "PLAYER_NOT_FOUND" => r#"Player not found. <a href="/characters">Choose a character</a>."#,
         "NOT_FOUND" => "This page or action could not be found.",
         "NOT_A_PAGE" => "This address belongs to a button, so there is nothing to open. Your last action still counts, and nothing was done a second time.",
         "SAVE_FAILURE" | "SAVE_CONFLICT" => "The result could not be confirmed. Reopen the saved game before trying again.",
