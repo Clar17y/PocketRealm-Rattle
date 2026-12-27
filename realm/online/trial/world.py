@@ -27,6 +27,7 @@ def ground():
                 {{"slot":2,"mobTemplateId":"c","role":"trash","status":"alive"}}]}}','2026-06-17 08:00');
         INSERT INTO item_templates(id,name,item_type,stackable)
         VALUES ('pelt','Wolf Pelt','resource',true),('helm','Helm','armor',false),('sword','Sword','weapon',false);
+        INSERT INTO items(id,template_id,owner_id,quantity,in_stash) VALUES ('stashed','pelt','{who}',11,true);
         INSERT INTO chest_drop_tables(id,mob_family_id,zone_id,chest_rarity,item_template_id,drop_chance,min_quantity,max_quantity)
         VALUES ('pelts','wolves',NULL,'uncommon','pelt',1,3,3),('helmets','bears','glade','common','helm',1,1,1);
         INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,is_advanced,mob_family_id,turn_cost,materials,xp_reward)
@@ -35,9 +36,9 @@ def ground():
     subprocess.run(["./bin/ground_trial"], check=True, timeout=70)
     assert sql(f"SELECT id,mobs->'mobs'->0->>'status' FROM encounter_sites WHERE player_id='{who}'") == [["den", "decayed"]]
     assert sql(f"SELECT recipe_id FROM player_recipes WHERE player_id='{who}'") == [["smith"]]
-    assert sql(f"SELECT template_id,count(*) FROM items WHERE owner_id='{who}' GROUP BY 1 ORDER BY 1") == [
+    assert sql(f"SELECT template_id,count(*) FROM items WHERE owner_id='{who}' AND NOT in_stash GROUP BY 1 ORDER BY 1") == [
         ["helm", "2"], ["pelt", "1"], ["sword", "1"]]
-    assert sql(f"SELECT quantity FROM items WHERE owner_id='{who}' AND template_id='pelt'") == [["6"]]
+    assert sql(f"SELECT quantity FROM items WHERE owner_id='{who}' AND template_id='pelt' ORDER BY in_stash") == [["6"], ["11"]]
     print("ground passed, five transactions including an existing stack in a full bag")
 
 
@@ -201,15 +202,18 @@ def parallel():
             first = pool.submit(trip, one, 1, 100)
             waits()
             assert holder.ask("SELECT pg_try_advisory_xact_lock(-21::bigint);") == ["t"]
-            other = pool.submit(one.ask, "POST", "/api/v1/exploration/start", B, {"zoneId": ZONE, "turns": 100})
+            other = pool.submit(one.ask, "POST", "/api/v1/exploration/start", B, {"zoneId": ZONE, "turns": 100},
+                                headers={"x-request-id": player(1001)})
             page = pool.submit(one.ask, "GET", "/api/v1/events", player(3))
             assert other.result(timeout=2)[0] == page.result(timeout=2)[0] == 200 and not first.done()
         finally:
             holder.close()
         first.result()
         assert turns(A) == turns(B) == 9900
+        # Let the clock run, but keep both spawn cooldowns active so expiry has a fixed set of rows.
         sql(f"""DELETE FROM rattle.cooldowns WHERE subject='events:scheduler';
-            UPDATE world_events SET status='active',started_at={NOW}-interval '1 hour',expires_at={NOW} WHERE id='ran'""")
+            INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ('events:boss',1781697660000);
+            UPDATE world_events SET status='active',started_at={NOW}-interval '5 minutes',expires_at={NOW} WHERE id='ran'""")
         holder = Session()
         try:
             holder.ask("BEGIN; SELECT pg_advisory_xact_lock(-21::bigint);")
@@ -226,10 +230,16 @@ def parallel():
         trip(one, 2, 100)
         assert sql("SELECT status FROM world_events WHERE id='ran'") == [["expired"]]
         assert sql("SELECT until_ms FROM rattle.cooldowns WHERE subject='events:scheduler'") == [["1781697660000"]]
-        # Expiry still runs when the minute has not elapsed.
-        sql("UPDATE world_events SET status='active' WHERE id='ran'")
+        # Expire two events while the minute gate is closed, leaving a future event untouched.
+        sql(f"""DELETE FROM chat_messages;
+            UPDATE world_events SET status='active' WHERE id='ran';
+            INSERT INTO world_events(id,type,zone_id,title,description,effect_type,effect_value,started_at,expires_at,status,created_by)
+            VALUES ('past','mob','lair','Second','Second','hp_down',0,{NOW}-interval '1 hour',{NOW},'active','system'),
+                   ('later','mob',NULL,'Later','Later','hp_up',0,{NOW},{NOW}+interval '1 minute','active','system')""")
         trip(one, 3, 100)
-        assert sql("SELECT status FROM world_events WHERE id='ran'") == [["expired"]]
+        events = sql("SELECT id,status FROM world_events ORDER BY id")
+        assert events == [["later", "active"], ["past", "expired"], ["ran", "expired"]], events
+        assert sql("SELECT count(*) FROM chat_messages") == [["4"]]
         # Pause the winner after discovering a boss. The same roll for another player must not wait or announce it.
         sql(f"""DELETE FROM world_events; DELETE FROM chat_messages;
             UPDATE accounts SET is_premium=false,premium_expires_at=NULL WHERE id=(SELECT account_id FROM players WHERE id='{B}')""")
