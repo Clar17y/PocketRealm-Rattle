@@ -30,6 +30,16 @@ CORE = {
 }
 
 
+BOOTSTRAP = [
+    "game-bootstrap status, 15 projections and 87 public tables match",
+    "premium-status-before status, 1 projections and 87 public tables match",
+    "premium-status-after status, 1 projections and 87 public tables match",
+    "Bootstrap filters by zone and returns the complete recorded event",
+    "Bootstrap clears a stale encounter site and writes nothing else",
+    "Bootstrap keeps equipped stash and overflow, 200 visible items and 9 wild zones in order",
+]
+
+
 def trial_log():
     cases = trial_cases()
     log = []
@@ -37,13 +47,15 @@ def trial_log():
         script = cmd.split()[0]
         log.append("BEGIN " + cmd)
         log.extend(RECOVERY.get(cmd, []))
-        if script in ("check.py", "people.py"):
+        if script in ("check.py", "people.py", "rounds.py"):
             for name in cases[script]:
                 if script == "check.py":
                     log.extend(CORE.get(name, []))
+                if script == "rounds.py":
+                    log.append("trial " + name)
                 log.append(f"ok {name} (1.0 s)")
-        elif script == "rounds.py":
-            log.extend("trial " + name for name in cases[script])
+        elif script == "bootstrap.py":
+            log.extend(BOOTSTRAP)
         elif script == "statements.py":
             log.extend(f"| {name} | 300 | 294 | 595 |" for name in cases[script])
         elif script == "awards_scale.py":
@@ -240,7 +252,7 @@ class Records(unittest.TestCase):
 
     def test_partial_trial_output(self):
         good = trial_log()
-        for line in ("ok lost (1.0 s)", "trial periodic", "| boss 40 | 300 | 294 | 595 |",
+        for line in ("ok lost (1.0 s)", "trial periodic", "ok bad_run (1.0 s)", "| boss 40 | 300 | 294 | 595 |",
                      "audit 1 kills 3 waves 22 requests 0 faults", "lost COMMIT probes 2", "PASS check.py ./online",
                      "public-summary 61.4 ms", "weekly job 123 1.2 s", "end 1 remaining 0 seconds 1.2",
                      "end 0 remaining 3 seconds 0.2", "delayed merge 200"):
@@ -248,6 +260,34 @@ class Records(unittest.TestCase):
                 record.trial_results(good.replace(line, "", 1))
         with self.assertRaisesRegex(ValueError, "storm audit"):
             record.trial_results(good.replace("22 requests 0 faults", "22 requests 1 faults", 1))
+        start, finish = "trial bad_run", "ok bad_run (1.0 s)"
+        for changed in (start, finish, start + "\n" + start, finish + "\n" + start, "trial bad_boss\n" + finish):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                record.trial_results(good.replace(start + "\n" + finish, changed))
+
+    def test_first_page(self):
+        text = "\n".join(BOOTSTRAP)
+        self.assertEqual(record.bootstrap_results(text), self.base["bootstrap"])
+        for line in BOOTSTRAP:
+            for change in ("", line + "\n" + line):
+                with self.subTest(line=line, change=change), self.assertRaises(ValueError):
+                    record.bootstrap_results(text.replace(line, change))
+        with self.assertRaisesRegex(ValueError, "first page"):
+            record.bootstrap_results(text.replace("87 public", "86 public", 1))
+
+    def test_browser_sample(self):
+        text = check.render(self.base, {})
+        self.assertIn("87 steps and 80 checks", text)
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            record.save(folder / "journey.json", [dict(number="01", name="page", ok=True)])
+            record.save(folder / "checks.json", [dict(what="note"), dict(what="price", ok=True)])
+            self.assertEqual(record.browser_checks(folder), ([("01", "page")], ["price"]))
+            for name in ("journey", "checks"):
+                record.save(folder / (name + ".json"), [dict(number="01", name="page", what="price", ok=False)])
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "failed website"):
+                    record.browser_checks(folder)
+                record.save(folder / (name + ".json"), [dict(number="01", name="page", what="price", ok=True)])
 
     def test_core_results_belong_to_each_case(self):
         good = trial_log()
@@ -316,12 +356,13 @@ class Records(unittest.TestCase):
         self.assertIn("unknown result after about 15 seconds", report)
         self.assertIn("ran 14 statements", report)
         self.assertIn("paying 3,000 winners\ntook 24 statements and 2.4 seconds", report)
-        for section, key, bad in (("backlog", "blocked_statements", 30), ("backlog", "blocked_statements", 0),
+        for section, key, bad in (("bootstrap", "zones", 8), ("bootstrap", "visible", 199), ("bootstrap", "projections", {}),
+                                  ("backlog", "blocked_statements", 30), ("backlog", "blocked_statements", 0),
                                   ("roulette", "statements", 40), ("roulette", "winners", 2999),
                                   ("delayed_merge", "seconds", 5), ("delayed_merge", "merged", 1)):
             with self.subTest(section=section, key=key, bad=bad), patch.dict(fake["trials"][section], {key: bad}):
                 entries["trials"]["checksum"] = record.checksum(fake["trials"])
-                with self.assertRaisesRegex(ValueError, "blocked merge|roulette|admission delay"):
+                with self.assertRaisesRegex(ValueError, "first page|blocked merge|roulette|admission delay"):
                     check.validate(entries, self.base, "test")
         entries["trials"]["checksum"] = record.checksum(fake["trials"])
         core = fake["trials"]["core"]

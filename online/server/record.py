@@ -1,5 +1,6 @@
 """Turn complete step outputs into public records. Never learn exceptions from a replay."""
 import ast
+import gzip
 import hashlib
 import json
 import math
@@ -218,6 +219,32 @@ def core_results(text):
                 receipt_ms=int(receipt), unknown_seconds=int(unknown), ready_ms=int(ready), deadlock_ms=int(observations["circle"][0]))
 
 
+def bootstrap_results(text):
+    matches = re.findall(r"^([\w-]+) status, (\d+) projections and (\d+) public tables match$", text, re.M)
+    visible, zones = one(r"^Bootstrap keeps equipped stash and overflow, (\d+) visible items and (\d+) wild zones in order$", text)
+    one(r"^Bootstrap filters by zone and returns the complete recorded event$", text)
+    one(r"^Bootstrap clears a stale encounter site and writes nothing else$", text)
+    if ([name for name, _, _ in matches] != ["game-bootstrap", "premium-status-before", "premium-status-after"]
+            or any(tables != "87" for _, _, tables in matches)):
+        raise ValueError("incomplete first page comparison")
+    return dict(projections={name: int(count) for name, count, _ in matches}, tables=87, visible=int(visible), zones=int(zones))
+
+
+def bootstrap_expected():
+    def archive(name):
+        with gzip.open(ARCHIVES / (name + ".json.gz")) as stream:
+            return json.load(stream)
+
+    projections = {}
+    for suite, names in (("player", ["game-bootstrap"]), ("admin", ["premium-status-before", "premium-status-after"])):
+        steps = archive(suite)["steps"]
+        for name in names:
+            step, = [s for s in steps if s["name"] == name]
+            projections[name] = len(step["responses"][0]["json"])
+    zones = sum(zone["zone_type"] == "wild" for zone in archive("world")["zones"].values())
+    return dict(projections=projections, tables=87, visible=200, zones=zones)
+
+
 def trial_results(text):
     runs = trials()
     markers = list(re.finditer(r"^(BEGIN|PASS) (.*)$", text, re.M))
@@ -234,12 +261,16 @@ def trial_results(text):
             if observed != RECOVERY[cmd]:
                 raise ValueError(f"missing or repeated recovery result in {cmd}")
             result["recovery"][cmd] = observed
-        if script in ("check.py", "people.py"):
+        if script in ("check.py", "people.py", "rounds.py"):
             cases[script] = CASE_OK.findall(part)
             if script == "check.py":
                 result["core"] = core_results(part)
-        elif script == "rounds.py":
-            cases[script] = re.findall(r"^trial (\w+)$", part, re.M)
+            elif script == "rounds.py":
+                events = re.findall(r"^(trial|ok) (\w+)(?: \([\d.]+ s\))?$", part, re.M)
+                if events != [(event, name) for name in cases[script] for event in ("trial", "ok")]:
+                    raise ValueError("incomplete rounds trial")
+        elif script == "bootstrap.py":
+            result["bootstrap"] = bootstrap_results(part)
         elif script == "statements.py":
             rows = re.findall(r"^\| (.+?) \| (\d+) \| (\d+) \| (\d+) \|$", part, re.M)
             cases[script] = [label for label, *_ in rows]
@@ -336,6 +367,38 @@ def scale_sample(paths):
     return world
 
 
+CHAPTERS = ("guild", "raid", "boss", "arena", "people", "casino", "admin", "season")
+
+
+def browser_checks(path):
+    views = read(path / "journey.json")
+    checks = [row for row in read(path / "checks.json") if "ok" in row]
+    if not views or not checks or any(row["ok"] is not True for row in views + checks):
+        raise ValueError(f"failed website check in {path.name}")
+    return [(v["number"], v["name"]) for v in views], [c["what"] for c in checks]
+
+
+def website_sample(folder):
+    """Count each browser step once across players. Keep no screen text or account data."""
+    chapters = {}
+    for chapter in CHAPTERS:
+        paths = {server: folder / "results" / server / "groups" / chapter for server in ("original", "rattle")}
+        left, right = map(browser_checks, paths.values())
+        if left != right:
+            raise ValueError(f"different browser steps or checks in {chapter}")
+        views, checks = left
+        logs = {server: {file: digest(p / file) for file in ("journey.json", "checks.json")} for server, p in paths.items()}
+        chapters[chapter] = dict(steps=len({n for n, _ in views}), checks=len(checks), logs=logs)
+    report = folder / "REPORT.md"
+    text = report.read_text(encoding="utf8")
+    binary = one(r"^\| ours, all eight chapters \| .*SHA-256 .([a-f0-9]{64})", text)
+    purchase = one(r"purchases/:playerId. is missing.*Ours answers (\d+), the original (\d+)", text)
+    unknown = one(r"doesn't exist: (\d+) for a player without the role, the original refuses with (\d+)", text)
+    return dict(chapters=chapters, program=binary, report=digest(report),
+                purchase=list(map(int, purchase)), unknown=list(map(int, unknown)),
+                close=int(one(r"closes a WebSocket with code (\d+), the original without a code", text)))
+
+
 def baseline():
     groups = expected()
     suites = catalogue(groups)
@@ -352,7 +415,11 @@ def baseline():
     if [len(run["expedition_busy_seconds"]) for run in sample] != [2, 0] or any(
             run["players"] != 40 or run["seed"] != 51 for run in sample):
         raise ValueError("expected the busy expedition sample and its repeat")
+    website = read(RESULTS / "website-sample.json")
+    if set(website["chapters"]) != set(CHAPTERS):
+        raise ValueError("missing website chapter")
     return {"scale": read(RESULTS / "scale-sample.json"), "sample": sample, "world": int(world), "season": int(season), "capacity": int(capacity),
+            "website": digest(RESULTS / "website-sample.json"), "bootstrap": bootstrap_expected(),
             "observations": digest(RESULTS / "observations.json"), "storm_history": list(map(list, prior)),
             "client": sources(), "suites": suites, "routes": len(read(ARCHIVES / "routes.json")["included"]),
             "differences": digest(HERE / "differences.json"), "fields": len(named.names(groups)), "changed": len(groups),
@@ -404,6 +471,8 @@ def main(command, *args):
         print(encode(capture(step, Path(log), before)))
     elif command == "scale-sample":
         save(RESULTS / "scale-sample.json", scale_sample(map(Path, args)))
+    elif command == "website-sample":
+        save(RESULTS / "website-sample.json", website_sample(Path(args[0])))
     elif command == "storm-sample":
         save(RESULTS / "storm-sample.json", [storm_sample(Path(path)) for path in args])
     elif command == "observations":
