@@ -3,6 +3,8 @@
 //! Equipped bonuses and wear. Hits are counted from the wearer's perspective.
 //! Source locations below are relative to apps/api/src/services.
 
+mod rules;
+
 use json::Json;
 use onlineworks::{Fault, Tx, Work};
 
@@ -85,6 +87,7 @@ pub fn degrade(tx: &mut Tx<'_>, player: &str, landed: u32, received: u32, multip
     }
     let weapon_deg = round2(f64::from(landed) * 0.03 * multiplier);
     let armor_deg = round2(f64::from(received) * 0.03 * multiplier);
+    if !weapon_deg.is_finite() || !armor_deg.is_finite() { return Err(Fault::BadRow); }
     if weapon_deg <= 0.0 && armor_deg <= 0.0 {
         return Ok(Vec::new());
     }
@@ -123,7 +126,7 @@ pub fn degrade(tx: &mut Tx<'_>, player: &str, landed: u32, received: u32, multip
         let was_broken = cur_dur <= 0.0;
         let now_broken = new_cur <= 0.0;
         let warning_threshold = f64::from(max_dur) * 0.10;
-        let crossed_warning = !now_broken && cur_dur > warning_threshold && new_cur <= warning_threshold;
+        let crossed_warning = rules::warning(now_broken, cur_dur > warning_threshold, new_cur <= warning_threshold);
         losses.push(Loss {
             item_id: id.clone(),
             item_name: name,

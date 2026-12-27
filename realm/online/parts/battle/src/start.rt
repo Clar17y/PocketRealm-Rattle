@@ -7,7 +7,9 @@ use settle::{by_skill, loss, xp};
 const COST: u32 = 50;
 
 impl Battle {
-    pub(super) fn start(&self, tx: &mut Tx<'_>, zone_id: &str, explicit: Option<&str>, skill: Option<&str>) -> Work<Done> {
+    pub(super) fn start(&self, tx: &mut Tx<'_>, zone_id: &str, explicit: Option<&str>, skill: Option<&str>,
+        dues: &mut Dues) -> Work<Done>
+    {
         let player = self.player.as_str();
         let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
         if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
@@ -81,6 +83,7 @@ impl Battle {
             pending = rewards.pending_session;
             grants = rewards.xp;
             progress_updates = rewards.quest_progress;
+            *dues = rewards.dues;
             if let Some(old) = previous { old.delete(tx)?; }
         } else if fight.outcome == 2 {
             (flee, town) = self.defeat(tx, prep.progression.attributes.evasion, opponent.level, hp.max, &mut live)?;
@@ -96,7 +99,8 @@ impl Battle {
             if grants.iter().any(|g| i64::from(g.new_level) > i64::from(g.character_level_before)) { keys.push("highestSkillLevel"); }
             if grants.iter().any(|g| g.character_leveled_up) { keys.push("highestCharacterLevel"); }
         }
-        self.achievements(tx, COST, &keys, if win { family.as_deref() } else { None }, &mut live)?;
+        let families: Vec<String> = family.filter(|_| win).into_iter().collect();
+        onlineprogress::achieve(tx, player, &[("totalTurnsSpent", COST)], Some(&keys), &families, &mut live)?;
         let rewards = object! { "xp": amount, "loot": loot, "siteCompletion": Json::Null,
             "durabilityLost": wear.iter().map(loss).collect::<Vec<_>>(), "skillXpGrants": grants.iter().map(xp).collect::<Vec<_>>() };
         let mut combat = object! {
@@ -111,7 +115,7 @@ impl Battle {
         put(&mut history, "source", "zone_combat");
         put(&mut history, "rewards", recorded);
         put(&mut history, "eventModifiers", events.badges);
-        let log = onlineprogress::log(tx, player, "combat", COST, &history)?;
+        let log = settle::log(tx, player, COST, history)?;
         put(&mut combat, "playerStartStamina", prep.resources.stamina.current);
         put(&mut combat, "playerStartMana", prep.resources.mana.current);
         put(&mut combat, "playerHpRemaining", fight.hp);
@@ -125,9 +129,6 @@ impl Battle {
         };
         if !active.is_empty() { put(&mut reply, "activeEvents", active); }
         if !progress_updates.is_empty() { put(&mut reply, "questProgress", progress_updates); }
-        let mut dues = onlinesettle::Dues::default();
-        if win { dues.kill(); }
-        onlinesettle::settle(tx, player, &dues, &mut live)?;
         let mut done = json(200, &reply);
         done.live = live;
         Ok(done)

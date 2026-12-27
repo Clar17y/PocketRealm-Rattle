@@ -1,0 +1,331 @@
+//! Chat history, NPC activity reactions and live Socket.IO chat actions.
+//! Mirrors `apps/api/src/services/chatService.ts`, `chatActivityService.ts` and `socket/chatHandlers.ts`.
+
+use crate::err_done;
+use json::{Json, object};
+use jwt::Claims;
+use onlinenews::{
+    HISTORY_LIMIT, MAX_MESSAGE_LENGTH, chat_rate_limit_ms, emit_room, emit_socket, fresh_uuid,
+    get_npc_activity_reaction, is_valid_channel_type, parse_scoped_channel, push_title_fields,
+    rate_limit_cutoff, sanitize_user_text, save_message, trimmed, utf16_len,
+};
+use onlineparts::json;
+use onlineturns::iso;
+use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+use std::collections::{BTreeMap, BTreeSet};
+
+const SELECT_PLAYER_ZONE: &str = "SELECT current_zone_id FROM players WHERE id = $1::text";
+const SELECT_PLAYER_GUILD: &str = "SELECT guild_id FROM guild_members WHERE player_id = $1::text";
+const SELECT_ACCOUNT_ROLE: &str = "SELECT role FROM accounts WHERE id = $1::text";
+const SELECT_ACTIVE_TITLE: &str = "SELECT active_title FROM players WHERE id = $1::text";
+const SELECT_ACTIVE_TITLES: &str =
+    "SELECT id, active_title FROM players WHERE id = ANY($1::text[]) AND active_title IS NOT NULL";
+
+const CHECK_CHAT_RATE_LIMIT: &str = "SELECT 1 FROM chat_messages \
+    WHERE player_id = $1::text AND channel_type = $2::text AND message_type = 'player' \
+      AND created_at > (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
+      + ($3::bigint % 86400000) * INTERVAL '1 ms') \
+    LIMIT 1";
+
+const HISTORY_ALL: &str = "SELECT m.id, m.channel_type, m.channel_id, m.player_id, m.username, \
+    m.message, m.message_type, (extract(epoch FROM m.created_at) * 1000)::bigint \
+    FROM chat_messages m \
+    WHERE m.channel_type = $1::text AND m.channel_id = $2::text \
+      AND (m.message_type <> 'activity' OR EXISTS ( \
+        SELECT 1 FROM chat_activities ca \
+        WHERE ca.chat_message_id = m.id \
+          AND ca.expires_at >= (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
+            + ($3::bigint % 86400000) * INTERVAL '1 ms') \
+      )) \
+    ORDER BY m.created_at DESC LIMIT $4::bigint";
+
+const HISTORY_NON_ACTIVITY: &str = "SELECT m.id, m.channel_type, m.channel_id, m.player_id, m.username, \
+    m.message, m.message_type, (extract(epoch FROM m.created_at) * 1000)::bigint \
+    FROM chat_messages m \
+    WHERE m.channel_type = $1::text AND m.channel_id = $2::text AND m.message_type <> 'activity' \
+    ORDER BY m.created_at DESC LIMIT $3::bigint";
+
+const HISTORY_ACTIVITY: &str = "SELECT m.id, m.channel_type, m.channel_id, m.player_id, m.username, \
+    m.message, m.message_type, (extract(epoch FROM m.created_at) * 1000)::bigint \
+    FROM chat_messages m \
+    WHERE m.channel_type = $1::text AND m.channel_id = $2::text AND m.message_type = 'activity' \
+      AND EXISTS ( \
+        SELECT 1 FROM chat_activities ca \
+        WHERE ca.chat_message_id = m.id \
+          AND ca.expires_at >= (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
+            + ($3::bigint % 86400000) * INTERVAL '1 ms') \
+      ) \
+    ORDER BY m.created_at DESC LIMIT $4::bigint";
+
+const HISTORY_BY_TYPE: &str = "SELECT m.id, m.channel_type, m.channel_id, m.player_id, m.username, \
+    m.message, m.message_type, (extract(epoch FROM m.created_at) * 1000)::bigint \
+    FROM chat_messages m \
+    WHERE m.channel_type = $1::text AND m.channel_id = $2::text AND m.message_type = $3::text \
+    ORDER BY m.created_at DESC LIMIT $4::bigint";
+
+fn can_access_channel(tx: &mut Tx<'_>, player_id: &str, channel_type: &str, channel_id: &str) -> Work<bool> {
+    match channel_type {
+        "world" => Ok(channel_id == "world"),
+        "casino" => Ok(channel_id == "casino"),
+        "zone" => {
+            let Some(zone_id) = parse_scoped_channel("zone", channel_id) else { return Ok(false); };
+            let rows = tx.ask(SELECT_PLAYER_ZONE, &[&player_id])?;
+            let current = rows.get(0).and_then(|r| r.get_text(0).ok().flatten());
+            Ok(current == Some(zone_id))
+        }
+        "guild" => {
+            let Some(guild_id) = parse_scoped_channel("guild", channel_id) else { return Ok(false); };
+            let rows = tx.ask(SELECT_PLAYER_GUILD, &[&player_id])?;
+            let current = rows.get(0).and_then(|r| r.get_text(0).ok().flatten());
+            Ok(current == Some(guild_id))
+        }
+        _ => Ok(false),
+    }
+}
+
+pub(crate) fn history(
+    tx: &mut Tx<'_>,
+    actor_id: &str,
+    channel_type: &str,
+    channel_id: &str,
+    message_type: Option<&str>,
+    req: &str,
+) -> Work<Done> {
+    if !can_access_channel(tx, actor_id, channel_type, channel_id)? {
+        return Ok(err_done(req, 403, "FORBIDDEN", "You cannot read that chat channel."));
+    }
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let rows = match message_type {
+        Some("non_activity") => tx.ask(HISTORY_NON_ACTIVITY, &[&channel_type, &channel_id, &HISTORY_LIMIT])?,
+        Some("activity") => tx.ask(HISTORY_ACTIVITY, &[&channel_type, &channel_id, &now, &HISTORY_LIMIT])?,
+        Some(kind) => tx.ask(HISTORY_BY_TYPE, &[&channel_type, &channel_id, &kind, &HISTORY_LIMIT])?,
+        None => tx.ask(HISTORY_ALL, &[&channel_type, &channel_id, &now, &HISTORY_LIMIT])?,
+    };
+    if rows.is_empty() {
+        return Ok(json(200, &object! { "messages": Json::List(Vec::new()) }));
+    }
+
+    let mut unique_ids = BTreeSet::new();
+    for i in 0..rows.len() {
+        let row = rows.get(i).ok_or(Fault::BadRow)?;
+        if let Some(pid) = row.get_text(3).map_err(|_| Fault::BadRow)? {
+            unique_ids.insert(pid.to_string());
+        }
+    }
+    let player_ids: Vec<String> = unique_ids.into_iter().collect();
+    let title_rows = tx.ask(SELECT_ACTIVE_TITLES, &[&player_ids])?;
+    let mut titles: BTreeMap<String, String> = BTreeMap::new();
+    for i in 0..title_rows.len() {
+        let row = title_rows.get(i).ok_or(Fault::BadRow)?;
+        let pid = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        if let Some(title) = row.get_text(1).map_err(|_| Fault::BadRow)? {
+            titles.insert(pid.to_string(), title.to_string());
+        }
+    }
+
+    let mut messages = Vec::with_capacity(rows.len());
+    for i in (0..rows.len()).rev() {
+        let row = rows.get(i).ok_or(Fault::BadRow)?;
+        let id = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let ctype = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let cid = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let pid = row.get_text(3).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let username = row.get_text(4).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let message = row.get_text(5).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let mtype = row.get_text(6).map_err(|_| Fault::BadRow)?.unwrap_or("player");
+        let created_ms = row.get_i64(7).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let created = u64::try_from(created_ms).map_err(|_| Fault::BadRow)?;
+
+        let mut fields = Vec::with_capacity(11);
+        fields.push(("id".to_string(), Json::from(id)));
+        fields.push(("channelType".to_string(), Json::from(ctype)));
+        fields.push(("channelId".to_string(), Json::from(cid)));
+        fields.push(("playerId".to_string(), Json::from(pid)));
+        fields.push(("username".to_string(), Json::from(username)));
+        push_title_fields(&mut fields, titles.get(pid).map(String::as_str));
+        fields.push(("message".to_string(), Json::from(message)));
+        fields.push(("messageType".to_string(), Json::from(mtype)));
+        fields.push(("createdAt".to_string(), Json::from(iso(created))));
+        messages.push(Json::Object(fields));
+    }
+    Ok(json(200, &object! { "messages": Json::List(messages) }))
+}
+
+pub(crate) fn npc_reaction(tx: &mut Tx<'_>, actor_id: &str, npc_key: &str) -> Work<Done> {
+    let reaction = match get_npc_activity_reaction(tx, actor_id, npc_key)? {
+        Some(item) => object! {
+            "activityId": item.activity_id,
+            "eventType": item.event_type,
+            "line": item.line
+        },
+        None => Json::Null,
+    };
+    Ok(json(200, &object! { "reaction": reaction }))
+}
+
+enum ChatOp {
+    Send,
+    Pin,
+    Unpin,
+}
+
+struct LiveChatAct {
+    socket: String,
+    actor: Claims,
+    op: ChatOp,
+    value: Json,
+    seed: u32,
+}
+
+pub(crate) fn live_action(
+    socket: String,
+    actor: Claims,
+    event: String,
+    value: Json,
+    seed: u32,
+) -> Option<Box<dyn Act + Send>> {
+    let op = match event.as_str() {
+        "chat:send" => ChatOp::Send,
+        "chat:pin" => ChatOp::Pin,
+        "chat:unpin" => ChatOp::Unpin,
+        _ => return None,
+    };
+    Some(Box::new(LiveChatAct { socket, actor, op, value, seed }))
+}
+
+fn text_field<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
+    match value.get(key) {
+        Some(Json::Text(s)) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+fn is_confirmed_admin(tx: &mut Tx<'_>, account_id: &str) -> Work<bool> {
+    let rows = tx.ask(SELECT_ACCOUNT_ROLE, &[&account_id])?;
+    Ok(rows.get(0).and_then(|r| r.get_text(0).ok().flatten()) == Some("admin"))
+}
+
+fn reply(live: Vec<onlineworks::Live>) -> Done {
+    Done { status: 204, body: String::new(), headers: Vec::new(), live, save_refusal: false }
+}
+
+impl Act for LiveChatAct {
+    fn players(&self) -> &[String] {
+        std::slice::from_ref(&self.actor.player)
+    }
+
+    fn mode(&self) -> Mode {
+        // Mode::Write retains a receipt so Done.live is preserved and delivered after COMMIT.
+        Mode::Write
+    }
+
+    fn seed(&self) -> u32 {
+        self.seed
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let mut live = Vec::new();
+        match self.op {
+            ChatOp::Send => {
+                let (Some(channel_type), Some(channel_id), Some(raw_message)) = (
+                    text_field(&self.value, "channelType"),
+                    text_field(&self.value, "channelId"),
+                    text_field(&self.value, "message"),
+                ) else {
+                    return Ok(reply(live));
+                };
+                if !is_valid_channel_type(channel_type) {
+                    return Ok(reply(live));
+                }
+                if !can_access_channel(tx, &self.actor.player, channel_type, channel_id)? {
+                    emit_socket(&mut live, &self.socket, "chat:error", &object! {
+                        "code": "NOT_IN_CHANNEL",
+                        "message": "You are not in that channel."
+                    });
+                    return Ok(reply(live));
+                }
+                let cleaned = sanitize_user_text(trimmed(raw_message));
+                if cleaned.is_empty() || utf16_len(&cleaned) > MAX_MESSAGE_LENGTH {
+                    return Ok(reply(live));
+                }
+                let cutoff = i64::try_from(rate_limit_cutoff(tx.now, chat_rate_limit_ms(channel_type)))
+                    .map_err(|_| Fault::BadRow)?;
+                let recent = tx.ask(CHECK_CHAT_RATE_LIMIT, &[&self.actor.player, &channel_type, &cutoff])?;
+                if !recent.is_empty() {
+                    emit_socket(&mut live, &self.socket, "chat:error", &object! {
+                        "code": "RATE_LIMITED",
+                        "message": "Sending too fast, slow down."
+                    });
+                    return Ok(reply(live));
+                }
+
+                let saved = save_message(
+                    tx,
+                    channel_type,
+                    channel_id,
+                    &self.actor.player,
+                    &self.actor.username,
+                    &cleaned,
+                    "player",
+                )?;
+                let title_rows = tx.ask(SELECT_ACTIVE_TITLE, &[&self.actor.player])?;
+                let active_title = title_rows.get(0).and_then(|r| r.get_text(0).ok().flatten());
+
+                let mut fields = Vec::with_capacity(11);
+                fields.push(("id".to_string(), Json::from(saved.id.as_str())));
+                fields.push(("channelType".to_string(), Json::from(channel_type)));
+                fields.push(("channelId".to_string(), Json::from(channel_id)));
+                fields.push(("playerId".to_string(), Json::from(self.actor.player.as_str())));
+                fields.push(("username".to_string(), Json::from(self.actor.username.as_str())));
+                push_title_fields(&mut fields, active_title);
+                fields.push(("message".to_string(), Json::from(cleaned.as_str())));
+                fields.push(("createdAt".to_string(), Json::from(iso(tx.now))));
+                fields.push(("role".to_string(), Json::from(self.actor.role.as_str())));
+                let room = format!("chat:{channel_id}");
+                emit_room(&mut live, &room, "chat:message", &Json::Object(fields));
+            }
+            ChatOp::Pin => {
+                if !is_confirmed_admin(tx, &self.actor.account)? {
+                    emit_socket(&mut live, &self.socket, "chat:error", &object! {
+                        "code": "FORBIDDEN",
+                        "message": "Only admins can pin messages."
+                    });
+                    return Ok(reply(live));
+                }
+                let (Some(channel_id), Some(message)) =
+                    (text_field(&self.value, "channelId"), text_field(&self.value, "message"))
+                else {
+                    return Ok(reply(live));
+                };
+                let id = fresh_uuid()?;
+                let room = format!("chat:{channel_id}");
+                emit_room(&mut live, &room, "chat:pinned", &object! {
+                    "id": id,
+                    "message": message,
+                    "pinnedBy": self.actor.username.as_str(),
+                    "channelId": channel_id
+                });
+            }
+            ChatOp::Unpin => {
+                if !is_confirmed_admin(tx, &self.actor.account)? {
+                    emit_socket(&mut live, &self.socket, "chat:error", &object! {
+                        "code": "FORBIDDEN",
+                        "message": "Only admins can unpin messages."
+                    });
+                    return Ok(reply(live));
+                }
+                let Some(channel_id) = text_field(&self.value, "channelId") else {
+                    return Ok(reply(live));
+                };
+                let room = format!("chat:{channel_id}");
+                emit_room(&mut live, &room, "chat:pinned", &object! {
+                    "id": Json::Null,
+                    "message": Json::Null,
+                    "pinnedBy": self.actor.username.as_str(),
+                    "channelId": channel_id
+                });
+            }
+        }
+        Ok(reply(live))
+    }
+}

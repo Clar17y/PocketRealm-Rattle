@@ -1,0 +1,413 @@
+"""Concurrency, recovery and parity trials for the people part (friends, blocks, mail, chat).
+
+    people.py SERVER [NAME...]
+"""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import sys
+import time
+import uuid
+
+from check import Proxy, Server, player, receipts, server, sql, token
+
+
+def setup_active_players() -> None:
+    sql(
+        "UPDATE accounts SET active_player_id = p.id "
+        "FROM players p WHERE p.account_id = accounts.id;"
+    )
+
+
+def auth_headers(i: int, role: str = "player") -> dict[str, str]:
+    pid = player(i)
+    tok = token(pid, accountId=f"account-{i}", username=f"Trial{i}", role=role)
+    return {"authorization": "Bearer " + tok}
+
+
+def call(s: Server, method: str, path: str, i: int, body=None, role: str = "player"):
+    return s.ask(method, path, None, body, headers=auth_headers(i, role))
+
+
+def reset_social(indices: list[int]) -> None:
+    accs = ",".join(f"'account-{i}'" for i in indices)
+    pids = ",".join(f"'{player(i)}'" for i in indices)
+    sql(
+        f"DELETE FROM friend_mails WHERE sender_id IN ({accs}) OR recipient_id IN ({accs});"
+        f"DELETE FROM friendships WHERE sender_id IN ({accs}) OR receiver_id IN ({accs});"
+        f"DELETE FROM player_blocks WHERE blocker_id IN ({accs}) OR blocked_id IN ({accs});"
+        f"UPDATE players SET gold = 1000 WHERE id IN ({pids});"
+    )
+
+
+def mutual_requests(program: str) -> None:
+    """Two players request each other simultaneously: exactly one pending row, never two."""
+    setup_active_players()
+    a, b = 101, 102
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(4) as pool:
+        for _ in range(20):
+            reset_social([a, b])
+            f1 = pool.submit(call, s, "POST", "/api/v1/friends/request", a, {"targetId": player(b)})
+            f2 = pool.submit(call, s, "POST", "/api/v1/friends/request", b, {"targetId": player(a)})
+            r1, r2 = f1.result(), f2.result()
+            statuses = sorted([r1[0], r2[0]])
+            assert statuses == [200, 400], (r1, r2)
+            failed = r1 if r1[0] == 400 else r2
+            assert failed[1]["error"]["code"] == "ALREADY_PENDING", failed
+            count = int(
+                sql(
+                    "SELECT count(*) FROM friendships "
+                    "WHERE (sender_id = 'account-101' AND receiver_id = 'account-102') "
+                    "   OR (sender_id = 'account-102' AND receiver_id = 'account-101');"
+                )[0][0]
+            )
+            assert count == 1, f"expected 1 friendship row, got {count}"
+
+
+def mail_vs_block(program: str) -> None:
+    """One player mails while the other blocks at the same moment: never lost gold or mail after block."""
+    setup_active_players()
+    a, b = 103, 104
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(4) as pool:
+        mail_won = 0
+        block_won = 0
+        for _ in range(20):
+            reset_social([a, b])
+            sql(
+                f"UPDATE players SET gold = 100 WHERE id = '{player(a)}';"
+                f"INSERT INTO friendships (id, sender_id, receiver_id, status, created_at, accepted_at) "
+                f"VALUES ('{uuid.uuid4()}', 'account-{a}', 'account-{b}', 'accepted', now(), now());"
+            )
+            f_mail = pool.submit(
+                call, s, "POST", "/api/v1/friends/mail", a,
+                {"recipientId": player(b), "subject": "Race", "body": "Hello before block"},
+            )
+            f_block = pool.submit(call, s, "POST", "/api/v1/friends/block", b, {"targetId": player(a)})
+            r_mail, r_block = f_mail.result(), f_block.result()
+            assert r_block[0] == 200 and r_block[1] == {"success": True}, r_block
+
+            gold = int(sql(f"SELECT gold FROM players WHERE id = '{player(a)}';")[0][0])
+            mails = int(sql(f"SELECT count(*) FROM friend_mails WHERE sender_id = 'account-{a}';")[0][0])
+            friends = int(
+                sql(
+                    f"SELECT count(*) FROM friendships "
+                    f"WHERE (sender_id = 'account-{a}' AND receiver_id = 'account-{b}') "
+                    f"   OR (sender_id = 'account-{b}' AND receiver_id = 'account-{a}');"
+                )[0][0]
+            )
+            blocks = int(
+                sql(
+                    f"SELECT count(*) FROM player_blocks "
+                    f"WHERE blocker_id = 'account-{b}' AND blocked_id = 'account-{a}';"
+                )[0][0]
+            )
+            assert friends == 0 and blocks == 1, (friends, blocks)
+            if r_mail[0] == 200:
+                mail_won += 1
+                assert gold == 75 and mails == 1, (gold, mails, r_mail)
+            else:
+                block_won += 1
+                assert r_mail[0] == 400 and r_mail[1]["error"]["code"] in ("NOT_FRIENDS", "BLOCKED"), r_mail
+                assert gold == 100 and mails == 0, (gold, mails, r_mail)
+        print(f"  mail_vs_block: mail_first={mail_won}, block_first={block_won}")
+
+
+def double_unfriend(program: str) -> None:
+    """Both friends delete the same friendship simultaneously: one 200, one 404, zero rows left."""
+    setup_active_players()
+    a, b = 105, 106
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(4) as pool:
+        for _ in range(20):
+            reset_social([a, b])
+            fid = str(uuid.uuid4())
+            sql(
+                f"INSERT INTO friendships (id, sender_id, receiver_id, status, created_at, accepted_at) "
+                f"VALUES ('{fid}', 'account-{a}', 'account-{b}', 'accepted', now(), now());"
+            )
+            f1 = pool.submit(call, s, "DELETE", f"/api/v1/friends/{fid}", a)
+            f2 = pool.submit(call, s, "DELETE", f"/api/v1/friends/{fid}", b)
+            r1, r2 = f1.result(), f2.result()
+            statuses = sorted([r1[0], r2[0]])
+            assert statuses == [200, 404], (r1, r2)
+            left = int(sql(f"SELECT count(*) FROM friendships WHERE id = '{fid}';")[0][0])
+            assert left == 0, left
+
+
+def double_mail_delete(program: str) -> None:
+    """One-sided deletion hides mail from one side only; simultaneous deletion hard-deletes cleanly."""
+    setup_active_players()
+    a, b = 107, 108
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(4) as pool:
+        reset_social([a, b])
+        sql(
+            f"INSERT INTO friendships (id, sender_id, receiver_id, status, created_at, accepted_at) "
+            f"VALUES ('{uuid.uuid4()}', 'account-{a}', 'account-{b}', 'accepted', now(), now());"
+        )
+        st, sent_body, _ = call(
+            s, "POST", "/api/v1/friends/mail", a,
+            {"recipientId": player(b), "subject": "One-sided", "body": "Keep on inbox"},
+        )
+        assert st == 200, sent_body
+        mid = sent_body["mail"]["id"]
+
+        # Sender deletes: hidden from sender, still unread in recipient inbox
+        assert call(s, "DELETE", f"/api/v1/friends/mail/{mid}", a)[0] == 200
+        assert call(s, "GET", "/api/v1/friends/mail/sent?page=1", a)[1]["total"] == 0
+        assert call(s, "GET", "/api/v1/friends/mail/unread-count", b)[1]["count"] == 1
+        st, read_body, _ = call(s, "GET", f"/api/v1/friends/mail/{mid}", b)
+        assert st == 200 and read_body["mail"]["isRead"] is True
+        assert call(s, "GET", "/api/v1/friends/mail/unread-count", b)[1]["count"] == 0
+        assert call(s, "DELETE", f"/api/v1/friends/mail/{mid}", b)[0] == 200
+        assert int(sql(f"SELECT count(*) FROM friend_mails WHERE id = '{mid}';")[0][0]) == 0
+
+        # Simultaneous delete by sender and recipient
+        for _ in range(20):
+            mid = str(uuid.uuid4())
+            sql(
+                f"INSERT INTO friend_mails (id, sender_id, recipient_id, subject, body, gold_cost) "
+                f"VALUES ('{mid}', 'account-{a}', 'account-{b}', 'Both', 'Delete at once', 25);"
+            )
+            f1 = pool.submit(call, s, "DELETE", f"/api/v1/friends/mail/{mid}", a)
+            f2 = pool.submit(call, s, "DELETE", f"/api/v1/friends/mail/{mid}", b)
+            r1, r2 = f1.result(), f2.result()
+            assert r1[0] == 200 and r2[0] == 200, (r1, r2)
+            assert int(sql(f"SELECT count(*) FROM friend_mails WHERE id = '{mid}';")[0][0]) == 0
+
+
+def last_postage(program: str) -> None:
+    """Two simultaneous sends with 25 gold: one succeeds, one fails INSUFFICIENT_GOLD, gold stays 0."""
+    setup_active_players()
+    a, b = 109, 110
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(4) as pool:
+        for _ in range(15):
+            reset_social([a, b])
+            sql(
+                f"UPDATE players SET gold = 25 WHERE id = '{player(a)}';"
+                f"INSERT INTO friendships (id, sender_id, receiver_id, status, created_at, accepted_at) "
+                f"VALUES ('{uuid.uuid4()}', 'account-{a}', 'account-{b}', 'accepted', now(), now());"
+            )
+            f1 = pool.submit(
+                call, s, "POST", "/api/v1/friends/mail", a,
+                {"recipientId": player(b), "subject": "One", "body": "First"},
+            )
+            f2 = pool.submit(
+                call, s, "POST", "/api/v1/friends/mail", a,
+                {"recipientId": player(b), "subject": "Two", "body": "Second"},
+            )
+            r1, r2 = f1.result(), f2.result()
+            assert sorted([r1[0], r2[0]]) == [200, 400], (r1, r2)
+            failed = r1 if r1[0] == 400 else r2
+            assert failed[1]["error"]["code"] == "INSUFFICIENT_GOLD", failed
+            gold = int(sql(f"SELECT gold FROM players WHERE id = '{player(a)}';")[0][0])
+            mails = int(sql(f"SELECT count(*) FROM friend_mails WHERE sender_id = 'account-{a}';")[0][0])
+            assert gold == 0 and mails == 1, (gold, mails)
+
+
+def lost_commit(program: str) -> None:
+    """Connection cut at COMMIT for mail and friend request: never lost or doubled."""
+    setup_active_players()
+    a, b = 111, 112
+    proxy = Proxy()
+    with server(program, proxy.url, WORKERS=2) as s:
+        # Warm up both accounts so entry's background last_active_at touch is throttled for 60s.
+        assert call(s, "GET", "/api/v1/friends/mail/unread-count", a)[0] == 200
+        assert call(s, "GET", "/api/v1/friends/mail/unread-count", b)[0] == 200
+        time.sleep(0.2)
+        for plan in ("before", "after", "late"):
+            reset_social([a, b])
+            before = receipts()
+            proxy.plan = plan
+            st, body, _ = call(s, "POST", "/api/v1/friends/request", a, {"targetId": player(b)})
+            assert proxy.plan is None, f"proxy did not cut on {plan}"
+            assert st == 200 and body.get("friendshipId"), (plan, st, body)
+            rows = int(sql(f"SELECT count(*) FROM friendships WHERE sender_id = 'account-{a}';")[0][0])
+            assert rows == 1 and receipts() == before + 1, (plan, rows, receipts() - before)
+
+            fid = body["friendshipId"]
+            assert call(s, "POST", f"/api/v1/friends/requests/{fid}/accept", b)[0] == 200
+            sql(f"UPDATE players SET gold = 100 WHERE id = '{player(a)}';")
+            before_mail = receipts()
+            proxy.plan = plan
+            st, body, _ = call(
+                s, "POST", "/api/v1/friends/mail", a,
+                {"recipientId": player(b), "subject": f"Cut {plan}", "body": "Exactly once"},
+            )
+            assert proxy.plan is None, f"proxy did not cut mail on {plan}"
+            assert st == 200 and body["mail"]["goldCost"] == 25, (plan, st, body)
+            gold = int(sql(f"SELECT gold FROM players WHERE id = '{player(a)}';")[0][0])
+            mails = int(sql(f"SELECT count(*) FROM friend_mails WHERE sender_id = 'account-{a}';")[0][0])
+            assert gold == 75 and mails == 1 and receipts() == before_mail + 1, (plan, gold, mails)
+
+
+def chat_history_and_npc_reactions(program: str) -> None:
+    """Chat history auth/filtering/titles and NPC activity reactions including expiry and races."""
+    setup_active_players()
+    a, b = 113, 114
+    zone_a = str(uuid.uuid4())
+    zone_other = str(uuid.uuid4())
+    guild_a = str(uuid.uuid4())
+    m_player = str(uuid.uuid4())
+    m_act_live = str(uuid.uuid4())
+    m_act_exp = str(uuid.uuid4())
+    act_ach = str(uuid.uuid4())
+    act_exp = str(uuid.uuid4())
+    act_loot = str(uuid.uuid4())
+
+    sql(
+        f"DELETE FROM player_npc_activity_reactions WHERE player_id IN ('{player(a)}','{player(b)}');"
+        f"DELETE FROM chat_activities WHERE id IN ('{act_ach}','{act_exp}','{act_loot}');"
+        f"DELETE FROM chat_messages WHERE channel_id IN ('world','zone:{zone_a}','guild:{guild_a}');"
+        f"DELETE FROM guild_members WHERE player_id = '{player(a)}';"
+        f"DELETE FROM guilds WHERE id = '{guild_a}';"
+        f"INSERT INTO zones (id, name, zone_type, difficulty, travel_cost, turns_to_explore) "
+        f"VALUES ('{zone_a}', 'Trial Zone', 'wild', 1, 100, 1000) ON CONFLICT (id) DO NOTHING;"
+        f"UPDATE players SET current_zone_id = '{zone_a}', active_title = 'support_pocketrealm_title' WHERE id = '{player(a)}';"
+        f"UPDATE players SET current_zone_id = '{zone_a}', active_title = NULL WHERE id = '{player(b)}';"
+        f"INSERT INTO guilds (id, name, tag, leader_id) VALUES ('{guild_a}', 'TrialGuild', 'TRL', '{player(a)}');"
+        f"INSERT INTO guild_members (guild_id, player_id, role) VALUES ('{guild_a}', '{player(a)}', 'leader');"
+        "INSERT INTO chat_messages (id, channel_type, channel_id, player_id, username, message, message_type, created_at) VALUES "
+        f"('{m_player}', 'world', 'world', '{player(a)}', 'Trial{a}', 'Hello world', 'player', "
+        "now() AT TIME ZONE 'UTC' - INTERVAL '10 seconds'),"
+        f"('{m_act_live}', 'world', 'world', '00000000-0000-0000-0000-000000000000', 'System', "
+        "'Live activity', 'activity', now() AT TIME ZONE 'UTC' - INTERVAL '5 seconds'),"
+        f"('{m_act_exp}', 'world', 'world', '00000000-0000-0000-0000-000000000000', 'System', "
+        "'Expired activity', 'activity', now() AT TIME ZONE 'UTC' - INTERVAL '2 seconds');"
+        "INSERT INTO chat_activities (id, chat_message_id, event_type, scope, zone_id, actor_player_id, "
+        "actor_username, subject_name, subject_rarity, message, metadata, expires_at, created_at) VALUES "
+        f"('{act_ach}', '{m_act_live}', 'achievement', 'zone', '{zone_a}', '{player(a)}', 'Trial{a}', "
+        f"'Dedicated', NULL, 'Trial{a} earned the achievement Dedicated.', '{{}}'::jsonb, "
+        "now() AT TIME ZONE 'UTC' + INTERVAL '1 hour', now() AT TIME ZONE 'UTC' - INTERVAL '5 seconds'),"
+        f"('{act_exp}', '{m_act_exp}', 'achievement', 'zone', '{zone_a}', '{player(a)}', 'Trial{a}', "
+        "'Old', NULL, 'Old', '{}'::jsonb, "
+        "now() AT TIME ZONE 'UTC' - INTERVAL '1 minute', now() AT TIME ZONE 'UTC' - INTERVAL '2 hours'),"
+        f"('{act_loot}', NULL, 'rare_loot', 'zone', '{zone_a}', '{player(a)}', 'Trial{a}', "
+        f"'Iron Sword', 'epic', 'Trial{a} found an Epic Iron Sword.', '{{}}'::jsonb, "
+        "now() AT TIME ZONE 'UTC' + INTERVAL '1 hour', now() AT TIME ZONE 'UTC' - INTERVAL '1 second');"
+    )
+
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(4) as pool:
+        # World history includes live activity + player message with title, excludes expired activity
+        st, body, _ = call(s, "GET", "/api/v1/chat/history?channelType=world&channelId=world", a)
+        assert st == 200, body
+        ids = [m["id"] for m in body["messages"]]
+        assert m_player in ids and m_act_live in ids and m_act_exp not in ids, body
+        pmsg = [m for m in body["messages"] if m["id"] == m_player][0]
+        assert pmsg["title"] == "Champion" and pmsg["titleTier"] == 5 and pmsg["titleStyle"] == "rainbow", pmsg
+
+        # Filter non_activity excludes activity
+        st, body, _ = call(s, "GET", "/api/v1/chat/history?channelType=world&channelId=world&messageType=non_activity", a)
+        assert st == 200 and all(m["messageType"] != "activity" for m in body["messages"]), body
+
+        # Scoped channel auth
+        assert call(s, "GET", f"/api/v1/chat/history?channelType=zone&channelId=zone:{zone_a}", a)[0] == 200
+        assert call(s, "GET", f"/api/v1/chat/history?channelType=zone&channelId=zone:{zone_other}", a)[0] == 403
+        assert call(s, "GET", f"/api/v1/chat/history?channelType=guild&channelId=guild:{guild_a}", a)[0] == 200
+        assert call(s, "GET", f"/api/v1/chat/history?channelType=guild&channelId=guild:{guild_a}", b)[0] == 403
+
+        # preferOwn on millbrook-general-store: bystander b gets null, owner a gets line
+        st_b, body_b, _ = call(s, "GET", "/api/v1/chat/activity/npc-reaction?npcKey=millbrook-general-store", b)
+        assert st_b == 200 and body_b == {"reaction": None}, body_b
+        st_a, body_a, _ = call(s, "GET", "/api/v1/chat/activity/npc-reaction?npcKey=millbrook-general-store", a)
+        assert st_a == 200 and body_a["reaction"]["activityId"] == act_loot, body_a
+        assert "Epic Iron Sword" in body_a["reaction"]["line"], body_a
+
+        # Concurrent NPC reaction by b on millbrook-quest-board: exactly one gets it, one gets null
+        f1 = pool.submit(call, s, "GET", "/api/v1/chat/activity/npc-reaction?npcKey=millbrook-quest-board", b)
+        f2 = pool.submit(call, s, "GET", "/api/v1/chat/activity/npc-reaction?npcKey=millbrook-quest-board", b)
+        r1, r2 = f1.result(), f2.result()
+        got = [r[1]["reaction"] for r in (r1, r2) if r[0] == 200 and r[1]["reaction"] is not None]
+        nulls = [r[1]["reaction"] for r in (r1, r2) if r[0] == 200 and r[1]["reaction"] is None]
+        assert len(got) == 1 and len(nulls) == 1, (r1, r2)
+        assert got[0]["activityId"] == act_ach and got[0]["eventType"] == "achievement", got[0]
+        rows = int(
+            sql(
+                f"SELECT count(*) FROM player_npc_activity_reactions "
+                f"WHERE player_id = '{player(b)}' AND npc_key = 'millbrook-quest-board' AND activity_id = '{act_ach}';"
+            )[0][0]
+        )
+        assert rows == 1, rows
+
+
+def arena(program: str) -> None:
+    """Two challenges to one defender. Preserve both results, debits, privacy and cooldowns."""
+    a, b, c = 115, 116, 117
+    town = str(uuid.uuid4())
+    ids = ",".join(f"'{player(i)}'" for i in (a, b, c))
+    sql(
+        f"INSERT INTO zones (id, name, zone_type, difficulty, travel_cost, turns_to_explore) "
+        f"VALUES ('{town}', 'Trial Town', 'town', 1, 10, 1000);"
+        f"UPDATE players SET current_zone_id='{town}', character_level=20, current_hp=100, is_recovering=false "
+        f"WHERE id IN ({ids});"
+        f"UPDATE turn_banks SET current_turns=10000,last_regen_at=TIMESTAMP '2100-01-01' WHERE player_id IN ({ids});"
+    )
+    path = "/api/v1/pvp"
+    with server(program, WORKERS=4) as s, ThreadPoolExecutor(2) as pool:
+        for i in (a, b, c):
+            status, rating, _ = call(s, "GET", path + "/rating", i)
+            assert status == 200 and rating["rating"] == 1000, (status, rating)
+        jobs = [pool.submit(call, s, "POST", path + "/challenge", i, {"targetId": player(c)}) for i in (a, b)]
+        results = [job.result() for job in jobs]
+        for status, body, _ in results:
+            assert status == 200 and body["turnsSpent"] == 500, (status, str(body)[:250])
+        first, second = [r[1]["matchId"] for r in results]
+        assert first != second
+        counts = sql(f"SELECT count(*),sum(turns_spent) FROM pvp_matches WHERE defender_id='{player(c)}';")
+        assert counts == [["2", "1000"]], counts
+        balances = sql(f"SELECT current_turns FROM turn_banks WHERE player_id IN ({ids}) ORDER BY current_turns;")
+        assert balances == [["9500"], ["9500"], ["10000"]], balances
+        status, rating, _ = call(s, "GET", path + "/rating", c)
+        assert status == 200 and sum(rating[k] for k in ("wins", "losses", "draws")) == 2, rating
+        expected = 1000 + sum(r[1]["defenderRatingChange"] for r in results)
+        assert rating["rating"] == expected, (rating, expected)
+        status, error, _ = call(s, "POST", path + "/challenge", a, {"targetId": player(c)}, role="admin")
+        assert status == 400 and error["error"]["code"] == "ON_COOLDOWN", error
+        assert call(s, "GET", path + "/history/" + first, b)[0] == 403
+        assert call(s, "GET", path + "/history/" + first, c)[1]["combatLog"] == results[0][1]["combat"]
+        notices = path + "/notifications"
+
+        def count():
+            return call(s, "GET", notices + "/count", c)[1]["count"]
+
+        for who, body, expected in [(a, {"matchIds": [first]}, 2), (c, {"matchIds": []}, 2),
+                                    (c, {"matchIds": [first]}, 1), (c, {}, 0)]:
+            assert call(s, "POST", notices + "/read", who, body)[0] == 200
+            assert count() == expected
+        status, report, _ = call(s, "POST", path + "/scout", a, {"targetId": player(c)})
+        assert status == 200 and report["combatLevel"] == 20, report
+        assert call(s, "GET", notices + "/scouts/count", c)[1]["count"] == 1
+        assert call(s, "POST", notices + "/scouts/read", c, {"ids": []})[0] == 200
+        assert call(s, "GET", notices + "/scouts/count", c)[1]["count"] == 0
+
+
+TESTS = (
+    mutual_requests,
+    mail_vs_block,
+    double_unfriend,
+    double_mail_delete,
+    last_postage,
+    lost_commit,
+    chat_history_and_npc_reactions,
+    arena,
+)
+
+
+def main() -> None:
+    program, *names = sys.argv[1:]
+    failed = 0
+    for test in TESTS:
+        if names and test.__name__ not in names:
+            continue
+        start = time.monotonic()
+        try:
+            test(program)
+            print(f"ok {test.__name__} ({time.monotonic() - start:.1f} s)", flush=True)
+        except Exception as error:
+            failed += 1
+            import traceback
+            traceback.print_exc()
+            print(f"FAILED {test.__name__}: {error!r}", flush=True)
+    sys.exit(bool(failed))
+
+
+if __name__ == "__main__":
+    main()

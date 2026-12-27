@@ -1,0 +1,164 @@
+#![dialect(Rust)]
+
+//! The player lock covers both pieces, the debit, scrolls and the outcome.
+use super::*;
+use make::{discounted, extend, owned_gear, recipe_for, turns};
+
+fn upgrade(previous: &Json, added: &Json) -> Work<(Json, Json)> {
+    let Json::Object(pick) = added else { return Err(Fault::BadRow) };
+    let Some((key, Json::Number(value))) = pick.first() else { return Err(Fault::BadRow) };
+    let mut fields = Vec::new();
+    let mut total = *value;
+    if let Json::Object(old) = previous {
+        for (name, field) in old {
+            if let Json::Number(n) = field {
+                if !n.is_finite() || *n == 0.0 { continue; }
+                if name == key { total += *n; } else { fields.push((name.clone(), field.clone())); }
+            }
+        }
+    }
+    fields.push((key.clone(), Json::Number(total)));
+    Ok((Json::Object(fields), object! { "addedBonusStat": key.as_str(), "addedBonusValue": *value }))
+}
+
+impl Goods {
+    fn sacrifice(&self, tx: &mut Tx<'_>, item: &Item, t: &ItemTemplate, other: &str, reroll: bool) -> Work<Result<Item, Done>> {
+        let invalid = |message: &str| self.error(400, "FORGE_INVALID_SACRIFICE", message);
+        if other == item.id { return Ok(Err(invalid("Sacrificial item must be different from target item"))); }
+        let Some((s, template)) = load_item_with_template(tx, other)?.filter(|(i, _)| i.owner_id == self.player) else {
+            return Ok(Err(self.error(404, "NOT_FOUND", "Sacrificial item not found")));
+        };
+        if s.quantity != 1 { return Ok(Err(self.error(400, "INVALID_STACK", "Cannot use stacked items as sacrifice"))); }
+        if is_equipped(tx, &self.player, other)? {
+            return Ok(Err(self.error(400, "ITEM_EQUIPPED", "Cannot use an equipped item as sacrifice")));
+        }
+        if roll::rank(&s.rarity).is_none() { return Ok(Err(self.error(400, "INVALID_ITEM", "Invalid item rarity value"))); }
+        if s.rarity != item.rarity {
+            let action = if reroll { "reroll" } else { "upgrade" };
+            return Ok(Err(invalid(&format!("Sacrificial item must be {} rarity for {action}", item.rarity))));
+        }
+        if reroll && s.template_id != item.template_id {
+            return Ok(Err(invalid("Sacrificial item must be the same item template")));
+        }
+        if !reroll && template.item_type != t.item_type {
+            return Ok(Err(invalid(&format!("Sacrificial item must be the same item type ({})", t.item_type))));
+        }
+        Ok(Ok(s))
+    }
+
+    pub(super) fn forge(&self, tx: &mut Tx<'_>, id: &str, other: &str, reroll: bool) -> Work<Done> {
+        let p = &self.player;
+        let (mut item, t) = match owned_gear(tx, p, id)? {
+            Ok(pair) => pair, Err(e) => return Ok(self.fail(&e)),
+        };
+        let Some(k) = roll::rank(&item.rarity) else {
+            return Ok(self.error(400, "INVALID_ITEM", "Invalid item rarity value"));
+        };
+        if reroll && k == 0 { return Ok(self.error(400, "MIN_RARITY_REQUIRED", "Only Uncommon+ items can be rerolled")); }
+        if !reroll && k == 4 { return Ok(self.error(400, "MAX_RARITY", "Legendary items cannot be upgraded")); }
+        let base = forge::quote(reroll, k.saturating_add(1), 0, 0, 0, false, 0).map_err(|_| Fault::BadRow)?.cost;
+        let mut cost = base;
+        if !reroll {
+            if let Some(recipe) = recipe_for(tx, &t.id)? { cost = discounted(tx, p, &recipe, base)?; }
+        }
+        let s = match self.sacrifice(tx, &item, &t, other, reroll)? {
+            Ok(i) => i, Err(done) => return Ok(done),
+        };
+        let spent = match tax::spend(tx, p, cost)? {
+            Ok(step) => step, Err(e) => return Ok(self.fail(&e)),
+        };
+        let deleted = tx.ask("DELETE FROM items WHERE id=$1::text AND owner_id=$2::text AND quantity=1", &[&other, &p])?;
+        if deleted.rows_affected() != Some(1) { return Err(Fault::Replan); }
+        let old = match &item.bonus_stats {
+            Some(raw) => json::read(raw.as_bytes()).ok_or(Fault::BadRow)?,
+            None => Json::Null,
+        };
+        let pool = roll::Pool::read(&t)?;
+        let mut result = object! {
+            "itemId": id, "templateId": t.id.as_str(),
+            "sacrificialItem": object! { "itemId": other, "templateId": s.template_id, "rarity": s.rarity },
+        };
+        let mut answer = object! { "itemId": id, "sacrificialItemId": other };
+        let mut removed = vec![s.id];
+        let mut updated = Vec::new();
+        let mut live = Vec::new();
+        let mut consumed = 0;
+        let mut replacement = None;
+        let kind = if reroll { "forge_reroll" } else { "forge_upgrade" };
+        if reroll {
+            let stats = pool.bonus(tx, k).unwrap_or(Json::Null);
+            let change = object! { "rarity": item.rarity.as_str(), "bonusStats": stats.clone() };
+            extend(&mut result, change.clone());
+            extend(&mut answer, change);
+            extend(&mut answer, object! { "action": "reroll", "success": true });
+            replacement = Some(stats);
+        } else {
+            let attributes = growth::progression(tx, p)?.ok_or(Fault::BadRow)?.attributes;
+            let luck = gear::stats(tx, p)?.luck + f64::from(attributes.luck);
+            let bonus = growth::buff(tx, p, "forge_luck")?.map_or(0.0, |b| b.bonus);
+            let protection = growth::buff(tx, p, "forge_protection")?.is_some();
+            let draw = tx.rng.unit();
+            let q = rarity::forge(k, luck as u32, 0, 0, 0, (bonus * 100.0).round() as u32,
+                u32::from(protection), core::num::MaybeNan::new(draw));
+            let chance = f64::from_bits(q.chance.to_bits());
+            let adjusted = f64::from_bits(q.adjusted.to_bits());
+            let success = q.status == 1;
+            let destroyed = q.status == 3;
+            consumed = q.consumed;
+            let used = match q.reported { 1 => Some("forge_luck"), 2 => Some("forge_protection"), _ => None };
+            let next = roll::rarity(q.next)?;
+            let common = object! {
+                "success": success, "fromRarity": item.rarity.as_str(), "toRarity": next, "buffUsed": used,
+                "successChance": chance, "adjustedChance": adjusted, "roll": draw,
+            };
+            extend(&mut result, common.clone());
+            extend(&mut answer, common);
+            append(&mut result, "luckStat", Json::Number(luck));
+            extend(&mut answer, object! {
+                "action": "upgrade", "destroyed": destroyed, "protected": q.status == 2,
+            });
+            onlineprogress::achieve(tx, p, &[("totalForgeUpgrades", 1)], None, &[], &mut live)?;
+            if success {
+                let added = pool.bonus(tx, 1).ok_or(Fault::BadRow)?;
+                let (stats, mut change) = upgrade(&old, &added)?;
+                append(&mut change, "bonusStats", stats.clone());
+                extend(&mut result, change.clone());
+                extend(&mut answer, change);
+                item.rarity = next.to_string();
+                replacement = Some(stats);
+            } else {
+                append(&mut result, "outcome", Json::from(if destroyed { "destroyed" } else { "protected" }));
+                if destroyed {
+                    append(&mut result, "destroyedItem", object! {
+                        "itemId": id, "templateId": t.id.as_str(), "rarity": item.rarity.as_str(), "bonusStats": old.clone(),
+                        "currentDurability": item.current_durability, "maxDurability": item.max_durability.map(f64::from),
+                    });
+                    if tx.ask("DELETE FROM items WHERE id=$1::text AND owner_id=$2::text", &[&id, &p])?.rows_affected() != Some(1) {
+                        return Err(Fault::Replan);
+                    }
+                    removed.push(item.id.clone());
+                }
+            }
+        }
+        if let Some(stats) = replacement {
+            append(&mut result, "previousBonusStats", old);
+            item.bonus_stats = if matches!(stats, Json::Null) { None } else { Some(encode(&stats)) };
+            let rows = tx.ask("UPDATE items SET rarity=$2::text,bonus_stats=$3::jsonb WHERE id=$1::text AND owner_id=$4::text",
+                &[&id, &item.rarity, &item.bonus_stats, &p])?;
+            if rows.rows_affected() != Some(1) { return Err(Fault::Replan); }
+            updated.push(bag::item_dto(&item, &t, None)?);
+        }
+        let log = onlineprogress::log(tx, p, kind, spent.spent, &result)?;
+        if consumed & 1 != 0 { growth::consume_buff(tx, p, "forge_luck")?; }
+        if consumed & 2 != 0 { growth::consume_buff(tx, p, "forge_protection")?; }
+        let mut state = bag::inventory_updates(&removed, &[], &updated, bag::state(tx, p)?.used_slots, None)?;
+        if consumed != 0 { extend(&mut state, bag::updates(tx, p, &[bag::Field::Buffs])?); }
+        let mut done = json(200, &object! {
+            "logId": log.id, "turns": turns(&spent), "forge": answer, "tax": tax::info(&spent.tax)?, "stateUpdates": state,
+        });
+        done.live = live;
+        let dues = onlinesettle::Dues { tax: Some(spent.tax), xp: 0, contracts: Vec::new(), joined: false };
+        onlinesettle::settle(tx, p, &dues, &mut done.live)?;
+        Ok(done)
+    }
+}
