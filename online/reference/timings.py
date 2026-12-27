@@ -187,12 +187,15 @@ def people(folder, p95, answered):
         reports.append({key: value for key, value in report.items() if key not in {"people", "trials"}})
     about = reports[0]
     assert all(report == about for report in reports), "the steps had different surroundings"
-    server = about.pop("server", {"name": folder.name})
-    changed = [f"{key}={value}" for key, value in server.pop("settings", {}).items()] + server.pop("arguments", [])
+    if server := about.pop("server", None):
+        changed = [f"{key}={value}" for key, value in server.pop("settings").items()] + server.pop("arguments", [])
+        place = {"disk": "on disk", "memory": "in memory"}[about["storage"]["kind"]]
+        lines = [f"## {server['name'].capitalize()}, PostgreSQL {place}", "", f"`{json.dumps(server)}`", "",
+                 "Settings that differ from the server's defaults: " + (", ".join(f"`{item}`" for item in changed) or "none") + "."]
+    else:
+        lines = ["## External server", "", "The lab knows neither its program nor its settings."]
     use = [title + unit for unit in (" CPU", " MiB") for title in PROGRAMS.values()] if "use" in steps[n] else []
-    lines = [f"## {server['name'].capitalize()}", "", f"`{json.dumps(server)}`", "",
-             "Settings that differ from the server's defaults: " + (", ".join(f"`{item}`" for item in changed) or "none") + ".",
-             "", *head("People", columns=(*PEOPLE, *use)), *(step_row(n, trial) for n, trial in steps.items()), ""]
+    lines += ["", *head("People", columns=(*PEOPLE, *use)), *(step_row(n, trial) for n, trial in steps.items()), ""]
     failures = {n: Counter(trial["statuses"]) + Counter({"never sent": trial["unsent"]}) for n, trial in steps.items()}
     failed = [f"* {n:,} people: " + ", ".join(f"{count:,} × {code}" for code, count in codes.items() if code != "200")
               for n, codes in failures.items() if codes.total() > codes["200"]]

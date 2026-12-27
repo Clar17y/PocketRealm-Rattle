@@ -336,7 +336,7 @@ class PeopleTests(unittest.TestCase):
         self.step("original", 250, slow=51, server={"name": "original", "settings": {"LOG_LEVEL": "error"}, "arguments": []})
         self.step("candidate", 250, busy=2, unsent=1, server=server)
         page = timings.pauses(self.folder)
-        first, second = page.split("## Candidate")
+        first, second = page.split("## Candidate, PostgreSQL on disk\n")
         self.assertIn("clicks every 5 seconds on average, evenly between 2 and 8", first)
         self.assertIn("Settings that differ from the server's defaults: `LOG_LEVEL=error`.", first)
         self.assertIn("Settings that differ from the server's defaults: none.", second)
@@ -357,6 +357,16 @@ class PeopleTests(unittest.TestCase):
         self.step("candidate", 20, slow=100)
         self.step("candidate", 100)
         self.assertIn("**100 people**. A lower step missed them: 20.", timings.pauses(self.folder / "candidate"))
+
+    def test_an_external_server(self):
+        self.step("alone", 20)
+        path = self.folder / "alone/20.json"
+        report = json.loads(path.read_text())
+        del report["server"], report["storage"], report["trials"][0]["use"]
+        path.write_text(json.dumps(report))
+        page = timings.pauses(self.folder / "alone")
+        self.assertIn("knows neither its program nor its settings", page)
+        self.assertIn("| 20 | 20.0 | 20.4 | 100.00% | 100.0 | 100.0 | 100.0 | 0 | 3 | 2.0 |\n", page)
 
     def test_reports_that_do_not_fit_their_samples(self):
         for change in ({"late": 1}, {"p95Ms": 99}, {"requests": 999}, {"successesPerSec": 25},
