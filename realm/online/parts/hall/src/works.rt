@@ -211,6 +211,7 @@ pub fn get_contracts(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str
     let level_u32 = u32::try_from(guild.level.max(0)).map_err(|_| Fault::BadRow)?;
     let (a, b, c, next_seed) = guildworks::weekly(tx.rng.x, level_u32);
     tx.rng.x = next_seed;
+    tx.rng.count = tx.rng.count.saturating_add(16);
     let week_end = week_start.checked_add(WEEK_MS).ok_or(Fault::BadRow)?;
 
     let mut created_json = Vec::with_capacity(3);

@@ -197,6 +197,7 @@ pub fn respond_request(tx: &mut Tx<'_>, req_id: &str, officer: &str, request_id:
         return Ok(json(200, &object! { "success": true }));
     }
 
+    if !tx.players.contains(&applicant) { return Err(Fault::Replan); }
     let count = member_count(tx, guild_id)?;
     let max = i64::from(guilds::room(u32::try_from(membership.guild.level.max(0)).map_err(|_| Fault::BadRow)?));
     if count >= max {
