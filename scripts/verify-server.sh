@@ -103,12 +103,10 @@ inside() {
 
 build() {
     [[ -z $built ]] || return 0
-    prepare
     # A build that fails stays in the log of the step that needed it.
     inside bazel --batch --ignore_all_rc_files test --test_output=errors --build_event_json_file="$box/tests.json" \
         --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/online/... //realm/storage/... //realm/foreign/... \
         //realm/{api,friends,mail,pvp}/probe:probe 2>&1 | tee "$log"
-    : > "$log"
     bin=$tree/bazel-bin/realm
     local program
     for program in online standstill; do
@@ -118,6 +116,7 @@ build() {
     done
     record prove "$box/tests.json" "$tree/bazel-bin" > "$box/prove.json"
     programs=$(record programs "$box/prove.json")
+    : > "$log"
     built=1
 }
 
@@ -252,14 +251,19 @@ step_records() {
 # Every run of a step keeps its own log. Only a run that passed gets a record, and the report counts all of them.
 run() {
     local step=$1 number=1 result
+    # A start that is refused is no run.
+    if [[ $step != sources ]]; then prepare; fi
     while [[ -e $out/$step-$number.log ]]; do number=$((number + 1)); done
     log=$out/$step-$number.log
-    : > "$log"
+    # Another run can have taken the number just now.
+    (set -o noclobber; : > "$log")
     if [[ $step != sources ]]; then build; fi
     if uses_postgres "$step"; then printf 'image %s\n%s\n' "$image" "$programs" > "$log"; fi
     "step_$step"
     result=$(record capture "$step" "$log" "$checks")
-    printf '%s\n' "$result" > "${log%.log}.json"
+    # On a full disk half a record would count as one.
+    printf '%s\n' "$result" > "${log%.log}.part"
+    mv -- "${log%.log}".{part,json}
 }
 
 # test_script.py reads the functions above without starting a step.

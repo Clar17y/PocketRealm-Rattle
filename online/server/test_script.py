@@ -211,6 +211,25 @@ class Script(unittest.TestCase):
                                  "trials-4.log": head + "good", "trials-4.json": "trials trials-4.log digest",
                                  "trials-5.log": head + "good", "trials-5.json": "trials trials-5.log digest"})
 
+    def test_a_refused_start_is_no_run(self):
+        self.run_script(self.STEP + "prepare() { return 1; }\nsays=good\nrun trials", code=1)
+        self.assertEqual(names(self.box), [])
+
+    def test_runs_at_the_same_time_never_share_a_log(self):
+        command = self.command(self.STEP + "says=good\nrun trials")
+        runs = [subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL) for _ in range(8)]
+        passed = [run.wait() for run in runs].count(0)
+        self.assertGreater(passed, 0)
+        self.assertEqual(len(list(self.box.glob("trials-*.json"))), passed)
+
+    @unittest.skipIf(os.name == "nt", "needs links")
+    def test_a_full_disk_leaves_no_record(self):
+        (self.box / "trials-1.part").symlink_to("/dev/full")
+        self.run_script(self.STEP + "says=good\nrun trials", code=1)
+        self.assertTrue((self.box / "trials-1.log").read_text().endswith("good\n"))
+        self.assertFalse((self.box / "trials-1.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
