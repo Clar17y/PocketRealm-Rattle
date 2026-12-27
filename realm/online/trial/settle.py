@@ -277,6 +277,21 @@ def party():
     print("ok a party of two guilds: points once per guild, tax and contracts per player, no deadlock")
 
 
+def expeditions():
+    east, west = guild("room", player(711)), guild("raid", player(712))
+    before = deadlocks()
+    clear = {"at": NOW, "expeditions": [[west, 25], [east, 100], [east, 125]]}
+    reverse = {"at": NOW, "expeditions": [[east, 25], [west, 100]]}
+    assert trial(clear) == [{"status": 200, "live": []}]
+    assert numbers(east) == [1, 225, 0, 0] and not log(east)
+    assert all(r == {"status": 200, "live": []} for r in trial(*[clear, reverse] * 4, workers=2))
+    assert numbers(east) == [1, 1225, 0, 0] and numbers(west) == [1, 525, 0, 0]
+    assert deadlocks() == before
+    assert trial({"at": NOW, "expeditions": [[east, 25], ["zzz-missing", 25]]}) == [{"failure": "Broken row"}]
+    assert numbers(east) == [1, 1225, 0, 0] and not log(east)
+    print("ok room and completion XP, no level change, ordered guild locks, rollback on missing guild")
+
+
 def mine():
     """The whole route: two members at the same moment, then a broken connection at COMMIT."""
     world.meadow()
@@ -332,6 +347,6 @@ def site():
 
 
 if __name__ == "__main__":
-    cases = {case.__name__: case for case in (finish, rise, vault, alone, fifth, same, crowd, cross, lost, left, party, mine, site)}
+    cases = {case.__name__: case for case in (finish, rise, vault, alone, fifth, same, crowd, cross, lost, left, party, expeditions, mine, site)}
     for name in sys.argv[1:] or cases:
         cases[name]()
