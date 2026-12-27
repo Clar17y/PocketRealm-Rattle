@@ -34,6 +34,7 @@ def validate(records, base, current):
             "comparison disagrees with the game records")
     trial = data["trials"]
     require(trial["runs"] == trials() and trial["cases"] == trial_cases(), "incomplete trials")
+    require(trial["bootstrap"] == base["bootstrap"], "first page differs from recordings")
     core = trial["core"]
     times = ("slowest_ms", "read_ms", "killed_ms", "receipt_ms", "unknown_seconds", "ready_ms", "deadlock_ms")
     require(core.keys() == {"other_actions", "cut_ms", *times} and set(core["cut_ms"]) == set(CUTS)
@@ -115,7 +116,12 @@ def table(groups):
 def render(base, records):
     history = base["storm_history"]
     failed, repeated = base["sample"]
+    website = read(RESULTS / "website-sample.json")
+    chapters = website["chapters"].values()
     values = {"FILES": base["client"]["files"], "COMMIT": base["client"]["commit"],
+              "BROWSER_STEPS": sum(c["steps"] for c in chapters), "BALANCES": sum(c["checks"] for c in chapters),
+              "PURCHASE": website["purchase"][0], "LIST": website["purchase"][1],
+              "UNKNOWN_ROUTE": website["unknown"][0], "DENIED": website["unknown"][1], "CLOSE": website["close"],
               "ROUTES": base["routes"], "SUITES": len(base["suites"]),
               "STEPS": sum(s["steps"] for s in base["suites"].values()),
               "FIELDS": base["fields"], "CHANGED": base["changed"],
@@ -134,6 +140,7 @@ def render(base, records):
         queue = trial["backlog"]
         wheel = trial["roulette"]
         values.update(STATUS="The complete run matched the listed exceptions.",
+                      TABLES=trial["bootstrap"]["tables"], ITEMS=trial["bootstrap"]["visible"], ZONES=trial["bootstrap"]["zones"],
                       OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],
                       TESTS=len(data["prove"]["tests"]), PROOFS=len(plan["proof"]), GOOD=len(plan["harmless"]),
                       FAULTS=sum(len(v) for k, v in plan.items() if k.endswith(".py")),
@@ -181,7 +188,8 @@ def main(draft=False):
     require(read(RESULTS / "observations.json") == {"suites": historical, "differences": base["differences"],
                                                    "series": "14eb5756", "outside": "eccc3c82"},
             "historical observations changed")
-    keys = {path.stem for path in RESULTS.glob("*.json")} - {"baseline", "observations", "storm-sample", "scale-sample"}
+    samples = {"baseline", "observations", "storm-sample", "scale-sample", "website-sample"}
+    keys = {path.stem for path in RESULTS.glob("*.json")} - samples
     records = {key: read(RESULTS / f"{key}.json") for key in keys}
     if draft:
         require(not records, "use release mode")
