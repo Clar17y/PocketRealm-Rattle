@@ -224,13 +224,13 @@ class Script(unittest.TestCase):
         self.run_script(self.STEP + "prepare() { return 1; }\nsays=good\nrun trials", code=1)
         self.assertEqual(names(self.box), [])
 
-    def test_runs_at_the_same_time_never_share_a_log(self):
-        command = self.command(self.STEP + "says=good\nrun trials")
-        runs = [subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL) for _ in range(8)]
-        passed = [run.wait() for run in runs].count(0)
-        self.assertGreater(passed, 0)
-        self.assertEqual(len(list(self.box.glob("trials-*.json"))), passed)
+    def test_two_runs_never_share_a_log(self):
+        # Another run takes the number between the search for a free one and the first write.
+        other = """set -T
+                   trap '[[ $BASH_COMMAND != log=* ]] || echo other > "$out/trials-1.log"' DEBUG
+                """
+        self.run_script(self.STEP + other + "says=good\nrun trials", code=1)
+        self.assertEqual({path.name: path.read_text() for path in self.box.iterdir()}, {"trials-1.log": "other\n"})
 
     @unittest.skipIf(os.name == "nt", "needs links")
     def test_a_full_disk_leaves_no_record(self):
