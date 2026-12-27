@@ -5,10 +5,10 @@
 pub mod accounts {
     use rowbase::*;
     table!(Account, "accounts",
-        "id,email,password_hash,role,(extract(epoch from created_at)*1000)::bigint AS created_at,\
-        (extract(epoch from last_active_at)*1000)::bigint AS last_active_at,active_player_id,email_verified,\
-        premium_trial_claimed,is_premium,\
-        (extract(epoch from premium_expires_at)*1000)::bigint AS premium_expires_at",
+        "id,email,password_hash,role,(extract(epoch from created_at)*1000)::bigint AS rattle_created_at,\
+        (extract(epoch from last_active_at)*1000)::bigint AS rattle_last_active_at,active_player_id,\
+        email_verified,premium_trial_claimed,is_premium,\
+        (extract(epoch from premium_expires_at)*1000)::bigint AS rattle_premium_expires_at",
         ["email", "active_player_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 email EMAIL: String, req text, "email", "text", 0, Required, "character varying(255) NOT NULL -";
@@ -30,12 +30,14 @@ pub mod accounts {
 pub mod players {
     use rowbase::*;
     table!(Player, "players",
-        "id,username,account_id,season_id,is_bot,(extract(epoch from created_at)*1000)::bigint AS created_at,\
-        (extract(epoch from last_active_at)*1000)::bigint AS last_active_at,character_xp,character_level,\
+        "id,username,account_id,season_id,is_bot,\
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at,\
+        (extract(epoch from last_active_at)*1000)::bigint AS rattle_last_active_at,character_xp,character_level,\
         attribute_points,attributes::text AS attributes,gold,current_hp,\
-        (extract(epoch from last_hp_regen_at)*1000)::bigint AS last_hp_regen_at,is_recovering,recovery_cost,\
-        current_stamina,(extract(epoch from last_stamina_regen_at)*1000)::bigint AS last_stamina_regen_at,\
-        current_mana,(extract(epoch from last_mana_regen_at)*1000)::bigint AS last_mana_regen_at,tutorial_step,\
+        (extract(epoch from last_hp_regen_at)*1000)::bigint AS rattle_last_hp_regen_at,is_recovering,\
+        recovery_cost,current_stamina,\
+        (extract(epoch from last_stamina_regen_at)*1000)::bigint AS rattle_last_stamina_regen_at,current_mana,\
+        (extract(epoch from last_mana_regen_at)*1000)::bigint AS rattle_last_mana_regen_at,tutorial_step,\
         combat_log_speed_ms,exploration_speed_ms,auto_skip_known_combat,default_explore_turns,\
         quick_rest_heal_percent,default_refining_max,low_hp_warning,confirm_rarity,loot_reveal_rarity,\
         forge_confirm_rarity,show_npc_dialogue,show_item_flavour_text,show_bestiary_lore,notify_pvp_attack,\
@@ -116,8 +118,8 @@ pub mod players {
 pub mod refresh_tokens {
     use rowbase::*;
     table!(RefreshToken, "refresh_tokens",
-        "id,account_id,token_hash,(extract(epoch from expires_at)*1000)::bigint AS expires_at,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        "id,account_id,token_hash,(extract(epoch from expires_at)*1000)::bigint AS rattle_expires_at,\
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         ["token_hash"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 account_id ACCOUNT_ID: String, req text, "account_id", "text", 0, Required, "text NOT NULL -";
@@ -130,8 +132,8 @@ pub mod refresh_tokens {
 pub mod email_verification_tokens {
     use rowbase::*;
     table!(EmailVerificationToken, "email_verification_tokens",
-        "id,account_id,token_hash,(extract(epoch from expires_at)*1000)::bigint AS expires_at,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        "id,account_id,token_hash,(extract(epoch from expires_at)*1000)::bigint AS rattle_expires_at,\
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         ["token_hash"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 account_id ACCOUNT_ID: String, req text, "account_id", "text", 0, Required, "text NOT NULL -";
@@ -144,9 +146,9 @@ pub mod email_verification_tokens {
 pub mod password_reset_tokens {
     use rowbase::*;
     table!(PasswordResetToken, "password_reset_tokens",
-        "id,account_id,token_hash,(extract(epoch from expires_at)*1000)::bigint AS expires_at,\
-        (extract(epoch from used_at)*1000)::bigint AS used_at,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        "id,account_id,token_hash,(extract(epoch from expires_at)*1000)::bigint AS rattle_expires_at,\
+        (extract(epoch from used_at)*1000)::bigint AS rattle_used_at,\
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         ["token_hash"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 account_id ACCOUNT_ID: String, req text, "account_id", "text", 0, Required, "text NOT NULL -";
@@ -161,9 +163,9 @@ pub mod premium_purchases {
     use rowbase::*;
     table!(PremiumPurchase, "premium_purchases",
         "id,player_id,provider,provider_session_id,provider_payment_intent_id,product_type,status,amount,currency,\
-        champion_days_granted,(extract(epoch from granted_from)*1000)::bigint AS granted_from,\
-        (extract(epoch from granted_until)*1000)::bigint AS granted_until,metadata::text AS metadata,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        champion_days_granted,(extract(epoch from granted_from)*1000)::bigint AS rattle_granted_from,\
+        (extract(epoch from granted_until)*1000)::bigint AS rattle_granted_until,metadata::text AS metadata,\
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         ["provider_session_id", "provider_payment_intent_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";
@@ -187,9 +189,10 @@ pub mod premium_purchases {
 pub mod seasons {
     use rowbase::*;
     table!(Season, "seasons",
-        "id,name,status,(extract(epoch from starts_at)*1000)::bigint AS starts_at,\
-        (extract(epoch from ends_at)*1000)::bigint AS ends_at,constant_overrides::text AS constant_overrides,\
-        features::text AS features,(extract(epoch from created_at)*1000)::bigint AS created_at",
+        "id,name,status,(extract(epoch from starts_at)*1000)::bigint AS rattle_starts_at,\
+        (extract(epoch from ends_at)*1000)::bigint AS rattle_ends_at,\
+        constant_overrides::text AS constant_overrides,features::text AS features,\
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 name NAME: String, req text, "name", "text", 0, Required, "character varying(64) NOT NULL -";
@@ -208,7 +211,7 @@ pub mod season_archives {
         "id,account_id,season_id,username,character_level,character_xp,attributes::text AS attributes,\
         skills::text AS skills,stats::text AS stats,combat_templates::text AS combat_templates,\
         leaderboard_ranks::text AS leaderboard_ranks,rewards_earned::text AS rewards_earned,\
-        merge_log::text AS merge_log,(extract(epoch from created_at)*1000)::bigint AS created_at",
+        merge_log::text AS merge_log,(extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         ["account_id+season_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 account_id ACCOUNT_ID: String, req text, "account_id", "text", 0, Required, "text NOT NULL -";
@@ -231,7 +234,7 @@ pub mod hall_of_fame_entries {
     use rowbase::*;
     table!(HallOfFameEntry, "hall_of_fame_entries",
         "id,season_id,category,rank,account_id,username,value,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         ["season_id+category+rank"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 season_id SEASON_ID: String, req text, "season_id", "text", 0, Required, "text NOT NULL -";

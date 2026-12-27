@@ -7,7 +7,7 @@ pub mod guilds {
     table!(Guild, "guilds",
         "id,name,tag,season_id,description,leader_id,level,xp,recruitment_mode,min_level_requirement,tax_rate,\
         specialization,renown,seasonal_renown,treasury_turns,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         ["name", "tag"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 name NAME: String, req text, "name", "text", 0, Required, "character varying(32) NOT NULL -";
@@ -33,9 +33,9 @@ pub mod guilds {
 pub mod guild_members {
     use rowbase::*;
     table!(GuildMember, "guild_members",
-        "guild_id,player_id,role,(extract(epoch from joined_at)*1000)::bigint AS joined_at,\
+        "guild_id,player_id,role,(extract(epoch from joined_at)*1000)::bigint AS rattle_joined_at,\
         total_turns_contributed,weekly_turns_contributed,\
-        (extract(epoch from last_active_at)*1000)::bigint AS last_active_at",
+        (extract(epoch from last_active_at)*1000)::bigint AS rattle_last_active_at",
         ["player_id"];
         0 guild_id GUILD_ID: String, req text, "guild_id", "text", 1, Required, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 2, Required, "text NOT NULL -";
@@ -53,8 +53,8 @@ pub mod guild_members {
 pub mod guild_upgrades {
     use rowbase::*;
     table!(GuildUpgrade, "guild_upgrades",
-        "id,guild_id,upgrade_type,tier,(extract(epoch from activated_at)*1000)::bigint AS activated_at,\
-        (extract(epoch from expires_at)*1000)::bigint AS expires_at,activated_by",
+        "id,guild_id,upgrade_type,tier,(extract(epoch from activated_at)*1000)::bigint AS rattle_activated_at,\
+        (extract(epoch from expires_at)*1000)::bigint AS rattle_expires_at,activated_by",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 guild_id GUILD_ID: String, req text, "guild_id", "text", 0, Required, "text NOT NULL -";
@@ -71,8 +71,8 @@ pub mod guild_projects {
     use rowbase::*;
     table!(GuildProject, "guild_projects",
         "id,guild_id,project_key,turns_contributed,materials_progress::text AS materials_progress,status,\
-        (extract(epoch from started_at)*1000)::bigint AS started_at,\
-        (extract(epoch from completed_at)*1000)::bigint AS completed_at",
+        (extract(epoch from started_at)*1000)::bigint AS rattle_started_at,\
+        (extract(epoch from completed_at)*1000)::bigint AS rattle_completed_at",
         ["guild_id+project_key"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 guild_id GUILD_ID: String, req text, "guild_id", "text", 0, Required, "text NOT NULL -";
@@ -104,8 +104,8 @@ pub mod guild_contracts {
     use rowbase::*;
     table!(GuildContract, "guild_contracts",
         "id,guild_id,contract_key,target_value,current_value,status,reward_guild_xp,reward_treasury_turns,\
-        reward_renown,(extract(epoch from week_started_at)*1000)::bigint AS week_started_at,\
-        (extract(epoch from expires_at)*1000)::bigint AS expires_at",
+        reward_renown,(extract(epoch from week_started_at)*1000)::bigint AS rattle_week_started_at,\
+        (extract(epoch from expires_at)*1000)::bigint AS rattle_expires_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 guild_id GUILD_ID: String, req text, "guild_id", "text", 0, Required, "text NOT NULL -";
@@ -126,7 +126,7 @@ pub mod guild_logs {
     use rowbase::*;
     table!(GuildLog, "guild_logs",
         "id,guild_id,event_type,message,metadata::text AS metadata,\
-        (extract(epoch from created_at)*1000)::bigint AS created_at",
+        (extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 guild_id GUILD_ID: String, req text, "guild_id", "text", 0, Required, "text NOT NULL -";
@@ -140,7 +140,7 @@ pub mod guild_logs {
 pub mod guild_join_requests {
     use rowbase::*;
     table!(GuildJoinRequest, "guild_join_requests",
-        "id,guild_id,player_id,status,(extract(epoch from created_at)*1000)::bigint AS created_at",
+        "id,guild_id,player_id,status,(extract(epoch from created_at)*1000)::bigint AS rattle_created_at",
         ["guild_id+player_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 guild_id GUILD_ID: String, req text, "guild_id", "text", 0, Required, "text NOT NULL -";
@@ -155,9 +155,9 @@ pub mod guild_expeditions {
     table!(GuildExpedition, "guild_expeditions",
         "id,guild_id,tier,theme_id,status,current_room,total_rooms,room_definitions::text AS room_definitions,\
         room_start_snapshot::text AS room_start_snapshot,round_number,round_summaries::text AS round_summaries,\
-        (extract(epoch from next_round_at)*1000)::bigint AS next_round_at,\
-        (extract(epoch from started_at)*1000)::bigint AS started_at,\
-        (extract(epoch from completed_at)*1000)::bigint AS completed_at,launched_by,wipe_count,\
+        (extract(epoch from next_round_at)*1000)::bigint AS rattle_next_round_at,\
+        (extract(epoch from started_at)*1000)::bigint AS rattle_started_at,\
+        (extract(epoch from completed_at)*1000)::bigint AS rattle_completed_at,launched_by,wipe_count,\
         expedition_attempt_logs::text AS expedition_attempt_logs",
         [];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
@@ -188,7 +188,7 @@ pub mod guild_expedition_members {
         "id,expedition_id,player_id,current_hp,current_stamina,current_mana,max_hp,max_stamina,max_mana,\
         template_round,active_effects::text AS active_effects,threat_value,is_knocked_out,total_damage,\
         total_healing,room_damage,room_healing,target_mob_id,heal_target_player_id,tokens_earned,\
-        (extract(epoch from signed_up_at)*1000)::bigint AS signed_up_at",
+        (extract(epoch from signed_up_at)*1000)::bigint AS rattle_signed_up_at",
         ["expedition_id+player_id"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 expedition_id EXPEDITION_ID: String, req text, "expedition_id", "text", 0, Required, "text NOT NULL -";
@@ -219,7 +219,7 @@ pub mod guild_expedition_members {
 pub mod expedition_cooldowns {
     use rowbase::*;
     table!(ExpeditionCooldown, "expedition_cooldowns",
-        "id,player_id,tier,(extract(epoch from expires_at)*1000)::bigint AS expires_at",
+        "id,player_id,tier,(extract(epoch from expires_at)*1000)::bigint AS rattle_expires_at",
         ["player_id+tier"];
         0 id ID: String, req text, "id", "text", 1, Uuid, "text NOT NULL -";
         1 player_id PLAYER_ID: String, req text, "player_id", "text", 0, Required, "text NOT NULL -";
