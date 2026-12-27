@@ -122,11 +122,11 @@ type F = MaybeNan<f64>;
 // stronger than usual, or with a character whom a scroll protects.
 fn changed(
     stats: &attributes::Stats, m: roster::Mob, prefix: u32, elite: u32, hp: u32, stamina: F, mana: F,
-    level: u32, enemy: u32, seed: u32, mask: u32, worn: &Worn, form: styles::Form, iron: bool,
+    level: u32, enemy: u32, enemy_cap: u32, seed: u32, mask: u32, worn: &Worn, form: styles::Form, iron: bool,
 ) -> Outcome<(wilds::Fight, F, F)> {
     let mut p = styles::rewarded(stats, hp, level, mask, worn, form, false)?;
     if iron { p.defence = shop::guarded(p.defence); }
-    frontier::changed(p, m, prefix, elite, stamina, mana, styles::levels(level,form), enemy, seed)
+    frontier::changed(p, m, prefix, elite, stamina, mana, styles::levels(level,form), enemy, enemy_cap, seed)
 }
 
 pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
@@ -135,11 +135,11 @@ pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
     // with a template knows that step. Without slots it is the plain fight.
     if b.boon.fights() {
         return Ok(tactics::hunt_detail(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
-            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.seed, &[], &talents::EMPTY, &[0;14], b.boon.might(iron), false)?.fight);
+            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.enemy_cap, b.seed, &[], &talents::EMPTY, &[0;14], b.boon.might(iron), false)?.fight);
     }
-    if iron || b.marks.any() || !event_log::ordinary(b.mob, b.enemy) {
+    if b.enemy_cap != 0 || iron || b.marks.any() || !event_log::ordinary(b.mob, b.enemy) {
         return Ok(changed(&b.stats, b.marks.creature(b.mob)?, b.prefix, 0, b.hp, FloatCast::cast(b.stamina),
-            FloatCast::cast(b.mana), b.level, b.enemy, b.seed, b.mask, &b.worn, b.form, iron)?.0);
+            FloatCast::cast(b.mana), b.level, b.enemy, b.enemy_cap, b.seed, b.mask, &b.worn, b.form, iron)?.0);
     }
     if legacy(&b.worn, b.form) && attributes::valid(&b.stats) {
         return frontier::profiled(&b.stats, b.mob, b.prefix, b.hp, b.stamina, b.mana,
@@ -165,7 +165,7 @@ pub fn ambush(
         return Ok((b.fight, stamina, mana));
     }
     if iron || marks.any() {
-        return changed(stats, marks.creature(mob)?, prefix, elite, hp, stamina, mana, level, 0, seed, mask, worn, form, iron);
+        return changed(stats, marks.creature(mob)?, prefix, elite, hp, stamina, mana, level, 0, 0, seed, mask, worn, form, iron);
     }
     if legacy(worn, form) && attributes::valid(stats) {
         return frontier::profiled_ambush(stats, mob, prefix, elite, hp, stamina, mana, level, seed, mask);

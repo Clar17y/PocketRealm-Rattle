@@ -128,6 +128,22 @@ fn selection(path: &str, text: &str) -> Outcome<(u32, Action)> {
     }
 }
 
+// A pick carries the session ID and that session's zero-based index.
+// Only checked boxes are sent, keeping the form small even for long lists.
+fn group_claim(text: &str) -> Outcome<(u32, Action)> {
+    let mut header = Vec::new();
+    let mut picks = Vec::new();
+    let index = |s: &str| number(s).and_then(|v| u32::try_from(v).ok()).ok_or("INVALID_FORM");
+    for field in text.split('&') {
+        if let Some(pair) = field.strip_prefix("pick=") {
+            let (id, pick) = pair.split_once('.').ok_or("INVALID_FORM")?;
+            picks.push((index(id)?, index(pick)?));
+        } else { header.push(field); }
+    }
+    let a = fields(&header.join("&"), &["rev", "first", "through"])?;
+    Ok((a[0], Action::ClaimGroup(a[1], a[2], picks)))
+}
+
 pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
     if let Some(op) = path.strip_prefix("/play/template-") {
         return crate::template_form::parse(op, text);
@@ -142,6 +158,7 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev"])?;
             Ok((a[0], Action::RepairAll))
         }
+        "/play/claim-group" => group_claim(text),
         "/play/claim-all" => Ok((fields(text, &["rev"])?[0], Action::Claim(0, Vec::new()))),
         "/play/deposit" | "/play/withdraw" => {
             let a = fields(text, &["rev", "item", "quantity"])?;
@@ -179,6 +196,20 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         "/play/use-stored" => {
             let a = fields(text, &["rev"])?;
             Ok((a[0], Action::DrinkStored))
+        }
+        "/play/room" | "/play/world-room" if text.split('&').any(|field| field.starts_with("room=")) => {
+            let a = fields(text, &["rev", "site", "room", "count"])?;
+            Ok((a[0], Action::QuotedRoom(path == "/play/room", a[1], a[2], a[3], false)))
+        }
+        "/play/site-start" if text.split('&').any(|field| field.starts_with("resume=")) => {
+            let a = fields(text, &["rev", "map", "site", "resume"])?;
+            if a[1] > 1 || a[3] != 1 { return Err("INVALID_FORM"); }
+            Ok((a[0], Action::ResumeSite(a[1] == 0, a[2])))
+        }
+        "/play/site-start" if text.split('&').any(|field| field.starts_with("room=")) => {
+            let a = fields(text, &["rev", "map", "site", "room", "count"])?;
+            if a[1] > 1 { return Err("INVALID_FORM"); }
+            Ok((a[0], Action::QuotedRoom(a[1] == 0, a[2], a[3], a[4], true)))
         }
         "/play/world-room" => {
             let a = fields(text, &["rev", "site"])?;
@@ -228,13 +259,15 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         }
         // A way and a single hop have the same locks. A one-hop form
         // must never pay for an unexpected route to a distant place.
-        "/play/travel" if text.split('&').any(|field| field.starts_with("route=")) => {
-            let a = fields(text, &["rev", "route"])?;
-            Ok((a[0], Action::Way(a[1])))
-        }
         "/play/travel" => {
-            let a = fields(text, &["rev", "destination"])?;
-            Ok((a[0], Action::Travel(a[1])))
+            let route = text.split('&').any(|field| field.starts_with("route="));
+            let dest = if route { "route" } else { "destination" };
+            if text.split('&').any(|field| field.starts_with("leave=")) {
+                let a = fields(text, &["rev", dest, "leave", "through"])?;
+                return Ok((a[0], Action::Depart(a[1], route, a[2], a[3])));
+            }
+            let a = fields(text, &["rev", dest])?;
+            Ok((a[0], if route { Action::Way(a[1]) } else { Action::Travel(a[1]) }))
         }
         "/play/gather" | "/play/gather-world" => {
             let a = fields(text, &["rev", "node", "turns"])?;

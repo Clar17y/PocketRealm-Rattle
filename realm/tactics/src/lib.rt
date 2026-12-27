@@ -60,6 +60,7 @@ pub struct Battle {
     pub steps: Vec<Step>,
     pub events: Vec<Event>,
     pub hp_cap: u32,
+    pub enemy_cap: u32,
     pub damage: [u32; 3],
     pub cost: [u32; 3],
     pub consumed: [u32; 14],
@@ -867,7 +868,7 @@ pub fn hunt(
 ) -> Result<Battle, &'static str> {
     let m = roster::mob(mob).ok_or("invalid encounter")?;
     let (battle, _, _) = simulate(s, hp, fp(stamina), fp(mana), melee, mask, worn, form,
-        m, prefix, 0, enemy, frontier::usual(mob), seed, slots, book, stock, might, true)?;
+        m, prefix, 0, enemy, 0, frontier::usual(mob), seed, slots, book, stock, might, true)?;
     Ok(battle)
 }
 
@@ -878,17 +879,17 @@ pub fn hunt_changed(
     mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,
     enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14], might: Might,
 ) -> Result<Battle, &'static str> {
-    hunt_detail(s, hp, stamina, mana, melee, mask, worn, form, m, prefix, enemy, seed, slots, book, stock, might, true)
+    hunt_detail(s, hp, stamina, mana, melee, mask, worn, form, m, prefix, enemy, 0, seed, slots, book, stock, might, true)
 }
 
 /// The same encounter without the event allocation when only settling or validating.
 pub fn hunt_detail(
     s: &attributes::Stats, hp: u32, stamina: u32, mana: u32, melee: u32,
     mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,
-    enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14], might: Might, record: bool,
+    enemy: u32, enemy_cap: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14], might: Might, record: bool,
 ) -> Result<Battle, &'static str> {
     let (battle, _, _) = simulate(s, hp, fp(stamina), fp(mana), melee, mask, worn, form,
-        m, prefix, 0, enemy, frontier::TOUGHEST, seed, slots, book, stock, might, record)?;
+        m, prefix, 0, enemy, enemy_cap, frontier::TOUGHEST, seed, slots, book, stock, might, record)?;
     Ok(battle)
 }
 
@@ -919,13 +920,13 @@ pub fn ambush_detail(
     elite: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14], might: Might, record: bool,
 ) -> Result<(Battle, F, F), &'static str> {
     simulate(s, hp, stamina, mana, melee, mask, worn, form,
-        m, prefix, elite, 0, 0, seed, slots, book, stock, might, record)
+        m, prefix, elite, 0, 0, 0, seed, slots, book, stock, might, record)
 }
 
 fn simulate(
     s: &attributes::Stats, hp: u32, stamina: F, mana: F, melee: u32,
     mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,
-    elite: u32, enemy: u32, toughest: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
+    elite: u32, enemy: u32, enemy_cap: u32, toughest: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
     might: Might, record: bool,
 ) -> Result<(Battle, F, F), &'static str> {
     if prefix > 10 || elite > 1 { return Err("invalid encounter"); }
@@ -934,7 +935,7 @@ fn simulate(
     if melee > 100 || form.ranged > 100 || form.magic > 100 { return Err("invalid combat stats"); }
     let energy = resources::read_pool(1, melee, form.ranged, 1, 0, 0, 0, 0);
     let magic = resources::read_pool(2, form.magic, 0, 0, 0, 0, 0, 0);
-    if enemy > toughest || valid_pool(mana, magic.maximum) == 0 { return Err("invalid combat stats"); }
+    if enemy > toughest || enemy_cap > toughest || valid_pool(mana, magic.maximum) == 0 { return Err("invalid combat stats"); }
     if valid_pool(stamina, energy.maximum) == 0 { return Err("invalid stamina"); }
     for slot in slots {
         if !rotations::valid(slot) { return Err("INVALID_SLOT"); }
@@ -952,7 +953,7 @@ fn simulate(
         crit_chance: fp(0), crit_damage: fp(0), extra: fp(0),
     };
     let limits = Limits {
-        hp: hero.cap, enemy: f.hp, stamina: energy.maximum, mana: magic.maximum,
+        hp: hero.cap, enemy: frontier::healing_cap(f.hp, enemy_cap), stamina: energy.maximum, mana: magic.maximum,
         energy_regen: energy.combat, magic_regen: magic.combat,
     };
     let rotation = pattern(m.id, prefix);
@@ -987,6 +988,6 @@ fn simulate(
         stamina: last.stamina, mana: last.mana, maximum: f.hp, xp: f.xp, first,
         player_hits: state.player_hits, mob_hits: state.mob_hits, log,
     };
-    let battle = Battle { fight, steps, events: state.events, hp_cap: hero.cap, damage: state.damage, cost: state.cost, consumed: state.consumed };
+    let battle = Battle { fight, steps, events: state.events, hp_cap: hero.cap, enemy_cap: limits.enemy, damage: state.damage, cost: state.cost, consumed: state.consumed };
     Ok((battle, state.stamina, state.mana))
 }

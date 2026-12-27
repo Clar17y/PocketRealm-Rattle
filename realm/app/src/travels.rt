@@ -257,18 +257,49 @@ fn completed(before: &Game, g: &Game, receipt: &Receipt, now: u64) -> Outcome<Ho
         events:t.events.clone(), drops:t.drops.clone() })
 }
 
+// Confirmed abandonment is a sequence of empty claims before departure.
+// Publish a successful prefix even when the next claim or first fare fails.
+pub fn depart(g: &Game, submitted: u32, destination: u32, route: bool, first: u32, last: u32, now: u64) -> Outcome<(Game, Receipt)> {
+    if submitted != g.version { return Err("STALE_FORM"); }
+    let sessions = crate::cargo::offered(g, now, first, last)?;
+    let mut ready = g.clone();
+    let mut discarded = 0;
+    for session in sessions {
+        if !pack::active(session.at, now) { continue; }
+        match ready.change_one(ready.version, Action::Claim(session.id, Vec::new()), now) {
+            Ok((next, _)) => {
+                ready = next;
+                discarded += session.items.len() as u32;
+            }
+            Err("LOOT_EXPIRED") => continue,
+            Err(code) if discarded == 0 => return Err(code),
+            Err(code) => return Ok((ready, Receipt::DepartureStopped(discarded, code))),
+        }
+    }
+    let trip = if route { go(&ready, ready.version, destination, now) }
+        else { ready.change_one(ready.version, Action::Travel(destination), now) };
+    match trip {
+        Err(code) if discarded != 0 => Ok((ready, Receipt::DepartureStopped(discarded, code))),
+        Ok((next, _)) if discarded != 0 && !g.fits(next.encode().len()) =>
+            Ok((ready, Receipt::DepartureStopped(discarded, "CAMPAIGN_LIMIT"))),
+        other => other,
+    }
+}
+
 /// Travel to a discovered zone. The first hop answers for the whole form. If a
 /// later one is refused, the way ends there and keeps what it has done.
 pub fn go(g: &Game, submitted: u32, destination: u32, now: u64) -> Outcome<(Game, Receipt)> {
+    if submitted != g.version { return Err("STALE_FORM"); }
+    if crate::cargo::bundle(g, now).is_some() { return Err("PENDING_LOOT"); }
     let start = world::position(g);
     let way = if atlas::known(start.known, destination) { journeys::way(start.zone, destination) } else { Vec::new() };
-    if way.len() < 2 { return g.change(submitted, Action::Travel(destination), now); }
+    if way.len() < 2 { return g.change_one(submitted, Action::Travel(destination), now); }
     let mut game = g.clone();
     let mut version = submitted;
     let mut hops = Vec::new();
     let mut refused = None;
     for &stop in &way {
-        let (next, receipt) = match game.change(version, Action::Travel(stop), now) {
+        let (next, receipt) = match game.change_one(version, Action::Travel(stop), now) {
             Ok(done) => done,
             Err(code) if hops.is_empty() || matches!(code, "INVALID_STATE" | "INVALID_SAVE" | "CLOCK_RANGE" | crate::guild_log::FULL) => return Err(code),
             Err(code) => { refused = Some(code); break; }
@@ -320,6 +351,33 @@ mod tests {
         g.hero.hp_at = at;
         reopened(&g, at);
         (g, at)
+    }
+
+    #[test]
+    fn rooms_route_keeps_its_own_overflow() {
+        let (mut g, at) = paid_departure();
+        let space = crate::cargo::capacity(&g, at).available;
+        g.journey.as_mut().unwrap().gear[0] += space;
+        let mut a = crate::cargo::Awards::new(&g, at);
+        assert!(!a.receive(&mut g, 19, 1).unwrap());
+        a.flush(&mut g.bag, at).unwrap();
+        let id = g.bag.pending.last().unwrap().id;
+        let form = format!("rev={}&route=0&leave={id}&through={id}", g.version);
+        assert_eq!(go(&g, g.version, 0, at).err(), Some("PENDING_LOOT"));
+        for seed in 0..200 {
+            g.field.seed = seed;
+            let (rev, action) = crate::api::form("/play/travel", &form).unwrap();
+            let (next, receipt) = g.change(rev, action, at).unwrap();
+            assert!(next.bag.pending.iter().all(|s| s.id > id));
+            // A knockout on the first hop also lands the player at home.
+            if next.hero.recovery != 0 || world::zone(&next) != 0 || next.bag.pending.is_empty() { continue; }
+            assert!(matches!(receipt, Receipt::Way(0, None)));
+            assert_eq!(next.travels.hops.len(), 1);
+            assert_eq!(next.version, rev + 3);
+            reopened(&next, at);
+            return;
+        }
+        panic!("no overflow on a completed route");
     }
 
     #[test]

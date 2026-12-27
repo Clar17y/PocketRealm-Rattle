@@ -30,7 +30,9 @@ fn write_trip(text: &mut String, log: &Option<Trip>) {
 
 pub fn encode(w: &World, text: &mut String) {
     let p = w.pos;
-    let _ = write!(text, "PR9 {} {} {} {}", p.zone, p.previous, p.home, p.known);
+    let cap = w.hunt.map_or(0, |h| h.input.enemy_cap);
+    if cap != 0 { let _ = write!(text, "PR9H {} ", cap); } else { text.push_str("PR9 "); }
+    let _ = write!(text, "{} {} {} {}", p.zone, p.previous, p.home, p.known);
     for i in TRACKS { let _ = write!(text, " {}", w.progress[i]); }
     let g = &w.goods;
     let count = (0..goods::COUNT).filter(|&i| g.carried[i] != 0 || g.stored[i] != 0).count();
@@ -176,7 +178,7 @@ impl Reader<'_, '_> {
         if at == 0 { return Ok(None); }
         let input = hunt::Log {
             stats, worn, form, boon, at, mob:self.n()?, prefix:self.n()?, hp:self.n()?, stamina:self.n()?, mana:self.n()?,
-            level:self.n()?, enemy:self.n()?, seed:self.n()?, gold:self.n()?, skill_xp:self.n()?,
+            level:self.n()?, enemy:self.n()?, enemy_cap:0, seed:self.n()?, gold:self.n()?, skill_xp:self.n()?,
             character_xp:self.n()?, mask:self.n()?, marks, cover,
         };
         if roster::mob(input.mob).is_none() || input.mob < 11 || !event_log::possible(input.mob, input.enemy) || input.prefix > 10
@@ -1144,7 +1146,7 @@ mod tests {
         w.spots.push(Spot { id:4, resource:3, at:NOW, node:field::Node { remaining:20, decayed:0 } });
         w.hunt = Some(HuntLog { input:hunt::Log {
             stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, boon:Boon::NONE,
-            at:NOW, mob:11, prefix:0, hp:35, stamina:18, mana:5, level:1, enemy:0,
+            at:NOW, mob:11, prefix:0, hp:35, stamina:18, mana:5, level:1, enemy:0, enemy_cap:0,
             seed:u32::MAX, gold:0, skill_xp:0, character_xp:0, mask:0, marks:event_log::CALM, cover:crate::wares::BARE,
         } });
         w.journey = Some(Trip {

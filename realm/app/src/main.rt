@@ -219,15 +219,15 @@ impl Server {
             Action::Respec => "/talents",
             Action::Allocate(..) => "/character",
             Action::Starter(_) => "/equipment",
-            Action::Move(..) | Action::Batch(..) | Action::Claim(..) | Action::Discard(..) | Action::DrinkStored => "/storage",
+            Action::Move(..) | Action::Batch(..) | Action::Claim(..) | Action::ClaimGroup(..) | Action::Discard(..) | Action::DrinkStored => "/storage",
             Action::Equip(_) | Action::Remove(_) | Action::Repair(_) | Action::RepairAll | Action::Salvage(_) | Action::SellGear(_) => "/equipment",
             Action::Potion(_, true) => "/storage",
             Action::SellBatch(_) | Action::Potion(_, false) => "/inventory",
             Action::SalvageBatch(_) => "/salvage",
-            Action::Travel(id) | Action::Way(id) if game.world.is_some() || *id > 1 => "/travel-log",
+            Action::Travel(id) | Action::Way(id) | Action::Depart(id, ..) if game.world.is_some() || *id > 1 => "/travel-log",
             Action::WorldAbandon(_) => "/sites",
             Action::WorldSell(..) => "/inventory",
-            Action::Room(_) | Action::WorldRoom(_) => "/room-log",
+            Action::Room(_) | Action::WorldRoom(_) | Action::QuotedRoom(..) => "/room-log",
             Action::Abandon(_) => "/sites",
             Action::Explore(..) | Action::Scout(..) => "/journey",
             Action::Fight(_) => "/encounter",
@@ -243,10 +243,7 @@ impl Server {
             Action::Trade(..) => "/vex",
             _ => "/",
         };
-        let (next, receipt) = match action {
-            Action::Way(destination) => travels::go(game, version, destination, time)?,
-            action => game.change(version, action, time)?,
-        };
+        let (next, receipt) = game.change(version, action, time)?;
         let destination;
         let target = match &receipt {
             state::Receipt::Produced(id, ..) => {
@@ -259,6 +256,7 @@ impl Server {
                 destination.as_str()
             }
             state::Receipt::Way(..) => if next.world.is_some() { "/travel-log" } else { "/" },
+            state::Receipt::DepartureStopped(..) => "/storage",
             state::Receipt::Site(true) => "/room-log",
             state::Receipt::Site(false) => "/site-fight",
             state::Receipt::Template(_, true) => "/templates",
@@ -349,7 +347,7 @@ impl Server {
             "SIGN_IN_REQUIRED" | "HOST_REQUIRED" | "FORBIDDEN" | "CHANNEL_CLOSED" | "NOT_IN_CHANNEL" => 403,
             "RATE_LIMITED" => 429,
             "GAME_PAUSED" => 423,
-            "PLAYED_SINCE" | "NOTHING_TO_TAKE_BACK" | "NOTHING_TO_CHANGE" | "SIGNED_UP" | "SLOT_CONFLICT" | "EVENT_PAUSE" => 409,
+            "PENDING_LOOT" | "PLAYED_SINCE" | "NOTHING_TO_TAKE_BACK" | "NOTHING_TO_CHANGE" | "SIGNED_UP" | "SLOT_CONFLICT" | "EVENT_PAUSE" => 409,
             "SELF_MAIL" | "NOT_FRIENDS" | "INSUFFICIENT_GOLD" | "INVALID_LETTER" => 400,
             "SELF_CHALLENGE" | "ARENA_LOCKED" | "ON_COOLDOWN" | "TARGET_INSUFFICIENT_LEVEL" | "OUT_OF_BRACKET" => 400,
             "SELF_REQUEST" | "SELF_BLOCK" | "BLOCKED" | "ALREADY_FRIENDS" | "ALREADY_PENDING" |

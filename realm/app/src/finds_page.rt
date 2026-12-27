@@ -185,6 +185,9 @@ pub fn title(l: &Lair) -> String {
 
 /// What the original shows about every site in its list.
 pub fn facts(l: &Lair, now: u64) -> String {
+    if l.plan.room == 0 {
+        return format!("No live room remains · Manual fight in progress · Found {}", age(now, l.at));
+    }
     let count = l.plan.live.count_ones();
     format!("Room {} of {} · {} of {} creatures alive · {} turns for all of them<br>{} decayed · Found {}", l.plan.room,
         l.slots.last().map_or(0, |s| s.room), count, l.slots.len(), count * 50, l.plan.decayed.count_ones(), age(now, l.at))
