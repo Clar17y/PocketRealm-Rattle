@@ -193,9 +193,10 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 Dispatch::Later(act, done) => {
                     let trace = Trace::background(&id, "reset");
                     let own = trace.clone();
-                    if board.put_since(since, act, move |result| if let Err(failure) = &result { own.failed(failure); }).is_err() {
-                        trace.crowded();
-                    }
+                    if board.put_since(since, act, move |result| match result {
+                        Ok(done) => own.answered(done.status, &done.body, None),
+                        Err(failure) => own.failed(&failure),
+                    }).is_err() { trace.crowded(); }
                     answer(done, id, None)
                 }
                 Dispatch::Do(act, catch_up) => {

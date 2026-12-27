@@ -103,8 +103,8 @@ pub fn database(only: Option<&str>, serving: bool) -> Result<Address, &'static s
 // The lab supplies the disposable database and asks the kernel for a free loopback port.
 fn fixture(address: &Address) -> bool {
     address.database == "pocketrealm_parity" && address.host == "127.0.0.1" &&
-        (env::var("ONLINE_TRIAL").is_ok() || env::var("NODE_ENV").is_err()) &&
-        env::var("PORT").as_deref() == Ok("0") && env::var("HOST").map_or(true, |h| h == "127.0.0.1")
+        (env::var("ONLINE_TRIAL").as_deref() == Ok("1") || env::var_os("NODE_ENV").is_none()) &&
+        env::var("PORT").as_deref() == Ok("0") && env::var_os("HOST").is_none_or(|h| h == "127.0.0.1")
 }
 
 pub fn load(only: Option<&str>) -> Result<Config, &'static str> {
