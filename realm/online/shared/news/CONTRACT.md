@@ -15,6 +15,8 @@ pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool>
 - `activity` announces an event of the original's list, in the world or in one zone. The order of the rows is
   `rattle.cooldowns`, `chat_messages`, `chat_activities`. The last row expires after 48 hours.
 - An unknown event, or an event for a zone without its ID, is `Fault::BadRow`.
+- A rare loot announcement chooses the highest rarity among named drops of at least rare quality.
+  The first drop at that rarity supplies the name, template ID and quantity.
 - `is_blocked` follows the accounts of both players. Blocks have a direction, and a missing player blocks nobody.
 - `notify_player` does nothing. Push and Discord are out of scope.
 

@@ -141,25 +141,7 @@ fn totals(f: &Fight, style: &str, cost: bool) -> Json {
     object! { "melee": melee, "ranged": ranged, "magic": magic }
 }
 
-// The original database driver serializes fractional JSON at 16 significant digits.
-// Round the storage copy only. The immediate response keeps full precision.
-fn history_numbers(value: &mut Json) -> Work<()> {
-    match value {
-        Json::Number(n) if n.fract() != 0.0 => {
-            *n = format!("{n:.15e}").parse().map_err(|_| Fault::BadRow)?;
-        }
-        Json::List(items) => for item in items { history_numbers(item)?; },
-        Json::Object(fields) => for (_, item) in fields { history_numbers(item)?; },
-        _ => {}
-    }
-    Ok(())
-}
-
-pub fn stored(combat: &Json) -> Work<String> {
-    let mut copy = combat.clone();
-    history_numbers(&mut copy)?;
-    Ok(onlineparts::encode(&copy))
-}
+pub use onlineprogress::stored;
 
 pub fn render(f: &Fight, a: &Fighter, b: &Fighter, who: &str, target: &str, style: &str, spar: Option<[u32; 3]>) -> Work<Json> {
     let entries = f.log.iter().map(|e| line(e, who, target)).collect::<Work<Vec<_>>>()?;

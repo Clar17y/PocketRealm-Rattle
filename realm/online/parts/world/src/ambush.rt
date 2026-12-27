@@ -236,7 +236,7 @@ impl Party {
             if !area.road {
                 let mut named = loot.clone();
                 names(tx, &mut named)?;
-                world.broadcast(tx, &area.zone.id, &named, live)?;
+                onlinenews::rare_loot(tx, &world.player, &world.username, &area.zone.id, &named, live)?;
             }
             let gain = rewards.xp.iter().fold(0u32, |n, g| n.saturating_add(g.boosted_xp_after_efficiency));
             grants.extend(rewards.xp.iter().map(action::xp));
@@ -277,44 +277,9 @@ impl Party {
     }
 }
 
-pub(super) fn loss(l: &onlinegear::Loss) -> Json {
-    object! { "itemId": l.item_id.clone(), "amount": l.amount, "itemName": l.item_name.clone(),
-        "newDurability": l.new_durability, "maxDurability": l.max_durability, "isBroken": l.is_broken,
-        "crossedWarningThreshold": l.crossed_warning_threshold }
-}
+pub(super) use onlinegear::loss;
 
-pub(super) fn names(tx: &mut Tx<'_>, drops: &mut [Json]) -> Work<()> {
-    for drop in drops {
-        if matches!(drop.get("itemName"), Some(Json::Text(s)) if !s.is_empty()) { continue; }
-        let id = text(drop, "itemTemplateId")?;
-        let rows = tx.ask("SELECT name FROM item_templates WHERE id=$1::text", &[&id])?;
-        let name = match rows.get(0) { Some(row) => rowbase::text(row, 0)?, None => None };
-        put(drop, "itemName", name);
-    }
-    Ok(())
-}
-
-impl World {
-    pub(super) fn broadcast(&self, tx: &mut Tx<'_>, zone: &str, loot: &[Json], live: &mut Vec<Live>) -> Work<()> {
-        let mut best = None;
-        let mut rank = 0;
-        for drop in loot {
-            if !matches!(drop.get("itemName"), Some(Json::Text(s)) if !s.is_empty()) { continue; }
-            let rarity = match text(drop, "rarity")? { "rare" => 1, "epic" => 2, "legendary" => 3, _ => 0 };
-            if rarity > rank { rank = rarity; best = Some(drop); }
-        }
-        if let Some(drop) = best {
-            onlinenews::activity(tx, &onlinenews::Activity {
-                event_type: "rare_loot".into(), global: false, zone_id: Some(zone.into()),
-                actor_player_id: Some(self.player.clone()), actor_username: Some(self.username.clone()),
-                subject_name: Some(text(drop, "itemName")?.to_string()), subject_rarity: Some(text(drop, "rarity")?.to_string()),
-                metadata: object! { "itemTemplateId": text(drop, "itemTemplateId")?,
-                    "quantity": drop.get("quantity").ok_or(Fault::BadRow)?.clone() },
-            }, live)?;
-        }
-        Ok(())
-    }
-}
+pub(super) use onlinebag::names;
 
 #[cfg(test)]
 mod tests {

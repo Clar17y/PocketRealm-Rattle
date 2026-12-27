@@ -6,7 +6,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
-from check import Proxy, player, put, receipts, server, sql, token, turns
+from check import Proxy, ids, player, put, put_many, receipts, server, sql, token, turns, turns_many
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 
@@ -72,18 +72,16 @@ def seed_workshop(*players):
         INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,turn_cost,materials,xp_reward)
         VALUES ('{RECIPE}','refining',1,'{BAR}',90,'[{{"templateId":"{ORE}","quantity":3}}]',5);
     """)
-    for who in players:
-        sql(f"""
-            UPDATE players SET current_zone_id='goods-town' WHERE id='{who}';
-            INSERT INTO guild_members(guild_id,player_id,role) VALUES('goods-guild','{who}','member');
-            INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
-            VALUES ('skill-{who}','{who}','refining',1,0,now() AT TIME ZONE 'UTC');
-            INSERT INTO items (id,template_id,owner_id,quantity,in_stash,created_at)
-            VALUES ('a-{who}','{ORE}','{who}',1,true,{NOW}),
-                   ('b-{who}','{ORE}','{who}',2,false,{NOW}),
-                   ('c-{who}','{ORE}','{who}',4,true,{NOW});
-        """)
-        put(who, 10000, last=FUTURE)
+    sql(f"UPDATE players SET current_zone_id='goods-town' WHERE id IN ({ids(players)});" + "".join(f"""
+        INSERT INTO guild_members(guild_id,player_id,role) VALUES('goods-guild','{who}','member');
+        INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
+        VALUES ('skill-{who}','{who}','refining',1,0,now() AT TIME ZONE 'UTC');
+        INSERT INTO items (id,template_id,owner_id,quantity,in_stash,created_at)
+        VALUES ('a-{who}','{ORE}','{who}',1,true,{NOW}),
+               ('b-{who}','{ORE}','{who}',2,false,{NOW}),
+               ('c-{who}','{ORE}','{who}',4,true,{NOW});
+    """ for who in players))
+    put_many(players, 10000, last=FUTURE)
 
 
 def treasury():
@@ -107,12 +105,13 @@ def race_craft(program, players):
             ok, refused = [body for _, body in results]
             assert refused["error"]["code"] == "INSUFFICIENT_ITEMS", refused
             assert ok["turns"]["spent"] == 200 and ok["tax"]["amount"] == 20, ok
-            assert turns(who) == ok["turns"]["currentTurns"] == 9800
-            assert sql(f"""
-                SELECT template_id,quantity,in_stash FROM items WHERE owner_id='{who}' ORDER BY template_id;
-                SELECT total_turns_contributed,weekly_turns_contributed FROM guild_members WHERE player_id='{who}';
-                SELECT count(*),sum(turns_spent) FROM activity_logs WHERE player_id='{who}' AND activity_type='crafting';
-            """) == [[ORE, "1", "t"], [BAR, "2", "f"], ["20", "20"], ["1", "200"]]
+            assert ok["turns"]["currentTurns"] == 9800
+    assert turns_many(players) == dict.fromkeys(players, 9800)
+    assert sql("".join(f"""
+        SELECT template_id,quantity,in_stash FROM items WHERE owner_id='{who}' ORDER BY template_id;
+        SELECT total_turns_contributed,weekly_turns_contributed FROM guild_members WHERE player_id='{who}';
+        SELECT count(*),sum(turns_spent) FROM activity_logs WHERE player_id='{who}' AND activity_type='crafting';
+    """ for who in players)) == [[ORE, "1", "t"], [BAR, "2", "f"], ["20", "20"], ["1", "200"]] * len(players)
     assert receipts() - before == len(players)
     assert treasury() == 20 * len(players)
     assert sql("SELECT xp FROM guilds WHERE id='goods-guild'") == [[str(4 * len(players))]]
@@ -120,11 +119,10 @@ def race_craft(program, players):
 
 
 def blades(who, key, count=2):
-    ids = [player(key + i) for i in range(count)]
-    for uid in ids:
-        sql(f"""INSERT INTO items(id,template_id,owner_id,rarity,current_durability,max_durability,quantity)
-            VALUES ('{uid}','trial-tpl-sword','{who}','epic',100,100,1)""")
-    return ids
+    pieces = [player(key + i) for i in range(count)]
+    values = ",".join(f"('{uid}','trial-tpl-sword','{who}','epic',100,100,1)" for uid in pieces)
+    sql(f"INSERT INTO items(id,template_id,owner_id,rarity,current_durability,max_durability,quantity) VALUES {values}")
+    return pieces
 
 
 def lost_upgrade(program, who):

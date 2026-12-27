@@ -8,6 +8,7 @@ Only for the closed box: DATABASE_URL names a PostgreSQL that nobody needs, with
 from __future__ import annotations
 
 import base64
+import gzip
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 import hashlib
@@ -15,6 +16,7 @@ import hmac
 import http.client
 import json
 import os
+from pathlib import Path
 import random
 import shlex
 import signal
@@ -29,6 +31,28 @@ from urllib.parse import urlsplit, urlunsplit
 SECRET = "reference-fixture-only-do-not-use-outside-lab"
 DATABASE = os.environ["DATABASE_URL"]
 PSQL = [*shlex.split(os.environ.get("PSQL", "psql")), "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", DATABASE]
+
+
+RECORDINGS = Path.cwd().parent / "tree/online/reference/recordings"
+
+
+def standstill(program: str) -> str:
+    return str(Path(program).absolute().with_name("standstill"))
+
+
+def recording(name):
+    with gzip.open(RECORDINGS / (name + ".json.gz")) as file:
+        return json.load(file)
+
+
+def until(suite, name):
+    changes = []
+    for step in recording(suite)["steps"]:
+        changes.extend(step.get("setup", []))
+        if step["name"] == name:
+            return changes, step
+        changes.extend(step["rows"])
+    raise ValueError(f"missing {suite}/{name}")
 
 
 def player(i: int) -> str:
@@ -211,12 +235,28 @@ def server(program: str, url: str = DATABASE, **settings):
             one.process.kill()
 
 
+def ids(players):
+    return ",".join("'" + who.replace("'", "''") + "'" for who in players)
+
+
+def put_many(players, turns: int, progress: int = 0, last: str = "now() AT TIME ZONE 'UTC'") -> None:
+    changed = sql(f"""UPDATE turn_banks SET current_turns = {turns}, regen_progress = {progress}, last_regen_at = {last}
+                     WHERE player_id IN ({ids(players)}) RETURNING player_id;""")
+    assert sorted(row[0] for row in changed) == sorted(players)
+
+
 def put(who: str, turns: int, progress: int = 0, last: str = "now() AT TIME ZONE 'UTC'") -> None:
-    sql(f"UPDATE turn_banks SET current_turns = {turns}, regen_progress = {progress}, last_regen_at = {last} WHERE player_id = '{who}';")
+    put_many([who], turns, progress, last)
+
+
+def turns_many(players):
+    rows = sql(f"SELECT player_id,current_turns FROM turn_banks WHERE player_id IN ({ids(players)});")
+    assert sorted(who for who, _ in rows) == sorted(players)
+    return {who: int(value) for who, value in rows}
 
 
 def turns(who: str) -> int:
-    return int(sql(f"SELECT current_turns FROM turn_banks WHERE player_id = '{who}';")[0][0])
+    return turns_many([who])[who]
 
 
 def receipts() -> int:
@@ -266,7 +306,7 @@ def health(program):
 def rules(program):
     """The answers and the rows are those of the original's rule, with a clock that stands still."""
     now, chance = 1_781_697_600_000, random.Random(7)
-    program = os.path.join(os.path.dirname(program), "standstill")
+    program = standstill(program)
     # Nobody can start it by accident where people play.
     elsewhere = urlunsplit(urlsplit(DATABASE)._replace(path="/postgres"))
     refused = subprocess.run([program], env={"DATABASE_URL": elsewhere, "JWT_SECRET": SECRET, "PORT": "0"}, capture_output=True, timeout=10)
@@ -298,7 +338,7 @@ def rules(program):
 def strangers(program):
     """Nobody waits for another player, not even if that one sends more requests than there are workers."""
     a, b = player(11), player(13)
-    put(a, 1000), put(b, 1000)
+    put_many([a, b], 1000)
     with server(program, WORKERS=4) as s, ThreadPoolExecutor(32) as pool:
         holder = Session()
         holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id = '{a}' FOR NO KEY UPDATE;")
@@ -407,8 +447,8 @@ def gone(program):
 def outage(program):
     """All connections end while many play. Actions that had not begun wait for the new connections."""
     with server(program, WORKERS=4) as s, ThreadPoolExecutor(40) as pool:
-        for i in range(100, 140):
-            put(player(i), 1000)
+        players = [player(i) for i in range(100, 140)]
+        put_many(players, 1000)
         before, done = receipts(), []
 
         def play(i):
@@ -423,16 +463,17 @@ def outage(program):
             one.result()
         good = sum(status == 200 for _, status in done)
         assert receipts() == before + good, (receipts() - before, good)
+        balances = turns_many(players)
         for i in range(100, 140):
             mine = sum(status == 200 for who, status in done if who == i)
-            assert 1000 - mine <= turns(player(i)) <= 1000 - mine + 30, (i, mine, turns(player(i)))
+            assert 1000 - mine <= balances[player(i)] <= 1000 - mine + 30, (i, mine, balances[player(i)])
         print(f"  {killed} connections ended, {good} of {len(done)} actions saved and all counted right")
 
 
 def limits(program):
     """A row that is held for too long, and more actions than there are places."""
     a, b = player(61), player(63)
-    put(a, 1000), put(b, 1000)
+    put_many([a, b], 1000)
     with server(program, WORKERS=1, PLACES=4) as s, ThreadPoolExecutor(16) as pool:
         holder = Session()
         holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id = '{a}' FOR NO KEY UPDATE;")
@@ -501,8 +542,8 @@ def mixed(program):
 
 def farewell(program):
     """After the signal to stop everybody who has asked still gets the answer."""
-    for i in range(200, 240):
-        put(player(i), 1000)
+    players = [player(i) for i in range(200, 240)]
+    put_many(players, 1000)
     before = receipts()
     s = Server(program, WORKERS=2)
     s.ready()
@@ -567,8 +608,8 @@ def farewell(program):
 
 def crash(program):
     """The server vanishes while many play. Whatever a player was told is saved, and nothing is saved by halves."""
-    for i in range(300, 340):
-        put(player(i), 1000)
+    players = [player(i) for i in range(300, 340)]
+    put_many(players, 1000)
     before, told = receipts(), []
     s = Server(program, WORKERS=4)
     s.ready()
@@ -591,7 +632,7 @@ def crash(program):
     saved = receipts() - before
     # Each player can have had one action whose answer never came. A worker doesn't wait until an answer is written.
     assert len(told) <= saved <= len(told) + 40, (len(told), saved)
-    spent = sum(1000 - turns(player(i)) for i in range(300, 340))
+    spent = sum(1000 - value for value in turns_many(players).values())
     # Everybody gets about a turn for each second.
     assert saved - 40 * 4 <= spent <= saved, (saved, spent)
     with server(program) as again:
@@ -697,7 +738,7 @@ def probes(program):
         assert s.ask("GET", "/health")[:2] == (200, {"status": "degraded"})
         proxy.plan = None
         s.ready()
-    fixed = os.path.join(os.path.dirname(program), "standstill")
+    fixed = standstill(program)
     s = Server(fixed, REFERENCE_DEGRADED=1)
     try:
         assert s.ask("GET", "/health/live")[:2] == (200, {"status": "ok"})
@@ -752,7 +793,7 @@ def input_edges(program):
 
 def grant(program):
     """The recorded admin-turns-grant, including its audit entry and capped refunds."""
-    program = os.path.join(os.path.dirname(program), "standstill")
+    program = standstill(program)
     who, path, number = player(97), "/api/v1/admin/turns/grant", "49b2bb4e-0000-4000-8000-aa9d2d9229a0"
     put(who, 10000, 0, "TIMESTAMP '2026-06-17 12:00'")
     with server(program) as s:
@@ -852,6 +893,16 @@ def soon(question, rows):
             return
         time.sleep(0.01)
     assert sql(question) == rows
+
+
+def warm_visit(s, *players, fixed=True):
+    """Finish a fresh visit before counting receipts or cutting the next COMMIT."""
+    selected = ids(players)
+    sql(f"UPDATE players SET last_active_at = NULL WHERE id IN ({selected});")
+    for who in players:
+        assert s.ask("GET", "/api/v1/turns", who)[0] == 200
+    expected = "= TIMESTAMP '2026-06-17 12:00:00'" if fixed else "IS NOT NULL"
+    soon(f"SELECT count(*) FROM players WHERE id IN ({selected}) AND last_active_at {expected};", [[str(len(players))]])
 
 
 def admission(program):
@@ -1212,7 +1263,6 @@ def hashes(program):
 def reset_owner(program, name):
     """Use the mail trial's trust root and a closed loopback port for the reset link."""
     from mail import authorities
-    from pathlib import Path
 
     with tempfile.TemporaryDirectory() as folder:
         authorities(Path(folder))
@@ -1443,23 +1493,30 @@ TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, ci
          presence, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
 
-def main() -> None:
+def run_tests(tests):
     program, *names = sys.argv[1:]
-    failed = 0
-    for test in TESTS:
-        if names and test.__name__ not in names:
-            continue
+    aliases = isinstance(tests, dict)
+    if aliases:
+        selected = names or tests
+    else:
+        tests = {test.__name__: test for test in tests}
+        selected = [name for name in tests if not names or name in names]
+    failed = []
+    for name in selected:
+        if aliases:
+            print(f"trial {name}", flush=True)
         start = time.monotonic()
         try:
-            test(program)
-            print(f"ok {test.__name__} ({time.monotonic() - start:.1f} s)", flush=True)
+            tests[name](program)
+            print(f"ok {name} ({time.monotonic() - start:.1f} s)", flush=True)
         except Exception as error:
-            failed += 1
             import traceback
             traceback.print_exc()
-            print(f"FAILED {test.__name__}: {error!r}", flush=True)
-    sys.exit(bool(failed))
+            failed.append(name)
+            print(f"FAILED {name}: {error!r}", flush=True)
+    if failed:
+        raise SystemExit("Failed trials: " + ", ".join(failed))
 
 
 if __name__ == "__main__":
-    main()
+    run_tests(TESTS)

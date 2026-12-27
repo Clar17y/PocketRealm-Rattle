@@ -5,7 +5,6 @@
 use super::*;
 use onlinebase::Base;
 use onlineprogress::Metadata;
-use onlineturns::Change;
 use onlineworks::{Live, Locks, Root, Target};
 use rows::{Record, roulette_rounds};
 use rows::roulette_bets::RouletteBet;
@@ -320,11 +319,10 @@ impl Office {
             Ok(g) => g,
             Err((status, code, msg)) => return Ok(self.error(status, code, msg)),
         };
-        let step = match onlineturns::change(tx, &sender.player, turns, false)? {
-            Change::Invalid => return Ok(self.error(400, "INVALID_AMOUNT", "Turns must be a positive integer")),
-            Change::Missing => return Ok(self.error(404, "NOT_FOUND", "Turn bank not found")),
-            Change::Insufficient => return Ok(self.error(400, "INSUFFICIENT_TURNS", "Insufficient turns")),
-            Change::Saved(step) => step,
+        if turns == 0 { return Ok(self.error(400, "INVALID_AMOUNT", "Turns must be a positive integer")); }
+        let step = match onlineturns::checked_change(tx, &sender.player, turns, false)? {
+            Ok(step) => step,
+            Err(r) => return Ok(refused(&r, &self.request)),
         };
         let gold_u32 = u32::try_from(current_gold.max(0)).map_err(|_| Fault::BadRow)?;
         let check = ::casino::exchange(step.previous, gold_u32, 0, turns);

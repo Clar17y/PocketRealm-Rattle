@@ -1,13 +1,9 @@
 """Run only in the disposable PostgreSQL lab, with bin/row_trial from the matching build."""
-import gzip
 import json
-from pathlib import Path
 import re
 import subprocess
 
-from check import PSQL
-
-RECORDINGS = Path.cwd().parent / "tree/online/reference/recordings"
+from check import PSQL, recording
 
 
 def query(sql):
@@ -26,13 +22,9 @@ def tables():
 
 
 def load(names, changes=()):
-    def read(name):
-        with gzip.open(RECORDINGS / (name + ".json.gz")) as file:
-            return json.load(file)
-
-    world = read("world")
+    world = recording("world")
     data = {table: list(records.values()) for table, records in world.items()}
-    for change in read("players")["setup"]:
+    for change in recording("players")["setup"]:
         if change["before"] is not None or change["after"] is None:
             raise ValueError("expected inserts in players setup")
         data.setdefault(change["table"], []).append(change["after"])

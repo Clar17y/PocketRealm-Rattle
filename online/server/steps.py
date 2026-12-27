@@ -80,7 +80,12 @@ def catalogue(groups):
         steps = [s["name"] for s in data["steps"]]
         if not steps or len(set(steps)) != len(steps):
             raise ValueError(f"empty or duplicate steps in {suite}")
-        result[suite] = {"steps": len(steps), "sha256": digest(path)}
+        # Like api_replay.mjs, count HTTP requests with a response, including
+        # each member of a concurrent batch. Socket events have no method.
+        requests = sum(1 for step in data["steps"]
+                       for req, reply in zip(step["requests"], step["responses"])
+                       if req.get("method") and reply is not None)
+        result[suite] = {"steps": len(steps), "requests": requests, "sha256": digest(path)}
         for item in groups:
             if item["suite"] == suite and item["step"] not in steps:
                 raise ValueError(f"unknown step {suite}/{item['step']}")
@@ -128,21 +133,31 @@ def trials():
                "measure": ["./online ./load 10 8 read 2 1", "./online ./load 10 8 write 2 1"],
                "settle": [""], "statements": [""], "bootstrap": [""], "gear": [""], "rows": [""],
                "faults": ["check"]}
-    if "end_season" in functions(folder / "awards_scale.py"):
-        special["awards_scale"] = ["./online 1000", "./online 5000", "./online 20000", "./online 20000 end"]
-    office = functions(folder / "office.py")
-    if {"late_portion", "winners"} <= office:
-        special["office"] = ["./online", "./online repairs", "./online winners"]
+    special["awards_scale"] = ["./online 1000 pages", "./online 5000 pages", "./online 20000 pages",
+                               "./online 20000 weekly", "./online 20000 end"]
+    special["office"] = ["./online", "./online repairs", "./online winners", "./online integration"]
     scripts = {path.stem for path in folder.glob("*.py")}
     if special.keys() - scripts:
         raise ValueError("missing trial script")
     return [f"{name}.py {args}".strip() for name in sorted(scripts) for args in special.get(name, ["./online"])]
 
 
-def functions(script):
-    return {node.name for node in ast.parse(script.read_text(encoding="utf8")).body if isinstance(node, ast.FunctionDef)}
-
-
 COMPARE = {"api_replay": ("api", "online/reference/recordings"), "live_replay": ("online/live",),
            "mail-reference": ("online/mail",), "mail_replay": ("mail",), "pvp_replay": ("pvp",),
            "friend_replay": ("friends",)}
+
+
+# Each line follows the assertions in the named trial. A different command's
+# success cannot stand in for a missing cut or a skipped recovery check.
+CUTS = ("before", "after", "late")
+RECOVERY = {
+    "battle.py routes": [f"{cut} COMMIT, one receipt, 250 turns spent, 20 XP granted" for cut in CUTS],
+    "entry.py ./online": [f"ok registration with connection lost {cut} COMMIT" for cut in CUTS[:2]],
+    "world.py lost": [f"2500 turns, disconnect {cut} COMMIT, one debit, log and receipt" for cut in CUTS[:2]],
+    "settle.py": [f"ok lost COMMIT ({cut}): one settlement, one receipt, one message" for cut in CUTS],
+    "mail.py ./online": ["lost COMMIT, recovered receipt, deferred refusal, concurrent resend and replacement"],
+    "office.py ./online repairs": [
+        "first pair released while last waits, failed pair rolled back, one error, retry behind new character",
+        "lost character and final audit COMMIT replies, no double credit or audit",
+    ],
+}

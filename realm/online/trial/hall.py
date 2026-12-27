@@ -13,7 +13,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from check import Proxy, Session, waits, player, put, receipts, server, sql, turns
+from check import Proxy, Session, ids, player, put, put_many, receipts, server, sql, standstill, turns, turns_many, waits, warm_visit
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 OLD = "TIMESTAMP '2026-06-10 12:00:00'"
@@ -32,19 +32,15 @@ def cleanup_guild(guild_id: str, players: list[str] = ()):
         DELETE FROM guilds WHERE id = '{guild_id}';
     """)
     if players:
-        quoted = ",".join(f"'{p}'" for p in players)
         sql(f"""
-            DELETE FROM player_achievements WHERE player_id IN ({quoted});
-            DELETE FROM activity_logs WHERE player_id IN ({quoted});
+            DELETE FROM player_achievements WHERE player_id IN ({ids(players)});
+            DELETE FROM activity_logs WHERE player_id IN ({ids(players)});
         """)
 
 
 def test_tax_service(standstill: str):
     alice, bob, carol, dave = player(1), player(2), player(3), player(4)
-    put(alice, 10_000, 0, NOW)
-    put(bob, 10_000, 0, NOW)
-    put(carol, 10_000, 0, NOW)
-    put(dave, 10_000, 0, NOW)
+    put_many([alice, bob, carol, dave], 10_000, 0, NOW)
     cleanup_guild(GUILD, [alice, bob, carol])
     sql(f"""
         INSERT INTO guilds (id, name, tag, leader_id, level, xp, tax_rate, specialization, treasury_turns, created_at)
@@ -200,18 +196,16 @@ def test_many_players_simultaneous(standstill: str):
     leader = members[0]
     gid = "44444444-4444-4444-8444-444444444444"
     cleanup_guild(gid, members)
-    for m in members:
-        sql(f"""UPDATE players SET character_level = 25, current_hp = 10, last_hp_regen_at = {NOW}, is_recovering = false,
-                current_stamina = 10, last_stamina_regen_at = {NOW}, current_mana = 10, last_mana_regen_at = {NOW}
-                WHERE id = '{m}';""")
-        put(m, 5_000, 0, NOW)
+    put_many(members, 5_000, 0, NOW)
+    roles = ",".join(f"('{gid}', '{m}', '{'leader' if m == leader else 'officer'}', {NOW}, {NOW})" for m in members)
     sql(f"""
+        UPDATE players SET character_level = 25, current_hp = 10, last_hp_regen_at = {NOW}, is_recovering = false,
+            current_stamina = 10, last_stamina_regen_at = {NOW}, current_mana = 10, last_mana_regen_at = {NOW}
+            WHERE id IN ({ids(members)});
         INSERT INTO guilds (id, name, tag, leader_id, level, xp, tax_rate, treasury_turns, created_at)
         VALUES ('{gid}', 'Crowd Guild', 'CRWD', '{leader}', 1, 0, 10, 10000, {NOW});
+        INSERT INTO guild_members (guild_id, player_id, role, joined_at, last_active_at) VALUES {roles};
     """)
-    for idx, m in enumerate(members):
-        role = "leader" if idx == 0 else "officer"
-        sql(f"INSERT INTO guild_members (guild_id, player_id, role, joined_at, last_active_at) VALUES ('{gid}', '{m}', '{role}', {NOW}, {NOW});")
 
     try:
         with server(standstill, WORKERS=6) as s, ThreadPoolExecutor(24) as pool:
@@ -264,8 +258,7 @@ def test_many_players_simultaneous(standstill: str):
             assert contrib_sum == len(members) * 500 == 3_000, contrib_sum
             assert treasury_left == 200, treasury_left
             assert proj_total == contrib_sum + 800 == 3_800, proj_total
-            for m in members:
-                assert turns(m) == 4_500, (m, turns(m))
+            assert turns_many(members) == dict.fromkeys(members, 4_500)
 
             # 3. Six members rest concurrently under 10% guild tax: treasury delta == sum of member contributions.
             rest_jobs = [pool.submit(s.ask, "POST", "/api/v1/hp/rest", m, {"turns": 100}) for m in members]
@@ -346,28 +339,14 @@ def test_competing_acceptances(standstill: str):
             cleanup_guild(gid, [leader, applicant])
 
 
-def warm_visit(s, who: str):
-    """Trigger and wait for the throttled last_active_at Visit write so Proxy cuts the target action's COMMIT."""
-    status, _, _ = s.ask("GET", "/api/v1/turns", who)
-    assert status == 200
-    # Wait until the background Visit write has committed its receipt.
-    import time
-    for _ in range(100):
-        if sql(f"SELECT last_active_at FROM players WHERE id = '{who}';") == [["2026-06-17 12:00:00"]]:
-            return
-        time.sleep(0.01)
-    raise AssertionError("visit did not finish before the COMMIT trial")
-
-
 def test_lost_commit_expensive(standstill: str):
     # 1. Lost COMMIT on guild founding (50,000 player turns) for before, after, late.
     proxy = Proxy()
     created_ids = []
     founders = [player(610), player(611), player(612)]
     try:
-        for who in founders:
-            sql(f"UPDATE players SET character_level = 25, last_active_at = NULL WHERE id = '{who}';")
-            put(who, 50_000, 0, NOW)
+        sql(f"UPDATE players SET character_level = 25 WHERE id IN ({ids(founders)});")
+        put_many(founders, 50_000, 0, NOW)
         with server(standstill, proxy.url, WORKERS=2) as s:
             for idx, plan in enumerate(("before", "after", "late")):
                 who = founders[idx]
@@ -384,8 +363,6 @@ def test_lost_commit_expensive(standstill: str):
 
         # 2. Lost COMMIT on specialization respec (500,000 treasury turns — most expensive hall action).
         proxy2 = Proxy()
-        for who in founders:
-            sql(f"UPDATE players SET last_active_at = NULL WHERE id = '{who}';")
         with server(standstill, proxy2.url, WORKERS=2) as s:
             for idx, plan in enumerate(("before", "after", "late")):
                 gid = created_ids[idx]
@@ -408,9 +385,9 @@ def test_lost_commit_expensive(standstill: str):
 
 
 if __name__ == "__main__":
-    standstill = str(Path(sys.argv[1]).absolute().with_name("standstill"))
-    test_tax_service(standstill)
-    test_one_player_simultaneous(standstill)
-    test_many_players_simultaneous(standstill)
-    test_competing_acceptances(standstill)
-    test_lost_commit_expensive(standstill)
+    program = standstill(sys.argv[1])
+    test_tax_service(program)
+    test_one_player_simultaneous(program)
+    test_many_players_simultaneous(program)
+    test_competing_acceptances(program)
+    test_lost_commit_expensive(program)
