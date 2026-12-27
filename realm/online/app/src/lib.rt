@@ -31,34 +31,30 @@ use storageclient::Address;
 /// Seconds that everybody gets to finish after the signal to stop.
 const FAREWELL: u64 = 20;
 
-// Check the actual columns and the unique arbiter before accepting clients. The comparison
-// harness migrates only the public tables. Provide our private schema there and nowhere else.
-fn schema(source: &Source, fixture: bool) -> Result<(), &'static str> {
+// Install missing private tables before accepting clients. The script contains only fixed
+// statements with whole-line comments and no embedded semicolons.
+const PRIVATE: &str = include_str!("sql/receipts.sql");
+
+fn schema(source: &Source) -> Result<(), &'static str> {
     let mut base = source.connect().map_err(|_| "Cannot connect to PostgreSQL for the schema check.")?;
     let receipts = "Check rattle.receipts, its action UUID primary key and made column. Apply trial/receipts.sql.";
-    if fixture {
-        base.ask("CREATE SCHEMA IF NOT EXISTS rattle", &[]).map_err(|_| receipts)?;
-        base.ask("CREATE TABLE IF NOT EXISTS rattle.receipts (action uuid PRIMARY KEY DEFAULT gen_random_uuid(), \
-            made timestamptz NOT NULL DEFAULT now())", &[]).map_err(|_| receipts)?;
-        base.ask("CREATE INDEX IF NOT EXISTS receipts_made ON rattle.receipts (made)", &[]).map_err(|_| receipts)?;
-        base.ask("CREATE TABLE IF NOT EXISTS rattle.attempts (subject text PRIMARY KEY, until_ms bigint NOT NULL, \
-            tries integer NOT NULL)", &[]).map_err(|_| "Cannot prepare login counters.")?;
-        base.ask("CREATE TABLE IF NOT EXISTS rattle.cooldowns (subject text PRIMARY KEY, until_ms bigint NOT NULL)", &[])
-            .map_err(|_| "Cannot prepare the cooldowns.")?;
-        base.ask("CREATE TABLE IF NOT EXISTS rattle.room_fights (player_id text NOT NULL, site_id text NOT NULL, \
-            expires_ms bigint NOT NULL, state jsonb NOT NULL, PRIMARY KEY (player_id, site_id))", &[])
-            .map_err(|_| "Cannot prepare room fights.")?;
-        base.ask("CREATE TABLE IF NOT EXISTS rattle.expedition_fights (expedition_id text NOT NULL, player_id text NOT NULL, \
-            room integer NOT NULL, expires_ms bigint NOT NULL, state jsonb NOT NULL, PRIMARY KEY (expedition_id, player_id))", &[])
-            .map_err(|_| "Cannot prepare expedition fights.")?;
-        base.ask("CREATE TABLE IF NOT EXISTS rattle.roulette_phase (singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), \
-            round_id text NOT NULL, phase text NOT NULL)", &[]).map_err(|_| "Cannot prepare roulette phases.")?;
-        // Replay truncates only public tables. Its private fixture cannot reference seasons across that boundary.
-        base.ask("CREATE TABLE IF NOT EXISTS rattle.season_board (season_id text NOT NULL, \
-            category text NOT NULL, place bigint NOT NULL, player_id text NOT NULL, account_id text NOT NULL, username text NOT NULL, \
-            score bigint NOT NULL, PRIMARY KEY (season_id, player_id, category), UNIQUE (season_id, category, place))", &[])
-            .map_err(|_| "Cannot prepare season standings.")?;
+    let install = "Cannot install missing private tables. Apply trial/receipts.sql.";
+    base.ask(onlinebase::BEGIN, &[]).map_err(|_| install)?;
+    base.ask("SELECT pg_advisory_xact_lock(73829104::bigint)", &[]).map_err(|_| install)?;
+    for ddl in PRIVATE.split_terminator(';') {
+        let ddl = ddl.trim();
+        if !ddl.is_empty() { base.ask(ddl, &[]).map_err(|_| install)?; }
     }
+    base.ask(onlinebase::COMMIT, &[]).map_err(|_| install)?;
+    base.ask("EXPLAIN INSERT INTO rattle.week_jobs (monday, realm, category, earned) \
+        VALUES (0, '', '', NULL) ON CONFLICT (monday, realm, category) DO NOTHING RETURNING job", &[])
+        .map_err(|_| "Check rattle.week_jobs. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.week_scores (monday, realm, category, id, points, bot) \
+        VALUES (0, '', '', '', 0, false) ON CONFLICT (monday, realm, category, id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.week_scores. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.pending_loot (player_id, session_id, items, expires_at) \
+        VALUES ('', '', '[]'::jsonb, 0) ON CONFLICT (player_id, session_id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.pending_loot. Apply trial/receipts.sql.")?;
     base.ask("SELECT subject, until_ms, tries FROM rattle.attempts LIMIT 0", &[])
         .map_err(|_| "Check rattle.attempts. Apply trial/receipts.sql.")?;
     base.ask("SELECT subject, until_ms FROM rattle.cooldowns LIMIT 0", &[])
@@ -102,8 +98,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let limits = onlinedoor::Limits { address: each, ..onlinedoor::Limits::default() };
     let options = Limits { kept, ..Limits::default() };
     let Some(source) = Source::new(&address, options) else { return complain("The list of authorities is empty or can't be read.") };
-    let fixture = only.is_some() && env::var("REFERENCE_SECONDS").is_ok();
-    if let Err(message) = schema(&source, fixture) { return complain(message); }
+    if let Err(message) = schema(&source) { return complain(message); }
     // After checking the disposable database, give every worker an unreachable address.
     // Standstill exercises the same health checks as an outage during play.
     let source = if only.is_some() && env::var("REFERENCE_DEGRADED").as_deref() == Ok("1") {

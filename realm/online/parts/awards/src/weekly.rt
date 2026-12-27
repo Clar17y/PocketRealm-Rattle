@@ -35,11 +35,6 @@ WITH metrics(id, category, score, points) AS (
         ('guild_members',(SELECT count(*) FROM guild_members gm WHERE gm.guild_id=g.id))) v(category, score)
 ) ";
 
-pub(super) fn installed(tx: &mut Tx<'_>) -> Work<bool> {
-    let rows = tx.ask("SELECT to_regclass('rattle.week_scores') IS NOT NULL", &[])?;
-    rowbase::flag(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)
-}
-
 // One admission fixes the realms for the entire run, including empty categories.
 // A duplicate tick reads the remaining work without extending that set.
 const ADMIT: &str = "INSERT INTO rattle.week_jobs(monday,realm,category)

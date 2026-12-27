@@ -876,10 +876,41 @@ def admission(program):
             sql("DELETE FROM seasons WHERE id = 'trial';")
 
 
+def private(program):
+    """Compare the installed fixture to a clean boot and an upgrade with existing data."""
+    def structure():
+        return sql("""
+            SELECT table_name,column_name,ordinal_position,data_type,is_nullable,coalesce(column_default,''),is_identity,
+                   coalesce(identity_generation,'') FROM information_schema.columns WHERE table_schema='rattle'
+                   ORDER BY table_name,ordinal_position;
+            SELECT tablename,indexname,indexdef FROM pg_indexes WHERE schemaname='rattle' ORDER BY tablename,indexname;
+            SELECT conrelid::regclass,conname,pg_get_constraintdef(oid) FROM pg_constraint
+                   WHERE connamespace='rattle'::regnamespace ORDER BY conrelid::regclass::text,conname;
+        """)
+
+    expected = structure()
+    assert len({row[0] for row in expected if len(row) == 8}) == 10
+    sql("ALTER SCHEMA rattle RENAME TO trial_saved;")
+    try:
+        with server(program):
+            assert structure() == expected
+        sql("""DROP TABLE rattle.week_jobs, rattle.week_scores, rattle.pending_loot, rattle.season_board;
+               DROP INDEX rattle.receipts_made;
+               INSERT INTO rattle.attempts VALUES ('kept',4102444800000,7);""")
+        for _ in range(2):
+            with server(program):
+                assert structure() == expected
+                assert sql("SELECT tries FROM rattle.attempts WHERE subject='kept'") == [["7"]]
+    finally:
+        sql("DROP SCHEMA IF EXISTS rattle CASCADE; ALTER SCHEMA trial_saved RENAME TO rattle;")
+
+
 def startup(program):
     for table, column in [("rattle.receipts", "action"), ("rattle.attempts", "tries"), ("rattle.cooldowns", "until_ms"),
                           ("rattle.room_fights", "state"), ("rattle.expedition_fights", "room"),
-                          ("rattle.roulette_phase", "phase"), ("rattle.season_board", "place"), ("turn_banks", "regen_progress")]:
+                          ("rattle.roulette_phase", "phase"), ("rattle.season_board", "place"),
+                          ("rattle.week_jobs", "job"), ("rattle.week_scores", "bot"),
+                          ("rattle.pending_loot", "items"), ("turn_banks", "regen_progress")]:
         sql(f"ALTER TABLE {table} RENAME COLUMN {column} TO trial_hidden;")
         try:
             env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0"}
@@ -1350,7 +1381,7 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, startup, probes, input_edges, session,
+         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, session,
          presence, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
 
