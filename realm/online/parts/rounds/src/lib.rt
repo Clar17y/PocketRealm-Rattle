@@ -310,6 +310,14 @@ mod tests {
     }
 
     #[test]
+    fn boss_capacity() {
+        let limit = bossfight::ROSTER as u64;
+        assert_eq!(super::rules::vacancies(limit, 63), 1);
+        assert_eq!(super::rules::vacancies(limit, 64), 0);
+        assert_eq!(super::rules::vacancies(limit, u64::MAX), 0);
+    }
+
+    #[test]
     fn owns_rounds_addresses() {
         let owned = api::routes::ROUTES.iter().filter(|route| super::handles(route)).count();
         assert_eq!(owned, 31);

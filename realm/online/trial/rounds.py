@@ -175,6 +175,9 @@ def round_view(program):
             s.tokens[who] = token(who, accountId=owner, role="admin" if who == admin_id else "player")
         status, body, _ = s.ask("POST", "/api/v1/admin/boss/spawn", admin_id, {"mobTemplateId": mob, "zoneId": zone})
         assert status == 200, (status, body)
+        other = sql("SELECT id FROM mob_templates WHERE NOT is_boss LIMIT 1")[0][0]
+        status, error, _ = s.ask("POST", "/api/v1/admin/boss/spawn", admin_id, {"mobTemplateId": other, "zoneId": zone})
+        assert status == 400 and error["error"]["code"] == "INVALID_BOSS"
         encounter = body["encounter"]["id"]
         path = "/api/v1/boss/" + encounter + "/round/1"
         assert s.ask("GET", path, visitor)[0] == 404
@@ -392,6 +395,74 @@ def snapshot(program):
     print("  room stats held across equipment change, plan refreshed, expired snapshot reloaded and abandonment cleaned up")
 
 
+def tick(kind):
+    result = subprocess.run(["./bin/rounds_clock", kind], capture_output=True, text=True, timeout=35)
+    assert result.returncode == 0, result.stderr
+
+
+def clocks(program):
+    path = before_step("bossfall", "finish-wolf-1-resolve")
+    sql("""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2099-01-01';
+        UPDATE boss_participants SET current_hp=500,auto_sign_up=true;""")
+    with server(program, WORKERS=4) as s:
+        a, b, c, _ = login(s)
+        sql(f"UPDATE players SET current_zone_id=(SELECT current_zone_id FROM players WHERE id='{a}') WHERE id='{c}'")
+        for who in (a, b, c):
+            put(who, 0 if who == b else 1000)
+            assert s.ask("GET", path, who)[0] == 200
+        before = receipts()
+        tick("boss")
+        assert receipts() == before
+        sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01'")
+        with ThreadPoolExecutor(2) as pool:
+            holder = Session()
+            try:
+                # Clock owns the encounter and waits at the player. Signup must wait behind it.
+                holder.ask(f"BEGIN; SELECT 1 FROM players WHERE id='{a}' FOR NO KEY UPDATE;")
+                clock = pool.submit(tick, "boss")
+                waits()
+                signup = pool.submit(s.ask, "POST", path + "/signup", c, {})
+                waits(2)
+            finally:
+                holder.ask("ROLLBACK;")
+                holder.close()
+            clock.result()
+            status, result, _ = signup.result()
+            assert status == 200 and result["participant"]["roundNumber"] == 2, (status, result)
+        tick("boss")
+        assert receipts() == before + 2
+        assert sql("SELECT round_number,jsonb_array_length(round_summaries) FROM boss_encounters") == [["1", "1"]]
+        assert sql("SELECT player_id FROM boss_participants WHERE round_number=2 ORDER BY player_id") == [[p] for p in sorted([a, c])]
+        assert 1600 <= turns(a) + turns(c) <= 1610 and turns(b) < 10
+        # A bad request still plays a due turn before its validation refusal.
+        sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01'")
+        status, _, _ = s.ask("GET", "/api/v1/boss/bad-id", c)
+        assert status == 400 and sql("SELECT round_number FROM boss_encounters") == [["2"]]
+        assert receipts() == before + 3
+        sql("""DELETE FROM boss_participants WHERE round_number=3;
+               UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01'""")
+        tick("boss")
+        assert receipts() == before + 3
+    before_step("conquest", "clear-room-1")
+    sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01'")
+    tick("raid")
+    tick("raid")
+    assert sql("SELECT round_number,jsonb_array_length(round_summaries) FROM guild_expeditions") == [["1", "1"]]
+    before_step("conquest", "start-expedition")
+    sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01'")
+    tick("raid")
+    tick("raid")
+    assert sql("SELECT status,next_round_at IS NULL FROM guild_expeditions") == [["failed", "t"]]
+    assert sql("SELECT count(*) FROM guild_logs WHERE event_type='expedition_failed'") == [["1"]]
+    sql("DELETE FROM rattle.cooldowns WHERE subject IN ('events:scheduler','events:boss')")
+    tick("spawn")
+    count = sql("SELECT count(*) FROM world_events")
+    assert int(count[0][0]) > 0
+    tick("spawn")
+    assert sql("SELECT count(*) FROM world_events") == count
+    print("  clock and signup serialized, insufficient auto skipped, due before refusal, one raid step, timeout and spawn throttle")
+
+
 def boss_race(program):
     with gzip.open(rows.RECORDINGS / "players.json.gz") as stream:
         users = json.load(stream)["users"]
@@ -462,7 +533,7 @@ def boss_race(program):
 
 TESTS = {
     "events": events, "shop": shop, "expedition": expedition, "admin": admin, "round": round_view, "recover": recover,
-    "boss": boss_race, "fall": boss_fall, "raid": raid_race, "final": final_room, "snapshot": snapshot,
+    "boss": boss_race, "fall": boss_fall, "raid": raid_race, "final": final_room, "snapshot": snapshot, "clocks": clocks,
 }
 
 
