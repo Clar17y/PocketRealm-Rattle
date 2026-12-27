@@ -121,8 +121,10 @@ def catalogue(groups):
         for item in groups:
             if item["suite"] == suite and item["step"] not in steps:
                 raise ValueError(f"unknown step {suite}/{item['step']}")
-    if len(result) != 56 or {"outside", "draining", "degraded", "guards"} - result.keys():
-        raise ValueError("need the complete 56-suite reference including outside")
+    cases = {path.stem for path in (REFERENCE / "cases").glob("*.mjs")}
+    missing = {"outside", "draining", "degraded", "guards", "ranks"} - result.keys()
+    if missing or cases != result.keys():
+        raise ValueError(f"check reference suites {sorted(missing | (cases ^ result.keys()))}")
     if {g["suite"] for g in groups} - result.keys():
         raise ValueError("named suite missing from recordings")
     return result

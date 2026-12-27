@@ -55,24 +55,6 @@ def proof(events, bin_dir):
     return {"tests": sorted(passed), "programs": programs, "axioms": []}
 
 
-# These two unpaired item deltas follow PostgreSQL snapshot key order. The lab
-# attaches them after all paired rows. Both full item images must still match.
-ITEM_PAIRS = ("crafting-forge-reroll-no-turns-retry-3", "crafting-forge-upgrade-no-turns-retry-3")
-OPPOSITE = {"/rows/1": "/rows/2", "/rows/2": "/rows/1"}
-
-
-def item_order(groups, steps):
-    for group in groups:
-        if group["suite"] != "versions" or group["step"] not in steps:
-            yield group
-            continue
-        pair = [field for field in group["fields"] if field["path"] in OPPOSITE]
-        if (len(pair) != 2 or {f["path"] for f in pair} != OPPOSITE.keys()
-                or any(f.get("delete", f.get("update")) != "items" for f in pair)):
-            raise ValueError("expected exactly two named item mutations")
-        yield dict(group, fields=[dict(f, path=OPPOSITE.get(f["path"], f["path"])) for f in group["fields"]])
-
-
 def season_tie(groups):
     # Equal scores sort by descending freshly generated player UUID. The account
     # view and the two archives must all reflect the same order in every category.
@@ -102,15 +84,9 @@ def season_tie(groups):
 
 def replay(lines, groups, suites):
     errors = named.check(lines, groups)
-    swapped = [step for step in ITEM_PAIRS if any(s == "versions" and c == step and path in OPPOSITE
-                                                  for _, s, c, path in errors)]
     reversed_tie = any(s == "seasons" and c == "admin-seasons-merge-1" for _, s, c, _ in errors)
-    if swapped:
-        groups = list(item_order(groups, swapped))
     if reversed_tie:
-        groups = season_tie(groups)
-    if swapped or reversed_tie:
-        errors = named.check(lines, groups)
+        errors = named.check(lines, season_tie(groups))
     if errors:
         raise ValueError(f"replay exceptions changed: {errors[:8]}")
     totals = {}
@@ -120,8 +96,6 @@ def replay(lines, groups, suites):
             totals[name] = dict(steps=int(steps), fields=int(fields), changed=int(changed))
     if {k: v["steps"] for k, v in totals.items()} != {k: v["steps"] for k, v in suites.items()}:
         raise ValueError("missing suite or wrong step count")
-    if swapped:
-        totals["versions"]["reversed_items"] = swapped
     if reversed_tie:
         totals["seasons"]["reversed_tie"] = True
     return totals
@@ -363,12 +337,17 @@ def capture(step, path, before):
     return {"input": before, "log": digest(path), "result": result, "checksum": checksum(result)}
 
 
+def earlier_series(suites):
+    # The historical runs predated ranks and the additional outside-service guards.
+    suites.pop("ranks")
+    suites["guards"]["steps"] = 799
+    return suites
+
+
 def observe(paths):
     """Retain earlier, separately run suites as historical evidence only."""
     groups = expected()
-    suites = catalogue(groups)
-    # The original series predated the additional outside-service guards.
-    suites["guards"]["steps"] = 799
+    suites = earlier_series(catalogue(groups))
     logs = [line for path in paths for line in named.records(path)]
     totals = replay(logs, groups, suites)
     return {"suites": totals, "differences": digest(HERE / "differences.json"),
@@ -457,7 +436,7 @@ def baseline():
             "observations": digest(RESULTS / "observations.json"), "storm_history": list(map(list, prior)),
             "client": sources(), "suites": suites, "routes": len(read(ARCHIVES / "routes.json")["included"]),
             "differences": digest(HERE / "differences.json"), "fields": len(named.names(groups)), "changed": len(groups),
-            "item_pairs": list(ITEM_PAIRS), "plan": controls.plan(), "template": digest(HERE / "REPORT.in.md")}
+            "plan": controls.plan(), "template": digest(HERE / "REPORT.in.md")}
 
 
 def publish(out):

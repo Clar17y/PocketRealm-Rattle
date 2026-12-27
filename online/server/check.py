@@ -69,8 +69,6 @@ def validate(records, base, current):
     require(wheel["winners"] == 3000 and 0 < wheel["statements"] < 40 and wheel["seconds"] > 0,
             "inconsistent roulette result")
     totals = totals_for(base)
-    if swapped := data["replay"].get("versions", {}).get("reversed_items"):
-        totals["versions"]["reversed_items"] = [step for step in base["item_pairs"] if step in swapped]
     if data["replay"].get("seasons", {}).get("reversed_tie") is True:
         totals["seasons"]["reversed_tie"] = True
     require(data["replay"] == totals, "missing suite, extra difference or wrong count")
@@ -186,8 +184,7 @@ def check_report(text, base, records):
 def main(draft=False):
     base = read(RESULTS / "baseline.json")
     require(base == record.baseline(), "changed source, recording, expectation or report template")
-    historical = totals_for(base)
-    historical["guards"]["steps"] = 799
+    historical = record.earlier_series(totals_for(base))
     require(read(RESULTS / "observations.json") == {"suites": historical, "differences": base["differences"],
                                                    "series": "14eb5756", "outside": "eccc3c82"},
             "historical observations changed")
