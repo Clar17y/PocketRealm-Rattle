@@ -177,9 +177,10 @@ replay() {
 
 # What needs no build: the tests of the comparison, and the files that our own programs have written.
 step_sources() {
-    local schema
-    # The files beside the commit can be missing or changed.
-    schema=$(git -C game show HEAD:packages/database/prisma/schema.prisma)
+    local commit schema
+    # The files of the checkout can be missing or changed, and it can stand at another commit.
+    commit=$(python3 -B -c 'from online.postgres.schema import PINNED_COMMIT; print(PINNED_COMMIT)')
+    schema=$(git -C game show "$commit:packages/database/prisma/schema.prisma")
     # The log keeps their output only when one of them fails.
     {
         local folder

@@ -152,9 +152,10 @@ class Script(unittest.TestCase):
 
     # The call that contains $broken fails. Tests write to stderr.
     SOURCES = '''python3() {
+                     if [[ $* == *PINNED_COMMIT* ]]; then echo pinned; return; fi
                      echo "$*" >> "$box/calls"
                      if [[ $* == *record.py* ]]; then echo record; else echo "says $*" >&2; fi
-                     if [[ $* == */dev/stdin ]]; then [[ $(cat) == "model of HEAD:"* ]] || return 3; fi
+                     if [[ $* == */dev/stdin ]]; then [[ $(cat) == "model of pinned:"* ]] || return 3; fi
                      [[ -z $broken || $* != *"$broken"* ]]
                  }
                  git() { echo "model of ${*: -1}"; [[ $broken != git ]]; }
