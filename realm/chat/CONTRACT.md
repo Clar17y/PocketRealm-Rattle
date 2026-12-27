@@ -40,7 +40,7 @@ A channel shows its newest 50 messages, oldest first in the original. An activit
 
 The original never deletes a message, although no request can reach one again once enough newer ones exist. The local file keeps exactly what somebody can still see now or later: for each channel the newest 50 players' messages, the newest 50 system messages and the newest 50 activity messages that are not expired, and of all channels together the newest 200 activity messages that are not expired, because the townspeople look through that many. Everything else is dropped at the next change. So are the messages of a guild that no longer exists. This bounds the file by 77 channels (World, Casino, 11 zones, at most 64 guilds) of 150 messages and 200 more activities, that is 11,750 messages of at most 600 bytes of text.
 
-The sender's name is the member's name. An equipped title is shown as it is at reading time, which is the original's rule for history. The original's tags for administrators and moderators exist only on a live message and vanish on reload. They are not shown.
+The sender's name is the member's name. An equipped title is shown with its tier or rainbow style at reading time, which is the original's rule for history. The original's tags for administrators and moderators exist only on a live message and vanish on reload. They are not shown.
 
 ## Activity and notices
 
