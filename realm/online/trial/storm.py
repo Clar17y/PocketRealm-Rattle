@@ -23,7 +23,6 @@ FOREST = "49b2bb4e-0000-4000-8000-000000000002"
 MOUSE = "49b2bb4e-0000-4000-8000-000000000136"
 WOLF = "49b2bb4e-0000-4000-8000-000000000143"
 RECIPE = "49b2bb4e-0000-4000-8000-000000000332"
-SCROLL = "232116b2-ef53-4a6e-be87-7008a055be12"
 MONDAY = 1781481600000
 WEEK = 604800000
 GROUP = 8
@@ -557,6 +556,8 @@ class Storm:
     def setup(self):
         with ThreadPoolExecutor(8) as signup:
             list(signup.map(lambda a: self.login(a, True), self.actors))
+        # Each new recording of the world gives this item another ID.
+        [[self.scroll]] = database("SELECT id FROM shop_items WHERE key='attribute_reset_scroll';")
         kits = database(FIXTURE)
         if len(kits) != len(self.actors):
             raise RuntimeError("missing starter kits " + str(len(kits)))
@@ -611,7 +612,7 @@ class Storm:
         return self.call(a, "/inventory/loot/claim", {"sessionId": a.loot, "selectedIndices": [0]}, auth=token)
 
     def shop(self, a, token):
-        return self.call(a, "/shop/purchase/" + SCROLL, {}, label="buy", auth=token)
+        return self.call(a, "/shop/purchase/" + self.scroll, {}, label="buy", auth=token)
 
     def claim(self, a, token):
         return self.call(a, "/quests/" + a.quest + "/claim", {}, label="quest.claim", auth=token)
