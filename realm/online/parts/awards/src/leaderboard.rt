@@ -75,9 +75,9 @@ fn window_start(total: usize, my_index: Option<usize>, around_me: bool, page_siz
 }
 
 // The only extra row allowed outside the window is the viewer's own rank.
-// Keep the ordering in ranked identical to the ordering used for the window.
+// Materialize the aggregate once. With a one-row estimate a nested loop otherwise recounts for each player.
 const PAGE: &str = "
-, bounds AS (
+, bounds AS MATERIALIZED (
     SELECT count(*) AS total,
         CASE WHEN $3::boolean THEN greatest(0,least(
             coalesce(max(place) FILTER (WHERE id=$1::text),1)-1-$2::bigint/2,
