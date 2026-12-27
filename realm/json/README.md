@@ -31,4 +31,5 @@ and writing. [The evidence](CONTRACT.md#evidence) separates what those checks es
 
 Not covered are the time and the memory that a text takes, and the order of names that are whole numbers.
 The [measurement](../checks/json_bench.mjs) gives about 1 millisecond for reading and 1.5 for writing the largest
-recorded answer of 257,740 bytes. [The contract](CONTRACT.md#speed) says how and on what it was taken.
+recorded answer of 257,740 bytes, and nearly twice that on an overloaded machine. [The contract](CONTRACT.md#speed)
+says how it was taken.
