@@ -48,15 +48,6 @@ fn pools(tx: &mut Tx<'_>, id: &str) -> Work<(Json, Json)> {
     Ok((hp, resources))
 }
 
-fn buffs(tx: &mut Tx<'_>, id: &str) -> Work<Json> {
-    let mut values = Vec::new();
-    for b in onlinegrowth::buffs(tx, id)? {
-        values.push(object! { "id": b.id, "buffType": b.kind, "remainingUses": b.remaining_uses as f64,
-            "bonusValue": b.bonus_value, "shopItemName": b.shop_item_name, "createdAt": date(b.created_at)? });
-    }
-    Ok(object! { "buffs": values })
-}
-
 impl Request {
     pub(super) fn bootstrap(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let id = self.player()?;
@@ -86,9 +77,10 @@ impl Request {
         let (guild, cooldowns) = guild::read(tx, id)?;
         let events = zone_events(tx, current.as_deref())?;
         let combat = object! { "templates": list(tx.ask(COMBAT, &[&id])?)? };
+        let buffs = onlinebag::updates(tx, id, &[onlinebag::Field::Buffs])?;
         Ok(json(200, &object! {
             "turns": turns, "player": player, "skills": skills, "zones": map, "inventory": inventory, "equipment": equipment,
-            "hp": hp, "resources": resources, "skillPoints": talents, "buffs": buffs(tx, id)?, "expeditionCooldowns": cooldowns,
+            "hp": hp, "resources": resources, "skillPoints": talents, "buffs": buffs, "expeditionCooldowns": cooldowns,
             "zoneEvents": events, "crafting": crafting, "templates": combat, "guild": guild
         }))
     }

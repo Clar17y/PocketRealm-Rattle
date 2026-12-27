@@ -10,9 +10,9 @@ use rows::guilds::Guild;
 pub const TWO_HOURS_MS: i64 = 7_200_000;
 pub const WEEK_MS: i64 = 7 * 86_400_000;
 pub const PAGE_SIZE: i64 = 50;
-pub const CREATION_COST: u32 = 50_000;
+pub const CREATION_COST: u32 = guilds::PRICE as u32;
 pub const JOIN_XP: u32 = 50;
-pub const RESPEC_COST: i32 = 500_000;
+pub const RESPEC_COST: i32 = guildworks::RESPEC as i32;
 pub const PER_PROJECT_TURN_CAP: i32 = 50_000;
 pub const PER_PROJECT_MATERIAL_CAP: i32 = 200;
 

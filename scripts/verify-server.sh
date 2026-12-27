@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Run from any directory. Only the preparation of dependencies can use the network.
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+unset PYTHONOPTIMIZE PYTHONPATH PYTHONHOME NODE_OPTIONS NODE_PATH NODE_COMPILE_CACHE
+export LC_ALL=C.UTF-8
+server=online/server
+out=$PWD/ordered/server
+mkdir -p "$out"
+box= container= built= runtime= postgres= checks=
+cleanup() {
+    if [[ -n $container ]]; then docker rm -v "$container" >/dev/null; fi
+    if [[ -n $box && $box == "$out"/work.* ]]; then rm -rf -- "$box"; fi
+}
+trap cleanup EXIT
+record() { python3 -B "$server/record.py" "$@"; }
+closed() { python3 -B "$server/closed.py" "$@"; }
+
+prepare() {
+    [[ -z $box ]] || return 0
+    source scripts/common.sh
+    check_compiler
+    check_node
+    box=$(mktemp -d "$out/work.XXXXXXXX")
+    tree=$box/tree
+    mkdir -p "$tree" "$box/run/bin" "$box/bin"
+    # A separate tree, without the caller's Git metadata, home or credentials.
+    git ls-files -z -- ':!online/reference' ':!deps' ':!game' | tar -cf - --null -T - | tar -xf - -C "$tree"
+    cp -R -- "${SERVER_REFERENCE:-online/reference}" "$tree/online/reference"
+    # Untracked inputs must never be credited to a build that did not receive them.
+    local staged
+    staged=$(cd "$tree" && unset SERVER_REFERENCE && record inputs)
+    [[ $staged == "$checks" ]] || fail 'The staged sources differ from the release inputs.'
+    mkdir -p "$tree/deps"
+    compiler=$(realpath deps/rattle)
+    ln -s "$compiler" "$tree/deps/rattle"
+    git init -q "$tree/game"
+    git -C "$tree/game" fetch -q --depth=1 "$PWD/game" "$(git -C game rev-parse HEAD)"
+    git -C "$tree/game" checkout -q --detach FETCH_HEAD
+    cp -L "$(command -v node)" "$box/bin/node"
+    # Fetch repositories before entering isolation. No compile, test or probe runs in this step.
+    export BAZELISK_HOME="$box/bazelisk"
+    local launcher
+    launcher=$(command -v bazel)
+    (cd "$tree" && "$launcher" --output_user_root="$box/cache" --batch --ignore_all_rc_files fetch \
+        //realm/online/... //realm/storage/... //realm/foreign/... //realm/{api,friends,mail,pvp}/probe:probe)
+    local real
+    real=$(find "$box/bazelisk" -type f -name bazel -print -quit 2>/dev/null || true)
+    cp -L "${real:-$launcher}" "$box/bin/real-bazel"
+    cat > "$box/bin/bazel" <<'END'
+#!/bin/bash
+dir=$(dirname "$0")
+exec "$dir/real-bazel" --output_user_root="${dir%/*}/cache" "$@"
+END
+    chmod 700 "$box/bin/bazel"
+}
+
+inside() {
+    closed --build --work "$box" --read "$compiler" --env USER=player --env PATH="$box/bin:/usr/bin:/bin" \
+        -- /bin/bash -ec 'cd tree && exec "$@"' bash "$@"
+}
+
+build() {
+    [[ -z $built ]] || return 0
+    prepare
+    inside bazel --batch --ignore_all_rc_files test --test_output=errors --build_event_json_file="$box/tests.json" \
+        --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/online/... //realm/storage/... //realm/foreign/... \
+        //realm/{api,friends,mail,pvp}/probe:probe
+    bin=$tree/bazel-bin/realm
+    local program
+    for program in online standstill; do
+        test -x "$bin/online/app/$program"
+        cmp "$bin/online/app/$program" "$bin/online/app/$program.verdict"
+        cp -L "$bin/online/app/$program" "$box/run/"
+    done
+    record prove "$box/tests.json" "$tree/bazel-bin" > "$box/prove.json"
+    built=1
+}
+
+prepare_trials() {
+    [[ -z $postgres ]] || return 0
+    mkdir "$box/postgres"
+    container=$(docker create --pull=never --network none postgres:16-alpine)
+    docker export "$container" | tar --no-same-owner -xf - -C "$box/postgres" --exclude=dev
+    docker rm -v "$container" >/dev/null
+    container=
+    mkdir -p "$box/postgres"/{dev,proc,tmp,run,var/lib/postgresql/data}
+    cp realm/online/trial/*.{py,sql,rs} "$server"/{exercise.py,psql} "$box/run/"
+    python3 -B -c 'from online.postgres.schema import bootstrap; from pathlib import Path
+import sys
+sys.stdout.buffer.write(bootstrap(Path("game")))' > "$box/run/schema.sql"
+    cp online/postgres/validate.sql "$box/run/"
+    cp -L "$bin/online/door/probe/probe" "$box/run/bin/door-probe"
+    local rule file
+    while read -r rule; do
+        for file in "$tree/bazel-bin/${rule%/*}"/*; do
+            if [[ -f $file && -x $file && ${file##*/} != *.* ]]; then cp -L "$file" "$box/run/bin/"; fi
+        done
+    done < <(find realm/online -path '*/trials/BUILD.bazel')
+    inside /usr/bin/rustc --edition 2021 -O ../run/load.rs -o ../run/load
+    postgres=1
+}
+
+trial() {
+    printf 'Trial %s\n' "$*"
+    closed --work "$box/run" --read "$tree/online" --postgres "$box/postgres" --setting jit=off --setting timezone=UTC \
+        -- python3 -B exercise.py "$@" | tee -a "$log"
+}
+
+runtime_faults() {
+    [[ -z $runtime ]] || return 0
+    inside python3 -B online/server/controls.py runtime "$box/run"
+    runtime=1
+}
+
+replay() {
+    local code=0 mode=()
+    if [[ $1 == draining || $1 == degraded ]]; then mode=(--server-env "REFERENCE_${1^^}=1"); fi
+    # A summary on stderr must never split a large JSON row on stdout.
+    (cd "$tree" && python3 -B -m online.reference.lab --game game --server "$box/run/standstill" \
+        --server-env HOME=/nonexistent --server-env RESEND_API_KEY=re_local_fixture "${mode[@]}" replay "$@") \
+        > "$box/fields" 2> "$box/summary" || code=$?
+    cat "$box/summary" "$box/fields" >> "$log"
+    if (( code > 1 )); then tail -n 12 "$box/summary" >&2; exit "$code"; fi
+}
+
+if (( !$# )); then set -- sources prove compare trials replay faults records; fi
+for step in "$@"; do
+    printf '\n== %s ==\n' "$step"
+    case "$step" in
+        records)
+            python3 -B -m unittest discover -s "$server"
+            record publish "$out"
+            python3 -B "$server/check.py"
+            continue ;;
+        sources|prove|compare|trials|replay|faults) ;;
+        *) echo "Unknown step $step" >&2; exit 2 ;;
+    esac
+    log=$out/$step.log
+    rm -f -- "$out/$step.json"
+    : > "$log"
+    if [[ -z $checks ]]; then checks=$(record inputs); fi
+    if [[ $step != sources ]]; then build; fi
+    case "$step" in
+        sources) record sources > "$log" ;;
+        prove) cp "$box/prove.json" "$log" ;;
+        compare)
+            record comparisons > "$box/commands"
+            while read -r file probe arg; do
+                inside node "realm/checks/$file.mjs" "$bin/$probe/probe/probe" ${arg:+"$arg"} | tee -a "$log"
+            done < "$box/commands" ;;
+        trials)
+            prepare_trials
+            runtime_faults
+            record trials > "$box/commands"
+            while read -ra args; do
+                printf 'BEGIN %s\n' "${args[*]}" >> "$log"
+                trial "${args[@]}"
+                printf 'PASS %s\n' "${args[*]}" >> "$log"
+            done < "$box/commands" ;;
+        replay)
+            record suites > "$box/suites"
+            while read -ra suites; do replay "${suites[@]}"; done < "$box/suites" ;;
+        faults)
+            prepare_trials
+            runtime_faults
+            inside python3 -B online/server/controls.py proof | tee "$log"
+            trial faults.py check
+            trial order
+            trial letter
+            trial settlement clean
+            trial settlement twice
+            trial settlement reverse
+            trial storm.py ./online players=40 seconds=2 seed=51 mutations ;;
+    esac
+    record capture "$step" "$log" "$checks" > "$out/$step.json"
+done

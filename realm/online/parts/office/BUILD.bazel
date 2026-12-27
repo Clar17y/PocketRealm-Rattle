@@ -6,6 +6,7 @@ rattle_library(
     deps = [
         "//progression:progression",
         "//realm/api:api",
+        "//realm/badges:badges",
         "//realm/casino:casino",
         "//realm/foreign/openrattle/crypto",
         "//realm/json:json",

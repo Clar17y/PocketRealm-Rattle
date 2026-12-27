@@ -125,6 +125,32 @@ fn a_resumed_request_cannot_start_a_fresh_wait() {
 }
 
 #[test]
+fn sweeping_interleaved_deadlines_keeps_jobs_and_keys_together() {
+    let board = board(60_000);
+    let old = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    for name in ["a", "old", "b", "older", "c"] {
+        let since = if name.starts_with("old") { old } else { Instant::now() };
+        let send = send.clone();
+        board.put_since(since, Box::new(Named(vec![name.to_string()])), move |result| {
+            assert_eq!(result, Err(Failure::new(Why::Busy, "late", "")));
+            send.send(name).unwrap();
+        }).unwrap();
+    }
+    board.sweep();
+    board.sweep();
+    assert_eq!(receive.try_iter().collect::<Vec<_>>(), vec!["old", "older"]);
+    board.close();
+    for name in ["a", "b", "c"] {
+        let job = take(&board);
+        assert_eq!(job.keys, vec![number(&format!("p/{name}"))]);
+        assert_eq!(job.act.players(), &[name.to_string()]);
+        board.done(&job.keys);
+    }
+    assert!(board.take().is_none());
+}
+
+#[test]
 fn players_and_early_roots_have_distinct_keys() {
     let board = board(60_000);
     put(&board, &["alice"]);
