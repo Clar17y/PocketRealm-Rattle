@@ -195,6 +195,23 @@ class Records(unittest.TestCase):
             with self.subTest(logs=logs), self.assertRaisesRegex(ValueError, "historical"):
                 check.check_observations(dict(observed, runs=[{"commit": "one", "logs": logs}]), self.base)
 
+    def test_both_storm_runs_are_of_one_commit(self):
+        def mixed(path):
+            data = read(path)
+            if path.name == "storm-sample.json":
+                data[1]["commit"] = "another"
+            return data
+
+        self.assertEqual(record.baseline(), self.base)
+        with patch.object(record, "read", mixed), self.assertRaisesRegex(ValueError, "busy expedition sample"):
+            record.baseline()
+
+    def test_nothing_is_published_without_a_report(self):
+        with patch.object(check, "render", side_effect=ValueError), patch.object(Path, "write_text") as write, \
+                self.assertRaises(ValueError):
+            record.publish(None)
+        write.assert_not_called()
+
     def test_new_recording_is_required_only_for_the_release(self):
         current = check.totals_for(self.base)
         self.assertIn("ranks", current)

@@ -475,13 +475,13 @@ def publish(out):
     RESULTS.mkdir(exist_ok=True)
     if not records and any((RESULTS / f"{step}.json").exists() for step in STEPS):
         raise ValueError("draft cannot replace a release")
-    save(RESULTS / "baseline.json", base)
-    if records:
-        for step, record in records.items():
-            save(RESULTS / f"{step}.json", record)
-    (HERE / "REPORT.md").write_text(render(base, records), encoding="utf8", newline="\n")
     readme = ROOT / "README.md"
-    readme.write_text(labelled(readme.read_text(encoding="utf8"), not records), encoding="utf8", newline="\n")
+    # Both texts come first, so nothing is written if one cannot be made.
+    texts = {HERE / "REPORT.md": render(base, records), readme: labelled(readme.read_text(encoding="utf8"), not records)}
+    for name, data in {"baseline": base, **records}.items():
+        save(RESULTS / f"{name}.json", data)
+    for path, text in texts.items():
+        path.write_text(text, encoding="utf8", newline="\n")
 
 
 def main(command, *args):

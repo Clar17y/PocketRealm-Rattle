@@ -68,8 +68,16 @@ class Script(unittest.TestCase):
         (self.box / "work.old").mkdir()
         self.run_script("out=$1\nSERVER_WORK=$1/work.old workplace\ncleanup")
         self.assertEqual(names(self.box / "work.old"), [self.work.name])
-        self.run_script('out=$1\nworkplace\ntouch "$box/file"\ncleanup')
+        # Even if Docker has ended.
+        self.run_script('out=$1\nworkplace\ntouch "$box/file"\ncontainer=one\ndocker() { return 1; }\ncleanup')
         self.assertEqual(names(self.box), ["work.old"])
+
+    def test_a_container_is_removed_even_if_docker_did_not_answer(self):
+        self.run_script("""docker() { echo "$*" >> "$box/calls"; [[ $1 != create ]]; }
+                           trap cleanup EXIT
+                           image=known prepare_trials""", code=1)
+        create, remove = (self.box / "calls").read_text().splitlines()
+        self.assertEqual(create, f"create --pull=never --network none --name {remove.removeprefix('rm -v ')} known")
 
     @unittest.skipIf(os.name == "nt", "needs links")
     def test_nothing_behind_a_link_is_changed(self):
@@ -170,16 +178,17 @@ class Script(unittest.TestCase):
     def test_the_sources_are_checked_without_a_build(self):
         self.run_script(self.SOURCES + "broken= step_sources")
         calls = (self.box / "calls").read_text().splitlines()
-        self.assertEqual(calls, ["-B -m unittest discover -s realm/online/compare",
+        self.assertEqual(calls, ["-B -m unittest discover -s online/server",
+                                 "-B -m unittest discover -s realm/online/compare",
                                  "-B -m unittest discover -s realm/online/tools",
                                  "-B realm/online/tools/private.py --check",
                                  "-B realm/online/tools/rows.py --check --schema /dev/stdin",
                                  "-B online/server/record.py sources"])
         self.assertEqual((self.box / "log").read_text(), "record\n")
-        for number, broken in enumerate(("online/compare", "online/tools", "private.py", "rows.py", "record.py"), 1):
+        for number, broken in enumerate(("-s online/server", "online/compare", "online/tools", "private.py", "rows.py", "record.py"), 1):
             with self.subTest(broken=broken):
                 (self.box / "calls").unlink()
-                self.run_script(self.SOURCES + f"broken={broken}\nstep_sources", code=1)
+                self.run_script(self.SOURCES + f"broken='{broken}'\nstep_sources", code=1)
                 self.assertEqual((self.box / "calls").read_text().splitlines(), calls[:number])
                 if broken != "record.py":
                     self.assertEqual((self.box / "log").read_text().splitlines(), ["says " + call for call in calls[:number]])
@@ -210,6 +219,25 @@ class Script(unittest.TestCase):
                                  "trials-3.log": head + "no record",
                                  "trials-4.log": head + "good", "trials-4.json": "trials trials-4.log digest",
                                  "trials-5.log": head + "good", "trials-5.json": "trials trials-5.log digest"})
+
+    def test_a_refused_start_is_no_run(self):
+        self.run_script(self.STEP + "prepare() { return 1; }\nsays=good\nrun trials", code=1)
+        self.assertEqual(names(self.box), [])
+
+    def test_runs_at_the_same_time_never_share_a_log(self):
+        command = self.command(self.STEP + "says=good\nrun trials")
+        runs = [subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL) for _ in range(8)]
+        passed = [run.wait() for run in runs].count(0)
+        self.assertGreater(passed, 0)
+        self.assertEqual(len(list(self.box.glob("trials-*.json"))), passed)
+
+    @unittest.skipIf(os.name == "nt", "needs links")
+    def test_a_full_disk_leaves_no_record(self):
+        (self.box / "trials-1.part").symlink_to("/dev/full")
+        self.run_script(self.STEP + "says=good\nrun trials", code=1)
+        self.assertTrue((self.box / "trials-1.log").read_text().endswith("good\n"))
+        self.assertFalse((self.box / "trials-1.json").exists())
 
 
 if __name__ == "__main__":

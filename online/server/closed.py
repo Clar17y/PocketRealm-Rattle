@@ -319,7 +319,14 @@ def main():
         finally:
             sys.stdout.flush()
             os._exit(code)
-    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    try:
+        status = os.waitpid(pid, 0)[1]
+    except KeyboardInterrupt:
+        # The caller may delete the work directory now, so nothing in the box can go on writing.
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        raise SystemExit(130)
+    code = os.waitstatus_to_exitcode(status)
     raise SystemExit(code if code >= 0 else 128 - code)
 
 
