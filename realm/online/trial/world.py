@@ -309,7 +309,7 @@ def found():
 
 def chosen():
     """A chosen tier and a tracked family. Below the highest tier a trip explores nothing and finds no site of a family
-    from above, but an ambush can come from the next tier."""
+    from above, but an ambush can come from the next tier. The trip that reaches the zone's goal opens its last exit."""
     meadow()
     mice, spiders = player(250), player(251)
     sql(f"""
@@ -324,6 +324,8 @@ def chosen():
         VALUES ('{ZONE}','{mice}','small','small'),('{ZONE}','{spiders}','small','small');
         INSERT INTO player_zone_explorations(id,player_id,zone_id,turns_explored) VALUES ('half','{A}','{ZONE}',10000);
         INSERT INTO player_bestiary(player_id,mob_template_id,kills) VALUES ('{A}','mouse',1);
+        INSERT INTO zones(id,name,zone_type,travel_cost) VALUES ('lair','Lair','wild',1);
+        INSERT INTO zone_connections(id,from_zone_id,to_zone_id) VALUES ('path','{ZONE}','lair');
         INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at) VALUES ('blade','{A}','melee',{NOW});
     """)
     paused = {"requestedTier": 2, "effectiveTier": 1,
@@ -339,6 +341,9 @@ def chosen():
             data = trip(one, number, 2500, **choice)
             assert not data["aborted"] and data.get("explorationProgressPaused") == reason, data.get("explorationProgressPaused")
             assert data["explorationProgress"]["turnsExplored"] == explored + gained
+            full = explored < 20000 <= explored + gained
+            exits = [e["description"] for e in data["events"] if e["type"] == "zone_exit"]
+            assert exits == ["Zone fully explored! You discovered Lair."] * full and data["zoneExitDiscovered"] == full, exits
             # The row stops at the zone's goal, the answer doesn't.
             explored = min(20000, explored + gained)
             assert sql(f"SELECT turns_explored FROM player_zone_explorations WHERE player_id='{A}'") == [[str(explored)]]
@@ -349,7 +354,37 @@ def chosen():
                     details = event["details"]
                     met[-1].add(details.get("mobFamilyName") or details["mobName"].split()[-1])
     assert met == [{"Mice", "Mouse", "Spinner"}] * 3 + [{"Mice", "Mouse", "Spinner", "Spiders"}], met
-    print("A chosen tier, a tracked family and a paused exploration passed")
+    assert sql(f"SELECT count(*) FROM player_zone_discoveries WHERE player_id='{A}' AND zone_id='lair'") == [["1"]]
+    print("A chosen tier, a tracked family, a paused and a complete exploration passed")
+
+
+def laden():
+    """What finds no place in the backpack on a road waits in one session, however many fights it came from."""
+    meadow()
+    tutorial(A)
+    there = player(243)
+    sql(f"""
+        UPDATE zones SET travel_cost=200 WHERE id='{ZONE}';
+        INSERT INTO zones(id,name,zone_type,travel_cost) VALUES ('{there}','Lair','wild',1);
+        INSERT INTO zone_connections(id,from_zone_id,to_zone_id) VALUES ('path','{ZONE}','{there}');
+        INSERT INTO player_zone_discoveries(id,player_id,zone_id) VALUES ('known','{A}','{there}');
+        INSERT INTO item_templates(id,name,item_type,stackable) VALUES
+        ('stone','Stone','resource',false),('tail','Tail','resource',true),('fang','Fang','weapon',false);
+        INSERT INTO items(id,owner_id,template_id) SELECT 'stone'||n,'{A}','stone' FROM generate_series(1,24) n;
+        INSERT INTO drop_tables(id,mob_template_id,item_template_id,drop_chance) VALUES
+        ('d1','{MOUSE}','tail',1),('d2','{MOUSE}','fang',1);
+        UPDATE players SET current_hp=100 WHERE id='{A}';
+    """)
+    with server("./standstill", WORKERS=2) as one:
+        status, data, _ = one.ask("POST", "/api/v1/zones/travel", A, {"zoneId": there})
+    assert status == 200 and not data["aborted"] and data["zone"]["id"] == there, (status, data.get("error", {}).get("code"))
+    fights = len(data["events"])
+    assert fights > 1 and {e["type"] for e in data["events"]} == {"ambush_victory"}, data["events"]
+    waiting = sql(f"""SELECT i->>'templateId',count(*),sum((i->>'quantity')::integer) FROM rattle.pending_loot,
+                      jsonb_array_elements(items) i WHERE session_id='{data["pendingLootSessionId"]}' GROUP BY 1 ORDER BY 1""")
+    assert waiting == [["fang", str(fights), str(fights)], ["tail", "1", str(fights)]], (waiting, fights)
+    assert sql(f"SELECT count(*) FROM items WHERE owner_id='{A}'") == [["24"]]
+    print("The loot of", fights, "fights on a road waits in one session")
 
 
 def journey():
@@ -432,7 +467,8 @@ def tax():
 
 if __name__ == "__main__":
     trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked,
-              "beaten": beaten, "found": found, "chosen": chosen, "journey": journey, "tax": tax}
+              "beaten": beaten, "found": found, "chosen": chosen, "laden": laden, "journey": journey,
+              "tax": tax}
     if len(sys.argv) != 2 or sys.argv[1] not in trials:
         raise SystemExit("world.py " + "|".join(trials))
     trials[sys.argv[1]]()

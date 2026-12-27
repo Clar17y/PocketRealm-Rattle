@@ -90,6 +90,7 @@ pub(super) struct Party {
     pub kills: u32,
     pub granted: onlinebag::Granted,
     pub sessions: Vec<String>,
+    pub overflow: Vec<onlinebag::Pending>,
     pub quests: Vec<Json>,
     pub families: Vec<String>,
 }
@@ -122,8 +123,8 @@ impl Party {
     pub fn new(prep: fighters::Prepared, hp: onlinepools::Hp, buffs: Option<onlinegrowth::CombatBuffs>) -> Self {
         Self { stamina: F::new(f64::from(prep.resources.stamina.current)), mana: F::new(f64::from(prep.resources.mana.current)),
             prep, max: hp.max, hp: hp.current, buffs: buffs.unwrap_or_default(), pool: None, potions: Vec::new(), history: Vec::new(),
-            stopped: None, respawn: None, kills: 0, granted: Default::default(), sessions: Vec::new(), quests: Vec::new(),
-            families: Vec::new() }
+            stopped: None, respawn: None, kills: 0, granted: Default::default(), sessions: Vec::new(),
+            overflow: Vec::new(), quests: Vec::new(), families: Vec::new() }
     }
 
     pub fn luck(&self) -> f64 { self.prep.equipment.luck }
@@ -225,6 +226,7 @@ impl Party {
             self.granted.new_item_ids.extend(rewards.granted.new_item_ids);
             self.granted.updated_item_ids.extend(rewards.granted.updated_item_ids);
             if let Some(id) = rewards.pending_session { self.sessions.push(id); }
+            self.overflow.extend(rewards.overflow);
             self.quests.extend(rewards.quest_progress);
             loot = rewards.loot;
             if !area.road {
