@@ -6,4 +6,5 @@ Three bytes become four letters. One byte at the end becomes two letters and two
 
 The reader accepts a text only if the writer writes it for some bytes, and returns those bytes. So it refuses letters outside of the alphabet, padding, a single letter at the end and bits that no byte takes. Node's `Buffer.from` accepts all of those. A token or a hash that differs in such a detail is not one that the original wrote.
 
-Prove both directions for every text and every alphabet of 64 different letters. Check the examples of RFC 4648, and compare with Node 24 on random bytes.
+Prove both directions for every text and every alphabet of 64 different letters. Check the examples of RFC 4648, and compare both alphabets with Node 24 on random bytes
+with realm/checks/base64_replay.mjs. The probe also reads each result back.

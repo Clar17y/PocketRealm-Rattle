@@ -54,9 +54,10 @@ def load(names, changes=()):
         if not re.fullmatch("[a-z0-9_]+", col):
             raise ValueError("unexpected identifier")
         columns.setdefault(table, []).append(col)
-    # The final standings reference seasons. Reset them in the same statement as the game tables.
+    # Clear private standings and pending awards with the fixtures that supplied their scores.
     commands = ["BEGIN;", "SET LOCAL session_replication_role = replica;",
-                "TRUNCATE rattle.season_board, rattle.roulette_phase, " + ",".join('public."' + t + '"' for t in names) + ";",
+                "TRUNCATE rattle.season_board, rattle.roulette_phase, rattle.week_jobs, rattle.week_scores, "
+                + ",".join('public."' + t + '"' for t in names) + ";",
                 "CREATE TEMP TABLE fixture(payload jsonb) ON COMMIT DROP;"]
     for table, records in data.items():
         if table not in names or any(set(r) != set(columns[table]) for r in records):

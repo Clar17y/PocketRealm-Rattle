@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
-import {compare, suites} from './live_compare.mjs';
+import {compare, recordings} from './live_compare.mjs';
+
+const recorded = recordings();
 
 const {users} = JSON.parse(gunzipSync(readFileSync('online/reference/recordings/players.json.gz')));
 const rows = [];
@@ -150,8 +152,8 @@ function conversation({suite, opening, steps}) {
   }
 }
 
-for (const suite of suites()) conversation(suite);
-assert.equal(total, 297);
-assert.equal(actions, 25);
+for (const suite of recorded.all) conversation(suite);
+assert.equal(total, recorded.deliveries);
+assert.equal(actions, recorded.actions);
 console.log(total, 'deliveries,', openings, 'opening deliveries,', actions, 'client events');
 compare(rows);

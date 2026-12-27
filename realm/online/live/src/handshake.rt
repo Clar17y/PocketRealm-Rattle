@@ -19,7 +19,7 @@ fn field<'a>(query: &'a str, key: &str) -> Result<Option<&'a str>, u32> {
 
 /// Only the two clients' literal query keys and URL-safe session IDs are needed.
 pub fn handshake(
-    ticket: Ticket, method: Method, query: &str, upgrade: bool, body: Vec<u8>, fresh: Option<(String, String)>,
+    ticket: Ticket, address: u128, method: Method, query: &str, upgrade: bool, body: Vec<u8>, fresh: Option<(String, String)>,
 ) -> Result<Input, u32> {
     let websocket = match field(query, "transport")? {
         Some("websocket") => true,
@@ -39,5 +39,5 @@ pub fn handshake(
     if method != Method::Get { return Err(2); }
     if field(query, "EIO")? != Some("4") { return Err(5); }
     let (sid, socket) = fresh.ok_or(3u32)?;
-    Ok(Input::Open { ticket, websocket, sid, socket })
+    Ok(Input::Open { ticket, address, websocket, sid, socket })
 }

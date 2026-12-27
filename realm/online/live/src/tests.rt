@@ -5,7 +5,7 @@ use super::*;
 fn now(elapsed: u64) -> Time { Time { elapsed, unix: 100_000 } }
 
 fn open(ticket: Ticket, ws: bool) -> Input {
-    Input::Open { ticket, websocket: ws, sid: format!("s{ticket}"), socket: format!("n{ticket}") }
+    Input::Open { ticket, address: 0, websocket: ws, sid: format!("s{ticket}"), socket: format!("n{ticket}") }
 }
 
 fn auth(player: &str, lifetime: u64) -> String
@@ -149,6 +149,8 @@ fn handshake_denials_and_heartbeat()
     for text in ["40", "40{}", "40{\"token\":\"\"}"] {
         assert!(sent(&hub.step(now(0), ws(1, text)), 1, r#"44{"message":"Missing auth token"}"#));
     }
+    assert_eq!(hub.count(), 0);
+    hub.step(now(0), open(1, true));
     for text in [auth("p", 0), "40{\"token\":\"bad\"}".to_string()] {
         assert!(sent(&hub.step(now(0), ws(1, &text)), 1, r#"44{"message":"Invalid or expired token"}"#));
     }
@@ -241,7 +243,7 @@ fn query_and_refusals()
     panics_only_if { ⊤ }
 {
     let request = |method, query: &str, upgrade| {
-        handshake(1, method, query, upgrade, Vec::new(), Some(("s".into(), "n".into())))
+        handshake(1, 0, method, query, upgrade, Vec::new(), Some(("s".into(), "n".into())))
     };
     assert!(matches!(request(Method::Get, "t=x&transport=polling&EIO=4", false), Ok(Input::Open { websocket: false, .. })));
     assert!(matches!(request(Method::Get, "EIO=4&transport=websocket", true), Ok(Input::Open { websocket: true, .. })));
@@ -368,7 +370,11 @@ fn polling_boundaries_and_abandoned_disconnect()
     let ack = hub.step(now(0), Input::Post(2, "s1".into(), batch.clone()));
     assert_eq!(reply(&ack, 2, 200), "ok");
     let all = hub.step(now(0), Input::Poll(3, "s1".into()));
-    assert_eq!(reply(&all, 3, 200).split('\x1e').count(), BATCH);
+    let text = reply(&all, 3, 200);
+    assert_eq!(text.matches("Missing auth token").count(), 3);
+    assert!(text.ends_with("\x1e1"));
+    assert_eq!(hub.count(), 0);
+    hub.step(now(0), open(1, false));
     batch.extend_from_slice(b"\x1e40");
     let over = hub.step(now(0), Input::Post(4, "s1".into(), batch));
     assert_eq!(reply(&over, 4, 413), "");
@@ -500,4 +506,38 @@ fn a_stop_ends_every_session_and_opens_no_other()
     assert!(closed(&last, 1) && reply(&last, 3, 200) == "1");
     assert_eq!(hub.count(), 0);
     assert!(reply(&hub.step(now(0), open(4, false)), 4, 400).contains("Bad request"));
+}
+
+#[test]
+fn crowded_addresses_and_ties()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(4, b"test".to_vec());
+    let from = |ticket, address| Input::Open {
+        ticket, address, websocket: false, sid: format!("s{ticket}"), socket: format!("n{ticket}"),
+    };
+    for (ticket, address) in [(1, 1), (2, 2), (3, 2), (4, 2)] { hub.step(now(0), from(ticket, address)); }
+    hub.step(now(0), Input::Poll(5, "s2".into()));
+    assert_eq!(reply(&hub.step(now(0), from(6, 1)), 5, 200), "1");
+    hub.step(now(0), Input::Poll(7, "s1".into()));
+    assert_eq!(reply(&hub.step(now(0), from(8, 3)), 7, 200), "1");
+    assert_eq!(hub.count(), 4);
+}
+
+#[test]
+fn refusals_follow_an_upgrade_and_stop_a_batch()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Post(2, "s1".into(), b"40\x1e40".to_vec()));
+    hub.step(now(0), Input::Upgrade(3, "s1".into()));
+    hub.step(now(0), ws(3, "2probe"));
+    hub.step(now(0), ws(3, "5"));
+    let mut batch = masked("40");
+    batch.extend_from_slice(&masked(&auth("p", 900)));
+    let last = hub.step(now(0), Input::Bytes(3, batch));
+    assert!(sent(&last, 3, r#"44{"message":"Missing auth token"}"#) && closed(&last, 3));
+    assert!(!last.iter().any(|effect| matches!(effect, Effect::Lookup { .. })));
+    assert_eq!(hub.count(), 0);
 }

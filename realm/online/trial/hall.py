@@ -104,6 +104,7 @@ def check_guild_views(s, member, officer, outsider):
     for who, path, expected, code in [
         (outsider, f"{base}/log?page=0", 403, "NOT_IN_GUILD"),
         (member, f"{base}/log?page=0", 400, "VALIDATION_ERROR"),
+        (member, "/api/v1/guild/other/log?page=0", 403, "NOT_IN_GUILD"),
         (member, "/api/v1/guild/other/log?page=1", 403, "NOT_IN_GUILD"),
         (outsider, f"{base}/contracts", 403, "NOT_IN_GUILD"),
     ]:

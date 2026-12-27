@@ -60,38 +60,4 @@ pub(super) fn xp(g: &onlinegrowth::Grant) -> Json {
         "characterLeveledUp": g.character_leveled_up }
 }
 
-// The original database adapter stores activity JSON with 16 significant digits.
-// Apply this only to the persisted copy. HTTP replies and subsequent calculations keep full precision.
-fn stored(value: &mut Json) -> Work<()> {
-    match value {
-        Json::Number(n) if n.fract() != 0.0 => {
-            *n = format!("{n:.15e}").parse().map_err(|_| Fault::BadRow)?;
-        }
-        Json::List(items) => for item in items { stored(item)?; },
-        Json::Object(fields) => for (_, item) in fields { stored(item)?; },
-        _ => {}
-    }
-    Ok(())
-}
-
-pub(super) fn log(tx: &mut Tx<'_>, player: &str, kind: &str, turns: u32, data: &Json)
-    -> Work<rows::activity_logs::ActivityLog>
-{
-    let mut record = data.clone();
-    stored(&mut record)?;
-    onlineprogress::log(tx, player, kind, turns, &record)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn log_precision_does_not_change_the_reply() {
-        let reply = object! { "chance": 0.31512441555969417, "values": vec![Json::Number(2.9000000000000004)] };
-        let mut record = reply.clone();
-        stored(&mut record).unwrap();
-        assert!(record == object! { "chance": 0.3151244155596942, "values": vec![Json::Number(2.9)] });
-        assert!(reply.get("chance") == Some(&Json::Number(0.31512441555969417)));
-    }
-}
+pub(super) use onlineprogress::log;
