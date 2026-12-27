@@ -8,6 +8,7 @@ mod messages;
 mod chat;
 mod passwords;
 mod schedule;
+mod settings;
 #[cfg(test)]
 mod tests;
 
@@ -36,7 +37,7 @@ const FAREWELL: u64 = 20;
 const PRIVATE: &str = include_str!("sql/receipts.sql");
 
 fn schema(source: &Source) -> Result<(), &'static str> {
-    let mut base = source.connect().map_err(|_| "Cannot connect to PostgreSQL for the schema check.")?;
+    let mut base = source.connect().map_err(|_| "Cannot connect to DATABASE_URL for the schema check.")?;
     let receipts = "Check rattle.receipts, its action UUID primary key and made column. Apply trial/receipts.sql.";
     let install = "Cannot install missing private tables. Apply trial/receipts.sql.";
     base.ask(onlinebase::BEGIN, &[]).map_err(|_| install)?;
@@ -80,24 +81,19 @@ fn schema(source: &Source) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn setting(name: &str, otherwise: usize) -> Option<usize> { match env::var(name) { Ok(text) => text.parse().ok(), Err(_) => Some(otherwise) } }
-
 fn complain(what: &str) -> ExitCode { say(what); ExitCode::from(2) }
 
 /// Runs until somebody asks it to stop. With `only` it refuses every database of another name.
 pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>) -> ExitCode {
     // This has to come before the first thread.
     let Ok(signals) = Signals::new(&[Signal::Interrupt, Signal::Terminate]) else { return complain("The signals to stop can't be caught.") };
-    let Some(address) = env::var("DATABASE_URL").ok().and_then(|text| Address::read(&text)) else { return complain("DATABASE_URL has to be the address of the database.") };
-    if only.is_some_and(|name| address.database != name) { return complain("This program doesn't work on a database of this name."); }
-    let Some(secret) = env::var("JWT_SECRET").ok().filter(|text| text.len() >= 32) else { return complain("JWT_SECRET needs at least 32 characters.") };
-    let (Some(port), Some(workers), Some(places), Some(kept)) = (setting("PORT", 4000), setting("WORKERS", 8), setting("PLACES", 2_048), setting("KEPT_STATEMENTS", 512))
-        else { return complain("PORT, WORKERS, PLACES and KEPT_STATEMENTS have to be numbers.") };
-    let (Some(each), Some(hashes)) = (setting("PER_ADDRESS", 256), setting("PASSWORD_THREADS", 2))
-        else { return complain("PER_ADDRESS and PASSWORD_THREADS have to be numbers.") };
+    let settings::Config { address, secret, host, port, workers, hashes, places, kept, each, ttl, trial } = match settings::load(only) {
+        Ok(config) => config,
+        Err(message) => return complain(message),
+    };
     let limits = onlinedoor::Limits { address: each, ..onlinedoor::Limits::default() };
     let options = Limits { kept, ..Limits::default() };
-    let Some(source) = Source::new(&address, options) else { return complain("The list of authorities is empty or can't be read.") };
+    let Some(source) = Source::new(&address, options) else { return complain("Cannot read trusted authorities for DATABASE_URL.") };
     if let Err(message) = schema(&source) { return complain(message); }
     // After checking the disposable database, give every worker an unreachable address.
     // Standstill exercises the same health checks as an outage during play.
@@ -106,9 +102,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         let Some(source) = offline.and_then(|a| Source::new(&a, options)) else { return complain("Invalid outage fixture.") };
         source
     } else { source };
-    let trial = address.database == "pocketrealm_parity" && env::var("ONLINE_TRIAL").as_deref() == Ok("1");
-    let host = env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-    let Ok(listener) = u16::try_from(port).map_err(|_| ()).and_then(|port| TcpListener::bind((host.as_str(), port)).map_err(|_| ())) else { return complain("The port isn't free.") };
+    let Ok(listener) = TcpListener::bind((host, port)) else { return complain("Cannot listen on HOST and PORT.") };
     let Ok(mut door) = Door::open(listener, limits) else { return complain("The door doesn't open.") };
     if only.is_some() { door.set_clock(clock.clone()); }
     let mut live = livebridge::Bridge::new(limits.streams(), secret.as_bytes().to_vec());
@@ -116,7 +110,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let mut messages = messages::Messages::new(events);
     if let Some(address) = door.address() { println!("Listening on {address}."); }
 
-    let (board, workers) = start(&source, Settings { workers: workers.clamp(1, 256), places, ..Settings::default() }, clock.clone());
+    let (board, workers) = start(&source, Settings { workers, places, ..Settings::default() }, clock.clone());
     let bell = door.bell();
     let (stop, waker) = (Arc::new(AtomicBool::new(false)), door.bell());
     let told = stop.clone();
@@ -124,8 +118,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
 
     let mut game = Game {
         board: board.clone(), secret: secret.into_bytes(), seed, trial,
-        ttl: onlineentry::Lifetimes::new(&env::var("ACCESS_TOKEN_TTL_MINUTES").unwrap_or_default(),
-                                         &env::var("REFRESH_TOKEN_TTL_DAYS").unwrap_or_default()),
+        ttl,
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
         visits: Default::default(), visitor: None,
     };
@@ -138,7 +131,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         }))
     } else { None };
     let (resume, ready) = mpsc::channel::<(Ticket, Instant, Admission, Result<u16, Failure>)>();
-    let mut passwords = passwords::Pool::new(&source, &bell, hashes.clamp(1, 64));
+    let mut passwords = passwords::Pool::new(&source, &bell, hashes);
     let mut swept = Instant::now();
     let mut end: Option<Instant> = None;
     loop {
