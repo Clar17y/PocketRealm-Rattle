@@ -1,16 +1,13 @@
-"""Negative controls on a disposable copy, never on the server sources.
+"""Check deliberate faults in the disposable binary.
 
-From the repository root run python -B realm/online/trial/faults.py prepare.
-Ask the lab for quick //realm/online/app/faults/trials:faulty, then try faults.py check.
-Afterwards run python -B realm/online/trial/faults.py remove. Only unchanged generated files are removed.
+Use scripts/verify-server.sh faults on Linux. Its controls.py runtime RUN_DIRECTORY
+builds the copy with every caller linked to the same modified worker.
+In the trial database run python3 -B faults.py check with that copy in bin/faulty.
 """
 import os
-from pathlib import Path
 import subprocess
 import sys
 
-ROOT = Path("realm/online")
-COPY = ROOT / "app/faults"
 CASES = {
     "unlocked": "alone",
     "bank": "mixed",
@@ -35,8 +32,6 @@ def replace(text, old, new):
 
 
 def change(path, text):
-    if path == "app/BUILD.bazel":
-        return replace(text.split("# The same with a clock")[0], 'name = "online",', 'name = "faulty",')
     if path == "works/src/act.rt":
         hold = text.split("const HOLD: &str = ", 1)[1].split(";", 1)[0]
         unlocked = hold.replace(" FOR NO KEY UPDATE", "")
@@ -57,21 +52,8 @@ def change(path, text):
         return replace(text, "self.news.notify_all();\n                return None;",
                        "if !(" + switch("wake") + ") { self.news.notify_all(); }\n                return None;")
     if path == "app/src/lib.rt":
-        return replace(text, "if (workers.finished()", "if " + switch("stop") + " || (workers.finished()")
+        return replace(text, "if (sent && workers.finished()", "if " + switch("stop") + " || (sent && workers.finished()")
     return text
-
-
-def files():
-    for part in ("works", "turns", "parts", "parts/hero", "app"):
-        folder = ROOT / part
-        for source in [folder / "BUILD.bazel", *sorted((folder / "src").rglob("*.rt"))]:
-            relative = source.relative_to(folder)
-            target = COPY / ("trials" if part == "app" else part) / relative
-            text = change(source.relative_to(ROOT).as_posix(), source.read_text(encoding="utf-8"))
-            if source.name == "BUILD.bazel":
-                for dep in ("works", "turns", "parts", "parts/hero"):
-                    text = text.replace(f"//realm/online/{dep}:", f"//realm/online/app/faults/{dep}:")
-            yield target, text.encode()
 
 
 def check():
@@ -96,23 +78,6 @@ def check():
 
 
 if __name__ == "__main__":
-    command, = sys.argv[1:]
-    if command == "check":
-        check()
-    elif command == "prepare":
-        if COPY.exists():
-            raise SystemExit("The disposable copy already exists")
-        for path, data in list(files()):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-    elif command == "remove":
-        generated = list(files())
-        if any(path.read_bytes() != data for path, data in generated):
-            raise SystemExit("The copy or its inputs changed. Preserving all files.")
-        for path, _ in generated:
-            path.unlink()
-        for folder in sorted((p for p in COPY.rglob("*") if p.is_dir()), reverse=True):
-            folder.rmdir()
-        COPY.rmdir()
-    else:
+    if sys.argv[1:] != ["check"]:
         raise SystemExit(__doc__)
+    check()
