@@ -46,7 +46,7 @@ The older records stay in their own areas. The [record checks](test_check.py) co
 
 - [World bosses](boss_restart.json) counts the changes that a member makes to a sign-up by hand and keeps the order of equal helpers after old entries are dropped. Only the digest of the saved files changes.
 - [Arena](pvp_restart.json) refuses one more damaged save, a mailbox that is missing after a spar. The digest changes because the Arena record now holds the number of the letter that a spar sent.
-- [Rankings](rank_restart.json) detects one more altered page, a title in the style of another tier. The saved files and forecasts stay the same.
+- [Rankings](rank_restart.json) forecasts 30 more pages. They show the PvP Rating board, with which the rankings open, also for a member whom the leader has blocked. It detects two more altered pages, one with a title in the style of another tier and one with the name of another board. The saved files stay the same.
 - [Zone events](event_restart.json) has one more interruption, after the notice of a discovered event.
 - [Trophy exchange](vex_restart.json) includes the announcements from both boss fights and the two fight histories in the saved files. Only the digest of those files changes.
 

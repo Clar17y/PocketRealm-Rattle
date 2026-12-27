@@ -21,7 +21,7 @@ def coverage_table():
         f"| Texts for the export | {rules['REDACT']:,}, of which the original changes {rules['redactedTexts']:,} |",
         f"| Response times | {rules['CLASS'] + rules['BUCKET'] + rules['LIMIT'] + rules['PLACE']:,} status classes, limits of a "
         f"bucket and places of a percentile, {rules['SHARE']:,} percentiles of merged minutes, {rules['MEAN']:,} averages and "
-        f"rates, all {rules['SPAN']} periods |",
+        f"rates, all {rules['SPAN']} periods. {rules['averagesLeftOut']} averages exactly in the middle are left out |",
         f"| Health and notices | {rules['READY'] + rules['SWEEP'] + rules['TOLD']} combinations |",
         f"| Altered answers | {len(rules['negativeControls'])}, all noticed by the comparison itself |",
         f"| [Played over HTTP](operations_restart.json) | {played['outsiders']} requests without the host's session or from "

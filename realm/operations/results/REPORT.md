@@ -62,7 +62,7 @@ The [comparison](../../checks/operations_replay.mjs) runs the pinned guard, sche
 | Levels and Champion time | 29 changes of a level or of experience, 8 moments around the end and 32 grants of days |
 | Reports | 136 changes of a state, 89 questions about lists and pages, 57 texts and privacy marks |
 | Texts for the export | 6,363, of which the original changes 2,688 |
-| Response times | 10,109 status classes, limits of a bucket and places of a percentile, 6,048 percentiles of merged minutes, 4,028 averages and rates, all 5 periods |
+| Response times | 10,109 status classes, limits of a bucket and places of a percentile, 6,048 percentiles of merged minutes, 4,028 averages and rates, all 5 periods. 21 averages exactly in the middle are left out |
 | Health and notices | 20 combinations |
 | Altered answers | 21, all noticed by the comparison itself |
 | [Played over HTTP](operations_restart.json) | 522 requests without the host's session or from a foreign page, all refused, and 8 kinds of gifts, each taken back again |
@@ -84,7 +84,7 @@ The notice about a full turn bank comes once, until turns are spent. A reward th
 
 ## What is proved
 
-The [formal rules](../specs/Lib.antt) state who may act, what a changed level or a gift of Champion time gives, how an interrupted decision goes on, when a report closes and what an export withholds, in which group, bucket and period a response time counts, and when the notice about a full turn bank comes. The [library](../src/lib.rt) carries 82 clauses for them.
+The [formal rules](../specs/Lib.antt) state who may act, what a changed level or a gift of Champion time gives, how an interrupted decision goes on, when a report closes and what an export withholds, in which group, bucket and period a response time counts, and when the notice about a full turn bank comes. The [library](../src/lib.rt) carries more than 80 clauses for them.
 
 We put 39 deliberate faults into the rules, each into a copy of its own. The checker refused all of them, 31 with a printed counterexample. For the other 8 it names the broken clause. Five more faults in the [rules of world events](../../worldevents/src/lib.rt) concern what the host may start and end. They were refused too.
 
