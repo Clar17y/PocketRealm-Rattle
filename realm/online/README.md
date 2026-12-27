@@ -4,14 +4,17 @@ Follow [hero](parts/hero/src/lib.rt) for a read of the turn bank and an administ
 The latter changes the bank and inserts the audit row together. Both use the same proved rules as the local game.
 
 1. Add a library and tests in `parts/NAME`. Give it a `route` function with the signature in `hero`.
-   Add the library dependency in `app/BUILD.bazel` and its function to the list in `app/src/entry.rt`.
-   Match the method and route pattern. Return `Ok(None)` for another part's routes.
+   Register its library in `app/BUILD.bazel` and both `handles(&Route) -> bool` and `route` in
+   `app/src/entry.rt`. Replace the temporary family selector for a part when it exports `handles`.
+   Match the method and route pattern. The app test counts owners for all 238 table entries.
+   A unique owner can still have unfinished handlers. Check the responses in replay.
 2. Entry has already found the pattern, checked the token and guards in order, and called `api::routes::check`.
    Match the route with its checked `api::Input`. Copy only the needed fields, claims, request ID and seed
    into the action. Use `onlineparts::refused` with the request ID
    or `onlineparts::json` with a complete JSON value. Never put a secret in an answer or log.
 3. Implement `onlineworks::Act`. Choose `One` for one SELECT, `Snapshot` for several consistent reads, and
-   `Write` for any change, even on GET. List the known player IDs, possibly none. The board prefixes these with
+   `Write` for changes. Use `View` for a page that only occasionally writes. It starts as a snapshot
+   and restarts as a write on SQLSTATE 25006. List the known player IDs, possibly none. The board prefixes these with
    `p/`. Add early shared keys such as `boss/ID` in `shared_keys`. Leave late tax credits off the board.
 4. For writes, `locks` discovers roots. The worker locks slots, seasons, bosses, expeditions and wheels in that order.
    Use a season lock only for administrative work or a merge. Under those locks, `roster` adds players. Then the worker
@@ -29,6 +32,6 @@ separately. A password request goes to the preparation queue first and returns t
 as every other write. Socket actions also use the board. Send a committed event to a room, an
 individual socket or a session revocation target through `Done.live`.
 
-Apply the original migrations and [private receipts and attempt counters](trial/receipts.sql) before starting the server.
+Apply the original migrations and [private receipts, counters and cooldowns](trial/receipts.sql) before starting the server.
 The comparison program accepts only the disposable database. The prototype spend endpoint requires that
 database and `ONLINE_TRIAL=1`. It exists for the contention and recovery trials.

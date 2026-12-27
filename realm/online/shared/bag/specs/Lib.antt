@@ -1,0 +1,4 @@
+from Prim.Native.Nat use ℕ, ◌-◌
+
+abbrev pub available : ℕ → ℕ → ℕ
+available capacity used = capacity - used

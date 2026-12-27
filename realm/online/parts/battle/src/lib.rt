@@ -7,6 +7,7 @@ use json::{Json, object};
 use jwt::Claims;
 use onlinefighters as fighters;
 use onlineparts::{json, refused};
+use onlinesettle::Dues;
 use onlineworks::{Act, Done, Fault, Live, Mode, Tx, Work};
 use rows::Record;
 use rows::mob_templates::MobTemplate as Mob;
@@ -45,6 +46,8 @@ enum Action {
     Logs(history::Query),
     Detail(String, bool),
     Start(String, Option<String>, Option<String>),
+    /// Wrong fields. Only an activity elsewhere has another answer.
+    Refuse(Refusal),
 }
 
 struct Battle {
@@ -56,10 +59,15 @@ struct Battle {
     order: Option<rooms::Order>,
 }
 
+pub fn handles(route: &Route) -> bool {
+    ["/api/v1/combat/", "/api/v1/templates", "/api/v1/training/"].iter().any(|start| route.path.starts_with(start))
+}
+
 pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
     let action = match (route.method, route.path, input) {
+        (_, _, Input::Refused(refusal)) if handles(route) => Action::Refuse(refusal.clone()),
         (Method::Post, "/api/v1/combat/start", Input::Fight { zone_id, mob_template_id, attack_skill }) =>
             Action::Start(zone_id.clone(), mob_template_id.clone(), attack_skill.clone()),
         (Method::Get, "/api/v1/combat/logs", Input::Logs {
@@ -139,6 +147,7 @@ impl Act for Battle {
         match self.action {
             Action::Logs(_) | Action::Detail(..) | Action::Cooldown |
             Action::Template(Command::List | Command::Active) => Mode::Snapshot,
+            Action::Sites(_) => Mode::View,
             _ => Mode::Write,
         }
     }
@@ -148,18 +157,23 @@ impl Act for Battle {
         if matches!(&self.action, Action::Enter(..) | Action::Round(..) | Action::Abandon(_, Some(_))) {
             private::rooms(tx)?;
         }
-        match &self.action {
+        let mut dues = Dues::default();
+        let mut done = match &self.action {
             Action::Template(cmd) => self.template(tx, cmd),
             Action::Cooldown => self.cooldown(tx),
             Action::Train(mob, prefix) => self.guarded(tx, |tx| self.train(tx, mob, prefix.as_deref())),
-            Action::Enter(id, manual) => self.enter(tx, id, *manual),
-            Action::Round(id, target) => self.advance(tx, id, *target),
+            Action::Enter(id, manual) => self.enter(tx, id, *manual, &mut dues),
+            Action::Round(id, target) => self.advance(tx, id, *target, &mut dues),
             Action::Sites(q) => sites::list(tx, &self.player, q),
             Action::Abandon(zone, id) => sites::abandon(tx, &self.player, zone, id),
             Action::Logs(query) => history::list(tx, &self.player, query),
             Action::Detail(id, children) => self.detail(tx, id, *children),
-            Action::Start(zone, mob, skill) => self.guarded(tx, |tx| self.start(tx, zone, mob.as_deref(), skill.as_deref())),
-        }
+            Action::Start(zone, mob, skill) =>
+                self.guarded(tx, |tx| self.start(tx, zone, mob.as_deref(), skill.as_deref(), &mut dues)),
+            Action::Refuse(refusal) => self.guarded(tx, |_| Ok(refused(refusal, &self.request))),
+        }?;
+        onlinesettle::settle(tx, &self.player, &dues, &mut done.live)?;
+        Ok(done)
     }
 }
 

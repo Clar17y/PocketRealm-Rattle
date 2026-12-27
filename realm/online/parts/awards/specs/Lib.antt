@@ -1,0 +1,7 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌, ◌/◌
+
+abbrev pub bonus : ℕ → ℕ
+bonus level = 5 + level / 2
+
+abbrev pub centered : ℕ → ℕ → ℕ → ℕ
+centered total index size = min (index - (size / 2)) (total - size)

@@ -5,7 +5,7 @@
 //! Source locations below are relative to apps/api/src/services.
 
 use json::{Json, object};
-use onlineworks::{Fault, Live, Tx, Work};
+use onlineworks::{Fault, Tx, Work};
 use rows::Record;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -321,10 +321,6 @@ pub fn add_log(tx: &mut Tx<'_>, guild: &str, event: &str, message: &str, metadat
     row.create(tx, &[])?;
     Ok(())
 }
-
-/// Writes nothing. A victory in `onlinefighters` still calls this for its one point. Whoever calls `victory` owes
-/// that point with `onlinesettle::Dues::kill`. This goes away as soon as `victory` returns its dues.
-pub fn add_xp(_tx: &mut Tx<'_>, _guild: &str, _amount: u8, _live: &mut Vec<Live>) -> Work<()> { Ok(()) }
 
 /// guildService.ts:290
 pub fn require_role(tx: &mut Tx<'_>, player: &str, minimum: Role) -> Work<Result<Membership, api::Refusal>> {

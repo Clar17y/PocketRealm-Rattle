@@ -23,6 +23,23 @@ pub(super) fn loss(l: &onlinegear::Loss) -> Json {
         "crossedWarningThreshold": l.crossed_warning_threshold }
 }
 
+fn shorten(value: &mut Json) -> Work<()> {
+    match value {
+        Json::Number(n) if n.fract() != 0.0 => { *n = format!("{n:.15e}").parse().map_err(|_| Fault::BadRow)?; }
+        Json::List(items) => for item in items { shorten(item)?; },
+        Json::Object(fields) => for (_, item) in fields { shorten(item)?; },
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The history of a fight. The original's database driver keeps 16 significant digits of a number in a JSON column,
+/// while the answer has them all.
+pub(super) fn log(tx: &mut Tx<'_>, player: &str, turns: u32, mut record: Json) -> Work<rows::activity_logs::ActivityLog> {
+    shorten(&mut record)?;
+    onlineprogress::log(tx, player, "combat", turns, &record)
+}
+
 pub(super) fn names(tx: &mut Tx<'_>, drops: &mut [Json]) -> Work<()> {
     for drop in drops {
         if matches!(drop.get("itemName"), Some(Json::Text(s)) if !s.is_empty()) { continue; }
@@ -55,52 +72,15 @@ impl Battle {
         Ok(())
     }
 
-    pub(super) fn achievements(&self, tx: &mut Tx<'_>, turns: u32, keys: &[&str], family: Option<&str>,
-        live: &mut Vec<Live>) -> Work<()>
-    {
-        let deaths = u32::from(keys.contains(&"totalDeaths"));
-        if turns > 0 || deaths > 0 {
-            let now = tx.now;
-            tx.ask("INSERT INTO player_stats(player_id,total_turns_spent,total_deaths,updated_at)
-                VALUES($1::text,$2::integer,$3::integer,timestamp 'epoch'+$4::bigint*interval '1 ms')
-                ON CONFLICT(player_id) DO UPDATE SET total_turns_spent=player_stats.total_turns_spent+EXCLUDED.total_turns_spent,
-                total_deaths=player_stats.total_deaths+EXCLUDED.total_deaths,updated_at=EXCLUDED.updated_at",
-                &[&self.player, &turns, &deaths, &now])?;
-        }
-        let mut earned = onlineprogress::check(tx, &self.player, keys, None)?;
-        if let Some(id) = family { earned.extend(onlineprogress::check(tx, &self.player, &[], Some(id))?); }
-        if !earned.is_empty() { onlineprogress::emit(tx, &self.player, &earned, live)?; }
-        Ok(())
-    }
-
+    /// utils/routeHelpers.ts:243
     pub(super) fn defeat(&self, tx: &mut Tx<'_>, evasion: u32, level: u32, max_hp: u32,
         live: &mut Vec<Live>) -> Work<(Json, Option<Json>)>
     {
-        let rows = tx.ask("SELECT gold,home_town_id FROM players WHERE id=$1::text", &[&self.player])?;
-        let row = rows.get(0).ok_or(Fault::BadRow)?;
-        let gold = rowbase::int(row, 0)?.ok_or(Fault::BadRow)?.max(0) as u32;
-        tx.rng.unit();
-        let f = escape::defeat(evasion, level, max_hp, gold, wilds::draw(tx.rng.x));
-        if f.lost > 0 { tx.ask("UPDATE players SET gold=gold-$2::integer WHERE id=$1::text", &[&self.player, &f.lost])?; }
-        let mut town = None;
-        if f.outcome == 0 {
-            onlinepools::enter_recovering(tx, &self.player, max_hp)?;
-            let home = rowbase::text(row, 1)?;
-            let zones = tx.ask("SELECT id,name FROM zones WHERE id=$1::text OR ($1::text IS NULL AND is_starter) LIMIT 1", &[&home])?;
-            let zone = zones.get(0).ok_or(Fault::BadRow)?;
-            let id = rowbase::text(zone, 0)?.ok_or(Fault::BadRow)?;
-            tx.ask("UPDATE players SET current_zone_id=$2::text,last_travelled_from_zone_id=NULL WHERE id=$1::text",
-                &[&self.player, &id])?;
-            town = Some(object! { "townId": id, "townName": rowbase::text(zone, 1)? });
-            self.achievements(tx, 0, &["totalDeaths"], None, live)?;
-        } else {
-            let now = tx.now;
-            tx.ask("UPDATE players SET current_hp=$2::integer,last_hp_regen_at=timestamp 'epoch'+$3::bigint*interval '1 ms'
-                WHERE id=$1::text", &[&self.player, &f.hp, &now])?;
-        }
-        let kind = match f.outcome { 0 => "knockout", 1 => "wounded_escape", _ => "clean_escape" };
-        Ok((object! { "outcome": kind, "remainingHp": f.hp, "goldLost": f.lost, "isRecovering": f.outcome == 0,
-            "recoveryCost": (f.outcome == 0).then_some(f.cost) }, town))
+        let end = fighters::defeat(tx, &self.player, evasion, level, max_hp, true)?;
+        let fallen = end.recovery_cost.is_some();
+        if fallen { onlineprogress::achieve(tx, &self.player, &[("totalDeaths", 1)], None, &[], live)?; }
+        Ok((object! { "outcome": end.outcome, "remainingHp": end.hp, "goldLost": end.gold_lost, "isRecovering": fallen,
+            "recoveryCost": end.recovery_cost }, end.town.map(|(id, name)| object! { "townId": id, "townName": name })))
     }
 
     pub(super) fn sight(&self, tx: &mut Tx<'_>, mob: &str, prefix: Option<&str>, win: bool) -> Work<()> {

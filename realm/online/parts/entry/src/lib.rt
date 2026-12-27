@@ -15,6 +15,7 @@ mod guild;
 mod events;
 mod roll;
 pub use events::CatchUp;
+pub use identity::Lifetimes;
 
 use api::{Input, Refusal, refusal};
 use api::routes::Route;
@@ -42,6 +43,7 @@ pub struct Request {
     id: String,
     seed: u32,
     key: Vec<u8>,
+    ttl: Lifetimes,
     account: String,
     players: Vec<String>,
     previous: Option<String>,
@@ -53,7 +55,7 @@ pub fn handles(route: &Route) -> bool {
     route.path.starts_with("/api/v1/auth/") || matches!(route.path, "/api/v1/game/bootstrap" | "/api/v1/premium/status")
 }
 
-pub fn route(route: &Route, input: Input, claims: Option<Claims>, id: String, seed: u32, key: &[u8], now: u64)
+pub fn route(route: &Route, input: Input, claims: Option<Claims>, id: String, seed: u32, key: &[u8], now: u64, ttl: Lifetimes)
     -> Result<Request, Refusal>
 {
     let actor = match &input {
@@ -67,7 +69,7 @@ pub fn route(route: &Route, input: Input, claims: Option<Claims>, id: String, se
     let mut players = Vec::new();
     if let Some(actor) = actor { account = actor.account; players.push(actor.player); }
     if let Input::SwitchPlayer { player_id } = &input { players.push(player_id.clone()); }
-    Ok(Request { path: route.path, input, id, seed, key: key.to_vec(), account, players,
+    Ok(Request { path: route.path, input, id, seed, key: key.to_vec(), ttl, account, players,
         previous: None, valid: false, replacement: None })
 }
 
@@ -236,7 +238,7 @@ mod tests {
             ("/api/v1/auth/logout", Input::Logout { refresh_token: Some("bad".to_string()) }, true),
         ] {
             let (head, _) = api::routes::find(api::routes::Method::Post, path).unwrap();
-            assert_eq!(route(head, input, None, String::new(), 0, b"key", 0).is_ok(), accepted);
+            assert_eq!(route(head, input, None, String::new(), 0, b"key", 0, Lifetimes::new("", "")).is_ok(), accepted);
         }
     }
 }
