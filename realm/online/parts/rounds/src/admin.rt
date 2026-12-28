@@ -235,6 +235,7 @@ pub fn spawn_boss(tx: &mut Tx<'_>, admin_id: &str, mob_template_id: &str, zone_i
         "eventId": event.row.id.as_str()
     })?;
 
+    onlinenews::boss_in_zone(tx, &mob_name, zone_id)?;
     Ok(json(200, &object! {
         "success": true,
         "event": to_json(&event)?,
