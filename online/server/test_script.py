@@ -23,7 +23,10 @@ def names(folder):
 
 
 # A program of this name in the Windows folder starts a virtual machine.
-@unittest.skipUnless(BASH and "windows" not in BASH.lower(), "needs Bash")
+NEEDS_BASH = unittest.skipUnless(BASH and "windows" not in BASH.lower(), "needs Bash")
+
+
+@NEEDS_BASH
 class Script(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
@@ -138,6 +141,7 @@ class Script(unittest.TestCase):
     LAB = '''check_programs() { :; }
              image=known
              postgres_image() { echo "${tag:-known}"; }
+             docker() { echo "docker $*" >> "$box/calls"; return "${asleep:-0}"; }
              record() { printf 'admin\\ndraining\\n'; }
              python3() {
                  cat > /dev/null
@@ -148,25 +152,35 @@ class Script(unittest.TestCase):
              }
           '''
 
+    def lab_calls(self):
+        # Docker wakes up before the lab looks for its images.
+        wake, *calls = (self.box / "calls").read_text().splitlines()
+        self.assertEqual(wake, "docker run --rm --pull=never --network none known true")
+        return calls
+
     def test_every_suite_is_replayed(self):
         # 1 says that there are differences. The record decides whether they are named.
         self.run_script(self.LAB + "answer=1 step_replay")
         self.assertEqual((self.box / "log").read_text().splitlines(),
                          ["admin 3 steps, 1 differences in 1 cases", '{"row": 1}',
                           "draining 3 steps, 1 differences in 1 cases", '{"row": 1}'])
-        calls = (self.box / "calls").read_text().splitlines()
+        calls = self.lab_calls()
         self.assertEqual([call.split(" replay ")[1] for call in calls], ["admin", "draining"])
         self.assertEqual(["REFERENCE_DRAINING=1" in call for call in calls], [False, True])
         for call in calls:
             self.assertIn("--server-env RANKING_SECONDS=0 ", call)
 
+    def test_no_suite_is_replayed_without_docker(self):
+        self.run_script(self.LAB + "answer=0 asleep=125 step_replay", code=125)
+        self.assertEqual(self.lab_calls(), [])
+
     def test_a_broken_replay_ends_the_run(self):
         self.run_script(self.LAB + "answer=2 step_replay", code=2)
-        self.assertEqual(len((self.box / "calls").read_text().splitlines()), 1)
+        self.assertEqual(len(self.lab_calls()), 1)
 
     def test_a_replay_with_another_image_ends_the_run(self):
         self.assertIn("no longer has the image known", self.run_script(self.LAB + "answer=0 tag=other step_replay", code=1).stderr)
-        self.assertEqual(len((self.box / "calls").read_text().splitlines()), 1)
+        self.assertEqual(len(self.lab_calls()), 1)
 
     # The call that contains $broken fails. Tests write to stderr.
     SOURCES = '''python3() {
@@ -183,13 +197,14 @@ class Script(unittest.TestCase):
         self.run_script(self.SOURCES + "broken= step_sources")
         calls = (self.box / "calls").read_text().splitlines()
         self.assertEqual(calls, ["-B -m unittest discover -s online/server",
+                                 "-B -m unittest discover -s online/original_tests",
                                  "-B -m unittest discover -s realm/online/compare",
                                  "-B -m unittest discover -s realm/online/tools",
                                  "-B realm/online/tools/private.py --check",
                                  "-B realm/online/tools/rows.py --check --schema /dev/stdin",
                                  "-B online/server/record.py sources"])
         self.assertEqual((self.box / "log").read_text(), "record\n")
-        for number, broken in enumerate(("-s online/server", "online/compare", "online/tools", "private.py", "rows.py", "record.py"), 1):
+        for number, broken in enumerate(("-s online/server", "original_tests", "online/compare", "online/tools", "private.py", "rows.py", "record.py"), 1):
             with self.subTest(broken=broken):
                 (self.box / "calls").unlink()
                 self.run_script(self.SOURCES + f"broken='{broken}'\nstep_sources", code=1)
@@ -199,6 +214,18 @@ class Script(unittest.TestCase):
         (self.box / "calls").unlink()
         self.run_script(self.SOURCES + "broken=git\nstep_sources", code=1)
         self.assertFalse((self.box / "calls").exists())
+
+    def test_every_test_passes_before_a_report_is_published(self):
+        head = '''out=$box
+                  python3() { echo "$*" >> "$box/calls"; [[ -z $broken || $* != *"$broken"* ]]; }
+               '''
+        calls = ["-B -m unittest discover -s online/server", "-B -m unittest discover -s online/original_tests",
+                 f"-B online/server/record.py publish {self.box.as_posix()}", "-B online/server/check.py"]
+        for number, broken in enumerate(("", "-s online/server", "original_tests", "publish", "check.py")):
+            with self.subTest(broken=broken):
+                (self.box / "calls").unlink(missing_ok=True)
+                self.run_script(head + f"broken='{broken}'\nstep_records", code=1 if broken else 0)
+                self.assertEqual((self.box / "calls").read_text().splitlines(), calls[:number or 4])
 
     # A step whose log says what became of it, and a record only of a good log.
     STEP = '''out=$box checks=digest image=known

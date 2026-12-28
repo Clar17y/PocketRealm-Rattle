@@ -12,8 +12,8 @@ one audit entry, including when the grant adds to an existing stack.
   When a piece replaces another, the update includes both pieces.
 - With all twelve slots present, the equipment page reads a snapshot without locking the player or writing a receipt.
   If slots are missing it retries as a write, fills the gaps and saves one receipt.
-- The equipment page and equipped repair follow the physical order of the current slot rows. The original reads
-  those rows before fetching items. The joined queries order by the slot row's `ctid` within that statement only.
+- The equipment page and equipped repair order slots by `ctid`, the row's physical location at query time.
+  The original specifies no order for either query.
   Updates can move a slot, so this is not a fixed display order.
 - A partial stash transfer leaves the old identity on the remainder. A full transfer keeps the identity unless it merges.
   Batch withdrawal counts new stacks against free slots and can merge into a carried stack even when full.
@@ -24,7 +24,8 @@ one audit entry, including when the grant adds to an existing stack.
   and clears its slot. The single repair applies the guild reduction. Both repairs debit the quoted price directly.
   Neither pays tax, changes guild contributions nor renews membership activity.
 - Vex uses the six kernel offers, prices and listing rules. It matches targets against actual templates and resolves
-  seasonal templates before permanent templates. It checks the target and existing augment, then gold and ingredients.
+  seasonal templates before permanent templates. Purchases check targets and duplicate augments where applicable,
+  then gold and ingredients. Listings report shortages of gold or ingredients before target problems.
   Gold, consumption, creation or transformation, reinforcement and stones use the same transaction.
 - A pending session is scoped to the player. A claim takes it once and creates the selected pieces in selection order
   up to capacity. As in the original, a successful claim ends the session even if some pieces were skipped.
@@ -66,17 +67,20 @@ result. This also changes later HP and potion totals. In `craftlimits` a second 
 finds it missing, and a second salvage finds no eligible piece. Either request may acquire the player first.
 These races differ from the original's optimistic conflicts.
 
-Battle reports the round and actual healing for each consumed potion. Goods deducts these doses by
-template ID. The shared activity log and the bonus stats of an item keep fractional values, including forge
-rolls, with 16 significant digits. The forge's own response retains full precision.
+Zone fights list each potion's round and gain in `potionsConsumed`. Stamina and mana gains are rounded.
+In encounter rooms these potions leave no healing entry. Battle calls `onlinebag::deduct_potions` to deduct
+available doses from carried stacks by template ID.
 
-The GET /player/equipment list follows physical slot row order, including slots moved by an update. This emulates
-the original scan on the replay database. Physical position is not a permanent ordering key.
+The activity log rounds fractions, including forge rolls, to 16 significant digits. The forge applies the same
+rounding to stored item bonuses. Its response retains full precision. Vex skips this rounding for boss stones.
+
+The order of slots in `GET /player/equipment` matches the recorded responses.
 Inventory updates read item rows before fetching templates so a template join cannot reverse the list.
 A batch salvage lists its pieces in the order of the table, too. The original asks for no order there.
 Item template searches treat percent and underscore literally, even when a pattern could match more names.
 In recovery/repair-outfit-twice the second request waits for the first debit and sees repaired equipment.
 It can succeed with no further repair where the original returns 409 ITEM_STATE_CHANGED.
 
-In closed, bad-loot and bad-loot-restored inject malformed Redis data. The private database
-has no matching session, so both attempts report expired loot without granting an item.
+In `closed`, `bad-loot` tries to claim a malformed Redis entry. The original restores it after validation fails.
+`bad-loot-restored` retries the same claim. The private database has no matching session, so both attempts
+report expired loot without granting an item.

@@ -32,13 +32,15 @@ queued letters, subsequent drops and any unfinished attempt at the deadline.
 
 Only the reviewed TLS 1.3 stream and the system-clock root verifier are used. DNS, TCP and the
 handshake share ten seconds. Writing and reading share another twenty. The entire HTTP response
-is limited to 65,536 bytes, including framing. A complete 2xx succeeds. Only 409, 429 and 500 through
-599 retry, with delays of two and ten seconds. A final failure is logged once as a numeric status
-(0 for transport or framing failure). A full queue logs only "full".
+is limited to 65,536 bytes, including framing. A 2xx succeeds if the sender can confirm the end
+within that limit. A response delimited by connection close must use fewer than 65,536 bytes.
+Only 409, 429 and 500 through 599 retry, with delays of two and ten seconds. A final failure is
+logged once as a numeric status (0 for transport or framing failure). A full queue logs `Mail: full`.
 
-Every letter has an `Idempotency-Key` of its own, 128 random bits as 32 hexadecimal digits, and keeps
-it in each attempt. Resend remembers a key for 24 hours and sends one letter for it, so a retry after
-an unclear answer brings no second copy. The original sends each letter once and without a key.
+Each letter has its own `Idempotency-Key` of 128 random bits written as 32 hexadecimal digits.
+Retries reuse it. [Resend remembers a key for 24 hours](https://resend.com/docs/dashboard/emails/idempotency-keys)
+and sends one letter for it, so a retry after an unclear answer brings no second copy. The original calls `resend.emails.send`
+once per letter without supplying an idempotency key.
 
 ## Evidence
 

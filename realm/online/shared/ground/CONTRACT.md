@@ -12,7 +12,7 @@ Draw the material count, then process signature, ordinary and promoted rolls fro
 Prefer zone rows over global rows for each query, including the whole higher-rarity fallback query.
 Every positive pool consumes a weighted pick and a quantity per roll. Only try an advanced item if no
 recipe was unlocked. It uses the recipe choice followed by the two singleton drop draws.
-Stack grants go through the shared bag. Return overflow separately for the caller to store.
+Chest rolls update or create carried stacks directly. Return overflow separately for the caller to store.
 An overflowed nonstackable still contributes to reported loot, as in dropRollingService.
 
 The decay target has a Rattle specification. SQL, JSON conversion and transaction effects are tested boundaries.

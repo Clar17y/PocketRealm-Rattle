@@ -11,9 +11,9 @@ get 400. A method understood by Node but absent here can therefore get 400 inste
 Body::new checks the length before accepting bytes. Give feed an initially empty output and
 then the same output on every call. It appends at most the configured payload bound. A caller
 must stop at the first error and close. On success discard only the returned byte count. Done
-leaves a pipelined request or upgraded bytes untouched. Chunk sizes and token extensions fit in
-a 1024-byte line. Trailers fit in 16 KiB and cannot change framing or authorization. They are
-discarded. The driver enforces a deadline over all fragments together.
+leaves a pipelined request or upgraded bytes untouched. Chunk sizes and token extensions together allow
+1,023 bytes before CRLF. Trailers fit in 16 KiB and cannot change framing or authorization.
+They are discarded. The driver enforces a deadline over all fragments together.
 
 valid_json checks UTF-8, the JSON grammar, paired surrogate escapes and at most 32 levels
 of objects and arrays. It accepts an object or array at the top. The door handles an empty

@@ -16,9 +16,9 @@ milliseconds. The bridge measures its own elapsed time with Instant.
    forward the list to the friends service,
    including an empty list when the last player leaves.
 
-Give new at most Limits::streams of the door as the number of sessions, so that an
-eighth of the connections stays for plain requests. The bridge passes the bytes of
-unfinished messages on to the door, which counts them for the connection.
+Pass at most `Limits::streams()` to `Bridge::new` as the session limit.
+The door excludes one slot per full group of eight from WebSocket upgrades. Polls can use those slots.
+The bridge reports the wire byte count for unfinished messages to `Door::hold` for each connection.
 
 When the server stops, call Door::shut and then stop. Every session ends at once, a waiting poll with
 its last answer, and no other one opens.

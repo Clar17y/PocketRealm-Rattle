@@ -12,11 +12,12 @@ grant in a sequence so the guild is read just once.
 
 Bootstrap and skill-point replies use the same four talent trees. Keep catalogue order within
 each tree, put the first prerequisite before the second and omit absent gates, actions and
-passives. Combat, exploration and crafting use the same ordered fields for an XP grant.
+passives. Zone fights, exploration ambushes and crafting share the 15 ordered fields of `grant_json`.
+Boss rewards store five XP fields and use `rawXp` for the amount before efficiency.
 
 Pass stored skill and character levels along with their actual XP to progression. Reject levels outside
 1 through 100 and XP, points, window or raw gains outside zero through one billion at the rule boundary.
-The elapsed-time specification caps the age supplied to progression. UTC hour comes from the real clock.
+The elapsed-time specification caps the age supplied to progression. The UTC hour comes from `tx.now`.
 At twelve hours the daily count starts over and the saved reset time advances.
 
 The daily count includes the gain after efficiency. Guild and shop boosts add at most half of that gain.

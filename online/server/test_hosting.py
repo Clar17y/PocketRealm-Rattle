@@ -1,9 +1,14 @@
 """Keep the public build and the disposable fault tests in step with their callers."""
+from pathlib import Path
+import re
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 import controls
 from steps import REALM, REFERENCE, ROOT, trials
+from test_script import BASH, NEEDS_BASH
 
 sys.path.append(str(ROOT))
 from online.reference import timings
@@ -54,6 +59,26 @@ class Hosting(unittest.TestCase):
         self.assertIn("".join(rows), section)
         self.assertIn("clicked about every five seconds", " ".join(section.split()))
         self.assertNotIn("provisional", guide)
+
+    @NEEDS_BASH
+    def test_only_the_copy_is_checked(self):
+        """The commands after a restore start the check only with settings that name the copy."""
+        guide = (REALM / "online/HOSTING.md").read_text(encoding="utf8")
+        command, = re.findall(r"^sed -E .*?^  docker run .*?$", guide, re.M | re.S)
+        address = "DATABASE_URL=postgresql://realm:p%2Frealm@db.example.org:5432/realm"
+        cases = {address: True, address + "?sslmode=verify-full&sslrootcert=/realm": True, address + "2": False,
+                 address.replace("/realm", "/other"): False, address + "\n" + address: False,
+                 "#" + address: False, 'DATABASE_URL="' + address.partition("=")[2] + '"': False}
+        for settings, starts in cases.items():
+            with self.subTest(settings=settings), TemporaryDirectory() as folder:
+                (Path(folder) / "realm.env").write_text(f"PORT=4000\n{settings}\n", encoding="utf8", newline="\n")
+                done = subprocess.run([BASH, "-c", 'docker() { echo "$*"; }\n' + command.replace("/etc/realm.env", "realm.env")],
+                                      cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+                self.assertEqual((done.returncode == 0, done.stdout),
+                                 (starts, "run --rm --env-file realm_copy.env realm-online check\n" if starts else ""), done.stderr)
+                if starts:
+                    copy = (Path(folder) / "realm_copy.env").read_text(encoding="utf8")
+                    self.assertEqual(copy, "PORT=4000\n" + settings.replace(":5432/realm", ":5432/realm_copy") + "\n")
 
     def test_session(self):
         for path in ("base/src/lib.rt", "HOSTING.md"):

@@ -7,10 +7,10 @@ An edited working copy cannot change the input. A missing commit, wrong file
 count, empty migration or invalid UTF-8 stops the load.
 
 The [lab](../reference/lab.py) applies the result in a new, isolated PostgreSQL 16
-container. The [guard](bootstrap_guard.sql)
-requires the database name `pocketrealm_parity` and rejects existing public
-relations or enums. Each migration runs in a separate transaction. The lab
-discards the entire container after any failure.
+container. The [guard](bootstrap_guard.sql) requires the database name `pocketrealm_parity`.
+It rejects ordinary, partitioned or foreign tables, views, materialized views, sequences
+and enums in `public`. Each migration runs in its own transaction. On failure the lab
+discards the container.
 
 The [catalog check](validate.sql) verifies the full set of 87 expected table
 names, two enum types and their ordered labels. It checks selected primary and

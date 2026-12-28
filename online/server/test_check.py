@@ -622,6 +622,19 @@ class Records(unittest.TestCase):
             for name in re.findall(r"`(\w+)`", names):
                 self.assertIn(name, self.base["suites"])
 
+    def test_no_page_has_an_unfilled_gap(self):
+        pages = [check.ROOT / "README.md", *(page for folder in ("online", "realm") for page in (check.ROOT / folder).rglob("*.md"))]
+        for page in pages:
+            if not page.name.endswith(".in.md"):
+                self.assertNotIn("@@", page.read_text(encoding="utf8"), page.relative_to(check.ROOT).as_posix())
+
+    def test_speed_tests_of_no_program_or_of_several_are_refused(self):
+        for programs in ([None], ["a", "b"], ["a", None, "b"]):
+            runs = iter([{"servers": {"candidate": {"sha256": one}} if one else {"original": {}}} for one in programs])
+            with self.subTest(programs), patch.object(check, "read", lambda path: next(runs, {"servers": {}})):
+                with self.assertRaisesRegex(ValueError, "speed tests of no program or of several"):
+                    check.measured("a")
+
     def test_complete_report(self):
         groups = expected()
         replay = {name: dict(steps=item["steps"], fields=0, changed=0) for name, item in self.base["suites"].items()}
@@ -652,6 +665,9 @@ class Records(unittest.TestCase):
         self.assertIn(f"`{IMAGE}`", report)
         self.assertIn("took 5,400 seconds in an empty folder.\nIts programs `online` with 9,950,456 bytes", report)
         self.assertIn("used\nanother build of `standstill`.", report)
+        self.assertIn("It has another SHA-256 than\nthe program of the trials.", report)
+        with patch.dict(proof, programs=dict(PROGRAMS, online=check.EVENING)):
+            self.assertIn("It has the same SHA-256 as\nthe program of the trials.", check.render(self.base, entries))
         run = check.read(check.ROOT / "online/reference/measurements/people/whole-1/run.json")
         self.assertEqual(check.measured(run["servers"]["candidate"]["sha256"]), "the same")
         with patch.dict(proof, earlier_results=True):

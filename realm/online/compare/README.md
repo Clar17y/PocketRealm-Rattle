@@ -23,8 +23,9 @@ that matches the recording has an empty list. Each entry in `fields` is one name
 pointer relative to the step.
 Within one table and step, whole rows can trade positions because the database
 snapshot has no fixed row order. Each named position must match exactly once.
-Late rows stay separate. Response, message and nested array positions stay literal. Only the lists `inventoryAdded` and
-`inventoryUpdated` arrive here already sorted, because the original asks for their items without an order.
+Late rows stay separate. Response, message and nested array positions stay literal.
+Replay first sorts the response lists `inventoryAdded` and `inventoryUpdated`. It cannot check that an
+equipment swap lists the newly equipped item before the displaced one, as the original does.
 There are no wildcards or prefix matches.
 Changed rows require the table and recorded primary key. Extra mutations without
 a recorded key require the exact operation and table and both complete row images.
@@ -46,7 +47,7 @@ nothing about suites outside that replay.
 
 The lab stages executables from online trial packages. The [trial target](trials/BUILD.bazel)
 copies the three game probes under distinct names. The separate email renderer uses `mail-probe`.
-The service checks both server binaries against their proof outputs even after a probe-only build.
+After a `proved` build, even of probes alone, the service checks each server binary whose `.verdict` file exists.
 Include both binaries to refresh those outputs after a quick build. Run these requests on the same revision.
 
 ```text

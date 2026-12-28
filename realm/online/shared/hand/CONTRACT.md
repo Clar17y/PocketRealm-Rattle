@@ -1,24 +1,27 @@
 # What a hero fights with
 
-The original server adds up the stored numbers of everything that a hero wears, once for each action, and fights with these
-sums. It asks for the skill of a weapon only when a player puts it on (`equipmentService.ts:186`). The rules of the local
-game know each piece by its number in their catalogue and ask for the skill in every fight. That catalogue has no numbers
-for a family reward with bonuses of the forge, or for a piece that somebody added to the table of the templates.
+The original server sums the stats of working gear. Combat can reuse cached or preloaded sums.
+The server checks a weapon's minimum skill level on equip (`equipmentService.ts:186`). Combat still uses
+the player's level in that skill. The local rules check the minimum in each fight by catalogue number.
+The catalogue cannot represent a family reward with forge bonuses or a new template added to the database.
 
 - The rules stay as they are. Their fights take a mask and twelve numbers for the gear, and this service sends the sums
   through the same two values. `packed` fills them, with a mask that no catalogue has.
-- `chosen`, `awarded`, `rewarded_maximum` and `rewarded` stand in for the rules of the same name. With sums they calculate
-  as the original does and never ask for the skill. All other numbers go to the rules, so a room that was saved before
-  this change can be fought to its end.
+- `chosen`, `awarded`, `rewarded_maximum` and `rewarded` replace the rules of the same name. With packed sums,
+  combat uses the player's skill levels and skips the weapon's minimum level check. Rooms saved with
+  catalogue numbers still use the catalogue rules.
 - `tactics` and `pvp` are the fights with monsters and between heroes, built once more from the files of the rules with
   these four in place of theirs. Contracts, proofs and tests are the same. The build stops when a replaced text is gone.
-- The bits of the two critical numbers arrive unchanged, so no rounding is added. The rules take only whole numbers for all
-  others, so the caller has cut off a fraction before (`../fighters`). A fraction of health has ended the action even earlier.
-- Health of zero or above the maximum, a skill outside of 1 to 100 and attributes above their limit are still refused. The
-  rules of the fights take no gear with attack, power or accuracy above 1,000 in a duel and 1,000,000 elsewhere.
+- `../fighters` preserves the bits of critical chance and damage. It converts the other eight sums to `u32`.
+  The HP check rejects fractional gear health. Duel targets skip this check and lose the fraction.
+- `rewarded` rejects zero HP, HP above the maximum, combat skills outside 1 to 100 and excess attributes.
+  Duels pass maximum HP to `rewarded` and supply the attacker's current HP separately. A player outside recovery
+  can start a friendly spar at zero HP. The Arena rejects challenges at zero HP.
+- Duels reject attack, ranged power, magic power or accuracy above 1,000. `tactics` rejects them above 1,000,000.
+  Rooms, bosses and expeditions cap these values at 1,000,000.
 - Luck and the slots of a bag do not count in a fight and are not sent. Bosses and expeditions read the sums themselves.
 
-The unit cases cover the way of the sums and their bits, the real skill, an empty hand and the refusals that stay. The sums
-of each piece of the catalogue give the same fighter as its number, also those of a family reward. The gear trial fights
+Unit tests cover packing, skill selection, an empty hand and invalid inputs. At skill level 100 the tests compare
+fighters built from sums and catalogue IDs 5 through 162, including family rewards. The gear trial fights
 with a blade above the skill, a reward with bonuses and a piece that the catalogue doesn't know. It does so in practice,
 rooms, a zone and an ambush, and the people trials do so in a friendly duel and in the Arena.

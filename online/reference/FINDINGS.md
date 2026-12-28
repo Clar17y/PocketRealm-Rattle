@@ -30,7 +30,8 @@ adding a block. Ordinary blocking deletes it and a later spar cannot find it.
 * Both guild specialization mutations return 500 after updating the guild and its log.
   The service returns the full guild including `xp`, a JavaScript BigInt that the original
   Express JSON serializer cannot encode. Each failure is followed by a check of the
-  persistent state. These are the two routes without a recorded 2xx.
+  persistent state. Five routes lack a recorded 2xx. The other three are the
+  `POST` routes for Discord linking, premium checkout and payment confirmation.
 * In `pvp/challenge-revenge-b-vs-a` the match and rating changes commit. An achievement
   update then tries to write `pvpWins`, which the original Prisma model does not accept.
   The client gets `INTERNAL_ERROR`. A normal challenge also has a successful recording.
@@ -68,9 +69,9 @@ Source paths below are relative to `apps/api/src/` at the pinned revision.
   each. Completion awards 50 guild XP, 125 treasury turns and 7 renown. The third
   action leaves the completed counter at 2 and adds no second reward or log entry.
   Boss signup alone gives credit for a round, before anyone fights.
-  Both members can unlock Contract Worker at the same time. Their personal
-  and zone notifications can arrive in either order. A replay of the previous
-  recordings at `e38dde0c` received them in reverse.
+  Both members can unlock `Contract Worker` at the same time. In the recording at
+  `e38dde0c`, one member saw their own unlock before the zone announcement about
+  the other member. On replay the same member saw those messages in reverse order.
   See `services/guildContractService.ts:145-189` and `routes/boss.ts:243`.
 
 ## Combat and expedition outcomes
@@ -127,12 +128,12 @@ against the same 5,000-turn treasury. Both returned 200. The resulting guild row
 
 After disbanding the first guild, the suite uses a new guild for both grant
 cases. In `guild/guild-grant-before-upgrade`, the 5,000-turn grant raised the
-treasury from 3,000 to 8,000. Crafting Fortune started 250 ms later and spent
-all 8,000 turns. Both requests returned 200.
+treasury from 3,000 to 8,000. The client set a 250 ms delay before sending the
+`Crafting Fortune` request. The upgrade spent all 8,000 turns. Both requests returned 200.
 
 The setup for `guild/guild-admin-treasury-vs-upgrade-race` deletes that upgrade
-and resets the treasury to 3,000. Without the delay, the upgrade returned
-400 `INSUFFICIENT_TREASURY` before the grant became visible. The grant left
+and resets the treasury to 3,000. Without the delay, the upgrade found too few
+turns and returned 400 `INSUFFICIENT_TREASURY`. The grant left
 8,000 turns. If the grant commits first, the upgrade can succeed and leave
 zero. This race ends the suite, so neither outcome affects a later step.
 
@@ -149,10 +150,10 @@ Check the turn bank and the rewards together when comparing a different schedule
 
 Boss resolution reads signups without an explicit sort and awards the kill
 to the player with the greatest cumulative damage
-(`services/bossEncounter/resolution.ts:143,271-298`). On the earlier one-HP
-encounter, reversing concurrent signups changed the killer, rewards and
-participant order across **nine later steps and 157 fields**, including 109
-in the resolution step. The refreshed `boss` suite signs up the fighters
+(`services/bossEncounter/resolution.ts:143,271-298`). In an earlier replay,
+the two concurrent signups appeared in reverse order before a one-HP kill.
+The killer and rewards changed too. In all, **157 fields differed across nine
+later steps**, including 109 at resolution. The refreshed `boss` suite signs up the fighters
 sequentially for the kill. It races the two signups on the second encounter,
 which is cancelled before combat.
 

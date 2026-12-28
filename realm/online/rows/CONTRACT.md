@@ -1,8 +1,8 @@
 # Original database rows
 
 `tools/rows.py` takes the 87 models of PocketRealm 49b2bb4e and keeps 77 public tables.
-It omits the nine Discord models and push subscriptions. The checked-in manifest holds
-column and key facts only. Run from the repository root.
+It omits the nine Discord models and push subscriptions. The manifest `tables.txt` lists
+tables, columns, keys and ordered enum labels. Run from the repository root.
 
 ```sh
 python -B realm/online/tools/rows.py --schema PATH/TO/packages/database/prisma/schema.prisma
@@ -55,20 +55,20 @@ before.patch(tx, &after, &[players::GOLD], false)?;
   the transaction clock unless the mask specifies the value explicitly. Unknown names,
   key masks and key changes fail. `delete(tx)` addresses the row by its full key.
   Both guard all original values, including the sign of zero and the scale of numbers
-  in PostgreSQL's JSONB text. A stale image returns `Replan`.
+  in PostgreSQL's JSONB text. A guarded update or delete that affects no rows returns `Replan`.
 - SQL NULL is `None`. JSON stays in PostgreSQL text form, including `Some("null")`.
   JSON syntax is checked by PostgreSQL. Support ticket arrays preserve SQL NULL, empty
   arrays and null elements separately. The caller checks which are valid for the domain.
 - Times are signed UTC milliseconds. The magnitude bound in `common/specs/Lib.antt` applies
-  on reading and binding. PostgreSQL also enforces its own timestamp range. Numeric(5,4)
-  uses canonical text with four fractional digits. Doubles must be finite. Parameters
+  on reading and binding. PostgreSQL also enforces its own timestamp range. `numeric(5,4)`
+  accepts an optional minus sign, one digit, a decimal point and four digits. Doubles must be finite. Parameters
   use the driver's decimal spelling, including negative zero.
 
 ## Evidence
 
 The proof covers the range predicate. SQL semantics, the schema and the driver conversions
-are checked by running the trial in the disposable database. Build `rows_test` and
-`trials:row_trial`, then request `try rows.py`. It replaces the lab's test data with the two
+are checked by running the trial in the disposable database. Run `bash scripts/verify-server.sh trials`
+to build and run the trials. `rows.py` replaces the lab's test data with the two
 start recordings, commits a rewrite of every row and compares sorted composite text with
 duplicates intact. Synthetic writes and schema drift tests roll back. Sequence allocation
 itself is outside PostgreSQL rollback.
