@@ -401,6 +401,27 @@ def duplicate_wounds(s):
         sql(f"UPDATE mob_templates SET damage_min=1,damage_max=3 WHERE id='{MOUSE}'")
 
 
+def empty_targets(s):
+    """The first enemy knocks the player out before a magic attack and two finishers."""
+    who, path = site(562, size=4)
+    active_plan(who, "defend")
+    sql(f"""
+        UPDATE encounter_sites SET mobs=jsonb_set(jsonb_set(jsonb_set(jsonb_set(mobs,
+            '{{mobs,1,prefix}}','"shaman"'),'{{mobs,2,prefix}}','"shaman"'),
+            '{{mobs,2,role}}','"mini_boss"'),'{{mobs,3,role}}','"mini_boss"') WHERE player_id='{who}';
+    """)
+    assert s.ask("POST", path + "start-room", who, {})[0] == 200
+    sql(f"""UPDATE rattle.room_fights SET state=state || jsonb_build_object('round',4,'hp',1,'logs','[1,2,3,4]'::jsonb)
+        WHERE player_id='{who}'""")
+    status, body, _ = s.ask("POST", path + "round", who, {}, headers={"x-request-id": player(1200)})
+    assert status == 200 and body["defeated"], (status, body.get("error"))
+    moves = body["roundLog"]["phases"]["mobActions"]
+    assert moves[0]["targets"][0]["knockedOut"]
+    assert [(m["actionId"], m["actionLabel"], m["targets"]) for m in moves[1:]] == [
+        ("boss_magic_attack", "Magic Attack", []), ("mini_boss_arcane_spike", "Arcane Spike", []),
+        ("mini_boss_execution_strike", "Execution Strike", [])], moves
+
+
 def wounded(s):
     """A returning mouse has regenerated two HP. Only a win against that mouse removes the wound."""
     who, _ = site(533)
@@ -720,7 +741,8 @@ def routes(names):
         s.send = lambda method, path, who=None, *more, headers=(), **options: send(method, path, who, *more, **options,
             headers={"x-forwarded-for": f"192.0.2.{int((who or '0')[-12:], 16) % 250 + 1}", **dict(headers)})
         for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, spiderling, gone, views, wounded, returning, giant,
-                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, negative_xp, long_room, tick_sources, duplicate_wounds, wilds):
+                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, negative_xp, long_room,
+                     tick_sources, duplicate_wounds, empty_targets, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
                 print("ok", test.__name__, flush=True)

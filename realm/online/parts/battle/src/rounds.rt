@@ -195,7 +195,9 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
     let mut moves = Vec::new();
     for r in &row.replies {
         let m = member(base, r.foe)?;
-        let mini = uint(m, "rank")? == 2;
+        // The enemy has chosen the move even when a previous blow left it no target.
+        let foe = f.foes.get(r.foe.checked_sub(1).ok_or(Fault::BadRow)? as usize).ok_or(Fault::BadRow)?;
+        let mini = foe.role == 2;
         let mut targets = Vec::new();
         if r.result != 0 {
             let mut target = object! { "playerId": id, "username": user, "damageTaken": r.damage,
@@ -210,7 +212,7 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
             targets.push(target);
         }
         moves.push(object! { "mobId": text(m, "mobId")?, "mobName": text(m, "display")?,
-            "actionId": action(r.kind, mini, r.magic), "actionLabel": data::name(r.kind, mini, r.magic),
+            "actionId": action(r.kind, mini, foe.magic), "actionLabel": data::name(r.kind, mini, foe.magic),
             "targetMode": "single_target", "wasTelegraphed": r.kind == data::FINISH, "targets": targets });
     }
     let mut ticks = Vec::new();
