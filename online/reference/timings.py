@@ -80,7 +80,8 @@ def check_level(report, trials, settings):
     sequence = [(actor, position, route) for actor in range(n) for position, route in enumerate(TRACE)]
     for rows, trial in zip(trials, report["trials"]):
         assert [(row["actor"], row["position"], row["route"]) for row in rows] == sequence
-        assert trial.get("sockets", {"connected": 0})["connected"] == (n if settings["live"] else 0)
+        sockets = trial.get("sockets", {"connected": 0})["connected"]
+        assert sockets == (n if settings["live"] else 0), "the live connections don't fit the plan"
         verify(rows, trial)
         verify_rates(trial, trial["elapsedMs"], trial["requests"], trial["successes"])
     if total := [row for rows in trials for row in rows]:
@@ -153,7 +154,8 @@ def same(plan, folder, known, varied=()):
     facts = {f"{name}.{key}": value for name, part in parts.items() for key, value in part.items()}
     # Nothing may be missing in one of them either.
     facts |= {f"parts of {name}": sorted(part) for name, part in parts.items()}
-    facts |= {"servers": [*plan["servers"]], "steps": [step["size"] for step in plan["steps"]]}
+    facts |= {"servers": [*plan["servers"]]} | {part: [step[key] for step in plan["steps"]] for part, key in
+                                                [("steps", "size"), ("turns", "order")]}
     changed = [name for name, value in facts.items() if name not in varied and known.setdefault(name, value) != value]
     assert not changed, f"{folder} differs from the other runs in {', '.join(changed)}"
 
@@ -163,7 +165,7 @@ def collect(folders, kind):
     runs = [read_run(folder, kind) for folder in folders]
     plans, known, names = [plan for plan, _ in runs], {}, ", ".join(map(str, folders))
     for folder, plan in zip(folders, plans):
-        same(plan, folder, known)
+        same(plan, folder, known, {"turns"})
     assert len({plan["run"] for plan in plans}) == len(plans), f"{names}: one run counts twice"
     for one, other in pairwise([step["order"] for step in plan["steps"]] for plan in plans):
         assert one == [order[::-1] for order in other], f"{names}: every second run needs --reverse"
@@ -190,6 +192,8 @@ def size(machine):
 def describe(plan):
     """The surroundings and the servers in words. The plan holds the rest."""
     lines = ["* Machine: {cpu}, {logicalCpus} logical processors".format(**plan["client"])]
+    if "memoryGiB" in plan["client"]:  # The earlier laboratory didn't note it.
+        lines[0] += ", {memoryGiB} GiB of memory".format(**plan["client"])
     if "storage" in plan:
         lines.append(f"* A server gets {size(plan['lab']['machine'])}. "
                      f"PostgreSQL keeps its data {STORAGE[plan['storage']['kind']]}.")
@@ -402,8 +406,8 @@ PAGES = {"history": lambda folders: history(*folders), "work": lambda folders: w
          "people": people, "summary": summary, "images": images}
 # What the runs of these tables vary on purpose. All else is the same on the whole page, apart from its history.
 # On Alpine only the original runs.
-VARIED = {"summary": {"lab.machine", "steps"}, "people": {"lab.machine", "steps"},
-          "images": {"original.image", "servers", "steps"}, "work": {"storage.kind", "storage.filesystem"}}
+VARIED = {"summary": {"lab.machine", "steps", "turns"}, "people": {"lab.machine", "steps", "turns"},
+          "images": {"original.image", "servers", "steps", "turns"}, "work": {"storage.kind", "storage.filesystem"}}
 
 
 def belong(page, folders, heading, known):
@@ -411,7 +415,7 @@ def belong(page, folders, heading, known):
     for folder in folders:
         plan = read_plan(folder)
         same(plan, folder, known, VARIED[page])
-        twin = known.setdefault(plan["run"], folder)
+        twin = known.setdefault("runs", {}).setdefault(plan["run"], folder)
         assert twin == folder, f"{folder} is a copy of {twin}"
         if page == "people":
             proper = size(plan["lab"]["machine"])
