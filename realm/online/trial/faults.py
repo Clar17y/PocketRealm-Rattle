@@ -214,6 +214,18 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["./bin/faulty"]:
         repairs()
         raise SystemExit
-    if sys.argv[1:] != ["check"]:
+    if sys.argv[1:] == ["check"]:
+        check()
+    elif sys.argv[1:] in (["order"], ["letter"], ["settlement", "clean"], ["settlement", "twice"], ["settlement", "reverse"]):
+        # In a standalone database trial the release runner is in the read-only source tree.
+        from pathlib import Path
+        sys.path.append(str(Path.cwd().parent / "tree/online/server"))
+        import exercise
+        if sys.argv[1] == "settlement":
+            exercise.settlement(sys.argv[2])
+        elif sys.argv[1] == "letter":
+            exercise.letter()
+        else:
+            exercise.order()
+    else:
         raise SystemExit(__doc__)
-    check()

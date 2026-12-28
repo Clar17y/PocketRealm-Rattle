@@ -119,10 +119,11 @@ def outcomes():
             assert scout(s) == 200
             eventually(lambda: box.received)
             if answer in (404, 410):
-                try:
-                    eventually(lambda: not s.ask('GET', STATUS, TARGET)[1]['subscribed'])
-                except AssertionError:
-                    raise AssertionError(f'subscription kept after {answer}') from None
+                # Poll storage instead of spending the player's HTTP allowance while waiting for cleanup.
+                def kept():
+                    return sql(f"SELECT id FROM push_subscriptions WHERE player_id='{TARGET}'")
+                eventually(lambda: f'Push pvpScout {answer}' in logs(log) or not kept())
+                assert not kept(), f'subscription kept after {answer}'
             elif answer != 201:
                 status = 0 if answer == 'break' else answer
                 eventually(lambda: f'Push pvpScout {status}' in logs(log))
