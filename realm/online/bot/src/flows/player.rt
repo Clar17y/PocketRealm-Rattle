@@ -1,0 +1,52 @@
+use super::common::*;
+
+fn rank(name: &str, args: &[Json]) -> Json {
+    botrules::call("rankCategories", name, args).unwrap_or(Json::Null)
+}
+
+pub(super) fn path(bot: &Bot, user: &str, resource: &str) -> String {
+    format!("{API}/users/{}/{resource}?guildId={}", encoded(user), encoded(field(&bot.settings, "guildId")))
+}
+
+fn failure(bot: &Bot, code: &str, other: bool) -> Json {
+    match code {
+        "DISCORD_LINK_REQUIRED" => status(bot, "warning", "Link required", if other {
+            "That Discord user needs to link their PocketRealm account with /link first."
+        } else {
+            "Link your PocketRealm account first with /link."
+        }),
+        "DISCORD_PLAYER_NOT_FOUND" => status(bot, "warning", "Character missing", "Linked PocketRealm account has no active player."),
+        "INVALID_CATEGORY" => status(bot, "warning", "Unknown rank", text(&rank("INVALID_RANK_CATEGORY_COPY", &[]))),
+        _ => status(bot, "error", "Player data unavailable",
+            "Unable to load PocketRealm player data right now. Please try again later."),
+    }
+}
+
+pub fn run(bot: &Bot, i: &Interaction) -> Done {
+    if i.kind == 4 {
+        let choices = rank("getRankCategoryAutocompleteChoices", &[i.focus.clone().into()]);
+        return bot.discord.answer(i, 8, object!{"choices": choices}).map(|_| ());
+    }
+
+    defer(bot, i, true)?;
+    let name = i.name.as_str();
+    let selected = text(option(&i.options, "user"));
+    let other = name == "profile" && !selected.is_empty();
+    let user = if other { selected } else { &i.user };
+    let (builder, resource) = match name {
+        "profile" => ("buildProfileCard", name.into()),
+        "turns" => ("buildTurnsCard", name.into()),
+        "skills" => ("buildSkillsCard", name.into()),
+        _ => {
+            let Json::Text(category) = rank("resolveRankCategory", &[option(&i.options, "category").clone()]) else {
+                return edit(bot, i, failure(bot, "INVALID_CATEGORY", false));
+            };
+            ("buildRankCard", format!("rank/{}", encoded(&category)))
+        }
+    };
+    let response = match bot.game.get(&path(bot, user, &resource)) {
+        Ok(value) => card("interactions/playerCommands", builder, &[get(&value, name).clone(), emojis(bot)])?,
+        Err(e) => failure(bot, &e.code, other),
+    };
+    edit(bot, i, response)
+}

@@ -1,0 +1,46 @@
+use super::common::*;
+
+fn refuse(bot: &Bot, i: &Interaction, message: &str) -> Done {
+    reply(bot, i, object!{"content": message})
+}
+
+pub fn run(bot: &Bot, i: &Interaction) -> Done {
+    if i.kind == 5 && !matches!(i.name.as_str(), "announcement:0" | "announcement:1") {
+        return unsupported(bot, i);
+    }
+    if i.guild.is_empty() {
+        return refuse(bot, i, "/announcement only works in the PocketRealm Discord server.");
+    }
+    if staff_roles(bot).is_empty() {
+        return refuse(bot, i, "Announcement commands are not configured. Ask an administrator to set support staff roles.");
+    }
+    if !is_staff(bot, i) {
+        return refuse(bot, i, "Only support staff can send announcements.");
+    }
+    let (message, everyone) = if i.kind == 5 {
+        (field(&i.fields, "message").trim(), i.name == "announcement:1")
+    } else {
+        (text(option(&i.options, "message")).trim(), yes(option(&i.options, "everyone")))
+    };
+    if message.is_empty() {
+        if i.kind == 5 {
+            return refuse(bot, i, "Announcement message cannot be empty.");
+        }
+        let modal = botcards::components::announcement_form(everyone);
+        return bot.discord.answer(i, 9, modal).map(|_| ());
+    }
+    let args = [object!{"message": message, "everyone": everyone}, object!{"emojiMap": emojis(bot)}];
+    let Ok(post) = card("discord/announcementCard", "buildAnnouncementCard", &args) else {
+        return refuse(bot, i, "Announcement message is too long. Shorten it and try again.");
+    };
+    defer(bot, i, true)?;
+    let id = field(&bot.settings, "announcementChannelId");
+    let result = if !bot.discord.channel(id).is_ok_and(|ch| sendable(&ch)) {
+        "Announcement channel is unavailable. Check DISCORD_ANNOUNCEMENT_CHANNEL_ID and bot permissions.".into()
+    } else if bot.discord.send(id, post).is_err() {
+        "Could not send the announcement right now. Check bot logs and channel permissions.".into()
+    } else {
+        format!("Announcement posted to <#{id}>.")
+    };
+    edit(bot, i, object!{"content": result})
+}
