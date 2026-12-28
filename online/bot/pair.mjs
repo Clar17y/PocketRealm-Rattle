@@ -12,8 +12,8 @@ import { wire } from './wire.mjs'
 import { laneOf, pollQuery, polls, routeOf } from './game.mjs'
 import { id } from './fixtures.mjs'
 import { compare, test } from './pairs/compare.mjs'
+import { run } from './runner.mjs'
 
-const [action,...names] = process.argv.slice(2)
 const host = process.env.BOT_ADDRESS
 const native = process.env.REFERENCE_NATIVE === '1'
 const dir = 'bot/pairs/recordings'
@@ -33,7 +33,7 @@ async function relay(req, bytes, key) {
   })
 }
 
-async function play(name,store,users,suite) {
+async function play(action,name,store,users,suite) {
   const clients = new Clients(original,users)
   deliverTo(clients)
   const base = await store.snapshot()
@@ -114,14 +114,13 @@ async function play(name,store,users,suite) {
   } else {
     const differences = await compare(base,store.tables,parse(gunzipSync(readFileSync(file)).toString()),parse(data))
     for (const path of differences.slice(0,20)) console.error(name,path)
-    if (differences.length) process.exitCode = 1
     console.log(name,steps.length,'steps',differences.length,'differences')
+    return differences.length>0
   }
 }
 
-async function main() {
+await run(async (action,names)=>{
   if (action==='test') return test()
-  assert(['record','replay'].includes(action))
   assert(action!=='record' || (!native && !process.env.BOT_PROGRAM))
   assert(isLocalLab(process.env.DATABASE_URL) && process.env.REDIS_URL==='redis://127.0.0.1:6379/0'
     && host==='127.0.0.2' && process.env.REFERENCE_SERVICES==='1' && process.env.DISCORD_INTERNAL_API_KEY)
@@ -130,6 +129,7 @@ async function main() {
   const store = await database(process.env.DATABASE_URL)
   const redis = new Redis(process.env.REDIS_URL,{maxRetriesPerRequest:2})
   const stop = await startServices()
+  let different = false
   try {
     for (const name of names) {
       assert(/^pair-[a-z]+$/.test(name))
@@ -137,7 +137,7 @@ async function main() {
       const users = await prepare(store,name)
       await redis.flushdb()
       const close = native ? null : await serve(name)
-      try { await play(name,store,users,suite) }
+      try { if (await play(action,name,store,users,suite)) different = true }
       finally { await close?.() }
     }
   } finally {
@@ -145,9 +145,5 @@ async function main() {
     redis.disconnect()
     await store.db.$disconnect()
   }
-}
-
-main().catch(error=>{
-  console.error(error)
-  process.exitCode = 2
+  return different
 })

@@ -88,6 +88,17 @@ function senderFor(suite, name, request, route, headers) {
 }
 const count = {requests: 0, compared: 0, rules: 0, deferred: 0, needsState: 0, unreadable: 0};
 const lines = [], answers = [];
+// In the original, due boss rounds, guild membership or an activity lockout
+// are checked before parsing fields. A failed guard still returns immediately.
+const stateFirst = new Set([
+  'GET /api/v1/boss/:id', 'POST /api/v1/boss/:id/signup',
+  'GET /api/v1/expedition/history', 'GET /api/v1/guild/:id/log',
+  'POST /api/v1/combat/start', 'POST /api/v1/exploration/start',
+  'POST /api/v1/pvp/challenge', 'POST /api/v1/pvp/scout', 'POST /api/v1/training/fight',
+]);
+function marked(route, fieldError) {
+  return Boolean(fieldError && route && stateFirst.has(route.method + ' ' + route.path));
+}
 const fieldErrors = new Set([
   'VALIDATION_ERROR', 'UNKNOWN_NPC', 'INVALID_QUERY', 'BOSS_SIGNUP_FAILED',
   'WEAK_PASSWORD', 'INVALID_NAME', 'INVALID_TAG', 'INVALID_PROJECT', 'INVALID_UPGRADE', 'INVALID_EXCHANGE',
@@ -126,13 +137,16 @@ for (const file of readdirSync(folder).filter(name => name.endsWith('.json.gz'))
       const deferred = ['/api/v1/pvp/scout', '/api/v1/pvp/challenge'].includes(path)
         && ['ENCOUNTER_SITE_LOCKED', 'EXPEDITION_LOCKED'].includes(error.code) && request.body?.targetId === undefined;
       answers.push({name: `${suite}/${name}`, error, route, deferred,
+        marked: marked(route, byFields || deferred),
         isRoute: response.json !== undefined || response.status !== 404,
         early: isEarly ? `${response.status}\t${JSON.stringify(response.json)}` : null});
     });
   }
 }
 
-const generated = plan.flatMap(boundaries);
+const generated = plan.flatMap(route => boundaries(route).map(row => ({
+  ...row, marked: marked(route, row.error && row.error !== 'NO ROUTE' && row.error !== 'BOT_UNAUTHORIZED'),
+})));
 const coverage = {
   bounds: generated.filter(row => row.label.endsWith(' inside')).length,
   omitted: generated.filter(row => row.label.endsWith(' omitted')).length,
@@ -158,6 +172,11 @@ function checkGenerated(line, row) {
 
 got.forEach((reply, i) => {
   const line = reply.replace(/^DEFERRED\t/, '');
+  const expected = answers[i] ?? generated[i - answers.length];
+  if ((reply !== line) !== expected.marked) {
+    wrong.push([expected.name ?? expected.label, expected.marked ? 'missing DEFERRED' : 'unexpected DEFERRED']);
+    return;
+  }
   if (i >= answers.length) {
     const row = generated[i - answers.length];
     if (!checkGenerated(line, row)) {
@@ -172,7 +191,7 @@ got.forEach((reply, i) => {
   const {name, error, early, route, isRoute, deferred} = answers[i];
   const [kind, data, variant] = line.split('\t');
   if (deferred) {
-    if (reply !== line && kind === '400' && JSON.parse(data).error.code === 'VALIDATION_ERROR') {
+    if (kind === '400' && JSON.parse(data).error.code === 'VALIDATION_ERROR') {
       count.deferred++;
       count.needsState++;
     } else wrong.push([name, 'expected deferred target validation']);

@@ -6,18 +6,11 @@ import { isDeepStrictEqual } from 'node:util'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { difference, test } from './compare.mjs'
 import { wire } from './wire.mjs'
+import { run } from './runner.mjs'
 
-const [action,...names] = process.argv.slice(2)
-if (action==='test') {
-  test()
-  process.exit(0)
-}
-if (!['record','replay'].includes(action)) throw Error('Expected record, replay or test')
 const dir = 'bot/recordings'
-mkdirSync(dir,{recursive:true})
 // Another program keeps its claims in memory, so nothing can fail there.
 const own = name=>process.env.BOT_PROGRAM && name.startsWith('redis-')
-if (!names.length) names.push(...readdirSync('bot/cases').filter(f=>f.endsWith('.mjs')).map(f=>f.slice(0,-4)).filter(n=>!own(n)))
 
 async function pure(suite) {
   const steps = []
@@ -43,6 +36,7 @@ async function pure(suite) {
 // Whether a call fails has to agree, the words of the error don't.
 async function answers(name,steps) {
   const child = spawn(process.env.BOT_PROGRAM,['pure'],{env:{},stdio:['pipe','pipe','inherit']})
+  await once(child,'spawn')
   child.stdin.on('error',()=>{})
   const ended = once(child,'exit')
   const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]()
@@ -53,7 +47,6 @@ async function answers(name,steps) {
     if (done) throw Error(name+': the program ended at '+path+'.'+call)
     const answer = JSON.parse(value)
     if (expected.error ? answer.error : !answer.error && isDeepStrictEqual(answer.value,expected.value)) continue
-    process.exitCode = 1
     if (++wrong <= 20) console.log(JSON.stringify({suite:name,call:path+'.'+call,args,
       expected:expected.error?{error:true}:expected.value,actual:answer}))
   }
@@ -61,20 +54,21 @@ async function answers(name,steps) {
   const [code] = await ended
   if (code !== 0) throw Error(name+': the program ended with '+code)
   console.log(name,steps.length,'calls',wrong,'different')
+  return wrong>0
 }
 
-for (const name of names) {
+async function play(action,name) {
   if (!/^[a-z-]+$/.test(name)) throw Error('Invalid suite name')
   if (own(name)) throw Error('Only the original has Redis: '+name)
   const file = dir+'/'+name+'.json.gz'
   if (process.env.BOT_PROGRAM && name.startsWith('pure-')) {
     if (action === 'record') throw Error('Only the original can be recorded')
-    await answers(name,JSON.parse(gunzipSync(readFileSync(file))))
-    continue
+    return answers(name,JSON.parse(gunzipSync(readFileSync(file))))
   }
   const suite = (await import('./cases/'+name+'.mjs')).default
   const steps = name.startsWith('pure-') ? await pure(suite) : await wire(suite,action)
   const json = JSON.stringify(steps)
+  let diff
   if (action === 'record') writeFileSync(file,gzipSync(json))
   else {
     const expected = JSON.parse(gunzipSync(readFileSync(file)))
@@ -83,11 +77,22 @@ for (const name of names) {
       expected.length = expected.findIndex(step=>step.name===last.name)+1
       expected.at(-1).exit = last.ends
     }
-    const diff = difference(expected,JSON.parse(json))
-    if (diff) {
-      console.error(name,diff)
-      process.exitCode = 1
-    }
+    diff = difference(expected,JSON.parse(json))
+    if (diff) console.error(name,diff)
   }
   console.log(name,steps.length,'steps', steps.filter(s=>s.error).length,'exceptions')
+  return Boolean(diff)
 }
+
+await run(async (action,names)=>{
+  if (action==='test') {
+    test()
+    const {testLab} = await import('./test.mjs')
+    return testLab()
+  }
+  mkdirSync(dir,{recursive:true})
+  if (!names.length) names.push(...readdirSync('bot/cases').filter(f=>f.endsWith('.mjs')).map(f=>f.slice(0,-4)).filter(n=>!own(n)))
+  let different = false
+  for (const name of names) if (await play(action,name)) different = true
+  return different
+})

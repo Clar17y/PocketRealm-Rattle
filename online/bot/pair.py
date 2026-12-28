@@ -11,7 +11,7 @@ import sys
 
 from online.bot import lab as bot
 from online.reference import lab
-from online.sandbox import CommandError, _run, local_docker
+from online.sandbox import _run, local_docker
 
 # What the server's launcher can also choose, and nobody needs here.
 USUAL = argparse.Namespace(services=True, storage=None, original_image=None, server_image=None, server_arg=[], cpus=None, memory=None)
@@ -26,7 +26,9 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, default=bot.HERE / "pairs/recordings", help="directory for new recordings")
     parser.add_argument("action", choices=["record", "replay", "test"])
     parser.add_argument("suites", nargs="*")
-    opt = parser.parse_args(argv, USUAL)
+    opt = parser.parse_args(argv, argparse.Namespace(**vars(USUAL)))
+    if opt.action == "record" and not opt.suites:
+        parser.error("record requires at least one suite name")
     if opt.action == "record" and (opt.bot or opt.server):
         parser.error("only the original pair can be recorded")
     docker = local_docker()
@@ -34,7 +36,8 @@ def main(argv=None):
     with lab.sandbox(docker, opt.game, opt, bot.HOSTS) as (node, service, clock, services):
         lab.copy_code(docker, node, recordings=True)
         bot.install(docker, node, opt.game)
-        env = ["REFERENCE_LAUNCHER=1", "LD_PRELOAD=/tmp/time.so", "BOT_ADDRESS=" + lab.BESIDE]
+        env = ["REFERENCE_LAUNCHER=1", "LD_PRELOAD=/tmp/time.so", "BOT_ADDRESS=" + lab.BESIDE,
+               f"BOT_REPLAY_MARKER={bot.MARKER}"]
         if opt.bot:
             _run(*docker, "cp", "-", node + ":/tmp", data=lab.tar({"bot": opt.bot.read_bytes()}), timeout=60)
             env.append("BOT_PROGRAM=/tmp/bot")
@@ -50,7 +53,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (CommandError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        sys.exit(f"{type(error).__name__}: {error}")
+    sys.exit(bot.cli(main))

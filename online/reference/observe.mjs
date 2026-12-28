@@ -97,10 +97,10 @@ async function interleave(db, change, send) {
 
 // Socket callbacks always append to the current inbox. Hand off each inbox
 // exactly once, including messages received while the caller compares results.
-export function takeMessages(clients) {
+export function takeMessages(clients, concurrent = false) {
   const delivered = clients.messages
   clients.messages = {}
-  return arrange(delivered)
+  return arrange(delivered, concurrent)
 }
 
 export async function boundary(store, clients, previous) {
@@ -143,7 +143,7 @@ export async function observe(clients, store, requests, before) {
     await wait(30)
     const after = await store.snapshot()
     if (!delta(current, after).length && count === JSON.stringify(clients.messages)) {
-      const result = { responses, messages: takeMessages(clients), rows: delta(before, after) }
+      const result = { responses, messages: takeMessages(clients, requests.length > 1), rows: delta(before, after) }
       return { result, after }
     }
     current = after

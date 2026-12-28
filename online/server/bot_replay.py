@@ -93,8 +93,7 @@ def prepare(source, destination):
     return marker(suites)
 
 
-def main():
-    from online.bot import lab
+def replay(lab):
     with TemporaryDirectory() as directory:
         copy = Path(directory) / "bot"
         source = lab.HERE
@@ -107,4 +106,5 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from online.bot import lab
+    raise SystemExit(lab.cli(lambda: replay(lab)))
