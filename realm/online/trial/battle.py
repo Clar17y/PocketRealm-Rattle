@@ -377,6 +377,30 @@ def tick_sources(s):
         assert ticks(saved[-1] if pid == who else saved[0]["log"]) == expected
 
 
+def duplicate_wounds(s):
+    """Miss the re-encounter and defend until defeat. Only wounds of this player, template and zone disappear."""
+    who, _ = site(560)
+    active_plan(who, "defend")
+    sql(f"""
+        INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+            VALUES ('spare-mob','Spare','{ZONE}',8,8,1,2,1,3,4);
+        INSERT INTO persisted_mobs(id,player_id,mob_template_id,zone_id,current_hp,max_hp,damaged_at) VALUES
+            ('scar-1','{who}','{MOUSE}','{ZONE}',4,8,{NOW}),('scar-2','{who}','{MOUSE}','{ZONE}',5,8,{NOW}),
+            ('scar-3','{player(561)}','{MOUSE}','{ZONE}',4,8,{NOW}),('scar-4','{who}','{MOUSE}','town',4,8,{NOW}),
+            ('scar-5','{who}','spare-mob','{ZONE}',4,8,{NOW});
+        UPDATE mob_templates SET damage_min=40,damage_max=40 WHERE id='{MOUSE}';
+    """)
+    try:
+        status, data, _ = s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE, "mobTemplateId": MOUSE},
+                                headers={"x-request-id": player(2001)})
+        assert status == 200 and data["combat"]["outcome"] == "defeat", (status, data.get("error"))
+        assert data["combat"]["log"][-1]["combatantBHpAfter"] == data["combat"]["mobMaxHp"] == 8
+        left = sql("SELECT id FROM persisted_mobs WHERE id LIKE 'scar-%' ORDER BY id")
+        assert left == [["scar-3"], ["scar-4"], ["scar-5"]], left
+    finally:
+        sql(f"UPDATE mob_templates SET damage_min=1,damage_max=3 WHERE id='{MOUSE}'")
+
+
 def wounded(s):
     """A returning mouse has regenerated two HP. Only a win against that mouse removes the wound."""
     who, _ = site(533)
@@ -696,7 +720,7 @@ def routes(names):
         s.send = lambda method, path, who=None, *more, headers=(), **options: send(method, path, who, *more, **options,
             headers={"x-forwarded-for": f"192.0.2.{int((who or '0')[-12:], 16) % 250 + 1}", **dict(headers)})
         for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, spiderling, gone, views, wounded, returning, giant,
-                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, negative_xp, long_room, tick_sources, wilds):
+                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, negative_xp, long_room, tick_sources, duplicate_wounds, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
                 print("ok", test.__name__, flush=True)

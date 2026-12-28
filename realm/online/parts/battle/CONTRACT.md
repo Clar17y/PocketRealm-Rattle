@@ -23,7 +23,8 @@ Only expedition bosses exceed 787 base HP in the seed. Players can fight expedit
 Fresh enemies start at full health.
 On an unprefixed victory a negative reward gives zero XP. History keeps the signed value in `baseXp`.
 Prefixes and room roles still apply their minimum reward of one.
-Victory deletes the original wound using the stored HP as the guard. A fresh injury uses
+Victory deletes the original wound using the stored HP as the guard. Losing to an unhurt enemy clears
+all wounds for the same player, creature and zone, including duplicates. A fresh injury uses
 the new prefix. Players see only their own combat logs. The `/fights` route requires an `encounter_site` summary.
 History returns an empty page if the offset exceeds the signed 64-bit limit. The original answers 500.
 The stored history keeps 16 significant digits of a number, as the original's database driver does.
