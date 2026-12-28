@@ -1,7 +1,7 @@
 //! Adapt player and room rows to raidfight, preserving the identities used by target commands.
 use crate::{combat, expedition, layout, raid_log};
 use core::num::MaybeNan;
-use json::{object, Json};
+use json::Json;
 use onlineparts::encode;
 use onlineworks::{Fault, Tx, Work};
 use raidfight::{self as raid, Active, Foe};

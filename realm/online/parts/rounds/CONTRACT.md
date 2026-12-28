@@ -91,6 +91,8 @@ entire change, including rewards, and the board delivers messages after commit.
   of the first fighter. One that he has not learned appears there as its key, `fire bolt`.
 * A boss round with a number above 2,147,483,647 is missing like any other, with 404 `NOT_FOUND`. The original answers 500,
   because the number doesn't fit into its column.
+* A fighter starts each round of a boss or an expedition with at most 1,037 HP, the most that the pieces of the catalogue
+  allow. The original has no limit. Only a family reward with bonuses or a piece that somebody added or changed gives more.
 * An enemy that dies from its own wound keeps the former number of rounds of that wound in the saved room. The original
   saves one round less. Nobody reads the effects of a dead enemy.
 * The combat-site interruption and abandonment cases in the mixed suites belong to battle.
