@@ -305,6 +305,11 @@ class Records(unittest.TestCase):
             with self.subTest(orders=orders):
                 self.assertEqual(seen["casino"], check.totals_for(self.base, seen)["casino"])
         self.assertNotEqual(seen["casino"], check.totals_for(self.base)["casino"])
+        # In the recorded order the grant to a guild and its upgrade change nothing, so the step only counts in the other one.
+        plain = check.totals_for(self.base)["guild"]
+        self.assertEqual((plain["fields"], plain["changed"]), (55, 4))
+        turned = check.totals_for(self.base, dict(seen, guild={"other_order": ["grant and upgrade"]}))["guild"]
+        self.assertEqual((turned["fields"], turned["changed"]), (68, 5))
         for wrong in ([], ["season tie"], ["simultaneous bets"] * 2, ["another race"]):
             with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "race"):
                 check.totals_for(self.base, {"casino": {"other_order": wrong}})
@@ -615,7 +620,7 @@ class Records(unittest.TestCase):
         replay = {name: dict(steps=item["steps"], fields=0, changed=0) for name, item in self.base["suites"].items()}
         for group in groups:
             entry = replay[group["suite"]]
-            entry["changed"] += 1
+            entry["changed"] += bool(group["fields"])
             entry["fields"] += len(group["fields"])
         proof = dict(tests=record.test_labels(), axioms=[], programs=PROGRAMS, bytes=dict(online=9950456, standstill=9940000),
                      seconds=5400, earlier_results=False)

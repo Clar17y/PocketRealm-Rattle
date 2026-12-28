@@ -1729,6 +1729,117 @@
   },
   {
     "suite": "guild",
+    "step": "guild-admin-treasury-vs-upgrade-race",
+    "reason": "An administrator grants 5,000 turns to a treasury of 3,000 while the leader asks for an upgrade for 8,000. In the recorded order the upgrade comes first and is refused, and nothing differs. If the grant comes first, the upgrade succeeds and leaves zero.",
+    "reference": "parts/hall/CONTRACT.md, Differences from the recordings",
+    "race": "grant and upgrade",
+    "fields": [],
+    "other": [
+      {
+        "path": "/responses/1/status",
+        "expected": 400,
+        "actual": 200
+      },
+      {
+        "path": "/responses/1/json/error",
+        "expected": {
+          "sha256": "d3cbf750332925e6870041f32dfedd37867151bc93e6942596821876af76319a"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/1/json/id",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "469ecb6d942293a15c54f380cf1d699539dfb4511b4513272243130e1f5a240c"
+        }
+      },
+      {
+        "path": "/responses/1/json/upgradeKey",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "crafting_fortune"
+      },
+      {
+        "path": "/responses/1/json/tier",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1
+      },
+      {
+        "path": "/responses/1/json/effectType",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "crafting_crit"
+      },
+      {
+        "path": "/responses/1/json/effectValue",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0.05
+      },
+      {
+        "path": "/responses/1/json/activatedAt",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "2026-06-17T12:00:00.000Z"
+      },
+      {
+        "path": "/responses/1/json/expiresAt",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "2026-06-17T14:00:00.000Z"
+      },
+      {
+        "path": "/responses/1/json/activatedBy",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "57a944dd-b8c3-40b2-9dae-e56a8d979ba9"
+      },
+      {
+        "path": "/rows/1/after/treasury_turns",
+        "table": "guilds",
+        "primaryKey": {
+          "id": "7f79440e-0689-41d3-b2a3-8bd5e01d6963"
+        },
+        "expected": 8000,
+        "actual": 0
+      },
+      {
+        "path": "/rows/2",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "guild_logs",
+        "actual": {
+          "sha256": "663852fccaed3f2e85438b6c9c7dc51477bf3e5d482b363ce23916547cce3c58"
+        }
+      },
+      {
+        "path": "/rows/3",
+        "expected": {
+          "$absent": true
+        },
+        "insert": "guild_upgrades",
+        "actual": {
+          "sha256": "668733221fb06b00ed8d47ee281f682189748f66aecbbb62c97c725caba83914"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "guild",
     "step": "guild-disband-a",
     "reason": "Disband cannot delete the refused upgrade or its log.",
     "reference": "parts/hall/CONTRACT.md, Treasury race",

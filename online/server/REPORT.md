@@ -151,8 +151,9 @@ The logs of this run and of the two storm runs above are unpublished. Their dige
 A log does not name its build, so the commits are the author's word.
 The [exact list](differences.json) covers 1010 fields at 76 steps. Each entry pins a
 field path, both values or their digests, and row identity where applicable. The checker rejects
-extra, missing or repeated observations. In three places either order is right: a tie in `seasons`, the
-messages about two simultaneous bets in `casino`, and the same two bets in the list of their round.
+extra, missing or repeated observations. In four places either order is right: a tie in `seasons`, a grant and
+an upgrade that meet at the treasury of a guild in `guild`, the messages about two simultaneous bets in `casino`,
+and the same two bets in the list of their round.
 The bet that is stored first can be confirmed last, so messages and list are independent of each other.
 The replay record names each place that came out in the other order with `other_order`. Any other race
 winner needs investigation.
@@ -188,6 +189,7 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `craftlimits` | `forge-upgrade-sacrifice-race` | The second upgrade sees the consumed sacrifice missing. |
 | `friends` | `friends-block-c-blocks-a` | Blocking removes the single pending request, leaving no reverse row to delete. |
 | `friends` | `friends-request-mutual-race` | Only one direction is pending. The second sender sees ALREADY_PENDING. |
+| `guild` | `guild-admin-treasury-vs-upgrade-race` | An administrator grants 5,000 turns to a treasury of 3,000 while the leader asks for an upgrade for 8,000. In the recorded order the upgrade comes first and is refused, and nothing differs. If the grant comes first, the upgrade succeeds and leaves zero. |
 | `guild` | `guild-disband-a` | Disband cannot delete the refused upgrade or its log. |
 | `guild` | `guild-upgrade-treasury-race` | Only one upgrade can spend the last 5,000 turns. The other is refused. |
 | `guild` | `guild-spec-respec-a` | The changed specialization is returned with string XP and status 200. |
@@ -237,7 +239,7 @@ That run used an earlier build without proofs. The release script does not run t
   The original does not specify an order. Updating a slot can move it.
 
 The [guild grant and upgrade race](../../realm/online/parts/hall/CONTRACT.md) can also finish in
-the opposite order. This run requires the recorded order for `guild-admin-treasury-vs-upgrade-race`.
+the opposite order. The list names both for `guild-admin-treasury-vs-upgrade-race`.
 The [world clock](../../realm/online/parts/world/CONTRACT.md) survives restarts. Exploration can
 skip a discovery when the clock is busy. [Season closure](../../realm/online/parts/office/CONTRACT.md)
 can take several requests. Each character transfer commits separately. A failed transfer can be

@@ -173,8 +173,9 @@ The logs of this run and of the two storm runs above are unpublished. Their dige
 A log does not name its build, so the commits are the author's word.
 The [exact list](differences.json) covers @@FIELDS@@ fields at @@CHANGED@@ steps. Each entry pins a
 field path, both values or their digests, and row identity where applicable. The checker rejects
-extra, missing or repeated observations. In three places either order is right: a tie in `seasons`, the
-messages about two simultaneous bets in `casino`, and the same two bets in the list of their round.
+extra, missing or repeated observations. In four places either order is right: a tie in `seasons`, a grant and
+an upgrade that meet at the treasury of a guild in `guild`, the messages about two simultaneous bets in `casino`,
+and the same two bets in the list of their round.
 The bet that is stored first can be confirmed last, so messages and list are independent of each other.
 The replay record names each place that came out in the other order with `other_order`. Any other race
 winner needs investigation.
@@ -211,7 +212,7 @@ That run used an earlier build without proofs. The release script does not run t
   The original does not specify an order. Updating a slot can move it.
 
 The [guild grant and upgrade race](../../realm/online/parts/hall/CONTRACT.md) can also finish in
-the opposite order. This run requires the recorded order for `guild-admin-treasury-vs-upgrade-race`.
+the opposite order. The list names both for `guild-admin-treasury-vs-upgrade-race`.
 The [world clock](../../realm/online/parts/world/CONTRACT.md) survives restarts. Exploration can
 skip a discovery when the clock is busy. [Season closure](../../realm/online/parts/office/CONTRACT.md)
 can take several requests. Each character transfer commits separately. A failed transfer can be
