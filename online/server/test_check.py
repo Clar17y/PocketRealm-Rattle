@@ -651,19 +651,24 @@ class Records(unittest.TestCase):
 
     def test_core_results_belong_to_each_case(self):
         good = trial_log()
-        core = record.core_results(good)
+        core = record.trial_results(good)["core"]
         self.assertEqual(core["cut_ms"], {"before": 75, "after": 75, "late": 75})
         self.assertEqual((core["other_actions"], core["slowest_ms"], core["unknown_seconds"]), (50, 106, 15))
+        self.assertEqual((core["ended"], core["saved"], core["asked"]), (22, 1290, 1291))
         for lines in CORE.values():
             for line in lines:
                 with self.subTest(line=line), self.assertRaisesRegex(ValueError, "core"):
-                    record.core_results(good.replace(line + "\n", ""))
+                    record.trial_results(good.replace(line + "\n", ""))
+        # Both check.py and hosted.py run a case named outage.
+        outage, = CORE["outage"]
+        hosted = good.index("BEGIN hosted.py ./online")
+        misplaced = good[:hosted].replace(outage, "") + good[hosted:].replace("ok outage", outage + "\nok outage", 1)
         cut = CORE["lost"][-1]
-        for bad in (good.replace(cut, cut + "\n" + cut), good.replace("cut late", "cut before"),
+        for bad in (misplaced, good.replace(cut, cut + "\n" + cut), good.replace("cut late", "cut before"),
                     good.replace("cut late", "cut after").replace("cut after", "cut late", 1),
                     good.replace(cut, "").replace("ok alone", cut + "\nok alone")):
             with self.assertRaisesRegex(ValueError, "core"):
-                record.core_results(bad)
+                record.trial_results(bad)
 
     def test_office_trial_evidence(self):
         good = trial_log()
