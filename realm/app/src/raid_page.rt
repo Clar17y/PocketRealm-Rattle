@@ -233,13 +233,38 @@ impl Scene<'_> {
         (!reasons.is_empty()).then(|| reasons.join(" · "))
     }
 
+    fn last_result(&self, out: &mut String, run: &Run) {
+        out.push_str(r#"<section class="panel"><h2>Last expedition</h2>"#);
+        let last = run.tries.last();
+        if run.step.status == COMPLETED {
+            let _ = write!(out, "<p>Tier {} expedition complete!</p>", run.tier);
+            if last.is_some_and(|t| t.sides.iter().any(|s| s.0 == self.actor)) {
+                let bonus: u32 = run.rooms().0.iter().map(|f| raids::tokens(f.0, run.tier)).sum();
+                let _ = write!(out, "<p>You earned {} extra tokens for finishing. No items dropped.</p>", bonus);
+            }
+        } else if run.step.wipes == 3 {
+            out.push_str("<p>Expedition failed after 3 attempts.</p>");
+        } else if last.is_some_and(|t| t.recalled) {
+            out.push_str("<p>An officer abandoned the expedition.</p>");
+        } else {
+            out.push_str("<p>Called off because too few people signed up.</p>");
+        }
+        if run.step.status != COMPLETED {
+            let _ = write!(out, "<p>The guild spent {} treasury turns. Each sign-up cost {} turns. No turns were returned.</p>",
+                amount(raids::cost(run.tier) as u64), raids::TURNS);
+        }
+        out.push_str("</section>");
+    }
+
     fn idle(&self, out: &mut String) {
         out.push_str(r#"<section class="panel"><h1>Expeditions</h1><p>Embark on multi-room dungeon raids with your guild. Each launch selects a random dungeon theme with unique enemies and bosses. Clear rooms, defeat bosses, and earn expedition tokens for powerful gear.</p></section>"#);
+        let last = self.state.past(self.guild()).next();
+        if let Some(run) = last { self.last_result(out, run); }
         if !self.officer() {
             out.push_str(r#"<section class="panel"><p>Only officers and the guild leader can launch expeditions.</p></section>"#);
             return;
         }
-        let ended = self.state.past(self.guild()).next().map_or(0, |r| r.ended);
+        let ended = last.map_or(0, |r| r.ended);
         for tier in 1..=3 {
             let _ = write!(out, r#"<section class="panel"><h2>Tier {} Expedition</h2>"#, tier);
             let themes = raids::themes(tier);

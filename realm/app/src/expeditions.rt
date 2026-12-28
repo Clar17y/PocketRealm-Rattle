@@ -1060,7 +1060,12 @@ pub mod tests {
                 assert_eq!(page.contains("Expedition Launched!"), launch);
             }
         }
-        owed += run.rooms().0.iter().map(|f| raids::tokens(f.0, 1)).sum::<u32>();
+        let bonus = run.rooms().0.iter().map(|f| raids::tokens(f.0, 1)).sum::<u32>();
+        let page = t.page(3, "/expeditions").unwrap();
+        assert_eq!(page.matches("Last expedition").count(), 1);
+        assert!(page.contains(&format!("You earned {} extra tokens for finishing. No items dropped.", bonus)));
+        assert!(!t.page(6, "/expeditions").unwrap().contains("You earned"));
+        owed += bonus;
         // However many of its members fought, the guild learns once.
         assert_eq!((t.guild().xp - first, t.guild().level), (25 * rooms + 100, 40));
         for actor in 1..=5 {
@@ -1095,6 +1100,7 @@ pub mod tests {
         assert!(run.tries.iter().all(|a| a.sides.len() == 1 && !a.recalled && a.bouts.last().unwrap().outcome()[2] == 0));
         assert_eq!(notes.iter().filter(|&&n| n == (raid_hall::FORCED, 1, 1)).count(), 3);
         assert_eq!(notes.last(), Some(&(raid_hall::FAILED, 3, 0)));
+        assert!(t.page(3, "/expeditions").unwrap().contains("failed after 3 attempts"));
         assert!(notices(&t, 3, false, true).contains("failed after 3 attempts"));
         assert!(!notices(&t, 2, false, true).contains("Expedition Failed"));
         // The one who fought waits. The officer who launched does not.
@@ -1295,6 +1301,24 @@ pub mod tests {
         assert_eq!(t.submit(2, "join", "rev=0&run=1"), Err("LEVEL_TOO_LOW"));
         assert_eq!(t.camp.game(2, t.at).raids.steps, 1);
         assert!(start(&mut t.camp, t.at).is_ok());
+        t.camp.close();
+    }
+
+    #[test]
+    fn last_result_is_only_on_an_idle_page() {
+        let mut t = Trip::new("last-result", 40);
+        let page = |t: &Trip| t.page(3, "/expeditions").unwrap();
+        assert!(!page(&t).contains("Last expedition"));
+        let id = t.launch(1);
+        t.join(3, id);
+        t.wait(id);
+        let result = page(&t);
+        assert!(result.contains("Called off") && result.contains("50,000 treasury turns") && result.contains("300 turns"));
+        t.at += raids::PAUSE;
+        let id = t.launch(1);
+        assert!(!page(&t).contains("Last expedition"));
+        t.take(Command::Abandon(id));
+        assert!(page(&t).contains("abandoned the expedition") && !page(&t).contains("Called off"));
         t.camp.close();
     }
 
