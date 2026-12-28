@@ -36,14 +36,18 @@ fn main() {
         return;
     }
     // One tick. A round that is due sends its result and its phase, an idle wheel sends nothing.
-    if let Some(mode @ ("retry" | "idle")) = mode.as_deref() {
+    if let Some(mode @ ("retry" | "idle" | "edited")) = mode.as_deref() {
         let (send, receive) = mpsc::channel();
         assert!(board.put(due_roulette(1), move |result| { let _ = send.send(result); }).is_ok());
         let Ok(Ok(done)) = receive.recv_timeout(Duration::from_secs(15)) else { panic!("the tick failed") };
         board.close();
         workers.join();
         for name in ["casino:result", "casino:phase"] {
-            assert_eq!(done.live.iter().filter(|e| e.event == name).count(), usize::from(mode == "retry"), "{name}");
+            assert_eq!(done.live.iter().filter(|e| e.event == name).count(), usize::from(mode != "idle"), "{name}");
+        }
+        if mode == "edited" {
+            let result = done.live.iter().find(|e| e.event == "casino:result").unwrap();
+            assert_eq!(result.json.matches(r#""betType":"straight""#).count(), 2, "{}", result.json);
         }
         return;
     }

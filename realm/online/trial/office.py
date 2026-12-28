@@ -696,6 +696,24 @@ def many_samples(s):
     print("100011 latency rows grouped into", len(data["series"]), "hourly buckets")
 
 
+def stored_bets(s):
+    # Seed one draws 8. Corrupt both a winning and a losing straight bet for each spelling.
+    sql(f"""INSERT INTO roulette_rounds(id,started_at) VALUES ('edited',now()-interval '61 seconds');
+            UPDATE players SET gold=100 WHERE id='{player(81)}';
+            INSERT INTO roulette_bets(id,round_id,player_id,bet_type,bet_value,amount)
+            SELECT 'edited'||kind||n,'edited','{player(81)}',kind,n,10
+            FROM (VALUES (''),('other')) t(kind) CROSS JOIN (VALUES ('7'),('8')) v(n)""")
+    tick = subprocess.run(["./bin/office_clock", str(time.time_ns() // 1_000_000), "edited"], timeout=30)
+    rows = sql("""SELECT bet_type,bet_value,payout FROM roulette_bets WHERE round_id='edited' ORDER BY bet_type,bet_value""")
+    assert rows == [[kind, n, paid] for kind in ("", "other") for n, paid in (("7", "0"), ("8", "360"))], rows
+    assert tick.returncode == 0 and sql(f"SELECT gold FROM players WHERE id='{player(81)}'") == [["820"]]
+    sql("UPDATE roulette_rounds SET resolved_at=now() WHERE id='edited'")
+    status, page, _ = s.ask("GET", WHEEL + "round", player(1))
+    assert status == 200 and [b["betType"] for b in page["bets"]] == ["straight"] * 4, page
+    for kind in ("", "other"):
+        assert s.ask("POST", WHEEL + "bet", player(1), {"betType": kind, "betValue": "8", "amount": 10})[0] == 400
+
+
 def wheel_retry(s):
     sql("""UPDATE roulette_rounds SET resolved_at=resolved_at-interval '10 seconds',started_at=started_at-interval '10 seconds'""")
     assert s.ask("GET", WHEEL + "round", player(2))[0] == 200
@@ -934,6 +952,9 @@ def main(program):
     with server(program, proxy.url, WORKERS=4) as s, server(program, WORKERS=4) as other, ThreadPoolExecutor(20) as pool:
         client(s)
         client(other)
+        if "stored" in sys.argv[2:]:
+            stored_bets(s)
+            return
         if "wheel" in sys.argv[2:]:
             forgotten_round(s, pool)
             racing_draw(s, pool)
@@ -969,6 +990,7 @@ def main(program):
         wheel_retry(s)
         large(s)
         capped(s)
+        stored_bets(s)
     crowded_wheel(program)
     still_forgotten()
 

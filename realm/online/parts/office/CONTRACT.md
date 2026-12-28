@@ -43,6 +43,9 @@ in their transaction. A rollback leaves the phase available to the retry. Delive
 still depends on the host. Exchange and betting require a town. A missing player or absent zone
 returns 400 NO_ZONE.
 
+An empty or unknown bet type in a stored row counts as `straight` for the public list, payment and result event.
+The stored type stays unchanged. A new wager still needs a known type.
+
 The phase decision in `specs/Lib.antt` uses milliseconds from the start and from actual payment.
 Betting ends at 50,000. An unpaid round at or beyond 60,000 still needs its draw. A paid round
 stays visible for 5,000 after resolution. History imported with no elapsed betting interval

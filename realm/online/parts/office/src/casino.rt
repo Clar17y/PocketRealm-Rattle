@@ -86,6 +86,14 @@ fn update_peak_gold(tx: &mut Tx<'_>, player_id: &str, gold: i32, live: &mut Vec<
     onlineprogress::emit(tx, player_id, &unlocked, live)
 }
 
+// Only the stored rows get the fallback. New bets still pass the ordinary field checks.
+fn stored_kind(kind: &str) -> &str {
+    match kind {
+        "split" | "red" | "black" | "odd" | "even" | "dozen" | "column" | "corner" => kind,
+        _ => "straight",
+    }
+}
+
 fn public_bets(tx: &mut Tx<'_>, round_id: &str) -> Work<Vec<Json>> {
     let rows = tx.ask(
         "SELECT p.username, b.bet_type, b.bet_value, b.amount \
@@ -96,7 +104,7 @@ fn public_bets(tx: &mut Tx<'_>, round_id: &str) -> Work<Vec<Json>> {
     let mut out = Vec::with_capacity(rows.len());
     for row in &rows {
         let username = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
-        let bet_type = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let bet_type = stored_kind(row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?);
         let bet_value = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
         let amount = row.get_i32(3).map_err(|_| Fault::BadRow)?.unwrap_or(0);
         out.push(object! {
@@ -270,7 +278,7 @@ fn settle_round(tx: &mut Tx<'_>, round: &RouletteRound, live: &mut Vec<Live>) ->
         let bet_id = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
         let pid = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
         let username = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
-        let bet_type = row.get_text(3).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let bet_type = stored_kind(row.get_text(3).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?);
         let bet_value = row.get_text(4).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
         let amount = row.get_i32(5).map_err(|_| Fault::BadRow)?.unwrap_or(0);
         let amount_u32 = u32::try_from(amount.max(0)).map_err(|_| Fault::BadRow)?;
