@@ -261,11 +261,12 @@ The original could not encode the guild's `xp` in JSON. An attacker who beats an
 the saved result. The original tried to update a missing `pvpWins` field after saving the match.
 Jobs that claim the same player key wait for each other. Private PostgreSQL rows replace Redis sessions and locks.
 A refused expedition order keeps its deadline. A page or the clock closes a due run with a missing
-room or theme as failed. Later orders see an inactive run.
+room or theme as failed. Later orders see an inactive run. If only the theme is unknown, the original
+plays on with the stored enemies while a member stands, so there the group keeps a run that we end.
 
 ### Named replay differences
 
-An [earlier run](results/observations.json) of all @@SUITES@@ suites on `@@SERIES@@` had only
+An [earlier run](results/observations.json) of all @@SUITES@@ suites on `@@SERIES@@`, divided among several labs, had only
 differences from the [exact list](differences.json). In its default order the list has @@FIELDS@@ fields at @@CHANGED@@
 steps, and that run had @@SEEN@@.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
@@ -294,10 +295,9 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 
 ### Limits outside those observations
 
-Reading the first version at `0372c6b1` alongside 2,402 unit tests of the original revealed
+Automated readers compared the first version at `0372c6b1` with 2,402 unit tests of the original and found
 [54 more differences](../original_tests/README.md). The first assessment was that
 30 of them are better in the original. A player can meet 15 of the 54 in normal play.
-Those counts describe the first version.
 The [33 repairs](../original_tests/README.md#repaired-since-the-first-version) cover 32 entries and
 include continuing a manual room fight after round 1,000 while both sides live. The original tests have
 not been run against this server. The repair list names the server trials that cover each change.

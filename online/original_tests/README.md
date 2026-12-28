@@ -43,7 +43,7 @@ Two of 90 would be about 45 of the 2,024 tests with the answer "same", but such 
 
 ## The new differences
 
-The 89 tests come down to 54 differences. The list below describes the first version. Each entry gives our preference at the time, its number and the original tests.
+The 89 tests come down to 54 differences. Each entry gives our preference at the time, its number and the original tests.
 
 ### In normal play
 
@@ -174,7 +174,7 @@ No request writes such rows. They can come from an import or from a host's own S
 
 The 33 repairs below cover 32 entries above. Entry 29 combines two separate decisions.
 For entry 28 the repair is an earlier warning to the host. A negative price still gives a different reply.
-The last column names the [trial](../../realm/online/trial) and the case that detects the old behaviour.
+The last column names the [trial](../../realm/online/trial) and the case that checks the new behaviour.
 
 | Entry | Area and number | Change | Check |
 | --- | --- | --- | --- |

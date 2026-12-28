@@ -23,6 +23,8 @@ class Hosting(unittest.TestCase):
         cases = {
             "boss 40": "Boss round, 40 fighters",
             "boss 64": "Boss round, 64 fighters",
+            "boss 40 renewed": "Boss round, 40 fighters who all sign up again",
+            "boss 64 renewed": "Boss round, 64 fighters who all sign up again",
             "expedition 64": "Expedition, 64 members clearing room one",
             "merge 1": "Season merge, one character",
             "merge 2": "Season merge, two characters",

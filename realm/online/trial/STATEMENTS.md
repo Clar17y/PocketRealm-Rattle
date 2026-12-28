@@ -1,6 +1,6 @@
 # SQL per request
 
-The two tables below were measured on the server of `a04b8f78`.
+The two tables below count the statements of single requests.
 The [release trials](../../../scripts/verify-server.sh) run [statements.py](statements.py)
 in a fresh PostgreSQL 16 database. A release needs exactly the counts of this page, because the
 [hosting guide](../HOSTING.md) builds on them. Whoever changes the statements of a request
@@ -52,6 +52,7 @@ to find the viewer's place and reads the viewer's crown counts separately.
 The [hosting trial](../../../online/server/near.py) runs in another fresh database during
 `bash scripts/verify-server.sh trials`. It uses the same meter, warms one worker and disables
 Nagle's algorithm on both sides of the measuring proxy. It repeats boss 40 as a cross-check.
+In the renewed rounds every fighter survives and automatically pays for a place in the next round.
 The 64-member expedition clears the first room in one forced round, including its rewards.
 These are samples of particular fights. The counts depend on the outcome.
 
@@ -66,4 +67,6 @@ Larger inventories or a missing ranking board can change the cost.
 | merge 2 | 64 | 55 | 15 |
 | merge 3 | 85 | 74 | 19 |
 | boss 64 | 470 | 464 | 907 |
+| boss 40 renewed | 424 | 418 | 595 |
+| boss 64 renewed | 664 | 658 | 1099 |
 | expedition 64 | 1428 | 1425 | 1932 |

@@ -96,9 +96,7 @@ impl Tx<'_> {
         let result = match step(self) {
             Ok(value) => Some(value),
             Err(Fault::Db(error)) if local_refusal(&error) => {
-                if crate::log::enabled(crate::log::ERROR) {
-                    let _ = writeln!(io::stderr(), "optional step refused {} {}", state(&error), self.base.last());
-                }
+                self.refused("optional step", &error);
                 self.ask("ROLLBACK TO SAVEPOINT optional_step", &[])?;
                 self.ends.delivery.truncate(delivery);
                 if !undone { self.ends.tell_undone(); }
@@ -108,6 +106,13 @@ impl Tx<'_> {
         };
         self.ask("RELEASE SAVEPOINT optional_step", &[])?;
         Ok(result)
+    }
+
+    /// Logs a refusal that the answer hides. The line has the state and the fixed SQL, never a value.
+    pub fn refused(&self, what: &str, error: &Trouble) {
+        if crate::log::enabled(crate::log::ERROR) {
+            let _ = writeln!(io::stderr(), "{what} refused {} {}", state(error), self.base.last());
+        }
     }
 
     pub fn after_commit(&mut self, enqueue: impl FnOnce() + Send + 'static) -> Work<()> {

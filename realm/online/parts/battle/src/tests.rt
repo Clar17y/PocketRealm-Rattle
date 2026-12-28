@@ -3,28 +3,6 @@
 use super::*;
 
 #[test]
-fn journey_journal() {
-    let seed = wilds::next(0x79a34c3f);
-    let prefix = prefixes::roll(wilds::draw(seed));
-    let mut worn = [0u32; 12];
-    *worn.get_mut(1).unwrap() = 136;
-    let stats = onlinegrowth::normalize(&object! {}).unwrap();
-    let mouse = roster::mob(1).unwrap();
-    let battle = tactics::hunt_detail(&stats, 84, 91, 53, 1, 0, &worn, styles::PLAIN, mouse, prefix,
-        0, 0, seed, &[rotations::plain(0)], &talents::EMPTY, &[0; 14], tactics::alone(), true).unwrap();
-    assert_eq!(prefix, 6);
-    assert_eq!((battle.hp_cap, battle.fight.hp, battle.fight.maximum), (104, 68, 9));
-    let log = journal::render(&battle, "FirstTraveller", "Ferocious Field Mouse", &[]).unwrap();
-    assert_eq!(log.len(), 24);
-    let first = log.first().unwrap();
-    assert_eq!(text(first, "message").unwrap(), "Ferocious Field Mouse uses Normal Attack but misses FirstTraveller!");
-    assert!(matches!(first.get("hitRollValue"), Some(Json::Number(n)) if *n == 0.9210519730113447));
-    assert!(matches!(first.get("manaAfter"), Some(Json::Null)));
-    assert!(log.get(2).unwrap().get("actionName").is_none());
-    assert_eq!(text(log.last().unwrap(), "message").unwrap(), "Ferocious Field Mouse falls defeated!");
-}
-
-#[test]
 fn an_interrupted_action_is_paid() {
     let stats = onlinegrowth::normalize(&object! {}).unwrap();
     let fought = |hp, seed, action| tactics::hunt_detail(&stats, hp, 100, 50, 1, 0, &[0; 12], styles::PLAIN, roster::mob(1).unwrap(), 0,

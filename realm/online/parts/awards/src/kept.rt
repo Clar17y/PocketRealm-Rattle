@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 /// Two realms have 114 boards. Beyond this bound each new page takes the place of the oldest one.
 const PAGES: usize = 256;
 
-struct Kept { board: Board, began: Instant, page: Arc<Json> }
+struct Kept { board: Board, week: u64, began: Instant, page: Arc<Json> }
 
 struct Shelf { stay: Duration, round: u64, pages: Vec<Kept> }
 
@@ -29,17 +29,24 @@ pub fn forget() { shelf().forget(); }
 pub(super) fn find(board: &Board) -> Option<Arc<Json>> { shelf().find(board, Instant::now()) }
 
 /// Look again after a refusal. A season step or payout may have removed the page during the read.
-pub(super) fn last(board: &Board) -> Option<Arc<Json>> { shelf().last(board).map(|kept| kept.page.clone()) }
+/// Scores of an earlier week never stand for those of the current one.
+pub(super) fn last(board: &Board, week: u64) -> Option<Arc<Json>> {
+    shelf().last(board).filter(|kept| kept.serves(week)).map(|kept| kept.page.clone())
+}
 
 /// The kept page or a new one. The answer of `make` tells whether it may stay.
-pub(super) fn page(board: &Board, make: impl FnOnce() -> Work<(Json, bool)>) -> Work<Arc<Json>> {
+pub(super) fn page(board: &Board, week: u64, make: impl FnOnce() -> Work<(Json, bool)>) -> Work<Arc<Json>> {
     if let Some(page) = find(board) { return Ok(page); }
     // The age counts from before the first statement.
     let (round, began) = (shelf().round, Instant::now());
     let (page, stays) = make()?;
     let page = Arc::new(page);
-    if stays { shelf().put(round, Kept { board: board.clone(), began, page: page.clone() }); }
+    if stays { shelf().put(round, Kept { board: board.clone(), week, began, page: page.clone() }); }
     Ok(page)
+}
+
+impl Kept {
+    fn serves(&self, week: u64) -> bool { self.week == week || !self.board.weekly() }
 }
 
 impl Shelf {
@@ -75,7 +82,17 @@ mod tests {
     }
 
     fn new(name: usize, began: Instant) -> Kept {
-        Kept { board: board(name), began, page: Arc::new(Json::from(name as f64)) }
+        Kept { board: board(name), week: 1, began, page: Arc::new(Json::from(name as f64)) }
+    }
+
+    #[test]
+    fn last_weeks_scores_do_not_stand_for_this_week() {
+        let weekly = |period: &str| Board::Category { category: "kills".into(), period: period.into(), season: None };
+        for (board, stays) in [(weekly("alltime"), true), (Board::Crowns, true), (weekly("weekly"), false), (Board::Summary, false)] {
+            let kept = Kept { board, ..new(1, Instant::now()) };
+            assert!(kept.serves(1));
+            assert_eq!(kept.serves(2), stays);
+        }
     }
 
     #[test]

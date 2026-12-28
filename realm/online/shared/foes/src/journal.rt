@@ -2,7 +2,6 @@
 
 //! Serialize the kernel's ordered snapshots. Never replay a strike or consume randomness here.
 use super::*;
-use onlinefighters as fighters;
 use tactics::{Battle, Event, Kind, Step};
 
 fn actor(enemy: bool) -> &'static str { if enemy { "combatantB" } else { "combatantA" } }
@@ -174,7 +173,7 @@ fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottles: &[Bottle]) -> Wo
     Ok(row)
 }
 
-pub(super) fn render(battle: &Battle, player: &str, mob: &str, bottles: &[Bottle]) -> Work<Vec<Json>> {
+pub fn render(battle: &Battle, player: &str, mob: &str, bottles: &[Bottle]) -> Work<Vec<Json>> {
     let mut log = Vec::with_capacity(battle.events.len());
     for e in &battle.events {
         let index = e.round.checked_sub(1).ok_or(Fault::BadRow)? as usize;

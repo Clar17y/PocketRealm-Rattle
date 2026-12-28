@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from check import (Proxy, Session, example, held, ids, port, put, receipts, recording, run_tests, server, soon,
                    sql, standstill, token, turns, until, waits, warm_visit)
 import rows
@@ -841,21 +841,30 @@ def tick(kind):
 
 
 def refused_renewal(program):
-    path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
-    sql("""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2099-01-01';
-           UPDATE boss_participants SET current_hp=500,auto_sign_up=true""")
-    with server(program) as s:
-        a, b, _, _ = login(s)
-        for who in (a, b):
-            put(who, 1000)
-            assert s.ask("GET", path, who)[0] == 200
-        with refuse_insert("boss_participants", f"NEW.round_number=2 AND NEW.player_id='{a}'"):
-            sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01'")
-            status, answer, _ = s.ask("GET", path, a)
-            assert status == 200 and answer["encounter"]["roundNumber"] == 1, (status, answer)
-        assert sql("SELECT player_id FROM boss_participants WHERE round_number=2") == [[b]]
-        assert turns(a) == 1000 and 800 <= turns(b) <= 805
-        assert sql("SELECT count(*) FROM player_boss_rotations WHERE rounds_revealed=1") == [["2"]]
+    # The database refuses the renewal of one or the other, or one bank has a value that no bank can have. The other
+    # fighter pays once and stays, also after paying in the shared savepoint that was undone.
+    for broken, out in ((False, 0), (False, 1), (True, 0)):
+        path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
+        sql("""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2099-01-01';
+               UPDATE boss_participants SET current_hp=500,auto_sign_up=true""")
+        with tempfile.TemporaryFile("w+") as log, server(program, log=log) as s:
+            pair = login(s)[:2]
+            a, b = pair[out], pair[1 - out]
+            for who in pair:
+                put(who, 1000)
+                assert s.ask("GET", path, who)[0] == 200
+            refusal = nullcontext() if broken else refuse_insert("boss_participants", f"NEW.round_number=2 AND NEW.player_id='{a}'")
+            with refusal:
+                if broken:
+                    sql(f"UPDATE turn_banks SET regen_progress=100 WHERE player_id='{a}'")
+                sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01'")
+                status, answer, _ = s.ask("GET", path, b)
+                assert status == 200 and answer["encounter"]["roundNumber"] == 1, (status, answer)
+            assert sql("SELECT player_id FROM boss_participants WHERE round_number=2") == [[b]]
+            assert turns(a) == 1000 and 800 <= turns(b) <= 805
+            assert sql("SELECT count(*) FROM player_boss_rotations WHERE rounds_revealed=1") == [["2"]]
+            log.seek(0)
+            assert log.read().count("optional step refused P0001 ") == (0 if broken else 2)
 
 
 def clocks(program):
