@@ -92,9 +92,10 @@ fn embedded(text: &str) -> Option<String> {
 
 fn card_id(content: &str) -> Option<String> {
     let upper = content.to_ascii_uppercase();
-    if let Some((_, hint)) = upper.split_once("SUPPORT TICKET") {
-        if let Some(id) = embedded(hint) { return Some(id); }
-    }
+    headline(&upper).or_else(|| embedded(upper.split_once("SUPPORT TICKET")?.1))
+}
+
+fn headline(upper: &str) -> Option<String> {
     let mut header = upper.trim_start();
     while let Some(next) = header.strip_prefix("<:").or_else(|| header.strip_prefix("<A:")) {
         let (emoji, tail) = next.split_once('>')?;
@@ -214,4 +215,16 @@ fn adjustment_reason_uses_utf16_limit() {
     assert_eq!(reason("  "), "staff adjustment");
     let value = "abc".repeat(170);
     assert_eq!(reason(&value).len(), 500);
+}
+
+#[test]
+fn headline_precedes_ticket_hint() {
+    let row = |id: &str, title: &str| object!{"id":id,"author":object!{"id":"bot"},"components":vec![object!{"content":title}]};
+    let rows = [
+        row("1", "**SUP-AAAAAAAA - First**"),
+        row("2", "<:support:123> **SUP-BBBBBBBB - Follow-up to support ticket SUP-AAAAAAAA**"),
+    ];
+    assert!(duplicates(&rows, "bot", "").is_empty());
+    assert_eq!(ticket(&rows[1]).as_deref(), Some("SUP-BBBBBBBB"));
+    assert_eq!(card_id("Support ticket here SUP-A").as_deref(), Some("SUP-A"));
 }

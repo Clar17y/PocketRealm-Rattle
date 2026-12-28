@@ -260,7 +260,7 @@ step_bot() {
     # Without an explicit list the lab runs every case applicable to a native bot (all except redis-*).
     check_programs
     # A wire difference goes to stderr even when the summary on stdout reports zero exceptions.
-    (cd "$tree" && python3 -B -m online.bot.lab --game game --bot "$bot" replay) < /dev/null 2>&1 | tee -a "$log"
+    (cd "$tree" && python3 -B -m online.server.bot_replay --game game --bot "$bot" replay) < /dev/null 2>&1 | tee -a "$log"
     check_programs
     (cd "$tree" && python3 -B -m online.bot.pair --game game --bot "$bot" --server "$box/run/standstill" \
         --server-env HOME=/nonexistent --server-env RESEND_API_KEY=re_local_fixture --server-env RANKING_SECONDS=0 \

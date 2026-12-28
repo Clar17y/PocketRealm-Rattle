@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import bot_replay
 import record
 import steps
 
@@ -99,18 +100,21 @@ class Bot(unittest.TestCase):
     def test_only_complete_clean_summaries_count(self):
         suites = {"pure-xp": {"calls": 5}, "start": {"steps": 3}, "pair-link": {"steps": 8}}
         lines = ["start 3 steps 0 exceptions", "pure-xp 5 calls 0 different", "pair-link 8 steps 0 differences"]
+        prefix = bot_replay.marker(bot_replay.expected(steps.ROOT / "online/bot")) + "\n"
         with patch.object(record, "bot_catalogue", return_value=suites):
-            self.assertEqual(record.bot_results("\n".join(lines)), suites)
+            self.assertEqual(record.bot_results(prefix + "\n".join(lines)), suites)
             for i, line in enumerate(lines):
                 for change in ([], [line, line], [line.replace(" 0 ", " 1 ")], [line.replace(line.split()[1], "9")],
                                [line.split()[0] + " 3 steps 0 differences"], [line, "unexpected"]):
                     with self.subTest(original=line, change=change), self.assertRaises(ValueError):
-                        record.bot_results("\n".join(lines[:i] + change + lines[i+1:]))
+                        record.bot_results(prefix + "\n".join(lines[:i] + change + lines[i+1:]))
 
     def test_capture_uses_the_recordings(self):
         lines = ["image sha256:" + "0"*64]
         for name in ("online", "standstill", "discordbot", "botstandstill"):
             lines.append("1"*64 + "  " + name)
+        marker = bot_replay.marker(bot_replay.expected(steps.ROOT / "online/bot"))
+        lines.append(marker)
         expected = {}
         for folder in ("online/bot", "online/bot/pairs"):
             for path in (steps.ROOT / folder / "recordings").glob("*.json.gz"):
@@ -129,6 +133,10 @@ class Bot(unittest.TestCase):
             path = Path(temp) / "bot-1.log"
             path.write_text("\n".join(lines))
             self.assertEqual(record.capture("bot", path, "now")["result"], expected)
+            for replacement in ("", marker + "0", marker + "\n" + marker):
+                path.write_text("\n".join(lines).replace(marker, replacement))
+                with self.assertRaises(ValueError):
+                    record.capture("bot", path, "now")
             path.write_text("\n".join(lines).replace("fatal 2 steps", "fatal 4 steps"))
             with self.assertRaises(ValueError):
                 record.capture("bot", path, "now")

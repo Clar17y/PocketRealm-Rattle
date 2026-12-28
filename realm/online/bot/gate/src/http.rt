@@ -43,7 +43,7 @@ fn callback_budget(age: Duration) -> Duration { Duration::from_secs(3).saturatin
 impl Game {
     pub fn new(trust: &Trust, url: &str, key: &str) -> Option<Self> {
         let mut hosts = Vec::new();
-        for _ in 0..8 {
+        for _ in 0..crate::WORKERS {
             hosts.push(Mutex::new(host(trust, url)?));
         }
         let path = onlinehttps::endpoint(url)?.3;
@@ -124,10 +124,46 @@ fn delay(answer: &Answer) -> Option<Duration> {
     Some(Duration::from_millis(ms))
 }
 
+// Health and gateway rediscovery can overlap the eight workers.
+const DISCORD_HOSTS: usize = crate::WORKERS + 2;
+
+fn authorized(path: &str) -> bool {
+    !path.starts_with("/interactions/") && !path.starts_with("/webhooks/")
+}
+
+fn global(answer: &Answer) -> bool {
+    answer.headers.iter().any(|(name, value)| name == "x-ratelimit-global" && value.eq_ignore_ascii_case("true"))
+        || get(&body(answer), "global") == &Json::Flag(true)
+}
+
+fn exchange(routes: &Routes, key: String, end: Instant, authorized: bool,
+    mut send: impl FnMut(Duration) -> Result<Answer, Refusal>) -> Reply {
+    let mut turn = routes.take(key, end)?;
+    for tries in 0..=3 {
+        if authorized { routes.wait_global(end)?; }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() { return Err(limited()); }
+        let answer = send(left)?;
+        if gatepure::again(answer.status, tries) { continue; }
+        if answer.status != 429 { return response(&answer); }
+        let wait = delay(&answer).unwrap_or(Duration::from_secs(1));
+        let now = Instant::now();
+        if authorized && global(&answer) {
+            routes.pause_global(now.checked_add(wait).ok_or_else(limited)?)?;
+        }
+        if tries == 3 || wait >= end.saturating_duration_since(now) {
+            turn.until = now.checked_add(wait);
+            return Err(limited());
+        }
+        std::thread::sleep(wait);
+    }
+    Err(limited())
+}
+
 impl Discord {
     pub fn new(trust: &Trust, token: &str, app: &str, guild: &str) -> Option<Self> {
         let mut hosts = Vec::new();
-        for _ in 0..8 {
+        for _ in 0..DISCORD_HOSTS {
             hosts.push(Mutex::new(host(trust, "https://discord.com")?));
         }
         Some(Self { routes: Routes::default(), hosts,
@@ -141,9 +177,7 @@ impl Discord {
     fn request(&self, method: &'static str, path: &str, data: Option<Json>, reason: &str, limit: Duration, key: String) -> Reply {
         if path.split('/').any(|part| matches!(part, "." | "..")) { return Err(absent()); }
         let end = Instant::now().checked_add(limit).ok_or_else(absent)?;
-        let mut turn = self.routes.take(key, end)?;
-        let mut host = self.hosts.iter().find_map(|h| h.try_lock().ok()).ok_or_else(limited)?;
-        let authorized = !path.starts_with("/interactions/") && !path.starts_with("/webhooks/");
+        let authorized = authorized(path);
         let path = format!("/api/v10{path}");
         let mut headers = vec![("User-Agent", "DiscordBot (https://pocketrealm.com, 1.0)")];
         if authorized { headers.push(("Authorization", self.authorization.as_str())); }
@@ -152,21 +186,10 @@ impl Discord {
         if data.is_some() { headers.push(("Content-Type", "application/json")); }
         let payload = data.as_ref().map(bytes).unwrap_or_default();
         let ask = Ask { method, path: &path, headers: &headers, body: &payload };
-        for tries in 0..=3 {
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() { return Err(limited()); }
-            let answer = host.send(&ask, left).ok_or_else(absent)?;
-            if gatepure::again(answer.status, tries) { continue; }
-            if answer.status != 429 { return response(&answer); }
-            let wait = delay(&answer).unwrap_or(Duration::from_secs(1));
-            let now = Instant::now();
-            if tries == 3 || wait >= end.saturating_duration_since(now) {
-                turn.until = now.checked_add(wait);
-                return Err(limited());
-            }
-            std::thread::sleep(wait);
-        }
-        Err(limited())
+        exchange(&self.routes, key, end, authorized, |left| {
+            self.hosts.iter().find_map(|h| h.try_lock().ok()).ok_or_else(limited)?
+                .send(&ask, left).ok_or_else(absent)
+        })
     }
 
     pub fn gateway(&self) -> Reply { self.call("GET", "/gateway/bot", None, "") }
@@ -343,4 +366,48 @@ fn ids_are_single_segments() {
     for bad in ["", ".", "..", "1/2", "3?x", "4#part", "5%20", "6\n", "12@here"] {
         assert!(discord_id(bad).is_err());
     }
+}
+
+#[test]
+fn scheduler_and_workers_fit() {
+    assert!(DISCORD_HOSTS >= crate::WORKERS + 2);
+}
+
+#[test]
+fn global_responses() {
+    let mut answer = Answer { status: 429, headers: vec![], body: br#"{"global":false}"#.to_vec() };
+    assert!(!global(&answer));
+    answer.headers.push(("x-ratelimit-global".into(), "true".into()));
+    assert!(global(&answer));
+    answer.headers.clear();
+    answer.body = br#"{"global":true}"#.to_vec();
+    assert!(global(&answer));
+    assert!(authorized("/channels/1/messages"));
+    assert!(!authorized("/interactions/1/t/callback") && !authorized("/webhooks/1/t"));
+}
+
+#[test]
+fn global_limits_across_calls() {
+    let routes = Routes::default();
+    let end = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
+    let send = |_: Duration| Ok(Answer { status: 204, headers: vec![], body: vec![] });
+    let pause = |_: Duration| Ok(Answer {
+        status: 429, headers: vec![], body: br#"{"global":true,"retry_after":60}"#.to_vec(),
+    });
+    // A token webhook can rate limit its own route without pausing the bot.
+    assert!(exchange(&routes, "token".into(), end, false, pause).is_err());
+    assert!(exchange(&routes, "channel".into(), end, true, send).is_ok());
+    let mut attempts = 0;
+    let call = exchange(&routes, "guild".into(), end, true, |_| {
+        attempts += 1;
+        // A different route reports the global limit while this call is in progress.
+        let other = exchange(&routes, "channel".into(), end, true, pause);
+        assert_eq!(other.err().unwrap().status, Some(429));
+        Ok(Answer { status: 503, headers: vec![], body: vec![] })
+    });
+    assert_eq!(call.err().unwrap().status, Some(429));
+    assert_eq!(attempts, 1);
+    assert_eq!(exchange(&routes, "user".into(), end, true, send).err().unwrap().status, Some(429));
+    assert!(exchange(&routes, "callback".into(), end, false, send).is_ok());
+    assert!(exchange(&routes, "other-token".into(), end, false, send).is_ok());
 }

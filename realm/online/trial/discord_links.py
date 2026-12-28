@@ -1,23 +1,16 @@
 """Discord account and duel transactions against the disposable server."""
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hmac
 import re
 import time
 
-from check import player, run_tests, server, sql, token
+from check import contend, player, run_tests, server, sql, token
 from outside import BOT_KEY as KEY, DISCORD as ROOT, bot_request as bot
 from rounds import refuse_insert
 
 SECRET = "test-only-dedicated-" + "b" * 32
 GUILD, USER, OTHER = ("1" * 17, "2" * 18, "3" * 20)
-
-
-def pair(first, second):
-    with ThreadPoolExecutor(2) as pool:
-        a = pool.submit(first)
-        b = pool.submit(second)
-        return a.result(), b.result()
+CODE_LOCK = f"SELECT 1 FROM discord_link_codes WHERE discord_guild_id='{GUILD}' AND used_at IS NULL FOR UPDATE"
 
 
 def issue(app, user, secret=SECRET):
@@ -61,7 +54,7 @@ def prepared(program, dedicated=True, **settings):
 def links(program):
     with prepared(program, False) as app:
         code = issue(app, USER, KEY)
-        responses = pair(lambda: claim(app, 1, code), lambda: claim(app, 2, code))
+        responses = contend(CODE_LOCK, lambda: claim(app, 1, code), lambda: claim(app, 2, code))
         assert sorted(status for status, _ in responses) == [201, 400]
         winner = 1 if responses[0][0] == 201 else 2
         link = responses[winner - 1][1]["link"]
@@ -92,14 +85,17 @@ def code_lifetime(program):
 def conflicts(program):
     with prepared(program) as app:
         one, two = issue(app, USER), issue(app, USER)
-        results = pair(lambda: claim(app, 1, one), lambda: claim(app, 2, two))
+        results = contend(CODE_LOCK, lambda: claim(app, 1, one), lambda: claim(app, 2, two))
         assert sorted(status for status, _ in results) == [201, 409]
         a = 1 if results[0][0] == 201 else 2
         assert results[2 - a][1]["error"]["code"] == "DISCORD_USER_ALREADY_LINKED"
         unlink(app, a)
         pending = two if a == 1 else one
         third = issue(app, OTHER)
-        results = pair(lambda: claim(app, 1, pending), lambda: claim(app, 1, third))
+        # One board serializes requests by player. A second process competes for the same player row.
+        with server(program, DISCORD_INTERNAL_API_KEY=KEY, DISCORD_LINK_CODE_SECRET=SECRET) as other:
+            other.tokens.update(app.tokens)
+            results = contend(CODE_LOCK, lambda: claim(app, 1, pending), lambda: claim(other, 1, third))
         assert sorted(status for status, _ in results) == [201, 409]
         assert sql(f"""SELECT count(*) FROM discord_link_codes WHERE discord_guild_id='{GUILD}' AND used_at IS NULL""") == [["1"]]
 
@@ -126,8 +122,9 @@ def duels(program):
             assert claim(app, n, issue(app, user))[0] == 201
         duel = challenge(app)
         path = f"duels/{duel}/"
-        results = pair(lambda: bot(app, path + "message", {"messageId": USER}),
-                       lambda: bot(app, path + "message", {"messageId": OTHER}))
+        lock = f"SELECT 1 FROM discord_duels WHERE id='{duel}' FOR UPDATE"
+        results = contend(lock, lambda: bot(app, path + "message", {"messageId": USER}),
+                          lambda: bot(app, path + "message", {"messageId": OTHER}))
         assert sorted(status for status, _ in results) == [200, 409]
         unlink(app, 2)
         sql(f"UPDATE players SET current_hp=1,current_mana=0,current_stamina=0 WHERE id='{player(2)}'")
@@ -145,7 +142,7 @@ def duels(program):
             assert sql(f"SELECT status,accepted_at IS NULL FROM discord_duels WHERE id='{duel}'") == [["pending", "t"]]
         finally:
             sql("DROP TRIGGER refuse_duel ON discord_duels; DROP FUNCTION refuse_duel();")
-        results = pair(resolve, resolve)
+        results = contend(lock, resolve, resolve)
         assert sorted(status for status, _ in results) == [200, 409], "duel resolved twice"
         assert sql(f"""SELECT status,completed_at=accepted_at,expires_at-created_at=INTERVAL '2 minutes'
                        FROM discord_duels WHERE id='{duel}'""") == [["completed", "t", "t"]]

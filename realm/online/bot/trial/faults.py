@@ -40,6 +40,11 @@ def detected(case, log):
                 and any(g.startswith("returns") and g.endswith("-clause-" + clause) for g in goals))
     if "test" in case:
         return re.search(r"^FAILED\s+[\w:]*::" + re.escape(case["test"]) + r": panicked", log, re.M)
+    if "unexpected" in case:
+        # An unauthorized request stops the lab before it can compare the remaining steps.
+        lines = log.splitlines()
+        return (case["step"] + " [" in lines
+                and "Error: Unexpected game request " + case["unexpected"] in lines)
     return re.search(r"^" + re.escape(case["suite"]) + r" step \d+ .*differs at ", log, re.M)
 
 

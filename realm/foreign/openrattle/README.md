@@ -49,6 +49,7 @@ and references to those packages in the source. The [report](../../../online/ser
 | [`parts/discord/src/tickets.rt`](../../online/parts/discord/src/tickets.rt) | `crypto` | Random public ticket IDs |
 | [`push/src/browser.rt`](../../online/push/src/browser.rt) | `crypto` | Browser message encryption and signing |
 | [`shared/champion/src/lib.rt`](../../online/shared/champion/src/lib.rt) | `crypto` | Payment signature comparison |
+| [`bot/gate/src/gateway.rt`](../../online/bot/gate/src/gateway.rt) | `tls` | Validate the gateway host name during discovery |
 | [`bot/gate/src/socket.rt`](../../online/bot/gate/src/socket.rt) | `crypto`, `tls` | Secure gateway connection and random frame masks |
 | [`parts/entry/src/links.rt`](../../online/parts/entry/src/links.rt) | `crypto` | Random verification and password reset links and letter keys |
 | [`parts/entry/src/lib.rt`](../../online/parts/entry/src/lib.rt) | `crypto` | Random password salts |

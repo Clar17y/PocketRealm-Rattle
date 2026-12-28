@@ -104,8 +104,14 @@ The [named differences](#named-replay-differences) below apply to server replay 
 The `bot` step requires @@BOT_SUITES@@ suites. First `botstandstill` answers recorded calls and handles gateway events
 with a simulated game server. Then it talks to `standstill` and PostgreSQL. The paired comparison includes
 Discord traffic, game requests and replies, website actions, changed rows and outside deliveries.
-It exercises competing button presses, lost replies and restarts. Neither run allows a difference or an unexpected
-exception. A pure call expected to throw must report an error.
+It exercises competing button presses, lost replies and restarts. A pure call expected to throw must report an error.
+
+For [malformed replies](../../realm/online/bot/CONTRACT.md#malformed-game-replies), the lab checks
+[named error messages](bot-differences.json) in place of unusable link codes or an unanswered request.
+In `support-status` step 7, repeating the current status keeps the public card intact.
+The game update, thread notice and private confirmation still have to match.
+The check applies just those edits to a temporary copy of the expected traffic and records its digest.
+All other actions, including the duel replies, must match. Both runs reject unexpected exceptions.
 
 The bot keeps claims in memory. A restart loses them, and the `redis-*` failure cases apply only to the original.
 In `fatal` a permanent refusal ends the native bot. The comparison stops at that recorded event even though
@@ -113,7 +119,7 @@ the original continued polling. The gateway proofs cover selected reconnect deci
 Message order, timing and recovery depend on the runtime comparisons.
 
 The build produced `discordbot` with @@DISCORDBOT@@ bytes and `botstandstill` with @@BOTSTANDSTILL@@ bytes.
-The bot matched @@BOT_STEPS@@ standalone steps, @@BOT_CALLS@@ pure calls and @@PAIR_STEPS@@ paired steps.
+The bot met the expectations for @@BOT_STEPS@@ standalone steps, @@BOT_CALLS@@ pure calls and @@PAIR_STEPS@@ paired steps.
 
 ### Trials and faults
 

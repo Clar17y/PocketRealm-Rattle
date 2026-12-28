@@ -132,6 +132,7 @@ An intermediate wipe, failed recruitment and abandonment send no Discord notice.
   world chat can reach the client before earlier zone messages. This changes delivery order and the
   comparison's mapping of chat IDs in messages and activity rows. The server queues contributor achievements
   and any zone messages for them before the defeat announcements. Guild achievements can follow those announcements.
+  Players who have left the zone receive the world announcement but no Boss Hunter or defeat lines from the zone.
 * Both servers resolve boss rounds in database order. Row order can change who gets each draw or drop.
   The highest positive damage total wins kill credit. Row order breaks ties.
 * The expedition log uses action names such as `Fire Bolt`. The original looks up player action names in

@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sys
 
+import bot_replay
 import controls
 from steps import (ARCHIVES, COMPARE, CUTS, HERE, PROGRAMS, REALM, RECOVERY, RESULTS, ROOT, STEPS, WITH_POSTGRES,
                    bot_catalogue, catalogue, digest, expected, inputs, named, read, sources, stated, statement_counts,
@@ -75,9 +76,9 @@ def replay(lines, groups, suites):
 
 
 def bot_results(text):
-    """The lab prints one summary per suite. No exceptions or differences are allowed."""
+    """Require the reviewed expectations and one exact summary per suite."""
     suites = bot_catalogue()
-    wanted = []
+    wanted = [bot_replay.marker(bot_replay.expected(ROOT / "online/bot"))]
     for name, counts in suites.items():
         if "calls" in counts:
             wanted.append(f"{name} {counts['calls']} calls 0 different")

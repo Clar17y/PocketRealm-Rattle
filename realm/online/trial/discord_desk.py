@@ -1,5 +1,4 @@
 """Discord community, ticket and notification trials on the disposable database."""
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import tempfile
@@ -8,7 +7,7 @@ import time
 import outside
 import rounds
 import rows
-from check import Proxy, recording, run_tests, server, soon, sql, standstill
+from check import Proxy, contend, recording, run_tests, server, soon, sql, standstill
 
 ON = dict(DISCORD_INTERNAL_API_KEY=outside.BOT_KEY)
 GUILD, USER, OTHER = ("12345678901234567" + str(i) for i in range(3))
@@ -17,6 +16,9 @@ EVENTS = "discord_notification_events"
 PREFS = "discord_notification_preferences"
 PROFILES = "discord_community_profiles"
 TICKETS = "support/tickets/"
+# The first grant has no profile row yet. Hold the same keys as xp.rt.
+MESSAGE_LOCK = f"SELECT pg_advisory_xact_lock(71003,hashtext('{GUILD}:{USER}'))"
+PROFILE_LOCK = f"SELECT pg_advisory_xact_lock(71004,hashtext('{GUILD}:{USER}'))"
 
 
 def bot(s, path, body=None, expected=200):
@@ -76,8 +78,7 @@ def adjustments(program):
                        targetDiscordUserId=USER, amount=amount, reason="  prize  "), status)
         assert adjust(-1)["adjustment"]["profileId"] is None
         assert adjust(400)["adjustment"]["newLevel"] == 3
-        with ThreadPoolExecutor(2) as pool:
-            replies = list(pool.map(adjust, [-300, -300]))
+        replies = contend(PROFILE_LOCK, lambda: adjust(-300), lambda: adjust(-300))
         assert sorted(r["adjustment"]["newXp"] for r in replies) == [0, 100]
         audit = "discord_bot_audit_events"
         assert sql(f"""SELECT metadata->>'appliedAmount' FROM {audit}
@@ -92,13 +93,16 @@ def adjustments(program):
 def race(program):
     rows.load(rows.tables())
     message = dict(**MEMBER, channelId=OTHER, messageId=USER, messageFingerprint="a" * 64)
-    with server(program, WORKERS=4, **ON) as s, ThreadPoolExecutor(2) as pool:
+    with server(program, WORKERS=4, **ON) as s:
         def send(data):
             return bot(s, "xp/messages", data)["result"]["reason"]
-        assert sorted(pool.map(send, [message, message])) == ["already_processed", "granted"]
+        answers = contend(MESSAGE_LOCK, lambda: send(message), lambda: send(message))
+        assert sorted(answers) == ["already_processed", "granted"]
         sql(f"UPDATE {PROFILES} SET daily_xp=499")
-        last = [{**message, "messageId": key, "messageFingerprint": char * 64} for key, char in [(OTHER, "b"), (GUILD, "c")]]
-        assert sorted(pool.map(send, last)) == ["daily_cap", "granted"]
+        def last(key, char):
+            return send({**message, "messageId": key, "messageFingerprint": char * 64})
+        answers = contend(PROFILE_LOCK, lambda: last(OTHER, "b"), lambda: last(GUILD, "c"))
+        assert sorted(answers) == ["daily_cap", "granted"]
         assert sql(f"SELECT daily_xp,(SELECT count(*) FROM discord_xp_events) FROM {PROFILES}") == [["500", "2"]]
 
 
@@ -119,8 +123,8 @@ def tickets(program):
         def claim(message):
             return outside.bot_request(s, path + "triage-message",
                                        dict(guildId=GUILD, triageChannelId=OTHER, triageMessageId=message))[0]
-        with ThreadPoolExecutor(2) as pool:
-            assert sorted(pool.map(claim, [USER, OTHER])) == [200, 409]
+        lock = f"SELECT 1 FROM support_tickets WHERE public_id='{public}' FOR UPDATE"
+        assert sorted(contend(lock, lambda: claim(USER), lambda: claim(OTHER))) == [200, 409]
         context = bot(s, path + "action-context")["ticket"]
         assert context["reporterDiscordUserId"] == USER and context["threadId"] is None
         assert claim(context["triageMessageId"]) == 200
@@ -286,12 +290,13 @@ def episodes(program):
 
 def concurrent_receipts(program):
     rows.load(rows.tables())
-    with server(program, **ON) as s, ThreadPoolExecutor(2) as pool:
+    with server(program, **ON) as s:
         sent, failed = [r[0] for r in sql(f"""INSERT INTO {EVENTS}(id,discord_guild_id,type,payload,attempts)
             SELECT gen_random_uuid()::text,'{GUILD}','boss_appeared','{{}}',4 FROM generate_series(1,2) RETURNING id""")]
-        def attempt(_):
+        def attempt():
             return bot(s, "notifications/ack", dict(deliveredIds=[sent], failedIds=[failed]))["result"]
-        results = sorted(pool.map(attempt, range(2)), key=lambda r: r["delivered"])
+        lock = f"SELECT 1 FROM {EVENTS} WHERE id IN ('{sent}','{failed}') FOR UPDATE"
+        results = sorted(contend(lock, attempt, attempt), key=lambda r: r["delivered"])
         assert results == [dict(delivered=0, failed=0), dict(delivered=1, failed=1)]
         assert sql(f"SELECT attempts FROM {EVENTS} WHERE failed_at IS NOT NULL") == [["5"]]
 

@@ -339,6 +339,23 @@ def held(rows_of):
         holder.close()
 
 
+def contend(lock, first, second):
+    """Hold the resource until both requests are waiting, directly or behind each other."""
+    with ThreadPoolExecutor(2) as pool:
+        with closing(Session()) as holder:
+            holder.ask(f"BEGIN; {lock};")
+            pid, = holder.ask("SELECT pg_backend_pid();")
+            jobs = pool.submit(first), pool.submit(second)
+            soon(f"""WITH RECURSIVE blocked(pid) AS (
+                        SELECT {int(pid)} UNION
+                        SELECT a.pid FROM pg_stat_activity a JOIN blocked b ON b.pid = ANY(pg_blocking_pids(a.pid))
+                        WHERE a.datname=current_database() AND a.wait_event_type='Lock'
+                     ) SELECT count(*)-1 FROM blocked""", [["2"]], seconds=5)
+            assert not any(job.done() for job in jobs)
+            holder.ask("ROLLBACK;")
+        return tuple(job.result() for job in jobs)
+
+
 # The original's rule, written again from its TypeScript.
 def snapshot(stored, progress, elapsed_ms, rate, cap):
     if stored >= cap:
@@ -368,7 +385,7 @@ def health(program):
         assert s.spend("nobody", 1)[1]["error"]["code"] == "NOT_FOUND"
         for bad in ({}, {"amount": 1.5}, {"amount": "1"}, {"amount": -1}, []):
             assert s.ask("POST", "/api/v1/turns/spend", player(1), bad)[1]["error"]["code"] == "VALIDATION_ERROR"
-        # The report says that this server does not have these addresses.
+        # Without the payment and Discord settings the server hides these routes.
         for route in json.loads((RECORDINGS / "routes.json").read_text())["excluded"]:
             method, path = route.split(" ")
             assert s.ask(method, path, player(1))[:2] == (404, page.replace("GET /nothing", route)), route

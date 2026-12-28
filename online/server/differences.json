@@ -9091,8 +9091,8 @@
   {
     "suite": "push-boss",
     "step": "defeat",
-    "reason": "The zone check delays Boss Hunter chat. The defeat message and private notices can arrive first, changing the matching of chat IDs.",
-    "reference": "parts/rounds/CONTRACT.md, On a boss kill private achievements and world chat can reach the client before earlier zone messages. This changes delivery order and the comparison's mapping of chat IDs in messages and activity rows.",
+    "reason": "Player d has left the zone and receives only the world announcement. Four zone lines are missing. For current listeners the zone check changes delivery order and the matching of chat IDs.",
+    "reference": "parts/rounds/CONTRACT.md, Players who have left the zone receive the world announcement but no Boss Hunter or defeat lines from the zone.",
     "fields": [
       {
         "path": "/messages/a/1/1/channelType",
@@ -10024,8 +10024,8 @@
   {
     "suite": "push-expired",
     "step": "defeat",
-    "reason": "The zone check delays Boss Hunter chat. The defeat message and private notices can arrive first, changing the matching of chat IDs.",
-    "reference": "parts/rounds/CONTRACT.md, On a boss kill private achievements and world chat can reach the client before earlier zone messages. This changes delivery order and the comparison's mapping of chat IDs in messages and activity rows.",
+    "reason": "Player d has left the zone and receives only the world announcement. Two zone lines are missing. For current listeners the zone check changes delivery order and the matching of chat IDs.",
+    "reference": "parts/rounds/CONTRACT.md, Players who have left the zone receive the world announcement but no Boss Hunter or defeat lines from the zone.",
     "fields": [
       {
         "path": "/messages/a/1/1/channelType",

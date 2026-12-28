@@ -1,11 +1,19 @@
 use super::common::*;
 
+fn preferences(value: &Json) -> Option<&Json> {
+    let rows = value.get("preferences")?;
+    let Json::List(items) = rows else { return None };
+    items.iter().all(|item| botcards::components::label(field(item, "type")).is_some()
+        && matches!(get(item, "enabled"), Json::Flag(_))).then_some(rows)
+}
+
 fn panel(bot: &Bot, i: &Interaction) -> Result<Json, Json> {
     let path = format!("{API}/notifications/preferences?guildId={}&discordUserId={}", encoded(&i.guild), encoded(&i.user));
     match bot.game.get(&path) {
         Ok(result) => {
-            let preferences = get(&result, "preferences");
-            return Ok(wire(botcards::preference(preferences, get(&bot.settings, "emojiMap"))));
+            if let Some(rows) = preferences(&result) {
+                return Ok(wire(botcards::preference(rows, get(&bot.settings, "emojiMap"))));
+            }
         }
         Err(e) if e.code == "DISCORD_LINK_REQUIRED" => return Err(link_required(bot)),
         Err(_) => {}
@@ -64,4 +72,12 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     }
     let state = if enabled { "ON" } else { "OFF" };
     follow(bot, i, status(bot, "success", "Saved", &format!("{name} is now {state}. Run /notify again to refresh the menu.")))
+}
+
+#[test]
+fn malformed_preferences() {
+    for data in [Json::from("<html>"), object!{}, object!{"preferences":Json::Null}, object!{"preferences":vec![object!{}]}] {
+        assert!(preferences(&data).is_none());
+    }
+    assert!(preferences(&object!{"preferences":Json::List(vec![])}).is_some());
 }

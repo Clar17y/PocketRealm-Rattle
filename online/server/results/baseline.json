@@ -128,7 +128,7 @@
     "metadata": {
       "LICENSE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
       "NOTICE": "c7e65f611fbac35e0f370176f361c247d971dbd43068b2bd5c5fc6dfea29b7f6",
-      "README.md": "9a756bf79c6d89cdb43dfc9aca5de244cabde8e7fc41417239d5753f3a83eaa9",
+      "README.md": "5f81638fcdf45303a9efc6b3dda6465f81624028859209171ece04205b2b3d05",
       "SOURCES.json": "b82dbe4c7a03b8dbe665b9d962fb62dad0491757a3f539b40cd700e7d833bcea",
       "crypto/BUILD.bazel": "e5d362bf0e05479959473a8efb53e3708105874c01d8d84e5427787e1abb4668",
       "postgres/BUILD.bazel": "d7d61131e7d2cb6599868e0734bf93f288203155f332b18929eb54b8c2511d6c",
@@ -136,7 +136,7 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "e9d404451f336e023595de550108e865ce9fc57ad2a0d02526336bb7343d2a7a",
+  "differences": "7d08788677c6a7db6a04d07e82f6aa6115041b8ad576e8e0ae950884a8310f0e",
   "fields": 1289,
   "observations": "954e4812a058f8fa3d9c1ae03642a27258f862d58fa8665102209007d9b07f3a",
   "plan": {
@@ -281,10 +281,15 @@
       "bot/cards/remaining.exact",
       "bot/gate/pure/backoff.bounded",
       "bot/gate/pure/backoff.double",
+      "bot/gate/pure/identify_delay.budget",
+      "bot/gate/pure/identify_delay.spacing",
       "bot/gate/pure/again.bounded",
       "bot/gate/pure/again.server",
+      "bot/gate/pure/fatal.lost",
       "bot/gate/pure/fatal.intents",
       "bot/gate/pure/fatal.credentials",
+      "bot/gate/pure/resume.abandoned",
+      "bot/gate/pure/resume.brief",
       "bot/gate/pure/resume.expired",
       "bot/gate/pure/resume.invalid",
       "bot/gate/pure/step.reconnect",
@@ -1236,7 +1241,7 @@
       "steps": 301
     }
   },
-  "template": "c1010e6bb0ac5eabcc6d4acdd40a28f4bc1f8fb52e826dd059e4f25fafcd0214",
+  "template": "66da1e38498b71de2db98a869d3944c5364095ae9847d205c47eb38ddd0e38ff",
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000
 }

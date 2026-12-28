@@ -230,7 +230,7 @@ class Script(unittest.TestCase):
         self.run_script(self.LAB + "uses_postgres bot\nanswer=0 step_bot")
         single, pair = self.lab_calls()
         bot = f"--bot {self.box.as_posix()}/run/botstandstill"
-        self.assertIn(f"-m online.bot.lab --game game {bot} replay", single)
+        self.assertIn(f"-m online.server.bot_replay --game game {bot} replay", single)
         self.assertNotIn("--server", single)
         self.assertIn("-m online.bot.pair", pair)
         self.assertIn(bot, pair)
@@ -250,7 +250,7 @@ class Script(unittest.TestCase):
 
     def test_bot_rechecks_the_pair(self):
         self.run_script(self.LAB + '''
-            check_programs() { [[ ! -e "$box/calls" ]] || ! grep -q 'online.bot.lab' "$box/calls"; }
+            check_programs() { [[ ! -e "$box/calls" ]] || ! grep -q 'online.server.bot_replay' "$box/calls"; }
             answer=0 step_bot''', code=1)
         self.assertEqual(len(self.lab_calls()), 1)
 

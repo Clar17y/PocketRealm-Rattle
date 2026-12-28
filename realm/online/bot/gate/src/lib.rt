@@ -3,6 +3,8 @@
 use json::Json;
 use std::sync::atomic::AtomicBool;
 
+pub const WORKERS: usize = 8;
+
 pub struct Interaction {
     pub received: std::time::Instant,
     pub kind: u32,

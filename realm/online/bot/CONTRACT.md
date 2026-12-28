@@ -11,8 +11,21 @@ Discovery and the secure WebSocket belong to one thread. It checks the upgrade, 
 frames with fresh random bytes and accepts text messages up to 8 MiB, including continuations.
 It does not request compression. A missed heartbeat acknowledgement or reconnect request
 closes with 4200. A resumable invalid session sends a resume. A lost session starts fresh.
-Each accepted dispatch updates the sequence before work is queued. Reconnect waits double from
-one second to one minute. Authentication, shard, version and intent failures end the program.
+Each accepted dispatch updates the sequence before work is queued. Even a repeated sequence
+on RESUMED confirms the connection. After losing a confirmed connection, keep trying to
+resume until at least three attempts have failed and at least two minutes have passed
+without READY or RESUMED. If Discord rules out resuming, discard the session immediately.
+Dropping the session loses missed events. Members who joined during the break get no
+greeting and messages from that time earn no XP. Reconnect waits double from one second
+to one minute. A connection confirmed for at least 30 seconds resets the next wait to one second.
+Space new sign-ins at least five seconds apart. Count each Identify against the budget
+from discovery. When it runs out, wait for the reset and check again. Resume costs no start.
+If the initial discovery fails, the program exits. A missing or invalid `session_start_limit`
+is a failure. Both `remaining` and `reset_after` must be unsigned 32-bit integers.
+A valid reply with zero starts counts as success. On later discovery failures, retry
+with waits doubling from one second to one minute. A 401 at any discovery reports a
+refused bot identity and ends the program. Authentication, shard, version and intent
+failures on the gateway also end the program.
 
 The bot and game server share one HTTPS client. The bot asks for a 1 MiB wire limit and a
 ten second deadline. A first callback has three seconds from local receipt, including queue
@@ -24,6 +37,9 @@ Discord calls on the same route wait their turn through retries. Separate channe
 interaction IDs can make progress independently. The route table holds up to 8,192 entries.
 A complete 5xx answer permits retries, with four attempts total. A 429 waits for Retry-After
 or one second without a usable delay. If the delay will not fit, the route stays paused.
+A global limit pauses every request using the bot identity, including retries. Interaction
+callbacks and token webhooks still use their own route limits. A later limit can extend
+the pause. Requests already sent can still complete.
 The bot treats this as a temporary limit, including during private channel setup. It releases
 the notice claim without reporting a failed attempt. An incomplete response ends the call.
 Game requests have no automatic retry. A transport failure has no Discord status or code
@@ -45,6 +61,9 @@ success or loss of the receipt.
 Only a successful XP award holds the 90 second cooldown. Release on refusal with the original
 expiry as a receipt. Sync the highest matching role only on a level increase.
 Welcome members on entry or when screening changes from pending to approved.
+Cache active threads from THREAD_LIST_SYNC in the configured guild for message XP.
+Staff actions use the configured staff role IDs. Duel buttons check the target user
+for acceptance and decline.
 
 SIGTERM and SIGINT stop the process immediately. A request already sent may still take
 effect. Pending work is lost. A receipt can be lost after its remote effect.
@@ -69,7 +88,9 @@ The two services do not share a transaction. The original keeps running jobs aft
 ## Evidence and differences
 
 The strict gateway package checks panic freedom. Clauses cover the growth and cap of retry
-delays, server retry bounds, selected fatal and expired close codes and reconnect actions.
+delays, server retry bounds, minimum sign-in spacing, the wait on an exhausted budget,
+the failure and time thresholds for abandoning a session, selected close codes and reconnect actions.
+Tests drive sign-in writes, waits and discovery replies with a simulated clock.
 Examples check frame parsing, masking, rate delays and calendar output. TLS, HTTP, scheduling,
 cache updates, signals and end-to-end effects are tested properties outside these clauses.
 
@@ -77,3 +98,36 @@ The original retains claims in Redis. This client keeps at most 65,536 in memory
 share them across hosts or remember them across restarts. Run one instance. Redis fault injection
 has no effect. Each cache holds at most 8,192 entries per kind. A fatal gateway close ends
 the process instead of continuing to run jobs. The client uses a single shard.
+
+## Support cards
+
+Cleanup reads the headline ID before looking for a support ticket hint. The original
+can group a card under another ticket mentioned in its title and delete the wrong card.
+A status edit uses the last status line before Privacy, or the last status on older cards
+without that label. It leaves summary text alone. Pressing the current status again
+leaves the card and buttons intact. The original can replace the whole card with a short
+update in both cases. In `support-status` step 7 this bot omits the redundant message edit.
+The game update, thread notice and private confirmation still run.
+
+## Malformed game replies
+
+Handlers check the data needed to build a card. A malformed challenge response fails
+privately before posting. A malformed resolution leaves the acknowledged challenge
+alone. A malformed replay gives a private warning and keeps the public card.
+These match `malformed-duel`. Missing ticket data cannot start or archive a thread.
+After a confirmed status write the card reflects that write. Malformed follow-up context
+gives a private failure and no thread notice, as in `malformed` steps 19 to 21.
+
+For player commands a successful response without the requested object or list leaves
+the deferred reply showing "thinking", as in the original (`malformed` steps 28 to 30).
+The following replies deliberately differ. Step numbers include the initial ready step.
+
+| Suite | Steps | Original | This bot |
+| --- | --- | --- | --- |
+| malformed | 2, 3 | Link code `undefined` | Link failed |
+| malformed | 4 | Link code `null` | Link failed |
+| malformed | 5, 6, 7 | Thinking | Load failed |
+| malformed | 31, 32, 33 | Thinking | Wiki unavailable |
+| malformed | 35, 36, 37 | Thinking | Lookup unavailable for item |
+| malformed | 39, 40, 41 | Thinking | Lookup unavailable for mob |
+| malformed | 43, 44, 45 | Thinking | Lookup unavailable for resource |

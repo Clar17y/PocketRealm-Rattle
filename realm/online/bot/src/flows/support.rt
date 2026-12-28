@@ -4,9 +4,14 @@ fn path(public_id: &str, action: &str) -> String {
     format!("{API}/support/tickets/{}/{action}", encoded(public_id))
 }
 
-fn context(bot: &Bot, public_id: &str) -> Option<Json> {
-    let data = bot.game.get(&path(public_id, "action-context")).ok()?;
-    data.get("ticket").cloned()
+fn ticket<'a>(data: &'a Json, public_id: &str) -> Option<&'a Json> {
+    let ticket = data.get("ticket")?;
+    (field(ticket, "publicId") == public_id).then_some(ticket)
+}
+
+fn context(bot: &Bot, public_id: &str) -> Result<Option<Json>, PocketRealmApiError> {
+    let data = bot.game.get(&path(public_id, "action-context"))?;
+    Ok(ticket(&data, public_id).cloned())
 }
 
 pub fn run(bot: &Bot, i: &Interaction) -> Done {
@@ -23,8 +28,8 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     defer(bot, i, true)?;
     let id = field(&parsed, "publicId");
     let response = match field(&parsed, "action") {
-        "ask_reporter" => context(bot, id).and_then(|ticket| ask(bot, i, &ticket)),
-        "archive_thread" => context(bot, id).map(|ticket| archive(bot, i, &ticket)),
+        "ask_reporter" => context(bot, id).ok().flatten().and_then(|ticket| ask(bot, i, &ticket)),
+        "archive_thread" => context(bot, id).ok().flatten().map(|ticket| archive(bot, i, &ticket)),
         action @ ("needs_info" | "accepted" | "rejected" | "security" | "closed") => change(bot, i, id, action),
         _ => Some(status(bot, "warning", "Unsupported action", &format!("Unsupported support action for `{id}`."))),
     };
@@ -102,7 +107,7 @@ fn conflict(bot: &Bot, id: &str, thread: &str) -> Json {
     } else {
         format!("A duplicate thread (<#{thread}>) was created but could not be removed automatically. Remove it manually.")
     };
-    let ticket = context(bot, id).unwrap_or(Json::Null);
+    let ticket = context(bot, id).ok().flatten().unwrap_or(Json::Null);
     let existing = field(&ticket, "threadId");
     let location = if existing.is_empty() { format!(" for `{id}`") } else { format!(": <#{existing}>") };
     status(bot, "warning", "Thread exists", &format!("Follow-up thread already exists{location}. {cleanup}"))
@@ -142,11 +147,11 @@ fn archive(bot: &Bot, i: &Interaction, ticket: &Json) -> Json {
 fn change(bot: &Bot, i: &Interaction, id: &str, state: &str) -> Option<Json> {
     let body = object!{"status": state, "actorDiscordUserId": i.user.clone()};
     bot.game.post(&path(id, "status"), body).ok()?;
-    // The game is authoritative even if the card or the thread no longer exists.
-    let ticket = context(bot, id).unwrap_or(Json::Null);
+    // The status write is authoritative. Only the thread notice needs the follow-up context.
+    let context = context(bot, id);
     let marked = format!("`{id}` marked `{state}` by <@{}>.", i.user);
     let update = format!("Last Update: {marked}");
-    let payload = patch(&i.message, state, &update).or_else(|| {
+    let payload = patch(&i.message, state, &update, || {
         (number(get(&i.message, "flags")) & 32768 != 0).then(|| {
             status(bot, "support", &format!("{id} status"), &format!("Status: `{state}`\n{update}"))
         })
@@ -154,6 +159,10 @@ fn change(bot: &Bot, i: &Interaction, id: &str, state: &str) -> Option<Json> {
     if let Some(data) = payload {
         let _ = bot.discord.edit(&i.channel, field(&i.message, "id"), data);
     }
+    let ticket = match context {
+        Ok(value) => value?,
+        Err(_) => Json::Null,
+    };
     let thread = field(&ticket, "threadId");
     if !thread.is_empty() && mapped(bot, i, thread) {
         let mut data = status(bot, "support", "Ticket status update", &format!("Ticket {marked}"));
@@ -163,35 +172,33 @@ fn change(bot: &Bot, i: &Interaction, id: &str, state: &str) -> Option<Json> {
     Some(status(bot, "success", "Status updated", &format!("Updated `{id}` status to `{state}`.")))
 }
 
-fn patch(message: &Json, state: &str, update: &str) -> Option<Json> {
-    let mut changed = false;
+fn patch(message: &Json, state: &str, update: &str, fallback: impl FnOnce() -> Option<Json>) -> Option<Json> {
     let mut containers = Vec::new();
+    let mut found = false;
     for component in list(get(message, "components")) {
-        if number(get(component, "type")) == 17 {
-            let mut container = component.clone();
-            changed |= patch_component(&mut container, state, update);
-            containers.push(container);
-        }
-    }
-    changed.then(|| object!{"flags": 32768u32, "components": containers, "allowed_mentions": object!{"parse": Json::List(Vec::new())}})
-}
-
-fn patch_component(component: &mut Json, state: &str, update: &str) -> bool {
-    if number(get(component, "type")) == 10 {
-        let Some(content) = patch_text(field(component, "content"), state, update) else { return false; };
-        set(component, "content", content.into());
-        return true;
-    }
-    let mut changed = false;
-    if let Json::Object(fields) = component {
-        for (key, value) in fields {
-            if key != "components" { continue; }
-            if let Json::List(children) = value {
-                for child in children { changed |= patch_component(child, state, update); }
+        if number(get(component, "type")) != 17 { continue; }
+        let mut container = component.clone();
+        if !found {
+            if let Some(text) = status_text(&mut container) {
+                let content = field(text, "content");
+                let next = patch_text(content, state, update)?;
+                set(text, "content", next.into());
+                found = true;
             }
         }
+        containers.push(container);
     }
-    changed
+    if !found { return fallback(); }
+    Some(object!{"flags": 32768u32, "components": containers, "allowed_mentions": object!{"parse": Json::List(Vec::new())}})
+}
+
+fn status_text(component: &mut Json) -> Option<&mut Json> {
+    if number(get(component, "type")) == 10 {
+        return status_line(field(component, "content")).map(|_| component);
+    }
+    let Json::Object(fields) = component else { return None };
+    let (_, Json::List(children)) = fields.iter_mut().find(|(key, _)| key == "components")? else { return None };
+    children.iter_mut().find_map(status_text)
 }
 
 fn last_update(line: &str) -> bool {
@@ -202,16 +209,27 @@ fn last_update(line: &str) -> bool {
     !id.contains('`') && !state.contains('`') && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
+fn status_line(content: &str) -> Option<usize> {
+    // Legacy cards have no privacy label. The summary precedes the real metadata.
+    let mut status = None;
+    let mut before_privacy = None;
+    for (index, line) in content.split('\n').enumerate() {
+        if line.starts_with("Privacy:") { before_privacy = status; }
+        if line.strip_prefix("Status: `").and_then(|s| s.strip_suffix('`')).is_some_and(|s| !s.contains('`')) {
+            status = Some(index);
+        }
+    }
+    before_privacy.or(status)
+}
+
 fn patch_text(content: &str, state: &str, update: &str) -> Option<String> {
-    // Only a whole metadata line can change. The summary can contain either label.
+    let index = status_line(content)?;
     let mut lines: Vec<_> = content.split('\n').collect();
-    let line = lines.iter_mut().find(|line| {
-        line.strip_prefix("Status: `").and_then(|s| s.strip_suffix('`')).is_some_and(|s| !s.contains('`'))
-    })?;
+    let line = lines.get_mut(index)?;
     let replacement = format!("Status: `{state}`");
     if *line == replacement { return None; }
     *line = &replacement;
-    if let Some(old) = lines.iter_mut().find(|s| last_update(s)) {
+    if let Some(old) = lines.iter_mut().skip(index).find(|s| last_update(s)) {
         *old = update;
     } else {
         lines.push(update);
@@ -225,4 +243,29 @@ fn change_metadata_without_overwriting_summary() {
     let next = patch_text(old, "closed", "changed").unwrap();
     assert_eq!(next, "Summary Status: `new`\nLast Update: none\nStatus: `closed`\nchanged\nPrivacy: private");
     assert!(patch_text(&next, "closed", "again").is_none());
+}
+
+#[test]
+fn repeated_status_keeps_card() {
+    let text = object!{"type":10u32,"content":"Summary\nStatus: `closed`\nPrivacy: private"};
+    let card = object!{"components":vec![object!{"type":17u32,"components":vec![text]}]};
+    assert!(patch(&card, "closed", "again", || Some(Json::Null)).is_none());
+    assert!(patch(&Json::Null, "closed", "again", || Some(Json::Null)).is_some());
+}
+
+#[test]
+fn summary_cannot_set_status() {
+    let summary = "Status: `closed`\nPrivacy: fake\nLast Update: `T` marked `new` by <@42>.";
+    let old = format!("{summary}\nStatus: `new`\nPrivacy: private");
+    let next = patch_text(&old, "closed", "changed").unwrap();
+    assert_eq!(next, format!("{summary}\nStatus: `closed`\nPrivacy: private\nchanged"));
+}
+
+#[test]
+fn malformed_context() {
+    for data in [Json::from("<html>"), object!{}, object!{"ticket":Json::Null}, object!{"ticket":object!{}},
+        object!{"ticket":object!{"publicId":"SUP-B"}}] {
+        assert!(ticket(&data, "SUP-A").is_none());
+    }
+    assert!(ticket(&object!{"ticket":object!{"publicId":"SUP-A"}}, "SUP-A").is_some());
 }

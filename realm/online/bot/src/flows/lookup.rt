@@ -1,5 +1,17 @@
 use super::common::*;
 
+fn valid_lookup(result: &Json, kind: &str) -> bool {
+    let Json::List(suggestions) = get(result, "suggestions") else { return false };
+    if !suggestions.iter().all(|s| !text(s).is_empty()) { return false; }
+    match result.get("match") {
+        Some(Json::Null) => true,
+        Some(found) if kind == "resource" => matches!(get(found, "resources"), Json::List(items)
+            if items.iter().all(|item| !field(item, "name").is_empty())),
+        Some(found) => !field(found, "name").is_empty(),
+        None => false,
+    }
+}
+
 pub fn run(bot: &Bot, i: &Interaction) -> Done {
     let query = text(option(&i.options, "query")).trim();
     let kind = i.name.as_str();
@@ -7,7 +19,7 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     let path = "discord/lookupCard";
     if !query.is_empty() {
         let url = format!("{API}/{kind}s/lookup?q={}", encoded(query));
-        let Ok(result) = bot.game.get(&url) else {
+        let Some(result) = bot.game.get(&url).ok().filter(|v| valid_lookup(v, kind)) else {
             return edit(bot, i, status(bot, "error", "Lookup unavailable",
                 &format!("Unable to look up that {kind} right now. Please try again later.")));
         };
@@ -26,4 +38,15 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
         }
     }
     edit(bot, i, card(path, "buildNotFoundCard", &[query.into(), kind.into(), emojis(bot)])?)
+}
+
+#[test]
+fn malformed_lookup() {
+    for kind in ["item", "resource", "mob"] {
+        for data in [Json::from("<html>"), object!{}, object!{"match":Json::Null,"suggestions":Json::Null},
+            object!{"match":object!{},"suggestions":Json::List(vec![])}] {
+            assert!(!valid_lookup(&data, kind));
+        }
+        assert!(valid_lookup(&object!{"match":Json::Null,"suggestions":Json::List(vec![])}, kind));
+    }
 }

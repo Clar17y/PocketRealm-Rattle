@@ -60,6 +60,9 @@ impl Cache {
             "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => self.role(get(data, "role")),
             "GUILD_ROLE_DELETE" => { self.roles.remove(text(data, "role_id")); }
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => self.channel(data),
+            "THREAD_LIST_SYNC" => {
+                for thread in list(data, "threads") { self.channel(thread); }
+            }
             "CHANNEL_DELETE" | "THREAD_DELETE" => { self.channels.remove(id); }
             "GUILD_MEMBER_REMOVE" => { self.members.remove(text(get(data, "user"), "id")); }
             "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" => {
@@ -175,4 +178,16 @@ fn old_members_leave_on_a_new_session() {
     assert!(cache.members.contains_key("u"));
     cache.apply("READY", &Json::Null);
     assert!(!cache.present && cache.members.is_empty());
+}
+
+#[test]
+fn visible_threads() {
+    let mut cache = Cache::new("g");
+    let sync = |guild: &str| object!{"guild_id":guild,"threads":vec![object!{"id":"a"},object!{"id":"b"}]};
+    cache.apply("THREAD_LIST_SYNC", &sync("other"));
+    assert!(cache.channels.is_empty());
+    cache.apply("THREAD_LIST_SYNC", &sync("g"));
+    assert!(cache.channels.contains_key("a") && cache.channels.contains_key("b"));
+    cache.apply("THREAD_DELETE", &object!{"guild_id":"g","id":"a"});
+    assert!(!cache.channels.contains_key("a"));
 }

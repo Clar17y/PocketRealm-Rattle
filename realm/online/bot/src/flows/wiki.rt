@@ -77,15 +77,21 @@ fn result(base: &str, item: &Json) -> Option<String> {
     Some(line)
 }
 
+fn results(data: &Json) -> Option<&[Json]> {
+    let Json::List(items) = data.get("results")? else { return None };
+    items.iter().all(|v| !field(v, "title").is_empty() && !field(v, "url").is_empty()).then_some(items)
+}
+
 pub fn run(bot: &Bot, i: &Interaction) -> Done {
     let query = text(option(&i.options, "query")).trim();
     defer(bot, i, false)?;
-    let Ok(data) = bot.game.get(&format!("{API}/wiki/search?q={}", encoded(query))) else {
+    let response = bot.game.get(&format!("{API}/wiki/search?q={}", encoded(query)));
+    let Some(items) = response.as_ref().ok().and_then(results) else {
         return edit(bot, i, status(bot, "error", "Wiki unavailable",
             "Unable to search the PocketRealm wiki right now. Please try again later."));
     };
     let base = field(&bot.settings, "webBaseUrl");
-    let lines: Vec<_> = list(get(&data, "results")).iter().filter_map(|v| result(base, v)).take(5).collect();
+    let lines: Vec<_> = items.iter().filter_map(|v| result(base, v)).take(5).collect();
     let query = escape(query);
     let response = if lines.is_empty() {
         status(bot, "info", "No wiki results", &format!("No wiki results found for \"{query}\"."))
@@ -103,4 +109,12 @@ fn only_links_under_the_configured_wiki() {
     }
     assert_eq!(destination(base, "/wiki/a(b)?q=[:]#here").as_deref(),
         Some("https://game.invalid/wiki/a%28b%29?q=%5B%3A%5D#here"));
+}
+
+#[test]
+fn malformed_wiki() {
+    for data in [Json::from("<html>"), object!{}, object!{"results":Json::Null}, object!{"results":vec![object!{}]}] {
+        assert!(results(&data).is_none());
+    }
+    assert!(results(&object!{"results":Json::List(vec![])}).is_some());
 }
