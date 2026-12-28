@@ -157,8 +157,10 @@ pub fn spawn(tx: &mut Tx<'_>, params: &SpawnParams) -> Work<Option<Event>> {
     let expires_at = match params.duration_hours {
         Some(hours) => {
             if !hours.is_finite() || hours < 0.0 { return Err(Fault::BadRow); }
-            let delta = (hours * 3_600_000.0).round() as u64;
-            Some(time_ms(tx.now.saturating_add(delta))?)
+            // JavaScript Date truncates the sum after the conversion from hours.
+            let end = tx.now as f64 + hours * 60.0 * 60.0 * 1_000.0;
+            if end > 8_640_000_000_000_000.0 { return Err(Fault::BadRow); }
+            Some(end as i64)
         }
         None => None,
     };
