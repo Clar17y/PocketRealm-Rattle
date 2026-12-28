@@ -1223,6 +1223,23 @@ def session(program):
         assert s.ask("POST", "/api/v1/auth/refresh", body=refresh)[0] == 401
 
 
+def departed(program):
+    """The end of a season removes a hero whose page is open. The page leaves the old zone and still speaks in the world."""
+    with tempfile.TemporaryFile("w+") as log:
+        with newcomer(program, "Departed", log=log) as (s, who, _, _):
+            page = signed_in(s, who)
+            listen(s, page, lambda heard: '"zoneOnline":{"home":1}' in heard)
+            sql(f"DELETE FROM players WHERE id = '{who}';")
+            polling(s, page, said("chat:refresh-rooms") + "\x1e"
+                    + said("chat:send", channelType="world", channelId="world", message="Still here"))
+            heard = listen(s, page, lambda heard: '"Still here"' in heard and '"zoneOnline":{}' in heard)
+            assert '"username":"Departed"' in heard and '"title' not in heard, heard
+            assert sql(f"SELECT username, message FROM chat_messages WHERE player_id = '{who}';") == [["Departed", "Still here"]]
+        sql(f"DELETE FROM chat_messages WHERE player_id = '{who}';")
+        log.seek(0)
+        assert " background " not in log.read()
+
+
 def signed_in(s, who, **claims) -> str:
     """One more device of this player."""
     sid = json.loads(polling(s)[1:])["sid"]
@@ -1549,7 +1566,7 @@ def lockout(program):
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
          empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, polling_cache, session,
-         presence, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
+         presence, departed, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
 
 def run_tests(tests):

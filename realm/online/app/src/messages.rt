@@ -46,10 +46,9 @@ impl Act for Read {
             Self::Player(id) => {
                 let rows = tx.ask("SELECT p.current_zone_id, gm.guild_id FROM players p \
                     LEFT JOIN guild_members gm ON gm.player_id = p.id WHERE p.id = $1", &[id])?;
-                let row = rows.get(0).ok_or(Fault::BadRow)?;
-                let zone = row.get_text(0).map_err(|_| Fault::BadRow)?;
-                let guild = row.get_text(1).map_err(|_| Fault::BadRow)?;
-                return Ok(onlineparts::json(200, &object! { "zone": zone, "guild": guild }));
+                // The end of a season removes heroes. Their open pages stay in the rooms that are for everybody.
+                let column = |i| Ok::<_, Fault>(rows.get(0).map(|r| r.get_text(i)).transpose().map_err(|_| Fault::BadRow)?.flatten());
+                return Ok(onlineparts::json(200, &object! { "zone": column(0)?, "guild": column(1)? }));
             }
             Self::Zone(id, players) =>
                 tx.ask("SELECT id FROM players WHERE current_zone_id = $1 AND id = ANY($2::text[])", &[id, players])?,

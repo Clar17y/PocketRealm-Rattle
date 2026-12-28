@@ -49,7 +49,9 @@ and it is asked again after 250 ms. It leaves after 30 seconds, and beyond 256 i
 does. Delivery is best effort.
 The send cooldown is two seconds for world and one second for each other channel type. Whoever is
 too fast hears so without the database. Pins read the role and nothing else, without a lock or a receipt.
-The people part saves admitted sends and reads the current title. After a sign-in or detach,
+The people part saves admitted sends and reads the current title. The end of a season can remove a hero whose page is
+still open. The page then belongs to no zone and no guild, and the hero still speaks in the world room, without a title.
+After a sign-in or detach,
 the bridge supplies the distinct player IDs for friends lists and profiles in this process.
 This update is independent of the one-second delay on chat presence broadcasts.
 
