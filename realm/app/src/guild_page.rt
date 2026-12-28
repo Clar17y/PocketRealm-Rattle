@@ -611,6 +611,9 @@ impl Screen<'_> {
             ("Renown", amount(own.renown)),
         ] { let _ = write!(out, "<div><dt>{}</dt><dd>{}</dd></div>", label, value); }
         out.push_str("</dl>");
+        if own.treasury >= guildworks::vault(own.level) {
+            out.push_str("<p>The treasury is full. Any tax you pay is lost until the guild spends enough or raises its limit.</p>");
+        }
         if own.mode == REQUEST && self.seat.role >= OFFICER {
             let count = self.hall.requests.iter().filter(|r| r.guild == own.id && r.state == PENDING).count();
             if count > 0 {
@@ -1239,6 +1242,18 @@ mod tests {
         }
         for row in &REASONS { assert!(seen.contains(&row.0), "{}", row.0); }
         for code in [0, 28, 40, 53, 73, 80, 82] { assert_eq!(refusal(code, &found), "INVALID_STATE"); }
+    }
+
+    #[test]
+    fn tax_is_lost_at_and_above_the_limit() {
+        let mut camp = Camp::new("tax-limit");
+        camp.guild(5);
+        let limit = guildworks::vault(1);
+        for value in [limit - 1, limit, limit + 1] {
+            camp.supply(|hall| hall.guilds[0].treasury = value);
+            assert_eq!(show(&camp, 2, "/guild").unwrap().contains("Any tax you pay is lost"), value >= limit);
+        }
+        camp.close();
     }
 
     #[test]
