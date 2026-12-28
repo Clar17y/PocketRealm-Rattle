@@ -10823,5 +10823,229 @@
         }
       }
     ]
+  },
+  {
+    "suite": "push-delivery",
+    "step": "mixed",
+    "reason": "All 17 subscriptions have the same time. The ten selected endpoints include both devices that return 404 and 410.",
+    "reference": "push/CONTRACT.md, Unlike the original, delivery skips addresses over 2048 bytes and uses only the ten newest remaining devices per player, breaking time ties by descending endpoint in byte order.",
+    "fields": [
+      {
+        "path": "/messages/outside:push/0/0",
+        "expected": "POST /200/device-200",
+        "actual": "POST /302/device-302"
+      },
+      {
+        "path": "/messages/outside:push/1/0",
+        "expected": "POST /201/device-201",
+        "actual": "POST /400/device-400"
+      },
+      {
+        "path": "/messages/outside:push/2/0",
+        "expected": "POST /201/disconnect",
+        "actual": "POST /401/device-401"
+      },
+      {
+        "path": "/messages/outside:push/3/0",
+        "expected": "POST /201/query/send?item=one%20two&part=2",
+        "actual": "POST /403/device-403"
+      },
+      {
+        "path": "/messages/outside:push/4/0",
+        "expected": "POST /204/device-204",
+        "actual": "POST /404/device-404"
+      },
+      {
+        "path": "/messages/outside:push/5/0",
+        "expected": "POST /299/device-299",
+        "actual": "POST /410/device-410"
+      },
+      {
+        "path": "/messages/outside:push/6/0",
+        "expected": "POST /300/device-300",
+        "actual": "POST /413/device-413"
+      },
+      {
+        "path": "/messages/outside:push/7/0",
+        "expected": "POST /302/device-302",
+        "actual": "POST /429/device-429"
+      },
+      {
+        "path": "/messages/outside:push/8/0",
+        "expected": "POST /400/device-400",
+        "actual": "POST /500/device-500"
+      },
+      {
+        "path": "/messages/outside:push/9/0",
+        "expected": "POST /401/device-401",
+        "actual": "POST /503/device-503"
+      },
+      {
+        "path": "/messages/outside:push/10",
+        "expected": {
+          "sha256": "fd6e9fe5cc7af7b5e3df88086e97b96deb861b6b4b4ff8d370a2228f11694e5e"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/outside:push/11",
+        "expected": {
+          "sha256": "82b32a9ce4581acf66cd27f68e8dd26d2c2cf390ab45566211f4120c464efde0"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/outside:push/12",
+        "expected": {
+          "sha256": "2c62a066352b5d107a7142b52e09687050d6296978ca69497a78eaf5ccb83801"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/outside:push/13",
+        "expected": {
+          "sha256": "752095f31ddc6bcf0d6ee5f13bf7cbb8212516c1a6dcf2ca3398c83bb2ddeb58"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/outside:push/14",
+        "expected": {
+          "sha256": "a1c4a7fdbea34dbe02abf29ced400fb04cd87790b9797d6f7074e5c98e917b68"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/outside:push/15",
+        "expected": {
+          "sha256": "ea668738d5e6da16fbfbecf82b206628325845b9caa5676763ff8fdd70d675d6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/outside:push/16",
+        "expected": {
+          "sha256": "09a305d255d6560796cd88a3d8620ffa11317543d7d05b65ec0455527be36e09"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "push-delivery",
+    "step": "survivors",
+    "reason": "After the 404 and 410 removals the ten-device limit admits two more endpoints and leaves five of the 15 survivors out.",
+    "reference": "push/CONTRACT.md, Unlike the original, delivery skips addresses over 2048 bytes and uses only the ten newest remaining devices per player, breaking time ties by descending endpoint in byte order.",
+    "fields": [
+      {
+        "path": "/messages/outside:push/0/0",
+        "expected": "POST /200/device-200",
+        "actual": "POST /299/device-299"
+      },
+      {
+        "path": "/messages/outside:push/1/0",
+        "expected": "POST /201/device-201",
+        "actual": "POST /300/device-300"
+      },
+      {
+        "path": "/messages/outside:push/2/0",
+        "expected": "POST /201/disconnect",
+        "actual": "POST /302/device-302"
+      },
+      {
+        "path": "/messages/outside:push/3/0",
+        "expected": "POST /201/query/send?item=one%20two&part=2",
+        "actual": "POST /400/device-400"
+      },
+      {
+        "path": "/messages/outside:push/4/0",
+        "expected": "POST /204/device-204",
+        "actual": "POST /401/device-401"
+      },
+      {
+        "path": "/messages/outside:push/5/0",
+        "expected": "POST /299/device-299",
+        "actual": "POST /403/device-403"
+      },
+      {
+        "path": "/messages/outside:push/6/0",
+        "expected": "POST /300/device-300",
+        "actual": "POST /413/device-413"
+      },
+      {
+        "path": "/messages/outside:push/7/0",
+        "expected": "POST /302/device-302",
+        "actual": "POST /429/device-429"
+      },
+      {
+        "path": "/messages/outside:push/8/0",
+        "expected": "POST /400/device-400",
+        "actual": "POST /500/device-500"
+      },
+      {
+        "path": "/messages/outside:push/9/0",
+        "expected": "POST /401/device-401",
+        "actual": "POST /503/device-503"
+      },
+      {
+        "path": "/messages/outside:push/10",
+        "expected": {
+          "sha256": "fd6e9fe5cc7af7b5e3df88086e97b96deb861b6b4b4ff8d370a2228f11694e5e"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/outside:push/11",
+        "expected": {
+          "sha256": "752095f31ddc6bcf0d6ee5f13bf7cbb8212516c1a6dcf2ca3398c83bb2ddeb58"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/outside:push/12",
+        "expected": {
+          "sha256": "a1c4a7fdbea34dbe02abf29ced400fb04cd87790b9797d6f7074e5c98e917b68"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/outside:push/13",
+        "expected": {
+          "sha256": "ea668738d5e6da16fbfbecf82b206628325845b9caa5676763ff8fdd70d675d6"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/outside:push/14",
+        "expected": {
+          "sha256": "09a305d255d6560796cd88a3d8620ffa11317543d7d05b65ec0455527be36e09"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
   }
 ]
