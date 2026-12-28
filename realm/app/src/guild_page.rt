@@ -611,6 +611,13 @@ impl Screen<'_> {
             ("Renown", amount(own.renown)),
         ] { let _ = write!(out, "<div><dt>{}</dt><dd>{}</dd></div>", label, value); }
         out.push_str("</dl>");
+        if own.mode == REQUEST && self.seat.role >= OFFICER {
+            let count = self.hall.requests.iter().filter(|r| r.guild == own.id && r.state == PENDING).count();
+            if count > 0 {
+                let _ = write!(out, r#"<p><a href="/guild/settings">{} pending join request{}</a></p>"#,
+                    count, if count == 1 { "" } else { "s" });
+            }
+        }
         meter(out, "Guild XP", own.xp, guildworks::threshold(own.level.min(guildworks::TOP)) as u64);
         if !own.text.is_empty() { let _ = write!(out, "<p>{}</p>", escape_html(&own.text)); }
         if own.path != 0 { let _ = write!(out, "<p>Specialization · <b>{}</b></p>", words::path(own.path)); }
@@ -1212,6 +1219,24 @@ mod tests {
         }
         for row in &REASONS { assert!(seen.contains(&row.0), "{}", row.0); }
         for code in [0, 28, 40, 53, 73, 80, 82] { assert_eq!(refusal(code, &found), "INVALID_STATE"); }
+    }
+
+    #[test]
+    fn pending_requests_reach_the_people_who_can_answer() {
+        let mut camp = Camp::new("requests");
+        camp.guild(5);
+        let at = camp.now;
+        camp.supply(|hall| {
+            hall.apply(3, at, &Act::Leave);
+            hall.guilds[0].mode = REQUEST;
+        });
+        let pending = |c: &Camp, who| show(c, who, "/guild").unwrap().contains("1 pending join request");
+        assert!(!pending(&camp, 1));
+        assert_eq!(camp.decide(3, Act::Ask { guild:1 }), 0);
+        assert!(pending(&camp, 1) && !pending(&camp, 2));
+        assert_eq!(camp.decide(1, Act::Promote { player:2 }), 0);
+        assert!(pending(&camp, 2));
+        camp.close();
     }
 
     #[test]
