@@ -394,28 +394,19 @@ async function sites(w) {
   const url = 'POST /combat/sites/' + id + '/'
   if (op === 'abandon') return w.call(op, who, url + op)
   // Rested players without potions, so that a room is short.
+  let plan
   if (!p.activeEncounterSiteId && !p.isRecovering) {
     await update(w, who, { currentStamina: 100, currentMana: 80 })
-    const plan = await w.db.combatTemplate.findFirst({
-      where: { playerId: p.id, isActive: true }, include: { slots: true },
-    })
-    if (plan?.slots.some(s => s.actionId in potions || s.thenActionId in potions)) {
-      await w.db.combatTemplate.update({ where: { id: plan.id }, data: { isActive: false } })
-      await playRoom(w, who, url, op)
-      await w.db.combatTemplate.update({ where: { id: plan.id }, data: { isActive: true } })
-      return
-    }
+    plan = await w.db.combatTemplate.findFirst({ where: { playerId: p.id, isActive: true }, include: { slots: true } })
   }
-  await playRoom(w, who, url, op)
-}
-
-async function playRoom(w, who, url, op) {
+  const drinks = plan?.slots.some(s => s.actionId in potions || s.thenActionId in potions)
+  if (drinks) await w.db.combatTemplate.update({ where: { id: plan.id }, data: { isActive: false } })
   await w.call(op, who, url + op)
-  if (op !== 'start-room') return
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; op === 'start-room' && i < 5; i++) {
     const result = await w.call('round', who, url + 'round', { action: 'template', targetMobSlot: w.pick([0, 1, 2, 9]) })
     if (result?.outcome !== 'ongoing') break
   }
+  if (drinks) await w.db.combatTemplate.update({ where: { id: plan.id }, data: { isActive: true } })
 }
 
 export const hunts = seed => walk({

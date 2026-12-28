@@ -189,6 +189,13 @@ async function letters(w) {
   await w.call('mail', who, method + ' /friends/mail/' + (mail?.id ?? w.missing))
 }
 
+// Equal times leave the order open. The new ones stay close enough together for the limit.
+async function apart(w, model, rows) {
+  for (const { id } of rows) {
+    await w.db[model].update({ where: { id }, data: { createdAt: new Date(w.now.getTime() + ++w.tick) } })
+  }
+}
+
 async function chat(w) {
   // New players only, because the limit of one line in a second outlasts a suite.
   const who = w.pick(['e', 'g'])
@@ -202,15 +209,10 @@ async function chat(w) {
     'join-casino', 'leave-casino', 'switch-zone', 'refresh-rooms', 'npc', 'npc'])
   switch (event) {
     case 'history': {
-      // Equal times leave the order open. The new ones stay close enough together for the limit.
       const lines = await w.db.chatMessage.findMany({
         where: { channelId, createdAt: w.now }, orderBy: [{ username: 'asc' }, { message: 'asc' }],
       })
-      if (lines.length > 1) {
-        for (const { id } of lines) {
-          await w.db.chatMessage.update({ where: { id }, data: { createdAt: new Date(w.now.getTime() + ++w.tick) } })
-        }
-      }
+      if (lines.length > 1) await apart(w, 'chatMessage', lines)
       return w.call(event, who, 'GET /chat/history?channelType=' + channelType + '&channelId=' + channelId +
         w.pick(['', '&messageType=activity', '&messageType=player', '&messageType=bad']))
     }
@@ -219,9 +221,7 @@ async function chat(w) {
       const fresh = await w.db.chatActivity.findMany({
         where: { createdAt: w.now }, orderBy: [{ actorUsername: 'asc' }, { subjectName: 'asc' }],
       })
-      for (const { id } of fresh) {
-        await w.db.chatActivity.update({ where: { id }, data: { createdAt: new Date(w.now.getTime() + ++w.tick) } })
-      }
+      await apart(w, 'chatActivity', fresh)
       return w.call(event, who, 'GET /chat/activity/npc-reaction?npcKey=' +
         w.pick(['millbrook-general-store', 'town-guard', 'millbrook-quest-board', 'unknown', '']))
     }

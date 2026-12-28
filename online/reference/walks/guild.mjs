@@ -602,7 +602,7 @@ async function prepare(w, who) {
   if (learned) await w.db.skillPointAllocation.update({ where: { playerId: id }, data: { allocations: everyTalent } })
   else await w.db.skillPointAllocation.create({ data: { playerId: id, allocations: everyTalent } })
   if (w.chance(0.15)) return
-  const skill = build.weapon ? { S: 'magic', B: 'ranged', W: 'ranged', O: 'ranged', C: 'magic' }[build.weapon[0]] ?? 'melee' : 'melee'
+  const skill = build.weapon ? { W: 'ranged', O: 'ranged', C: 'magic' }[build.weapon[0]] ?? 'melee' : 'melee'
   const own = w.chance(0.3) ? support : talents[skill]
   await w.db.combatTemplate.updateMany({ where: { playerId: id }, data: { isActive: false } })
   await w.db.combatTemplate.create({ data: { playerId: id, name: 'Plan', isActive: true,
