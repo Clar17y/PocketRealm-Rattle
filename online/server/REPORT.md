@@ -177,19 +177,21 @@ the faults above.
 Twelve players and an administrator used the original's website in real browsers. A program steered them, no real people
 took part. They played on the Rattle server for 55 minutes and, in another evening, on the original for 16 minutes. They
 sent 62,216 requests to the Rattle server, and 5,755 of them changed something. Three restarts, two pauses of the database,
-broken connections and double clicks were part of it. After each part we compared the pages with the tables. The server lost
-nothing, counted no request twice and gave nothing to the wrong player.
+broken connections and double clicks were part of it. After each part we compared the pages with the tables. In these
+comparisons we found nothing lost, no request that counted twice and nothing that the wrong player got.
 
-It did worse than the original in fights at a site that an administrator had made and with a weapon above the hero's skill.
-Both are repaired. In single trials a second click soon after the first counted on more buttons than on the original,
-because the answers come sooner. While the twelve played, luck decided more than the server.
+The server did worse than the original in fights at a site that an administrator had made and with a weapon above the hero's
+skill. Both are repaired. In single trials a second click soon after the first counted on more buttons than on the original,
+because the answers come sooner. While the twelve played, 19 of 282 second clicks counted on the Rattle server and 17 of 98
+on the original.
 
 A first evening on the original had ended after five minutes: the database paused for ten seconds, and the original's process
 stopped. In the 16 minutes two of ten roulette rounds were never paid, because nobody looked at the wheel in the ten seconds
 after their end. Two officers who bought the same upgrade at once both paid for it. Every victory against a person in the
 Arena was saved and answered with an error.
 
-The build came from before the last repairs. The logs of the evening are unpublished.
+The program was built on 27 December before 23:11 UTC, so it lacks the repairs `4122b713`, `a0e07c0e` and all later ones.
+Its commit was not recorded. The logs of these evenings are unpublished.
 
 ## What changes
 
@@ -209,7 +211,7 @@ Requests for the same player wait for each other. Private PostgreSQL rows replac
 
 An [earlier run](results/observations.json) of all 71 suites on `d5ff6c61`, divided among several labs, had only
 differences from the [exact list](differences.json). In its default order the list has 1016 fields at 78
-steps, and that run had 1016 at 78, because `seasons` (season tie) came out in the other order.
+steps, and that run had 1016 at 78, with `seasons` (season tie) in the other order.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
 A log does not name its build, so the commits are the author's word.

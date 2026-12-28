@@ -148,7 +148,7 @@ class Records(unittest.TestCase):
         suites = {"casino": dict(fields=16, changed=1, other_order=["simultaneous bets", "stored bets"]),
                   "guild": dict(fields=55, changed=4)}
         self.assertEqual(check.seen(suites),
-                         "71 at 5, because `casino` (simultaneous bets, stored bets) came out in the other order")
+                         "71 at 5, with `casino` (simultaneous bets, stored bets) in the other order")
         del suites["casino"]["other_order"]
         self.assertEqual(check.seen(suites), "71 at 5")
 

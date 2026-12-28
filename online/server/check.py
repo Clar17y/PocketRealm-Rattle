@@ -134,10 +134,10 @@ def table(groups):
 
 
 def seen(suites):
-    """The counts of the earlier run, and why they can differ from those of the list."""
+    """The counts of the earlier run, and which places came out in the other order."""
     turned = [f"`{suite}` ({', '.join(totals['other_order'])})" for suite, totals in suites.items() if "other_order" in totals]
     counts = " at ".join(str(sum(totals[key] for totals in suites.values())) for key in ("fields", "changed"))
-    return counts + (f", because {' and '.join(turned)} came out in the other order" if turned else "")
+    return counts + (f", with {' and '.join(turned)} in the other order" if turned else "")
 
 
 PENDING = "Follows with the release."
