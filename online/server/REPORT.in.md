@@ -51,8 +51,8 @@ All three used PostgreSQL image `@@IMAGE@@`.
 The [speed tests](../reference/measurements/README.md) used
 @@MEASURED@@ `standstill`.
 
-A build with all proofs and tests from an empty folder took 2,385 seconds on the earlier commit `89128ba6`. A build in
-another folder gave the same two programs, byte for byte. The logs of these two builds are unpublished.
+On the earlier commit `89128ba6` a build with all proofs and tests from an empty folder took 2,385 seconds. A build of
+that commit in another folder gave the same two programs, byte for byte. The logs of these two builds are unpublished.
 
 The inputs are our [sources, build rules, checks and recordings](steps.py). A run that failed or was stopped
 after its preparation keeps its numbered log, and the record of the step has its digest.
@@ -98,8 +98,11 @@ Long lock waits, a costly character or a large ranking scan can still miss a dea
 
 Of @@READS@@ timed reads, @@LIMITED@@ hit the request limit.
 All @@WRITES@@ writes succeeded, with a 95th percentile of @@WRITE_P95@@ ms.
-The first public ranking summary took @@PAGES@@ characters. With @@WORLD@@ permanent characters the slower
-weekly job took @@WEEKLY@@ seconds. Closing a separate season of the same size took @@END@@ requests.
+In the [scale trial](../../realm/online/trial/awards_scale.py) the first public ranking summary took @@PAGES@@
+characters. With @@WORLD@@ permanent characters the slower of its two weekly jobs took @@WEEKLY@@ seconds. The
+[flood trial](../../realm/online/trial/awards_flood.py), with as many characters, measured 5.9 seconds for one weekly job
+alone and 7.2 seconds while one address kept asking for rankings.
+Closing a separate season of the size of the scale trial took @@END@@ requests.
 The trial delayed ranking inserts during the first request and restarted the server between requests.
 Merging a season of @@SEASON@@ characters took @@PORTIONS@@ requests. The slowest took @@MERGE@@ seconds.
 The trial held a lock on one player during the first request.
@@ -109,8 +112,8 @@ request waited for the expedition lock and ran @@LOCK_SQL@@ statements without t
 In a separate [roulette trial](../../realm/online/trial/office.py), paying @@WINNERS@@ winners
 took @@WHEEL_SQL@@ statements and @@PAYOUT@@ seconds. The trial checked balances, payouts and new achievements.
 
-In a separate [ranking trial](results/scale-sample.json) the public summary took
-@@SCALE@@ characters. Each time covers one read after setup.
+On the earlier commit `2e673563` the public summary was slower. In an [earlier run](results/scale-sample.json) of the
+scale trial it took @@SCALE@@ characters. Each time covers one read after setup.
 
 On `@@SAMPLE_COMMIT@@`, [two runs](results/storm-sample.json) used @@SAMPLE_PLAYERS@@ players and seed @@SEED@@.
 The first failed with two `503 BUSY` expedition reads in @@SAMPLE@@ attempts. The repeat passed with
