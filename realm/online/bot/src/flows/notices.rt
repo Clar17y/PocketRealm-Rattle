@@ -18,10 +18,11 @@ pub fn run(bot: &Bot) -> Done {
         let card = botcards::notification(event, field(&bot.settings, "webBaseUrl"), get(&bot.settings, "emojiMap"));
         match dm(bot, user, wire(card)) {
             Ok(()) => delivered.push(id),
-            Err(e) => {
+            Err(DeliveryFailure::Retry) => {
                 failed.push(id);
-                if e.status.is_some() { bot.claims.give_back(&key, receipt); }
+                bot.claims.give_back(&key, receipt);
             }
+            Err(DeliveryFailure::Uncertain) => failed.push(id),
         }
     }
     // Successful sends stay claimed even if the acknowledgement is lost.

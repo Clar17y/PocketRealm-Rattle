@@ -65,12 +65,21 @@ pub(super) fn button(i: &Interaction, parser: &str) -> Option<Json> {
     botcards::components::call(parser, &i.name, &Json::Null)
 }
 
-pub(super) fn dm(bot: &Bot, user: &str, data: Json) -> Done {
-    let channel = bot.discord.private(user)?;
-    let Some(Json::Text(id)) = channel.get("id") else {
-        return Err(Refusal { status: None, code: None });
-    };
-    bot.discord.send(id, data).map(|_| ())
+pub(super) enum DeliveryFailure {
+    Retry,
+    Uncertain,
+}
+
+pub(super) fn dm(bot: &Bot, user: &str, data: Json) -> Result<(), DeliveryFailure> {
+    // Losing the channel lookup cannot have delivered a message. Losing the send response can.
+    let channel = bot.discord.private(user).map_err(|_| DeliveryFailure::Retry)?;
+    let id = field(&channel, "id");
+    if id.is_empty() { return Err(DeliveryFailure::Retry); }
+    match bot.discord.send(id, data) {
+        Ok(_) => Ok(()),
+        Err(e) if e.status.is_some() => Err(DeliveryFailure::Retry),
+        Err(_) => Err(DeliveryFailure::Uncertain),
+    }
 }
 
 pub(super) fn private(mut data: Json) -> Json {
