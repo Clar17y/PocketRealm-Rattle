@@ -180,24 +180,41 @@ class LabTests(unittest.TestCase):
                 self.assertEqual(self.steps, [])
         self.assertEqual(self.bench(*self.native, "--original-image", "local", base=["x"]), 0, self.stderr.getvalue())
 
-    def test_the_digest_of_the_lab(self):
-        online = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        counts = ["sandbox.py", "postgres/schema.py", "postgres/validate.sql", *("reference/" + name for name in (
-            "lab.py", "Dockerfile", "Dockerfile.hosted", "clock.c", "determinism.cjs", "run.mjs", "bench.mjs", "people.mjs", "traffic.mjs",
-            "session.mjs", "recordings/world.json.gz", "recordings/players.json.gz"))]
-        others = ["postgres/test_schema.py", *("reference/" + name for name in (
-            "README.md", "measurements/README.md", "test_lab.py", "test.mjs", "timings.py", "cases/journey.mjs", "recordings/journey.json.gz"))]
-        for name in counts + others:
-            self.assertTrue((lab.HERE.parent / name).is_file(), name)
-            (online / name).parent.mkdir(parents=True, exist_ok=True)
-            (online / name).write_text("first")
-        self.enterContext(mock.patch.object(lab, "HERE", online / "reference"))
-        known = {lab.digest()}
-        for name in counts + others:
+    def test_the_digest_covers_all_that_bench_uses(self):
+        """Follow the imports. A change of any other file leaves the earlier results comparable."""
+        online = lab.HERE.parent
+        names = {".mjs": [("reference/", r"'(?:\./|reference/)([\w/-]+\.[cm]js)'"), ("reference/recordings/", r"\bload\('([\w.]+)'\)")],
+                 ".py": [("reference/", r'\bHERE / "(\w+\.\w+)"'), ("reference/", r'"(Dockerfile)"'), ("postgres/", r'"(\w+\.sql)"')]}
+        # run.mjs and session.mjs load these only for the other actions.
+        others = {"reference/" + name for name in ("fixtures.mjs", "record.mjs", "replay.mjs", "test.mjs", "server.cjs",
+                                                   "inventory.cjs", "recordings/routes.json")}
+        used, todo, left = set(), {"reference/lab.py", "reference/run.mjs"}, set()
+        while todo:
+            used.add(file := todo.pop())
+            suffix = Path(file).suffix
+            text = (online / file).read_text(encoding="utf-8") if suffix in names else ""
+            loaded = {folder + name for folder, pattern in names.get(suffix, ()) for name in re.findall(pattern, text)}
+            for module, name in re.findall(r"^from (?:online)?\.([\w.]+) import (\w+)", text, re.M):
+                module = module.replace(".", "/")
+                loaded.add(module + f"/{name}" * (online / module).is_dir() + ".py")
+            if file in ("reference/run.mjs", "reference/session.mjs"):
+                left |= loaded & others
+                loaded -= others
+            todo |= loaded - used
+        self.assertEqual(left, others)
+        self.assertEqual(used, set(lab.SOURCES))
+        # A change of each of them is a change of the lab.
+        copy, real = Path(self.enterContext(tempfile.TemporaryDirectory())), lab.digest()
+        for name in lab.SOURCES:
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(online / name, copy / name)
+        self.enterContext(mock.patch.object(lab, "HERE", copy / "reference"))
+        self.assertEqual(lab.digest(), real)
+        for name in lab.SOURCES:
             with self.subTest(name=name):
-                (online / name).write_text("second")
-                self.assertEqual(lab.digest() in known, name in others)
-                known.add(lab.digest())
+                (copy / name).write_bytes((online / name).read_bytes() + b" ")
+                self.assertNotEqual(lab.digest(), real)
+                shutil.copy(online / name, copy / name)
 
     def test_a_small_machine_is_the_same_for_both_servers(self):
         self.assertEqual(self.bench(*self.native, "--cpus", "0.5", "--memory", "512", "--original-image", "local"), 0,

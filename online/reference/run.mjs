@@ -51,20 +51,19 @@ async function main() {
   const { default: Redis } = await import('ioredis')
   const { database } = await import('./storage.mjs')
   const { http, request, original, serve } = await import('./session.mjs')
-  const { seedWorld, registerFixtures, prepare, pristine } = await import('./fixtures.mjs')
-  const { record, recordWithRetries } = await import('./record.mjs')
-  const { replay, replayOpeningFailure } = await import('./replay.mjs')
   const base = values.url?.replace(/\/$/, '') ?? original
   const store = await database(dbUrl, external)
   const redis = new Redis(values.redis ?? process.env.REDIS_URL, { maxRetriesPerRequest: 2 })
   try {
     if (fixturesOnly || values.fresh) {
+      const { seedWorld, registerFixtures } = await import('./fixtures.mjs')
       await seedWorld(store)
       await registerFixtures(store)
     }
     if (action === 'record') execFileSync(process.execPath, ['reference/inventory.cjs'], { stdio: 'inherit' })
     if (external) {
       const { default: bcrypt } = await import('bcrypt')
+      const { pristine } = await import('./fixtures.mjs')
       const initial = await store.snapshot()
       if (!pristine(initial))
         throw Error('expected an empty disposable migrated database, refusing to replace existing data')
@@ -83,6 +82,9 @@ async function main() {
       const { selfTest } = await import('./test.mjs')
       await selfTest(store, redis)
     } else {
+      const { prepare } = await import('./fixtures.mjs')
+      const { record, recordWithRetries } = await import('./record.mjs')
+      const { replay, replayOpeningFailure } = await import('./replay.mjs')
       const failed = new Set()
       const manifest = action === 'record' && process.env.REFERENCE_LAUNCHER === '1'
       if (manifest) writeFileSync('/tmp/recorded-suites', '')
