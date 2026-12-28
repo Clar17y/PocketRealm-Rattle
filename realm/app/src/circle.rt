@@ -79,6 +79,13 @@ pub fn distinct(actors: impl Iterator<Item = u32>, members: u32) -> bool {
 }
 
 impl Circle {
+    /// A shared file starts with its format mark and the group's identity.
+    pub fn header(&self, mark: &[u8; 4]) -> Vec<u8> {
+        let mut out = mark.to_vec();
+        self.write_identity(&mut out);
+        out
+    }
+
     /// The part of a shared file that names its group.
     pub fn write_identity(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.created.to_le_bytes());
@@ -336,6 +343,26 @@ mod tests {
     use super::*;
     use friends::{ACCEPT, BLOCK, DECLINE, REMOVE, SEND, UNBLOCK};
     use std::os::unix::fs::DirBuilderExt;
+
+    #[test]
+    fn comfort_shared_headers_keep_their_exact_bytes() {
+        let group = Circle::fixture(&["Ash", "Hazel"], 0, Vec::new());
+        let identity = b"\x00\xac\xcf\x6a\xdc\x00\x00\x00\x02\x03Ash\x05Hazel";
+        let guilds = guildhall::ledger::Stored::new(2, 1);
+        for (mark, bytes) in [
+            (b"PRB1", crate::boss_store::State::new(&group).encode(&group, None)),
+            (b"PRV1", crate::pvp_store::State::new(&group).encode(&group, None)),
+            (b"PRX1", crate::raid_store::State::new(&group).encode(&group, None)),
+            (b"PRG1", crate::guild_store::encode(&group, &guilds)),
+        ] {
+            let expected = [mark.as_slice(), identity.as_slice()].concat();
+            assert_eq!(group.header(mark), expected);
+            assert!(bytes.starts_with(&expected));
+        }
+        for mark in [b"PRB2", b"PRV2", b"PRX2"] {
+            assert_eq!(group.header(mark), [mark.as_slice(), identity.as_slice()].concat());
+        }
+    }
 
     #[test]
     fn only_a_change_between_its_two_players_makes_a_form_stale() {
