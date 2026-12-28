@@ -43,7 +43,8 @@ equipment, guild combat bonuses, pools and supplies. Both modes use enemy stats 
 Apply the prefix, then zone events, then the role. A saved enemy keeps those values even if its template
 or events change later. Refresh the player's plan at each round. A private snapshot expires
 after 84 hours. Manual play continues past round 1,000 while both sides live. All its rounds are one stored value,
-and the server cannot read a value over 4 MiB. Such a fight, after many hundreds of rounds, ends by automatic play.
+and the server cannot read a value over 4 MiB. We estimate that this takes many hundreds of rounds. Further manual
+rounds then fail. The player can finish with automatic play or abandon the site.
 Only a terminal round charges turns. Automatic play first discards manual state and stops after at most 100 rounds.
 The board serializes a player's rounds. In the original, two ongoing rounds can read the same Redis state.
 The last save then wins. A terminal round deletes the session.

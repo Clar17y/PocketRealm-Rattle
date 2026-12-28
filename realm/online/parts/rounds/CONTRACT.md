@@ -47,7 +47,7 @@ entire change, including rewards, and the board delivers messages after commit.
   If the database refuses a renewal, only that signup and its debit are undone. Other survivors still renew.
   All renewals share a savepoint. After a refusal the server repeats them with one savepoint each,
   so the log names such a refusal twice.
-  A fighter whose turn bank has an impossible value stays out of the next round.
+  A fighter whose turn bank has an impossible value stays out of the next round, without a line in the log.
   Each guild earns 10 XP per round for one or more fighters.
 * Game administrators see private boss fields. Encounter detail also shows them to anyone who joined
   that encounter. A round page checks participation in that round alone. Other viewers see numbered

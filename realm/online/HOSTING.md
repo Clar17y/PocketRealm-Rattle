@@ -143,9 +143,10 @@ network time for the whole request at a steady 20 ms per statement.
 | Season merge, two characters | 64 | 1.28 s |
 | Season merge, three characters | 85 | 1.70 s |
 
-For that expedition, even **7 ms** per round trip exceeds the budget before COMMIT. For the largest boss round
-with automatic renewals it takes 15 ms.
-At 2 ms the network takes about 2.86 seconds, leaving time for queueing, locks, SQL and combat.
+For that expedition, even **7 ms** per round trip exceeds the budget before COMMIT.
+At 2 ms its network time is about 2.86 seconds, leaving time for queueing, locks, SQL and combat.
+The largest boss round with automatic renewals exceeds the budget at 15 ms. If the database refuses one
+of these renewals, the round repeats them one by one and takes about half as many statements again.
 Other fights can cost more. The measured merges added 21 statements per character with an existing
 ranking board and no items to move. Each transfer commits separately. After six seconds the merge
 stops starting new transfers. Repeat the request if characters remain.
