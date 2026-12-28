@@ -304,7 +304,8 @@ def prove(parent):
             with (dest / source).open("a", encoding="utf8") as file:
                 file.write("\npub fn unchanged(value: bool) -> bool { if value { true } else { false } }\n")
             good.append(label(dest, name))
-    subprocess.run([*BAZEL, *good], cwd=ROOT, check=True)
+    # Keep each control visible in bounded logs even for crates with many dependencies.
+    subprocess.run([*BAZEL, "--show_result=0", *good], cwd=ROOT, check=True)
     for source in harmless(targets):
         print("harmless", source, flush=True)
     for crate, key, path, text in mutations():
