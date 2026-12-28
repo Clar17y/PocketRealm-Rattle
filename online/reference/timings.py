@@ -61,7 +61,9 @@ def verify(rows, report):
 
 def verify_rates(report, ms, requests, successes):
     for key, count in [("requestsPerSec", requests), ("successesPerSec", successes)]:
-        assert abs(report[key] - count * 1000 / ms) < 0.006, (key, report[key], count)
+        rate = count * 1000 / ms
+        # The client rounds a rate to 0.01, and the time to 0.001 ms only after that.
+        assert abs(report[key] - rate) < 0.006 + rate * 0.0005 / ms, (key, report[key], rate)
 
 
 def load(place, n):
