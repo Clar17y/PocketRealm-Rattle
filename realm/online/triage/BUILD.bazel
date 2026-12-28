@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "onlinetriage",
+    deps = [
+        "//realm/online/https:onlinehttps",
+        "//realm/online/rows:rows",
+        "//realm/online/triage/pure:triagepure",
+        "//realm/online/turns:onlineturns",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)

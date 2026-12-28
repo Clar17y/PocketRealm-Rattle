@@ -1,0 +1,38 @@
+#![dialect(Rust)]
+
+//! A webhook is a hint for staff. The ticket remains available to the polling bot.
+use onlinehttps::{Ask, Host, Queue, Reach, Trust};
+use onlineworks::{Tx, Work};
+use rows::support_tickets::SupportTicket;
+use std::io::{self, Write};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+use triagepure::{Card, DEADLINE_MS, webhook};
+
+fn warning() {
+    let _ = writeln!(io::stderr(), "warning support triage delivery failed");
+}
+
+fn start(url: String) -> Option<Queue<Vec<u8>>> {
+    let (host, path) = Host::new(&Trust::load()?, url.trim(), Reach::Any)?;
+    let host = Mutex::new(host);
+    Queue::start(1, 256, move |body: Vec<u8>| {
+        let ask = Ask { method: "POST", path: &path, headers: &[("Content-Type", "application/json")], body: &body };
+        let answer = host.lock().ok().and_then(|mut host| host.send(&ask, Duration::from_millis(DEADLINE_MS)));
+        if !answer.is_some_and(|reply| (200..300).contains(&reply.status)) { warning(); }
+    })
+}
+
+pub fn created(tx: &mut Tx<'_>, ticket: &SupportTicket) -> Work<()> {
+    let Ok(url) = std::env::var("DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL") else { return Ok(()) };
+    if url.trim().is_empty() { return Ok(()); }
+    let body = webhook(&Card {
+        public_id: &ticket.public_id, title: &ticket.title, privacy: &ticket.privacy, category: &ticket.category,
+        area: &ticket.area, name: &ticket.reporter_display_name, realm: &ticket.realm_label, screen: ticket.screen.as_deref(),
+    }, &onlineturns::iso(tx.now));
+    tx.after_commit(move || {
+        static QUEUE: OnceLock<Option<Queue<Vec<u8>>>> = OnceLock::new();
+        let queue = QUEUE.get_or_init(|| start(url));
+        if !queue.as_ref().is_some_and(|q| q.put(body)) { warning(); }
+    })
+}
