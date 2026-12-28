@@ -40,6 +40,7 @@ Membership is checked against that ID before returning the page error, including
 
 - Founding and search treat underscore and percent as literal characters in guild names and tags.
   The original may interpret these as wildcards. The recordings have no wildcard example.
+  A backslash in a search is a plain character, too. In the original it escapes the next one, so it never finds itself.
 - Treasury race: in `guild-upgrade-treasury-race` the original spends the last 5,000 twice. One request here
   receives `400 INSUFFICIENT_TREASURY`, leaving zero. This also changes the rows removed by `guild-disband-a`.
   Either request may win. The War Room race also allows either winner, with exactly one 400-turn debit from 500.

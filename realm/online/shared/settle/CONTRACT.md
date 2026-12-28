@@ -67,8 +67,12 @@ this increment. A missing guild or overflow fails the whole transaction. Bosses 
   members at the same moment can lose a count there. Here none is lost, and a lost COMMIT repeats or keeps the whole
   action.
 - The original adds the point for a victory and counts its contracts in parallel. Here all points of the action come
-  first. The guild's two lines about a rise and a finished contract can stand in the other order. All numbers are equal.
+  first. The guild's two lines about a rise and a finished contract can stand in the other order. All numbers are equal,
+  unless the original loses a point: it reads the experience of the guild and saves the sum later, so the reward of a
+  contract that finishes at the same moment can overwrite the point of the victory.
 - The original checks the members in parallel and doesn't wait for it. Its recordings show them by rising ID.
+  If a finished contract also raises the level, two such checks run at once. Then chance decides there which badge gets the
+  one line of the minute and whose line comes first.
 - One project of a guild (`parts/hall`) settles before its last log line, because the original logs the finished project
   after its reward. That action has held its guild from the start.
 

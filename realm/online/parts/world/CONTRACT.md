@@ -78,4 +78,7 @@ comparison ignores the order of the new and the changed items in a reply.
   after them because the app checks zone membership asynchronously and sends individual messages immediately.
 - Filter order, not in a recording: the gathering page sorts the names of zones and resource kinds by their bytes, the
   original by language (`localeCompare`). A name with a small or accented first letter would stand elsewhere there.
-  All names in the game's seed come in the same order both ways.
+  All names in the game's seed come in the same order both ways. Two zones with one name, as a season brings them, can
+  change places.
+- `GET /bestiary` ends after 200 monsters in the order of their zone IDs, as in the original. The zones of a season have
+  random IDs, so chance decides whose monsters are missing.

@@ -87,6 +87,8 @@ entire change, including rewards, and the board delivers messages after commit.
   world chat can reach the client before earlier zone messages. This changes delivery order and the
   comparison's mapping of chat IDs in messages and activity rows. The part queues each achievement and
   its zone message before the world and zone defeat announcements.
+* The fighters of a boss round act in the order in which the database gives their rows, as in the original. Nobody asks for
+  an order, so the draws, the loot and the last blow can go to another fighter than there.
 * The log of an expedition writes the name of every action, such as Fire Bolt. The original takes all names from the actions
   of the first fighter. One that he has not learned appears there as its key, `fire bolt`.
 * A boss round with a number above 2,147,483,647 is missing like any other, with 404 `NOT_FOUND`. The original answers 500,

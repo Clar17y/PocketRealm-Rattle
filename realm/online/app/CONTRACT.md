@@ -3,6 +3,7 @@
 The door owns client addresses, HTTP limits, upgrades, polling and WebSocket frames. A route
 checks its guards in order and validates fields last. Season and administrator reads resume at the next guard.
 Unknown paths under /admin return 404 for everyone. The original checks access first and can return 401 or 403.
+The same holds elsewhere: 32 of the original's 36 routers ask for the session before they look for the address.
 Administrator routes check the account role on every request. A missing account or a revoked
 role returns 403. A failed role lookup returns 500. A token alone cannot grant this access.
 The desk writes its note about an action in the transaction of the action. For an administrator whose character is gone the
@@ -26,6 +27,10 @@ Where rows carry the same time, or a list has no order at all, PostgreSQL decide
 The start page's bag, buffs, sites, members of a guild, skills and worn pieces can come in another order, and so can the
 skills in a reply, the stash, guilds of the same level and the wear of two pieces in a fight. A draw from such a list can
 meet another entry, such as the family of an event or a member of a party. A real clock seldom gives two rows the same time.
+Both servers let the ID decide between equal scores, and for some lists between equal times: places in a ranking, the
+targets of Vex, the news that an NPC mentions. Each server draws its own IDs, so the winner can differ.
+A player who is knocked out and carries too much is told `IS_RECOVERING`. The original runs both checks at once, and the
+faster one answers, sometimes with `OVER_ENCUMBERED`.
 
 A visit writes the time of the last activity at most once a minute per player, for each route with a
 sign-in and for the rankings if somebody has signed in. It comes behind the request itself, and because
