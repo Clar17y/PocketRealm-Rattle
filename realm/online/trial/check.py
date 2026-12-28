@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import random
+import select
 import shlex
 import signal
 import socket
@@ -1097,6 +1098,38 @@ def private(program):
         sql("DROP SCHEMA IF EXISTS rattle CASCADE; ALTER SCHEMA trial_saved RENAME TO rattle;")
 
 
+def private_keys(program):
+    """Removing either key of a table must stop startup, even with every column still present."""
+    keys = sql("""SELECT conrelid::regclass,conname,pg_get_constraintdef(oid)
+                  FROM pg_constraint WHERE connamespace='rattle'::regnamespace AND contype IN ('p','u')
+                  ORDER BY conrelid::regclass::text,conname""")
+    assert len(keys) == 13, keys
+    accepted = []
+    for table, name, definition in keys:
+        sql(f'ALTER TABLE {table} DROP CONSTRAINT "{name}"')
+        try:
+            env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0", "ONLINE_TRIAL": "1"}
+            with subprocess.Popen([program], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+                try:
+                    assert select.select([child.stdout], [], [], 15)[0], name
+                    if child.stdout.readline():
+                        accepted.append(name)
+                        child.terminate()
+                    _, err = child.communicate(timeout=15)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait()
+                if name not in accepted:
+                    assert child.returncode == 2 and table in err, (name, err)
+                    assert SECRET not in err and DATABASE not in err
+        finally:
+            sql(f'ALTER TABLE {table} ADD CONSTRAINT "{name}" {definition}')
+    assert not accepted, accepted
+    with server(program):
+        pass
+
+
 def startup(program):
     for table, column in [("rattle.receipts", "action"), ("rattle.attempts", "tries"), ("rattle.cooldowns", "until_ms"),
                           ("rattle.room_fights", "state"), ("rattle.expedition_fights", "room"),
@@ -1660,7 +1693,8 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, view, cleanup, release, abandoned, disband_log, traces, unique, refusal, shared, roster, repeat, timer, grant, visit_order, admission, private, startup, probes, input_edges, polling_cache, session,
+         empty, view, cleanup, release, abandoned, disband_log, traces, unique, refusal, shared, roster, repeat, timer, grant,
+         visit_order, admission, private, private_keys, startup, probes, input_edges, polling_cache, session,
          presence, departed, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
 

@@ -63,15 +63,20 @@ fn schema(source: &Source) -> Result<(), String> {
     base.ask("EXPLAIN INSERT INTO rattle.week_jobs (monday, realm, category, earned) \
         VALUES (0, '', '', NULL) ON CONFLICT (monday, realm, category) DO NOTHING RETURNING job", &[])
         .map_err(|_| "Check rattle.week_jobs. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.week_jobs (monday, realm, category) \
+        VALUES (0, '', '') ON CONFLICT (job) DO NOTHING", &[])
+        .map_err(|_| "Check the job key of rattle.week_jobs. Apply trial/receipts.sql.")?;
     base.ask("EXPLAIN INSERT INTO rattle.week_scores (monday, realm, category, id, points, bot) \
         VALUES (0, '', '', '', 0, false) ON CONFLICT (monday, realm, category, id) DO NOTHING", &[])
         .map_err(|_| "Check rattle.week_scores. Apply trial/receipts.sql.")?;
     base.ask("EXPLAIN INSERT INTO rattle.pending_loot (player_id, session_id, items, expires_at) \
         VALUES ('', '', '[]'::jsonb, 0) ON CONFLICT (player_id, session_id) DO NOTHING", &[])
         .map_err(|_| "Check rattle.pending_loot. Apply trial/receipts.sql.")?;
-    base.ask("SELECT subject, until_ms, tries FROM rattle.attempts LIMIT 0", &[])
+    base.ask("EXPLAIN INSERT INTO rattle.attempts (subject, until_ms, tries) VALUES ('', 0, 0) \
+        ON CONFLICT (subject) DO NOTHING", &[])
         .map_err(|_| "Check rattle.attempts. Apply trial/receipts.sql.")?;
-    base.ask("SELECT subject, until_ms FROM rattle.cooldowns LIMIT 0", &[])
+    base.ask("EXPLAIN INSERT INTO rattle.cooldowns (subject, until_ms) VALUES ('', 0) \
+        ON CONFLICT (subject) DO NOTHING", &[])
         .map_err(|_| "Check rattle.cooldowns. Apply trial/receipts.sql.")?;
     base.ask("EXPLAIN INSERT INTO rattle.room_fights (player_id, site_id, expires_ms, state) \
         VALUES ('', '', 0, '{}'::jsonb) ON CONFLICT (player_id, site_id) DO NOTHING", &[])
@@ -84,6 +89,9 @@ fn schema(source: &Source) -> Result<(), String> {
     base.ask("EXPLAIN INSERT INTO rattle.season_board (season_id, category, place, player_id, account_id, username, score) \
         VALUES ('', '', 1, '', '', '', 0) ON CONFLICT (season_id, player_id, category) DO NOTHING", &[])
         .map_err(|_| "Check rattle.season_board. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.season_board (season_id, category, place, player_id, account_id, username, score) \
+        VALUES ('', '', 1, '', '', '', 0) ON CONFLICT (season_id, category, place) DO NOTHING", &[])
+        .map_err(|_| "Check the place key of rattle.season_board. Apply trial/receipts.sql.")?;
     base.ask("EXPLAIN INSERT INTO rattle.merge_failures (season_id, player_id, failed_at) \
         VALUES ('', '', now()) ON CONFLICT (season_id, player_id) DO NOTHING", &[])
         .map_err(|_| "Check rattle.merge_failures. Apply trial/receipts.sql.")?;

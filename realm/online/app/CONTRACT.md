@@ -141,8 +141,8 @@ The block builds two nonunique indexes for season merges, skipping each one that
 If both exist, the server need not own either game table.
 Building a missing index can wait for writes. If the role cannot act for the owner, startup names the index and stops.
 The merge budget starts before the role check.
-Existing rows survive. Startup checks only column names for `rattle.attempts` and `rattle.cooldowns`.
-For the other private tables it plans inserts with `ON CONFLICT`. The private tables have no references to public rows.
+Existing rows survive. Startup plans inserts with `ON CONFLICT` for every private key.
+It checks both keys of `rattle.week_jobs` and `rattle.season_board`. The private tables have no references to public rows.
 The same script serves live and frozen clocks. Liveness is independent of the database.
 Readiness requires a connected worker and a recent database response. Draining takes precedence.
 The full health view stays informational.
