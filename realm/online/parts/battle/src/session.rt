@@ -143,7 +143,7 @@ impl Room {
         f.mob_hits = uint(state, "mobHits")?;
         f.effects = restore(state)?;
         let foes = list(state, "foes")?;
-        if foes.len() != f.foes.len() || f.rounds as usize != room.logs.len() || f.rounds >= siteplay::MANUAL_ROUNDS {
+        if foes.len() != f.foes.len() || f.rounds as usize != room.logs.len() {
             return Err(Fault::BadRow);
         }
         for (foe, saved) in f.foes.iter_mut().zip(foes) {

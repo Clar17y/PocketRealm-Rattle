@@ -273,6 +273,70 @@ def negative_xp(s):
         sql(f"UPDATE mob_templates SET xp_reward=4 WHERE id='{MOUSE}'")
 
 
+def long_room(s):
+    """Resume an old session with a two-tick burn and a three-slot plan just before round 1,000."""
+    who, path = site(557)
+    active_plan(who, "defend", "counter", "defend")
+    sql(f"""UPDATE encounter_sites SET mobs=jsonb_set(mobs,'{{mobs,0,role}}','"mini_boss"') WHERE player_id='{who}'""")
+
+    def post(action):
+        status, body, _ = s.ask("POST", path + action, who, {}, headers={"x-request-id": player(1200)})
+        assert status == 200, (status, body.get("error"))
+        return body
+
+    assert post("start-room")["roundNumber"] == 0
+    burn = dict(name="Burn", stat="attack", gain=0, loss=0, left=2, damage=1, physical=False, skill=0)
+    sql(f"""UPDATE rattle.room_fights SET state=jsonb_set(state #- '{{base,party,0,stats}}',
+            '{{foes,0,effects}}','{json.dumps([burn])}') || jsonb_build_object('round',999,'logs',
+            (SELECT jsonb_agg(jsonb_build_object('round',n) ORDER BY n) FROM generate_series(1,999) n))
+        WHERE player_id='{who}';""")
+    for n in range(1000, 1005):
+        reply = post("round")
+        log = reply["roundLog"]
+        assert (reply["outcome"], reply["roundNumber"], log["round"]) == ("ongoing", n, n), (n, reply["outcome"])
+        assert log["phases"]["defences"][0]["actionId"] == ("counter" if n % 3 == 2 else "defend")
+        assert len(log["phases"]["effectTicks"]) == int(n <= 1001)
+        assert turns(who) == (1000 if n == 1000 else 0)
+        if n == 1000:
+            assert log["phases"]["mobActions"][0]["actionId"] == "mini_boss_execution_strike"
+            resumed = post("start-room")
+            assert resumed["roundNumber"] == len(resumed["roundLogs"]) == n and resumed["roundLogs"][-1] == log
+            put(who, 0, 0, NOW)
+    assert log["telegraphs"][0]["actionId"] == "mini_boss_execution_strike"
+    put(who, 1000, 0, NOW)
+    sql(f"""UPDATE combat_template_slots SET action_id='light_attack' WHERE template_id='{who}';
+        UPDATE rattle.room_fights SET state=jsonb_set(state,'{{foes,0,hp}}','1') WHERE player_id='{who}';""")
+    last = post("round")
+    assert last["siteCleared"] and last["roundNumber"] == 1005 and turns(who) == 950
+    assert sql(f"""SELECT result->>'roundsResolved',jsonb_array_length(result->'rounds') FROM activity_logs
+        WHERE player_id='{who}' AND activity_type='combat'""") == [["1005", "1005"]]
+    assert s.ask("POST", path + "round", who, {})[0] == 400 and turns(who) == 950
+
+    # The round limit must never hide an actual knockout, even when the final tick also clears the room.
+    who, path = site(564)
+    active_plan(who, "defend")
+    post("start-room")
+    sql(f"""UPDATE rattle.room_fights SET state=jsonb_set(jsonb_set(state,'{{foes,0,effects}}',
+            '{json.dumps([burn])}'),'{{foes,0,hp}}','1') || jsonb_build_object('round',1000,'hp',1,'logs',
+            (SELECT jsonb_agg(n) FROM generate_series(1,1000) n)) WHERE player_id='{who}';""")
+    last = post("round")
+    outcome = last["roundLog"]["phases"]["outcome"]
+    assert outcome["wipe"] and outcome["roomCleared"] and last["siteCleared"]
+    assert turns(who) == 950 and last["roundNumber"] == 1001
+    assert sql(f"SELECT count(*) FROM rattle.room_fights WHERE player_id='{who}'") == [["0"]]
+
+    # Automatic resolution still stops at 100 with both sides alive.
+    other, auto = site(563)
+    active_plan(other, "defend")
+    sql(f"UPDATE mob_templates SET damage_max=1 WHERE id='{MOUSE}'")
+    try:
+        status, result, _ = s.ask("POST", auto + "auto-resolve", other, {}, headers={"x-request-id": player(3004)})
+        assert status == 200 and result["outcome"] == "defeated" and len(result["rounds"]) == 100
+        assert result["rounds"][-1]["playerState"]["hp"] > 0 and turns(other) == 950
+    finally:
+        sql(f"UPDATE mob_templates SET damage_max=3 WHERE id='{MOUSE}'")
+
+
 def wounded(s):
     """A returning mouse has regenerated two HP. Only a win against that mouse removes the wound."""
     who, _ = site(533)
@@ -592,7 +656,7 @@ def routes(names):
         s.send = lambda method, path, who=None, *more, headers=(), **options: send(method, path, who, *more, **options,
             headers={"x-forwarded-for": f"192.0.2.{int((who or '0')[-12:], 16) % 250 + 1}", **dict(headers)})
         for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, spiderling, gone, views, wounded, returning, giant,
-                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, negative_xp, wilds):
+                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, negative_xp, long_room, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
                 print("ok", test.__name__, flush=True)

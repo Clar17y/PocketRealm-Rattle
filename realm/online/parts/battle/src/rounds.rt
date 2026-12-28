@@ -91,8 +91,12 @@ impl Room {
         let f = &mut self.fight;
         let before = f.foes.iter().filter(|m| m.hp > 0).count();
         let cures = cures(&f.effects);
-        let slot = siteplay::played(plan, f.rounds.saturating_add(1));
+        let slot = siteplay::played(plan, f.rounds.checked_add(1).ok_or(Fault::BadRow)?);
         siteplay::round(f, &slot, chosen).map_err(|_| Fault::BadRow)?;
+        // Manual play has no turn limit here. Keep the real counter for plans, phases and history.
+        if f.by_hand && f.rounds >= siteplay::MANUAL_ROUNDS && f.hp > 0 && f.foes.iter().any(|m| m.hp > 0) {
+            f.outcome = 0;
+        }
         // The kernel exposes its cursor. Each strike or reply takes at most three draws.
         for _ in 0..64 {
             if tx.rng.x == f.seed { break; }
@@ -216,7 +220,8 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
     }
     let mut telegraphs = Vec::new();
     for (m, foe) in list(base, "party")?.iter().zip(&f.foes) {
-        if foe.hp == 0 || f.rounds > siteplay::MANUAL_ROUNDS || !siteplay::announced(foe.role, f.rounds) { continue; }
+        // Elite and mini-boss moves repeat every four and five rounds respectively.
+        if foe.hp == 0 || !siteplay::announced(foe.role, f.rounds % 20) { continue; }
         let name = text(m, "display")?;
         let label = data::name(data::FINISH, true, foe.magic).to_ascii_uppercase();
         telegraphs.push(object! { "mobId": text(m, "mobId")?, "mobName": name,

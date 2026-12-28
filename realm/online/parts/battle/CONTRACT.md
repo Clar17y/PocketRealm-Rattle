@@ -41,7 +41,8 @@ Starting manual play resumes a stored room or snapshots its party,
 equipment, guild combat bonuses, pools and supplies. Both modes use enemy stats from the table.
 Apply the prefix, then zone events, then the role. A saved enemy keeps those values even if its template
 or events change later. Refresh the player's plan at each round. A private snapshot expires
-after 84 hours. Only a terminal round charges turns. Automatic play first discards manual state.
+after 84 hours. Manual play continues past round 1,000 while both sides live.
+Only a terminal round charges turns. Automatic play first discards manual state and stops after at most 100 rounds.
 The board serializes a player's rounds. In the original, two ongoing rounds can read the same Redis state.
 The last save then wins. A terminal round deletes the session.
 Both modes use `siteplay`. If enemies survive, only automatic play records fallen enemies.
