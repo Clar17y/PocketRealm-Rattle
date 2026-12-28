@@ -5,7 +5,7 @@ import subprocess
 import sys
 import time
 
-from check import Proxy, Session, player, put, receipts, server, sql, turns, waits, warm_visit
+from check import Proxy, Session, player, put, receipts, server, sql, token, turns, waits, warm_visit
 from settle import contracts, guild, numbers
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
@@ -317,6 +317,38 @@ def refusals(s):
     print("activity before wrong fields, a stale lock cleared")
 
 
+def spawned(s):
+    """The desk fills a site with the whole family, also with its members from another zone."""
+    who, _ = site(545)
+    cave, vermin = ZONE[:-1] + "2", ZONE[:-1] + "3"
+    s.tokens[who] = token(who, accountId="account-545", role="admin")
+    sql(f"""
+        UPDATE accounts SET role='admin' WHERE id='account-545'; DELETE FROM encounter_sites WHERE player_id='{who}';
+        INSERT INTO zones(id,name,travel_cost,zone_type) VALUES ('{cave}','Cave Entrance',1,'wilderness');
+        INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large) VALUES ('{vermin}','Vermin','Nest','Warren','Burrow');
+        INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+            VALUES ('cave rat','Cave Rat','{cave}',16,8,4,4,1,4,10);
+        INSERT INTO mob_family_members(mob_family_id,mob_template_id,role) VALUES ('{vermin}','{MOUSE}','trash'),('{vermin}','cave rat','trash');
+    """)
+    fought = {"start-room": 0, "auto-resolve": 0}
+    for call in fought:
+        while fought[call] < 2:
+            status, body, _ = s.ask("POST", "/api/v1/admin/encounter/spawn", who, {"mobFamilyId": vermin, "zoneId": ZONE, "size": "large"})
+            assert status == 200, (status, body)
+            here = [m["mobTemplateId"] for m in body["site"]["mobs"]["mobs"] if m["room"] == 1]
+            put(who, 1000, 0, NOW)
+            sql(f"UPDATE players SET current_hp=100,is_recovering=false,current_zone_id='{ZONE}' WHERE id='{who}'")
+            path = f"/api/v1/combat/sites/{body['site']['id']}/"
+            status, body, _ = s.ask("POST", path + call, who, {})
+            assert status == 200, (call, here, status, body)
+            names = [m["name"].split(" ", len(m["name"].split()) - 2)[-1] for m in body.get("mobs", body.get("initialMobs"))]
+            assert sorted(names) == sorted("Cave Rat" if one == "cave rat" else "Field Mouse" for one in here), (here, names)
+            while call == "start-room" and s.ask("POST", path + "round", who, {})[1]["outcome"] == "ongoing":
+                pass
+            fought[call] += len(set(here)) == 2
+    print("sites of the desk with monsters of two zones are fought by hand and at once")
+
+
 def views(s):
     """The list of sites writes only when a monster has left meanwhile."""
     who, _ = site(531, 2)
@@ -413,7 +445,7 @@ def routes(names):
     prepare()
     proxy = Proxy()
     with server("./standstill", proxy.url, WORKERS=4) as s:
-        for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, views, wounded, returning, giant, exhausted,
+        for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, views, wounded, returning, giant, exhausted,
                      order, ranks, expired_room, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)

@@ -70,7 +70,8 @@ impl Room {
         let [melee, ranged, magic, broken] = array(&base, "skills")?;
         let form = styles::Form { ranged, magic, broken };
         // The pools depend on the skills alone, so they come from bare hands.
-        let mut hero = siteplay::hero(&stats, 1, melee, 0, &[0; 12], styles::Form { broken: 0, ..form }).map_err(|_| Fault::BadRow)?;
+        let bare = || siteplay::hero(&stats, 1, melee, 0, &[0; 12], styles::Form { broken: 0, ..form }).map_err(|_| Fault::BadRow);
+        let mut hero = bare()?;
         hero.stats = onlinehand::rewarded(&stats, uint(&base, "hp")?, melee, uint(&base, "mask")?, &array(&base, "worn")?, form, true)
             .map_err(|_| Fault::BadRow)?;
         if base.get("guildDamage").is_some() {
@@ -89,8 +90,14 @@ impl Room {
         }
         let mut marks = Vec::new();
         for mark in list(&base, "marks")? { marks.push((uint(mark, "kind")?, uint(mark, "target")?)); }
-        let mut fight = siteplay::open(hero, &marks, &party, uint(&base, "stamina")?, uint(&base, "mana")?,
-            &array(&base, "stock")?, seed, manual).map_err(|_| Fault::BadRow)?;
+        let (stamina, mana, stock) = (uint(&base, "stamina")?, uint(&base, "mana")?, array(&base, "stock")?);
+        let enter = |hero: siteplay::Hero, place: dens::Slot| {
+            siteplay::open(hero, &marks, &[place], stamina, mana, &stock, seed, manual).map_err(|_| Fault::BadRow)
+        };
+        // The released rule lets only neighbours into a room together. So each monster enters alone and joins the first.
+        let (first, others) = party.split_first().filter(|(_, others)| others.len() < 5).ok_or(Fault::BadRow)?;
+        let mut fight = enter(hero, *first)?;
+        for place in others { fight.foes.extend(enter(bare()?, *place)?.foes); }
         for (member, foe) in list(&base, "party")?.iter().zip(&mut fight.foes) {
             if member.get("cap").is_some() {
                 foe.cap = uint(member, "cap")?;
