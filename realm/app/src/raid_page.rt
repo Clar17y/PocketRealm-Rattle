@@ -332,6 +332,17 @@ impl Scene<'_> {
         out.push_str(r#"<p><a href="/expeditions">Refresh</a></p>"#);
     }
 
+    fn participants<'a>(&self, run: &'a Run) -> impl Iterator<Item = &'a crate::raid_store::Mate> {
+        let actor = self.actor;
+        run.mate(actor).into_iter().chain(run.party.iter().filter(move |m| m.actor != actor))
+    }
+
+    fn participant(&self, actor: u32) -> Outcome<String> {
+        let mut name = self.name(actor)?;
+        if actor == self.actor { name.push_str(" (you)"); }
+        Ok(name)
+    }
+
     // Returns whether the viewer can still sign up.
     fn gathering(&self, out: &mut String, run: &Run) -> Outcome<bool> {
         let _ = write!(out, r#"<section class="panel"><h1>Tier {} Expedition — Recruiting</h1>"#, run.tier);
@@ -359,7 +370,7 @@ impl Scene<'_> {
         self.recall(out, run);
         if count > 0 {
             let _ = write!(out, "<h2>Participants ({})</h2><ul>", count);
-            for m in &run.party { let _ = write!(out, "<li>{}</li>", self.name(m.actor)?); }
+            for m in self.participants(run) { let _ = write!(out, "<li>{}</li>", self.participant(m.actor)?); }
             out.push_str("</ul>");
         }
         out.push_str("</section>");
@@ -422,8 +433,8 @@ impl Scene<'_> {
         table.sort_by_key(|m| -m.threat);
         if let Some(first) = table.first() { let _ = write!(out, "<p>{} has aggro</p>", self.name(first.actor)?); }
         out.push_str("<ul>");
-        for m in &run.party {
-            let _ = write!(out, "<li><strong>{}</strong>", self.name(m.actor)?);
+        for m in self.participants(run) {
+            let _ = write!(out, "<li><strong>{}</strong>", self.participant(m.actor)?);
             let mine = me.is_some_and(|own| own.ally == m.actor);
             if mine { out.push_str(" · HEAL TARGET"); }
             if m.pools[0] == 0 { out.push_str(r#" <span class="wear-alert">[KO]</span>"#); }

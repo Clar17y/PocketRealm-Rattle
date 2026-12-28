@@ -1306,6 +1306,24 @@ pub mod tests {
     }
 
     #[test]
+    fn the_reader_heads_both_lists_without_changing_sign_up_order() {
+        let mut t = Trip::new("first-row", 40);
+        let id = t.launch(1);
+        for actor in 1..=3 { t.join(actor, id); }
+        for started in [false, true] {
+            if started { t.take(Command::Start(id, true)); }
+            let page = t.page(3, "/expeditions").unwrap();
+            let list = page.split_once("Participants (3)").unwrap().1;
+            assert!(list.find("Cedar (you)").unwrap() < list.find("Hazel").unwrap());
+            assert!(list.find("Hazel").unwrap() < list.find("Briar").unwrap());
+            assert_eq!(list.matches("Cedar").count(), 1);
+            assert!(!t.page(4, "/expeditions").unwrap().contains("(you)"));
+            assert_eq!(t.run(id).party[0].actor, 1);
+        }
+        t.camp.close();
+    }
+
+    #[test]
     fn sign_up_warns_only_below_the_minimum() {
         let mut t = Trip::new("shortfall", 40);
         let id = t.launch(1);
