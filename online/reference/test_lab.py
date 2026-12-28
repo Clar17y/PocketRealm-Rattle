@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -131,7 +132,8 @@ class LabTests(unittest.TestCase):
         fresh = ["DROP DATABASE pocketrealm_parity WITH (FORCE);",
                  "CREATE DATABASE pocketrealm_parity TEMPLATE pocketrealm_parity_fixture;", "CHECKPOINT;"]
         storage = {"kind": "disk", "filesystem": "ext4", "fsync": "on"}
-        around = {"storage": storage, "machine": {}, "images": dict.fromkeys([lab.PG_IMAGE, lab.REDIS_IMAGE, lab.IMAGE], "sha256:image")}
+        around = {"storage": storage, "machine": {}, "images": dict.fromkeys([lab.PG_IMAGE, lab.REDIS_IMAGE, lab.IMAGE], "sha256:image"),
+                  "lab": lab.digest()}
         first = {"name": "original", "commit": lab.schema.PINNED_COMMIT, "image": {lab.HOSTED: lab.HOSTED},
                  "settings": {"NODE_ENV": "production", "LOG_LEVEL": "error", "DATABASE_URL": lab.DATABASE + lab.POOL, "A": "b"}}
         second = {"name": "candidate", "program": "candidate", "sha256": self.sha256, "image": {"local": "local"},
@@ -162,6 +164,30 @@ class LabTests(unittest.TestCase):
                 (server,) = [step["server"] for step in self.steps if isinstance(step, dict)]
                 self.assertEqual(server.get("commit"), None if sources else lab.schema.PINNED_COMMIT)
                 self.assertIn(sources, self.stderr.getvalue())
+
+    def test_both_servers_share_a_base_image(self):
+        """The launcher reads its name from the recipe of the original's image, so only the README repeats it."""
+        self.assertRegex(lab.COMPILER, "^swift:6.2-noble@sha256:[0-9a-f]{64}$")
+        self.assertEqual(re.findall("^docker pull (swift.*)$", (lab.HERE / "README.md").read_text(encoding="utf-8"), re.M), [lab.COMPILER])
+
+    def test_the_digest_of_the_lab(self):
+        online = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        counts = ["sandbox.py", "postgres/schema.py", "postgres/validate.sql", *("reference/" + name for name in (
+            "lab.py", "Dockerfile", "Dockerfile.hosted", "clock.c", "determinism.cjs", "run.mjs", "bench.mjs", "people.mjs", "traffic.mjs",
+            "session.mjs", "recordings/world.json.gz", "recordings/players.json.gz"))]
+        others = ["postgres/test_schema.py", *("reference/" + name for name in (
+            "README.md", "measurements/README.md", "test_lab.py", "test.mjs", "timings.py", "cases/journey.mjs", "recordings/journey.json.gz"))]
+        for name in counts + others:
+            self.assertTrue((lab.HERE.parent / name).is_file(), name)
+            (online / name).parent.mkdir(parents=True, exist_ok=True)
+            (online / name).write_text("first")
+        self.enterContext(mock.patch.object(lab, "HERE", online / "reference"))
+        known = {lab.digest()}
+        for name in counts + others:
+            with self.subTest(name=name):
+                (online / name).write_text("second")
+                self.assertEqual(lab.digest() in known, name in others)
+                known.add(lab.digest())
 
     def test_a_small_machine_is_the_same_for_both_servers(self):
         self.assertEqual(self.bench(*self.native, "--cpus", "0.5", "--memory", "512", "--original-image", "local"), 0,

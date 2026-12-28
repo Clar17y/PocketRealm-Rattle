@@ -26,7 +26,11 @@ IMAGE = f"pocketrealm-reference:{schema.PINNED_COMMIT[:8]}"
 HOSTED = f"pocketrealm-hosted:{schema.PINNED_COMMIT[:8]}"
 DATABASE = "postgresql://postgres@127.0.0.1:5432/" + schema.TARGET_DATABASE
 SECONDS = "1781697600"
-COMPILER = "swift:6.2-noble"
+# The candidate runs in the image that the original for speed tests is built on. Its Clang compiles the clock.
+COMPILER = re.search("^FROM (swift:.+)$", (HERE / "Dockerfile.hosted").read_text(encoding="utf-8"), re.M)[1]
+# Everything here that can change a measurement. Texts, tests and the checker of the results can't.
+SOURCES = ("sandbox.py", "postgres/schema.py", "postgres/*.sql", "reference/lab.py", "reference/Dockerfile*", "reference/clock.c",
+           "reference/*.cjs", "reference/*.mjs", "reference/recordings/world.json.gz", "reference/recordings/players.json.gz")
 SERVER_ENV = {"DATABASE_URL": DATABASE, "REDIS_URL": "redis://127.0.0.1:6379/0",
               "TZ": "UTC", "PORT": "4000", "JWT_SECRET": "reference-fixture-only-do-not-use-outside-lab"}
 ORIGINAL_ENV = {"DIRECT_DATABASE_URL": DATABASE, "RESEND_API_KEY": "re_local_fixture",
@@ -249,6 +253,14 @@ def wait_for_server(docker, node, server, path):
         except CommandError:
             time.sleep(min(0.2, max(0, deadline - time.monotonic())))
     raise Breakdown(f"the server did not pass GET {path} within 30 seconds")
+
+
+def digest():
+    """One SHA-256 over the lab's own code and data, so that nobody compares the results of different labs."""
+    files = {path.relative_to(HERE.parent).as_posix(): path for pattern in SOURCES for path in HERE.parent.glob(pattern)
+             if not path.name.startswith("test")}
+    sums = "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\n" for name, path in sorted(files.items()))
+    return hashlib.sha256(sums.encode()).hexdigest()
 
 
 def used_images(service, node):
@@ -541,7 +553,7 @@ def launch(argv):
 
         if trials:
             surroundings = {"storage": storage(service, opt.storage or "memory"), "machine": machine(opt),
-                            "images": used_images(service, node)}
+                            "images": used_images(service, node), "lab": digest()}
             code = run_trials(service, node, clock, run, servers, surroundings, save=lambda: copy(".", check=False))
         elif opt.server:
             with started(service, node, clock, servers["candidate"]) as server:

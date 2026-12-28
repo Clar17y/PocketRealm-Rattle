@@ -190,7 +190,8 @@ is one of the lab. Then the command exits with 2, and all results that were fini
 
 ### The system under the servers
 
-Both servers run in containers from the same base image, Ubuntu with glibc. The original was
+Both servers run in containers from the same base image, Ubuntu with glibc. The [recipe](../Dockerfile.hosted) of the
+original's image names it by its digest, and the launcher takes it from there for the candidate. The original was
 hosted on Render, in its native environment for Node. That is
 [Debian 12](https://render.com/docs/native-runtimes), also with glibc.
 
@@ -424,6 +425,7 @@ the two servers. Those of an external server lie in the directory itself. The pu
 * the server with its program's SHA-256 or commit, its image and its settings. The commit stands there only if
   the image holds the files of that commit.
 * the IDs of all other images, the storage with PostgreSQL's settings, the limits of the machine and its processor
+* in `lab` one SHA-256 over the lab's own code and data. Its texts and tests don't count.
 * for each trial its turn, status counts, times for all requests and for each route, and the
   [CPU time and memory](#redis-cpu-time-and-memory)
 
