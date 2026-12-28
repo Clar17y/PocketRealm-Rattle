@@ -5,11 +5,14 @@ texts and limits come from the pure crate `newspure` in `pure/`.
 
 ```rust
 pub fn system(tx: &mut Tx<'_>, channel_type: &str, channel_id: &str, message: &str, activity: bool,
-    live: &mut Vec<Live>) -> Work<Message>
+    live: &mut Vec<Live>) -> Work<()>
 pub fn activity(tx: &mut Tx<'_>, item: &Activity, live: &mut Vec<Live>) -> Work<()>
 pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool>
 ```
 
+- Each system line or activity has its own savepoint. A permanent database refusal drops that line, including
+  its cooldown, message, activity and live event. The action continues. Private achievement notifications remain.
+  Player chat uses the ordinary transaction and still reports a failed save.
 - `system` adds one row to `chat_messages` and sends `chat:message` to the room `chat:CHANNEL`. A text ends after 200
   UTF-16 units, in the table and in the message.
 - `activity` announces an event in the world or in one zone. For a player it must first write `rattle.cooldowns`.

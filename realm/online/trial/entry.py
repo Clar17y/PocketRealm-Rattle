@@ -4,9 +4,10 @@ import hashlib
 import sys
 
 from check import Proxy, listen, newcomer, receipts, reset_owner, server, signed_in, soon, sql
+from rounds import refuse_insert
 
 
-def registration(program, cut):
+def registration(program, cut, refused=False):
     proxy = Proxy()
     saved = receipts()
     proxy.plan = cut
@@ -17,13 +18,14 @@ def registration(program, cut):
         assert sql(f"""SELECT count(*) FROM players WHERE account_id = {account};
                        SELECT count(*) FROM turn_banks WHERE player_id = '{who}';
                        SELECT count(*) FROM email_verification_tokens WHERE account_id = {account};
-                       SELECT count(*) FROM items WHERE owner_id = '{who}';""") == [["1"]] * 4
+                       SELECT count(*) FROM items WHERE owner_id = '{who}';""") == [
+                           ["1"], ["1"], ["0" if refused else "1"], ["1"]]
         expected = hashlib.sha256(refresh["refreshToken"].encode()).hexdigest()
         assert sql(f"SELECT token_hash FROM refresh_tokens WHERE account_id = {account};") == [[expected]]
         assert s.ask("POST", "/api/v1/auth/register", body=credentials)[0] == 409
         assert receipts() == saved + 1
         assert s.ask("POST", "/api/v1/auth/refresh", body=refresh)[0] == 200
-    print(f"ok registration with connection lost {cut} COMMIT")
+    print(f"ok registration with connection lost {cut} COMMIT, verification refused={refused}")
 
 
 def expiry(program):
@@ -109,6 +111,8 @@ if __name__ == "__main__":
     program = sys.argv[1]
     registration(program, "before")
     registration(program, "after")
+    with refuse_insert("email_verification_tokens"):
+        registration(program, "after", refused=True)
     reset(program)
     expiry(program)
     absent(program)

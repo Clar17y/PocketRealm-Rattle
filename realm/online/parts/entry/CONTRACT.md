@@ -87,6 +87,8 @@ in the hour starting with the first request. It counts addresses in lowercase. I
 Each reset link replaces its predecessor and lasts an hour. The database stores only the SHA-256 digest of
 the 32 random bytes encoded as hexadecimal text. The [sender](../../mail/CONTRACT.md) receives
 the matching plaintext only once the transaction is known to have committed.
+During registration a permanent database refusal of the verification link leaves the account, character
+and session intact. No letter is queued for that link. Resends and address changes still require the link.
 
 A change of the address or of the password leaves an open reset link valid until it expires. This
 weakness of the original stays for the comparison. A newer reset link for the account replaces the old one.

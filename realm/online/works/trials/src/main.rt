@@ -24,6 +24,8 @@ impl Example {
 impl Act for Example {
     fn mode(&self) -> Mode {
         match self.name.as_str() {
+            "aside-one" => Mode::One,
+            "aside-view" => Mode::View,
             "snapshot" => Mode::Snapshot,
             "view" | "change" | "kept" | "kept-late" | "kept-bad" => Mode::View,
             _ => Mode::Write,
@@ -67,6 +69,7 @@ impl Act for Example {
         let _ = tx.rng.unit();
         let _ = tx.rng.unit();
         println!("run {} {} {} {}", self.name, tx.now, tx.rng.x, tx.rng.count);
+        if self.name.starts_with("aside") { return self.aside(tx, attempt); }
         if matches!(self.name.as_str(), "snapshot" | "view") || self.saved.load(Ordering::SeqCst) {
             let a = tx.ask("SHOW transaction_isolation", &[])?;
             let b = tx.ask("SHOW transaction_read_only", &[])?;
@@ -98,6 +101,47 @@ impl Act for Example {
         let save_refusal = self.name == "saved";
         let status = if save_refusal || self.name == "undo" { 409 } else { 200 };
         Ok(Done { status, body: self.name.clone(), save_refusal, live, ..Done::default() })
+    }
+}
+
+impl Example {
+    fn aside(&self, tx: &mut Tx<'_>, attempt: u64) -> Work<Done> {
+        if self.name == "aside-one" {
+            return tx.aside(|_| Ok(Done::default()))?.ok_or(Fault::Replan);
+        }
+        if self.name == "aside-view" || self.name == "aside" {
+            let refused = tx.aside(|tx| {
+                tx.ask("UPDATE rattle.example SET n = n + 10 WHERE id = 1", &[])?;
+                tx.after_commit(|| println!("wrong delivery"))?;
+                tx.if_undone(|| println!("step undone"))?;
+                tx.ask("INSERT INTO rattle.example(id,n) VALUES(1,0)", &[])?;
+                Ok("wrong result")
+            })?;
+            assert!(refused.is_none());
+        }
+        tx.after_commit(|| println!("saved once"))?;
+        tx.if_undone(|| println!("action undone"))?;
+        if self.name == "aside" {
+            // This rollback must leave the earlier callbacks registered.
+            assert!(tx.aside(|tx| tx.ask("INSERT INTO rattle.example(id,n) VALUES(1,0)", &[]))?.is_none());
+        }
+        let event = tx.aside(|tx| {
+            tx.ask("UPDATE rattle.example SET n = n + 1 WHERE id = 1", &[])?;
+            if attempt == 0 {
+                match self.name.as_str() {
+                    "aside-deadlock" => { tx.ask("DO $$ BEGIN RAISE SQLSTATE '40P01'; END $$", &[])?; }
+                    "aside-conflict" => { tx.ask("DO $$ BEGIN RAISE SQLSTATE '40001'; END $$", &[])?; }
+                    "aside-lost" => { tx.ask("SELECT pg_terminate_backend(pg_backend_pid())", &[])?; }
+                    "aside-slow" => { tx.ask("DO $$ BEGIN RAISE SQLSTATE '57014'; END $$", &[])?; }
+                    "aside-lock" => { tx.ask("DO $$ BEGIN RAISE SQLSTATE '55P03'; END $$", &[])?; }
+                    "aside-replan" => return Err(Fault::Replan),
+                    "aside-row" => return Err(Fault::BadRow),
+                    _ => {}
+                }
+            }
+            Ok(Live { to: Target::Room("trial".into()), event: "kept".into(), json: "null".into() })
+        })?;
+        Ok(Done { status: 200, body: self.name.clone(), live: event.into_iter().collect(), ..Done::default() })
     }
 }
 
