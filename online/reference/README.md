@@ -99,7 +99,7 @@ keys and leads the names of the payment service, a push service and Discord to [
 in the client's container. A certificate made for this run lets the original use its own libraries unchanged.
 Nothing leaves the lab. The recordings are 12 suites of payments (342 steps), 35 of push messages (497) and 25 of
 Discord (519). On 28 December 2026 the original at `49b2bb4e` matched all 1,358 steps in those 72 suites
-with the lab at `86114c22`.
+with the lab at `a10226fc`.
 
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm --services replay
