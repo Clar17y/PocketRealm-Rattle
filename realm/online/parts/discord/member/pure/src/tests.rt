@@ -46,3 +46,14 @@ fn matching()
         "title": "Turns & Regeneration", "section": "Resources", "snippet": "Resources: Turns & Regeneration",
         "url": "https://example.test/wiki/resources/turns" }] });
 }
+
+#[test]
+fn ranking_lifetime()
+    panics_only_if { ⊤ }
+{
+    assert!(fresh(5, 60004, 60));
+    assert!(!fresh(5, 60005, 60));
+    assert!(!fresh(5, 4, 60));
+    assert!(!fresh(5, 5, 0));
+    assert!(!fresh(5, 900005, u64::MAX));
+}

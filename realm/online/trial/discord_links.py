@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import hmac
 import re
 import sys
+import time
 
 from check import player, server, sql, token
 
@@ -45,14 +46,15 @@ def unlink(app, number):
 
 
 @contextmanager
-def prepared(program, dedicated=True):
+def prepared(program, dedicated=True, **settings):
     sql(f"""DELETE FROM discord_duels WHERE guild_id='{GUILD}';
         DELETE FROM discord_account_links WHERE discord_guild_id='{GUILD}';
         DELETE FROM discord_link_codes WHERE discord_guild_id='{GUILD}';
+        DELETE FROM activity_logs WHERE result->>'achievementId'='discord_linked' AND player_id IN ('{player(1)}','{player(2)}');
         DELETE FROM player_achievements WHERE achievement_id='discord_linked' AND player_id IN ('{player(1)}','{player(2)}');
         UPDATE accounts a SET active_player_id=p.id FROM players p
         WHERE p.account_id=a.id AND p.id IN ('{player(1)}','{player(2)}');""")
-    settings = {"DISCORD_INTERNAL_API_KEY": KEY}
+    settings["DISCORD_INTERNAL_API_KEY"] = KEY
     if dedicated:
         settings["DISCORD_LINK_CODE_SECRET"] = SECRET
     with server(program, **settings) as app:
@@ -144,8 +146,62 @@ def duels(program):
         assert not bot(app, path + "replay?page=100")[1]["replay"]["entries"]
 
 
+def failures(program):
+    with prepared(program) as app:
+        # Force the unique index to reject every draw. Sequence advances survive rollback.
+        code = issue(app, USER)
+        sql("""CREATE SEQUENCE attempts;
+            CREATE FUNCTION collide() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM nextval('attempts');
+            NEW.code_hash := (SELECT code_hash FROM discord_link_codes LIMIT 1);
+            RETURN NEW; END $$;
+            CREATE TRIGGER collide BEFORE INSERT ON discord_link_codes FOR EACH ROW EXECUTE FUNCTION collide();""")
+        try:
+            status, body = bot(app, "link-codes", {"discordUserId": OTHER, "discordGuildId": GUILD})
+            assert status == 500 and body["error"]["code"] == "DISCORD_LINK_CODE_GENERATION_FAILED"
+            assert sql("SELECT last_value FROM attempts") == [["5"]]
+        finally:
+            sql("DROP TRIGGER collide ON discord_link_codes; DROP FUNCTION collide(); DROP SEQUENCE attempts;")
+        sql("""CREATE FUNCTION no_log() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'trial'; END $$;
+            CREATE TRIGGER no_log BEFORE INSERT ON activity_logs FOR EACH ROW
+            WHEN (NEW.activity_type='achievement') EXECUTE FUNCTION no_log();""")
+        try:
+            assert claim(app, 1, code)[0] == 500
+        finally:
+            sql("DROP TRIGGER no_log ON activity_logs; DROP FUNCTION no_log();")
+        assert app.ask("GET", ROOT + "link", player(1))[1]["linked"]
+        assert claim(app, 1, code)[0] == 400
+        assert sql(f"""SELECT count(*) FROM player_achievements WHERE player_id='{player(1)}'
+                       AND achievement_id='discord_linked'""") == [["1"]]
+
+
+def ranking(program):
+    path = f"users/{USER}/rank/character_level?guildId={GUILD}"
+    for interval in (2, 0):
+        with prepared(program, RANKING_SECONDS=interval) as app:
+            assert claim(app, 1, issue(app, USER))[0] == 201
+            assert claim(app, 2, issue(app, OTHER))[0] == 201
+            status, body = bot(app, path)
+            assert status == 200
+            first = body["rank"]
+            assert first["rank"] is not None and first["score"] is not None
+            if interval:
+                other = bot(app, path.replace(USER, OTHER))[1]["rank"]
+                assert other["rank"] != first["rank"]
+            sql(f"UPDATE players SET character_level=character_level+1 WHERE id='{player(1)}'")
+            try:
+                if interval:
+                    assert bot(app, path)[1]["rank"] == first, "a warm board changed before the next refresh"
+                    assert bot(app, path.replace("character_level", "boss_damage"))[1]["rank"]["rank"] is None
+                    time.sleep(interval + 0.1)
+                assert bot(app, path)[1]["rank"]["score"] == first["score"] + 1
+            finally:
+                sql(f"UPDATE players SET character_level=character_level-1 WHERE id='{player(1)}'")
+
+
 if __name__ == "__main__":
-    checks = {test.__name__: test for test in (links, conflicts, duels)}
+    checks = {test.__name__: test for test in (links, conflicts, duels, failures, ranking)}
     for name in sys.argv[2:] or checks:
         checks[name](sys.argv[1])
         print(name, "passed", flush=True)

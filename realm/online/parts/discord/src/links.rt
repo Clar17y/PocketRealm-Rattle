@@ -6,6 +6,7 @@ use discordmember::search::Kind;
 struct Settings {
     secret: String,
     web: String,
+    rankings: u64,
 }
 
 fn settings() -> &'static Settings {
@@ -15,7 +16,8 @@ fn settings() -> &'static Settings {
         let secret = get("DISCORD_LINK_CODE_SECRET").or_else(|| get("DISCORD_INTERNAL_API_KEY")).unwrap_or_default();
         let web = get("POCKETREALM_WEB_BASE_URL").or_else(|| get("PUBLIC_WEB_URL"))
             .unwrap_or_else(|| "http://localhost:3002".into());
-        Settings { secret: secret.trim().to_string(), web }
+        let rankings = get("RANKING_SECONDS").and_then(|s| s.parse::<u64>().ok()).unwrap_or(60);
+        Settings { secret: secret.trim().to_string(), web, rankings }
     })
 }
 
@@ -87,7 +89,7 @@ impl Act for Request {
             Action::Waiting(guild) => links::waiting(tx, guild),
             Action::Sync(id) => links::sync(tx, req, id),
             Action::Character(guild, user, read) => reads::show(tx, req, guild, user, *read),
-            Action::Rank(guild, user, category) => reads::show(tx, req, guild, user, Read::Rank(category)),
+            Action::Rank(guild, user, category) => reads::show(tx, req, guild, user, Read::Rank(category, settings().rankings)),
             Action::Search(kind, query) => search::lookup(tx, *kind, query, &settings().web),
             Action::Duel(guild, channel, a, b) => duels::create(tx, req, guild, channel, a, b),
             Action::Message(id, message) => duels::message(tx, req, id, message),

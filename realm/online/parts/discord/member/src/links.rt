@@ -85,7 +85,7 @@ pub fn claim(tx: &mut Tx<'_>, request: &str, account: &str, player: &str, secret
     // A refusal rolls the consumption back. A second claimant waits and rechecks used_at.
     let codes = tx.ask("UPDATE discord_link_codes SET used_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms'
         WHERE code_hash=$1 AND used_at IS NULL AND expires_at>TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms'
-        RETURNING discord_guild_id,discord_user_id", &[&digest(secret, &code.trim().to_uppercase()), &now])?;
+        RETURNING discord_guild_id,discord_user_id", &[&digest(secret, code), &now])?;
     let Some(row) = codes.get(0) else { return Ok(invalid()); };
     let guild = required(row, 0)?;
     let user = required(row, 1)?;

@@ -14,17 +14,17 @@ struct Group {
 
 fn groups(tx: &mut Tx<'_>, kind: Kind) -> Work<BTreeMap<String, Group>> {
     let source = match kind {
-        Kind::Item => "SELECT name,id,season_id FROM item_templates ORDER BY name,id",
-        Kind::Mob => "SELECT name,id,season_id FROM mob_templates ORDER BY name,id",
-        Kind::Resource => "SELECT n.resource_type AS name,n.id,z.season_id FROM resource_nodes n
-            JOIN zones z ON z.id=n.zone_id ORDER BY n.resource_type,n.zone_id",
+        Kind::Item => "SELECT name,id,season_id,id AS ordering FROM item_templates",
+        Kind::Mob => "SELECT name,id,season_id,id AS ordering FROM mob_templates",
+        Kind::Resource => "SELECT n.resource_type AS name,n.id,z.season_id,n.zone_id AS ordering FROM resource_nodes n
+            JOIN zones z ON z.id=n.zone_id",
         Kind::Wiki => return Err(Fault::BadRow),
     };
     let mut groups = BTreeMap::new();
     let sql = format!("WITH names AS ({source})
         SELECT n.name,n.id,n.season_id,(extract(epoch FROM s.starts_at)*1000)::bigint,
             n.season_id=(SELECT id FROM seasons WHERE status='active' LIMIT 1)
-        FROM names n LEFT JOIN seasons s ON s.id=n.season_id");
+        FROM names n LEFT JOIN seasons s ON s.id=n.season_id ORDER BY n.name,n.ordering");
     for row in &tx.ask(&sql, &[])? {
         let name = required(row, 0)?;
         let season = text(row, 2)?;

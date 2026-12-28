@@ -39,10 +39,49 @@ pub fn linked(tx: &mut Tx<'_>, request: &str, guild: &str, user: &str, viewer: V
         title: text(row, 3)?, season: text(row, 4)?, realm: text(row, 5)?, active: rowbase::flag(row, 6)?.unwrap_or(false) }))
 }
 
-fn rank(tx: &mut Tx<'_>, request: &str, p: &Player, category: &str) -> Work<Done> {
+// Discord asks for one private position. Share it only with the same player on the same board.
+struct Position {
+    player: String,
+    category: String,
+    season: Option<String>,
+    active: bool,
+    at: u64,
+    value: Json,
+}
+
+static RANKS: std::sync::Mutex<Vec<Position>> = std::sync::Mutex::new(Vec::new());
+
+fn rank(tx: &mut Tx<'_>, request: &str, p: &Player, category: &str, seconds: u64) -> Work<Done> {
     if onlineprogress::crown_group(category).is_none() && !matches!(category, "guild_level" | "guild_members" | "guild_renown") {
         return Ok(error(request, 400, "INVALID_CATEGORY", &format!("Invalid leaderboard category: {category}")));
     }
+    if seconds == 0 { return Ok(json(200, &calculate(tx, p, category)?)); }
+    let same = |r: &Position| r.player == p.id && r.category == category && r.season == p.season && r.active == p.active;
+    let previous = {
+        let ranks = RANKS.lock().unwrap_or_else(|e| e.into_inner());
+        ranks.iter().find(|r| same(r)).map(|r| (r.at, r.value.clone()))
+    };
+    if let Some((at, value)) = &previous {
+        if linkrules::fresh(*at, tx.now, seconds) { return Ok(json(200, value)); }
+    }
+    let value = match calculate(tx, p, category) {
+        Ok(value) => value,
+        Err(e @ Fault::Db(onlinebase::Trouble::Refused(_))) => {
+            let (_, value) = previous.ok_or(e)?;
+            return Ok(json(200, &value));
+        }
+        Err(e) => return Err(e),
+    };
+    let done = json(200, &value);
+    let mut ranks = RANKS.lock().unwrap_or_else(|e| e.into_inner());
+    ranks.retain(|r| !same(r));
+    if ranks.len() >= 256 { ranks.remove(0); }
+    ranks.push(Position { player: p.id.clone(), category: category.to_string(), season: p.season.clone(),
+        active: p.active, at: tx.now, value });
+    Ok(done)
+}
+
+fn calculate(tx: &mut Tx<'_>, p: &Player, category: &str) -> Work<Json> {
     let mut rank = None;
     let mut score = None;
     let mut total = 0.0;
@@ -59,12 +98,12 @@ fn rank(tx: &mut Tx<'_>, request: &str, p: &Player, category: &str) -> Work<Done
         rank = rowbase::big(row, 1)?.map(|n| n as f64);
         score = rowbase::big(row, 2)?.map(|n| n as f64);
     }
-    Ok(json(200, &object! { "rank": object! { "category": category, "rank": rank, "score": score,
-        "totalPlayers": total, "lastRefreshedAt": iso(tx.now) } }))
+    Ok(object! { "rank": object! { "category": category, "rank": rank, "score": score,
+        "totalPlayers": total, "lastRefreshedAt": iso(tx.now) } })
 }
 
 #[derive(Clone, Copy)]
-pub enum Read<'a> { Profile, Turns, Skills, Rank(&'a str) }
+pub enum Read<'a> { Profile, Turns, Skills, Rank(&'a str, u64) }
 
 pub fn show(tx: &mut Tx<'_>, request: &str, guild: &str, user: &str, read: Read<'_>) -> Work<Done> {
     let p = match linked(tx, request, guild, user, Viewer::Profile)? {
@@ -92,7 +131,7 @@ pub fn show(tx: &mut Tx<'_>, request: &str, guild: &str, user: &str, read: Read<
             }
             object! { "skills": skills }
         }
-        Read::Rank(category) => return rank(tx, request, &p, category),
+        Read::Rank(category, seconds) => return rank(tx, request, &p, category, seconds),
     };
     Ok(json(200, &body))
 }

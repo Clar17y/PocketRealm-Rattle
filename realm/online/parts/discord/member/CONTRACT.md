@@ -18,5 +18,7 @@ A concurrent accept waits for the result. No player, bank, inventory, allocation
 Replay entries keep their names. The summary on a page shows current names for the two participants.
 
 The rules in pure have separate proofs. The database and integration behaviour needs comparisons and trials.
-The local rank projection reads a fresh snapshot. The original can serve an earlier cached board.
+Up to 256 private rank answers stay for RANKING_SECONDS, keyed by player, category, season and active status.
+Zero disables storage. A refused refresh may use the same position at its old time. The original refreshes
+all realms together every 15 minutes. Here each position has its own refresh time.
 The original performs its final duel read after commit, so a failed final read there can leave a completed duel.

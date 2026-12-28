@@ -50,6 +50,14 @@ pub fn offset(page: u32) -> u32
     page.min(100).saturating_sub(1).saturating_mul(10)
 }
 
+#[total]
+pub fn fresh(at: u64, now: u64, seconds: u64) -> bool
+    ensures disabled { seconds ≡ 0 → result ≡ false }
+    ensures expired { at + 900000 ≤ now → result ≡ false }
+{
+    now >= at && now.saturating_sub(at) < seconds.min(900).saturating_mul(1000)
+}
+
 pub fn replay(id: &str, status: &str, page: u32, summary: Json, log: Json, a: &str, b: &str) -> Json {
     let mut fields = Vec::new();
     if let Json::Object(items) = &summary {
