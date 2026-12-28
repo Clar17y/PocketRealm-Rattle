@@ -1,0 +1,49 @@
+#![dialect(Rust)]
+
+pub mod bot;
+pub mod router;
+pub use bot::{Bot, Done, Interaction};
+
+// Replace these modules with the files in flows as they arrive.
+pub mod flows {
+    pub mod lookup {
+        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
+    }
+    pub mod wiki {
+        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
+    }
+    pub mod player {
+        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
+    }
+    pub mod link {
+        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
+    }
+    pub mod report {
+        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
+    }
+    pub mod announce {
+        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
+    }
+    pub mod staff {
+        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
+    }
+    pub mod duel {
+        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
+    }
+    pub mod notify {
+        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
+    }
+    pub mod support {
+        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
+    }
+    pub mod triage {
+        pub fn run(_: &crate::Bot) -> crate::Done { Ok(()) }
+    }
+    pub mod notices {
+        pub fn run(_: &crate::Bot) -> crate::Done { Ok(()) }
+    }
+}
+
+pub fn start(_now: fn() -> u64, _speed: u32) -> std::process::ExitCode {
+    std::process::ExitCode::FAILURE
+}

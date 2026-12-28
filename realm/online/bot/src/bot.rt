@@ -1,0 +1,24 @@
+pub use botgate::{Claims, Discord, Game, Interaction, PocketRealmApiError, Refusal};
+use json::Json;
+
+pub type Done = Result<(), Refusal>;
+
+pub struct Bot {
+    pub discord: Discord,
+    pub game: Game,
+    pub claims: Claims,
+    /// The fields of parseBotConfig, with the original names.
+    pub settings: Json,
+    /// Unix time in milliseconds.
+    pub now: fn() -> u64,
+}
+
+pub fn period(seconds: u64, speed: u32) -> std::time::Duration {
+    std::time::Duration::from_secs(seconds).checked_div(speed).unwrap_or_default()
+}
+
+#[test]
+fn comparison_clock() {
+    assert_eq!(period(30, 60).as_millis(), 500);
+    assert_eq!(period(60, 1).as_secs(), 60);
+}
