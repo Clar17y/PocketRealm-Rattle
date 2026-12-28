@@ -1,5 +1,6 @@
 """Regression tests use short invented logs and the real exception inventory."""
 from contextlib import redirect_stdout
+import gzip
 import io
 import json
 from pathlib import Path
@@ -27,7 +28,7 @@ def storm_log(players=40, seed=51):
 
 
 IMAGE = "sha256:" + "c"*64
-PROGRAMS = {"online": "a"*64, "standstill": "b"*64}
+PROGRAMS = {"online": "a"*64, "standstill": "b"*64, "discordbot": "d"*64, "botstandstill": "e"*64}
 
 
 CORE = {
@@ -60,7 +61,9 @@ def trial_log():
         script = cmd.split()[0]
         log.append("BEGIN " + cmd)
         log.extend(RECOVERY.get(cmd, []))
-        if script in ("check.py", "people.py", "hall.py", "rounds.py"):
+        if script == "outside_fields.py":
+            log.append("106 recorded field refusals, 0 different")
+        elif script in cases and script != "statements.py":
             for name in cases[script]:
                 if script == "check.py":
                     log.extend(CORE.get(name, []))
@@ -107,6 +110,8 @@ def trial_log():
 class Records(unittest.TestCase):
     def setUp(self):
         self.base = read(RESULTS / "baseline.json")
+
+    def replay_fixture(self):
         self.groups = [g for g in expected() if g["suite"] == "outside"]
         self.lines = ["outside 40 steps, 6 differences in 2 cases", "draining 3 steps, 0 differences in 0 cases"]
         for group in self.groups:
@@ -224,6 +229,18 @@ class Records(unittest.TestCase):
             record.publish(None)
         write.assert_not_called()
 
+    def test_an_earlier_run_cannot_stand_for_the_new_suites(self):
+        observed = read(RESULTS / "observations.json")
+        earlier = dict(observed, suites={k: v for k, v in observed["suites"].items() if k in {"guild", "casino"}})
+        with patch.object(check, "read", lambda p: earlier if p.name == "observations.json" else read(p)):
+            draft = check.render(self.base, {})
+            self.assertIn("[earlier run](results/observations.json) of 2 suites on", draft)
+        with TemporaryDirectory() as folder, patch.object(record, "RESULTS", Path(folder)), \
+                patch.object(record, "baseline", return_value=self.base), patch.object(Path, "write_text") as write:
+            with patch.object(record, "read", return_value=earlier), self.assertRaisesRegex(ValueError, "historical observations"):
+                record.publish(None)
+            write.assert_not_called()
+
     def test_every_recording_is_required(self):
         with patch("steps.ARCHIVES") as archives:
             archives.glob.return_value = [p for p in record.ARCHIVES.glob("*.json.gz") if p.name != "ranks.json.gz"]
@@ -244,6 +261,7 @@ class Records(unittest.TestCase):
                          ["realm/online/hosting/Dockerfile", "lab/bench.mjs"])
 
     def test_a_log_begins_with_what_ran(self):
+        self.replay_fixture()
         head = [f"image {IMAGE}", *(f"{value}  {name}" for name, value in PROGRAMS.items())]
         with TemporaryDirectory() as temp, patch.multiple(record, inputs=lambda: "now", expected=lambda: self.groups,
                                                           catalogue=lambda _: self.suites):
@@ -255,11 +273,12 @@ class Records(unittest.TestCase):
 
             entry = capture(head)
             self.assertEqual((entry["image"], entry["programs"], set(entry["result"])), (IMAGE, PROGRAMS, set(self.suites)))
-            for lines in ([], head[1:], head[:2], head[::-1], ["image postgres:16-alpine", *head[1:]]):
+            for lines in ([], head[1:], head[:2], head[:3], head[:-1], head[::-1], ["image postgres:16-alpine", *head[1:]]):
                 with self.subTest(lines=lines), self.assertRaisesRegex(ValueError, "does not begin"):
                     capture(lines)
 
     def test_missing_suite(self):
+        self.replay_fixture()
         self.assertEqual(len(record.replay(self.lines, self.groups, self.suites)), 2)
         with self.assertRaisesRegex(ValueError, "missing suite"):
             record.replay(self.lines[:1] + self.lines[2:], self.groups, self.suites)
@@ -267,12 +286,14 @@ class Records(unittest.TestCase):
             record.replay([self.lines[0].replace("40 steps", "39 steps"), *self.lines[1:]], self.groups, self.suites)
 
     def test_extra_difference(self):
+        self.replay_fixture()
         self.lines[0] = self.lines[0].replace("6 differences", "7 differences")
         self.lines.append(json.dumps(dict(suite="outside", case="link", path="/link/responses/0/json/new", expected=0, actual=1)))
         with self.assertRaisesRegex(ValueError, "unnamed"):
             record.replay(self.lines, self.groups, self.suites)
 
     def test_replaced_and_repeated(self):
+        self.replay_fixture()
         for entry in (json.dumps(dict(named.decode(self.lines[2]), actual=409)), self.lines[3]):
             with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "exceptions changed"):
                 record.replay([*self.lines[:2], entry, *self.lines[3:]], self.groups, self.suites)
@@ -398,6 +419,8 @@ class Records(unittest.TestCase):
 
     def test_a_fault_needs_its_own_failure(self):
         faults = controls.trial_faults()
+        # Exercise the failure matcher without preparing a live trial database.
+        faults.fresh_players = Mock()
         failures = {
             "release": "AssertionError('wrong release')",
             "disband": "AssertionError(('disband count', []))",
@@ -407,6 +430,21 @@ class Records(unittest.TestCase):
             "balance": "AssertionError(('INSUFFICIENT_POINTS', 500, {'code': 'INTERNAL_ERROR'}))",
             "expired": "AssertionError(('character_level', 500, {'code': 'INTERNAL_ERROR'}, 0.01))",
             "link": "AssertionError(500)",
+            "double_grant": "AssertionError('second grant')",
+            "wrong_owner": "AssertionError('wrong owner')",
+            "changed_bytes": "AssertionError('valid signature rejected')",
+            "bot_key": "AssertionError('bot key ignored')",
+            "reuse_code": "AssertionError('used code accepted')",
+            "late_code": "AssertionError('expired code accepted')",
+            "repeat_duel": "AssertionError('duel resolved twice')",
+            "push_early": "AssertionError('uncommitted push')",
+            "private_push": "AssertionError('private address reached')",
+            "gone_push": "AssertionError('subscription kept after 410')",
+            "twice_scout": "AssertionError('scout notice count')",
+            "lost_notice": "AssertionError('lost notice after commit')",
+            "twice_ticket": "AssertionError('ticket posted twice')",
+            "over_cap": "AssertionError('daily limit')",
+            "unlinked": "AssertionError('unlinked preferences')",
             "warning": "AssertionError('boss warning at error')",
             "optional": "AssertionError('silent')",
             "deadline": "AssertionError(('broken run', 200, {'status': 'in_progress'}))",
@@ -436,6 +474,7 @@ class Records(unittest.TestCase):
             return said.getvalue().splitlines()
 
         detected = [f"{fault} detected by {case}" for script in faults.CASES.values() for fault, (case, _) in script.items()]
+        self.assertEqual(set(failures), {name for group in faults.CASES.values() for name in group})
         self.assertEqual(run(), detected)
         self.assertEqual(run(wake="TimeoutExpired(['./bin/faulty'], 5)"), detected)
         others = ["RuntimeError('no server')", "AssertionError('nobody waits')", "AssertionError()", "AssertionError(0.4)",
@@ -474,18 +513,18 @@ class Records(unittest.TestCase):
     def test_build_evidence(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
-            app = root / "realm/online/app"
-            app.mkdir(parents=True)
-            for name in ("online", "standstill"):
-                (app / name).write_bytes(name.encode())
-                (app / (name + ".verdict")).write_bytes(name.encode())
+            files = {name: root / "realm/online" / ("bot" if "bot" in name else "app") / name for name in PROGRAMS}
+            for name, path in files.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(name.encode())
+                path.with_suffix(".verdict").write_bytes(name.encode())
             events = root / "events.json"
             rows = [json.dumps({"id": {"testSummary": {"label": label}}, "testSummary": {"overallStatus": "PASSED"}})
                     for label in record.test_labels()]
             events.write_text("\n".join(rows))
             proof = record.proof(events, root, 75, False)
             self.assertEqual(proof["tests"], record.test_labels())
-            self.assertEqual(proof["bytes"], {"online": 6, "standstill": 10})
+            self.assertEqual(proof["bytes"], {name: len(name) for name in PROGRAMS})
             record.save(root / "prove.json", proof)
             for earlier, words in ((False, ""), (True, "1")):
                 with self.subTest(earlier=earlier), redirect_stdout(io.StringIO()) as said:
@@ -493,16 +532,17 @@ class Records(unittest.TestCase):
                     self.assertEqual(json.loads(said.getvalue()), dict(proof, earlier_results=earlier))
             with redirect_stdout(io.StringIO()) as said:
                 record.main("programs", root / "prove.json")
-            self.assertEqual(said.getvalue(), "".join(f"{digest(app / name)}  {name}\n" for name in ("online", "standstill")))
+            self.assertEqual(said.getvalue(), "".join(f"{digest(path)}  {name}\n" for name, path in files.items()))
             axioms = root / "other.verdict.axioms"
             axioms.touch()
             with self.assertRaisesRegex(ValueError, "axioms"):
                 record.proof(events, root, 75, False)
             axioms.unlink()
-            (app / "online").write_bytes(b"different")
-            with self.assertRaisesRegex(ValueError, "verdict mismatch"):
-                record.proof(events, root, 75, False)
-            (app / "online").write_bytes(b"online")
+            for name, path in files.items():
+                path.write_bytes(b"different")
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "verdict mismatch"):
+                    record.proof(events, root, 75, False)
+                path.write_bytes(name.encode())
             events.write_text("\n".join(rows[1:]))
             with self.assertRaisesRegex(ValueError, "missing"):
                 record.proof(events, root, 75, False)
@@ -539,6 +579,40 @@ class Records(unittest.TestCase):
         for changed in (start, finish, start + "\n" + start, finish + "\n" + start, "trial bad_boss\n" + finish):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 record.trial_results(good.replace(start + "\n" + finish, changed))
+
+    def test_service_cases_must_pass_in_their_own_trials(self):
+        good = trial_log()
+        cases = record.trial_results(good)["cases"]
+        for script, case in (("outside", "scheduled"), ("payments", "recovery"), ("push", "disabled"),
+                             ("discord_links", "conflicts"), ("discord_desk", "concurrent_receipts")):
+            with self.subTest(script=script):
+                self.assertIn(case, cases.get(script + ".py", []))
+                line = f"ok {case} (1.0 s)"
+                start = good.index(f"BEGIN {script}.py ./online\n")
+                end = good.index(f"PASS {script}.py ./online", start)
+                missing = good[:start] + good[start:end].replace(line, "") + good[end:]
+                duplicate = good[:end] + line + "\n" + good[end:]
+                moved = missing.replace("PASS hall.py", line + "\nPASS hall.py")
+                for reason, bad in (("missing", missing), ("duplicate", duplicate), ("moved", moved)):
+                    with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "trial case"):
+                        record.trial_results(bad)
+
+    def test_discord_field_refusals_match_the_recordings(self):
+        good = trial_log()
+        line = "106 recorded field refusals, 0 different"
+        for change in ("", line + "\n" + line, line.replace("106", "105"), line.replace("0 different", "1 different")):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "field refusals"):
+                record.trial_results(good.replace(line, change))
+        self.assertEqual(record.trial_results(good)["discord_refusals"], 106)
+        with TemporaryDirectory() as folder, patch.object(record, "ARCHIVES", Path(folder)):
+            refusal = {"status": 400, "json": {"error": {"code": "VALIDATION_ERROR"}}}
+            step = {"responses": [refusal, {"status": 400}, refusal, {"status": 401}]}
+            data = gzip.compress(json.dumps({"steps": [step]}).encode())
+            for name in ("discord-one", "discord-two", "push-one"):
+                (Path(folder) / (name + ".json.gz")).write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "field refusals"):
+                record.trial_results(good)
+            self.assertEqual(record.trial_results(good.replace("106 recorded", "4 recorded"))["discord_refusals"], 4)
 
     def test_statement_counts_are_those_of_the_documents(self):
         good = trial_log()
@@ -655,14 +729,15 @@ class Records(unittest.TestCase):
             entry = replay[group["suite"]]
             entry["changed"] += bool(group["fields"])
             entry["fields"] += len(group["fields"])
-        proof = dict(tests=record.test_labels(), axioms=[], programs=PROGRAMS, bytes=dict(online=9950456, standstill=9940000),
+        sizes = dict(online=9950456, standstill=9940000, discordbot=2233445, botstandstill=2345678)
+        proof = dict(tests=record.test_labels(), axioms=[], programs=PROGRAMS, bytes=sizes,
                      seconds=5400, earlier_results=False)
         fake = {"sources": self.base["client"], "prove": proof,
                 "trials": record.trial_results(trial_log()),
                 "compare": dict(api=3, generated=6, live=5, letters=4, routes=self.base["routes"], state=2, unreadable=1,
                                 routed=sum(s["requests"] for s in self.base["suites"].values()) - 6,
                                 **{name: row["rows"] for name, row in record.rule_records().items()}),
-                "replay": replay, "faults": self.base["plan"]}
+                "replay": replay, "bot": steps.bot_catalogue(), "faults": self.base["plan"]}
         entries = {k: record.seal(dict(input="test", log="0"*64, result=v), runs=1, failed=[]) for k, v in fake.items()}
         entries["trials"] = record.seal(entries["trials"], runs=3, failed=["1"*64])
         for step in WITH_POSTGRES:
@@ -674,7 +749,30 @@ class Records(unittest.TestCase):
         check.validate(entries, self.base, "test")
         report = check.render(self.base, entries)
         self.assertNotIn(check.PENDING, report)
-        self.assertIn("`sources` 1, `prove` 1, `compare` 1, `trials` 3 (1 failed), `replay` 1, `faults` 1.", report)
+        self.assertIn("`sources` 1, `prove` 1, `compare` 1, `trials` 3 (1 failed), `replay` 1, `bot` 1, `faults` 1.", report)
+        self.assertIn("`discordbot` with 2,233,445 bytes", report)
+        self.assertIn("`botstandstill` with 2,345,678 bytes", report)
+        self.assertIn("bash scripts/verify-server.sh bot", report)
+        self.assertIn("72 suites", report)
+        self.assertIn("106 recorded field refusals", report)
+        self.assertIn("666 pure calls", report)
+        self.assertIn("166 paired steps", report)
+        old = {k: v for k, v in entries.items() if k != "bot"}
+        with self.assertRaisesRegex(ValueError, "incomplete release"):
+            check.validate(old, self.base, "test")
+        for bad in ({}, dict(fake["bot"], start={"steps": 1}), dict(fake["bot"], extra={"calls": 5})):
+            with patch.dict(entries, bot=record.seal(entries["bot"], result=bad)), self.assertRaisesRegex(ValueError, "bot"):
+                check.validate(entries, self.base, "test")
+        old_programs = {k: v for k, v in PROGRAMS.items() if "bot" not in k}
+        with patch.dict(proof, programs=old_programs), self.assertRaisesRegex(ValueError, "missing program"):
+            seal("prove")
+            check.validate(entries, self.base, "test")
+        seal("prove")
+        with patch.dict(fake["trials"], discord_refusals=105):
+            seal("trials")
+            with self.assertRaisesRegex(ValueError, "field refusals"):
+                check.validate(entries, self.base, "test")
+        seal("trials")
         self.assertIn(f"`{IMAGE}`", report)
         self.assertIn("took 5,400 seconds in an empty folder.\nIts programs `online` with 9,950,456 bytes", report)
         self.assertIn("used\nanother build of `standstill`.", report)

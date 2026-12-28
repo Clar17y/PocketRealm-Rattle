@@ -4,8 +4,8 @@ import re
 import sys
 
 import record
-from steps import (CUTS, HERE, RECOVERY, RESULTS, ROOT, STEPS, WITH_POSTGRES, callers, expected, inputs, named, read, stated,
-                   trial_cases, trials)
+from steps import (CUTS, HERE, PROGRAMS, RECOVERY, RESULTS, ROOT, SERVICES, STEPS, WITH_POSTGRES, callers, expected, inputs,
+                   named, read, stated, trial_cases, trials)
 
 
 def require(condition, message):
@@ -28,7 +28,7 @@ def validate(records, base, current):
     require(data["faults"] == base["plan"], "fault coverage changed")
     proof = data["prove"]
     require(proof["tests"] == record.test_labels() and proof["axioms"] == [], "proof or test coverage changed")
-    require(set(proof["programs"]) == {"online", "standstill"} and digests(*proof["programs"].values()),
+    require(proof["programs"].keys() == PROGRAMS.keys() and digests(*proof["programs"].values()),
             "missing program digest")
     require(proof["bytes"].keys() == proof["programs"].keys() and type(proof["earlier_results"]) is bool
             and all(type(n) is int and n > 0 for n in [*proof["bytes"].values(), proof["seconds"]]), "incomplete build")
@@ -45,6 +45,8 @@ def validate(records, base, current):
             "comparison disagrees with the game records")
     trial = data["trials"]
     require(trial["runs"] == trials() and trial["cases"] == trial_cases(), "incomplete trials")
+    require(type(trial["discord_refusals"]) is int and trial["discord_refusals"] == record.discord_refusals(),
+            "incomplete Discord field refusals")
     require(trial["bootstrap"] == base["bootstrap"], "first page differs from recordings")
     core = trial["core"]
     times = ("slowest_ms", "read_ms", "killed_ms", "receipt_ms", "unknown_seconds", "ready_ms", "deadlock_ms")
@@ -83,6 +85,7 @@ def validate(records, base, current):
     require(wheel["winners"] == 3000 and 0 < wheel["statements"] < 40 and wheel["seconds"] > 0,
             "inconsistent roulette result")
     require(data["replay"] == totals_for(base, data["replay"]), "missing suite, extra difference or wrong count")
+    require(record.encode(data["bot"]) == record.encode(base["bot"]), "incomplete bot replay or wrong count")
 
 
 def check_portions(portions, left):
@@ -181,11 +184,11 @@ def render(base, records):
     cases = trial_cases()
     values = {"FILES": base["client"]["files"], "COMMIT": base["client"]["commit"],
               "BROWSER_STEPS": sum(c["steps"] for c in chapters), "BALANCES": sum(c["checks"] for c in chapters),
-              "PURCHASE": website["purchase"][0], "LIST": website["purchase"][1],
               "UNKNOWN_ROUTE": website["unknown"][0], "DENIED": website["unknown"][1], "CLOSE": website["close"],
               "ROUTES": base["routes"], "SUITES": len(base["suites"]),
-              "UNSERVED": sum(base["unserved"].values()), "DISCORD": base["unserved"]["Discord"],
-              "ALL_ROUTES": base["routes"] + sum(base["unserved"].values()),
+              "SERVICE_SUITES": sum(name.startswith(SERVICES) for name in base["suites"]),
+              "BOT_SUITES": len(base["bot"]), "RUN_STEPS": len(STEPS),
+              "OBSERVED_SUITES": len(observed["suites"]),
               "SERIES": observed["commit"], "SEEN": seen(observed["suites"]), "SAMPLE_COMMIT": failed["commit"],
               "TESTS": len(record.test_labels()), "RECOVERY": sum(map(len, RECOVERY.values())),
               "RUNS": len(trials()), "SCRIPTS": len({run.split()[0] for run in trials()}),
@@ -206,6 +209,7 @@ def render(base, records):
     if records:
         data = {k: v["result"] for k, v in records.items()}
         proof = data["prove"]
+        bot = data["bot"]
         trial = data["trials"]
         core = trial["core"]
         queue = trial["backlog"]
@@ -215,6 +219,11 @@ def render(base, records):
                       FOLDER="a folder with results of earlier builds, so a clean build can take longer"
                              if proof["earlier_results"] else "an empty folder",
                       ONLINE=f"{proof['bytes']['online']:,}", STANDSTILL=f"{proof['bytes']['standstill']:,}",
+                      DISCORDBOT=f"{proof['bytes']['discordbot']:,}", BOTSTANDSTILL=f"{proof['bytes']['botstandstill']:,}",
+                      BOT_CALLS=sum(row.get("calls", 0) for row in bot.values()),
+                      DISCORD_REFUSALS=trial["discord_refusals"],
+                      BOT_STEPS=sum(row.get("steps", 0) for name, row in bot.items() if not name.startswith("pair-")),
+                      PAIR_STEPS=sum(row["steps"] for name, row in bot.items() if name.startswith("pair-")),
                       IMAGE=records["trials"]["image"], MEASURED=measured(proof["programs"]["standstill"]),
                       EVENING="the same SHA-256 as" if proof["programs"]["online"] == EVENING else "another SHA-256 than",
                       STEP_RUNS=", ".join(f"`{step}` {records[step]['runs']}" +

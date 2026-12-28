@@ -15,7 +15,7 @@ website -- HTTP and live sockets --> door --> identity and route checks
                                     \           |          /
                                PostgreSQL tables and receipts
                                                  |
-                            after commit --> write reply, live messages, mail queue
+                            after commit --> reply, live messages, mail, push and support queues
 ```
 
 With mail enabled, the server answers a request for a password reset link without waiting for the background job.
@@ -23,13 +23,15 @@ It queues the letter only after commit.
 
 ## What the checks establish
 
-The build requires @@TESTS@@ passing test targets, both programs byte-for-byte equal to their verdicts,
+The build requires @@TESTS@@ passing test targets, each server and bot program byte-for-byte equal to its verdict,
 and no verdict axiom files. The [queue rules](../../realm/online/desk/src/lib.rt) specify which job
 may run and when a write may be retried. Other proofs cover selected calculations such as turn
 bounds, bag space and email limits. Proofs apply to those functions under their stated assumptions.
 They cannot establish SQL effects, thread scheduling, network delivery or agreement with the original.
 
-The [lab](../reference/README.md) replays @@ROUTES@@ routes across @@SUITES@@ suites and @@STEPS@@ steps.
+The [route inventory](../reference/recordings/routes.json) covers @@ROUTES@@ addresses, including the ones
+listed under `excluded` in the original comparison without service settings.
+The [lab](../reference/README.md) replays @@SUITES@@ suites and @@STEPS@@ steps.
 It checks parsed replies, selected headers, changes to public rows and messages in order on each
 socket. It misses writes that cancel within a step and activity after its observation window.
 Replay uses `standstill` with a fixed game clock and no periodic game jobs. Live pings and timeouts still run.
@@ -46,8 +48,8 @@ The other probes check @@LIVE@@ live cases, @@LETTERS@@ email bodies,
 For these inputs the run counts were @@STEP_RUNS@@.
 The build of the newest `prove` run, with all proofs and tests, took @@BUILD@@ seconds in @@FOLDER@@.
 Its programs `online` with @@ONLINE@@ bytes and `standstill` with @@STANDSTILL@@ bytes ran in the trials.
-Replay used `standstill`. The fault checks also used modified copies of both programs.
-The trials, replay and fault checks used PostgreSQL image `@@IMAGE@@`.
+Replay used `standstill`. The fault checks also used modified copies of both server programs.
+The trials, replay, paired bot and fault checks used PostgreSQL image `@@IMAGE@@`.
 The [speed tests](../reference/measurements/README.md) used
 @@MEASURED@@ `standstill`.
 
@@ -59,11 +61,59 @@ after its preparation keeps its numbered log, and the record of the step has its
 Each set of inputs has its own count. Restoring earlier inputs resumes their count if the logs remain.
 The compiler, the original game, Node and the Docker images are no inputs. [`common.sh`](../../scripts/common.sh), itself
 an input, requires the first two at fixed commits and Node in a fixed version before each build.
-The tag of the PostgreSQL image can move, so the records of the trials, the replay and the faults have its ID, which must be
-the same in all three. No record names the other images of the lab or the Python, Rust and OpenSSL of the machine.
+The tag of the PostgreSQL image can move, so every step that uses it must record the same ID.
+No record names the other images of the lab or the Python, Rust and OpenSSL of the machine.
 Texts and the [measured speed](../reference/measurements/README.md) are no inputs, with one exception: the record of
 `sources` has the digest of the [`README.md`](../../realm/foreign/openrattle/README.md) beside the Open Rattle packages.
 The check of this report and the tests read again what they need from any other text.
+
+### Payments, browser push and Discord
+
+Only the @@SERVICE_SUITES@@ suites named `pay-*`, `push-*` or `discord-*` enable the local services in server replay.
+They use `--services` and a local website address. The remaining suites run without those settings.
+The [stand-ins](../reference/services.mjs) take the place of the payment processor, browser push services and
+the Discord support triage webhook. The [bot lab](../bot/README.md) also stands in for Discord.
+No real service was contacted. These comparisons cover requests to the stand-ins and their replies.
+They cannot establish delivery to a live browser or guild.
+
+- [Champion access](../../realm/online/shared/champion/CONTRACT.md) can follow checkout confirmation,
+  a signed payment event or an administrator grant. The pure rules cover the start and length of an extension,
+  signature age and the retry limit. Trials check the signature over the original bytes, ownership,
+  repeated and simultaneous payments and recovery when the commit reply is lost.
+- [Browser push](../../realm/online/push/CONTRACT.md) sends game events to opted-in devices after commit.
+  Proofs cover record layout, size and expiry decisions. Tests check encryption, recipients, removal of
+  expired subscriptions and the public address restriction. The replay program permits local addresses.
+  A full queue or a restart can lose a message.
+- The [Discord interface](../../realm/online/parts/discord/CONTRACT.md) connects accounts to characters,
+  answers searches, runs duels, counts community experience and manages support tickets and notices.
+  Proofs cover bounds on grants and [link and duel deadlines](../../realm/online/parts/discord/member/pure/CONTRACT.md).
+  Trials exercise competing claims, repeated receipts and [support forwarding](../../realm/online/triage/CONTRACT.md)
+  after commit. A lost connection can still undo a duel during the final read. The original reads after commit.
+
+The [Discord field trial](../../realm/online/trial/outside_fields.py) matched @@DISCORD_REFUSALS@@ recorded field refusals,
+including the error code and message.
+
+The [joint delivery trial](../../realm/online/trial/outside.py) reads the events page twice and checks that
+the scheduled boss appears once, with a single browser push and a single Discord notice.
+The [HTTPS queue](../../realm/online/https/CONTRACT.md) has proofs for capacity and byte limits.
+Certificate checks, thread scheduling, database effects and the behaviour of outside services are tested only.
+The [named differences](#named-replay-differences) below apply to server replay with and without service settings.
+
+### Discord bot
+
+The `bot` step requires @@BOT_SUITES@@ suites. First `botstandstill` answers recorded calls and handles gateway events
+with a simulated game server. Then it talks to `standstill` and PostgreSQL. The paired comparison includes
+Discord traffic, game requests and replies, website actions, changed rows and outside deliveries.
+It exercises competing button presses, lost replies and restarts. Neither run allows a difference or an unexpected
+exception. A pure call expected to throw must report an error.
+
+The bot keeps claims in memory. A restart loses them, and the `redis-*` failure cases apply only to the original.
+In `fatal` a permanent refusal ends the native bot. The comparison stops at that recorded event even though
+the original continued polling. The gateway proofs cover selected reconnect decisions and retry bounds.
+Message order, timing and recovery depend on the runtime comparisons.
+
+The build produced `discordbot` with @@DISCORDBOT@@ bytes and `botstandstill` with @@BOTSTANDSTILL@@ bytes.
+The bot matched @@BOT_STEPS@@ standalone steps, @@BOT_CALLS@@ pure calls and @@PAIR_STEPS@@ paired steps.
 
 ### Trials and faults
 
@@ -266,7 +316,7 @@ plays on with the stored enemies while a member stands, so there the group keeps
 
 ### Named replay differences
 
-An [earlier run](results/observations.json) of all @@SUITES@@ suites on `@@SERIES@@`, divided among several labs, had only
+An [earlier run](results/observations.json) of @@OBSERVED_SUITES@@ suites on `@@SERIES@@` had only
 differences from the [exact list](differences.json). In its default order the list has @@FIELDS@@ fields at @@CHANGED@@
 steps, and that run had @@SEEN@@.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
@@ -306,10 +356,8 @@ In a separate [browser test](results/website-sample.json), the unchanged website
 @@BROWSER_STEPS@@ steps and @@BALANCES@@ checks of prices, rewards and balances on both servers.
 That run used an earlier build without proofs. The release script does not run the browser.
 
-- @@UNSERVED@@ of the @@ALL_ROUTES@@ addresses of the original are not served and answer @@PURCHASE@@:
-  @@DISCORD@@ for Discord, the callback of the payment service and `GET /admin/premium/purchases/:playerId`,
-  where the original answers @@LIST@@ with a list of purchases. The [inventory](../reference/recordings/routes.json)
-  lists them under `excluded`. The website calls none of these routes. The purchase lookup is for administrators.
+- The earlier browser build lacked the administrator purchase lookup. With payments enabled,
+  an administrator can now read a character's purchases.
 - Unknown addresses under `/admin` return @@UNKNOWN_ROUTE@@ for everyone. The original checks access
   first and returned @@DENIED@@ for a signed-in player without the role.
 - After `session:revoked`, the WebSocket closes with code @@CLOSE@@. The original sent no code.
@@ -338,11 +386,9 @@ training requires positive health and a defence scroll can affect magic defence 
 Pre-epoch season dates are unsupported. Some process gauges read zero. A crash can lose queued
 mail or latency samples. None of these limits permits an extra replay difference.
 
-There is no Discord bot, payment processor or push delivery. The website calls nine routes across these services.
-Four cover premium features including status, three handle push subscriptions and two handle Discord links.
-Status, purchase history and push subscriptions use local data.
-For an existing player, valid checkout and confirmation requests return `503 STRIPE_NOT_CONFIGURED`.
-The server rejects even well-formed Discord link codes with `400 DISCORD_LINK_CODE_INVALID`.
+Without the payment key, valid checkout and confirmation requests for an existing player report
+`STRIPE_NOT_CONFIGURED`. Without push settings subscriptions stay local. Without a Discord key the bot routes
+stay hidden and a well-formed link claim returns `DISCORD_LINK_CODE_INVALID`. The original reports a missing secret.
 Without a mail key, password recovery and verification resend report
 that email is unavailable. The [sender trial](../../realm/online/mail/CONTRACT.md) uses a local
 stand-in. No real mail service was called.
@@ -371,17 +417,19 @@ Use an ordinary user, a clean checkout and a filesystem outside `/mnt`. Run from
 ```sh
 bash scripts/verify-server.sh
 bash scripts/verify-server.sh sources replay
+bash scripts/verify-server.sh bot
 ```
 
-The steps are `sources prove compare trials replay faults records`. `SERVER_JOBS` sets how many build steps
+The last command runs the bot comparisons alone, including the pair. The complete sequence is
+`sources prove compare trials replay bot faults records`. `SERVER_JOBS` sets how many build steps
 run at a time, three by default. Set `SERVER_WORK` to an existing folder outside `/mnt` to keep the Bazel cache
 in its subfolder `pocketrealm-verify`. Each requested step runs again. Only one run at a time can use the folder.
 The script marks this subfolder with the file `made-by-verify-server` and refuses a link or files without that mark.
 Build dependencies are fetched before isolation. Programs run with private loopback and no host home.
 Each replay gets a fresh server, including draining and degraded.
 `sources` also runs the tests of the comparison and of this check and looks at the generated files.
-Each run of the first six steps has a numbered log under `ordered/server`, grouped by input digest.
+Each run of the first @@RUN_STEPS@@ steps has a numbered log under `ordered/server`, grouped by input digest.
 Logging starts after preparation, so a failed download before the build leaves no log.
-`records` checks that the latest runs of all six steps passed with the same inputs.
+`records` checks that the latest runs of all @@RUN_STEPS@@ steps passed with the same inputs.
 It writes the [records](results/baseline.json) and this report without a numbered log of its own.
 Use `python3 -B online/server/check.py` to check a published release. For a draft, add `--draft`.

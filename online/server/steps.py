@@ -14,9 +14,11 @@ REALM = ROOT / "realm"
 REFERENCE = Path(os.environ.get("SERVER_REFERENCE", ROOT / "online/reference")).resolve()
 ARCHIVES = REFERENCE / "recordings"
 RESULTS = HERE / "results"
-STEPS = ("sources", "prove", "compare", "trials", "replay", "faults")
-# The logs of these begin with the image of PostgreSQL and the digests of both programs.
-WITH_POSTGRES = ("trials", "replay", "faults")
+STEPS = ("sources", "prove", "compare", "trials", "replay", "bot", "faults")
+# The logs of these begin with the image of PostgreSQL and the program digests in this order.
+WITH_POSTGRES = ("trials", "replay", "bot", "faults")
+PROGRAMS = {"online": "app", "standstill": "app", "discordbot": "bot", "botstandstill": "bot"}
+SERVICES = ("pay-", "push-", "discord-")
 sys.path.insert(0, str(REALM / "online/compare"))
 sys.path.append(str(REALM / "checks"))
 import named
@@ -50,7 +52,7 @@ def inputs():
             for item in path.parent.rglob("*"):
                 if item.is_file() and item.suffix in {".rt", ".antt", ".bazel", ".bzl", ".rs"}:
                     files.append((item.relative_to(ROOT).as_posix(), item))
-    for tree in (REALM, REFERENCE, ROOT / "online/postgres", HERE):
+    for tree in (REALM, REFERENCE, ROOT / "online/bot", ROOT / "online/postgres", HERE):
         for path in tree.rglob("*"):
             if path.is_file() and path.suffix not in {".pyc", ".md"} and path not in made and not apart.intersection(path.parents):
                 files.append((tree.name + "/" + path.relative_to(tree).as_posix(), path))
@@ -128,11 +130,39 @@ def catalogue(groups):
             if item["suite"] == suite and item["step"] not in steps:
                 raise ValueError(f"unknown step {suite}/{item['step']}")
     cases = {path.stem for path in (REFERENCE / "cases").glob("*.mjs")}
-    missing = {"outside", "draining", "degraded", "guards", "ranks"} - result.keys()
+    # SERVER_REFERENCE can name a lab from before the outside services were recorded.
+    required = {"outside", "draining", "degraded", "guards", "ranks"}
+    required.update(p.stem for p in (ROOT / "online/reference/cases").glob("*.mjs") if p.stem.startswith(SERVICES))
+    missing = required - result.keys()
     if missing or cases != result.keys():
         raise ValueError(f"check reference suites {sorted(missing | (cases ^ result.keys()))}")
     if {g["suite"] for g in groups} - result.keys():
         raise ValueError("named suite missing from recordings")
+    return result
+
+
+def bot_catalogue():
+    """What the native bot must replay, including its exchanges with the native server."""
+    bot = ROOT / "online/bot"
+    result = {}
+    for folder in (bot, bot / "pairs"):
+        cases = {path.stem for path in (folder / "cases").glob("*.mjs") if not path.name.startswith("redis-")}
+        recordings = folder / "recordings"
+        archives = {path.name.removesuffix(".json.gz") for path in recordings.glob("*.json.gz") if not path.name.startswith("redis-")}
+        if not cases or cases != archives:
+            raise ValueError(f"check bot suites in {folder.name}: {sorted(cases ^ archives)}")
+        for name in sorted(cases):
+            if name.startswith("pair-") != (folder != bot):
+                raise ValueError(f"misplaced bot suite {name}")
+            with gzip.open(recordings / (name + ".json.gz")) as stream:
+                rows = json.load(stream)
+            if not isinstance(rows, list) or not rows:
+                raise ValueError(f"empty or invalid bot recording {name}")
+            if name == "fatal":
+                # run.mjs ends the native case at the permanent refusal. Only the original keeps polling.
+                end, = [i for i, row in enumerate(rows) if row["name"] == "refused"]
+                rows = rows[:end + 1]
+            result[name] = {"calls" if name.startswith("pure-") else "steps": len(rows)}
     return result
 
 
@@ -178,6 +208,14 @@ LISTED = ("check.py", "people.py", "hall.py")
 def trial_cases():
     cases = {file: [test.id for test in assignment(file, "TESTS").elts] for file in LISTED}
     cases["rounds.py"] = [key.value for key in assignment("rounds.py", "TESTS").keys]
+    # These trials register cases in several ways, including aliases and closures.
+    # Require each result even if the trial stops selecting it by default.
+    cases["outside.py"] = ["scheduled"]
+    cases["payments.py"] = ["guards", "ownership", "recovery", "concurrent", "transport"]
+    cases["push.py"] = ["settings", "local", "outcomes", "commits", "bound", "wins", "periodic", "disabled", "refresh", "explore"]
+    cases["discord_links.py"] = ["links", "code_lifetime", "conflicts", "duels", "final_read", "failures", "ranking"]
+    cases["discord_desk.py"] = ["messages", "adjustments", "race", "tickets", "webhook", "delivery", "notices", "concurrent_receipts",
+                                "clocks", "episodes", "scout", "launch", "finish", "appearance", "kill", "wipe"]
     cases["statements.py"] = [label for label, _, _ in ast.literal_eval(assignment("statements.py", "CASES"))]
     if any(not names or len(set(names)) != len(names) for names in cases.values()):
         raise ValueError("missing or repeated trial case")
