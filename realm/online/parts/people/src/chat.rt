@@ -188,8 +188,7 @@ impl Act for LiveChatAct {
             &cleaned,
         )?;
         let title_rows = tx.ask(SELECT_ACTIVE_TITLE, &[&self.actor.player])?;
-        let title = title_rows.get(0).ok_or(Fault::BadRow)?;
-        let active_title = title.get_text(0).map_err(|_| Fault::BadRow)?;
+        let active_title = title_rows.get(0).map(|r| r.get_text(0)).transpose().map_err(|_| Fault::BadRow)?.flatten();
 
         let mut fields = Vec::with_capacity(11);
         fields.push(("id".to_string(), Json::from(saved.id.as_str())));

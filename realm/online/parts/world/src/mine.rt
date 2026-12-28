@@ -59,7 +59,7 @@ impl World {
 
     pub(super) fn mine(&self, tx: &mut Tx<'_>, id: &str, offer: u32, dues: &mut Dues) -> Work<Done> {
         let player = self.player.as_str();
-        let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
+        let Some(hp) = onlinepools::hp(tx, player)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
         if hp.recovering {
             return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering"));
         }

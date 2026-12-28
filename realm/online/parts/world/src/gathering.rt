@@ -32,7 +32,7 @@ const NODES: &str = "SELECT p.id,n.id,z.id,z.name,n.resource_type,n.skill_requir
     FROM player_resource_nodes p JOIN resource_nodes n ON n.id=p.resource_node_id JOIN zones z ON z.id=n.zone_id
     WHERE p.player_id=$1::text AND ($2::text IS NULL OR p.id=$2) AND ($3::text IS NULL OR z.id=$3)
       AND ($4::text IS NULL OR n.resource_type=$4 OR n.resource_type LIKE '%_' || $4)
-      AND ($5::text IS NULL OR n.skill_required=$5) ORDER BY p.discovered_at DESC";
+      AND ($5::text IS NULL OR n.skill_required=$5) ORDER BY p.discovered_at DESC,p.ctid";
 
 pub(super) fn size(left: i32, max: i32) -> &'static str {
     if max == 0 { return "Huge"; }

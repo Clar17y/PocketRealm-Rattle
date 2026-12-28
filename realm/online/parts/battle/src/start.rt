@@ -11,7 +11,7 @@ impl Battle {
         dues: &mut Dues) -> Work<Done>
     {
         let player = self.player.as_str();
-        let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
+        let Some(hp) = onlinepools::hp(tx, player)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
         if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
         if let Err(error) = onlinebag::assert_not_over_encumbered(tx, player)? { return Ok(refused(&error, &self.request)); }
         if hp.current == 0 { return Ok(self.error(400, "NO_HP", "Cannot fight with 0 HP. Rest to recover health.")); }
@@ -45,7 +45,7 @@ impl Battle {
         let mut buffs = onlinegrowth::combat_buffs(tx, player)?;
         active.extend(onlinegrowth::badges(&buffs)?);
         let previous = wild::encounter(tx, player, &mob)?;
-        // Nothing here has more health than TOUGHEST. The row keeps its number for the guarded delete.
+        // The kernel takes no wounded enemy with more than TOUGHEST. The row keeps its number for the guarded delete.
         let (remaining, limit) = previous.as_ref().map_or((0, 0), |(m, hp)| {
             ((*hp).min(frontier::TOUGHEST), (m.max_hp.max(0) as u32).min(frontier::TOUGHEST))
         });

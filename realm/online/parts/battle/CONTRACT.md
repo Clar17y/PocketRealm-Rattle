@@ -18,9 +18,12 @@ Settle potion use, wear, resources, loot, XP, sightings, quest progress, achieve
 After defeat use the escape result for remaining health, gold and recovery. The original
 deducts gold and applies normal wear and potion consumption without dropping carried gear.
 Returning enemies start with regenerated HP and keep their stored maximum in the response and log.
-No enemy of an open fight has more than 787 HP here, so more in a stored wound counts as 787. The original keeps it.
+The kernel takes no wounded enemy with more than 787 HP, so more in a stored wound counts as 787. The original keeps it.
+Only the strongest enemies of the expeditions have more. They and the others of their kind stand in the table for one zone,
+where a player who knows their ID can fight them. A fresh one has all its health.
 Victory deletes the original wound using the stored HP as the guard. A fresh injury uses
 the new prefix. The history list, individual log and exploration fights belong to their player.
+A page of the history whose first row has a number above 64 bits is empty. The original answers 500.
 The stored history keeps 16 significant digits of a number, as the original's database driver does.
 The answer has them all.
 
@@ -47,6 +50,8 @@ It sees a deleted site as missing (404) or a surviving site as unavailable (409)
 settled nothing. The refused order pays nothing. A later order can proceed. This overlap check is local to the single server
 and does not deduplicate requests made after a previous response was lost. An absent manual
 session clears the lockout. A terminal refusal can remove the session without paying for a room.
+A session can outlive its player. Then a room answers 404 here, because the site is gone too, and leaving a site does nothing.
+The original answers 500 to both, because it can't write the lock into the missing row.
 
 The original gives up with 409 `TURN_STATE_CHANGED` when somebody else changes the turn bank at each of its
 attempts to settle the last round. Here the bank is held, so the other one waits and the room is settled
@@ -55,6 +60,9 @@ attempts to settle the last round. Here the bank is held, so the other one waits
 ## Plans and practice
 
 The first template is active. Check the limit before validating each slot and its alternative.
+A place above 2147483647 is refused last, with 400 `INVALID_INPUT`. The original fails to write it and answers 500.
+An action named like something that every JavaScript object has, such as `constructor`, is unknown here. The original takes
+it for a locked one. Both answer 400, with `UNKNOWN_ACTION` here and `ACTION_UNAVAILABLE` there.
 Replacement edits delete old slots together. A player can only edit or activate their own plans
 and cannot delete their active plan. Without a plan use a light attack.
 
@@ -70,8 +78,8 @@ checks `rattle.room_fights` at startup. The public schema stays unchanged.
 Room play accepts the catalog of siteplay, at most five living enemies at entry. They belong to one family, but not always
 to one zone: the administrator's desk fills a site with the whole family, and each monster fights with the values of its own zone. Gear, effects
 and consumables must be representable by the kernel. A custom mob absent from the roster cannot
-be played. Room logs for special actions and effects still need comparison beyond the recorded
-basic attacks. In ordinary combat the defence scroll is applied
+be played. The log of a room names the shortage behind an exhausted action and what a potion without healing does.
+In ordinary combat the defence scroll is applied
 after the guild bonus rounds. The kernel shares one multiplier for physical and magical defence. While
 a scroll raises armour this can also raise magical defence, unlike the original. Practice has no scrolls.
 

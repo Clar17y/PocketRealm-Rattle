@@ -16,9 +16,13 @@ pub(super) fn display(name: &str, prefix: Option<&str>) -> String {
 }
 
 pub(super) fn mob(row: &Mob, zone: &str, hp: f64, damage: f64) -> Work<roster::Mob> {
-    let mut m = (0..roster::MOB_COUNT).filter_map(roster::mob)
-        .find(|m| m.name == row.name && atlas::name(m.zone) == zone && m.boss == row.is_boss)
-        .ok_or(Fault::BadRow)?;
+    // The enemies of the expeditions stand in one zone and can be fought there by their ID. They know no spells,
+    // so any other monster without spells lends them its place in the roster. All their numbers come from the row.
+    let known = if row.is_expedition_mob { roster::mob(0).filter(|m| m.spells == 0) } else {
+        (0..roster::MOB_COUNT).filter_map(roster::mob)
+            .find(|m| m.name == row.name && atlas::name(m.zone) == zone && m.boss == row.is_boss)
+    };
+    let mut m = known.ok_or(Fault::BadRow)?;
     let scaled = |value: i32, multiplier: f64| -> Work<u32> {
         let v = (f64::from(value) * multiplier.max(0.1)).round().max(1.0);
         if !v.is_finite() || v > 1_000_000.0 { return Err(Fault::BadRow); }

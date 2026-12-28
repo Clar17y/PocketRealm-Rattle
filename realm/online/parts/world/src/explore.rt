@@ -181,7 +181,7 @@ impl World {
 
     fn start(&self, tx: &mut Tx<'_>, req: &Request, dues: &mut Dues) -> Work<Done> {
         let player = &self.player;
-        let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
+        let Some(hp) = onlinepools::hp(tx, player)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
         if hp.recovering { return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering")); }
         if let Err(error) = onlinebag::assert_not_over_encumbered(tx, player)? {
             return Ok(refused(&error, &self.request));
