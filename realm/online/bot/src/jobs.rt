@@ -102,7 +102,7 @@ impl Pool {
     }
 }
 
-pub fn listen(bot: Bot, token: &str, speed: u32) -> &'static str {
+pub fn listen(trust: &botgate::Trust, bot: Bot, token: &str, speed: u32) -> &'static str {
     let bot = Arc::new(bot);
     let pool = Arc::new(Pool::default());
     for _ in 0..8 {
@@ -111,7 +111,7 @@ pub fn listen(bot: Bot, token: &str, speed: u32) -> &'static str {
     }
     let mut ready = false;
     let guild = text(&bot.settings, "guildId");
-    botgate::gateway::run(&bot.discord, token, |event, data| {
+    botgate::gateway::run(trust, &bot.discord, token, |event, data| {
         let joined = bot.discord.apply(event, &data);
         match event {
             "GUILD_CREATE" if !ready && text(&data, "id") == guild => {
@@ -156,4 +156,19 @@ fn saturation() {
     assert_eq!(q.dropped, 1);
     assert!(q.next().is_some());
     assert!(q.add(Task::Poll(Job::Links)));
+}
+
+#[test]
+fn answers_first() {
+    let mut q = Pending::default();
+    let i = Interaction {
+        kind: 2, id: "i".into(), name: "link".into(), token: String::new(), guild: "g".into(),
+        channel: "c".into(), user: "u".into(), roles: Vec::new(), permissions: 0,
+        options: Json::Null, fields: Json::Null, focus: String::new(), message: Json::Null,
+        raw: Json::Null, answered: std::sync::atomic::AtomicBool::new(false),
+    };
+    assert!(q.add(Task::Poll(Job::Links)));
+    assert!(q.add(Task::Answer(i)));
+    assert!(matches!(q.next(), Some(Task::Answer(_))));
+    assert!(matches!(q.next(), Some(Task::Poll(Job::Links))));
 }

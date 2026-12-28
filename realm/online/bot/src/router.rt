@@ -1,3 +1,4 @@
+use json::Json;
 use crate::{Bot, Done, Interaction, flows};
 
 pub fn run(bot: &Bot, i: &Interaction) -> Done {
@@ -17,8 +18,7 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
         (5, id) if id.starts_with("report:") => flows::report::run(bot, i),
         (5, "announcement:1" | "announcement:0") => flows::announce::run(bot, i),
         (4, _) => bot.discord.answer(i, 8, json::object!{"choices": Json::List(Vec::new())}).map(|_| ()),
+        (2 | 3 | 5, _) => flows::common::unsupported(bot, i),
         _ => Ok(()),
     }
 }
-
-use json::Json;

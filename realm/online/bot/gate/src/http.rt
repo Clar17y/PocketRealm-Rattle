@@ -1,6 +1,6 @@
 use super::{Interaction, PocketRealmApiError, Refusal, Reply, absent, bytes, cache::Cache, get, number, take_answer, text};
 use json::{Json, object};
-use onlinehttps::{Answer, Ask, Host, Reach, Trust};
+use crate::transport::{Answer, Ask, Host, Trust};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -36,9 +36,9 @@ impl Game {
     pub fn new(trust: &Trust, url: &str, key: &str) -> Option<Self> {
         let mut hosts = Vec::new();
         for _ in 0..8 {
-            hosts.push(Mutex::new(Host::new(trust, url, Reach::Any)?.0));
+            hosts.push(Mutex::new(Host::new(trust, url)?));
         }
-        let path = onlinehttps::endpoint(url)?.3;
+        let path = httpspure::endpoint(url)?.3;
         if path.contains('?') { return None; }
         Some(Self { hosts, base: path.trim_end_matches('/').to_string(), key: key.to_string() })
     }
@@ -121,7 +121,7 @@ impl Discord {
     pub fn new(trust: &Trust, token: &str, app: &str, guild: &str) -> Option<Self> {
         let mut routes = Vec::new();
         for _ in 0..6 {
-            routes.push(Mutex::new(Host::new(trust, "https://discord.com", Reach::Any)?.0));
+            routes.push(Mutex::new(Host::new(trust, "https://discord.com")?));
         }
         Some(Self { routes, authorization: format!("Bot {token}"), app: app.to_string(), cache: Mutex::new(Cache::new(guild)) })
     }

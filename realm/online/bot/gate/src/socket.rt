@@ -1,12 +1,10 @@
 use crate::{bytes, number};
 use json::Json;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::Arc;
+use std::net::TcpStream;
 use std::time::{Duration, Instant};
-use tls::client::{ClientConfig, ServerName};
+use crate::transport::Host;
 use tls::stream::TlsStream;
-use x509::trust::{RootVerifier, Roots};
 
 pub struct Socket {
     stream: TlsStream<TcpStream>,
@@ -18,14 +16,6 @@ pub enum Packet {
     Idle,
     Event(Json),
     Closed(u16),
-}
-
-pub fn roots() -> Option<Arc<Roots>> {
-    let path = std::env::var("SSL_CERT_FILE").unwrap_or_else(|_| "/etc/ssl/certs/ca-certificates.crt".to_string());
-    let pem = std::fs::read_to_string(path).ok()?;
-    let mut roots = Roots::new();
-    for cert in tls::pem::certificates(&pem).ok()? { let _ = roots.add_der(&cert); }
-    (!roots.is_empty()).then_some(Arc::new(roots))
 }
 
 fn upgraded(data: &[u8], key: &[u8]) -> Option<()> {
@@ -54,14 +44,9 @@ fn upgraded(data: &[u8], key: &[u8]) -> Option<()> {
 }
 
 impl Socket {
-    pub fn connect(host: &str, roots: Arc<Roots>) -> Option<Self> {
+    pub fn connect(host: &str, server: &mut Host) -> Option<Self> {
         let end = Instant::now().checked_add(Duration::from_secs(10))?;
-        let config = ClientConfig::new(ServerName::parse(host).ok()?, Box::new(RootVerifier::new(roots)));
-        let socket = (host, 443).to_socket_addrs().ok()?.find_map(|addr| {
-            TcpStream::connect_timeout(&addr, end.saturating_duration_since(Instant::now())).ok()
-        })?;
-        socket.set_nodelay(true).ok()?;
-        let mut stream = TlsStream::connect(socket, Arc::new(config), Some(end)).ok()?;
+        let mut stream = server.connect(end)?;
         let mut key = Vec::new();
         base64::push_base64(&mut key, &crypto::random::array::<16>().ok()?, &base64::STANDARD);
         key.extend_from_slice(b"==");
