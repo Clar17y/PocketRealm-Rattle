@@ -1,6 +1,6 @@
 # PocketRealm in Rattle
 
-**[The online server](online/server/REPORT.md)** replaces the game backend. See how to host it, what the proofs cover and where replies, live messages and database writes differ from [the recorded original](online/README.md). Its base libraries have [a report of their own](online/base/REPORT.md).
+**[The online server](online/server/REPORT.md)** (draft, the results follow with the release) replaces the game backend. See how to host it, what the proofs cover and where replies, live messages and database writes differ from [the recorded original](online/README.md). Its base libraries have [a report of their own](online/base/REPORT.md).
 
 **[Play the native game](realm/README.md)** · [What runs in Rattle today](realm/PROGRESS.md) · [Measurements and limitations](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
 
