@@ -83,30 +83,33 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
 
 ## Kept rankings
 
-`RANKING_SECONDS` (0 to 900, default 60) limits how long this process reuses the summary, the
+`RANKING_SECONDS` (0 to 900, default 60) sets the refresh interval for the summary, the
 collectors board and each category page by period and season. The original tries to refresh category
 boards after 15 minutes but can serve older scores. We use 0 for replay to calculate every answer.
 
-1. **Age.** It counts from before the first statement of the calculation. A page that has reached
-   `RANKING_SECONDS` answers no new question. A payout of crowns and the end, evaluation or merge of a
+1. **Age.** It counts from before the first statement of the calculation. At that age the next request
+   tries to refresh the page. If the database refuses the read, the last kept public page for that same
+   board can still answer with its original time. The next request tries again. Without a kept page
+   the error stands. Zero disables storage. A payout of crowns and the end, evaluation or merge of a
    season empty the store, and a calculation that began before that is not kept. Another process on the
-   same database doesn't notice. Its own pages answer until they reach that age.
+   same database doesn't notice and can still serve its own pages.
 2. **Nobody's page.** It is calculated without a viewer, so it is the answer for somebody who isn't signed in.
    It never holds a player ID, an administrator flag or the viewer's rank. A centered page and the
    viewer's rank come from one fresh ranking query. The original reads category ranks and pages
    separately, so a Redis refresh can fall between them. Here the viewer's rank can be newer than
    the cached top page. The website highlights the row at that rank. It can mark another player
-   until the website loads fresh data.
+   until the website loads fresh data. If a top page or private rank read is refused, a fallback page
+   has a null rank. A centered request never falls back to a top page.
 3. **Bound.** At most 256 pages of at most 25 entries. After that a new page takes the place of the oldest.
    Each calculation checks once for players or guilds in the requested season. A signed-in request can
    check twice. A zero byte in the ID skips the query. Empty seasons cannot evict pages because we never cache them.
-4. **Two workers at most.** A kept answer asks no statement and has no board key. It needs a free worker for a
-   moment only. All other ranking questions share the key `awards/rankings`, so one worker answers them.
+4. **Two workers at most.** A fresh public hit asks no statement and has no board key. It needs a free worker
+   for a moment only. All other ranking questions share the key `awards/rankings`, so one worker answers them.
    The weekly job and the end, evaluation and merge of a season share `awards/work`.
    Visitors can fill the shared queue and delay weekly work until a later tick.
    With fewer than three `WORKERS` these two can still keep everybody else waiting.
 5. **No lock during a calculation.** Waiting requests for the same top page check the cache again.
-   They reuse the page only while it remains available and fresh.
+   They skip the calculation only while the page remains available and fresh.
 
 A signed-in request for a top page can fill the public cache. It calculates the viewer's rank separately.
 Each process allows four rank requests per player, including any running request.
@@ -138,7 +141,7 @@ the minimum and maximum rewards generated at each level bracket.
   duplicate jobs and three lost COMMIT cases on purchases.
 - `trial/awards_review.py` checks transfer size, tied collectors, partial failure, late recovery with
   a lost COMMIT reply, two processes, a piece that still fails on the next Monday and multi-batch cleanup.
-- `trial/awards_kept.py` checks locked tables, invented seasons, privacy, expiry, shared calculations,
+- `trial/awards_kept.py` checks locked tables, invented seasons, privacy, expiry, refused reads, recovery, shared calculations,
   the limit per player, season steps and a payout.
 - `trial/awards_flood.py` runs the weekly job and ends a season while one address requests the summary
   and category boards.

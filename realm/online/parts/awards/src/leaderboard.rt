@@ -507,7 +507,6 @@ impl Ranking {
             None => kept::page(&self.board, || self.board.calculate(tx, None, false, PAGE_SIZE))?,
         };
         let mut body = Json::clone(&page);
-        if let Some(Json::List(entries)) = field(&mut body, "entries") { entries.truncate(self.size); }
         if self.viewer.is_some() {
             let (mut own, _) = self.board.calculate(tx, self.viewer.as_deref(), false, 0)?;
             if let (Some(place), Some(mine)) = (field(&mut body, "myRank"), field(&mut own, "myRank")) {
@@ -528,7 +527,16 @@ impl Act for Ranking {
         let body = if self.around {
             self.board.calculate(tx, self.viewer.as_deref(), true, self.size)?.0
         } else {
-            self.top(tx)?
+            // A refused statement ends this snapshot. Never try to read a private rank after it.
+            let mut top = match self.top(tx) {
+                Err(error @ Fault::Db(onlinebase::Trouble::Refused(_))) => {
+                    let page = kept::last(&self.board).ok_or(error)?;
+                    Json::clone(&page)
+                }
+                other => other?,
+            };
+            if let Some(Json::List(entries)) = field(&mut top, "entries") { entries.truncate(self.size); }
+            top
         };
         Ok(cached(&body, if self.board == Board::Summary { CACHE_PUBLIC_MEDIUM } else { CACHE_PRIVATE_SHORT }))
     }
