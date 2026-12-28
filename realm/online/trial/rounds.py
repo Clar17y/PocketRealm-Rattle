@@ -923,11 +923,12 @@ def history(program):
                to_jsonb(1 / (tier-tier)) AS expedition_attempt_logs,wipe_count,theme_id FROM history_runs;""")
         try:
             who = login(s)[0]
-            for page in (2, 6, 7):
-                status, answer, _ = s.ask("GET", f"/api/v1/expedition/history?page={page}&pageSize=10", who)
-                assert status == 200, (status, answer)
-                assert answer["pagination"] == dict(page=page, pageSize=10, total=54, totalPages=6,
-                                                    hasNext=page < 6, hasPrevious=True)
+            for page in (2, 6, 7, 2**32, 10**15):
+                for kind, total, pages in (("boss", 0, 1), ("expedition", 54, 6)):
+                    status, answer, _ = s.ask("GET", f"/api/v1/{kind}/history?page={page}&pageSize=10", who)
+                    assert status == 200, (status, answer)
+                    assert answer["pagination"] == dict(page=page, pageSize=10, total=total, totalPages=pages,
+                                                        hasNext=page < pages, hasPrevious=True), (kind, answer)
                 expected = sql(f"SELECT id FROM history_runs ORDER BY completed_at DESC LIMIT 10 OFFSET {(page-1)*10}")
                 assert [[r["id"]] for r in answer["expeditions"]] == expected
         finally:

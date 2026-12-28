@@ -1,14 +1,22 @@
-# The weapon in the hand
+# What a hero fights with
 
-The original server asks for the skill of a weapon only when a player puts it on (`equipmentService.ts:186`). After that it
-fights with the skill that is there, even when the desk has taken levels away or an old database holds such a hero.
-The rules of the local game ask in every fight. They stay as they are, and this service goes around that one question.
+The original server adds up the stored numbers of everything that a hero wears, once for each action, and fights with these
+sums. It asks for the skill of a weapon only when a player puts it on (`equipmentService.ts:186`). The rules of the local
+game know each piece by its number in their catalogue and ask for the skill in every fight. That catalogue has no numbers
+for a family reward with bonuses of the forge, or for a piece that somebody added to the table of the templates.
 
-- `chosen` and `rewarded` ask the rules first. Only when these refuse the level of the weapon do they ask again with enough
-  skill, and take attack and accuracy from the real one. Every other refusal stays.
+- The rules stay as they are. Their fights take a mask and twelve numbers for the gear, and this service sends the sums
+  through the same two values. `packed` fills them, with a mask that no catalogue has.
+- `chosen`, `awarded`, `rewarded_maximum` and `rewarded` stand in for the rules of the same name. With sums they calculate
+  as the original does and never ask for the skill. All other numbers go to the rules, so a room that was saved before
+  this change can be fought to its end.
 - `tactics` and `pvp` are the fights with monsters and between heroes, built once more from the files of the rules with
-  this check in place of theirs. Contracts, proofs and tests are the same. The build stops when the replaced text is gone.
-- A room takes the values of its hero from here. Bosses and expeditions never ask for the skill.
+  these four in place of theirs. Contracts, proofs and tests are the same. The build stops when a replaced text is gone.
+- The bits of the two critical numbers arrive unchanged, so no rounding is added. Everything else is a whole number.
+- Health of zero or above the maximum, a skill outside of 1 to 100 and attributes above their limit are still refused. The
+  rules of the fights take no gear with attack, power or accuracy above 1,000 in a duel and 1,000,000 elsewhere.
+- Luck and the slots of a bag do not count in a fight and are not sent. Bosses and expeditions read the sums themselves.
 
-The unit cases cover the real skill, a broken weapon and the refusals that stay. The gear trial fights with such a blade in
-practice, rooms, a zone and an ambush, the people trials in a friendly duel and in the Arena.
+The unit cases cover the way of the sums and their bits, the real skill, an empty hand and the refusals that stay. The sums
+of each piece of the catalogue give the same fighter as its number, also those of a family reward. The gear trial fights with a blade above the skill, a reward with bonuses and a piece that the
+catalogue doesn't know in practice, rooms, a zone and an ambush, the people trials in a friendly duel and in the Arena.

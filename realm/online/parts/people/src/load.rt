@@ -1,12 +1,12 @@
-//! Adapt saved plans and equipment to the Arena kernel. Share the combat gear codes with battle.
+//! Adapt saved plans and equipment to the Arena kernel.
 use onlinefighters as fighters;
-use onlineworks::{Tx, Work};
+use onlineworks::Work;
 
-pub fn kit(tx: &mut Tx<'_>, player: &str, prepared: &fighters::Prepared) -> Work<pvp::Loadout> {
+pub fn kit(prepared: &fighters::Prepared) -> Work<pvp::Loadout> {
     let levels = prepared.scaling.levels;
-    let mut form = styles::Form { ranged: levels.ranged.clamp(1.0, 100.0) as u32,
+    let form = styles::Form { ranged: levels.ranged.clamp(1.0, 100.0) as u32,
         magic: levels.magic.clamp(1.0, 100.0) as u32, broken: 0 };
-    let (mask, worn) = fighters::gear(tx, player, &mut form)?;
+    let (mask, worn) = fighters::gear(prepared);
     Ok(pvp::Loadout {
         stats: prepared.progression.attributes,
         melee: levels.melee.clamp(1.0, 100.0) as u32,

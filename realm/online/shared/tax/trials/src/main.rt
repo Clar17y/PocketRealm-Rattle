@@ -105,6 +105,16 @@ impl Act for TaxSuite {
             assert_eq!(carol.gathering_yield, if eligible { expected } else { 0.0 });
         }
 
+        // A tax brings a member back, but only if the treasury has room for some of it.
+        tx.ask("UPDATE guild_members SET last_active_at=TIMESTAMP '2026-06-10 12:00:00' WHERE player_id=$1::text", &[&CAROL])?;
+        let rate = onlinetax::rate(tx, CAROL)?;
+        for (treasury, turns, share) in [(0i32, 10, 3.0), (0, 9, 0.0), (349_999, 10, 3.0), (350_000, 10, 0.0)] {
+            tx.ask("UPDATE guilds SET treasury_turns=$2::integer WHERE id=$1::text", &[&GUILD, &treasury])?;
+            let back = onlinetax::modifiers_after(tx, CAROL, &onlinetax::assess(rate.clone(), turns))?;
+            assert_eq!(back.gathering_yield, 0.2 * (share * 0.1), "{treasury} {turns}");
+            assert_eq!(onlinetax::modifiers(tx, CAROL)?.gathering_yield, 0.0);
+        }
+
         // 8. add_log
         onlinetax::add_log(tx, GUILD, "trial_event", "Trial log", Some(&object! { "k": 1u32 }))?;
 

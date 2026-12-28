@@ -46,8 +46,8 @@ impl<'a> Bout<'a> {
     fn prepare(tx: &mut Tx<'_>, actor: &'a str, target: &'a str, name: &'a str, other: &'a str, hp: u32) -> Work<Self> {
         let a = fighters::practice(tx, actor)?;
         let b = fighters::practice(tx, target)?;
-        let left = load::kit(tx, actor, &a)?;
-        let right = load::kit(tx, target, &b)?;
+        let left = load::kit(&a)?;
+        let right = load::kit(&b)?;
         Ok(Self {
             actor, target, name, other, left, right, style: a.attack_skill, other_style: b.attack_skill,
             start: [hp, a.resources.stamina.current, a.resources.mana.current],

@@ -1,6 +1,6 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
-# The fights between heroes of //realm/pvp, built once more with this server's check of the weapon in the hand. The proofs
+# The fights between heroes of //realm/pvp, built once more for the sums that this server takes for the worn gear. The proofs
 # name the crate, so it keeps its name. No program can contain both.
 genrule(
     name = "sources",
@@ -16,10 +16,13 @@ genrule(
     ],
     cmd = """
         for file in $(OUTS); do
-            sed 's/styles::\\(rewarded\\|chosen\\)(/onlinehand::\\1(/' "realm/pvp/$${file#$(RULEDIR)/}" > "$$file"
+            sed 's/styles::\\(rewarded\\|chosen\\)(/onlinehand::\\1(/;s/outfit::\\(awarded\\|rewarded_maximum\\)(/onlinehand::\\1(/' \\
+                "realm/pvp/$${file#$(RULEDIR)/}" > "$$file"
         done
         grep -q 'onlinehand::rewarded(' $(location src/fight.rt)
         grep -q 'onlinehand::chosen(' $(location src/fight.rt)
+        grep -q 'onlinehand::awarded(' $(location src/fight.rt)
+        grep -q 'onlinehand::rewarded_maximum(' $(location src/fight.rt)
     """,
 )
 

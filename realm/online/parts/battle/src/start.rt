@@ -49,7 +49,7 @@ impl Battle {
         let (remaining, limit) = previous.as_ref().map_or((0, 0), |(m, hp)| {
             ((*hp).min(frontier::TOUGHEST), (m.max_hp.max(0) as u32).min(frontier::TOUGHEST))
         });
-        let result = load::play(tx, player, &self.username, hp, &prep, opponent, &name, prefix, remaining, limit, &buffs)?;
+        let result = load::play(tx, &self.username, hp, &prep, opponent, &name, prefix, remaining, limit, &buffs)?;
         let battle = result.battle;
         let fight = &battle.fight;
         // A returning enemy heals up to its old cap and shows it in this log,

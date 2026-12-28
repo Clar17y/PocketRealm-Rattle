@@ -32,6 +32,11 @@ read. The bank belongs to a player whom the worker has already locked. No functi
 - `modifiers` gives nothing to a member who was inactive for 48 hours. Upgrades that run now count with 10 percent for
   each active member, up to 100 percent. Of the finished projects, the best perk for each effect is added. The highest
   open tier of the specialization comes on top.
+- `modifiers_after` gives the bonuses that count once the tax of this action is paid. A member who returns is active from
+  the moment at which the treasury takes something from him. A stack of crafted goods earns its experience with these.
+- Both read the tables for every action. The original remembers the bonuses of a player for up to 90 seconds. There somebody
+  who has left the guild, was removed or whose guild is gone still travels and fights with them for that time. And a member
+  who returns after 48 hours still goes without them, although the first tax has made him active again.
 - `require_role` returns the member and the guild, or the refusal of the original for a player without a guild or with a
   lower role.
 
