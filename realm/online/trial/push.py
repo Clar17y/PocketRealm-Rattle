@@ -310,8 +310,8 @@ def boss_world():
 def broadcast():
     import rounds
     boss_world()
-    with outside.certified() as path, tempfile.TemporaryFile() as log:
-        with outside.service(path) as (box, tls), server(standstill(PROGRAM), log=log, **SETTINGS, **tls) as app:
+    with outside.certified() as path, outside.service(path, *(['hold'] * 10)) as (slow, _):
+        with outside.service(path) as (box, tls), server(standstill(PROGRAM), **SETTINGS, **tls) as app:
             actor = rounds.login(app)[0]
             # Use the certificate's loopback address and skip unused session tickets.
             origin = box.url.replace('localhost', '127.0.0.1')
@@ -321,16 +321,20 @@ def broadcast():
                 INSERT INTO players(id,username,account_id,notify_boss_appeared)
                     SELECT 'many-'||i,'Many'||i,'many-'||i,true FROM generate_series(100,549) i;
                 INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth)
-                    SELECT id||'-'||d,id,'{origin}/'||id||'-'||d,'{BROWSER}','{AUTH}'
-                    FROM players CROSS JOIN generate_series(1,10) d WHERE id LIKE 'many-%'""")
-            assert app.ask('GET', '/api/v1/events', actor)[0] == 200
-            assert sql("SELECT count(*) FROM boss_encounters") == [['1']], 'boss did not spawn'
-            end = time.monotonic() + 80
-            while len(box.received) < 4500 and 'Push bossAppeared 0' not in logs(log):
-                assert time.monotonic() < end, ('incomplete broadcast', len(box.received), box.attempts)
-                time.sleep(.1)
-        assert len(box.received) == 4500, ('broadcast count', len(box.received))
-        assert {r[1] for r in box.received} == {f'/many-{i}-{d}' for i in range(100, 550) for d in range(1, 11)}
+                    SELECT id||'-'||d,id,(CASE WHEN id='many-100' THEN '{slow.url}' ELSE '{origin}' END)||'/'||id||'-'||d,
+                        '{BROWSER}','{AUTH}' FROM players CROSS JOIN generate_series(1,10) d WHERE id LIKE 'many-%'""")
+            try:
+                assert app.ask('GET', '/api/v1/events', actor)[0] == 200
+                assert sql("SELECT count(*) FROM boss_encounters") == [['1']], 'boss did not spawn'
+                eventually(lambda: slow.received, message='first player missing')
+                eventually(lambda: len(box.received) >= 4490, seconds=50, interval=.1, message='blocked broadcast')
+                assert len(slow.received) < 10, 'silent player held up later pages'
+            finally:
+                slow.release.set()
+            eventually(lambda: len(slow.received) >= 10)
+        for service, players in ((slow, range(100, 101)), (box, range(101, 550))):
+            expected = {f'/many-{i}-{d}' for i in players for d in range(1, 11)}
+            assert len(service.received) == len(expected) and {r[1] for r in service.received} == expected
 
 
 def pages():

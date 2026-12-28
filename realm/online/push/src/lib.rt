@@ -78,9 +78,9 @@ enum Job {
 impl Job {
     fn schedule(&self) -> Schedule<'_> {
         match self {
-            // Only posts from this page and its continuation own the note. Without this
-            // check idle workers could skip blocked posts and fill the queue with later pages.
-            Job::Select(note, _, cursor) if !cursor.is_empty() && Arc::strong_count(note) > 1 => Schedule::Wait,
+            // Each unfinished post owns one reference besides the continuation itself.
+            // Let one page fall behind so a slow player cannot stall the broadcast.
+            Job::Select(note, _, cursor) if !cursor.is_empty() && Arc::strong_count(note) > 1 + wire::BEHIND => Schedule::Wait,
             Job::Select(..) => Schedule::Free,
             Job::Post(_, device) => Schedule::Keyed { player: &device.player, service: &device.service },
         }
@@ -277,7 +277,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn page_waits_for_its_own_sends_only() {
+    fn page_continues_with_five_hundred_sends_left() {
         use std::sync::mpsc;
         let (started, received) = mpsc::channel();
         let (release, gate) = mpsc::channel();
@@ -291,6 +291,8 @@ mod tests {
         }).unwrap();
         let note = || Arc::new(Note { kind: Kind::Appeared, payload: Vec::new() });
         let first = note();
+        // Each queued device holds one reference. The running post is number 501.
+        let pending = vec![first.clone(); 500];
         let device = Device { player: "p".into(), id: "id".into(), endpoint: String::new(),
             service: "s".into(), p256dh: String::new(), auth: String::new() };
         assert!(queue.put(Job::Post(first.clone(), device)));
@@ -302,6 +304,7 @@ mod tests {
         assert!(received.recv_timeout(Duration::from_millis(100)).is_err());
         release.send(()).unwrap();
         assert_eq!(next(), "next");
+        drop(pending);
     }
 
     #[test]
