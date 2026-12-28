@@ -38,11 +38,12 @@ effect. Pending work is lost. A receipt can be lost after its remote effect.
 
 ## Replay limits
 
-The XP and delivery recordings include deliberate failures of Redis writes. A successful
-in-memory claim or release can send a request that those cases do not expect. In particular
-a registered ticket is released after the game acknowledges it. A repeated ticket in
-a later batch can then be posted again. An ambiguous send holds the claim until expiry.
-The gateway recording keeps running jobs after close 4014. This client exits there.
+Use `xp`, `jobs` and `expiry` to compare cooldowns, delivery and claim expiry.
+The separate `redis-xp` and `redis-jobs` suites inject Redis failures and apply only
+to the original. A registered ticket is released after the game acknowledges it.
+A repeated ticket in a later batch can then be posted again. An ambiguous send
+holds the claim until expiry. The original keeps running jobs after gateway close
+4014. This client reports the missing intents and exits with status 1.
 
 ## Evidence and differences
 
