@@ -4,21 +4,6 @@ import { createHash } from 'node:crypto'
 import { signed } from '../services.mjs'
 import { create, event, retrieve, session, webhook } from './pay-checkout.mjs'
 
-// race maps tuples to requests. Apply the same raw body and header options as call before the batch starts.
-export function batch(...tuples) {
-  return {
-    map(build) {
-      return tuples.map((tuple, i) => {
-        const req = build(tuple, i)
-        const { headers, raw } = tuple[4] ?? {}
-        if (headers) Object.assign(req.headers, headers)
-        if (raw !== undefined) req.raw = raw
-        return req
-      })
-    },
-  }
-}
-
 export default async function ({ call, race, db, users, answer, now }) {
   const { a, b, c } = users
   const checkout = ['a', 'POST /premium/checkout', {}]
@@ -41,27 +26,27 @@ export default async function ({ call, race, db, users, answer, now }) {
   for (let i = 0; i < 2; i++) answer('stripe', create, { status: 200, body: first })
   await twice('checkouts', [checkout, checkout])
   await twice('confirmations', [confirm('a', first), confirm('a', first)])
-  await twice('webhooks', batch(send(second), send(second)))
-  await race('redeliveries', batch(confirm('a', second), send(second)))
+  await twice('webhooks', [send(second), send(second)])
+  await race('redeliveries', [confirm('a', second), send(second)])
   await twice('statuses', [status, status])
   await twice('purchases', [list, list])
   await twice('histories', [history, history])
   await twice('views', [list, history])
   await race('independent-grants', [grant(b.id), grant(c.id)])
-  await race('existing-owner', batch(send(first), send({ ...first, metadata: { ...first.metadata, playerId: b.id } })),
+  await race('existing-owner', [send(first), send({ ...first, metadata: { ...first.metadata, playerId: b.id } })],
     '409 PURCHASE_PLAYER_MISMATCH')
 
   // Stagger deliveries when the order decides the retained metadata or the interval in the answer.
   const third = session(a.id, 'cs_third')
   const fourth = session(a.id, 'cs_fourth')
-  await race('webhook-first', batch(send(third), confirm('a', third, 300)))
-  await race('confirm-first', batch(confirm('a', fourth), send(fourth, 300)))
+  await race('webhook-first', [send(third), confirm('a', third, 300)])
+  await race('confirm-first', [confirm('a', fourth), send(fourth, 300)])
   await race('same-grant', [grant(a.id), grant(a.id, 300)])
-  await race('paid-and-admin', batch(send(session(a.id, 'cs_fifth')), grant(a.id, 300)))
+  await race('paid-and-admin', [send(session(a.id, 'cs_fifth')), grant(a.id, 300)])
   const sibling = await db.player.create({ data: { accountId: a.accountId, username: 'Sibling' } })
-  await race('shared-clock', batch(send(session(sibling.id, 'cs_sibling')), send(session(a.id, 'cs_sixth'), 300)))
+  await race('shared-clock', [send(session(sibling.id, 'cs_sibling')), send(session(a.id, 'cs_sixth'), 300)])
   const rival = session(b.id, 'cs_rival', { payment_intent: 'pi_cs_sixth' })
-  await race('other-account', batch(confirm('b', rival), send(session(a.id, 'cs_sixth'))), '409 PURCHASE_PLAYER_MISMATCH')
+  await race('other-account', [confirm('b', rival), send(session(a.id, 'cs_sixth'))], '409 PURCHASE_PLAYER_MISMATCH')
   const { premium } = await call('combined', ...status)
   assert.equal(premium.premiumExpiresAt, new Date(now.getTime() + 213 * 86400000).toISOString())
   assert.equal((await call('own', ...list)).purchases.length, 9)
@@ -72,7 +57,7 @@ export default async function ({ call, race, db, users, answer, now }) {
   const fresh = session(b.id, 'cs_fresh')
   const competing = session(a.id, 'cs_competing', { payment_intent: fresh.payment_intent })
   answer('stripe', retrieve(competing.id), { status: 409, body: { error: { type: 'api_error', message: 'Busy' } } })
-  await race('new-owner', batch(confirm('a', competing), send(fresh)), '409 PURCHASE_PLAYER_MISMATCH')
+  await race('new-owner', [confirm('a', competing), send(fresh)], '409 PURCHASE_PLAYER_MISMATCH')
   await call('winner', 'b', 'GET /premium/purchases')
   await call('loser', ...status)
 
@@ -87,7 +72,7 @@ export default async function ({ call, race, db, users, answer, now }) {
   await db.emailVerificationToken.create({ data: {
     accountId: c.accountId, tokenHash: createHash('sha256').update(token).digest('hex'), expiresAt: now,
   } })
-  await race('trial-and-paid', batch([null, 'POST /auth/verify-email', { token }], send(session(c.id, 'cs_trial'), 300)))
+  await race('trial-and-paid', [[null, 'POST /auth/verify-email', { token }], send(session(c.id, 'cs_trial'), 300)])
   const trial = await call('trial-status', 'c', 'GET /premium/status')
   assert.equal(trial.premium.premiumExpiresAt, new Date(now.getTime() + 34 * 86400000).toISOString())
   await call('trial-history', 'c', 'GET /premium/purchases')

@@ -1,5 +1,5 @@
 import { id, notices } from '../../fixtures.mjs'
-import { linked } from '../common.mjs'
+import { linked, seen } from '../common.mjs'
 import { now } from '../../../reference/session.mjs'
 import { expeditionMember } from '../../../reference/fixtures.mjs'
 
@@ -11,7 +11,7 @@ export default async function({step,web,db,users}) {
   await step('refused test message',{...toggle('pvp_attack'),faults:[[/^POST channels\/\d+\/messages$/,403]]})
   for (const key of Object.keys(notices)) await step('enable '+key,toggle(key))
   await step('enabled',{command:'notify'})
-  const delivery = {jobs:true,done:lab=>lab.step.lanes.notifications?.some(r=>r.path.endsWith('/ack'))}
+  const delivery = seen('notifications','/ack')
   await step('in town',{act:()=>db.player.update({where:{id:a.id},data:{
     currentHp:1,lastHpRegenAt:now,currentZoneId:a.homeTownId
   }})})
