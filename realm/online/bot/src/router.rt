@@ -1,0 +1,24 @@
+use crate::{Bot, Done, Interaction, flows};
+
+pub fn run(bot: &Bot, i: &Interaction) -> Done {
+    match (i.kind, i.name.as_str()) {
+        (2, "item" | "mob" | "resource") => flows::lookup::run(bot, i),
+        (2, "wiki") => flows::wiki::run(bot, i),
+        (2, "profile" | "turns" | "skills" | "rank") | (4, "rank") => flows::player::run(bot, i),
+        (2, "link") => flows::link::run(bot, i),
+        (2, "report") => flows::report::run(bot, i),
+        (2, "announcement") => flows::announce::run(bot, i),
+        (2, "staff") => flows::staff::run(bot, i),
+        (2, "duel") => flows::duel::run(bot, i),
+        (2, "notify") => flows::notify::run(bot, i),
+        (3, id) if id.starts_with("duel:") => flows::duel::run(bot, i),
+        (3, id) if id.starts_with("notify:") => flows::notify::run(bot, i),
+        (3, id) if id.starts_with("support:") => flows::support::run(bot, i),
+        (5, id) if id.starts_with("report:") => flows::report::run(bot, i),
+        (5, "announcement:1" | "announcement:0") => flows::announce::run(bot, i),
+        (4, _) => bot.discord.answer(i, 8, json::object!{"choices": Json::List(Vec::new())}).map(|_| ()),
+        _ => Ok(()),
+    }
+}
+
+use json::Json;
