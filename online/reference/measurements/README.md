@@ -113,7 +113,8 @@ If you change a setting with `--server-env` or `--original-env`, the result name
 above the table lists all settings that differ from the defaults.
 
 The client sends with one thread for each 500 people. It is the limit itself if its delay comes
-near the answer times or its CPU share near 100% for each thread.
+near the answer times or its CPU share near 100% for each thread. A line below the table names each step in
+which the delay reached half of the p95 or the share 80%.
 
 ## How much work a server gets done
 
@@ -184,13 +185,15 @@ That is a result too. Its file then says why in `broken` and holds what is known
 * or answers none of the measured requests with 200.
 
 It isn't tried with more people, while the other server goes on. The command still exits with 0. Any other failure
-is one of the lab. Then the command exits with 2, and all results that were finished are in the output directory.
+is one of the lab. Then the command exits with 2, and all results that were finished are in the output directory. The
+[checker](#files) refuses such a directory.
 
 ## What makes the comparison fair
 
 ### The system under the servers
 
-Both servers run in containers from the same base image, Ubuntu with glibc. The original was
+Both servers run in containers from the same base image, Ubuntu with glibc. The [recipe](../Dockerfile.hosted) of the
+original's image names it by its digest, and the launcher takes it from there for the candidate. The original was
 hosted on Render, in its native environment for Node. That is
 [Debian 12](https://render.com/docs/native-runtimes), also with glibc.
 
@@ -234,7 +237,7 @@ server that didn't connect to it. The comparison without pauses shows:
 | CPU ms/request | CPU time of the server, and of Redis if the server uses it |
 | PostgreSQL ms/request | CPU time of PostgreSQL. A server without Redis may leave more work to it, so compare the sum of both columns too. |
 | Memory MiB | Memory of the server, and of Redis if the server uses it, in the trial with the most |
-| Client CPU | CPU time of the client as a share of the measured time. The client sends all requests from one thread. Close to 100% it is the limit itself, and a faster server can't show it. |
+| Client CPU | CPU time of the client as a share of the measured time. The client sends all requests from one thread. Close to 100% it is the limit itself, and a faster server can't show it. A line below the table names each player count in which a trial reached 80%. |
 
 ### What still differs
 
@@ -301,7 +304,7 @@ The random numbers came from another generator than today.
 
 ### HTTP only
 
-<!-- timings work earlier/http -->
+<!-- timings history earlier/http -->
 * Machine: AMD Ryzen 7 5700X3D 8-Core Processor, 16 logical processors
 
 | Players | Server | Requests | HTTP 200 | Other | Requests/s | 200/s | p50 ms | p95 ms | p99 ms | Max ms |
@@ -334,7 +337,7 @@ The p95 of each route in milliseconds, failed requests included: original
 This was a separate run, so the difference to the one above includes the variation between runs. The server's
 logs were not saved. So nothing shows why it answered two explorations with 500.
 
-<!-- timings work earlier/live -->
+<!-- timings history earlier/live -->
 * Machine: AMD Ryzen 7 5700X3D 8-Core Processor, 16 logical processors
 
 | Players | Server | Requests | HTTP 200 | Other | Requests/s | 200/s | p50 ms | p95 ms | p99 ms | Max ms |
@@ -368,7 +371,7 @@ The p95 of each route in milliseconds, failed requests included: original
 This first run used an earlier version of `bench.mjs` with the same sequence. Its files don't name the deadline.
 A timed-out action may still complete on the server, so the next request can find the player in another zone.
 
-<!-- timings work earlier/20s -->
+<!-- timings history earlier/20s -->
 * Machine: AMD Ryzen 7 5700X3D 8-Core Processor, 16 logical processors
 
 | Players | Server | Requests | HTTP 200 | Other | Requests/s | 200/s | p50 ms | p95 ms | p99 ms | Max ms |
@@ -424,6 +427,7 @@ the two servers. Those of an external server lie in the directory itself. The pu
 * the server with its program's SHA-256 or commit, its image and its settings. The commit stands there only if
   the image holds the files of that commit.
 * the IDs of all other images, the storage with PostgreSQL's settings, the limits of the machine and its processor
+* in `lab` one SHA-256 over the lab's own code and data. Its texts and tests don't count.
 * for each trial its turn, status counts, times for all requests and for each route, and the
   [CPU time and memory](#redis-cpu-time-and-memory)
 
@@ -434,8 +438,15 @@ moment of the click in milliseconds from the start of the measured time, `delay`
 `late` marks a click that had to wait. A request that was never sent has the code `unsent` and no `delay` and `us`.
 
 The [checker](../timings.py) computes everything again from the samples, without the code of the client. It refuses
-results of different servers or surroundings, two servers without turns and a sequence with gaps. The first command prints
-the tables of any results, the second compares this page with the published files, and the third writes its tables again:
+
+* a run in which a server has no result for a step, unless it broke down before
+* two servers without turns, and two runs in the same order
+* results of different servers, surroundings or labs. That holds for all tables of this page together, apart from the
+  earlier results. Only the size of the machine, the storage and the original's image change from table to table.
+* a sequence with gaps
+
+The first command prints the tables of any results, the second compares this page with the published files, and the
+third writes its tables again:
 
 ```sh
 python -B -m online.reference.timings FOLDER

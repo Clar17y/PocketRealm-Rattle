@@ -15,8 +15,8 @@ use a separate workload and can compare two servers.
 ## Run from the Rattle repository root
 
 Use Python 3.12+, Git, and local Linux containers in Docker. The lab expects local images
-`node:24-alpine`, `postgres:16-alpine`, `redis:7-alpine` and `swift:6.2-noble`. The last image
-provides Clang to compile the clock shim without installing a compiler. Leave `DOCKER_HOST` unset.
+`node:24-alpine`, `postgres:16-alpine`, `redis:7-alpine` and `swift:6.2-noble` with the digest below. The last
+image provides Clang to compile the clock shim without installing a compiler. Leave `DOCKER_HOST` unset.
 Supply a local Git repository containing the original commit, in any checkout state. The default is
 `game`. Pull any missing images before building.
 
@@ -24,7 +24,7 @@ Supply a local Git repository containing the original commit, in any checkout st
 docker pull node:24-alpine
 docker pull postgres:16-alpine
 docker pull redis:7-alpine
-docker pull swift:6.2-noble
+docker pull swift:6.2-noble@sha256:27e5cc21c07d96c69772d5ac5051c96fbb5c0ea4732ffcc598f173d8a29e4670
 python -B -m online.reference.lab --game /path/to/PocketRealm build
 python -B -m online.reference.lab --game /path/to/PocketRealm replay journey
 python -B -m online.reference.lab --game /path/to/PocketRealm test
@@ -96,8 +96,8 @@ python -B -m online.reference.lab --game /path/to/PocketRealm replay journey --s
 python -B -m online.reference.lab --game /path/to/PocketRealm --output compare bench 10 --server ./server
 ```
 
-Supply a dynamically linked Linux x86-64 executable and a local runtime image (`--server-image`, default
-`swift:6.2-noble`). The launcher copies the program and clock shim into a separate
+Supply a dynamically linked Linux x86-64 executable and a local runtime image (`--server-image`). The default is
+the `swift:6.2-noble` on which `pocketrealm-hosted` is built. The launcher copies the program and clock shim into a separate
 container. It runs as UID and GID 65534 on the private loopback network. It receives
 `DATABASE_URL`, `REDIS_URL`, `PORT=4000`, `TZ=UTC`, the test `JWT_SECRET` and the
 clock preload. Repeat `--server-env NAME=VALUE` or `--server-arg=VALUE` as needed.

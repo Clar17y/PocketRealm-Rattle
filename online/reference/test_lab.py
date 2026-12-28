@@ -6,6 +6,8 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -131,7 +133,8 @@ class LabTests(unittest.TestCase):
         fresh = ["DROP DATABASE pocketrealm_parity WITH (FORCE);",
                  "CREATE DATABASE pocketrealm_parity TEMPLATE pocketrealm_parity_fixture;", "CHECKPOINT;"]
         storage = {"kind": "disk", "filesystem": "ext4", "fsync": "on"}
-        around = {"storage": storage, "machine": {}, "images": dict.fromkeys([lab.PG_IMAGE, lab.REDIS_IMAGE, lab.IMAGE], "sha256:image")}
+        around = {"storage": storage, "machine": {}, "images": dict.fromkeys([lab.PG_IMAGE, lab.REDIS_IMAGE, lab.IMAGE], "sha256:image"),
+                  "lab": lab.digest()}
         first = {"name": "original", "commit": lab.schema.PINNED_COMMIT, "image": {lab.HOSTED: lab.HOSTED},
                  "settings": {"NODE_ENV": "production", "LOG_LEVEL": "error", "DATABASE_URL": lab.DATABASE + lab.POOL, "A": "b"}}
         second = {"name": "candidate", "program": "candidate", "sha256": self.sha256, "image": {"local": "local"},
@@ -162,6 +165,30 @@ class LabTests(unittest.TestCase):
                 (server,) = [step["server"] for step in self.steps if isinstance(step, dict)]
                 self.assertEqual(server.get("commit"), None if sources else lab.schema.PINNED_COMMIT)
                 self.assertIn(sources, self.stderr.getvalue())
+
+    def test_both_servers_share_a_base_image(self):
+        """The launcher reads its name from the recipe of the original's image, so only the README repeats it."""
+        self.assertRegex(lab.COMPILER, "^swift:6.2-noble@sha256:[0-9a-f]{64}$")
+        self.assertEqual(re.findall("^docker pull (swift.*)$", (lab.HERE / "README.md").read_text(encoding="utf-8"), re.M), [lab.COMPILER])
+
+    def test_the_digest_of_the_lab(self):
+        online = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        counts = ["sandbox.py", "postgres/schema.py", "postgres/validate.sql", *("reference/" + name for name in (
+            "lab.py", "Dockerfile", "Dockerfile.hosted", "clock.c", "determinism.cjs", "run.mjs", "bench.mjs", "people.mjs", "traffic.mjs",
+            "session.mjs", "recordings/world.json.gz", "recordings/players.json.gz"))]
+        others = ["postgres/test_schema.py", *("reference/" + name for name in (
+            "README.md", "measurements/README.md", "test_lab.py", "test.mjs", "timings.py", "cases/journey.mjs", "recordings/journey.json.gz"))]
+        for name in counts + others:
+            self.assertTrue((lab.HERE.parent / name).is_file(), name)
+            (online / name).parent.mkdir(parents=True, exist_ok=True)
+            (online / name).write_text("first")
+        self.enterContext(mock.patch.object(lab, "HERE", online / "reference"))
+        known = {lab.digest()}
+        for name in counts + others:
+            with self.subTest(name=name):
+                (online / name).write_text("second")
+                self.assertEqual(lab.digest() in known, name in others)
+                known.add(lab.digest())
 
     def test_a_small_machine_is_the_same_for_both_servers(self):
         self.assertEqual(self.bench(*self.native, "--cpus", "0.5", "--memory", "512", "--original-image", "local"), 0,
@@ -418,9 +445,9 @@ class PeopleTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
-    def step(self, name, n, slow=0, busy=0, unsent=0, late=0, run=1, change=None, **fields):
+    def step(self, name, n, slow=0, busy=0, unsent=0, late=0, delay=2, run=1, change=None, **fields):
         """1000 requests within 50 seconds, most of them answered 100 ms after the click."""
-        rows = [{"actor": i % n, "wanted": i * 50, "delay": 2.0, "late": False,
+        rows = [{"actor": i % n, "wanted": i * 50, "delay": delay, "late": False,
                  "route": "GET /api/v1/turns", "code": "200", "us": 98_000} for i in range(1000)]
         for row in rows[:slow]:
             row["us"] = 598_000
@@ -439,7 +466,7 @@ class PeopleTests(unittest.TestCase):
         trial = {
             "turn": 1 + ((name == "candidate") == str(run).endswith("1")), "threads": 1, **timings.calculate(waits),
             "late": unsent + late,
-            "requestsPerSec": 20, "successesPerSec": arrived / 50, "clientDelayP99Ms": 2, "useMs": 50_000,
+            "requestsPerSec": 20, "successesPerSec": arrived / 50, "clientDelayP99Ms": delay, "useMs": 50_000,
             "sockets": {"connected": n, "disconnected": 3, "events": {}},
             "use": {"server": part, "redis": part if name == "original" else None, "postgresql": part, "client": part},
         } | (change or {})
@@ -447,7 +474,7 @@ class PeopleTests(unittest.TestCase):
 
     def write(self, name, n, run=1, trials=(), samples=(), **fields):
         report = {"server": {"name": name, "image": {"image": "sha256:1"}, "settings": {}}, "storage": {"kind": "disk"},
-                  "machine": {"cpus": 0.5, "memoryMiB": 2048}, "cpu": "Processor", "logicalCpus": 16, "people": n,
+                  "machine": {"cpus": 0.5, "memoryMiB": 2048}, "lab": "sha256:3", "cpu": "Processor", "logicalCpus": 16, "people": n,
                   "pauseMs": 5000, "warmMs": 10_000, "measuredMs": 50_000, "timeoutMs": 10_000, "trials": trials} | fields
         folder = self.folder / str(run) / name
         folder.mkdir(exist_ok=True, parents=True)
@@ -498,8 +525,7 @@ class PeopleTests(unittest.TestCase):
             self.step("candidate", n)
             self.step("candidate", n, run=2, slow=slow)
             self.step("original", n, slow=slow)
-        self.step("original", 20, run=2, slow=51)
-        self.step("original", 100, run=2)
+            self.step("original", n, run=2, slow=51 if n == 20 else 0)
         first, second = self.page(runs=2).split("**Candidate**\n")
         self.assertIn("**100 people**. These lower steps are outside the limits: 20 people in run 2.\n", first)
         self.assertTrue(second.endswith("of the requests answered in every run: **100 people**."), second)
@@ -507,17 +533,32 @@ class PeopleTests(unittest.TestCase):
         self.assertIn("| 20 | 2 | 1 |", second)
         self.assertIn("**250 people**. No higher step", self.page())
 
-    def test_the_most_people_and_their_memory_for_other_texts(self):
+    def test_what_a_server_bears_for_other_texts(self):
         folders = [self.folder / "1", self.folder / "2"]
-        for run, memory in [(1, 15.5), (2, 14)]:
-            use = {"server": {"cpuMs": 1, "memoryMiB": memory}, "redis": None, "postgresql": None, "client": None}
+        machine = {"cpus": 0.5, "memoryMiB": 2048}
+        for run, memory, postgresql in [(1, 15.5, 10_000), (2, 14, 12_500)]:
+            use = {"server": {"cpuMs": 5000, "memoryMiB": memory}, "redis": None, "postgresql": {"cpuMs": postgresql, "memoryMiB": 1},
+                   "client": {"cpuMs": 1, "memoryMiB": 1}}
             self.step("candidate", 20, run=run, slow=51)
             self.step("candidate", 100, run=run, change={"use": use})
             self.step("candidate", 250, run=run, slow=51)
-        self.assertEqual(timings.bears(folders, "candidate"), (100, 15.5))
-        self.assertEqual(timings.bears(folders[1:], "candidate"), (100, 14))
+        self.assertEqual(timings.bears(folders, "candidate"), (100, machine, 15.5, 2.25))
+        self.assertEqual(timings.bears(folders[1:], "candidate"), (100, machine, 14, 2.5))
         self.step("candidate", 100, run=2, slow=51)
-        self.assertEqual(timings.bears(folders, "candidate"), (0, None))
+        with self.assertRaisesRegex(AssertionError, "no step of the candidate is within the limits"):
+            timings.bears(folders, "candidate")
+
+    def test_a_client_near_its_limit(self):
+        def busy(share):
+            part = {"cpuMs": 5000, "memoryMiB": 30}
+            return {"threads": 2, "use": {"server": part, "redis": None, "postgresql": part, "client": part | {"cpuMs": share * 100_000}}}
+
+        note = "* 20 people in run 1: the client itself was late or busy, so it may have been the limit\n"
+        # The answers come 98 ms after the request, so with a delay of 98 ms half of the p95 is the client's own.
+        for fields, limit in [({"change": busy(0.79)}, False), ({"change": busy(0.8)}, True), ({"delay": 97}, False), ({"delay": 98}, True)]:
+            with self.subTest(fields=fields):
+                self.step("candidate", 20, **fields)
+                self.assertEqual(note in self.page(), limit)
 
     def test_a_breakdown_takes_the_place_of_a_higher_step(self):
         self.step("candidate", 20)
@@ -542,8 +583,8 @@ class PeopleTests(unittest.TestCase):
 
     def test_published_tables_come_from_the_files(self):
         readme = self.folder / "README.md"
-        text = "# Title\n<!-- timings summary half-1 half-2 one-1 -->\n<!-- end -->\nText\n<!-- timings people half-1 half-2 -->\n" \
-               "old\n<!-- end -->\n<!-- timings images half-1 musl-1 -->\n<!-- end -->\nEnd\n"
+        text = "# Title\n<!-- timings summary half-1 half-2 one-1 -->\n<!-- end -->\nText\n<!-- timings images half-1 musl-1 -->\n" \
+               "<!-- end -->\n### 0.5 processors and 2,048 MiB\n<!-- timings people half-1 half-2 -->\nold\n<!-- end -->\nEnd\n"
         readme.write_text(text)
         self.enterContext(mock.patch.multiple(timings, ROOT=self.folder, README=readme))
         for run in ("half-1", "half-2"):
@@ -551,7 +592,8 @@ class PeopleTests(unittest.TestCase):
             self.step("original", 500, run=run, slow=51)
             self.step("candidate", 20, run=run)
             self.step("candidate", 500, run=run)
-        self.step("original", 500, run="musl-1", server={"name": "original", "image": {"musl": "sha256:2"}, "settings": {}})
+        musl = {"name": "original", "image": {"musl": "sha256:2"}, "settings": {}}
+        self.step("original", 500, run="musl-1", server=musl)
         for option in ("--write", "--check"):
             with self.assertRaisesRegex(SystemExit, "^NOT MEASURED YET: one-1$"):
                 self.published(option)
@@ -565,15 +607,62 @@ class PeopleTests(unittest.TestCase):
         page = readme.read_text(encoding="utf-8")
         self.assertIn("| 0.5 processors and 2,048 MiB | 20 | 500 or more |\n| 1 processor | 20 or more | 20 or more |\n<!-- end -->", page)
         self.assertIn(timings.people([self.folder / "half-1", self.folder / "half-2"]), page)
-        self.assertRegex(page, r"\| `image` \| 1 \| 20.0 .*\n\| `musl` \| 1 \| 20.0 .*\n<!-- end -->\nEnd\n$")
+        self.assertRegex(page, r"\n\| `image` \| 1 \| 20.0 .*\n\| `musl` \| 1 \| 20.0 .*\n<!-- end -->\n### 0.5 processors")
         readme.write_text(page.replace("| 600.0 |", "| 60.0 |"), encoding="utf-8")
         with self.assertRaisesRegex(SystemExit, "doesn't fit the published files"):
             self.published("--check")
-        self.step("original", 500, run="musl-1", server={"name": "original", "image": {"musl": "sha256:2"}, "settings": {}},
-                  broken="out of memory")
+        # A server that broke down with fewer people has no file for 500.
+        for n in (500, 20):
+            shutil.rmtree(self.folder / "musl-1")
+            self.step("original", n, run="musl-1", server=musl, broken="out of memory")
+            self.published("--write")
+            self.assertRegex(readme.read_text(encoding="utf-8"),
+                             r"\n\| `image` \| 1 \| 20.0 .*\n\| `musl` \| 1 \| broke down (\| – ){16}\|\n\n"
+                             rf"\* `musl` in run 1: broke down at {n} people, because out of memory\n<!-- end -->\n###")
+        self.step("original", 20, run="musl-1", server=musl)
+        with self.assertRaisesRegex(AssertionError, "musl-1 has neither a result at step 500 nor a breakdown before it"):
+            self.published("--check")
+
+    def test_all_tables_of_the_page_belong_together(self):
+        readme = self.folder / "README.md"
+        readme.write_text("# Title\n<!-- timings summary half-1 one-1 -->\n<!-- end -->\n<!-- timings images one-1 musl-1 -->\n<!-- end -->\n"
+                          "### 1 processor\n<!-- timings people one-1 -->\n<!-- end -->\n")
+        self.enterContext(mock.patch.multiple(timings, ROOT=self.folder, README=readme))
+        servers = {name: {"name": name, "sha256": name, "image": {"image": "sha256:1"}, "settings": {}} for name in timings.SERVERS}
+
+        def measure(run="one-1", name="candidate", **fields):
+            self.step(name, 500, run=run, **{"server": servers[name], "machine": {"cpus": 1}} | fields)
+
+        def everything():
+            for name in timings.SERVERS:
+                measure("half-1", name, machine={"cpus": 0.5})
+                measure("one-1", name)
+            measure("musl-1", "original", server=servers["original"] | {"image": {"musl": "sha256:2"}})
+
+        everything()
         self.published("--write")
-        self.assertRegex(readme.read_text(encoding="utf-8"),
-                         r"\n\| `image` \| 1 \| .*\n\n\* `musl` in run 1: broke down, because out of memory\n<!-- end -->\nEnd\n$")
+        for change, message in [
+            ({"server": servers["candidate"] | {"sha256": "other"}}, "one-1.candidate differs .* in candidate.sha256$"),
+            ({"server": servers["candidate"] | {"settings": {"WORKERS": "2"}}}, "one-1.candidate differs .* in candidate.settings$"),
+            ({"pauseMs": 1000}, "one-1.candidate differs .* in people.pauseMs$"),
+            ({"storage": {"kind": "memory"}}, "one-1.candidate differs .* in storage.kind$"),
+            ({"lab": "other"}, "one-1.candidate differs .* in surroundings.lab$"),
+            ({"run": "musl-1", "name": "original", "machine": {"cpus": 1}, "server": servers["original"] | {"commit": "4b"}},
+             "musl-1.original differs .* in parts of original$"),
+            ({"run": "musl-1", "name": "original", "machine": {}}, "musl-1.original differs .* in surroundings.machine$"),
+        ]:
+            with self.subTest(change=change):
+                everything()
+                measure(**change)
+                with self.assertRaisesRegex(AssertionError, message):
+                    self.published("--check")
+        everything()
+        readme.write_text(readme.read_text(encoding="utf-8").replace("### 1 processor", "### 0.5 processors"), encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "one-1.original belongs below the heading '1 processor', not below '0.5 processors'"):
+            self.published("--check")
+        shutil.rmtree(self.folder / "one-1/original")
+        with self.assertRaisesRegex(AssertionError, "one-1.original has no results"):
+            self.published("--check")
 
     def test_an_external_server(self):
         self.step("alone", 20)
@@ -594,19 +683,51 @@ class PeopleTests(unittest.TestCase):
 
     def test_runs_that_do_not_belong_together(self):
         for name, run, fields, message in [
-            ("candidate", 2, {"storage": {"kind": "memory"}}, "different surroundings"),
-            ("original", 1, {"pauseMs": 1000}, "different surroundings"),
-            ("candidate", 2, {"server": {"name": "candidate", "sha256": "other"}}, "more than one candidate"),
-            ("original", 1, {"change": {"turn": 2}}, "take turns"),
+            ("candidate", 2, {"storage": {"kind": "memory"}}, "2.candidate.20.json differs .* in storage.kind$"),
+            ("candidate", 2, {"lab": "other"}, "2.candidate.20.json differs .* in surroundings.lab$"),
+            ("candidate", 1, {"pauseMs": 1000}, "1.candidate.20.json differs .* in people.pauseMs$"),
+            ("candidate", 2, {"server": {"name": "candidate", "image": {"image": "sha256:2"}, "settings": {}}}, "in candidate.image$"),
+            ("original", 1, {"change": {"turn": 2}}, "1: the servers didn't take turns at step 20$"),
         ]:
             with self.subTest(fields=fields):
-                self.step("candidate", 20)
-                self.step("original", 20)
-                self.step("candidate", 20, run=2)
+                for each in (1, 2):
+                    self.step("candidate", 20, run=each)
+                    self.step("original", 20, run=each)
                 self.page(runs=2)
                 self.step(name, 20, run=run, **fields)
                 with self.assertRaisesRegex(AssertionError, message):
                     self.page(runs=2)
+
+    def test_an_interrupted_run(self):
+        for run in (1, 2):
+            for n in (20, 100):
+                self.step("original", n, run=run)
+                self.step("candidate", n, run=run)
+        self.page(runs=2)
+        # In the second run the candidate goes first, and then Docker fails in the turn of the original.
+        (self.folder / "2/original/100.json").unlink()
+        with self.assertRaisesRegex(AssertionError, "2 is incomplete: the original has no result at step 100$"):
+            self.page(runs=2)
+        self.step("original", 20, run=2, broken="out of memory")
+        self.assertIn("In run 2 it broke down at 20 people: out of memory.", self.page(runs=2))
+        shutil.rmtree(self.folder / "2/original")
+        with self.assertRaisesRegex(AssertionError, "2 is incomplete: the original has no result at step 20$"):
+            self.page(runs=2)
+
+    def test_two_runs_need_opposite_orders(self):
+        # The helper lets the original go first in the runs 1 and 11.
+        for run in (1, 2, 11):
+            for name in timings.SERVERS:
+                self.step(name, 20, run=run)
+        shutil.copytree(self.folder / "1", self.folder / "copy")
+        for runs, good in [(("1", "2"), True), (("1", "11"), False), (("1", "copy"), False), (("1", "2", "11"), True), (("1", "copy", "11"), False)]:
+            with self.subTest(runs=runs):
+                folders = [self.folder / run for run in runs]
+                if good:
+                    timings.people(folders)
+                    continue
+                with self.assertRaisesRegex(AssertionError, "the servers ran in the same order at step 20, so one run needs --reverse"):
+                    timings.people(folders)
 
 
 class ComparisonTests(unittest.TestCase):
@@ -653,7 +774,7 @@ class ComparisonTests(unittest.TestCase):
 
     def test_other_surroundings_or_no_turns(self):
         self.change("candidate", storage={"kind": "memory"})
-        with self.assertRaisesRegex(AssertionError, "different surroundings"):
+        with self.assertRaisesRegex(AssertionError, "in storage.kind$"):
             timings.work(self.folder)
         self.change("candidate", storage={"kind": "disk"}, turn=3)
         with self.assertRaisesRegex(AssertionError, "take turns"):
@@ -662,6 +783,28 @@ class ComparisonTests(unittest.TestCase):
         self.change("original", use={"redis": None}, trials=slice(1))
         with self.assertRaisesRegex(AssertionError, "only some trials used Redis"):
             timings.work(self.folder)
+
+    def test_an_interrupted_comparison(self):
+        for path in (self.folder / "candidate").iterdir():
+            path.unlink()
+        with self.assertRaisesRegex(AssertionError, "is incomplete: the candidate has no result at step 1$"):
+            timings.work(self.folder)
+
+    def test_the_page_names_the_storage_and_wants_both_servers(self):
+        readme = self.folder / "README.md"
+        self.enterContext(mock.patch.multiple(timings, ROOT=self.folder, README=readme))
+
+        def page(kind, heading):
+            readme.write_text(f"### {heading}\n<!-- timings {kind} . -->\n<!-- end -->\n")
+            return timings.published()[0]
+
+        self.assertIn(timings.work(self.folder), page("work", "On disk"))
+        with self.assertRaisesRegex(AssertionError, "original belongs below the heading 'on disk', not below 'In memory'"):
+            page("work", "In memory")
+        shutil.rmtree(self.folder / "candidate")
+        with self.assertRaisesRegex(AssertionError, "candidate has no results"):
+            page("work", "On disk")
+        self.assertIn(timings.work(self.folder), page("history", "Long ago"))
 
 
 if __name__ == "__main__":

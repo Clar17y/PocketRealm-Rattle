@@ -153,13 +153,13 @@ server bears them if 95 of 100 answers take less than half a second and at least
 PostgreSQL ran beside it without a limit of its own. These numbers are provisional, because the records of the final
 measurement are not published yet.
 
-| Server | People at the same time | Memory of the program |
-| --- | ---: | ---: |
-| Half a processor, 512 MB | 800 | 15 MiB |
-| One processor, 2 GB | 1,600 | 19 MiB |
+| Server | People at the same time | Memory of the program | Processor time of PostgreSQL |
+| --- | ---: | ---: | ---: |
+| Half a processor, 512 MB | 800 | 15 MiB | 2.2 times the server's |
+| One processor, 2 GB | 1,600 | 19 MiB | 1.8 times the server's |
 
-The memory leaves out what the system needs and the files that it keeps. PostgreSQL needed about twice the processor time of
-the server. A rented processor can be slower than ours, so plan with half of these numbers and watch the load.
+The memory leaves out what the system needs and the files that it keeps. A rented processor can be slower than ours, so plan
+with half of these numbers and watch the load.
 
 ## Set the server environment
 
