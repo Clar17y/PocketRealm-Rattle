@@ -10,6 +10,11 @@ function sample(spec, key, variant) {
   if (spec.type === 'boolean') return true;
   if (spec.type === 'number') return Math.max(1, spec.min ?? 1);
   if (spec.uuid) return '00000000-1234-4123-8123-' + Buffer.from(key).toString('hex').slice(0, 12).padEnd(12, '0');
+  if (spec.digits) {
+    if (key === 'category') return 'pvp_rating';
+    if (key === 'messageFingerprint') return 'af'.repeat(spec.min / 2);
+    return Buffer.from(key).toString('hex').replace(/[a-f]/g, '0').padEnd(spec.min, '1').slice(0, spec.min);
+  }
   if (spec.datetime) return '2026-01-01T00:00:00Z';
   if (spec.email) return 'one@example.invalid';
   if (spec.url) return 'https://example.invalid/';
@@ -55,6 +60,7 @@ function converted({variant, groups}, request) {
     Object.assign(value, value.keys);
     delete value.keys;
   }
+  if (variant === 'Id') return {id: value.id ?? value.public_id ?? value.player_id};
   // Logout uses refreshSchema.safeParse and ignores the token when parsing fails.
   if (variant === 'Logout' && !value.refresh_token) delete value.refresh_token;
   const {query} = request;
@@ -84,6 +90,7 @@ function adjacent(field, n, direction) {
 
 function edge(spec, n) {
   if (spec.type === 'number') return n;
+  if (spec.digits) return '1'.repeat(n);
   if (spec.type === 'array') return Array.from({length: n}, () => sample(spec.item, 'item'));
   const prefix = spec.url ? 'https://example.invalid/' : '';
   return prefix + 'X7zQ'.repeat(Math.ceil(n / 4)).slice(0, n - prefix.length);
@@ -103,16 +110,24 @@ export function boundaries(route) {
   if (variant === 'Explore') delete base.body.prospectingResourceNodeId;
   const invalid = {Signup: 'BOSS_SIGNUP_FAILED', Sites: 'INVALID_QUERY'}[variant] ?? 'VALIDATION_ERROR';
 
-  function add(label, request, error) {
+  function add(label, request, error, sender = route.bot ? 'bot' : 'admin') {
     const target = path.replace(/:(\w+)/g, (_, key) => request.params[key] ?? '');
     const query = new URLSearchParams(request.query).toString();
-    const body = request.body === undefined ? '-' : Buffer.from(JSON.stringify(request.body)).toString('hex');
+    const body = request.body === undefined ? '-' : Buffer.from(request.raw ?? JSON.stringify(request.body)).toString('hex');
     if (variant === 'Logout' && error === invalid) error = undefined;
     rows.push({label: method + ' ' + path + ' ' + label, path, variant, error,
-      line: [method, target + (query ? '?' + query : ''), 'admin', body, 'schema'].join('\t'),
+      line: [method, target + (query ? '?' + query : ''), sender, body, 'schema'].join('\t'),
       value: error ? undefined : converted(route, request)});
   }
   add('valid', base);
+  if (route.bot) add('admin without bot key', {...base, body: {}, query: {}}, 'BOT_UNAUTHORIZED', 'admin');
+  if (route.head === 'payments::stripe_hook') add('raw before JSON', {...base, raw: '{'}, undefined, 'nobody');
+  if (variant === 'DiscordAck') {
+    const {deliveredIds, failedIds} = base.body;
+    add('empty lists', {...base, body: {deliveredIds: [], failedIds: []}});
+    add('repeated within list', {...base, body: {deliveredIds: [...deliveredIds, ...deliveredIds], failedIds}});
+    add('overlapping lists', {...base, body: {deliveredIds, failedIds: [...failedIds, ...deliveredIds]}}, invalid);
+  }
   if (variant === 'Explore') {
     const other = structuredClone(base);
     other.body.prospectingResourceNodeId = sample(groups.body.fields.prospectingResourceNodeId, 'other');
@@ -163,6 +178,7 @@ export function boundaries(route) {
       change('outside choices', 'not_a_choice', invalid);
     }
     if (field.uuid || field.url || field.datetime || field.email || field.regex) change('format', '!', invalid);
+    if (field.digits) change('alphabet', 'A'.repeat(field.min), invalid);
     if (key === 'publicId') {
       for (const n of [0, 1, 16, 17]) change('suffix ' + n, 'SUP-' + 'A'.repeat(n), !n || n > 16 ? invalid : undefined);
     }
@@ -185,6 +201,7 @@ export function boundaries(route) {
       }
     }
     if (field.fields) {
+      if (field.strict) change('extra', {...sample(field, key, variant), surplus: 'x'}, invalid);
       for (const [name, child] of Object.entries(field.fields)) visit(child, [...keys, name]);
     } else if (field.type === 'array') visit(field.item, [...keys, 0]);
     else if (field.type === 'record') visit(field.item, [...keys, field.key.choices?.[0] ?? 'x']);
