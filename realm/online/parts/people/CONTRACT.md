@@ -85,6 +85,8 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
   at the updated rating, which also appears when `notif-read-all-c` acknowledges the match.
   The bridge checks current zone membership. Three former listeners received the Gladiator
   announcement in the recording after leaving the zone.
+- A page that a line has dropped from the room of a zone stays out when its player returns, until it asks for its rooms
+  again. In the original it was never dropped and hears everything. The website asks at each change of the zone.
 - In the tavern's `discover-neighbors` the actor receives the achievement before the discovery.
   All eight NPC reactions match, including repeated visits and expired announcements.
 - In the shared rechecks, `opponent-moved` matches. The expedition's `round-advanced` matches

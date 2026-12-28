@@ -39,6 +39,7 @@ class Hosting(unittest.TestCase):
         if not all(run.is_dir() for pair in runs.values() for run in pair):
             self.assertIn("provisional", guide)
             self.skipTest("not measured yet")
+        section = guide.split("### How big a machine\n")[1].split("\n## ")[0]
         rows = []
         for size, name, machine in sizes:
             people, plan, memory, postgresql = timings.bears(runs[name], "candidate")
@@ -47,11 +48,11 @@ class Hosting(unittest.TestCase):
             # Other settings than the defaults stand beside the table.
             server = plan["servers"]["candidate"]
             self.assertFalse(server["arguments"])
-            for name, value in server["settings"].items():
-                self.assertIn(f"`{name}={value}`", guide)
+            for setting, value in server["settings"].items():
+                self.assertIn(f"`{setting}={value}`", section)
             rows.append(f"| {size} | {people:,} | {memory:.0f} MiB | {postgresql:.1f} times the server's |\n")
-        self.assertIn("".join(rows), guide)
-        self.assertIn("clicked about every five seconds", " ".join(guide.split()))
+        self.assertIn("".join(rows), section)
+        self.assertIn("clicked about every five seconds", " ".join(section.split()))
         self.assertNotIn("provisional", guide)
 
     def test_session(self):

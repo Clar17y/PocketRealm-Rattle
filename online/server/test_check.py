@@ -189,7 +189,7 @@ class Records(unittest.TestCase):
                                         *(f"caught {name} 1" for name in self.base["plan"]["storm.py"])]))
             seen = record.observe(record.dated([f"one={full}", f"one={storm}"]))
             self.assertEqual((seen["commit"], seen["logs"]), ("one", {path.name: digest(path) for path in (full, out, storm)}))
-            with self.assertRaisesRegex(ValueError, "expected 1"):
+            with self.assertRaisesRegex(ValueError, "of several commits"):
                 record.observe(record.dated([f"one={full}", f"two={storm}"]))
             (desk / "again").mkdir()
             again = (desk / "again" / storm.name)

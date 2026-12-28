@@ -5,6 +5,8 @@ All operations use the caller's transaction. The caller holds the player for wri
 - Read occupied slots with the actual item and template. Ignore pieces at nonpositive current durability, using the
   template maximum when current durability is missing. Sum the twelve recognized numeric stats across template and
   item bonuses. A nonfinite total fails the action. This read creates no slots and changes no items.
+- Every read sums the pieces as they are now. The original keeps a player's sums for up to 600 seconds and drops them only
+  when it changes the pieces itself, so an edit in the database shows later there.
 - Slot initialization creates only missing slots in the original order. Repeating it preserves equipment.
 - Stat accumulation and wear follow the physical scan order of the equipment rows within the statement, so the
   join order of the item and template tables cannot change which slot comes first.

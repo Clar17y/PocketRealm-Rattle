@@ -117,19 +117,21 @@ def dictionary(file, name):
 def packages():
     for rule in sorted(ONLINE.rglob("BUILD.bazel"), key=Path.as_posix):
         body = rule.read_text(encoding="utf8")
-        # Its sources are copies that the build makes from another package. There is nothing here to change.
-        if "genrule(" in body:
-            continue
+        # The build copies these files from other packages. There is nothing here to change.
+        made = re.findall(r'"([^"]+)"', " ".join(re.findall(r"\bgenrule\([^)]*?\bouts = \[([^\]]*)\]", body)))
         targets = {}
         for kind, name, options in re.findall(r'rattle_(library|binary)\(\s*name\s*=\s*"(\w+)"([^)]*)', body):
             root = re.search(r'\broot\s*=\s*"([^"]+)"', options)
             source = root[1] if root else ("src/lib.rt" if kind == "library" else "src/main.rt")
+            if source in made:
+                continue
             if not (rule.parent / source).is_file() or source in targets.values():
                 raise ValueError(f"missing or ambiguous crate root in {rule}")
             targets[name] = source
-        if not targets:
+        if targets:
+            yield rule.parent.relative_to(ONLINE).as_posix(), targets
+        elif not made:
             raise ValueError(f"no target in {rule}")
-        yield rule.parent.relative_to(ONLINE).as_posix(), targets
 
 
 def mutations():
