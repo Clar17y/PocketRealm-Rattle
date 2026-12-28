@@ -19,6 +19,9 @@ export function event(id, object, type = 'checkout.session.completed') {
   return { id, object: 'event', type, data: { object } }
 }
 
+export const deliverer = call => (name, data, expected = '200') =>
+  call(name, null, webhook, undefined, { ...signed(event(name, data)), expected })
+
 export default async function ({ call, refuse, answer, users, now }) {
   const playerId = users.a.id
   const history = 'GET /admin/premium/purchases/' + playerId

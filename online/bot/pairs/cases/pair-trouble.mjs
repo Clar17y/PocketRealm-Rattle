@@ -1,4 +1,4 @@
-import { ticket, registered } from '../common.mjs'
+import { registered, seen, ticket } from '../common.mjs'
 
 export default async function({step,web}) {
   for (const when of ['before','after']) {
@@ -11,8 +11,7 @@ export default async function({step,web}) {
     jobs:true,cut:{route:/^links\/.+\/synced$/,when:'before'},signal:'SIGKILL'
   })
   await web('no receipt','a','GET /discord/link',undefined,{stopped:true})
-  await step('restart and repeat roles',{start:true,jobs:true,
-    done:lab=>lab.step.lanes.links?.some(r=>r.path.endsWith('/synced'))})
+  await step('restart and repeat roles',{start:true,...seen('links','/synced')})
   await web('receipt saved','a','GET /discord/link')
   const send = (title,when)=>web(title,'a','POST /support/tickets',{...ticket,title},{
     ...registered,cut:{route:/\/triage-message$/,when}

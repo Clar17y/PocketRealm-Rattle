@@ -15,6 +15,15 @@ In the managed lab use the request service from the root. Send `record SUITE...`
 
 Each file in `recordings` is a gzip compressed JSON array. Each entry is one step, in order. Cases live in `cases`. A wire suite starts a new bot and normally adds a ready step. A case supplies the event and game answers. It can schedule a Discord failure by method and route, reject a Redis operation or stop the bot. Unrecognized requests, unused failures and unconsumed answers fail the run.
 
+Use `original malformed malformed-duel` to replay successful HTTP responses with a maintenance page, an empty object or a null field. Each interaction starts with fresh input. The counts include the ready step.
+
+| Suite | Steps | Coverage |
+| --- | ---: | --- |
+| malformed | 46 | Link, notice settings, ticket actions, report form, skills, wiki and catalogue lookups |
+| malformed-duel | 10 | Challenge, acceptance by the target and the first replay page |
+
+The cases vary writes and subsequent reads separately. Some interactions end with only a deferral and a game request. Wiki and catalogue choice lists return no choices without calling the game, so each has one step.
+
 The five `pure-*` suites call the original compiled exports. Each entry holds module path, export name, arguments and value or exception. Maps become ordered pairs. Card builders use their own JSON conversion. The XP cases also include normalized text when the original returns a fingerprint. The lab checks the text against that fingerprint. A replacement started with the argument `pure` gets each recorded call as a line `{"path", "name", "args"}` and answers with a line `{"value"}` or `{"error": true}`. Whether a call fails has to agree, the words of an error and the normalized text are not compared. For the wire suites the replacement receives the environment of the original, and the argument `register` for registration.
 
 Wire entries contain a step name, ordered requests grouped in `lanes`, allocated IDs, Redis commands and idle reads. Exits record the exit code and signal. The main lane preserves interaction order across both services. The three jobs may interleave. Each keeps its own order. Generated IDs bind by kind and occurrence, including references in paths and message text. The comparison checks request counts, methods, paths, decoded query parameters, JSON values, audit reasons, identify and resume data and observed close codes. Object key order is immaterial. Array order matters. The comparison test mutates a request sequence and swaps two independent jobs.

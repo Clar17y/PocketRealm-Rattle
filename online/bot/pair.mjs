@@ -9,7 +9,7 @@ import { Clients, original, request, serve } from '../reference/session.mjs'
 import { arrange, deliverTo, startServices } from '../reference/services.mjs'
 import { isLocalLab } from '../reference/target.mjs'
 import { wire } from './wire.mjs'
-import { polls } from './game.mjs'
+import { laneOf, pollQuery, polls, routeOf } from './game.mjs'
 import { id } from './fixtures.mjs'
 import { compare, test } from './pairs/compare.mjs'
 
@@ -44,10 +44,9 @@ async function play(name,store,users,suite) {
       const records = []
       let number
       lab.forward = async (lab,r,req,bytes)=>{
-        const route = r.path.replace(/^\/api\/v1\/discord\//,'')
-        if (route===r.path) throw Error('Unexpected game route')
+        const route = routeOf(r.path)
         const poll = r.method==='GET' && Object.hasOwn(polls,route)
-        const lane = lab.current.jobs ? route.split('/')[0] : 'main'
+        const lane = laneOf(lab,route)
         const cut = lab.current.cut
         const drop = cut?.route.test(route) && !cut.used
         if (drop) {
@@ -68,8 +67,7 @@ async function play(name,store,users,suite) {
         try { body = parse(text) } catch { body = text }
         if (poll) {
           lab.initial.delete(route)
-          const query = {'links/unsynced':{guildId:id(2)},'support/tickets/unposted':{},'notifications/pending':{limit:'50'}}
-          if (!drop && reply.status===200 && !r.body && JSON.stringify(r.query)===JSON.stringify(query[route])
+          if (!drop && reply.status===200 && !r.body && JSON.stringify(r.query)===JSON.stringify(pollQuery(route,id(2)))
               && JSON.stringify(body)===JSON.stringify(polls[route])) return {...reply,idle:true}
         }
         r.answer = {status:reply.status,body}
