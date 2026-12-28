@@ -216,9 +216,10 @@ def limits():
         edge = (box.url + '/edge/').ljust(2048, 'x')
         subscribe(s, edge)
         subscribe(s, edge + 'x')
+        # Four devices tie for the last place. Their IDs run in the opposite order to the endpoints.
         sql(f"""INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth,created_at)
-            SELECT gen_random_uuid()::text,'{TARGET}','{box.url}/device/'||i,'{BROWSER}','{AUTH}',
-                   timestamp '2000-01-01'+i*interval '1 second' FROM generate_series(1,12) i""")
+            SELECT 'tie-'||(20-i),'{TARGET}','{box.url}/device/'||i,'{BROWSER}','{AUTH}',
+                   timestamp '2000-01-01'+GREATEST(i,4)*interval '1 second' FROM generate_series(1,12) i""")
         assert scout(s) == 200
         eventually(lambda: len(box.received) >= 10)
         expected = {f'/device/{i}' for i in range(4, 13)} | {edge[len(box.url):]}

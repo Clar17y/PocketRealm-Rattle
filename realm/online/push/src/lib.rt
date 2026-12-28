@@ -181,7 +181,7 @@ const DEVICES: &str = "SELECT s.id, s.endpoint, s.p256dh, s.auth, p.id
     FROM players p CROSS JOIN LATERAL (
         SELECT id, endpoint, p256dh, auth FROM push_subscriptions
         WHERE player_id=p.id AND octet_length(endpoint)<=2048
-        ORDER BY created_at DESC, id COLLATE \"C\" DESC LIMIT 10
+        ORDER BY created_at DESC, endpoint COLLATE \"C\" DESC LIMIT 10
     ) s WHERE p.id=ANY($1::text[]) AND (NOT $3::boolean OR p.is_bot)
     AND (ARRAY[p.notify_pvp_attack, p.notify_pvp_scout, p.notify_boss_appeared, p.notify_boss_killed,
         p.notify_turn_bank_full, p.notify_expedition_started, p.notify_expedition_finished])[$2::integer]";

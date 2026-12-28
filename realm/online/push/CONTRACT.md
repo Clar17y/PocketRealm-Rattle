@@ -23,7 +23,7 @@ Three consecutive ten-second timeouts put a device to rest for one hour. Restart
 It holds up to 4096 subscriptions and evicts the oldest timeout first.
 
 Unlike the original, delivery skips addresses over 2048 bytes and uses only the ten newest remaining
-devices per player, breaking time ties by descending ID. Subscription writes and status stay unchanged.
+devices per player, breaking time ties by descending endpoint in byte order. Subscription writes and status stay unchanged.
 An independent connection selects players by ID in groups of 50 for a player, roster, guild or broadcast.
 SQL checks the preference and returns at most 500 devices per group. A failed device read skips that group.
 The sender retries a failed ID lookup once. No send requires a database lock.
