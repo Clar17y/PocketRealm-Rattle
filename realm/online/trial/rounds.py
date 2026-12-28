@@ -1100,6 +1100,18 @@ def signup_lost(program):
     print("  a signup behind one with an unknown end, saved or not, left one place for one price")
 
 
+def expedition_status(program):
+    path = long_room()
+    with server(program) as s:
+        who = login(s)[0]
+        for saved in ("", "unknown", "failed", "completed", "recruiting", "in_progress"):
+            sql(f"UPDATE guild_expeditions SET status='{saved}'")
+            status, body, _ = s.ask("GET", path, who)
+            expected = "failed" if saved in ("", "unknown") else saved
+            assert status == 200 and body["expedition"]["status"] == expected, (status, body)
+            assert sql("SELECT status,round_number FROM guild_expeditions") == [[saved, "0"]]
+
+
 def history(program):
     before_step("conquest", "completed-history")
     # A projection that reads a log fails. The summary never needs that column.
@@ -1383,6 +1395,7 @@ TESTS = {
     "boss_columns": boss_columns, "boss_carry": boss_carry,
     "excess_wipes": excess_wipes,
     "broken_run": broken_run,
+    "expedition_status": expedition_status,
     "roster": roster,
     "takeover": takeover,
     "reset_locks": reset_locks,

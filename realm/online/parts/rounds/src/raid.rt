@@ -50,7 +50,7 @@ impl Attempt {
 
 fn progress(e: &Run) -> Done {
     json(200, &object! {
-        "success": true, "status": e.status.as_str(), "currentRoom": f64::from(e.current_room),
+        "success": true, "status": expedition::status(e), "currentRoom": f64::from(e.current_room),
         "roundNumber": f64::from(e.round_number)
     })
 }

@@ -31,6 +31,13 @@ pub fn mobs(room: &Json) -> &[Json] {
 
 fn alive(mob: &Json) -> bool { matches!(mob.get("hp"), Some(Json::Number(n)) if *n > 0.0) }
 
+pub fn status(e: &Run) -> &str {
+    match e.status.as_str() {
+        "recruiting" | "in_progress" | "completed" => e.status.as_str(),
+        _ => "failed",
+    }
+}
+
 pub fn view(e: &Run, count: u32) -> Work<Json> {
     let rooms = array(Some(&e.room_definitions));
     let room = rooms.get(e.current_room as usize);
@@ -46,7 +53,7 @@ pub fn view(e: &Run, count: u32) -> Work<Json> {
         }
     }
     Ok(object! {
-        "id": e.id.as_str(), "guildId": e.guild_id.as_str(), "tier": f64::from(e.tier), "status": e.status.as_str(),
+        "id": e.id.as_str(), "guildId": e.guild_id.as_str(), "tier": f64::from(e.tier), "status": status(e),
         "currentRoom": f64::from(e.current_room), "totalRooms": f64::from(e.total_rooms),
         "currentRoomType": room.and_then(|r| r.get("roomType")).cloned().unwrap_or(Json::Null),
         "roundNumber": f64::from(e.round_number), "nextRoundAt": date(e.next_round_at)?,

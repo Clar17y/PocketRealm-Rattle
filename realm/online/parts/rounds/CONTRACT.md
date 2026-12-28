@@ -63,6 +63,7 @@ entire change, including rewards, and the board delivers messages after commit.
 * Expedition launch checks treasury under the guild lock. Admission, targets, recovery, early start,
   abandonment, bot fill, cooldown reset, shop purchases and gear grants are atomic. Active and detail
   reads can close recruitment or play due rounds.
+  An empty or unknown expedition status appears as `failed`. Reading it does not change the stored status.
 * `force-round` plays at most one round. `auto-resolve` clears at most one room.
   A refused order keeps the deadline. If the current room, its list of enemies or the theme is
   missing or unrecognized, the clock or a page closes the run as failed when it is due. This clears
