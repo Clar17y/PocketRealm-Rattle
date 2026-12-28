@@ -1306,6 +1306,30 @@ pub mod tests {
     }
 
     #[test]
+    fn recruitment_follows_the_current_attempt_and_guild() {
+        let mut t = Trip::new("recruit", 10);
+        let read = |t: &Trip, actor| {
+            let mut out = String::new();
+            raid_page::recruiting(&mut out, &t.ledger.state, t.hall().seat(actor).guild, t.at);
+            out
+        };
+        assert!(read(&t, 1).is_empty());
+        let id = t.launch(1);
+        t.join(3, id);
+        for actor in 1..=5 {
+            let text = read(&t, actor);
+            assert!(text.contains("4 more people") && text.contains(&crate::api::iso(t.run(id).step.next)));
+        }
+        assert!(read(&t, 6).is_empty());
+        t.take(Command::Start(id, true));
+        assert!(read(&t, 3).is_empty());
+        while t.run(id).step.status == RUNNING { t.wait(id); }
+        let retry = read(&t, 3);
+        assert!(retry.contains("sign up again") && retry.contains("5 more people"));
+        t.camp.close();
+    }
+
+    #[test]
     fn last_result_is_only_on_an_idle_page() {
         let mut t = Trip::new("last-result", 40);
         let page = |t: &Trip| t.page(3, "/expeditions").unwrap();

@@ -91,6 +91,27 @@ fn wait(at: u64, now: u64) -> String {
     format!("in {} minute{}, at {}", minutes, plural(minutes), moment(at))
 }
 
+fn needed(run: &Run) -> String {
+    match (LEAST as usize).saturating_sub(run.party.len()) {
+        0 => "Enough people have signed up.".to_string(),
+        1 => "One more person is needed.".to_string(),
+        n => format!("{} more people are needed.", n),
+    }
+}
+
+pub fn recruiting(out: &mut String, state: &State, guild: u32, now: u64) {
+    let Some(run) = state.open(guild).filter(|r| r.step.status == RECRUITING) else { return };
+    let _ = write!(out, r#"<div class="notice"><a href="/expeditions">Tier {} expedition</a> is recruiting. "#, run.tier);
+    if run.step.wipes > 0 { out.push_str("After a defeat everyone must sign up again. "); }
+    if run.step.next > now {
+        let _ = write!(out, "Sign up by {}. ", moment(run.step.next));
+    } else {
+        out.push_str("The start check is due. ");
+    }
+    out.push_str(&needed(run));
+    out.push_str("</div>");
+}
+
 fn action(id: u32) -> &'static str { rotations::action(id).map_or("", |a| a.name) }
 
 fn deed(id: u32) -> &'static str { if id == PINNED { "Pinned" } else { raidfight::deed(id).map_or("", |d| d.name) } }
