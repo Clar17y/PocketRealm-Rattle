@@ -98,12 +98,15 @@ export function spent(before, after) {
 
 export const percentile = (sorted, share) => sorted[Math.ceil(share * sorted.length) - 1]
 
+export const byRoute = samples => Object.fromEntries(Object.entries(Object.groupBy(samples, s => s.route))
+  .map(([route, rows]) => [route, stats(rows)]))
+
 // A request that was never sent has no time and waits longer than all others. JSON writes that as null.
 export function stats(samples, elapsed) {
   const times = samples.map(x => x.us ?? Infinity).sort((a, b) => a - b)
   const statuses = {}
   for (const { code } of samples) statuses[code] = (statuses[code] ?? 0) + 1
-  const ok = samples.filter(x => x.code === '200').length
+  const ok = statuses['200'] ?? 0
   const ms = n => +(n / 1000).toFixed(3)
   const pct = share => ms(percentile(times, share))
   return {

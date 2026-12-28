@@ -7,7 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { crowd, schedule } from './people.mjs'
 import { request, token } from './session.mjs'
 import { load } from './storage.mjs'
-import { ask, Breakdown, connectedPlayers, greet, spent, stats } from './traffic.mjs'
+import { ask, Breakdown, byRoute, connectedPlayers, greet, spent, stats } from './traffic.mjs'
 
 const trials = 3
 const levels = [1, 10, 100, 1000]
@@ -121,9 +121,7 @@ async function measure(base, actors, timeoutMs, live, lab) {
   const sockets = live?.end()
   const use = spent(before, await lab.use())
   const samples = groups.flat()
-  const byRoute = Object.fromEntries(Object.entries(Object.groupBy(samples, r => r.route))
-    .map(([route, rows]) => [route, stats(rows)]))
-  return { summary: { ...stats(samples, elapsed), byRoute, ...(sockets && { sockets }), ...(use && { use }) }, samples }
+  return { summary: { ...stats(samples, elapsed), byRoute: byRoute(samples), ...(sockets && { sockets }), ...(use && { use }) }, samples }
 }
 
 // Columns take half the space of rows.

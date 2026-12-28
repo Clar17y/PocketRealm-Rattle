@@ -149,13 +149,14 @@ stops starting new transfers. Repeat the request if characters remain.
 
 In our [measurements](../../online/reference/measurements/README.md) everybody had an open page and clicked about every five
 seconds. That pause is an assumption. We expect that with half of it a server bears little more than half as many people. A
-server bears them if 95 of 100 answers take less than half a second and at least 99.9% of the requests are answered. PostgreSQL ran beside
-it without a limit of its own.
+server bears them if 95 of 100 answers take less than half a second and at least 99.9% of the requests are answered.
+PostgreSQL ran beside it without a limit of its own. These numbers are provisional, because the records of the final
+measurement are not published yet.
 
 | Server | People at the same time | Memory of the program |
 | --- | ---: | ---: |
-| Half a processor, 512 MB | 800 | 15 MB |
-| One processor, 2 GB | 1,600 | 19 MB |
+| Half a processor, 512 MB | 800 | 15 MiB |
+| One processor, 2 GB | 1,600 | 19 MiB |
 
 The memory leaves out what the system needs and the files that it keeps. PostgreSQL needed about twice the processor time of
 the server. A rented processor can be slower than ours, so plan with half of these numbers and watch the load.
