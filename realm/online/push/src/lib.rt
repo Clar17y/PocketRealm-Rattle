@@ -5,7 +5,7 @@ mod browser;
 
 use onlinebase::{Row, Source};
 use onlinehttps::{Ask, Host, Queue, Reach, Trust};
-use onlineworks::{Clock, Live, Target, Tx};
+use onlineworks::{Clock, Live, Target, Tx, Work};
 pub use pushpure::Message;
 use pushpure::{Kind, expired, wire};
 use std::io::{self, Write};
@@ -82,6 +82,27 @@ pub fn player(tx: &mut Tx<'_>, message: Message<'_>, id: &str) {
     send(tx, message, || Audience::Players(vec![id.to_string()]));
 }
 
+/// Bot cleanup cascades to its subscriptions in this very transaction. Only these
+/// disappearing rows need a snapshot. Never hand the snapshot to the queue before commit.
+pub fn finish(tx: &mut Tx<'_>, message: Message<'_>, roster: impl FnOnce() -> Vec<String>) -> Work<()> {
+    let Some(service) = SERVICE.get() else { return Ok(()) };
+    let (kind, payload) = message.payload();
+    let note = Arc::new(Note { kind, payload });
+    let players = roster();
+    let bots = tx.aside(|tx| {
+        let rows = tx.ask("SELECT s.id, s.endpoint, s.p256dh, s.auth
+            FROM push_subscriptions s JOIN players p ON p.id=s.player_id
+            WHERE p.id=ANY($1::text[]) AND p.is_bot AND p.notify_expedition_finished", &[&players])?;
+        Ok(rows.iter().filter_map(subscription).collect::<Vec<_>>())
+    })?;
+    tx.after_commit(move || {
+        for device in bots.unwrap_or_default() {
+            service.queue.put(Job::Post(note.clone(), device));
+        }
+        service.queue.put(Job::Select(note, Audience::Players(players)));
+    })
+}
+
 // A due boss can be saved even when the surrounding request is refused. Such a commit
 // retains Live but deliberately drops success callbacks. Use its private delivery channel.
 const APPEARED: &str = "push:bossAppeared";
@@ -128,6 +149,10 @@ const DEVICES: &str = "SELECT s.id, s.endpoint, s.p256dh, s.auth,
 fn device(row: &Row, kind: Kind) -> Option<Device> {
     let flag = |i| row.get_bool(i).ok().flatten();
     if !kind.enabled([flag(4)?, flag(5)?, flag(6)?, flag(7)?, flag(8)?, flag(9)?, flag(10)?]) { return None; }
+    subscription(row)
+}
+
+fn subscription(row: &Row) -> Option<Device> {
     let text = |i| row.get_text(i).ok().flatten().map(String::from);
     Some(Device { id: text(0)?, endpoint: text(1)?, p256dh: text(2)?, auth: text(3)? })
 }

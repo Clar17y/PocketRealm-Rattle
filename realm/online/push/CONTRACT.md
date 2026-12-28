@@ -18,7 +18,9 @@ can be refused after the boss change is saved. The app consumes those events bef
 
 Four workers share 4096 waiting places for audience lookups and device sends. A single query
 on an independent connection reads preferences and subscriptions for a player, roster, guild or broadcast.
-It closes before HTTPS. Delivery has ten seconds including lookup of the host. No retries or redirects.
+It closes before HTTPS. One exception concerns bots on a finished expedition. Their subscriptions
+disappear with the bots at cleanup. The game saves their opted-in devices before deletion in a
+savepoint and queues those devices only after confirmed commit. Delivery has ten seconds including lookup of the host. No retries or redirects.
 Public address checks apply outside the comparison program. A full queue, failed read, crash or shutdown
 can lose notifications. A 404 or 410 deletes by subscription ID, including any in-place refresh of that row.
 Other failures log only kind and status. Zero means no usable answer. Shutdown reports the dropped count.

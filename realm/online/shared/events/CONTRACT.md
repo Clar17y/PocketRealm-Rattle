@@ -23,6 +23,7 @@ no active encounter. New scheduler attempts run at most once per minute. Choosin
 12-hour attempt even when that zone has no boss. Both clocks use private cooldown rows and therefore
 survive a process restart, unlike the original in-memory attempt timers.
 
+With browser push, the event list checks the scheduler deadline before requesting due boss jobs.
 A scheduled spawn adds one browser announcement to the committed batch when push is enabled.
 Player discovery uses a separate path and never adds one.
 

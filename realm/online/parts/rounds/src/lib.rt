@@ -4,7 +4,7 @@
 
 mod admin;
 mod clock;
-pub use clock::schedule_rounds;
+pub use clock::{CatchUp, schedule_rounds};
 mod rules;
 mod boss;
 mod boss_json;

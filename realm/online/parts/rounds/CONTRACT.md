@@ -4,8 +4,11 @@
 
 All 31 method and route pairs require sign-in. Eight require administrator access.
 Eleven check the season if the claim is present and nonempty.
-Of the boss routes, only valid detail and signup requests can advance a round.
-The active list and invalid IDs skip that step. Expedition history checks guild membership before pagination.
+By default, only valid boss detail and signup requests can advance a round.
+With browser push, boss list, detail and signup first run due boss jobs, even for invalid boss IDs.
+The event list does this when the scheduler is due. Expedition detail and a guild member's active
+list first run due expedition jobs, including other guilds. Each job rechecks its deadline under lock.
+Expedition history checks guild membership before pagination.
 It counts terminal runs and reads one page of summaries in the same snapshot. Room data and logs stay
 in the database. Scheduler status counts open deadlines as pending timers. The database is the only
 timer list, so there is no separate key list or drift.
@@ -15,7 +18,7 @@ The board scheduler `schedule_rounds` scans due IDs once per kind and submits in
 that scan. A terminal failure logs the public ID once and delays that ID for 5, 10, 20, 40, 80, 160,
 then 300 seconds until success or disappearance. A restart rediscovers work from the database.
 
-A guild page considers only its own active or specified expedition. Reads start in a snapshot and
+After any due jobs a guild page considers only its own active or specified expedition. Reads start in a snapshot and
 retry as writes when there is work to do. Each writer locks encounter or expedition rows before discovering
 players, then locks players and banks. It rechecks status, deadline and membership. A roster change
 outside the locks requires a new plan. Boss credits go through `settle_all`.
@@ -25,7 +28,7 @@ entire change, including rewards, and the board delivers messages after commit.
 * A page that waits three seconds for rows somebody else keeps shows what is saved: the event list, the detail of a boss
   and both pages of an expedition. The next visitor or the clock catches up. Pages of one boss wait for each other. So
   if several people open it at once, the later ones can reach the limit of the queue and get 503 `BUSY`.
-* The event clock and list never play rounds. Failed list catch-up rolls back before retrying the
+* The event clock and list actions themselves never play rounds. Failed list catch-up rolls back before retrying the
   list alone. If the event slot is busy, the list skips catch-up. Zone and detail reads, template and active lists,
   manual spawn and cancellation, boss spawn and scheduler status are also available. Spawn and cancel
   share the scheduler slot. Eligibility and limits are in the events contract.

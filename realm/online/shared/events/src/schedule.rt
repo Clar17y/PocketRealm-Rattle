@@ -204,6 +204,8 @@ pub fn exploration_due(tx: &mut Tx<'_>) -> Work<(bool, bool)> {
     Ok((rowbase::flag(row, 0)?.ok_or(Fault::BadRow)?, rowbase::flag(row, 1)?.ok_or(Fault::BadRow)?))
 }
 
+pub fn scheduler_due(tx: &mut Tx<'_>) -> Work<bool> { ready(tx, SCHEDULER) }
+
 fn ready(tx: &mut Tx<'_>, subject: &str) -> Work<bool> {
     let now = time_ms(tx.now)?;
     Ok(tx.ask("SELECT 1 FROM rattle.cooldowns WHERE subject=$1::text AND until_ms>$2::bigint",

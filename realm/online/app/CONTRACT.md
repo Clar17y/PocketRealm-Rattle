@@ -12,7 +12,9 @@ For season actions, the audit can name the permanent character after a merge.
 A merge writes its audit with the final report. A failed audit leaves earlier rankings and transfers intact.
 If the worker gives up after a partial commit, the server returns 500 `RESULT_UNKNOWN`.
 Nine routes pass field errors to the handler as `Input::Refused`. It can check game state first.
-Boss detail and signup return the error without checking due rounds.
+By default boss detail and signup return the error without checking due rounds.
+With browser push, the app runs the [due jobs](../parts/rounds/CONTRACT.md) before selected
+pages. They share the original admission time. A callback resumes the request after each job.
 The season guard skips tokens without a season ID. It accepts `active` and returns 403 for `ending` or `ended`.
 Other states and missing season rows return 503.
 The app decodes query names and values separately. If decoding fails, it keeps escapes but replaces `+` with a space.

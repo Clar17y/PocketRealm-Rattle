@@ -191,6 +191,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         }))
     } else { None };
     let (resume, ready) = mpsc::channel::<(Ticket, Admission, Result<u16, Failure>)>();
+    let (rounds, pages) = mpsc::channel::<(Ticket, Instant, Trace, Dispatch)>();
     let mut passwords = passwords::Pool::new(&source, &bell, hashes);
     let mut swept = Instant::now();
     let mut end: Option<Instant> = None;
@@ -216,6 +217,8 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 item
             } else if let Ok((ticket, admission, result)) = ready.try_recv() {
                 (ticket, admission.since, admission.trace.clone(), game.resume(admission, result, clock(), &mut door, ticket))
+            } else if let Ok((ticket, since, trace, dispatch)) = pages.try_recv() {
+                (ticket, since, trace, Ok(dispatch))
             } else if let Some((ticket, request)) = requests.pop_front() {
                 if request.path == "/socket.io/" {
                     live.request(&mut door, &mut requests, clock(), ticket, request);
@@ -261,6 +264,25 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                         Err(failure) => own.failed(&failure),
                     }).is_err() { trace.crowded(); }
                     answer(done, id, None)
+                }
+                Dispatch::Rounds(mut scan, act) => {
+                    // Keep the original admission time. No worker waits for another worker.
+                    if let Some(next) = scan.next() {
+                        let (resume, publish) = (rounds.clone(), publish.clone());
+                        if board.put_since(since, next, move |result| {
+                            match result {
+                                Ok(done) => messages::send(&publish, &bell, done.live),
+                                Err(error) => Trace::background(&own.id, "rounds").failed(&error),
+                            }
+                            let _ = resume.send((ticket, since, own, Dispatch::Rounds(scan, act)));
+                            bell.ring();
+                        }).is_ok() { continue; }
+                        failure = Some(full());
+                        busy(id)
+                    } else {
+                        let _ = rounds.send((ticket, since, own, Dispatch::Do(act, None)));
+                        continue;
+                    }
                 }
                 Dispatch::Do(act, catch_up) => {
                     let (publish, jobs) = (publish.clone(), board.clone());
