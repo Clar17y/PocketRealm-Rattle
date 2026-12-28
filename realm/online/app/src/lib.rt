@@ -102,6 +102,11 @@ fn complain(what: &str) -> ExitCode { say(what); ExitCode::from(2) }
 /// Runs until somebody asks it to stop. With `only` it refuses every database of another name.
 pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>) -> ExitCode {
     if let Err(message) = log::configure() { return complain(message); }
+    let version = match settings::version() {
+        Ok(version) => version,
+        Err(message) => return complain(message),
+    };
+    if log::enabled(log::INFO) { say(&format!("PocketRealm {version}")); }
     if only.is_some() && log::enabled(log::WARN) { say("The clock stands still. This program is only for comparisons."); }
     // This has to come before the first thread.
     let Ok(signals) = Signals::new(&[Signal::Interrupt, Signal::Terminate]) else { return complain("The signals to stop can't be caught.") };

@@ -882,6 +882,20 @@ def grant(program):
     sql(f"DELETE FROM activity_logs WHERE player_id = '{who}';")
 
 
+def release(program):
+    for settings, expected in [({}, "0.1.0"), ({"APP_VERSION": "  "}, "0.1.0"), ({"APP_VERSION": " 2.3-rc.1 "}, "2.3-rc.1")]:
+        with tempfile.TemporaryFile("w+") as log:
+            with server(program, log=log, **settings):
+                pass
+            log.seek(0)
+            assert log.readline().strip() == f"PocketRealm {expected}"
+    with tempfile.TemporaryFile("w+") as log:
+        with server(standstill(program), log=log, APP_VERSION="release\nforged"):
+            pass
+        log.seek(0)
+        assert log.readline().strip() == "PocketRealm release forged"
+
+
 def traces(program):
     """One line for each 5xx and each failed action in the background, and nothing in it that a player has sent."""
     who, path, secret = player(98), "/api/v1/turns", "never-in-a-log"
@@ -1574,7 +1588,7 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, polling_cache, session,
+         empty, view, cleanup, release, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, polling_cache, session,
          presence, departed, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
 

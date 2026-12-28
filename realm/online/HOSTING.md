@@ -172,6 +172,7 @@ with half of these numbers and watch the load.
 | `ALLOW_INSECURE_DATABASE` | 0 | 1 permits plaintext. Use only on a private network with `sslmode=disable` |
 | `JWT_SECRET` | required | Generate once with `openssl rand -hex 32`. Minimum 32 characters |
 | `NODE_ENV` | required | `production` |
+| `APP_VERSION` | program version (`0.1.0`) | Release label for the first log line. Surrounding spaces are removed. |
 | `LOG_LEVEL` | `info` in production, otherwise `debug` | `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `silent` |
 | `CORS_ORIGINS` | required, falls back to `CORS_ORIGIN` | `https://play.example.org` or comma-separated origins, each as the browser sends it: small letters, no path, no `:443` |
 | `TRUST_PROXY` | required | 1, or the number of proxies in a row (up to 8). It confirms the isolation below |
@@ -275,7 +276,8 @@ the program unprivileged from `realm/online/hosting`.
    On Linux run `npm run build:web` then `PORT=3002 npm run start -w apps/web` from the original root.
 
 The log includes the selected level and higher levels. A failed start and command diagnostics always give a reason.
-At `info` the server announces the listener, disabled mail and shutdown. A reduced connection limit is a warning.
+At `info` the first line reads `PocketRealm 0.1.0` or gives the nonblank `APP_VERSION` in its place.
+The server also announces the listener, disabled mail and shutdown at this level. A reduced connection limit is a warning.
 At `error` it reports answers from 500 on, failed background actions, mail failures and the final mail drop count.
 This includes `RESULT_UNKNOWN` when a change may have been saved without an answer from the database.
 The server omits player names, messages and addresses.
