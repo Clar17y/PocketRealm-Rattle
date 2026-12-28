@@ -3,15 +3,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
 from hashlib import sha256
 from http.client import HTTPConnection
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from outside import authorities, service as https_service
 from pathlib import Path
 from statistics import median, quantiles
-from threading import Event, Thread
 import json
 import os
 import re
 import signal
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -49,38 +48,6 @@ def logs(log):
     return os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0).decode()
 
 
-def authorities(path):
-    # Same P-256 issuer and extensions as the hosted database trial.
-    (path / "req").write_text("[req]\ndistinguished_name=name\n[name]\n")
-    (path / "top").write_text("basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n")
-    (path / "serial").write_text("01\n")
-    (path / "index").touch()
-
-    def openssl(*args):
-        subprocess.run(["/usr/bin/openssl", *args], cwd=path, env={"OPENSSL_CONF": "/dev/null"},
-                       capture_output=True, check=True, timeout=10)
-
-    for label in ("issuer", "host"):
-        openssl("req", "-config", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-                "-nodes", "-keyout", label + ".key", "-out", label + ".csr", "-subj", "/CN=" + label)
-    openssl("x509", "-req", "-in", "issuer.csr", "-signkey", "issuer.key", "-days", "2",
-            "-extfile", "top", "-out", "issuer.crt")
-    os.chmod(path / "host.key", 0o600)
-    for label, name in (("valid", "localhost"), ("other", "other.invalid"), ("expired", "localhost")):
-        (path / "ca").write_text(
-            "[ca]\ndefault_ca=test\n[test]\nunique_subject=no\ndatabase=index\nserial=serial\nnew_certs_dir=.\n"
-            "private_key=issuer.key\ncertificate=issuer.crt\ndefault_md=sha256\npolicy=names\n"
-            "x509_extensions=leaf\n[names]\ncommonName=supplied\n[leaf]\nbasicConstraints=critical,CA:FALSE\n"
-            f"keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:{name}\n")
-        dates = ["-startdate", "200101000000Z", "-enddate", "210101000000Z"] if label == "expired" else ["-days", "1"]
-        openssl("ca", "-batch", "-config", "ca", "-in", "host.csr", "-out", label + ".crt", "-notext", *dates)
-
-    openssl("req", "-config", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-            "-nodes", "-keyout", "other-ca.key", "-out", "other-ca.csr", "-subj", "/CN=other-ca")
-    openssl("x509", "-req", "-in", "other-ca.csr", "-signkey", "other-ca.key", "-days", "2",
-            "-extfile", "top", "-out", "other-ca.crt")
-
-
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -113,38 +80,13 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
 
-class HTTPS(ThreadingHTTPServer):
-    failed = False
-    attempts = 0
-
-    def get_request(self):
-        sock, addr = super().get_request()
-        self.attempts += 1
-        sock.settimeout(10)
-        return self.context.wrap_socket(sock, server_side=True), addr
-
-
 @contextmanager
-def service(path, *plan, certificate='valid', old=False, stranger=False):
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    if old:
-        context.maximum_version = ssl.TLSVersion.TLSv1_2
-    context.load_cert_chain(path / (certificate + '.crt'), path / 'host.key')
-    with HTTPS(('127.0.0.1', 0), Handler) as box:
-        box.context, box.plan, box.release = context, plan, Event()
+def service(path, *plan, **options):
+    with https_service(path, *plan, handler=Handler, **options) as (box, settings):
         box.times, box.letters, box.keys = [], [], {}
-        thread = Thread(target=box.serve_forever, args=(.05,), daemon=True)
-        thread.start()
-        try:
-            settings = dict(RESEND_API_KEY=KEY, RESEND_URL=f'https://localhost:{box.server_port}/emails',
-                            EMAIL_FROM=FROM, APP_URL=APP, SSL_CERT_FILE=path / ('other-ca.crt' if stranger else 'issuer.crt'))
-            yield box, settings
-            # A repeat keeps the key of its letter, and no two letters share one.
-            assert not box.failed and len(set(box.keys.values())) == len(box.keys)
-        finally:
-            box.release.set()
-            box.shutdown()
-            thread.join()
+        settings.update(RESEND_API_KEY=KEY, RESEND_URL=box.url + '/emails', EMAIL_FROM=FROM, APP_URL=APP)
+        yield box, settings
+        assert not box.failed and len(set(box.keys.values())) == len(box.keys)
 
 
 def resend(s, i, timeout=60):
@@ -303,7 +245,7 @@ def leftovers():
 def letter(data, email, name, kind):
     verify = kind == 'verify'
     assert data['from'] == FROM and data['to'] == email
-    assert data['subject'] == ('Verify your email' if verify else 'Reset your password') + ' — Pocketrealm'
+    assert data['subject'] == ('Verify your email' if verify else 'Reset your password') + ' â€” Pocketrealm'
     assert name in data['html']
     prefix = APP + ('/verify-email' if verify else '/reset-password') + '?token='
     raw = data['html'].split('href="' + prefix)[1].split('"')[0]

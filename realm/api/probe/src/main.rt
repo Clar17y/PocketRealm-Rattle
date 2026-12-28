@@ -65,6 +65,7 @@ fn answer(line: &str) -> Option<String> {
         "nobody" => Sender::Nobody,
         "unknown" => Sender::Unknown,
         "player" => Sender::Player,
+        "bot" => Sender::Bot,
         "admin" => Sender::Admin,
         _ => return None,
     };

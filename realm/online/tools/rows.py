@@ -20,7 +20,7 @@ GROUPS = {
     "friendships": "support",
     "combat_templates": "quests",
 }
-SKIP = set("""
+OUTSIDE = set("""
     DiscordAccountLink DiscordLinkCode DiscordCommunityProfile DiscordXpEvent DiscordDuel SupportTicketDiscordThread
     DiscordBotAuditEvent DiscordNotificationPreference DiscordNotificationEvent PushSubscription
 """.split())
@@ -29,6 +29,7 @@ TYPES = {
     "Int": ("i32", "integer", "int"),
     "BigInt": ("i64", "bigint", "big"),
     "Boolean": ("bool", "boolean", "flag"),
+    "Date": ("String", "date", "text"),
     "DateTime": ("i64", "timestamp(3) without time zone", "ms"),
     "Float": ("f64", "double precision", "real"),
     "Json": ("String", "jsonb", "text"),
@@ -48,13 +49,11 @@ def extract(schema):
     blocks = re.findall(r"^(model|enum) (\w+) \{\s*(.*?)^\}", schema, re.M | re.S)
     models = {name for tag, name, _ in blocks if tag == "model"}
     enums = {name for tag, name, _ in blocks if tag == "enum"}
-    require(len(models) == 87 and SKIP <= models and len(blocks) == 89, "expected 87 models and two enums")
+    require(len(models) == 87 and OUTSIDE <= models and len(blocks) == 89, "expected 87 models and two enums")
     require(enums == {"ConditionType", "ResourceType"}, enums)
     out = ["# PocketRealm 49b2bb4e, packages/database/prisma/schema.prisma (MIT).",
            "# Model, table, primary key and unique keys. Fields use database names."]
     for tag, name, body in blocks:
-        if name in SKIP:
-            continue
         lines = [line.split("//")[0].strip() for line in body.splitlines()]
         if tag == "enum":
             require(all(re.fullmatch(IDENT, x) for x in lines if x), name)
@@ -93,6 +92,8 @@ def extract(schema):
                     col = json.loads(arg)
                 elif attr == "db.VarChar" and kind == "String" and arg.isdigit():
                     kind = f"varchar({arg})"
+                elif attr == "db.Date" and kind == "DateTime" and not arg:
+                    kind = "Date"
                 elif attr == "db.Decimal" and kind == "Decimal" and arg == "5, 4":
                     pass
                 elif attr == "db.Text" and kind == "String" and not arg:
@@ -162,7 +163,8 @@ def parse(manifest):
         require(len(names) == len(cols) and all(set(k.split("+")) <= names for k in keys), header)
         require(all(not c.optional for c in cols if c.name in key.split("+")), header)
         tables.append(Table(model, name, key.split("+"), unique, cols))
-    require(len({t.name for t in tables}) == len(tables) == 77, "expected 77 distinct tables")
+    require(len({t.name for t in tables}) == len(tables) == 87, "expected 87 distinct tables")
+    require(OUTSIDE <= {t.model for t in tables}, "expected outside models")
     require(set(enums) == {"ConditionType", "ResourceType"}, "expected both enums")
     return tables, enums
 
@@ -200,7 +202,7 @@ def projection(c):
         return f"(extract(epoch from {c.name})*1000)::bigint AS rattle_{c.name}"
     if c.kind == "Decimal":
         return f"{c.name}::text AS rattle_{c.name}"
-    if c.kind in ("Json", "ConditionType", "ResourceType"):
+    if c.kind in ("Date", "Json", "ConditionType", "ResourceType"):
         return f"{c.name}::text AS {c.name}"
     return c.name
 
@@ -229,6 +231,8 @@ def render(manifest):
     trial = [HEADER, "use super::*;", "", "pub fn all(db: &mut Trial) -> Work<usize> {", "    let mut count = 0usize;"]
     for name, words in enums.items():
         labels += ["", f"words!({name},", *(f'    {w.title().replace("_", "")} => "{w}",' for w in words), ");"]
+    ordinary = [t for t in tables if t.model not in OUTSIDE]
+    outside = [HEADER, "#![dialect(Rust)]"]
     for t in tables:
         require(re.fullmatch(IDENT, t.name) and re.fullmatch(IDENT, t.model), t.name)
         if t.name in GROUPS:
@@ -236,9 +240,10 @@ def render(manifest):
             out = [HEADER, "#![dialect(Rust)]"]
             parts[group] = out
             exports.append(f"pub use row{group}::*;")
-        require(out is not None, "first table group")
+        target = outside if t.model in OUTSIDE else out
+        require(target is not None, "first table group")
         cols = literal(",".join(map(projection, t.columns)), "        ")
-        out += ["", f"pub mod {t.name} {{", "    use rowbase::*;", f"    table!({t.model}, \"{t.name}\",",
+        target += ["", f"pub mod {t.name} {{", "    use rowbase::*;", f"    table!({t.model}, \"{t.name}\",",
                 f"        {cols},", "        [" + ", ".join(map(json.dumps, t.unique)) + "];"]
         for i, c in enumerate(t.columns):
             ty, sql, decoder = c.info
@@ -261,11 +266,13 @@ def render(manifest):
             mode = "opt" if opt else "req"
             line = f'        {i} {field} {c.name.upper()}: {ty}, {mode} {decoder}, "{c.name}", {json.dumps(cast)}, {key}, {fill(c)},'
             spec = json.dumps(definition)
-            out.append(line + (" " if len(line) + len(spec) < 137 else "\n            ") + spec + ";")
-        out += ["    );", "}"]
-        trial.append(f"    count = count.saturating_add(rewrite::<rows::{t.name}::{t.model}>(db)?);")
+            target.append(line + (" " if len(line) + len(spec) < 137 else "\n            ") + spec + ";")
+        target += ["    );", "}"]
+        if t.model not in OUTSIDE:
+            trial.append(f"    count = count.saturating_add(rewrite::<rows::{t.name}::{t.model}>(db)?);")
     require(list(parts) == list(GROUPS.values()), "table group boundaries")
-    exports += ["", "pub const TABLES: &[&Table] = &[", *(f"    &{t.name}::TABLE," for t in tables), "];",
+    parts["outside"] = outside
+    exports += ["", "pub const TABLES: &[&Table] = &[", *(f"    &{t.name}::TABLE," for t in ordinary), "];",
             "", "pub const ENUMS: &[(&str, &str)] = &[",
             *(f'    ("{name}", "{",".join(words)}"),' for name, words in enums.items()), "];"]
     trial += ["    Ok(count)", "}"]

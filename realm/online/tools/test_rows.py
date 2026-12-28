@@ -12,6 +12,19 @@ class Generator(unittest.TestCase):
         for path, text in first.items():
             self.assertEqual(path.read_bytes(), text.encode(), path.name)
 
+    def test_outside(self):
+        manifest = rows.MANIFEST.read_text(encoding="utf8")
+        tables, _ = rows.parse(manifest)
+        self.assertEqual(len(tables), 87)
+        files = rows.render(manifest)
+        outside = files[rows.ROOT / "outside/src/lib.rt"]
+        self.assertEqual(outside.count("table!("), 10)
+        for table in tables:
+            if table.model in rows.OUTSIDE:
+                self.assertIn(f"pub mod {table.name} ", outside)
+                self.assertNotIn(f"&{table.name}::TABLE,", files[rows.ROOT / "src/generated.rt"])
+                self.assertNotIn(f"rows::{table.name}::", files[rows.TRIAL])
+
     def test_sort_keys_keep_native_types(self):
         tables, _ = rows.parse(rows.MANIFEST.read_text(encoding="utf8"))
         for table in tables:
@@ -22,9 +35,9 @@ class Generator(unittest.TestCase):
 
     def test_manifest(self):
         tables, enums = rows.parse(rows.MANIFEST.read_text(encoding="utf8"))
+        tables = [t for t in tables if t.model not in rows.OUTSIDE]
         self.assertEqual(len(tables), 77)
         self.assertEqual(sum(len(t.columns) for t in tables), 730)
-        self.assertFalse(rows.SKIP.intersection(t.model for t in tables))
         self.assertEqual(set(enums), {"ConditionType", "ResourceType"})
         for t in tables:
             fields = {c.name for c in t.columns}
