@@ -1211,20 +1211,22 @@ mod tests {
     }
 
     #[test]
-    fn expedition_banners_only_offer_a_waiting_local_boss() {
+    fn comfort_expedition_banners_only_offer_a_waiting_local_boss() {
         let (camp, at) = expeditions::tests::departed("banner", |g, _| g.clone());
         let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        // Opening a party can spawn a boss. Control the encounter before each read.
+        p.bosses.state.fights.clear();
         let hint = "You can still sign up for a world boss";
         for path in ["/", "/arena", "/bosses", "/casino"] {
-            let html = p.member(&camp.store, 3, path, None, at, &mut 0).unwrap();
+            let html = p.visit(&camp.store, 3, path, None, at, &mut 0).unwrap();
             assert_eq!(html.matches("You are on an expedition").count(), 1, "{path}");
             assert!(!html.contains(hint));
         }
         let zone = world::zone(&camp.game(3, at));
         p.bosses.state.begin(bossfight::ALPHA_WOLF, zone, 0, at);
-        assert!(p.member(&camp.store, 3, "/", None, at, &mut 0).unwrap().contains(hint));
+        assert!(p.visit(&camp.store, 3, "/", None, at, &mut 0).unwrap().contains(hint));
         p.bosses.state.fights.last_mut().unwrap().zone = zone + 1;
-        assert!(!p.member(&camp.store, 3, "/", None, at, &mut 0).unwrap().contains(hint));
+        assert!(!p.visit(&camp.store, 3, "/", None, at, &mut 0).unwrap().contains(hint));
         camp.close();
     }
 
