@@ -174,12 +174,31 @@ pub fn events(v: &View, path: &str) -> Outcome<String> {
     let land = v.land.ok_or("EVENTS_NOT_STARTED")?;
     let mut fields = String::new();
     let (mut exist, mut free) = (0, 0);
+    let boss = v.boss.map_or(0, |f| f.zone);
+    let mut resting = false;
+    let mut room = None;
     for template in 0..worldevents::COUNT {
         for target in 0..100 {
             if !host_act::possible(template, zone, target) { continue; }
             exist += 1;
             let e = Event { template, zone, target, start:0 };
-            if worldevents::refusal(land, e, v.boss.map_or(0, |f| f.zone), v.now) != 0 { continue; }
+            match worldevents::refusal(land, e, boss, v.now) {
+                0 => {}
+                2 => return Err("CLOCK_RANGE"),
+                3 => {
+                    // Find the first expiry that would free a suitable slot.
+                    for other in land.events.iter().filter(|&&event| event != NONE) {
+                        let at = other.start + worldevents::lifetime(other.template);
+                        if room.is_none_or(|first| at < first)
+                            && worldevents::refusal(worldevents::active(land, at), e, boss, at) != 3 {
+                            room = Some(at);
+                        }
+                    }
+                    continue;
+                }
+                4 => { resting = true; continue; }
+                _ => continue,
+            }
             free += 1;
             let _ = write!(fields, r#"<option value="{}">{}</option>"#, code(&e), what(&e));
         }
@@ -187,8 +206,24 @@ pub fn events(v: &View, path: &str) -> Outcome<String> {
     if exist == 0 { return Err("NOT_FOUND"); }
     let mut out = v.open(&format!("Start an event ({})", area(zone)), "");
     out.push_str("<p>This event will run in Preseason, the permanent realm.</p>");
-    if free == 0 { out.push_str("<p>No event can start here now. The area is full, or the last event is less than half an hour old.</p>"); }
-    else {
+    if free == 0 {
+        out.push_str("<p>No event can start here now. ");
+        let due = if resting {
+            out.push_str("The last event started too recently. ");
+            // The check must be strictly more than half an hour after the start.
+            let last = land.events.iter().map(|e| e.start).max().unwrap_or(0);
+            Some(land.checked + ((last + 1_800_000).saturating_sub(land.checked) / 60_000 + 1) * 60_000)
+        } else {
+            out.push_str("There is no free event slot. ");
+            room
+        };
+        if let Some(at) = due {
+            let minutes = at.saturating_sub(v.now).div_ceil(60_000);
+            if minutes == 0 { out.push_str("The next check is due."); }
+            else { let _ = write!(out, "Check again in {} minute{}.", minutes, if minutes == 1 { "" } else { "s" }); }
+        }
+        out.push_str("</p>");
+    } else {
         let _ = write!(out, "<p>{} of {} can start now. An event in one zone lasts six hours, one that is everywhere four.</p>", free, exist);
         v.form(&mut out, "event", None, &format!(r#"<label>Event<select name="event" size="12" required>{}</select></label>"#, fields), "Start this event");
     }
