@@ -159,6 +159,14 @@ def labelled(readme, draft):
     return before + LINK + (DRAFT if draft else "") + after
 
 
+def measured(program):
+    """Whether every published speed test ran this program."""
+    runs = [read(path)["servers"] for path in (ROOT / "online/reference/measurements").glob("*/*/run.json")]
+    used = {servers["candidate"]["sha256"] for servers in runs if "candidate" in servers}
+    require(used, "missing speed tests")
+    return "the same" if used == {program} else "another build of"
+
+
 def render(base, records):
     history = base["storm_history"]
     failed, repeated = base["sample"]
@@ -203,7 +211,7 @@ def render(base, records):
                       FOLDER="a folder with results of earlier builds, so a clean build can take longer"
                              if proof["earlier_results"] else "an empty folder",
                       ONLINE=f"{proof['bytes']['online']:,}", STANDSTILL=f"{proof['bytes']['standstill']:,}",
-                      IMAGE=records["trials"]["image"],
+                      IMAGE=records["trials"]["image"], MEASURED=measured(proof["programs"]["standstill"]),
                       STEP_RUNS=", ".join(f"`{step}` {records[step]['runs']}" +
                                           (f" ({len(lost)} failed)" if (lost := records[step]["failed"]) else "") for step in STEPS),
                       OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],

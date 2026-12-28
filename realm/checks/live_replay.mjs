@@ -81,7 +81,9 @@ function conversation({suite, opening, steps}) {
   }
   function publish(room, event) {
     // Before a pin and a player's own message the original removes from the room whoever has left the zone or the
-    // guild. Messages of the system carry a type and still go to everybody there.
+    // guild. Messages of the system carry a type and still go to everybody there. The list of members follows the original
+    // here too. The server's own list (realm/online/app/src/messages.rt) leaves out whoever is gone from every message,
+    // and this comparison doesn't test it.
     if (!event[1].messageType) {
       for (const p of peers.values()) {
         if (room === 'chat:zone:' + p.zone && zones.get(p.player) !== p.zone) p.zone = undefined;

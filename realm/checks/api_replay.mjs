@@ -52,7 +52,7 @@ function* cases(value) {
 
 // The server reads an address (realm/online/app/src/entry.rt) and the start of a body (realm/online/door/src/policy.rt)
 // before the library gets them. This reads the address with Node's decoder. The first 1,000 pairs of a query count,
-// those without a name don't, and what can't be decoded stays as it is.
+// those without a name or with `__proto__` don't, and what can't be decoded stays as it is.
 function plain(text) {
   const spaced = text.replaceAll('+', ' ');
   try { return decodeURIComponent(spaced); } catch { return spaced; }
@@ -61,7 +61,7 @@ function address(url) {
   const [path, query] = url.split(/\?(.*)/s);
   if (query === undefined) return path;
   const pairs = query.split('&').slice(0, 1000).map(pair => pair.split(/=(.*)/s).slice(0, 2).map(plain));
-  return path + '?' + pairs.filter(([name]) => name).map(pair => pair.map(encodeURIComponent).join('=')).join('&');
+  return path + '?' + pairs.filter(([name]) => name && name !== '__proto__').map(pair => pair.map(encodeURIComponent).join('=')).join('&');
 }
 function isDecodable(path) {
   try { decodeURIComponent(path); return true; } catch { return false; }

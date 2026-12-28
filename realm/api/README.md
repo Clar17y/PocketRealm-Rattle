@@ -26,7 +26,7 @@ repository under `game/`. Use only disposable fixtures. The probe returns conver
 through a private pipe and can include test credentials.
 The [report](../../online/base/REPORT.md) describes the boundary checks and deliberate faults.
 The [unit tests](src/tests.rt) also inspect parsed values, including nested objects, duplicate keys and numeric conversions.
-All 966 early refusals matched in the recorded requests. These checks sample agreement with the original implementation.
+The report counts the early refusals that matched. These checks sample agreement with the original implementation.
 
 Not covered are the HTTP reader, everything that needs stored state or a clock, and whether every request outside
 of the recordings gets the original's answer.

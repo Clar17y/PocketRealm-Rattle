@@ -23,17 +23,25 @@ less than 500 ms, in each of two runs. [All steps](#all-steps-with-people) stand
 | the whole machine | 1,500 | 3,000 or more |
 <!-- end -->
 
+In all runs the Rattle server is `standstill`, its program for the lab. We built it with its proofs from the
+sources of [`d5ff6c61`](https://github.com/Clar17y/PocketRealm-Rattle/commit/d5ff6c615c3f454e72ea28fcbad5265699b6005b).
+The [report](../../server/REPORT.md#what-the-checks-establish) says whether the last complete check has built the
+same file.
+
 Repeat this from the repository root with the [images](../README.md) built, while the machine does
-nothing else. `./server` is `standstill`, the Rattle server's program for the lab. Build
+nothing else. `./server` is `standstill`. Build
 `//realm/online/app:standstill` like [the real one](../../../realm/online/HOSTING.md#build-on-x86-64-linux).
 
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server \
-  --storage disk --output people-1 bench --people 100,250,500,1000,2000
+  --server-env CONNECTIONS=16384 --storage disk --output people-1 bench --people 500,1000,1500,2000,3000
 python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server \
-  --storage disk --output people-2 bench --people 100,250,500,1000,2000 --reverse
+  --server-env CONNECTIONS=16384 --storage disk --output people-2 bench --people 500,1000,1500,2000,3000 --reverse
 python -B -m online.reference.timings people-1 people-2
 ```
+
+That is the whole machine. For the smallest one we added `--cpus 0.5 --memory 512` and used the steps
+`50,100,200,400,800,1200`, for the other one `--cpus 1 --memory 2048` and `200,400,800,1200,1600,2400`.
 
 Each number is a step, and in each step both servers get the same people. The servers take turns in going
 first from step to step. `--reverse` turns this order round, so over two runs each server goes first
@@ -205,15 +213,23 @@ The p95 of each route in milliseconds, failed requests included: original / cand
 
 With 1,000 players it gets through more than twice as many requests as the original and refuses none. But a typical
 answer takes longer: half of the answers need more than half a second, and half of the original's need less than a quarter.
-All requests to the Rattle server wait in one queue, so a short one waits behind long ones. The original refuses 11 to 15%
-of the requests, and 5% of all its answers take longer than six seconds. With 100 players or fewer the typical answer of the Rattle
-server is the quicker one, too.
+The original refuses 11 to 15% of the requests, and 5% of all its answers take longer than six seconds.
+
+The p95 is lower on the Rattle server for only five of the ten routes with the data on disk, and in memory only for
+`GET /player`. Exploration needs 2.8 seconds there and about one on the original, whose refusals count too.
+PostgreSQL works longer for each request of the Rattle server, 4.6 ms against 3.1 and 3.4. Together with the server's own time
+that is still less than half of what the original needs.
+
+We think that the reason is the single queue in which all requests to the Rattle server wait, so that a short one waits
+behind long ones. No measurement here tests that. With 100 players or fewer the typical answer of the Rattle server is the
+quicker one, too. Saving a setting on disk is the exception in the p95: 4.1 against 3.8 ms with one player and 62 against 45 ms
+with 100.
 
 ### Repeat the comparison
 
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server \
-  --storage disk --output compare-disk bench
+  --server-env CONNECTIONS=16384 --storage disk --output compare-disk bench
 python -B -m online.reference.timings compare-disk
 ```
 

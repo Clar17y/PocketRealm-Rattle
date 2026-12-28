@@ -651,6 +651,9 @@ class Records(unittest.TestCase):
         self.assertIn("`sources` 1, `prove` 1, `compare` 1, `trials` 3 (1 failed), `replay` 1, `faults` 1.", report)
         self.assertIn(f"`{IMAGE}`", report)
         self.assertIn("took 5,400 seconds in an empty folder.\nIts programs `online` with 9,950,456 bytes", report)
+        self.assertIn("used\nanother build of `standstill`.", report)
+        run = check.read(check.ROOT / "online/reference/measurements/people/whole-1/run.json")
+        self.assertEqual(check.measured(run["servers"]["candidate"]["sha256"]), "the same")
         with patch.dict(proof, earlier_results=True):
             self.assertIn("took 5,400 seconds in a folder with results of earlier builds", check.render(self.base, entries))
         for changes in (dict(seconds=0), dict(seconds=None), dict(earlier_results=None), dict(bytes={}),

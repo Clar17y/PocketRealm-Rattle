@@ -43,7 +43,8 @@ The other probes check @@LIVE@@ live cases, @@LETTERS@@ email bodies,
 Runs of each step with exactly these inputs: @@STEP_RUNS@@.
 The build of the newest `prove` run, with all proofs and tests, took @@BUILD@@ seconds in @@FOLDER@@.
 Its programs `online` with @@ONLINE@@ bytes and `standstill` with @@STANDSTILL@@ bytes ran in the newest trials, replay
-and fault run, with PostgreSQL from the image `@@IMAGE@@`.
+and fault run, with PostgreSQL from the image `@@IMAGE@@`. The [speed tests](../reference/measurements/README.md) used
+@@MEASURED@@ `standstill`.
 
 The inputs are our [sources, build rules, checks and recordings](steps.py). A run that failed or was stopped
 after its preparation keeps its numbered log, and the record of the step has its digest. Every change of an input starts the count again, so runs
