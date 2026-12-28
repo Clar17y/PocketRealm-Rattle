@@ -784,6 +784,13 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "only some trials used Redis"):
             timings.work(self.folder)
 
+    def test_the_rounded_time_of_a_fast_trial(self):
+        report = {"requestsPerSec": 1051.55, "successesPerSec": 1051.55}
+        timings.verify_rates(report, 114.118, 120, 120)
+        for ms in (114.116, 114.12):
+            with self.subTest(ms=ms), self.assertRaises(AssertionError):
+                timings.verify_rates(report, ms, 120, 120)
+
     def test_an_interrupted_comparison(self):
         for path in (self.folder / "candidate").iterdir():
             path.unlink()
