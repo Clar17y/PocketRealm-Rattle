@@ -13,7 +13,7 @@ import re
 SERVERS = ("original", "candidate")
 ROOT = Path(__file__).resolve().parent / "measurements"
 README = ROOT / "README.md"
-# These parts of a report may differ between two servers or two steps. The others describe the surroundings.
+# All other parts of a report describe the surroundings. The storage is compared on its own, because some tables vary it.
 OWN = {"server", "storage", "people", "players", "broken", "trials", "combined", "routes"}
 WORK = ("Requests", "HTTP 200", "Other", "Requests/s", "200/s", "p50 ms", "p95 ms", "p99 ms", "Max ms")
 NEEDS = ("CPU ms/request", "PostgreSQL ms/request", "Memory MiB", "Client CPU")
@@ -387,8 +387,11 @@ def images(folders, n=500):
     return "\n\n".join([step_table(("Image", "Run"), rows)] + ["\n".join(notes)] * bool(notes))
 
 
-PAGES = {"history": lambda folders: work(*folders), "work": lambda folders: work(*folders),
-         "people": people, "summary": summary, "images": images}
+def one_run(folders):
+    return work(*folders)
+
+
+PAGES = {"history": one_run, "work": one_run, "people": people, "summary": summary, "images": images}
 # What the runs of these tables vary on purpose. All else is the same on the whole page, apart from its history.
 VARIED = {"summary": {"surroundings.machine"}, "people": {"surroundings.machine"}, "images": {"original.image"},
           "work": {"storage.kind", "storage.filesystem"}}
@@ -400,7 +403,12 @@ def belong(page, folders, heading, known):
     for place in [folder / name for folder in folders for name in (SERVERS[:1] if page == "images" else SERVERS)]:
         report = first(place)
         same(report, place, known, VARIED[page])
-        proper = {"people": size(report["machine"]), "work": STORAGE[report["storage"]["kind"]]}.get(page, heading)
+        if page == "people":
+            proper = size(report["machine"])
+        elif page == "work":
+            proper = STORAGE[report["storage"]["kind"]]
+        else:
+            continue
         assert proper.lower() == heading.lower(), f"{place} belongs below the heading {proper!r}, not below {heading!r}"
 
 
