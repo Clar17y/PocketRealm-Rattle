@@ -1,6 +1,6 @@
 # Browser messages
 
-The seven preferences are independent. No game event sends a browser message for a full turn bank.
+Six of the seven preferences select browser messages. The full turn bank flag is stored but unused by this sender.
 Boss defeat and expedition failure use different tags. Failed and victorious expeditions
 share a tag and a preference. The data holds the screen type and the applicable match, encounter or expedition ID.
 
