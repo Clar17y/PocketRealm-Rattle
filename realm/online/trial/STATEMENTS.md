@@ -1,6 +1,6 @@
 # SQL per request
 
-The following measurements used PostgreSQL 16 and the server at `c3c07abd`.
+The following measurements used PostgreSQL 16 and the server at `4a462988`.
 The [release trials](../../../scripts/verify-server.sh) run [statements.py](statements.py)
 in a fresh disposable database. A release needs exactly the counts of this page, because the
 [hosting guide](../HOSTING.md) builds on them. Whoever changes the statements of a request
@@ -24,18 +24,18 @@ that the server has not kept yet. While it keeps the page, it only asks for the 
 | Request | Statements | After lock | Rows read |
 |---|---:|---:|---:|
 | bootstrap | 32 | 0 | 619 |
-| explore | 91 | 89 | 204 |
-| won fight | 61 | 59 | 67 |
-| lost fight | 62 | 60 | 68 |
-| room | 48 | 46 | 54 |
-| clear site | 64 | 62 | 72 |
+| explore | 89 | 87 | 202 |
+| won fight | 60 | 58 | 66 |
+| lost fight | 61 | 59 | 67 |
+| room | 47 | 45 | 53 |
+| clear site | 63 | 61 | 71 |
 | gather | 56 | 54 | 176 |
 | craft | 58 | 56 | 58 |
 | repair | 12 | 10 | 6 |
 | equip | 15 | 13 | 31 |
 | buy | 11 | 9 | 9 |
 | quest board | 4 | 0 | 5 |
-| travel | 74 | 72 | 166 |
+| travel | 73 | 71 | 165 |
 | guild | 5 | 0 | 3 |
 | contribute | 14 | 12 | 23 |
 | boss signup | 20 | 18 | 12 |
