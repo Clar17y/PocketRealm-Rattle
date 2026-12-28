@@ -105,7 +105,9 @@ class Session:
 
 
 class Proxy:
-    """Stands between the server and the database and cuts one connection at its COMMIT, or all of them."""
+    """Stands between the server and the database and cuts one connection at its COMMIT, or all of them.
+
+    After `saved` and `unsaved` the other connections stay, and nobody gets a new one to ask how it ended."""
 
     def __init__(self):
         self.to = urlsplit(DATABASE)
@@ -139,15 +141,15 @@ class Proxy:
                 self.probes += 1
             if b"COMMIT\0" in data:
                 with self.lock:
-                    if self.plan in ("before", "after", "late", "gone"):
-                        plan, self.plan = self.plan, "closed" if self.plan == "gone" else None
+                    if self.plan in ("before", "after", "late", "gone", "saved", "unsaved"):
+                        plan, self.plan = self.plan, "closed" if self.plan in ("gone", "saved", "unsaved") else None
             if not plan:
                 self.write(far, data)
                 continue
             self.cut(near)
             if plan == "late":
                 time.sleep(1.5)
-            if plan != "before":
+            if plan not in ("before", "unsaved"):
                 self.write(far, data)
                 time.sleep(0.3)
             if plan == "gone":
@@ -294,6 +296,18 @@ def waits(who_waits: int = 1) -> None:
             return
         time.sleep(0.01)
     raise AssertionError("nobody waits")
+
+
+@contextmanager
+def held(rows_of):
+    """Somebody else keeps these rows during the block."""
+    holder = Session()
+    try:
+        holder.ask(f"BEGIN; SELECT 1 FROM {rows_of} FOR NO KEY UPDATE;")
+        yield
+    finally:
+        holder.ask("ROLLBACK;")
+        holder.close()
 
 
 # The original's rule, written again from its TypeScript.
@@ -919,9 +933,9 @@ def this_monday() -> int:
     return int(sql("SELECT extract(epoch FROM date_trunc('week',now() AT TIME ZONE 'UTC'))::bigint*1000")[0][0])
 
 
-def soon(question, rows):
+def soon(question, rows, seconds=10):
     """Work behind the answer needs no other request."""
-    end = time.monotonic() + 10
+    end = time.monotonic() + seconds
     while (found := sql(question)) != rows:
         assert time.monotonic() < end, found
         time.sleep(0.01)
@@ -1034,6 +1048,19 @@ def view(_program):
     assert [line.split()[0] for line in lines] == ["run", "run", "answer", "live", "live"], lines
     first, second = (line.split()[2:] for line in lines[:2])
     assert first[0] != second[0] and first[1:] == second[1:], lines
+    holder = Session()
+    try:
+        # Somebody else keeps the lock for longer than a page waits. It reads again, without a write.
+        holder.ask("BEGIN; SELECT pg_advisory_xact_lock(42::bigint);")
+        lines = example("kept", 0)
+        assert [line.split()[0] for line in lines] == ["run", "run", "answer"], lines
+        # Without the time for that the report names the lock.
+        lines = example("kept-late", 0)
+        assert len(lines) == 2 and lines[1].startswith("error Busy 55P03 SELECT pg_advisory_xact_lock("), lines
+        # Any other fault in the second read is reported as it is.
+        assert example("kept-bad", 0)[2:] == ["error Broken row SHOW transaction_read_only"]
+    finally:
+        holder.close()
 
 
 def unique(_program):

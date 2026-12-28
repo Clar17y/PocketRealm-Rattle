@@ -5,19 +5,19 @@ use onlinebase::{Base, Limits, Source};
 use onlineworks::{Act, Clock, Done, Failure, Fault, Live, Locks, Mode, Root, Settings, Target, Tx, Work, start};
 use std::env;
 use std::sync::{Arc, mpsc};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use storageclient::Address;
 
 const ALICE: &str = "49b2bb4e-beef-4000-8000-000000000001";
 const BOB: &str = "49b2bb4e-beef-4000-8000-000000000002";
 
-struct Example { name: String, players: Vec<String>, tries: AtomicU64 }
+struct Example { name: String, players: Vec<String>, tries: AtomicU64, saved: AtomicBool }
 
 impl Example {
     fn new(name: &str, players: Vec<String>) -> Self {
-        Self { name: name.to_string(), players, tries: AtomicU64::new(0) }
+        Self { name: name.to_string(), players, tries: AtomicU64::new(0), saved: AtomicBool::new(false) }
     }
 }
 
@@ -25,7 +25,7 @@ impl Act for Example {
     fn mode(&self) -> Mode {
         match self.name.as_str() {
             "snapshot" => Mode::Snapshot,
-            "view" | "change" => Mode::View,
+            "view" | "change" | "kept" | "kept-late" | "kept-bad" => Mode::View,
             _ => Mode::Write,
         }
     }
@@ -60,16 +60,19 @@ impl Act for Example {
         Ok(vec!["trial".to_string(), "trial".to_string()])
     }
 
+    fn as_saved(&self) -> bool { self.name.starts_with("kept") && !self.saved.swap(true, Ordering::SeqCst) }
+
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let attempt = self.tries.fetch_add(1, Ordering::SeqCst);
         let _ = tx.rng.unit();
         let _ = tx.rng.unit();
         println!("run {} {} {} {}", self.name, tx.now, tx.rng.x, tx.rng.count);
-        if matches!(self.name.as_str(), "snapshot" | "view") {
+        if matches!(self.name.as_str(), "snapshot" | "view") || self.saved.load(Ordering::SeqCst) {
             let a = tx.ask("SHOW transaction_isolation", &[])?;
             let b = tx.ask("SHOW transaction_read_only", &[])?;
             assert_eq!(a.get(0).unwrap().get_text(0).unwrap(), Some("repeatable read"));
             assert_eq!(b.get(0).unwrap().get_text(0).unwrap(), Some("on"));
+            if self.name == "kept-bad" { return Err(Fault::BadRow); }
         } else {
             if self.name == "roster" {
                 assert_eq!(tx.roots, vec![Root::Slot(42), Root::Season("trial".to_string()), Root::Boss("boss".to_string()),
@@ -80,7 +83,7 @@ impl Act for Example {
                 assert_eq!(tx.roots, vec![Root::Season("host-b".to_string())]);
             } else if matches!(self.name.as_str(), "batch" | "due") {
                 assert_eq!(tx.roots, vec![Root::Season("host-a".to_string()), Root::Season("host-b".to_string())]);
-            } else if self.name == "change" {
+            } else if self.mode() == Mode::View {
                 assert_eq!(tx.roots.is_empty(), attempt == 0);
             } else {
                 assert_eq!(tx.roots, vec![Root::Slot(42)]);
@@ -140,7 +143,10 @@ fn main() {
             }
         } else {
             let known = if name == "roster" { vec![BOB.to_string()] } else { vec![] };
-            board.put(Box::new(Example::new(&name, known)), report).unwrap();
+            // It has almost used up its time in the queue.
+            let queued = Duration::from_millis(if name == "kept-late" { 6_600 } else { 0 });
+            let since = Instant::now().checked_sub(queued).unwrap();
+            board.put_since(since, Box::new(Example::new(&name, known)), report).unwrap();
         }
         board.close();
     }

@@ -307,7 +307,8 @@ def accounts_and_loot(program, owner, guest):
         VALUES ('{uid}','trial-tpl-sword','{owner}',1,true);
         INSERT INTO rattle.pending_loot(player_id,session_id,items,expires_at) VALUES
         ('{owner}', '{session}', '[{{"templateId":"trial-tpl-sword","templateName":"Trial Sword","rarity":"common",
-            "quantity":1,"currentDurability":100,"maxDurability":100,"bonusStats":null}}]', 4102444800000);
+            "quantity":1,"currentDurability":100,"maxDurability":100,
+            "bonusStats":{{"critDamage":0.22999999999999998}}}}]', 4102444800000);
     """)
     grant = "/api/v1/admin/items/grant"
     payload = {"templateId": "trial-tpl-chest", "rarity": "rare", "quantity": 2}
@@ -320,7 +321,9 @@ def accounts_and_loot(program, owner, guest):
         jobs = [pool.submit(s.ask, "POST", claim, owner, selection) for _ in range(2)]
         replies = sorted((job.result() for job in jobs), key=lambda r: r[0])
         assert [r[0] for r in replies] == [200, 404], replies
-        assert len(replies[0][1]["stateUpdates"]["inventoryAdded"]) == 1
+        # The original's driver writes 16 digits.
+        (kept,) = replies[0][1]["stateUpdates"]["inventoryAdded"]
+        assert kept["bonusStats"] == {"critDamage": 0.23}, kept
         assert sql(f"SELECT count(*) FROM items WHERE owner_id='{owner}' AND template_id='trial-tpl-sword'") == [["2"]]
         account = sql(f"SELECT account_id FROM players WHERE id='{guest}'")[0][0]
         s.tokens[guest] = token(guest, accountId=account)

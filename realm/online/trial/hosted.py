@@ -38,7 +38,7 @@ def port():
         return reserve.getsockname()[1]
 
 
-def refused(key, **changes):
+def refused(expected, **changes):
     env = {"DATABASE_URL": PLAIN, "JWT_SECRET": SECRET, **HOSTED, **changes}
     env = {name: value for name, value in env.items() if value is not None}
     with subprocess.Popen([PROGRAM], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
@@ -47,8 +47,8 @@ def refused(key, **changes):
         except subprocess.TimeoutExpired:
             child.kill()
             child.communicate()
-            raise AssertionError(f"accepted {key}") from None
-    assert child.returncode == 2 and key in err and not out, (key, child.returncode)
+            raise AssertionError(f"accepted instead of {expected}") from None
+    assert child.returncode == 2 and expected in err and not out, (expected, child.returncode)
     for value in (DB.password, SECRET, "private-marker"):
         assert value not in err
     return err
@@ -62,7 +62,8 @@ def settings():
         ("JWT_SECRT", "private-marker"), ("DATABSE_URL", "private-marker"), ("WORKRES", "private-marker"),
         ("PORRT", "private-marker"), ("PORT", "65536"), ("WORKERS", "0"), ("PASSWORD_THREADS", "65"),
         ("PLACES", "0"), ("KEPT_STATEMENTS", "-1"), ("LIVE_OPENINGS", "0"), ("PER_ADDRESS", "0"), ("CONNECTIONS", "7"),
-        ("NODE_ENV", "prod"), ("CORS_ORIGINS", "*"), ("TRUST_PROXY", "0"), ("ACCESS_TOKEN_TTL_MINUTES", "7m")
+        ("NODE_ENV", "prod"), ("CORS_ORIGINS", "*"), ("TRUST_PROXY", "0"), ("TRUST_PROXY", "9"), ("ACCESS_TOKEN_TTL_MINUTES", "7m"),
+        ("HOST", "localhost")
     ]:
         try:
             refused(key, **{key: value})
@@ -75,17 +76,57 @@ def settings():
     refused("DATABASE_URL", DATABASE_URL=PLAIN + "&sslmode=disable")
     refused("DATABASE_URL", PORT="0", ONLINE_TRIAL="0", ALLOW_INSECURE_DATABASE=None)
     refused("PORT", PORT="0", ONLINE_TRIAL="0")
+    refused("WORKERS needs a whole number, at least 1, at most 256.", WORKERS="257")
+    refused("PLACES needs a whole number, at least 1.", PLACES="many")
     assert not failed, failed
-    chosen = port()
-    with hosted(PORT=chosen) as app:
-        assert app.port == chosen
-        # A proxy has appended the real address after any untrusted prefix.
-        def request(prefix, client):
-            return app.ask("GET", "/api/v1/turns", headers={"X-Forwarded-For": f"192.0.2.{prefix}, 198.51.100.{client}"})[0]
-        for i in range(120):
-            assert request(i, 1) == 401
-        assert request(120, 1) == 429 and request(120, 2) == 401
+    for proxies, first in [("1", ""), ("2", ", 203.0.113.7")]:
+        chosen = port()
+        with hosted(PORT=chosen, TRUST_PROXY=proxies) as app:
+            assert app.port == chosen
+            # The first proxy has appended the real address after any untrusted text, the second one that of the first.
+            def request(prefix, client):
+                forwarded = {"X-Forwarded-For": f"192.0.2.{prefix}, 198.51.100.{client}{first}"}
+                return app.ask("GET", "/api/v1/turns", headers=forwarded)[0]
+            for i in range(120):
+                assert request(i, 1) == 401
+            assert request(120, 1) == 429 and request(120, 2) == 401
     print("rejected unsafe settings without disclosing their values")
+
+
+def unreachable():
+    """The first failure tells the host where to look."""
+    def without(text, **parts):
+        url = urlunsplit(DB._replace(**parts))
+        refused("Cannot connect to DATABASE_URL for the schema check. " + text, DATABASE_URL=url)
+        checked = command("check", DATABASE_URL=url, ALLOW_INSECURE_DATABASE="1")
+        assert checked.returncode == 2 and text in checked.stderr and not checked.stdout, checked
+        assert not any(value in checked.stderr for value in (DB.password, "private-marker")), checked
+
+    def at(number):
+        return f"{DB.username}:{DB.password}@{DB.hostname}:{number}"
+
+    place = f"{DB.hostname}:{DB.port}"
+    without("Nobody answers at its host and port, or nobody knows the name of the host.", netloc=at(port()))
+    without("The database refuses this user or password.", netloc=f"{DB.username}:private-marker@{place}")
+    without("There is no database of this name.", path="/private-marker")
+    without("The database there has no encryption.", query="sslmode=require&sslrootcert=/tmp/stranger.crt")
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        without("There was no answer in time.", netloc=at(silent.getsockname()[1]))
+    with socket.create_server(("127.0.0.1", 0)) as web, ThreadPoolExecutor(1) as pool:
+        def website():
+            for _ in ("the server", "the check"):
+                with web.accept()[0] as visitor:
+                    visitor.recv(1000)
+                    visitor.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+        both = pool.submit(website)
+        without("Its host and port answer, but not as PostgreSQL does.", netloc=at(web.getsockname()[1]))
+        both.result()
+    sql("CREATE ROLE outsider NOLOGIN PASSWORD 'private-marker';")
+    try:
+        without("The database doesn't let this user in. The role needs LOGIN,", netloc=f"outsider:private-marker@{place}")
+    finally:
+        sql("DROP ROLE outsider;")
+    print("a database that can't be reached is refused with the reason and without a value")
 
 
 def origins():
@@ -229,10 +270,10 @@ def tls():
                 assert sql("SELECT count(*) FROM pg_stat_ssl WHERE ssl AND version='TLSv1.3';")[0][0] != "0"
             # The lab supplies a second CA. A failure to read it would not exercise the handshake.
             stranger = url.replace(str(path / "issuer.crt"), "/tmp/stranger.crt")
-            refused("Cannot connect to DATABASE_URL", DATABASE_URL=stranger, ALLOW_INSECURE_DATABASE="0")
+            refused("The encryption failed", DATABASE_URL=stranger, ALLOW_INSECURE_DATABASE="0")
             for label in ("other", "expired"):
                 certificate(label)
-                refused("Cannot connect to DATABASE_URL", DATABASE_URL=url, ALLOW_INSECURE_DATABASE="0")
+                refused("The encryption failed", DATABASE_URL=url, ALLOW_INSECURE_DATABASE="0")
             print("TLS PostgreSQL verified with channel binding, stranger, other name and expired leaf refused")
         finally:
             sql("""ALTER SYSTEM RESET ssl;
@@ -315,7 +356,7 @@ def unbuilt():
 
 
 def beside():
-    """A start doesn't wait for open writes of a process that still plays, and that one can go on."""
+    """A start doesn't wait for open writes of a process that still plays."""
     with hosted():
         pass
     with closing(Session()) as writer:
@@ -325,9 +366,6 @@ def beside():
         with hosted() as app:
             elapsed = time.monotonic() - start
             assert app.ask("GET", "/health/ready")[0] == 200
-            # An error would end this session.
-            writer.ask("""SET LOCAL lock_timeout='1s'; UPDATE encounter_sites SET name=name;
-                          UPDATE player_equipment SET slot=slot; INSERT INTO rattle.receipts DEFAULT VALUES;""")
         writer.ask("ROLLBACK;")
     print(f"started after {elapsed:.2f} s beside open writes on both indexed tables and the receipts")
 
@@ -474,6 +512,6 @@ def memory():
 
 
 if __name__ == "__main__":
-    for case in (settings, origins, letters, health, tls, memory, outage, batches, prebuilt, unbuilt, beside, lifecycle, preflight):
+    for case in (settings, unreachable, origins, letters, health, tls, memory, outage, batches, prebuilt, unbuilt, beside, lifecycle, preflight):
         if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
             case()

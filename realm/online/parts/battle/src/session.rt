@@ -68,8 +68,11 @@ impl Room {
         let [vitality, strength, dexterity, intelligence, luck, evasion] = array(&base, "attributes")?;
         let stats = attributes::Stats { vitality, strength, dexterity, intelligence, luck, evasion };
         let [melee, ranged, magic, broken] = array(&base, "skills")?;
-        let mut hero = siteplay::hero(&stats, uint(&base, "hp")?, melee, uint(&base, "mask")?, &array(&base, "worn")?,
-            styles::Form { ranged, magic, broken }).map_err(|_| Fault::BadRow)?;
+        let form = styles::Form { ranged, magic, broken };
+        // The pools depend on the skills alone, so they come from bare hands.
+        let mut hero = siteplay::hero(&stats, 1, melee, 0, &[0; 12], styles::Form { broken: 0, ..form }).map_err(|_| Fault::BadRow)?;
+        hero.stats = onlinehand::rewarded(&stats, uint(&base, "hp")?, melee, uint(&base, "mask")?, &array(&base, "worn")?, form, true)
+            .map_err(|_| Fault::BadRow)?;
         if base.get("guildDamage").is_some() {
             let damage = MaybeNan::new(number(&base, "guildDamage")?);
             let defence = MaybeNan::new(number(&base, "guildDefence")?);

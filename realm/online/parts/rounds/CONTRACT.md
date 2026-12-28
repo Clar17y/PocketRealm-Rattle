@@ -21,6 +21,9 @@ outside the locks requires a new plan. Boss credits go through `settle_all`.
 Expeditions use `settle_expeditions` to increment XP without applying the level curve. A receipt covers the
 entire change, including rewards, and the board delivers messages after commit.
 
+* A page that waits three seconds for rows somebody else keeps shows what is saved: the event list, the detail of a boss
+  and both pages of an expedition. The next visitor or the clock catches up. Pages of one boss wait for each other. So
+  if several people open it at once, the later ones can reach the limit of the queue and get 503 `BUSY`.
 * The event clock and list never play rounds. Failed list catch-up rolls back before retrying the
   list alone. A busy event slot lets the list proceed without catch-up. Zone and detail reads, template and active lists,
   manual spawn and cancellation, boss spawn and scheduler status are also available. Spawn and cancel
@@ -28,9 +31,13 @@ entire change, including rewards, and the board delivers messages after commit.
 * The background event clock reconciles expired Champion flags at startup and hourly. A null expiry
   stays active. A failed transaction leaves the sweep deadline unchanged for the next tick.
 * Boss signup costs 200 turns. Updating a signup changes its automatic renewal preference without a
-  second debit. A second click that waited while the round was played keeps the place of the first one and
-  pays nothing, because the original takes the round on arrival. One that asks for automatic renewal goes
-  on to the next round, as the renewal would. If the first one failed, the second one signs up like any other.
+  second debit. A second click that came before the first one had ended keeps the place of the first one, new or
+  paid for earlier, and pays nothing, even if the round was played meanwhile, because the original takes the round
+  on arrival. If that round knocked the player out or ended the fight, it gets 400 `IS_RECOVERING` or 410
+  `ENCOUNTER_ENDED`. One that asks for automatic renewal goes on to the next round, as the renewal would. A click
+  after the end of the first one is a signup for the next open round. If the first one failed, the second one
+  signs up like any other. If the end of the first one is unknown, the second one looks for its place in that
+  round. A single click that waits for somebody else while the round is played signs up for the next one.
   A new 65th fighter receives 409 `ROUND_FULL` before any
   debit. A round without signups stays open. A living automatic participant with sufficient turns can join
   the next round while the fight continues. Each represented guild receives 10 XP per round, once even with
@@ -45,9 +52,9 @@ entire change, including rewards, and the board delivers messages after commit.
 * One force-round plays at most one round and one auto-resolve clears at most one room, the one that was
   open when the server admitted the order after its guards. `orders.rt` counts every saved step of a run: a round,
   a start, the end of recruitment and an abandonment, by whomever, also by the clock. The COMMIT of a step can
-  be under way when an order comes. The order asks about it when it holds the run, and waits up to a second for
-  the end. A step that was rolled back counts for nobody. One whose end stays unknown counts, because it can be
-  saved. After a step between admission and turn auto-resolve returns 409
+  be under way when an order comes. The order asks about it when it holds the run with all its members, and waits
+  up to a second for the end. A step that was rolled back counts for nobody. One whose end stays unknown counts,
+  because it can be saved. After a step between admission and turn auto-resolve returns 409
   `CONCURRENT_MODIFICATION` and force-round reports the progress. Only a missing run (404) and a missing
   right (403) come before that. Other commands and refused orders overtake nobody. The original compares
   with what it read on arrival, where a run that was not active yet gets 400 `NOT_ACTIVE`.
@@ -91,5 +98,6 @@ including a boss kill, a wipe, a forced expedition round and five room clears. T
 Its trials `twice`, `behind_clock`, `behind_page`, `during` and `signup_twice` hold the first order back
 until the second one waits, and count rounds, rooms and turns. `beside` shows a harmless command in front.
 In `undone_auto`, `undone_force` and `signup_undone` the first order has done its work when the database refuses
-its last lock, and the second one finds everything as it was.
+its last lock, and the second one finds everything as it was. In `signup_lost` nobody hears how the first COMMIT
+ended, once with a place saved and once without.
 SQL, network delivery and comparison with the original are runtime checks.

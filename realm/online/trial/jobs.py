@@ -66,8 +66,9 @@ def failed_round(program):
     sql(f"UPDATE guild_expeditions SET theme_id='unrecognized' WHERE id='{bad}'")
     with tempfile.TemporaryFile("w+") as log:
         with server(program, log=log, ONLINE_TRIAL=0):
-            soon(f"SELECT round_number FROM guild_expeditions WHERE id='{good}'", [["1"]])
-            time.sleep(1.2)  # At least one more scan, within the five-second retry delay.
+            # At least one more scan, and both within the five seconds before the next try.
+            soon(f"SELECT round_number FROM guild_expeditions WHERE id='{good}'", [["1"]], 3)
+            time.sleep(1.2)
         log.seek(0)
         lines = [line.strip() for line in log if line.startswith("background run/")]
     assert lines == [f"background run/{bad} 500 retry=5s"], lines

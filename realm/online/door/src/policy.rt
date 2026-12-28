@@ -16,6 +16,7 @@ pub struct Policy {
     pub clock: Arc<Clock>,
     origins: Vec<String>,
     development: bool,
+    proxies: usize,
     counters: Counters,
     // How many connections each address has.
     seats: BTreeMap<u128, usize>,
@@ -51,13 +52,13 @@ fn new_id() -> Option<String> {
 }
 
 impl Policy {
-    pub fn new() -> Self {
+    pub fn new(proxies: usize) -> Self {
         let allowed = env::var("CORS_ORIGINS").or_else(|_| env::var("CORS_ORIGIN"))
             .unwrap_or_else(|_| "http://localhost:3002,http://127.0.0.1:3002".to_string());
         let origins = allowed.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
         let start = Instant::now();
         Self {
-            origins, counters: Counters::new(16_384), seats: BTreeMap::new(), faults: Vec::new(),
+            origins, proxies, counters: Counters::new(16_384), seats: BTreeMap::new(), faults: Vec::new(),
             development: env::var("NODE_ENV").ok().as_deref() != Some("production"),
             clock: Arc::new(move || start.elapsed().as_millis() as u64),
         }
@@ -82,7 +83,9 @@ impl Policy {
     }
 
     pub fn begin(&mut self, head: &mut Head, peer: IpAddr) -> (Headers, Option<Answer>) {
-        let ip = head.forwarded.as_deref().and_then(sender).unwrap_or(peer);
+        // Each proxy has added the address that it saw at the end.
+        let ip = head.forwarded.iter().rev().flat_map(|line| line.rsplit(',')).take(self.proxies).last()
+            .and_then(|text| sender(text.trim())).unwrap_or(peer);
         let mut headers = Headers::new(head, address(ip));
         if let Some(origin) = &headers.origin {
             if !self.origins.contains(origin) && !(self.development && local(origin)) {

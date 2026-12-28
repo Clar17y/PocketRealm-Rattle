@@ -26,7 +26,15 @@ IMAGE = f"pocketrealm-reference:{schema.PINNED_COMMIT[:8]}"
 HOSTED = f"pocketrealm-hosted:{schema.PINNED_COMMIT[:8]}"
 DATABASE = "postgresql://postgres@127.0.0.1:5432/" + schema.TARGET_DATABASE
 SECONDS = "1781697600"
-COMPILER = "swift:6.2-noble"
+# The candidate runs in the image that the original for speed tests is built on. Its Clang compiles the clock.
+COMPILER = re.search("^FROM (swift:.+)$", (HERE / "Dockerfile.hosted").read_text(encoding="utf-8"), re.M)[1]
+# Everything that `bench` uses. A test follows its imports, so nothing is missing.
+SOURCES = ("evidence/sources.py", "online/sandbox.py",
+           *("online/postgres/" + name for name in ("schema.py", "bootstrap_guard.sql", "validate.sql")),
+           *("online/reference/" + name for name in (
+               "lab.py", "Dockerfile", "Dockerfile.hosted", "clock.c", "determinism.cjs",
+               "run.mjs", "target.mjs", "storage.mjs", "session.mjs", "bench.mjs", "people.mjs", "traffic.mjs",
+               "recordings/world.json.gz", "recordings/players.json.gz")))
 SERVER_ENV = {"DATABASE_URL": DATABASE, "REDIS_URL": "redis://127.0.0.1:6379/0",
               "TZ": "UTC", "PORT": "4000", "JWT_SECRET": "reference-fixture-only-do-not-use-outside-lab"}
 ORIGINAL_ENV = {"DIRECT_DATABASE_URL": DATABASE, "RESEND_API_KEY": "re_local_fixture",
@@ -45,6 +53,10 @@ ARCHIVE = ("apps/api/src", "apps/api/package.json", "apps/api/scripts/build.cjs"
            "packages", "package.json", "package-lock.json", "tsconfig.json")
 
 
+class Breakdown(CommandError):
+    """A server has failed, not the lab. In a benchmark that is a result."""
+
+
 def check_lock(packages):
     workspaces = packages[""].get("workspaces", [])
     for name, dep in packages.items():
@@ -57,19 +69,56 @@ def check_lock(packages):
             raise ValueError("Expected registry tarballs with integrity in the original lockfile")
 
 
-def build(docker, game):
-    """Only this step has package-registry access. Never use a live working tree."""
+@contextmanager
+def original_files(game):
+    """Read the pinned commit, never a live working tree. The images get these files of it."""
     data = subprocess.check_output(["git", "-C", game, "archive", "--format=tar",
                                     schema.PINNED_COMMIT, *ARCHIVE])
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        yield archive, [m for m in archive if m.isfile() and not Path(m.name).name.startswith(".")]
+
+
+def build(docker, game):
+    """Only this step has package-registry access."""
     with tempfile.TemporaryDirectory() as folder:
-        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-            files = [m for m in archive if m.isfile() and not Path(m.name).name.startswith(".")]
+        with original_files(game) as (archive, files):
             archive.extractall(folder, members=files, filter="data")
         lock = json.loads((Path(folder) / "package-lock.json").read_bytes())
         check_lock(lock["packages"])
         # The second image takes its files from the first.
         for recipe, image in [("Dockerfile", IMAGE), ("Dockerfile.hosted", HOSTED)]:
             subprocess.run([*docker, "build", "--pull=false", "-f", HERE / recipe, "-t", image, folder], check=True)
+
+
+def image_id(docker, image):
+    return _run(*docker, "image", "inspect", "--format", "{{.Id}}", image)
+
+
+def check_base(docker):
+    """Both servers run on the same system only if the original's image was built on the one that the candidate gets."""
+    base, whole = (json.loads(_run(*docker, "image", "inspect", "--format", "{{json .RootFS.Layers}}", image))
+                   for image in (COMPILER, HOSTED))
+    if whole[:len(base)] != base:
+        raise ValueError(f"{HOSTED} wasn't built on {COMPILER}, repeat build")
+
+
+def checksums(files):
+    """The text that `sha256sum -c` reads, for pairs of a name and its bytes."""
+    return "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in files)
+
+
+def has_original(docker, game, image):
+    """Whether an image holds all files of the pinned commit. That says nothing about the program compiled from them."""
+    with original_files(game) as (archive, files):
+        sums = checksums((m.name, archive.extractfile(m).read()) for m in files)
+    with container(docker, image, ["--entrypoint", "sleep"], ["infinity"]) as cid:
+        # A fault of Docker or a slow disk says nothing about the files, so it stops the lab.
+        *lines, verdict = _run(*docker, "exec", "-i", "-w", "/game", cid, "sh", "-c", "sha256sum -c 2>&1 && echo same || echo other",
+                               data=sums.encode(), timeout=300).splitlines()
+    if verdict != "same":
+        print(f"{image} has other files than the pinned commit:", *(line for line in lines if not line.endswith(": OK")),
+              sep="\n", file=sys.stderr)
+    return verdict == "same"
 
 
 def compile_clock(docker):
@@ -123,7 +172,8 @@ def tar(files):
 
 @dataclass(frozen=True)
 class Server:
-    """What a fresh container needs to run a server, and what a result says about it."""
+    """What a fresh container needs to run a server, and what the plan of a benchmark says about it."""
+    name: str
     image: str
     options: list[str]
     command: list[str]
@@ -154,24 +204,33 @@ def limits(opt):
     return args + (["--memory", f"{opt.memory}m", "--memory-swap", f"{opt.memory}m"] if opt.memory else [])
 
 
-def original(opt):
+def original(docker, opt):
     env = {**ORIGINAL_SETTINGS, "DATABASE_URL": DATABASE + POOL, **settings(opt.original_env)}
-    return Server(opt.original_image or HOSTED, [*limits(opt), "--entrypoint", "node"],
+    if not opt.original_image:
+        check_base(docker)
+    name = opt.original_image or HOSTED
+    image = image_id(docker, name)
+    commit = {"commit": schema.PINNED_COMMIT} if has_original(docker, opt.game, image) else {}
+    if not commit and not opt.original_image:
+        raise ValueError(f"{HOSTED} doesn't hold the pinned commit, repeat build")
+    return Server("original", image, [*limits(opt), "--entrypoint", "node"],
                   ["--require", "/tmp/determinism.cjs", "apps/api/dist/index.js"],
                   {"determinism.cjs": (HERE / "determinism.cjs").read_bytes()}, {**ORIGINAL_ENV, **env},
-                  "/health/ready", {"name": "original", "commit": schema.PINNED_COMMIT, "settings": env})
+                  "/health/ready", {**commit, "image": {name: image}, "settings": env})
 
 
-def candidate(opt):
+def candidate(docker, opt):
     program = opt.server.read_bytes()
     if (len(program) < 20 or program[:7] != b"\x7fELF\x02\x01\x01" or
             program[16:18] not in (b"\x02\0", b"\x03\0") or program[18:20] != b"\x3e\0"):
         raise ValueError("--server requires a Linux x86-64 executable")
     env = settings(opt.server_env)
-    return Server(opt.server_image or COMPILER, [*limits(opt), "--user", "65534:65534", "--entrypoint", "/tmp/candidate"],
+    name = opt.server_image or COMPILER
+    image = image_id(docker, name)
+    return Server("candidate", image, [*limits(opt), "--user", "65534:65534", "--entrypoint", "/tmp/candidate"],
                   opt.server_arg, {"candidate": program}, env, "/health/live",
-                  {"name": "candidate", "program": opt.server.name, "sha256": hashlib.sha256(program).hexdigest(),
-                   "settings": env, "arguments": opt.server_arg})
+                  {"program": opt.server.name, "sha256": hashlib.sha256(program).hexdigest(),
+                   "image": {name: image}, "settings": env, "arguments": opt.server_arg})
 
 
 @contextmanager
@@ -187,14 +246,18 @@ def started(service, node, clock, server):
             yield cid
             check_running(docker, cid)
         except Exception:
-            print(f"Last lines of the {server.about['name']}:", file=sys.stderr)
+            print(f"Last lines of the {server.name}:", file=sys.stderr)
             logs(docker, cid, 40)
+            # Whatever failed, a server that has gone is the reason for it.
+            check_running(docker, cid)
             raise
 
 
 def check_running(docker, server, timeout=5):
-    if _run(*docker, "inspect", "--format", "{{.State.Running}}", server, timeout=timeout) != "true":
-        raise CommandError("server exited")
+    running, code, killed = _run(*docker, "inspect", "--format", "{{.State.Running}} {{.State.ExitCode}} {{.State.OOMKilled}}",
+                                 server, timeout=timeout).split()
+    if running != "true":
+        raise Breakdown(f"the server exited with code {code}" + (", out of memory" if killed == "true" else ""))
 
 
 def wait_for_server(docker, node, server, path):
@@ -212,15 +275,22 @@ def wait_for_server(docker, node, server, path):
             return
         except CommandError:
             time.sleep(min(0.2, max(0, deadline - time.monotonic())))
-    raise CommandError(f"server did not pass GET {path} within 30 seconds")
+    raise Breakdown(f"the server did not pass GET {path} within 30 seconds")
+
+
+def digest():
+    """One SHA-256 over the lab's own code and data, so that nobody compares the results of different labs."""
+    return hashlib.sha256(checksums((name, (HERE.parents[1] / name).read_bytes()) for name in SOURCES).encode()).hexdigest()
+
+
+def used_images(service, node):
+    return {image: _run(*service.docker, "inspect", "--format", "{{.Image}}", cid)
+            for image, cid in [(PG_IMAGE, service.postgres), (REDIS_IMAGE, service.redis), (IMAGE, node)]}
 
 
 def environment(service, node):
     docker = service.docker
-    images = {image: _run(*docker, "inspect", "--format", "{{.Image}}", cid)
-              for image, cid in [(PG_IMAGE, service.postgres), (REDIS_IMAGE, service.redis), (IMAGE, node)]}
-    for image in (COMPILER, "node:24-alpine"):
-        images[image] = _run(*docker, "image", "inspect", "--format", "{{.Id}}", image)
+    images = used_images(service, node) | {image: image_id(docker, image) for image in (COMPILER, "node:24-alpine")}
     redis = next(line.split(":", 1)[1] for line in service.cache("INFO", "server").splitlines()
                  if line.startswith("redis_version:"))
     return {"images": images, "postgresql": service.sql(b"SHOW server_version;"),
@@ -264,7 +334,9 @@ def sandbox(docker, game, opt):
         except Exception:
             logs(docker, pg, 15)
             raise
-        node = stack.enter_context(container(docker, IMAGE, [
+        # In a replay the client starts the original in its own container.
+        image = opt.original_image if opt.action == "replay" else None
+        node = stack.enter_context(container(docker, image or IMAGE, [
             *clock_env, *env_args(SERVER_ENV | ORIGINAL_ENV | ORIGINAL_SETTINGS),
             # A worker thread draws from no request's random stream, so a recording does without.
             "-e", "ACTIVITY_WORKER_MODE=off", "--entrypoint", "sh",
@@ -324,10 +396,9 @@ def counters(docker, containers):
         yield use
 
 
-def run_trials(service, node, clock, run, servers, kind, machine):
+def run_trials(service, node, clock, run, servers, surroundings, save):
     """Give the client a fresh server for each trial, on its own copy of the prepared data."""
     docker = service.docker
-    surroundings = {"storage": storage(service, kind), **({"machine": machine} if machine else {})}
     database = schema.TARGET_DATABASE
 
     def admin(*statements):
@@ -340,24 +411,37 @@ def run_trials(service, node, clock, run, servers, kind, machine):
             client.stdin.flush()
 
         try:
-            # A line names the server for the next trial. In a trial the client asks for the
-            # counters. Another line follows when the trial is over.
+            # The client begins with the plan of its run, and asks for what only the launcher knows. After that a
+            # line names the server for the next trial. In a trial the client asks for the counters. Another line
+            # follows when the trial is over.
             for line in client.stdout:
+                if line == b"plan\n":
+                    reply({"servers": {name: server.about for name, server in servers.items()}, **surroundings})
+                    continue
+                # Whatever fails from now on, the plan and the results so far are safe.
+                save()
                 server = servers.get(line.decode().strip())
                 if not server:
                     raise CommandError("the client asked for an unknown server")
                 # Nothing that a server adds to its database, like an index, may reach the next one.
                 admin(f"DROP DATABASE {database} WITH (FORCE)",
                       f"CREATE DATABASE {database} TEMPLATE {database}_fixture", "CHECKPOINT")
-                with started(service, node, clock, server) as cid, counters(docker, {
-                        "server": cid, "redis": service.redis, "postgresql": service.postgres, "client": node}) as use:
-                    image = _run(*docker, "inspect", "--format", "{{.Image}}", cid)
-                    reply({"server": {**server.about, "image": image}, **surroundings})
-                    while (line := client.stdout.readline()) == b"use\n":
-                        check_running(docker, cid)
-                        reply(use())
+                end = "stopped"
+                try:
+                    with started(service, node, clock, server) as cid, counters(docker, {
+                            "server": cid, "redis": service.redis, "postgresql": service.postgres, "client": node}) as use:
+                        reply({})
+                        while (line := client.stdout.readline()) == b"use\n":
+                            reply(use())
+                except Breakdown as reason:
+                    end = {"broken": str(reason)}
+                    if line != b"stop\n":
+                        # The client still waits for the server or its counters.
+                        reply(None if line == b"use\n" else end)
+                        while (line := client.stdout.readline()) == b"use\n":
+                            reply(None)
                 if line:
-                    reply("stopped")
+                    reply(end)
             return client.wait()
         finally:
             if client.poll() is None:
@@ -410,7 +494,7 @@ def launch(argv):
     parser.add_argument("--storage", choices=["memory", "disk"],
                         help="where PostgreSQL keeps its data in bench (default memory)")
     parser.add_argument("--original-image", metavar="IMAGE",
-                        help="image with the original's files in /game for bench (default: " + HOSTED + ")")
+                        help=f"image with the original's files in /game (default {HOSTED} in bench, {IMAGE} in replay)")
     parser.add_argument("--cpus", type=float, metavar="N",
                         help="processors that a server may use in bench, as on a small hosted machine (default all)")
     parser.add_argument("--memory", type=int, metavar="MIB", help="memory that it may use there (default all)")
@@ -429,22 +513,26 @@ def launch(argv):
             parser.error("invalid --server-image")
     elif opt.server_image is not None or opt.server_env or opt.server_arg:
         parser.error("candidate options require --server")
-    if (opt.storage or opt.original_env or opt.original_image is not None or machine(opt)) and (external or opt.action != "bench"):
-        parser.error("--storage, --cpus, --memory, --original-image and --original-env require private bench")
+    if (opt.storage or opt.original_env or machine(opt)) and (external or opt.action != "bench"):
+        parser.error("--storage, --cpus, --memory and --original-env require private bench")
+    if opt.original_image is not None and (external or opt.action != "bench" and (opt.server or opt.action != "replay")):
+        parser.error("--original-image requires private bench or a replay of the original")
     if bad_image(opt.original_image):
         parser.error("invalid --original-image")
     if opt.cpus is not None and not 0.01 <= opt.cpus <= 1000 or opt.memory is not None and opt.memory < 64:
         parser.error("--cpus requires a number of processors, --memory at least 64 MiB")
-    if opt.action == "bench" and not opt.output:
-        parser.error("bench requires --output DIR, the published results stay as they are")
+    if opt.action == "bench" and (not opt.output or opt.output.exists() and any(opt.output.iterdir())):
+        parser.error("bench requires --output DIR, a new or empty directory for the results of one run")
     if args and opt.action in {"audit", "build"}:
         parser.error("unexpected arguments")
-    servers = {}
-    if opt.action == "bench" and not external:
-        servers["original"] = original(opt)
-    if opt.server:
-        servers["candidate"] = candidate(opt)
     docker = local_docker()
+    servers = {}
+    private_bench = opt.action == "bench" and not external
+    if private_bench:
+        lab = digest()
+        servers["original"] = original(docker, opt)
+    if opt.server:
+        servers["candidate"] = candidate(docker, opt)
     if opt.action == "build":
         build(docker, opt.game)
         return
@@ -471,13 +559,15 @@ def launch(argv):
     with context as active:
         node, service, clock = (active, None, None) if external else active
         copy_code(docker, node, recordings=True)
+        # From here on nothing reads the lab's files again.
+        if private_bench and digest() != lab:
+            raise ValueError("the lab's files changed while it started")
         env = ["env", "REFERENCE_LAUNCHER=1"]
         if not external:
             env.append("LD_PRELOAD=/tmp/time.so")
         if opt.server:
             env.append("REFERENCE_NATIVE=1")
-        trials = opt.action == "bench" and not external
-        if trials:
+        if private_bench:
             env.append(f"DATABASE_URL={DATABASE}_fixture")
         run = [*docker, "exec", "-i", node, *env, "node", "reference/run.mjs", opt.action, *args]
         folder = "recordings" if opt.action == "record" else "measurements"
@@ -489,30 +579,25 @@ def launch(argv):
             dest.mkdir(parents=True, exist_ok=True)
             subprocess.run([*docker, "cp", node + f":/game/reference/{folder}/{name}", dest], check=check)
 
-        if trials:
-            code = None
-            try:
-                code = run_trials(service, node, clock, run, servers, opt.storage or "memory", machine(opt))
-            finally:
-                if "--people" in flags and code != 0:
-                    # A server may break down under many people. The finished steps stay usable.
-                    copy(".", check=False)
+        if private_bench:
+            surroundings = {"storage": storage(service, opt.storage or "memory"),
+                            "lab": {"sha256": lab, "machine": machine(opt), "images": used_images(service, node)}}
+            code = run_trials(service, node, clock, run, servers, surroundings, save=lambda: copy(".", check=False))
         elif opt.server:
             with started(service, node, clock, servers["candidate"]) as server:
                 code = run_client(docker, run, server)
         else:
             code = subprocess.run(run).returncode
+        if opt.action == "bench":
+            copy(".", check=not code)
         partial = code == 2 and opt.action == "record"
         if code and not partial:
             if code == 1 and opt.action == "replay":
                 _run(*docker, "exec", node, "test", "-f", "/tmp/replay-differences")
                 return 1
             raise CommandError(f"{opt.action} failed (client exit {code})")
-        if opt.action in {"record", "bench"}:
-            if opt.action == "record":
-                names, failure = recording_files(docker, node, args, opt.output, partial)
-            else:
-                names = ["."]
+        if opt.action == "record":
+            names, failure = recording_files(docker, node, args, opt.output, partial)
             for name in names:
                 copy(name)
             if partial:

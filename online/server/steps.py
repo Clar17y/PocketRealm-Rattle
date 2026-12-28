@@ -15,6 +15,8 @@ REFERENCE = Path(os.environ.get("SERVER_REFERENCE", ROOT / "online/reference")).
 ARCHIVES = REFERENCE / "recordings"
 RESULTS = HERE / "results"
 STEPS = ("sources", "prove", "compare", "trials", "replay", "faults")
+# The logs of these begin with the image of PostgreSQL and the digests of both programs.
+WITH_POSTGRES = ("trials", "replay", "faults")
 sys.path.insert(0, str(REALM / "online/compare"))
 sys.path.append(str(REALM / "checks"))
 import named

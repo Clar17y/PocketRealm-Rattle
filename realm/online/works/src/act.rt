@@ -61,6 +61,8 @@ impl Draw {
 /// Who has to hear how the transaction ends. An attempt owns both until COMMIT or its receipt tells.
 #[derive(Default)]
 struct Ends {
+    /// Each statement stands alone, so nobody can say that all of them are undone.
+    alone: bool,
     /// For a success that is saved.
     delivery: Option<Box<dyn FnOnce() + Send>>,
     /// For changes that are certainly gone.
@@ -91,9 +93,9 @@ impl Tx<'_> {
     }
 
     /// Calls this once nothing of this transaction can have been saved. If it is dropped instead, the changes
-    /// are saved or could be.
+    /// are saved or could be. An action without a transaction can't ask for it.
     pub fn if_undone(&mut self, tell: impl FnOnce() + Send + 'static) -> Work<()> {
-        if self.ends.undone.is_some() { return Err(Fault::BadRow); }
+        if self.ends.alone || self.ends.undone.is_some() { return Err(Fault::BadRow); }
         self.ends.undone = Some(Box::new(tell));
         Ok(())
     }
@@ -154,6 +156,9 @@ pub trait Act {
     fn locks(&self, _db: &mut Base, _as_of: u64) -> Work<Locks> { Ok(Locks::default()) }
     fn roster(&self, _db: &mut Base, _roots: &[Root]) -> Work<Vec<String>> { Ok(self.players().to_vec()) }
     fn guilds(&self, _db: &mut Base, _ids: &[String]) -> Work<Vec<String>> { Ok(Vec::new()) }
+    /// Somebody else holds for too long what a page wanted to bring up to date. True once if it can show
+    /// what is saved. From then on it only reads.
+    fn as_saved(&self) -> bool { false }
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done>;
 }
 
@@ -237,7 +242,8 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
             if !guilds.is_empty() { base.ask(GUILDS, &[&guilds])?; }
         }
     }
-    let mut tx = Tx { ends: Ends::default(), base, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
+    let ends = Ends { alone: mode == Mode::One, ..Ends::default() };
+    let mut tx = Tx { ends, base, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
     let result = act.run(&mut tx);
     let mut ends = tx.ends;
     let saves = receipt.is_some() && result.as_ref().is_ok_and(|done| done.status < 300 || done.save_refusal);
@@ -249,6 +255,11 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
     }
     if done.status >= 300 { ends.delivery = None; }
     Ok((done, receipt, ends))
+}
+
+fn restart(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>, Ends)> {
+    base.ask(ROLLBACK, &[])?;
+    body(act, mode, base, clock, seed)
 }
 
 fn reply(error: &Trouble) -> Reply {
@@ -300,7 +311,15 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
         // The database has refused a write in a snapshot. Nothing has happened yet, so this is the same try.
         if mode == Mode::View && matches!(&result, Err(Fault::Db(Trouble::Refused(code))) if code == "25006") {
             mode = Mode::Write;
-            result = open.ask(ROLLBACK, &[]).map_err(Fault::Db).and_then(|_| body(act, mode, open, clock, seed));
+            result = restart(act, mode, open, clock, seed);
+        }
+        let mut slow = None;
+        if let Err(Fault::Db(error)) = &result {
+            if mode == Mode::Write && reply(error) == Reply::Slow && act.as_saved() {
+                slow = Some(Failure::new(Why::Busy, state(error), open.last()));
+                mode = Mode::Snapshot;
+                result = restart(act, mode, open, clock, seed);
+            }
         }
         let (step, said, saved) = match result {
             Ok((done, None, _)) => {
@@ -320,7 +339,10 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
                     Fault::Replan => (Reply::Clash, "replan"),
                     Fault::BadRow => (Reply::Refused, "row"),
                 };
-                failure = Failure::new(Why::Busy, state, open.last());
+                failure = match slow {
+                    Some(first) if said == Reply::Slow => first,
+                    _ => Failure::new(Why::Busy, state, open.last()),
+                };
                 (Step::Body, said, None)
             }
         };

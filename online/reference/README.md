@@ -7,24 +7,24 @@ Replay sends the saved requests to a test server and reports differences.
 In one full replay, the original matched the recordings exactly on 2,648
 of 2,684 steps across 55 suites. The [replay report](verification/README.md)
 explains the 36 differing steps and why the count varies. It also covers the 65 steps
-recorded since: 40 of them in a 56th suite, `outside`, and 4 in a 57th, `ranks`. See the [route matrix](COVERAGE.md) for outcomes and the
+recorded since, 40 of them in a 56th suite, `outside`, and 4 in a 57th, `ranks`, and a replay of all suites in the
+image for speed tests. See the [route matrix](COVERAGE.md) for outcomes and the
 [contract](CONTRACT.md) for scenario checks. The [speed tests](measurements/README.md)
 use a separate workload and can compare two servers.
 
 ## Run from the Rattle repository root
 
 Use Python 3.12+, Git, and local Linux containers in Docker. The lab expects local images
-`node:24-alpine`, `node:24-bookworm-slim`, `postgres:16-alpine`, `redis:7-alpine` and
-`swift:6.2-noble`. The last image provides Clang to compile the clock shim without installing a
-compiler. Leave `DOCKER_HOST` unset. Supply a local Git repository containing the original commit,
-in any checkout state. The default is `game`. Pull any missing images before building.
+`node:24-alpine`, `postgres:16-alpine`, `redis:7-alpine` and `swift:6.2-noble` with the digest below. The last
+image provides Clang to compile the clock shim without installing a compiler. Leave `DOCKER_HOST` unset.
+Supply a local Git repository containing the original commit, in any checkout state. The default is
+`game`. Pull any missing images before building.
 
 ```sh
 docker pull node:24-alpine
-docker pull node:24-bookworm-slim
 docker pull postgres:16-alpine
 docker pull redis:7-alpine
-docker pull swift:6.2-noble
+docker pull swift:6.2-noble@sha256:27e5cc21c07d96c69772d5ac5051c96fbb5c0ea4732ffcc598f173d8a29e4670
 python -B -m online.reference.lab --game /path/to/PocketRealm build
 python -B -m online.reference.lab --game /path/to/PocketRealm replay journey
 python -B -m online.reference.lab --game /path/to/PocketRealm test
@@ -38,8 +38,9 @@ All installation happens inside the build.
 
 It makes two images. `pocketrealm-reference:49b2bb4e` serves recordings and replays.
 `pocketrealm-hosted:49b2bb4e` has the same files on a system with glibc for the
-[speed tests](measurements/README.md#the-system-under-the-servers). It fetches one more file,
-Prisma's query engine for Debian from `binaries.prisma.sh`, and checks its SHA-256.
+[speed tests](measurements/README.md#the-system-under-the-servers). The build fetches its two base images by
+their digests if they are missing, and Prisma's query engine for Debian from `binaries.prisma.sh`, whose
+SHA-256 it checks. With `--original-image pocketrealm-hosted:49b2bb4e` a replay runs the original in this image.
 
 Local runs use a new network namespace with only loopback. PostgreSQL 16, Redis 7,
 the original API and the client share it. No host mounts or published ports are used.
@@ -95,8 +96,8 @@ python -B -m online.reference.lab --game /path/to/PocketRealm replay journey --s
 python -B -m online.reference.lab --game /path/to/PocketRealm --output compare bench 10 --server ./server
 ```
 
-Supply a dynamically linked Linux x86-64 executable and a local runtime image (`--server-image`, default
-`swift:6.2-noble`). The launcher copies the program and clock shim into a separate
+Supply a dynamically linked Linux x86-64 executable and a local runtime image (`--server-image`). The default is
+the `swift:6.2-noble` on which `pocketrealm-hosted` is built. The launcher copies the program and clock shim into a separate
 container. It runs as UID and GID 65534 on the private loopback network. It receives
 `DATABASE_URL`, `REDIS_URL`, `PORT=4000`, `TZ=UTC`, the test `JWT_SECRET` and the
 clock preload. Repeat `--server-env NAME=VALUE` or `--server-arg=VALUE` as needed.
@@ -112,6 +113,7 @@ mind. The program must implement the random stream below.
 fresh copy of the same data in memory or on disk. It also records the CPU time and memory that
 each of them needs. Redis counts for a server that connects to it. With `bench --people 100,500`
 the players pause between two clicks, and the result says how many of them a server can bear.
+If one server breaks down, its result says why, and the other one goes on.
 [The measurement guide](measurements/README.md) explains the options.
 
 Run `degraded` and `draining` separately from the ordinary suites. A single healthy
@@ -294,13 +296,15 @@ assertions and setup failures stop the suite immediately. Replay never retries.
   reads in Node (including Prisma), PostgreSQL backends and Redis. The postmaster and
   monotonic interval clocks keep running. The launcher checks PostgreSQL `now()`, Redis
   `TIME` and Node `Date.now()`. Real sleeps, network timeouts and the benchmark use elapsed time.
+  On glibc Prisma loads its engine with the flag `RTLD_DEEPBIND`, which would give it the real clock.
+  [determinism.cjs](determinism.cjs) takes this flag away.
 * Each HTTP request starts its own stream of random numbers. Parse the last eight hex
   characters of `x-request-id` as an unsigned 32-bit state. For each draw, multiply the state
   by 1664525, add 1013904223 and keep the low 32 bits. Return the new state divided by
   4294967296. The [Rattle rules](../../realm/wilds/src/lib.rt) use the same generator, so a
-  request can be compared draw for draw. The seed outside HTTP is hex `49b2bb4e`. For a state
-  of 0, the first five states are 1013904223, 1196435762, 3519870697, 2868466484 and 1649599747.
-  [determinism.cjs](determinism.cjs) uses async-local request state.
+  request can be compared draw for draw. The seed outside HTTP is hex `49b2bb4e`, and each worker
+  thread has another one. For a state of 0, the first five states are 1013904223, 1196435762,
+  3519870697, 2868466484 and 1649599747. [determinism.cjs](determinism.cjs) uses async-local request state.
   The original's activity worker mode is `off` so inline travel and exploration inherit
   that stream. It uses the original inline services.
 * The synthetic HS256 key is `reference-fixture-only-do-not-use-outside-lab`.

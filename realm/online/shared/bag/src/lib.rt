@@ -354,6 +354,17 @@ fn parse_pending_json(raw: &str) -> Work<Vec<Pending>> {
     Ok(out)
 }
 
+/// Turn a rolled drop into an item of the player. Sums of fractions are stored as the original's driver writes them.
+pub fn keep(tx: &mut Tx<'_>, player: &str, loot: &Pending) -> Work<String> {
+    let item = Item {
+        owner_id: player.to_string(), template_id: loot.template_id.clone(), rarity: loot.rarity.clone(),
+        quantity: loot.quantity, bonus_stats: loot.bonus_stats.as_ref().map(onlineprogress::stored).transpose()?,
+        current_durability: loot.current_durability, max_durability: loot.max_durability.map(|n| n as i32),
+        ..Default::default()
+    };
+    Ok(item.create(tx, &[rows::items::RARITY, rows::items::QUANTITY])?.id)
+}
+
 /// pendingLootService.ts:47 Aggregate stackable overflow. Return the opaque session ID.
 pub fn store_pending(tx: &mut Tx<'_>, player: &str, items: &[Pending]) -> Work<String> {
     let aggregated = aggregate_pending(items)?;

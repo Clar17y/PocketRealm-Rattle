@@ -29,7 +29,8 @@ fn known(tx: &mut Tx<'_>, player: &str, r: &CraftingRecipe) -> Work<bool> {
 pub(super) fn piece(tx: &mut Tx<'_>, player: &str, id: &str, rank: &str, max: Option<i32>, bonus: Option<&Json>, stash: bool) -> Work<Item> {
     Item {
         id: String::new(), template_id: id.to_string(), owner_id: player.to_string(), rarity: rank.to_string(),
-        quantity: 1, max_durability: max, current_durability: max.map(f64::from), bonus_stats: bonus.map(encode),
+        quantity: 1, max_durability: max, current_durability: max.map(f64::from),
+        bonus_stats: bonus.map(progress::stored).transpose()?,
         created_at: 0, in_stash: stash, is_soulbound: false,
     }.create(tx, &[rows::items::RARITY, rows::items::QUANTITY, rows::items::IN_STASH])
 }

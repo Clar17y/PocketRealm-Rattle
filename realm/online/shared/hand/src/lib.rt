@@ -1,0 +1,44 @@
+//! What a hero fights with. The rules of the game ask in every fight for the skill that the weapon in the hand demands.
+//! The original server asks only when a player puts it on, and a hero can lose levels after that.
+#[cfg(test)]
+mod tests;
+
+/// As [`styles::chosen`], with a weapon of any demand.
+pub fn chosen(
+    melee: u32, form: styles::Form, mask: u32, worn: &[u32; 12], room: bool,
+) -> Result<u32, &'static str> {
+    match styles::chosen(melee, form, mask, worn, room) {
+        Err("INSUFFICIENT_LEVEL") => styles::chosen(100, able(form), mask, worn, room),
+        known => known,
+    }
+}
+
+/// As [`styles::rewarded`], with a weapon of any demand. The hero strikes with the skill that is really there.
+pub fn rewarded(
+    s: &attributes::Stats, hp: u32, melee: u32, mask: u32, worn: &[u32; 12], form: styles::Form, room: bool,
+) -> Result<damage::Player, &'static str> {
+    match styles::rewarded(s, hp, melee, mask, worn, form, room) {
+        Err("INSUFFICIENT_LEVEL") => {}
+        known => return known,
+    }
+    // Attack and accuracy depend on a skill, and nothing else does.
+    let p = styles::rewarded(s, hp, 100, mask, worn, able(form), room)?;
+    let g = outfit::awarded(mask, worn)?;
+    Ok(damage::player(p.skill.min(2), 3, bounded(melee), bounded(form.ranged), bounded(form.magic),
+        bounded(g.attack), bounded(g.ranged_power), bounded(g.magic_power),
+        bounded(s.strength), bounded(s.dexterity), bounded(s.intelligence), bounded(g.accuracy),
+        bounded(p.hp), bounded(p.cap), bounded(p.defence), bounded(p.magic_defence), bounded(p.dodge), bounded(p.evasion),
+        p.crit_chance, p.crit_damage))
+}
+
+// Enough for every weapon.
+#[total]
+fn able(form: styles::Form) -> styles::Form { styles::Form { ranged: 100, magic: 100, broken: form.broken } }
+
+// The rules have checked lower limits before. This one is for the contract of the damage rule.
+#[total]
+fn bounded(n: u32) -> u32
+    ensures bound { result ≤ 1000000 }
+{
+    n.min(1_000_000)
+}

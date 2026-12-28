@@ -95,11 +95,36 @@ impl Source {
         self.open(options, Some(end))
     }
 
+    /// The first connection of a program. A failure tells its host where to look, without a value of the address.
+    pub fn first(&self) -> Result<Base, String> {
+        let connection = Connection::connect(&self.config, &self.options).map_err(|error| match error {
+            Error::Connect(_) => "Nobody answers at its host and port, or nobody knows the name of the host.".to_string(),
+            Error::Timeout => "There was no answer in time.".to_string(),
+            Error::NoTls => "The database there has no encryption.".to_string(),
+            Error::Tls(_) => "The encryption failed. The certificate has to fit the host and the trusted authorities.".to_string(),
+            Error::Server(error) => match error.sqlstate.as_str() {
+                "28P01" => "The database refuses this user or password.".to_string(),
+                "28000" => "The database doesn't let this user in. The role needs LOGIN, and pg_hba.conf has to allow this host, \
+                    with or without encryption.".to_string(),
+                "3D000" => "There is no database of this name.".to_string(),
+                code => format!("The database refuses with the code {code}."),
+            },
+            Error::Auth(what) | Error::Unsupported(what) | Error::BadRequest(what) => format!("The sign-in failed: {what}."),
+            Error::Protocol(_) | Error::TooLarge(_) => "Its host and port answer, but not as PostgreSQL does.".to_string(),
+            _ => "The connection broke during the sign-in.".to_string(),
+        })?;
+        self.ready(connection, self.options, None).map_err(|problem| match problem {
+            Trouble::Refused(_) => "The database refuses the settings of a session.".to_string(),
+            Trouble::Lost => "The connection broke after the sign-in, or there was no answer in time.".to_string(),
+        })
+    }
+
     fn open(&self, options: Options, deadline: Option<Instant>) -> Result<Base, Trouble> {
-        let mut base = Base {
-            connection: Connection::connect(&self.config, &options).map_err(trouble)?,
-            timeout: options.timeout, deadline, last: String::new(),
-        };
+        self.ready(Connection::connect(&self.config, &options).map_err(trouble)?, options, deadline)
+    }
+
+    fn ready(&self, connection: Connection, options: Options, deadline: Option<Instant>) -> Result<Base, Trouble> {
+        let mut base = Base { connection, timeout: options.timeout, deadline, last: String::new() };
         let Limits { statement, lock, idle, .. } = self.limits;
         base.ask("SELECT set_config('statement_timeout', $1::text, false), set_config('lock_timeout', $2::text, false), \
             set_config('idle_in_transaction_session_timeout', $3::text, false), \

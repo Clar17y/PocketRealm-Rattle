@@ -32,7 +32,7 @@ pub fn window(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<()> {
         &format!("Tier {} expedition failed - not enough participants ({}/5)", e.tier, party.len()),
         Some(&object! { "expeditionId": e.id.as_str() }))?;
     remove_bots(tx, party)?;
-    orders::step(tx, orders::run(&e.id))
+    orders::step(tx, orders::run(&e.id), e.round_number)
 }
 
 fn archive(tx: &mut Tx<'_>, e: &Run, party: &[Member], won: bool) -> Work<String> {

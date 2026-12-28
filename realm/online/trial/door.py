@@ -1,4 +1,4 @@
-"""Run inside the service box with door.py ./online. Uses only the health and middleware paths."""
+"""Run inside the service box with door.py ./online. Uses the health and middleware paths, and in one case the workers."""
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
@@ -10,12 +10,13 @@ import json
 from pathlib import Path
 import resource
 import socket
+import subprocess
 import sys
 from tempfile import TemporaryFile
 import time
 import uuid
 
-from check import Server, server, sql
+from check import DATABASE, SECRET, Server, held, ids, player, server, sql, waits
 
 
 LIVE = b"GET /health/live HTTP/1.1\r\nHost: a\r\n\r\n"
@@ -241,17 +242,26 @@ def few_files(program):
             s = stack.enter_context(server(program, log=log, PER_ADDRESS=4096))
         for _ in range(400):
             stack.enter_context(connect(s))
-        # Every worker has to open its connection again.
         assert len(sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid<>pg_backend_pid() "
                        "AND datname=current_database()")) >= 8
-        s.ready()
-        for _ in range(40):
-            assert s.ask("GET", "/health/ready")[0] == 200
-        held = len(list(Path(f"/proc/{s.process.pid}/fd").iterdir()))
+        # Every worker has to open its connection again, all at the same time.
+        players = [player(i) for i in range(1, 9)]
+        with ThreadPoolExecutor(8) as pool:
+            with held(f"players WHERE id IN ({ids(players)})"):
+                spends = [pool.submit(s.spend, who, 1) for who in players]
+                waits(8)
+            assert [spend.result()[0] for spend in spends] == [200] * 8, [spend.result() for spend in spends]
+        files = len(list(Path(f"/proc/{s.process.pid}/fd").iterdir()))
         log.seek(0)
         said = log.read()
-        assert "158 CONNECTIONS at a time instead of 4096" in said and 158 <= held < 200, (said, held)
-    print("400 peers at a limit of 200 open files left room for the database")
+        assert "158 CONNECTIONS at a time instead of 4096" in said and 158 <= files < 200, (said, files)
+        s.ready()
+    with TemporaryFile("w+") as log, open_files(45):
+        # Beside the server's own 42 there is no room for eight visitors.
+        env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0", "ONLINE_TRIAL": "1"}
+        done = subprocess.run([program], env=env, stdout=log, stderr=subprocess.PIPE, text=True, timeout=10)
+    assert done.returncode == 2 and "The server needs 50." in done.stderr, done
+    print("400 peers at a limit of 200 open files left room for all workers, no start with 45")
 
 
 if __name__ == "__main__":

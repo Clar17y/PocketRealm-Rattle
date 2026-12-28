@@ -52,13 +52,13 @@ fn unbuilt(base: &mut Base) -> Option<&'static str> {
         Have the owner of the game tables run the two CREATE INDEX statements of HOSTING.md.")
 }
 
-fn schema(source: &Source) -> Result<(), &'static str> {
-    let mut base = source.connect().map_err(|_| "Cannot connect to DATABASE_URL for the schema check.")?;
+fn schema(source: &Source) -> Result<(), String> {
+    let mut base = source.first().map_err(|why| format!("Cannot connect to DATABASE_URL for the schema check. {why}"))?;
     let receipts = "Check rattle.receipts, its action UUID primary key and made column. Apply trial/receipts.sql.";
     // One round trip and one implicit transaction, including the lock, even on a remote database.
     let ddl = format!("DO $install$ BEGIN PERFORM pg_advisory_xact_lock(73829104::bigint);\n{PRIVATE}\nEND; $install$");
     if base.ask(&ddl, &[]).is_err() {
-        return Err(unbuilt(&mut base).unwrap_or("Cannot install missing private tables. Apply trial/receipts.sql."));
+        return Err(unbuilt(&mut base).unwrap_or("Cannot install missing private tables. Apply trial/receipts.sql.").into());
     }
     base.ask("EXPLAIN INSERT INTO rattle.week_jobs (monday, realm, category, earned) \
         VALUES (0, '', '', NULL) ON CONFLICT (monday, realm, category) DO NOTHING RETURNING job", &[])
@@ -92,7 +92,7 @@ fn schema(source: &Source) -> Result<(), &'static str> {
     let differences = rows::check(&mut base).map_err(|_| "Cannot check the game tables.")?;
     if let Some(problem) = differences.first() {
         say(problem);
-        return Err("Game tables differ. Apply the original migrations.");
+        return Err("Game tables differ. Apply the original migrations.".into());
     }
     Ok(())
 }
@@ -106,19 +106,23 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial } =
         match settings::load(only) {
             Ok(config) => config,
-            Err(message) => return complain(message),
+            Err(message) => return complain(&message),
         };
     onlineawards::keep(rankings as u64);
     // At its limit of open files the server could not reach the database again. So the door takes fewer connections.
     let own = workers.saturating_add(hashes).saturating_add(32);
-    let clients = connections.min(onlinedoor::files().unwrap_or(usize::MAX).saturating_sub(own)).max(8);
+    let clients = connections.min(onlinedoor::files().unwrap_or(usize::MAX).saturating_sub(own));
+    if clients < settings::FEWEST_CONNECTIONS {
+        let needed = own.saturating_add(settings::FEWEST_CONNECTIONS);
+        return complain(&format!("The system allows too few open files. The server needs {needed}."));
+    }
     if clients < connections {
         say(&format!("The system allows too few open files. {clients} CONNECTIONS at a time instead of {connections}."));
     }
     let limits = onlinedoor::Limits { clients, address: each, ..onlinedoor::Limits::default() };
     let options = Limits { kept, ..Limits::default() };
     let Some(source) = Source::new(&address, options) else { return complain("Cannot read trusted authorities for DATABASE_URL.") };
-    if let Err(message) = schema(&source) { return complain(message); }
+    if let Err(message) = schema(&source) { return complain(&message); }
     // After checking the disposable database, give every worker an unreachable address.
     // Standstill exercises the same health checks as an outage during play.
     let source = if only.is_some() && env::var("REFERENCE_DEGRADED").as_deref() == Ok("1") {
@@ -196,7 +200,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     continue;
                 };
                 let matched = game.find(&request);
-                let trace = Trace::new(id, request.method, matched.as_ref().map(|(route, _)| *route), production.then_some(since));
+                let trace = Trace::new(id, request.method, matched.as_ref().map(|(route, _)| *route), since);
                 let route = game.route(&request, matched, &trace, clock(), &mut door, ticket, since);
                 (ticket, since, trace, route)
             } else { break };

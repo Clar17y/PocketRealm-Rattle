@@ -4,10 +4,16 @@ Use **one API process per world**. It runs timers, queues, limits, presence and 
 one may only overlap for the seconds of [an update](#update-move-or-return). No Redis is needed.
 Discord, payments and push are unavailable. Verification and password resets need a mail service or a private handoff.
 
+We followed the steps below with Docker and PostgreSQL 16 on a network without internet, with a stand-in for the mail
+service. Left out were the build by hand, `npm ci`, the server without Docker and the website on Vercel. **Nobody has tried
+Render, Neon or Vercel with this server yet.** The original ran there, and what is said about them comes from their
+documentation and from the original's.
+
 ## Build on x86-64 Linux
 
-You need Bazel 9.3.1 and Rattle `3237c149` bootstrapped in `deps/rattle`. [Steps 1 and 2 of the README](../../README.md#reproduce-from-source)
-prepare both. The compiler needs several hours once and about 32 GiB of memory. Build on a machine without your keys and
+You need Bazel 9.3.1, which Bazelisk fetches by itself, and Rattle `3237c149` bootstrapped in `deps/rattle`. The README has
+[the list of tools and then steps 1 and 2](../../README.md#reproduce-from-source) for the compiler, which needs several hours
+once and about 32 GiB of memory. Build on a machine without your keys and
 passwords. From the repository root, check the [third-party code](../foreign/openrattle/README.md) before compiling.
 Bazel alone skips that check. Stop on any failure.
 
@@ -57,9 +63,12 @@ openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 
 
 PostgreSQL gets `server.crt` as `ssl_cert_file` and `server.key` as `ssl_key_file`. Leave its `ssl_ca_file` empty. With it
 PostgreSQL asks for a client certificate, and the server has none and can't connect. The server, Prisma and `psql` get
-`ca.pem`. Keep `ca.key` offline.
+`ca.pem`. Copy it to `/etc/realm-ca.pem` on each machine that needs it. Keep `ca.key` offline.
 
 ### Roles and tables
+
+Other users of a machine can see a command with its password while it runs. On a shared one leave the password out of the
+addresses for `psql`, `pg_dump`, `pg_restore` and `pgbench` and put it into `~/.pgpass`. The server and Prisma don't read that file.
 
 Give the tables and the server different roles. Run this as the administrator of PostgreSQL. `openssl rand -hex 24`
 makes a password that needs no URL-encoding. Without the third line `CREATE DATABASE` fails for an administrator who is
@@ -75,7 +84,7 @@ GRANT realm_game TO realm_owner;
 
 In the original PocketRealm checkout at `49b2bb4e` with Node 22+, set Prisma's two addresses to the direct URL of
 `realm_owner`. Prisma has its own TLS options. Without `sslaccept=strict` it takes any certificate, even with
-`sslmode=verify-full`. For a private CA append `&sslcert=/run/ca.pem`. npm itself reports no errors in this checkout,
+`sslmode=verify-full`. For a private CA append `&sslcert=/etc/realm-ca.pem`. npm itself reports no errors in this checkout,
 so look at the exit status. The result is the 87 game tables.
 
 ```sh
@@ -90,7 +99,7 @@ npm ci && npm run db:generate && npm run db:migrate:deploy
 npm run build -w packages/shared && npm run db:seed
 ```
 
-Then run this in the database `realm` as `realm_owner`, and the three grants again after new migrations:
+Then run this in the database `realm` as `realm_owner`, and once more after new migrations:
 
 ```sql
 GRANT CREATE ON DATABASE realm TO realm_game;
@@ -138,6 +147,20 @@ stops starting new transfers. Repeat the request if characters remain.
 
 ### How big a machine
 
+In our [measurements](../../online/reference/measurements/README.md) everybody had an open page and clicked about every five
+seconds. That pause is an assumption. We expect that with half of it a server bears little more than half as many people. A
+server bears them if 95 of 100 answers take less than half a second and at least 99.9% of the requests are answered.
+PostgreSQL ran beside it without a limit of its own. These numbers are provisional, because the records of the final
+measurement are not published yet.
+
+| Server | People at the same time | Memory of the program | Processor time of PostgreSQL |
+| --- | ---: | ---: | ---: |
+| Half a processor, 512 MB | 800 | 15 MiB | 2.2 times the server's |
+| One processor, 2 GB | 1,600 | 19 MiB | 1.8 times the server's |
+
+The memory leaves out what the system needs and the files that it keeps. A rented processor can be slower than ours, so plan
+with half of these numbers and watch the load.
+
 ## Set the server environment
 
 | Variable | Default | Example |
@@ -147,7 +170,7 @@ stops starting new transfers. Repeat the request if characters remain.
 | `JWT_SECRET` | required | Generate once with `openssl rand -hex 32`. Minimum 32 characters |
 | `NODE_ENV` | required | `production` |
 | `CORS_ORIGINS` | required, falls back to `CORS_ORIGIN` | `https://play.example.org` or comma-separated origins, each as the browser sends it: small letters, no path, no `:443` |
-| `TRUST_PROXY` | required | 1 confirms the isolation below |
+| `TRUST_PROXY` | required | 1, or the number of proxies in a row (up to 8). It confirms the isolation below |
 | `HOST` | 127.0.0.1 | `0.0.0.0` on Render or inside a protected container. With the default nobody outside it can connect, and its health check can't notice |
 | `PORT` | 4000 | 10000 or the port Render supplies |
 | `WORKERS` / `PASSWORD_THREADS` | 8 / 2 | 4 workers (1 to 256) / 1 password thread (1 to 64) |
@@ -166,17 +189,19 @@ Write the settings into a file that only you can read, such as `/etc/realm.env`,
 
 URL-encode credentials. The server takes the options `sslmode`, `sslrootcert` and `channel_binding` and refuses all others,
 also those of Prisma. `require`, `verify-ca` and `verify-full` all check the certificate and the name. The default CA file is
-`/etc/ssl/certs/ca-certificates.crt`. For a private CA append `&sslrootcert=/run/ca.pem`. Add `&channel_binding=require` for
+`/etc/ssl/certs/ca-certificates.crt`. For a private CA append `&sslrootcert=/etc/realm-ca.pem`. Add `&channel_binding=require` for
 SCRAM channel binding.
 
-A wrong setting stops the start with exit 2. If the message is only the name of a variable, its value is missing, malformed
-or outside the range above. A failed connection has no reason in the message. The log of PostgreSQL shows it, or check
-the host, the port, the CA file, the role and the password.
+A wrong setting stops the start with exit 2, and the message says what the setting needs. If the first connection to the
+database fails, the message has the reason, such as a wrong password or a certificate that does not fit. The log of
+PostgreSQL can say more.
 
 An open page of the website holds one live connection, so the default allows up to 3,584 open pages. Each connection
 is an open file for the system. If the limit for those is too low, startup says `The system allows too few open files.` and
-takes fewer connections. Raise it to twice `CONNECTIONS`. For the default that is `LimitNOFILE=8192` in a systemd unit,
-`ulimit -n 8192` in a shell whose hard limit allows it, or `--ulimit nofile=8192:8192` for Docker where its default is lower.
+takes fewer connections, or stops if fewer than eight are left. Raise the limit to twice `CONNECTIONS`. For the default
+that is `LimitNOFILE=8192` in a systemd unit, `ulimit -n 8192` in a shell whose hard limit allows it, or
+`--ulimit nofile=8192:8192` for Docker where its default is lower. With fewer `CONNECTIONS` lower `PER_ADDRESS` too, or
+one address can take most of them.
 
 Keep secrets out of builds. Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program reads
 `REFERENCE_DEGRADED` and `REFERENCE_DRAINING` (unset by default, `1` simulates each condition).
@@ -192,7 +217,7 @@ Keep secrets out of builds. Leave test switches off. `ONLINE_TRIAL` defaults to 
 ## Start and connect
 
 With Docker write `docker run --rm --env-file /etc/realm.env realm-online` in place of `./online`. For a private CA add
-`-v /etc/realm-ca.pem:/run/ca.pem:ro` before the name of the image. The server runs as user 65532, who has to be able to
+`-v /etc/realm-ca.pem:/etc/realm-ca.pem:ro` before the name of the image. The server runs as user 65532, who has to be able to
 read that file. Without Docker install the CA bundle on the host, put the settings into the environment and run
 the program unprivileged from `realm/online/hosting`.
 
@@ -202,17 +227,35 @@ the program unprivileged from `realm/online/hosting`.
 2. Allow **only the HTTPS proxy** to reach the HTTP port. Forward upgrades and long polling. Both can be silent for
    25 seconds, so let the proxy wait longer than that. The server closes an idle connection after 75 seconds, so let the
    proxy give it up earlier.
-   Replace incoming `X-Forwarded-For` with the client IP. Limits use the last address or the socket peer
-   if missing or invalid. IPv6 shares a /56. Direct access would allow spoofing.
+   The proxy has to add the address of the client at the end of `X-Forwarded-For` or to replace the header with it. Limits
+   count for this address, or for that of the proxy if there is none. IPv6 shares a /56. Direct access would allow spoofing.
+   Behind several proxies in a row each adds one address, and `TRUST_PROXY` is their number. Each of them may take connections
+   **only from the one before it**. Whoever reaches a later one directly can make up an address, and the test below doesn't
+   notice that.
 3. Start the server. Publish no port. A proxy in the same Docker network reaches it as `http://realm:4000`.
 
    ```sh
-   docker network create realm
+   docker network inspect realm > /dev/null 2>&1 || docker network create realm
    docker run -d --name realm --network realm --restart unless-stopped --stop-timeout 30 --env-file /etc/realm.env realm-online
    ```
 
    On Render run the image as one Web Service. Render can't build it from Git, which doesn't have the program, so push the
-   image to a private registry. Monitor `/health/live`. Wait for `/health/ready` to return 200 before routing traffic.
+   image to a private registry.
+
+   Monitor `/health/live`. Wait for `/health/ready` to return 200 before routing traffic. Then test the number of proxies:
+
+   ```sh
+   left() { curl -sS -D - -o /dev/null "$@" https://api.example.org/api/v1/turns | grep -i ratelimit-remaining; }
+   for i in 1 2 3 4 5 6 7 8 9 10; do left; done
+   left -H 'X-Forwarded-For: 192.0.2.1'
+   left -H 'X-Forwarded-For: 192.0.2.2'
+   ```
+
+   Each number has to be lower than the one before, down from 119. If one of the first ten isn't, `TRUST_PROXY` is too low: the
+   server counts for a proxy with several addresses. If only the last two are 119 again, it is too high: the server believes
+   made-up addresses. Then run it from another network, such as a phone's. The count has to start again at 119. If it goes
+   on, `TRUST_PROXY` is too low, and all players share one limit. A new minute also starts at 119, so repeat a result that
+   surprises you. Do this on Render in any case: we don't know how many addresses it adds.
 4. Set **`NEXT_PUBLIC_API_URL=https://api.example.org` before building** the original website for HTTP
    and sockets. Use the website origin for `CORS_ORIGINS`. Rebuild after URL changes.
    On Vercel use `apps/web` with monorepo access. Start the build manually because the pinned
@@ -222,23 +265,29 @@ the program unprivileged from `realm/online/hosting`.
 The server logs one line for each answer from 500 on and for each failed background action, without values of a player.
 See them with `docker logs realm`. If the website says `Network error` although `/health/ready` answers 200, look for
 `door origin` there: the origin of the website is missing in `CORS_ORIGINS`. Without such lines the website was built with
-another API address. If many players get `Too many requests` at the same time, the proxy doesn't
-replace `X-Forwarded-For`, and all share the 120 requests per minute of one address.
+another API address. If many players get `Too many requests` at the same time, the proxy doesn't add their addresses or
+`TRUST_PROXY` is too low, and all share the 120 requests per minute of one address.
 
 Without a sender, set `APP_URL` and run `./online link verify NAME` or `./online link reset NAME`
 in a private terminal after startup. Use the exact character name. Verify ownership and the email address first.
 The reset command marks the email verified immediately. Give the link only to the owner. A verification link
 is valid for 24 hours, a reset link for one.
 Mail delivery is best effort. `Mail: 403` in the log means that the service refused a letter with this status, `Mail: 0`
-that it gave no answer. SIGTERM discards queued mail, and `Mail dropped:` at the end counts it. A service that is
+that it gave no usable answer. SIGTERM discards queued mail, and `Mail dropped:` at the end counts it. A service that is
 silent can stretch the stop to the full 20 seconds. An account gets at most three reset letters per hour.
 
 ## Update, move or return
 
 `online` drains for up to 20 seconds after SIGTERM. It exits with 0 if every accepted action is finished, otherwise
-with 1. Give it 30 seconds before a forced stop. Docker alone gives it less, version 29 only 3 seconds in a test, so keep
-`--stop-timeout 30`.
-For an update build the new image, run `docker stop realm && docker rm realm` and start it as above.
+with 1. Give it 30 seconds before a forced stop. Docker alone gives it 10 seconds or less, so keep `--stop-timeout 30`.
+For an update build the new image, stop the old container, look at its end and start the new one as above:
+
+```sh
+docker stop realm
+docker inspect -f '{{.State.ExitCode}}' realm
+docker logs --tail 5 realm
+docker rm realm
+```
 
 A host such as Render starts the new process before it stops the old one. The rows stay
 right, because every action locks what it changes. For those seconds presence, live messages and the
@@ -268,9 +317,11 @@ events or abandon affected expeditions, correct the reported rows and rerun the 
 ### Back up and restore
 
 `realm_owner` can save the game tables and `rattle` together, also while the server runs. `pg_dump` must not be older
-than PostgreSQL. For a private CA write the path of `ca.pem` in place of `system`.
+than PostgreSQL. For a private CA write `/etc/realm-ca.pem` in place of `system`. The file has the email addresses
+and password hashes of all players, so keep it as secret as the database. With `umask 077` only you can read it.
 
 ```sh
+umask 077
 pg_dump -Fc -f realm.dump 'postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
 ```
 
@@ -280,11 +331,16 @@ pg_dump -Fc -f realm.dump 'postgresql://realm_owner:OWNER_PASS@db.example.org/re
 CREATE DATABASE realm_copy OWNER realm_owner;
 ```
 
-Restore the backup into it and run the check there. It only reads. Both commands have to end with exit 0.
+Restore the backup into it and run the check there with the same settings but the address of the copy. It only reads. Both
+have to end with exit 0. For a private CA the check needs `-v` from above. If the check prints nothing, the address in
+`/etc/realm.env` is written in another way than here. Then put `realm_copy` into `realm_copy.env` by hand and repeat
+only the last line.
 
 ```sh
+umask 077
 pg_restore --exit-on-error -d 'postgresql://realm_owner:OWNER_PASS@db.example.org/realm_copy?sslmode=verify-full&sslrootcert=system' realm.dump
-docker run --rm --env-file /etc/realm.env -e DATABASE_URL='postgresql://realm_game:GAME_PASS@db.example.org/realm_copy?sslmode=verify-full' realm-online check
+sed -E 's|^(DATABASE_URL=.*)/realm(\?.*)?$|\1/realm_copy\2|' /etc/realm.env > realm_copy.env
+grep -q '^DATABASE_URL=.*/realm_copy' realm_copy.env && docker run --rm --env-file realm_copy.env realm-online check
 ```
 
 This shows in each of the two databases how much it holds and how new it is:
@@ -293,8 +349,9 @@ This shows in each of the two databases how much it holds and how new it is:
 SELECT (SELECT count(*) FROM players) AS players, count(*) AS actions, max(created_at) AS newest FROM activity_logs;
 ```
 
-`DROP DATABASE realm_copy;` removes the copy again. To play on with it, run this as the administrator and
-start the server with its address. Every backup lacks this right, and without it the server can't start.
+`DROP DATABASE realm_copy;` removes the copy again. Delete `realm_copy.env` too, because it has all secrets of the server.
+To play on with the copy instead, run this as the administrator and start the server with `realm_copy.env`. Every backup
+lacks this right, and without it the server can't start.
 
 ```sql
 GRANT CREATE ON DATABASE realm_copy TO realm_game;

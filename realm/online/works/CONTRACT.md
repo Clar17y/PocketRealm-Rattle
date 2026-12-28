@@ -15,11 +15,14 @@ Each attempt starts its draw stream at the admission seed. The reducer gets its 
 Only a successful write or an explicitly saved refusal commits. All other results discard live events.
 `Tx::after_commit` is called when a success is saved, also if only the receipt shows it. `Tx::if_undone` is called
 when nothing of the transaction can have been saved, and always before the next try. Without that call its changes
-are saved or could be.
+are saved or could be. An action of the mode `One` has no transaction, so it can't ask for that call.
 The unique receipt insert resolves an uncertain commit even if the roster is empty. A probe always rolls back.
 A `View` runs in a read-only snapshot without locks and without a receipt. If the database refuses a write there
 (SQLSTATE 25006), the snapshot ends and the same action starts again as `Write`, with the same draws and a new time.
 Such an action has to look before it writes, because the database refuses even an UPDATE that finds no row.
+If a lock or a statement then takes too long, a page that knows `as_saved` shows what is saved instead of 503 `BUSY`.
+Its try is rolled back, and it starts again in the read-only snapshot, once. If that takes too long too, the
+failure names the first cause.
 Probe errors leave the outcome unknown. A retry needs evidence that the previous attempt did not commit.
 The admission budget includes queueing, retries and receipt recovery. SQL calls reserve their socket timeout.
 After a deadlock (40P01) the worker rolls back and waits up to 20 ms before retrying, within the same

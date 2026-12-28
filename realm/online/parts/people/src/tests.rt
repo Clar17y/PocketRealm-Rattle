@@ -90,6 +90,35 @@ fn arena_numbers_keep_live_precision_and_match_the_history_driver() {
 }
 
 #[test]
+fn a_wound_counts_for_the_skill_that_dealt_it_last() {
+    let kit = |plan: &[u32]| pvp::fighter(&pvp::Loadout {
+        stats: attributes::Stats { vitality: 104, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: 0 },
+        melee: 50, form: styles::Form { ranged: 50, magic: 50, broken: 0 }, mask: 0, worn: [0; 12],
+        slots: plan.iter().map(|&id| rotations::plain(id)).collect(), book: [0x3ffff, 0x3ffff, 0x3ffff, 0x3fff],
+    }).unwrap();
+    // Rending Slash and Barbed Arrow both let the target bleed, Flame Sword and Flame Arrow both let it burn.
+    for (melee, ranged) in [(13, 24), (21, 30)] {
+        for seed in 1..20 {
+            let (a, b) = (kit(&[melee, ranged]), kit(&[ranged]));
+            let f = pvp::fight(&a, [a.hp, a.stamina, a.mana], &b, seed).unwrap();
+            let (mut sums, mut shots, mut skill) = ([0u32; 2], 0u32, 0);
+            for e in f.log.iter().filter(|e| !e.defender && e.kind != pvp::Kind::Fall) {
+                // Flame Arrow burns even when it misses.
+                if e.kind == pvp::Kind::Hit || e.action == 30 { skill = usize::from(e.action == ranged); }
+                sums[skill] += e.damage;
+                shots += u32::from(e.action == ranged);
+            }
+            assert_eq!(sums[0] + sums[1], f.damage[0]);
+            let shown = journal::render(&f, &a, &b, "A", "B", "melee", None).unwrap();
+            assert!(shown.get("damageByScalingStat") == Some(&object! { "melee": sums[0], "ranged": sums[1], "magic": 0u32 }));
+            let action = rotations::action(ranged).unwrap();
+            let cost = shown.get("resourceCostByScalingStat").and_then(|c| c.get("ranged"));
+            assert!(cost == Some(&Json::Number(f64::from(shots * (action.stamina + action.mana)))));
+        }
+    }
+}
+
+#[test]
 fn ownership_and_state_first_validation() {
     let owned = api::routes::ROUTES.iter().filter(|r| handles(r)).count();
     assert_eq!(owned, 33);
