@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import base64
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from online.sandbox import CommandError, _run, container, local_docker
 HERE = Path(__file__).resolve().parent
 HOSTS = ("discord.com", "gateway.discord.gg", "cdn.discordapp.com", "game.example.invalid")
 CODE = {".mjs", ".cjs"}
+MARKER = "/tmp/bot-replay-differences"
 
 
 def original_files(game):
@@ -52,10 +54,31 @@ def finish(docker, node, opt, code, folder):
         opt.output.mkdir(parents=True, exist_ok=True)
         for suite in opt.suites:
             subprocess.run([*docker, "cp", f"{node}:/game/bot/{folder}/{suite}.json.gz", opt.output], check=True)
-    # 1 means that a replay found differences.
-    if code not in ((0, 1) if opt.action == "replay" else (0,)):
+    if code == 1 and opt.action == "replay":
+        try:
+            completed = json.loads(_run(*docker, "exec", node, "cat", MARKER))
+        except (CommandError, ValueError) as error:
+            raise CommandError("missing or invalid replay completion marker") from error
+        if not isinstance(completed, list) or not all(isinstance(name, str) for name in completed):
+            raise CommandError("invalid replay completion marker")
+        expected = opt.suites
+        if not expected:
+            cases = (HERE / folder).with_name("cases")
+            expected = sorted(p.stem for p in cases.glob("*.mjs") if not (opt.bot and p.stem.startswith("redis-")))
+            completed = sorted(completed)
+        if not expected or completed != expected:
+            raise CommandError("replay did not complete all requested suites")
+    elif code:
         raise CommandError(f"{opt.action} failed ({code})")
     return code
+
+
+def cli(launch):
+    try:
+        return launch()
+    except (Exception, KeyboardInterrupt) as error:
+        print(f"Lab failed: {error}", file=sys.stderr)
+        return 2
 
 
 def main(argv=None):
@@ -66,6 +89,8 @@ def main(argv=None):
     parser.add_argument("action", choices=["record", "replay", "test"])
     parser.add_argument("suites", nargs="*")
     opt = parser.parse_args(argv)
+    if opt.action == "record" and not opt.suites:
+        parser.error("record requires at least one suite name")
     if opt.bot and opt.action == "record":
         parser.error("only the original can be recorded")
     docker = local_docker()
@@ -78,13 +103,11 @@ def main(argv=None):
                                        "--entrypoint", "sleep"], ["infinity"], archive=lab.tar(files)) as node:
         install(docker, node, opt.game)
         code = subprocess.run([*docker, "exec", "-i", node, "env", "NODE_EXTRA_CA_CERTS=/tmp/authority.pem",
-                               "LD_PRELOAD=/tmp/time.so", *(["BOT_PROGRAM=/tmp/candidate"] if opt.bot else []),
+                               "LD_PRELOAD=/tmp/time.so", f"BOT_REPLAY_MARKER={MARKER}",
+                               *(["BOT_PROGRAM=/tmp/candidate"] if opt.bot else []),
                                "node", "bot/run.mjs", opt.action, *opt.suites]).returncode
         return finish(docker, node, opt, code, "recordings")
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (CommandError, OSError, subprocess.SubprocessError) as error:
-        sys.exit(f"{type(error).__name__}: {error}")
+    sys.exit(cli(main))
