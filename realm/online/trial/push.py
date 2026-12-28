@@ -52,9 +52,9 @@ def setup():
         DELETE FROM pvp_scout_logs WHERE target_id='{TARGET}'""")
 
 
-def subscribe(s, url):
+def subscribe(s, url, who=TARGET):
     body = dict(endpoint=url, keys=dict(p256dh=BROWSER, auth=AUTH))
-    assert s.ask('POST', '/api/v1/notifications/subscribe', TARGET, body)[0] == 200
+    assert s.ask('POST', '/api/v1/notifications/subscribe', who, body)[0] == 200
 
 
 def scout(s, i=15):
@@ -157,6 +157,23 @@ def commits():
     assert len(box.received) == 4
 
 
+def wins():
+    # The recorded winner exceeds the combat budget. Exercise both branches with a legal fighter.
+    actor, human, bot = player(15), player(16), TARGET
+    with fixture() as (s, box, _):
+        sql(f"""INSERT INTO player_skills(id, player_id, skill_type, level)
+                VALUES (gen_random_uuid()::text,'{actor}','melee',90);
+            UPDATE players SET is_bot=(id='{bot}'), notify_pvp_attack=true
+                WHERE id IN ('{human}', '{bot}')""")
+        for n, (who, path) in enumerate(((human, '/human'), (bot, '/bot')), 2):
+            subscribe(s, box.url + path, who)
+            headers = {'x-request-id': f'49b2bb4e-0000-4000-8000-{n:012}'}
+            status, result, _ = s.ask('POST', '/api/v1/pvp/challenge', actor, dict(targetId=who), headers=headers)
+            assert status == 200 and result['winnerId'] == actor
+        eventually(lambda: box.received)
+    assert [request[1] for request in box.received] == ['/bot']
+
+
 def bound():
     with fixture(*(['hold'] * 4), 201) as (s, box, log):
         for i in range(5):
@@ -173,7 +190,7 @@ def bound():
 
 
 if __name__ == '__main__':
-    cases = {test.__name__: test for test in (settings, local, outcomes, commits, bound)}
+    cases = {test.__name__: test for test in (settings, local, outcomes, commits, bound, wins)}
     for name in sys.argv[2:] or cases:
         cases[name]()
         print('passed', name, flush=True)
