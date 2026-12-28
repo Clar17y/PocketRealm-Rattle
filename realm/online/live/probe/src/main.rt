@@ -23,9 +23,10 @@ fn input(hub: &Hub, fields: &[&str]) -> Option<Input> {
             ).collect::<Option<Vec<u8>>>()?;
             Input::Bytes(id.parse().ok()?, bytes)
         }
-        ["member", socket, serial, zone] => Input::Membership(
+        ["member", socket, serial, zone, guild] => Input::Membership(
             socket.to_string(), serial.parse().ok()?,
-            Some(Membership { zone: if zone.is_empty() { None } else { Some(zone.to_string()) }, guild: None }),
+            // The library takes an empty name for none.
+            Some(Membership { zone: Some(zone.to_string()), guild: Some(guild.to_string()) }),
         ),
         ["publish", room, name, value, players] => Input::Publish {
             room: room.to_string(), name: name.to_string(), value: json::read(value.as_bytes())?,

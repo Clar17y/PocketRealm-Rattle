@@ -9,7 +9,7 @@ from realm.field.results.check import read, require
 
 AREAS = ("json", "api", "jwt", "bcrypt", "base64", "sha", "frames", "packets")
 ORIGINAL = "https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src"
-RECORDS = "5ec6f395ffaa6bd0e232f9e301ce43e35b98da291e66863574e7145eaeebf4dc"
+RECORDS = "f15297a609aaff0d1275bce6323ad598eb76495bff4442d5439018b74adc8d6c"
 
 
 def results(folder):
@@ -55,7 +55,7 @@ These {len(AREAS)} libraries read requests, check credentials and write replies 
 | [Frames](../../realm/frames/CONTRACT.md) | Masking a byte, length width and close codes | {data['frames']['cases']:,} cases against a separate reader that sees the whole buffer | Fragmentation, errors and wire bytes are tested |
 | [Packets](../../realm/packets/CONTRACT.md) | Type marks, separator and appending a JSON body | {data['packets']['cases']:,} cases including {data['packets']['deliveries']:,} recorded deliveries | The recordings hold decoded events, so their text was rebuilt, read and written again. Event formatting, parsing and joining batches are tested. No session ran |
 
-The [records](results/) show no differences among the cases checked. Of the recorded requests, {api['compared']:,} matched the exact refusal status and JSON. For {api['rules']:,} the check compared the route and input variant or confirmed that no route matched. It skipped {api['needsState']:,} that needed state and {api['unreadable']:,} handled before field checks. No later game answer was compared.
+The [records](results/) show no differences among the cases checked. Of the recorded requests, {api['compared']:,} matched the exact refusal status and JSON. For {api['rules']:,} the check compared the route and input variant or confirmed that no route matched. It skipped {api['needsState']:,} that needed state and {api['unreadable']:,} handled before field checks. No later game answer was compared. The library gets addresses, sessions and bodies that are read already. For this comparison Node reads them, and the server has a [reader of its own](../../realm/online/app/src/entry.rt).
 
 The [schema reader](../../realm/checks/api_schemas.mjs) reads the pinned TypeScript as text. The [generated cases](../../realm/checks/api_boundaries.mjs) check converted values or refusal status and code. They cover {api['bounds']:,} bounds, {api['omitted']:,} field omissions, {api['defaults']:,} field defaults and {api['objectDefaults']:,} object defaults. The expected handlers and some rules are [listed by hand](../../realm/checks/api_routes.txt).
 
