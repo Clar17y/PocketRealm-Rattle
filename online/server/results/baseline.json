@@ -10,7 +10,7 @@
     "zones": 9
   },
   "capacity": 64,
-  "changed": 76,
+  "changed": 79,
   "client": {
     "commit": "f9cd6f89d1423695806cc7320c71807d98fb471c",
     "files": 73,
@@ -26,9 +26,9 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "16a4bab042518a61674ff298cb0f9fe0fb61c659caec426f1a51f27c42927a67",
-  "fields": 1010,
-  "observations": "22bbab4039ed724842d487fbb1dbf9b33cc83c6f7290d2571061da0a96b59352",
+  "differences": "7737a5c136800d84ad310f0a3eae41ac2b5104e7c896bc71b891280c80e6bccc",
+  "fields": 1050,
+  "observations": "d1bbada9b6fb9fdbffc4ece8cbfb1ed1f68a24e6606c1d5328aa5d5659de57b5",
   "plan": {
     "check.py": {
       "assume": "lost",
@@ -418,6 +418,26 @@
       "sha256": "014bce26a632ec6addb44264bc54517afb5e2968cd3736c29588855b10110796",
       "steps": 45
     },
+    "found-fights": {
+      "requests": 4,
+      "sha256": "4a626b4ce825766df85f9f9998477395b8b03e5b7e6cd26b29b94794fda954e8",
+      "steps": 4
+    },
+    "found-odd": {
+      "requests": 16,
+      "sha256": "3d0bcce69cc9df050206d3682ae1182999aace3e8f99757ebd4801898e6f473f",
+      "steps": 16
+    },
+    "found-roads": {
+      "requests": 3,
+      "sha256": "8ddd786a6e7fdf9d325c07d093af2f2d5f1eb28b6d5a8980af8b843d72c945df",
+      "steps": 3
+    },
+    "found-trade": {
+      "requests": 3,
+      "sha256": "00be718d9ffdc0e4c31049a34b278d63899fcc4e674b1910738ac7174579859e",
+      "steps": 3
+    },
     "friends": {
       "requests": 66,
       "sha256": "2da868ecbff23bf9b26c577323ad8da3e7a49b47b4b33fcbc52497d34002bad4",
@@ -592,9 +612,59 @@
       "requests": 26,
       "sha256": "813ad7424a33806f6eec9d08a858d5fdb44041521513b2d46d26769b8610fa2a",
       "steps": 26
+    },
+    "walk-crowd-5": {
+      "requests": 283,
+      "sha256": "f474a31de7dbb4e855137fc388d533b809047d8fb7edd7e22f4a1636b1643820",
+      "steps": 302
+    },
+    "walk-crowd-9": {
+      "requests": 268,
+      "sha256": "615b142423a41a535caf421f27db44c192668537061ecf8cb3df2c952a3b04c7",
+      "steps": 301
+    },
+    "walk-fights-1": {
+      "requests": 300,
+      "sha256": "a39a60fba7c4afb61240f2702cf0090c3df0400980384fb6ccfff2179fa1df42",
+      "steps": 300
+    },
+    "walk-fights-5": {
+      "requests": 301,
+      "sha256": "30647701a99254747c317cd6ce41806f808aae4376923512799478c8704e5f67",
+      "steps": 301
+    },
+    "walk-guild-26": {
+      "requests": 149,
+      "sha256": "cd41d17053aec99ebb3a771da8c6fff33f563d2e44db8c6e6ac7646d11728c03",
+      "steps": 150
+    },
+    "walk-odd-6": {
+      "requests": 396,
+      "sha256": "373c435de707b6a31890b2b71fb4cc4599451687ce6541a3741b15104f689f37",
+      "steps": 400
+    },
+    "walk-odd-limits": {
+      "requests": 285,
+      "sha256": "1af7173d46f4b73f9499f04cf6e1149138dca7c10fc78b0c092b75e9886e5f36",
+      "steps": 285
+    },
+    "walk-office-1": {
+      "requests": 300,
+      "sha256": "2877ccad608532fa06f8f4e5e30e582f1421c3fda0bbacc87311584c4b1fd8f7",
+      "steps": 300
+    },
+    "walk-roads-8": {
+      "requests": 300,
+      "sha256": "c865d908d3627f4e24782126883f07fe29b2a88fb2627237584ff7e682b79796",
+      "steps": 300
+    },
+    "walk-trade-2": {
+      "requests": 283,
+      "sha256": "253695fb83a514f976c94902833b8c6d47af2805a1d3802847b5e48038d7955b",
+      "steps": 301
     }
   },
-  "template": "37034221518b6b17264e19fc990b30997cf42ecec4ee3e95902de06aaea240f5",
+  "template": "a6364a6dfa7cd2fc65b8ddc1889eff445f24f85323851987adf0eba96de7cf87",
   "unserved": {
     "Discord": 30,
     "payments": 2

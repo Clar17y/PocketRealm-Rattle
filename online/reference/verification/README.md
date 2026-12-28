@@ -33,9 +33,16 @@ On the same day the suite `ranks` was recorded, because no recording had an elit
 mini-boss in a room or a wounded enemy that returns in another form. The original
 matched its four steps in one replay too.
 
-The output of these two replays is not published here either. What this page says about
-`outside`, `ranks` and the later steps of `guards` are observations of those runs.
-The [per-suite totals](summary.json) contain none of them.
+On 28 December 2026 the 14 suites `found-*` and `walk-*` with 2,966 steps were recorded. The
+original then matched all of them in two replays, and `walk-guild-26` in two more. Other
+walks do not repeat so well: a second recording with the seed of `walk-guild-26` differed at 16
+steps with 294 fields in one replay and at three steps with 38 fields in the next. The original
+reads the fighters of an expedition and of a boss without asking for an order. The module
+of the guilds was cut to the moves in use after the recording that is here.
+
+The output of these replays is not published here either. What this page says about
+`outside`, `ranks`, `found-*`, `walk-*` and the later steps of `guards` are observations of
+those runs. The [per-suite totals](summary.json) contain none of them.
 
 | Source of variation | Steps | Fields |
 | --- | ---: | ---: |

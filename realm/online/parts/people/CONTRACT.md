@@ -7,7 +7,8 @@ a checked request. It gets an action for this part or `Ok(None)` for another par
 ## Friends and letters
 
 Requests, acceptance, refusal, removal and directional blocks belong to accounts. Name search
-escapes wildcard characters. Lists and profiles show active characters and their presence.
+escapes wildcard characters. If a part of a name fits several players, it finds one of them. Neither server
+asks for an order, so the original can find another one. Lists and profiles show active characters and their presence.
 A block removes friendships in both directions. Sending a letter requires distinct accounts,
 an accepted friendship, no block in either direction and enough gold on the sending character.
 The fee is `mail::PRICE`. Payment, insertion and trimming to 100 received and 50 sent letters

@@ -7,7 +7,8 @@ Replay sends the saved requests to a test server and reports differences.
 In one full replay, the original matched the recordings exactly on 2,648
 of 2,684 steps across 55 suites. The [replay report](verification/README.md)
 explains the 36 differing steps and why the count varies. It also covers the 65 steps
-recorded since, 40 of them in a 56th suite, `outside`, and 4 in a 57th, `ranks`, and a replay of all suites in the
+recorded since, 40 of them in a 56th suite, `outside`, and 4 in a 57th, `ranks`, the 2,966 steps in 14 suites
+of [random walks](#random-walks) and of what they found, and a replay of the first 57 suites in the
 image for speed tests. See the [route matrix](COVERAGE.md) for outcomes and the
 [contract](CONTRACT.md) for scenario checks. The [speed tests](measurements/README.md)
 use a separate workload and can compare two servers.
@@ -288,6 +289,42 @@ then stops without a retry unless the bank fell by exactly 50 turns.
 Each attempt restores the starting rows, flushes Redis and restarts the original.
 Only the successful attempt is saved. Retry notices go to stderr. Ordinary
 assertions and setup failures stop the suite immediately. Replay never retries.
+
+### Random walks
+
+The suites `walk-*` are cases that nobody planned. [walk.mjs](walk.mjs) throws the dice, and each module in
+[walks](walks) has the moves of one area. A seed and the original's answers decide every step: who acts, what they do
+and which of their things they use. Most walks have about 300 steps.
+
+| Suite | Who does what |
+| --- | --- |
+| `walk-roads-8` | One player travels, explores, clears rooms, rests and claims quests and badges. |
+| `walk-fights-1` | Four players duel in the Arena and spar with friends. |
+| `walk-fights-5` | Four players hunt with weapons, skills, plans and potions. |
+| `walk-trade-2` | Four players craft, forge, mine, wear and store their gear and buy from the shops. |
+| `walk-crowd-5`, `walk-crowd-9` | Seven players open accounts, make friends, write letters and tickets, chat, bet and read rankings. In walk 9 some have won crowns. |
+| `walk-guild-26` | Two guilds take in members, build, fight bosses and send expeditions. It has 150 steps, because the log of a raid is long. |
+| `walk-odd-6` | Players and an administrator send wrong fields, bodies, paths and sessions to 165 routes, 400 steps in changing states. |
+| `walk-office-1` | An administrator grants, spawns and cancels, and the players look at the result. |
+
+The number counts our walks of that area, and the case file has the seed. A new recording with the same seed can still
+take another way: the database draws new IDs each time, and a pick from a list depends on them. We recorded about
+200 walks and publish these. They were chosen because the original repeats them and the Rattle server answers them
+without a difference, so they cannot show how often a walk differs. The
+[report of that server](../server/REPORT.md#random-steps) says how many did and why. Some moves avoid input on which
+the servers are known to differ or where chance decides the original's answer. Comments in the modules name these places.
+
+`walk-odd-limits` has no dice. Its 285 steps are a list that asks which checks come before a request limit, what counts
+for it and which answer wins when it is used up.
+
+The suites `found-*` keep the shortest steps that show what a walk had found. Each guards repairs of the Rattle server.
+
+| Suite | What it keeps |
+| --- | --- |
+| `found-roads` | An elite monster on a journey and in an exploration. It is announced as elite, but the log of the blows leaves the word out. |
+| `found-fights` | The same for a hunted family and a fight plan. Then a spar of two players whose IDs are also those of accounts. |
+| `found-odd` | What is checked before an address that cannot be decoded, and before a place in a fight plan above 2,147,483,647. |
+| `found-trade` | The order of nodes that were found at the same moment. |
 
 ## Clock and randomness contract
 

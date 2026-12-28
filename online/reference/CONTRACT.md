@@ -11,7 +11,7 @@ The adapter exercises the original routes through HTTP and Socket.IO. It does no
 | Refusals preserve the original side effects | Test missing or invalid auth separately from malformed inputs and domain checks. Keep writes even on unsuccessful responses. | Per-case before and after values across the whole public schema |
 | Record competing updates even when the original loses a write | Simultaneous mail and gift attempts, guild treasury, Arena, boss, expedition and roulette requests in overlapping batches | Ordered replies per sender, ordered events per recipient, one committed row delta per batch. Scheduling differences must remain visible. |
 | Replay is independent of the implementation | Recreate prerequisites from fixture rows. Rebind new opaque IDs consistently. Preserve stable IDs, arrays, error codes, balances and timestamps. | [Journey fault injection](README.md#test-the-lab) and checks for missing and extra data |
-| Compare equivalent load | 1, 10, 100 and 1,000 authenticated actors on the same workload. Both servers take turns, each trial in a fresh process on a fresh copy of the same database. Keep setup, warm-up, row scans and compilation outside timed intervals. | Samples, errors, throughput, latency percentiles, CPU time and memory with the server, its SHA-256 or commit, storage and settings in [every result](measurements/README.md#compare-both-servers) |
+| Compare equivalent load | 1, 10, 100 and 1,000 authenticated actors on the same workload. Both servers take turns, each trial in a fresh process on a fresh copy of the same database. Keep setup, warm-up, row scans and compilation outside timed intervals. | Samples, errors, throughput, latency percentiles, CPU time and memory with the server, its SHA-256 or commit, storage and settings in [every result](measurements/README.md#how-much-work-a-server-gets-done) |
 | Find how many people a server can bear | Everybody has a live connection and pauses between two clicks, and their pages ask by themselves as the original's page does. Both servers get the same people for a fixed time. | Wanted, answered, late and failed requests, and the highest step within two limits that [the table](measurements/README.md#how-many-people-a-server-can-bear) names |
 
 ## Scenario checks during recording
@@ -96,6 +96,12 @@ observations, even when the original itself leaves an inconsistent state.
   messages are no real keys, nothing is ever sent.
 * `ranks` puts a mini-boss and an elite in front of two ordinary enemies of one
   room and hurts a Dryad that had fewer health points than a new one has.
+* The random walks assign levels, points, gear, balances, guilds and old times at the start.
+  Between their steps they heal or hurt, move and pay players without play, end waiting times,
+  weaken bosses and the enemies of expeditions and give guild members another rank.
+  `walk-guild-26` writes the fighters of a boss again before each round and spreads the times of
+  signing up for an expedition, so that both servers see them in one order. `walk-fights-1` and
+  `found-fights` give accounts the IDs of players, as `spar` does.
 * `rechecks` installs a retired project and changes a rating or round under
   a lock without playing the intervening match or round. `versions`, `rooms`
   and `spar` advance fractional regeneration with competing writers.

@@ -1,5 +1,6 @@
-// Random walks: cases that nobody planned. The seed and the original's answers decide every step, so the same
-// walk can be recorded again. Replay needs only the recording.
+// Random walks: cases that nobody planned. The seed and the original's answers decide every step. The database draws
+// new IDs each time, and a pick from a list depends on them. So a new recording of a walk can take another way.
+// Replay needs only the recording.
 
 export function dice(seed) {
   let x = seed >>> 0
