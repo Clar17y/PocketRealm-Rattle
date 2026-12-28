@@ -56,9 +56,9 @@ enum Action {
     Fill,
     Reset,
     BossRound(String, f64),
-    BossHistory(u32, u32),
+    BossHistory(f64, u32),
     Cooldowns,
-    History(u32, u32),
+    History(f64, u32),
     Launch(u32),
     Command(String, Command),
 }
@@ -143,7 +143,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Get, "/api/v1/expedition/shop", Input::Empty) => Action::Shop(None),
         (Method::Post, "/api/v1/expedition/shop/purchase", Input::Item { item_id }) => Action::Shop(Some(item_id.clone())),
         (Method::Get, "/api/v1/expedition/cooldowns", Input::Empty) => Action::Cooldowns,
-        (Method::Get, "/api/v1/expedition/history", Input::Pagination { page, page_size }) => Action::History(*page as u32, *page_size as u32),
+        (Method::Get, "/api/v1/expedition/history", Input::Pagination { page, page_size }) => Action::History(*page, *page_size as u32),
         (Method::Post, "/api/v1/expedition/launch", Input::Launch { tier }) => Action::Launch(*tier as u32),
         (Method::Post, "/api/v1/expedition/:id/signup", Input::Id { id }) => Action::Command(id.clone(), Command::Signup),
         (Method::Post, "/api/v1/expedition/:id/force-start", Input::Id { id }) => Action::Command(id.clone(), Command::Start),
@@ -158,7 +158,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/admin/expedition/reset-cooldowns", Input::Empty) => Action::Reset,
         (Method::Post, "/api/v1/admin/expedition/fill", Input::Empty) => Action::Fill,
         (Method::Get, "/api/v1/boss/:id/round/:num", Input::BossRound { id, num }) => Action::BossRound(id.clone(), *num),
-        (Method::Get, "/api/v1/boss/history", Input::Pagination { page, page_size }) => Action::BossHistory(*page as u32, *page_size as u32),
+        (Method::Get, "/api/v1/boss/history", Input::Pagination { page, page_size }) => Action::BossHistory(*page, *page_size as u32),
         _ => return Ok(None),
     };
     Ok(Some(Box::new(Rounds {
@@ -291,7 +291,7 @@ impl Act for Rounds {
             Action::RaidClock(id) => self.raids(tx, Some(id), true),
             Action::Force(attempt) => self.forced(tx, attempt),
             Action::HistoryRefused(refusal) => {
-                if onlinetax::guild_id(tx, &self.player)?.is_none() { self.history(tx, 1, 10) } else { Ok(refusal.clone()) }
+                if onlinetax::guild_id(tx, &self.player)?.is_none() { self.history(tx, 1.0, 10) } else { Ok(refusal.clone()) }
             }
             Action::BossActive => boss::active(tx),
             Action::BossClock(id) | Action::BossDetail(id) | Action::BossSignup(id, ..) => self.boss(tx, id),

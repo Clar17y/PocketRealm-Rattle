@@ -84,13 +84,13 @@ fn resolve_username(tx: &mut Tx<'_>, player_id: Option<&str>) -> Work<Option<Str
 }
 
 /// GET /api/v1/boss/history
-pub fn history(tx: &mut Tx<'_>, player_id: &str, page: u32, page_size: u32) -> Work<Done> {
+pub fn history(tx: &mut Tx<'_>, player_id: &str, page: f64, page_size: u32) -> Work<Done> {
     let distinct = tx.ask(
         "SELECT DISTINCT encounter_id FROM boss_participants WHERE player_id=$1::text ORDER BY encounter_id DESC",
         &[&player_id],
     )?;
     let total = distinct.len() as u32;
-    let skip = (page.saturating_sub(1) as usize).saturating_mul(page_size as usize);
+    let skip = ((page - 1.0) * f64::from(page_size)) as usize;
     let page_ids: Vec<String> = distinct.iter().skip(skip).take(page_size as usize)
         .map(|r| rowbase::text(r, 0)?.ok_or(Fault::BadRow))
         .collect::<Work<Vec<_>>>()?;
