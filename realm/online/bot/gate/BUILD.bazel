@@ -11,7 +11,7 @@ rattle_library(
         "//realm/foreign/openrattle/tls",
         "//realm/foreign/openrattle/x509",
         "//realm/foreign/openrattle/crypto",
-        "//realm/online/https:onlinehttps",
+        "//realm/online/https/pure:httpspure",
         "//realm/online/bot/gate/pure:gatepure",
         "@rattle//library/std",
     ],

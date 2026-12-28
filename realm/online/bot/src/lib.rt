@@ -51,7 +51,7 @@ mod xp;
 
 use botgate::{Claims, Discord, Game, text};
 use json::Json;
-use onlinehttps::Trust;
+use botgate::Trust;
 use std::process::ExitCode;
 use std::signal::{Signal, Signals};
 
@@ -73,7 +73,7 @@ fn settings() -> Option<Json> {
 fn run(now: fn() -> u64, speed: u32) -> Result<(), &'static str> {
     let signals = Signals::new(&[Signal::Interrupt, Signal::Terminate]).map_err(|_| "Cannot receive stop signals.")?;
     let mut settings = settings().ok_or("Invalid or missing bot settings.")?;
-    let trust = Trust::load().ok_or("Cannot read SSL_CERT_FILE.")?;
+    let trust = Trust::load(speed == 60).ok_or("Cannot read SSL_CERT_FILE.")?;
     let token = text(&settings, "token").to_string();
     let guild = text(&settings, "guildId");
     let discord = Discord::new(&trust, &token, text(&settings, "clientId"), guild).ok_or("Cannot configure Discord.")?;
@@ -94,12 +94,17 @@ fn run(now: fn() -> u64, speed: u32) -> Result<(), &'static str> {
         entries.retain(|(name, _)| !matches!(name.as_str(), "token" | "internalApiKey" | "redisUrl"));
     }
     let bot = Bot { discord, game, claims: Claims::new(speed), settings, now };
-    Err(jobs::listen(bot, &token, speed))
+    Err(jobs::listen(&trust, bot, &token, speed))
 }
 
 pub fn start(now: fn() -> u64, speed: u32) -> ExitCode {
     match run(now, speed) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(reason) => { eprintln!("{reason}"); ExitCode::FAILURE }
+        Err(reason) => {
+            if std::env::var("LOG_LEVEL").ok().as_deref() != Some("silent") {
+                println!("{{\"msg\":\"{reason}\"}}");
+            }
+            ExitCode::FAILURE
+        }
     }
 }

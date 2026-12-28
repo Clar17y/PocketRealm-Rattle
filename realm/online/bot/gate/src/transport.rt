@@ -1,0 +1,183 @@
+// The shared client stops at 64 KiB, below a page of Discord messages.
+// Use the same endpoint, header and TLS checks with a one MiB response budget.
+use httpspure::{endpoint, header, line};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+use tls::client::{ClientConfig, ServerName};
+use tls::stream::TlsStream;
+use x509::trust::{RootVerifier, Roots};
+
+#[derive(Clone)]
+pub struct Trust(Arc<Roots>);
+
+impl Trust {
+    pub fn load(comparison: bool) -> Option<Self> {
+        let path = if comparison { std::env::var("NODE_EXTRA_CA_CERTS").ok() } else { None };
+        let path = match path {
+            Some(s) => s,
+            None => match std::env::var("SSL_CERT_FILE") {
+                Ok(s) => s,
+                Err(std::env::VarError::NotPresent) => "/etc/ssl/certs/ca-certificates.crt".to_string(),
+                Err(_) => return None,
+            }
+        };
+        let text = std::fs::read_to_string(path).ok()?;
+        let mut roots = Roots::new();
+        for cert in tls::pem::certificates(&text).ok()? { let _ = roots.add_der(&cert); }
+        (!roots.is_empty()).then_some(Self(Arc::new(roots)))
+    }
+}
+
+pub struct Ask<'a> {
+    pub method: &'static str,
+    pub path: &'a str,
+    pub headers: &'a [(&'a str, &'a str)],
+    pub body: &'a [u8],
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Answer {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+pub struct Host {
+    host: String,
+    port: u16,
+    authority: String,
+    config: Arc<ClientConfig>,
+    resolving: Option<mpsc::Receiver<Vec<SocketAddr>>>,
+}
+
+impl Host {
+    pub fn new(trust: &Trust, url: &str) -> Option<Self> {
+        let (authority, host, port, _) = endpoint(url)?;
+        let name = ServerName::parse(host).ok()?;
+        let verifier = RootVerifier::new(trust.0.clone());
+        let config = Arc::new(ClientConfig::new(name, Box::new(verifier)));
+        Some(Self {
+            authority: authority.to_string(), host: host.to_string(), port, config, resolving: None,
+        })
+    }
+
+    // Keep at most one pending system lookup, even when the resolver exceeds the deadline.
+    fn addresses(&mut self, end: Instant) -> Option<Vec<SocketAddr>> {
+        if let Ok(ip) = self.host.parse::<std::net::IpAddr>() { return Some(vec![SocketAddr::new(ip, self.port)]); }
+        if self.resolving.is_none() {
+            let (send, receive) = mpsc::channel();
+            let host = self.host.clone();
+            let port = self.port;
+            thread::Builder::new().spawn(move || {
+                let addresses = (host.as_str(), port).to_socket_addrs().map(Iterator::collect).unwrap_or_default();
+                let _ = send.send(addresses);
+            }).ok()?;
+            self.resolving = Some(receive);
+        }
+        let result = self.resolving.as_ref()?.recv_timeout(end.saturating_duration_since(Instant::now()));
+        if matches!(result, Err(mpsc::RecvTimeoutError::Timeout)) { return None; }
+        self.resolving = None;
+        result.ok()
+    }
+
+    pub fn connect(&mut self, end: Instant) -> Option<TlsStream<TcpStream>> {
+        let addresses = self.addresses(end)?;
+        let socket = addresses.into_iter().find_map(|address| {
+            TcpStream::connect_timeout(&address, end.saturating_duration_since(Instant::now())).ok()
+        })?;
+        socket.set_nodelay(true).ok()?;
+        TlsStream::connect(socket, self.config.clone(), Some(end)).ok()
+    }
+
+    pub fn send(&mut self, ask: &Ask<'_>, limit: Duration) -> Option<Answer> {
+        let end = Instant::now().checked_add(limit)?;
+        if !line(ask.method) || !ask.path.starts_with('/') || !line(ask.path) ||
+            ask.headers.iter().any(|(name, value)| !header(name, value)) { return None; }
+        let mut stream = self.connect(end)?;
+        write!(stream, "{} {} HTTP/1.1\r\nHost: {}\r\n", ask.method, ask.path, self.authority).ok()?;
+        for (name, value) in ask.headers { write!(stream, "{name}: {value}\r\n").ok()?; }
+        write!(stream, "Connection: close\r\nContent-Length: {}\r\n\r\n", ask.body.len()).ok()?;
+        stream.write_all(ask.body).ok()?;
+        stream.flush().ok()?;
+        response(stream)
+    }
+}
+
+fn next(input: &mut impl BufRead) -> Option<String> {
+    let mut line = String::new();
+    input.read_line(&mut line).ok()?;
+    line.strip_suffix("\r\n").map(String::from)
+}
+
+fn read_exact(input: &mut impl Read, size: u64, body: &mut Vec<u8>) -> Option<()> {
+    let count = input.take(size).read_to_end(body).ok()?;
+    (u64::try_from(count).ok()? == size).then_some(())
+}
+
+fn chunks(input: &mut impl BufRead, body: &mut Vec<u8>) -> Option<()> {
+    loop {
+        let line = next(input)?;
+        let size = u64::from_str_radix(line.split(';').next()?, 16).ok()?;
+        if size == 0 {
+            while !next(input)?.is_empty() {}
+            return Some(());
+        }
+        read_exact(input, size, body)?;
+        if !next(input)?.is_empty() { return None; }
+    }
+}
+
+fn response(stream: impl Read) -> Option<Answer> {
+    let mut input = BufReader::new(stream.take(1_048_576));
+    let status = next(&mut input)?;
+    let mut fields = status.split(' ');
+    if !matches!(fields.next()?, "HTTP/1.1" | "HTTP/1.0") { return None; }
+    let number = fields.next()?;
+    if number.len() != 3 || !number.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    let code = number.parse::<u16>().ok()?;
+    let mut body = Vec::new();
+    let mut headers = Vec::new();
+    let mut length = None;
+    let mut chunked = false;
+    loop {
+        let field = next(&mut input)?;
+        if field.is_empty() { break; }
+        let (key, value) = field.split_once(':')?;
+        headers.push((key.to_ascii_lowercase(), value.trim().to_string()));
+        if key.eq_ignore_ascii_case("content-length") {
+            if length.is_some() { return None; }
+            length = Some(value.trim().parse::<u64>().ok()?);
+        } else if key.eq_ignore_ascii_case("transfer-encoding") {
+            if chunked || !value.trim().eq_ignore_ascii_case("chunked") { return None; }
+            chunked = true;
+        }
+    }
+    match (chunked, length) {
+        (true, Some(_)) => return None,
+        (true, None) => chunks(&mut input, &mut body)?,
+        (false, Some(size)) => read_exact(&mut input, size, &mut body)?,
+        (false, None) if code != 204 => {
+            input.read_to_end(&mut body).ok()?;
+            if input.get_ref().limit() == 0 { return None; }
+        }
+        _ => {}
+    }
+    Some(Answer { status: code, headers, body })
+}
+
+
+#[test]
+fn page_and_truncation() {
+    let page = format!("HTTP/1.1 200 OK\r\nContent-Length: 90000\r\n\r\n{}", "x".repeat(90000));
+    assert_eq!(response(page.as_bytes()).unwrap().body.len(), 90000);
+    let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n";
+    assert_eq!(response(&chunked[..]).unwrap().body, b"{}");
+    assert!(response(&b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n{}"[..]).is_none());
+    assert!(response(&b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 0\r\n\r\nx"[..]).is_none());
+    assert!(response(&b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\nx"[..]).is_none());
+    let huge = format!("HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n{}", "x".repeat(1048576));
+    assert!(response(huge.as_bytes()).is_none());
+}

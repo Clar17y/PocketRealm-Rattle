@@ -1,4 +1,5 @@
-use crate::{Discord, get, number, text, socket::{Packet, Socket, roots}};
+use crate::{Discord, get, number, text, socket::{Packet, Socket}};
+use crate::transport::{Host, Trust};
 use json::{Json, object};
 use std::time::{Duration, Instant};
 
@@ -100,14 +101,20 @@ impl Session {
     }
 }
 
-pub fn run(discord: &Discord, token: &str, mut dispatch: impl FnMut(&str, Json)) -> &'static str {
-    let Some(roots) = roots() else { return "Cannot load the gateway trust roots." };
+pub fn run(trust: &Trust, discord: &Discord, token: &str, mut dispatch: impl FnMut(&str, Json)) -> &'static str {
     let Ok(info) = discord.gateway() else { return "Cannot reach Discord." };
     let Some(host) = address(text(&info, "url")) else { return "Unexpected Discord gateway address." };
     let mut session = Session { id: String::new(), host: host.to_string(), sequence: None };
     let mut wait = 0;
+    let mut connected = String::new();
+    let mut server = None;
     loop {
-        let code = Socket::connect(&session.host, roots.clone())
+        if connected != session.host {
+            connected = session.host.clone();
+            server = Host::new(trust, &format!("https://{connected}"));
+        }
+        let Some(server) = server.as_mut() else { return "Invalid gateway address." };
+        let code = Socket::connect(&session.host, server)
             .and_then(|mut socket| session.serve(&mut socket, token, &mut wait, &mut dispatch)).unwrap_or(1006);
         if gatepure::fatal(code) { return reason(code); }
         if !gatepure::resume(code) {
@@ -125,4 +132,18 @@ fn only_discord_gateways() {
     for bad in ["ws://gateway.discord.gg", "wss://gateway.discord.gg.example.org", "wss://gateway-1@bad.discord.gg"] {
         assert!(address(bad).is_none());
     }
+}
+
+#[test]
+fn reconnect_identity() {
+    let mut session = Session { id: String::new(), host: String::new(), sequence: None };
+    let fresh = session.identify("sample");
+    assert_eq!(number(&fresh, "op"), Some(2));
+    assert_eq!(number(get(&fresh, "d"), "intents"), Some(33283));
+    session.id = "session".into();
+    session.sequence = Some(23);
+    let resume = session.identify("sample");
+    assert_eq!(number(&resume, "op"), Some(6));
+    assert_eq!(number(get(&resume, "d"), "seq"), Some(23));
+    assert_eq!(text(get(&resume, "d"), "session_id"), "session");
 }

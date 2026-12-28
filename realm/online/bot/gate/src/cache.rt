@@ -146,3 +146,34 @@ fn roles_and_channels() {
     cache.apply("CHANNEL_DELETE", &object!{"guild_id":"g","id":"c"});
     assert!(cache.channels.is_empty());
 }
+
+#[test]
+fn received_fields() {
+    let mut cache = Cache::new("g");
+    let user = object!{"id":"u"};
+    let row = object!{"components":vec![object!{"custom_id":"reason","value":"ok"}]};
+    let form = object!{
+        "type":5u32, "guild_id":"g", "channel_id":"c", "member":object!{"user":user,"permissions":"3072"},
+        "data":object!{"custom_id":"report:u","components":vec![row]}
+    };
+    cache.apply("INTERACTION_CREATE", &form);
+    let i = cache.interaction(form).unwrap();
+    assert_eq!(i.name, "report:u");
+    assert_eq!(i.user, "u");
+    assert_eq!(i.permissions, 3072);
+    assert_eq!(text(&i.fields, "reason"), "ok");
+    let focused = object!{"type":4u32,"data":object!{"name":"rank","options":vec![object!{"focused":true,"value":"skill"}]}};
+    assert_eq!(cache.interaction(focused).unwrap().focus, "skill");
+    assert!(cache.interaction(object!{"type":2u32,"data":object!{"type":2u32}}).is_none());
+}
+
+#[test]
+fn old_members_leave_on_a_new_session() {
+    let mut cache = Cache::new("g");
+    let guild = object!{"id":"g","members":vec![object!{"user":object!{"id":"u"}}]};
+    cache.apply("GUILD_CREATE", &guild);
+    cache.apply("GUILD_CREATE", &object!{"id":"other"});
+    assert!(cache.members.contains_key("u"));
+    cache.apply("READY", &Json::Null);
+    assert!(!cache.present && cache.members.is_empty());
+}
