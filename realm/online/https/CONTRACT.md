@@ -1,6 +1,8 @@
 # Outside HTTPS calls
 
-Trust loads SSL_CERT_FILE once. Host binds one authority and allows one pending name lookup.
+The first `Trust::load` caches the result of reading the PEM bundle at `SSL_CERT_FILE`, even on failure.
+Restart after replacing it. `Host` binds one authority and allows one pending name lookup per instance.
+A lookup can outlive the request. The next call on that host waits for the outstanding result.
 Public reach requires every resolved address to be public before connecting to one of those
 addresses. It conservatively rejects mapped, tunnel and special-use ranges. TLS checks
 the original host. There is no redirect. The deadline covers lookup through response.
@@ -8,11 +10,12 @@ Mail uses exchange for a separate transfer allowance. Headers have lowercase nam
 Content length, chunks and connection close share a 65,536 byte wire budget including headers.
 A close-delimited response needs room to detect the end. Incomplete answers give None.
 
-Queue::start takes a worker count, a waiting capacity and a shared function. put returns false
-on full or stopped. try_put reports which happened under the queue lock. stop discards waiting work and interrupts retry delays. Active calls finish
-under their own deadlines. dropped counts rejected and discarded items once. unfinished counts
+`Queue::start` takes a worker count, a waiting capacity and a shared function. Running jobs occupy no waiting places.
+`put` returns false on full or stopped. `try_put` reports which happened under the queue lock.
+`stop` discards waiting work and interrupts retry delays. Active calls finish
+under their own deadlines. `dropped` counts rejected and discarded items once. `unfinished` counts
 shutdown drops and still running work for the separate mail report.
 
-The pure package proves the queue bound, remaining byte count and exclusion of line breaks
+The pure package proves the admission predicate's bound, remaining byte count and exclusion of line breaks
 from visible bytes. Address policy, URL parsing, response framing, scheduling, trust and
 timeouts are tested properties outside those clauses.

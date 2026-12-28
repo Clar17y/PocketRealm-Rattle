@@ -12,7 +12,8 @@ The cryptographic library, randomness and interoperability are outside the proof
 
 ## Delivery
 
-Without settings there is no sender. Status returns null or just the public key.
+Without settings there is no sender. Status reports whether any subscription exists for this player
+independently of delivery. Its `vapidPublicKey` field is null when disabled. Subscription writes still work.
 A successful action registers work for the confirmed commit, including recovery by receipt.
 Scheduled appearances and kills travel with committed announcements because an exploration or signup
 can be refused after the boss change is saved. The app consumes those events before socket delivery.
@@ -24,7 +25,9 @@ disappear with the bots at cleanup. The game saves their opted-in devices before
 savepoint and queues those devices only after confirmed commit. Delivery has ten seconds including lookup of the host. No retries or redirects.
 Public address checks apply outside the comparison program. A full queue, failed read, crash or shutdown
 can lose notifications. A 404 or 410 deletes by subscription ID, including any in-place refresh of that row.
-Other failures log only kind and status. Zero means no usable answer. Shutdown reports the dropped count.
+At error level a failed lookup or send logs only kind and status. Zero includes a failed database read,
+an invalid device key or no usable HTTPS answer. A successful removal is silent. If removal fails,
+the log keeps the original HTTP status. Shutdown warns on a nonzero count of rejected or discarded jobs.
 
 The database trial checks the settings, public address restriction, queue concurrency and deadline,
 lost and refused commits, two scouts at once and response handling. Replay checks recipients, decrypted

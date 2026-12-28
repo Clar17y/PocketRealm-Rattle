@@ -82,7 +82,8 @@ the bridge supplies the distinct player IDs for friends lists and profiles in th
 This update is independent of the one-second delay on chat presence broadcasts.
 
 One production thread schedules boss and expedition rounds and roulette every second.
-With the bot key set, the production scheduler checks full turn banks and removes old delivered notices at startup and every five minutes.
+With the bot key set, the production scheduler runs `Slot::Discord` at startup and every five minutes.
+It removes notices delivered more than 30 days ago and checks full turn banks for players with the preference enabled.
 Each preference has its own transaction. The next scan picks up missed work.
 It schedules spawns, latency writes and weekly jobs every minute, private cleanup hourly and latency retention daily.
 After a gap it scans each due slot once.
@@ -179,7 +180,8 @@ boss notifications out of each committed batch before passing it to the socket b
 An internal scheduler request starts the usual boss jobs after commit and never reaches a socket.
 Stopping discards waiting work and gives active sends the remaining shutdown time.
 Stripe uses STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and the optional HTTPS base STRIPE_URL.
-Without either Stripe setting, the two additional routes stay absent. Without a bot key the bot
+Either secret exposes the webhook and administrator purchase history. Processing a webhook delivery needs both secrets.
+With neither secret, both routes stay absent. Without a bot key the bot
 routes and DELETE link stay absent. The prior website routes remain available in both cases.
 
 Four payment workers handle checkout and retrieval, one call per player at a time.

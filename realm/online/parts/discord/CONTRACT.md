@@ -1,9 +1,11 @@
 # Discord requests
 
 The application checks a bot key or a player session, then the route fields.
-Only the three player routes receive claims. Without a bot key the status read still works.
-A well-formed claim gets 400 DISCORD_LINK_CODE_INVALID. The original returns 500 when the
-link secret is absent. Bot routes and unlink stay hidden until configured.
+Only the three player routes receive claims. Without `DISCORD_INTERNAL_API_KEY` the status read still works,
+but the 29 bot routes and unlink stay hidden. The key also supplies the default link secret.
+With neither secret, no code can be verified.
+A well-formed claim gets 400 DISCORD_LINK_CODE_INVALID. The original returns 500 when the link secret is absent.
+A separate `DISCORD_LINK_CODE_SECRET` can still validate outstanding codes while the bot is disabled.
 The links, reads, search and duels modules dispatch to the [member package](member/CONTRACT.md).
 Its contract covers the writes, snapshot reads and the limits of replay.
 
@@ -25,7 +27,7 @@ Connection loss or a failed commit can prevent that audit.
 ## Support
 
 A report requires an active link. The current character supplies the name and realm if available.
-The creation event and ticket commit together. A configured webhook uses the triage queue after commit.
+The creation event and ticket commit together. A configured [webhook](../../triage/CONTRACT.md) uses the triage queue after commit.
 Polling includes unposted new and needs-info tickets from either source, with restricted summaries withheld.
 Buttons lock the ticket first. A message must agree with both the ticket and its mapping. Repeating it
 can change the guild and channel, while the original reporter stays with the mapping. Thread binding
@@ -35,7 +37,9 @@ mapping status without clearing the archive time. Repeated ticket status leaves 
 ## Notices
 
 Preferences belong to the linked guild and user, with no character requirement. Enabling always re-arms.
-Reading pending events leaves them unchanged. An acknowledgement locks both sets in ID order, then records
+Reading up to 50 pending events leaves them unchanged. An acknowledgement takes two lists of up to 100 IDs each.
+Repeated IDs within a list count once. Any overlap between lists fails validation before a write.
+The action locks both sets in ID order, then records
 deliveries before failures. A permanent failure of the second step preserves deliveries. A lost connection
 before commit can undo both groups together. The fifth failure ends polling. Late delivery still counts.
 

@@ -14,12 +14,12 @@ fn bytes(raw: &str) -> Option<Vec<u8>> {
     (0..raw.len()).step_by(2).map(|i| u8::from_str_radix(&raw[i..i + 2], 16).ok()).collect()
 }
 
-fn decoded(raw: &str) -> Option<String> {
+fn decoded(raw: &str, query: bool) -> Option<String> {
     let (mut out, mut rest) = (Vec::new(), raw.as_bytes());
     while let Some((&byte, more)) = rest.split_first() {
         rest = more;
         out.push(match byte {
-            b'+' => b' ',
+            b'+' if query => b' ',
             b'%' => {
                 let digits = core::str::from_utf8(more.get(..2)?).ok()?;
                 rest = &more[2..];
@@ -36,8 +36,8 @@ fn query(raw: &str) -> Option<Json> {
     let mut members: Vec<(String, Json)> = Vec::new();
     for pair in pairs {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let name = decoded(name)?;
-        let value = Json::from(decoded(value)?);
+        let name = decoded(name, true)?;
+        let value = Json::from(decoded(value, true)?);
         if let Some((_, found)) = members.iter_mut().find(|(key, _)| key == &name) {
             match found {
                 Json::List(items) => items.push(value),
@@ -48,6 +48,16 @@ fn query(raw: &str) -> Option<Json> {
         }
     }
     Some(Json::Object(members))
+}
+
+// Decode captured values after matching. Keep malformed addresses out of the way of earlier guards.
+fn address(mut params: Json) -> Option<Json> {
+    if let Json::Object(fields) = &mut params {
+        for (_, value) in fields {
+            if let Json::Text(raw) = value { *raw = decoded(raw, false)?; }
+        }
+    }
+    Some(params)
 }
 
 fn answer(line: &str) -> Option<String> {
@@ -70,15 +80,22 @@ fn answer(line: &str) -> Option<String> {
         _ => return None,
     };
     let (path, raw) = url.split_once('?').unwrap_or((url, ""));
-    let Some((route, address)) = find(method, path) else { return Some("NO ROUTE".to_string()); };
-    let body = if body == "-" { Json::Object(vec![]) } else { json::read(&bytes(body)?)? };
+    let Some((route, params)) = find(method, path) else { return Some("NO ROUTE".to_string()); };
+    let address = address(params).unwrap_or(Json::Null);
+    // The server gives the signed bytes directly to the webhook handler, outside the field reader.
+    let body = if body == "-" || route.path == "/api/v1/premium/webhook/stripe" {
+        Json::Object(vec![])
+    } else {
+        json::read(&bytes(body)?)?
+    };
     let call = Call { sender, address, query: query(raw)?, body };
-    Some(match check(route, &call) {
-        // The comparison shows what is wrong with the fields, whoever gives it back.
+    let checked = check(route, &call);
+    let prefix = if matches!(&checked, Ok(Input::Refused(_))) { "DEFERRED\t" } else { "" };
+    Some(match checked {
         Ok(Input::Refused(refusal)) | Err(refusal) => {
             let mut out = Vec::new();
             json::push_value(&mut out, &refusal.body(request_id));
-            format!("{}\t{}", refusal.status, String::from_utf8(out).ok()?)
+            format!("{prefix}{}\t{}", refusal.status, String::from_utf8(out).ok()?)
         }
         Ok(input) => {
             let (name, value) = values::converted(input)?;

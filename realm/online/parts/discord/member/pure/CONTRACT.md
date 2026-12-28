@@ -5,5 +5,6 @@ a challenge throughout the date range used here. Page offsets are at most 990 an
 
 A zero refresh interval never reuses a position. No position stays fresh for more than 900 seconds.
 Tests cover the alphabet, refusal order, historical names, absent logs, search whitespace, aliases and edit limits.
-Names are compared as UTF-16 units for spelling and in lowercase text order for ties.
+Spelling distance counts UTF-16 units. Lowercase text order breaks ties and can differ from locale order
+for accents and punctuation.
 The navigation list has the 34 pages and aliases of the original. None defines extra keywords.

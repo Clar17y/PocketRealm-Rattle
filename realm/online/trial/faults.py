@@ -132,7 +132,8 @@ def change(path, text):
         failed = "if !result.is_ok_and(|done| done.status == 204) {"
         return replace(text, failed, "if !(" + switch("visit") + ") && !result.is_ok_and(|done| done.status == 204) {")
     if path == "app/src/lib.rt":
-        return replace(text, "if (sent && onlinepush::finished() && workers.finished()", "if " + switch("stop") + " || (sent && workers.finished()")
+        condition = "(sent && onlinepush::finished() && workers.finished()"
+        return replace(text, "if " + condition, "if " + switch("stop") + " || " + condition)
     return text
 
 

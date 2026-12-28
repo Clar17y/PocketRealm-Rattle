@@ -2,13 +2,18 @@
 
 Use **one API process per world**. It runs timers, queues, limits, presence and Socket.IO locally. A second
 one may only overlap for the seconds of [an update](#update-move-or-return). No Redis is needed.
-Players can read existing Discord links and purchases and change push subscriptions. They cannot link Discord accounts,
-make payments or receive push notifications. Verification and password resets need a mail service or a private handoff.
+Start with the game alone. Add [payments](#payments), [browser push](#browser-push), the
+[Discord interface](#discord-interface) and the [Discord bot](#discord-bot) separately.
+Verification and password resets need a mail service or a private handoff.
 
 We followed the steps below with Docker and PostgreSQL 16 on a network without internet, with a stand-in for the mail
-service. We skipped the manual build, `npm ci`, the server without Docker and the website on Vercel.
+service. The comparisons for the optional services also use local stand-ins. No live payment, push or Discord
+account was used. We skipped the manual build, `npm ci`, the server without Docker and the website on Vercel.
 **We have not tested this server on Render, Neon or Vercel.** The original ran there. The advice below draws on the
-providers' documentation and the original's deployment guide.
+providers' documentation and the original's deployment guide. Check the current
+[Render service settings](https://render.com/docs/web-services),
+[Neon connection options](https://neon.com/docs/connect/connection-pooling) and
+[Vercel monorepo settings](https://vercel.com/docs/monorepos) before deployment.
 
 ## Build on x86-64 Linux
 
@@ -44,8 +49,10 @@ commands, because the CA bundle gets old too.
 
 Use PostgreSQL 16 with PL/pgSQL enabled, TLS 1.3 and password login. Choose Neon's direct hostname
 without `-pooler` for long-lived sessions. The server keeps one connection per worker and one for its health check.
-Each password thread opens one more while it reads. That is up to 11 with the defaults and twice as many during
-an update. Timers query even an idle world. Transaction pooling is unsupported, even with `KEPT_STATEMENTS=0`.
+Each password thread opens one more while it reads. That is up to 11 with the defaults.
+Allow four more for checkout and four for push, up to **19 per process** or 38 during an overlapping update.
+Reserve separate capacity for backups and administration. Timers query even an idle world.
+Transaction pooling is unsupported, even with `KEPT_STATEMENTS=0`.
 That setting disables statement caching. Each connection sets timeouts and the UTC time zone once per session.
 
 ### Certificate of the database
@@ -166,7 +173,11 @@ We tried no larger crowds. The labels 512 MB and 2 GB below stand for limits of 
 | One processor, 2 GB | 2,400 | 22 MiB | 1.9 times the server's |
 
 The memory leaves out what the system needs and the files that it keeps. A rented processor can be slower than ours, so plan
-with half of these numbers and watch the load.
+with half of these numbers and watch the load. These runs give no memory figure for the optional services.
+Their chapters give queue and buffer sizes. They exclude thread stacks, TLS, variable-length fields and database results.
+To size an installation, measure the peak with the services off and again with them enabled under the same load.
+Include a boss announcement with many subscribed players. Use `docker stats realm` for the container and
+`ps -C discordbot -o rss=` for the separate bot (KiB on Linux). Leave room above both peaks.
 
 ## Set the server environment
 
@@ -190,9 +201,21 @@ with half of these numbers and watch the load.
 | `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | 15 / 30 | 10 minutes / 7 days |
 | `RESEND_API_KEY` | unset, no mail | Set the sending key as a runtime secret to enable Resend |
 | `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain |
-| `APP_URL` | required for mail and `./online link` | `https://play.example.org`, the website's origin without a slash at the end |
+| `APP_URL` | required for mail and `./online link`, checkout defaults to `http://localhost:3002` | `https://play.example.org`, the website's origin without a slash at the end |
 | `RESEND_URL` | `https://api.resend.com/emails` | Keep this endpoint. It receives the key |
-| `SSL_CERT_FILE` | `/etc/ssl/certs/ca-certificates.crt` | `/run/mail-ca.pem` for mail only |
+| `SSL_CERT_FILE` | `/etc/ssl/certs/ca-certificates.crt` | Trusted PEM roots for mail, Stripe, browser push and triage. PostgreSQL uses `sslrootcert` separately |
+| `STRIPE_SECRET_KEY` | unset, no checkout or confirmation | Secret API key for the selected Stripe environment |
+| `STRIPE_WEBHOOK_SECRET` | unset, no signed deliveries | Signing secret of this API's Stripe destination |
+| `STRIPE_URL` | `https://api.stripe.com` | Keep the default. This HTTPS base receives the secret key |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | unset, no browser delivery | Matching P-256 pair from the procedure below |
+| `VAPID_SUBJECT` | unset | `mailto:admin@example.org` or your HTTPS contact URL |
+| `DISCORD_INTERNAL_API_KEY` | unset, bot routes hidden | Generate with `openssl rand -hex 32` and share only with your bot |
+| `DISCORD_LINK_CODE_SECRET` | internal API key | Generate separately with the same command and keep on the API alone |
+| `POCKETREALM_WEB_BASE_URL` | `PUBLIC_WEB_URL` | `https://play.example.org` for wiki links |
+| `PUBLIC_WEB_URL` | `http://localhost:3002` | Fallback website for the API |
+| `DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL` | unset, no webhook | Private HTTPS webhook URL for a staff channel |
+| `ONLINE_TRIAL` | 0 | Leave off. The disposable database trials use 1 |
+| `REFERENCE_DEGRADED` / `REFERENCE_DRAINING` | unset | Replay only. A value of 1 simulates the corresponding health condition |
 
 Write the settings into a file that only you can read, such as `/etc/realm.env`, one `NAME=value` per line and without quotes.
 
@@ -202,7 +225,10 @@ also those of Prisma. `require`, `verify-ca` and `verify-full` all check the cer
 SCRAM channel binding.
 
 A wrong setting stops the start with exit 2, and the message says what the setting needs. Startup finds a name with one
-wrong letter too, but not every misspelled name. Without a mail key it doesn't check the other mail settings.
+wrong letter too, but not every misspelled name. A blank optional payment, push or Discord value counts as absent.
+Use HTTPS for all public addresses. Only website addresses can also use HTTP on localhost or 127.0.0.1.
+An invalid service URL can stop startup even when the corresponding key is absent.
+The first outgoing HTTPS service loads the trust bundle once. Restart after changing settings or certificates.
 If the first connection to the database fails, the message has the reason, such as a wrong password or a certificate
 that does not fit. The log of PostgreSQL can say more.
 
@@ -213,8 +239,7 @@ that is `LimitNOFILE=8192` in a systemd unit, `ulimit -n 8192` in a shell whose 
 `--ulimit nofile=8192:8192` for Docker where its default is lower. With fewer `CONNECTIONS` lower `PER_ADDRESS` too, or
 one address can take most of them.
 
-Keep secrets out of builds. Leave test switches off. `ONLINE_TRIAL` defaults to `0`. Only the replay program reads
-`REFERENCE_DEGRADED` and `REFERENCE_DRAINING` (unset by default, `1` simulates each condition).
+Keep secrets out of builds. Leave test switches off.
 
 ### Weaknesses kept from the original
 
@@ -294,6 +319,18 @@ This includes `RESULT_UNKNOWN` when a change may have been saved without an answ
 A line such as `TIME REQUEST-ID GET /api/v1/turns 499 CLIENT_LEFT - -` means the peer closed its sending side
 before the server had a reply. This is an error in the log only. The action can still be saved.
 The server omits player names, messages and addresses.
+
+For optional services look for these lines as well.
+
+| Line | What to check |
+| --- | --- |
+| `Push KIND STATUS` (error) | Failed device request. Zero also covers a failed database read, key error or unusable response. A logged 404 or 410 means the subscription cleanup failed. |
+| `Push dropped COUNT` (warning on shutdown) | Jobs refused or discarded from the queue. One job can cover many players. |
+| `warning support triage delivery failed` (standard error) | Check the webhook, certificates and staff channel. The ticket remains saved. This warning bypasses the log level. |
+| `background discord-scan` or `background discord-turns` (error) | Check the database and the next five-minute scan. |
+| `STRIPE_NOT_CONFIGURED` or `STRIPE_WEBHOOK_NOT_CONFIGURED` in a 503 | Check which runtime secret is absent. A failed signature or provider call can appear as `INTERNAL_ERROR`. |
+
+The [bot](#discord-bot) writes its own diagnostics. Keep tokens, webhook URLs, request bodies and link codes out of proxy logs.
 Read the log with `docker logs realm`. If the website says `Network error` although `/health/ready` answers 200, look for
 `door origin` there: the origin of the website is missing in `CORS_ORIGINS`. Without such lines check the API address
 that was built into the website and whether the browser can reach it. The website says `Too many requests` for every
@@ -308,6 +345,189 @@ Mail delivery is best effort. `Mail: 403` in the log means that the service refu
 that it gave no usable answer. SIGTERM discards queued mail, and `Mail dropped:` at the end counts it. A service that is
 silent can stretch the stop to the full 20 seconds. The first eligible reset request starts a one-hour window
 for that email address. The server queues at most three reset letters for it in that window.
+
+## Payments
+
+The website sells 30 days of Champion access. Run a checkout in a separate test world first.
+Use [Stripe's keys guide](https://docs.stripe.com/keys) and
+[webhook instructions](https://docs.stripe.com/webhooks) for the same environment throughout.
+
+1. Set `APP_URL=https://play.example.org` to your real website origin. Checkout returns to its Settings page.
+   Copy the secret API key into `STRIPE_SECRET_KEY` in the API environment. Keep `STRIPE_URL` at its default.
+   Startup rejects a key containing spaces or line breaks, a base URL with a query, an invalid return URL or
+   unreadable HTTPS roots. Successful startup does not check the key with Stripe.
+2. Register `https://api.example.org/api/v1/premium/webhook/stripe` for `checkout.session.completed` and
+   `checkout.session.async_payment_succeeded`. Put that destination's signing secret in `STRIPE_WEBHOOK_SECRET`.
+   Pass POST requests, `Content-Type: application/json`, `Stripe-Signature` and the exact body through the proxy.
+   Changing whitespace breaks verification. Keep the clock synchronized. The server rejects signatures older
+   than five minutes. This route has its own limit of 60 calls per minute per client address and a 100 KiB body limit.
+3. Restart the API. In the test world sign in, open Settings, complete a
+   [test payment](https://docs.stripe.com/testing) and follow the return link. Check for a successful delivery
+   at the destination and **one** new entry in `GET /api/v1/premium/purchases` for that character.
+   Check that the account expiry moved forward 30 days from the later of now and the old expiry.
+   A 200 alone can mean an event was ignored. Repeating the same paid session should leave the expiry unchanged.
+   For production use the live account's key and its own destination secret together.
+
+With neither secret, players can read past purchases. Checkout and confirmation return 503 for otherwise
+valid requests. The webhook and administrator purchase history are hidden. Either secret exposes those
+two routes. The API key alone enables checkout and confirmation. The webhook needs both secrets and
+returns 400 for a missing signature before checking configuration.
+
+The pool admits 32 jobs including running ones, two per player with one running. Four workers can each open
+one temporary database connection for email, close it and then make an HTTPS call. Each response has a
+64 KiB wire budget. All attempts share nine seconds. A restart loses queued work and the in-memory retry key.
+If a reply is lost, check the provider session and saved purchase before starting a new checkout.
+Confirm the same session or redeliver its signed event. A new checkout is a separate purchase.
+
+## Browser push
+
+Keep the same signing pair when moving a world. For a new world generate it once on a trusted machine.
+For example, in a private, empty directory with Node available, write an environment file without displaying the keys.
+
+```sh
+umask 077
+node --input-type=module > vapid.env <<'JS'
+import {generateKeyPairSync} from 'node:crypto';
+const {privateKey} = generateKeyPairSync('ec', {namedCurve: 'prime256v1'});
+const {x, y, d} = privateKey.export({format: 'jwk'});
+const point = Buffer.concat([Buffer.from([4]), Buffer.from(x, 'base64url'), Buffer.from(y, 'base64url')]);
+console.log('VAPID_PUBLIC_KEY=' + point.toString('base64url'));
+console.log('VAPID_PRIVATE_KEY=' + d);
+JS
+```
+
+1. Copy the two lines privately to the API environment. Keep an encrypted backup and remove the temporary copy.
+   Set `VAPID_SUBJECT` to a monitored `mailto:` address or an HTTPS contact URL. Restart the API.
+   It refuses a partial set, a bad contact, a malformed or mismatched pair or unusable trust roots.
+   The public point has 65 bytes and the private value 32, both in unpadded base64url.
+2. Allow outbound HTTPS to public push endpoints. The production sender rejects a destination if even one
+   resolved address fails its public address checks. It follows no redirects.
+3. On the HTTPS website sign in, enable notifications, allow the browser prompt and enable scout notices.
+   In the browser's Network panel check `GET /api/v1/notifications/status`. Expect your public key in
+   `vapidPublicKey` and `subscribed: true`. This counts any device for the character. Have a second test player
+   scout that character and check the receiving browser. A full turn bank sends no browser message.
+
+Leaving all three values unset disables sending. The key in status is null and subscription changes still persist.
+After a key change, disable and re-enable notifications on each device. Four workers share 4,096 waiting
+places for recipient lists and individual sends. Each can use one database connection or one HTTPS request
+at a time. Allow for the full subscription query result on broadcasts, a 4 KiB encrypted record per active
+send and up to 64 KiB per HTTPS reply. A send has ten seconds and no retry. A 404 or 410 removes that
+subscription by ID. Other failures keep it. A restart or a full queue loses pending messages.
+
+## Discord interface
+
+The API stores the links and game data. The next chapter sets up the separate process that talks to Discord.
+
+1. Generate `DISCORD_INTERNAL_API_KEY` and, independently, `DISCORD_LINK_CODE_SECRET`. Use a different
+   `openssl rand -hex 32` result for each. The API rejects either secret under 32 characters after trimming.
+   If you omit the second, changing the first also invalidates outstanding codes. Existing links survive.
+   Set `POCKETREALM_WEB_BASE_URL` to the public website origin. The API checks both this URL and its fallback.
+2. Forward `x-pocketrealm-bot-key` through the HTTPS proxy on the bot routes. Treat it as a credential
+   with access to player data, support actions and experience awards. Never send it to the website.
+   The bot routes share the normal API address limit. After restart, a GET without a key to
+   `/api/v1/discord/notifications/pending` should give 401 `BOT_UNAUTHORIZED`. A 404 suggests a disabled
+   interface or an incorrect path. Use the bot below to check successful calls.
+3. Optionally create a [Discord webhook](https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks)
+   for a staff-only channel. Store the full URL as `DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL` and restart.
+   A non-HTTPS webhook stops startup. This setting works independently of the bot key.
+   Create a test ticket and match its public number to the card. Even private tickets include a redacted title,
+   realm and screen. The description stays out of the webhook. The bot can post a separate actionable card.
+   Choose different channels or leave the webhook unset if you need only the bot's card.
+
+Without the internal key the 29 bot routes, unlinking, new notices and the five-minute maintenance scan
+are off. Players can still read link status. With neither secret a claim returns `DISCORD_LINK_CODE_INVALID`.
+With a separate link secret an existing code can still work until its 15 minutes expire.
+
+The API uses its usual database workers. It keeps up to 256 private ranking answers in memory.
+`RANKING_SECONDS=0` disables that cache. The maintenance scan loads the enabled full-bank preference IDs,
+checks each separately and removes notices delivered over 30 days ago. The optional webhook adds one worker,
+256 waiting cards and one HTTPS call at a time with a five-second deadline and 64 KiB response limit.
+A restart loses cached rankings and unsent cards. Links, code digests, duels, XP, tickets, preferences
+and pending notices remain in PostgreSQL. A notice leaves the polling list after delivery or five failures.
+
+## Discord bot
+
+Run one `discordbot` for one guild (Discord server). Use a separate unprivileged account and environment file.
+The API image above contains only `online`. On the same Linux build machine after the third-party check, run
+
+```sh
+bazel build //realm/online/bot:discordbot &&
+  install -m 0555 bazel-bin/realm/online/bot/discordbot ./discordbot
+```
+
+1. Create an application and bot in the [Discord Developer Portal](https://discord.com/developers/applications).
+   Follow [Discord's installation guide](https://discord.com/developers/docs/quick-start/getting-started).
+   Use the application ID and the bot token. Enable **Server Members** and **Message Content** under
+   [gateway intents](https://discord.com/developers/docs/events/gateway#gateway-intents).
+   Install in your guild with `bot` and `applications.commands`.
+2. Create a health channel, announcement channel, duel channel, private staff triage channel and support category.
+   Create player and verified roles. Give the bot permission to view the channels, read history, send messages,
+   embed links, create and manage private threads, send in threads and manage roles.
+   Put the bot role above every role it assigns. Review [Discord permissions](https://discord.com/developers/docs/topics/permissions).
+   Enable Developer Mode and [copy the IDs](https://support.discord.com/hc/en-us/articles/206346498) of the guild,
+   channels, category and roles. Use decimal IDs of 17 to 20 digits, without mentions or channel names.
+3. Put these values in the bot's environment. All rows above the optional settings are required.
+   Do not copy the database, payment, link signing or VAPID secrets to the bot.
+
+| Bot setting | Source or value |
+| --- | --- |
+| `DISCORD_BOT_TOKEN` / `DISCORD_CLIENT_ID` | Bot token and application ID from the portal |
+| `DISCORD_GUILD_ID` | Your Discord server ID |
+| `DISCORD_INTERNAL_API_KEY` | Exactly the API's shared key |
+| `POCKETREALM_API_BASE_URL` | `https://api.example.org` without a query or `/api/v1`. The bot adds the path |
+| `POCKETREALM_WEB_BASE_URL` | `https://play.example.org` for links |
+| `REDIS_URL` | `redis://localhost:6379` satisfies the compatibility check. No Redis connection is opened |
+| `DISCORD_BOT_HEALTH_CHANNEL_ID` | Health channel |
+| `DISCORD_ANNOUNCEMENT_CHANNEL_ID` / `DISCORD_DUELS_CHANNEL_ID` | Announcement and duel channels |
+| `DISCORD_SUPPORT_TRIAGE_CHANNEL_ID` / `DISCORD_SUPPORT_CATEGORY_ID` | Staff channel and support category |
+| `DISCORD_PLAYER_ROLE_ID` / `DISCORD_VERIFIED_ROLE_ID` | Roles to grant linked members |
+| **Optional settings** | **Leave unset for the default** |
+| `DISCORD_WELCOME_CHANNEL_ID` | No greeting unless a channel ID is given |
+| `DISCORD_SUPPORT_STAFF_ROLE_IDS` | Comma-separated staff role IDs. Without them support buttons are disabled |
+| `DISCORD_XP_IGNORED_CHANNEL_IDS` / `DISCORD_XP_ELIGIBLE_CHANNEL_IDS` | Comma-separated channel IDs for exclusions and eligibility, both empty by default |
+| `DISCORD_LEVEL_ROLE_MAP` | Comma-separated level and role pairs such as `2:123456789012345678`. Use positive whole levels |
+| `DISCORD_EMOJI_MAP` | Comma-separated overrides such as `welcome=<:wave:123456789012345678>`. Otherwise use built-in emoji |
+| `SSL_CERT_FILE` | Public PEM roots, default `/etc/ssl/certs/ca-certificates.crt` |
+| `LOG_LEVEL` | Only `silent` suppresses the bot's error messages |
+
+Allow outbound HTTPS to Discord and your game API, and a secure WebSocket to the Discord gateway.
+Write one unquoted `NAME=value` per line in `/etc/realm-bot.env`, readable only by the bot account.
+On Linux, in the directory containing the binary, use the following shell function as that account.
+The first command after the function **replaces the application's command list for the guild** and exits.
+Run it once and check that it succeeds before starting normal service.
+
+```sh
+run_realm_bot() (
+  while IFS= read -r setting || [ -n "$setting" ]; do
+    [ -z "$setting" ] || export "$setting" || exit 1
+  done < /etc/realm-bot.env || exit 1
+  exec ./discordbot "$@"
+)
+run_realm_bot register && run_realm_bot
+```
+
+For subsequent starts use only `run_realm_bot`, or configure a service with
+`EnvironmentFile=/etc/realm-bot.env` and the absolute path to `discordbot` without arguments.
+Check the health card after the first guild snapshot. Run `/link`, enter the private code in PocketRealm
+Settings within 15 minutes and try `/profile` and `/turns`. Check both roles after the next minute.
+Use `/notify` to opt in. Check the staff channel with a test report. The bot polls tickets and notices
+every 30 seconds and links every minute, starting immediately when ready.
+
+The bot exits with status 1 and a JSON `msg` on startup or fatal gateway errors.
+`Invalid or missing bot settings.` covers missing values, short keys, bad IDs, lists, maps and URLs.
+Check `SSL_CERT_FILE` on a trust error and the HTTPS origin on an API configuration error.
+`Cannot register Discord commands.` calls for checking the token, application, guild and installation.
+For `Cannot reach Discord.` or an unexpected gateway address, check name resolution and outbound access.
+For a refused identity, shard, gateway version or intents, correct the reported problem before restarting.
+An ordinary disconnect can reconnect. If commands appear but game calls fail, compare the two internal keys
+and check the proxy. A successful registration does not test the game key.
+
+No database connections are added. Budget one gateway socket and HTTPS calls from eight workers.
+Two queues each hold 256 waiting tasks. The gateway accepts messages up to 8 MiB, HTTPS replies up to 1 MiB.
+Allow for decoded objects, up to 8,192 entries per cache kind and 65,536 temporary claims.
+Stop with SIGTERM or SIGINT. The bot exits immediately, losing queued work, caches, the 90-second XP
+cooldown and delivery claims. A send can succeed before its receipt is stored, so check for duplicate
+cards and notices after restarting. Keep the bot stopped on a restored test copy.
 
 ## Update, move or return
 
@@ -325,8 +545,8 @@ docker rm realm
 
 A host such as Render starts the new process before it stops the old one. The rows stay
 right, because every action locks what it changes. For those seconds presence, live messages and the
-limits per address are split between the two. That is no danger. To avoid it, stop the old process
-and wait for its exit before starting the new one.
+limits per address are split between the two. Prefer stopping the old process before starting the new one.
+Never overlap two bots. Stop the bot first and restart it only after the updated API is ready.
 
 When you change between this server and the original, **never** let the two overlap. Finish fights and collect
 pending loot first. Redis sessions and private tables do not transfer between implementations.
@@ -352,6 +572,26 @@ An expedition with a missing room or an unknown theme ends as failed when the ne
 The original plays on with an unknown theme until the group loses.
 Ask a leader or officer of the guild to abandon affected expeditions still recruiting or in progress.
 Correct the reported rows and rerun the check.
+
+### Take over a world with outside services
+
+1. Apply the original migrations through the pinned version and repeat the grants above. Include all 87 game
+   tables, including the nine Discord tables and `push_subscriptions`. Keep account expiry, achievements,
+   `premium_purchases` with provider identifiers, ticket history and Discord message and thread IDs together.
+   A passing `online check` cannot confirm external settings or reconcile a provider account.
+2. On a test copy block outgoing traffic, leave the optional keys and webhook unset and keep both bots off.
+   A restored subscription or pending notice can still point to a real player. Use separate test accounts
+   and a private guild for delivery tests.
+3. Before the switch pause checkout, finish or reconcile outstanding sessions and record any undelivered events.
+   Stop the old bot and API. Back up the final database and the runtime secrets separately.
+   Keep the same Stripe account and point the destination at the new API. Check its signing secret.
+   Preserve the VAPID pair, link secret, guild, role and channel IDs. Keep the bot and API internal keys equal.
+   Restarting drops in-memory rate limits, cooldowns and claims. Old codes work only while unexpired
+   and with the same link secret.
+4. Start the new API alone, check login, purchase history, push status and an existing link.
+   Compare any missed payments with saved sessions before redelivery. Inspect pending notices and unposted
+   tickets before starting the bot. A restored copy can send them again. Verify one role sync and one
+   test notice before reopening traffic. On a return, switch the webhook back too.
 
 ### Back up and restore
 
@@ -409,4 +649,4 @@ Its database address needs Prisma's options from above, the role `realm_game` is
 `RESEND_API_KEY`. Leave `rattle` alone. Restoring an older backup loses later writes.
 
 Test the return on `realm_copy` with a separate empty Redis. Keep player traffic out of the test.
-Block outgoing mail and push notifications so the copy cannot contact real players.
+Block outgoing mail, payments, push and Discord traffic so the copy cannot contact real players or providers.

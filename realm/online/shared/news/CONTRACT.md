@@ -24,7 +24,8 @@ pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool>
 - With a configured bot key, `notify_player` writes a Discord event for an opted-in active link of the player's
   account. The character need not be active. A boss appearance goes to all enabled, linked guild and user pairs.
   A permanent refusal of a notice rolls back only that step. A rollback of the action removes every new event.
-  No key means no query and no event. These writes never contact Discord.
+  No key means no query and no event. These writes never contact Discord. The bot polls the
+  [pending list](../../parts/discord/CONTRACT.md#notices). Browser push has separate preferences and delivery.
 
 ## One line in 60 seconds
 
@@ -58,4 +59,5 @@ a new reaction for this player, NPC and activity. A rollback makes it available 
 
 The unit tests cover rooms, texts and the length. `trial/awards.py` checks a silent second at exactly 60,000 ms and the
 next line one millisecond later. `trial/settle.py` checks a second member within the minute, and an announcement for a
-member who is waiting for the guild.
+member who is waiting for the guild. [discord_desk.py](../../trial/discord_desk.py) checks the notice
+recipients and the game action after a refused notice insert.

@@ -6,9 +6,11 @@ The latter changes the bank and inserts the audit row together. Both use the sam
 1. Add a library and tests in `parts/NAME`. Give it a `route` function with the signature in `hero`.
    Register its library in `app/BUILD.bazel` and both `handles(&Route) -> bool` and `route` in
    `app/src/entry.rt`. Use the same selector in dispatch and in the test.
-   Match the method and route pattern. The app test counts owners for all 246 table entries.
+   Match the method and route pattern. The app test counts owners for all 278 table entries.
+   Update the [route bindings](../checks/api_routes.txt) and the [route guide](../api/ROUTES.md) together.
    A unique owner can still have unfinished handlers. Check the responses in replay.
-2. Entry has already found the pattern, checked the token and guards in order, and called `api::routes::check`.
+2. For a normal request the app finds the pattern, checks the session or bot key and calls `api::routes::check`.
+   The Stripe webhook takes a separate path before JSON parsing so its signature covers the original bytes.
    Match the route with its checked `api::Input`. Copy only the needed fields, claims, request ID and seed
    into the action. Use `onlineparts::refused` with the request ID
    or `onlineparts::json` with a complete JSON value. Never put a secret in an answer or log.
@@ -36,6 +38,37 @@ The latter changes the bank and inserts the audit row together. Both use the sam
 separately. A password request goes to the preparation queue first and returns to the same board
 as every other write. Socket actions also use the board. Send a committed event to a room, an
 individual socket or a session revocation target through `Done.live`.
+
+## Where the outside services live
+
+| Package | Responsibility |
+| --- | --- |
+| [rows/outside](rows/outside) | Row types for push subscriptions and nine Discord tables. The other 77 tables use [rows](rows). |
+| [https](https/CONTRACT.md) | Shared trust roots, HTTPS deadlines, destination checks and bounded queues for the API process |
+| [app payments](app/src/payments.rt) and [shared/champion](shared/champion/CONTRACT.md) | Checkout, confirmation and the grant shared with webhooks and administrator actions |
+| [push](push/CONTRACT.md) | Select opted-in devices, encrypt each browser message, send it and remove expired subscriptions |
+| [parts/discord](parts/discord/CONTRACT.md) | Player links, bot requests, community XP, support tickets and notification receipts |
+| [Discord member](parts/discord/member/CONTRACT.md) and [shared/arena](shared/arena/CONTRACT.md) | Linked characters, search, rankings and friendly duels with a shared combat log |
+| [shared/news](shared/news/CONTRACT.md) | Chat and persistent Discord notices written in the game transaction |
+| [triage](triage/CONTRACT.md) | Optional support webhook for website and bot tickets |
+| [Discord bot](HOSTING.md#discord-bot) | Separate process. It uses the HTTP interface and never opens the game database. |
+
+### Add an outside call
+
+Read and validate settings at startup. Decide what the server does with the service disabled.
+Keep decisions and message formatting in a pure package. Use `onlinehttps::Trust` and `Host` for the transport.
+Use `Reach::Public` for destinations supplied by players. Bound the waiting queue, worker count and the time
+from name lookup to response. Log a fixed description and status only.
+
+For a notification, prepare owned data in the transaction and use `Tx::after_commit` to put it on an
+`onlinehttps::Queue`. Never perform network I/O in the callback or under a game lock. Callbacks run in order
+after a confirmed successful COMMIT, including confirmation by receipt. A rolled-back optional step loses
+its callbacks. A saved refusal can keep a game change but lose the success callbacks. For that case see
+[committed boss announcements](push/src/lib.rt), consumed before socket delivery. A full queue or a restart
+can lose work. For durable polling use a table as [Discord notices](parts/discord/src/notes.rt) do.
+
+If the answer depends on an outside read, use a separate preparation pool before submitting the write,
+as checkout does. Exercise refusal, overload, lost COMMIT replies and retries with the [local stand-in](trial/outside.py).
 
 ## Startup
 
@@ -67,9 +100,14 @@ per elapsed kind. A backward jump waits for a new slot. Restart scans immediatel
 | Event expiration and spawns | Expire on demand. Check spawns at most once a minute. Scheduled boss attempts use a 12-hour timer. `services/eventSchedulerService.ts:16,266-294,363-396`, **game** 758 | Every minute, `Slot::Spawns` calls `spawn_job`. Login, refresh, the events list and exploration also trigger checks. | Database cooldowns survive restart. Failure rolls back the markers. No burst of missed draws. |
 | Roulette | On access, 60 seconds, `services/casinoService.ts:81,263,294`, **game** 1540 | Each second, `Slot::Roulette` calls `due_roulette`. Reads and bets can also call `settle_round`. | An unpaid round stays due. Recheck the locked wheel and bettors before payout. |
 | Champion expiry | Startup and hourly, `index.ts:84-87`, `services/premiumReconciliation.ts:7-18` | `Slot::Spawns` calls the rounds service's `events::background` every minute, with an hourly deadline | Retry next minute after rollback. A restart checks expired accounts even if a prior deadline remains. |
+| Discord retention | Startup and every five minutes, `index.ts:89-92` | With a bot key, `Slot::Discord` calls `sweep::scan` to delete notices delivered over 30 days ago and list enabled full-bank preferences | A failed scan rolls back. Pending notices stay available. |
+| Discord full turn banks | Same scan, `services/discordTurnsCappedSweep.ts` | `sweep::pieces` checks each preference in a separate transaction. A full bank fires once until observed below cap or re-enabled. | A refusal or a busy board leaves work for the next scan. |
 | Receipts | Server recovery protocol, no original job | Hourly `Slot::Cleanup` calls `Cleanup::Receipts` | Keep at least one hour. Retry full or failed batches next second. |
 | Fight sessions and pending loot | Redis expiry, 84 hours, two hours and 600 seconds, `services/encounterSiteManualCombat.ts:99,151`, `services/expeditionCombatCache.ts:27,40`, `services/pendingLootService.ts:51`, **game** 362 | Hourly `Slot::Cleanup` calls `Cleanup::Sessions` | Reads check expiry immediately. Locked rows wait for a later sweep. Full or failed batches retry next second. |
 | Cooldowns and attempts | Redis expiry, chat and training 60 seconds, login 15 minutes, reset one hour, `services/chatActivityService.ts:156-162`, `services/trainingService.ts:122`, **game** 1551, 1705, 1771, 1794 | Same hourly session sweep | Deadlines still apply while cleanup waits. Renewals and live keys survive. |
+
+The separate bot polls links every minute and tickets and notices every 30 seconds after the guild is ready.
+It starts with all three jobs and skips ticks of a job already queued or running.
 
 Run [jobs.py](trial/jobs.py) with `./online` for the production callbacks, including weekly recovery
 with one worker, latency retention without traffic and a failed expedition. Due bosses and
