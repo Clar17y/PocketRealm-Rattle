@@ -250,14 +250,18 @@ def payout(program):
     print("ok a payout empties the pages", flush=True)
 
 
+def seed():
+    level(TOP, 90)
+    # Everybody has a silver crown. One has gold.
+    sql(f"""INSERT INTO player_crowns(id,player_id,category,realm_id,rank,week_start)
+            SELECT id,id,'total_kills','permanent',CASE WHEN id='{TOP}' THEN 1 ELSE 2 END,'2026-06-01' FROM players""")
+
+
 if __name__ == "__main__":
     program = sys.argv[1]
     if len(sys.argv) > 2:
         cost(program, int(sys.argv[2]))
         raise SystemExit
-    level(TOP, 90)
-    # Everybody has a silver crown. One has gold.
-    sql(f"""INSERT INTO player_crowns(id,player_id,category,realm_id,rank,week_start)
-            SELECT id,id,'total_kills','permanent',CASE WHEN id='{TOP}' THEN 1 ELSE 2 END,'2026-06-01' FROM players""")
+    seed()
     for part in (no_statement, private, age, fallback, shared, seasons, payout):
         part(program)

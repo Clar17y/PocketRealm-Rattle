@@ -162,7 +162,7 @@ def saved_balance(s):
         saved = {"some_cheap_node": 4, **extra}
         sql(f"""UPDATE skill_point_allocations SET allocations='{json.dumps(saved)}' WHERE player_id='{who}'""")
         status, body, _ = s.ask("POST", "/api/v1/skillpoints/allocate", who, {"nodeId": "melee_power_strike"})
-        assert status == 400 and (body["error"]["code"], body["error"]["message"]) == (code, message), body
+        assert status == 400 and (body["error"]["code"], body["error"]["message"]) == (code, message), (code, status, body)
         assert read(s, who, "skillpoints")["allocations"] == saved
     print("ok unknown talent counts toward the balance, duplicate still comes first")
 

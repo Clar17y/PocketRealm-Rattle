@@ -385,7 +385,7 @@ class Records(unittest.TestCase):
             self.assertIn(f"app/src/{root}.rt", plan["harmless"])
         log = ["harmless " + package for package in plan["harmless"]]
         log += ["refused " + " ".join(name.rsplit("/", 1)) for name in plan["proof"]]
-        log += [f"{fault} detected by {case}" for script in ("check.py", "rounds.py") for fault, case in plan[script].items()]
+        log += [f"{fault} detected by {case}" for script in controls.trial_faults().CASES for fault, case in plan[script].items()]
         log += ["letter detected by deferred refusal"]
         log += ["settlement clean", "settlement twice detected", "settlement reverse detected"]
         log += storm_log()
@@ -399,6 +399,19 @@ class Records(unittest.TestCase):
     def test_a_fault_needs_its_own_failure(self):
         faults = controls.trial_faults()
         failures = {
+            "release": "AssertionError('wrong release')",
+            "disband": "AssertionError(('disband count', []))",
+            "unarmed": "AssertionError(('ranged', 'damageByScalingStat', {}, {}))",
+            "tick": "AssertionError(('first tick skill', []))",
+            "reward": "AssertionError('ambush XP')",
+            "balance": "AssertionError(('INSUFFICIENT_POINTS', 500, {'code': 'INTERNAL_ERROR'}))",
+            "expired": "AssertionError(('character_level', 500, {'code': 'INTERNAL_ERROR'}, 0.01))",
+            "link": "AssertionError(500)",
+            "warning": "AssertionError('boss warning at error')",
+            "optional": "AssertionError('silent')",
+            "deadline": "AssertionError(('broken run', 200, {'status': 'in_progress'}))",
+            "status": "AssertionError(('saved status', 200, {'status': ''}))",
+            "signup": "AssertionError((500, {'code': 'INTERNAL_ERROR'}))",
             "unlocked": "AssertionError([200, 200])",
             "bank": "AssertionError({'previousTurns': 1000, 'spent': 5, 'currentTurns': 995})",
             "repeat": "AssertionError(('after', 994, 2))",

@@ -661,14 +661,15 @@ def guarded():
     print("Scrolls and the guild count where the original counts them:", len(strikes[0]), "equal strikes")
 
 
-def negative_xp():
+def negative_xp(program="./standstill"):
     """An invalid reward must not prevent the guided ambush or grant experience."""
     meadow()
     tutorial(A)
     sql(f"UPDATE mob_templates SET xp_reward=-10 WHERE id='{MOUSE}'")
-    with server("./standstill", WORKERS=2) as one:
+    with server(program, WORKERS=2) as one:
         event, = trip(one, 4, 100)["events"]
-    assert event["type"] == "ambush_victory" and event["details"]["xp"] == 0, event
+    assert event["type"] == "ambush_victory", event
+    assert event["details"]["xp"] == 0, "ambush XP"
     assert sql(f"""SELECT result->'rewards'->>'xp' FROM activity_logs
                    WHERE id='{event["details"]["combatLogId"]}' AND result->>'source'='exploration_ambush'""") == [["0"]]
     assert sql(f"SELECT sum(xp) FROM player_skills WHERE player_id='{A}'") == [["0"]]

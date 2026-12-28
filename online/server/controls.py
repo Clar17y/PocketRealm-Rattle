@@ -158,7 +158,8 @@ def mutations():
 
 def trial_edits():
     helper = trial_faults()
-    for name in ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt"):
+    for name in ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt",
+                 "parts/entry/src/starter.rt", *helper.REPAIRS):
         text = (ONLINE / name).read_text(encoding="utf8")
         changed = helper.change(name, text)
         if name == "works/src/act.rt":
@@ -249,9 +250,11 @@ def faulty(parent, output):
     for name, changed in trial_edits():
         (tree / name).write_text(changed, encoding="utf8")
     settle = "shared/settle/trials"
-    subprocess.run([*BAZEL, label(tree / "app", "online"), label(tree / settle, "settle_trial")], cwd=ROOT, check=True)
+    subprocess.run([*BAZEL, label(tree / "app", "online"), label(tree / "app", "standstill"),
+                    label(tree / settle, "settle_trial")], cwd=ROOT, check=True)
     built = ROOT / "bazel-bin" / tree.relative_to(ROOT)
     shutil.copy2(built / "app/online", output / "bin/faulty")
+    shutil.copy2(built / "app/standstill", output / "bin/standstill")
     dest = output / "settlement/bin"
     dest.mkdir(parents=True)
     shutil.copy2(built / settle / "settle_trial", dest)

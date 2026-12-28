@@ -366,7 +366,7 @@ def tick_sources(s):
     sql(f"""UPDATE rattle.room_fights SET state=jsonb_set(jsonb_set(state,'{{foes,0,hp}}','1'),
         '{{effects}}','{json.dumps([poison])}') WHERE player_id='{who}'""")
     last = play()
-    assert [t.get("sourceScalingStat") for t in first] == ["melee"], first
+    assert [t.get("sourceScalingStat") for t in first] == ["melee"], ("first tick skill", first)
     assert [t.get("sourceScalingStat") for t in second] == ["melee", "ranged"], second
     assert last[0]["hpAfter"] == 0 and last[0]["sourceScalingStat"] == "melee"
     assert last[1]["targetType"] == "player" and "sourceScalingStat" not in last[1]

@@ -533,7 +533,7 @@ def broken_run(program):
                           FROM guild_expeditions""") == [["in_progress", "t", "0"]]
         sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01'")
         status, body, _ = s.ask("GET", path, who)
-        assert status == 200 and body["expedition"]["status"] == "failed", (run, body)
+        assert status == 200 and body["expedition"]["status"] == "failed", ("broken run", status, body)
 
     runs = batch(False, 3)[:3]
     sql(f"""UPDATE guild_expeditions SET theme_id='missing' WHERE id='{runs[0][0]}';
@@ -1121,7 +1121,7 @@ def expedition_status(program):
             sql(f"UPDATE guild_expeditions SET status='{saved}'")
             status, body, _ = s.ask("GET", path, who)
             expected = "failed" if saved in ("", "unknown") else saved
-            assert status == 200 and body["expedition"]["status"] == expected, (status, body)
+            assert status == 200 and body["expedition"]["status"] == expected, ("saved status", status, body)
             assert sql("SELECT status,round_number FROM guild_expeditions") == [[saved, "0"]]
 
 
