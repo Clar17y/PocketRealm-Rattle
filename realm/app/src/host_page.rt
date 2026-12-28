@@ -21,6 +21,7 @@ const DAY: u64 = 86_400_000;
 
 pub struct View<'a> {
     pub group: &'a Circle,
+    pub seasons: &'a crate::season_store::Book,
     pub state: &'a State,
     pub players: &'a [Summary],
     pub online: Vec<bool>,
@@ -185,6 +186,7 @@ pub fn events(v: &View, path: &str) -> Outcome<String> {
     }
     if exist == 0 { return Err("NOT_FOUND"); }
     let mut out = v.open(&format!("Start an event ({})", area(zone)), "");
+    out.push_str("<p>This event will run in Preseason, the permanent realm.</p>");
     if free == 0 { out.push_str("<p>No event can start here now. The area is full, or the last event is less than half an hour old.</p>"); }
     else {
         let _ = write!(out, "<p>{} of {} can start now. An event in one zone lasts six hours, one that is everywhere four.</p>", free, exist);
@@ -248,6 +250,10 @@ impl View<'_> {
 
 pub fn overview(v: &View, jobs: &[(&str, u64, Option<u64>)], notice: &str) -> String {
     let mut out = v.open("Your group", notice);
+    if let Some((_, s)) = v.seasons.running() {
+        let _ = write!(out, "<p>Running season: {}.</p>", escape_html(&s.name));
+    }
+    out.push_str("<p>Boss and event controls and the casino payment schedule apply to Preseason, the permanent realm.</p>");
     match v.state.paused {
         None => {
             out.push_str("<p>The game is running.</p><details><summary>Pause the game</summary><p>Every page stays readable. Nobody can act, and shared fights, new bosses and events wait until you continue. Turns and health follow the clock as always.</p>");
@@ -353,6 +359,13 @@ pub fn member(v: &View, actor: u32, g: Option<&Game>, search: Option<(&str, &str
     let name = v.group.name(actor)?;
     let i = actor as usize - 1;
     let mut out = v.open(name, notice);
+    let current = v.seasons.playing(actor);
+    let (who, realm) = if current == 0 { (name, "Preseason") } else {
+        let s = v.seasons.season(current)?;
+        (s.seat(actor).ok_or("INVALID_STATE")?.name.as_str(), s.name.as_str())
+    };
+    let _ = write!(out, "<p>Playing now: {} in {}. Turns and items you give go to the first character, {} in Preseason.</p>",
+        escape_html(who), escape_html(realm), escape_html(name));
     let banned = v.state.seats[i].banned.as_ref();
     if let Some((at, why)) = banned {
         let _ = write!(out, r#"<p class="wear-alert">Banned since {}. {}</p>"#, timestamp(*at), escape_html(why));

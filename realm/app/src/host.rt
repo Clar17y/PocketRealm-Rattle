@@ -360,7 +360,7 @@ fn deed(action: &str, form: &mut Form) -> Outcome<Deed> {
 impl Realms {
     fn view(&self, time: u64, now: u64) -> Outcome<View<'_>> {
         Ok(View {
-            group:&self.home.group, state:&self.office.state, players:&self.home.standings, online:self.desk.sessions.online(now),
+            group:&self.home.group, seasons:&self.seasons.book, state:&self.office.state, players:&self.home.standings, online:self.desk.sessions.online(now),
             csrf:self.desk.sessions.host_token()?, now:time, land:self.home.calendar.land, boss:self.home.bosses.state.open(), copy:self.copies.last.as_ref(),
         })
     }
@@ -1007,6 +1007,24 @@ mod tests {
         let body = format!("list={}", encoded(r#"{"id":"SUP-1","reference":"0000000000000001","status":"closed"}"#));
         assert_eq!(p.triage(&camp.store, false, &mut Form::new(&body), at, 0).unwrap().0, 400);
         assert!(p.office.state == before);
+        camp.close();
+    }
+
+    #[test]
+    fn comfort_the_desk_distinguishes_play_from_gifts() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("desk-realms", &group, &members);
+        let mut p = opened(&camp, at);
+        assert!(p.look(&camp.store, "/member/Hazel", at, 0).unwrap().contains("Playing now: Hazel in Preseason"));
+        let book = &mut p.seasons.book;
+        book.create("Winter", at, at + 86_400_000, at).unwrap();
+        book.prepare(1, at).unwrap();
+        book.activate(1, at).unwrap();
+        book.join(1, "Moss", at).unwrap();
+        let page = p.look(&camp.store, "/member/Hazel", at, 0).unwrap();
+        assert!(page.contains("Playing now: Moss in Winter") && page.contains("first character, Hazel in Preseason"));
+        let desk = p.look(&camp.store, "", at, 0).unwrap();
+        assert!(desk.contains("Running season: Winter") && desk.contains("casino payment schedule apply to Preseason"));
         camp.close();
     }
 
