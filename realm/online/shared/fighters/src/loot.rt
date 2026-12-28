@@ -4,7 +4,7 @@
 use super::*;
 use onlinebag::{Granted, Pending};
 use onlineworks::Draw;
-use rows::{item_templates::ItemTemplate, items};
+use rows::item_templates::ItemTemplate;
 use std::collections::HashMap;
 
 fn rarity(draw: &mut Draw, level: i32, multiplier: f64) -> (&'static str, usize) {
@@ -76,16 +76,6 @@ fn bonus(draw: &mut Draw, item: &ItemTemplate, count: usize) -> Work<Option<Json
     Ok(Some(Json::Object(stats)))
 }
 
-fn insert(tx: &mut Tx<'_>, player: &str, item: &Pending) -> Work<String> {
-    let bonus_stats = item.bonus_stats.as_ref().map(onlineparts::encode);
-    let row = items::Item {
-        owner_id: player.to_string(), template_id: item.template_id.clone(), rarity: item.rarity.clone(),
-        current_durability: item.current_durability, max_durability: item.max_durability.map(|n| n as i32),
-        bonus_stats, quantity: item.quantity, ..Default::default()
-    };
-    Ok(row.create(tx, &[items::RARITY, items::QUANTITY])?.id)
-}
-
 fn drop_json(item: &Pending) -> Json {
     object! { "itemTemplateId": item.template_id.clone(), "quantity": f64::from(item.quantity), "rarity": item.rarity.clone() }
 }
@@ -155,7 +145,7 @@ pub fn loot(tx: &mut Tx<'_>, player: &str, mob: &str, level: i32, multiplier: f6
             if free == 0 { overflow.push(item); continue; }
             free = free.saturating_sub(1);
             if template.stackable {
-                let id = insert(tx, player, &item)?;
+                let id = onlinebag::keep(tx, player, &item)?;
                 existing.insert(template.id.clone(), id.clone());
                 granted.new_item_ids.push(id);
                 drops.push(drop_json(&item));
@@ -163,7 +153,7 @@ pub fn loot(tx: &mut Tx<'_>, player: &str, mob: &str, level: i32, multiplier: f6
         }
     }
     for item in singles {
-        granted.new_item_ids.push(insert(tx, player, &item)?);
+        granted.new_item_ids.push(onlinebag::keep(tx, player, &item)?);
         drops.push(drop_json(&item));
     }
     let pending_session = if overflow.is_empty() { None } else { Some(onlinebag::store_pending(tx, player, &overflow)?) };

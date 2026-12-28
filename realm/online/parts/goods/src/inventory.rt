@@ -381,19 +381,7 @@ impl Goods {
                 break;
             }
             let loot = pending.get(idx as usize).ok_or(Fault::BadRow)?;
-            let bonus_str = loot.bonus_stats.as_ref().map(encode);
-            let max_dur = loot.max_durability.map(|v| v as i32);
-            let created = Item {
-                owner_id: p.clone(),
-                template_id: loot.template_id.clone(),
-                rarity: loot.rarity.clone(),
-                quantity: loot.quantity,
-                bonus_stats: bonus_str,
-                current_durability: loot.current_durability,
-                max_durability: max_dur,
-                ..Default::default()
-            }.create(tx, &[rows::items::RARITY, rows::items::QUANTITY])?;
-            claimed_ids.push(created.id);
+            claimed_ids.push(bag::keep(tx, p, loot)?);
             slots_used = slots_used.saturating_add(1);
         }
         let added = bag::items(tx, &claimed_ids, None)?;
