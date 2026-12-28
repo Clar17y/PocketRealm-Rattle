@@ -421,6 +421,75 @@ def boss_fall(program, refuse=False):
     print("  lost lethal COMMIT, both owners paid once and bystander rewards hidden")
 
 
+EFFECT = dict(name="Burn", stat="damage", modifier=-0.5, roundsRemaining=2, damagePerRound=3, dotDamageType="magic")
+SUMMARY = dict(round=1, bossDamage=4, totalPlayerDamage=12, bossHpPercent=90, playersAlive=2, playersDead=0)
+REWARD = dict(loot=[dict(itemTemplateId="fang", quantity=2, itemName="Fang", rarity="common")],
+              xp=dict(skillType="magic", rawXp=31, xpAfterEfficiency=20, leveledUp=False, newLevel=1),
+              recipeUnlocked=dict(recipeId="glove", recipeName="Glove", soulbound=True))
+
+
+def boss_columns(program):
+    path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
+    sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2099-01-01'")
+    with tempfile.TemporaryFile("w+") as log, server(program, log=log) as s:
+        a, b, _, _ = login(s)
+
+        def save(effects, summaries, rewards):
+            sql(f"""UPDATE boss_encounters SET boss_effects='{json.dumps(effects)}',
+                    round_summaries='{json.dumps(summaries)}', rewards_by_player='{json.dumps(rewards)}'""")
+
+        def read(url):
+            status, body, _ = s.ask("GET", url, a)
+            assert status == 200, status
+            return body
+
+        def warnings():
+            log.seek(0)
+            lines = log.read()
+            assert "private-marker" not in lines
+            return [lines.count("warning invalid boss JSON " + key) for key in ("bossEffects", "roundSummaries", "rewardsByPlayer")]
+
+        def values(page):
+            return page["encounter"]["bossEffects"], page["encounter"]["roundSummaries"], page["myRewards"]
+
+        save([EFFECT, dict(EFFECT, dotDamageType="private-marker")], [SUMMARY, dict(SUMMARY, playersDead="0")],
+             {a: REWARD, b: dict(REWARD, recipeUnlocked=dict(recipeId="x", recipeName="x"))})
+        bad = values(read(path))
+        history = values(read("/api/v1/boss/history")["entries"][0])
+        active = read("/api/v1/boss/active")["encounters"][0]
+        assert "rewardsByPlayer" not in active
+        save(None, None, [])
+        empty = values(read(path))
+        seen = warnings()
+        # Check all three columns, including a bad sibling, and the warning for a non-object reward map.
+        assert (bad, history, active["bossEffects"], active["roundSummaries"], empty, seen) == (
+            ([], None, None), ([], None, None), [], None, ([], None, None), [3, 3, 4]), (bad, history, empty, seen)
+        save([dict(EFFECT, extra=1)], [dict(SUMMARY, extra=1)], {a: dict(REWARD, extra=1)})
+        assert values(read(path)) == ([EFFECT], [SUMMARY], REWARD)
+        save([], [], None)
+        assert values(read(path)) == ([], [], None) and warnings() == seen
+        for broken in ({"loot": "bad"}, {"loot": [{"quantity": 2}]}, {"loot": [{"itemTemplateId": "x"}]},
+                       dict(REWARD, xp={"newLevel": 2}), dict(REWARD, xp=None)):
+            save([], None, {a: broken})
+            assert read(path)["myRewards"] is None
+        assert warnings() == [3, 3, 9]
+
+
+def boss_carry(program):
+    path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
+    sql(f"""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2001-01-01',
+            boss_effects='{json.dumps([EFFECT])}',round_summaries='[{{"round":0}}]';
+            UPDATE boss_participants SET current_hp=500""")
+    with server(program) as s:
+        status, answer, _ = s.ask("GET", path, login(s)[0])
+        assert status == 200, status
+        encounter = answer["encounter"]
+        saved = sql("SELECT boss_effects,round_summaries FROM boss_encounters")[0]
+        effects, summaries = map(json.loads, saved)
+        assert (effects, [r["round"] for r in summaries]) == ([EFFECT], [1]), (effects, summaries)
+        assert encounter["bossEffects"] == effects and encounter["roundSummaries"] == summaries
+
+
 def final_room(program):
     path = before_step("conquest", "clear-room-5")["requests"][0]["url"]
     sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2099-01-01';")
@@ -1261,6 +1330,7 @@ TESTS = {
     "aside": aside,
     "refused_fall": lambda p: boss_fall(p, True), "refused_event": refused_event,
     "refused_renewal": refused_renewal,
+    "boss_columns": boss_columns, "boss_carry": boss_carry,
     "roster": roster,
     "takeover": takeover,
     "reset_locks": reset_locks,

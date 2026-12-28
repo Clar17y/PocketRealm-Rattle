@@ -51,6 +51,10 @@ entire change, including rewards, and the board delivers messages after commit.
   aliases for participant and player IDs and zero private counters. Encounter detail still shows
   participant usernames. The round page omits them.
   Detail and history return only the caller's rewards.
+  A malformed effect, summary or reward invalidates its whole column. The host gets one warning per bad
+  column read, without its values. Null columns need no warning. Missing effects become an empty list,
+  and missing summaries or rewards become null. A round preserves valid effects and appends to valid
+  summaries, starting a new list if necessary. Effects do not change damage.
   A wipe retains the weakened boss and applies defeat without moving players home. A kill closes the event.
   Contributors receive skill XP and any available trophies. The server rolls for drops and, if the boss
   has a family, a new recipe. It checks for achievements.
