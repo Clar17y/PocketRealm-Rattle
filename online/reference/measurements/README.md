@@ -192,9 +192,10 @@ is one of the lab. Then the command exits with 2, and all results that were fini
 
 ### The system under the servers
 
-Both servers run in containers from the same base image, Ubuntu with glibc. The [recipe](../Dockerfile.hosted) of the
-original's image names it by its digest, and the launcher takes it from there for the candidate. The original was
-hosted on Render, in its native environment for Node. That is
+Both servers run in containers from the same base image, Ubuntu with glibc. The [recipe](../Dockerfile.hosted) of
+the original's image names it by its digest, and the launcher takes it from there for the candidate. Before the first
+trial it checks that the original's image begins with the same layers. `--original-image` and `--server-image` choose
+other images, and the tables name them. The original was hosted on Render, in its native environment for Node. That is
 [Debian 12](https://render.com/docs/native-runtimes), also with glibc.
 
 The recordings of the original come from another image, Alpine with the C library musl. In a

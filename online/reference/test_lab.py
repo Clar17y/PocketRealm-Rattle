@@ -77,7 +77,7 @@ class LabTests(unittest.TestCase):
         self.sql.assert_any_call(b"check", timeout=60)
 
     def bench(self, *args, lines=b"original\nuse\nstop\ncandidate\nuse\nstop\n", filesystem="tmpfs", states=(),
-              unreadable=(), sources="", command=("bench", "--live", "10")):
+              unreadable=(), sources="", base=("a", "b"), command=("bench", "--live", "10")):
         """Run the launcher for a client that prints these lines, and list what happens in the meantime.
 
         `states` are those of the servers whenever the launcher looks, and afterwards they all run.
@@ -115,6 +115,8 @@ class LabTests(unittest.TestCase):
                     raise sandbox.CommandError(sources)
             if "{{.Id}}" in cmd:
                 return cmd[-1]
+            if "{{json .RootFS.Layers}}" in cmd:
+                return json.dumps(base if cmd[-1] == lab.COMPILER else ["a", "b", "c"])
             return "sha256:image" if "{{.Image}}" in cmd else next(states, RUNNING) if "inspect" in cmd else ""
 
         self.cli.side_effect, self.run.side_effect = containers, run
@@ -170,6 +172,13 @@ class LabTests(unittest.TestCase):
         """The launcher reads its name from the recipe of the original's image, so only the README repeats it."""
         self.assertRegex(lab.COMPILER, "^swift:6.2-noble@sha256:[0-9a-f]{64}$")
         self.assertEqual(re.findall("^docker pull (swift.*)$", (lab.HERE / "README.md").read_text(encoding="utf-8"), re.M), [lab.COMPILER])
+        # Somebody has changed the recipe, but the original's image is still the old one.
+        for base in (["a", "x"], ["a", "b", "c", "d"]):
+            with self.subTest(base=base):
+                self.assertEqual(self.bench(*self.native, base=base), 2)
+                self.assertIn(f"{lab.HOSTED} wasn't built on {lab.COMPILER}, repeat build", self.stderr.getvalue())
+                self.assertEqual(self.steps, [])
+        self.assertEqual(self.bench(*self.native, "--original-image", "local", base=["x"]), 0, self.stderr.getvalue())
 
     def test_the_digest_of_the_lab(self):
         online = Path(self.enterContext(tempfile.TemporaryDirectory()))

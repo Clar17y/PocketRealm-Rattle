@@ -90,6 +90,14 @@ def image_id(docker, image):
     return _run(*docker, "image", "inspect", "--format", "{{.Id}}", image)
 
 
+def check_base(docker):
+    """Both servers run on the same system only if the original's image was built on the one that the candidate gets."""
+    base, whole = (json.loads(_run(*docker, "image", "inspect", "--format", "{{json .RootFS.Layers}}", image))
+                   for image in (COMPILER, HOSTED))
+    if whole[:len(base)] != base:
+        raise ValueError(f"{HOSTED} wasn't built on {COMPILER}, repeat build")
+
+
 def checksums(files):
     """The text that `sha256sum -c` reads, for pairs of a name and its bytes."""
     return "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in files)
@@ -192,6 +200,8 @@ def limits(opt):
 
 def original(docker, opt):
     env = {**ORIGINAL_SETTINGS, "DATABASE_URL": DATABASE + POOL, **settings(opt.original_env)}
+    if not opt.original_image:
+        check_base(docker)
     name = opt.original_image or HOSTED
     image = image_id(docker, name)
     commit = {"commit": schema.PINNED_COMMIT} if has_original(docker, opt.game, image) else {}
