@@ -350,11 +350,12 @@ def spawned(s):
 
 
 def spiderling(s):
-    """The table keeps the enemies of the expeditions in one zone. Whoever knows the ID of one can fight it there."""
+    """The table keeps the enemies of the expeditions in one zone. Whoever knows the ID of one can fight it there, and may lose."""
     who, _ = site(546)
     key = ZONE[:-1] + "4"
     sql(f"""INSERT INTO mob_templates(id,name,zone_id,level,hp,accuracy,defence,magic_defence,evasion,damage_min,damage_max,xp_reward,
-               encounter_weight,is_expedition_mob) VALUES ('{key}','Spiderling','{ZONE}',10,100,14,8,4,4,6,10,0,0,true)""")
+               encounter_weight,is_expedition_mob) VALUES ('{key}','Spiderling','{ZONE}',10,100,14,8,4,4,6,10,0,0,true);
+            UPDATE players SET home_town_id='town' WHERE id='{who}';""")
     enemy = {"zoneId": ZONE, "mobTemplateId": key}
     status, body, _ = s.ask("POST", "/api/v1/combat/start", who, enemy)
     assert status == 200 and any("Spiderling" in entry["actorName"] for entry in body["combat"]["log"]), (status, body)
@@ -371,14 +372,18 @@ def spiderling(s):
 
 
 def gone(s):
-    """A session can outlive its player."""
+    """A session can outlive its player. Every answer is that of the original, also the failure of the journey."""
     who = "49b2bb4e-dead-4000-8000-000000000000"
     s.tokens[who] = token(who)
-    for path, body in (("combat/start", {"zoneId": ZONE}), ("exploration/start", {"zoneId": ZONE, "turns": 100}),
-                       ("gathering/mine", {"playerNodeId": ZONE, "turns": 30})):
+    missing = 404, "NOT_FOUND"
+    for path, body, wanted in (("combat/start", {"zoneId": ZONE}, missing), ("exploration/start", {"zoneId": ZONE, "turns": 100}, missing),
+                               ("gathering/mine", {"playerNodeId": ZONE, "turns": 30}, missing),
+                               ("training/fight", {"mobTemplateId": MOUSE}, (400, "NO_ZONE")),
+                               ("zones/travel", {"zoneId": ZONE}, (500, "INTERNAL_ERROR"))):
         status, answer, _ = s.ask("POST", "/api/v1/" + path, who, body)
-        assert (status, answer["error"]["code"], answer["error"]["message"]) == (404, "NOT_FOUND", "Player not found"), (path, answer)
-    print("a fight, an exploration and mining of a missing player are 404")
+        assert (status, answer["error"]["code"]) == wanted, (path, answer)
+        assert wanted != missing or answer["error"]["message"] == "Player not found", answer
+    print("a fight, an exploration, mining, practice and a journey of a missing player")
 
 
 def views(s):
