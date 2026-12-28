@@ -8,7 +8,7 @@ import unittest
 
 import controls
 from steps import REALM, REFERENCE, ROOT, trials
-from test_script import BASH
+from test_script import BASH, NEEDS_BASH
 
 sys.path.append(str(ROOT))
 from online.reference import timings
@@ -60,7 +60,7 @@ class Hosting(unittest.TestCase):
         self.assertIn("clicked about every five seconds", " ".join(section.split()))
         self.assertNotIn("provisional", guide)
 
-    @unittest.skipUnless(BASH and "windows" not in BASH.lower(), "needs Bash")
+    @NEEDS_BASH
     def test_only_the_copy_is_checked(self):
         """The commands after a restore start the check only with settings that name the copy."""
         guide = (REALM / "online/HOSTING.md").read_text(encoding="utf8")
@@ -74,7 +74,8 @@ class Hosting(unittest.TestCase):
                 (Path(folder) / "realm.env").write_text(f"PORT=4000\n{settings}\n", encoding="utf8", newline="\n")
                 done = subprocess.run([BASH, "-c", 'docker() { echo "$*"; }\n' + command.replace("/etc/realm.env", "realm.env")],
                                       cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-                self.assertEqual((done.returncode == 0, bool(done.stdout)), (starts, starts), done.stderr)
+                self.assertEqual((done.returncode == 0, done.stdout),
+                                 (starts, "run --rm --env-file realm_copy.env realm-online check\n" if starts else ""), done.stderr)
                 if starts:
                     copy = (Path(folder) / "realm_copy.env").read_text(encoding="utf8")
                     self.assertEqual(copy, "PORT=4000\n" + settings.replace(":5432/realm", ":5432/realm_copy") + "\n")

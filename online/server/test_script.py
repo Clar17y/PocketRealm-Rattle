@@ -23,7 +23,10 @@ def names(folder):
 
 
 # A program of this name in the Windows folder starts a virtual machine.
-@unittest.skipUnless(BASH and "windows" not in BASH.lower(), "needs Bash")
+NEEDS_BASH = unittest.skipUnless(BASH and "windows" not in BASH.lower(), "needs Bash")
+
+
+@NEEDS_BASH
 class Script(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
@@ -211,6 +214,18 @@ class Script(unittest.TestCase):
         (self.box / "calls").unlink()
         self.run_script(self.SOURCES + "broken=git\nstep_sources", code=1)
         self.assertFalse((self.box / "calls").exists())
+
+    def test_every_test_passes_before_a_report_is_published(self):
+        head = '''out=$box
+                  python3() { echo "$*" >> "$box/calls"; [[ -z $broken || $* != *"$broken"* ]]; }
+               '''
+        calls = ["-B -m unittest discover -s online/server", "-B -m unittest discover -s online/original_tests",
+                 f"-B online/server/record.py publish {self.box.as_posix()}", "-B online/server/check.py"]
+        for number, broken in enumerate(("", "-s online/server", "original_tests", "publish", "check.py")):
+            with self.subTest(broken=broken):
+                (self.box / "calls").unlink(missing_ok=True)
+                self.run_script(head + f"broken='{broken}'\nstep_records", code=1 if broken else 0)
+                self.assertEqual((self.box / "calls").read_text().splitlines(), calls[:number or 4])
 
     # A step whose log says what became of it, and a record only of a good log.
     STEP = '''out=$box checks=digest image=known

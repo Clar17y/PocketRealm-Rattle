@@ -197,7 +197,8 @@ replay() {
     [[ $(postgres_image) == "$image" ]] || fail "PostgreSQL no longer has the image $image."
 }
 
-# What needs no build: the tests of the comparison and of this check, and the files that our own programs have written.
+# What needs no build: the tests of the comparison, of this check and of the page about the original's tests, and the
+# files that our own programs have written.
 # The last step runs the tests of this check and of the page about the original's tests again, because they also read
 # texts, which are no inputs.
 step_sources() {

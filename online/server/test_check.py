@@ -626,7 +626,7 @@ class Records(unittest.TestCase):
         pages = [check.ROOT / "README.md", *(page for folder in ("online", "realm") for page in (check.ROOT / folder).rglob("*.md"))]
         for page in pages:
             if not page.name.endswith(".in.md"):
-                self.assertNotRegex(page.read_text(encoding="utf8"), "@@[A-Z_]+@@", page.relative_to(check.ROOT).as_posix())
+                self.assertNotIn("@@", page.read_text(encoding="utf8"), page.relative_to(check.ROOT).as_posix())
 
     def test_speed_tests_of_no_program_or_of_several_are_refused(self):
         for programs in ([None], ["a", "b"], ["a", None, "b"]):

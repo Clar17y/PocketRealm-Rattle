@@ -41,7 +41,8 @@ When `../pools` calculates HP, the gear health total must be an integer from 0 t
 Reading stored HP alone skips this check. `./online check` tests template and bonus values separately.
 It accepts zero and allows fractions only for `critChance` and `critDamage`. It limits each `attack`, `rangedPower`,
 `magicPower` and `accuracy` value to 1,000 and every other value, including `critDamage`, to 65,535. It also adds up
-what a hero wears, broken pieces included, and reports more than 1,000 of these four or 65,535 health. A challenge returns 500 if quest tracking receives over 2,147,483,647 damage from one fighter.
+what a hero wears, broken pieces included, and reports over 1,000 of any of these four or over 65,535 health.
+A challenge returns 500 if quest tracking receives over 2,147,483,647 damage from one fighter.
 Spars skip this step, as do challenges where the attacker beats a human.
 A piece that breaks counts until the action ends. A broken main hand supplies only the weapon type.
 A weapon uses the hero's actual skill even below its requirement.
