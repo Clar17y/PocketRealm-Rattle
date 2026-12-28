@@ -87,12 +87,12 @@ fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, site: &EncounterSite, zo
         let (cap, xp) = sites::vitals(&row, m, modifiers.mob_hp)?;
         let modifier = sites::prefix(m.prefix.as_deref());
         let s = frontier::stats(mob, modifier, 0);
-        let low = load::scaled(s.low, modifiers.mob_damage)?;
-        let high = load::scaled(s.high, modifiers.mob_damage)?;
+        let low = foes::scaled(s.low, modifiers.mob_damage)?;
+        let high = foes::scaled(s.high, modifiers.mob_damage)?;
         let stats = vec![s.accuracy, s.defence, s.magic_defence, s.evasion, low, high, s.magic];
         result.push(object! { "slot": f64::from(m.slot), "mobId": format!("encounter-mob-{}", m.slot), "mob": mob.id,
             "name": row.name.clone(), "role": m.role.clone(), "rank": rank, "prefix": m.prefix.clone(), "cap": cap, "xp": xp,
-            "display": load::display(&format!("{label}{}", row.name), m.prefix.as_deref()), "modifier": modifier, "stats": stats });
+            "display": foes::display(&format!("{label}{}", row.name), m.prefix.as_deref()), "modifier": modifier, "stats": stats });
     }
     Ok(result)
 }
@@ -140,7 +140,7 @@ impl Battle {
         let prep = fighters::prepare(tx, player, None, hp.max)?;
         let levels = prep.scaling.levels;
         let (mask, worn) = fighters::gear(&prep);
-        let (stock, bottles) = load::stock(&prep.potions)?;
+        let (stock, bottles) = foes::stock(&prep.potions)?;
         let s = prep.progression.attributes;
         let base = object! {
             "playerId": player, "username": self.username.clone(), "siteId": id, "siteName": site.name,

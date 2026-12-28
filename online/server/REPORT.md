@@ -23,7 +23,7 @@ It queues the letter only after commit.
 
 ## What the checks establish
 
-The build requires 39 passing test targets, both programs byte-for-byte equal to their verdicts,
+The build requires 40 passing test targets, both programs byte-for-byte equal to their verdicts,
 and no verdict axiom files. The [queue rules](../../realm/online/desk/src/lib.rt) specify which job
 may run and when a write may be retried. Other proofs cover selected calculations such as turn
 bounds, bag space and email limits. Proofs apply to those functions under their stated assumptions.
@@ -102,7 +102,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 [Deliberate faults](controls.py) require 75 edits to fail at the intended proof clause,
-64 harmless crate edits to build and 38 runtime faults to be seen (13 by `check.py`, 6 by `faults.py`, 1 by `mail.py`, 6 by `rounds.py`, 2 by `settle.py`, 10 by `storm.py`). The latter change
+65 harmless crate edits to build and 38 runtime faults to be seen (13 by `check.py`, 6 by `faults.py`, 1 by `mail.py`, 6 by `rounds.py`, 2 by `settle.py`, 10 by `storm.py`). The latter change
 locks, receipt recovery, read order, queue behaviour, visit times, letter delivery and payments.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback
 and the handling of broken expeditions.
@@ -319,7 +319,6 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 Reading the first version at `0372c6b1` alongside 2,402 unit tests of the original revealed
 [54 more differences](../original_tests/README.md). The first assessment was that
 30 of them are better in the original. A player can meet 15 of the 54 in normal play.
-Those counts describe the first version.
 The [33 repairs](../original_tests/README.md#repaired-since-the-first-version) cover 32 entries and
 include continuing a manual room fight after round 1,000 while both sides live. The original tests have
 not been run against this server. The repair list names the server trials that cover each change.

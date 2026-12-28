@@ -186,15 +186,15 @@ impl Party {
             else { (effects.multipliers.mob_hp, effects.multipliers.mob_damage) };
         let enemy = load::mob(&mob, &area.zone.name, health, damage)?;
         let key = if area.guided { None } else { site::prefix(&mut tx.rng) };
-        let prefix = load::PREFIXES.iter().position(|s| *s == key.as_deref().unwrap_or_default()).ok_or(Fault::BadRow)? as u32;
+        let prefix = foes::PREFIXES.iter().position(|s| *s == key.as_deref().unwrap_or_default()).ok_or(Fault::BadRow)? as u32;
         let elite = if area.guided { 0 } else { roles::elite(0, F::new(tx.rng.unit())) };
         let title = if elite == 1 { format!("Elite {}", mob.name) } else { mob.name.clone() };
-        let name = load::display(&title, key.as_deref());
+        let name = foes::display(&title, key.as_deref());
         let stats = frontier::stats(enemy, prefix, elite);
         let might = load::might(&self.prep, &self.buffs, area.road)?;
         // The log of the blows leaves the role out of the name.
         let result = load::play(tx, &world.username, self.hp, &self.prep, self.stamina, self.mana,
-            might, enemy, &load::display(&mob.name, key.as_deref()), prefix, elite)?;
+            might, enemy, &foes::display(&mob.name, key.as_deref()), prefix, elite)?;
         let fight = &result.battle.fight;
         self.stamina = result.stamina;
         self.mana = result.mana;

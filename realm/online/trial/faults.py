@@ -62,7 +62,7 @@ REPAIRS = {
     "parts/hall/src/core.rt": ("disband", "onlineworks::log::enabled(onlineworks::log::INFO)", "false"),
     "parts/people/src/duel.rt": ("unarmed", "styles::scaling(3, left.melee, left.form.ranged, left.form.magic, false)", "0"),
     "parts/battle/src/rounds.rt": ("tick", "source(t.skill)", "None"),
-    "parts/world/src/load.rt": ("reward", "row.xp_reward.max(0)", "row.xp_reward.max(10)"),
+    "shared/foes/src/lib.rt": ("reward", "row.xp_reward.max(0)", "row.xp_reward.max(10)"),
     "parts/hero/src/skill.rt": ("balance", "points.available < i64::from(node.cost)", "false"),
     "parts/awards/src/kept.rt": ("expired", "shelf().last(board).map(|kept| kept.page.clone())", "None"),
     "parts/rounds/src/boss_json.rt": ("warning", "onlineworks::log::enabled(onlineworks::log::WARN)", "true"),
@@ -121,7 +121,6 @@ def repairs():
     import entry
     import hero
     import people
-    import rounds
     import rows
     import world
     from check import run_tests, server, sql, standstill
@@ -134,10 +133,6 @@ def repairs():
             sql("BEGIN; TRUNCATE " + tables + "; " + Path("players.sql").read_text() + " COMMIT;")
             test(program)
         return run
-
-    def registration(program):
-        with rounds.refuse_insert("email_verification_tokens"):
-            entry.registration(program, "after", refused=True)
 
     def fallback(program):
         awards_kept.seed()
@@ -154,7 +149,7 @@ def repairs():
 
     run_tests({"unarmed": fresh(people.unarmed), "tick_sources": fresh(tick_sources),
                "negative_xp": fresh(lambda p: world.negative_xp(standstill(p))),
-               "saved_balance": fresh(saved_balance), "fallback": fresh(fallback), "registration": fresh(registration)})
+               "saved_balance": fresh(saved_balance), "fallback": fresh(fallback), "registration": fresh(entry.refused_letter)})
 
 
 def check():

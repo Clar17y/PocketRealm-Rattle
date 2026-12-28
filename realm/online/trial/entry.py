@@ -105,14 +105,18 @@ def reset(program):
     print("ok one reset, one new password, old sessions revoked on the winning server")
 
 
+def refused_letter(program):
+    with refuse_insert("email_verification_tokens"):
+        registration(program, "after", refused=True)
+
+
 if __name__ == "__main__":
     if sql("SELECT current_database();") != [["pocketrealm_parity"]]:
         raise ValueError("expected the disposable database")
     program = sys.argv[1]
     registration(program, "before")
     registration(program, "after")
-    with refuse_insert("email_verification_tokens"):
-        registration(program, "after", refused=True)
+    refused_letter(program)
     reset(program)
     expiry(program)
     absent(program)

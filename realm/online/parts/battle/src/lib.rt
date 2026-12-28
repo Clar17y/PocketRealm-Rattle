@@ -6,6 +6,7 @@ use api::{Input, Refusal};
 use json::{Json, object};
 use jwt::Claims;
 use onlinefighters as fighters;
+use onlinefoes::{self as foes, put, text};
 use onlineparts::{json, refused};
 use onlinesettle::Dues;
 use onlinetactics as tactics;
@@ -15,7 +16,6 @@ use rows::mob_templates::MobTemplate as Mob;
 
 mod clear;
 mod history;
-mod journal;
 mod load;
 mod rooms;
 mod rounds;
@@ -32,8 +32,6 @@ use templates::Command;
 
 #[cfg(test)]
 mod tests;
-
-struct Bottle { index: u32, id: String, name: String }
 
 enum Action {
     Template(Command),
@@ -110,18 +108,6 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
     Ok(Some(Box::new(Battle {
         player: sender.player.clone(), username: sender.username.clone(), request: id.to_string(), seed, action, order,
     })))
-}
-
-fn put(value: &mut Json, name: &str, field: impl Into<Json>) {
-    if let Json::Object(fields) = value {
-        if let Some((_, old)) = fields.iter_mut().find(|(key, _)| key == name) {
-            *old = field.into();
-        } else { fields.push((name.to_string(), field.into())); }
-    }
-}
-
-fn text<'a>(value: &'a Json, key: &str) -> Work<&'a str> {
-    match value.get(key) { Some(Json::Text(s)) => Ok(s), _ => Err(Fault::BadRow) }
 }
 
 fn parse(value: &str) -> Work<Json> { json::read(value.as_bytes()).ok_or(Fault::BadRow) }

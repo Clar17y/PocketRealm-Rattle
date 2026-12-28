@@ -297,7 +297,6 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 Reading the first version at `0372c6b1` alongside 2,402 unit tests of the original revealed
 [54 more differences](../original_tests/README.md). The first assessment was that
 30 of them are better in the original. A player can meet 15 of the 54 in normal play.
-Those counts describe the first version.
 The [33 repairs](../original_tests/README.md#repaired-since-the-first-version) cover 32 entries and
 include continuing a manual room fight after round 1,000 while both sides live. The original tests have
 not been run against this server. The repair list names the server trials that cover each change.

@@ -43,7 +43,7 @@ Two of 90 would be about 45 of the 2,024 tests with the answer "same", but such 
 
 ## The new differences
 
-The 89 tests come down to 54 differences. The list below describes the first version. Each entry gives our preference at the time, its number and the original tests.
+The 89 tests come down to 54 differences. Each entry gives our preference at the time, its number and the original tests.
 
 ### In normal play
 
