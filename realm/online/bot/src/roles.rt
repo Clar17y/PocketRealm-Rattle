@@ -1,0 +1,19 @@
+use crate::Bot;
+use botgate::{list, text};
+use json::object;
+
+pub fn run(bot: &Bot) {
+    let guild = text(&bot.settings, "guildId");
+    if bot.discord.guild(guild).is_err() { return; }
+    let player = text(&bot.settings, "playerRoleId");
+    let verified = text(&bot.settings, "verifiedRoleId");
+    let Ok(value) = bot.game.get(&format!("/api/v1/discord/links/unsynced?guildId={guild}")) else { return };
+    for link in list(&value, "links") {
+        let user = text(link, "discordUserId");
+        let id = text(link, "id");
+        if id.is_empty() || user.is_empty() || bot.discord.member(guild, user).is_err() { continue; }
+        if bot.discord.add_role(guild, user, player, "").is_err() { continue; }
+        if player != verified && bot.discord.add_role(guild, user, verified, "").is_err() { continue; }
+        let _ = bot.game.post(&format!("/api/v1/discord/links/{id}/synced"), object!{});
+    }
+}

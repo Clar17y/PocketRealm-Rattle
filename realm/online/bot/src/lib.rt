@@ -44,6 +44,62 @@ pub mod flows {
     }
 }
 
-pub fn start(_now: fn() -> u64, _speed: u32) -> std::process::ExitCode {
-    std::process::ExitCode::FAILURE
+mod jobs;
+mod roles;
+mod welcome;
+mod xp;
+
+use botgate::{Claims, Discord, Game, text};
+use json::Json;
+use onlinehttps::Trust;
+use std::process::ExitCode;
+use std::signal::{Signal, Signals};
+
+fn settings() -> Option<Json> {
+    let mut vars = Vec::new();
+    for key in [
+        "DISCORD_BOT_TOKEN", "DISCORD_CLIENT_ID", "DISCORD_GUILD_ID", "POCKETREALM_API_BASE_URL",
+        "POCKETREALM_WEB_BASE_URL", "REDIS_URL", "DISCORD_INTERNAL_API_KEY", "DISCORD_BOT_HEALTH_CHANNEL_ID",
+        "DISCORD_ANNOUNCEMENT_CHANNEL_ID", "DISCORD_WELCOME_CHANNEL_ID", "DISCORD_SUPPORT_TRIAGE_CHANNEL_ID",
+        "DISCORD_SUPPORT_CATEGORY_ID", "DISCORD_DUELS_CHANNEL_ID", "DISCORD_PLAYER_ROLE_ID", "DISCORD_VERIFIED_ROLE_ID",
+        "DISCORD_SUPPORT_STAFF_ROLE_IDS", "DISCORD_XP_IGNORED_CHANNEL_IDS", "DISCORD_XP_ELIGIBLE_CHANNEL_IDS",
+        "DISCORD_LEVEL_ROLE_MAP", "DISCORD_EMOJI_MAP",
+    ] {
+        if let Ok(value) = std::env::var(key) { vars.push((key.to_string(), Json::Text(value))); }
+    }
+    botrules::config(&Json::Object(vars))
+}
+
+fn run(now: fn() -> u64, speed: u32) -> Result<(), &'static str> {
+    let signals = Signals::new(&[Signal::Interrupt, Signal::Terminate]).map_err(|_| "Cannot receive stop signals.")?;
+    let mut settings = settings().ok_or("Invalid or missing bot settings.")?;
+    let trust = Trust::load().ok_or("Cannot read SSL_CERT_FILE.")?;
+    let token = text(&settings, "token").to_string();
+    let guild = text(&settings, "guildId");
+    let discord = Discord::new(&trust, &token, text(&settings, "clientId"), guild).ok_or("Cannot configure Discord.")?;
+    let game = Game::new(&trust, text(&settings, "apiBaseUrl"), text(&settings, "internalApiKey"))
+        .ok_or("Check POCKETREALM_API_BASE_URL. It must use HTTPS.")?;
+    // The original stops even during a pending call. No late callback or receipt may follow.
+    std::thread::Builder::new().spawn(move || {
+        if signals.wait().is_ok() { std::process::exit(0); }
+    }).map_err(|_| "Cannot watch for stop signals.")?;
+    match std::env::args().nth(1).as_deref() {
+        Some("register") => {
+            return Err("Command definitions are unavailable.");
+        }
+        Some(_) => return Err("Expected register or no arguments."),
+        None => {}
+    }
+    if let Json::Object(entries) = &mut settings {
+        entries.retain(|(name, _)| !matches!(name.as_str(), "token" | "internalApiKey" | "redisUrl"));
+    }
+    let bot = Bot { discord, game, claims: Claims::new(speed), settings, now };
+    Err(jobs::listen(bot, &token, speed))
+}
+
+pub fn start(now: fn() -> u64, speed: u32) -> ExitCode {
+    match run(now, speed) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(reason) => { eprintln!("{reason}"); ExitCode::FAILURE }
+    }
 }
