@@ -29,19 +29,12 @@ fn active(value: Option<&Json>) -> Work<Vec<Active>> {
 }
 
 fn effects(items: &[Active]) -> Work<Json> {
-    let mut list = Vec::new();
-    for item in items {
+    let list = items.iter().map(|item| {
         let e = raid::nature(item.origin).ok_or(Fault::BadRow)?;
-        let modifier = if e.stat == "attackPercent" { f64::from(e.modifier) / 100.0 } else { f64::from(e.modifier) };
-        let mut entry = object! { "name": e.name, "stat": e.stat, "modifier": modifier, "roundsRemaining": item.left };
-        if item.bite > 0 {
-            put(&mut entry, "damagePerRound", Json::Number(f64::from(item.bite)))?;
-            put(&mut entry, "dotDamageType", Json::Text(if e.physical { "physical" } else { "magic" }.into()))?;
-            if let Some(stat) = raid_log::source(item.origin) { put(&mut entry, "sourceScalingStat", stat)?; }
-        }
-        list.push(entry);
-    }
-    Ok(Json::List(list))
+        Ok(onlinefighters::active_effect(e.name, e.stat, f64::from(e.modifier), item.left, item.bite, e.physical,
+            raid_log::source(item.origin)))
+    });
+    Ok(Json::List(list.collect::<Work<_>>()?))
 }
 
 fn put(obj: &mut Json, key: &str, value: Json) -> Work<()> {
@@ -198,5 +191,8 @@ fn a_stored_effect_is_read_as_it_was() {
         let stored = effects(&[Active { origin, left: 2, bite }]).unwrap();
         let again = effects(&active(Some(&stored)).unwrap()).unwrap();
         assert!(again == stored, "{origin}: {}", encode(&again));
+        // The original has no kind of damage for this one, so its web page shows none.
+        let Json::List(list) = &stored else { panic!() };
+        assert_eq!(list[0].get("dotDamageType").is_some(), bite > 0 && e.name != "Death Mark", "{origin}");
     }
 }

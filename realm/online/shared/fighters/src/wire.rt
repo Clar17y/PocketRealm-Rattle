@@ -60,6 +60,29 @@ pub(super) fn potion(id: String, name: String, effect: &Json, hp: u32) -> Option
     Some(item)
 }
 
+/// An effect as the rounds of rooms and expeditions save it (`raidPlayerPhase.ts:244`). Points of `attackPercent` are percent.
+pub fn active_effect(name: &str, stat: &str, points: f64, left: u32, damage: u32, physical: bool, source: Option<Json>) -> Json {
+    let modifier = if stat == "attackPercent" { points / 100.0 } else { points };
+    let mut value = object! { "name": name, "stat": stat, "modifier": modifier, "roundsRemaining": left };
+    if damage > 0 {
+        put(&mut value, "damagePerRound", damage.into());
+        // The original's table gives Death Mark no kind of damage (`combatActionDefinitions.ts:340`). It hurts like magic.
+        if name != "Death Mark" { put(&mut value, "dotDamageType", if physical { "physical" } else { "magic" }.into()); }
+        if let Some(skill) = source { put(&mut value, "sourceScalingStat", skill); }
+    }
+    value
+}
+
+/// What the same rounds call a potion that fills no pool. `drink` is its action with the amount and the rounds.
+pub fn potion_label(name: &str, drink: (u32, u32, u32), cures: &str) -> Option<String> {
+    match drink {
+        (9, _, _) => Some(format!("{name} (cleanse {cures})")),
+        (10, value, left) => Some(format!("{name} (defence +{value} ({left} rds), magicDefence +{value} ({left} rds))")),
+        (11, value, left) => Some(format!("{name} (attackPercent +{} ({left} rds))", f64::from(value) / 100.0)),
+        _ => None,
+    }
+}
+
 fn scaling_json(s: &Scaling) -> Json {
     let a = s.attributes;
     let mut value = object! {
