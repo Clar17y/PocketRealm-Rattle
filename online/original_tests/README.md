@@ -2,7 +2,10 @@
 
 The counts and verdicts describe the first version at `0372c6b1`. See [the repairs](#repaired-since-the-first-version) for what changed.
 
-The backend of PocketRealm has 182 files with 2,656 unit tests. They call its TypeScript functions directly, often with a stand-in for the database, so they can't run against another server. 254 of them belong to parts that this server leaves out, such as Discord, payments and push messages.
+The backend of PocketRealm has 182 files with 2,656 unit tests. They call its TypeScript functions directly, often with a stand-in for the database, so they can't run against another server. The first comparison excluded 254 tests, including Discord, payments and push messages.
+
+The [current server](../../realm/online/README.md#where-the-outside-services-live) includes those services.
+Their recorded requests and replies are separate evidence. The historical totals below still exclude all 254 tests.
 
 In December 2026 we asked for each of the other 2,402: would the Rattle server do what this test expects? 24 automated readers answered by reading both sources. **Nobody ran these tests against the Rattle server, and no person checked the answers.**
 
