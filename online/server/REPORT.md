@@ -132,7 +132,7 @@ on the older version.
 | Random players | The attacker's damage in the Arena left out wounds that go on. | `3080382c` | Unit tests of the [people part](../../realm/online/parts/people/src/tests.rt) |
 | Random players | Every line in the log of an ambush called an elite monster elite. The original says it only when the monster appears. | `109f2681` | Suites `found-roads` and `found-fights` |
 | Random players | A spar of two players whose IDs are also those of accounts ended in an error. | `6add538a` | Suite `found-fights` |
-| Random players | An address that nobody can decode was refused before the session was asked for. | `8008ff5f`, `5f2bac51` | Suite `found-odd` |
+| Random players | An address that nobody can decode was refused before the session was asked for. | `8008ff5f`, `5f2bac51` | `check.py`, case `admission`, and suite `found-odd` |
 | Random players | A fight plan with a place above 2,147,483,647 was refused before its other faults. | `e41a0c64` | Suite `found-odd` |
 | Random players | Nodes that were found at the same moment came in another order. | `e40e0e4c` | Suite `found-trade` |
 
@@ -161,15 +161,35 @@ walks with 26,279 steps they were:
 
 A step can have two reasons. Four more walks stopped while they were recorded, because of a mistake in the walk itself.
 
-Nine of the 180 walks are published as suites, recorded again. We chose walks without a difference, so they do not show
-how often one differs. For the guilds that took 25 more recordings of 150 steps: one had no difference and is the
-suite `walk-guild-26`. The others differed at two to 15 steps for reasons of the same kinds, three also for Death Mark.
+Nine of the 180 walks are published as suites, recorded again. One of them, `walk-odd-limits`, follows a fixed list and no
+dice. We chose walks without a difference, so they do not show how often one differs. For the guilds that took 25 more
+recordings of 150 steps: one had no difference and is the tenth suite, `walk-guild-26`. The others differed at two to 15
+steps for reasons of the same kinds, three also for Death Mark.
 
-The suites `found-*` keep the shortest steps for the repairs that no other check here covers. On the build of `a8626e42`,
-which lacks these repairs, each of the four differs at the steps of its repairs.
+The suites `found-*` keep the shortest steps for repairs of which most have no other check here. On the build of
+`a8626e42`, which lacks these repairs, each of the four differs at the steps of its repairs.
 
 The recordings of the other walks are unpublished, and so are the logs of all walks, also those of the evening that found
 the faults above.
+
+### An evening in the browser
+
+Twelve players and an administrator used the original's website in real browsers. A program steered them, no real people
+took part. They played on the Rattle server for 55 minutes and, in another evening, on the original for 16 minutes. They
+sent 62,216 requests to the Rattle server, and 5,755 of them changed something. Three restarts, two pauses of the database,
+broken connections and double clicks were part of it. After each part we compared the pages with the tables. The server lost
+nothing, counted no request twice and gave nothing to the wrong player.
+
+It did worse than the original in fights at a site that an administrator had made and with a weapon above the hero's skill.
+Both are repaired. In single trials a second click soon after the first counted on more buttons than on the original,
+because the answers come sooner. While the twelve played, luck decided more than the server.
+
+A first evening on the original had ended after five minutes: the database paused for ten seconds, and the original's process
+stopped. In the 16 minutes two of ten roulette rounds were never paid, because nobody looked at the wheel in the ten seconds
+after their end. Two officers who bought the same upgrade at once both paid for it. Every victory against a person in the
+Arena was saved and answered with an error.
+
+The build came from before the last repairs. The logs of the evening are unpublished.
 
 ## What changes
 
@@ -182,16 +202,15 @@ A new `JWT_SECRET` ends all sessions of everybody at once. See the
 [account contract](../../realm/online/parts/entry/CONTRACT.md) before exposing this service.
 
 We prevent duplicate room payments and treasury overspending. Saving a guild specialization or
-winning revenge now returns success even when the original failed while encoding the saved result.
+winning against a person in the Arena now returns success even when the original failed while encoding the saved result.
 Requests for the same player wait for each other. Private PostgreSQL rows replace Redis sessions and locks.
 
 ### Named replay differences
 
-An [earlier run](results/observations.json) of all 71 suites on `3ddcd9d3` had only differences from the
-[exact list](differences.json). In its default order the list has 1050 fields at 79 steps, and that run
-had 1035 at 78, because `casino` (simultaneous bets, stored bets) came out in the other order.
+An [earlier run](results/observations.json) of all 71 suites on `3ddcd9d3`, divided among several labs, had only
+differences from the [exact list](differences.json). In its default order the list has 1050 fields at 79
+steps, and that run had 1035 at 78, because `casino` (simultaneous bets, stored bets) came out in the other order.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
-The numbers of the logs count every request to the build service, also builds and commits, so they have gaps.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
 A log does not name its build, so the commits are the author's word.
 Each entry of the list pins a field path, both values or their digests, and row identity where applicable. The checker

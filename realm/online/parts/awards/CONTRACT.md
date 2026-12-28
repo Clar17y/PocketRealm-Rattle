@@ -43,7 +43,8 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   outside that page. Centered pages use the same bounds as the pure rule. Only the viewer's
   own category rank contains the private ID and administrator flag. The public summary shows
   up to three collectors and the permanent leaders for weekly XP, kills, PvP rating and casino profit.
-  The refresh time is the moment of the calculation. An empty summary has a null timestamp.
+  The refresh time is the moment of the calculation. An empty summary has a null timestamp, where the original sends the
+  time of its last calculation.
   Each query selects only its category's source. The summary takes the best gain per category in
   one statement without computing full ranks.
   A live board of an ended season reflects the remaining players as merge portions commit.
