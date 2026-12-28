@@ -226,6 +226,18 @@ class Records(unittest.TestCase):
             record.publish(None)
         write.assert_not_called()
 
+    def test_an_earlier_run_cannot_stand_for_the_new_suites(self):
+        observed = read(RESULTS / "observations.json")
+        earlier = dict(observed, suites={k: v for k, v in observed["suites"].items() if k in {"guild", "casino"}})
+        with patch.object(check, "read", lambda p: earlier if p.name == "observations.json" else read(p)):
+            draft = check.render(self.base, {})
+            self.assertIn("[earlier run](results/observations.json) of 2 suites on", draft)
+        with TemporaryDirectory() as folder, patch.object(record, "RESULTS", Path(folder)), \
+                patch.object(record, "baseline", return_value=self.base), patch.object(Path, "write_text") as write:
+            with patch.object(record, "read", return_value=earlier), self.assertRaisesRegex(ValueError, "historical observations"):
+                record.publish(None)
+            write.assert_not_called()
+
     def test_every_recording_is_required(self):
         with patch("steps.ARCHIVES") as archives:
             archives.glob.return_value = [p for p in record.ARCHIVES.glob("*.json.gz") if p.name != "ranks.json.gz"]
@@ -404,6 +416,8 @@ class Records(unittest.TestCase):
 
     def test_a_fault_needs_its_own_failure(self):
         faults = controls.trial_faults()
+        # Exercise the failure matcher without preparing a live trial database.
+        faults.fresh_players = Mock()
         failures = {
             "release": "AssertionError('wrong release')",
             "disband": "AssertionError(('disband count', []))",
@@ -413,6 +427,21 @@ class Records(unittest.TestCase):
             "balance": "AssertionError(('INSUFFICIENT_POINTS', 500, {'code': 'INTERNAL_ERROR'}))",
             "expired": "AssertionError(('character_level', 500, {'code': 'INTERNAL_ERROR'}, 0.01))",
             "link": "AssertionError(500)",
+            "double_grant": "AssertionError('second grant')",
+            "wrong_owner": "AssertionError('wrong owner')",
+            "changed_bytes": "AssertionError('valid signature rejected')",
+            "bot_key": "AssertionError('bot key ignored')",
+            "reuse_code": "AssertionError('used code accepted')",
+            "late_code": "AssertionError('expired code accepted')",
+            "repeat_duel": "AssertionError('duel resolved twice')",
+            "push_early": "AssertionError('uncommitted push')",
+            "private_push": "AssertionError('private address reached')",
+            "gone_push": "AssertionError('subscription kept after 410')",
+            "twice_scout": "AssertionError('scout notice count')",
+            "lost_notice": "AssertionError('lost notice after commit')",
+            "twice_ticket": "AssertionError('ticket posted twice')",
+            "over_cap": "AssertionError('daily limit')",
+            "unlinked": "AssertionError('unlinked preferences')",
             "warning": "AssertionError('boss warning at error')",
             "optional": "AssertionError('silent')",
             "deadline": "AssertionError(('broken run', 200, {'status': 'in_progress'}))",
@@ -442,6 +471,7 @@ class Records(unittest.TestCase):
             return said.getvalue().splitlines()
 
         detected = [f"{fault} detected by {case}" for script in faults.CASES.values() for fault, (case, _) in script.items()]
+        self.assertEqual(set(failures), {name for group in faults.CASES.values() for name in group})
         self.assertEqual(run(), detected)
         self.assertEqual(run(wake="TimeoutExpired(['./bin/faulty'], 5)"), detected)
         others = ["RuntimeError('no server')", "AssertionError('nobody waits')", "AssertionError()", "AssertionError(0.4)",

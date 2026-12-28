@@ -310,7 +310,7 @@ room or theme as failed. Later orders see an inactive run.
 
 ### Named replay differences
 
-An [earlier run](results/observations.json) of all @@SUITES@@ suites on `@@SERIES@@` had only
+An [earlier run](results/observations.json) of @@OBSERVED_SUITES@@ suites on `@@SERIES@@` had only
 differences from the [exact list](differences.json). In its default order the list has @@FIELDS@@ fields at @@CHANGED@@
 steps, and that run had @@SEEN@@.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.

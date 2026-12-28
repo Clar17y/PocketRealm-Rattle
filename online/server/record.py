@@ -475,7 +475,7 @@ def runs_of(step, out):
 
 
 def publish(out):
-    from check import labelled, render, validate
+    from check import check_observations, labelled, render, validate
     base = baseline()
     records = {}
     if out:
@@ -495,6 +495,7 @@ def publish(out):
     readme = ROOT / "README.md"
     # Both texts come first, so nothing is written if one cannot be made.
     texts = {HERE / "REPORT.md": render(base, records), readme: labelled(readme.read_text(encoding="utf8"), not records)}
+    check_observations(read(RESULTS / "observations.json"), base)
     for name, data in {"baseline": base, **records}.items():
         save(RESULTS / f"{name}.json", data)
     for path, text in texts.items():
