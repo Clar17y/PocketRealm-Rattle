@@ -948,6 +948,7 @@ pub mod tests {
         let form = format!("rev={}&target=2", old[0].version);
         let html = camp.send(&mut ledger, 1, "/play/arena-fight", &form, at).unwrap();
         assert!(html.contains("Arena Replay") && html.contains("Spent 500 turns"));
+        assert!(html.contains(r#"class="arena-hp">Your HP "#) && html.contains(" · Briar HP "));
         assert_eq!(old[0].view(at).unwrap().turns - turns_of(&camp, 1, at), 500);
         assert_eq!(old[1].view(at).unwrap().turns, turns_of(&camp, 2, at));
         let m = ledger.state.matches[0].clone();
@@ -975,7 +976,8 @@ pub mod tests {
         let g = camp.game(2, at);
         let alerts = ledger.page(&group, 2, &g, &all, "/arena/alerts", at).unwrap();
         assert!(alerts.contains("Attacked by Hazel") && alerts.contains("/c/Briar/arena/fight/1"));
-        assert!(ledger.page(&group, 2, &g, &all, "/arena/fight/1", at).unwrap().contains("Arena Replay"));
+        let replay = ledger.page(&group, 2, &g, &all, "/arena/fight/1", at).unwrap();
+        assert!(replay.contains("Arena Replay") && replay.contains(" · Hazel HP "));
         assert!(matches!(ledger.page(&group, 3, &camp.game(3, at), &all, "/arena/fight/1", at), Err("FORBIDDEN")));
         let rich = turns_of(&camp, 2, at);
         camp.act(&mut ledger, 2, "fight", 1, at).unwrap();

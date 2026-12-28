@@ -116,7 +116,10 @@ fn action(id: u32) -> &'static str { rotations::action(id).map_or("", |a| a.name
 
 fn deed(id: u32) -> &'static str { if id == PINNED { "Pinned" } else { raidfight::deed(id).map_or("", |d| d.name) } }
 
-fn creature(theme: u32, id: u32) -> &'static str { raidfight::enemy(theme, id).map_or("", |e| e.name) }
+// The high bits keep the original position even after another enemy falls.
+fn creature(theme: u32, id: u32) -> String {
+    raidfight::enemy(theme, id).map_or_else(String::new, |e| format!("{} #{}", e.name, id / 8 + 1))
+}
 
 // The room of the final boss.
 const LAST: u32 = 4;
@@ -180,7 +183,7 @@ fn line(out: &mut String, theme: u32, names: &[String], l: &Line) {
             }
         }
         ENEMY_WOUND | WOUND => write!(out, "{} takes -{} HP from {} ({} HP)",
-            if l.kind == WOUND { person(l.who) } else { creature(theme, l.who) }, l.amount,
+            if l.kind == WOUND { person(l.who).to_string() } else { creature(theme, l.who) }, l.amount,
             raidfight::nature(l.what).map_or("", |e| e.name), l.rolled),
         _ => write!(out, "{} is preparing {}!", creature(theme, l.who), deed(l.what)),
     };
@@ -652,6 +655,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn comfort_equal_enemies_keep_distinct_names_in_the_log() {
+        let mut text = String::new();
+        for id in [0, 8] {
+            let hit = Line { kind:ATTACK, who:0, whom:id, what:0, amount:1, rolled:1, word:0, score:10, avoid:1, mark:0 };
+            line(&mut text, 0, &["Hazel".to_string()], &hit);
+        }
+        let name = raidfight::enemy(0, 0).unwrap().name;
+        for position in [1, 2] { assert!(text.contains(&format!("{} #{}", name, position))); }
     }
 
     #[test]

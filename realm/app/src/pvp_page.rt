@@ -355,7 +355,8 @@ impl View<'_> {
                 let _ = write!(out, "<small>{} · {:.2} stamina · {:.2} mana</small>", name,
                     f64::from_bits(e.stamina[i].to_bits()), f64::from_bits(e.mana[i].to_bits()));
             }
-            let _ = write!(out, r#"<span class="arena-hp">{}/{} · {}/{}</span></li>"#, e.hp[mine], caps[mine], e.hp[1 - mine], caps[1 - mine]);
+            let _ = write!(out, r#"<span class="arena-hp">Your HP {}/{} · {} HP {}/{}</span></li>"#,
+                e.hp[mine], caps[mine], names[1 - mine], e.hp[1 - mine], caps[1 - mine]);
         }
         out.push_str("</ol></details>");
         Ok(())

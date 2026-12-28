@@ -999,7 +999,7 @@ footer span {color:var(--accent); margin:0 7px}
 .arena-log span:first-of-type {color:var(--ink)}
 .arena-log li, .hunt-round p {overflow-wrap:anywhere}
 .arena-log li small {flex-basis:100%; font-variant-numeric:tabular-nums}
-.arena-hp {margin-left:auto; white-space:nowrap}
+.arena-hp {margin-left:auto; font-variant-numeric:tabular-nums}
 .arena-page time {white-space:nowrap}
 .arena-page .scene {margin-bottom:16px}
 

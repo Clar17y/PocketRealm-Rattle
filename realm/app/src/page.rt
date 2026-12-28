@@ -3171,6 +3171,7 @@ fn battle_log(out: &mut String, g: &Game) -> Outcome<()> {
     let _ = write!(out, r#"<h1>{}</h1><p>Against {} · {} rounds · {} damage dealt</p>
 <p class="hint">{} and {} · {} draws used</p><div class="log">"#, result, mob_name(bout.mob),
         fight.rounds, fight.total, action(bout.odd), action(bout.even), fight.used);
+    out.push_str("<p>Each round shows your HP first, then your opponent’s.</p>");
     for (i, row) in fight.log.iter().enumerate() {
         let _ = write!(out, r#"<details><summary>Round {} <span>{} HP · {} HP</span></summary>"#, i + 1, row.0.4, row.1.4);
         for (label, s) in [("You", row.0), (mob_name(bout.mob), row.1)] {
@@ -3305,7 +3306,7 @@ Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p>
         let state = if fight.killed & (1u32 << i) != 0 { "Defeated" } else { "Survived" };
         let _ = write!(out, "<li>{} · <b>{}</b></li>", occupant(slot, &m), state);
     }
-    out.push_str(r#"</ol><h2>Round history</h2><div class="log">"#);
+    out.push_str(r#"</ol><h2>Round history</h2><p>Each round shows your remaining HP.</p><div class="log">"#);
     for (i, row) in fight.log.iter().enumerate() {
         let _ = write!(out, r#"<details><summary>Round {} <span>{} HP</span></summary>
 <p><b>You</b> · {} HP · {} stamina · {} mana</p><ol class="opponents">"#,
@@ -3506,7 +3507,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
     }
     share_fight(out, g, last, fight, battle.as_ref(), m.name, atlas::name(m.zone), result,
         record.map(|r| r.paid), a.skill, remote.is_some())?;
-    out.push_str(r#"<h2>Round history</h2><div class="log">"#);
+    out.push_str(r#"<h2>Round history</h2><p>Each round shows your HP first, then your opponent’s.</p><div class="log">"#);
     for (i, row) in fight.log.iter().enumerate() {
         if let Some(b) = &battle {
             hunt_round(out, i, b, &name, a.skill);
@@ -5326,6 +5327,7 @@ mod tests {
         let replay = render(&g, "/encounter", NOW, None).unwrap();
         assert!(replay.contains("Deep Forest · Last encounter") && replay.contains("Young Wolf"));
         assert!(replay.contains("Round history") && replay.contains("Map · Thornwall"));
+        assert!(replay.contains("your HP first"));
         assert!(!replay.contains("Forest Rat"));
     }
 
