@@ -655,18 +655,23 @@ impl Screen<'_> {
     }
 
     fn upgrades(&self, out: &mut String, own: &Guild, staff: bool) {
+        let active = self.hall.seats.iter().filter(|s| s.guild == own.id && guildworks::active(s.active, self.v.now)).count();
+        let _ = write!(out, r#"<section class="panel content"><p>Each active member adds a tenth of the listed bonus, up to ten members. Only active members receive it.</p><p>Active members now: {}.</p></section>"#, active);
+        let scaled = |kind, tier| guildworks::bonus(guildworks::strength(kind, tier), active as u32, 0, 0).value() * 100.0;
         for kind in 0..5u32 {
             let running = own.running(kind, self.v.now);
             let _ = write!(out, r#"<section class="panel content"><div class="row"><div><h2>{}</h2><p>{}</p></div>"#,
                 words::upgrade(kind), LABELS[kind as usize]);
             if running {
-                let _ = write!(out, "<strong>Active · {}</strong>", left(own.upgrades[kind as usize].1.saturating_sub(self.v.now)));
+                let (tier, end) = own.upgrades[kind as usize];
+                let _ = write!(out, "<strong>Active · {} · Now +{:.1}%</strong>", left(end.saturating_sub(self.v.now)), scaled(kind, tier));
             }
             out.push_str("</div>");
             for tier in TIERS {
                 let price = guildworks::price(kind, tier);
                 let _ = write!(out, r#"<div class="friend-row"><h3>Tier {} · +{}% <span>{}</span></h3><p>{} turns</p>"#,
                     tier, guildworks::strength(kind, tier), left(UPGRADE), amount(price as u64));
+                let _ = write!(out, "<p>With current members: +{:.1}%</p>", scaled(kind, tier));
                 let missing = if own.level < tier { Some(format!("Requires guild level {}", tier)) }
                     else if own.treasury < price as u64 { Some("Insufficient treasury".to_string()) }
                     else if running { Some("Already active".to_string()) } else { None };
@@ -1219,6 +1224,20 @@ mod tests {
         }
         for row in &REASONS { assert!(seen.contains(&row.0), "{}", row.0); }
         for code in [0, 28, 40, 53, 73, 80, 82] { assert_eq!(refusal(code, &found), "INVALID_STATE"); }
+    }
+
+    #[test]
+    fn upgrades_show_the_active_share_and_the_current_tier() {
+        let mut camp = Camp::new("upgrade-share");
+        camp.guild(5);
+        camp.raise(0);
+        let page = show(&camp, 2, "/guild/upgrades").unwrap();
+        assert!(page.contains("Active members now: 3") && page.contains("Now +4.5%"));
+        assert!(page.contains("With current members: +1.5%"));
+        camp.now += 3 * 86_400_000;
+        let later = show(&camp, 2, "/guild/upgrades").unwrap();
+        assert!(later.contains("With current members: +0.0%") && !later.contains("Now +"));
+        camp.close();
     }
 
     #[test]
