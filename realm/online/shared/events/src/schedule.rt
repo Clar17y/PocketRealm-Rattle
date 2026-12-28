@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Advisory lock slot for event spawning catch-up and periodic ticks.
 pub const SPAWN_SLOT: i64 = -21;
 
+/// Private request for the application to run the boss clock after the scheduler commits.
+pub const CHECK_BOSSES: &str = "events:checkBosses";
+
 pub const BOSS_INITIAL_WAIT_MS: u64 = 15 * 60 * 1000;
 pub const BOSS_SPAWN_INTERVAL_MS: u64 = 12 * 60 * 60 * 1000;
 pub const EVENT_RESPAWN_DELAY_MS: u64 = 30 * 60 * 1000;
@@ -380,7 +383,11 @@ where
     // A conditional upsert would force even idle events pages out of their read-only snapshot.
     if !ready(tx, SCHEDULER)? { return Ok(()); }
     postpone(tx, SCHEDULER, 60_000)?;
-    check_and_spawn_boss(tx, live)?;
+    // Sign-in and exploration also drive the clock. They cannot lock a roster here.
+    // A successful spawn already means there was no active encounter to advance.
+    if !check_and_spawn_boss(tx, live)? && onlinepush::public_key().is_some() {
+        live.push(Live { to: onlineworks::Target::Room(String::new()), event: CHECK_BOSSES.into(), json: tx.rng.x.to_string() });
+    }
 
     let cutoff = time_ms(tx.now.saturating_sub(EVENT_RESPAWN_DELAY_MS))?;
     // Check the cap before drawing, even though spawn also checks it with the other limits.

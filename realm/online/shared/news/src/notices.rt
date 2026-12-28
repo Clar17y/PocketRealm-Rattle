@@ -37,14 +37,6 @@ pub fn recruiting(tx: &mut Tx<'_>, guild: &str, tier: u32) -> Work<()> {
     Ok(())
 }
 
-pub fn boss_in_zone(tx: &mut Tx<'_>, boss: &str, zone_id: &str) -> Work<()> {
-    if !discord_enabled() { return Ok(()); }
-    let Some(rows) = tx.aside(|tx| tx.ask("SELECT name FROM zones WHERE id=$1::text", &[&zone_id]))?
-        else { return Ok(()) };
-    let zone = rows.get(0).and_then(|row| row.get_text(0).ok().flatten()).unwrap_or("unknown");
-    boss_appeared(tx, boss, zone)
-}
-
 /// A preference survives unlinking. Match both IDs of the active link even for a broadcast.
 pub fn boss_appeared(tx: &mut Tx<'_>, boss: &str, zone: &str) -> Work<()> {
     if !discord_enabled() { return Ok(()); }
