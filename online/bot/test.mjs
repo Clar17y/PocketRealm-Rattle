@@ -59,24 +59,30 @@ function gateway() {
 }
 
 function heartbeats() {
-  // The bot is told three events after its first heartbeat, then it sends these numbers.
+  // Resumes a session, which brings event 1, and sends heartbeats with these numbers. Events 2 and 3 follow the first of them.
   function beats(...numbers) {
-    const lab = {seq:0}
+    const lab = {seq:0,sessions:0,env,log(){}}
     let receive
     const req = {url:'/?encoding=json&v=10',headers:{host:'gateway.discord.gg','sec-websocket-key':'test'}}
     upgrade(lab,req,{write(){},setNoDelay(){},destroy(){},on(name,read){ if (name==='data') receive = read }})
-    for (const d of [null,...numbers]) {
-      const body = Buffer.from(JSON.stringify({op:1,d}))
+    function send(message) {
+      const body = Buffer.from(JSON.stringify(message))
+      assert.ok(body.length<126)
       receive(Buffer.concat([Buffer.from([0x81,0x80|body.length,0,0,0,0]),body]))
+    }
+    send({op:1,d:null})
+    send({op:6,d:{token:env.DISCORD_BOT_TOKEN}})
+    for (const d of numbers) {
+      send({op:1,d})
       lab.seq = 3
     }
     return lab.error?.message
   }
-  // The events can still be on their way at the second heartbeat, but not at the third.
-  assert.equal(beats(null,3,3),undefined)
-  assert.equal(beats(2,3),undefined)
-  for (const d of [null,2,4,'3']) assert.match(beats(null,d),/wrong sequence/)
-  assert.match(beats(4),/wrong sequence/)
+  // An event can still be on its way at the next heartbeat, but not after the acknowledgement.
+  assert.equal(beats(null,1,3,3),undefined)
+  assert.equal(beats(1,2,3),undefined)
+  for (const wrong of [[2],[null,null],[null,0],[null,4],[null,'3'],[null,1,2]])
+    assert.match(beats(...wrong),/wrong sequence/)
   console.log('Checked the sequence of heartbeats')
 }
 
