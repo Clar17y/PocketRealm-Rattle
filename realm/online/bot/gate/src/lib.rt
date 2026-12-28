@@ -34,8 +34,7 @@ pub struct PocketRealmApiError {
     pub body: Json,
 }
 
-mod transport;
-pub use transport::Trust;
+pub use onlinehttps::Trust;
 mod claims;
 mod socket;
 pub mod gateway;

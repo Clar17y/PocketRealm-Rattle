@@ -1,5 +1,5 @@
 use crate::{Discord, get, number, text, socket::{Packet, Socket}};
-use crate::transport::{Host, Trust};
+use onlinehttps::{Host, Reach, Trust};
 use json::{Json, object};
 use std::time::{Duration, Instant};
 
@@ -111,7 +111,7 @@ pub fn run(trust: &Trust, discord: &Discord, token: &str, mut dispatch: impl FnM
     loop {
         if connected != session.host {
             connected = session.host.clone();
-            server = Host::new(trust, &format!("https://{connected}"));
+            server = Host::new(trust, &format!("https://{connected}"), Reach::Any).map(|(host, _)| host);
         }
         let Some(server) = server.as_mut() else { return "Invalid gateway address." };
         let code = Socket::connect(&session.host, server)

@@ -3,7 +3,7 @@ use json::Json;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
-use crate::transport::Host;
+use onlinehttps::Host;
 use tls::stream::TlsStream;
 
 pub struct Socket {

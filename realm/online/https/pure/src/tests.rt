@@ -7,8 +7,10 @@ fn bounds_and_fields()
     panics_only_if { ⊤ }
 {
     assert!(room(255, 256) && !room(256, 256) && !room(usize::MAX, usize::MAX));
-    assert_eq!(remaining(65535), 1);
-    assert_eq!(remaining(65536), 0);
+    assert_eq!(remaining(65536, 65535), 1);
+    assert_eq!(remaining(65536, 65536), 0);
+    assert_eq!(remaining(1048576, 65536), 983040);
+    assert_eq!(remaining(0, usize::MAX), 0);
     assert!(line("key") && !line("k\rey") && !line("k\ney"));
     assert!(!header("Host", "elsewhere") && !header("X", "abc\r\nX: b") && !header("X:", "x"));
     assert!(header("Authorization", "Bearer value"));

@@ -35,5 +35,6 @@ A fatal gateway close requires operator attention. Restarting loses cooldowns an
 
 Use `//realm/online/bot:botstandstill` only in the comparison lab. Its clock reads noon UTC on
 17 June 2026. Polling periods and claim lifetimes are divided by 60. Heartbeats and server retry
-delays use real time. This binary can use the lab authority in `NODE_EXTRA_CA_CERTS`.
+delays use real time. Both binaries use `SSL_CERT_FILE` and accept `pure` for local tests.
+Use only invented settings in these tests. The replies include the input settings.
 Keep the original preview and emoji upload scripts for operator work.

@@ -50,7 +50,7 @@ fn settings() -> Option<Json> {
 fn run(now: fn() -> u64, speed: u32) -> Result<(), &'static str> {
     let signals = Signals::new(&[Signal::Interrupt, Signal::Terminate]).map_err(|_| "Cannot receive stop signals.")?;
     let mut settings = settings().ok_or("Invalid or missing bot settings.")?;
-    let trust = Trust::load(speed == 60).ok_or("Cannot read SSL_CERT_FILE.")?;
+    let trust = Trust::load().ok_or("Cannot read SSL_CERT_FILE.")?;
     let token = text(&settings, "token").to_string();
     let guild = text(&settings, "guildId");
     let discord = Discord::new(&trust, &token, text(&settings, "clientId"), guild).ok_or("Cannot configure Discord.")?;
@@ -76,7 +76,7 @@ fn run(now: fn() -> u64, speed: u32) -> Result<(), &'static str> {
 }
 
 pub fn start(now: fn() -> u64, speed: u32) -> ExitCode {
-    if speed == 60 && std::env::args().nth(1).as_deref() == Some("pure") { return pure::run(); }
+    if std::env::args().nth(1).as_deref() == Some("pure") { return pure::run(); }
     match run(now, speed) {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {

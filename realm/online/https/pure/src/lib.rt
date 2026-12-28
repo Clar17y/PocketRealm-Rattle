@@ -8,11 +8,11 @@ pub fn room(waiting: usize, places: usize) -> bool
 }
 
 #[total]
-pub fn remaining(read: usize) -> usize
-    ensures limit { result ≤ specs.maximum }
-    ensures room { result ≡ specs.maximum - read }
+pub fn remaining(budget: usize, read: usize) -> usize
+    ensures limit { result ≤ budget }
+    ensures room { result ≡ budget - read }
 {
-    65536usize.saturating_sub(read)
+    budget.saturating_sub(read)
 }
 
 #[total]
