@@ -14,11 +14,12 @@ SERVERS = ("original", "candidate")
 ROOT = Path(__file__).resolve().parent / "measurements"
 README = ROOT / "README.md"
 # These parts of a report may differ between two servers or two steps. The others describe the surroundings.
-OWN = {"server", "people", "players", "broken", "trials", "combined", "routes"}
+OWN = {"server", "storage", "people", "players", "broken", "trials", "combined", "routes"}
 WORK = ("Requests", "HTTP 200", "Other", "Requests/s", "200/s", "p50 ms", "p95 ms", "p99 ms", "Max ms")
 NEEDS = ("CPU ms/request", "PostgreSQL ms/request", "Memory MiB", "Client CPU")
 PEOPLE = ("Wanted/s", "Answered/s", "Answered", "p50 ms", "p95 ms", "p99 ms", "Late", "Dropped", "Client delay ms")
 PROGRAMS = {"server": "Server", "redis": "Redis", "postgresql": "PostgreSQL", "client": "Client"}
+STORAGE = {"disk": "on disk", "memory": "in memory"}
 TEXT = {"Server", "Route", "Image", "The server gets"}
 TRACE = (
     "GET /player", "GET /turns", "GET /player/skills", "GET /hp", "GET /resources", "GET /zones",
@@ -123,26 +124,58 @@ def steps(place):
     return [int(path.stem) for path in place.glob("[0-9]*.json")]
 
 
+def first(place):
+    """The first result of a server. All others name the same surroundings."""
+    found = steps(place)
+    assert found, f"{place} has no results"
+    return json.loads((place / f"{min(found)}.json").read_bytes())
+
+
+def same(report, source, known, varied=()):
+    """Check that a result is of the same servers in the same surroundings as those before it, which `known` describes."""
+    # The two benchmarks have times of their own.
+    times = {key: value for key, value in report.items() if key.endswith("Ms")}
+    server, storage = report.get("server", {}), report.get("storage", {})
+    parts = {"people" if "people" in report else "players": times, server.get("name", "server"): server, "storage": storage,
+             "surroundings": {key: value for key, value in report.items() if key not in OWN | times.keys()}}
+    facts = {f"{name}.{key}": value for name, part in parts.items() for key, value in part.items()}
+    # Nothing may be missing in one of them either.
+    facts |= {f"parts of {name}": sorted(part) for name, part in parts.items()}
+    changed = [name for name, value in facts.items() if name not in varied and known.setdefault(name, value) != value]
+    assert not changed, f"{source} differs from the results before it in {', '.join(changed)}"
+
+
+def complete(servers, folders):
+    """Check that no run was interrupted and that the servers took turns, over two runs in the opposite order."""
+    tried = sorted({n for reports in servers.values() for n, _ in reports})
+    for name, reports in servers.items():
+        for run, folder in enumerate(folders, 1):
+            for n in tried:
+                assert (n, run) in reports, f"{folder} is incomplete: the {name} has no result at step {n:,}"
+                if "broken" in reports[n, run]:
+                    break  # It wasn't tried with more.
+    if len(servers) == 1:
+        return
+    ran = [(n, run, name, trial["turn"]) for name, reports in servers.items() for (n, run), report in reports.items()
+           for trial in report["trials"]]
+    for (n, run, _), count in Counter((n, run, turn) for n, run, _, turn in ran).items():
+        assert count == 1, f"{folders[run - 1]}: the servers didn't take turns at step {n:,}"
+    for (n, name, _), count in Counter((n, name, turn) for n, _, name, turn in ran).items():
+        assert 2 * count <= len(folders) + 1, (
+            f"{', '.join(map(str, folders))}: the servers ran in the same order at step {n:,}, so one run needs --reverse")
+
+
 def collect(folders, read):
-    """The reports of each server by step and run, after a check that nothing but the server and the step changed."""
-    servers = {}
+    """The reports of each server by step and run, and one of them for what all have in common."""
+    servers, known = {name: {} for folder in folders for name in places(folder)}, {}
     for run, folder in enumerate(folders, 1):
         for name, place in places(folder).items():
             for n in steps(place):
-                servers.setdefault(name, {})[n, run] = read(place, n)
-    assert servers, "there are no results"
-    about, *others = [{key: value for key, value in report.items() if key not in OWN}
-                      for reports in servers.values() for report in reports.values()]
-    assert all(other == about for other in others), "the results have different surroundings"
-    for name, reports in servers.items():
-        program, *others = [report.get("server") for report in reports.values()]
-        assert all(other == program for other in others), f"the results are of more than one {name}"
-        servers[name] = dict(sorted(reports.items()))
-    if len(servers) > 1:
-        turns = [(step, trial["turn"]) for reports in servers.values() for step, report in reports.items()
-                 for trial in report["trials"]]
-        assert len(set(turns)) == len(turns), "the servers didn't take turns"
-    return servers, about
+                servers[name][n, run] = report = read(place, n)
+                same(report, place / f"{n}.json", known)
+    assert known, "there are no results"
+    complete(servers, folders)
+    return {name: dict(sorted(reports.items())) for name, reports in servers.items()}, report
 
 
 def table(head, rows):
@@ -165,8 +198,7 @@ def describe(servers, about):
     """The surroundings and the servers in words. The files hold the rest."""
     lines = [f"* Machine: {about['cpu']}, {about['logicalCpus']} logical processors"]
     if "storage" in about:
-        place = {"disk": "on disk", "memory": "in memory"}[about["storage"]["kind"]]
-        lines.append(f"* A server gets {size(about['machine'])}. PostgreSQL keeps its data {place}.")
+        lines.append(f"* A server gets {size(about['machine'])}. PostgreSQL keeps its data {STORAGE[about['storage']['kind']]}.")
     for name, reports in servers.items():
         if server := next(iter(reports.values())).get("server"):
             origin = [f"{key} `{server[key]}`" for key in ("commit", "program", "sha256") if key in server]
@@ -176,9 +208,21 @@ def describe(servers, about):
     return "\n".join(lines)
 
 
-def failures(who, statuses):
+def remarks(who, statuses, trials):
+    """What a reader of a table should know about one of its rows."""
     codes = [f"{count:,} × {code}" for code, count in statuses.items() if code != "200"]
-    return [f"* {who}: " + ", ".join(codes)] if codes else []
+    lines = [f"* {who}: " + ", ".join(codes)] if codes else []
+    if any(strained(trial) for trial in trials):
+        lines.append(f"* {who}: the client itself was late or busy, so it may have been the limit")
+    return lines
+
+
+def strained(trial):
+    """Whether the client's own delay reached half of the p95, or its threads were busy for 80% of the time."""
+    late = 2 * (trial.get("clientDelayP99Ms") or 0) >= (trial["p95Ms"] or inf)
+    if late or "use" not in trial:
+        return late
+    return trial["use"]["client"]["cpuMs"] >= 0.8 * trial.get("threads", 1) * (trial.get("useMs") or trial["elapsedMs"])
 
 
 def needs(report):
@@ -215,7 +259,7 @@ def work(folder):
                      f"{total['requests'] - total['successes']:,}", *(f"{total[key]:,.2f}" for key in (
                          "requestsPerSec", "successesPerSec", "p50Ms", "p95Ms", "p99Ms", "maxMs")),
                      *(needs(report) if "use" in report["trials"][0] else ())])
-        notes += failures(who, total["statuses"])
+        notes += remarks(who, total["statuses"], report["trials"])
         routes[n][name] = report["routes"]
     parts = [describe(servers, about)]
     if rows:
@@ -262,13 +306,14 @@ def highest(reports, p95=500, answered=99.9):
 
 
 def bears(folders, name):
-    """The most people that a server bears in every run, and the most memory in MiB that its program needs for them.
-
-    Tests of other texts with these numbers, such as realm/online/HOSTING.md, can use it."""
-    reports = collect(folders, read_step)[0][name]
-    best, _ = highest(reports)
-    needed = [report["trials"][0]["use"]["server"]["memoryMiB"] for (n, _), report in reports.items() if n == best]
-    return best, max(needed, default=None)
+    """The most people that a server bears in every run, its machine, the most MiB that its program needs for them, and
+    PostgreSQL's processor time as a multiple of its own. Tests of other texts with these numbers can use it."""
+    servers, about = collect(folders, read_step)
+    best, _ = highest(servers[name])
+    assert best, f"no step of the {name} is within the limits"
+    used = [report["trials"][0]["use"] for (n, _), report in servers[name].items() if n == best]
+    server, postgresql = (sum(use[program]["cpuMs"] for use in used) for program in ("server", "postgresql"))
+    return best, about["machine"], max(use["server"]["memoryMiB"] for use in used), postgresql / server
 
 
 def verdict(reports, p95, answered):
@@ -294,7 +339,8 @@ def people(folders, p95=500, answered=99.9):
              f"A request without an answer fails after {limit:g} s. 100% CPU is one processor."]
     for name, reports in servers.items():
         done = {step: report["trials"][0] for step, report in reports.items() if "broken" not in report}
-        notes = [line for (n, run), trial in done.items() for line in failures(f"{n:,} people in run {run}", trial["statuses"])]
+        notes = [line for (n, run), trial in done.items()
+                 for line in remarks(f"{n:,} people in run {run}", trial["statuses"], [trial])]
         parts.append(f"**{name.capitalize()}**")
         if done:
             parts.append(step_table(("People", "Run", "Turn"), [
@@ -322,37 +368,54 @@ def summary(folders):
 
 def images(folders, n=500):
     """The original with the same people in different images, while everything else is the same."""
-    rows, notes, known = [], [], []
+    rows, notes = [], []
     for _, runs in groupby(folders, series):
-        servers, about = collect([*runs], read_step)
-        for (step, run), report in servers["original"].items():
-            if step == n:
-                server = dict(report["server"])
-                (image,) = server.pop("image")
-                known.append((about, server))
-                if "broken" in report:
-                    notes.append(f"* `{image}` in run {run}: broke down, because {report['broken']}")
-                else:
-                    rows.append([f"`{image}`", str(run), *step_cells(report["trials"][0])])
-    assert all(surroundings == known[0] for surroundings in known), "the images had different surroundings"
-    return "\n\n".join([step_table(("Image", "Run"), rows)] * bool(rows) + ["\n".join(notes)] * bool(notes))
+        runs = [*runs]
+        reports = collect(runs, read_step)[0]["original"]
+        for run, folder in enumerate(runs, 1):
+            # A server that broke down with fewer people wasn't tried with so many.
+            report = next((report for (step, number), report in reports.items()
+                           if number == run and (step == n or step < n and "broken" in report)), None)
+            assert report, f"{folder} has neither a result at step {n:,} nor a breakdown before it"
+            (image,) = report["server"]["image"]
+            broken = ["broke down", *["–"] * (len(PEOPLE) + 2 * len(PROGRAMS) - 1)] if "broken" in report else None
+            rows.append([f"`{image}`", str(run), *(broken or step_cells(report["trials"][0]))])
+            if broken:
+                notes.append(f"* `{image}` in run {run}: broke down at {report['people']:,} people, because {report['broken']}")
+    return "\n\n".join([step_table(("Image", "Run"), rows)] + ["\n".join(notes)] * bool(notes))
 
 
-PAGES = {"work": lambda folders: work(*folders), "people": people, "summary": summary, "images": images}
+PAGES = {"history": lambda folders: work(*folders), "work": lambda folders: work(*folders),
+         "people": people, "summary": summary, "images": images}
+# What the runs of these tables vary on purpose. All else is the same on the whole page, apart from its history.
+VARIED = {"summary": {"surroundings.machine"}, "people": {"surroundings.machine"}, "images": {"original.image"},
+          "work": {"storage.kind", "storage.filesystem"}}
+
+
+def belong(page, folders, heading, known):
+    """Check that the runs of a table were made as its heading says, and like all others on the page."""
+    # On Alpine only the original runs.
+    for place in [folder / name for folder in folders for name in (SERVERS[:1] if page == "images" else SERVERS)]:
+        report = first(place)
+        same(report, place, known, VARIED[page])
+        proper = {"people": size(report["machine"]), "work": STORAGE[report["storage"]["kind"]]}.get(page, heading)
+        assert proper.lower() == heading.lower(), f"{place} belongs below the heading {proper!r}, not below {heading!r}"
 
 
 def published():
     """The README with all tables computed again from the published files, and the runs that are still missing."""
-    missing = {}
+    text = README.read_text(encoding="utf-8")
+    missing, known = {}, {}
 
     def fill(match):
         begin, page, names = match.groups()
         folders = {name: ROOT / name for name in names.split()}
         absent = [name for name, folder in folders.items() if not any(map(steps, places(folder).values()))]
         missing.update(dict.fromkeys(absent))
+        if page in VARIED and not absent:
+            belong(page, folders.values(), re.findall("^#+ (.+)$", text[:match.start()], re.M)[-1], known)
         return f"{begin}\n{'**Not measured yet.**' if absent else PAGES[page]([*folders.values()])}\n<!-- end -->"
 
-    text = README.read_text(encoding="utf-8")
     return re.sub(r"(<!-- timings (\w+) (.+?) -->)\n.*?<!-- end -->", fill, text, flags=re.S), [*missing]
 
 
@@ -379,8 +442,7 @@ def main(argv=None):
         print("The tables of measurements/README.md fit the published files")
     elif not args.folders:
         parser.error("name the output of bench, or use --check or --write")
-    elif any("people" in json.loads((place / f"{n}.json").read_bytes())
-             for place in places(args.folders[0]).values() for n in steps(place)):
+    elif "people" in first(next(iter(places(args.folders[0]).values()))):
         print(people(args.folders, args.p95, args.answered))
     else:
         print("\n\n".join(map(work, args.folders)))
