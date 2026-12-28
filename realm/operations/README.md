@@ -34,15 +34,17 @@ If the desk says that something changed after the page was opened, nothing was d
 
 ## Events, bosses and pauses
 
-Under **World events** you start an event for one zone (six hours) or for everybody (four hours), and you can end each early. The zones keep their limits: two events, or a boss with one event, and four in the whole land. An event for everybody, or for one kind of enemy or resource, needs half an hour after the last one. **Call a boss** brings one to its zone when no other is there.
+The desk names the running season. Bosses, events and the casino payment schedule on the desk belong to Preseason. A member’s page shows which character they play. Turns and items you give always go to their first character.
 
-**Pause the game** when you want to repair something in peace. Everybody can still read every page and sign in, but nobody can act, and shared fights, bosses and events wait. Turns and health follow the clock as always. The pause survives a restart.
+Under **World events** you start an event for one zone (six hours) or for everybody (four hours), and you can end each early. The zones keep their limits: two events, or a boss with one event, and four in the whole land. An event for everybody, or for one kind of enemy or resource, needs a check more than half an hour after the last one. If no event can start, the page explains why and when to check again. **Call a boss** brings one to its zone when no other is there.
+
+**Pause the game** when you want to repair something in peace. Everybody can still read every page and sign in, but nobody can act, and shared fights, bosses and events wait. Turns and health follow the clock as always. The pause survives a restart. A notice at the top of each page stays until you continue.
 
 **Ban** signs a member out at once and refuses their password and invitation. Their character, letters and place in a shared fight stay, and you can lift the ban at any time.
 
 ## Reports
 
-Members choose **Report** at the top of their pages. They see the state of their own reports, never your notes or the reports of others. Each member can have 20 reports waiting. A new state also appears under **Notices**, where a member reads what happened meanwhile: somebody scouted or challenged them, a boss came or fell, their guild launched an expedition, one they fought in was won or lost, or the turn bank is full.
+Members choose **Report** at the top of their pages. The description needs at least 10 characters. They see the state of their own reports, never your notes or the reports of others. Each member can have 20 reports waiting. A new state also appears under **Notices**, where a member reads what happened meanwhile: somebody scouted or challenged them, a boss came or fell, their guild launched an expedition, one they fought in was won or lost, a season ended, or the turn bank is full.
 
 Open **Reports** at the desk, read one and decide: its state, a note for yourself, duplicates and flags. Select the status, an optional inclusive UTC start date and a limit from 1 to 500. The default is 100. The page says how many will be sent and whether more match. **Export this list** gives one line of JSON for each report without a name. Addresses, tokens and passwords are replaced. Of a report that the member didn't call public it holds only the summary and the page, as in the original. Read the file before you pass it on, because no rule finds every private word.
 
