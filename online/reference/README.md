@@ -97,7 +97,8 @@ thread of their own, as in `bench --people`.
 Without keys the original refuses payments and Discord, and sends no push messages. The option `--services` gives it
 keys and leads the names of the payment service, a push service and Discord to [stand-ins](services.mjs)
 in the client's container. A certificate made for this run lets the original use its own libraries unchanged.
-Nothing leaves the lab.
+Nothing leaves the lab. The recordings are 12 suites of payments (342 steps), 35 of push messages (497) and 25 of
+Discord (519). Each repeats on the original without a difference.
 
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm --services replay
