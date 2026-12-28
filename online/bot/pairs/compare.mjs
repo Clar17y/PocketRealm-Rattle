@@ -10,12 +10,15 @@ function normalize(steps) {
   const replace = value=>value.replace(/\d{17,20}/g,k=>names.get(k)??k)
     .replace(/\b[A-Z0-9]{8}\b/g,k=>codes.get(k)??k)
   return steps.map(({name,lanes,ids,web,exit,rows,messages},i)=>{
-    const allocated = ids.map(({value,kind},j)=>{
+    const counts = new Map()
+    const allocated = ids.map(({value,kind})=>{
       assert(!names.has(value) && /^\d{17,20}$/.test(value))
-      const label = '$'+i+'.'+j
+      const key = replace(kind)
+      counts.set(key,(counts.get(key)??0)+1)
+      const label = '$'+i+'.'+key+'#'+counts.get(key)
       names.set(value,label)
-      return replace(kind)
-    })
+      return label
+    }).sort()
     const links = []
     for (const r of Object.values(lanes).flat()) {
       const body = r.answer?.body
@@ -64,4 +67,38 @@ export async function test() {
       console.log('Detected',change,key)
     }
   }
+  for (const edit of [
+    s=>{ delete s.lanes.game[0].answer },
+    s=>{ s.lanes.game[0].answer.status = 409 },
+    s=>{ s.web = {status:200} },
+    s=>{ s.messages['outside:discord'] = [['POST /hook',{}]] }
+  ]) {
+    const actual = structuredClone(sample)
+    edit(actual[0])
+    assert((await check(actual)).length)
+  }
+  console.log('Detected missing answer, changed status, extra website answer and outside delivery')
+
+  const linked = (id,message,code)=>[{
+    name:'issue',ids:[{kind:'reply',value:message}],
+    lanes:{main:[{path:'/api/v1/discord/link-codes',answer:{status:201,body:{code,expiresAt:'soon'}}},
+      {path:'/messages/'+message,body:{content:'Code '+code}}]},
+    rows:[{table:'links',before:null,after:{id,message}}],messages:{}
+  },{
+    name:'claim',ids:[],lanes:{main:[{path:'/links/'+id}]},rows:[],messages:{},web:{body:{code}}
+  }]
+  const left = linked('aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa','1500000000000010000','AAA11111')
+  const right = linked('bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb','1500000000000020000','BBB22222')
+  assert.deepEqual(await compare({},tables,left,right),[])
+  for (const edit of [
+    s=>{ s[0].rows[0].after.message = '1500000000000020001' },
+    s=>{ s[0].lanes.main[1].body.content = 'Code AAA11111' },
+    s=>{ s[1].web.body.code = 'CCC33333' },
+    s=>{ s[1].lanes.main[0].path = '/links/cccccccc-cccc-4ccc-accc-cccccccccccc' }
+  ]) {
+    const actual = structuredClone(right)
+    edit(actual)
+    assert((await compare({},tables,left,actual)).length)
+  }
+  console.log('Checked identifiers and codes across replies, requests and rows')
 }

@@ -4,7 +4,8 @@ import { now } from '../../../reference/session.mjs'
 export default async function({step,web,db}) {
   async function code(title,actor=20) {
     const {lanes} = await step(title,{command:'link',actor})
-    return lanes.main.find(r=>r.service==='game').answer.body.code
+    const card = lanes.main.find(r=>r.method==='PATCH').body
+    return JSON.stringify(card).match(/\b[A-Z0-9]{8}\b/)[0]
   }
   const claim = (name,code,who='a',sync=false)=>web(name,who,'POST /discord/link',{code},sync ? {
     jobs:true,done:lab=>lab.step.lanes.links?.some(r=>r.path.endsWith('/synced'))
@@ -21,7 +22,11 @@ export default async function({step,web,db}) {
   await views('linked')
   await web('unlink','a','DELETE /discord/link')
   await views('unlinked')
-  await step('report refused',{command:'report'})
+  await step('report precheck',{command:'report'})
+  await step('submit unlinked report',{modal:'report:'+id(20),fields:{
+    title:'Missing reward',description:'No reward after winning the battle.',
+    steps:'Fight in the arena',area:'combat',privacy:'private'
+  }})
   await step('preferences refused',{command:'notify'})
   await claim('link again and sync',await code('new code'),'a',true)
   await claim('account taken',await code('second person',21))

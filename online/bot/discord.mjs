@@ -31,8 +31,7 @@ export function discord(lab,firstId) {
   }
 }
 
-export function interaction(lab,s) {
-  const n = 1000+lab.steps.length
+export function interaction(lab,s,n=1000+lab.steps.length) {
   const actor = s.actor??20
   const who = member(actor,s.staff?[id(11)]:[])
   const ch = lab.channels.get(id(s.channel??14))??channel(s.channel??14)
@@ -96,11 +95,20 @@ export function rest(lab,r) {
     session_start_limit:{total:1000,remaining:999,reset_after:60000,max_concurrency:1}}))
   if (route==='PUT applications/'+id(1)+'/guilds/'+id(2)+'/commands') return answer(()=>body)
   if (root==='interactions' && lab.interactions.get(b)?.id===a && c==='callback' && method==='POST')
-    return answer(()=>undefined)
+    return answer(()=>{
+      const source = lab.interactions.get(b)
+      source.updating = body.type===6
+      if (body.type===7 && source.message)
+        lab.messages.set(source.message.id,{...source.message,...body.data})
+    })
   if (root==='webhooks' && a===id(1) && lab.interactions.has(b) &&
     ((method==='PATCH' && c==='messages' && d==='@original') || (method==='POST' && !c))) {
     const source = lab.interactions.get(b)
-    return answer(()=>message(0,source.channel_id,{...body,id:source.message?.id??lab.issue('reply')}))
+    return answer(()=>{
+      const reply = message(0,source.channel_id,{...body,id:source.message?.id??lab.issue('reply')})
+      if (method==='PATCH' && source.updating && source.message) lab.messages.set(reply.id,reply)
+      return reply
+    })
   }
   if (root==='users' && method==='GET' && !b && /^\d+$/.test(a)) return answer(()=>({...user(22),id:a}))
   if (route==='POST users/@me/channels') return answer(()=>{

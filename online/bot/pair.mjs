@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { request as send } from 'node:http'
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
-import { gzipSync, gunzipSync } from 'node:zlib'
+import { gzipSync, gunzipSync, brotliDecompressSync, inflateSync, zstdDecompressSync } from 'node:zlib'
 import Redis from 'ioredis'
 import { prepare } from '../reference/fixtures.mjs'
 import { database, delta, parse } from '../reference/storage.mjs'
@@ -61,8 +61,11 @@ async function play(name,store,users,suite) {
         // Empty timer reads must not move the next foreground draw.
         const index = poll ? route+'/'+(++number[route]) : ++number.main
         const reply = await relay(req,bytes,name+'/'+lab.step.name+'/'+index)
+        const encoding = reply.headers['content-encoding']??'identity'
+        const decode = {identity:b=>b,gzip:gunzipSync,br:brotliDecompressSync,deflate:inflateSync,zstd:zstdDecompressSync}
+        const text = decode[encoding](reply.raw).toString()
         let body
-        try { body = parse(reply.raw.toString()) } catch { body = reply.raw.toString() }
+        try { body = parse(text) } catch { body = text }
         if (poll) {
           lab.initial.delete(route)
           const query = {'links/unsynced':{guildId:id(2)},'support/tickets/unposted':{},'notifications/pending':{limit:'50'}}
@@ -71,7 +74,6 @@ async function play(name,store,users,suite) {
         }
         r.answer = {status:reply.status,body}
         lab.log(r,lane)
-        if (drop && cut.stop) lab.child.kill('SIGKILL')
         return drop ? {drop:true} : reply
       }
       async function step(title,options={}) {
@@ -90,10 +92,11 @@ async function play(name,store,users,suite) {
         records.push(record)
         return record
       }
-      const web = (title,who,route,body,opts={})=>step(title,{...opts,async act(){
+      const web = (title,who,route,body,opts={})=>step(title,{...opts,async act(lab,until){
         const req = request(name+'/'+title+'/0',who,route,body)
         const {status,json,text} = await clients.play(req)
         lab.step.web = {who,route,body,status,json,text}
+        if (opts.signal) await until(()=>opts.cut.used)
         lab.touch()
       }})
       await step('ready',{start:true})

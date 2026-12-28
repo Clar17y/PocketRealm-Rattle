@@ -117,7 +117,7 @@ async function run(lab,s) {
   } else {
     await until(lab,()=>!lab.pending && performance.now()-lab.last>=(s.quiet??85) &&
       (!s.jobs || [...lab.answers.values()].every(values=>!values.length)) &&
-      (!s.done || s.done(lab)),s.timeout)
+      (!s.done || s.done(lab)),s.timeout,s.stopped)
   }
   for (const [key,values] of lab.answers) if (values.length) throw Error('Missing game request '+key)
   for (const fault of lab.faults) if (fault.values.length) throw Error('Unused fault '+fault.match)

@@ -48,5 +48,10 @@ export default [
   {...cleanup,name:'none',options:{scan_limit:0,public_id:'SUP-C'}},
   {...cleanup,name:'delete',options:{confirm:true},faults:[[/^DELETE channels/,403]]},
   {...cleanup,name:'fetch failed',faults:[[/^GET channels/,403]]},
-  {...cleanup,name:'unavailable',act:lab=>lab.event('CHANNEL_DELETE',channel(5)),faults:[[/^GET channels/,404]]}
+  {...cleanup,name:'unavailable',async act(lab,until){
+    // Delete just after a poll so the next timer cannot race the command for the 404.
+    await until(()=>lab.step.idle.some(r=>r.path.endsWith('/support/tickets/unposted')))
+    lab.event('CHANNEL_DELETE',channel(5))
+    lab.touch()
+  },faults:[[/^GET channels/,404]]}
 ]
