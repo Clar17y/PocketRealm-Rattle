@@ -476,6 +476,22 @@ impl Scene<'_> {
         let _ = write!(out, "<p>Tier {} · {} · Room {}/{}", run.tier,
             if run.open() { "In Progress" } else if run.step.status == COMPLETED { "Completed" } else { "Failed" },
             run.step.room + 1, expedition::layout(run.tier - 1).size);
+        if run.step.status == raids::FAILED {
+            if run.step.wipes == 3 {
+                let _ = write!(out, " ? Defeated in room {} of {}", run.step.room + 1, expedition::layout(run.tier - 1).size);
+            } else if run.tries.last().is_some_and(|t| t.recalled) {
+                out.push_str(" ? Abandoned");
+            } else {
+                out.push_str(" ? Called off");
+                // The roster was cleared. Only the guild log keeps the count.
+                if let Some(line) = self.hall.guild(run.guild).and_then(|g| g.log.iter().find(|l|
+                    l.kind == raid_hall::DESERTED && l.at == run.ended && l.facts[0] == run.tier)) {
+                    let _ = write!(out, ", {} of {} people", line.facts[1], LEAST);
+                } else {
+                    out.push_str(" for lack of people");
+                }
+            }
+        }
         let wipes = run.step.wipes as u64;
         if wipes > 0 { let _ = write!(out, " · {} wipe{}", wipes, plural(wipes)); }
         let _ = write!(out, " · {}</p>", moment(if run.ended == 0 { run.start } else { run.ended }));

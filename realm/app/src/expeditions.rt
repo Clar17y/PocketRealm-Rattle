@@ -1101,6 +1101,7 @@ pub mod tests {
         assert_eq!(notes.iter().filter(|&&n| n == (raid_hall::FORCED, 1, 1)).count(), 3);
         assert_eq!(notes.last(), Some(&(raid_hall::FAILED, 3, 0)));
         assert!(t.page(3, "/expeditions").unwrap().contains("failed after 3 attempts"));
+        assert!(t.page(3, "/expeditions/history").unwrap().contains(&format!("Defeated in room {} of 5", run.step.room + 1)));
         assert!(notices(&t, 3, false, true).contains("failed after 3 attempts"));
         assert!(!notices(&t, 2, false, true).contains("Expedition Failed"));
         // The one who fought waits. The officer who launched does not.
@@ -1318,6 +1319,7 @@ pub mod tests {
         let id = t.launch(1);
         assert!(!page(&t).contains("Last expedition"));
         t.take(Command::Abandon(id));
+        assert!(t.page(3, "/expeditions/history").unwrap().contains("Abandoned"));
         assert!(page(&t).contains("abandoned the expedition") && !page(&t).contains("Called off"));
         t.camp.close();
     }
@@ -1332,7 +1334,10 @@ pub mod tests {
         assert_eq!((run.step.status, run.tries.len(), run.party.len(), run.ended), (FAILED, 0, 0, t.at));
         assert!(!notices(&t, 3, false, true).contains("Expedition Failed"));
         assert_eq!(t.camp.game(1, t.at).raids.lock(1), 0);
-        assert!(t.page(3, "/expeditions/history").unwrap().contains("Failed"));
+        let history = t.page(3, "/expeditions/history").unwrap();
+        assert!(history.contains("Failed") && history.contains("Called off, 4 of 5 people"));
+        t.alter(|hall| hall.guilds[0].log.retain(|l| l.kind != raid_hall::DESERTED));
+        assert!(t.page(3, "/expeditions/history").unwrap().contains("Called off for lack of people"));
         t.camp.close();
     }
 
