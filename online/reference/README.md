@@ -341,7 +341,8 @@ whether the candidate uses the supplied Redis instance.
 Replay compares parsed JSON values, so number spellings such as `1` and `1.0` agree.
 Only selected headers are compared. For `ETag` the comparison distinguishes weak,
 strong and absent tags and ignores the opaque value.
-Replay preserves array order, including SQL ties, and event order within each socket.
+Replay preserves array order, including SQL ties, and event order within each socket. Only the new and
+changed items of a reply can come in any order, because the original asks for them without one.
 It ignores order across sockets. Writes that cancel out within a step leave no row delta.
 
 An observed result applies to the recorded input and state. The [refusal audit](REFUSALS.md)

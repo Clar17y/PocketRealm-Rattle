@@ -157,7 +157,6 @@ def render(base, records):
     failed, repeated = base["sample"]
     website = read(RESULTS / "website-sample.json")
     chapters = website["chapters"].values()
-    series, outside = read(RESULTS / "observations.json")["runs"]
     plan = base["plan"]
     cases = trial_cases()
     values = {"FILES": base["client"]["files"], "COMMIT": base["client"]["commit"],
@@ -167,7 +166,7 @@ def render(base, records):
               "ROUTES": base["routes"], "SUITES": len(base["suites"]),
               "UNSERVED": sum(base["unserved"].values()), "DISCORD": base["unserved"]["Discord"],
               "ALL_ROUTES": base["routes"] + sum(base["unserved"].values()),
-              "SERIES": series["commit"], "OUTSIDE": outside["commit"], "SAMPLE_COMMIT": failed["commit"],
+              "SERIES": read(RESULTS / "observations.json")["commit"], "SAMPLE_COMMIT": failed["commit"],
               "TESTS": len(record.test_labels()), "RECOVERY": sum(map(len, RECOVERY.values())),
               "RUNS": len(trials()), "SCRIPTS": len({run.split()[0] for run in trials()}),
               "CHECKS": len(cases["check.py"]), "STATEMENTS": len(cases["statements.py"]),
@@ -179,7 +178,6 @@ def render(base, records):
               "FIELDS": base["fields"], "CHANGED": base["changed"],
               "NAMES": table(expected()), "CAPACITY": base["capacity"],
               "WORLD": f"{base['world']:,}", "SEASON": f"{base['season']:,}",
-              "GUARDS": base["suites"]["guards"]["steps"],
               "SCALE": ", ".join(f"{r['summary_ms']:,} ms at {r['characters']:,}" for r in base["scale"]),
               "SAMPLE": f"{failed['requests']:,}", "REPEAT": f"{repeated['requests']:,}",
               "SAMPLE_PLAYERS": failed["players"], "SEED": failed["seed"], "CAUGHT": len(failed["caught"]),
@@ -238,8 +236,8 @@ def check_report(text, base, records):
 
 
 def check_observations(observed, base):
-    require(observed["suites"] == record.earlier_series(totals_for(base, observed["suites"])) and observed["differences"] == base["differences"]
-            and all(run["logs"] and digests(*run["logs"].values()) for run in observed["runs"]), "historical observations changed")
+    require(observed["suites"] == totals_for(base, observed["suites"]) and observed["differences"] == base["differences"]
+            and observed["logs"] and digests(*observed["logs"].values()), "historical observations changed")
 
 
 def main(draft=False):

@@ -172,7 +172,7 @@ class Records(unittest.TestCase):
             (out / "prove-1.log").unlink()
             fails()
 
-    def test_earlier_runs_name_their_commits_and_logs(self):
+    def test_the_earlier_run_names_its_commit_and_logs(self):
         with TemporaryDirectory() as temp, patch.object(record, "replay", lambda *_: {}):
             desk = Path(temp)
             full, out, storm = (desk / name for name in ("full-1.txt", "out-1.txt", "storm.txt"))
@@ -180,13 +180,14 @@ class Records(unittest.TestCase):
                 path.write_text(path.name)
             storm.write_text("\n".join(["seed 51 players 40 requests 22 max 1.5 events {} SIGKILL 2 abandoned 20 faults 0",
                                         *(f"caught {name} 1" for name in self.base["plan"]["storm.py"])]))
-            self.assertEqual(record.observe(record.dated([f"one={full}", f"two={storm}"]))["runs"],
-                             [{"commit": "one", "logs": {path.name: digest(path) for path in (full, out)}},
-                              {"commit": "two", "logs": {storm.name: digest(storm)}}])
+            seen = record.observe(record.dated([f"one={full}", f"one={storm}"]))
+            self.assertEqual((seen["commit"], seen["logs"]), ("one", {path.name: digest(path) for path in (full, out, storm)}))
+            with self.assertRaisesRegex(ValueError, "expected 1"):
+                record.observe(record.dated([f"one={full}", f"two={storm}"]))
             (desk / "again").mkdir()
             again = (desk / "again" / storm.name)
             again.write_text("another run")
-            with self.assertRaisesRegex(ValueError, "two logs of two are named storm.txt"):
+            with self.assertRaisesRegex(ValueError, "two logs are named storm.txt"):
                 record.observe(record.dated([f"two={storm}", f"two={again}"]))
             sample = record.storm_sample("two", storm)
             self.assertEqual((sample["commit"], sample["log"]), ("two", digest(storm)))
@@ -194,7 +195,7 @@ class Records(unittest.TestCase):
         check.check_observations(observed, self.base)
         for logs in ({}, {"full-1.txt": "unknown"}):
             with self.subTest(logs=logs), self.assertRaisesRegex(ValueError, "historical"):
-                check.check_observations(dict(observed, runs=[{"commit": "one", "logs": logs}]), self.base)
+                check.check_observations(dict(observed, logs=logs), self.base)
 
     def test_both_storm_runs_are_of_one_commit(self):
         def mixed(path):
@@ -216,10 +217,7 @@ class Records(unittest.TestCase):
             record.publish(None)
         write.assert_not_called()
 
-    def test_new_recording_is_required_only_for_the_release(self):
-        current = check.totals_for(self.base)
-        self.assertIn("ranks", current)
-        self.assertNotIn("ranks", record.earlier_series(current))
+    def test_every_recording_is_required(self):
         with patch("steps.ARCHIVES") as archives:
             archives.glob.return_value = [p for p in record.ARCHIVES.glob("*.json.gz") if p.name != "ranks.json.gz"]
             with self.assertRaisesRegex(ValueError, "ranks"):

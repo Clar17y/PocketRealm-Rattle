@@ -65,12 +65,10 @@ failures for which the original has separate transactions. The board serializes 
 ## Recorded differences
 
 Travel, forage, journey and tax match in full. World routes also match in inventory, overview, admin, unseeded,
-stale, recovery, contracts, brews, pvp, casino, crafting and versions-missing.
+stale, recovery, contracts, brews, pvp, casino, crafting, questing and versions-missing.
+New items come in the order of their grant. The original's fetchItemDTOs query has no ORDER BY, so the
+comparison ignores the order of the new and the changed items in a reply.
 
-- Loot order: in questing, explore-for-loot-2 and explore-for-loot-3 return new items in grant order. The original's
-  fetchItemDTOs query has no ORDER BY. It returned Cut Ruby second instead of fifth in the first list,
-  then Spider Silk before Rat Tail in the second. The comparison binds new IDs by position, so the change
-  of order also appears in item rows. The items and quantities match after accounting for those bindings.
 - In baglimits, both requests in mine-node-race mine the same node in sequence. The original refuses one with
   409 NODE_STATE_CHANGED. The inventory also shows one fewer occupied slot because both earlier requests
   in use-hp-race consumed potions, emptying the stack.

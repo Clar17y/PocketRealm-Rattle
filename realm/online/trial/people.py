@@ -341,7 +341,9 @@ def chat_history_and_npc_reactions(program: str) -> None:
         f"('{m_act_live}', 'world', 'world', '00000000-0000-0000-0000-000000000000', 'System', "
         "'Live activity', 'activity', now() AT TIME ZONE 'UTC' - INTERVAL '5 seconds'),"
         f"('{m_act_exp}', 'world', 'world', '00000000-0000-0000-0000-000000000000', 'System', "
-        "'Expired activity', 'activity', now() AT TIME ZONE 'UTC' - INTERVAL '2 seconds');"
+        "'Expired activity', 'activity', now() AT TIME ZONE 'UTC' - INTERVAL '2 seconds'),"
+        + ",".join(f"('{uuid.uuid4()}', 'zone', 'zone:{zone_a}', '{player(a)}', 'Trial{a}', '{line}', 'player', "
+                   "now() AT TIME ZONE 'UTC')" for line in ("first", "second")) + ";"
         "INSERT INTO chat_activities (id, chat_message_id, event_type, scope, zone_id, actor_player_id, "
         "actor_username, subject_name, subject_rarity, message, metadata, expires_at, created_at) VALUES "
         f"('{act_ach}', '{m_act_live}', 'achievement', 'zone', '{zone_a}', '{player(a)}', 'Trial{a}', "
@@ -371,7 +373,9 @@ def chat_history_and_npc_reactions(program: str) -> None:
         assert st == 200 and all(m["messageType"] != "activity" for m in body["messages"]), body
 
         # Scoped channel auth
-        assert call(s, "GET", f"/api/v1/chat/history?channelType=zone&channelId=zone:{zone_a}", a)[0] == 200
+        # The two lines of this zone have the same time.
+        st, body, _ = call(s, "GET", f"/api/v1/chat/history?channelType=zone&channelId=zone:{zone_a}", a)
+        assert st == 200 and [m["message"] for m in body["messages"]] == ["first", "second"], body
         assert call(s, "GET", f"/api/v1/chat/history?channelType=zone&channelId=zone:{zone_other}", a)[0] == 403
         assert call(s, "GET", f"/api/v1/chat/history?channelType=guild&channelId=guild:{guild_a}", a)[0] == 200
         assert call(s, "GET", f"/api/v1/chat/history?channelType=guild&channelId=guild:{guild_a}", b)[0] == 403

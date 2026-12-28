@@ -334,32 +334,23 @@ def capture(step, path, before):
     return seal({"input": before, "log": digest(path), **ran, "result": result})
 
 
-def earlier_series(suites):
-    # The historical runs predated ranks and the additional outside-service guards.
-    suites.pop("ranks")
-    suites["guards"]["steps"] = 799
-    return suites
-
-
 def dated(args):
     """COMMIT=LOG for each log. A log does not name its build, so the author of the record does."""
     return [(commit, Path(path)) for commit, path in (arg.split("=", 1) for arg in args)]
 
 
 def observe(runs):
-    """Retain earlier, separately run suites as historical evidence only."""
+    """Keep an earlier run of all suites, which can take several logs, as historical evidence only."""
     groups = expected()
-    suites = earlier_series(catalogue(groups))
-    totals = replay([line for _, path in runs for line in named.records(path)], groups, suites)
+    totals = replay([line for _, path in runs for line in named.records(path)], groups, catalogue(groups))
+    commit, = {commit for commit, _ in runs}
     logs = {}
-    for commit, path in runs:
-        files = logs.setdefault(commit, {})
+    for _, path in runs:
         for part in named.files(path):
-            if part.name in files:
-                raise ValueError(f"two logs of {commit} are named {part.name}")
-            files[part.name] = digest(part)
-    return {"suites": totals, "differences": digest(named.DEFAULT),
-            "runs": [{"commit": commit, "logs": files} for commit, files in logs.items()]}
+            if part.name in logs:
+                raise ValueError(f"two logs are named {part.name}")
+            logs[part.name] = digest(part)
+    return {"suites": totals, "differences": digest(named.DEFAULT), "commit": commit, "logs": logs}
 
 
 def storm_sample(commit, path):

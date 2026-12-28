@@ -23,6 +23,7 @@ const CHECK_CHAT_RATE_LIMIT: &str = "SELECT 1 FROM chat_messages \
     LIMIT 1";
 
 // Activity lines without a live announcement are hidden even in an unfiltered channel.
+// The newest come first, also among lines of the same time. `history` turns them around.
 const HISTORY: &str = "SELECT m.id,m.player_id,m.username,m.message,m.message_type,
     (extract(epoch FROM m.created_at)*1000)::bigint,p.active_title
     FROM chat_messages m LEFT JOIN players p ON p.id=m.player_id
@@ -31,7 +32,7 @@ const HISTORY: &str = "SELECT m.id,m.player_id,m.username,m.message,m.message_ty
       AND (m.message_type<>'activity' OR EXISTS (
         SELECT 1 FROM chat_activities a WHERE a.chat_message_id=m.id
           AND a.expires_at>=TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms'))
-    ORDER BY m.created_at DESC,m.ctid LIMIT $5::bigint";
+    ORDER BY m.created_at DESC,m.ctid DESC LIMIT $5::bigint";
 
 fn can_access_channel(tx: &mut Tx<'_>, player_id: &str, channel_type: &str, channel_id: &str) -> Work<bool> {
     match channel_type {

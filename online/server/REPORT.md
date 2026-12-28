@@ -92,7 +92,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 201 | 9,248 | 5.576 |
 | 200 | 202 | 9,048 | 5.914 |
 
-[Deliberate faults](controls.py) require 72 edits to fail at the intended proof clause,
+[Deliberate faults](controls.py) require 75 edits to fail at the intended proof clause,
 64 harmless crate edits to build and 25 runtime faults to be seen (11 by `check.py`, 1 by `mail.py`, 1 by `rounds.py`, 2 by `settle.py`, 10 by `storm.py`). The latter change
 locks, receipt recovery, read order, queue behaviour, visit times, letter delivery and payments.
 The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
@@ -125,6 +125,7 @@ The last column names what covers the fault in this release. We chose it by read
 | Browser | Some answers had their fields in another order. | `811dc2c0` | [`order.py`](../../realm/online/trial/order.py) |
 | Browser | A hero whose weapon asks for more skill than the hero has could not fight. | `4122b713` | [`gear.py`](../../realm/online/trial/gear.py), `arena` and `friendly_duels` in [`people.py`](../../realm/online/trial/people.py) |
 | Browser | A site that an administrator had made with monsters of two zones could not be fought. | `a0e07c0e` | `spawned` in [`battle.py`](../../realm/online/trial/battle.py) |
+| Random players | A hero could not fight with a reward for 5,000 kills that had got bonuses. | `ac66d5c8` | [`gear.py`](../../realm/online/trial/gear.py), `arena` and `friendly_duels` in [`people.py`](../../realm/online/trial/people.py) |
 | Random players | An enemy of the expeditions could not be fought by its ID. | `3927f355` | `spiderling` in [`battle.py`](../../realm/online/trial/battle.py) |
 | Random players | The log of a room left out exhaustion and potions without healing. | `d9aa9a97` | Unit tests of the [battle part](../../realm/online/parts/battle/src/rounds.rt) |
 | Random players | The attacker's damage in the Arena left out wounds that go on. | `3080382c` | Unit tests of the [people part](../../realm/online/parts/people/src/tests.rt) |
@@ -145,12 +146,10 @@ Requests for the same player wait for each other. Private PostgreSQL rows replac
 
 ### Named replay differences
 
-The [earlier runs](results/observations.json) combine the original series on `14eb5756` with the
-outside suite on `eccc3c82`. The older series had 799 guards and predates `ranks`.
-The release check requires `ranks` and all 820 guards.
-The logs of these runs and of the two storm runs above are unpublished. Their digests are in the records.
+An [earlier run](results/observations.json) of all 57 suites on `24eff59c` had these differences and no others.
+The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 A log does not name its build, so the commits are the author's word.
-The [exact list](differences.json) covers 1048 fields at 78 steps. Each entry pins a
+The [exact list](differences.json) covers 1010 fields at 76 steps. Each entry pins a
 field path, both values or their digests, and row identity where applicable. The checker rejects
 extra, missing or repeated observations. In three places either order is right: a tie in `seasons`, the
 messages about two simultaneous bets in `casino`, and the same two bets in the list of their round.
@@ -160,7 +159,7 @@ winner needs investigation.
 Within a step and table, the [checker](../../realm/online/compare/named.py) matches row changes
 one to one because database snapshot order can vary. Row contents, replies and live event order still matter.
 
-The table describes the earlier runs. In `seasons` the two characters tie in every recorded category.
+The table gives the reasons. In `seasons` the two characters tie in every recorded category.
 [Standings](../../realm/online/parts/office/src/rewards.rt) break ties by descending player ID.
 Registration assigns random UUIDs. Either character can lead, but every category in both archive rows
 and the account reply must agree on the order.
@@ -200,7 +199,6 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `pvp` | `challenge-revenge-b-vs-a` | A saved victory returns 200. |
 | `pvp` | `notif-read-all-c` | Both images of the acknowledged match retain the updated starting rating. |
 | `pvp` | `race-challenge-c` | The second match sees rating 1015. Both wins count. Three former zone members miss the Gladiator message. |
-| `questing` | `explore-for-loot-2`, `explore-for-loot-3` | Unordered item scans bind the same grants in different positions. |
 | `quests` | `quests-list-b`, `quests-list-init`, `quests-list-repeat`, `reroll-daily` | Daily quests use consecutive milliseconds to keep their draw order. The reference clock gives all three the same time. |
 | `rechecks` | `abandon-in-progress` | Resolution holds the actor through settlement. Abandonment cannot interrupt the second read. |
 | `recovery` | `repair-outfit-twice` | After the extra rest one repair spends fifty turns. The second finds no damage. |
