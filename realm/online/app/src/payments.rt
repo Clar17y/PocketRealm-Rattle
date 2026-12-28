@@ -34,7 +34,7 @@ pub fn start(outside: &Outside, source: &Source, bell: &Bell) -> Result<Option<P
         };
         workers.push(move |payment, since| client.prepare(payment, since).map_err(Stop::from));
     }
-    Ok(Some(Pool::start(bell, workers)))
+    Ok(Some(Pool::payments(bell, workers)))
 }
 
 impl Client {
