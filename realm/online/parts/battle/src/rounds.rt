@@ -256,6 +256,19 @@ mod tests {
     }
 
     #[test]
+    fn monsters_of_two_zones_share_a_room() {
+        let mut base = fixture(0);
+        let mouse = list(&base, "party").unwrap().first().unwrap().clone();
+        let mut rat = mouse.clone();
+        put(&mut rat, "mob", 35u32);
+        put(&mut base, "party", vec![mouse.clone(), rat, mouse]);
+        let mut room = Room::open(base, 42, true).unwrap();
+        assert_eq!(room.fight.foes.iter().map(|m| (m.mob, m.cap)).collect::<Vec<_>>(), [(1, 8), (35, 16), (1, 8)]);
+        siteplay::round(&mut room.fight, &rotations::plain(0), 1).unwrap();
+        assert_eq!(room.fight.log.first().unwrap().replies.len(), 3);
+    }
+
+    #[test]
     fn first_manual_round() {
         let mut room = Room::open(fixture(0), 0x327c3244, true).unwrap();
         let f = &mut room.fight;
