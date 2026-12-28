@@ -136,6 +136,20 @@ impl Party {
         onlinepools::set_all(tx, player, f64::from(self.hp), f64::from_bits(self.stamina.to_bits()), f64::from_bits(self.mana.to_bits()))
     }
 
+    // Only exploration puts the individual log IDs into the response.
+    pub fn travel_logs(&self, tx: &mut Tx<'_>, player: &str) -> Work<()> {
+        if self.history.is_empty() { return Ok(()); }
+        let records = self.history.iter().map(|(_, record)| onlineprogress::stored(record)).collect::<Work<Vec<_>>>()?;
+        let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        let saved = tx.ask("INSERT INTO activity_logs(id,player_id,activity_type,turns_spent,result,created_at)
+            SELECT gen_random_uuid()::text,$1::text,'combat',0,body::jsonb,
+                TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms'
+            FROM unnest($2::text[]) WITH ORDINALITY AS logs(body,place) ORDER BY place
+            ON CONFLICT (id) DO NOTHING", &[&player, &records, &now])?;
+        if saved.rows_affected() != Some(records.len() as u64) { return Err(Fault::Replan); }
+        Ok(())
+    }
+
     pub fn logs(&self, tx: &mut Tx<'_>, player: &str) -> Work<Vec<(usize, String)>> {
         let mut ids = Vec::new();
         for (index, record) in &self.history {

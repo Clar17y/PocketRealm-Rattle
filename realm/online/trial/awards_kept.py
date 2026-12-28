@@ -38,6 +38,16 @@ def held(tables):
         yield
 
 
+@contextmanager
+def refused_reads():
+    # PostgreSQL has no SELECT trigger. Make the ranking projection fail on the disposable database.
+    sql("ALTER TABLE players RENAME COLUMN character_level TO hidden_level")
+    try:
+        yield
+    finally:
+        sql("ALTER TABLE players RENAME COLUMN hidden_level TO character_level")
+
+
 def get(s, path, who=None, address=1):
     status, body, seconds = s.ask("GET", PATH+path, who, headers={"x-forwarded-for": f"198.51.100.{address}"})
     assert status == 200, (path, status, body, seconds)
@@ -124,6 +134,36 @@ def age(program):
     print("ok pages of five seconds, no pages with 0, wrong settings refused", flush=True)
 
 
+def fallback(program):
+    with server(program, RANKING_SECONDS=1, KEPT_STATEMENTS=0) as s:
+        top = get(s, "character_level", TOP)
+        assert top["myRank"]["playerId"] == TOP
+        page = {**top, "myRank": None}
+        crowns = get(s, "crowns")
+        summary = get(s, "public-summary")
+        level(TOP, 94)
+        time.sleep(1.05)
+        with refused_reads():
+            assert get(s, "character_level") == get(s, "character_level", LOW) == page
+            assert get(s, "crowns?limit=2") == {**crowns, "entries": crowns["entries"][:2]}
+            assert get(s, "public-summary") == summary
+            for path, who in (("character_xp", None), ("character_level?period=weekly", None),
+                              ("character_level?around_me=true", LOW)):
+                assert s.ask("GET", PATH+path, who)[0] == 500, path
+        # Fallback must not make an expired page fresh again.
+        fresh = get(s, "character_level", TOP)
+        assert fresh["entries"][0]["score"] == fresh["myRank"]["score"] == 94
+        assert fresh["lastRefreshedAt"] > page["lastRefreshedAt"]
+        refreshed = get(s, "crowns")
+        assert refreshed["entries"][0]["characterLevel"] == 94
+        assert refreshed["lastRefreshedAt"] > crowns["lastRefreshedAt"]
+    with server(program, RANKING_SECONDS=0) as s:
+        get(s, "crowns")
+        with refused_reads():
+            assert s.ask("GET", PATH+"crowns")[0] == 500
+    print("ok refused refresh keeps the public page and time only, recovery replaces it", flush=True)
+
+
 def shared(program):
     count = Count()
     with server(program, count.url, KEPT_STATEMENTS=0) as s, ThreadPoolExecutor(24) as pool:
@@ -159,6 +199,9 @@ def seasons(program):
         before = pages()
         level("late", 6)
         assert pages() == before and before[0]["entries"][0]["score"] == 5, before
+        with refused_reads():
+            # Only the viewer's own place needs a query while the top page is fresh.
+            assert get(s, "character_level", TOP) == before[1]
         # Visitors hang on another table. That is nothing to a season step.
         with ThreadPoolExecutor(3) as pool, held("guilds"):
             for slug in ("guild_level", "guild_renown", "guild_members"):
@@ -168,6 +211,8 @@ def seasons(program):
             step("end")
             seconds = time.monotonic()-start
             assert seconds < 2, seconds
+        with refused_reads():
+            assert s.ask("GET", PATH+"character_level?seasonId=short")[0] == 500
         ended = pages()
         assert ended[0]["entries"][0]["score"] == 6 and ended[1]["lastRefreshedAt"] > before[1]["lastRefreshedAt"], ended
         step("evaluate-rewards")
@@ -214,5 +259,5 @@ if __name__ == "__main__":
     # Everybody has a silver crown. One has gold.
     sql(f"""INSERT INTO player_crowns(id,player_id,category,realm_id,rank,week_start)
             SELECT id,id,'total_kills','permanent',CASE WHEN id='{TOP}' THEN 1 ELSE 2 END,'2026-06-01' FROM players""")
-    for part in (no_statement, private, age, shared, seasons, payout):
+    for part in (no_statement, private, age, fallback, shared, seasons, payout):
         part(program)

@@ -118,7 +118,7 @@ impl World {
                     }
                 }
                 party.save(tx, &self.player)?;
-                party.logs(tx, &self.player)?;
+                party.travel_logs(tx, &self.player)?;
                 grants = party.granted;
                 kills = party.kills;
                 families = party.families;

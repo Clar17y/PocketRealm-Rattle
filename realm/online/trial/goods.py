@@ -6,7 +6,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
-from check import Proxy, Session, ids, player, put, put_many, receipts, server, sql, token, turns, turns_many, warm_visit
+from check import DATABASE, Proxy, Session, ids, player, put, put_many, receipts, server, sql, token, turns, turns_many, warm_visit
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 
@@ -110,6 +110,20 @@ def seed_workshop(*players):
 
 def treasury():
     return int(sql("SELECT treasury_turns FROM guilds WHERE id='goods-guild'")[0][0])
+
+
+def check_prices(program):
+    # The trial has invented names and no starter town. Compare only the price diagnostics.
+    expected = {f'crafting_recipes.turn_cost "{RECIPE}"', 'zones.travel_cost "goods-town"'}
+    for recipe, travel in ((-10, -1), (0, 0), (90, 1)):
+        sql(f"""UPDATE crafting_recipes SET turn_cost={recipe} WHERE id='{RECIPE}';
+                UPDATE zones SET travel_cost={travel} WHERE id='goods-town';""")
+        run = subprocess.run([program, "check"], env={"DATABASE_URL": DATABASE, "ALLOW_INSECURE_DATABASE": "1"},
+                             capture_output=True, text=True, timeout=60)
+        assert run.returncode == 1, run.returncode
+        prices = {line for line in run.stdout.splitlines() if line.startswith(("crafting_recipes.turn_cost ", "zones.travel_cost "))}
+        assert prices == (expected if recipe < 0 else set()), prices
+    print("ok database check reports each negative price and accepts free recipes and journeys")
 
 
 def race_craft(program, players):
@@ -347,11 +361,33 @@ def accounts_and_loot(program, owner, guest):
     print("ok ownership, pending loot claimed once, administrator guard, audited gear and stack grants")
 
 
+def returning_crafters():
+    """The War Room gives 5% XP. Equipment reads it before the tax, a stack after the credit."""
+    with server("./standstill") as s:
+        for number, output, room, xp in ((621, "trial-tpl-sword", 20, 100), (622, BAR, 1, 105), (623, BAR, 0, 100)):
+            who = player(number)
+            sql(f"""
+                UPDATE players SET current_zone_id='goods-town' WHERE id='{who}';
+                UPDATE guilds SET level=1, treasury_turns=215000-{room} WHERE id='goods-guild';
+                INSERT INTO guild_members(guild_id,player_id,last_active_at)
+                VALUES ('goods-guild','{who}',{NOW}-interval '3 days');
+                INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at) VALUES ('skill-{who}','{who}','refining',{NOW});
+                INSERT INTO items(id,template_id,owner_id,quantity) VALUES ('ore-{who}','{ORE}','{who}',6);
+                UPDATE crafting_recipes SET result_template_id='{output}' WHERE id='{RECIPE}';
+            """)
+            status, reply, _ = s.ask("POST", CRAFT, who, {"recipeId": RECIPE, "quantity": 2})
+            assert status == 200 and reply["tax"]["amount"] == 20 and reply["xp"]["xpAfterEfficiency"] == xp, (status, reply)
+            assert sql(f"""SELECT total_turns_contributed,last_active_at={NOW},xp FROM guild_members JOIN player_skills USING(player_id)
+                           WHERE player_id='{who}' AND skill_type='refining'""") == [[str(room), "t" if room else "f", str(xp)]]
+    print("ok returning crafters, equipment and stacks with a full or partial tax credit or none")
+
+
 if __name__ == "__main__":
     equipment_view(sys.argv[1])
     test_bag_gear(sys.argv[1])
     group = [player(i) for i in (602, 603, 604, 605)]
     seed_workshop(*group)
+    check_prices(sys.argv[1])
     race_craft(sys.argv[1], group)
     race_upgrade(sys.argv[1], group[0])
     lost_upgrade(sys.argv[1], group[1])
@@ -359,3 +395,4 @@ if __name__ == "__main__":
     accounts_and_loot(sys.argv[1], player(606), player(607))
     lost_purchases(sys.argv[1])
     sale_and_stash(sys.argv[1])
+    returning_crafters()

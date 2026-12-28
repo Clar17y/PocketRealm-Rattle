@@ -88,11 +88,15 @@ SELECT id, 'mob_templates.combat' FROM mob_templates WHERE hp NOT BETWEEN 1 AND 
 UNION ALL
 SELECT 'main', 'zones.is_starter' WHERE NOT EXISTS (SELECT 1 FROM zones WHERE is_starter AND season_id IS NULL)
 UNION ALL
+SELECT id, 'zones.travel_cost' FROM zones WHERE travel_cost < 0
+UNION ALL
 SELECT 'starter_wayfinder_buckler', 'item_templates.starter' WHERE NOT EXISTS
     (SELECT 1 FROM item_templates WHERE id='starter_wayfinder_buckler' AND slot='off_hand')
 UNION ALL
 SELECT id, 'item_templates.item_type' FROM item_templates
 WHERE (stackable AND item_type NOT IN ('resource','consumable')) OR (NOT stackable AND item_type NOT IN ('armor','weapon'))
+UNION ALL
+SELECT id, 'crafting_recipes.turn_cost' FROM crafting_recipes WHERE turn_cost < 0
 UNION ALL
 SELECT id, 'crafting_recipes.materials' FROM crafting_recipes r WHERE CASE WHEN jsonb_typeof(materials)='array'
     THEN jsonb_array_length(materials) NOT BETWEEN 1 AND 3 OR EXISTS (

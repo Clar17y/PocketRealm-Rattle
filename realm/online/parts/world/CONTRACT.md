@@ -26,6 +26,8 @@ The actor and the guards come from the authenticated route. The eight admin rout
   A tracked family shifts the weights only if it is among the monsters of the drawn tier, and never those of a monster
   without a family. Ambushes use the last family read per monster, if any. Exploration considers only local families.
   Roads consider all memberships.
+  A journey saves its ambush logs in fight order with one insert and no returned rows.
+  Each fight costs zero additional turns. Exploration still returns each fight's log ID in its event.
   Under the player lock, exploration saves wounds by player, monster template and zone.
   It updates one matching row or inserts one. Full health removes all matches.
 - Gathering lists apply decay before pagination. Mining uses one transaction and timestamp for decay and payment.

@@ -39,6 +39,10 @@ forging. Over-encumbrance blocks crafting. All five actions check the current fa
   freeing any input slot. Stacked results merge in the backpack. Independent pieces roll in order against the template
   from the database. The `craft` kernel consumes the initial critical roll and any discarded pair, then rolls the stored
   bonus. Only reported draws advance the request stream. A crafting scroll loses one use per action.
+- Equipment rolls and their XP use the guild bonuses from before tax. A stack first needs the bonuses
+  for XP, after tax. A returning member then qualifies if the treasury has room for even one turn.
+  This matches the original with an empty cache at the start and the same bonuses cached through the craft.
+  Earlier actions can leave [cached bonuses](../../shared/tax/CONTRACT.md#bonuses-and-roles) in the original.
 - The same write covers item changes, XP, quest and achievement counters, activity log and any announcements.
   The guild receives two XP per crafted unit. Contract counts retain the order of quest events.
 - A forge sacrifice is distinct, owned, unequipped, unstacked and of equal rarity. Upgrades require the same type.
