@@ -14,6 +14,17 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
     base64::read_base64(text.as_bytes(), &base64::URL)
 }
 
+/// Subscription keys can include base64url padding. Signing keys remain unpadded.
+pub fn subscription(text: &str) -> Option<Vec<u8>> {
+    let bare = text.strip_suffix("==").or_else(|| text.strip_suffix('=')).unwrap_or(text);
+    if bare.len() != text.len() && text.len() % 4 != 0 { return None; }
+    decode(bare)
+}
+
+pub fn destination(url: &str) -> &str {
+    url.split_once('#').map_or(url, |(path, _)| path)
+}
+
 pub fn subject(value: &str) -> bool {
     if value.bytes().any(|b| b <= 32 || b == 127) { return false; }
     if let Some(address) = value.strip_prefix("mailto:") {

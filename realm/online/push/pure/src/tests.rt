@@ -38,6 +38,12 @@ fn one_record()
 fn published_vapid_claims()
     panics_only_if { ⊤ }
 {
+    assert_eq!(wire::subscription("YQ=="), wire::decode("YQ"));
+    assert_eq!(wire::subscription("YWI="), wire::decode("YWI"));
+    assert!(wire::subscription("YQ=").is_none());
+    let url = wire::destination("https://test.invalid:443/path?query#here");
+    assert_eq!(url, "https://test.invalid:443/path?query");
+    assert_eq!(wire::audience(url).as_deref(), Some("https://test.invalid:443"));
     let origin = wire::audience("https://Push.Example.net/device?key").unwrap();
     assert_eq!(wire::audience("https://test.invalid:8000/a").as_deref(), Some("https://test.invalid:8000"));
     assert!(wire::audience("http://test.invalid/a").is_none());

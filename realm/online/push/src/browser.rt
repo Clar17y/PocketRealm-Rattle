@@ -28,8 +28,8 @@ impl Sender {
 }
 
 pub fn encrypt(p256dh: &str, auth: &str, payload: &[u8]) -> Option<Vec<u8>> {
-    let receiver: [u8; 65] = wire::decode(p256dh)?.try_into().ok()?;
-    let auth = wire::decode(auth)?;
+    let receiver: [u8; 65] = wire::subscription(p256dh)?.try_into().ok()?;
+    let auth = wire::subscription(auth)?;
     if auth.len() < 16 { return None; }
     let ephemeral = SecretKey::generate().ok()?;
     let secret = ephemeral.shared_secret(&receiver).ok()?;

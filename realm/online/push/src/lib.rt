@@ -198,9 +198,10 @@ impl Worker {
 
     fn post(&self, note: &Note, device: &Device) -> Option<u16> {
         let since = Instant::now();
-        let (mut host, path) = Host::new(&self.trust, &device.endpoint, self.reach)?;
+        let url = wire::destination(&device.endpoint);
+        let (mut host, path) = Host::new(&self.trust, url, self.reach)?;
         let body = browser::encrypt(&device.p256dh, &device.auth, &note.payload)?;
-        let auth = self.sender.authorization(&device.endpoint, (self.clock)() / 1000)?;
+        let auth = self.sender.authorization(url, (self.clock)() / 1000)?;
         let headers = [
             ("TTL", "3600"), ("Urgency", "high"), ("Content-Type", "application/octet-stream"),
             ("Content-Encoding", "aes128gcm"), ("Authorization", auth.as_str()),
