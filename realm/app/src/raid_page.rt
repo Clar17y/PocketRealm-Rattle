@@ -586,6 +586,10 @@ pub fn render(s: &Scene, path: &str, notice: &str) -> Outcome<String> {
     }
     out.push_str(r#"</nav><a href="/guild">Guild</a><a href="/">Back to game</a></div>"#);
     if !notice.is_empty() { let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(notice)); }
+    if matches!(route, Route::Active) && s.state.runs.iter().any(|run|
+        run.guild != guild && s.hall.guild(run.guild).is_some() && raids::engaged(run.step.status, run.mate(s.actor).is_some())) {
+        out.push_str(r#"<p class="notice">You still fight for a guild you left. Travel and other fights must wait until all your expedition attempts end. A defeat ends an attempt.</p>"#);
+    }
     let mut again = None;
     match route {
         Route::Shop => s.shop(&mut out),

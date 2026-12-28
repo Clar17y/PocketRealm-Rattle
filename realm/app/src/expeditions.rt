@@ -1792,6 +1792,10 @@ pub mod tests {
         assert_eq!((bonus(&t, 0), bonus(&t, 1)), (full, full));
         for actor in [3, 4] { t.decree(actor, Act::Leave); }
         assert!(t.ledger.engaged(&t.hall(), 3));
+        let page = t.page(3, "/expeditions").unwrap();
+        assert!(page.contains("guild you left") && page.contains("until all your expedition attempts end"));
+        assert!(!page.contains("Mobs Remaining"));
+        assert!(!t.page(6, "/expeditions").unwrap().contains("guild you left"));
         assert_eq!(t.submit(3, "abandon", &format!("rev=1&run={}&confirm=1", id)), Err("NOT_IN_THIS_GUILD"));
         let (first, before) = (t.guild().xp, t.camp.game(3, t.at).raids.tokens);
         while t.guild().xp == first {
