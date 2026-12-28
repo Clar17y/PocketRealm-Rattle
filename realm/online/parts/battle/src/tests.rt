@@ -25,6 +25,21 @@ fn journey_journal() {
 }
 
 #[test]
+fn an_interrupted_action_is_paid() {
+    let stats = onlinegrowth::normalize(&object! {}).unwrap();
+    let fought = |hp, seed, action| tactics::hunt_detail(&stats, hp, 100, 50, 1, 0, &[0; 12], styles::PLAIN, roster::mob(1).unwrap(), 0,
+        0, 0, seed, &[rotations::plain(action)], &talents::EMPTY, &[0; 14], tactics::alone(), true).unwrap();
+    let fallen = |action| (0..200).map(|seed| fought(1, seed, action))
+        .find(|battle| battle.fight.rounds == 1 && !battle.steps.last().unwrap().executed).unwrap();
+    // A Light Attack costs 10 stamina and a Ward 30 mana.
+    assert_eq!(training::rest(&fallen(0)).unwrap(), (90.0, 50.0));
+    assert_eq!(training::rest(&fallen(5)).unwrap(), (100.0, 20.0));
+    let won = fought(100, 0, 0);
+    let last = won.events.last().unwrap();
+    assert_eq!(training::rest(&won).unwrap(), (f64::from_bits(last.stamina), f64::from_bits(last.mana)));
+}
+
+#[test]
 fn resume_room_without_rerolling() {
     let row = Mob { hp: 10, xp_reward: 7, ..Default::default() };
     let slot = onlineground::Mob { slot: 1, template_id: "mouse".into(), room: 1, role: "elite".into(),
