@@ -101,7 +101,9 @@ observations, even when the original itself leaves an inconsistent state.
   weaken bosses and the enemies of expeditions and give guild members another rank.
   `walk-guild-26` writes the fighters of a boss again before each round and spreads the times of
   signing up for an expedition, so that both servers see them in one order. `walk-fights-1` and
-  `found-fights` give accounts the IDs of players, as `spar` does.
+  `found-fights` give accounts the IDs of players, as `spar` does. `found-roads` and
+  `found-fights` leave two players a single skill each, so that no reply lists rows in an order
+  that chance decides.
 * `rechecks` installs a retired project and changes a rating or round under
   a lock without playing the intervening match or round. `versions`, `rooms`
   and `spar` advance fractional regeneration with competing writers.

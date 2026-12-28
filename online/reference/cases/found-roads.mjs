@@ -1,7 +1,9 @@
-// Two trips that random walks found. The request IDs fix the draws: both meet an elite monster on the way.
-const draws = id => ({ headers: { 'x-request-id': '49b2bb4e-0000-4000-8000-' + id } })
+import { draws } from '../fixtures.mjs'
 
+// Two trips that random walks found. The request IDs fix the draws: both meet an elite monster on the way.
 export default async function ({ db, users: { a, b }, call }) {
+  // One skill each. The replies list all of them, and nobody asks for an order.
+  await db.playerSkill.deleteMany({ where: { playerId: { in: [a.id, b.id] }, skillType: { not: 'melee' } } })
   // Without a former zone the way home is no free return.
   await db.player.update({ where: { id: a.id }, data: { lastTravelledFromZoneId: null } })
   await call('home', 'a', 'POST /zones/travel', { zoneId: a.homeTownId }, draws('5897b2a17c4d'))

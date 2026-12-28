@@ -37,8 +37,9 @@ On 28 December 2026 the 14 suites `found-*` and `walk-*` with 2,966 steps were r
 original then matched all of them in two replays, and `walk-guild-26` in two more. Other
 walks do not repeat so well: a second recording with the seed of `walk-guild-26` differed at 16
 steps with 294 fields in one replay and at three steps with 38 fields in the next. The original
-reads the fighters of an expedition and of a boss without asking for an order. The module
-of the guilds was cut to the moves in use after the recording that is here.
+reads the fighters of an expedition and of a boss without asking for an order. The recording
+of `walk-guild-26` is older than the last cuts in its module. They took out what only other
+walks used, so this one would still make the same draws and writes.
 
 The output of these replays is not published here either. What this page says about
 `outside`, `ranks`, `found-*`, `walk-*` and the later steps of `guards` are observations of

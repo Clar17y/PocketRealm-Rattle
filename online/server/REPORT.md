@@ -162,9 +162,9 @@ walks with 26,279 steps they were:
 A step can have two reasons. Four more walks stopped while they were recorded, because of a mistake in the walk itself.
 
 Nine of the 180 walks are published as suites, recorded again. One of them, `walk-odd-limits`, follows a fixed list and no
-dice. We chose walks without a difference, so they do not show how often one differs. For the guilds that took 25 more
-recordings of 150 steps: one had no difference and is the tenth suite, `walk-guild-26`. The others differed at two to 15
-steps for reasons of the same kinds, three also for Death Mark.
+dice. We chose walks without a difference, so they do not show how often one differs. For the guilds we made 38 more
+recordings of 150 steps. Three had no difference, and the original repeats one of these: the tenth suite,
+`walk-guild-26`. The other 35 differed at one to 15 steps for reasons of the same kinds, three also for Death Mark.
 
 The suites `found-*` keep the shortest steps for repairs of which most have no other check here. On the build of
 `a8626e42`, which lacks these repairs, each of the four differs at the steps of its repairs.
@@ -208,8 +208,8 @@ Requests for the same player wait for each other. Private PostgreSQL rows replac
 ### Named replay differences
 
 An [earlier run](results/observations.json) of all 71 suites on `3ddcd9d3`, divided among several labs, had only
-differences from the [exact list](differences.json). In its default order the list has 1050 fields at 79
-steps, and that run had 1035 at 78, because `casino` (simultaneous bets, stored bets) came out in the other order.
+differences from the [exact list](differences.json). In its default order the list has 1016 fields at 78
+steps, and that run had 1001 at 77, because `casino` (simultaneous bets, stored bets) came out in the other order.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
 A log does not name its build, so the commits are the author's word.
@@ -253,7 +253,6 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `craftlimits` | `salvage-race` | The first caller salvages the item. The other sees a missing item. |
 | `craftlimits` | `forge-reroll-sacrifice-race` | The second reroll sees the consumed sacrifice missing. |
 | `craftlimits` | `forge-upgrade-sacrifice-race` | The second upgrade sees the consumed sacrifice missing. |
-| `found-fights` | `ambush` | The reply lists the skills as the table has them, and the row that the fight has just changed stands elsewhere. Same skills, other order. |
 | `found-odd` | `too-large` | A fight plan with a place above 2147483647 is refused before anything is written. The original fails at the database. |
 | `found-odd` | `change` | The same place in a change of the plan. |
 | `friends` | `friends-block-c-blocks-a` | Blocking removes the single pending request, leaving no reverse row to delete. |

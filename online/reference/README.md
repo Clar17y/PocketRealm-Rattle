@@ -304,13 +304,13 @@ and which of their things they use. Most walks have about 300 steps.
 | `walk-trade-2` | Four players craft, forge, mine, wear and store their gear and buy from the shops. |
 | `walk-crowd-5`, `walk-crowd-9` | Seven players open accounts, make friends, write letters and tickets, chat, bet and read rankings. In walk 9 some have won crowns. |
 | `walk-guild-26` | Two guilds take in members, build, fight bosses and send expeditions. It has 150 steps, because the log of a raid is long. |
-| `walk-odd-6` | Players and an administrator send wrong fields, bodies, paths and sessions to 165 routes, 400 steps in changing states. |
+| `walk-odd-6` | Players and an administrator call 169 routes in changing states, mostly with wrong fields, bodies, paths or sessions. It has 400 steps. |
 | `walk-office-1` | An administrator grants, spawns and cancels, and the players look at the result. |
 
 The number counts our walks of that area, and the case file has the seed. A new recording with the same seed can still
-take another way: the database draws new IDs each time, and a pick from a list depends on them. We recorded 205
-walks, 25 of them only to find `walk-guild-26`, and publish these. They were chosen because the original repeats them and the Rattle server answers them
-without a difference, so they cannot show how often a walk differs. The
+take another way: the database draws new IDs each time, and a pick from a list depends on them. We recorded 218
+walks, 38 of them only for the guilds, and publish these. They were chosen because the original repeats them and the
+Rattle server answers them without a difference, so they cannot show how often a walk differs. The
 [report of that server](../server/REPORT.md#random-steps) says how many did and why. Some moves avoid input on which
 the servers are known to differ or where chance decides the original's answer. Comments in the modules name these places.
 

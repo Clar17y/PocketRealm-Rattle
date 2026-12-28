@@ -184,9 +184,9 @@ walks with 26,279 steps they were:
 A step can have two reasons. Four more walks stopped while they were recorded, because of a mistake in the walk itself.
 
 Nine of the 180 walks are published as suites, recorded again. One of them, `walk-odd-limits`, follows a fixed list and no
-dice. We chose walks without a difference, so they do not show how often one differs. For the guilds that took 25 more
-recordings of 150 steps: one had no difference and is the tenth suite, `walk-guild-26`. The others differed at two to 15
-steps for reasons of the same kinds, three also for Death Mark.
+dice. We chose walks without a difference, so they do not show how often one differs. For the guilds we made 38 more
+recordings of 150 steps. Three had no difference, and the original repeats one of these: the tenth suite,
+`walk-guild-26`. The other 35 differed at one to 15 steps for reasons of the same kinds, three also for Death Mark.
 
 The suites `found-*` keep the shortest steps for repairs of which most have no other check here. On the build of
 `a8626e42`, which lacks these repairs, each of the four differs at the steps of its repairs.

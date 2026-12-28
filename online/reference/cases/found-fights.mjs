@@ -1,10 +1,10 @@
-import { stateFixtures } from '../fixtures.mjs'
-
-const draws = id => ({ headers: { 'x-request-id': '49b2bb4e-0000-4000-8000-' + id } })
+import { draws, stateFixtures } from '../fixtures.mjs'
 
 export default async function ({ db, users, call, now }) {
-  const { a, c, d } = users
+  const { a, b, c, d } = users
   const { id: playerId, currentZoneId: zoneId } = a
+  // One skill each. The replies list all of them, and nobody asks for an order.
+  await db.playerSkill.deleteMany({ where: { playerId: { in: [playerId, b.id] }, skillType: { not: 'melee' } } })
   // The first exploration starts an event, so the second one draws only its own ambushes.
   await call('explore', 'b', 'POST /exploration/start', { zoneId, turns: 100 }, draws('b026a1ae8463'))
   const spider = await db.mobTemplate.findFirstOrThrow({ where: { zoneId, name: 'Web Spinner' } })
