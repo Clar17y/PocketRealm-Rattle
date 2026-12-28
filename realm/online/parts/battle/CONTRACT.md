@@ -18,7 +18,9 @@ Settle potion use, wear, resources, loot, XP, sightings, quest progress, achieve
 After defeat use the escape result for remaining health, gold and recovery. The original
 deducts gold and applies normal wear and potion consumption without dropping carried gear.
 Returning enemies start with regenerated HP and keep their stored maximum in the response and log.
-No enemy of an open fight has more than 787 HP here, so more in a stored wound counts as 787. The original keeps it.
+The kernel takes no wounded enemy with more than 787 HP, so more in a stored wound counts as 787. The original keeps it.
+Only the strongest enemies of the expeditions have more. They and the others of their kind stand in the table for one zone,
+where a player who knows their ID can fight them. A fresh one has all its health.
 Victory deletes the original wound using the stored HP as the guard. A fresh injury uses
 the new prefix. The history list, individual log and exploration fights belong to their player.
 The stored history keeps 16 significant digits of a number, as the original's database driver does.
@@ -47,6 +49,8 @@ It sees a deleted site as missing (404) or a surviving site as unavailable (409)
 settled nothing. The refused order pays nothing. A later order can proceed. This overlap check is local to the single server
 and does not deduplicate requests made after a previous response was lost. An absent manual
 session clears the lockout. A terminal refusal can remove the session without paying for a room.
+A session can outlive its player. Then a room answers 404 here, because the site is gone too, and leaving a site does nothing.
+The original answers 500 to both, because it can't write the lock into the missing row.
 
 The original gives up with 409 `TURN_STATE_CHANGED` when somebody else changes the turn bank at each of its
 attempts to settle the last round. Here the bank is held, so the other one waits and the room is settled
