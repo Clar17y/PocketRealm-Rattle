@@ -62,6 +62,7 @@ attacker gets the saved result with status 200. Neither side receives quest, bad
 credit, matching the writes before the original failed. For a draw, a successful defence or
 a fight against a bot, damage advances quests. Only wins count for guild contracts and
 settlement comes last. The live result retains full precision.
+The attacker's damage by skill contains the wounds that go on, each under the skill of the action that dealt it last.
 The stored match and subsequent history responses use 16 significant digits for fractions.
 
 The ladder considers only ratings inside the maximum expansion of 500 points on each side.
