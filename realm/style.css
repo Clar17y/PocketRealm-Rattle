@@ -926,6 +926,7 @@ footer span {color:var(--accent); margin:0 7px}
 @media(max-width:560px) {
   .rank-page .rank-filters nav {width:100%; gap:4px}
   .rank-page .rank-filters a {flex:1; min-width:0; padding-inline:3px}
+  .rank-page nav[aria-label="Ranking views"] a {flex:1 0 auto; white-space:nowrap}
   .rank-page article {grid-template-columns:2.25rem minmax(0,1fr); column-gap:8px; padding:12px 6px}
   .rank-page .rank-score {grid-column:1/-1; display:flex; flex-wrap:wrap; justify-content:end; gap:0 8px; align-items:baseline}
 }
@@ -1216,6 +1217,12 @@ nav.tabs a {padding:10px 0}
 .host-page .grid {display:grid; grid-template-columns:repeat(auto-fill,minmax(11rem,1fr)); gap:0 16px}
 .host-page option {padding:5px 2px}
 .host-page .scroll {overflow-x:auto}
+@media (max-width:40rem) {
+  .host-page .scroll:has(th:nth-child(3))::before {
+    content:"Scroll right for more columns →";
+    display:block; position:sticky; left:0; color:var(--accent); font-size:.88rem
+  }
+}
 .host-page table {width:100%; border-collapse:collapse; overflow-wrap:normal}
 .host-page th,.host-page td {padding:10px 16px 10px 0; text-align:left; vertical-align:top; border-top:1px solid var(--edge); font-size:.94rem}
 .host-page thead th {border:0; color:var(--muted); font-weight:600}

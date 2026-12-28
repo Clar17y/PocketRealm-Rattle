@@ -259,7 +259,7 @@ impl View<'_> {
     }
 
     fn entries<'b>(&self, out: &mut String, entries: impl Iterator<Item = (u64, &'b Entry)>) {
-        out.push_str(r#"<div class="scroll"><table><thead><tr><th scope="col">No.</th><th scope="col">When</th><th scope="col">Member</th><th scope="col">What</th><th scope="col">Private reason</th></tr></thead><tbody>"#);
+        out.push_str(r#"<div class="scroll" tabindex="0"><table><thead><tr><th scope="col">No.</th><th scope="col">When</th><th scope="col">Member</th><th scope="col">What</th><th scope="col">Private reason</th></tr></thead><tbody>"#);
         for (serial, e) in entries {
             let name = self.group.name(e.target).unwrap_or("Everyone");
             let _ = write!(out, "<tr><td>{}</td><td><time>{}</time></td><td>{}</td><td>{}</td><td>{}</td></tr>",
@@ -300,7 +300,7 @@ pub fn overview(v: &View, jobs: &[(&str, u64, Option<u64>)], notice: &str) -> St
             v.form(&mut out, "continue", None, "", "Continue the game");
         }
     }
-    out.push_str(r#"<h2>Members</h2><div class="scroll"><table><thead><tr><th scope="col">Name</th><th scope="col">Level</th><th scope="col">Zone</th><th scope="col">Seen</th><th scope="col">Champion time</th></tr></thead><tbody>"#);
+    out.push_str(r#"<h2>Members</h2><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Name</th><th scope="col">Level</th><th scope="col">Zone</th><th scope="col">Seen</th><th scope="col">Champion time</th></tr></thead><tbody>"#);
     for (i, name) in v.group.members.iter().enumerate() {
         let banned = if v.state.seats[i].banned.is_some() { r#" <b class="wear-alert">Banned</b>"# } else { "" };
         let _ = write!(out, r#"<tr><th scope="row"><a href="/host/member/{}">{}</a>{}</th><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>"#,
@@ -311,7 +311,7 @@ pub fn overview(v: &View, jobs: &[(&str, u64, Option<u64>)], notice: &str) -> St
     realm(v, &mut out);
     out.push_str("<h2>Job schedule</h2><p>Permanent realm. Times are UTC.</p>");
     if v.state.paused.is_some() { out.push_str("<p>Jobs paused. Due work waits until you continue.</p>"); }
-    out.push_str(r#"<div class="scroll"><table><thead><tr><th>Job</th><th>Last run or check</th><th>Next due</th></tr></thead><tbody>"#);
+    out.push_str(r#"<div class="scroll" tabindex="0"><table><thead><tr><th>Job</th><th>Last run or check</th><th>Next due</th></tr></thead><tbody>"#);
     for &(name, last, next) in jobs {
         let last = if last == 0 { "Never".to_string() } else { timestamp(last) };
         let next = next.map_or_else(|| "Nothing pending".to_string(), timestamp);

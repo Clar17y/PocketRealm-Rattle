@@ -1024,6 +1024,7 @@ mod tests {
         let page = p.look(&camp.store, "/member/Hazel", at, 0).unwrap();
         assert!(page.contains("Playing now: Moss in Winter") && page.contains("first character, Hazel in Preseason"));
         let desk = p.look(&camp.store, "", at, 0).unwrap();
+        assert_eq!(desk.matches(r#"class="scroll" tabindex="0"><table>"#).count(), desk.matches("<table>").count());
         assert!(desk.contains("Running season: Winter") && desk.contains("casino payment schedule apply to Preseason"));
         camp.close();
     }
