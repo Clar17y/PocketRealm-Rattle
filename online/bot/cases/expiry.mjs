@@ -1,4 +1,5 @@
 import {id,date,ticket,notices} from '../fixtures.mjs'
+import {down} from '../game.mjs'
 const mail = 'GET notifications/pending'
 const ack = 'POST notifications/ack'
 const cards = 'GET support/tickets/unposted'
@@ -8,7 +9,8 @@ const due = {
   [cards]:{tickets:[ticket]}
 }
 export default [
-  {name:'claims',jobs:true,game:{...due,[write]:{},[ack]:{}},redis:{del:true}},
+  // The claim of a card stays only if nobody can take the card back.
+  {name:'claims',jobs:true,game:{...due,[write]:down,[ack]:{}},faults:[[/^DELETE channels/,403]]},
   {name:'suppressed',jobs:true,game:due},
   {name:'one hour',pause:60100},
   {name:'new claims',jobs:true,game:{...due,[write]:{},[ack]:{}}}
