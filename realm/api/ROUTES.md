@@ -266,3 +266,43 @@ whether the player is inside an encounter site. Exploration start checks turns a
 | GET /health | — | — | Empty | — | — |
 | GET /health/live | — | — | Empty | — | — |
 | GET /health/ready | — | — | Empty | — | — |
+
+## Optional routes
+
+Bot means a verified internal key. The server checks the webhook limit before the body,
+and checks the signature before reading JSON. These additions have separate recordings.
+
+| Operation | Guards | Fields | Input |
+|---|---|---|---|
+| DELETE /api/v1/discord/link | S | - | Empty |
+| GET /api/v1/admin/premium/purchases/:playerId | S A | playerId nonempty | Id |
+| GET /api/v1/discord/duels/:duelId/replay | Bot | duelId / query page?=1 | DiscordReplay |
+| GET /api/v1/discord/items/lookup | Bot | query q | DiscordSearch |
+| GET /api/v1/discord/links/unsynced | Bot | query guildId | DiscordGuild |
+| GET /api/v1/discord/mobs/lookup | Bot | query q | DiscordSearch |
+| GET /api/v1/discord/notifications/pending | Bot | query limit? | DiscordLimit |
+| GET /api/v1/discord/notifications/preferences | Bot | query guildId, discordUserId | DiscordUser |
+| GET /api/v1/discord/resources/lookup | Bot | query q | DiscordSearch |
+| GET /api/v1/discord/support/tickets/:publicId/action-context | Bot | publicId | Id |
+| GET /api/v1/discord/support/tickets/unposted | Bot | query limit? | DiscordLimit |
+| GET /api/v1/discord/users/:discordUserId/profile | Bot | discordUserId / query guildId | DiscordUser |
+| GET /api/v1/discord/users/:discordUserId/rank/:category | Bot | discordUserId, category / query guildId | DiscordRank |
+| GET /api/v1/discord/users/:discordUserId/skills | Bot | discordUserId / query guildId | DiscordUser |
+| GET /api/v1/discord/users/:discordUserId/turns | Bot | discordUserId / query guildId | DiscordUser |
+| GET /api/v1/discord/wiki/search | Bot | query q | DiscordSearch |
+| POST /api/v1/discord/duels | Bot | body guildId, channelId, challengerDiscordUserId, targetDiscordUserId | DiscordDuel |
+| POST /api/v1/discord/duels/:duelId/message | Bot | duelId / body messageId | DiscordMessage |
+| POST /api/v1/discord/duels/:duelId/resolve | Bot | duelId / body acceptedByDiscordUserId | DiscordResolve |
+| POST /api/v1/discord/link-codes | Bot | body discordUserId, discordGuildId | DiscordLink |
+| POST /api/v1/discord/links/:id/synced | Bot | id | Id |
+| POST /api/v1/discord/notifications/ack | Bot | body deliveredIds, failedIds | DiscordAck |
+| POST /api/v1/discord/notifications/preferences | Bot | body discordGuildId, discordUserId, type, enabled | DiscordPreference |
+| POST /api/v1/discord/reports | Bot | body ticket fields, discordGuildId, discordUserId | DiscordReport |
+| POST /api/v1/discord/support/tickets/:publicId/archive-thread | Bot | publicId / body actorDiscordUserId | DiscordArchive |
+| POST /api/v1/discord/support/tickets/:publicId/status | Bot | publicId / body status, actorDiscordUserId | DiscordStatus |
+| POST /api/v1/discord/support/tickets/:publicId/thread | Bot | publicId / body threadId, createdByDiscordUserId | DiscordThread |
+| POST /api/v1/discord/support/tickets/:publicId/triage-message | Bot | publicId / body guildId, triageChannelId, triageMessageId | DiscordTriage |
+| POST /api/v1/discord/xp/adjustments | Bot | body discordGuildId, actorDiscordUserId, targetDiscordUserId, amount, reason | DiscordAdjustment |
+| POST /api/v1/discord/xp/messages | Bot | body discordGuildId, discordUserId, channelId, messageId, messageFingerprint | DiscordXp |
+| POST /api/v1/discord/xp/role-sync | Bot | body profileId, discordGuildId, discordUserId, roleId, level, syncedAt? | DiscordRole |
+| POST /api/v1/premium/webhook/stripe | 60 per address per minute | raw body and Stripe-Signature | Empty |
