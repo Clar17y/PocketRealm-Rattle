@@ -1,0 +1,113 @@
+use super::*;
+use crate::reads::{linked, Viewer};
+use onlineprogress::stored;
+
+fn missing(request: &str) -> Done {
+    error(request, 404, "DISCORD_DUEL_NOT_FOUND", "Discord duel not found")
+}
+
+pub fn create(tx: &mut Tx<'_>, request: &str, guild: &str, channel: &str, challenger: &str, target: &str) -> Work<Done> {
+    if challenger == target {
+        return Ok(error(request, 400, "DISCORD_DUEL_SELF_CHALLENGE", "Cannot challenge yourself to a Discord duel"));
+    }
+    let a = match linked(tx, request, guild, challenger, Viewer::Challenger)? {
+        Ok(player) => player, Err(done) => return Ok(done),
+    };
+    let b = match linked(tx, request, guild, target, Viewer::Target)? {
+        Ok(player) => player, Err(done) => return Ok(done),
+    };
+    let now = tx.now;
+    let expires = linkrules::expiry(now, true);
+    let rows = tx.ask("INSERT INTO discord_duels(id,guild_id,channel_id,challenger_discord_user_id,target_discord_user_id,
+        challenger_player_id,target_player_id,created_at,expires_at) VALUES(gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,
+        TIMESTAMP 'epoch'+$7::bigint*INTERVAL '1 ms',TIMESTAMP 'epoch'+$8::bigint*INTERVAL '1 ms') RETURNING id",
+        &[&guild, &channel, &challenger, &target, &a.id, &b.id, &now, &expires])?;
+    let id = required(rows.get(0).ok_or(Fault::BadRow)?, 0)?;
+    Ok(json(201, &object! { "duel": object! { "id": id, "status": "pending", "challengerUsername": a.name,
+        "targetUsername": b.name, "expiresAt": iso(expires) } }))
+}
+
+pub fn message(tx: &mut Tx<'_>, request: &str, id: &str, message: &str) -> Work<Done> {
+    let rows = tx.ask("UPDATE discord_duels SET message_id=$2 WHERE id=$1 AND (message_id IS NULL OR message_id=$2)
+        RETURNING id", &[&id, &message])?;
+    if !rows.is_empty() {
+        return Ok(json(200, &object! { "duel": object! { "id": id, "messageId": message } }));
+    }
+    if tx.ask("SELECT id FROM discord_duels WHERE id=$1", &[&id])?.is_empty() { return Ok(missing(request)); }
+    Ok(error(request, 409, "DISCORD_DUEL_MESSAGE_CONFLICT", "Discord duel message id has already been recorded"))
+}
+
+fn show(tx: &mut Tx<'_>, request: &str, id: &str, page: Option<u32>) -> Work<Done> {
+    let rows = tx.ask("SELECT d.status,a.username,b.username,d.summary::text,d.combat_log::text,
+        (extract(epoch FROM d.expires_at)*1000)::bigint,d.is_draw,
+        CASE d.winner_player_id WHEN a.id THEN a.username WHEN b.id THEN b.username END
+        FROM discord_duels d JOIN players a ON a.id=d.challenger_player_id JOIN players b ON b.id=d.target_player_id
+        WHERE d.id=$1", &[&id])?;
+    let Some(row) = rows.get(0) else { return Ok(missing(request)); };
+    let status = required(row, 0)?;
+    let a = required(row, 1)?;
+    let b = required(row, 2)?;
+    let summary = value(row, 3)?;
+    let replay = linkrules::replay(id, &status, page.unwrap_or(1), summary.clone(), value(row, 4)?, &a, &b);
+    if page.is_some() { return Ok(json(200, &object! { "replay": replay })); }
+    Ok(json(200, &object! { "duel": object! { "id": id, "status": status, "challengerUsername": a, "targetUsername": b,
+        "winnerUsername": text(row, 7)?, "isDraw": rowbase::flag(row, 6)?.ok_or(Fault::BadRow)?, "expiresAt": date(row, 5)?,
+        "summary": summary, "replay": replay } }))
+}
+
+pub fn replay(tx: &mut Tx<'_>, request: &str, id: &str, page: u32) -> Work<Done> {
+    show(tx, request, id, Some(page))
+}
+
+pub fn resolve(tx: &mut Tx<'_>, request: &str, id: &str, user: &str) -> Work<Done> {
+    let now = tx.now;
+    // A refused completion rolls back the claim too. No action can observe a half-written result.
+    let claim = tx.ask("UPDATE discord_duels SET status='resolving',accepted_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'
+        WHERE id=$1 AND status='pending' AND target_discord_user_id=$2 AND expires_at>TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'
+        RETURNING challenger_player_id,target_player_id", &[&id, &user, &now])?;
+    let Some(row) = claim.get(0) else {
+        let rows = tx.ask("SELECT status,expires_at<=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms',target_discord_user_id=$2
+            FROM discord_duels WHERE id=$1", &[&id, &user, &now])?;
+        let Some(row) = rows.get(0) else { return Ok(missing(request)); };
+        let expired = rowbase::flag(row, 1)?.ok_or(Fault::BadRow)?;
+        let target = rowbase::flag(row, 2)?.ok_or(Fault::BadRow)?;
+        let (status, code, message) = linkrules::refusal(&required(row, 0)?, expired, target)
+            .unwrap_or((409, "DISCORD_DUEL_CLAIM_CONFLICT", "Discord duel could not be claimed"));
+        return Ok(error(request, status, code, message));
+    };
+    let left = required(row, 0)?;
+    let right = required(row, 1)?;
+    let names = tx.ask("SELECT a.username,b.username FROM players a,players b WHERE a.id=$1 AND b.id=$2", &[&left, &right])?;
+    let row = names.get(0).ok_or(Fault::BadRow)?;
+    let who = required(row, 0)?;
+    let other = required(row, 1)?;
+    let a = onlinearena::ghost_fighter(tx, &left)?;
+    let b = onlinearena::ghost_fighter(tx, &right)?;
+    let fight = pvp::fight(&a, [a.hp, a.stamina, a.mana], &b, tx.rng.x).map_err(|_| Fault::BadRow)?;
+    tx.rng.x = fight.seed;
+    let (outcome, winner, name) = match fight.outcome {
+        pvp::WIN => ("victory", Some(&left), Some(who.as_str())),
+        pvp::LOSS => ("defeat", Some(&right), Some(other.as_str())),
+        _ => ("draw", None, None),
+    };
+    let [hp, remaining] = fight.hp;
+    let [stamina, energy] = fight.stamina;
+    let [mana, magic] = fight.mana;
+    let summary = object! { "outcome": outcome, "totalRounds": fight.rounds, "challengerUsername": who.as_str(),
+        "targetUsername": other.as_str(), "winnerUsername": name, "isDraw": winner.is_none(),
+        "challengerHpRemaining": hp, "targetHpRemaining": remaining, "challengerMaxHp": a.hp, "targetMaxHp": b.hp,
+        "challengerMaxStamina": a.stamina, "targetMaxStamina": b.stamina,
+        "challengerStaminaRemaining": f64::from_bits(stamina.to_bits()), "targetStaminaRemaining": f64::from_bits(energy.to_bits()),
+        "challengerMaxMana": a.mana, "targetMaxMana": b.mana,
+        "challengerManaRemaining": f64::from_bits(mana.to_bits()), "targetManaRemaining": f64::from_bits(magic.to_bits()) };
+    let log = onlinearena::entries(&fight, &who, &other)?;
+    let winner = winner.map(String::as_str);
+    let result = tx.ask("UPDATE discord_duels SET status='completed',completed_at=accepted_at,winner_player_id=$4::text,
+        is_draw=$4::text IS NULL,combat_log=$5::text::jsonb,summary=$6::text::jsonb
+        WHERE id=$1 AND status='resolving' AND target_discord_user_id=$2 AND accepted_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'
+        RETURNING id", &[&id, &user, &now, &winner, &stored(&log)?, &stored(&summary)?])?;
+    if result.is_empty() {
+        return Ok(error(request, 409, "DISCORD_DUEL_COMPLETION_CONFLICT", "Discord duel completion could not be applied"));
+    }
+    show(tx, request, id, None)
+}
