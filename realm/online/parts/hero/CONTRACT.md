@@ -35,7 +35,9 @@ No route of this part sets a header of its own or looks at the state before its 
 
 - Host edits that would exceed one billion character XP or 160 allocated plus unspent attribute
   points return 400 before writing. The original permits these values. They would prevent later
-  progression or allocation under the online rule limits.
+  progression or allocation under the online rule limits. A database of the original can hold such a character.
+  `./online check` reports it as `players.attribute budget`, because its fights in the zones, in rooms and against
+  players answer 500 here.
 - Two requests of one player wait for each other. In recovery the second of two simultaneous rests goes on
   healing where the first one stopped, and the second recovery sees `NOT_RECOVERING`. The original
   answers one of the two with `HP_STATE_CHANGED` or `RECOVERY_STATE_CHANGED`.
