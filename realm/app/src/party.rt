@@ -112,8 +112,8 @@ fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, mes
     page
 }
 
-fn denied(stream: &mut Client, why: &str) {
-    let _ = reply(stream, 403, HTML, account_page::door(Door::SignIn, why, true, "").as_bytes());
+fn denied(stream: &mut Client, office: &host::Office, why: &str) {
+    let _ = reply(stream, 403, HTML, office.page(account_page::door(Door::SignIn, why, true, "")).as_bytes());
 }
 
 // A conflicting snapshot, an uncertain write or a failure without a page of its
@@ -660,7 +660,7 @@ impl Realms {
         time: u64, now: u64) -> Outcome<()> {
         let answer = match form {
             Some(_) if door != Door::SignIn && self.office.paused() => {
-                Answer::Page(423, account_page::door(door, "The host has paused the game. Try again when it continues.", true, ""))
+                Answer::Page(423, account_page::door(door, "Try again when play resumes.", true, ""))
             }
             None => Answer::Page(200, account_page::door(door, "", false, "")),
             Some(body) => match self.desk.door(save, &self.home.group, &mut self.home.shared, door, body, now) {
@@ -669,12 +669,12 @@ impl Realms {
             },
         };
         let (actor, password) = match answer {
-            Answer::Page(status, html) => { let _ = reply(stream, status, HTML, html.as_bytes()); return Ok(()); }
+            Answer::Page(status, html) => { let _ = reply(stream, status, HTML, self.office.page(html).as_bytes()); return Ok(()); }
             Answer::Admit(actor, password) => (actor, password),
         };
         // Only somebody with the right password or invitation gets this far.
         if self.office.banned(actor) {
-            let _ = reply(stream, 403, HTML, account_page::door(door, BANNED, true, "").as_bytes());
+            let _ = reply(stream, 403, HTML, self.office.page(account_page::door(door, BANNED, true, "")).as_bytes());
             return Ok(());
         }
         // A campaign that does not open must not use up the invitation. What the
@@ -682,7 +682,7 @@ impl Realms {
         if let Err(code) = self.member(save, actor, "/", None, time, now, &mut 0) {
             if fatal(code) { return stop(stream, code); }
             let html = account_page::door(door, "This game could not be opened.", true, "");
-            let _ = reply(stream, 503, HTML, html.as_bytes());
+            let _ = reply(stream, 503, HTML, self.office.page(html).as_bytes());
             return Ok(());
         }
         let caller = match self.desk.enter(save, &self.home.group, &mut self.home.shared, actor, password.as_deref(), agent, now) {
@@ -701,7 +701,7 @@ impl Realms {
             Err(code) if fatal(code) => return stop(stream, code),
             Err(code) => (Server::status(code), account_page::door(Door::SignIn, "This page could not be found.", true, "")),
         };
-        let _ = reply(stream, status, HTML, html.as_bytes());
+        let _ = reply(stream, status, HTML, self.office.page(html).as_bytes());
         Ok(())
     }
 
@@ -732,7 +732,7 @@ impl Realms {
         }
         if !req.post {
             if let Some((status, html)) = crate::wiki_page::answer(&req.target, "/") {
-                let _ = reply(stream, status, crate::HTML, html.as_bytes());
+                let _ = reply(stream, status, crate::HTML, self.office.page(html).as_bytes());
                 return Ok(());
             }
         }
@@ -756,15 +756,15 @@ impl Realms {
             Ok(caller) => caller,
             Err("") if !req.post && req.target == home => return self.visitor(save, stream, None, time),
             Err("") if req.target.starts_with("/w/") && !req.target.starts_with(&home) => {
-                denied(stream, "The game has restarted. Sign in again.");
+                denied(stream, &self.office, "The game has restarted. Sign in again.");
                 return Ok(());
             }
             Err(crate::session::EXPIRED) => {
                 let html = account_page::door(Door::SignIn, crate::session::EXPIRED, true, "");
-                let _ = reply_party(stream, 403, html.as_bytes(), &self.desk.sessions.world, Some(""));
+                let _ = reply_party(stream, 403, self.office.page(html).as_bytes(), &self.desk.sessions.world, Some(""));
                 return Ok(());
             }
-            Err(why) => { denied(stream, if why.is_empty() { "Sign in to continue." } else { why }); return Ok(()); }
+            Err(why) => { denied(stream, &self.office, if why.is_empty() { "Sign in to continue." } else { why }); return Ok(()); }
         };
         let actor = caller.actor;
         let owner = self.name(actor)?.to_string();
@@ -778,22 +778,22 @@ impl Realms {
             return Ok(());
         }
         let Some(path) = path else {
-            denied(stream, if other { "You play another character now." } else { "That page belongs to another member." });
+            denied(stream, &self.office, if other { "You play another character now." } else { "That page belongs to another member." });
             return Ok(());
         };
         let fields = if req.post {
             let Ok(body) = self.desk.sessions.submitted(caller, &req.body) else {
-                denied(stream, "This form belongs to another session. Sign in again.");
+                denied(stream, &self.office, "This form belongs to another session. Sign in again.");
                 return Ok(());
             };
             if path == "/logout" {
                 if body.strip_prefix("player=") != Some(owner.as_str()) {
-                    denied(stream, "This form belongs to another member.");
+                    denied(stream, &self.office, "This form belongs to another member.");
                     return Ok(());
                 }
                 self.desk.sessions.logout(caller)?;
                 let html = account_page::door(Door::SignIn, "Signed out.", false, "");
-                let _ = reply_party(stream, 200, html.as_bytes(), &self.desk.sessions.world, Some(""));
+                let _ = reply_party(stream, 200, self.office.page(html).as_bytes(), &self.desk.sessions.world, Some(""));
                 return Ok(());
             }
             Some(body)
@@ -822,7 +822,7 @@ impl Realms {
                 Ok(None) => {
                     let name = self.home.group.name(actor)?;
                     let html = account_page::door(Door::SignIn, "Password updated. Please log in again.", false, name);
-                    let _ = reply_party(stream, 200, html.as_bytes(), &self.desk.sessions.world, Some(""));
+                    let _ = reply_party(stream, 200, self.office.page(html).as_bytes(), &self.desk.sessions.world, Some(""));
                     return Ok(());
                 }
                 Ok(Some((status, html))) => Ok((status, characters::scoped(html, Some(&owner)))),
@@ -848,6 +848,7 @@ impl Realms {
         let body = member_page(&html, &self.desk.sessions.world, &owner, self.desk.sessions.csrf(caller)?,
             self.home.mailbox.post.unread(actor), self.unread_chat(actor, time).iter().sum(), self.unseen(actor, time), self.alerts(actor),
             self.home.group.rows.iter().filter(|r| r.kind == friends::PENDING && r.to == actor).count(), self.fight(actor));
+        let body = self.office.page(body);
         let _ = if hints != req.hints && status == 200 { reply_hints(stream, body.as_bytes(), req.hints, hints) }
             else { reply_party(stream, status, body.as_bytes(), &self.desk.sessions.world, None) };
         if let Some(action) = figures::action(req.post, path).filter(|_| time >= self.home.group.created) {
@@ -942,6 +943,28 @@ mod tests {
         let mut reply = String::new();
         browser.read_to_string(&mut reply).unwrap();
         (result, reply)
+    }
+
+    #[test]
+    fn comfort_pause_reaches_public_host_and_member_pages() {
+        let at = 1_700_000_000_000;
+        let dir = crate::shared_files::tests::folder("paused-pages");
+        let store = &Store::open_party(&dir).unwrap();
+        let mut p = Realms::new(store, &dir, &["Alder", "Briar"].map(String::from), at).unwrap();
+        let caller = p.desk.sessions.open(1, "Browser", 0).unwrap();
+        let cookie = format!("pr_session_{}={}", p.world(), p.desk.sessions.cookie(caller).unwrap());
+        let base = format!("/w/{}/c/Alder", p.world());
+        let notice = "The host has paused the game.";
+        for paused in [true, false] {
+            p.office.state.paused = paused.then_some(at);
+            for path in ["/login", "/host", "/wiki", "/rankings", &format!("{base}/"), &format!("{base}/reports")] {
+                let (ok, page) = request(&mut p, store, at, path, &cookie, None);
+                assert!(ok.is_ok());
+                assert_eq!(page.contains(notice), paused, "{path}");
+                if paused { assert!(page.find(notice).unwrap() < page.find("<header>").unwrap()); }
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

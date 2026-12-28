@@ -73,6 +73,16 @@ impl Office {
 
     pub fn paused(&self) -> bool { self.state.paused.is_some() }
 
+    /// Apply only to HTML, after the action so that Continue removes it at once.
+    pub fn page(&self, mut html: String) -> String {
+        if self.paused() {
+            if let Some(at) = html.find("<body>") {
+                html.insert_str(at + "<body>".len(), r#"<div class="wrap notice" role="status">The host has paused the game. You can still read pages.</div>"#);
+            }
+        }
+        html
+    }
+
     pub fn banned(&self, actor: u32) -> bool {
         self.state.seats.get(actor as usize - 1).is_some_and(|seat| seat.banned.is_some())
     }
@@ -498,7 +508,7 @@ impl Realms {
                 }
                 (403, "That code is not valid.")
             } else { (200, "") };
-            let _ = reply(stream, status, HTML, host_page::door(message).as_bytes());
+            let _ = reply(stream, status, HTML, self.office.page(host_page::door(message)).as_bytes());
             return Ok(());
         }
         let body = if req.post { sessions.host_submitted(&req.body) } else { Some("") };
@@ -536,6 +546,7 @@ impl Realms {
             Err(code) if party::fatal(code) => return party::stop(stream, code),
             Err(code) => (Server::status(code), host_page::error(code)),
         };
+        let html = if media == HTML { self.office.page(html) } else { html };
         let _ = if truncated { localhttp::reply_truncated(stream, media, html.as_bytes()) }
             else { reply(stream, status, media, html.as_bytes()) };
         Ok(())
