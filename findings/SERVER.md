@@ -37,7 +37,7 @@ The server has 59<!--=server_crates--> packages with 38,969<!--=server_code_line
 
 Of the server's own lines 36,755<!--=server_unproved_lines--> are in the [safety-checked dialect](README.md#1-what-the-compiler-guarantees-and-what-it-does-not) that the application of the local game uses too. There the compiler checks the stated conditions of every rule that is called, but not that the result is right or that the work ends.
 
-In the last full check ?<!--=server_test_targets--> test programs passed, and both server programs were byte for byte the ones that the proof tool had accepted, without an unproved assumption.
+In the last full check 38<!--=server_test_targets--> test programs passed, and both server programs were byte for byte the ones that the proof tool had accepted, without an unproved assumption.
 
 ## What did each check find?
 
@@ -71,7 +71,7 @@ Before the release independent automated readers went through the last changes o
 
 The [published recordings](../online/reference/README.md#random-walks) hold 10<!--=walks_published--> of all these walks. We chose them because they have no difference, so they do not show how often a walk differs. One of them follows a fixed list and throws no dice. Beside them stand 4<!--=found_suites--> suites with the shortest steps to faults that are repaired. The other recordings and all logs of the walks are unpublished.
 
-**What a storm can miss.** Later a storm with only 40<!--=storm_players--> players failed again: two of 1,740<!--=storm_failed_requests--> requests, both for the page of an expedition, were refused as busy. The [same storm repeated](../online/server/REPORT.md#trials-and-faults) passed. Both answers came after a little more than three seconds. That fits the time limit for a lock on a round that somebody else is playing. [Since this repair](https://github.com/Clar17y/PocketRealm-Rattle/commit/e8a8c4b7a365665116aac76ccc8c424924cf333f) such a page shows what is saved instead. In the last full check both storms passed: 40<!--=storm_players--> players sent ?<!--=storm_requests--> requests and 200<!--=storm_players_many--> players ?<!--=storm_requests_many-->. None was refused as busy. A storm that passes says little about such rare refusals.
+**What a storm can miss.** Later a storm with only 40<!--=storm_players--> players failed again: two of 1,740<!--=storm_failed_requests--> requests, both for the page of an expedition, were refused as busy. The [same storm repeated](../online/server/REPORT.md#trials-and-faults) passed. Both answers came after a little more than three seconds. That fits the time limit for a lock on a round that somebody else is playing. [Since this repair](https://github.com/Clar17y/PocketRealm-Rattle/commit/e8a8c4b7a365665116aac76ccc8c424924cf333f) such a page shows what is saved instead. In the last full check both storms passed: 40<!--=storm_players--> players sent 2,980<!--=storm_requests--> requests and 200<!--=storm_players_many--> players 9,848<!--=storm_requests_many-->. None was refused as busy. A storm that passes says little about such rare refusals.
 
 ### What the proofs and the recordings missed
 
@@ -101,7 +101,7 @@ We played the evening on both servers and tried single accidents on both, such a
 
 ## Where does it differ from the original?
 
-The comparison sends the recorded requests to our server and compares answers, changed rows and live messages with those of the original. In the last full check ?<!--=server_steps_equal--> of 5,715<!--=server_steps--> steps were the same. All others are named: the [list](../online/server/differences.json) has 1,016<!--=server_fields--> fields at 78<!--=server_steps_changed--> steps, each with its reason. At four places chance decides which of two right orders comes, so a run can have one of these steps more or less. Any other difference fails the check.
+The comparison sends the recorded requests to our server and compares answers, changed rows and live messages with those of the original. In the last full check 5,637<!--=server_steps_equal--> of 5,715<!--=server_steps--> steps were the same. All others are named: the [list](../online/server/differences.json) has 1,016<!--=server_fields--> fields at 78<!--=server_steps_changed--> steps, each with its reason. At four places chance decides which of two right orders comes, so a run can have one of these steps more or less. Any other difference fails the check.
 
 **Changed on purpose:**
 
@@ -160,15 +160,15 @@ In [another measurement](../online/reference/measurements/README.md#how-much-wor
 | The server itself, without tests | 38,969<!--=server_code_lines--> |
 | Its tests in Rattle | 3,771<!--=server_test_lines--> |
 | Its rules, and proofs that were written out | 153<!--=server_spec_lines--> and 181<!--=server_proof_lines--> |
-| Trials, comparison and release check in Python | 15,909<!--=server_driver_lines--> |
+| Trials, comparison and release check in Python | 15,982<!--=server_driver_lines--> |
 | [Libraries](../online/base/REPORT.md) for it, most of them released before | 3,787<!--=online_code_lines-->, with 902<!--=online_spec_lines--> of rules and 1,749<!--=online_proof_lines--> of proofs |
 | Taken over from others: the database client with its encryption | 32,101<!--=foreign_lines--> |
 
 The server is nearly as large as the application of the local game with its 40,350<!--=app_code_lines--> lines, although it has no pages.
 
-**Time.** The first commit in [the server's folder](https://github.com/Clar17y/PocketRealm-Rattle/commits/main/realm/online) is from `2026-12-26 16:36` UTC, the last one before its release from `@@LAST_COMMIT@@`. That is elapsed time with several automated workers side by side. The recordings of the original and most libraries existed before. Nobody measured the effort.
+**Time.** The first commit in [the server's folder](https://github.com/Clar17y/PocketRealm-Rattle/commits/main/realm/online) is from `2026-12-26 16:36` UTC, the last one before its release from `2026-12-28 12:36`. That is elapsed time with several automated workers side by side. The recordings of the original and most libraries existed before. Nobody measured the effort.
 
-**Machine.** One proof [can take](../scripts/verify-server.sh) 12<!--=proof_threads--> threads and 20<!--=proof_gib--> GiB of memory. The [last build](../online/server/REPORT.md#what-the-checks-establish) with all proofs and tests took ?<!--=build_minutes--> minutes @@BUILD_FOLDER: in an empty folder OR in a folder with results of earlier builds, so a clean build can take longer@@. The program has ?<!--=program_mib--> MiB. An earlier version went through the complete check from nothing, with all trials, the replay and the deliberate faults, in a little more than two hours. Two builds of that version in separate folders gave the same two programs, byte for byte. The logs of both are unpublished.
+**Machine.** One proof [can take](../scripts/verify-server.sh) 12<!--=proof_threads--> threads and 20<!--=proof_gib--> GiB of memory. A build with all proofs and tests from an empty folder [took](../online/server/REPORT.md#what-the-checks-establish) 40<!--=build_minutes--> minutes on an earlier commit. That commit went through the complete check from nothing, with all trials, the replay and the deliberate faults, in a little more than two hours. A build of it in another folder gave the same two programs, byte for byte. The logs of both builds are unpublished. The released program has 10.0<!--=program_mib--> MiB.
 
 ## What remains unproved, untested or outside?
 

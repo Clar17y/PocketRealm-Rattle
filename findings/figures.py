@@ -118,7 +118,7 @@ CITED = {
     "second_clicks_counted_server": ("online/server/REPORT.md", r"(\d+) of \d+ second clicks counted on the Rattle server"),
     "second_clicks_original": ("online/server/REPORT.md", r"counted on the Rattle server and \d+ of (\d+)\s+on the original"),
     "second_clicks_counted_original": ("online/server/REPORT.md", r"counted on the Rattle server and (\d+) of \d+\s+on the original"),
-    "build_seconds": ("online/server/REPORT.md", r"tests, took ([\d,]+) seconds in"),
+    "build_seconds": ("online/server/REPORT.md", r"from an empty folder took ([\d,]+) seconds"),
     "program_bytes": ("online/server/REPORT.md", r"programs `online` with ([\d,]+) bytes"),
     "server_proof_faults": ("online/server/REPORT.md", r"require (\d+) edits to fail"),
     "server_runtime_faults": ("online/server/REPORT.md", r"and (\d+) runtime faults to be seen"),
