@@ -317,8 +317,7 @@ const moves = [
   [3, w => {
     const who = w.chance(.85) ? 'd' : 'a'
     const name = w.pick([...supplies, ...gear])
-    // Two equal rolls of critical damage once got another last digit from our server.
-    const rarity = w.pick(['common', name === 'Wooden Sword' ? 'uncommon' : 'rare'])
+    const rarity = w.pick(['common', 'rare'])
     return w.call('grant', who, 'POST /admin/items/grant', {
       templateId: w.templates.get(name).id, rarity, quantity: w.chance(.8) ? w.between(1, 3) : odd(w),
     })

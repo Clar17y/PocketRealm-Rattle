@@ -319,14 +319,16 @@ async function relation(w, me, status) {
   return (await w.db.friendship.upsert({ where: { senderId_receiverId: ids }, create: { ...ids, ...data }, update: data })).id
 }
 
+const fillBag = (w, me, length) => w.db.item.createMany({ data: Array.from({ length }, () => ({
+  ownerId: me.id, templateId: w.goods.find(g => g.name === 'Copper Chainmail').id, currentDurability: 40, maxDurability: 60, createdAt: earlier(w),
+})) })
+
 // A full bag and a sure prize leave a decision behind.
 async function loot(w, me) {
   if (!w.loot || w.chance(.3)) {
-    await w.db.item.createMany({ data: Array.from({ length: 24 }, () => ({
-      ownerId: me.id, templateId: w.goods.find(g => g.name === 'Copper Chainmail').id, currentDurability: 40, maxDurability: 60, createdAt: earlier(w),
-    })) })
+    await fillBag(w, me, 24)
     await change(w, me, { currentZoneId: w.zones[1].id, currentHp: 100, isRecovering: false, activeEncounterSiteId: null }, 10000)
-    const fight = await w.call('overflow', Object.keys(w.users).find(key => w.users[key] === me), 'POST /combat/start', {
+    const fight = await w.call('overflow', nameOf(w, me), 'POST /combat/start', {
       zoneId: w.zones[1].id, mobTemplateId: w.mouse.id,
     })
     w.loot = fight?.pendingLootSessionId ?? w.loot
@@ -488,10 +490,10 @@ async function join(w, me, role, guildId) {
     await w.db.player.update({ where: { id: me.id }, data: { characterLevel: 20, characterXp: levelXp(20) } })
     await w.call('joined', nameOf(w, me), `POST /guild/${id}/join`)
   }
-  const others = await w.db.guildMember.findMany({ where: { guildId: id, playerId: { not: me.id } }, orderBy: { playerId: 'asc' } })
-  if (role === 'leader' || !others.length) await crown(w, id, me.id)
+  const guildmates = await w.db.guildMember.findMany({ where: { guildId: id, playerId: { not: me.id } }, orderBy: { playerId: 'asc' } })
+  if (role === 'leader' || !guildmates.length) await crown(w, id, me.id)
   else {
-    if (!others.some(other => other.role === 'leader')) await crown(w, id, others[0].playerId)
+    if (!guildmates.some(mate => mate.role === 'leader')) await crown(w, id, guildmates[0].playerId)
     await w.db.guildMember.update({ where: { playerId: me.id }, data: { role } })
   }
   // New members pay no tax for two days.
@@ -544,11 +546,6 @@ async function inside(w, me, { path }) {
   const isKnockedOut = w.chance(.3)
   await w.db.guildExpeditionMember.upsert({ where: { expeditionId_playerId: ids }, create: { ...ids, ...expeditionMember(me.id), isKnockedOut }, update: { isKnockedOut } })
 }
-// The log says why somebody without stamina does something else. Our server once left that out.
-const rested = async (w, me, parts) => {
-  await change(w, me, { currentStamina: 100, currentMana: 50 })
-  await here(w, me, parts)
-}
 const freshAddress = (w, me, { body }) => {
   if (w.chance(.7)) body.email = letters(w, 8).toLowerCase() + '@example.org'
 }
@@ -569,11 +566,6 @@ const agree = {
   'PATCH /player/settings': (w, me, { body }) => {
     for (const [key, step] of [['combatLogSpeedMs', 100], ['explorationSpeedMs', 100], ['defaultExploreTurns', 10], ['quickRestHealPercent', 25]])
       if (body[key]) body[key] = Math.max(1, Math.round(body[key] / step)) * step
-  },
-  // Weapons and rings can roll the same fraction twice. Our server once stored another last digit then.
-  'POST /admin/items/grant': (w, me, { body }) => {
-    if (body.rarity && !['common', 'uncommon'].includes(body.rarity))
-      body.templateId = w.pick(w.goods.filter(g => g.maxDurability && !['main_hand', 'gloves', 'ring', 'charm'].includes(g.slot))).id
   },
   'POST /admin/seasons': (w, me, { body }) => {
     Object.assign(body, { startsAt: hours(w, 24).toISOString(), endsAt: hours(w, 1000).toISOString() })
@@ -629,9 +621,8 @@ const agree = {
     if (w.chance(.4)) return
     for (const key of Object.keys(body)) body[key] = (await give(w, me, 'Copper Chainmail', { rarity: 'rare' })).id
   }])),
-  ...Object.fromEntries(['abandon', 'round', 'start-room'].map(action => ['POST /combat/sites/:id/' + action, here])),
+  ...Object.fromEntries(['abandon', 'auto-resolve', 'round', 'start-room'].map(action => ['POST /combat/sites/:id/' + action, here])),
   ...Object.fromEntries(['PATCH /expedition/:id/target', 'PATCH /expedition/:id/heal-target', 'POST /expedition/:id/recover'].map(route => [route, inside])),
-  'POST /combat/sites/:id/auto-resolve': rested,
   ...Object.fromEntries(routes.filter(({ route }) => /guild\/:id/.test(route) && !/\/(join|request|leave)$/.test(route)).map(({ route }) => [route, lead])),
 }
 
@@ -648,8 +639,7 @@ const named = [
   ({ route, keys, label }) => /^GET \/(boss|expedition)\/history/.test(route) && keys?.[0] === 'page' && beyond.test(label),
   ({ keys, label }) => keys?.[0] === 'num' && beyond.test(label),
   ({ keys, label }) => keys?.[0] === 'seasonId' && /null/.test(label) && label !== 'null',
-  ({ route, label }) => route === 'GET /pvp/history/:matchId' && label in broken,
-  ({ route, label }) => /search|item-templates|^POST \/guild$/.test(route) && /^(percent|underscores|backslash)$/.test(label),
+  ({ route, label }) => /search|items\/templates|^POST \/guild$/.test(route) && /^(percent|underscores|backslash)$/.test(label),
   ({ route, label }) => route === 'POST /admin/player/xp' && (label === 'int-end' || beyond.test(label)),
   ({ route, label, keys }) => route === 'POST /admin/player/attributes' && keys && (/int-end|exponent/.test(label) || beyond.test(label)),
 ]
@@ -952,9 +942,7 @@ const states = {
   leader: (w, me) => join(w, me, 'leader'),
   loaded: async (w, me) => {
     await change(w, me, { currentHp: 100, isRecovering: false, recoveryCost: null })
-    await w.db.item.createMany({ data: Array.from({ length: 30 }, () => ({
-      ownerId: me.id, templateId: w.goods.find(g => g.name === 'Copper Chainmail').id, currentDurability: 40, maxDurability: 60, createdAt: earlier(w),
-    })) })
+    await fillBag(w, me, 30)
   },
   light: (w, me) => w.db.item.deleteMany({ where: { ownerId: me.id, inStash: false, equipment: { none: {} } } }),
   unverified: (w, me) => w.db.account.update({ where: { id: me.accountId }, data: { emailVerified: false } }),
