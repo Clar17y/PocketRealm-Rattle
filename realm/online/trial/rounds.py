@@ -15,6 +15,27 @@ from check import Proxy, Session, example, held, ids, put, receipts, recording, 
 import rows
 
 
+def aside(_program):
+    """A rolled back step never reports a success, even with an uncertain outer COMMIT."""
+    for cut in ("before", "after"):
+        proxy = Proxy()
+        proxy.plan = cut
+        lines = example("aside", 1, proxy)
+        assert proxy.plan is None and proxy.probes == 1, lines
+        assert lines[-3:] == ["saved once", "answer 200 aside", "live aside kept"], lines
+        assert lines.count("saved once") == 1 and "wrong delivery" not in lines
+        assert lines.count("step undone") == (2 if cut == "before" else 1), lines
+        assert lines.count("action undone") == int(cut == "before"), lines
+    for name in ("aside-view", "aside-deadlock", "aside-conflict", "aside-lost", "aside-replan"):
+        lines = example(name, 1)
+        assert sum(line.startswith("run ") for line in lines) == 2, lines
+        assert lines[-3:] == ["saved once", f"answer 200 {name}", f"live {name} kept"], lines
+        assert lines.count("action undone") == int(name != "aside-view"), lines
+    for name, error in (("one", "Broken row"), ("row", "Broken row"), ("slow", "Busy 57014"), ("lock", "Busy 55P03")):
+        lines = example("aside-" + name, 0)
+        assert lines[-1].startswith("error " + error) and "saved once" not in lines, lines
+
+
 def events(_program):
     names = rows.tables()
     rows.load(names)
@@ -1186,6 +1207,7 @@ def event_failure(program):
 
 
 TESTS = {
+    "aside": aside,
     "roster": roster,
     "takeover": takeover,
     "reset_locks": reset_locks,

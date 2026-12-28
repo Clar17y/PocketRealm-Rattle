@@ -20,6 +20,11 @@ Only a successful write or an explicitly saved refusal commits. All other result
 when nothing of the transaction can have been saved, and always before the next try. Without that call its changes
 are saved or could be. In `One` the action manages any transactions itself and cannot register `Tx::if_undone`.
 The unique receipt insert resolves an uncertain commit even if the roster is empty. A probe always rolls back.
+`Tx::aside` runs an optional step inside a savepoint. A permanent statement refusal logs the state and fixed SQL,
+undoes that step and returns `None`. Only a successful step returns messages or settlement entries for the caller
+to append. Undoing a step drops its delivery and calls its undo callback, preserving earlier callbacks.
+Lost connections, conflicts, timeouts, read-only writes, unsent statements and errors managing the savepoint
+still fail the attempt. `One` cannot run an optional step. The outer receipt covers all surviving steps.
 A `View` runs in a read-only snapshot without locks and without a receipt. If the database refuses a write there
 (SQLSTATE 25006), the snapshot ends and the same action starts again as `Write`, with the same draws and a new time.
 Such an action has to look before it writes, because the database refuses even an UPDATE that finds no row.
