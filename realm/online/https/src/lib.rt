@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
 mod queue;
-pub use queue::Queue;
+pub use queue::{Queue, Rejected};
 pub use httpspure::{endpoint, line};
 use httpspure::{header, remaining};
 use std::env;
@@ -236,10 +236,12 @@ mod tests {
             assert!(queue.put(i));
             assert_eq!(started.recv_timeout(Duration::from_secs(3)).unwrap(), i);
         }
-        assert!(queue.put(2) && queue.put(3) && !queue.put(4));
+        assert!(queue.put(2) && queue.put(3));
+        let excess = queue.try_put(4);
         queue.stop();
         queue.stop();
-        assert!(!queue.put(5));
+        assert_eq!(excess, Err(Rejected::Full));
+        assert_eq!(queue.try_put(5), Err(Rejected::Stopped));
         assert_eq!(queue.dropped(), 4);
         let since = Instant::now();
         while !queue.finished() && since.elapsed() < Duration::from_secs(3) { thread::yield_now(); }
