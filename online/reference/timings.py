@@ -379,8 +379,8 @@ def main(argv=None):
         print("The tables of measurements/README.md fit the published files")
     elif not args.folders:
         parser.error("name the output of bench, or use --check or --write")
-    elif any("people" in json.loads(path.read_bytes()) for place in places(args.folders[0]).values()
-             for path in place.glob("[0-9]*.json")):
+    elif any("people" in json.loads((place / f"{n}.json").read_bytes())
+             for place in places(args.folders[0]).values() for n in steps(place)):
         print(people(args.folders, args.p95, args.answered))
     else:
         print("\n\n".join(map(work, args.folders)))
