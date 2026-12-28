@@ -12,13 +12,17 @@ pub(super) enum Command {
     Delete(String),
 }
 
+// A place that the table can't hold. It is refused after everything else, where the original fails to write it.
+const UNFIT: i32 = -1;
+
+fn invalid() -> Refusal { api::refusal(400, "INVALID_INPUT", "Invalid template slot") }
+
 pub(super) fn convert(input: &[api::input::Slot]) -> Result<Vec<Slot>, Refusal> {
-    let invalid = || api::refusal(400, "INVALID_INPUT", "Invalid template slot");
     let mut slots = Vec::new();
     for source in input {
-        let mut slot = Slot { action_id: source.action_id.clone(), sort_order: source.sort_order as i32,
-            then_action_id: source.then_action_id.clone(), ..Default::default() };
-        if source.sort_order != f64::from(slot.sort_order) { return Err(invalid()); }
+        let order = source.sort_order as i32;
+        let mut slot = Slot { action_id: source.action_id.clone(), then_action_id: source.then_action_id.clone(),
+            sort_order: if source.sort_order == f64::from(order) { order } else { UNFIT }, ..Default::default() };
         if let Some(c) = &source.condition {
             slot.condition_type = Some(rows::ConditionType::parse(&c.kind).map_err(|_| invalid())?);
             slot.resource = c.resource.as_deref().map(rows::ResourceType::parse).transpose().map_err(|_| invalid())?;
@@ -42,7 +46,7 @@ fn check(slots: &[Slot], unlocked: &[String]) -> Option<Refusal> {
             }
         }
     }
-    None
+    slots.iter().any(|s| s.sort_order == UNFIT).then(invalid)
 }
 
 fn show(tx: &mut Tx<'_>, row: CombatTemplate) -> Work<Json> {

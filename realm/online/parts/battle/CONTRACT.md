@@ -55,6 +55,9 @@ attempts to settle the last round. Here the bank is held, so the other one waits
 ## Plans and practice
 
 The first template is active. Check the limit before validating each slot and its alternative.
+A place above 2147483647 is refused last, with 400 `INVALID_INPUT`. The original fails to write it and answers 500.
+An action named like something that every JavaScript object has, such as `constructor`, is unknown here. The original takes
+it for a locked one. Both answer 400, with `UNKNOWN_ACTION` here and `ACTION_UNAVAILABLE` there.
 Replacement edits delete old slots together. A player can only edit or activate their own plans
 and cannot delete their active plan. Without a plan use a light attack.
 
