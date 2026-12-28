@@ -90,10 +90,11 @@ def seed_workshop(*players):
         VALUES('goods-town','Trial workshop',1,'town',20);
         INSERT INTO guilds(id,name,tag,leader_id,tax_rate)
         VALUES('goods-guild','The Smiths','TOOL','{players[0]}',10);
+        INSERT INTO guild_projects(id,guild_id,project_key,status) VALUES('goods-room','goods-guild','war_room','completed');
         INSERT INTO item_templates(id,name,item_type,stackable)
         VALUES ('{ORE}','Trial raw iron','resource',true), ('{BAR}','Trial iron','resource',true);
         INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,turn_cost,materials,xp_reward)
-        VALUES ('{RECIPE}','refining',1,'{BAR}',90,'[{{"templateId":"{ORE}","quantity":3}}]',5);
+        VALUES ('{RECIPE}','refining',1,'{BAR}',90,'[{{"templateId":"{ORE}","quantity":3}}]',50);
     """)
     sql(f"UPDATE players SET current_zone_id='goods-town' WHERE id IN ({ids(players)});" + "".join(f"""
         INSERT INTO guild_members(guild_id,player_id,role) VALUES('goods-guild','{who}','member');
@@ -112,7 +113,9 @@ def treasury():
 
 
 def race_craft(program, players):
-    """One carried stack and two stashed stacks fund exactly one double craft per player."""
+    """One carried stack and two stashed stacks fund exactly one double craft per player. The guild adds 5 percent to the
+    experience, also for a member whom only the tax of this craft makes active again."""
+    sql(f"UPDATE guild_members SET last_active_at={NOW}-INTERVAL '3 days' WHERE player_id='{players[0]}'")
     before = receipts()
     with server(program) as a, server(program) as b, ThreadPoolExecutor(8) as pool:
         gate = Barrier(2 * len(players))
@@ -134,7 +137,8 @@ def race_craft(program, players):
         SELECT template_id,quantity,in_stash FROM items WHERE owner_id='{who}' ORDER BY template_id;
         SELECT total_turns_contributed,weekly_turns_contributed FROM guild_members WHERE player_id='{who}';
         SELECT count(*),sum(turns_spent) FROM activity_logs WHERE player_id='{who}' AND activity_type='crafting';
-    """ for who in players)) == [[ORE, "1", "t"], [BAR, "2", "f"], ["20", "20"], ["1", "200"]] * len(players)
+        SELECT xp FROM player_skills WHERE player_id='{who}' AND skill_type='refining';
+    """ for who in players)) == [[ORE, "1", "t"], [BAR, "2", "f"], ["20", "20"], ["1", "200"], ["105"]] * len(players)
     assert receipts() - before == len(players)
     assert treasury() == 20 * len(players)
     assert sql("SELECT xp FROM guilds WHERE id='goods-guild'") == [[str(4 * len(players))]]
