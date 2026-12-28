@@ -30,6 +30,7 @@ const { probeBank } = await import('./cases/versions.mjs')
 const { record, recordCases, recordWithRetries, missedRace } = await import('./record.mjs')
 const { replay, replayOpeningFailure, replaySteps } = await import('./replay.mjs')
 const { applyRows } = await import('./storage.mjs')
+const { observe } = await import('./observe.mjs')
 const { benchmark } = await import('./bench.mjs')
 const { crowd, plan, schedule, visit } = await import('./people.mjs')
 const { connectedPlayers } = await import('./traffic.mjs')
@@ -641,13 +642,47 @@ test('a stand-in keeps what it gets and answers as prepared, otherwise as usual'
   assert.deepEqual(arrange(clients.messages)['outside:push'].map(([route]) => route), ['POST /410/a', 'POST /410/b'])
   assert.ok(clients.messages['outside:push'].every(([, sent]) => sent.unreadable))
   assert.deepEqual(messages['outside:stripe'][0], ['POST /v1/checkout/sessions',
-    { repeatable: false, form: { 'line_items[0][quantity]': '1', mode: 'payment' } }])
+    { form: [['line_items[0][quantity]', '1'], ['mode', 'payment']] }])
   assert.deepEqual(messages['outside:discord'], [['POST /api/webhooks/1/x', { body: { content: 'x' } }]])
   assert.deepEqual(arrange({ a: [2, 1] }), { a: [2, 1] })
 
   const { raw, headers } = signed({ id: 'evt_1' }, { secret: 'whsec_x', at: 1781697600 })
   assert.equal(raw, '{"id":"evt_1"}')
   assert.equal(headers['stripe-signature'], 't=1781697600,v1=e939a33561957f962c80633bef552899295f4d60157d0f9ad0b9c5cb616801dd')
+})
+
+test('Stripe numbers keys by first use within each step and keeps duplicate fields in order', () => {
+  const clients = { messages: {} }
+  deliverTo(clients)
+  const type = 'application/x-www-form-urlencoded'
+  function step(...keys) {
+    clients.messages = {}
+    prepareReplies()
+    for (const key of keys) {
+      const headers = { host: 'api.stripe.com', 'content-type': type, 'idempotency-key': key }
+      receive({ method: 'POST', url: '/v1/checkout/sessions', headers }, Buffer.from('z=first&a=two+words&z=last'))
+    }
+    return clients.messages['outside:stripe'].map(([, sent]) => sent)
+  }
+  const first = { type, idempotencyKey: 1, form: [['z', 'first'], ['a', 'two words'], ['z', 'last']] }
+  const second = { ...first, idempotencyKey: 2 }
+  assert.deepEqual(step('one', 'one'), [first, first])
+  assert.deepEqual(step('one', 'two', 'one'), [first, second, first])
+  assert.deepEqual(step('two', 'one'), [first, second])
+})
+
+test('only pushes and outside calls in a batch may arrive in either order', async () => {
+  for (const count of [1, 2]) {
+    const messages = { a: [2, 1], 'outside:stripe': [['z'], ['a']], 'outside:discord': [['z'], ['a']],
+      'outside:push': [['z'], ['a']] }
+    const clients = { messages, play: async () => ({}) }
+    const { result } = await observe(clients, { snapshot: async () => ({}) }, Array(count).fill({}), {})
+    const expected = count === 1 ? [['z'], ['a']] : [['a'], ['z']]
+    assert.deepEqual(result.messages['outside:stripe'], expected)
+    assert.deepEqual(result.messages['outside:discord'], expected)
+    assert.deepEqual(result.messages['outside:push'], [['a'], ['z']])
+    assert.deepEqual(result.messages.a, [2, 1])
+  }
 })
 
 test('reject other database names before opening a client', () => {

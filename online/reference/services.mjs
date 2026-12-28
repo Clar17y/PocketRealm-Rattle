@@ -60,12 +60,22 @@ export function sender(authorization) {
   return { key, header: read(header), claims: read(claims), valid }
 }
 
+// Compare reuse without saving the random key itself.
+const stripeKeys = new Map()
+function keyNumber(key) {
+  if (key === undefined) return undefined
+  if (!key) return null
+  if (!stripeKeys.has(key)) stripeKeys.set(key, stripeKeys.size + 1)
+  return stripeKeys.get(key)
+}
+
 const services = {
   'api.stripe.com': {
     name: 'stripe',
     read: ({ headers }, body) => ({
       authorization: headers.authorization, version: headers['stripe-version'],
-      repeatable: 'idempotency-key' in headers, form: Object.fromEntries(new URLSearchParams(body.toString())),
+      type: headers['content-type'], idempotencyKey: keyNumber(headers['idempotency-key']),
+      form: [...new URLSearchParams(body.toString())],
     }),
     usual: () => ({ status: 404, body: { error: { type: 'invalid_request_error', message: 'No such object' } } }),
   },
@@ -94,9 +104,10 @@ let clients, replies = []
 // The recorder and the replay name their inbox once and the prepared replies before every step.
 export function deliverTo(current) {
   clients = current
-  replies = []
+  prepareReplies()
 }
 export function prepareReplies(list = []) {
+  stripeKeys.clear()
   replies = [...list]
 }
 export const unusedReplies = () => replies
@@ -112,10 +123,10 @@ export function receive(req, body) {
   return prepared < 0 ? service.usual(req) : replies.splice(prepared, 1)[0]
 }
 
-// Several pushes leave at the same time, so the order of their arrival means nothing.
-export function arrange(messages) {
+// Pushes and calls from concurrent requests can reach a stand-in in either order.
+export function arrange(messages, concurrent = false) {
   for (const [who, list] of Object.entries(messages))
-    if (who.startsWith('outside:'))
+    if (who === 'outside:push' || (concurrent && who.startsWith('outside:')))
       messages[who] = list.map(message => [JSON.stringify(message), message])
         .sort(([a], [b]) => a < b ? -1 : Number(a > b)).map(([, message]) => message)
   return messages
