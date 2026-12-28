@@ -70,6 +70,37 @@ fn one_connection_has_many_requests_in_order() {
 }
 
 #[test]
+fn a_pipeline_is_not_a_disconnect_and_a_half_close_still_gets_an_answer() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
+    let request = "GET /a HTTP/1.1\r\nhost: a\r\n\r\n";
+    let (mut stream, first, _) = ask(&mut door, request);
+    stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    let (tx, rx) = channel();
+    let old = tx.clone();
+    door.on_leave(first, move || old.send(first).unwrap());
+    stream.write_all(request.repeat(2).as_bytes()).unwrap();
+    for _ in 0..3 { assert!(door.look(20).is_empty()); }
+    let mut next = door.reply(first, answer("one"));
+    assert!(read(&mut stream, "one").ends_with("one"));
+    let (second, _) = next.pop().or_else(|| (0..10).find_map(|_| door.look(50).pop())).unwrap();
+    assert!(rx.try_recv().is_err());
+    let middle = tx.clone();
+    door.on_leave(second, move || middle.send(second).unwrap());
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    assert_eq!(rx.try_recv().unwrap(), second);
+    let mut next = door.reply(second, answer("two"));
+    assert!(read(&mut stream, "two").ends_with("two"));
+    let (third, _) = next.pop().or_else(|| (0..10).find_map(|_| door.look(50).pop())).unwrap();
+    door.on_leave(third, move || tx.send(third).unwrap());
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    assert_eq!(rx.try_recv().unwrap(), third);
+    assert!(door.reply(third, answer("three")).is_empty());
+    assert!(read(&mut stream, "three").ends_with("three"));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn shut_waits_for_the_rest_of_a_body() {
     let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
     let mut stream = TcpStream::connect(door.address().unwrap()).unwrap();
@@ -145,6 +176,40 @@ fn one_address_has_only_some_of_the_places() {
     for _ in 0..5 { assert!(door.look(20).is_empty()); }
     assert!(door.clients() == 2);
     let _fourth = ask(&mut door, request);
+}
+
+fn early_reply(door: &mut Door, method: &str, origin: &str) -> String {
+    let mut stream = TcpStream::connect(door.address().unwrap()).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    let head = format!("{method} /a HTTP/1.1\r\nhost: a\r\norigin: {origin}\r\nconnection: close\r\n\r\n");
+    stream.write_all(head.as_bytes()).unwrap();
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    read(&mut stream, "until closed")
+}
+
+#[test]
+fn a_full_address_sends_the_length_of_its_options_error() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits { address: 1, ..Limits::default() }).unwrap();
+    let origin = "http://localhost:3002";
+    let ok = early_reply(&mut door, "OPTIONS", origin);
+    assert!(ok.starts_with("HTTP/1.1 204") && ok.contains("content-length: 0\r\n") && ok.ends_with("\r\n\r\n"));
+    let _first = ask(&mut door, "GET /a HTTP/1.1\r\nhost: a\r\n\r\n");
+    let reply = early_reply(&mut door, "OPTIONS", origin);
+    let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 429") && body.contains("RATE_LIMITED"));
+    assert!(head.lines().any(|line| line == format!("content-length: {}", body.len())));
+    assert!(head.contains("retry-after: 1") && !head.contains("access-control-allow-methods"));
+}
+
+#[test]
+fn only_an_origin_error_that_was_sent_is_logged() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits { address: 1, ..Limits::default() }).unwrap();
+    let origin = "https://blocked.invalid";
+    assert!(early_reply(&mut door, "GET", origin).starts_with("HTTP/1.1 500"));
+    let _first = ask(&mut door, "GET /a HTTP/1.1\r\nhost: a\r\n\r\n");
+    let reply = early_reply(&mut door, "GET", origin);
+    assert!(reply.starts_with("HTTP/1.1 429") && !reply.contains("access-control-allow-origin"));
+    assert_eq!(door.faults(), vec![(String::new(), "origin")]);
 }
 
 #[test]

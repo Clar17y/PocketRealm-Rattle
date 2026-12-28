@@ -431,6 +431,15 @@ impl Board {
                 category_page(tx, category, period, season.as_deref(), viewer, around, size),
         }
     }
+
+    /// Whether the page has scores of the current week.
+    pub(super) fn weekly(&self) -> bool {
+        match self {
+            Board::Summary => true,
+            Board::Crowns => false,
+            Board::Category { period, .. } => period == "weekly",
+        }
+    }
 }
 
 static SEATED: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
@@ -504,10 +513,9 @@ impl Ranking {
     fn top(&self, tx: &mut Tx<'_>) -> Work<Json> {
         let page = match &self.page {
             Some(page) => page.clone(),
-            None => kept::page(&self.board, || self.board.calculate(tx, None, false, PAGE_SIZE))?,
+            None => kept::page(&self.board, ::quests::week(tx.now), || self.board.calculate(tx, None, false, PAGE_SIZE))?,
         };
         let mut body = Json::clone(&page);
-        if let Some(Json::List(entries)) = field(&mut body, "entries") { entries.truncate(self.size); }
         if self.viewer.is_some() {
             let (mut own, _) = self.board.calculate(tx, self.viewer.as_deref(), false, 0)?;
             if let (Some(place), Some(mine)) = (field(&mut body, "myRank"), field(&mut own, "myRank")) {
@@ -528,7 +536,17 @@ impl Act for Ranking {
         let body = if self.around {
             self.board.calculate(tx, self.viewer.as_deref(), true, self.size)?.0
         } else {
-            self.top(tx)?
+            // A refused statement ends this snapshot. Never try to read a private rank after it.
+            let mut top = match self.top(tx) {
+                Err(Fault::Db(error @ onlinebase::Trouble::Refused(_))) => {
+                    let Some(page) = kept::last(&self.board, ::quests::week(tx.now)) else { return Err(Fault::Db(error)) };
+                    tx.refused("ranking read", &error);
+                    Json::clone(&page)
+                }
+                other => other?,
+            };
+            if let Some(Json::List(entries)) = field(&mut top, "entries") { entries.truncate(self.size); }
+            top
         };
         Ok(cached(&body, if self.board == Board::Summary { CACHE_PUBLIC_MEDIUM } else { CACHE_PRIVATE_SHORT }))
     }

@@ -5,8 +5,10 @@ Apply zone multipliers before global ones, clamping each reduction factor at 0.1
 precedence over a resource match when both contexts exist. Filter badges independently by entity type.
 
 Spawning enforces per-zone cap (2), global ambient cap (4, excluding bosses) and per-zone effect-type
-uniqueness within the caller's transaction. At or after `expires_at`, mark active events and their
-`waiting` or `in_progress` boss encounters as `expired`. Always announce expiry worldwide.
+uniqueness within the caller's transaction. Add the duration to the clock before dropping fractional
+milliseconds from the end time. At or after `expires_at`, mark active events and their
+`waiting` or `in_progress` boss encounters as `expired`. Try to announce expiry worldwide.
+If the database refuses one announcement, keep the event change and try the other lines.
 Send zone messages only for zoned events. Save messages in `chat_messages` before adding them to `Done.live`.
 Cancelling an event expires it at `tx.now` and cancels any active boss encounter.
 

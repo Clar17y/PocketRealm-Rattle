@@ -142,7 +142,11 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
     let total_player_dmg = result.turns.iter().fold(0u32, |n, t| n.saturating_add(t.damage));
     let total_taken = result.turns.iter().fold(0u32, |n, t| n.saturating_add(t.taken));
     let hp_pct = (f64::from(result.hp) / f64::from(cap.max(1)) * 100.0).round() as u32;
-    let mut summaries = crate::expedition::array(enc.round_summaries.as_deref());
+    let effects = encode(&crate::boss_json::effects(&enc.boss_effects));
+    let mut summaries = match crate::boss_json::summaries(enc.round_summaries.as_deref()) {
+        Json::List(items) => items,
+        _ => Vec::new(),
+    };
     summaries.push(object! {
         "round": f64::from(next_round), "bossDamage": total_taken, "totalPlayerDamage": total_player_dmg,
         "bossHpPercent": hp_pct, "playersAlive": alive as u32, "playersDead": signups.len().saturating_sub(alive) as u32
@@ -169,13 +173,16 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
     let scaled = if all_dead { None } else { Some(tx.now) };
     let changed = tx.ask("UPDATE boss_encounters SET max_hp=$2::integer,current_hp=$3::integer,round_number=$4::integer,
         next_round_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms',status=$6::text,killed_by=$7::text,
-        boss_effects='[]'::jsonb,round_summaries=$8::jsonb,scaled_at=TIMESTAMP 'epoch'+$9::bigint*INTERVAL '1 ms'
+        boss_effects=$11::jsonb,round_summaries=$8::jsonb,scaled_at=TIMESTAMP 'epoch'+$9::bigint*INTERVAL '1 ms'
         WHERE id=$1::text AND status='in_progress' AND round_number=$10::integer RETURNING id",
-        &[&encounter_id, &cap, &result.hp, &next_round, &next_at, &status, &killed_by, &summaries_text, &scaled, &enc.round_number])?;
+        &[&encounter_id, &cap, &result.hp, &next_round, &next_at, &status, &killed_by, &summaries_text, &scaled,
+          &enc.round_number, &effects])?;
     if changed.is_empty() { return Err(Fault::Replan); }
+    let mut renewals = Vec::new();
     for (signup, t) in signups.iter().zip(&result.turns) {
-        save_turn(tx, signup, t, &mob_id, !all_dead && !boss_defeated)?;
+        renewals.extend(save_turn(tx, signup, t, &mob_id, !all_dead && !boss_defeated)?);
     }
+    renew(tx, &renewals)?;
     awards.round(tx, ids)?;
     if all_dead {
         for (p, f) in signups.iter().zip(&fighters) {
@@ -249,13 +256,8 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
             &[&encounter_id, &rewards_text],
         )?;
 
-        let killer_name = match killed_by.as_deref() {
-            Some(kid) => {
-                let krows = tx.ask("SELECT username FROM players WHERE id=$1::text", &[&kid])?;
-                krows.get(0).map(|r| rowbase::text(r, 0)).transpose()?.flatten().unwrap_or_else(|| "unknown".to_string())
-            }
-            None => "unknown".to_string(),
-        };
+        let Some(name) = tx.aside(|tx| crate::boss::resolve_username(tx, killed_by.as_deref()))? else { return Ok(()) };
+        let killer_name = name.unwrap_or_else(|| "unknown".to_string());
         onlinenews::activity(tx, &onlinenews::Activity {
             event_type: "boss_defeat".to_string(),
             global: true,
@@ -290,8 +292,9 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
     Ok(())
 }
 
-fn save_turn(tx: &mut Tx<'_>, signup: &rows::boss_participants::BossParticipant, t: &bossfight::Turn,
-    mob: &str, continuing: bool) -> Work<()> {
+/// Returns the place that a survivor with automatic renewal takes in the next round.
+fn save_turn(tx: &mut Tx<'_>, signup: &BossParticipant, t: &bossfight::Turn, mob: &str, continuing: bool)
+    -> Work<Option<BossParticipant>> {
     let player = &signup.player_id;
     let stamina = f64::from_bits(t.after.stamina.to_bits()) as i32;
     let mana = f64::from_bits(t.after.mana.to_bits()) as i32;
@@ -303,19 +306,32 @@ fn save_turn(tx: &mut Tx<'_>, signup: &rows::boss_participants::BossParticipant,
         template_round=$12::integer,status=$13::text WHERE id=$1::text",
         &[&signup.id, &t.damage, &t.healing, &u32::from(t.action != 3), &u32::from(t.damage > 0), &u32::from(t.critical),
           &t.after.hp, &stamina, &mana, &threat, &t.absorbed, &t.after.turn, &status])?;
-    if t.after.hp == 0 { return Ok(()); }
+    if t.after.hp == 0 { return Ok(None); }
     tx.ask("INSERT INTO player_boss_rotations (player_id,mob_template_id,rounds_revealed) VALUES ($1::text,$2::text,$3::integer)
         ON CONFLICT (player_id,mob_template_id) DO UPDATE SET
         rounds_revealed=GREATEST(player_boss_rotations.rounds_revealed,$3::integer)", &[player, &mob, &signup.round_number])?;
-    if continuing && signup.auto_sign_up && onlinepools::debit(tx, player, BOSS_SIGNUP_TURN_COST)?.is_ok() {
-        rows::boss_participants::BossParticipant {
-            encounter_id: signup.encounter_id.clone(), player_id: player.clone(),
-            round_number: signup.round_number.checked_add(1).ok_or(Fault::BadRow)?,
-            turns_committed: BOSS_SIGNUP_TURN_COST as i32, current_hp: t.after.hp as i32,
-            current_stamina: stamina, current_mana: mana, threat, template_round: t.after.turn as i32,
-            auto_sign_up: true, ..Default::default()
-        }.create(tx, &["current_stamina", "current_mana", "threat", "template_round", "auto_sign_up"])?;
+    if !continuing || !signup.auto_sign_up { return Ok(None); }
+    Ok(Some(BossParticipant {
+        encounter_id: signup.encounter_id.clone(), player_id: player.clone(),
+        round_number: signup.round_number.checked_add(1).ok_or(Fault::BadRow)?,
+        turns_committed: BOSS_SIGNUP_TURN_COST as i32, current_hp: t.after.hp as i32,
+        current_stamina: stamina, current_mana: mana, threat, template_round: t.after.turn as i32,
+        auto_sign_up: true, ..Default::default()
+    }))
+}
+
+/// One savepoint serves all renewals. Only after a refusal does each of them get its own.
+fn renew(tx: &mut Tx<'_>, renewals: &[BossParticipant]) -> Work<()> {
+    fn one(tx: &mut Tx<'_>, next: &BossParticipant) -> Work<()> {
+        match onlinepools::debit(tx, &next.player_id, BOSS_SIGNUP_TURN_COST) {
+            Ok(Ok(_)) => next.create(tx, &["current_stamina", "current_mana", "threat", "template_round", "auto_sign_up"]).map(|_| ()),
+            // Too few turns, or a bank with impossible values. The others play on.
+            Ok(Err(_)) | Err(Fault::BadRow) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
+    if renewals.is_empty() || tx.aside(|tx| renewals.iter().try_for_each(|next| one(tx, next)))?.is_some() { return Ok(()); }
+    for next in renewals { tx.aside(|tx| one(tx, next))?; }
     Ok(())
 }
 

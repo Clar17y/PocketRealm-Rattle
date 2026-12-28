@@ -40,6 +40,23 @@ class Page(unittest.TestCase):
         named = re.findall(ORIGINAL, self.page.partition("\n## The new differences\n")[0])
         self.assertEqual(sorted(named), self.places("second", "partly right"))
 
+    def test_repairs_identify_the_first_finding_and_check(self):
+        original, section = self.page.split("## Repaired since the first version")
+        numbers = re.findall(r"^- \*\*\w+\.\*\* (\d+)\.", original, re.M)
+        self.assertEqual(list(map(int, numbers)), list(range(1, 55)))
+        rows = re.findall(r"^\| (\d+[ab]?) \| \w+ \d+ \| [^|]+ \| `(\w+\.py) ([^`]+)` \|$", section, re.M)
+        self.assertEqual(len(rows), 33)
+        self.assertEqual(len({number for number, _, _ in rows}), len(rows))
+        for number, script, cases in rows:
+            self.assertIn(number.rstrip("ab"), numbers)
+            for case in cases.split(", "):
+                words = case.split()
+                if words[0].endswith(".py"):
+                    script = words.pop(0)
+                text = (HERE.parents[1] / "realm/online/trial" / script).read_text(encoding="utf8")
+                for word in words:
+                    self.assertRegex(text, rf"\b{word}\b")
+
     def test_every_new_difference_is_described_once(self):
         _, _, listed = self.page.partition("\n## The new differences\n")
         entries = re.findall(r"^- \*\*(?:Original|Rattle|Neither)\.\*\* .+\n  \[.+$", listed, re.M)

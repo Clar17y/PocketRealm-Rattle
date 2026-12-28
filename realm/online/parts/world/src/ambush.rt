@@ -136,6 +136,20 @@ impl Party {
         onlinepools::set_all(tx, player, f64::from(self.hp), f64::from_bits(self.stamina.to_bits()), f64::from_bits(self.mana.to_bits()))
     }
 
+    // Only exploration puts the individual log IDs into the response.
+    pub fn travel_logs(&self, tx: &mut Tx<'_>, player: &str) -> Work<()> {
+        if self.history.is_empty() { return Ok(()); }
+        let records = self.history.iter().map(|(_, record)| onlineprogress::stored(record)).collect::<Work<Vec<_>>>()?;
+        let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        let saved = tx.ask("INSERT INTO activity_logs(id,player_id,activity_type,turns_spent,result,created_at)
+            SELECT gen_random_uuid()::text,$1::text,'combat',0,body::jsonb,
+                TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms'
+            FROM unnest($2::text[]) WITH ORDINALITY AS logs(body,place) ORDER BY place
+            ON CONFLICT (id) DO NOTHING", &[&player, &records, &now])?;
+        if saved.rows_affected() != Some(records.len() as u64) { return Err(Fault::Replan); }
+        Ok(())
+    }
+
     pub fn logs(&self, tx: &mut Tx<'_>, player: &str) -> Work<Vec<(usize, String)>> {
         let mut ids = Vec::new();
         for (index, record) in &self.history {
@@ -172,15 +186,15 @@ impl Party {
             else { (effects.multipliers.mob_hp, effects.multipliers.mob_damage) };
         let enemy = load::mob(&mob, &area.zone.name, health, damage)?;
         let key = if area.guided { None } else { site::prefix(&mut tx.rng) };
-        let prefix = load::PREFIXES.iter().position(|s| *s == key.as_deref().unwrap_or_default()).ok_or(Fault::BadRow)? as u32;
+        let prefix = foes::PREFIXES.iter().position(|s| *s == key.as_deref().unwrap_or_default()).ok_or(Fault::BadRow)? as u32;
         let elite = if area.guided { 0 } else { roles::elite(0, F::new(tx.rng.unit())) };
         let title = if elite == 1 { format!("Elite {}", mob.name) } else { mob.name.clone() };
-        let name = load::display(&title, key.as_deref());
+        let name = foes::display(&title, key.as_deref());
         let stats = frontier::stats(enemy, prefix, elite);
         let might = load::might(&self.prep, &self.buffs, area.road)?;
         // The log of the blows leaves the role out of the name.
         let result = load::play(tx, &world.username, self.hp, &self.prep, self.stamina, self.mana,
-            might, enemy, &load::display(&mob.name, key.as_deref()), prefix, elite)?;
+            might, enemy, &foes::display(&mob.name, key.as_deref()), prefix, elite)?;
         let fight = &result.battle.fight;
         self.stamina = result.stamina;
         self.mana = result.mana;

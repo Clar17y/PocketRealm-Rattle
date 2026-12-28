@@ -35,6 +35,8 @@ connection gets 429 RATE_LIMITED and ends, holding no address place while it dra
 Door::shut closes the listener and every connection that has nothing to wait for. Streams stay until
 close, so that the live part can say goodbye. Door::under_way tells whether a request is still coming in
 or waits for its answer.
+Door::on_leave reports a reset or an end of input while the application still owes an answer.
+The first such event takes the callback. A reply or upgrade releases it. A half-closed peer can still receive its reply.
 A ticket keeps the address of its request, so Door::limit counts also for somebody who has left.
 
 See [onlinewords](../words/CONTRACT.md) for framing. A framing error gets a final HTTP
@@ -54,8 +56,9 @@ A well-framed JSON request over 102400 bytes gets the recorded 500. Polling has 
    The development rule accepts a host and port, not arbitrary URL syntax.
    `Door` rejects a denied origin before assigning a request ID or counting API requests.
    It sends `INTERNAL_ERROR`, or Engine.IO 400 with code 3 on `/socket.io/`, without CORS headers.
-   If the connection needs a place at a full address, 429 replaces either error.
-   OPTIONS ends with 204 and reflects the requested headers without max-age.
+   If the connection needs a place at a full address, 429 replaces either error
+   without reporting a 500. A 429 on OPTIONS includes the JSON error and its byte length.
+   A successful OPTIONS ends with 204 and reflects the requested headers without max-age.
 2. Accept only a UUID-shaped request ID, otherwise use system randomness. Preserve this ID
    in the answer and in errors generated here. An entropy failure stops admission.
 3. Count /api/v1 and its children with the global policy except the original payment webhook

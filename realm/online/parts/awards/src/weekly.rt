@@ -153,7 +153,7 @@ impl Monday {
         let failed = tx.ask("UPDATE rattle.week_jobs SET earned=0 WHERE monday<$1::bigint AND earned IS NULL RETURNING job",
                             &[&self.start])?;
         let failed = numbers(&failed)?;
-        if failed.is_empty() { return Ok(()); }
+        if failed.is_empty() || !onlineworks::log::enabled(onlineworks::log::ERROR) { return Ok(()); }
         tx.after_commit(move || for job in failed {
             let _ = writeln!(io::stderr(), "background weekly-piece/{job} 500 closed");
         })

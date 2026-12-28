@@ -36,22 +36,30 @@ fn main() {
         return;
     }
     // One tick. A round that is due sends its result and its phase, an idle wheel sends nothing.
-    if let Some(mode @ ("retry" | "idle")) = mode.as_deref() {
+    if let Some(mode @ ("retry" | "idle" | "edited")) = mode.as_deref() {
         let (send, receive) = mpsc::channel();
         assert!(board.put(due_roulette(1), move |result| { let _ = send.send(result); }).is_ok());
         let Ok(Ok(done)) = receive.recv_timeout(Duration::from_secs(15)) else { panic!("the tick failed") };
         board.close();
         workers.join();
         for name in ["casino:result", "casino:phase"] {
-            assert_eq!(done.live.iter().filter(|e| e.event == name).count(), usize::from(mode == "retry"), "{name}");
+            assert_eq!(done.live.iter().filter(|e| e.event == name).count(), usize::from(mode != "idle"), "{name}");
+        }
+        if mode == "edited" {
+            let result = done.live.iter().find(|e| e.event == "casino:result").unwrap();
+            assert_eq!(result.json.matches(r#""betType":"straight""#).count(), 2, "{}", result.json);
         }
         return;
     }
     for (status, ms) in [(200, 10), (400, 20), (500, 30)] {
-        record_latency("POST", "/api/v1/combat/start", status, ms);
+        record_latency("POST", "/api/v1/combat/start", status, Duration::from_millis(ms));
     }
-    record_latency("GET", "/api/v1/admin/analytics/latency", 200, 100);
-    record_latency("GET", "/api/v1/combat/sites", 200, 44);
+    record_latency("GET", "/api/v1/admin/analytics/latency", 200, Duration::from_millis(100));
+    record_latency("GET", "/api/v1/combat/sites", 200, Duration::from_micros(25_600));
+    for path in ["/api/v1/inventory/loot/trial", "/api/v1/pvp/history/trial"] {
+        let (route, _) = api::routes::find(api::routes::Method::Get, path).unwrap();
+        record_latency("GET", route.path, 404, Duration::from_millis(12));
+    }
     let (send, receive) = mpsc::channel();
     let mut first = true;
     let timer = board.periodic(clock, move |board, tick| {
@@ -59,7 +67,7 @@ fn main() {
         first = false;
         let Some(flush) = flush_latency(tick, 4, 2, 12.5) else { panic!("missing samples") };
         assert!(flush_latency(tick, 0, 0, 0.0).is_none());
-        record_latency("POST", "/api/v1/combat/start", 200, 100);
+        record_latency("POST", "/api/v1/combat/start", 200, Duration::from_millis(100));
         let Some(second) = flush_latency(tick, 3, 3, 11.0) else { panic!("missing second batch") };
         for action in [due_roulette(1), due_roulette(2), flush, second] {
             let reply = send.clone();

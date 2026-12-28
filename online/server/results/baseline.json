@@ -10,7 +10,7 @@
     "zones": 9
   },
   "capacity": 64,
-  "changed": 78,
+  "changed": 83,
   "client": {
     "commit": "f9cd6f89d1423695806cc7320c71807d98fb471c",
     "files": 73,
@@ -26,22 +26,32 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "05c8250268a9265d1d363d2176ff823a0ee1e324c97abd903f6ff2778177c0eb",
-  "fields": 1016,
-  "observations": "ecd3836d5bf6348993f13dc98f197481e649a1afc5035be18bee0b07f11712b2",
+  "differences": "5bd412e8e990bd8a37af8212cd68d837c65771fd11ab70f6536d852b89fcb4b5",
+  "fields": 1033,
+  "observations": "954e4812a058f8fa3d9c1ae03642a27258f862d58fa8665102209007d9b07f3a",
   "plan": {
     "check.py": {
       "assume": "lost",
       "bank": "mixed",
       "busy": "strangers",
       "deadlock": "circle",
+      "disband": "disband_log",
       "early": "lost",
+      "release": "release",
       "repeat": "lost",
       "stale": "order",
       "stop": "farewell",
       "unlocked": "alone",
       "visit": "traces",
       "wake": "farewell"
+    },
+    "faults.py": {
+      "balance": "saved_balance",
+      "expired": "fallback",
+      "link": "registration",
+      "reward": "negative_xp",
+      "tick": "tick_sources",
+      "unarmed": "unarmed"
     },
     "harmless": [
       "app/src/lib.rt",
@@ -90,6 +100,7 @@
       "shared/events/trials/src/main.rt",
       "shared/fighters/src/lib.rt",
       "shared/fighters/trials/src/main.rt",
+      "shared/foes/src/lib.rt",
       "shared/gear/src/lib.rt",
       "shared/ground/src/lib.rt",
       "shared/ground/trials/src/main.rt",
@@ -190,7 +201,12 @@
       "words/fits.exact"
     ],
     "rounds.py": {
-      "undone": "undone_auto"
+      "deadline": "broken_run",
+      "optional": "refused_event",
+      "signup": "refused_renewal",
+      "status": "expedition_status",
+      "undone": "undone_auto",
+      "warning": "boss_columns"
     },
     "settle.py": [
       "twice",
@@ -664,7 +680,7 @@
       "steps": 301
     }
   },
-  "template": "650400ed69b42069342122343b51a1f8c8b904b8c0975cc352d695876c83e397",
+  "template": "4e94872960a0e45096d98b580b7968c57e15e9dc3bdd88e859356191f71defd3",
   "unserved": {
     "Discord": 30,
     "payments": 2

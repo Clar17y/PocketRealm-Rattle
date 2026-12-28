@@ -14,6 +14,9 @@ enum Seen {
     Running { wipes: i32, room: i32, round: i32 },
 }
 
+#[derive(PartialEq, Eq)]
+enum Play { Due, Force, Auto }
+
 // Retain the observation through transaction retries so a retry cannot claim the next room.
 // The order knows what happened before the observation, while it waited on the board.
 pub struct Attempt {
@@ -47,7 +50,7 @@ impl Attempt {
 
 fn progress(e: &Run) -> Done {
     json(200, &object! {
-        "success": true, "status": e.status.as_str(), "currentRoom": f64::from(e.current_room),
+        "success": true, "status": expedition::status(e), "currentRoom": f64::from(e.current_room),
         "roundNumber": f64::from(e.round_number)
     })
 }
@@ -119,7 +122,7 @@ impl Rounds {
                     let party = expedition::members(tx, &key)?;
                     raid_finish::window(tx, &e, &party)?;
                 } else {
-                    let result = self.advance(tx, &mut e, false, &mut credits)?;
+                    let result = self.advance(tx, &mut e, Play::Due, &mut credits)?;
                     if result.status >= 400 { return credits.settle(tx, result); }
                 }
             }
@@ -151,28 +154,35 @@ impl Rounds {
             if !auto { return Ok(progress(&e)); }
             return Ok(self.fail(409, "CONCURRENT_MODIFICATION", "Room was modified by another process"));
         }
-        if auto { tx.ask("UPDATE guild_expeditions SET next_round_at=NULL WHERE id=$1::text", &[&id])?; }
+        // The locked run already belongs to this order. Only a completed step changes its deadline.
         let mut credits = Credits::default();
-        let mut done = self.advance(tx, &mut e, auto, &mut credits)?;
-        if done.status >= 400 { done.save_refusal |= auto; }
-        else if !auto {
+        let mut done = self.advance(tx, &mut e, if auto { Play::Auto } else { Play::Force }, &mut credits)?;
+        if done.status < 400 && !auto {
             let latest = expedition::find(tx, id)?.ok_or(Fault::BadRow)?;
             done = progress(&latest);
         }
         credits.settle(tx, done)
     }
 
-    fn advance(&self, tx: &mut Tx<'_>, e: &mut Run, auto: bool, credits: &mut Credits) -> Work<Done> {
-        let mut rooms = expedition::array(Some(&e.room_definitions));
-        let Some(room) = rooms.get_mut(e.current_room as usize) else {
-            return Ok(if auto { self.fail(400, "NO_ROOM", "No room to resolve") } else { crate::empty() });
-        };
+    fn advance(&self, tx: &mut Tx<'_>, e: &mut Run, play: Play, credits: &mut Credits) -> Work<Done> {
+        let auto = play == Play::Auto;
         let mut party = expedition::members(tx, &e.id)?;
         if party.iter().any(|m| !tx.players.contains(&m.player_id)) { return Err(Fault::Replan); }
-        party.retain(|m| !m.is_knocked_out && m.current_hp > 0);
-        let Some(theme) = layout::theme(e.theme_id.as_deref()) else {
+        let mut rooms = expedition::array(Some(&e.room_definitions));
+        let room = rooms.get_mut(e.current_room as usize).filter(|r| matches!(r.get("mobs"), Some(Json::List(_))));
+        let theme = layout::theme(e.theme_id.as_deref());
+        if play == Play::Due && (room.is_none() || theme.is_none()) {
+            crate::raid_stats::clear(tx, &e.id)?;
+            raid_finish::failed(tx, e, &party, "Expedition failed because its room or theme is missing")?;
+            return Ok(crate::empty());
+        }
+        let Some(room) = room else {
+            return Ok(if auto { self.fail(400, "NO_ROOM", "No room to resolve") } else { crate::empty() });
+        };
+        let Some(theme) = theme else {
             return Ok(self.fail(500, "NO_THEMES", "Theme not found for expedition"));
         };
+        party.retain(|m| !m.is_knocked_out && m.current_hp > 0);
         let mut foes = raid_party::enemies(room, theme)?;
         let mut logs = Vec::new();
         let mut cleared = foes.is_empty() && !party.is_empty();

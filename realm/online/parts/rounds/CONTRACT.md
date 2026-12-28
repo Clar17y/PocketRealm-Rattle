@@ -44,19 +44,33 @@ entire change, including rewards, and the board delivers messages after commit.
   A signup with automatic renewal targets the next open round.
   The server refuses a 65th fighter with 409 `ROUND_FULL` before charging turns. An empty round stays open.
   While the fight continues, survivors with automatic renewal and enough turns join the next round.
+  If the database refuses a renewal, only that signup and its debit are undone. Other survivors still renew.
+  All renewals share a savepoint. After a refusal the server repeats them with one savepoint each,
+  so the log names such a refusal twice.
+  A fighter whose turn bank has an impossible value stays out of the next round, without a line in the log.
   Each guild earns 10 XP per round for one or more fighters.
 * Game administrators see private boss fields. Encounter detail also shows them to anyone who joined
   that encounter. A round page checks participation in that round alone. Other viewers see numbered
   aliases for participant and player IDs and zero private counters. Encounter detail still shows
   participant usernames. The round page omits them.
   Detail and history return only the caller's rewards.
+  A malformed effect, summary or reward invalidates its whole column. The host gets one warning per bad
+  column read, without its values. Null columns need no warning. Missing effects become an empty list,
+  and missing summaries or rewards become null. A round preserves valid effects and appends to valid
+  summaries, starting a new list if necessary. Effects do not change damage.
   A wipe retains the weakened boss and applies defeat without moving players home. A kill closes the event.
   Contributors receive skill XP and any available trophies. The server rolls for drops and, if the boss
   has a family, a new recipe. It checks for achievements.
+  A permanent database refusal of a chat announcement leaves the round and its rewards intact.
+  World and zone lines can succeed independently.
 * Expedition launch checks treasury under the guild lock. Admission, targets, recovery, early start,
   abandonment, bot fill, cooldown reset, shop purchases and gear grants are atomic. Active and detail
   reads can close recruitment or play due rounds.
+  An empty or unknown expedition status appears as `failed`. Reading it does not change the stored status.
 * `force-round` plays at most one round. `auto-resolve` clears at most one room.
+  A refused order keeps the deadline. If the current room, its list of enemies or the theme is
+  missing or unrecognized, the clock or a page closes the run as failed when it is due. This clears
+  the fight cache and bots without charging players a weekly cooldown.
   After the guards pass, `orders.rt` records the local step count for the run. A round, a start, failed
   recruitment or abandonment counts as a step, including work by the clock. If a commit is still pending
   when the order holds the run and its members, the order waits up to a second for the result.
@@ -79,8 +93,10 @@ entire change, including rewards, and the board delivers messages after commit.
   Clearing a room, wiping or abandoning drops the cache. Automatic resolution runs up to 100 rounds.
   The response keeps full precision, while stored round logs use 16 significant digits. Clearing awards
   loot and tokens, then rests the party or archives completion. A wipe reopens recruitment until the
-  third attempt. All terminal runs remove bots and start the guild delay. Completion, a third wipe and
-  abandonment also set the weekly player cooldown for that tier. Failed recruitment skips it.
+  third attempt. Two or more earlier wipes always make the next wipe final. The recorded count
+  stops at the largest signed 32-bit integer. All terminal runs remove bots and start the guild delay.
+  Completion, a final wipe and abandonment also set the weekly player cooldown for that tier.
+  Failed recruitment skips it.
 
 ## Boundaries and known differences
 
@@ -89,10 +105,13 @@ entire change, including rewards, and the board delivers messages after commit.
   `INVALID_BOSS` instead of creating an encounter that cannot be resolved.
 * Before taking over an existing database, run `./online check`. It reports unsupported bosses by encounter ID
   and boss rounds with over 64 signups by encounter ID and round number. It lists expeditions by ID if they
-  have over 64 members or a missing or unknown theme. These rows can stall the affected fight.
+  have over 64 members or a missing or unknown theme. Oversized rosters can stall the affected fight.
   An open boss can also prevent the next scheduled boss from spawning. Have an administrator cancel the
   boss event or a guild officer abandon the expedition. Cancellation frees the slot but the check also examines history,
   so correct the reported rows on a copy and repeat the check before switching servers.
+* If only the theme of a due run is unknown, the run ends as failed although a member may still stand. A forced
+  or automatic round before that gets 500 `NO_THEMES`. The original plays on with the enemies stored in the room
+  and needs the theme only after a defeat. Our fight rules know the enemies of four themes and no others.
 * The application checks zone membership asynchronously. On a boss kill private achievements and
   world chat can reach the client before earlier zone messages. This changes delivery order and the
   comparison's mapping of chat IDs in messages and activity rows. The server queues contributor achievements
@@ -104,9 +123,9 @@ entire change, including rewards, and the board delivers messages after commit.
   If the definition is missing, the original displays `fire_bolt` as `fire bolt`.
 * A boss round with a number above 2,147,483,647 is missing like any other, with 404 `NOT_FOUND`. The original answers
   500, because the number doesn't fit into its column.
-* When loading a boss or expedition fighter, the server caps current HP at 1,037. The original loads the
-  stored HP directly. The pieces of the catalogue allow no more. Only a family reward with bonuses or a piece that
-  somebody added or changed does. During `auto-resolve`, healing can carry more than 1,037 HP into a later round.
+* Both combat kernels accept at most 1,037 current HP on entry, so the server caps the loaded value even
+  when gear raises maximum HP further. The original loads stored HP directly. During `auto-resolve`,
+  healing can carry more than 1,037 HP into a later round.
 * An enemy that dies from its own wound keeps the former number of rounds of that wound in the saved room. The original
   saves one round less. Nobody reads the effects of a dead enemy.
 * The combat-site interruption and abandonment cases in the mixed suites belong to battle.

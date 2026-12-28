@@ -451,6 +451,35 @@ def guild_credit(program: str) -> None:
             assert sql(f"SELECT wins FROM pvp_ratings WHERE player_id='{player(strong)}'") == [[str(n)]]
 
 
+def unarmed(program: str) -> None:
+    """The Arena shows melee style but charges Light Attack to the strongest skill."""
+    sql("INSERT INTO zones (id,name,travel_cost,zone_type) VALUES ('bare-town','Bare Town',1,'town');")
+    with server(standstill(program)) as s:
+        for i, skill in enumerate(("ranged", "magic"), 196):
+            actor, bot = player(i), player(i + 2)
+            sql(f"""
+                UPDATE players SET current_zone_id='bare-town',character_level=20,current_hp=100,
+                    current_stamina=100,is_bot=(id='{bot}') WHERE id IN ('{actor}','{bot}');
+                INSERT INTO player_skills(id,player_id,skill_type,level) VALUES ('bare-{i}','{actor}','{skill}',40);
+            """)
+            # The attacker acts first and rolls a one. That miss still costs ten stamina.
+            headers = {**auth_headers(i), "x-request-id": player(3832)}
+            status, result, _ = s.ask("POST", "/api/v1/pvp/challenge", None, {"targetId": bot}, headers=headers)
+            assert status == 200 and result["attackerStyle"] == "melee", (status, result.get("error"))
+            combat = result["combat"]
+            attacks = [e for e in combat["log"] if e["actor"] == "combatantA" and e["action"] == "attack" and "roll" in e]
+            damage = sum(e.get("damage", 0) for e in attacks)
+            assert attacks[0]["roll"] == 1 and damage > 0
+            match = result["matchId"]
+            saved = json.loads(sql(f"SELECT combat_log::text FROM pvp_matches WHERE id='{match}'")[0][0])
+            history = call(s, "GET", "/api/v1/pvp/history/" + match, i)[1]["combatLog"]
+            for log in (combat, saved, history):
+                for field, amount in (("damageByScalingStat", damage), ("resourceCostByScalingStat", 10 * len(attacks))):
+                    expected = dict.fromkeys(("melee", "ranged", "magic"), 0)
+                    expected[skill] = amount
+                    assert log[field] == expected, (skill, field, log[field], expected)
+
+
 def ladder(program: str) -> None:
     """Include both outer bounds, then stop widening as soon as ten opponents qualify."""
     owner = 120
@@ -570,6 +599,7 @@ TESTS = (
     ladder,
     live_actions,
     guild_credit,
+    unarmed,
 )
 
 

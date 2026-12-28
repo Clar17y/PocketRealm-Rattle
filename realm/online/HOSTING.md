@@ -134,15 +134,19 @@ network time for the whole request at a steady 20 ms per statement.
 
 | Request | Statements | Network time at 20 ms |
 |---|---:|---:|
-| Boss round, 40 fighters | 300 | 6.00 s |
-| Boss round, 64 fighters | 468 | 9.36 s |
+| Boss round, 40 fighters | 302 | 6.04 s |
+| Boss round, 64 fighters | 470 | 9.40 s |
+| Boss round, 40 fighters who all sign up again | 424 | 8.48 s |
+| Boss round, 64 fighters who all sign up again | 664 | 13.28 s |
 | Expedition, 64 members clearing room one | 1428 | 28.56 s |
 | Season merge, one character | 43 | 0.86 s |
 | Season merge, two characters | 64 | 1.28 s |
 | Season merge, three characters | 85 | 1.70 s |
 
 For that expedition, even **7 ms** per round trip exceeds the budget before COMMIT.
-At 2 ms the network takes about 2.86 seconds, leaving time for queueing, locks, SQL and combat.
+At 2 ms its network time is about 2.86 seconds, leaving time for queueing, locks, SQL and combat.
+The largest boss round with automatic renewals exceeds the budget at 15 ms. If the database refuses one
+of these renewals, the round repeats them one by one and takes about half as many statements again.
 Other fights can cost more. The measured merges added 21 statements per character with an existing
 ranking board and no items to move. Each transfer commits separately. After six seconds the merge
 stops starting new transfers. Repeat the request if characters remain.
@@ -172,6 +176,8 @@ with half of these numbers and watch the load.
 | `ALLOW_INSECURE_DATABASE` | 0 | 1 permits plaintext. Use only on a private network with `sslmode=disable` |
 | `JWT_SECRET` | required | Generate once with `openssl rand -hex 32`. Minimum 32 characters |
 | `NODE_ENV` | required | `production` |
+| `APP_VERSION` | program version (`0.1.0`) | Release label for the first log line. Surrounding spaces are removed. |
+| `LOG_LEVEL` | `info` in production, otherwise `debug` | `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `silent` |
 | `CORS_ORIGINS` | required, falls back to `CORS_ORIGIN` | `https://play.example.org` or comma-separated origins, each as the browser sends it: small letters, no path, no `:443` |
 | `TRUST_PROXY` | required | 1, or the number of proxies in a row (up to 8). It confirms the isolation below |
 | `HOST` | 127.0.0.1 | `0.0.0.0` on Render or inside a protected container. With the default nobody outside it can connect, and its health check can't notice |
@@ -180,7 +186,7 @@ with half of these numbers and watch the load.
 | `PLACES` / `KEPT_STATEMENTS` | 2048 / 512 | 1024 queued actions / 0 disables statement caching |
 | `CONNECTIONS` | 4096 | 8192 connections (8 to 1,000,000). One eighth, rounded down, stays free for ordinary requests |
 | `PER_ADDRESS` / `LIVE_OPENINGS` | 256 / 10 | 128 connections / 5 new live sessions per second per address |
-| `RANKING_SECONDS` | 60 | 300 keeps rankings for five minutes (0 to 900). 0 calculates each one, for the comparison with the original |
+| `RANKING_SECONDS` | 60 | Seconds before refresh (0 to 900). If a read fails an older page can still appear with its original time. 0 disables storage |
 | `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | 15 / 30 | 10 minutes / 7 days |
 | `RESEND_API_KEY` | unset, no mail | Set the sending key as a runtime secret to enable Resend |
 | `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain |
@@ -273,8 +279,22 @@ the program unprivileged from `realm/online/hosting`.
    `vercel.json` sets Git `deploymentEnabled` to false.
    On Linux run `npm run build:web` then `PORT=3002 npm run start -w apps/web` from the original root.
 
-The server logs one line for each answer from 500 on and for each failed background action, without values of a player.
-See them with `docker logs realm`. If the website says `Network error` although `/health/ready` answers 200, look for
+The log includes the selected level and higher levels. A failed start and command diagnostics always give a reason.
+At `info` the first line reads `PocketRealm 0.1.0` or gives the nonblank `APP_VERSION` in its place.
+The server also announces the listener, disabled mail and shutdown at this level.
+`Guild disbanded guild=ID leader=ID` appears at `info` once the database confirms the deletion. A reduced connection limit is a warning.
+At `warn`, `warning invalid boss JSON COLUMN` names a discarded column without its contents.
+At `error`, `optional step refused SQLSTATE FIXED_SQL` reports a rejected step that the transaction can skip.
+`ranking read refused SQLSTATE FIXED_SQL` means that visitors see an older page of a ranking.
+Both include at most 120 characters of the fixed statement, without parameter values.
+A failed round reports `background KIND/ID STATUS retry=Ns`. An older weekly job closed without a payout
+reports `background weekly-piece/JOB 500 closed`. Both use `error`.
+At `error` it reports answers from 500 on, failed background actions, mail failures and the final mail drop count.
+This includes `RESULT_UNKNOWN` when a change may have been saved without an answer from the database.
+A line such as `TIME REQUEST-ID GET /api/v1/turns 499 CLIENT_LEFT - -` means the peer closed its sending side
+before the server had a reply. This is an error in the log only. The action can still be saved.
+The server omits player names, messages and addresses.
+Read the log with `docker logs realm`. If the website says `Network error` although `/health/ready` answers 200, look for
 `door origin` there: the origin of the website is missing in `CORS_ORIGINS`. Without such lines check the API address
 that was built into the website and whether the browser can reach it. The website says `Too many requests` for every
 answer 429. If many players get it at the same time, the proxy doesn't add their addresses or `TRUST_PROXY` is too low,
@@ -327,7 +347,9 @@ starting the other. Check saved state before retrying a lost reply.
 
 When taking over a database, run `./online check` on a copy first. It also names bosses other than Alpha Wolf or
 Ancient Spirit, more than 64 signups in a boss round and missing or unknown expedition themes.
-These can stall a fight and an open boss can block the next one. Ask an administrator to cancel affected events.
+An unsupported boss or too many signups can stall a fight and block the next boss. Ask an administrator to cancel affected events.
+An expedition with a missing room or an unknown theme ends as failed when the next step is due.
+The original plays on with an unknown theme until the group loses.
 Ask a leader or officer of the guild to abandon affected expeditions still recruiting or in progress.
 Correct the reported rows and rerun the check.
 

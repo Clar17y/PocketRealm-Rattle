@@ -18,9 +18,11 @@ import json
 import os
 from pathlib import Path
 import random
+import select
 import shlex
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -38,6 +40,11 @@ RECORDINGS = Path.cwd().parent / "tree/online/reference/recordings"
 
 def standstill(program: str) -> str:
     return str(Path(program).absolute().with_name("standstill"))
+
+
+def port():
+    with socket.create_server(("127.0.0.1", 0)) as reserve:
+        return reserve.getsockname()[1]
 
 
 def recording(name):
@@ -188,10 +195,17 @@ class Proxy:
 class Server:
     def __init__(self, program: str, url: str = DATABASE, log=None, **settings):
         env = {"PATH": "/usr/bin:/bin", "DATABASE_URL": url, "JWT_SECRET": SECRET, "PORT": "0", "ONLINE_TRIAL": "1", **{k: str(v) for k, v in settings.items()}}
-        if program == "./bin/faulty":
+        if program in ("./bin/faulty", standstill("./bin/faulty")):
             env["TRIAL_FAULT"] = os.environ["TRIAL_FAULT"]
         self.process = subprocess.Popen([program], env=env, stdout=subprocess.PIPE, stderr=log, text=True)
-        self.port = int(self.process.stdout.readline().rsplit(":", 1)[1].rstrip(".\n"))
+        # Quiet levels omit the listener line. The caller supplies a port in that case.
+        self.port = int(env["PORT"])
+        if not self.port:
+            if not select.select([self.process.stdout], [], [], 30)[0]:
+                self.process.kill()
+                self.process.wait(10)
+                raise AssertionError("missing listener line")
+            self.port = int(self.process.stdout.readline().rsplit(":", 1)[1].rstrip(".\n"))
         self.tokens = {}
 
     def send(self, method: str, path: str, who: str | None = None, body=None, timeout: float = 60, headers=()):
@@ -230,8 +244,12 @@ class Server:
     def ready(self, wanted: int = 200, seconds: float = 15) -> float:
         start = time.monotonic()
         while time.monotonic() < start + seconds:
-            if self.ask("GET", "/health/ready")[0] == wanted:
-                return time.monotonic() - start
+            try:
+                if self.ask("GET", "/health/ready")[0] == wanted:
+                    return time.monotonic() - start
+            except ConnectionRefusedError:
+                if self.process.poll() is not None:
+                    raise
             time.sleep(0.02)
         raise AssertionError(f"/health/ready is not {wanted}")
 
@@ -882,6 +900,78 @@ def grant(program):
     sql(f"DELETE FROM activity_logs WHERE player_id = '{who}';")
 
 
+def release(program):
+    for settings, expected in [({}, "0.1.0"), ({"APP_VERSION": "  "}, "0.1.0"), ({"APP_VERSION": " 2.3-rc.1 "}, "2.3-rc.1")]:
+        with tempfile.TemporaryFile("w+") as log:
+            with server(program, log=log, **settings):
+                pass
+            log.seek(0)
+            assert log.readline().strip() == f"PocketRealm {expected}", "wrong release"
+    with tempfile.TemporaryFile("w+") as log:
+        with server(standstill(program), log=log, APP_VERSION="release\nforged"):
+            pass
+        log.seek(0)
+        assert log.readline().strip() == "PocketRealm release forged"
+
+
+def abandoned(program):
+    """A disconnected client leaves a trace even when the action later succeeds."""
+    who = player(91)
+    path = "/api/v1/turns/spend"
+    put(who, 100, last="TIMESTAMP '2026-06-17 12:00'")
+    with tempfile.TemporaryFile("w+") as log:
+        with server(standstill(program), log=log) as s:
+            for i, reset in enumerate((False, True)):
+                number = f"49b2bb4e-0000-4000-8000-00000000910{i}"
+                with held(f"players WHERE id='{who}'"):
+                    conn, _ = s.send("POST", path + "?note=private-marker", who, {"amount": 5}, headers={"x-request-id": number})
+                    waits()
+                    if reset:
+                        conn.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                    conn.close()
+                    for _ in range(250):  # The action waits up to 3 seconds for the row.
+                        if number in os.pread(log.fileno(), 65536, 0).decode():
+                            break
+                        time.sleep(0.01)
+                    else:
+                        raise AssertionError("no trace while the abandoned action waited")
+                assert s.ask("GET", "/api/v1/turns", who)[0] == 200
+                assert s.spend(who, 1)[0] == 200
+        log.seek(0)
+        text = log.read()
+        lines = [line.split(" ", 1)[1] for line in text.splitlines() if "CLIENT_LEFT" in line]
+        assert lines == [f"49b2bb4e-0000-4000-8000-00000000910{i} POST /api/v1/turns 499 CLIENT_LEFT - -" for i in range(2)], lines
+        assert "private-marker" not in text and who not in text and s.tokens[who] not in text
+    assert turns(who) == 88
+
+
+def disband_log(program):
+    leader, other, proxy = player(92), player(93), Proxy()
+    with tempfile.TemporaryFile("w+") as log:
+        expected = []
+        with server(program, proxy.url, log=log) as s:
+            warm_visit(s, leader, other, fixed=False)
+            for i, cut in enumerate(("before", "after")):
+                gid = f"49b2bb4e-0000-4000-8000-00000000920{i}"
+                sql(f"""INSERT INTO guilds(id,name,tag,leader_id) VALUES ('{gid}','PrivateMarker','PMK','{leader}');
+                        INSERT INTO guild_members(guild_id,player_id,role,joined_at,last_active_at)
+                        VALUES ('{gid}','{leader}','leader',now(),now()), ('{gid}','{other}','member',now(),now());""")
+                path = "/api/v1/guild/" + gid
+                try:
+                    assert s.ask("DELETE", path, other)[0] == 403
+                    seen, proxy.plan = proxy.probes, cut
+                    assert s.ask("DELETE", path, leader)[0] == 200
+                    assert proxy.plan is None and proxy.probes > seen
+                    assert not sql(f"SELECT id FROM guilds WHERE id='{gid}'")
+                    expected.append(f"Guild disbanded guild={gid} leader={leader}")
+                finally:
+                    sql(f"DELETE FROM guilds WHERE id='{gid}'")
+        log.seek(0)
+        lines = log.read().splitlines()
+        assert [line for line in lines if line.startswith("Guild disbanded")] == expected, ("disband count", lines)
+        assert all("PrivateMarker" not in line and other not in line for line in lines)
+
+
 def traces(program):
     """One line for each 5xx and each failed action in the background, and nothing in it that a player has sent."""
     who, path, secret = player(98), "/api/v1/turns", "never-in-a-log"
@@ -951,6 +1041,19 @@ def warm_visit(s, *players, fixed=True):
     soon(f"SELECT count(*) FROM players WHERE id IN ({selected}) AND last_active_at {expected};", [[str(len(players))]])
 
 
+def visit_order(program):
+    past, missing, future = (player(i) for i in (94, 95, 96))
+    sql(f"""UPDATE players SET last_active_at=CASE id
+            WHEN '{past}' THEN TIMESTAMP '2026-06-17 11:59' WHEN '{future}' THEN TIMESTAMP '2026-06-17 12:01' END
+            WHERE id IN ({ids((past, missing, future))})""")
+    with server(standstill(program)) as s:
+        for who in (past, missing, future):
+            assert s.ask("GET", "/api/v1/turns", who)[0] == 200
+    # Graceful stop drains the visit queue.
+    visits = sql(f"SELECT last_active_at FROM players WHERE id IN ({ids((past, missing, future))}) ORDER BY id")
+    assert visits == [["2026-06-17 12:00:00"], ["2026-06-17 12:00:00"], ["2026-06-17 12:01:00"]], visits
+
+
 def admission(program):
     who = player(99)
     with server(program) as s:
@@ -1009,6 +1112,38 @@ def private(program):
                 assert sql("SELECT tries FROM rattle.attempts WHERE subject='kept'") == [["7"]]
     finally:
         sql("DROP SCHEMA IF EXISTS rattle CASCADE; ALTER SCHEMA trial_saved RENAME TO rattle;")
+
+
+def private_keys(program):
+    """Removing either key of a table must stop startup, even with every column still present."""
+    keys = sql("""SELECT conrelid::regclass,conname,pg_get_constraintdef(oid)
+                  FROM pg_constraint WHERE connamespace='rattle'::regnamespace AND contype IN ('p','u')
+                  ORDER BY conrelid::regclass::text,conname""")
+    assert len(keys) == 13, keys
+    accepted = []
+    for table, name, definition in keys:
+        sql(f'ALTER TABLE {table} DROP CONSTRAINT "{name}"')
+        try:
+            env = {"DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0", "ONLINE_TRIAL": "1"}
+            with subprocess.Popen([program], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+                try:
+                    assert select.select([child.stdout], [], [], 15)[0], name
+                    if child.stdout.readline():
+                        accepted.append(name)
+                        child.terminate()
+                    _, err = child.communicate(timeout=15)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait()
+                if name not in accepted:
+                    assert child.returncode == 2 and table in err, (name, err)
+                    assert SECRET not in err and DATABASE not in err
+        finally:
+            sql(f'ALTER TABLE {table} ADD CONSTRAINT "{name}" {definition}')
+    assert not accepted, accepted
+    with server(program):
+        pass
 
 
 def startup(program):
@@ -1574,7 +1709,8 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, view, cleanup, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, polling_cache, session,
+         empty, view, cleanup, release, abandoned, disband_log, traces, unique, refusal, shared, roster, repeat, timer, grant,
+         visit_order, admission, private, private_keys, startup, probes, input_edges, polling_cache, session,
          presence, departed, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
 

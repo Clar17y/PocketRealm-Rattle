@@ -39,7 +39,8 @@ Both servers check recovery first for travel.
 
 A visit writes the time of the last activity at most once a minute per player, for each route with a
 sign-in and for the rankings if somebody has signed in. The visit can run while a password change is still
-in preparation. Repeating the update is harmless, so it needs no receipt. A failed update clears its reservation.
+in preparation. The update keeps the later of the stored time and the visit time,
+even across servers. Repeating it is harmless, so it needs no receipt. A failed update clears its reservation.
 After a successful login or refresh the server tries to queue an event check. The job expires stale events.
 It checks for new events at most once a minute across all players.
 With mail enabled the server tries to queue a password reset. It gives the same reply for every address
@@ -98,9 +99,16 @@ Standstill and the contention fixture record samples but never save them.
 
 ## One line for each failure
 
-For status 500 and above, the app writes a trace to stderr. It lists time, request ID, method, route pattern,
+`LOG_LEVEL` accepts trace, debug, info, warn, error, fatal and silent in that order.
+Startup rejects other values. Diagnostics for a failed start and operator commands stay visible.
+The first info line gives the release from `APP_VERSION` or the program version if the setting is absent or blank.
+The listener, disabled mail and shutdown notices use info.
+At info a confirmed disband reports just the guild and leader IDs, also after receipt recovery. A reduced connection limit uses warn.
+For status 500 and above, the app writes an error trace to stderr. It lists time, request ID, method, route pattern,
 status, error code and SQLSTATE or worker state. It includes up to 120 characters of the last SQL statement
 when available. `-` marks missing data.
+A peer closing the sending side before the door takes the reply gives one `499 CLIENT_LEFT` trace.
+The number is for the log only. The action can still commit or fail. Health and live connections are excluded.
 Background traces use `background` and the job name. The door uses `door` and the cause for up to 1,024 faults per pass.
 Repeated board refusals for one room share a trace. Round retries log `background`, kind, public ID, status and delay.
 Logs can include a client request ID. They omit bodies and bound values. A full stderr pipe can block the writer.
@@ -133,8 +141,8 @@ The block builds two nonunique indexes for season merges, skipping each one that
 If both exist, the server need not own either game table.
 Building a missing index can wait for writes. If the role cannot act for the owner, startup names the index and stops.
 The merge budget starts before the role check.
-Existing rows survive. Startup checks only column names for `rattle.attempts` and `rattle.cooldowns`.
-For the other private tables it plans inserts with `ON CONFLICT`. The private tables have no references to public rows.
+Existing rows survive. Startup plans inserts with `ON CONFLICT` for every private key.
+It checks both keys of `rattle.week_jobs` and `rattle.season_board`. The private tables have no references to public rows.
 The same script serves live and frozen clocks. Liveness is independent of the database.
 Readiness requires a connected worker and a recent database response. Draining takes precedence.
 The full health view stays informational.
@@ -165,6 +173,8 @@ Only the live executable accepts commands. The health command connects to the co
 listener and checks the HTTP status of GET /health/live. The check command needs the database
 settings alone. It checks the original columns, keys and enums first. One read-only snapshot at `REPEATABLE READ`
 covers all checks. SQL checks the [numeric and structural bounds](src/sql/check.sql) and equipment bonuses.
+The check reports negative recipe and journey prices as `crafting_recipes.turn_cost` and `zones.travel_cost`.
+Zero is a valid price.
 The command checks content against the rule catalogues and combat slots with `onlinefighters`.
 It reports every failing key it finds without dumping row contents. A schema mismatch stops
 the row checks. It rolls back, never creates private tables, and never starts game jobs.

@@ -1,5 +1,5 @@
 """Run with python -B -m unittest discover -s realm/online/compare."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -189,6 +189,50 @@ class StrictNames(unittest.TestCase):
                 named.check(lines, [])
 
 
+class Replay(unittest.TestCase):
+    def test_implicit_suites(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "full-4.txt"
+            path.write_text("one 2 steps, 0 differences in 0 cases\ntwo 1 steps, 0 differences in 0 cases\n")
+            path.with_name("out-4.txt").write_text("")
+            request = path.with_name("ask-4.txt")
+            request.write_text("replay\n")
+            self.assertEqual(named.check(named.records(path), []), [])
+            request.write_text("replay two one\n")
+            self.assertEqual(named.check(named.records(path), []), [])
+            for invalid in ("replay one", "replay one two three", "quick", ""):
+                request.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    named.records(path)
+            request.write_text("replay")
+            for bad in ("", "one 1 steps, 1 differences in 1 cases", "one 1 steps, 0 differences in 1 cases"):
+                path.write_text(bad)
+                with self.assertRaises(ValueError):
+                    named.check(named.records(path), [])
+
+    def test_opening(self):
+        for path in ("/connect", "/connect/a~1b/0/1"):
+            field = dict(path=path, expected=1, actual=2)
+            row = dict(field, suite="one", case="opening")
+            group = dict(suite="one", step="opening", reason="Test", reference="Test", fields=[field])
+            lines = ["one 1 steps, 1 differences in 1 cases", json.dumps(row)]
+            self.assertEqual(named.check(lines, []), [("unnamed", "one", "opening", path)])
+            self.assertEqual(named.check(lines, [group]), [])
+            self.assertTrue(named.check(lines, [dict(group, fields=[dict(field, actual=3)])]))
+            for wrong in (dict(row, case="later"), dict(row, path="/connected"), dict(row, path="/connect/*"),
+                          dict(row, path="/connect/a~2"), dict(row, path="/later/connect/a"), dict(row, path="/opening/connect/a")):
+                with self.assertRaises(ValueError):
+                    named.check([lines[0], json.dumps(wrong)], [])
+
+    def test_opening_beside_every_step(self):
+        first = dict(suite="one", case="opening", path="/connect/player/0", expected=1, actual=2)
+        step = dict(first, case="visit", path="/visit/responses/0/status")
+        summary = "one 1 steps, 2 differences in 2 cases"
+        self.assertEqual(len(named.check([summary, json.dumps(first), json.dumps(step)], [])), 2)
+        with self.assertRaises(ValueError):
+            named.check([summary, json.dumps(dict(step, case="last", path="/last/responses/0/status")), json.dumps(step)], [])
+
+
 class ReleaseList(unittest.TestCase):
     """This command and the release accept the same differences."""
 
@@ -198,8 +242,11 @@ class ReleaseList(unittest.TestCase):
             log = Path(root) / "log.txt"
             log.write_text("\n".join([f"{suite} 39 steps, {len(rows)} differences in {steps} cases", *map(json.dumps, rows)]),
                            encoding="utf-8")
-            with patch.object(sys, "argv", ["named.py", str(log)]), redirect_stderr(io.StringIO()) as said:
-                return named.main(), said.getvalue().splitlines()
+            with patch.object(sys, "argv", ["named.py", str(log)]), redirect_stderr(io.StringIO()) as said, \
+                    redirect_stdout(io.StringIO()) as count:
+                code = named.main()
+            self.assertEqual(count.getvalue(), "1 suites with 39 steps\n")
+            return code, said.getvalue().splitlines()
 
     def test_there_is_one_list(self):
         folder = Path(named.__file__).resolve().parent

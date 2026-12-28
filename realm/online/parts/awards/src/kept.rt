@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-//! Finished pages that are the same for everybody. This process keeps them for a few seconds.
+//! Finished pages that are the same for everybody. After expiry they serve only as a fallback.
 //! `CONTRACT.md` has the rules. Nobody holds the lock during a calculation.
 
 use super::Work;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 /// Two realms have 114 boards. Beyond this bound each new page takes the place of the oldest one.
 const PAGES: usize = 256;
 
-struct Kept { board: Board, began: Instant, page: Arc<Json> }
+struct Kept { board: Board, week: u64, began: Instant, page: Arc<Json> }
 
 struct Shelf { stay: Duration, round: u64, pages: Vec<Kept> }
 
@@ -20,7 +20,7 @@ static SHELF: Mutex<Shelf> = Mutex::new(Shelf { stay: Duration::ZERO, round: 0, 
 
 fn shelf() -> MutexGuard<'static, Shelf> { SHELF.lock().unwrap_or_else(|e| e.into_inner()) }
 
-/// How many seconds a page stays. Without this call or with 0 every question is calculated.
+/// How many seconds a page stays fresh. Without this call or with 0 every question is calculated.
 pub fn keep(seconds: u64) { shelf().stay = Duration::from_secs(seconds); }
 
 /// Crowns were paid or a season has changed. A calculation that is still running comes too late to stay.
@@ -28,20 +28,35 @@ pub fn forget() { shelf().forget(); }
 
 pub(super) fn find(board: &Board) -> Option<Arc<Json>> { shelf().find(board, Instant::now()) }
 
+/// Look again after a refusal. A season step or payout may have removed the page during the read.
+/// Scores of an earlier week never stand for those of the current one.
+pub(super) fn last(board: &Board, week: u64) -> Option<Arc<Json>> {
+    shelf().last(board).filter(|kept| kept.serves(week)).map(|kept| kept.page.clone())
+}
+
 /// The kept page or a new one. The answer of `make` tells whether it may stay.
-pub(super) fn page(board: &Board, make: impl FnOnce() -> Work<(Json, bool)>) -> Work<Arc<Json>> {
+pub(super) fn page(board: &Board, week: u64, make: impl FnOnce() -> Work<(Json, bool)>) -> Work<Arc<Json>> {
     if let Some(page) = find(board) { return Ok(page); }
     // The age counts from before the first statement.
     let (round, began) = (shelf().round, Instant::now());
     let (page, stays) = make()?;
     let page = Arc::new(page);
-    if stays { shelf().put(round, Kept { board: board.clone(), began, page: page.clone() }); }
+    if stays { shelf().put(round, Kept { board: board.clone(), week, began, page: page.clone() }); }
     Ok(page)
 }
 
+impl Kept {
+    fn serves(&self, week: u64) -> bool { self.week == week || !self.board.weekly() }
+}
+
 impl Shelf {
+    fn last(&self, board: &Board) -> Option<&Kept> {
+        if self.stay.is_zero() { return None; }
+        self.pages.iter().find(|kept| kept.board == *board)
+    }
+
     fn find(&self, board: &Board, now: Instant) -> Option<Arc<Json>> {
-        let kept = self.pages.iter().find(|kept| kept.board == *board)?;
+        let kept = self.last(board)?;
         (now.saturating_duration_since(kept.began) < self.stay).then(|| kept.page.clone())
     }
 
@@ -67,18 +82,30 @@ mod tests {
     }
 
     fn new(name: usize, began: Instant) -> Kept {
-        Kept { board: board(name), began, page: Arc::new(Json::from(name as f64)) }
+        Kept { board: board(name), week: 1, began, page: Arc::new(Json::from(name as f64)) }
     }
 
     #[test]
-    fn a_page_stays_for_its_seconds_and_no_longer() {
+    fn last_weeks_scores_do_not_stand_for_this_week() {
+        let weekly = |period: &str| Board::Category { category: "kills".into(), period: period.into(), season: None };
+        for (board, stays) in [(weekly("alltime"), true), (Board::Crowns, true), (weekly("weekly"), false), (Board::Summary, false)] {
+            let kept = Kept { board, ..new(1, Instant::now()) };
+            assert!(kept.serves(1));
+            assert_eq!(kept.serves(2), stays);
+        }
+    }
+
+    #[test]
+    fn an_expired_page_remains_only_for_failed_reads() {
         let start = Instant::now();
         let mut shelf = Shelf { stay: Duration::from_secs(60), round: 0, pages: Vec::new() };
         shelf.put(0, new(1, start));
         assert!(shelf.find(&board(1), start + Duration::from_millis(59_999)).is_some_and(|page| *page == Json::from(1.0)));
         assert!(shelf.find(&board(1), start + Duration::from_secs(60)).is_none());
+        assert!(shelf.last(&board(1)).is_some());
         assert!(shelf.find(&board(2), start).is_none());
         shelf.stay = Duration::ZERO;
+        assert!(shelf.last(&board(1)).is_none());
         assert!(shelf.find(&board(1), start).is_none());
         shelf.put(0, new(2, start));
         assert_eq!(shelf.pages.len(), 1);

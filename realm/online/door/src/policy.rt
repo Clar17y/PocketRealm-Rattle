@@ -82,7 +82,8 @@ impl Policy {
         internal(id)
     }
 
-    pub fn begin(&mut self, head: &mut Head, peer: IpAddr) -> (Headers, Option<Answer>) {
+    // Keep a possible 500 pending until the address has a place.
+    pub fn begin(&mut self, head: &mut Head, peer: IpAddr) -> (Headers, Result<Option<Answer>, &'static str>) {
         // Each proxy has added the address that it saw at the end.
         let ip = head.forwarded.iter().rev().flat_map(|line| line.rsplit(',')).take(self.proxies).last()
             .and_then(|text| sender(text.trim())).unwrap_or(peer);
@@ -92,18 +93,18 @@ impl Policy {
                 headers.denied = true;
                 if headers.polling {
                     let body = r#"{"code":3,"message":"Bad request"}"#.to_string();
-                    return (headers, Some(Answer { status: 400, body, ..Answer::default() }));
+                    return (headers, Ok(Some(Answer { status: 400, body, ..Answer::default() })));
                 }
-                return (headers, Some(self.refuse("", "origin")));
+                return (headers, Err("origin"));
             }
         }
         let request = &mut head.request;
         if request.method == Method::Options {
-            return (headers, Some(Answer { status: 204, ..Answer::default() }));
+            return (headers, Ok(Some(Answer { status: 204, ..Answer::default() })));
         }
-        if headers.polling { return (headers, None); }
+        if headers.polling { return (headers, Ok(None)); }
         if request.id.is_none() { request.id = new_id(); }
-        let Some(id) = &request.id else { return (headers, Some(self.refuse("", "random"))) };
+        let Some(id) = &request.id else { return (headers, Err("random")) };
         headers.id = id.clone();
         let path = request.path.as_str();
         // The extra spend action belongs only to the database concurrency trial.
@@ -111,9 +112,9 @@ impl Policy {
             !matches!(path, "/api/v1/premium/webhook/stripe" | "/api/v1/turns/spend") {
             let ip = headers.ip;
             let answer = self.limit((self.clock)(), Some(&mut headers), ip, "api", 120, 60, "Too many requests, please try again later");
-            return (headers, answer);
+            return (headers, Ok(answer));
         }
-        (headers, None)
+        (headers, Ok(None))
     }
 
     pub fn limit(&mut self, now: u64, headers: Option<&mut Headers>, ip: u128, name: &'static str, most: u32, seconds: u32, message: &str)

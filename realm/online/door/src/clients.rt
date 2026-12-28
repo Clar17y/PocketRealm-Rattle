@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 const READABLE: u32 = 1;
 const WRITABLE: u32 = 4;
+const PEER_FIN: u32 = 0x2000; // EPOLLRDHUP
 const CLOSE_ON_EXEC: u32 = 0x8_0000;
 const NEVER_WAITS: u32 = 0x800;
 /// The numbers of the listener and the bell in the list of all sockets.
@@ -103,6 +104,8 @@ struct Client {
     batch: u8,
     // The program has its request. `HEAD` gets no body.
     asked: bool,
+    // Report only the first disconnect while waiting for the application.
+    left: Option<Box<dyn FnOnce() + Send>>,
     last: bool,
     out: Vec<u8>,
     sent: usize,
@@ -241,11 +244,12 @@ impl Door {
         let n = self.watch.wait(&mut found, wait);
         let mut requests = Vec::new();
         for one in found.chunks_exact(12).take(n) {
-            let [what, _, _, _, mark @ ..] = one else { continue };
+            let [a, b, c, d, mark @ ..] = one else { continue };
+            let what = u32::from_le_bytes([*a, *b, *c, *d]);
             match mark.try_into().map_or(BELL, u64::from_le_bytes) {
                 LISTENER => self.enter(),
                 BELL => for (ticket, answer) in self.bell.take() { self.answer(ticket, answer, &mut requests); },
-                place => self.serve(place as usize, *what, &mut requests),
+                place => self.serve(place as usize, what, &mut requests),
             }
         }
         if self.swept.elapsed() >= Duration::from_millis(500) {
@@ -286,6 +290,7 @@ impl Door {
                 self.streams = self.streams.saturating_sub(1);
                 self.events.push(Event::Closed(client.ticket(place)));
             }
+            if let Some(left) = client.left { left(); }
             self.free.push(place);
             self.count = self.count.saturating_sub(1);
         }
@@ -344,7 +349,7 @@ impl Door {
                 continue;
             }
             let client = Client {
-                stream, turn: self.turn, bytes: Vec::new(), from: 0, incoming: None, asked: false, last: false,
+                stream, turn: self.turn, bytes: Vec::new(), from: 0, incoming: None, asked: false, left: None, last: false,
                 peer: peer.ip(), address: None, headers: None, upgraded: false, draining: false, kept: 0, charged: 0, batch: 0,
                 out: Vec::new(), sent: 0, watched: READABLE, since: Instant::now(), begun: Instant::now(),
             };
@@ -374,7 +379,7 @@ impl Door {
         self.policy.limit(now, client.and_then(|client| client.headers.as_mut()), ticket.ip, name, most, seconds, message)
     }
 
-    fn serve(&mut self, place: usize, what: u8, requests: &mut Vec<(Ticket, Request)>) {
+    fn serve(&mut self, place: usize, what: u32, requests: &mut Vec<(Ticket, Request)>) {
         let Some(Some(client)) = self.clients.get_mut(place) else { return };
         if client.upgraded {
             let ticket = client.ticket(place);
@@ -385,6 +390,10 @@ impl Door {
             return;
         }
         if client.asked {
+            // A peer that only shut down writes can still take the reply.
+            if what & PEER_FIN != 0 {
+                if let Some(left) = client.left.take() { left(); }
+            }
             if what & 0x18 != 0 || !client.watch(&self.watch, place, 0) { self.leave(place); }
             return;
         }
@@ -397,6 +406,19 @@ impl Door {
         if going { self.next(place, requests); } else { self.leave(place); }
     }
 
+    /// Register once at dispatch. The ticket may already have retired in this batch.
+    pub fn on_leave(&mut self, ticket: Ticket, left: impl FnOnce() + Send + 'static) {
+        if let Some(Some(client)) = self.clients.get_mut(ticket.place) {
+            if client.turn == ticket.turn && client.asked {
+                client.left = Some(Box::new(left));
+                // Each buffered request needs its own watch, even after a FIN on the previous one.
+                if !client.watch(&self.watch, ticket.place, PEER_FIN) { self.leave(ticket.place); }
+                return;
+            }
+        }
+        left();
+    }
+
     pub fn reply(&mut self, ticket: Ticket, answer: Answer) -> Vec<(Ticket, Request)> {
         let mut requests = Vec::new();
         self.answer(ticket, answer, &mut requests);
@@ -407,6 +429,7 @@ impl Door {
         let Some(Some(client)) = self.clients.get_mut(ticket.place) else { return };
         if client.turn != ticket.turn || !client.asked { return; }
         client.asked = false;
+        client.left = None;
         // Bytes following an offer are never reinterpreted as HTTP if the application refuses it.
         client.draining = client.headers.as_ref().is_some_and(|headers| headers.key.is_some());
         client.last |= client.draining;
@@ -458,6 +481,7 @@ impl Door {
         client.headers = None;
         client.since = Instant::now();
         client.asked = false;
+        client.left = None;
         client.upgraded = true;
         self.streams = self.streams.saturating_add(1);
         if !client.stream_watch(&self.watch, ticket.place, &mut self.held) {
@@ -529,7 +553,7 @@ impl Client {
         self.watch(set, place, if self.out.is_empty() { read } else { read | WRITABLE })
     }
 
-    fn stream_event(&mut self, what: u8, ticket: Ticket, events: &mut Vec<Event>) -> bool {
+    fn stream_event(&mut self, what: u32, ticket: Ticket, events: &mut Vec<Event>) -> bool {
         if what & 0x18 != 0 { return false; }
         if !self.last && what & 1 != 0 {
             if !self.read() { return false; }
@@ -621,17 +645,18 @@ impl Client {
             self.from = 0;
             self.bytes = self.bytes.get(end..).ok_or(400u16)?.to_vec();
             self.last |= head.last;
-            let (headers, mut early) = policy.begin(&mut head, self.peer);
+            let (headers, early) = policy.begin(&mut head, self.peer);
             let longest = if headers.polling { 1_000_000 } else { limits.body };
             let address = Some(headers.ip);
-            if self.address != address && policy.seat(self.address, address) > limits.address {
+            let early = if self.address != address && policy.seat(self.address, address) > limits.address {
                 policy.seat(address, None);
                 self.address = None;
-                early = Some(policy::crowded(&headers.id));
                 self.last = true;
+                Some(policy::crowded(&headers.id))
             } else {
                 self.address = address;
-            }
+                early.unwrap_or_else(|why| Some(policy.refuse(&headers.id, why)))
+            };
             self.headers = Some(headers);
             if let Some(answer) = early {
                 self.draining = head.length > 0 || head.chunked || head.request.upgrade;

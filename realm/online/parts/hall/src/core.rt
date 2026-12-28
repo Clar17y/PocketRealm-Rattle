@@ -290,6 +290,15 @@ pub fn disband_guild(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str
     }
     let deleted = tx.ask("DELETE FROM public.guilds WHERE id = $1::text", &[&guild_id])?;
     if deleted.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    if onlineworks::log::enabled(onlineworks::log::INFO) {
+        let guild = membership.member.guild_id;
+        let leader = membership.member.player_id;
+        tx.after_commit(move || {
+            use std::io::Write;
+            let (guild, leader) = (onlineworks::log::public_id(&guild), onlineworks::log::public_id(&leader));
+            let _ = writeln!(std::io::stderr(), "Guild disbanded guild={guild} leader={leader}");
+        })?;
+    }
     Ok(json(200, &object! { "success": true }))
 }
 

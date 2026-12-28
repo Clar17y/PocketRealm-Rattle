@@ -10,7 +10,9 @@ import sys
 
 
 SUMMARY = re.compile(r"([\w-]+) (\d+) steps, (\d+) differences? in (\d+) cases?")
-FIELD = re.compile(r"/(?:responses|rows|messages|late)(?:/(?:[^/~*?\[\]{}]|~[01])+)+")
+SEGMENT = r"(?:/(?:[^/~*?\[\]{}]|~[01])+)"
+FIELD = re.compile(r"/(?:responses|rows|messages|late)" + SEGMENT + "+")
+CONNECT = re.compile(r"/connect" + SEGMENT + "*")
 # The release accepts these and no others, so this command has no list of its own.
 DEFAULT = Path(__file__).resolve().parents[3] / "online/server/differences.json"
 
@@ -40,8 +42,13 @@ WHOLE_ROW = re.compile(r"/[^/]+/(?:late/)?rows/\d+")
 UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
 
+def connection(step, path):
+    return step == "opening" and CONNECT.fullmatch(path)
+
+
 def extra(row):
     return (row.get("expected") == {"$absent": True} and "table" not in row
+            and not connection(row.get("case"), row.get("path", ""))
             and WHOLE_ROW.fullmatch(row.get("path", "")))
 
 
@@ -101,7 +108,7 @@ def signature(suite, step, field):
     if not isinstance(field, dict) or not isinstance(field.get("path"), str):
         raise ValueError("missing field path")
     path = field["path"]
-    if not FIELD.fullmatch(path):
+    if not FIELD.fullmatch(path) and not connection(step, path):
         raise ValueError(f"expected a literal replay field at {suite}/{step}{path}")
     keys = {"path", "expected", "actual"}
     if path.startswith(("/rows/", "/late/rows/")):
@@ -161,11 +168,15 @@ def difference(row, generated=None, target=None):
     if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k] for k in ("suite", "case", "path")):
         raise ValueError("missing suite, case or path in replay")
     step = row["case"]
-    prefix = "/" + step.replace("~", "~0").replace("/", "~1") + "/"
-    if not row["path"].startswith(prefix):
+    prefix = "/" + step.replace("~", "~0").replace("/", "~1")
+    # The initial socket messages have no step prefix. Late changes still use /opening/late.
+    path = row["path"]
+    if path.startswith(prefix + "/") and not connection(step, path[len(prefix):]):
+        path = path[len(prefix):]
+    elif not connection(step, path):
         raise ValueError(f"case disagrees with path {row['path']}")
     field = observation(row, generated)
-    field["path"] = row["path"][len(prefix) - 1:]
+    field["path"] = path
     if target is not None:
         field["path"] = ROW.sub(target, field["path"], count=1)
     return signature(row["suite"], step, field)
@@ -245,9 +256,9 @@ def check(lines, groups):
         match = SUMMARY.fullmatch(line)
         if match:
             suite, steps, fields, changed = match.groups()
-            if suite in totals or int(steps) <= 0 or int(steps) < int(changed):
+            if suite in totals or int(steps) <= 0:
                 raise ValueError(f"invalid or duplicate summary for {suite}")
-            totals[suite] = int(fields), int(changed)
+            totals[suite] = int(steps), int(fields), int(changed)
         else:
             rows.append(decode(line))
     generated = generated_ids(rows)
@@ -259,8 +270,10 @@ def check(lines, groups):
         cases.setdefault(item[0], set()).add(item[1])
     if not totals or counts.keys() - totals.keys():
         raise ValueError("missing replay summary")
-    for suite, total in totals.items():
-        if (counts[suite], len(cases.get(suite, ()))) != total:
+    for suite, (steps, fields, changed) in totals.items():
+        # The replay counts opening as a differing case, outside the recorded steps.
+        seen = cases.get(suite, set())
+        if counts[suite] != fields or len(seen) != changed or len(seen - {"opening"}) > steps:
             raise ValueError(f"incomplete or inconsistent results for {suite}")
     needed = {item for item in expected if item[0] in totals}
     for step, fields in by_step.items():
@@ -353,15 +366,19 @@ def files(path):
     return [path, path.with_name(f"out-{match[1]}.txt")] if match else [path]
 
 
+def summaries(lines):
+    return [m for line in lines if (m := SUMMARY.fullmatch(line.strip()))]
+
+
 def records(path):
-    """The lines of one output. It must have a summary of every suite that the lab was asked for."""
+    """Require every explicitly requested suite. A bare replay lets the lab choose its suites."""
     parts = files(path)
     lines = [line for part in parts for line in part.read_text(encoding="utf-8").splitlines()]
     request = path.with_name(path.name.replace("full-", "ask-"))
     if len(parts) > 1 and request.exists():
         words = request.read_text(encoding="utf-8").split()
-        suites = [m[1] for line in lines if (m := SUMMARY.fullmatch(line.strip()))]
-        if not words or words[0] != "replay" or sorted(words[1:]) != sorted(suites):
+        suites = [m[1] for m in summaries(lines)]
+        if not suites or not words or words[0] != "replay" or (words[1:] and sorted(words[1:]) != sorted(suites)):
             raise ValueError(f"incomplete replay in {path}")
     return lines
 
@@ -373,10 +390,13 @@ def main():
     args = parser.parse_args()
     try:
         groups = decode(args.names.read_text(encoding="utf-8"))
-        errors, turned = compare((line for path in args.results for line in records(path)), groups)
+        lines = [line for path in args.results for line in records(path)]
+        errors, turned = compare(lines, groups)
     except (OSError, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 2
+    read = [int(m[2]) for m in summaries(lines)]
+    print(f"{len(read)} suites with {sum(read)} steps")
     for suite, found in turned.items():
         print(f"{suite}: {', '.join(found)} in the other order", file=sys.stderr)
     for reason, suite, step, path in errors:

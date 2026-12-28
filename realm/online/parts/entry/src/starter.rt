@@ -108,7 +108,9 @@ impl Request {
         let who = Claims { account: a.id.clone(), player: player.id, username: player.username, season, role: a.role.clone(), name: None };
         let kind = if existing.is_some() { Session::Join } else { Session::Register };
         let done = self.issue(tx, a, who, kind)?;
-        if existing.is_none() { self.confirmation(tx, &a.id, &a.email, name)?; }
+        if existing.is_none() {
+            tx.aside(|tx| self.confirmation(tx, &a.id, &a.email, name))?;
+        }
         Ok(done)
     }
 }

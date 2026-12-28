@@ -21,7 +21,10 @@ For returning enemies, the adapter caps both regenerated HP and the stored maxim
 The response and log show the capped `mobMaxHp`. The original has no such limit.
 Only expedition bosses exceed 787 base HP in the seed. Players can fight expedition enemies by ID in `Forest Edge`.
 Fresh enemies start at full health.
-Victory deletes the original wound using the stored HP as the guard. A fresh injury uses
+On an unprefixed victory a negative reward gives zero XP. History keeps the signed value in `baseXp`.
+Prefixes and room roles still apply their minimum reward of one.
+Victory deletes the original wound using the stored HP as the guard. Losing to an unhurt enemy clears
+all wounds for the same player, creature and zone, including duplicates. A fresh injury uses
 the new prefix. Players see only their own combat logs. The `/fights` route requires an `encounter_site` summary.
 History returns an empty page if the offset exceeds the signed 64-bit limit. The original answers 500.
 The stored history keeps 16 significant digits of a number, as the original's database driver does.
@@ -36,12 +39,19 @@ Decay and the room preview keep slot order. The next enemy and the party enterin
 (ordinary, elite, mini-boss), then slot. A target still names its original slot. After a chest grant the
 locked site is deleted by player and site ID, even if decay changed its occupants.
 Starting manual play resumes a stored room or snapshots its party,
-equipment, guild combat bonuses, pools and supplies. Snapshot mob HP and XP from the same
-prefix, event and role calculation as the preview. Refresh the template at each round. A private snapshot expires
-after 84 hours. Only a terminal round charges turns. Automatic play first discards manual state.
+equipment, guild combat bonuses, pools and supplies. Both modes use enemy stats from the table.
+Apply the prefix, then zone events, then the role. A saved enemy keeps those values even if its template
+or events change later. Refresh the player's plan at each round. A private snapshot expires
+after 84 hours. Manual play continues past round 1,000 while both sides live. All its rounds are one stored value,
+and the server cannot read a value over 4 MiB. We estimate that this takes many hundreds of rounds. Further manual
+rounds then fail. The player can finish with automatic play or abandon the site.
+Only a terminal round charges turns. Automatic play first discards manual state and stops after at most 100 rounds.
 The board serializes a player's rounds. In the original, two ongoing rounds can read the same Redis state.
 The last save then wins. A terminal round deletes the session.
 Both modes use `siteplay`. If enemies survive, only automatic play records fallen enemies.
+Each tick of a player's lasting attack names the skill that earned its damage, even on the last tick.
+Enemy poison has no player skill.
+An enemy left without a target after a knockout still names its move according to its damage type.
 A manual double knockout counts as a clear even when the reply says `defeated`.
 Settlement checks decay again before charging. A clear with new kills awards their XP and advances or grants a chest.
 If all defeated slots have decayed, the player still pays but gets no XP, progress or chest.
@@ -71,18 +81,20 @@ and cannot delete their active plan. Without a plan use a light attack.
 
 Town training checks cooldown and bestiary first. At zero HP it returns 400 `NO_HP` without starting a cooldown.
 The original lets the player act at zero HP, which the combat kernel cannot do.
+If a seen prefix is unknown, practice and initial room snapshots use the base creature's name and stats.
+Site labels can still show the stored prefix.
 With positive HP training plays the current plan without carried potions or guild
-bonuses, then sets a 60 second cooldown. It never pays turns, grants XP or persists wounds.
+bonuses. The 60 second cooldown starts after the fight, so time spent preparing it does not shorten the wait.
+Training never pays turns, grants XP or persists wounds.
 
 ## Integration and limits
 
 Startup installs `rattle.cooldowns` for practice and checks `rattle.room_fights`.
 It adds missing indexes on `encounter_sites(source_log_id)` and `player_equipment(item_id)`.
 Rooms admit up to five living enemies. Admin sites can draw eligible members of one family across zones.
-Ordinary monsters use their home zone's roster entries. So a host who changes the damage, accuracy, defences or damage
-type of a known monster in `mob_templates` changes it in zone fights and explorations, but rooms keep the numbers of the
-catalogue. They take only its HP and XP from the table. The original uses the table in rooms too. Site events affect HP.
-Unlisted ordinary monsters fail lookup. Expedition monsters use roster entry `0` with their own calculated HP and XP.
+Ordinary monsters use their home zone's roster entries for identity. Unlisted ordinary monsters fail lookup.
+Expedition monsters use roster entry `0` with their own stats. Room sessions saved before enemy stats were
+included keep the catalogue values and event marks they started with.
 The kernel must support the gear, effects and consumables.
 The log of a room names the shortage behind an exhausted action and what a potion without healing does.
 In ordinary combat the defence scroll is applied

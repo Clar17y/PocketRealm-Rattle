@@ -2,7 +2,7 @@
 
 Use scripts/verify-server.sh faults on Linux. Its controls.py runtime RUN_DIRECTORY
 builds the copy with every caller linked to the same modified worker.
-In the trial database run python3 -B faults.py check with that copy in bin/faulty.
+Run python3 -B faults.py check in the trial database with the two copies in bin/faulty and bin/standstill.
 """
 import os
 import re
@@ -13,6 +13,8 @@ import sys
 # The trials of rounds.py come last, because they load another starting state.
 CASES = {
     "check.py": {
+        "release": ("release", r"AssertionError\('wrong release'\)"),
+        "disband": ("disband_log", r"AssertionError\(\('disband count', .*\)\)"),
         "unlocked": ("alone", r"AssertionError\(\[200, 200\]\)"),
         "bank": ("mixed", r"AssertionError\(\{'previousTurns': 1000, .*\}\)"),
         "repeat": ("lost", r"AssertionError\(\('after', 99\d, 2\)\)"),
@@ -25,7 +27,20 @@ CASES = {
         "stop": ("farewell", r"(RemoteDisconnected|ConnectionResetError)\(.*\)"),
         "visit": ("traces", r"AssertionError\(\[\['f'\]\]\)"),
     },
+    "faults.py": {
+        "unarmed": ("unarmed", r"AssertionError\(\('ranged', 'damageByScalingStat', .*\)\)"),
+        "tick": ("tick_sources", r"AssertionError\(\('first tick skill', .*\)\)"),
+        "reward": ("negative_xp", r"AssertionError\('ambush XP'\)"),
+        "balance": ("saved_balance", r"AssertionError\(\('INSUFFICIENT_POINTS', 500, .*'INTERNAL_ERROR'.*\)\)"),
+        "expired": ("fallback", r"AssertionError\(\('character_level', 500, .*'INTERNAL_ERROR'.*\)\)"),
+        "link": ("registration", r"AssertionError\(500\)"),
+    },
     "rounds.py": {
+        "warning": ("boss_columns", r"AssertionError\('boss warning at error'\)"),
+        "optional": ("refused_event", r"AssertionError\('silent'\)"),
+        "deadline": ("broken_run", r"AssertionError\(\('broken run', 200, .*'status': 'in_progress'.*\)\)"),
+        "status": ("expedition_status", r"AssertionError\(\('saved status', 200, .*'status': ''.*\)\)"),
+        "signup": ("refused_renewal", r"AssertionError\(\(500, .*'INTERNAL_ERROR'.*\)\)"),
         "undone": ("undone_auto", r"AssertionError\(\(409, \{.*'CONCURRENT_MODIFICATION'.*\}\)\)"),
     },
 }
@@ -41,8 +56,32 @@ def replace(text, old, new):
     return text.replace(old, new)
 
 
+# Each switch changes just one expression in the disposable copy.
+REPAIRS = {
+    "app/src/settings.rt": ("release", "VERSION.to_string()", '"old".to_string()'),
+    "parts/hall/src/core.rt": ("disband", "onlineworks::log::enabled(onlineworks::log::INFO)", "false"),
+    "parts/people/src/duel.rt": ("unarmed", "styles::scaling(3, left.melee, left.form.ranged, left.form.magic, false)", "0"),
+    "parts/battle/src/rounds.rt": ("tick", "source(t.skill)", "None"),
+    "shared/foes/src/lib.rt": ("reward", "row.xp_reward.max(0)", "row.xp_reward.max(10)"),
+    "parts/hero/src/skill.rt": ("balance", "points.available < i64::from(node.cost)", "false"),
+    "parts/awards/src/kept.rt": ("expired", "shelf().last(board).filter(|kept| kept.serves(week)).map(|kept| kept.page.clone())", "None"),
+    "parts/rounds/src/boss_json.rt": ("warning", "onlineworks::log::enabled(onlineworks::log::WARN)", "true"),
+    "parts/rounds/src/raid.rt": ("deadline", "play == Play::Due && (room.is_none() || theme.is_none())", "false"),
+    "parts/rounds/src/expedition.rt": ("status", '"failed"', 'e.status.as_str()'),
+}
+
+
 def change(path, text):
+    if path in REPAIRS:
+        fault, old, new = REPAIRS[path]
+        return replace(text, old, f'(if {switch(fault)} {{ {new} }} else {{ {old} }})')
+    if path == "parts/entry/src/starter.rt":
+        link = "tx.aside(|tx| self.confirmation(tx, &a.id, &a.email, name))?;"
+        return replace(text, link, "if " + switch("link") + " { self.confirmation(tx, &a.id, &a.email, name)?; } else { " + link + " }")
     if path == "works/src/act.rt":
+        text = replace(text, "if local_refusal(&error) =>", "if local_refusal(&error) && !(" + switch("signup") + ") =>")
+        text = replace(text, "if crate::log::enabled(crate::log::ERROR)", "if " + switch("optional") +
+                       " || crate::log::enabled(crate::log::ERROR)")
         hold = text.split("const HOLD: &str = ", 1)[1].split(";", 1)[0]
         unlocked = hold.replace(" FOR NO KEY UPDATE", "")
         bank = hold.replace(r'player_id COLLATE \"C\" FOR NO KEY UPDATE', r'player_id COLLATE \"C\"')
@@ -74,6 +113,45 @@ def change(path, text):
     return text
 
 
+def repairs():
+    """Give each selected trial the same disposable players as a fresh trial."""
+    from pathlib import Path
+    import awards_kept
+    import battle
+    import entry
+    import hero
+    import people
+    import rows
+    import world
+    from check import run_tests, server, sql, standstill
+
+    def fresh(test):
+        def run(program):
+            if sql("SELECT current_database()") != [["pocketrealm_parity"]]:
+                raise ValueError("expected the disposable database")
+            tables = ",".join('public."' + t + '"' for t in rows.tables())
+            sql("BEGIN; TRUNCATE " + tables + "; " + Path("players.sql").read_text() + " COMMIT;")
+            test(program)
+        return run
+
+    def fallback(program):
+        awards_kept.seed()
+        awards_kept.fallback(program)
+
+    def tick_sources(program):
+        battle.prepare()
+        with server(standstill(program)) as s:
+            battle.tick_sources(s)
+
+    def saved_balance(program):
+        with server(standstill(program)) as s:
+            hero.saved_balance(s)
+
+    run_tests({"unarmed": fresh(people.unarmed), "tick_sources": fresh(tick_sources),
+               "negative_xp": fresh(lambda p: world.negative_xp(standstill(p))),
+               "saved_balance": fresh(saved_balance), "fallback": fresh(fallback), "registration": fresh(entry.refused_letter)})
+
+
 def check():
     def run(script, which, *cases):
         return subprocess.run([sys.executable, "-B", script, "./bin/faulty", *cases],
@@ -98,6 +176,9 @@ def check():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["./bin/faulty"]:
+        repairs()
+        raise SystemExit
     if sys.argv[1:] != ["check"]:
         raise SystemExit(__doc__)
     check()

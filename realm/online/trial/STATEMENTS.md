@@ -1,6 +1,6 @@
 # SQL per request
 
-The first table matches the run recorded just after commit `4a462988`.
+The two tables below count the statements of single requests.
 The [release trials](../../../scripts/verify-server.sh) run [statements.py](statements.py)
 in a fresh PostgreSQL 16 database. A release needs exactly the counts of this page, because the
 [hosting guide](../HOSTING.md) builds on them. Whoever changes the statements of a request
@@ -27,21 +27,21 @@ to find the viewer's place and reads the viewer's crown counts separately.
 | bootstrap | 32 | 0 | 619 |
 | explore | 89 | 87 | 202 |
 | won fight | 60 | 58 | 66 |
-| lost fight | 61 | 59 | 67 |
+| lost fight | 63 | 61 | 67 |
 | room | 47 | 45 | 53 |
 | clear site | 63 | 61 | 71 |
-| gather | 56 | 54 | 176 |
-| craft | 58 | 56 | 58 |
+| gather | 58 | 56 | 176 |
+| craft | 60 | 58 | 58 |
 | repair | 12 | 10 | 6 |
 | equip | 15 | 13 | 31 |
 | buy | 11 | 9 | 9 |
 | quest board | 4 | 0 | 5 |
-| travel | 73 | 71 | 165 |
+| travel | 75 | 73 | 164 |
 | guild | 5 | 0 | 3 |
 | contribute | 14 | 12 | 23 |
 | boss signup | 20 | 18 | 12 |
-| boss 5 | 55 | 49 | 52 |
-| boss 40 | 300 | 294 | 475 |
+| boss 5 | 57 | 51 | 52 |
+| boss 40 | 302 | 296 | 475 |
 | expedition 5 | 95 | 92 | 133 |
 | chat | 7 | 4 | 4 |
 | leaderboard | 6 | 0 | 5 |
@@ -52,6 +52,7 @@ to find the viewer's place and reads the viewer's crown counts separately.
 The [hosting trial](../../../online/server/near.py) runs in another fresh database during
 `bash scripts/verify-server.sh trials`. It uses the same meter, warms one worker and disables
 Nagle's algorithm on both sides of the measuring proxy. It repeats boss 40 as a cross-check.
+In the renewed rounds every fighter survives and automatically pays for a place in the next round.
 The 64-member expedition clears the first room in one forced round, including its rewards.
 These are samples of particular fights. The counts depend on the outcome.
 
@@ -65,5 +66,7 @@ Larger inventories or a missing ranking board can change the cost.
 | merge 1 | 43 | 36 | 11 |
 | merge 2 | 64 | 55 | 15 |
 | merge 3 | 85 | 74 | 19 |
-| boss 64 | 468 | 462 | 907 |
+| boss 64 | 470 | 464 | 907 |
+| boss 40 renewed | 424 | 418 | 595 |
+| boss 64 renewed | 664 | 658 | 1099 |
 | expedition 64 | 1428 | 1425 | 1932 |

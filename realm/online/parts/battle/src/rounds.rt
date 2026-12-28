@@ -8,9 +8,13 @@ fn member(base: &Json, foe: u32) -> Work<&Json> {
     list(base, "party")?.get(foe.checked_sub(1).ok_or(Fault::BadRow)? as usize).ok_or(Fault::BadRow)
 }
 
+fn source(skill: u32) -> Option<Json> {
+    ["melee", "ranged", "magic"].get(skill as usize).map(|&name| name.into())
+}
+
 fn active(values: &[siteplay::Active]) -> Vec<Json> {
     values.iter().map(|a| onlinefighters::active_effect(a.name, a.stat, f64::from(a.gain) - f64::from(a.loss), a.left,
-        a.damage, a.physical, ["melee", "ranged", "magic"].get(a.skill as usize).map(|&skill| skill.into()))).collect()
+        a.damage, a.physical, source(a.skill))).collect()
 }
 
 // Automatic rounds share the mob effect objects in the original. By the time
@@ -56,8 +60,7 @@ impl Room {
         let mut result = Vec::new();
         for (m, foe) in list(&self.base, "party")?.iter().zip(&self.fight.foes) {
             if start && foe.hp == 0 { continue; }
-            let prefix = match m.get("prefix") { Some(Json::Text(value)) => Some(value.as_str()), _ => None };
-            let mut entry = object! { "mobId": text(m, "mobId")?, "name": load::display(text(m, "name")?, prefix),
+            let mut entry = object! { "mobId": text(m, "mobId")?, "name": load::variant(text(m, "name")?, foe.prefix),
                 "prefix": m.get("prefix").cloned().unwrap_or(Json::Null), "role": text(m, "role")?,
                 "hp": if start { foe.hp } else { foe.cap }, "maxHp": foe.cap };
             if !start { put(&mut entry, "slot", uint(m, "slot")?); }
@@ -92,8 +95,12 @@ impl Room {
         let f = &mut self.fight;
         let before = f.foes.iter().filter(|m| m.hp > 0).count();
         let cures = cures(&f.effects);
-        let slot = siteplay::played(plan, f.rounds.saturating_add(1));
+        let slot = siteplay::played(plan, f.rounds.checked_add(1).ok_or(Fault::BadRow)?);
         siteplay::round(f, &slot, chosen).map_err(|_| Fault::BadRow)?;
+        // Manual play has no turn limit here. Keep the real counter for plans, phases and history.
+        if f.by_hand && f.rounds >= siteplay::MANUAL_ROUNDS && f.hp > 0 && f.foes.iter().any(|m| m.hp > 0) {
+            f.outcome = 0;
+        }
         // The kernel exposes its cursor. Each strike or reply takes at most three draws.
         for _ in 0..64 {
             if tx.rng.x == f.seed { break; }
@@ -188,7 +195,9 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
     let mut moves = Vec::new();
     for r in &row.replies {
         let m = member(base, r.foe)?;
-        let mini = uint(m, "rank")? == 2;
+        // The enemy has chosen the move even when a previous blow left it no target.
+        let foe = f.foes.get(r.foe.checked_sub(1).ok_or(Fault::BadRow)? as usize).ok_or(Fault::BadRow)?;
+        let mini = foe.role == 2;
         let mut targets = Vec::new();
         if r.result != 0 {
             let mut target = object! { "playerId": id, "username": user, "damageTaken": r.damage,
@@ -203,7 +212,7 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
             targets.push(target);
         }
         moves.push(object! { "mobId": text(m, "mobId")?, "mobName": text(m, "display")?,
-            "actionId": action(r.kind, mini, r.magic), "actionLabel": data::name(r.kind, mini, r.magic),
+            "actionId": action(r.kind, mini, foe.magic), "actionLabel": data::name(r.kind, mini, foe.magic),
             "targetMode": "single_target", "wasTelegraphed": r.kind == data::FINISH, "targets": targets });
     }
     let mut ticks = Vec::new();
@@ -212,12 +221,16 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
             let m = member(base, t.foe)?;
             ("mob", text(m, "mobId")?, text(m, "display")?)
         };
-        ticks.push(object! { "targetType": kind, "targetId": target, "targetName": name, "effectName": t.name,
-            "damage": t.damage, "damageType": if t.name == "Bleed" { "physical" } else { "magic" }, "hpAfter": t.after });
+        let mut tick = object! { "targetType": kind, "targetId": target, "targetName": name, "effectName": t.name,
+            "damage": t.damage, "damageType": if t.name == "Bleed" { "physical" } else { "magic" } };
+        if let Some(skill) = source(t.skill) { put(&mut tick, "sourceScalingStat", skill); }
+        put(&mut tick, "hpAfter", t.after);
+        ticks.push(tick);
     }
     let mut telegraphs = Vec::new();
     for (m, foe) in list(base, "party")?.iter().zip(&f.foes) {
-        if foe.hp == 0 || f.rounds > siteplay::MANUAL_ROUNDS || !siteplay::announced(foe.role, f.rounds) { continue; }
+        // Elite and mini-boss moves repeat every four and five rounds respectively.
+        if foe.hp == 0 || !siteplay::announced(foe.role, f.rounds % 20) { continue; }
         let name = text(m, "display")?;
         let label = data::name(data::FINISH, true, foe.magic).to_ascii_uppercase();
         telegraphs.push(object! { "mobId": text(m, "mobId")?, "mobName": name,
@@ -266,7 +279,11 @@ mod tests {
 
     #[test]
     fn initial_snapshot_includes_prefix_but_omits_role_label() {
-        let room = Room::open(fixture(0), 42, true).unwrap();
+        let mut base = fixture(0);
+        let mut member = list(&base, "party").unwrap().first().unwrap().clone();
+        put(&mut member, "modifier", 3u32);
+        put(&mut base, "party", vec![member]);
+        let room = Room::open(base, 42, true).unwrap();
         for start in [true, false] {
             let mobs = room.initial(start).unwrap();
             assert_eq!(text(mobs.first().unwrap(), "name").unwrap(), "Tough Field Mouse");

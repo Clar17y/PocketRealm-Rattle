@@ -1,12 +1,12 @@
 {
-  "checksum": "e916b7c33d5fe982ddf79e5f69e1a980d0929904d85378b3c17781ab4f1b0e1f",
+  "checksum": "b42c2df57cd6af203b8175dbfb22f0819c440ed0388166c8434dccf5d67d3301",
   "failed": [],
   "image": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
-  "input": "42de36f61f580e0a34eeff765d4b4485d89e65046398442d23986a27de4dd35d",
-  "log": "f0d89a0c23181f3ac42473f2e19545f53f3747b27daf1608b48b686afdd1c9a8",
+  "input": "2ac67c43c050f9e9dc4cb3956e2c9b7c7d23ed9886e485595780c7f0ee505e22",
+  "log": "e1fc017053e44de093c93a98dd121682c1d6c655d17debe673c8a7e0b45eaba3",
   "programs": {
-    "online": "350a688d89b8edf3a906cc5c053a8df5cc5edc39f4dff669680f16957d67c6bf",
-    "standstill": "d1bae872cd14da6d8aa67cd3dc720d6225a8e8433efb79fac84a3b8049b0d79c"
+    "online": "fe3830157e76a32453b4d9449cf0d17431187b47ff16739d982b12c4bb3bdfa6",
+    "standstill": "1daa2c45f6b52e068fc88b51709080c5939fe35f0e4100b824d62e233088361d"
   },
   "result": {
     "admin": {
@@ -41,7 +41,10 @@
     },
     "casino": {
       "changed": 2,
-      "fields": 31,
+      "fields": 22,
+      "other_order": [
+        "simultaneous bets"
+      ],
       "steps": 32
     },
     "catalog": {
@@ -105,8 +108,8 @@
       "steps": 5
     },
     "expedition": {
-      "changed": 0,
-      "fields": 0,
+      "changed": 1,
+      "fields": 1,
       "steps": 84
     },
     "finale": {
@@ -160,8 +163,8 @@
       "steps": 108
     },
     "interruptions": {
-      "changed": 3,
-      "fields": 28,
+      "changed": 7,
+      "fields": 44,
       "steps": 8
     },
     "inventory": {
@@ -252,9 +255,6 @@
     "seasons": {
       "changed": 2,
       "fields": 51,
-      "other_order": [
-        "season tie"
-      ],
       "steps": 39
     },
     "shop": {

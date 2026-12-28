@@ -23,7 +23,7 @@ It queues the letter only after commit.
 
 ## What the checks establish
 
-The build requires 38 passing test targets, both programs byte-for-byte equal to their verdicts,
+The build requires 40 passing test targets, both programs byte-for-byte equal to their verdicts,
 and no verdict axiom files. The [queue rules](../../realm/online/desk/src/lib.rt) specify which job
 may run and when a write may be retried. Other proofs cover selected calculations such as turn
 bounds, bag space and email limits. Proofs apply to those functions under their stated assumptions.
@@ -37,19 +37,19 @@ Replay sets `RANKING_SECONDS=0` so each request gets a fresh ranking. The defaul
 Further probes compare early refusals, routing, live messages, emails, game mail, friendships and
 player combat with the original's code.
 
-In the replay 5637 steps match completely.
+In the replay 5632 steps match completely.
 The API probe checks 1592 early refusals, 3875 routing decisions and 1602 generated cases.
 It skips 139 requests that need state and 32 handled before field validation.
 The other probes check 1416 live cases, 1024 email bodies,
 899 game mail cases, 851 friendship cases and 20918 player combat cases.
 
 For these inputs the run counts were `sources` 1, `prove` 1, `compare` 1, `trials` 1, `replay` 1, `faults` 1.
-The build of the newest `prove` run, with all proofs and tests, took 13 seconds in a folder with results of earlier builds, so a clean build can take longer.
-Its programs `online` with 10,453,112 bytes and `standstill` with 10,326,584 bytes ran in the trials.
-Replay used `standstill`. The fault checks used `online` and a modified server.
-All three used PostgreSQL image `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d`.
+The build of the newest `prove` run, with all proofs and tests, took 2,048 seconds in a folder with results of earlier builds, so a clean build can take longer.
+Its programs `online` with 10,477,072 bytes and `standstill` with 10,358,736 bytes ran in the trials.
+Replay used `standstill`. The fault checks also used modified copies of both programs.
+The trials, replay and fault checks used PostgreSQL image `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d`.
 The [speed tests](../reference/measurements/README.md) used
-the same `standstill`.
+another build of `standstill`.
 
 On the earlier commit `89128ba6` a build with all proofs and tests from an empty folder took 2,385 seconds. A build of
 that commit in another folder gave the same two programs, byte for byte. The logs of these two builds are unpublished.
@@ -67,25 +67,27 @@ The check of this report and the tests read again what they need from any other 
 
 ### Trials and faults
 
-30 [trial scripts](steps.py) run in 57 fresh databases.
+30 [trial scripts](steps.py) run in 58 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
 monster families appear in order across 9 wild zones.
-The 47 [core checks](../../realm/online/trial/check.py) race requests for the same player,
+The 52 [core checks](../../realm/online/trial/check.py) race requests for the same player,
 cut connections before, during and after commit and verify receipts and balances.
 
-While one player waited for a lock, another completed 50 actions. The slowest took about 10 ms.
-During 1,211 actions PostgreSQL, on orders of the trial, ended 22 connections in five cuts. 1,211 of the actions
+While one player waited for a lock, another completed 50 actions. The slowest took about 13 ms.
+During 1,078 actions PostgreSQL, on orders of the trial, ended 22 connections in five cuts. 1,078 of the actions
 returned `200`, and the receipt count rose by the same number. 0 returned `503 BUSY`.
 Each player finished with 1,000 turns minus one per success, plus zero to 30 turns.
 When the database stayed unreachable, the server reported an unknown result after about 15 seconds.
 The mixed game runs recorded 4 receipt probes after lost replies.
-The totals include requests the clients abandoned. In those runs 40 players made 2980 requests (slowest 1.371 s), 200 players made 9848 requests (slowest 1.998 s).
+The totals include requests the clients abandoned. In those runs 40 players made 2860 requests (slowest 1.474 s), 200 players made 9648 requests (slowest 2.038 s).
 
-The logs must contain 13 specific [recovery results](steps.py) across registration,
+The logs must contain 14 specific [recovery results](steps.py) across registration,
 exploration, battle, guild settlement, mail and season transfers. The checks include a failed
 transfer rolling back while another stays committed, and lost replies to the transfer and its final audit.
+An optional step can fail on its own. The trials refuse a verification link, a kill announcement and
+one automatic signup. They check the surviving writes, including recovery after a lost commit reply.
 
 The [SQL trial](../../realm/online/trial/statements.py) counts the statements of 22 requests, and
 the [hosting trial](near.py) those of full rosters and season transfers. The release requires exactly the
@@ -96,21 +98,21 @@ Warm-up also counts against the request limit, so its timings cannot establish t
 The trial-only spend route is exempt. The trials do not establish capacity limits.
 Long lock waits, a costly character or a large ranking scan can still miss a deadline.
 
-Of 38968 timed reads, 38968 hit the request limit.
-All 8106 writes succeeded, with a 95th percentile of 3.08 ms.
-In the [scale trial](../../realm/online/trial/awards_scale.py) the first public ranking summary took 17.1 ms at 1,000, 54.0 ms at 5,000, 237.5 ms at 20,000
-characters. With 20,000 permanent characters the slower of its two weekly jobs took 5.052 seconds. The
-[flood trial](../../realm/online/trial/awards_flood.py), with as many characters, measured 5.9 seconds for one weekly job
-alone and 7.2 seconds while one address kept asking for rankings.
+Of 34593 timed reads, 34593 hit the request limit.
+All 6463 writes succeeded, with a 95th percentile of 4.99 ms.
+In the [scale trial](../../realm/online/trial/awards_scale.py) the first public ranking summary took 19.1 ms at 1,000, 62.8 ms at 5,000, 245.3 ms at 20,000
+characters. With 20,000 permanent characters the slower of its two weekly jobs took 5.479 seconds. The
+[flood trial](../../realm/online/trial/awards_flood.py) compares a weekly job running alone with one running
+while one address keeps asking for rankings.
 Closing a separate season of the size of the scale trial took 2 requests.
 The trial delayed ranking inserts during the first request and restarted the server between requests.
 Merging a season of 1,000 characters took 2 requests. The slowest took 6.01 seconds.
 The trial held a lock on one player during the first request.
 With 3,000 characters blocked by existing bets, the server transferred the remaining
-50 in 0.607 seconds of merge requests. With only blocked characters left, the next
+50 in 0.647 seconds of merge requests. With only blocked characters left, the next
 request waited for the expedition lock and ran 14 statements without transferring anyone.
 In a separate [roulette trial](../../realm/online/trial/office.py), paying 3,000 winners
-took 24 statements and 0.37 seconds. The trial checked balances, payouts and new achievements.
+took 26 statements and 0.424 seconds. The trial checked balances, payouts and new achievements.
 
 On the earlier commit `2e673563` the public summary was slower. In an [earlier run](results/scale-sample.json) of the
 scale trial it took 64.8 ms at 1,000, 657.6 ms at 5,000, 2,423.5 ms at 20,000 characters. Each time covers one read after setup.
@@ -132,8 +134,10 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 [Deliberate faults](controls.py) require 75 edits to fail at the intended proof clause,
-64 harmless crate edits to build and 25 runtime faults to be seen (11 by `check.py`, 1 by `mail.py`, 1 by `rounds.py`, 2 by `settle.py`, 10 by `storm.py`). The latter change
+65 harmless crate edits to build and 38 runtime faults to be seen (13 by `check.py`, 6 by `faults.py`, 1 by `mail.py`, 6 by `rounds.py`, 2 by `settle.py`, 10 by `storm.py`). The latter change
 locks, receipt recovery, read order, queue behaviour, visit times, letter delivery and payments.
+They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback
+and the handling of broken expeditions.
 The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
 reward and a level change logged before the contract that earned it. The storm faults change
 stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
@@ -235,12 +239,19 @@ Arena was saved and answered with an error.
 The program was built on 27 December before 23:11 UTC, so it lacks the repairs `4122b713`, `a0e07c0e` and all later ones.
 Its commit was not recorded.
 
-On 28 December the same twelve players spent 62 minutes on the program `online` of `d5ff6c61`. It has the same SHA-256 as
-the program of the trials. They sent 55,510 requests, and 5,699 of them changed something. We restarted the server twice,
-paused the database for ten seconds and broke connections. Again we found nothing lost, no request that counted twice and
-nothing that the wrong player got. During the pause two reading requests got `503 BUSY`. Another 33 requests got 500 when
-two heroes spent a point: our script had given them all 160 attribute points at once, two more came with later rewards,
-and the server does not calculate with more than 160. Nobody can earn more in normal play.
+On 28 December the same twelve players spent 62 minutes on the first released program, `online` of `d5ff6c61`.
+They sent 55,510 requests, and 5,699 of them changed something. We restarted the server twice, paused the database for ten
+seconds and broke connections. Again we found nothing lost, no request that counted twice and nothing that the wrong player
+got. During the pause two reading requests got `503 BUSY`. Another 33 requests got 500 when two heroes spent a point: our
+script had given them all 160 attribute points at once, two more came with later rewards, and the server does not calculate
+with more than 160. Nobody can earn more in normal play.
+
+That evening they also spent 51 minutes on the present version, `online` of `dc0e2c4d`. It has the same SHA-256 as
+the program of the trials. With two restarts, one pause and broken connections they sent 60,875 requests, and 5,411 of them
+changed something. The comparisons again found nothing wrong, and no answer had a status of 500 or above. Two pages of one
+player renewed the sign-in within 20 milliseconds. The first got a new token, but the browser went on with the old one, so
+the player had to sign in again. The original also accepts such a token only once
+(`apps/api/src/services/authRouteService.ts`, lines 373 to 383).
 
 The logs of these evenings are unpublished.
 
@@ -258,12 +269,15 @@ We prevent duplicate room payments and treasury overspending. Saving a guild spe
 The original could not encode the guild's `xp` in JSON. An attacker who beats another player in the Arena now gets
 the saved result. The original tried to update a missing `pvpWins` field after saving the match.
 Jobs that claim the same player key wait for each other. Private PostgreSQL rows replace Redis sessions and locks.
+A refused expedition order keeps its deadline. A page or the clock closes a due run with a missing
+room or theme as failed. Later orders see an inactive run. If only the theme is unknown, the original
+plays on with the stored enemies while a member stands, so there the group keeps a run that we end.
 
 ### Named replay differences
 
-An [earlier run](results/observations.json) of all 71 suites on `d5ff6c61`, divided among several labs, had only
-differences from the [exact list](differences.json). In its default order the list has 1016 fields at 78
-steps, and that run had 1016 at 78, with `seasons` (season tie) in the other order.
+An [earlier run](results/observations.json) of all 71 suites on `a04b8f78`, divided among several labs, had only
+differences from the [exact list](differences.json). In its default order the list has 1033 fields at 83
+steps, and that run had 1027 at 82, with `casino` (stored bets) and `seasons` (season tie) in the other order.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
 A log does not name its build, so the commits are the author's word.
@@ -307,6 +321,7 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `craftlimits` | `salvage-race` | The first caller salvages the item. The other sees a missing item. |
 | `craftlimits` | `forge-reroll-sacrifice-race` | The second reroll sees the consumed sacrifice missing. |
 | `craftlimits` | `forge-upgrade-sacrifice-race` | The second upgrade sees the consumed sacrifice missing. |
+| `expedition` | `expedition-no-room-auto` | A refused auto-resolve keeps the deadline so the clock can end a broken run. The original clears it before reporting NO_ROOM. |
 | `found-odd` | `too-large` | A fight plan with a place above 2147483647 is refused before anything is written. The original fails at the database. |
 | `found-odd` | `change` | The same place in a change of the plan. |
 | `friends` | `friends-block-c-blocks-a` | Blocking removes the single pending request, leaving no reverse row to delete. |
@@ -316,8 +331,12 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `guild` | `guild-upgrade-treasury-race` | Only one upgrade can spend the last 5,000 turns. The other is refused. |
 | `guild` | `guild-spec-respec-a` | The changed specialization is returned with string XP and status 200. |
 | `guild` | `guild-spec-select-a` | The saved specialization is returned with string XP and status 200. |
+| `interruptions` | `auto-wipe` | Auto-resolve refuses the already failed run. The original clears the deadline before reporting NO_THEMES. |
+| `interruptions` | `force-wipe` | Force-round refuses a run already closed by the due step. The original tries the retired theme again. |
 | `interruptions` | `cannot-read-start` | Invalid Redis data cannot block starting a database session and allocating skills. |
 | `interruptions` | `cannot-read-round` | The database session advances one round despite the Redis fault. |
+| `interruptions` | `check-room` | The failed expedition and its knocked-out member are visible after the due step. The original tries the retired theme again. |
+| `interruptions` | `check-due` | The page closes the due expedition with a retired theme, logs one failure and reports no active run. The original returns NO_THEMES and leaves it due. |
 | `interruptions` | `resumed` | The saved first round resumes with its damage, resources and log. Skills already exist. |
 | `outside` | `link`, `link-again` | A code no bot issued gets an invalid-code reply instead of a missing-key error. |
 | `pvp` | `challenge-revenge-b-vs-a` | A saved victory returns 200. |
@@ -342,10 +361,12 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 
 ### Limits outside those observations
 
-Automated readers also compared 2,402 unit tests of the original with this server, only by reading. They found
-[54 more differences](../original_tests/README.md). None looked serious to us, and 30 of them are better in the original.
-A player can meet 15 of the 54 in normal play. For example, a manual room fight ends here after round 1,000. It then
-counts as a defeat, even if the hero still lives.
+Automated readers compared the first version at `0372c6b1` with 2,402 unit tests of the original and found
+[54 more differences](../original_tests/README.md). The first assessment was that
+30 of them are better in the original. A player can meet 15 of the 54 in normal play.
+The [33 repairs](../original_tests/README.md#repaired-since-the-first-version) cover 32 entries and
+include continuing a manual room fight after round 1,000 while both sides live. The original tests have
+not been run against this server. The repair list names the server trials that cover each change.
 
 In a separate [browser test](results/website-sample.json), the unchanged website passed the same
 87 steps and 80 checks of prices, rewards and balances on both servers.
@@ -358,8 +379,9 @@ That run used an earlier build without proofs. The release script does not run t
 - Unknown addresses under `/admin` return 404 for everyone. The original checks access
   first and returned 403 for a signed-in player without the role.
 - After `session:revoked`, the WebSocket closes with code 1000. The original sent no code.
-- A ranking that the server has [kept](../../realm/online/parts/awards/CONTRACT.md) can be up to 60 seconds old by
-  default. The own rank is always new, so for that long the website can mark a neighbour's row as the player's own.
+- A [kept ranking](../../realm/online/parts/awards/CONTRACT.md) normally refreshes on the first request after
+  60 seconds. The viewer's own rank can be newer, so the website can mark a neighbour's row as the player's own.
+  If the read fails, the server can show an older public page with its original time and no private rank.
   The [trial of kept pages](../../realm/online/trial/awards_kept.py) covers their age and that a payout, the end of a
   season, the evaluation of its rewards and its merge drop them.
 - [Equipment slots](../../realm/online/parts/goods/CONTRACT.md) follow physical row order.
@@ -375,7 +397,9 @@ retried. Public rankings reflect the remaining characters while archives keep th
 There is no compression. Invalid UTF-8 and unpaired escapes can be rejected.
 Guild search treats `%` and `_` literally. Combat history treats them as wildcards.
 Withdrawal results are restricted to the owner. Host edits beyond the game
-rules are refused. A boss round admits at most 64 fighters. Custom enemies need catalogue support,
+rules are refused. More than 160 points in Vitality alone prevent loading, rest and travel.
+The database check reports negative prices for recipes and journeys. A boss round admits at most 64 fighters.
+Custom enemies need catalogue support,
 training requires positive health and a defence scroll can affect magic defence too.
 Pre-epoch season dates are unsupported. Some process gauges read zero. A crash can lose queued
 mail or latency samples. None of these limits permits an extra replay difference.

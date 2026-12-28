@@ -1,0 +1,27 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinefoes",
+    const_eval = True,
+    deps = [
+        "//prefixes:prefixes",
+        "//realm/json:json",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/fighters:onlinefighters",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/hand/tactics:onlinetactics",
+        "//realm/online/works:onlineworks",
+        "//realm/roster:roster",
+        "//realm/rotations:rotations",
+        "//realm/styles:styles",
+        "//realm/talents:talents",
+        "//realm/wilds:wilds",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinefoes_test",
+    size = "small",
+    crate = ":onlinefoes",
+)

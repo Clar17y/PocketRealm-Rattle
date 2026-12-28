@@ -34,16 +34,12 @@ fn book(allocations: &Json) -> Work<talents::Book> {
 
 // skillPointService.ts:90-119 checks only the requested node. A host edit or XP recomputation
 // can lower a skill after a purchase, so old gates and the current budget may no longer agree.
-fn purchase(book: &talents::Book, levels: &[u32; 15], index: u32, node: &talents::Node, available: i64)
-    -> Result<(), &'static str>
-{
+fn purchase(book: &talents::Book, levels: &[u32; 15], index: u32, node: &talents::Node) -> Result<(), &'static str> {
     match talents::buy(book, levels, index) {
         Ok(_) => return Ok(()),
         Err("INVALID_STATE") => {}
         Err(code) => return Err(code),
     }
-    if talents::has(book, index) { return Err("ALREADY_ALLOCATED"); }
-    if available < i64::from(node.cost) { return Err("INSUFFICIENT_POINTS"); }
     for parent in [node.first, node.second] {
         if parent != talents::COUNT && !talents::has(book, parent) { return Err("PREREQUISITE_NOT_MET"); }
     }
@@ -61,8 +57,15 @@ impl Hero {
         } else { None };
         let mut points = growth::skill_points(tx, &self.player)?;
         let new = if let Some((index, node)) = choice {
-            let book = book(&points.allocations)?;
-            if let Err(code) = purchase(&book, &points.levels, index, &node, points.available) {
+            // Even a talent missing from today's catalogue counts against the saved balance.
+            let check = if matches!(points.allocations.get(node.id), Some(Json::Number(n)) if *n != 0.0) {
+                Err("ALREADY_ALLOCATED")
+            } else if points.available < i64::from(node.cost) {
+                Err("INSUFFICIENT_POINTS")
+            } else {
+                purchase(&book(&points.allocations)?, &points.levels, index, &node)
+            };
+            if let Err(code) = check {
                 let id = node.id;
                 let reason = match code {
                     "ALREADY_ALLOCATED" => format!("Node '{id}' is already unlocked"),

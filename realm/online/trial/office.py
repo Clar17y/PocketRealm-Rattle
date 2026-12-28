@@ -60,10 +60,21 @@ def wagers(s, other, pool):
     sql("UPDATE roulette_rounds SET started_at=now() AT TIME ZONE 'UTC' - interval '61 seconds'")
     subprocess.run(["./bin/office_clock", str(time.time_ns() // 1_000_000)], check=True, timeout=30)
     assert sql("SELECT result IS NOT NULL FROM roulette_rounds") == [["t"]]
-    assert sql("""SELECT action,request_count,success_count,client_error_count,server_error_count,avg_ms,min_ms,max_ms,p95_ms
-                  FROM api_latency_snapshots ORDER BY action""") == [
-        ["combat.site", "1", "1", "0", "0", "44", "44", "44", "44"],
-        ["combat.start", "4", "2", "1", "1", "40", "10", "100", "100"]]
+    samples = sql("""SELECT action,route,request_count,success_count,client_error_count,server_error_count,avg_ms,
+                            min_ms,max_ms,p95_ms,duration_histogram->'counts'->>1
+                     FROM api_latency_snapshots ORDER BY action""")
+    all_actions = "/api/v1/admin/analytics/latency?period=24h"
+    status, full, _ = s.ask("GET", all_actions, ADMIN)
+    blank_status, blank, _ = s.ask("GET", all_actions + "&action=", ADMIN)
+    assert status == blank_status == 200, (full, blank)
+    expected_samples = [
+        ["combat.site", "/api/v1/combat/sites", "1", "1", "0", "0", "25.6", "26", "26", "26", "1"],
+        ["combat.start", "/api/v1/combat/start", "4", "2", "1", "1", "40", "10", "100", "100", "1"],
+        ["inventory.action", "/api/v1/inventory/loot/:id", "1", "0", "1", "0", "12", "12", "12", "12", "0"],
+        ["pvp.action", "/api/v1/pvp/history/:id", "1", "0", "1", "0", "12", "12", "12", "12", "0"],
+    ]
+    assert (samples, blank["actions"], blank["series"]) == (expected_samples, full["actions"], full["series"]), (
+        samples, full["actions"], blank["actions"])
     status, report, _ = s.ask("GET", "/api/v1/admin/analytics/latency?period=24h&action=combat.start", ADMIN)
     assert status == 200 and len(report["actions"]) == len(report["series"]) == 1, report
     assert next(iter(report["series"][0])) == "bucketStart", report
@@ -92,7 +103,7 @@ def wagers(s, other, pool):
     expected = [[10000 - count * 10 + paid, count, count * 10, paid] for count, paid in zip((12, 6, 1), totals)]
     assert [list(map(int, row)) for row in actual] == expected, (actual, expected)
     print("19 bets paid once across three accounts, one excess bet refused, eight readers agree",
-          "two clock submissions, one result event, five samples in two competing flushes")
+          "two clock submissions, one result event, seven samples in two competing flushes")
 
 
 def late_bet(s, other, proxy):
@@ -149,8 +160,18 @@ def season(s, proxy, pool):
             FROM seasons WHERE status='active';
     """)
     post(s, path + "end")
-    for _ in range(2):
-        assert post(s, path + "evaluate-rewards")["hallOfFameEntries"] == 1
+    sql("""INSERT INTO season_archives(id,account_id,season_id,username,character_level,character_xp,
+                                       attributes,skills,stats,rewards_earned)
+            SELECT 'edited-archive',account_id,season_id,username,character_level,character_xp,attributes,'[]','{}','null'::jsonb
+            FROM players WHERE id='crop'""")
+    try:
+        for _ in range(2):
+            assert post(s, path + "evaluate-rewards")["hallOfFameEntries"] == 1
+            earned = sql("""SELECT jsonb_typeof(rewards_earned),rewards_earned->'character_level'->>'rank',
+                                   rewards_earned - 'character_level' FROM season_archives WHERE id='edited-archive'""")
+            assert earned == [["object", "1", "{}"]], earned
+    finally:
+        sql("DELETE FROM season_archives WHERE id='edited-archive'")
     assert sql("SELECT count(*) FROM hall_of_fame_entries") == [["1"]]
     assert sql("SELECT count(*) FROM player_achievements WHERE achievement_id='first'") == [["1"]]
     assert sql("SELECT count(*) FROM items WHERE is_soulbound AND in_stash AND template_id='gift'") == [["1"]]
@@ -685,6 +706,24 @@ def many_samples(s):
     print("100011 latency rows grouped into", len(data["series"]), "hourly buckets")
 
 
+def stored_bets(s):
+    # Seed one draws 8. Corrupt both a winning and a losing straight bet for each spelling.
+    sql(f"""INSERT INTO roulette_rounds(id,started_at) VALUES ('edited',now()-interval '61 seconds');
+            UPDATE players SET gold=100 WHERE id='{player(81)}';
+            INSERT INTO roulette_bets(id,round_id,player_id,bet_type,bet_value,amount)
+            SELECT 'edited'||kind||n,'edited','{player(81)}',kind,n,10
+            FROM (VALUES (''),('other')) t(kind) CROSS JOIN (VALUES ('7'),('8')) v(n)""")
+    tick = subprocess.run(["./bin/office_clock", str(time.time_ns() // 1_000_000), "edited"], timeout=30)
+    rows = sql("""SELECT bet_type,bet_value,payout FROM roulette_bets WHERE round_id='edited' ORDER BY bet_type,bet_value""")
+    assert rows == [[kind, n, paid] for kind in ("", "other") for n, paid in (("7", "0"), ("8", "360"))], rows
+    assert tick.returncode == 0 and sql(f"SELECT gold FROM players WHERE id='{player(81)}'") == [["820"]]
+    sql("UPDATE roulette_rounds SET resolved_at=now() WHERE id='edited'")
+    status, page, _ = s.ask("GET", WHEEL + "round", player(1))
+    assert status == 200 and [b["betType"] for b in page["bets"]] == ["straight"] * 4, page
+    for kind in ("", "other"):
+        assert s.ask("POST", WHEEL + "bet", player(1), {"betType": kind, "betValue": "8", "amount": 10})[0] == 400
+
+
 def wheel_retry(s):
     sql("""UPDATE roulette_rounds SET resolved_at=resolved_at-interval '10 seconds',started_at=started_at-interval '10 seconds'""")
     assert s.ask("GET", WHEEL + "round", player(2))[0] == 200
@@ -923,6 +962,12 @@ def main(program):
     with server(program, proxy.url, WORKERS=4) as s, server(program, WORKERS=4) as other, ThreadPoolExecutor(20) as pool:
         client(s)
         client(other)
+        if "archive" in sys.argv[2:]:
+            season(s, proxy, pool)
+            return
+        if "stored" in sys.argv[2:]:
+            stored_bets(s)
+            return
         if "wheel" in sys.argv[2:]:
             forgotten_round(s, pool)
             racing_draw(s, pool)
@@ -958,6 +1003,7 @@ def main(program):
         wheel_retry(s)
         large(s)
         capped(s)
+        stored_bets(s)
     crowded_wheel(program)
     still_forgotten()
 

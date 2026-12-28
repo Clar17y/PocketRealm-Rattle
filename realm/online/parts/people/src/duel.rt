@@ -38,6 +38,7 @@ struct Bout<'a> {
     left: pvp::Loadout,
     right: pvp::Loadout,
     style: String,
+    weapon_skill: String,
     other_style: String,
     start: [u32; 3],
 }
@@ -48,8 +49,15 @@ impl<'a> Bout<'a> {
         let b = fighters::practice(tx, target)?;
         let left = load::kit(&a)?;
         let right = load::kit(&b)?;
+        // An empty hand displays melee, but direct combat uses the strongest skill.
+        let weapon_skill = match a.scaling.required_skill {
+            Some(skill) => skill,
+            None => match styles::scaling(3, left.melee, left.form.ranged, left.form.magic, false) {
+                1 => "ranged", 2 => "magic", _ => "melee",
+            }.to_string(),
+        };
         Ok(Self {
-            actor, target, name, other, left, right, style: a.attack_skill, other_style: b.attack_skill,
+            actor, target, name, other, left, right, style: a.attack_skill, weapon_skill, other_style: b.attack_skill,
             start: [hp, a.resources.stamina.current, a.resources.mana.current],
         })
     }
@@ -60,7 +68,7 @@ impl<'a> Bout<'a> {
         let f = pvp::fight(&a, self.start, &b, tx.rng.x).map_err(|_| Fault::BadRow)?;
         tx.rng.x = f.seed;
         let winner = match f.outcome { pvp::WIN => Some(self.actor), pvp::LOSS => Some(self.target), _ => None };
-        let combat = journal::render(&f, &a, &b, self.name, self.other, &self.style, spar.then_some(self.start))?;
+        let combat = journal::render(&f, &a, &b, self.name, self.other, &self.weapon_skill, spar.then_some(self.start))?;
         Ok((f, combat, winner))
     }
 }

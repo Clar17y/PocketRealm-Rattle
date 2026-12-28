@@ -10,9 +10,31 @@ import tempfile
 import time
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
-from check import Proxy, Session, example, held, ids, put, receipts, recording, run_tests, server, soon, sql, token, turns, until, waits, warm_visit
+from contextlib import ExitStack, contextmanager, nullcontext
+from check import (Proxy, Session, example, held, ids, port, put, receipts, recording, run_tests, server, soon,
+                   sql, standstill, token, turns, until, waits, warm_visit)
 import rows
+
+
+def aside(_program):
+    """A rolled back step never reports a success, even with an uncertain outer COMMIT."""
+    for cut in ("before", "after"):
+        proxy = Proxy()
+        proxy.plan = cut
+        lines = example("aside", 1, proxy)
+        assert proxy.plan is None and proxy.probes == 1, lines
+        assert lines[-3:] == ["saved once", "answer 200 aside", "live aside kept"], lines
+        assert lines.count("saved once") == 1 and "wrong delivery" not in lines
+        assert lines.count("step undone") == (2 if cut == "before" else 1), lines
+        assert lines.count("action undone") == int(cut == "before"), lines
+    for name in ("aside-view", "aside-deadlock", "aside-conflict", "aside-lost", "aside-replan"):
+        lines = example(name, 1)
+        assert sum(line.startswith("run ") for line in lines) == 2, lines
+        assert lines[-3:] == ["saved once", f"answer 200 {name}", f"live {name} kept"], lines
+        assert lines.count("action undone") == int(name != "aside-view"), lines
+    for name, error in (("one", "Broken row"), ("row", "Broken row"), ("slow", "Busy 57014"), ("lock", "Busy 55P03")):
+        lines = example("aside-" + name, 0)
+        assert lines[-1].startswith("error " + error) and "saved once" not in lines, lines
 
 
 def events(_program):
@@ -331,12 +353,44 @@ def recover(program):
     print("  recovery survived a dropped COMMIT and two duplicate requests with one debit")
 
 
-def boss_fall(program):
+@contextmanager
+def refuse_insert(table, condition="true"):
+    """Only fixed trial table names and conditions belong here."""
+    sql(f"""CREATE FUNCTION rattle.refuse_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'trial refusal'; END $$;
+            CREATE TRIGGER refuse_insert BEFORE INSERT ON {table} FOR EACH ROW
+            WHEN ({condition}) EXECUTE FUNCTION rattle.refuse_insert()""")
+    try:
+        yield
+    finally:
+        sql(f"DROP TRIGGER refuse_insert ON {table}; DROP FUNCTION rattle.refuse_insert()")
+
+
+def refused_event(program):
+    rows.load(rows.tables())
+    sql("""INSERT INTO world_events(id,type,title,description,effect_type,effect_value,started_at,expires_at)
+           VALUES ('ended','mob','Ended','Trial','damage_up',0.1,'2001-01-01','2001-01-02')""")
+    with refuse_insert("chat_messages", "NEW.message LIKE 'Event ended: %'"):
+        for level in ("error", "silent"):
+            sql("UPDATE world_events SET status='active' WHERE id='ended'")
+            with tempfile.TemporaryFile("w+") as log, server(standstill(program), log=log, PORT=port(), LOG_LEVEL=level) as s:
+                assert s.ask("GET", "/api/v1/events", login(s)[0])[0] == 200
+                assert sql("SELECT status FROM world_events WHERE id='ended'") == [["expired"]]
+                assert sql("SELECT count(*) FROM chat_messages WHERE message LIKE 'Event ended: %'") == [["0"]]
+                log.seek(0)
+                assert ("optional step refused P0001" in log.read()) == (level == "error"), level
+
+
+def boss_fall(program, refuse=False):
     path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
     # Force a lethal rescale even when both attacks miss. Leave nothing due during warmup.
     sql("UPDATE boss_encounters SET current_hp=1,max_hp=1000000,next_round_at=TIMESTAMP '2099-01-01';")
     proxy = Proxy()
-    with server(program, proxy.url, WORKERS=4) as s:
+    with ExitStack() as stack:
+        if refuse:
+            stack.enter_context(refuse_insert("chat_activities", "NEW.event_type='boss_defeat' AND NEW.scope='global'"))
+        log = stack.enter_context(tempfile.TemporaryFile("w+"))
+        s = stack.enter_context(server(program, proxy.url, WORKERS=4, log=log))
         a, b, visitor, _ = login(s)
         for who in (a, b, visitor):
             assert s.ask("GET", path, who)[0] == 200
@@ -363,8 +417,138 @@ def boss_fall(program):
         status, result, _ = s.ask("GET", path, visitor)
         assert status == 200 and result["myRewards"] is None and result["encounter"]["killedBy"] is None
         assert sql(totals) == paid
-        assert sql("SELECT count(*) FROM chat_activities WHERE event_type='boss_defeat'") == [["2"]]
+        assert sql("SELECT scope FROM chat_activities WHERE event_type='boss_defeat' ORDER BY scope") == (
+            [["zone"]] if refuse else [["global"], ["zone"]])
+        if refuse:
+            assert sql("""SELECT count(*) FROM chat_messages WHERE channel_id='world'
+                          AND message LIKE '%has been defeated%'""") == [["0"]]
+            log.seek(0)
+            assert sum("optional step refused P0001" in line and "chat_activities" in line for line in log) == 1
     print("  lost lethal COMMIT, both owners paid once and bystander rewards hidden")
+
+
+EFFECT = dict(name="Burn", stat="damage", modifier=-0.5, roundsRemaining=2, damagePerRound=3, dotDamageType="magic")
+SUMMARY = dict(round=1, bossDamage=4, totalPlayerDamage=12, bossHpPercent=90, playersAlive=2, playersDead=0)
+REWARD = dict(loot=[dict(itemTemplateId="fang", quantity=2, itemName="Fang", rarity="common")],
+              xp=dict(skillType="magic", rawXp=31, xpAfterEfficiency=20, leveledUp=False, newLevel=1),
+              recipeUnlocked=dict(recipeId="glove", recipeName="Glove", soulbound=True))
+
+
+def boss_columns(program):
+    path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
+    sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2099-01-01'")
+    with tempfile.TemporaryFile("w+") as log, server(standstill(program), log=log, PORT=port(), LOG_LEVEL="warn") as s:
+        a, b, _, _ = login(s)
+
+        def save(effects, summaries, rewards):
+            sql(f"""UPDATE boss_encounters SET boss_effects='{json.dumps(effects)}',
+                    round_summaries='{json.dumps(summaries)}', rewards_by_player='{json.dumps(rewards)}'""")
+
+        def read(url):
+            status, body, _ = s.ask("GET", url, a)
+            assert status == 200, status
+            return body
+
+        def warnings():
+            log.seek(0)
+            lines = log.read()
+            assert "private-marker" not in lines
+            return [lines.count("warning invalid boss JSON " + key) for key in ("bossEffects", "roundSummaries", "rewardsByPlayer")]
+
+        def values(page):
+            return page["encounter"]["bossEffects"], page["encounter"]["roundSummaries"], page["myRewards"]
+
+        save([EFFECT, dict(EFFECT, dotDamageType="private-marker")], [SUMMARY, dict(SUMMARY, playersDead="0")],
+             {a: REWARD, b: dict(REWARD, recipeUnlocked=dict(recipeId="x", recipeName="x"))})
+        bad = values(read(path))
+        history = values(read("/api/v1/boss/history")["entries"][0])
+        active = read("/api/v1/boss/active")["encounters"][0]
+        assert "rewardsByPlayer" not in active
+        save(None, None, [])
+        empty = values(read(path))
+        seen = warnings()
+        # Check all three columns, including a bad sibling, and the warning for a non-object reward map.
+        assert (bad, history, active["bossEffects"], active["roundSummaries"], empty, seen) == (
+            ([], None, None), ([], None, None), [], None, ([], None, None), [3, 3, 4]), (bad, history, empty, seen)
+        save([dict(EFFECT, extra=1)], [dict(SUMMARY, extra=1)], {a: dict(REWARD, extra=1)})
+        assert values(read(path)) == ([EFFECT], [SUMMARY], REWARD)
+        save([], [], None)
+        assert values(read(path)) == ([], [], None) and warnings() == seen
+        for broken in ({"loot": "bad"}, {"loot": [{"quantity": 2}]}, {"loot": [{"itemTemplateId": "x"}]},
+                       dict(REWARD, xp={"newLevel": 2}), dict(REWARD, xp=None)):
+            save([], None, {a: broken})
+            assert read(path)["myRewards"] is None
+        assert warnings() == [3, 3, 9]
+    # The last malformed reward is still present. Suppressing the warning must not change the page.
+    with tempfile.TemporaryFile("w+") as log, server(standstill(program), log=log, PORT=port(), LOG_LEVEL="error") as s:
+        status, body, _ = s.ask("GET", path, login(s)[0])
+        assert status == 200 and body["myRewards"] is None
+        log.seek(0)
+        assert "warning invalid boss JSON" not in log.read(), "boss warning at error"
+
+
+def boss_carry(program):
+    path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
+    sql(f"""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2001-01-01',
+            boss_effects='{json.dumps([EFFECT])}',round_summaries='[{{"round":0}}]';
+            UPDATE boss_participants SET current_hp=500""")
+    with server(program) as s:
+        status, answer, _ = s.ask("GET", path, login(s)[0])
+        assert status == 200, status
+        encounter = answer["encounter"]
+        saved = sql("SELECT boss_effects,round_summaries FROM boss_encounters")[0]
+        effects, summaries = map(json.loads, saved)
+        assert (effects, [r["round"] for r in summaries]) == ([EFFECT], [1]), (effects, summaries)
+        assert encounter["bossEffects"] == effects and encounter["roundSummaries"] == summaries
+
+
+def excess_wipes(_program):
+    runs = batch(False, 4)[:4]
+    sql("UPDATE guild_expedition_members SET current_hp=0")
+    counts = (2, 3, 999, 2**31 - 1)
+    for (run, _), count in zip(runs, counts):
+        sql(f"UPDATE guild_expeditions SET wipe_count={count} WHERE id='{run}'")
+    tick("raid")
+    tick("raid")
+    for (run, _), count in zip(runs, counts):
+        assert sql(f"""SELECT status,wipe_count,completed_at IS NOT NULL,next_round_at IS NULL,
+                       (SELECT count(*) FROM guild_logs WHERE guild_id=e.guild_id AND event_type='expedition_failed'),
+                       (SELECT count(*) FROM expedition_cooldowns c JOIN guild_expedition_members m USING(player_id)
+                        WHERE m.expedition_id=e.id) FROM guild_expeditions e WHERE id='{run}'""") == [
+                            ["failed", str(min(count + 1, 2**31 - 1)), "t", "t", "1", "8"]], count
+
+
+def broken_run(program):
+    path = long_room()
+    run = path.rsplit("/", 1)[1]
+    with server(program) as s:
+        who = login(s)[0]
+        for change, expected in (("theme_id=NULL", (500, "NO_THEMES")),
+                                 ("theme_id='bandit_camp',room_definitions='[]'", (400, "NO_ROOM"))):
+            sql(f"UPDATE guild_expeditions SET {change}")
+            status, body, _ = s.ask("POST", path + "/auto-resolve", who, {})
+            assert (status, body["error"]["code"]) == expected, (status, body)
+            assert sql("""SELECT status,next_round_at=TIMESTAMP '2099-01-01',round_number
+                          FROM guild_expeditions""") == [["in_progress", "t", "0"]]
+        sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01'")
+        status, body, _ = s.ask("GET", path, who)
+        assert status == 200 and body["expedition"]["status"] == "failed", ("broken run", status, body)
+
+    runs = batch(False, 3)[:3]
+    sql(f"""UPDATE guild_expeditions SET theme_id='missing' WHERE id='{runs[0][0]}';
+            UPDATE guild_expeditions SET room_definitions='[]' WHERE id='{runs[1][0]}';
+            UPDATE guild_expeditions SET room_definitions='[{{}}]' WHERE id='{runs[2][0]}';
+            UPDATE players SET is_bot=true WHERE username LIKE 'Ranger%x8';
+            INSERT INTO rattle.expedition_fights SELECT expedition_id,player_id,0,4102444800000,'{{}}'
+            FROM guild_expedition_members""")
+    tick("raid")
+    tick("raid")
+    for root, _ in runs:
+        assert sql(f"""SELECT status,round_number,completed_at IS NOT NULL,next_round_at IS NULL,
+                       (SELECT count(*) FROM guild_logs WHERE guild_id=e.guild_id AND event_type='expedition_failed'),
+                       (SELECT count(*) FROM rattle.expedition_fights WHERE expedition_id=e.id),
+                       (SELECT count(*) FROM guild_expedition_members WHERE expedition_id=e.id)
+                       FROM guild_expeditions e WHERE id='{root}'""") == [["failed", "0", "t", "t", "1", "0", "7"]]
 
 
 def final_room(program):
@@ -654,6 +838,33 @@ def tick(kind):
     assert result.returncode == 0, result.stderr
 
 
+def refused_renewal(program):
+    # The database refuses the renewal of one or the other, or one bank has a value that no bank can have. The other
+    # fighter pays once and stays, also after paying in the shared savepoint that was undone.
+    for broken, out in ((False, 0), (False, 1), (True, 0)):
+        path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
+        sql("""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2099-01-01';
+               UPDATE boss_participants SET current_hp=500,auto_sign_up=true""")
+        with tempfile.TemporaryFile("w+") as log, server(program, log=log) as s:
+            pair = login(s)[:2]
+            a, b = pair[out], pair[1 - out]
+            for who in pair:
+                put(who, 1000)
+                assert s.ask("GET", path, who)[0] == 200
+            refusal = nullcontext() if broken else refuse_insert("boss_participants", f"NEW.round_number=2 AND NEW.player_id='{a}'")
+            with refusal:
+                if broken:
+                    sql(f"UPDATE turn_banks SET regen_progress=100 WHERE player_id='{a}'")
+                sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01'")
+                status, answer, _ = s.ask("GET", path, b)
+                assert status == 200 and answer["encounter"]["roundNumber"] == 1, (status, answer)
+            assert sql("SELECT player_id FROM boss_participants WHERE round_number=2") == [[b]]
+            assert turns(a) == 1000 and 800 <= turns(b) <= 805
+            assert sql("SELECT count(*) FROM player_boss_rotations WHERE rounds_revealed=1") == [["2"]]
+            log.seek(0)
+            assert log.read().count("optional step refused P0001 ") == (0 if broken else 2)
+
+
 def clocks(program):
     path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
     sql("""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2099-01-01';
@@ -910,6 +1121,18 @@ def signup_lost(program):
     print("  a signup behind one with an unknown end, saved or not, left one place for one price")
 
 
+def expedition_status(program):
+    path = long_room()
+    with server(program) as s:
+        who = login(s)[0]
+        for saved in ("", "unknown", "failed", "completed", "recruiting", "in_progress"):
+            sql(f"UPDATE guild_expeditions SET status='{saved}'")
+            status, body, _ = s.ask("GET", path, who)
+            expected = "failed" if saved in ("", "unknown") else saved
+            assert status == 200 and body["expedition"]["status"] == expected, ("saved status", status, body)
+            assert sql("SELECT status,round_number FROM guild_expeditions") == [[saved, "0"]]
+
+
 def history(program):
     before_step("conquest", "completed-history")
     # A projection that reads a log fails. The summary never needs that column.
@@ -1031,7 +1254,8 @@ def broken_pair(boss):
         sql(f"""UPDATE boss_encounters SET mob_template_id=(SELECT id FROM mob_templates WHERE name NOT IN
                 ('Alpha Wolf','Ancient Spirit') LIMIT 1) WHERE id='{bad[0]}'""")
     else:
-        sql(f"UPDATE guild_expeditions SET theme_id='missing' WHERE id='{bad[0]}'")
+        # A bad round number remains a worker failure. A missing theme now ends the run.
+        sql(f"UPDATE guild_expeditions SET round_number=-1 WHERE id='{bad[0]}'")
     return bad, good
 
 
@@ -1058,7 +1282,7 @@ def isolated(program, boss):
     table = "boss_encounters" if boss else "guild_expeditions"
     with server(program) as s:
         page(s, boss, good, not boss)
-        assert sql(f"SELECT round_number FROM {table} WHERE id='{bad[0]}'") == [["0"]]
+        assert sql(f"SELECT round_number FROM {table} WHERE id='{bad[0]}'") == [["0" if boss else "-1"]]
         if boss:
             for path in ("/api/v1/events", "/api/v1/boss/active"):
                 assert s.ask("GET", path, good[1])[0] == 200
@@ -1186,6 +1410,13 @@ def event_failure(program):
 
 
 TESTS = {
+    "aside": aside,
+    "refused_fall": lambda p: boss_fall(p, True), "refused_event": refused_event,
+    "refused_renewal": refused_renewal,
+    "boss_columns": boss_columns, "boss_carry": boss_carry,
+    "excess_wipes": excess_wipes,
+    "broken_run": broken_run,
+    "expedition_status": expedition_status,
     "roster": roster,
     "takeover": takeover,
     "reset_locks": reset_locks,

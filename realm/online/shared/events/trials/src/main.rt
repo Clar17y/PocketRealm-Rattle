@@ -83,10 +83,11 @@ impl Act for Exercise {
                     target_mob_id: None,
                     target_family: None,
                     target_resource: None,
-                    duration_hours: Some(2.0),
+                    duration_hours: Some(0.1000002),
                     created_by: "system".into(),
                 })?;
-                assert!(second.is_some());
+                // The clock reads 1,781,697,600,000. The fractional .72 ms does not carry.
+                assert_eq!(second.as_ref().and_then(|event| event.row.expires_at), Some(1_781_697_960_000));
                 let third = spawn(tx, &SpawnParams {
                     kind: "mob".into(),
                     zone_id: found.row.zone_id.clone(),

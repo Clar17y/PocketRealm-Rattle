@@ -12,13 +12,17 @@ No route of this part sets a header of its own or looks at the state before its 
   encounter pointer or create the first skill point allocation.
 - The profile retains raw account flags and dates. Settings patch only supplied fields.
   A home town must be the current zone and a town.
-- The first starter weapon creates one item with the template's durability. Refuse a second starter
-  of any kind. Completing the tutorial increments the statistic and inserts the achievement once.
+- Claiming a starter weapon creates one item with the template's durability. Owning any starter weapon
+  blocks another claim, even if the weapon is in the stash. As in the original, a player can delete
+  the weapon and claim another as often as they like.
+- Completing the tutorial increments the statistic and inserts the achievement once.
   On first unlock, queue the personal event. Announce it in the current zone only when the
   shared achievement cooldown allows another message.
 - Skills display the stored level and XP. An expired window displays zero without writing the row.
   Attribute allocation uses the named-character rule with the online allowance of up to 56 bonus points.
   Skill points use the 15 stored levels and the talent catalogue.
+  A purchase checks the requested node, duplicate ownership and the saved balance before validating
+  the whole list. Points spent on unknown talents count toward that balance.
   After a level decrease, keep old purchases and check the budget and gates for the new choice only.
   An empty reset retains the empty allocation. A paid reset clears it in the same transaction as its debit.
 - Turn reads project the bank without saving regeneration. An administrator can grant their own
@@ -42,6 +46,8 @@ No route of this part sets a header of its own or looks at the state before its 
   recognized numeric attribute, it also checks the combined total under `players.attribute budget`.
   Zone fights, rooms and duels return 500 above 160 spent points. If only the combined total exceeds
   160, the hero can fight but spending a point returns 500.
+  More than 160 points in Vitality alone also prevent the game from loading and the hero from
+  resting or travelling. All three need the maximum health of the hero.
 - Two requests of one player wait for each other. In recovery the second of two simultaneous rests goes on
   healing where the first one stopped, and the second recovery sees `NOT_RECOVERING`. The original
   answers one of the two with `HP_STATE_CHANGED` or `RECOVERY_STATE_CHANGED`.

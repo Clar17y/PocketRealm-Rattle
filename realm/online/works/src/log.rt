@@ -1,0 +1,23 @@
+//! One threshold for the application and the jobs that report directly to the host.
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+pub const INFO: usize = 2;
+pub const WARN: usize = 3;
+pub const ERROR: usize = 4;
+static LEVEL: AtomicUsize = AtomicUsize::new(INFO);
+
+pub fn configure(name: &str) -> Result<(), &'static str> {
+    let names = ["trace", "debug", "info", "warn", "error", "fatal", "silent"];
+    let level = names.iter().position(|&level| level == name).ok_or(
+        "LOG_LEVEL needs trace, debug, info, warn, error, fatal or silent.")?;
+    LEVEL.store(level, Ordering::Relaxed);
+    Ok(())
+}
+
+pub fn enabled(level: usize) -> bool { LEVEL.load(Ordering::Relaxed) <= level }
+
+/// A stored ID may contain anything. Only one that cannot forge or flood a line of the log is printed.
+pub fn public_id(id: &str) -> &str {
+    let safe = id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    if safe { id } else { "invalid" }
+}

@@ -1,12 +1,12 @@
 {
-  "checksum": "1b1860b8499691efd279995232522739ac1d5f44753d1525c4c314954744d4de",
+  "checksum": "23e2e06aaa104eec06b0747c98c3d7a4274aecdbc425556a520254745fec5969",
   "failed": [],
   "image": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
-  "input": "42de36f61f580e0a34eeff765d4b4485d89e65046398442d23986a27de4dd35d",
-  "log": "4e9067afe034b6222e07a81819c5827fda4a64dd41277d9adb635b7935de53ac",
+  "input": "2ac67c43c050f9e9dc4cb3956e2c9b7c7d23ed9886e485595780c7f0ee505e22",
+  "log": "662ade187400cf502e0b4a90557e3b1712ec7b29b98069faf19b14e9ba7bb245",
   "programs": {
-    "online": "350a688d89b8edf3a906cc5c053a8df5cc5edc39f4dff669680f16957d67c6bf",
-    "standstill": "d1bae872cd14da6d8aa67cd3dc720d6225a8e8433efb79fac84a3b8049b0d79c"
+    "online": "fe3830157e76a32453b4d9449cf0d17431187b47ff16739d982b12c4bb3bdfa6",
+    "standstill": "1daa2c45f6b52e068fc88b51709080c5939fe35f0e4100b824d62e233088361d"
   },
   "result": {
     "check.py": {
@@ -14,13 +14,23 @@
       "bank": "mixed",
       "busy": "strangers",
       "deadlock": "circle",
+      "disband": "disband_log",
       "early": "lost",
+      "release": "release",
       "repeat": "lost",
       "stale": "order",
       "stop": "farewell",
       "unlocked": "alone",
       "visit": "traces",
       "wake": "farewell"
+    },
+    "faults.py": {
+      "balance": "saved_balance",
+      "expired": "fallback",
+      "link": "registration",
+      "reward": "negative_xp",
+      "tick": "tick_sources",
+      "unarmed": "unarmed"
     },
     "harmless": [
       "app/src/lib.rt",
@@ -69,6 +79,7 @@
       "shared/events/trials/src/main.rt",
       "shared/fighters/src/lib.rt",
       "shared/fighters/trials/src/main.rt",
+      "shared/foes/src/lib.rt",
       "shared/gear/src/lib.rt",
       "shared/ground/src/lib.rt",
       "shared/ground/trials/src/main.rt",
@@ -169,7 +180,12 @@
       "words/fits.exact"
     ],
     "rounds.py": {
-      "undone": "undone_auto"
+      "deadline": "broken_run",
+      "optional": "refused_event",
+      "signup": "refused_renewal",
+      "status": "expedition_status",
+      "undone": "undone_auto",
+      "warning": "boss_columns"
     },
     "settle.py": [
       "twice",

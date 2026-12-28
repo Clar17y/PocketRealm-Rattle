@@ -2,6 +2,7 @@
 
 use onlinebase::{BEGIN, Base, COMMIT, ROLLBACK, Rows, SNAPSHOT, Source, ToParam, Trouble};
 use onlinedesk::{Next, Reply, Step, after};
+use std::io::{self, Write};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -86,6 +87,34 @@ pub struct Tx<'a> {
 }
 
 impl Tx<'_> {
+    /// Return messages and settlement entries from the step. Append them only on Some.
+    pub fn aside<T>(&mut self, step: impl FnOnce(&mut Self) -> Work<T>) -> Work<Option<T>> {
+        if self.ends.alone { return Err(Fault::BadRow); }
+        self.ask("SAVEPOINT optional_step", &[])?;
+        let delivery = self.ends.delivery.is_some();
+        let undone = self.ends.undone.is_some();
+        let result = match step(self) {
+            Ok(value) => Some(value),
+            Err(Fault::Db(error)) if local_refusal(&error) => {
+                self.refused("optional step", &error);
+                self.ask("ROLLBACK TO SAVEPOINT optional_step", &[])?;
+                if !delivery { self.ends.delivery = None; }
+                if !undone { self.ends.tell_undone(); }
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        self.ask("RELEASE SAVEPOINT optional_step", &[])?;
+        Ok(result)
+    }
+
+    /// Logs a refusal that the answer hides. The line has the state and the fixed SQL, never a value.
+    pub fn refused(&self, what: &str, error: &Trouble) {
+        if crate::log::enabled(crate::log::ERROR) {
+            let _ = writeln!(io::stderr(), "{what} refused {} {}", state(error), self.base.last());
+        }
+    }
+
     pub fn after_commit(&mut self, enqueue: impl FnOnce() + Send + 'static) -> Work<()> {
         if self.ends.delivery.is_some() { return Err(Fault::BadRow); }
         self.ends.delivery = Some(Box::new(enqueue));
@@ -271,6 +300,11 @@ fn reply(error: &Trouble) -> Reply {
             _ => Reply::Refused,
         },
     }
+}
+
+fn local_refusal(error: &Trouble) -> bool {
+    // A read-only snapshot must restart as a write. An unsent statement is a client error.
+    matches!(error, Trouble::Refused(code) if !code.is_empty() && code != "25006" && reply(error) == Reply::Refused)
 }
 
 fn undo(base: &mut Option<Base>) {

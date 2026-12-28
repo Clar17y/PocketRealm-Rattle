@@ -1,0 +1,87 @@
+//! Read the three saved columns as in utils/bossJsonSchemas.ts. A bad entry invalidates its whole column.
+use json::Json;
+use std::io::{self, Write};
+
+type Reader = fn(&Json) -> Option<Json>;
+
+fn column(raw: Option<&str>, name: &str, read: Reader, empty: Json) -> Json {
+    let Some(raw) = raw else { return empty };
+    match json::read(raw.as_bytes()) {
+        Some(Json::Null) => return empty,
+        Some(value) => if let Some(valid) = read(&value) { return valid; },
+        None => {}
+    }
+    if onlineworks::log::enabled(onlineworks::log::WARN) {
+        let _ = writeln!(io::stderr(), "warning invalid boss JSON {name}");
+    }
+    empty
+}
+
+fn list(value: &Json, item: Reader) -> Option<Json> {
+    let Json::List(items) = value else { return None };
+    items.iter().map(item).collect::<Option<Vec<_>>>().map(Json::List)
+}
+
+// Project known fields in schema order. An optional field can be absent, but cannot be null.
+fn fields(value: &Json, required: &[(&str, Reader)], optional: &[(&str, Reader)]) -> Option<Json> {
+    let Json::Object(_) = value else { return None };
+    let mut result = Vec::new();
+    for &(key, read) in required { result.push((key.to_string(), read(value.get(key)?)?)); }
+    for &(key, read) in optional {
+        if let Some(v) = value.get(key) { result.push((key.to_string(), read(v)?)); }
+    }
+    Some(Json::Object(result))
+}
+
+fn text(v: &Json) -> Option<Json> { matches!(v, Json::Text(_)).then(|| v.clone()) }
+fn number(v: &Json) -> Option<Json> { matches!(v, Json::Number(n) if n.is_finite()).then(|| v.clone()) }
+fn flag(v: &Json) -> Option<Json> { matches!(v, Json::Flag(_)).then(|| v.clone()) }
+
+fn damage(v: &Json) -> Option<Json> {
+    matches!(v, Json::Text(s) if s == "physical" || s == "magic").then(|| v.clone())
+}
+
+fn effect(v: &Json) -> Option<Json> {
+    fields(v, &[("name", text), ("stat", text), ("modifier", number), ("roundsRemaining", number)],
+        &[("damagePerRound", number), ("dotDamageType", damage)])
+}
+
+fn summary(v: &Json) -> Option<Json> {
+    fields(v, &[("round", number), ("bossDamage", number), ("totalPlayerDamage", number),
+        ("bossHpPercent", number), ("playersAlive", number), ("playersDead", number)], &[])
+}
+
+fn item(v: &Json) -> Option<Json> {
+    fields(v, &[("itemTemplateId", text), ("quantity", number)], &[("rarity", text), ("itemName", text)])
+}
+
+fn xp(v: &Json) -> Option<Json> {
+    fields(v, &[("skillType", text), ("rawXp", number), ("xpAfterEfficiency", number),
+        ("leveledUp", flag), ("newLevel", number)], &[])
+}
+
+fn recipe(v: &Json) -> Option<Json> {
+    fields(v, &[("recipeId", text), ("recipeName", text), ("soulbound", flag)], &[])
+}
+
+fn by_player(value: &Json) -> Option<Json> {
+    let Json::Object(players) = value else { return None };
+    let mut result = Vec::new();
+    for (id, reward) in players {
+        let entry = fields(reward, &[("loot", |v| list(v, item))], &[("xp", xp), ("recipeUnlocked", recipe)])?;
+        result.push((id.clone(), entry));
+    }
+    Some(Json::Object(result))
+}
+
+pub fn effects(raw: &str) -> Json {
+    column(Some(raw), "bossEffects", |v| list(v, effect), Json::List(Vec::new()))
+}
+
+pub fn summaries(raw: Option<&str>) -> Json {
+    column(raw, "roundSummaries", |v| list(v, summary), Json::Null)
+}
+
+pub fn rewards(raw: Option<&str>) -> Json {
+    column(raw, "rewardsByPlayer", by_player, Json::Null)
+}

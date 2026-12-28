@@ -54,7 +54,7 @@ impl Act for Visit {
     fn mode(&self) -> Mode { Mode::One }
     fn seed(&self) -> u32 { 0 }
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
-        let rows = tx.ask("UPDATE players SET last_active_at = TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' \
+        let rows = tx.ask("UPDATE players SET last_active_at = greatest(last_active_at, TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms') \
             WHERE id = $1::text", &[&self.player, &self.now])?;
         Ok(Done { status: if rows.rows_affected() == Some(1) { 204 } else { 404 }, ..Done::default() })
     }

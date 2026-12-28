@@ -54,6 +54,7 @@ It submits the write once for `chat:send`. Other event names return `None`.
 
 Spar checks the accepted friendship as the legacy endpoint does, using player IDs in the
 account columns. It spends turns and sends the result by system letter. It leaves ratings alone.
+On a draw, the letter tells the defender that the attacker lost, as in the original.
 If the friend has no character with that ID, the answer is 500 before anything is paid. The original takes
 the 200 turns first and then fails.
 Scout and challenge check activity lockout before field errors. Ratings are created on demand.
@@ -61,6 +62,8 @@ Bracket and turn refusals retain the applicable initialization writes. A challen
 outside the bracket while waiting for the bank gets 409, also if the turns are too few. The original checks
 the turns first and answers 400 then. Nobody pays in either case. The locked pair decides both ratings,
 streaks and the match. Account roles from the database govern cooldown and rating exemptions.
+An unarmed Arena fighter uses the strongest combat skill for weapon damage and costs in both
+the reply and the saved match. The displayed style stays melee.
 Combat uses `onlinefighters` preparation and log mapping and the `pvp` kernel. The adapter
 requires equipment and plans representable by the kernel. After a win against a human, the
 attacker gets the saved result with status 200. Neither side receives quest, badge or guild
