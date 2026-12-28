@@ -72,7 +72,9 @@ A well-framed JSON request over 102400 bytes gets the recorded 500. Polling has 
    IPv4 address at its end counts as that one, such as `64:ff9b::10.9.8.7`, and a mapped address in digits alone belongs
    to its `/56`. Proxies write `::ffff:10.9.8.7`, which counts the same on both.
    Door::set_clock sets the limiter clock in milliseconds for a deterministic replay.
-4. JSON must be an object or array when nonempty. Invalid input gives 500 INTERNAL_ERROR.
+4. When enabled, the Stripe POST has its own limit of 60 per minute and address before the body.
+   It keeps the bytes including a possible byte order mark for verification. For other requests
+   JSON must be an object or array when nonempty. Invalid input gives 500 INTERNAL_ERROR.
    The health reads precede JSON. For a missing or different media type the application
    must use an empty object, even though the raw bytes are available. Empty JSON bodies
    likewise mean an empty object. The syntax pass avoids building a second value tree.

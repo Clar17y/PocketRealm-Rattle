@@ -54,6 +54,24 @@ def refused(expected, **changes):
     return err
 
 
+def outside_settings():
+    for name in ("DISCORD_INTERNAL_API_KEY", "DISCORD_LINK_CODE_SECRET"):
+        refused(name + " needs", **{name: "x" * 31})
+    for name in ("STRIPE_URL", "DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL", "POCKETREALM_WEB_BASE_URL", "PUBLIC_WEB_URL"):
+        refused(name + " needs", **{name: "http://private-marker.invalid/"})
+    for key in ("VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"):
+        refused("Set VAPID_PUBLIC_KEY", **{key: "private-marker"})
+    refused("Set VAPID_PUBLIC_KEY", VAPID_PUBLIC_KEY="key", VAPID_PRIVATE_KEY="key", VAPID_SUBJECT="")
+    for options in [
+        dict(STRIPE_SECRET_KEY="", VAPID_SUBJECT="", DISCORD_INTERNAL_API_KEY="", STRIPE_URL=""),
+        dict(DISCORD_INTERNAL_API_KEY="x" * 32, DISCORD_LINK_CODE_SECRET="y" * 32, PUBLIC_WEB_URL="https://example.invalid",
+             STRIPE_URL="https://localhost:8443", DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL="https://example.invalid/notify"),
+    ]:
+        with hosted(PORT=port(), **options) as app:
+            app.ready()
+    print("outside settings passed")
+
+
 def settings():
     failed = []
     for key, value in [
@@ -582,7 +600,7 @@ def memory():
 
 
 if __name__ == "__main__":
-    for case in (settings, unreachable, log_levels, origins, letters, health, tls, memory, outage, batches, prebuilt, unbuilt,
+    for case in (settings, outside_settings, unreachable, log_levels, origins, letters, health, tls, memory, outage, batches, prebuilt, unbuilt,
                  beside, lifecycle, preflight):
         if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
             case()

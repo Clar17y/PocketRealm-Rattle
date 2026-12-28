@@ -1,0 +1,48 @@
+use super::*;
+use json::object;
+
+const LINK: &str = "SELECT json_build_object('id', id, 'discordUserId', discord_user_id, 'discordGuildId', discord_guild_id, \
+    'linkedAt', to_char(linked_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'roleSyncedAt', to_char(role_synced_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
+    FROM discord_account_links WHERE account_id = $1 AND unlinked_at IS NULL ORDER BY linked_at DESC LIMIT 1";
+
+struct Link {
+    player: String,
+    account: String,
+    claim: bool,
+    request: String,
+    seed: u32,
+}
+
+pub(super) fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
+    -> Result<Option<Box<dyn Act + Send>>, Refusal>
+{
+    let claim = match (route.method, route.path, input) {
+        (Method::Get, "/api/v1/discord/link", Input::Empty) => false,
+        (Method::Post, "/api/v1/discord/link", Input::Discord { .. }) => true,
+        _ => return Ok(None),
+    };
+    let actor = claims.ok_or_else(|| refusal(401, "UNAUTHORIZED", "Missing or invalid authorization header"))?;
+    Ok(Some(Box::new(Link {
+        player: actor.player.clone(), account: actor.account.clone(), claim, request: id.to_string(), seed,
+    })))
+}
+
+impl Act for Link {
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
+    fn shared_keys(&self) -> Vec<String> { vec![format!("account/{}", self.account)] }
+    fn mode(&self) -> Mode { Mode::One }
+    fn seed(&self) -> u32 { self.seed }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        if self.claim {
+            let error = refusal(400, "DISCORD_LINK_CODE_INVALID", "Discord link code expired or invalid");
+            return Ok(onlineparts::refused(&error, &self.request));
+        }
+        let rows = tx.ask(LINK, &[&self.account])?;
+        let link = rows.get(0).map(|row| {
+            let value = row.get_text(0).ok().flatten().ok_or(Fault::BadRow)?;
+            json::read(value.as_bytes()).ok_or(Fault::BadRow)
+        }).transpose()?;
+        Ok(onlineparts::json(200, &object! { "linked": link.is_some(), "link": link }))
+    }
+}

@@ -65,7 +65,7 @@ struct Ends {
     /// Each statement stands alone, so nobody can say that all of them are undone.
     alone: bool,
     /// For a success that is saved.
-    delivery: Option<Box<dyn FnOnce() + Send>>,
+    delivery: Vec<Box<dyn FnOnce() + Send>>,
     /// For changes that are certainly gone.
     undone: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -91,14 +91,14 @@ impl Tx<'_> {
     pub fn aside<T>(&mut self, step: impl FnOnce(&mut Self) -> Work<T>) -> Work<Option<T>> {
         if self.ends.alone { return Err(Fault::BadRow); }
         self.ask("SAVEPOINT optional_step", &[])?;
-        let delivery = self.ends.delivery.is_some();
+        let delivery = self.ends.delivery.len();
         let undone = self.ends.undone.is_some();
         let result = match step(self) {
             Ok(value) => Some(value),
             Err(Fault::Db(error)) if local_refusal(&error) => {
                 let _ = writeln!(io::stderr(), "optional step refused {} {}", state(&error), self.base.last());
                 self.ask("ROLLBACK TO SAVEPOINT optional_step", &[])?;
-                if !delivery { self.ends.delivery = None; }
+                self.ends.delivery.truncate(delivery);
                 if !undone { self.ends.tell_undone(); }
                 None
             }
@@ -109,8 +109,7 @@ impl Tx<'_> {
     }
 
     pub fn after_commit(&mut self, enqueue: impl FnOnce() + Send + 'static) -> Work<()> {
-        if self.ends.delivery.is_some() { return Err(Fault::BadRow); }
-        self.ends.delivery = Some(Box::new(enqueue));
+        self.ends.delivery.push(Box::new(enqueue));
         Ok(())
     }
 
@@ -275,7 +274,7 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
         done.live.clear();
         receipt = None;
     }
-    if done.status >= 300 { ends.delivery = None; }
+    if done.status >= 300 { ends.delivery.clear(); }
     Ok((done, receipt, ends))
 }
 
@@ -316,7 +315,7 @@ pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &
 }
 
 fn committed(done: Done, ends: Ends) -> Result<Done, Failure> {
-    if let Some(enqueue) = ends.delivery { enqueue(); }
+    for enqueue in ends.delivery { enqueue(); }
     Ok(done)
 }
 

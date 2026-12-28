@@ -1,7 +1,10 @@
 # Original database rows
 
-`tools/rows.py` takes the 87 models of PocketRealm 49b2bb4e and keeps 77 public tables.
-It omits the nine Discord models and push subscriptions. The manifest `tables.txt` lists
+`tools/rows.py` takes all 87 models of PocketRealm 49b2bb4e. The ordinary server checks 77 tables.
+The nine Discord models and push subscriptions live in a separate library
+`//realm/online/rows/outside:rowoutside`. Import their modules from `rowoutside` and
+the record trait from `rows`. The optional daily XP date uses calendar text
+(YYYY-MM-DD with the default ISO date style), with a date cast on write. The manifest `tables.txt` lists
 tables, columns, keys and ordered enum labels. Run from the repository root.
 
 ```sh

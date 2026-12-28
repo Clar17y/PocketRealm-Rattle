@@ -1,6 +1,6 @@
 # Checking a request
 
-The source is the API and shared constants at 49b2bb4e. [ROUTES.md](ROUTES.md) lists the 246 operations.
+The source is the API and shared constants at 49b2bb4e. [ROUTES.md](ROUTES.md) lists the original 246 operations.
 The caller supplies a matched route, its decoded address, the parsed query and the JSON body.
 An absent or ignored body is an empty object. The HTTP reader handles malformed JSON, scalar bodies and byte limits.
 For repeated query keys supply one list of strings. Headers, token verification, seasons and counters belong to the caller.
@@ -71,7 +71,9 @@ Registration, password changes and resets check length before looking up the low
 [generated list](src/common.rt). Keep it in sync with the [accounts list](../accounts/src/common.rt).
 The two files were byte-identical at verification. A test checks that accounts rejects all 838 entries as common.
 
-Eight of the routes belong to push messages, payments and the Discord bot, which this port leaves out. The website
+The table also includes 32 additions for Discord and payments. Bot routes require Sender::Bot,
+set only after checking the bot header. The webhook body stays outside the field reader.
+Eight of the original routes belong to push messages, payments and Discord. The website
 asks for them, so they are checked like the others. The schema comparison reads the
 inline unsubscribe expression and the Discord service schema at the pin. Push keys are checked
 after the endpoint, in p256dh then auth order, and passed as two separate strings. The strict

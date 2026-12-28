@@ -1,24 +1,15 @@
 #![dialect(Rust)]
 
-use mailpure::{endpoint, line, remaining};
+use onlinehttps::{Ask, Host, Reach, Trust, line};
 use std::env;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::{Arc, mpsc};
-use std::thread;
-use std::time::{Duration, Instant};
-use tls::client::{ClientConfig, ServerName};
-use tls::stream::TlsStream;
-use x509::trust::{RootVerifier, Roots};
+use std::time::Duration;
 
 pub(super) struct Service {
     pub from: String,
     pub app: String,
-    host: String,
-    port: u16,
-    header: String,
-    config: Arc<ClientConfig>,
-    resolving: Option<mpsc::Receiver<Vec<SocketAddr>>>,
+    host: Host,
+    path: String,
+    bearer: String,
 }
 
 fn setting(key: &str, default: &str) -> Option<String> {
@@ -29,138 +20,24 @@ fn setting(key: &str, default: &str) -> Option<String> {
     }
 }
 
-fn authorities() -> Option<Roots> {
-    let path = setting("SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt")?;
-    let text = std::fs::read_to_string(path).ok()?;
-    let mut roots = Roots::new();
-    for cert in tls::pem::certificates(&text).ok()? {
-        // Like the database client, skip unsupported algorithms in the system bundle.
-        let _ = roots.add_der(&cert);
-    }
-    (!roots.is_empty()).then_some(roots)
-}
-
 impl Service {
     pub fn load(key: String, comparison: bool) -> Option<Self> {
         if !line(&key) { return None; }
         let url = if comparison {
             "https://127.0.0.1:1/emails".to_string()
         } else { setting("RESEND_URL", "https://api.resend.com/emails")? };
-        let (authority, host, port, path) = endpoint(&url)?;
-        let name = ServerName::parse(host).ok()?;
-        let verifier = RootVerifier::new(Arc::new(authorities()?));
-        let config = Arc::new(ClientConfig::new(name, Box::new(verifier)));
-        let header = format!("POST /{path} HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {key}\r\n\
-            User-Agent: Pocketrealm\r\nContent-Type: application/json\r\nConnection: close\r\n");
+        let (host, path) = Host::new(&Trust::load()?, &url, Reach::Any)?;
         Some(Self { from: setting("EMAIL_FROM", crate::FROM)?, app: setting("APP_URL", crate::APP)?,
-            host: host.to_string(), port, header, config, resolving: None })
-    }
-
-    // Keep at most one pending system lookup, even when the resolver exceeds the deadline.
-    fn addresses(&mut self, end: Instant) -> Option<Vec<SocketAddr>> {
-        if let Ok(ip) = self.host.parse::<std::net::IpAddr>() { return Some(vec![SocketAddr::new(ip, self.port)]); }
-        if self.resolving.is_none() {
-            let (send, receive) = mpsc::channel();
-            let host = self.host.clone();
-            let port = self.port;
-            thread::Builder::new().spawn(move || {
-                let addresses = (host.as_str(), port).to_socket_addrs().map(Iterator::collect).unwrap_or_default();
-                let _ = send.send(addresses);
-            }).ok()?;
-            self.resolving = Some(receive);
-        }
-        let result = self.resolving.as_ref()?.recv_timeout(end.saturating_duration_since(Instant::now()));
-        if matches!(result, Err(mpsc::RecvTimeoutError::Timeout)) { return None; }
-        self.resolving = None;
-        result.ok()
+            host, path, bearer: format!("Bearer {key}") })
     }
 
     pub fn post(&mut self, key: [u8; 16], body: &[u8]) -> Option<u16> {
-        let end = Instant::now().checked_add(Duration::from_secs(10))?;
-        let socket = self.addresses(end)?.into_iter().find_map(|address| {
-            TcpStream::connect_timeout(&address, end.saturating_duration_since(Instant::now())).ok()
-        })?;
-        let mut stream = TlsStream::connect(socket, self.config.clone(), Some(end)).ok()?;
-        stream.set_deadline(Some(Instant::now().checked_add(Duration::from_secs(20))?));
-        write!(stream, "{}Idempotency-Key: {:032x}\r\nContent-Length: {}\r\n\r\n",
-            self.header, u128::from_be_bytes(key), body.len()).ok()?;
-        stream.write_all(body).ok()?;
-        stream.flush().ok()?;
-        response(stream)
-    }
-}
-
-fn next(input: &mut impl BufRead) -> Option<String> {
-    let mut line = String::new();
-    input.read_line(&mut line).ok()?;
-    line.strip_suffix("\r\n").map(String::from)
-}
-
-fn discard(input: &mut impl Read, size: u64) -> Option<()> {
-    let read = std::io::copy(&mut input.take(size), &mut std::io::sink()).ok()?;
-    (read == size).then_some(())
-}
-
-fn chunks(input: &mut impl BufRead) -> Option<()> {
-    loop {
-        let line = next(input)?;
-        let size = u64::from_str_radix(line.split(';').next()?, 16).ok()?;
-        if size == 0 {
-            while !next(input)?.is_empty() {}
-            return Some(());
-        }
-        discard(input, size)?;
-        if !next(input)?.is_empty() { return None; }
-    }
-}
-
-fn response(stream: impl Read) -> Option<u16> {
-    let mut input = BufReader::new(stream.take(remaining(0) as u64));
-    let status = next(&mut input)?;
-    let mut fields = status.split(' ');
-    if !matches!(fields.next()?, "HTTP/1.1" | "HTTP/1.0") { return None; }
-    let number = fields.next()?;
-    if number.len() != 3 || !number.bytes().all(|b| b.is_ascii_digit()) { return None; }
-    let code = number.parse::<u16>().ok()?;
-    let mut length = None;
-    let mut chunked = false;
-    loop {
-        let field = next(&mut input)?;
-        if field.is_empty() { break; }
-        let (key, value) = field.split_once(':')?;
-        if key.eq_ignore_ascii_case("content-length") {
-            if length.is_some() { return None; }
-            length = Some(value.trim().parse::<u64>().ok()?);
-        } else if key.eq_ignore_ascii_case("transfer-encoding") {
-            if chunked || !value.trim().eq_ignore_ascii_case("chunked") { return None; }
-            chunked = true;
-        }
-    }
-    match (chunked, length) {
-        (true, Some(_)) => return None,
-        (true, None) => chunks(&mut input)?,
-        (false, Some(size)) => discard(&mut input, size)?,
-        (false, None) if code != 204 => {
-            std::io::copy(&mut input, &mut std::io::sink()).ok()?;
-            if input.get_ref().limit() == 0 { return None; }
-        }
-        _ => {}
-    }
-    Some(code)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn framing() {
-        assert!(endpoint("http://local/emails").is_none());
-        assert!(endpoint("https://local/emails\r\nHost: wrong").is_none());
-        assert_eq!(response(&b"HTTP/1.1 401 Bad\r\nContent-Length: 0\r\n\r\n"[..]), Some(401));
-        assert_eq!(response(&b"HTTP/1.1 429 Wait\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\n\r\n"[..]), Some(429));
-        assert_eq!(response(&b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nx"[..]), None);
-        let large = format!("HTTP/1.1 200 OK\r\nContent-Length: 65536\r\n\r\n{}", "x".repeat(65536));
-        assert_eq!(response(large.as_bytes()), None);
+        let id = format!("{:032x}", u128::from_be_bytes(key));
+        let headers = [
+            ("Authorization", self.bearer.as_str()), ("User-Agent", "Pocketrealm"),
+            ("Content-Type", "application/json"), ("Idempotency-Key", id.as_str()),
+        ];
+        let ask = Ask { method: "POST", path: &self.path, body, headers: &headers };
+        Some(self.host.exchange(&ask, Duration::from_secs(10), Some(Duration::from_secs(20)))?.status)
     }
 }

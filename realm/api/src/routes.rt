@@ -1,6 +1,4 @@
-//! The original's routes that the game and its website use, one line each: the method, the address, what has to hold
-//! before the route's own function runs, in the original's order, and that function. The routes that are left out, for
-//! example the Discord bot's, are under `excluded` in `online/reference/recordings/routes.json`.
+//! The website, bot and payment routes in admission order.
 
 use json::Json;
 
@@ -46,6 +44,7 @@ const EXPLORATION: Limiter = limiter("exploration", 30, 60, OFTEN);
 const CASINO: Limiter = limiter("casino", 30, 60, OFTEN);
 
 pub enum Guard {
+    Bot,
     SignedIn,
     /// The season of the player still runs.
     Season,
@@ -57,7 +56,9 @@ impl Guard {
     /// Seasons and limiters need the database and the time, so they aren't asked here yet.
     fn check(&self, call: &Call) -> Result<(), Refusal> {
         match (self, call.sender) {
-            (SignedIn, Sender::Nobody) => {
+            (Bot, Sender::Bot) => Ok(()),
+            (Bot, _) => Err(refusal(401, "BOT_UNAUTHORIZED", "Bot API key missing or invalid")),
+            (SignedIn, Sender::Nobody | Sender::Bot) => {
                 Err(refusal(401, "UNAUTHORIZED", "Missing or invalid authorization header"))
             }
             (SignedIn, Sender::Unknown) => Err(refusal(401, "INVALID_TOKEN", "Invalid or expired token")),
@@ -343,6 +344,38 @@ routes! {
     row(Post, "/api/v1/vex/exchanges/:exchangeKey/purchase", &[SignedIn, Season], heads::vex::post_exchanges_exchange_key_purchase),
     row(Get, "/api/v1/zones", &[SignedIn], heads::travel::get_travel),
     row(Post, "/api/v1/zones/travel", &[SignedIn, Season], heads::travel::travel),
+    row(Delete, "/api/v1/discord/link", &[SignedIn], heads::discord::delete_link),
+    row(Get, "/api/v1/admin/premium/purchases/:playerId", &[SignedIn, Admin], heads::payments::get_admin_purchases),
+    row(Get, "/api/v1/discord/duels/:duelId/replay", &[Bot], heads::discord::duel_replay),
+    row(Get, "/api/v1/discord/items/lookup", &[Bot], heads::discord::lookup_item),
+    row(Get, "/api/v1/discord/links/unsynced", &[Bot], heads::discord::unsynced),
+    row(Get, "/api/v1/discord/mobs/lookup", &[Bot], heads::discord::lookup_mob),
+    row(Get, "/api/v1/discord/notifications/pending", &[Bot], heads::discord::pending_notes),
+    row(Get, "/api/v1/discord/notifications/preferences", &[Bot], heads::discord::get_preferences),
+    row(Get, "/api/v1/discord/resources/lookup", &[Bot], heads::discord::lookup_resource),
+    row(Get, "/api/v1/discord/support/tickets/:publicId/action-context", &[Bot], heads::discord::ticket_context),
+    row(Get, "/api/v1/discord/support/tickets/unposted", &[Bot], heads::discord::unposted),
+    row(Get, "/api/v1/discord/users/:discordUserId/profile", &[Bot], heads::discord::user_profile),
+    row(Get, "/api/v1/discord/users/:discordUserId/rank/:category", &[Bot], heads::discord::user_rank),
+    row(Get, "/api/v1/discord/users/:discordUserId/skills", &[Bot], heads::discord::user_skills),
+    row(Get, "/api/v1/discord/users/:discordUserId/turns", &[Bot], heads::discord::user_turns),
+    row(Get, "/api/v1/discord/wiki/search", &[Bot], heads::discord::wiki_search),
+    row(Post, "/api/v1/discord/duels", &[Bot], heads::discord::new_duel),
+    row(Post, "/api/v1/discord/duels/:duelId/message", &[Bot], heads::discord::duel_message),
+    row(Post, "/api/v1/discord/duels/:duelId/resolve", &[Bot], heads::discord::duel_resolve),
+    row(Post, "/api/v1/discord/link-codes", &[Bot], heads::discord::link_codes),
+    row(Post, "/api/v1/discord/links/:id/synced", &[Bot], heads::discord::synced),
+    row(Post, "/api/v1/discord/notifications/ack", &[Bot], heads::discord::ack_notes),
+    row(Post, "/api/v1/discord/notifications/preferences", &[Bot], heads::discord::put_preference),
+    row(Post, "/api/v1/discord/reports", &[Bot], heads::support::report),
+    row(Post, "/api/v1/discord/support/tickets/:publicId/archive-thread", &[Bot], heads::discord::archive_thread),
+    row(Post, "/api/v1/discord/support/tickets/:publicId/status", &[Bot], heads::discord::ticket_status),
+    row(Post, "/api/v1/discord/support/tickets/:publicId/thread", &[Bot], heads::discord::ticket_thread),
+    row(Post, "/api/v1/discord/support/tickets/:publicId/triage-message", &[Bot], heads::discord::triage_message),
+    row(Post, "/api/v1/discord/xp/adjustments", &[Bot], heads::discord::xp_adjustment),
+    row(Post, "/api/v1/discord/xp/messages", &[Bot], heads::discord::xp_message),
+    row(Post, "/api/v1/discord/xp/role-sync", &[Bot], heads::discord::xp_role),
+    row(Post, "/api/v1/premium/webhook/stripe", &[], heads::payments::stripe_hook),
     row(Get, "/health", &[], heads::health::get_health),
     row(Get, "/health/live", &[], heads::health::get_live),
     row(Get, "/health/ready", &[], heads::health::get_ready),

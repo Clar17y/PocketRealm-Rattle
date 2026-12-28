@@ -18,16 +18,10 @@ const ARCHIVES: &str = "SELECT json_build_object('id', a.id, 'username', a.usern
     'endsAt', to_char(s.ends_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')))::text \
     FROM season_archives a JOIN seasons s ON s.id = a.season_id WHERE a.account_id = $1 ORDER BY a.created_at DESC";
 
-const PREMIUM: &str = "SELECT json_build_object('id', p.id, 'isPremium', a.is_premium, \
-    'premiumExpiresAt', to_char(a.premium_expires_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
-    FROM players p JOIN accounts a ON a.id = p.account_id WHERE p.id = $1";
-
 impl Request {
     pub(super) fn view(&self, tx: &mut Tx<'_>) -> Work<Done> {
         if self.path == "/api/v1/premium/status" {
-            let rows = tx.ask(PREMIUM, &[&self.player()?])?;
-            let Some(row) = rows.get(0) else { return Ok(self.error(refusal(404, "NOT_FOUND", "Player not found"))) };
-            return Ok(json(200, &object! { "premium": value(row, 0)? }));
+            return onlinechampion::status(tx, self.player()?, &self.id);
         }
         let characters = self.path == "/api/v1/auth/characters";
         let rows = tx.ask(if characters { CHARACTERS } else { ARCHIVES }, &[&self.account])?;
