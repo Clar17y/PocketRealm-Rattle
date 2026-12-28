@@ -51,6 +51,9 @@ All three used PostgreSQL image `@@IMAGE@@`.
 The [speed tests](../reference/measurements/README.md) used
 @@MEASURED@@ `standstill`.
 
+A build with all proofs and tests from an empty folder took 2,385 seconds on the earlier commit `89128ba6`. A build in
+another folder gave the same two programs, byte for byte. The logs of these two builds are unpublished.
+
 The inputs are our [sources, build rules, checks and recordings](steps.py). A run that failed or was stopped
 after its preparation keeps its numbered log, and the record of the step has its digest.
 Each set of inputs has its own count. Restoring earlier inputs resumes their count if the logs remain.
