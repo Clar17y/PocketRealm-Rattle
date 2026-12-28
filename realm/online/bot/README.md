@@ -38,3 +38,19 @@ Use `//realm/online/bot:botstandstill` only in the comparison lab. Its clock rea
 delays use real time. Both binaries use `SSL_CERT_FILE` and accept `pure` for local tests.
 Use only invented settings in these tests. The replies include the input settings.
 Keep the original preview and emoji upload scripts for operator work.
+
+## Delivery and retries
+
+A busy manual role sync can be retried after the scheduled sweep finishes.
+A rate-limited notice stays pending. A missing reply after a message or a ticket
+registration calls for checking both services before posting a replacement.
+
+## Fault checks
+
+Use a checkout reserved for the lab. From the root run
+`python realm/online/bot/trial/faults.py REQUEST_SCRIPT REQUEST_DIRECTORY --check` to check the manifest.
+Replace the last option with proof, runtime or individual fault names to run those
+cases through the lab. With no selection it runs all cases. The log in the request directory, named
+`faults.log` names each detector and its request numbers.
+Each build changes one source temporarily. Wait for restoration before committing.
+Rebuild the unchanged program before comparing the full suites.
