@@ -4,6 +4,7 @@ rattle_library(
     name = "onlineentry",
     deps = [
         "//realm/api:api",
+        "//realm/online/shared/champion:onlinechampion",
         "//realm/online/shared/bag:onlinebag",
         "//realm/online/shared/events:onlineevents",
         "//realm/online/shared/gear:onlinegear",
