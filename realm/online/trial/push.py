@@ -299,18 +299,24 @@ def page_retry():
                        DROP FUNCTION allow_page(); DROP SEQUENCE page_reads""")
 
 
-def broadcast():
-    import rounds
+def boss_world():
     import rows
     rows.load(rows.tables())
+    # Loading the public tables leaves both private clocks at the last spawn.
+    sql("""DELETE FROM rattle.cooldowns WHERE subject IN ('events:scheduler','events:boss');
+           UPDATE zones SET zone_type='town' WHERE zone_type='wild' AND name<>'Deep Forest'""")
+
+
+def broadcast():
+    import rounds
+    boss_world()
     with outside.certified() as path, tempfile.TemporaryFile() as log:
         with outside.service(path) as (box, tls), server(standstill(PROGRAM), log=log, **SETTINGS, **tls) as app:
             actor = rounds.login(app)[0]
             # Use the certificate's loopback address and skip unused session tickets.
             origin = box.url.replace('localhost', '127.0.0.1')
             box.context.num_tickets = 0
-            sql(f"""UPDATE zones SET zone_type='town' WHERE zone_type='wild' AND name<>'Deep Forest';
-                INSERT INTO accounts(id,email,password_hash)
+            sql(f"""INSERT INTO accounts(id,email,password_hash)
                     SELECT 'many-'||i,'many-'||i||'@example.invalid','disabled' FROM generate_series(100,549) i;
                 INSERT INTO players(id,username,account_id,notify_boss_appeared)
                     SELECT 'many-'||i,'Many'||i,'many-'||i,true FROM generate_series(100,549) i;
@@ -318,6 +324,7 @@ def broadcast():
                     SELECT id||'-'||d,id,'{origin}/'||id||'-'||d,'{BROWSER}','{AUTH}'
                     FROM players CROSS JOIN generate_series(1,10) d WHERE id LIKE 'many-%'""")
             assert app.ask('GET', '/api/v1/events', actor)[0] == 200
+            assert sql("SELECT count(*) FROM boss_encounters") == [['1']], 'boss did not spawn'
             end = time.monotonic() + 80
             while len(box.received) < 4500 and 'Push bossAppeared 0' not in logs(log):
                 assert time.monotonic() < end, ('incomplete broadcast', len(box.received), box.attempts)
@@ -329,10 +336,8 @@ def broadcast():
 def pages():
     # The first 50 players have a broken device read. The next page still has a receiver.
     import rounds
-    import rows
-    rows.load(rows.tables())
-    sql("""UPDATE zones SET zone_type='town' WHERE zone_type='wild' AND name<>'Deep Forest';
-           INSERT INTO accounts(id,email,password_hash)
+    boss_world()
+    sql("""INSERT INTO accounts(id,email,password_hash)
              SELECT 'page-'||i,'page-'||i||'@example.invalid','disabled' FROM generate_series(101,152) i;
            INSERT INTO players(id,username,account_id,notify_boss_appeared)
              SELECT 'page-'||i,'Page'||i,'page-'||i,i<>152 FROM generate_series(101,152) i""")
