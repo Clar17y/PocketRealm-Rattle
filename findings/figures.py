@@ -446,7 +446,9 @@ def server(game: list[dict], own: list[dict]) -> dict:
     named = json.loads((records / "differences.json").read_text(encoding="utf-8"))
     website = json.loads((records / "results" / "website-sample.json").read_text(encoding="utf-8"))["chapters"].values()
     cases = [p.stem for p in (ROOT / "online" / "reference" / "cases").glob("*.mjs")]
-    small, *_, large = json.loads((records / "results" / "scale-sample.json").read_text(encoding="utf-8"))
+    scale = json.loads((records / "results" / "trials.json").read_text(encoding="utf-8"))["result"]["scale"]
+    small, *_, large = (row for row in scale if row["mode"] == "pages")
+    weekly = next(row for row in scale if row["mode"] == "weekly")
     return {
         "server_crates": len(own),
         "server_clauses": total(own, "clauses"),
@@ -466,9 +468,11 @@ def server(game: list[dict], own: list[dict]) -> dict:
         "website_steps": sum(chapter["steps"] for chapter in website),
         "website_checks": sum(chapter["checks"] for chapter in website),
         "ranking_characters_small": small["characters"],
-        "ranking_ms_small": small["summary_ms"],
+        "ranking_ms_small": small["summary_ms"][0],
         "ranking_characters_large": large["characters"],
-        "ranking_ms_large": large["summary_ms"],
+        "ranking_ms_large": large["summary_ms"][0],
+        "ranking_week_s": max(weekly["weekly_seconds"]),
+        "ranking_week_characters": weekly["characters"],
         "foreign_files": len(foreign),
         "foreign_lines": sum(lines(p) for p in foreign),
     }
