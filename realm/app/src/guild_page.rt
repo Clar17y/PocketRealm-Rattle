@@ -1245,10 +1245,18 @@ mod tests {
     }
 
     #[test]
-    fn tax_is_lost_at_and_above_the_limit() {
+    fn comfort_tax_is_lost_at_and_above_the_limit() {
         let mut camp = Camp::new("tax-limit");
         camp.guild(5);
-        let limit = guildworks::vault(1);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        camp.supply(|hall| {
+            let guild = &mut hall.guilds[0];
+            guild.finished = 1;
+            let first = &mut guild.contracts[0];
+            first.count = first.offer.target;
+            first.done = true;
+        });
+        let limit = guildworks::vault(camp.guilds.present.hall.guilds[0].level);
         for value in [limit - 1, limit, limit + 1] {
             camp.supply(|hall| hall.guilds[0].treasury = value);
             assert_eq!(show(&camp, 2, "/guild").unwrap().contains("Any tax you pay is lost"), value >= limit);
