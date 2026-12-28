@@ -622,6 +622,13 @@ class Records(unittest.TestCase):
             for name in re.findall(r"`(\w+)`", names):
                 self.assertIn(name, self.base["suites"])
 
+    def test_speed_tests_of_no_program_or_of_several_are_refused(self):
+        for programs in ([None], ["a", "b"], ["a", None, "b"]):
+            runs = iter([{"servers": {"candidate": {"sha256": one}} if one else {"original": {}}} for one in programs])
+            with self.subTest(programs), patch.object(check, "read", lambda path: next(runs, {"servers": {}})):
+                with self.assertRaisesRegex(ValueError, "speed tests of no program or of several"):
+                    check.measured("a")
+
     def test_complete_report(self):
         groups = expected()
         replay = {name: dict(steps=item["steps"], fields=0, changed=0) for name, item in self.base["suites"].items()}

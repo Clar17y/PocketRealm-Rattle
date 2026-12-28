@@ -163,7 +163,7 @@ def measured(program):
     """Whether every published speed test ran this program."""
     runs = [read(path)["servers"] for path in (ROOT / "online/reference/measurements").glob("*/*/run.json")]
     used = {servers["candidate"]["sha256"] for servers in runs if "candidate" in servers}
-    require(used, "missing speed tests")
+    require(len(used) == 1, "speed tests of no program or of several")
     return "the same" if used == {program} else "another build of"
 
 

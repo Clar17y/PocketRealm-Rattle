@@ -23,7 +23,7 @@ less than 500 ms, in each of two runs. [All steps](#all-steps-with-people) stand
 | the whole machine | 1,500 | 3,000 or more |
 <!-- end -->
 
-In all runs the Rattle server is `standstill`, its program for the lab. We built it with its proofs from the
+In all runs of the Rattle server it is `standstill`, its program for the lab. We built it with its proofs from the
 sources of [`d5ff6c61`](https://github.com/Clar17y/PocketRealm-Rattle/commit/d5ff6c615c3f454e72ea28fcbad5265699b6005b).
 The [report](../../server/REPORT.md#what-the-checks-establish) says whether the last complete check has built the
 same file.
