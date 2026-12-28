@@ -180,8 +180,7 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
     if changed.is_empty() { return Err(Fault::Replan); }
     let mut renewals = Vec::new();
     for (signup, t) in signups.iter().zip(&result.turns) {
-        let next = save_turn(tx, signup, t, &mob_id)?;
-        if !all_dead && !boss_defeated && signup.auto_sign_up { renewals.extend(next); }
+        renewals.extend(save_turn(tx, signup, t, &mob_id, !all_dead && !boss_defeated)?);
     }
     renew(tx, &renewals)?;
     awards.round(tx, ids)?;
@@ -293,8 +292,9 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
     Ok(())
 }
 
-/// Returns the place that a survivor would take in the next round.
-fn save_turn(tx: &mut Tx<'_>, signup: &BossParticipant, t: &bossfight::Turn, mob: &str) -> Work<Option<BossParticipant>> {
+/// Returns the place that a survivor with automatic renewal takes in the next round.
+fn save_turn(tx: &mut Tx<'_>, signup: &BossParticipant, t: &bossfight::Turn, mob: &str, continuing: bool)
+    -> Work<Option<BossParticipant>> {
     let player = &signup.player_id;
     let stamina = f64::from_bits(t.after.stamina.to_bits()) as i32;
     let mana = f64::from_bits(t.after.mana.to_bits()) as i32;
@@ -310,6 +310,7 @@ fn save_turn(tx: &mut Tx<'_>, signup: &BossParticipant, t: &bossfight::Turn, mob
     tx.ask("INSERT INTO player_boss_rotations (player_id,mob_template_id,rounds_revealed) VALUES ($1::text,$2::text,$3::integer)
         ON CONFLICT (player_id,mob_template_id) DO UPDATE SET
         rounds_revealed=GREATEST(player_boss_rotations.rounds_revealed,$3::integer)", &[player, &mob, &signup.round_number])?;
+    if !continuing || !signup.auto_sign_up { return Ok(None); }
     Ok(Some(BossParticipant {
         encounter_id: signup.encounter_id.clone(), player_id: player.clone(),
         round_number: signup.round_number.checked_add(1).ok_or(Fault::BadRow)?,

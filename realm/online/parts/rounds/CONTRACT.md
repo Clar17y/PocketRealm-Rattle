@@ -45,7 +45,8 @@ entire change, including rewards, and the board delivers messages after commit.
   The server refuses a 65th fighter with 409 `ROUND_FULL` before charging turns. An empty round stays open.
   While the fight continues, survivors with automatic renewal and enough turns join the next round.
   If the database refuses a renewal, only that signup and its debit are undone. Other survivors still renew.
-  All renewals share a savepoint. After a refusal the server repeats them with one savepoint each.
+  All renewals share a savepoint. After a refusal the server repeats them with one savepoint each,
+  so the log names such a refusal twice.
   A fighter whose turn bank has an impossible value stays out of the next round.
   Each guild earns 10 XP per round for one or more fighters.
 * Game administrators see private boss fields. Encounter detail also shows them to anyone who joined

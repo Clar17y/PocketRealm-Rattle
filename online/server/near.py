@@ -62,7 +62,7 @@ def rounds(meter):
             status, result, _ = app.ask(request["method"], request["url"], who, request.get("body"), headers=request["headers"])
             assert status == 200 and result["encounter"]["roundNumber"] == 1, status
             places = sql("SELECT round_number,count(*) FROM boss_participants GROUP BY 1 ORDER BY 1")
-            assert places == [[str(n), str(count)] for n in (1, 2)[:1 + again]], places
+            assert places == [["1", str(count)]] + [["2", str(count)]] * again, places
             report(f"boss {count} renewed" if again else f"boss {count}", meter)
         request, _ = prepare(names, "expedition 5", "conquest", "clear-room-1", who)
         sql("""INSERT INTO guild_expedition_members(id,expedition_id,player_id,current_hp,max_hp,
