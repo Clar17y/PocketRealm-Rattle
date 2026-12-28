@@ -86,8 +86,10 @@ entire change, including rewards, and the board delivers messages after commit.
   Clearing a room, wiping or abandoning drops the cache. Automatic resolution runs up to 100 rounds.
   The response keeps full precision, while stored round logs use 16 significant digits. Clearing awards
   loot and tokens, then rests the party or archives completion. A wipe reopens recruitment until the
-  third attempt. All terminal runs remove bots and start the guild delay. Completion, a third wipe and
-  abandonment also set the weekly player cooldown for that tier. Failed recruitment skips it.
+  third attempt. Two or more earlier wipes always make the next wipe final. The recorded count
+  stops at the largest signed 32-bit integer. All terminal runs remove bots and start the guild delay.
+  Completion, a final wipe and abandonment also set the weekly player cooldown for that tier.
+  Failed recruitment skips it.
 
 ## Boundaries and known differences
 

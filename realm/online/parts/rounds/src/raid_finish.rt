@@ -64,8 +64,8 @@ pub fn wipe(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<()> {
     let logs = archive(tx, e, party, false)?;
     let now = tx.now;
     let wipes = u32::try_from(e.wipe_count).map_err(|_| Fault::BadRow)?;
-    if wipes > 2 { return Err(Fault::BadRow); }
-    let step = raids::wiped(e.current_room as u32, wipes, now.min(4_102_444_800_000));
+    // The rule needs only the threshold. Keep the imported count for the archive and the guild.
+    let step = raids::wiped(e.current_room as u32, wipes.min(2), now.min(4_102_444_800_000));
     let attempts = e.wipe_count.saturating_add(1);
     if step.status == raids::FAILED {
         tx.ask("UPDATE guild_expeditions SET status='failed',wipe_count=$2::integer,expedition_attempt_logs=$3::jsonb,

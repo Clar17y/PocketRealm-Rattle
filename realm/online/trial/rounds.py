@@ -490,6 +490,22 @@ def boss_carry(program):
         assert encounter["bossEffects"] == effects and encounter["roundSummaries"] == summaries
 
 
+def excess_wipes(_program):
+    runs = batch(False, 4)[:4]
+    sql("UPDATE guild_expedition_members SET current_hp=0")
+    counts = (2, 3, 999, 2**31 - 1)
+    for (run, _), count in zip(runs, counts):
+        sql(f"UPDATE guild_expeditions SET wipe_count={count} WHERE id='{run}'")
+    tick("raid")
+    tick("raid")
+    for (run, _), count in zip(runs, counts):
+        assert sql(f"""SELECT status,wipe_count,completed_at IS NOT NULL,next_round_at IS NULL,
+                       (SELECT count(*) FROM guild_logs WHERE guild_id=e.guild_id AND event_type='expedition_failed'),
+                       (SELECT count(*) FROM expedition_cooldowns c JOIN guild_expedition_members m USING(player_id)
+                        WHERE m.expedition_id=e.id) FROM guild_expeditions e WHERE id='{run}'""") == [
+                            ["failed", str(min(count + 1, 2**31 - 1)), "t", "t", "1", "8"]], count
+
+
 def final_room(program):
     path = before_step("conquest", "clear-room-5")["requests"][0]["url"]
     sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2099-01-01';")
@@ -1331,6 +1347,7 @@ TESTS = {
     "refused_fall": lambda p: boss_fall(p, True), "refused_event": refused_event,
     "refused_renewal": refused_renewal,
     "boss_columns": boss_columns, "boss_carry": boss_carry,
+    "excess_wipes": excess_wipes,
     "roster": roster,
     "takeover": takeover,
     "reset_locks": reset_locks,
