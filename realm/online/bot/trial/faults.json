@@ -219,8 +219,8 @@
   {
     "name": "welcome",
     "file": "bot/src/welcome.rt",
-    "old": "\"welcomeChannelId\"",
-    "new": "\"botHealthChannelId\"",
+    "old": "botcards::welcome(id, &bot.settings)",
+    "new": "botcards::welcome(text(member, \"guild_id\"), &bot.settings)",
     "suite": "welcome"
   },
   {
