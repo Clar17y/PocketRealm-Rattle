@@ -23,9 +23,9 @@ part that returns no action still gives a 404 or the deferred refusal.
 The website locks a button only while its request runs, and these answers come sooner. When double clicks were tried, half of
 them came within 13 ms, in the original within 46 ms. So the second click more often counts as an order of its own.
 Where rows carry the same time, or a list has no order at all, PostgreSQL decides, and the two servers ask in different ways.
-The start page's bag, buffs, sites, members of a guild, skills and worn pieces can come in another order, and so can the stash,
-guilds of the same level and the wear of two pieces in a fight. A draw from such a list can meet another entry, such as the
-family of an event or a member of a party. A real clock seldom gives two rows the same time.
+The start page's bag, buffs, sites, members of a guild, skills and worn pieces can come in another order, and so can the
+skills in a reply, the stash, guilds of the same level and the wear of two pieces in a fight. A draw from such a list can
+meet another entry, such as the family of an event or a member of a party. A real clock seldom gives two rows the same time.
 
 A visit writes the time of the last activity at most once a minute per player, for each route with a
 sign-in and for the rankings if somebody has signed in. It comes behind the request itself, and because
