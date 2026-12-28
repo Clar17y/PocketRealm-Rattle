@@ -174,6 +174,7 @@ then PUBLIC_WEB_URL, then the local website. The triage webhook needs HTTPS.
 Set the three VAPID values together. Only standstill permits push to local addresses.
 The [push service](../push/CONTRACT.md) checks the key pair before listening. The app takes private
 boss notifications out of each committed batch before passing it to the socket bridge.
+An internal scheduler request starts the usual boss jobs after commit and never reaches a socket.
 Stopping discards waiting work and gives active sends the remaining shutdown time.
 Stripe uses STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and the optional HTTPS base STRIPE_URL.
 Without either Stripe setting, the two additional routes stay absent. Without a bot key the bot

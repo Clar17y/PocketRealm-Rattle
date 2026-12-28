@@ -24,6 +24,9 @@ no active encounter. New scheduler attempts run at most once per minute. Choosin
 survive a process restart, unlike the original in-memory attempt timers.
 
 With browser push, the event list checks the scheduler deadline before requesting due boss jobs.
+A scheduler pass without a new boss requests a scan after commit. This also covers login,
+refresh and exploration, including a saved refusal to spend turns. A boss that dies in that scan
+can free a place for the next scheduler pass. The original can use it in the same pass.
 A scheduled spawn adds one browser announcement to the committed batch when push is enabled.
 Player discovery uses a separate path and never adds one.
 

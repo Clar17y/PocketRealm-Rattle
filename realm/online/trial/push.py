@@ -189,8 +189,73 @@ def bound():
     assert len({request[1] for request in box.received}) == 5
 
 
+def due(trigger):
+    # Use the same lethal rescale as the regular timer trial. No boss page drives the transition.
+    import rounds
+    from outside import authorities, service
+    rounds.before_step('bossfall', 'finish-wolf-1-resolve')
+    # Exploration also checks the time of the last system spawn.
+    sql("""UPDATE boss_encounters SET current_hp=1,max_hp=1000000,next_round_at=TIMESTAMP '2099-01-01';
+           UPDATE world_events SET started_at=started_at-interval '2 minutes' WHERE created_by='system';
+           UPDATE players SET notify_boss_appeared=false,notify_boss_killed=true;
+           DELETE FROM rattle.cooldowns WHERE subject='events:scheduler'""")
+    timer = trigger == 'timer'
+    with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as log:
+        path = Path(folder)
+        authorities(path)
+        with service(path) as (box, certificates):
+            program = PROGRAM if timer else standstill(PROGRAM)
+            settings = {} if trigger == 'disabled' else SETTINGS
+            with server(program, log=log, ONLINE_TRIAL=int(not timer), WORKERS=1, **settings, **certificates) as s:
+                actor = rounds.login(s)[0]
+                subscribe(s, box.url + '/device', actor)
+                sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01'")
+                if trigger in ('refresh', 'disabled'):
+                    status, session, _ = s.ask('POST', '/api/v1/auth/switch-player', actor, dict(playerId=actor))
+                    assert status == 200
+                    body = dict(refreshToken=session['refreshToken'])
+                    assert s.ask('POST', '/api/v1/auth/refresh', body=body)[0] == 200
+                    eventually(lambda: sql("SELECT 1 FROM rattle.cooldowns WHERE subject='events:scheduler'"))
+                elif trigger == 'explore':
+                    zone = sql("SELECT id FROM zones WHERE name='Deep Forest'")[0][0]
+                    sql(f"""UPDATE players SET current_zone_id='{zone}', current_hp=100, is_recovering=false
+                            WHERE id='{actor}'""")
+                    rounds.put(actor, 0, last="TIMESTAMP '2099-01-01'")
+                    body = dict(zoneId=zone, turns=100)
+                    status, reply, _ = s.ask('POST', '/api/v1/exploration/start', actor, body)
+                    assert status == 400 and reply['error']['code'] == 'INSUFFICIENT_TURNS'
+                    assert sql("SELECT 1 FROM rattle.cooldowns WHERE subject='events:scheduler'")
+                if trigger == 'disabled':
+                    assert sql("SELECT status FROM boss_encounters") == [['in_progress']]
+                else:
+                    eventually(lambda: sql("SELECT status FROM boss_encounters WHERE status='defeated'"))
+                if timer:
+                    # Production refuses loopback. Count that attempt without exposing the endpoint.
+                    eventually(lambda: 'Push bossKilled 0' in logs(log))
+                elif settings:
+                    eventually(lambda: box.received)
+            assert len(box.received) == int(bool(settings) and not timer)
+            assert logs(log).count('Push bossKilled 0') == int(timer)
+
+
+def periodic():
+    due('timer')
+
+
+def disabled():
+    due('disabled')
+
+
+def refresh():
+    due('refresh')
+
+
+def explore():
+    due('explore')
+
+
 if __name__ == '__main__':
-    cases = {test.__name__: test for test in (settings, local, outcomes, commits, bound, wins)}
+    cases = {test.__name__: test for test in (settings, local, outcomes, commits, bound, wins, periodic, disabled, refresh, explore)}
     for name in sys.argv[2:] or cases:
         cases[name]()
         print('passed', name, flush=True)

@@ -222,7 +222,7 @@ impl Messages {
     }
 
     pub fn drain(&mut self, live: &mut Bridge, door: &mut Door, requests: &mut VecDeque<(Ticket, onlinedoor::Request)>,
-                 board: &Board, publish: &Publish, clock: &Arc<Clock>) {
+                 board: &Arc<Board>, publish: &Publish, clock: &Arc<Clock>) {
         loop {
             for job in std::mem::take(&mut live.jobs) {
                 match job {
@@ -249,7 +249,16 @@ impl Messages {
                 }
             }
             while let Ok(batch) = self.events.try_recv() {
-                for event in batch { inputs.extend(self.sort(event)); }
+                for event in batch {
+                    if event.event == onlineevents::schedule::CHECK_BOSSES {
+                        if let Ok(seed) = event.json.parse::<u32>() {
+                            let (out, bell) = (publish.clone(), door.bell());
+                            onlinerounds::schedule_rounds(board, true, seed, move |live| send(&out, &bell, live));
+                        }
+                    } else {
+                        inputs.extend(self.sort(event));
+                    }
+                }
             }
             inputs.extend(self.ask(live, board, &door.bell()));
             if inputs.is_empty() && live.jobs.is_empty() { break; }
