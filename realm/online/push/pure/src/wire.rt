@@ -62,14 +62,25 @@ pub fn info(receiver: &[u8; 65], sender: &[u8; 65]) -> Vec<u8> {
     bytes
 }
 
-pub fn plaintext(payload: &[u8]) -> Option<Vec<u8>> {
+#[total]
+pub fn plaintext(payload: &[u8]) -> Option<Vec<u8>>
+    ensures final_mark { elim result [ Some it ↦ it ≡ payload.now ++ [ 2 ] | None ↦ 4079 < length payload.now ] }
+{
     if !fits(payload.len()) { return None; }
     let mut bytes = payload.to_vec();
     bytes.push(2);
     Some(bytes)
 }
 
-pub fn record(salt: &[u8; 16], sender: &[u8; 65], sealed: &[u8]) -> Option<Vec<u8>> {
+#[total]
+pub fn record(salt: &[u8; 16], sender: &[u8; 65], sealed: &[u8]) -> Option<Vec<u8>>
+    ensures frame {
+        elim result [
+        | Some it ↦ it ≡ ((salt.now ++ [ 0, 0, 16, 0, 65 ]) ++ sender.now) ++ sealed.now
+        | None ↦ (length sealed.now < 17) ⊎ (4096 < length sealed.now)
+        ]
+    }
+{
     if sealed.len() < 17 || sealed.len() > 4096 { return None; }
     let mut bytes = salt.to_vec();
     bytes.extend_from_slice(&[0, 0, 16, 0, 65]);
