@@ -105,7 +105,8 @@ These faults were in earlier versions of the server. A review is an independent 
 The comparison is the replay. In the browser we used the original website. The random players are programs that send
 the same random requests to both servers.
 We have no record of a fault that a proof found in a finished part.
-The last column names what covers the fault in this release. We chose it by reading and ran only the suites `found-*` on the older version.
+The last column names what covers the fault in this release. We chose it by reading and ran only the suites `found-*`
+on the older version.
 
 | Found by | Fault | Commit with the repair | Covered today by |
 | --- | --- | --- | --- |
