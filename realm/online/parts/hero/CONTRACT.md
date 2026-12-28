@@ -12,8 +12,10 @@ No route of this part sets a header of its own or looks at the state before its 
   encounter pointer or create the first skill point allocation.
 - The profile retains raw account flags and dates. Settings patch only supplied fields.
   A home town must be the current zone and a town.
-- The first starter weapon creates one item with the template's durability. Refuse a second starter
-  of any kind. Completing the tutorial increments the statistic and inserts the achievement once.
+- Claiming a starter weapon creates one item with the template's durability. Owning any starter weapon
+  blocks another claim, even if the weapon is in the stash. As in the original, a player can delete
+  the weapon and claim another as often as they like.
+- Completing the tutorial increments the statistic and inserts the achievement once.
   On first unlock, queue the personal event. Announce it in the current zone only when the
   shared achievement cooldown allows another message.
 - Skills display the stored level and XP. An expired window displays zero without writing the row.
