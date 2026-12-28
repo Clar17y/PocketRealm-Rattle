@@ -96,6 +96,15 @@ export function spent(before, after) {
     [name, { cpuMs: (cpuUs - before[name].cpuUs) / 1000, memoryMiB: +(memoryBytes / 2 ** 20).toFixed(1) }]))
 }
 
+// The share of the time from this call to that of the result in which the calling thread was busy.
+export function busy() {
+  const begin = performance.now(), before = process.threadCpuUsage()
+  return () => {
+    const { user, system } = process.threadCpuUsage(before)
+    return +((user + system) / 1000 / (performance.now() - begin)).toFixed(3)
+  }
+}
+
 export const percentile = (sorted, share) => sorted[Math.ceil(share * sorted.length) - 1]
 
 export const byRoute = samples => Object.fromEntries(Object.entries(Object.groupBy(samples, s => s.route))

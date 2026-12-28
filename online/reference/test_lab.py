@@ -490,7 +490,7 @@ class PeopleTests(unittest.TestCase):
         waits = [row | {"us": row["us"] and row["us"] + round(row["delay"] * 1000)} for row in rows]
         part = {"cpuMs": 5000, "memoryMiB": 30}
         trial = {
-            "turn": 1 + ((name == "candidate") == str(run).endswith("1")), "threads": 1, **timings.calculate(waits),
+            "turn": 1 + ((name == "candidate") == str(run).endswith("1")), "threads": 1, "busiestThread": 0.1, **timings.calculate(waits),
             "late": unsent + late,
             "requestsPerSec": 20, "successesPerSec": arrived / 50, "clientDelayP99Ms": delay, "useMs": 50_000,
             "sockets": {"connected": n, "disconnected": 3, "events": {}},
@@ -575,13 +575,11 @@ class PeopleTests(unittest.TestCase):
             timings.bears(folders, "candidate")
 
     def test_a_client_near_its_limit(self):
-        def busy(share):
-            part = {"cpuMs": 5000, "memoryMiB": 30}
-            return {"threads": 2, "use": {"server": part, "redis": None, "postgresql": part, "client": part | {"cpuMs": share * 100_000}}}
-
         note = "* 20 people in run 1: the client itself was late or busy, so it may have been the limit\n"
         # The answers come 98 ms after the request, so with a delay of 98 ms half of the p95 is the client's own.
-        for fields, limit in [({"change": busy(0.79)}, False), ({"change": busy(0.8)}, True), ({"delay": 97}, False), ({"delay": 98}, True)]:
+        # One of its threads can be the limit while the others still have time.
+        for fields, limit in [({"change": {"threads": 2, "busiestThread": 0.79}}, False), ({"change": {"threads": 2, "busiestThread": 0.8}}, True),
+                              ({"delay": 97}, False), ({"delay": 98}, True)]:
             with self.subTest(fields=fields):
                 self.step("candidate", 20, **fields)
                 self.assertEqual(note in self.page(), limit)

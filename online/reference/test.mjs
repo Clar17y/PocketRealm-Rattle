@@ -273,6 +273,7 @@ async function threads(store, redis) {
   // A slow answer near the end leaves clicks that nobody sends any more.
   assert.equal(trial.successes + (trial.statuses.unsent ?? 0), trial.requests)
   assert.ok(trial.successes > 15, 'only ' + trial.successes + ' answers')
+  assert.ok(trial.busiestThread > 0 && trial.busiestThread < 1.1, 'a thread worked for ' + trial.busiestThread + ' of the time')
 }
 
 export async function selfTest(store, redis) {

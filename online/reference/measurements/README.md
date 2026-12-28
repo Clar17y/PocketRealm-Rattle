@@ -113,8 +113,8 @@ If you change a setting with `--server-env` or `--original-env`, the result name
 above the table lists all settings that differ from the defaults.
 
 The client sends with one thread for each 500 people. It is the limit itself if its delay comes
-near the answer times or its CPU share near 100% for each thread. A line below the table names each step in
-which the delay reached half of the p95 or the share 80%.
+near the answer times or if one of its threads has hardly any time left. A line below the table names each step in
+which the delay reached half of the p95 or the busiest thread worked for 80% of the time.
 
 ## How much work a server gets done
 
@@ -238,7 +238,7 @@ server that didn't connect to it. The comparison without pauses shows:
 | CPU ms/request | CPU time of the server, and of Redis if the server uses it |
 | PostgreSQL ms/request | CPU time of PostgreSQL. A server without Redis may leave more work to it, so compare the sum of both columns too. |
 | Memory MiB | Memory of the server, and of Redis if the server uses it, in the trial with the most |
-| Client CPU | CPU time of the client as a share of the measured time. The client sends all requests from one thread. Close to 100% it is the limit itself, and a faster server can't show it. A line below the table names each player count in which a trial reached 80%. |
+| Client CPU | CPU time of the client as a share of the measured time. The client sends all requests from one thread. Close to 100% it is the limit itself, and a faster server can't show it. A line below the table names each player count in which this thread worked for 80% of a trial. |
 
 ### What still differs
 

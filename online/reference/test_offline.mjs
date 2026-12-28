@@ -349,6 +349,7 @@ test('a benchmark loads its data once and then measures the servers in turns', a
     const { server, trials, combined, broken } = report(name + '/1')
     assert.deepEqual([server.name, broken], [name, undefined])
     assert.deepEqual(trials.map(t => t.turn), turns)
+    assert.ok(trials.every(t => t.busiestThread >= 0))
     assert.deepEqual([combined.requests, combined.successes], [36, 36])
     // Redis counts for the server that connects to it, and only what the timed part used.
     const part = { cpuMs: 1.5, memoryMiB: 3 }
@@ -483,6 +484,9 @@ test('people click on while others wait, repeat what failed and share the thread
     parts.push(data.people.map(person => person.id))
     return { visit(begin) { started.resolve(begin); return result }, close() {} }
   }
+  // One thread works for 60% of the measured time, and the other for 80%.
+  const worked = [900_000, 1_200_000]
+  t.mock.method(process, 'threadCpuUsage', before => before ?? { user: worked.shift(), system: 0 })
   let uses = 0, before
   const lab = { async use() {
     if (!uses++) {
@@ -494,6 +498,7 @@ test('people click on while others wait, repeat what failed and share the thread
   const { summary, samples } = await crowd('http://127.0.0.1:' + server.address().port, actors, settings, lab, open, 2)
   assert.deepEqual(parts, [['0', '1'], ['2']])
   assert.equal(summary.threads, 2)
+  assert.ok(Math.abs(summary.busiestThread - 0.8) < 0.1, 'the busiest thread: ' + summary.busiestThread)
   assert.deepEqual(summary.use, { server: { cpuMs: 1, memoryMiB: 1 } })
   assert.ok(before > actors.length, 'the counters were read before the first click')
   assert.ok(summary.useMs > 1400, 'the counters were read ' + summary.useMs + ' ms apart')
