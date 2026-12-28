@@ -18,7 +18,7 @@ enum Action {
     AdminTreasury(i32),
     MyGuild,
     Create { name: String, tag: String, description: Option<String> },
-    Search { query: Option<String>, page: i64 },
+    Search { query: Option<String>, page: f64 },
     GetGuild(String),
     UpdateSettings { id: String, patch: SettingsPatch },
     Disband(String),
@@ -31,7 +31,7 @@ enum Action {
     Promote { id: String, target_id: String },
     Demote { id: String, target_id: String },
     Transfer { id: String, target_id: String },
-    Log { id: String, page: Result<i64, Refusal> },
+    Log { id: String, page: Result<f64, Refusal> },
     GetUpgrades(String),
     ActivateUpgrade { id: String, upgrade_key: String, tier: i32 },
     GetContracts(String),
@@ -59,13 +59,6 @@ fn whole_i32(value: f64) -> Result<i32, Refusal> {
     Ok(value as i32)
 }
 
-fn whole_i64(value: f64) -> Result<i64, Refusal> {
-    if !value.is_finite() || value.fract() != 0.0 || value < 0.0 || value > 9_007_199_254_740_991.0 {
-        return Err(api::refusal(400, "VALIDATION_ERROR", "Invalid numeric value"));
-    }
-    Ok(value as i64)
-}
-
 pub fn handles(route: &Route) -> bool {
     matches!(route.path, "/api/v1/admin/guild/treasury" | "/api/v1/guild") || route.path.starts_with("/api/v1/guild/")
 }
@@ -89,7 +82,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/guild", Input::FoundGuild { name, tag, description }) =>
             Action::Create { name: name.clone(), tag: tag.clone(), description: description.clone().flatten() },
         (Method::Get, "/api/v1/guild/search", Input::GuildSearch { search, page }) =>
-            Action::Search { query: search.clone(), page: whole_i64(*page)? },
+            Action::Search { query: search.clone(), page: *page },
         (Method::Get, "/api/v1/guild/:id", Input::Id { id: gid }) => Action::GetGuild(gid.clone()),
         (Method::Patch, "/api/v1/guild/:id", Input::ChangeGuild {
             id: gid, recruitment_mode, min_level_requirement, tax_rate, description,
@@ -120,7 +113,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         (Method::Post, "/api/v1/guild/:id/transfer", Input::GuildTarget { id: gid, target_id }) =>
             Action::Transfer { id: gid.clone(), target_id: target_id.clone() },
         (Method::Get, "/api/v1/guild/:id/log", Input::GuildLog { id: gid, page }) =>
-            Action::Log { id: gid.clone(), page: whole_i64(*page) },
+            Action::Log { id: gid.clone(), page: Ok(*page) },
         (Method::Get, "/api/v1/guild/:id/upgrades", Input::Id { id: gid }) => Action::GetUpgrades(gid.clone()),
         (Method::Post, "/api/v1/guild/:id/upgrades/activate", Input::Upgrade { id: gid, upgrade_key, tier }) =>
             Action::ActivateUpgrade { id: gid.clone(), upgrade_key: upgrade_key.clone(), tier: whole_i32(*tier)? },

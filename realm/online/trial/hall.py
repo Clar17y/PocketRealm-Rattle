@@ -103,6 +103,12 @@ def check_guild_views(s, member, officer, outsider):
     for query in ("_", "%25"):
         status, body, _ = s.ask("GET", "/api/v1/guild/search?query=" + query, member)
         assert status == 200 and body["total"] == 0, body
+    for path, rows in (("/api/v1/guild/search", "guilds"), (base + "/log", "entries")):
+        first = s.ask("GET", path, member)[1]
+        assert first["page"] == 1 and first[rows], first
+        for page in (2**32, 10**16):
+            status, body, _ = s.ask("GET", f"{path}?page={page}", member)
+            assert (status, body) == (200, {rows: [], "total": first["total"], "page": page}), (path, status, body)
     project = base + "/projects/33333333-3333-4333-8333-333333333331/contribute/materials"
     status, body, _ = s.ask("POST", project, outsider, {"templateId": GUILD, "quantity": 3_000_000_000})
     assert status == 403 and body["error"]["code"] == "NOT_IN_GUILD", body

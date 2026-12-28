@@ -146,9 +146,12 @@ pub fn create_guild(
     Ok(json(201, &guild_json(&created, 1, None)?))
 }
 
-pub fn search_guilds(tx: &mut Tx<'_>, query: Option<&str>, page: i64) -> Work<Done> {
+// The answer shows the page that was asked for. Behind the end it is empty, however large the number is.
+fn offset(page: f64) -> i64 { ((page - 1.0) * PAGE_SIZE as f64) as i64 }
+
+pub fn search_guilds(tx: &mut Tx<'_>, query: Option<&str>, page: f64) -> Work<Done> {
     let filter = query.filter(|s| !s.is_empty());
-    let offset = page.saturating_sub(1).saturating_mul(PAGE_SIZE);
+    let offset = offset(page);
     let (rows, total_rows) = if let Some(q) = filter {
         let pattern = newspure::escape_like(q);
         let rows = tx.ask(
@@ -208,7 +211,7 @@ pub fn search_guilds(tx: &mut Tx<'_>, query: Option<&str>, page: i64) -> Work<Do
     Ok(json(200, &object! {
         "guilds": Json::List(list),
         "total": total as f64,
-        "page": page as f64,
+        "page": page,
     }))
 }
 
@@ -291,7 +294,7 @@ pub fn disband_guild(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str
 }
 
 pub fn get_guild_log(
-    tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str, page: &Result<i64, api::Refusal>,
+    tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str, page: &Result<f64, api::Refusal>,
 ) -> Work<Done> {
     if onlinetax::guild_id(tx, player)?.as_deref() != Some(guild_id) {
         return Ok(err(req_id, 403, "NOT_IN_GUILD", "Not a member of this guild"));
@@ -300,7 +303,7 @@ pub fn get_guild_log(
         Err(r) => return Ok(refused(r, req_id)),
         Ok(page) => *page,
     };
-    let offset = page.saturating_sub(1).saturating_mul(PAGE_SIZE);
+    let offset = offset(page);
     let sql = format!(
         "{} WHERE guild_id = $1::text ORDER BY guild_logs.created_at DESC, ctid DESC LIMIT $2::bigint OFFSET $3::bigint",
         guild_logs::TABLE.select()
@@ -328,7 +331,7 @@ pub fn get_guild_log(
     Ok(json(200, &object! {
         "entries": Json::List(entries),
         "total": total as f64,
-        "page": page as f64,
+        "page": page,
     }))
 }
 
