@@ -46,6 +46,18 @@ def install(docker, node, game):
     _run(*docker, "exec", "-w", "/game/apps/discord-bot", node, "node", "../../node_modules/typescript/bin/tsc", timeout=180)
 
 
+def finish(docker, node, opt, code, folder):
+    """Fetch new recordings from the laboratory and judge its exit code."""
+    if opt.action == "record" and not code:
+        opt.output.mkdir(parents=True, exist_ok=True)
+        for suite in opt.suites:
+            subprocess.run([*docker, "cp", f"{node}:/game/bot/{folder}/{suite}.json.gz", opt.output], check=True)
+    # 1 means that a replay found differences.
+    if code not in ((0, 1) if opt.action == "replay" else (0,)):
+        raise CommandError(f"{opt.action} failed ({code})")
+    return code
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--game", type=Path, default=Path("game"), help="Git repo containing 49b2bb4e")
@@ -68,14 +80,7 @@ def main(argv=None):
         code = subprocess.run([*docker, "exec", "-i", node, "env", "NODE_EXTRA_CA_CERTS=/tmp/authority.pem",
                                "LD_PRELOAD=/tmp/time.so", *(["BOT_PROGRAM=/tmp/candidate"] if opt.bot else []),
                                "node", "bot/run.mjs", opt.action, *opt.suites]).returncode
-        if opt.action == "record" and not code:
-            opt.output.mkdir(parents=True, exist_ok=True)
-            for suite in opt.suites:
-                subprocess.run([*docker, "cp", f"{node}:/game/bot/recordings/{suite}.json.gz", opt.output], check=True)
-    # 1 means that a replay found differences.
-    if code not in ((0, 1) if opt.action == "replay" else (0,)):
-        raise CommandError(f"{opt.action} failed ({code})")
-    return code
+        return finish(docker, node, opt, code, "recordings")
 
 
 if __name__ == "__main__":

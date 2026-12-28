@@ -1,0 +1,5 @@
+#![dialect(Rust)]
+
+fn main() -> std::process::ExitCode {
+    onlinebot::start(|| 1_781_697_600_000, 60)
+}

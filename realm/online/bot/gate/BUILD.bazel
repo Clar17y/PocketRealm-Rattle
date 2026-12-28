@@ -1,0 +1,24 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+exports_files(["standstill.rt"])
+
+rattle_library(
+    name = "botgate",
+    const_eval = True,
+    deps = [
+        "//realm/json:json",
+        "//realm/base64:base64",
+        "//realm/sha:sha",
+        "//realm/foreign/openrattle/tls",
+        "//realm/foreign/openrattle/crypto",
+        "//realm/online/https:onlinehttps",
+        "//realm/online/bot/gate/pure:gatepure",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "botgate_test",
+    size = "small",
+    crate = ":botgate",
+)

@@ -14,25 +14,31 @@ These 8 libraries read requests, check credentials and write replies and live me
 | Library | Proved | Compared | Limits of the check |
 | --- | --- | --- | --- |
 | [JSON](../../realm/json/CONTRACT.md) | Reading, writing, termination and last matching name | 65,297 cases against Node and the stated input limits | The request code's ordering of numeric and repeated names is tested |
-| [Requests](../../realm/api/CONTRACT.md) | No panics and the predicate that skips a cross-field error after a type error | 246 routes, 5,638 recorded requests before exclusions and 1,602 generated cases | Routing, field checks, defaults and error order are tested |
+| [Requests](../../realm/api/CONTRACT.md) | No panics, refinement after type errors and a length condition for Discord codes | 278 routes, 7,191 recorded requests before exclusions and 2,265 generated cases | Routing, field checks, defaults and error order are tested |
 | [Tokens](../../realm/jwt/CONTRACT.md) | Signed bytes, claims and expiry in both directions within the size limits | Node HMAC and JavaScript, 20,000 tokens issued, 140,006 checks and 20,000 UUIDs | UUID spelling is tested. Revocation belongs to the caller |
 | [Passwords](../../realm/bcrypt/CONTRACT.md) | Hash and match against the specified algorithm | 1,506 cases for 303 passwords using system crypt | Embedded zeros use equivalent byte streams. The 1,042 starting words agree with an integer calculation whose real-number error bound is unproved |
 | [Base64](../../realm/base64/CONTRACT.md) | Exact output and acceptance of canonical text for distinct alphabets | 1,026 encodings and round trips against Node with alphabet substitution | The comparison samples valid inputs |
 | [Handshake](../../realm/sha/CONTRACT.md) | SHA-1 digest including padding | 1,286 digest and opening-key cases using Node crypto, a separate digest calculation and invalid keys | Key validation and the composed handshake reply are tested |
 | [Frames](../../realm/frames/CONTRACT.md) | Masking a byte, length width and close codes | 1,732 cases against a separate reader that sees the whole buffer | Fragmentation, errors and wire bytes are tested |
-| [Packets](../../realm/packets/CONTRACT.md) | Type marks, separator and appending a JSON body | 883 cases including 702 recorded deliveries | The recordings hold decoded events, so their text was rebuilt, read and written again. Event formatting, parsing and joining batches are tested. No session ran |
+| [Packets](../../realm/packets/CONTRACT.md) | Type marks, separator and appending a JSON body | 1,315 cases including 1,067 recorded deliveries | The recordings hold decoded events, so their text was rebuilt, read and written again. Event formatting, parsing and joining batches are tested. No session ran |
 
-The [records](results/) show no differences among the cases checked. Of the recorded requests, 1,592
-matched the exact refusal status and JSON. For 3,875 the check compared the route and input variant or
-confirmed that no route matched. It skipped 139 that needed state and 32 handled
-before field checks. No later game answer was compared. Node prepares the address and body and supplies the sender.
-The Rattle probe matches the route and parses the query and JSON. The [server](../../realm/online/app/src/entry.rt)
-reads the request and checks the token itself.
+The [records](results/) show no differences among the cases checked. Of the recorded requests, 2,103
+matched the exact refusal status and JSON. For 4,882 the check compared the route and input variant or
+confirmed that no route matched. For 163 the answer depended on state. In 4 of these
+the probe checked that a field error waited for the game to check the player's locks. Another 43
+were handled before field checks. No later game answer was compared.
+
+The [route table](../../realm/api/src/routes.rt) shares 134 field checks. The request library has
+19 unit tests and 2 result clauses. One clause specifies when a type error suppresses a refinement.
+The other requires eight bytes when the Discord code length check succeeds.
+Node supplies the fixture's account role or bot identity. The probe matches the route before decoding
+address fields and parses queries and ordinary JSON. The Stripe webhook bypasses JSON field parsing.
+The [server](../../realm/online/app/src/entry.rt) checks credentials, raw signatures and timers separately.
 
 The [schema reader](../../realm/checks/api_schemas.mjs) reads the pinned TypeScript as text.
 The [generated cases](../../realm/checks/api_boundaries.mjs) check converted values, refusal status and code,
-or the absence of a matching route. They cover 190 bounds, 294 field omissions,
-29 field defaults and 2 object defaults.
+or the absence of a matching route. They cover 313 bounds, 383 field omissions,
+30 field defaults and 2 object defaults.
 The expected handlers and some rules are [listed by hand](../../realm/checks/api_routes.txt).
 
 ## Details that affect clients

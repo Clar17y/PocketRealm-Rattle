@@ -1,0 +1,217 @@
+use super::common::*;
+
+pub fn run(bot: &Bot, i: &Interaction) -> Done {
+    if i.guild.is_empty() {
+        return reply(bot, i, status(bot, "warning", "Server only", "Staff commands only work in the PocketRealm Discord server."));
+    }
+    if staff_roles(bot).is_empty() {
+        return reply(bot, i, status(bot, "warning", "Staff not configured",
+            "Staff commands are not configured. Ask an administrator to set support staff roles."));
+    }
+    if !is_staff(bot, i) {
+        return reply(bot, i, status(bot, "warning", "Staff only", "Only support staff can use staff commands."));
+    }
+    defer(bot, i, true)?;
+    let sub = list(&i.options).first().unwrap_or(&Json::Null);
+    let options = get(sub, "options");
+    let data = match field(sub, "name") {
+        "sync-roles" => sync(bot, &i.guild),
+        "xp-adjust" => adjust(bot, i, options),
+        "cleanup-triage" => cleanup(bot, options),
+        name => status(bot, "warning", "Command unavailable", &format!("The /staff {name} command is not available yet.")),
+    };
+    edit(bot, i, data)
+}
+
+fn sync(bot: &Bot, guild: &str) -> Json {
+    if !bot.discord.has_guild(guild) {
+        return status(bot, "error", "Guild unavailable", "Could not sync roles because the guild is unavailable.");
+    }
+    let Some(crate::roles::Summary { total, synced, missing, failed }) = crate::roles::sync(bot, guild) else {
+        return status(bot, "error", "Role sync failed", "Could not sync roles right now. Try again or check bot logs.");
+    };
+    status(bot, "success", "Role sync complete",
+        &format!("Role sync complete: {synced} synced, {missing} missing, {failed} failed out of {total} linked players."))
+}
+
+fn sync_level(bot: &Bot, guild: &str, adjustment: &Json) {
+    let level = number(get(adjustment, "newLevel"));
+    let Some(role) = botrules::highest_role(get(&bot.settings, "levelRoleMap"), level as f64) else { return; };
+    let user = field(adjustment, "targetDiscordUserId");
+    if user.is_empty() || !bot.discord.has_guild(guild) || bot.discord.member(guild, user).is_err() { return; }
+    if bot.discord.add_role(guild, user, role, "").is_err() { return; }
+    let profile = field(adjustment, "profileId");
+    if !profile.is_empty() {
+        crate::xp::record_role(bot, profile, guild, user, role, level, (bot.now)());
+    }
+}
+
+fn reason(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() { return "staff adjustment".to_string(); }
+    String::from_utf16_lossy(&trimmed.encode_utf16().take(500).collect::<Vec<_>>())
+}
+
+fn adjust(bot: &Bot, i: &Interaction, options: &Json) -> Json {
+    let target = text(option(options, "user"));
+    let amount = option(options, "amount");
+    let body = object!{"discordGuildId": i.guild.clone(), "actorDiscordUserId": i.user.clone(),
+        "targetDiscordUserId": target, "amount": amount.clone(), "reason": reason(text(option(options, "reason")))};
+    let result = bot.game.post(&format!("{API}/xp/adjustments"), body);
+    if let Ok(reply) = result {
+        if let Some(adjustment @ Json::Object(_)) = reply.get("adjustment") {
+            sync_level(bot, &i.guild, adjustment);
+            let amount = if let Json::Number(n) = amount { *n } else { 0.0 };
+            let total = number(get(adjustment, "newXp"));
+            let level = number(get(adjustment, "newLevel"));
+            return status(bot, "success", "XP adjusted",
+                &format!("Adjusted <@{target}> by {amount} XP. New total: {total} XP (level {level})."));
+        }
+    }
+    status(bot, "error", "XP adjustment failed", "Could not adjust Discord XP right now. Try again or check bot logs.")
+}
+
+// Extract only an ID at an expected location. A random mention in a message must never cause deletion.
+fn id_at(value: &str, boundary: bool) -> Option<String> {
+    let rest = value.strip_prefix("SUP-")?;
+    let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '-').unwrap_or(rest.len());
+    let (part, tail) = rest.split_at(end);
+    if part.is_empty() || (boundary && tail.starts_with('_')) { return None; }
+    let part = if boundary { part.trim_end_matches('-') } else { part };
+    if part.is_empty() { None } else { Some(format!("SUP-{part}")) }
+}
+
+fn embedded(text: &str) -> Option<String> {
+    for (offset, _) in text.match_indices("SUP-") {
+        let (before, tail) = text.split_at(offset);
+        if before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') { continue; }
+        if let Some(id) = id_at(tail, true) { return Some(id); }
+    }
+    None
+}
+
+fn card_id(content: &str) -> Option<String> {
+    let upper = content.to_ascii_uppercase();
+    if let Some((_, hint)) = upper.split_once("SUPPORT TICKET") {
+        if let Some(id) = embedded(hint) { return Some(id); }
+    }
+    let mut header = upper.trim_start();
+    while let Some(next) = header.strip_prefix("<:").or_else(|| header.strip_prefix("<A:")) {
+        let (emoji, tail) = next.split_once('>')?;
+        let (name, digits) = emoji.split_once(':')?;
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        header = tail.trim_start();
+    }
+    id_at(header.trim_start_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_'), true)
+}
+
+fn component_id(node: &Json) -> Option<String> {
+    card_id(field(node, "content")).or_else(|| list(get(node, "components")).iter().find_map(component_id))
+}
+
+fn ticket(message: &Json) -> Option<String> {
+    let content = field(message, "content").trim_start().to_ascii_uppercase();
+    if let Some(rest) = content.strip_prefix("NEW SUPPORT TICKET") {
+        if rest.starts_with(char::is_whitespace) {
+            let start = rest.trim_start();
+            if let Some(id) = id_at(start.strip_prefix('`').unwrap_or(start), false) { return Some(id); }
+        }
+    }
+    if let Some(id) = list(get(message, "components")).iter().find_map(component_id) { return Some(id); }
+    let title = list(get(message, "embeds")).iter().map(|e| field(e, "title")).find(|s| !s.is_empty())?;
+    embedded(&title.to_ascii_uppercase())
+}
+
+fn duplicates<'a>(messages: &'a [Json], author: &str, target: &str) -> Vec<Vec<&'a Json>> {
+    // Preserve first-seen group order, then newest first within each ticket.
+    let mut groups: Vec<(String, Vec<&Json>)> = Vec::new();
+    for message in messages {
+        let owner = get(message, "author");
+        let mine = if author.is_empty() { yes(get(owner, "bot")) } else { field(owner, "id") == author };
+        if !mine { continue; }
+        let Some(id) = ticket(message) else { continue; };
+        if !target.is_empty() && target != id { continue; }
+        if let Some((_, group)) = groups.iter_mut().find(|(key, _)| *key == id) {
+            group.push(message);
+        } else {
+            groups.push((id, vec![message]));
+        }
+    }
+    let mut out = Vec::new();
+    for (_, mut group) in groups {
+        if group.len() < 2 { continue; }
+        group.sort_by(|a, b| {
+            let first = field(a, "id");
+            let second = field(b, "id");
+            second.len().cmp(&first.len()).then_with(|| second.cmp(first))
+        });
+        out.push(group.into_iter().skip(1).collect());
+    }
+    out
+}
+
+fn plural(count: usize, word: &str) -> String {
+    if count == 1 { word.to_string() } else { format!("{word}s") }
+}
+
+fn cleanup(bot: &Bot, options: &Json) -> Json {
+    let channel = field(&bot.settings, "supportTriageChannelId");
+    if !bot.discord.channel(channel).is_ok_and(|ch| sendable(&ch)) {
+        return status(bot, "error", "Triage unavailable", "Could not clean up support triage because the channel is unavailable.");
+    }
+    let target = text(option(options, "public_id")).trim().to_uppercase();
+    let limit = match option(options, "scan_limit") {
+        Json::Number(n) if n.is_finite() => (*n as u32).clamp(1, 100),
+        _ => 100,
+    };
+    let confirm = yes(option(options, "confirm"));
+    let Ok(Json::List(messages)) = bot.discord.messages(channel, limit) else {
+        return status(bot, "error", "Cleanup failed", "Could not clean up support triage right now. Try again or check bot logs.");
+    };
+    let groups = duplicates(&messages, &bot.discord.user_id(), &target);
+    let count = groups.iter().fold(0usize, |sum, group| sum.saturating_add(group.len()));
+    let scope = if target.is_empty() { String::new() } else { format!(" for `{target}`") };
+    let tickets = format!("{} {}", groups.len(), plural(groups.len(), "ticket"));
+    let detail = if count == 0 {
+        format!("Triage cleanup found no duplicate support triage cards{scope} in the last {} scanned messages.", messages.len())
+    } else if !confirm {
+        let cards = plural(count, "card");
+        format!("Triage cleanup preview{scope}: {count} duplicate {cards} would be deleted across {tickets}. Re-run with `confirm:true` to delete.")
+    } else {
+        let (mut deleted, mut skipped, mut failed) = (0usize, 0usize, 0usize);
+        for message in groups.into_iter().flatten() {
+            let id = field(message, "id");
+            if id.is_empty() || get(message, "deletable") == &Json::Flag(false) {
+                skipped = skipped.saturating_add(1);
+            } else if bot.discord.delete(channel, id).is_ok() {
+                deleted = deleted.saturating_add(1);
+            } else {
+                failed = failed.saturating_add(1);
+            }
+        }
+        let cards = plural(deleted, "card");
+        format!("Triage cleanup complete{scope}: deleted {deleted} duplicate {cards} across {tickets}. {skipped} skipped, {failed} failed.")
+    };
+    status(bot, if confirm { "success" } else { "info" }, "Triage cleanup", &detail)
+}
+
+#[test]
+fn cleanup_protects_newest_and_other_authors() {
+    let row = |id: &str, who: &str| object!{"id": id, "author": object!{"id": who}, "content": "New support ticket `sup-a`"};
+    let rows = [row("9", "bot"), row("12", "other"), row("11", "bot")];
+    let groups = duplicates(&rows, "bot", "");
+    assert_eq!(groups.len(), 1);
+    let ids: Vec<_> = groups.iter().flatten().map(|v| field(v, "id")).collect();
+    assert_eq!(ids, vec!["9"]);
+    assert!(duplicates(&rows, "bot", "SUP-B").is_empty());
+    assert!(card_id("Something about SUP-A").is_none());
+    assert_eq!(card_id("<:support:123> **SUP-A - Title**").as_deref(), Some("SUP-A"));
+}
+
+#[test]
+fn adjustment_reason_uses_utf16_limit() {
+    assert_eq!(reason("  "), "staff adjustment");
+    let value = "abc".repeat(170);
+    assert_eq!(reason(&value).len(), 500);
+}

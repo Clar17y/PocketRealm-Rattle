@@ -940,7 +940,7 @@ def abandoned(program):
                     if reset:
                         conn.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
                     conn.close()
-                    for _ in range(100):
+                    for _ in range(250):  # The action waits up to 3 seconds for the row.
                         if number in os.pread(log.fileno(), 65536, 0).decode():
                             break
                         time.sleep(0.01)

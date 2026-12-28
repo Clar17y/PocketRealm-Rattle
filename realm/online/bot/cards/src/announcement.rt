@@ -1,0 +1,62 @@
+use super::*;
+
+fn after<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
+    let rest = line.strip_prefix(prefix)?;
+    if rest.starts_with(char::is_whitespace) && !rest.trim().is_empty() { Some(rest.trim()) } else { None }
+}
+
+fn neutralize(s: &str) -> String {
+    let mut pieces = s.split('@');
+    let mut out = pieces.next().unwrap_or("").to_string();
+    for piece in pieces {
+        out.push('@');
+        let suffix = piece.strip_prefix("everyone").or_else(|| piece.strip_prefix("here"));
+        if let Some(tail) = suffix {
+            if !tail.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') { out.push('\u{200b}'); }
+        }
+        out.push_str(piece);
+    }
+    out
+}
+
+#[total]
+fn fits(length: usize) -> bool
+    ensures limit { result ≡ true → length ≤ specs.limit }
+    ensures excess { result ≡ false → specs.limit < length }
+{
+    length <= 3900
+}
+
+pub fn announcement(message: &str, everyone: bool, map: &Json) -> Result<Json, &'static str> {
+    let normalized = message.replace("\r\n", "\n").replace('\r', "\n");
+    let mut title = "Announcement";
+    let mut body: Vec<String> = Vec::new();
+    let mut fenced = false;
+    for (i, raw) in normalized.trim().split('\n').enumerate() {
+        let line = raw.trim();
+        if i == 0 {
+            if let Some(heading) = after(line, "#") { title = heading; continue; }
+        }
+        let fence = line.starts_with("```");
+        if fenced || fence {
+            body.push(raw.trim_end().to_string());
+            if fence { fenced = !fenced; }
+        } else if line.is_empty() {
+            if body.last().is_some_and(|last| !last.is_empty()) { body.push(String::new()); }
+        } else if raw != raw.trim_start() { body.push(raw.trim_end().to_string()); }
+        else if let Some(heading) = after(line, "##").or_else(|| after(line, "###")) { body.push(format!("**{heading}**")); }
+        else if let Some(bullet) = after(line, "-").or_else(|| after(line, "*")).or_else(|| after(line, "•")) {
+            body.push(format!("• {bullet}"));
+        } else { body.push(line.to_string()); }
+    }
+    if body.is_empty() && title == "Announcement" { return Err("Announcement message cannot be empty."); }
+    let mut content = headline("announcement", title, map);
+    if !body.is_empty() { content.push_str("\n\n"); content.push_str(&body.join("\n")); }
+    let mut mentions = Json::Null;
+    if everyone {
+        content = format!("@everyone\n\n{}", neutralize(&content));
+        mentions = object!{ "parse": vec!["everyone"] };
+    }
+    if !fits(units(&content)) { return Err("Announcement message is too long. Shorten it and try again."); }
+    Ok(card(vec![display(&content)], &Json::from(0x57f287u32), &mentions, false))
+}

@@ -1,0 +1,82 @@
+use super::{absent, Refusal};
+use std::collections::BTreeMap;
+use std::sync::{Condvar, Mutex};
+use std::time::Instant;
+
+// Keep the major resource and the operation, never an interaction token.
+// Message IDs on the same channel share the same route.
+pub(super) fn lane(path: &str) -> String {
+    let mut parts = path.trim_start_matches('/').split('/');
+    let family = parts.next().unwrap_or("");
+    let major = parts.next().unwrap_or("");
+    match family {
+        "interactions" => format!("callback/{major}"),
+        "channels" => format!("channels/{major}/{}", parts.next().unwrap_or("").split('?').next().unwrap_or("")),
+        _ => format!("{family}/{major}"),
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Routes {
+    // None means a caller owns this route. A time means Discord asked us to wait.
+    entries: Mutex<BTreeMap<String, Option<Instant>>>,
+    changed: Condvar,
+}
+
+pub(super) struct Turn<'a> {
+    routes: &'a Routes,
+    key: String,
+    pub until: Option<Instant>,
+}
+
+pub(super) fn limited() -> Refusal { Refusal { status: Some(429), code: None } }
+
+impl Routes {
+    pub fn take(&self, key: String, end: Instant) -> Result<Turn<'_>, Refusal> {
+        let mut entries = self.entries.lock().map_err(|_| absent())?;
+        loop {
+            let now = Instant::now();
+            if now >= end { return Err(limited()); }
+            let wake = match entries.get(&key) {
+                Some(None) => end,
+                Some(Some(t)) if *t >= end => return Err(limited()),
+                Some(Some(t)) if *t > now => *t,
+                _ => break,
+            };
+            entries = self.changed.wait_timeout(entries, wake.saturating_duration_since(now)).map_err(|_| absent())?.0;
+        }
+        if entries.len() >= 8192 {
+            let now = Instant::now();
+            entries.retain(|_, t| !t.is_some_and(|at| at <= now));
+            if entries.len() >= 8192 { return Err(limited()); }
+        }
+        entries.insert(key.clone(), None);
+        Ok(Turn { routes: self, key, until: None })
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut entries) = self.routes.entries.lock() {
+            if let Some(time) = self.until {
+                entries.insert(self.key.clone(), Some(time));
+            } else {
+                entries.remove(&self.key);
+            }
+        }
+        self.routes.changed.notify_all();
+    }
+}
+
+#[test]
+fn long_retry_blocks_only_its_route() {
+    let routes = Routes::default();
+    let end = Instant::now().checked_add(std::time::Duration::from_secs(1)).unwrap();
+    let mut first = routes.take("one".into(), end).unwrap();
+    let other = routes.take("two".into(), end).unwrap();
+    first.until = end.checked_add(std::time::Duration::from_secs(10));
+    drop(first);
+    assert_eq!(routes.take("one".into(), end).err().unwrap().status, Some(429));
+    drop(other);
+    assert!(routes.take("two".into(), end).is_ok());
+}

@@ -26,6 +26,7 @@ undoes that step and returns `None`. Only a successful step returns messages or 
 to append. Undoing a step drops its delivery and calls its undo callback, preserving earlier callbacks.
 Lost connections, conflicts, timeouts, read-only writes, unsent statements and errors managing the savepoint
 still fail the attempt. `One` cannot run an optional step. The outer receipt covers all surviving steps.
+`Tx::refused` writes the same kind of line for a refused read that the answer hides.
 A `View` runs in a read-only snapshot without locks and without a receipt. If the database refuses a write there
 (SQLSTATE 25006), the snapshot ends and the same action starts again as `Write`, with the same draws and a new time.
 Such an action has to look before it writes, because the database refuses even an UPDATE that finds no row.

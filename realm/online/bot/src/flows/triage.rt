@@ -1,0 +1,44 @@
+use super::common::*;
+
+// A lost response can hide a saved mapping. Do not delete the card it points to.
+fn rollback(status: u16) -> bool { status != 0 }
+
+fn post(bot: &Bot, channel: &str, ticket: &Json, public_id: &str) -> bool {
+    let data = wire(botcards::triage(ticket, get(&bot.settings, "emojiMap")));
+    let message = match bot.discord.send(channel, data) {
+        Ok(message) => message,
+        Err(e) => return e.status.is_some(),
+    };
+    let id = field(&message, "id");
+    if id.is_empty() { return false; }
+    let path = format!("{API}/support/tickets/{}/triage-message", encoded(public_id));
+    let mapping = object!{"guildId": field(&bot.settings, "guildId"), "triageChannelId": channel, "triageMessageId": id};
+    // Keep the claim when the card may still be visible without a mapping.
+    match bot.game.post(&path, mapping) {
+        Ok(_) => true,
+        Err(e) => rollback(e.status) && bot.discord.delete(channel, id).is_ok(),
+    }
+}
+
+pub fn run(bot: &Bot) -> Done {
+    let channel = field(&bot.settings, "supportTriageChannelId");
+    if !sendable(&bot.discord.channel(channel)?) { return Ok(()); }
+    let batch = bot.game.get(&format!("{API}/support/tickets/unposted")).map_err(unavailable)?;
+    let mut seen = std::collections::BTreeSet::new();
+    for ticket in list(get(&batch, "tickets")) {
+        let id = field(ticket, "publicId");
+        if id.is_empty() || !seen.insert(id) { continue; }
+        let key = format!("discord:support-triage:posting:{id}");
+        let Some(receipt) = bot.claims.acquire(&key, 3600) else { continue; };
+        if post(bot, channel, ticket, id) {
+            bot.claims.give_back(&key, receipt);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn lost_registration_may_have_committed() {
+    assert!(!rollback(0));
+    assert!(rollback(400) && rollback(503));
+}

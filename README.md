@@ -1,8 +1,10 @@
 # PocketRealm in Rattle
 
-**[The online server](online/server/REPORT.md)** replaces the game backend. See how to host it, what the proofs cover and where replies, live messages and database writes differ from [the recorded original](online/README.md). Its base libraries have [a report of their own](online/base/REPORT.md).
+**[What the whole port has shown so far](findings/README.md).** One report across all releases: what is proved, what is only tested, what was found in the original, what it cost and what is still missing.
 
-**[Play the native game](realm/README.md)** · [What runs in Rattle today](realm/PROGRESS.md) · [Measurements and limitations](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
+**[The online server](online/server/REPORT.md)** (draft, the results follow with the release) replaces the game backend. See how to host it, what the proofs cover and where replies, live messages and database writes differ from [the recorded original](online/README.md). Its base libraries have [a report of their own](online/base/REPORT.md).
+
+**[Play the native game](realm/README.md)** · [What runs in Rattle today](realm/PROGRESS.md) · [The first playable release](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
 
 **[Play with a friend on one computer](realm/friends/README.md).** Turn a private invitation into [an account with a password](realm/accounts/README.md) and play your own campaign. Find another player, send a request, and see the shared friendship after restarting. [What the isolation tests found](realm/friends/results/REPORT.md). Then [send a friend a letter](realm/mail/README.md) for 25 gold. You can also [compare your ranks](realm/standings/README.md), [fight a world boss together](realm/encounters/README.md), [trade its trophies with Vex](realm/vex/README.md) and [bet at one roulette table](realm/casino/README.md). From level 10 you can [attack each other in the Arena](realm/pvp/README.md), even while your opponent is away. [Found a guild](realm/guilds/README.md) and [take it on an expedition](realm/raids/README.md). Every Monday the best of the week win crowns, and the host can [open a season](realm/seasons/README.md) in which everybody starts anew.
 

@@ -131,6 +131,8 @@ audit can be absent if the process stopped before its reporting transaction.
 ## Support, premium and reports
 
 The ticket and its event are written together. Updates lock the ticket before comparing statuses.
+After writing the creation event for a website ticket, the handler registers an optional [triage card](../../triage/CONTRACT.md).
+The handler queues it only after a confirmed commit. A failed delivery leaves the ticket intact.
 Staff lists retain report details. NDJSON replaces private and undecided bodies, redacts public text
 and uses the public ID for the reporter label. Both lists fetch one extra row to detect truncation.
 Premium grants lock the account and extend the later of now and the current expiry.

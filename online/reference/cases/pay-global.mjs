@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict'
 import { signed } from '../services.mjs'
 import { event, session, webhook } from './pay-checkout.mjs'
-import { batch } from './pay-races.mjs'
 
 export default async function ({ call, refuse, race, users }) {
   const ip = '192.0.2.75'
@@ -17,7 +16,7 @@ export default async function ({ call, refuse, race, users }) {
   // Keep the four remaining counts in order within each batch.
   for (let i = 0; i < 116; i += 4) {
     const replies = await race('calls-' + (i + 1) + '-' + (i + 4),
-      batch(...[0, 1, 2, 3].map(offset => unsigned(i + offset, offset * 200))))
+      [0, 1, 2, 3].map(offset => unsigned(i + offset, offset * 200)))
     for (const reply of replies) assert.equal(reply.error.code, 'UNAUTHORIZED')
   }
   await call('read', 'a', status, undefined, { ip, expected: '200' })

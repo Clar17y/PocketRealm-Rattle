@@ -366,6 +366,10 @@ def files(path):
     return [path, path.with_name(f"out-{match[1]}.txt")] if match else [path]
 
 
+def summaries(lines):
+    return [m for line in lines if (m := SUMMARY.fullmatch(line.strip()))]
+
+
 def records(path):
     """Require every explicitly requested suite. A bare replay lets the lab choose its suites."""
     parts = files(path)
@@ -373,7 +377,7 @@ def records(path):
     request = path.with_name(path.name.replace("full-", "ask-"))
     if len(parts) > 1 and request.exists():
         words = request.read_text(encoding="utf-8").split()
-        suites = [m[1] for line in lines if (m := SUMMARY.fullmatch(line.strip()))]
+        suites = [m[1] for m in summaries(lines)]
         if not suites or not words or words[0] != "replay" or (words[1:] and sorted(words[1:]) != sorted(suites)):
             raise ValueError(f"incomplete replay in {path}")
     return lines
@@ -386,10 +390,13 @@ def main():
     args = parser.parse_args()
     try:
         groups = decode(args.names.read_text(encoding="utf-8"))
-        errors, turned = compare((line for path in args.results for line in records(path)), groups)
+        lines = [line for path in args.results for line in records(path)]
+        errors, turned = compare(lines, groups)
     except (OSError, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 2
+    read = [int(m[2]) for m in summaries(lines)]
+    print(f"{len(read)} suites with {sum(read)} steps")
     for suite, found in turned.items():
         print(f"{suite}: {', '.join(found)} in the other order", file=sys.stderr)
     for reason, suite, step, path in errors:

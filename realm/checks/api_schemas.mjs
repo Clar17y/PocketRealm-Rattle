@@ -62,7 +62,8 @@ function choices(text) {
     assert.match(item, /^'[^']+'$/);
     return item.slice(1, -1);
   });
-  const file = text.startsWith('SUPPORT_') ? 'shared/support/supportTickets'
+  const file = text.startsWith('SUPPORT_') || text === 'DISCORD_SUPPORT_BUTTON_STATUSES' ? 'shared/support/supportTickets'
+    : text === 'DISCORD_NOTIFICATION_TYPES' ? 'shared/discord/discordNotifications'
     : text === 'RARITY_ENUM' ? 'player' : 'shared/types/player.types';
   return choices(declaration(file, text.split(' ')[0]));
 }
@@ -82,6 +83,11 @@ function fields(file, text) {
 }
 
 function field(file, expression) {
+  if (expression === 'discordSnowflakeSchema') {
+    const id = declaration('services/discordSchemas', expression).split(';')[0];
+    const pattern = declaration('shared/discord/discordIds', 'DISCORD_SNOWFLAKE_REGEX').split(';')[0];
+    return field(file, id.replace('DISCORD_SNOWFLAKE_REGEX', pattern));
+  }
   const alias = /^(\w+)(?=\.|$)/.exec(expression)?.[1];
   if (alias === 'supportTicketStatusListSchema') {
     return {type: 'statuses', optional: true, choices: choices('SUPPORT_TICKET_STATUSES')};
@@ -120,7 +126,17 @@ function field(file, expression) {
         spec.default = arg === 'null' ? null : arg.startsWith("'") ? arg.slice(1, -1) : number(arg);
         break;
       case 'or': return field(file, arg); // uuid or any nonempty string
-      case 'regex': spec.regex = arg; break;
+      case 'regex': {
+        spec.regex = arg;
+        // The three Discord patterns accept runs of digits. Use their quantifiers as ordinary length bounds.
+        const run = /^\/\^(?:\\d|\[a-f0-9\]|\[a-z0-9_\])\{(\d+)(?:,(\d+))?\}\$\/$/.exec(arg);
+        if (run) Object.assign(spec, {digits: true, min: Number(run[1]), max: Number(run[2] ?? run[1])});
+        break;
+      }
+      case 'transform':
+        assert.equal(arg, '(value) => new Date(value)');
+        assert(spec.datetime); // The API passes the validated text to the action.
+        break;
       default:
         assert(['int', 'uuid', 'optional', 'nullable', 'datetime', 'trim', 'toUpperCase', 'toLowerCase', 'url', 'email'].includes(op), op);
         spec[op] = true;
@@ -138,6 +154,13 @@ function schema(file, name) {
     ? source(file).match(/const \{ endpoint \} = (z\.object\(.*?\))\.parse/)[1]
     : declaration(file, name);
   if (text.startsWith('z.enum(')) return {type: 'enum', choices: choices(group(text.slice(6))[0][0])};
+  const extend = /^(\w+Schema)\.extend/.exec(text);
+  if (extend) {
+    const base = schema(extend[1] === 'createSupportTicketSchema' ? 'services/supportTicketSchemas' : file, extend[1]);
+    const [[body], tail] = group(text.slice(extend[0].length));
+    assert(tail.startsWith('.strict()'));
+    return {type: 'object', fields: {...base.fields, ...fields(file, body)}, strict: true};
+  }
   assert(text.startsWith('z.object('), file + '.' + name);
   const [[body], tail] = group(text.slice(8));
   return {type: 'object', fields: fields(file, body), strict: tail.startsWith('.strict()'), defaultEmpty: tail.startsWith('.default({})')};
@@ -156,12 +179,14 @@ export function routes() {
     }
     // Extra defaults and bounds applied by the handlers after Zod.
     if (variant === 'Signup') groups.body.fields.autoSignUp.default = false;
+    if (variant === 'DiscordReplay') groups.query.fields.page.default = 1;
     if (variant === 'ContributeTurns') groups.body.fields.source.default = 'player';
     if (variant === 'Estimate') {
       const turns = groups.query.fields.turns;
       turns.min = number('EXPLORATION_CONSTANTS.MIN_EXPLORATION_TURNS');
       turns.max = number('EXPLORATION_CONSTANTS.MAX_EXPLORATION_TURNS');
     }
-    return {method, path, head, variant, groups};
+    const bot = path.startsWith('/api/v1/discord/') && path !== '/api/v1/discord/link';
+    return {method, path, head, variant, groups, bot};
   });
 }

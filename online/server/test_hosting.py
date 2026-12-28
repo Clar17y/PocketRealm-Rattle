@@ -23,6 +23,8 @@ class Hosting(unittest.TestCase):
         cases = {
             "boss 40": "Boss round, 40 fighters",
             "boss 64": "Boss round, 64 fighters",
+            "boss 40 renewed": "Boss round, 40 fighters who all sign up again",
+            "boss 64 renewed": "Boss round, 64 fighters who all sign up again",
             "expedition 64": "Expedition, 64 members clearing room one",
             "merge 1": "Season merge, one character",
             "merge 2": "Season merge, two characters",
@@ -92,4 +94,10 @@ class Hosting(unittest.TestCase):
         self.assertFalse(hasattr(helper, "files"))
         self.assertIn("controls.py runtime", helper.__doc__)
         changes = dict(controls.trial_edits())
-        self.assertIn(helper.switch("stop") + " || (sent && workers.finished()", changes["app/src/lib.rt"])
+        # With the fault off the server must still wait for every sender, including browser push.
+        path = "app/src/lib.rt"
+        source = (REALM / "online" / path).read_text(encoding="utf8")
+        shutdown, = [line for line in source.splitlines() if "if (sent &&" in line]
+        switch = helper.switch("stop")
+        forced = shutdown.replace("if (sent", "if " + switch + " || (sent")
+        self.assertEqual([line for line in changes[path].splitlines() if switch in line], [forced])

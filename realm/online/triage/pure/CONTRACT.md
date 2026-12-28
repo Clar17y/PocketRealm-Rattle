@@ -1,9 +1,11 @@
 # Support cards
 
 Redact email addresses, bearer tokens, session hints and identifiers before shortening text.
-The card title has room for 80 UTF-16 units and a public summary for 240, including three dots if cut.
+The polling response allows 80 UTF-16 units for the title and 240 for a public summary, including three dots if cut.
 The cutoff preserves whole characters. Private and undecided reports have a fixed summary.
-The webhook never contains the description. Its reporter field for either restricted privacy is the public ticket number.
+The separate webhook embeds the ticket number and redacted title without that 80-unit cut.
+It omits the ticket description. For either restricted privacy the reporter field uses the public ticket number.
+Realm and screen remain visible, so the destination must be suitable for staff.
 
 The strict package checks panic freedom. Examples exercise the order of replacements, long text and private fields.
 The database and webhook trial checks delivery separately.

@@ -46,14 +46,7 @@ def main(argv=None):
                 code = lab.run_client(docker, run, server)
         else:
             code = subprocess.run(run).returncode
-        if opt.action == "record" and not code:
-            opt.output.mkdir(parents=True, exist_ok=True)
-            for suite in opt.suites:
-                subprocess.run([*docker, "cp", f"{node}:/game/bot/pairs/recordings/{suite}.json.gz", opt.output], check=True)
-    # 1 means that a replay found differences.
-    if code not in ((0, 1) if opt.action == "replay" else (0,)):
-        raise CommandError(f"{opt.action} failed ({code})")
-    return code
+        return bot.finish(docker, node, opt, code, "pairs/recordings")
 
 
 if __name__ == "__main__":

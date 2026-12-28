@@ -1,0 +1,77 @@
+use crate::Bot;
+use botgate::{get, number, text};
+use json::{Json, object};
+
+fn level_role<'a>(map: &'a Json, grant: &Json) -> Option<(u32, &'a str)> {
+    let old = number(grant, "previousLevel")?;
+    let level = number(grant, "newLevel")?;
+    if level <= old || text(grant, "profileId").is_empty() { return None; }
+    Some((level, botrules::highest_role(map, level as f64)?))
+}
+
+fn sync(bot: &Bot, message: &Json, grant: &Json, now: u64) {
+    let Some((level, role)) = level_role(get(&bot.settings, "levelRoleMap"), grant) else { return };
+    let profile = text(grant, "profileId");
+    let guild = text(message, "guild_id");
+    let user = text(get(message, "author"), "id");
+    if !matches!(get(message, "member"), Json::Object(_)) && bot.discord.member(guild, user).is_err() { return; }
+    if bot.discord.add_role(guild, user, role, "").is_err() { return; }
+    record_role(bot, profile, guild, user, role, level, now);
+}
+
+pub(crate) fn record_role(bot: &Bot, profile: &str, guild: &str, user: &str, role: &str, level: u32, now: u64) {
+    let _ = bot.game.post("/api/v1/discord/xp/role-sync", object!{
+        "profileId":profile, "discordGuildId":guild, "discordUserId":user, "roleId":role,
+        "level":level, "syncedAt":gatepure::iso(now)
+    });
+}
+
+pub fn run(bot: &Bot, message: &Json, channel: &Json) {
+    let guild = text(message, "guild_id");
+    let author = get(message, "author");
+    let user = text(author, "id");
+    let id = text(message, "id");
+    let room = text(message, "channel_id");
+    let evaluated = botrules::evaluate(&object!{
+        "guildId":guild, "channelId":room, "id":id, "content":text(message,"content"),
+        "author":author.clone(), "channel":object!{
+            "type":get(channel,"type").clone(), "name":text(channel,"name"), "parentId":text(channel,"parent_id")
+        }
+    }, &bot.settings);
+    if get(&evaluated, "eligible") != &Json::Flag(true) { return; }
+    let key = format!("discord:xp:cooldown:{guild}:{user}");
+    let Some(receipt) = bot.claims.acquire(&key, 90) else { return };
+    let now = (bot.now)();
+    let response = bot.game.post("/api/v1/discord/xp/messages", object!{
+        "discordGuildId":guild, "discordUserId":user, "channelId":room, "messageId":id,
+        "messageFingerprint":text(&evaluated,"fingerprint")
+    });
+    if let Ok(value) = response {
+        let grant = get(&value, "result");
+        if get(grant, "eligible") == &Json::Flag(true) {
+            sync(bot, message, grant, now);
+            return;
+        }
+    }
+    bot.claims.give_back(&key, receipt);
+}
+
+#[test]
+fn level_receipts() {
+    let map = Json::List(vec![
+        Json::List(vec![Json::from(2u32), Json::from("first")]),
+        Json::List(vec![Json::from(5u32), Json::from("second")]),
+    ]);
+    for grant in [
+        object!{"profileId":"p","previousLevel":4u32},
+        object!{"profileId":"p","newLevel":5u32},
+        object!{"profileId":"p","previousLevel":4u32,"newLevel":4u32},
+        object!{"profileId":"p","previousLevel":5u32,"newLevel":4u32},
+        object!{"previousLevel":4u32,"newLevel":5u32},
+        object!{"profileId":"p","previousLevel":0u32,"newLevel":1u32},
+    ] {
+        assert!(level_role(&map, &grant).is_none());
+    }
+    let grant = object!{"profileId":"p","previousLevel":1u32,"newLevel":6u32};
+    assert_eq!(level_role(&map, &grant), Some((6, "second")));
+}

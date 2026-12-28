@@ -1,0 +1,27 @@
+use crate::Bot;
+use crate::flows::common::{sendable, wire};
+use botgate::{get, number, text};
+use json::Json;
+
+fn send(bot: &Bot, channel: &str, data: Json) {
+    if channel.is_empty() { return; }
+    let Ok(room) = bot.discord.channel(channel) else { return };
+    // Welcome and health messages require an exact integer channel type.
+    if number(&room, "type").is_none() || !sendable(&room) { return; }
+    let _ = bot.discord.send(channel, wire(data));
+}
+
+pub fn ready(bot: &Bot) {
+    let detail = format!("PocketRealm bot ready at {}", gatepure::iso((bot.now)()));
+    let card = botcards::status("success", "Bot ready", &detail, get(&bot.settings, "emojiMap"));
+    send(bot, text(&bot.settings, "botHealthChannelId"), card);
+}
+
+pub fn run(bot: &Bot, member: &Json) {
+    let user = get(member, "user");
+    if get(user, "bot") == &Json::Flag(true) || get(member, "pending") == &Json::Flag(true) ||
+        text(member, "guild_id") != text(&bot.settings, "guildId") { return; }
+    let id = text(user, "id");
+    if id.is_empty() { return; }
+    send(bot, text(&bot.settings, "welcomeChannelId"), botcards::welcome(id, &bot.settings));
+}

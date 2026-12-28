@@ -10,8 +10,9 @@ import re
 import sys
 
 import controls
-from steps import (ARCHIVES, COMPARE, CUTS, HERE, LISTED, REALM, RECOVERY, RESULTS, ROOT, STEPS, WITH_POSTGRES, catalogue,
-                   digest, expected, inputs, named, read, sources, stated, statement_counts, trial_cases, trials)
+from steps import (ARCHIVES, COMPARE, CUTS, HERE, PROGRAMS, REALM, RECOVERY, RESULTS, ROOT, STEPS, WITH_POSTGRES,
+                   bot_catalogue, catalogue, digest, expected, inputs, named, read, sources, stated, statement_counts,
+                   trial_cases, trials)
 
 
 def encode(data):
@@ -39,8 +40,8 @@ def proof(events, bin_dir, seconds, earlier):
     if list(bin_dir.rglob("*.verdict.axioms")):
         raise ValueError("unexpected verdict axioms")
     programs, sizes = {}, {}
-    for program in ("online", "standstill"):
-        path = bin_dir / "realm/online/app" / program
+    for program, package in PROGRAMS.items():
+        path = bin_dir / "realm/online" / package / program
         programs[program], sizes[program] = digest(path), path.stat().st_size
         if programs[program] != digest(path.with_suffix(".verdict")):
             raise ValueError(f"verdict mismatch for {program}")
@@ -71,6 +72,23 @@ def replay(lines, groups, suites):
     for suite, found in turned.items():
         totals[suite]["other_order"] = found
     return totals
+
+
+def bot_results(text):
+    """The lab prints one summary per suite. No exceptions or differences are allowed."""
+    suites = bot_catalogue()
+    wanted = []
+    for name, counts in suites.items():
+        if "calls" in counts:
+            wanted.append(f"{name} {counts['calls']} calls 0 different")
+        else:
+            status = "differences" if name.startswith("pair-") else "exceptions"
+            wanted.append(f"{name} {counts['steps']} steps 0 {status}")
+    found = Counter(text.splitlines())
+    if found != Counter(wanted):
+        missing = [line for line in wanted if found[line] != 1]
+        raise ValueError(f"unexpected bot output or missing summaries: {missing[:8]}")
+    return suites
 
 
 def one(pattern, text):
@@ -228,11 +246,25 @@ def bootstrap_expected():
     return dict(projections=projections, tables=87, visible=200, zones=zones)
 
 
+def discord_refusals():
+    count = 0
+    for path in ARCHIVES.glob("discord-*.json.gz"):
+        with gzip.open(path) as stream:
+            for step in json.load(stream)["steps"]:
+                for reply in step["responses"]:
+                    if reply and reply["status"] == 400 and reply.get("json", {}).get("error", {}).get("code") == "VALIDATION_ERROR":
+                        count += 1
+    if not count:
+        raise ValueError("no recorded Discord field refusals")
+    return count
+
+
 def trial_results(text):
     runs = trials()
     markers = list(re.finditer(r"^(BEGIN|PASS) (.*)$", text, re.M))
     if [m.groups() for m in markers] != [(kind, cmd) for cmd in runs for kind in ("BEGIN", "PASS")]:
         raise ValueError("incomplete trials")
+    required = trial_cases()
     cases = {}
     result = dict(runs=runs, cases=cases, storm=[], load=[], scale=[], merge=[], recovery={}, statements={})
     for begin, end in zip(markers[::2], markers[1::2]):
@@ -244,7 +276,7 @@ def trial_results(text):
             if observed != RECOVERY[cmd]:
                 raise ValueError(f"missing or repeated recovery result in {cmd}")
             result["recovery"][cmd] = observed
-        if script in (*LISTED, "rounds.py"):
+        if script in required and script != "statements.py":
             cases[script] = CASE_OK.findall(part)
             if script == "check.py":
                 result["core"] = core_results(part)
@@ -252,6 +284,11 @@ def trial_results(text):
                 events = re.findall(r"^(trial|ok) (\w+)(?: \([\d.]+ s\))?$", part, re.M)
                 if events != [(event, name) for name in cases[script] for event in ("trial", "ok")]:
                     raise ValueError("incomplete rounds trial")
+        elif script == "outside_fields.py":
+            count, different = one(r"^(\d+) recorded field refusals, (\d+) different$", part)
+            if int(count) != discord_refusals() or int(different):
+                raise ValueError("incomplete or different Discord field refusals")
+            result["discord_refusals"] = int(count)
         elif script == "bootstrap.py":
             result["bootstrap"] = bootstrap_results(part)
         elif script in ("statements.py", "near.py"):
@@ -278,7 +315,7 @@ def trial_results(text):
             result["merge"] = portions("large portion", part)
         elif cmd == "office.py ./online repairs":
             result["backlog"] = backlog(part)
-    if cases != trial_cases() or result["recovery"] != RECOVERY:
+    if cases != required or result["recovery"] != RECOVERY:
         raise ValueError("missing or repeated trial case")
     if (counts := result["statements"]) != (known := stated()):
         changed = {label: counts.get(label) for label in counts.keys() | known.keys() if counts.get(label) != known.get(label)}
@@ -310,11 +347,12 @@ def seal(entry, **more):
 
 def used(text):
     """What the step ran, from the start of its log, and the rest."""
-    match = re.match(r"image (sha256:[0-9a-f]{64})\n([0-9a-f]{64})  online\n([0-9a-f]{64})  standstill\n", text)
+    header = r"image (sha256:[0-9a-f]{64})\n" + "".join(r"([0-9a-f]{64})  " + name + "\n" for name in PROGRAMS)
+    match = re.match(header, text)
     if not match:
-        raise ValueError("the log does not begin with the image of PostgreSQL and both programs")
-    image, online, standstill = match.groups()
-    return dict(image=image, programs=dict(online=online, standstill=standstill)), text[match.end():]
+        raise ValueError("the log does not begin with the image of PostgreSQL and all programs")
+    image, *digests = match.groups()
+    return dict(image=image, programs=dict(zip(PROGRAMS, digests))), text[match.end():]
 
 
 def capture(step, path, before):
@@ -330,7 +368,7 @@ def capture(step, path, before):
         groups = expected()
         result = replay(text.splitlines(), groups, catalogue(groups))
     else:
-        result = {"trials": trial_results, "compare": comparison, "faults": faults}[step](text)
+        result = {"trials": trial_results, "compare": comparison, "bot": bot_results, "faults": faults}[step](text)
     return seal({"input": before, "log": digest(path), **ran, "result": result})
 
 
@@ -413,6 +451,11 @@ def website_sample(folder):
                 close=int(one(r"closes a WebSocket with code (\d+), the original without a code", text)))
 
 
+def route_count(routes):
+    # The original inventory separates the routes that need service settings.
+    return len(set(routes["included"]) | routes["excluded"].keys())
+
+
 def baseline():
     groups = expected()
     suites = catalogue(groups)
@@ -436,8 +479,7 @@ def baseline():
     return {"scale": read(RESULTS / "scale-sample.json"), "sample": sample, "world": int(world), "season": int(season), "capacity": int(capacity),
             "website": digest(RESULTS / "website-sample.json"), "bootstrap": bootstrap_expected(),
             "observations": digest(RESULTS / "observations.json"), "storm_history": list(map(list, prior)),
-            "client": sources(), "suites": suites,
-            "routes": len(routes["included"]), "unserved": Counter(routes["excluded"].values()),
+            "client": sources(), "suites": suites, "bot": bot_catalogue(), "routes": route_count(routes),
             "differences": digest(named.DEFAULT), "fields": len(named.names(groups)), "changed": sum(bool(g["fields"]) for g in groups),
             "plan": controls.plan(), "template": digest(HERE / "REPORT.in.md")}
 
@@ -452,7 +494,7 @@ def runs_of(step, out):
 
 
 def publish(out):
-    from check import labelled, render, validate
+    from check import check_observations, labelled, render, validate
     base = baseline()
     records = {}
     if out:
@@ -472,6 +514,7 @@ def publish(out):
     readme = ROOT / "README.md"
     # Both texts come first, so nothing is written if one cannot be made.
     texts = {HERE / "REPORT.md": render(base, records), readme: labelled(readme.read_text(encoding="utf8"), not records)}
+    check_observations(read(RESULTS / "observations.json"), base)
     for name, data in {"baseline": base, **records}.items():
         save(RESULTS / f"{name}.json", data)
     for path, text in texts.items():
@@ -489,8 +532,9 @@ def main(command, *args):
         print(encode(proof(Path(events), Path(bin_dir), int(seconds), bool(earlier))))
     elif command == "programs":
         # For sha256sum --check.
-        for name, value in read(Path(args[0]))["programs"].items():
-            print(f"{value}  {name}")
+        programs = read(Path(args[0]))["programs"]
+        for name in PROGRAMS:
+            print(f"{programs[name]}  {name}")
     elif command == "trials":
         print(*trials(), sep="\n")
     elif command == "comparisons":

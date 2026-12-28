@@ -43,6 +43,7 @@ pub struct Answer {
 
 pub struct Host {
     reach: Reach,
+    response_limit: usize,
     host: String,
     port: u16,
     authority: String,
@@ -88,6 +89,7 @@ impl Host {
         let config = Arc::new(ClientConfig::new(name, Box::new(verifier)));
         Some((Self {
             authority: authority.to_string(), host: host.to_string(), port, config, reach, resolving: None,
+            response_limit: 65536,
         }, path))
     }
 
@@ -110,6 +112,21 @@ impl Host {
         result.ok()
     }
 
+    pub fn with_response_limit(mut self, bytes: usize) -> Self {
+        self.response_limit = bytes;
+        self
+    }
+
+    pub fn connect(&mut self, end: Instant) -> Option<TlsStream<TcpStream>> {
+        let addresses = self.addresses(end)?;
+        if matches!(self.reach, Reach::Public) && !addresses.iter().all(public) { return None; }
+        let socket = addresses.into_iter().find_map(|address| {
+            TcpStream::connect_timeout(&address, end.saturating_duration_since(Instant::now())).ok()
+        })?;
+        socket.set_nodelay(true).ok()?;
+        TlsStream::connect(socket, self.config.clone(), Some(end)).ok()
+    }
+
     pub fn send(&mut self, ask: &Ask<'_>, limit: Duration) -> Option<Answer> {
         self.exchange(ask, limit, None)
     }
@@ -119,19 +136,14 @@ impl Host {
         let end = Instant::now().checked_add(limit)?;
         if !line(ask.method) || !ask.path.starts_with('/') || !line(ask.path) ||
             ask.headers.iter().any(|(name, value)| !header(name, value)) { return None; }
-        let addresses = self.addresses(end)?;
-        if matches!(self.reach, Reach::Public) && !addresses.iter().all(public) { return None; }
-        let socket = addresses.into_iter().find_map(|address| {
-            TcpStream::connect_timeout(&address, end.saturating_duration_since(Instant::now())).ok()
-        })?;
-        let mut stream = TlsStream::connect(socket, self.config.clone(), Some(end)).ok()?;
+        let mut stream = self.connect(end)?;
         if let Some(time) = transfer { stream.set_deadline(Some(Instant::now().checked_add(time)?)); }
         write!(stream, "{} {} HTTP/1.1\r\nHost: {}\r\n", ask.method, ask.path, self.authority).ok()?;
         for (name, value) in ask.headers { write!(stream, "{name}: {value}\r\n").ok()?; }
         write!(stream, "Connection: close\r\nContent-Length: {}\r\n\r\n", ask.body.len()).ok()?;
         stream.write_all(ask.body).ok()?;
         stream.flush().ok()?;
-        response(stream)
+        response(stream, self.response_limit)
     }
 }
 
@@ -159,8 +171,8 @@ fn chunks(input: &mut impl BufRead, body: &mut Vec<u8>) -> Option<()> {
     }
 }
 
-fn response(stream: impl Read) -> Option<Answer> {
-    let mut input = BufReader::new(stream.take(remaining(0) as u64));
+fn response(stream: impl Read, limit: usize) -> Option<Answer> {
+    let mut input = BufReader::new(stream.take(remaining(limit, 0) as u64));
     let status = next(&mut input)?;
     let mut fields = status.split(' ');
     if !matches!(fields.next()?, "HTTP/1.1" | "HTTP/1.0") { return None; }
@@ -203,15 +215,31 @@ mod tests {
 
     #[test]
     fn framing() {
-        let reply = response(&b"HTTP/1.1 401 Bad\r\nContent-Length: 0\r\n\r\n"[..]).unwrap();
+        let reply = response(&b"HTTP/1.1 401 Bad\r\nContent-Length: 0\r\n\r\n"[..], 65536).unwrap();
         assert_eq!(reply.status, 401);
         assert_eq!(reply.headers, vec![("content-length".into(), "0".into())]);
-        let reply = response(&b"HTTP/1.1 429 Wait\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n1\r\ny\r\n0\r\n\r\n"[..]).unwrap();
+        let reply = response(&b"HTTP/1.1 429 Wait\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n1\r\ny\r\n0\r\n\r\n"[..], 65536).unwrap();
         assert_eq!(reply.status, 429);
         assert_eq!(reply.body, b"xy");
-        assert_eq!(response(&b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nx"[..]), None);
+        assert_eq!(response(&b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nx"[..], 65536), None);
         let large = format!("HTTP/1.1 200 OK\r\nContent-Length: 65536\r\n\r\n{}", "x".repeat(65536));
-        assert_eq!(response(large.as_bytes()), None);
+        assert_eq!(response(large.as_bytes(), 65536), None);
+    }
+
+    #[test]
+    fn page_and_truncation() {
+        let page = format!("HTTP/1.1 200 OK\r\nContent-Length: 90000\r\n\r\n{}", "x".repeat(90000));
+        assert_eq!(response(page.as_bytes(), 1048576).unwrap().body.len(), 90000);
+        assert!(response(page.as_bytes(), 65536).is_none());
+        assert!(response(page.as_bytes(), page.len()).is_some());
+        assert!(response(page.as_bytes(), page.len() - 1).is_none());
+        let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n";
+        assert_eq!(response(&chunked[..], 1048576).unwrap().body, b"{}");
+        assert!(response(&b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n{}"[..], 1048576).is_none());
+        assert!(response(&b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 0\r\n\r\nx"[..], 1048576).is_none());
+        assert!(response(&b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\nx"[..], 1048576).is_none());
+        let huge = format!("HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n{}", "x".repeat(1048576));
+        assert!(response(huge.as_bytes(), 1048576).is_none());
     }
 
     #[test]

@@ -1,0 +1,91 @@
+use super::*;
+use crate::unicode::{letter, nfkc};
+use crate::url::{space, trimmed};
+
+fn replacement(s: &str) -> Option<(&'static str, &str)> {
+    if let Some(after) = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")) {
+        let rest = after.trim_start_matches(|c: char| !space(c));
+        if rest.len() < after.len() { return Some(("<url>", rest)); }
+    }
+    for (prefix, label) in [("<@!", "<user>"), ("<@&", "<role>"), ("<@", "<user>"), ("<#", "<channel>")] {
+        if let Some(after) = s.strip_prefix(prefix) {
+            let rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
+            if rest.len() < after.len() { return Some((label, rest.strip_prefix('>')?)); }
+        }
+    }
+    None
+}
+
+pub fn normalize(content: &str) -> String {
+    let lower = nfkc(content).to_lowercase();
+    let mut rest = lower.as_str();
+    let mut out = String::new();
+    let mut gap = false;
+    while let Some(c) = rest.chars().next() {
+        if let Some((label, tail)) = replacement(rest) {
+            if gap { out.push(' '); }
+            out.push_str(label);
+            rest = tail;
+            gap = false;
+        } else {
+            if letter(c) || c == '<' || c == '>' {
+                if gap { out.push(' '); }
+                out.push(c);
+                gap = false;
+            } else { gap = !out.is_empty(); }
+            rest = rest.get(c.len_utf8()..).unwrap_or("");
+        }
+    }
+    out
+}
+
+fn fingerprint(content: &str) -> String {
+    let normalized = normalize(content);
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 1_048_576 { return String::new(); }
+    let mut out = String::new();
+    for byte in digest::sha256(bytes) { out.push_str(&format!("{byte:02x}")); }
+    out
+}
+
+fn ignored(channel: &Json, id: &str, settings: &Json) -> bool {
+    let excluded = list(get(settings, "xpIgnoredChannelIds"));
+    let included = list(get(settings, "xpEligibleChannelIds"));
+    if !included.is_empty() && (id.is_empty() || !included.iter().any(|v| text(v) == id)) { return true; }
+    if !id.is_empty() && (excluded.iter().any(|v| text(v) == id) || id == field(settings, "duelsChannelId")
+        || id == field(settings, "supportTriageChannelId")) { return true; }
+    let parent = field(channel, "parentId");
+    if !parent.is_empty() && parent == field(settings, "supportCategoryId") { return true; }
+    if let Json::Number(kind) = get(channel, "type") {
+        if *kind == 1.0 || *kind == 3.0 || *kind == 12.0 { return true; }
+    }
+    let name = field(channel, "name").to_lowercase();
+    let parts: Vec<&str> = name.split(space).filter(|v| !v.is_empty()).collect();
+    let name = parts.join("-");
+    name == "duels" || name.contains("support") || name.contains("staff") || name.starts_with("mod-") || name == "moderation-log"
+}
+
+#[total]
+fn enough(length: usize) -> bool
+    ensures eligible { result ≡ true → specs.minimum ≤ length }
+    ensures short { result ≡ false → length < specs.minimum }
+{
+    length >= 20
+}
+
+pub fn evaluate(message: &Json, settings: &Json) -> Json {
+    let content = trimmed(field(message, "content"));
+    let author = get(message, "author");
+    let channel = get(message, "channel");
+    let id = match get(message, "channelId") { Json::Text(id) => id.as_str(), _ => field(channel, "id") };
+    let reason = if yes(get(author, "bot")) { "bot_user" }
+        else if content.starts_with('/') || content.starts_with('!') { "command" }
+        else if ignored(channel, id, settings) { "ignored_channel" }
+        else if !enough(units(content)) { "too_short" }
+        else if id.is_empty() || field(author, "id").is_empty() || field(message, "id").is_empty()
+            || field(message, "guildId").is_empty() { "dm" }
+        else {
+            return object!{ "eligible": true, "reason": "eligible", "fingerprint": fingerprint(field(message, "content")) };
+        };
+    object!{ "eligible": false, "reason": reason }
+}

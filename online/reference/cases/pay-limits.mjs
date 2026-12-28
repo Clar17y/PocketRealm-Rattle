@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict'
 import { signed } from '../services.mjs'
 import { event, session, webhook } from './pay-checkout.mjs'
-import { batch } from './pay-races.mjs'
 
 export default async function ({ call, refuse, users, race }) {
   const ip = '192.0.2.73'
@@ -12,7 +11,7 @@ export default async function ({ call, refuse, users, race }) {
   // Stagger each pair so the two remaining counts appear in order.
   const attempt = delay => [null, webhook, {}, delay, { headers: { 'x-forwarded-for': ip } }]
   for (let i = 1; i < 59; i += 2) {
-    const replies = await race('attempts-' + i + '-' + (i + 1), batch(attempt(0), attempt(200)))
+    const replies = await race('attempts-' + i + '-' + (i + 1), [attempt(0), attempt(200)])
     for (const reply of replies) assert.equal(reply.error.code, 'STRIPE_SIGNATURE_MISSING')
   }
   await refuse(400, 'STRIPE_SIGNATURE_MISSING', 'attempt-59', null, webhook, {}, { ip })

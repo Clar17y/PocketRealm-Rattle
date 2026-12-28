@@ -8,6 +8,7 @@ import json
 from statistics import median
 import subprocess
 import sys
+import tempfile
 import time
 
 from awards_scale import EXPECTED, as_admin, populate, short_season
@@ -135,7 +136,7 @@ def age(program):
 
 
 def fallback(program):
-    with server(program, RANKING_SECONDS=1, KEPT_STATEMENTS=0) as s:
+    with tempfile.TemporaryFile("w+") as log, server(program, RANKING_SECONDS=1, KEPT_STATEMENTS=0, log=log) as s:
         top = get(s, "character_level", TOP)
         assert top["myRank"]["playerId"] == TOP
         page = {**top, "myRank": None}
@@ -150,6 +151,9 @@ def fallback(program):
             for path, who in (("character_xp", None), ("character_level?period=weekly", None),
                               ("character_level?around_me=true", LOW)):
                 assert s.ask("GET", PATH+path, who)[0] == 500, path
+        # The host learns of the four answers that hid a refusal.
+        log.seek(0)
+        assert log.read().count("ranking read refused 42703 ") == 4
         # Fallback must not make an expired page fresh again.
         fresh = get(s, "character_level", TOP)
         assert fresh["entries"][0]["score"] == fresh["myRank"]["score"] == 94

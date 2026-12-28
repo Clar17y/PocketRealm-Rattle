@@ -49,16 +49,21 @@ def rounds(meter):
     with server("./standstill", meter.url, WORKERS=1) as app:
         app.tokens[who] = token(who, accountId=actor["accountId"], username=actor["username"])
         warm(app, who)
-        for count in (40, 64):
+        # Where everybody has automatic renewal, each fighter also pays for the next round and gets a place in it.
+        for count, again in ((40, False), (64, False), (40, True), (64, True)):
             request, _ = prepare(names, "boss 40", "bossfall", "finish-wolf-1-resolve", who)
             if count == 64:
                 sql("""INSERT INTO boss_participants(id,encounter_id,player_id,round_number,turns_committed,current_hp)
                        SELECT p.id,b.id,p.id,1,200,100 FROM players p CROSS JOIN boss_encounters b
                        WHERE p.is_bot ORDER BY p.id COLLATE "C" LIMIT 24 OFFSET 38""")
+            if again:
+                sql("UPDATE boss_participants SET auto_sign_up=true; UPDATE turn_banks SET current_turns=1000")
             meter.reset()
             status, result, _ = app.ask(request["method"], request["url"], who, request.get("body"), headers=request["headers"])
-            assert status == 200 and result["encounter"]["roundNumber"] == 1 and len(result["participants"]) == count, status
-            report(f"boss {count}", meter)
+            assert status == 200 and result["encounter"]["roundNumber"] == 1, status
+            places = sql("SELECT round_number,count(*) FROM boss_participants GROUP BY 1 ORDER BY 1")
+            assert places == [["1", str(count)]] + [["2", str(count)]] * again, places
+            report(f"boss {count} renewed" if again else f"boss {count}", meter)
         request, _ = prepare(names, "expedition 5", "conquest", "clear-room-1", who)
         sql("""INSERT INTO guild_expedition_members(id,expedition_id,player_id,current_hp,max_hp,
                    current_stamina,max_stamina,current_mana,max_mana)

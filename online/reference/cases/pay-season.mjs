@@ -1,7 +1,6 @@
 // The clock belongs to the account. Purchases and titles belong to individual characters.
 import assert from 'node:assert/strict'
-import { signed } from '../services.mjs'
-import { create, event, retrieve, session, webhook } from './pay-checkout.mjs'
+import { create, deliverer, retrieve, session } from './pay-checkout.mjs'
 
 export default async function ({ call, db, users, now, missing, answer }) {
   const { a, d } = users
@@ -18,8 +17,7 @@ export default async function ({ call, db, users, now, missing, answer }) {
   const purchases = name => call(name, 'unavailable', 'GET /premium/purchases', undefined, { expected: '200' })
   const history = (name, id) => call(name, 'd', 'GET /admin/premium/purchases/' + id, undefined, { expected: '200' })
   const grant = (name, playerId) => call(name, 'd', 'POST /admin/premium/grant', { playerId, days: 1 }, { expected: '200' })
-  const deliver = (name, data, expected = '200') =>
-    call(name, null, webhook, undefined, { ...signed(event(name, data)), expected })
+  const deliver = deliverer(call)
   const confirm = (name, body, expected = '200') => {
     answer('stripe', retrieve(body.id), { status: 200, body })
     return call(name, 'unavailable', 'POST /premium/confirm', { sessionId: body.id }, { expected })

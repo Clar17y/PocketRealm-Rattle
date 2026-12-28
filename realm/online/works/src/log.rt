@@ -15,3 +15,9 @@ pub fn configure(name: &str) -> Result<(), &'static str> {
 }
 
 pub fn enabled(level: usize) -> bool { LEVEL.load(Ordering::Relaxed) <= level }
+
+/// A stored ID may contain anything. Only one that cannot forge or flood a line of the log is printed.
+pub fn public_id(id: &str) -> &str {
+    let safe = id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    if safe { id } else { "invalid" }
+}

@@ -178,9 +178,11 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
         &[&encounter_id, &cap, &result.hp, &next_round, &next_at, &status, &killed_by, &summaries_text, &scaled,
           &enc.round_number, &effects])?;
     if changed.is_empty() { return Err(Fault::Replan); }
+    let mut renewals = Vec::new();
     for (signup, t) in signups.iter().zip(&result.turns) {
-        save_turn(tx, signup, t, &mob_id, !all_dead && !boss_defeated)?;
+        renewals.extend(save_turn(tx, signup, t, &mob_id, !all_dead && !boss_defeated)?);
     }
+    renew(tx, &renewals)?;
     awards.round(tx, ids)?;
     if all_dead {
         for (p, f) in signups.iter().zip(&fighters) {
@@ -296,8 +298,9 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
     Ok(())
 }
 
-fn save_turn(tx: &mut Tx<'_>, signup: &rows::boss_participants::BossParticipant, t: &bossfight::Turn,
-    mob: &str, continuing: bool) -> Work<()> {
+/// Returns the place that a survivor with automatic renewal takes in the next round.
+fn save_turn(tx: &mut Tx<'_>, signup: &BossParticipant, t: &bossfight::Turn, mob: &str, continuing: bool)
+    -> Work<Option<BossParticipant>> {
     let player = &signup.player_id;
     let stamina = f64::from_bits(t.after.stamina.to_bits()) as i32;
     let mana = f64::from_bits(t.after.mana.to_bits()) as i32;
@@ -309,25 +312,32 @@ fn save_turn(tx: &mut Tx<'_>, signup: &rows::boss_participants::BossParticipant,
         template_round=$12::integer,status=$13::text WHERE id=$1::text",
         &[&signup.id, &t.damage, &t.healing, &u32::from(t.action != 3), &u32::from(t.damage > 0), &u32::from(t.critical),
           &t.after.hp, &stamina, &mana, &threat, &t.absorbed, &t.after.turn, &status])?;
-    if t.after.hp == 0 { return Ok(()); }
+    if t.after.hp == 0 { return Ok(None); }
     tx.ask("INSERT INTO player_boss_rotations (player_id,mob_template_id,rounds_revealed) VALUES ($1::text,$2::text,$3::integer)
         ON CONFLICT (player_id,mob_template_id) DO UPDATE SET
         rounds_revealed=GREATEST(player_boss_rotations.rounds_revealed,$3::integer)", &[player, &mob, &signup.round_number])?;
-    if continuing && signup.auto_sign_up {
-        let renewal = BossParticipant {
-            encounter_id: signup.encounter_id.clone(), player_id: player.clone(),
-            round_number: signup.round_number.checked_add(1).ok_or(Fault::BadRow)?,
-            turns_committed: BOSS_SIGNUP_TURN_COST as i32, current_hp: t.after.hp as i32,
-            current_stamina: stamina, current_mana: mana, threat, template_round: t.after.turn as i32,
-            auto_sign_up: true, ..Default::default()
-        };
-        tx.aside(|tx| {
-            if onlinepools::debit(tx, player, BOSS_SIGNUP_TURN_COST)?.is_ok() {
-                renewal.create(tx, &["current_stamina", "current_mana", "threat", "template_round", "auto_sign_up"])?;
-            }
-            Ok(())
-        })?;
+    if !continuing || !signup.auto_sign_up { return Ok(None); }
+    Ok(Some(BossParticipant {
+        encounter_id: signup.encounter_id.clone(), player_id: player.clone(),
+        round_number: signup.round_number.checked_add(1).ok_or(Fault::BadRow)?,
+        turns_committed: BOSS_SIGNUP_TURN_COST as i32, current_hp: t.after.hp as i32,
+        current_stamina: stamina, current_mana: mana, threat, template_round: t.after.turn as i32,
+        auto_sign_up: true, ..Default::default()
+    }))
+}
+
+/// One savepoint serves all renewals. Only after a refusal does each of them get its own.
+fn renew(tx: &mut Tx<'_>, renewals: &[BossParticipant]) -> Work<()> {
+    fn one(tx: &mut Tx<'_>, next: &BossParticipant) -> Work<()> {
+        match onlinepools::debit(tx, &next.player_id, BOSS_SIGNUP_TURN_COST) {
+            Ok(Ok(_)) => next.create(tx, &["current_stamina", "current_mana", "threat", "template_round", "auto_sign_up"]).map(|_| ()),
+            // Too few turns, or a bank with impossible values. The others play on.
+            Ok(Err(_)) | Err(Fault::BadRow) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
+    if renewals.is_empty() || tx.aside(|tx| renewals.iter().try_for_each(|next| one(tx, next)))?.is_some() { return Ok(()); }
+    for next in renewals { tx.aside(|tx| one(tx, next))?; }
     Ok(())
 }
 

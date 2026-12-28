@@ -153,9 +153,9 @@ fn monsters(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
         }
         mobs.push(data);
     }
-    let summary: Vec<_> = load::PREFIXES.into_iter().skip(1).map(|key| {
+    let summary: Vec<_> = foes::PREFIXES.into_iter().skip(1).map(|key| {
         let total = totals.get(key).copied().unwrap_or_default();
-        object! { "prefix": key, "displayName": load::display("", Some(key)).trim_end(), "totalKills": total as f64, "discovered": total > 0 }
+        object! { "prefix": key, "displayName": foes::display("", Some(key)).trim_end(), "totalKills": total as f64, "discovered": total > 0 }
     }).collect();
     Ok(object! { "mobs": mobs, "prefixSummary": summary })
 }

@@ -6,6 +6,7 @@ use api::routes::{Method, Route};
 use api::{Input, Refusal};
 use json::{Json, object};
 use jwt::Claims;
+use onlinefoes::{self as foes, put, text};
 use onlineground::{ZoneKey, zone};
 use onlineparts::{json, refused};
 use onlinesettle::Dues;
@@ -22,7 +23,6 @@ mod zones;
 mod estimate;
 mod ambush;
 mod explore;
-mod journal;
 mod load;
 mod rules;
 mod scheduler;
@@ -147,17 +147,3 @@ fn raw(value: Option<&str>) -> Work<Json> {
         Some(text) => json::read(text.as_bytes()).ok_or(Fault::BadRow),
     }
 }
-
-fn put(value: &mut Json, name: &str, field: impl Into<Json>) {
-    if let Json::Object(fields) = value {
-        if let Some((_, old)) = fields.iter_mut().find(|(key, _)| key == name) {
-            *old = field.into();
-        } else { fields.push((name.to_string(), field.into())); }
-    }
-}
-
-fn text<'a>(value: &'a Json, key: &str) -> Work<&'a str> {
-    match value.get(key) { Some(Json::Text(s)) => Ok(s), _ => Err(Fault::BadRow) }
-}
-
-struct Bottle { index: u32, id: String, name: String }

@@ -1,0 +1,32 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinebot",
+    deps = [
+        "//realm/json:json",
+        "//realm/online/bot/rules:botrules",
+        "//realm/online/bot/cards:botcards",
+        "//realm/online/bot/gate/pure:gatepure",
+        "//realm/online/bot/gate:botgate",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinebot_test",
+    size = "small",
+    crate = ":onlinebot",
+)
+
+rattle_binary(
+    name = "discordbot",
+    root = "src/main.rt",
+    deps = [":onlinebot", "@rattle//library/std"],
+)
+
+rattle_binary(
+    name = "botstandstill",
+    srcs = ["//realm/online/bot/gate:standstill.rt"],
+    root = "//realm/online/bot/gate:standstill.rt",
+    deps = [":onlinebot", "@rattle//library/std"],
+)

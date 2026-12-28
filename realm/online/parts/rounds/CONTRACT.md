@@ -48,6 +48,9 @@ entire change, including rewards, and the board delivers messages after commit.
   The server refuses a 65th fighter with 409 `ROUND_FULL` before charging turns. An empty round stays open.
   While the fight continues, survivors with automatic renewal and enough turns join the next round.
   If the database refuses a renewal, only that signup and its debit are undone. Other survivors still renew.
+  All renewals share a savepoint. After a refusal the server repeats them with one savepoint each,
+  so the log names such a refusal twice.
+  A fighter whose turn bank has an impossible value stays out of the next round, without a line in the log.
   Each guild earns 10 XP per round for one or more fighters.
 * Game administrators see private boss fields. Encounter detail also shows them to anyone who joined
   that encounter. A round page checks participation in that round alone. Other viewers see numbered
@@ -122,6 +125,9 @@ An intermediate wipe, failed recruitment and abandonment send no Discord notice.
   An open boss can also prevent the next scheduled boss from spawning. Have an administrator cancel the
   boss event or a guild officer abandon the expedition. Cancellation frees the slot but the check also examines history,
   so correct the reported rows on a copy and repeat the check before switching servers.
+* If only the theme of a due run is unknown, the run ends as failed although a member may still stand. A forced
+  or automatic round before that gets 500 `NO_THEMES`. The original plays on with the enemies stored in the room
+  and needs the theme only after a defeat. Our fight rules know the enemies of four themes and no others.
 * The application checks zone membership asynchronously. On a boss kill private achievements and
   world chat can reach the client before earlier zone messages. This changes delivery order and the
   comparison's mapping of chat IDs in messages and activity rows. The server queues contributor achievements

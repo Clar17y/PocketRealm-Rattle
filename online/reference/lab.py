@@ -160,11 +160,11 @@ for name in authority service; do openssl req -config plain {key} -keyout $name.
 openssl x509 -req -in authority.csr -signkey authority.key -days 30 -extfile top -out authority.pem
 openssl x509 -req -in service.csr -CA authority.pem -CAkey authority.key -CAcreateserial -days 30 -extfile leaf -out service.pem
 chmod 600 service.key"""
-    names = ("authority.pem", "service.pem", "service.key")
+    files = ("authority.pem", "service.pem", "service.key")
     with container(docker, COMPILER, ["--entrypoint", "sleep", "-e", "REFERENCE_SECONDS=" + SECONDS], ["infinity"],
                    archive=tar({"time.so": base64.b64decode(clock)})) as cid:
         _run(*docker, "exec", cid, "sh", "-ec", script, timeout=60)
-        return {name: _run(*docker, "exec", cid, "cat", "/tmp/" + name).encode() + b"\n" for name in names}
+        return {name: _run(*docker, "exec", cid, "cat", "/tmp/" + name).encode() + b"\n" for name in files}
 
 
 def copy_code(docker, node, recordings=False):

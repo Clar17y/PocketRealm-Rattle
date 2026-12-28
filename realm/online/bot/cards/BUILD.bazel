@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "botcards",
+    deps = [
+        "//realm/json:json",
+        "//realm/online/bot/rules:botrules",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "botcards_test",
+    size = "small",
+    crate = ":botcards",
+)

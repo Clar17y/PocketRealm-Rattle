@@ -41,7 +41,15 @@ and references to those packages in the source. The [report](../../../online/ser
 | File under `realm/online` | Package | Use |
 |---|---|---|
 | [`base/src/lib.rt`](../../online/base/src/lib.rt) | `postgres` | Database sessions, queries and certificate roots |
-| [`mail/src/transport.rt`](../../online/mail/src/transport.rt) | `tls`, `x509` | Encrypted mail delivery and server certificate checks |
+| [`app/src/entry.rt`](../../online/app/src/entry.rt) | `crypto` | Compare the supplied bot key by digest |
+| [`app/src/settings.rt`](../../online/app/src/settings.rt) | `crypto` | Digest of the configured bot key |
+| [`app/src/payments.rt`](../../online/app/src/payments.rt) | `crypto` | Random checkout idempotency keys |
+| [`https/src/lib.rt`](../../online/https/src/lib.rt) | `tls`, `x509` | Encrypted delivery and server certificate checks |
+| [`parts/discord/member/src/links.rt`](../../online/parts/discord/member/src/links.rt) | `crypto` | Random link codes and keyed digests |
+| [`parts/discord/src/tickets.rt`](../../online/parts/discord/src/tickets.rt) | `crypto` | Random public ticket IDs |
+| [`push/src/browser.rt`](../../online/push/src/browser.rt) | `crypto` | Browser message encryption and signing |
+| [`shared/champion/src/lib.rt`](../../online/shared/champion/src/lib.rt) | `crypto` | Payment signature comparison |
+| [`bot/gate/src/socket.rt`](../../online/bot/gate/src/socket.rt) | `crypto`, `tls` | Secure gateway connection and random frame masks |
 | [`parts/entry/src/links.rt`](../../online/parts/entry/src/links.rt) | `crypto` | Random verification and password reset links and letter keys |
 | [`parts/entry/src/lib.rt`](../../online/parts/entry/src/lib.rt) | `crypto` | Random password salts |
 | [`parts/entry/src/identity.rt`](../../online/parts/entry/src/identity.rt) | `crypto` | Random identifier in refresh tokens |

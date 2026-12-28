@@ -9,7 +9,8 @@ python -B -m unittest discover -s realm/online/compare
 
 The number above is illustrative. Supply one or more complete lab summaries. Each
 `full-N.txt` is read with its sibling `out-N.txt` and, if present, the suite selection
-in `ask-N.txt`. A bare `replay` checks the suites in the summaries. An explicit selection must match them exactly.
+in `ask-N.txt`. A bare `replay` checks the suites in the summaries,
+so compare the printed number of suites with the catalogue. An explicit selection must match them exactly.
 Opening socket differences use the case `opening` and paths at or below `/connect`.
 A combined text file may instead contain the summaries and JSON
 difference lines together. Do not include the truncated preview from a lab answer.

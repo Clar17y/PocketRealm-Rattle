@@ -112,22 +112,25 @@ export async function recordCases(suite, store, users, redis, clients, run) {
     }
     return result.responses
   }
+  const dress = (req, { headers, raw } = {}) => {
+    if (headers) Object.assign(req.headers, headers)
+    if (raw !== undefined) req.raw = raw
+    return req
+  }
   const call = async (name, who, route, body, options = {}) => {
     const req = request(suite + '/' + name, who, route, body, options.ip)
     if (options.interleave) req.interleave = options.interleave
     if (options.bind) req.bind = options.bind
     if (options.contend) req.bankWriters = { playerId: users[who].id, clients: 4 }
-    if (options.headers) Object.assign(req.headers, options.headers)
-    if (options.raw !== undefined) req.raw = options.raw
-    const [reply] = await step(name, [req], options.expected)
+    const [reply] = await step(name, [dress(req, options)], options.expected)
     return options.fullReply ? reply : reply.json
   }
   const refuse = (status, code, name, who, route, body, options) =>
     call(name, who, route, body, { ...options, expected: status + ' ' + code })
   async function race(name, requests, expectedConflict) {
-    const replies = await step(name, requests.map(([who, route, body, delayMs], i) => ({
+    const replies = await step(name, requests.map(([who, route, body, delayMs, options], i) => dress({
       ...request(suite + '/' + name + '/' + i, who, route, body), ...(delayMs ? { delayMs } : {}),
-    })))
+    }, options)))
     if (expectedConflict) {
       const outcomes = replies.map(formatReply)
       if (!outcomes.includes('200') || !outcomes.includes(expectedConflict))

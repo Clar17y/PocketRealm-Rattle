@@ -244,3 +244,35 @@ POST /api/v1/premium/checkout outside::post_checkout Empty
 POST /api/v1/premium/confirm outside::post_confirm Confirm body=premium.confirmCheckout
 GET /api/v1/discord/link outside::get_link Empty
 POST /api/v1/discord/link outside::post_link Discord body=services/discordSchemas.claimDiscordLinkCode
+DELETE /api/v1/discord/link discord::delete_link Empty
+GET /api/v1/admin/premium/purchases/:playerId payments::get_admin_purchases Id params=admin/player.premiumPurchasesParams
+GET /api/v1/discord/duels/:duelId/replay discord::duel_replay DiscordReplay params=discord.discordDuelParams query=discord.discordDuelReplayQuery
+GET /api/v1/discord/items/lookup discord::lookup_item DiscordSearch query=discord.discordLookupQuery
+GET /api/v1/discord/links/unsynced discord::unsynced DiscordGuild query=services/discordSchemas.discordUnsyncedLinksQuery
+GET /api/v1/discord/mobs/lookup discord::lookup_mob DiscordSearch query=discord.discordLookupQuery
+GET /api/v1/discord/notifications/pending discord::pending_notes DiscordLimit query=services/discordSchemas.discordNotificationPendingQuery
+GET /api/v1/discord/notifications/preferences discord::get_preferences DiscordUser query=services/discordSchemas.discordNotificationPreferencesQuery
+GET /api/v1/discord/resources/lookup discord::lookup_resource DiscordSearch query=discord.discordLookupQuery
+GET /api/v1/discord/support/tickets/:publicId/action-context discord::ticket_context Id params=services/supportTicketSchemas.supportTicketPublicIdParams
+GET /api/v1/discord/support/tickets/unposted discord::unposted DiscordLimit query=discord.unpostedSupportTicketsQuery
+GET /api/v1/discord/users/:discordUserId/profile discord::user_profile DiscordUser params=discord.discordUserParams query=discord.discordUserQuery
+GET /api/v1/discord/users/:discordUserId/rank/:category discord::user_rank DiscordRank params=discord.discordRankParams query=discord.discordUserQuery
+GET /api/v1/discord/users/:discordUserId/skills discord::user_skills DiscordUser params=discord.discordUserParams query=discord.discordUserQuery
+GET /api/v1/discord/users/:discordUserId/turns discord::user_turns DiscordUser params=discord.discordUserParams query=discord.discordUserQuery
+GET /api/v1/discord/wiki/search discord::wiki_search DiscordSearch query=discord.discordWikiSearchQuery
+POST /api/v1/discord/duels discord::new_duel DiscordDuel body=services/discordSchemas.discordDuelCreate
+POST /api/v1/discord/duels/:duelId/message discord::duel_message DiscordMessage params=discord.discordDuelParams body=discord.discordDuelMessage
+POST /api/v1/discord/duels/:duelId/resolve discord::duel_resolve DiscordResolve params=discord.discordDuelParams body=discord.discordDuelResolve
+POST /api/v1/discord/link-codes discord::link_codes DiscordLink body=services/discordSchemas.discordGuildLink
+POST /api/v1/discord/links/:id/synced discord::synced Id params=services/discordSchemas.discordLinkIdParams
+POST /api/v1/discord/notifications/ack discord::ack_notes DiscordAck body=services/discordSchemas.discordNotificationAck
+POST /api/v1/discord/notifications/preferences discord::put_preference DiscordPreference body=services/discordSchemas.discordNotificationPreferenceUpsert
+POST /api/v1/discord/reports support::report DiscordReport body=discord.discordReport
+POST /api/v1/discord/support/tickets/:publicId/archive-thread discord::archive_thread DiscordArchive params=services/supportTicketSchemas.supportTicketPublicIdParams body=discord.archiveThread
+POST /api/v1/discord/support/tickets/:publicId/status discord::ticket_status DiscordStatus params=services/supportTicketSchemas.supportTicketPublicIdParams body=discord.supportTicketStatus
+POST /api/v1/discord/support/tickets/:publicId/thread discord::ticket_thread DiscordThread params=services/supportTicketSchemas.supportTicketPublicIdParams body=discord.threadCreated
+POST /api/v1/discord/support/tickets/:publicId/triage-message discord::triage_message DiscordTriage params=services/supportTicketSchemas.supportTicketPublicIdParams body=discord.triageMessage
+POST /api/v1/discord/xp/adjustments discord::xp_adjustment DiscordAdjustment body=services/discordSchemas.discordXpAdjustment
+POST /api/v1/discord/xp/messages discord::xp_message DiscordXp body=services/discordSchemas.discordXpMessageGrant
+POST /api/v1/discord/xp/role-sync discord::xp_role DiscordRole body=services/discordSchemas.discordXpRoleSync
+POST /api/v1/premium/webhook/stripe payments::stripe_hook Empty

@@ -1,0 +1,78 @@
+use super::common::*;
+
+const NEED_LINK: &str = "Link your PocketRealm account first, or use the in-game report flow.";
+
+fn normalized(value: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for c in value.trim().chars() {
+        if c == '-' || c.is_whitespace() {
+            if !gap { out.push('_'); }
+            gap = true;
+        } else {
+            gap = false;
+            out.push(c.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+fn report(fields: &Json, guild: &str, user: &str) -> Json {
+    let area = normalized(field(fields, "area"));
+    let privacy = normalized(field(fields, "privacy"));
+    let area = match area.as_str() {
+        "combat" | "exploration" | "crafting" | "inventory" | "social" | "guild" |
+        "casino" | "payments" | "auth" | "mobile" | "performance" => area.as_str(),
+        _ => "other",
+    };
+    let privacy = match privacy.as_str() {
+        "private" | "public_candidate" => privacy.as_str(),
+        _ => "not_sure",
+    };
+    let mut data = object!{
+        "discordGuildId": guild, "discordUserId": user, "category": "bug", "area": area, "privacy": privacy,
+        "title": field(fields, "title").trim(), "description": field(fields, "description").trim()
+    };
+    let steps = field(fields, "steps").trim();
+    if !steps.is_empty() {
+        set(&mut data, "reproductionSteps", steps.into());
+    }
+    data
+}
+
+pub fn run(bot: &Bot, i: &Interaction) -> Done {
+    if i.guild.is_empty() {
+        return reply(bot, i, status(bot, "warning", "Server only", "Reports only work in the PocketRealm Discord server."));
+    }
+    if i.kind == 2 {
+        // Only an explicit missing link should keep the reporter from opening the form.
+        let profile = bot.game.before_modal(&super::player::path(bot, &i.user, "profile"), i);
+        if matches!(profile, Err(e) if e.code == "DISCORD_LINK_REQUIRED") {
+            return reply(bot, i, status(bot, "warning", "Link required", NEED_LINK));
+        }
+        return bot.discord.answer(i, 9, botcards::components::report_form(&i.user)).map(|_| ());
+    }
+    defer(bot, i, true)?;
+    let body = report(&i.fields, &i.guild, &i.user);
+    let response = match bot.game.post(&format!("{API}/reports"), body) {
+        Ok(result) if result.get("ticket").is_some() => {
+            let ticket = get(&result, "ticket");
+            status(bot, "support", "Report created", &format!("Report `{}` created with status `{}`.",
+                field(ticket, "publicId"), field(ticket, "status")))
+        }
+        Err(e) if e.code == "DISCORD_LINK_REQUIRED" => status(bot, "warning", "Link required", NEED_LINK),
+        _ => status(bot, "error", "Report failed", "Unable to create a report right now. Please try again later."),
+    };
+    edit(bot, i, response)
+}
+
+#[test]
+fn report_fields_use_the_actor_and_skip_empty_steps() {
+    let fields = object!{"area": " combat ", "privacy": " Public-- Candidate ", "steps": "\n "};
+    let data = report(&fields, "guild", "actor");
+    assert_eq!(field(&data, "discordUserId"), "actor");
+    assert_eq!(field(&data, "area"), "combat");
+    assert_eq!(field(&data, "privacy"), "public_candidate");
+    assert!(data.get("reproductionSteps").is_none());
+    assert_eq!(field(&report(&Json::Null, "", ""), "privacy"), "not_sure");
+}

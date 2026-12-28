@@ -1,0 +1,84 @@
+use crate::Bot;
+use botgate::{list, text};
+use json::{Json, object};
+use std::sync::atomic::{AtomicBool, Ordering};
+use crate::flows::common::encoded;
+
+fn synced_path(id: &str) -> String { format!("/api/v1/discord/links/{}/synced", encoded(id)) }
+
+fn once(links: &[Json]) -> impl Iterator<Item = &Json> {
+    let mut seen = std::collections::BTreeSet::new();
+    links.iter().filter(move |link| seen.insert(text(link, "id")))
+}
+
+#[derive(Default)]
+pub struct Summary {
+    pub total: usize,
+    pub synced: usize,
+    pub missing: usize,
+    pub failed: usize,
+}
+
+// The timer and a staff command can start together. Reserve before fetching
+// the batch so the second caller cannot work from a stale copy.
+fn exclusive<T>(busy: &AtomicBool, work: impl FnOnce() -> Option<T>) -> Option<T> {
+    if busy.swap(true, Ordering::AcqRel) { return None; }
+    let result = work();
+    busy.store(false, Ordering::Release);
+    result
+}
+
+pub fn sync(bot: &Bot, guild: &str) -> Option<Summary> {
+    exclusive(&bot.syncing, || batch(bot, guild))
+}
+
+pub fn run(bot: &Bot) {
+    let guild = text(&bot.settings, "guildId");
+    if bot.discord.has_guild(guild) { let _ = sync(bot, guild); }
+}
+
+fn batch(bot: &Bot, guild: &str) -> Option<Summary> {
+    let player = text(&bot.settings, "playerRoleId");
+    let verified = text(&bot.settings, "verifiedRoleId");
+    let value = bot.game.get(&format!("/api/v1/discord/links/unsynced?guildId={guild}")).ok()?;
+    let mut summary = Summary::default();
+    for link in once(list(&value, "links")) {
+        summary.total = summary.total.saturating_add(1);
+        let user = text(link, "discordUserId");
+        let id = text(link, "id");
+        if user.is_empty() || bot.discord.member(guild, user).is_err() {
+            summary.missing = summary.missing.saturating_add(1);
+        } else if matches!(id, "" | "." | "..")
+            || bot.discord.add_role(guild, user, player, "").is_err()
+            || (verified != player && bot.discord.add_role(guild, user, verified, "").is_err())
+            || bot.game.post(&synced_path(id), object!{}).is_err() {
+            summary.failed = summary.failed.saturating_add(1);
+        } else {
+            summary.synced = summary.synced.saturating_add(1);
+        }
+    }
+    Some(summary)
+}
+
+#[test]
+fn role_sweep_releases_on_error() {
+    let busy = AtomicBool::new(false);
+    let result: Option<()> = exclusive(&busy, || {
+        assert_eq!(exclusive(&busy, || Some(1)), None);
+        None
+    });
+    assert!(result.is_none());
+    assert_eq!(exclusive(&busy, || Some(2)), Some(2));
+}
+
+#[test]
+fn one_receipt_per_link() {
+    let link = object!{"id":"a"};
+    let next = object!{"id":"b"};
+    assert_eq!(once(&[link.clone(), next, link]).count(), 2);
+}
+
+#[test]
+fn receipt_path() {
+    assert_eq!(synced_path("a/b?c"), "/api/v1/discord/links/a%2Fb%3Fc/synced");
+}

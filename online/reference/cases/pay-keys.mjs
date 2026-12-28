@@ -1,13 +1,11 @@
 // The intent wins over the session. Both keys belong to characters.
 import assert from 'node:assert/strict'
-import { signed } from '../services.mjs'
-import { event, retrieve, session, webhook } from './pay-checkout.mjs'
+import { deliverer, retrieve, session } from './pay-checkout.mjs'
 
 export default async function ({ db, users, call, answer, now }) {
   const { a, b } = users
   const mismatch = '409 PURCHASE_PLAYER_MISMATCH'
-  const deliver = (name, data, expected = '200') =>
-    call(name, null, webhook, undefined, { ...signed(event(name, data)), expected })
+  const deliver = deliverer(call)
   const confirm = (name, who, data, expected = '200') => {
     answer('stripe', retrieve(name), { status: 200, body: data })
     return call(name, who, 'POST /premium/confirm', { sessionId: name }, { expected })

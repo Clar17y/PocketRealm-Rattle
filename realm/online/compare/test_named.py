@@ -1,5 +1,5 @@
 """Run with python -B -m unittest discover -s realm/online/compare."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -242,8 +242,11 @@ class ReleaseList(unittest.TestCase):
             log = Path(root) / "log.txt"
             log.write_text("\n".join([f"{suite} 39 steps, {len(rows)} differences in {steps} cases", *map(json.dumps, rows)]),
                            encoding="utf-8")
-            with patch.object(sys, "argv", ["named.py", str(log)]), redirect_stderr(io.StringIO()) as said:
-                return named.main(), said.getvalue().splitlines()
+            with patch.object(sys, "argv", ["named.py", str(log)]), redirect_stderr(io.StringIO()) as said, \
+                    redirect_stdout(io.StringIO()) as count:
+                code = named.main()
+            self.assertEqual(count.getvalue(), "1 suites with 39 steps\n")
+            return code, said.getvalue().splitlines()
 
     def test_there_is_one_list(self):
         folder = Path(named.__file__).resolve().parent

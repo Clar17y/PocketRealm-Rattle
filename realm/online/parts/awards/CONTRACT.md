@@ -89,7 +89,8 @@ boards after 15 minutes but can serve older scores. We use 0 for replay to calcu
 
 1. **Age.** It counts from before the first statement of the calculation. At that age the next request
    tries to refresh the page. If the database refuses the read, the last kept public page for that same
-   board can still answer with its original time. The next request tries again. Without a kept page
+   board can still answer with its original time, and the log names the refusal. The next request tries again.
+   A weekly page or the summary does not outlive its week in this way. Without a usable page
    the error stands. Zero disables storage. A payout of crowns and the end, evaluation or merge of a
    season empty the store, and a calculation that began before that is not kept. Another process on the
    same database doesn't notice and can still serve its own pages.

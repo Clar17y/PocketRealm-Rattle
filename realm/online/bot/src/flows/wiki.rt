@@ -1,0 +1,106 @@
+use super::common::*;
+
+use botcards::escape;
+
+fn label(value: &str) -> String {
+    let mut out = String::new();
+    for c in value.chars() {
+        if "\\`*_{}[]()#+.!|>".contains(c) { out.push('\\'); }
+        out.push(c);
+    }
+    out
+}
+
+fn origin(url: &str) -> Option<(String, &str)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if !matches!(scheme.as_str(), "https" | "http") { return None; }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let authority = authority.rsplit('@').next()?.to_ascii_lowercase();
+    if authority.is_empty() || authority.contains(['\\', ' ']) { return None; }
+    let port = if scheme == "https" { ":443" } else { ":80" };
+    Some((format!("{scheme}://{}", authority.strip_suffix(port).unwrap_or(&authority)), tail))
+}
+
+fn destination(base: &str, raw: &str) -> Option<String> {
+    let (site, base_path) = origin(base)?;
+    let raw = raw.trim().replace(['\r', '\n', '\t'], "");
+    let full;
+    let relative;
+    let path = if raw.starts_with("//") || raw.contains("://") && !raw.starts_with('/') {
+        full = if raw.starts_with("//") { format!("{}:{raw}", site.split_once(':')?.0) } else { raw };
+        let (other, tail) = origin(&full)?;
+        if other != site { return None; }
+        tail
+    } else if raw.starts_with('/') {
+        &raw
+    } else {
+        let base_path = base_path.split(['?', '#']).next()?;
+        let parent = base_path.rsplit_once('/').map_or("", |(p, _)| p);
+        relative = format!("{parent}/{raw}");
+        &relative
+    };
+    let (pathname, tail) = path.split_at(path.find(['?', '#']).unwrap_or(path.len()));
+    if pathname.contains('\\') { return None; }
+    let mut segments = Vec::new();
+    let mut directory = false;
+    for part in pathname.split('/').skip(1) {
+        directory = true;
+        match part.to_ascii_lowercase().as_str() {
+            "." | "%2e" => {}
+            ".." | ".%2e" | "%2e." | "%2e%2e" => { segments.pop(); }
+            _ => { segments.push(part); directory = false; }
+        }
+    }
+    if segments.first() != Some(&"wiki") { return None; }
+    if directory { segments.push(""); }
+    let mut out = site;
+    for b in format!("/{}{tail}", segments.join("/")).bytes() {
+        if !(33..127).contains(&b) || b"()[]<>:\"`{}".contains(&b) {
+            out.push_str(&format!("%{b:02X}"));
+        } else {
+            out.push(b as char);
+        }
+    }
+    Some(out)
+}
+
+fn result(base: &str, item: &Json) -> Option<String> {
+    let url = destination(base, field(item, "url"))?;
+    let mut title = label(field(item, "title"));
+    let section = field(item, "section");
+    if !section.is_empty() { title.push_str(&format!(" - {}", label(section))); }
+    let mut line = format!("- [{title}]({url})");
+    let snippet = field(item, "snippet");
+    if !snippet.is_empty() { line.push_str(&format!(" - {}", escape(snippet))); }
+    Some(line)
+}
+
+pub fn run(bot: &Bot, i: &Interaction) -> Done {
+    let query = text(option(&i.options, "query")).trim();
+    defer(bot, i, false)?;
+    let Ok(data) = bot.game.get(&format!("{API}/wiki/search?q={}", encoded(query))) else {
+        return edit(bot, i, status(bot, "error", "Wiki unavailable",
+            "Unable to search the PocketRealm wiki right now. Please try again later."));
+    };
+    let base = field(&bot.settings, "webBaseUrl");
+    let lines: Vec<_> = list(get(&data, "results")).iter().filter_map(|v| result(base, v)).take(5).collect();
+    let query = escape(query);
+    let response = if lines.is_empty() {
+        status(bot, "info", "No wiki results", &format!("No wiki results found for \"{query}\"."))
+    } else {
+        status(bot, "wiki", &format!("Wiki results for \"{query}\""), &lines.join("\n"))
+    };
+    edit(bot, i, response)
+}
+
+#[test]
+fn only_links_under_the_configured_wiki() {
+    let base = "https://game.invalid/site";
+    for bad in ["//other.invalid/wiki", "/wikix", "/wiki/%2e./other", "http://game.invalid/wiki"] {
+        assert!(destination(base, bad).is_none());
+    }
+    assert_eq!(destination(base, "/wiki/a(b)?q=[:]#here").as_deref(),
+        Some("https://game.invalid/wiki/a%28b%29?q=%5B%3A%5D#here"));
+}

@@ -7,8 +7,10 @@ fn bounds_and_fields()
     panics_only_if { ⊤ }
 {
     assert!(room(255, 256) && !room(256, 256) && !room(usize::MAX, usize::MAX));
-    assert_eq!(remaining(65535), 1);
-    assert_eq!(remaining(65536), 0);
+    assert_eq!(remaining(65536, 65535), 1);
+    assert_eq!(remaining(65536, 65536), 0);
+    assert_eq!(remaining(1048576, 65536), 983040);
+    assert_eq!(remaining(0, usize::MAX), 0);
     assert!(line("key") && !line("k\rey") && !line("k\ney"));
     assert!(!header("Host", "elsewhere") && !header("X", "abc\r\nX: b") && !header("X:", "x"));
     assert!(header("Authorization", "Bearer value"));
@@ -18,4 +20,19 @@ fn bounds_and_fields()
     assert_eq!(endpoint("https://local:444/a?q=x").unwrap().3, "/a?q=x");
     assert_eq!(endpoint("https://local").unwrap().3, "/");
     assert_eq!(endpoint("https://[::1]:444?q=x").unwrap().3, "/?q=x");
+}
+
+#[test]
+fn authority_ports()
+    panics_only_if { ⊤ }
+{
+    for host in ["local", "[::1]"] {
+        assert_eq!(endpoint(&format!("https://{host}")).unwrap().2, 443);
+        assert_eq!(endpoint(&format!("https://{host}:65535")).unwrap().2, 65535);
+        for port in ["", "0", "65536", "+443", "44:3"] {
+            assert!(endpoint(&format!("https://{host}:{port}")).is_none());
+        }
+    }
+    assert!(endpoint("https://[::1]443").is_none());
+    assert!(endpoint("https://:443").is_none());
 }
