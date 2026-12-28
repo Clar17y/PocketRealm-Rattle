@@ -657,7 +657,7 @@ impl Screen<'_> {
     fn upgrades(&self, out: &mut String, own: &Guild, staff: bool) {
         let active = self.hall.seats.iter().filter(|s| s.guild == own.id && guildworks::active(s.active, self.v.now)).count();
         let _ = write!(out, r#"<section class="panel content"><p>Each active member adds a tenth of the listed bonus, up to ten members. Only active members receive it.</p><p>Active members now: {}.</p></section>"#, active);
-        let scaled = |kind, tier| guildworks::bonus(guildworks::strength(kind, tier), active as u32, 0, 0).value() * 100.0;
+        let scaled = |kind, tier| f64::from_bits(guildworks::bonus(guildworks::strength(kind, tier), active as u32, 0, 0).to_bits()) * 100.0;
         for kind in 0..5u32 {
             let running = own.running(kind, self.v.now);
             let _ = write!(out, r#"<section class="panel content"><div class="row"><div><h2>{}</h2><p>{}</p></div>"#,
@@ -706,6 +706,7 @@ impl Screen<'_> {
             let o = &c.offer;
             let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>{}</span></h3>"#, words::contract(o.kind),
                 if c.done { "Complete".to_string() } else { left(ends.saturating_sub(self.v.now)) });
+            let _ = write!(out, "<p>{}</p>", contract_goal(o.kind));
             meter(out, "Progress", c.count as u64, o.target as u64);
             let _ = write!(out, "<p>+{} Guild XP · +{} Treasury · +{} Renown</p>", amount(o.xp as u64), amount(o.treasury as u64), o.renown);
             if staff && !c.done && self.g.version < u32::MAX {
@@ -945,6 +946,19 @@ impl Screen<'_> {
             out.push_str("</section>");
         }
         Ok(())
+    }
+}
+
+fn contract_goal(kind: u32) -> &'static str {
+    match kind {
+        0 => "Defeat monsters.",
+        1 => "Defeat monsters of any family.",
+        2 => "Sign up for world boss rounds.",
+        3 => "Craft items.",
+        4 => "Craft rare, epic or legendary items.",
+        5 => "Gather resources.",
+        6 => "Spend turns exploring.",
+        _ => "Win Arena fights as the defender.",
     }
 }
 
@@ -1224,6 +1238,19 @@ mod tests {
         }
         for row in &REASONS { assert!(seen.contains(&row.0), "{}", row.0); }
         for code in [0, 28, 40, 53, 73, 80, 82] { assert_eq!(refusal(code, &found), "INVALID_STATE"); }
+    }
+
+    #[test]
+    fn every_contract_explains_what_counts() {
+        let mut camp = crate::guild::tests::officers("goals", 11);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let page = show(&camp, 2, "/guild/contracts").unwrap();
+        assert!(page.contains("Spend turns exploring."));
+        for c in &camp.guilds.present.hall.guilds[0].contracts {
+            assert!(page.contains(contract_goal(c.offer.kind)));
+        }
+        assert!(contract_goal(7).contains("defender"));
+        camp.close();
     }
 
     #[test]
