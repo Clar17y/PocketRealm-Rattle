@@ -133,6 +133,13 @@ def table(groups):
     return "\n".join(rows)
 
 
+def seen(suites):
+    """The counts of the earlier run, and why they can differ from those of the list."""
+    turned = [f"`{suite}` ({', '.join(totals['other_order'])})" for suite, totals in suites.items() if "other_order" in totals]
+    counts = " at ".join(str(sum(totals[key] for totals in suites.values())) for key in ("fields", "changed"))
+    return counts + (f", because {' and '.join(turned)} came out in the other order" if turned else "")
+
+
 PENDING = "Follows with the release."
 
 
@@ -156,6 +163,7 @@ def render(base, records):
     history = base["storm_history"]
     failed, repeated = base["sample"]
     website = read(RESULTS / "website-sample.json")
+    observed = read(RESULTS / "observations.json")
     chapters = website["chapters"].values()
     plan = base["plan"]
     cases = trial_cases()
@@ -166,7 +174,7 @@ def render(base, records):
               "ROUTES": base["routes"], "SUITES": len(base["suites"]),
               "UNSERVED": sum(base["unserved"].values()), "DISCORD": base["unserved"]["Discord"],
               "ALL_ROUTES": base["routes"] + sum(base["unserved"].values()),
-              "SERIES": read(RESULTS / "observations.json")["commit"], "SAMPLE_COMMIT": failed["commit"],
+              "SERIES": observed["commit"], "SEEN": seen(observed["suites"]), "SAMPLE_COMMIT": failed["commit"],
               "TESTS": len(record.test_labels()), "RECOVERY": sum(map(len, RECOVERY.values())),
               "RUNS": len(trials()), "SCRIPTS": len({run.split()[0] for run in trials()}),
               "CHECKS": len(cases["check.py"]), "STATEMENTS": len(cases["statements.py"]),

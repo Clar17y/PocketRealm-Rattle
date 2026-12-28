@@ -7511,7 +7511,7 @@
   {
     "suite": "versions",
     "step": "travel-wild-travel",
-    "reason": "Travel and encounter commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
+    "reason": "Travel and encounter commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950. Since `109f2681` the ambush log in `events` and `activity_logs` names the monster without its role. Since `29edbda6` the comparison sorts the new items in `stateUpdates`.",
     "reference": "turns/CONTRACT.md, locked bank",
     "fields": [
       {

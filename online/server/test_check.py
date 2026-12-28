@@ -137,13 +137,20 @@ class Records(unittest.TestCase):
         with self.assertRaises(ValueError):
             check.labelled("# Name\n", True)
 
-    def test_the_table_keeps_the_remark_on_one_step(self):
-        rows = check.table(expected()).splitlines()
-        locked = [row for row in rows if "The original ran out of retries." in row]
-        remark = "The two unchanged sacrifice identities appear in reversed deletion order in this run. |"
-        self.assertEqual([row.endswith(remark) for row in locked], [False, True])
-        self.assertEqual(locked[1].count("`"), 4)
-        self.assertIn("`crafting-forge-upgrade-no-turns-retry-3`", locked[1])
+    def test_the_table_keeps_a_remark_on_its_own_step(self):
+        locked = [row.split(" | ") for row in check.table(expected()).splitlines() if "The original ran out of retries." in row]
+        self.assertEqual(len(locked), 3)
+        alone = {steps: reason for _, steps, reason in locked if "," not in steps}
+        self.assertIn("in reversed deletion order in this run.", alone["`crafting-forge-upgrade-no-turns-retry-3`"])
+        self.assertIn("names the monster without its role.", alone["`travel-wild-travel`"])
+
+    def test_the_counts_of_the_earlier_run_name_what_came_out_in_the_other_order(self):
+        suites = {"casino": dict(fields=16, changed=1, other_order=["simultaneous bets", "stored bets"]),
+                  "guild": dict(fields=55, changed=4)}
+        self.assertEqual(check.seen(suites),
+                         "71 at 5, because `casino` (simultaneous bets, stored bets) came out in the other order")
+        del suites["casino"]["other_order"]
+        self.assertEqual(check.seen(suites), "71 at 5")
 
     def test_a_release_counts_every_run(self):
         with TemporaryDirectory() as temp:

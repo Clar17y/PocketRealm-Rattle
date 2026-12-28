@@ -168,12 +168,15 @@ Requests for the same player wait for each other. Private PostgreSQL rows replac
 
 ### Named replay differences
 
-An [earlier run](results/observations.json) of all @@SUITES@@ suites on `@@SERIES@@` had these differences and no others.
+An [earlier run](results/observations.json) of all @@SUITES@@ suites on `@@SERIES@@` had only differences from the
+[exact list](differences.json). In its default order the list has @@FIELDS@@ fields at @@CHANGED@@ steps, and that run
+had @@SEEN@@.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
+The numbers of the logs count every request to the build service, also builds and commits, so they have gaps.
+The log of a single suite without differences is one line, so its digest repeats from run to run.
 A log does not name its build, so the commits are the author's word.
-The [exact list](differences.json) covers @@FIELDS@@ fields at @@CHANGED@@ steps. Each entry pins a
-field path, both values or their digests, and row identity where applicable. The checker rejects
-extra, missing or repeated observations. In four places either order is right: a tie in `seasons`, a grant and
+Each entry of the list pins a field path, both values or their digests, and row identity where applicable. The checker
+rejects extra, missing or repeated observations. In four places either order is right: a tie in `seasons`, a grant and
 an upgrade that meet at the treasury of a guild in `guild`, the messages about two simultaneous bets in `casino`,
 and the same two bets in the list of their round.
 The bet that is stored first can be confirmed last, so messages and list are independent of each other.

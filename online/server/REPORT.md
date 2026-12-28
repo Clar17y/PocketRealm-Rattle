@@ -146,12 +146,15 @@ Requests for the same player wait for each other. Private PostgreSQL rows replac
 
 ### Named replay differences
 
-An [earlier run](results/observations.json) of all 57 suites on `3ddcd9d3` had these differences and no others.
+An [earlier run](results/observations.json) of all 57 suites on `3ddcd9d3` had only differences from the
+[exact list](differences.json). In its default order the list has 1010 fields at 76 steps, and that run
+had 995 at 75, because `casino` (simultaneous bets, stored bets) came out in the other order.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
+The numbers of the logs count every request to the build service, also builds and commits, so they have gaps.
+The log of a single suite without differences is one line, so its digest repeats from run to run.
 A log does not name its build, so the commits are the author's word.
-The [exact list](differences.json) covers 1010 fields at 76 steps. Each entry pins a
-field path, both values or their digests, and row identity where applicable. The checker rejects
-extra, missing or repeated observations. In four places either order is right: a tie in `seasons`, a grant and
+Each entry of the list pins a field path, both values or their digests, and row identity where applicable. The checker
+rejects extra, missing or repeated observations. In four places either order is right: a tie in `seasons`, a grant and
 an upgrade that meet at the treasury of a guild in `guild`, the messages about two simultaneous bets in `casino`,
 and the same two bets in the list of their round.
 The bet that is stored first can be confirmed last, so messages and list are independent of each other.
@@ -214,7 +217,8 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 | `spar` | `fight` | The next fight inherits initialized skills and 200 fewer turns. |
 | `tavern` | `discover-neighbors` | The actor receives the exploration achievement before the discovery message. NPC responses are unchanged. |
 | `versions` | `pvp-challenge-a-vs-b` | BirchLeaf already announced Dedicated after the contested craft. The same achievement cooldown suppresses both Gladiator chat rows. |
-| `versions` | `admin-admin-turns-grant`, `boss-boss-signup-concurrent-ab`, `casino-exchange-success-a`, `combat-auto-resolve-room-1`, `combat-start-melee-victory`, `crafting-craft-no-turns`, `crafting-forge-reroll-no-turns-retry-3`, `crafting-salvage-batch-no-turns`, `crafting-salvage-no-turns-retry-2`, `expedition-expedition-recover-ko-success-retry-2`, `expedition-expedition-signup-2-b-retry-3`, `forage-hp-recover-success-retry-3`, `forage-hp-rest-success`, `forage-mine-partial`, `forage-resources-rest-stamina-retry-2`, `guild-guild-create-a`, `guild-guild-project-turns-player-a`, `inventory-repair-damaged-retry-2`, `inventory-repair-equipped-damaged`, `player-skillpoints-respec-success-retry-2`, `pvp-challenge-a-vs-b-retry-2`, `pvp-scout-b`, `quests-ach-claim-turns-retry-2`, `travel-explore`, `travel-wild-travel` | The bank lock lets the action finish while other clients write. The original ran out of retries. |
+| `versions` | `admin-admin-turns-grant`, `boss-boss-signup-concurrent-ab`, `casino-exchange-success-a`, `combat-auto-resolve-room-1`, `combat-start-melee-victory`, `crafting-craft-no-turns`, `crafting-forge-reroll-no-turns-retry-3`, `crafting-salvage-batch-no-turns`, `crafting-salvage-no-turns-retry-2`, `expedition-expedition-recover-ko-success-retry-2`, `expedition-expedition-signup-2-b-retry-3`, `forage-hp-recover-success-retry-3`, `forage-hp-rest-success`, `forage-mine-partial`, `forage-resources-rest-stamina-retry-2`, `guild-guild-create-a`, `guild-guild-project-turns-player-a`, `inventory-repair-damaged-retry-2`, `inventory-repair-equipped-damaged`, `player-skillpoints-respec-success-retry-2`, `pvp-challenge-a-vs-b-retry-2`, `pvp-scout-b`, `quests-ach-claim-turns-retry-2`, `travel-explore` | The bank lock lets the action finish while other clients write. The original ran out of retries. |
+| `versions` | `travel-wild-travel` | The bank lock lets the action finish while other clients write. The original ran out of retries. Since `109f2681` the ambush log in `events` and `activity_logs` names the monster without its role. Since `29edbda6` the comparison sorts the new items in `stateUpdates`. |
 | `versions` | `crafting-forge-upgrade-no-turns-retry-3` | The bank lock lets the action finish while other clients write. The original ran out of retries. The two unchanged sacrifice identities appear in reversed deletion order in this run. |
 
 ### Limits outside those observations

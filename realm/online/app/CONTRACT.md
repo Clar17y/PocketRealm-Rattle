@@ -20,8 +20,8 @@ Exactly one registration owns each route. The app handles health and dispatches 
 twenty-four entry routes to the accounts crate. Each remaining route goes to one part. A registered
 part that returns no action still gives a 404 or the deferred refusal.
 
-The website locks a button only while its request runs, and these answers come sooner. When double clicks were tried, half of
-them came within 13 ms, in the original within 46 ms. So the second click more often counts as an order of its own.
+The website locks a button only while its request runs, and these answers come sooner. So the second click more often
+counts as an order of its own.
 Where rows carry the same time, or a list has no order at all, PostgreSQL decides, and the two servers ask in different ways.
 The start page's bag, buffs, sites, members of a guild, skills and worn pieces can come in another order, and so can the
 skills in a reply, the stash, guilds of the same level and the wear of two pieces in a fight. A draw from such a list can
