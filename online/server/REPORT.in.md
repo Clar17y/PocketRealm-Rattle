@@ -127,7 +127,7 @@ These faults were in earlier versions of the server. A review is an independent 
 The comparison is the replay. In the browser we used the original website. The random players are programs that send
 the same random requests to both servers.
 We have no record of a fault that a proof found in a finished part.
-The last column names what covers the fault in this release. We chose it by reading and did not run it on the older version.
+The last column names what covers the fault in this release. We chose it by reading and ran only the suites `found-*` on the older version.
 
 | Found by | Fault | Commit with the repair | Covered today by |
 | --- | --- | --- | --- |
@@ -151,6 +151,46 @@ The last column names what covers the fault in this release. We chose it by read
 | Random players | An enemy of the expeditions could not be fought by its ID. | `3927f355` | `spiderling` in [`battle.py`](../../realm/online/trial/battle.py) |
 | Random players | The log of a room left out exhaustion and potions without healing. | `d9aa9a97` | Unit tests of the [battle part](../../realm/online/parts/battle/src/rounds.rt) |
 | Random players | The attacker's damage in the Arena left out wounds that go on. | `3080382c` | Unit tests of the [people part](../../realm/online/parts/people/src/tests.rt) |
+| Random players | Every line in the log of an ambush called an elite monster elite. The original says it only when the monster appears. | `109f2681` | Suites `found-roads` and `found-fights` |
+| Random players | A spar of two players whose IDs are also those of accounts ended in an error. | `6add538a` | Suite `found-fights` |
+| Random players | An address that nobody can decode was refused before the session was asked for. | `8008ff5f`, `5f2bac51` | Suite `found-odd` |
+| Random players | A fight plan with a place above 2,147,483,647 was refused before its other faults. | `e41a0c64` | Suite `found-odd` |
+| Random players | Nodes that were found at the same moment came in another order. | `e40e0e4c` | Suite `found-trade` |
+
+### Random steps
+
+A random player follows a seed. What it asks for next depends on the dice and on the original's last answer
+([how](../reference/README.md#random-walks)). We recorded 180 such walks with the original, most of them with 300 steps
+or more. We replayed their 49,529 steps on the build of `b67ee3ee`, which has the repairs of all rows "Random players"
+above. 95 walks had no difference. In the other 85 walks 717 steps differed.
+
+They showed one more fault: rooms and expeditions saved the wound of Death Mark with a kind of damage that the original
+leaves out. `044428e2` repairs it. Contracts of the server name the reasons of all other differences. In the first 104
+walks with 26,279 steps they were:
+
+| What differs | Steps |
+| --- | ---: |
+| A list that the original does not sort comes in another order. | 135 |
+| The fighters of a boss act in another order, so blows and loot go to others. | 113 |
+| The original still sends the lines of a zone to a page whose player has left it. | 93 |
+| Our public summary of the rankings has no time while it is empty. | 33 |
+| Our archive of a season has ranks, even if nobody had opened a ranking. | 30 |
+| The original takes the names of all actions in an expedition from the first fighter. | 19 |
+| Our administrator can't give more than 160 attribute points. | 17 |
+| A guild earns two badges at once, and the chat has one line for them. | 16 |
+| 18 other reasons, each at one to seven steps | 45 |
+
+A step can have two reasons. Four more walks stopped while they were recorded, because of a mistake in the walk itself.
+
+Nine of the 180 walks are published as suites, recorded again. We chose walks without a difference, so they do not show
+how often one differs. For the guilds that took 25 more recordings of 150 steps: one had no difference and is the
+suite `walk-guild-26`. The others differed at two to 15 steps for reasons of the same kinds, three also for Death Mark.
+
+The suites `found-*` keep the shortest steps for the repairs that no other check here covers. On the build of `a8626e42`,
+which lacks these repairs, each of the four differs at the steps of its repairs.
+
+The recordings of the other walks are unpublished, and so are the logs of all walks, also those of the evening that found
+the faults above.
 
 ## What changes
 
