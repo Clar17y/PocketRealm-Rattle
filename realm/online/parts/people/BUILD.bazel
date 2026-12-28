@@ -15,7 +15,7 @@ rattle_library(
         "//realm/online/shared/events:onlineevents",
         "//realm/online/shared/progress:onlineprogress",
         "//realm/online/shared/settle:onlinesettle",
-        "//realm/pvp:pvp",
+        "//realm/online/shared/hand/pvp:pvp",
         "//realm/online/rows:rows",
         "//realm/online/rows/common:rowbase",
         "//realm/api:api",

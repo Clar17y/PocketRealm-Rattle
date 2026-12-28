@@ -1,0 +1,44 @@
+#![dialect(Rust)]
+
+use super::{chosen, rewarded};
+use styles::Form;
+
+// The Bandit Lord's Blade asks for 30 in Melee and gives 12 attack.
+const BLADE: u32 = 148;
+
+fn worn(kind: u32) -> [u32; 12] { [kind, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
+
+#[test]
+fn a_weapon_above_the_skill_counts_with_the_real_skill() {
+    let s = attributes::starter();
+    let form = Form { ranged: 40, magic: 50, broken: 0 };
+    for room in [false, true] {
+        assert_eq!(styles::rewarded(&s, 50, 10, 0, &worn(BLADE), form, room).err(), Some("INSUFFICIENT_LEVEL"));
+        let p = rewarded(&s, 50, 10, 0, &worn(BLADE), form, room).unwrap();
+        let attack = 10 + 12 + s.strength;
+        assert_eq!((p.skill, p.attack, p.low, p.high), (0, attack, 1 + attack / 5, 5 + attack / 2));
+        let able = styles::rewarded(&s, 50, 30, 0, &worn(BLADE), form, room).unwrap();
+        assert_eq!((able.attack - p.attack, able.accuracy - p.accuracy), (20, 10));
+        assert_eq!((able.hp, able.cap, able.defence, able.speed), (p.hp, p.cap, p.defence, p.speed));
+        assert_eq!(chosen(10, form, 0, &worn(BLADE), room), Ok(0));
+    }
+}
+
+#[test]
+fn a_broken_weapon_above_the_skill_still_chooses_it() {
+    let s = attributes::starter();
+    let form = Form { ranged: 40, magic: 50, broken: BLADE };
+    assert_eq!(styles::chosen(10, form, 0, &[0; 12], false), Err("INSUFFICIENT_LEVEL"));
+    assert_eq!(chosen(10, form, 0, &[0; 12], false), Ok(0));
+    let p = rewarded(&s, 50, 10, 0, &[0; 12], form, false).unwrap();
+    assert_eq!((p.skill, p.attack), (0, 10 + s.strength));
+}
+
+#[test]
+fn every_other_refusal_stays() {
+    let s = attributes::starter();
+    let form = Form { ranged: 1, magic: 1, broken: 0 };
+    assert_eq!(rewarded(&s, 0, 10, 0, &worn(BLADE), form, false).err(), Some("invalid combat stats"));
+    assert_eq!(rewarded(&s, 50, 0, 0, &worn(BLADE), form, false).err(), Some("invalid combat stats"));
+    assert_eq!(rewarded(&s, 50, 10, 0, &worn(3), form, false).err(), Some("INVALID_SLOT"));
+}

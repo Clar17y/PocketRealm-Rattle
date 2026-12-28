@@ -35,4 +35,5 @@ every end of a lost fight.
 Battle, world and Arena use the same slot, unlock and equipment adapter. The first four pieces use
 a mask. Other working pieces use the catalogue slot and the gear service's combat code, including
 unrolled crafts and active boss stones. A broken main hand supplies only the broken weapon kind.
+A weapon can ask for more skill than the hero has. It then counts with the real skill (`../hand`).
 Missing durability on both instance and template means the item does not wear out.

@@ -1,0 +1,63 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The fights between heroes of //realm/pvp, built once more with this server's check of the weapon in the hand. The proofs
+# name the crate, so it keeps its name. No program can contain both.
+genrule(
+    name = "sources",
+    srcs = ["//realm/pvp:pvp_files"],
+    outs = [
+        "proofs/Invariants.antt",
+        "proofs/Lib.antt",
+        "specs/Lib.antt",
+        "src/fight.rt",
+        "src/fight_tests.rt",
+        "src/lib.rt",
+        "src/tests.rt",
+    ],
+    cmd = """
+        for file in $(OUTS); do
+            sed 's/styles::\\(rewarded\\|chosen\\)(/onlinehand::\\1(/' "realm/pvp/$${file#$(RULEDIR)/}" > "$$file"
+        done
+        grep -q 'onlinehand::rewarded(' $(location src/fight.rt)
+        grep -q 'onlinehand::chosen(' $(location src/fight.rt)
+    """,
+)
+
+rattle_library(
+    name = "pvp",
+    root = "src/lib.rt",
+    srcs = [
+        "src/fight.rt",
+        "src/fight_tests.rt",
+        "src/lib.rt",
+        "src/tests.rt",
+    ],
+    proofs = [
+        "proofs/Invariants.antt",
+        "proofs/Lib.antt",
+    ],
+    specs = ["specs/Lib.antt"],
+    deps = [
+        "//actions:actions",
+        "//curves:curves",
+        "//damage:damage",
+        "//escape:escape",
+        "//power:power",
+        "//realm/attributes:attributes",
+        "//realm/online/shared/hand:onlinehand",
+        "//realm/outfit:outfit",
+        "//realm/rotations:rotations",
+        "//realm/styles:styles",
+        "//realm/tactics:tactics",
+        "//realm/talents:talents",
+        "//realm/wilds:wilds",
+        "//resources:resources",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "pvp_test",
+    size = "small",
+    crate = ":pvp",
+)

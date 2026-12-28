@@ -1,0 +1,60 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The fights with monsters of //realm/tactics, built once more with this server's check of the weapon in the hand.
+genrule(
+    name = "sources",
+    srcs = ["//realm/tactics:tactics_files"],
+    outs = [
+        "proofs/Lib.antt",
+        "specs/Lib.antt",
+        "src/data.rt",
+        "src/journal.rt",
+        "src/lib.rt",
+        "src/tests.rt",
+    ],
+    cmd = """
+        for file in $(OUTS); do
+            sed 's/styles::rewarded(/onlinehand::rewarded(/' "realm/tactics/$${file#$(RULEDIR)/}" > "$$file"
+        done
+        grep -q 'onlinehand::rewarded(' $(location src/lib.rt)
+    """,
+)
+
+rattle_library(
+    name = "onlinetactics",
+    root = "src/lib.rt",
+    srcs = [
+        "src/data.rt",
+        "src/journal.rt",
+        "src/lib.rt",
+        "src/tests.rt",
+    ],
+    proofs = ["proofs/Lib.antt"],
+    specs = ["specs/Lib.antt"],
+    deps = [
+        "//actions:actions",
+        "//damage:damage",
+        "//prefixes:prefixes",
+        "//realm/attributes:attributes",
+        "//realm/frontier:frontier",
+        "//realm/guildworks:guildworks",
+        "//realm/online/shared/hand:onlinehand",
+        "//realm/outfit:outfit",
+        "//realm/roster:roster",
+        "//realm/rotations:rotations",
+        "//realm/shop:shop",
+        "//realm/styles:styles",
+        "//realm/talents:talents",
+        "//realm/wilds:wilds",
+        "//resources:resources",
+        "//support:support",
+        "//templates:templates",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinetactics_test",
+    size = "small",
+    crate = ":onlinetactics",
+)
