@@ -1,0 +1,74 @@
+use super::*;
+
+fn label(s: &str) -> String {
+    let mut words = Vec::new();
+    for word in s.split(|c: char| c == '_' || c == '-' || c.is_whitespace()) {
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            words.push(format!("{}{}", first.to_string().to_uppercase(), chars.as_str().to_lowercase()));
+        }
+    }
+    words.join(" ")
+}
+
+fn duration(ms: f64) -> String {
+    let minutes: u64 = FloatCast::cast((MaybeNan::new(ms) / 60000.0).ceil());
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m}m"),
+        (h, 0) => format!("{h}h"),
+        (h, m) => format!("{h}h {m}m"),
+    }
+}
+
+pub(super) fn build(name: &str, v: &Json, map: &Json) -> Option<Json> {
+    let mut body = Vec::new();
+    let (key, title) = match name {
+        "buildProfileCard" => {
+            let mut details = vec![format!("Level {}", value(v, "characterLevel"))];
+            for k in ["activeTitle", "realmLabel"] {
+                if !field(v, k).is_empty() { details.push(value(v, k)); }
+            }
+            body.push(details.join(" | "));
+            ("profile", value(v, "username"))
+        }
+        "buildTurnsCard" => {
+            body.push(format!("{} turns available.", value(v, "currentTurns")));
+            if let Json::Number(ms) = get(v, "timeToCapMs") { body.push(format!("Time to cap: {}.", duration(*ms))); }
+            let last = field(v, "lastRegenAt");
+            if !last.is_empty() { body.push(format!("Last regenerated: {}.", timestamp(last, "R", "unknown"))); }
+            ("turns", "Turns".to_string())
+        }
+        "buildSkillsCard" => {
+            if list(v).is_empty() { return Some(status("info", "Skills", "No PocketRealm skills found yet.", map)); }
+            for skill in list(v) {
+                body.push(format!("{} Lv {} ({} XP)", label(field(skill, "skillType")), value(skill, "level"), value(skill, "xp")));
+            }
+            ("skills", "Skills".to_string())
+        }
+        "buildRankCard" => {
+            if matches!(v.get("rank"), Some(Json::Null)) { body.push("Rank: Unranked".to_string()); }
+            else {
+                let mut rank = format!("Rank: #{}", value(v, "rank"));
+                if number(get(v, "totalPlayers")) != 0.0 { rank.push_str(&format!(" of {}", value(v, "totalPlayers"))); }
+                body.push(rank);
+            }
+            if !matches!(v.get("score"), Some(Json::Null)) { body.push(format!("Score: {}", value(v, "score"))); }
+            let last = field(v, "lastRefreshedAt");
+            if !last.is_empty() { body.push(format!("Updated: {}", timestamp(last, "R", "unknown"))); }
+            ("victory", format!("{} Rank", label(field(v, "category"))))
+        }
+        _ => return None,
+    };
+    Some(lines(key, &title, &body, map, &Json::Null))
+}
+
+pub fn welcome(user: &str, config: &Json) -> Json {
+    let options = object!{ "allowedMentions": object!{
+        "users": vec![user], "roles": Json::List(Vec::new()), "parse": Json::List(Vec::new())
+    } };
+    lines("welcome", &format!("Welcome to PocketRealm, <@{user}>"), &[
+        "Use `/link` to connect your game account, `/wiki` for game help, and `/report` if you need support.".to_string(),
+        format!("Friendly duels live in <#{}>.", field(config, "duelsChannelId")),
+        format!("Play: {}", field(config, "webBaseUrl")),
+    ], get(config, "emojiMap"), &options)
+}

@@ -1,0 +1,94 @@
+use super::*;
+
+pub fn escape(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if "\\`*_{}[]()#+.!|><~-".contains(c) { out.push('\\'); }
+        out.push(c);
+        if c == '@' { out.push('\u{200b}'); }
+    }
+    out
+}
+
+// Return an unmatched high surrogate separately. Only the line protocol can
+// express it. A regular UTF-8 card uses a replacement character in its place.
+pub(super) fn cut(s: &str, limit: usize) -> (String, Option<u32>) {
+    let size = units(s);
+    if size <= limit { return (s.to_string(), None); }
+    let mut left = if limit < 3 { size.saturating_sub(3usize.saturating_sub(limit)) } else { limit.saturating_sub(3) };
+    let mut out = String::new();
+    for c in s.chars() {
+        if left == 0 { break; }
+        if c.len_utf16() > left {
+            return (out, Some(0xd800u32.saturating_add((c as u32).saturating_sub(65536) / 1024)));
+        }
+        out.push(c);
+        left = left.saturating_sub(c.len_utf16());
+    }
+    out.push_str("...");
+    (out, None)
+}
+
+pub fn truncate(s: &str, limit: usize) -> String {
+    let (mut value, high) = cut(s, limit);
+    if high.is_some() { value.push_str("\u{fffd}..."); }
+    value
+}
+
+fn decimal(s: &str, length: usize) -> Option<i64> {
+    if s.len() != length || !s.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    s.parse().ok()
+}
+
+fn days(year: i64) -> i64 {
+    let last = year.saturating_sub(1);
+    last.saturating_mul(365).saturating_add(last.div_euclid(4)).saturating_sub(last.div_euclid(100))
+        .saturating_add(last.div_euclid(400))
+}
+
+fn date(value: &str) -> Option<i64> {
+    let mut parts = value.split('-');
+    let year = decimal(parts.next()?, 4)?;
+    let month = decimal(parts.next()?, 2)?;
+    let day = decimal(parts.next()?, 2)?;
+    if parts.next().is_some() || day == 0 || day > 31 { return None; }
+    let before = match month {
+        1 => 0, 2 => 31, 3 => 59, 4 => 90, 5 => 120, 6 => 151, 7 => 181, 8 => 212, 9 => 243, 10 => 273,
+        11 => 304, 12 => 334, _ => return None,
+    };
+    let leap = month > 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    Some(days(year).saturating_sub(days(1970)).saturating_add(before).saturating_add(day)
+        .saturating_sub(if leap { 0 } else { 1 }).saturating_mul(86400))
+}
+
+fn clock(s: &str) -> Option<i64> {
+    let mut parts = s.split(':');
+    let hour = decimal(parts.next()?, 2)?;
+    let minute = decimal(parts.next()?, 2)?;
+    let second = match parts.next() {
+        None => 0,
+        Some(t) => {
+            let raw = match t.split_once('.') {
+                Some((n, frac)) if !frac.is_empty() && frac.bytes().all(|b| b.is_ascii_digit()) => n,
+                _ => t,
+            };
+            decimal(raw, 2)?
+        }
+    };
+    if hour > 23 || minute > 59 || second > 59 || parts.next().is_some() { return None; }
+    Some(hour.saturating_mul(3600).saturating_add(minute.saturating_mul(60)).saturating_add(second))
+}
+
+pub fn timestamp(value: &str, style: &str, fallback: &str) -> String {
+    let Some(seconds) = seconds(value) else { return fallback.to_string(); };
+    format!("<t:{seconds}:{style}>")
+}
+
+fn seconds(value: &str) -> Option<i64> {
+    let Some((day, time)) = value.split_once('T') else { return date(value); };
+    let start = date(day)?;
+    let (time, offset) = if let Some((t, zone)) = time.split_once('+') { (t, clock(zone)?) }
+        else if let Some((t, zone)) = time.split_once('-') { (t, clock(zone)?.saturating_neg()) }
+        else { (time.strip_suffix('Z').unwrap_or(time), 0) };
+    Some(start.saturating_add(clock(time)?).saturating_sub(offset))
+}

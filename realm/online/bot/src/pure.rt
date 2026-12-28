@@ -1,0 +1,13 @@
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+pub fn run() -> ExitCode {
+    let mut out = io::stdout();
+    for input in io::stdin().lines() {
+        let Ok(line) = input else { return ExitCode::FAILURE; };
+        let mut reply = botcards::answer(line.as_bytes());
+        reply.push(b'\n');
+        if out.write_all(&reply).is_err() || out.flush().is_err() { return ExitCode::FAILURE; }
+    }
+    ExitCode::SUCCESS
+}

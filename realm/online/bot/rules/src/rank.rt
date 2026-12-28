@@ -33,7 +33,7 @@ fn options() -> Json {
 
 fn normalized(s: &str) -> String {
     let mut out = String::new();
-    for c in api::text::trimmed(&s.to_lowercase()).chars() {
+    for c in crate::url::trimmed(&s.to_lowercase()).chars() {
         if c.is_ascii_alphanumeric() { out.push(c); }
         else if (c == '_' || c == '-' || c.is_whitespace()) && !out.ends_with(' ') { out.push(' '); }
     }

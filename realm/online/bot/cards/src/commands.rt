@@ -1,0 +1,238 @@
+use super::*;
+
+pub fn commands() -> Json {
+    Json::List(vec![
+        object!{
+            "options": Json::List(Vec::new()),
+            "name": "link",
+            "description": "Link your Discord account to your Pocketrealm account.",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(vec![
+                object!{ "type": 3u32, "name": "query", "description": "Search terms to look up.", "required": true },
+            ]),
+            "name": "wiki",
+            "description": "Search the Pocketrealm wiki.",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(vec![
+                object!{ "type": 3u32, "name": "query", "description": "Item name to look up.", "required": true },
+            ]),
+            "name": "item",
+            "description": "Look up a Pocketrealm item.",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(vec![
+                object!{ "type": 3u32, "name": "query", "description": "Creature name to look up.", "required": true },
+            ]),
+            "name": "mob",
+            "description": "Look up a Pocketrealm creature.",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(vec![
+                object!{
+                    "type": 3u32,
+                    "name": "query",
+                    "description": "Resource name to search for.",
+                    "required": true,
+                },
+            ]),
+            "name": "resource",
+            "description": "Find which zones contain a Pocketrealm resource.",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(vec![
+                object!{
+                    "name": "user",
+                    "description": "Discord user to view. Defaults to you.",
+                    "required": false,
+                    "type": 6u32,
+                },
+            ]),
+            "name": "profile",
+            "description": "View a Pocketrealm player profile.",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(Vec::new()),
+            "name": "turns",
+            "description": "Check your available Pocketrealm turns.",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(Vec::new()),
+            "name": "skills",
+            "description": "View your Pocketrealm skills.",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(vec![
+                object!{
+                    "autocomplete": true,
+                    "type": 3u32,
+                    "name": "category",
+                    "description": "Ranking category to view.",
+                    "required": true,
+                },
+            ]),
+            "name": "rank",
+            "description": "View Pocketrealm rankings.",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(vec![
+                object!{
+                    "name": "opponent",
+                    "description": "Discord user to challenge.",
+                    "required": true,
+                    "type": 6u32,
+                },
+            ]),
+            "name": "duel",
+            "description": "Challenge another player to a duel.",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(Vec::new()),
+            "name": "report",
+            "description": "Report a Pocketrealm support issue.",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(Vec::new()),
+            "name": "notify",
+            "description": "Manage your Pocketrealm notification DMs.",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(vec![
+                object!{
+                    "type": 3u32,
+                    "name": "message",
+                    "description": "Optional one-line message. Omit to open the multi-line editor.",
+                    "required": false,
+                },
+                object!{
+                    "name": "everyone",
+                    "description": "Notify everyone in the announcement channel.",
+                    "required": false,
+                    "type": 5u32,
+                },
+            ]),
+            "name": "announcement",
+            "description": "Post a Pocketrealm announcement.",
+            "default_member_permissions": "32",
+            "type": 1u32,
+        },
+        object!{
+            "options": Json::List(vec![
+                object!{
+                    "type": 1u32,
+                    "name": "sync-roles",
+                    "description": "Sync Discord roles for linked Pocketrealm players.",
+                    "options": Json::List(Vec::new()),
+                },
+                object!{
+                    "type": 1u32,
+                    "name": "repair-ticket",
+                    "description": "Repair a support ticket by public id.",
+                    "options": Json::List(vec![
+                        object!{
+                            "type": 3u32,
+                            "name": "public_id",
+                            "description": "Public support ticket id.",
+                            "required": true,
+                        },
+                    ]),
+                },
+                object!{
+                    "type": 1u32,
+                    "name": "sync-ticket",
+                    "description": "Sync a support ticket by public id.",
+                    "options": Json::List(vec![
+                        object!{
+                            "type": 3u32,
+                            "name": "public_id",
+                            "description": "Public support ticket id.",
+                            "required": true,
+                        },
+                    ]),
+                },
+                object!{
+                    "type": 1u32,
+                    "name": "cleanup-triage",
+                    "description": "Preview or remove duplicate support triage cards.",
+                    "options": Json::List(vec![
+                        object!{
+                            "type": 3u32,
+                            "name": "public_id",
+                            "description": "Optional public support ticket id to clean up.",
+                            "required": false,
+                        },
+                        object!{
+                            "max_value": 100u32,
+                            "min_value": 1u32,
+                            "type": 4u32,
+                            "name": "scan_limit",
+                            "description": "Recent triage messages to scan.",
+                            "required": false,
+                        },
+                        object!{
+                            "name": "confirm",
+                            "description": "Actually delete duplicate cards. Defaults to preview only.",
+                            "required": false,
+                            "type": 5u32,
+                        },
+                    ]),
+                },
+                object!{
+                    "type": 1u32,
+                    "name": "xp-adjust",
+                    "description": "Adjust a player Discord XP balance.",
+                    "options": Json::List(vec![
+                        object!{
+                            "name": "user",
+                            "description": "Discord user to adjust.",
+                            "required": true,
+                            "type": 6u32,
+                        },
+                        object!{
+                            "type": 4u32,
+                            "name": "amount",
+                            "description": "XP amount to add or remove.",
+                            "required": true,
+                        },
+                        object!{
+                            "type": 3u32,
+                            "name": "reason",
+                            "description": "Reason for the XP adjustment.",
+                            "required": true,
+                        },
+                    ]),
+                },
+                object!{
+                    "type": 1u32,
+                    "name": "known-issue",
+                    "description": "Mark a support ticket as a known issue.",
+                    "options": Json::List(vec![
+                        object!{
+                            "type": 3u32,
+                            "name": "public_id",
+                            "description": "Public support ticket id.",
+                            "required": true,
+                        },
+                    ]),
+                },
+            ]),
+            "name": "staff",
+            "description": "Pocketrealm staff support commands.",
+            "default_member_permissions": "32",
+            "type": 1u32,
+        },
+    ])
+}
