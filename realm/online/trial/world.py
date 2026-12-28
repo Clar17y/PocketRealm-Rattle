@@ -562,11 +562,31 @@ def laden():
         ('d1','{MOUSE}','tail',1),('d2','{MOUSE}','fang',1);
         UPDATE players SET current_hp=100 WHERE id='{A}';
     """)
-    with server("./standstill", WORKERS=2) as one:
-        status, data, _ = one.ask("POST", "/api/v1/zones/travel", A, {"zoneId": there})
+    # Count statements, including one-row inserts. Keep no query text or player data.
+    sql("""
+        CREATE TABLE road_batches (fights bigint, sends_rows boolean);
+        CREATE FUNCTION count_road_batch() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO road_batches SELECT count(*),position('RETURNING' in upper(current_query())) > 0
+                FROM batch WHERE activity_type='combat' HAVING count(*) > 0;
+            RETURN NULL;
+        END $$;
+        CREATE TRIGGER road_batch AFTER INSERT ON activity_logs REFERENCING NEW TABLE AS batch
+            FOR EACH STATEMENT EXECUTE FUNCTION count_road_batch();
+    """)
+    try:
+        with server("./standstill", WORKERS=2) as one:
+            status, data, _ = one.ask("POST", "/api/v1/zones/travel", A, {"zoneId": there}, headers={"x-request-id": player(3)})
+        batches = sql("SELECT fights,sends_rows FROM road_batches")
+    finally:
+        sql("DROP TRIGGER road_batch ON activity_logs; DROP FUNCTION count_road_batch(); DROP TABLE road_batches;")
     assert status == 200 and not data["aborted"] and data["zone"]["id"] == there, (status, data.get("error", {}).get("code"))
     fights = len(data["events"])
     assert fights > 1 and {e["type"] for e in data["events"]} == {"ambush_victory"}, data["events"]
+    assert batches == [[str(fights), "f"]], batches
+    assert sql(f"""SELECT count(DISTINCT id) FROM activity_logs WHERE player_id='{A}' AND activity_type='combat'
+                   AND turns_spent=0 AND created_at={NOW} AND result->>'source'='travel_ambush'
+                   AND result->>'outcome'='victory' AND jsonb_array_length(result->'log') > 0""") == [[str(fights)]]
     waiting = sql(f"""SELECT i->>'templateId',count(*),sum((i->>'quantity')::integer) FROM rattle.pending_loot,
                       jsonb_array_elements(items) i WHERE session_id='{data["pendingLootSessionId"]}' GROUP BY 1 ORDER BY 1""")
     assert waiting == [["fang", str(fights), str(fights)], ["tail", "1", str(fights)]], (waiting, fights)
@@ -658,6 +678,8 @@ def journey():
         assert status == 200, (status, data.get("error", {}).get("code"))
         event, = data["events"]
         assert (event["turn"], event["type"], event["details"]["mobName"]) == (50, "ambush_victory", "Field Mouse")
+        assert sql(f"""SELECT id FROM activity_logs WHERE player_id='{A}' AND activity_type='combat'
+                       AND result->>'source'='exploration_ambush'""") == [[event["details"]["combatLogId"]]]
         assert turns(A) == 9900 and data["turns"]["spent"] == 100
         assert sql(f"SELECT xp,daily_xp_gained FROM player_skills WHERE player_id='{A}' AND skill_type='melee'") == [["0", "7000"]]
         assert sql(f"SELECT turns_explored FROM player_zone_explorations WHERE player_id='{A}'") == [["100"]]
@@ -670,6 +692,8 @@ def journey():
         assert status == 200, (status, data.get("error", {}).get("code"))
         event, = data["events"]
         assert (event["turn"], event["type"], event["details"]["fleeResult"]["outcome"]) == (9, "ambush_defeat", "knockout")
+        assert sql(f"""SELECT turns_spent,result->>'outcome' FROM activity_logs WHERE player_id='{A}'
+                       AND activity_type='combat' AND result->>'source'='travel_ambush'""") == [["0", "defeat"]]
         assert data["aborted"] and data["refundedTurns"] == 1 and data["respawnedTo"]["townId"] == home
         assert turns(A) == 9891
         assert sql(f"""SELECT current_zone_id,current_hp,is_recovering,last_travelled_from_zone_id IS NULL
