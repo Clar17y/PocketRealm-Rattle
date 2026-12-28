@@ -1,0 +1,11 @@
+#![dialect(Rust)]
+
+use std::time::SystemTime;
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64)
+}
+
+fn main() -> std::process::ExitCode {
+    onlinebot::start(now, 1)
+}

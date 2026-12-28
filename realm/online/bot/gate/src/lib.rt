@@ -1,0 +1,86 @@
+#![dialect(Rust)]
+
+use json::Json;
+use std::sync::atomic::AtomicBool;
+
+pub struct Interaction {
+    pub kind: u32,
+    pub id: String,
+    pub name: String,
+    pub token: String,
+    pub guild: String,
+    pub channel: String,
+    pub user: String,
+    pub roles: Vec<String>,
+    pub permissions: u64,
+    pub options: Json,
+    pub fields: Json,
+    pub focus: String,
+    pub message: Json,
+    pub raw: Json,
+    pub answered: AtomicBool,
+}
+
+#[derive(Debug)]
+pub struct Refusal {
+    pub status: Option<u16>,
+    pub code: Option<u32>,
+}
+
+pub struct PocketRealmApiError {
+    pub status: u16,
+    pub code: String,
+    pub message: String,
+    pub body: Json,
+}
+
+pub struct Discord;
+pub struct Game;
+pub struct Claims;
+
+pub type Reply = Result<Json, Refusal>;
+
+fn offline() -> Reply { Err(Refusal { status: None, code: None }) }
+
+impl Discord {
+    pub fn answer(&self, _i: &Interaction, _kind: u32, _data: Json) -> Reply { offline() }
+    pub fn edit_answer(&self, _i: &Interaction, _data: Json) -> Reply { offline() }
+    pub fn follow_up(&self, _i: &Interaction, _data: Json) -> Reply { offline() }
+    pub fn send(&self, _channel: &str, _data: Json) -> Reply { offline() }
+    pub fn edit(&self, _channel: &str, _message: &str, _data: Json) -> Reply { offline() }
+    pub fn delete(&self, _channel: &str, _message: &str) -> Reply { offline() }
+    pub fn messages(&self, _channel: &str, _limit: u32) -> Reply { offline() }
+    pub fn channel(&self, _id: &str) -> Reply { offline() }
+    pub fn member(&self, _guild: &str, _user: &str) -> Reply { offline() }
+    pub fn private(&self, _user: &str) -> Reply { offline() }
+    pub fn add_role(&self, _guild: &str, _user: &str, _role: &str, _reason: &str) -> Reply { offline() }
+    pub fn open_thread(&self, _channel: &str, _data: Json, _reason: &str) -> Reply { offline() }
+    pub fn add_thread_member(&self, _thread: &str, _user: &str) -> Reply { offline() }
+    pub fn archive_thread(&self, _thread: &str, _reason: &str) -> Reply { offline() }
+    pub fn delete_thread(&self, _thread: &str, _reason: &str) -> Reply { offline() }
+    pub fn guild(&self, _id: &str) -> Reply { offline() }
+    pub fn user_id(&self) -> String { String::new() }
+}
+
+impl Game {
+    pub fn get(&self, path: &str) -> Result<Json, PocketRealmApiError> { self.post(path, Json::Null) }
+    pub fn post(&self, _path: &str, _data: Json) -> Result<Json, PocketRealmApiError> {
+        Err(PocketRealmApiError { status: 0, code: String::new(), message: String::new(), body: Json::Null })
+    }
+}
+
+impl Claims {
+    pub fn claim(&self, _key: &str, _seconds: u64) -> bool { false }
+    pub fn release(&self, _key: &str) {}
+}
+
+fn take_answer(flag: &AtomicBool) -> bool {
+    !flag.swap(true, std::sync::atomic::Ordering::AcqRel)
+}
+
+#[test]
+fn one_answer() {
+    let flag = AtomicBool::new(false);
+    assert!(take_answer(&flag));
+    assert!(!take_answer(&flag));
+}
