@@ -70,8 +70,8 @@ checks `rattle.room_fights` at startup. The public schema stays unchanged.
 Room play accepts the catalog of siteplay, at most five living enemies at entry. They belong to one family, but not always
 to one zone: the administrator's desk fills a site with the whole family, and each monster fights with the values of its own zone. Gear, effects
 and consumables must be representable by the kernel. A custom mob absent from the roster cannot
-be played. Room logs for special actions and effects still need comparison beyond the recorded
-basic attacks. In ordinary combat the defence scroll is applied
+be played. The log of a room names the shortage behind an exhausted action and what a potion without healing does.
+In ordinary combat the defence scroll is applied
 after the guild bonus rounds. The kernel shares one multiplier for physical and magical defence. While
 a scroll raises armour this can also raise magical defence, unlike the original. Practice has no scrolls.
 
