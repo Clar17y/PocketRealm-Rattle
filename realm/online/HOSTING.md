@@ -150,13 +150,13 @@ stops starting new transfers. Repeat the request if characters remain.
 In our [measurements](../../online/reference/measurements/README.md) everybody had an open page and clicked about every five
 seconds. That pause is an assumption. We expect that with half of it a server bears little more than half as many people. A
 server bears them if 95 of 100 answers take less than half a second and at least 99.9% of the requests are answered.
-PostgreSQL ran beside it without a limit of its own. These numbers are provisional, because the records of the final
-measurement are not published yet.
+PostgreSQL ran beside it without a limit of its own. We tried no larger crowds, so a server may bear more. It ran with
+`CONNECTIONS=16384`. The default of 4,096 is enough for 3,584 open pages.
 
 | Server | People at the same time | Memory of the program | Processor time of PostgreSQL |
 | --- | ---: | ---: | ---: |
-| Half a processor, 512 MB | 800 | 15 MiB | 2.2 times the server's |
-| One processor, 2 GB | 1,600 | 19 MiB | 1.8 times the server's |
+| Half a processor, 512 MB | 1,200 | 18 MiB | 2.4 times the server's |
+| One processor, 2 GB | 2,400 | 22 MiB | 1.9 times the server's |
 
 The memory leaves out what the system needs and the files that it keeps. A rented processor can be slower than ours, so plan
 with half of these numbers and watch the load.
