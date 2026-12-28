@@ -18,6 +18,9 @@ struct Shared<T> {
     stopped: Condvar,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Rejected { Full, Stopped }
+
 pub struct Queue<T> {
     shared: Arc<Shared<T>>,
     workers: Vec<JoinHandle<()>>,
@@ -80,20 +83,22 @@ impl<T: Send + 'static> Queue<T> {
 }
 
 impl<T> Queue<T> {
-    pub fn put(&self, item: T) -> bool {
+    pub fn put(&self, item: T) -> bool { self.try_put(item).is_ok() }
+
+    pub fn try_put(&self, item: T) -> Result<(), Rejected> {
         let mut state = self.shared.lock();
         if state.stopping {
             state.discarded = state.discarded.saturating_add(1);
-            return false;
+            return Err(Rejected::Stopped);
         }
         if !httpspure::room(state.pending.len(), self.shared.places) {
             state.full = state.full.saturating_add(1);
-            return false;
+            return Err(Rejected::Full);
         }
         state.pending.push_back(item);
         drop(state);
         self.shared.changed.notify_one();
-        true
+        Ok(())
     }
 
     pub fn stop(&self) {
