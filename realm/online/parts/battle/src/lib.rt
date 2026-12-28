@@ -8,6 +8,7 @@ use jwt::Claims;
 use onlinefighters as fighters;
 use onlineparts::{json, refused};
 use onlinesettle::Dues;
+use onlinetactics as tactics;
 use onlineworks::{Act, Done, Fault, Live, Mode, Tx, Work};
 use rows::Record;
 use rows::mob_templates::MobTemplate as Mob;

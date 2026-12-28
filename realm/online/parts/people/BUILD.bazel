@@ -2,6 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinepeople",
+    test_deps = ["//realm/attributes:attributes"],
     const_eval = True,
     deps = [
         "//realm/styles:styles",
@@ -15,7 +16,7 @@ rattle_library(
         "//realm/online/shared/events:onlineevents",
         "//realm/online/shared/progress:onlineprogress",
         "//realm/online/shared/settle:onlinesettle",
-        "//realm/pvp:pvp",
+        "//realm/online/shared/hand/pvp:pvp",
         "//realm/online/rows:rows",
         "//realm/online/rows/common:rowbase",
         "//realm/api:api",

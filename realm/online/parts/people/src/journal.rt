@@ -127,14 +127,23 @@ fn line(e: &Event, attacker: &str, defender: &str) -> Work<Json> {
     Ok(row)
 }
 
+/// What the attacker's actions dealt or cost, by skill. A wound that goes on counts for the skill that dealt it last.
 fn totals(f: &Fight, style: &str, cost: bool) -> Json {
     let mut sums = [0u32; 3];
+    let mut wounds = Vec::new();
     for e in &f.log {
         if e.defender || e.kind == Kind::Fall { continue; }
-        let Some(action) = rotations::action(e.action) else { continue; };
-        let skill = if action.scaling == "weapon" { style } else { action.scaling };
-        let index = match skill { "melee" => 0, "ranged" => 1, "magic" => 2, _ => continue };
-        let n = if cost { action.stamina.saturating_add(action.mana) } else { e.damage };
+        let wound = e.applied.filter(|a| a.defender).map(|a| a.effect.name);
+        let (index, n) = if e.kind == Kind::Harm {
+            let Some(&(_, index)) = wounds.iter().rev().find(|&&(name, _)| Some(name) == wound) else { continue; };
+            (index, if cost { 0 } else { e.damage })
+        } else {
+            let Some(action) = rotations::action(e.action) else { continue; };
+            let skill = if action.scaling == "weapon" { style } else { action.scaling };
+            let index = match skill { "melee" => 0, "ranged" => 1, "magic" => 2, _ => continue };
+            if let Some(name) = wound { wounds.push((name, index)); }
+            (index, if cost { action.stamina.saturating_add(action.mana) } else { e.damage })
+        };
         if let Some(sum) = sums.get_mut(index) { *sum = sum.saturating_add(n); }
     }
     let [melee, ranged, magic] = sums;
