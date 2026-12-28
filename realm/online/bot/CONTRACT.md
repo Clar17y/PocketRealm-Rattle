@@ -10,7 +10,11 @@ Diagnostics contain fixed descriptions. The game response code, message and body
 Discovery and the secure WebSocket belong to one thread. It checks the upgrade, masks outgoing
 frames with fresh random bytes and accepts text messages up to 8 MiB, including continuations.
 It does not request compression. A missed heartbeat acknowledgement or reconnect request
-closes with 4200. A resumable invalid session sends a resume. A lost session starts fresh.
+closes with 4200. After Identify or Resume the bot waits up to 15 seconds for READY or RESUMED.
+Each replayed event that advances the sequence during Resume restarts those 15 seconds.
+If Discord reports an invalid but resumable session, the bot sends another Resume without
+extending a running deadline. On expiry the bot closes with 4200 and counts a failed attempt.
+A lost session starts fresh.
 Each accepted dispatch updates the sequence before work is queued. Even a repeated sequence
 on RESUMED confirms the connection. After losing a confirmed connection, keep trying to
 resume until at least three attempts have failed and at least two minutes have passed
@@ -117,6 +121,11 @@ alone. A malformed replay gives a private warning and keeps the public card.
 These match `malformed-duel`. Missing ticket data cannot start or archive a thread.
 After a confirmed status write the card reflects that write. Malformed follow-up context
 gives a private failure and no thread notice, as in `malformed` steps 19 to 21.
+
+Our server always supplies the following fields. If a resolved duel lacks its players or result,
+this bot sends no message. The original builds a card from what remains. Without a ticket number
+on a report, this bot says "Report failed" and the original prints `undefined`. If the ticket context
+has a different number or none, this bot refuses the action. The original uses that context.
 
 For player commands a successful response without the requested object or list leaves
 the deferred reply showing "thinking", as in the original (`malformed` steps 28 to 30).

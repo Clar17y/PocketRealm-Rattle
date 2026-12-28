@@ -50,7 +50,7 @@ commands, because the CA bundle gets old too.
 Use PostgreSQL 16 with PL/pgSQL enabled, TLS 1.3 and password login. Choose Neon's direct hostname
 without `-pooler` for long-lived sessions. The server keeps one connection per worker and one for its health check.
 Each password thread opens one more while it reads. That is up to 11 with the defaults.
-Allow four more for checkout and four for push, up to **19 per process** or 38 during an overlapping update.
+Allow four more for checkout and eight for push, up to **23 per process** or 46 during an overlapping update.
 Reserve separate capacity for backups and administration. Timers query even an idle world.
 Transaction pooling is unsupported, even with `KEPT_STATEMENTS=0`.
 That setting disables statement caching. Each connection sets timeouts and the UTC time zone once per session.
@@ -324,11 +324,14 @@ For optional services look for these lines as well.
 
 | Line | What to check |
 | --- | --- |
-| `Push KIND STATUS` (error) | Failed device request. Zero also covers a failed database read, key error or unusable response. A logged 404 or 410 means the subscription cleanup failed. |
+| `Push KIND 0` (error) | Check for no connection, no answer in time, an unusable reply, a bad device key, a failed query, a full queue or shutdown. |
+| `Push KIND STATUS` (error) | The service returned this HTTP status. A logged 404 or 410 means the subscription cleanup failed. |
 | `Push dropped COUNT` (warning on shutdown) | Jobs refused or discarded from the queue. One job can cover many players. |
 | `warning support triage delivery failed` (standard error) | Check the webhook, certificates and staff channel. The ticket remains saved. This warning bypasses the log level. |
 | `background discord-scan` or `background discord-turns` (error) | Check the database and the next five-minute scan. |
-| `STRIPE_NOT_CONFIGURED` or `STRIPE_WEBHOOK_NOT_CONFIGURED` in a 503 | Check which runtime secret is absent. Payment 500 logs distinguish signature, timeout, refused and answer (unusable reply). |
+| `STRIPE_NOT_CONFIGURED` or `STRIPE_WEBHOOK_NOT_CONFIGURED` in a 503 | Check which runtime secret is absent. |
+| `500 INTERNAL_ERROR database` at checkout | The server could not read the account email from the database. |
+| `500 INTERNAL_ERROR answer` during payment | There was no connection or an unusable reply from Stripe. Other payment errors name `signature`, `timeout` or `refused`. |
 
 The [bot](#discord-bot) writes its own diagnostics. Keep tokens, webhook URLs, request bodies and link codes out of proxy logs.
 Read the log with `docker logs realm`. If the website says `Network error` although `/health/ready` answers 200, look for
@@ -409,12 +412,14 @@ JS
    scout that character and check the receiving browser. A full turn bank sends no browser message.
 
 Leaving all three values unset disables sending. The key in status is null and subscription changes still persist.
-After a key change, disable and re-enable notifications on each device. Four workers share 4,096 waiting
+After a key change, disable and re-enable notifications on each device. Eight workers share 4,096 waiting
 places for recipient lists and individual sends. Each can use one database connection or one HTTPS request
 at a time. Delivery skips endpoints above 2,048 bytes and uses the ten newest remaining subscriptions per player.
 Status still counts every subscription. Allow for up to 500 devices per read, a 4 KiB encrypted record per active
-send and up to 64 KiB per HTTPS reply. Only one send per player runs at once. Each has ten seconds and no retry.
-After three consecutive timeouts a device rests for an hour. Restart or eviction from the 4,096-entry history clears the pause.
+send and up to 64 KiB per HTTPS reply. Allow one active send per player and up to five per service.
+Each send has ten seconds and no retry. Three consecutive sends taking more than five seconds each
+put a device to rest for an hour, even on success. A slow first send afterwards starts another hour.
+Restart or eviction from the 4,096-entry history clears the pause.
 Services limited to TLS 1.2 fail with status zero because the sender requires TLS 1.3. A 404 or 410 removes that
 subscription by ID. Other failures keep it. A restart or a full queue loses pending messages.
 

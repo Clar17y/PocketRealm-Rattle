@@ -182,7 +182,8 @@ Stopping discards waiting work and gives active sends the remaining shutdown tim
 Stripe uses STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and the optional HTTPS base STRIPE_URL.
 Both secrets must be single visible tokens. Hosted checkout requires APP_URL, the same website origin as mail.
 A key without a webhook secret gives one startup warning. Customers who never return need someone to confirm the session.
-Payment errors log a fixed cause (signature, timeout, refused or answer) without provider text.
+Payment errors log a fixed cause without provider text. A failed checkout email lookup logs `database`.
+A failed connection or unusable Stripe reply logs `answer`. The other causes are `signature`, `timeout` and `refused`.
 Either secret exposes the webhook and administrator purchase history. Processing a webhook delivery needs both secrets.
 With neither secret, both routes stay absent. Without a bot key the bot
 routes and DELETE link stay absent. The prior website routes remain available in both cases.
