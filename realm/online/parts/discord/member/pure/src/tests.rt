@@ -1,0 +1,48 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn links_and_deadlines()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(code(&[0, 25, 26, 35, 36, 37, 254, 255]), "AZ09ABCD");
+    assert_eq!(expiry(1, false), 900001);
+    assert_eq!(expiry(1, true), 120001);
+    assert_eq!(refusal("completed", true, false).map(|e| e.0), Some(409));
+    assert_eq!(refusal("pending", true, false).map(|e| e.0), Some(410));
+    assert_eq!(refusal("pending", false, false).map(|e| e.0), Some(403));
+    assert!(refusal("pending", false, true).is_none());
+}
+
+#[test]
+fn pages()
+    panics_only_if { ⊤ }
+{
+    let log = Json::List((0..11u32).map(Json::from).collect());
+    let summary = object! { "challengerUsername": "Old", "winnerUsername": "Old" };
+    let first = replay("id", "completed", 1, summary, log.clone(), "New", "B");
+    assert!(first.get("hasMore") == Some(&Json::Flag(true)));
+    assert!(first.get("summary") == Some(&object! { "winnerUsername": "Old", "challengerUsername": "New", "targetUsername": "B" }));
+    let next = replay("id", "completed", 2, Json::Null, log, "A", "B");
+    assert!(next.get("entries") == Some(&Json::List(vec![Json::from(10u32)])));
+    assert_eq!(offset(100), 990);
+    let empty = replay("id", "pending", 1, Json::Null, Json::Flag(false), "A", "B");
+    assert!(empty.get("entries") == Some(&Json::List(Vec::new())));
+}
+
+#[test]
+fn matching()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(normalize("  Copper\t  ORE "), "copper ore");
+    assert_eq!(priority("ore", "ore"), Some(0));
+    assert_eq!(priority("ore", "ores"), Some(1));
+    assert_eq!(priority("ore", "copper ore"), Some(2));
+    assert_eq!(priority("coper ore", "copper ore"), Some(3));
+    assert_eq!(priority("xyz", "abc"), Some(5));
+    assert_eq!(priority("wxyz", "abcd"), None);
+    assert!(search(" turn   BANK ", "https://example.test/") == object! { "results": vec![object! {
+        "title": "Turns & Regeneration", "section": "Resources", "snippet": "Resources: Turns & Regeneration",
+        "url": "https://example.test/wiki/resources/turns" }] });
+}
