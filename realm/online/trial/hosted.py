@@ -177,20 +177,45 @@ def preflight():
                 assert field in run.stdout, (field, run.stdout[:250])
             assert DB.password not in run.stderr + run.stdout
             print(f"checked {count} original records, {len(expected)} expected issues, unchanged")
+            return {line.split(' "')[0] for line in run.stdout.splitlines()}
+
+        def only(*expected):
+            assert check(expected) == (set(expected) or {"Database check passed."}), expected
 
         check([])
-        # A reward for 5,000 kills can have any bonus of the forge. A bonus that is no number, or too large, is strange.
-        reward = """INSERT INTO item_templates(id,name,item_type,slot,required_level,max_durability,base_stats)
-            VALUES ('gloves','Ratcatcher''s Gloves','armor','gloves',1,200,'{"attack":5,"dodge":3}') ON CONFLICT DO NOTHING;
-            DELETE FROM items WHERE id='gloves';
-            INSERT INTO items(id,template_id,owner_id,rarity,quantity,bonus_stats)
-                SELECT 'gloves','gloves',id,'epic',1,'%s' FROM players LIMIT 1;"""
-        sql(reward % '{"attack":5,"critChance":0.05}')
-        check([])
-        for strange in ('{"health":0.5}', '{"attack":65536}', '{"attack":-1}', '{"attack":"5"}'):
-            sql(reward % strange)
-            check(["items.bonus_stats"])
-        sql("DELETE FROM items WHERE id='gloves'; DELETE FROM item_templates WHERE id='gloves';")
+        # A reward for 5,000 kills can have any bonus of the forge. One player wears it with a blade that has 500 attack.
+        sql("""UPDATE player_equipment SET item_id=NULL;
+               INSERT INTO item_templates(id,name,item_type,slot,required_level,max_durability,base_stats) VALUES
+                   ('gloves','Ratcatcher''s Gloves','armor','gloves',1,200,'{"dodge":3}'),
+                   ('blade','Mithril Blade','weapon','main_hand',30,150,'{"attack":500,"health":35535}');
+               INSERT INTO items(id,template_id,owner_id,rarity) SELECT t.id,t.id,p.id,'epic' FROM item_templates t,
+                   (SELECT id FROM players ORDER BY id LIMIT 1) p WHERE t.id IN ('gloves','blade');
+               INSERT INTO player_equipment(player_id,slot,item_id) SELECT i.owner_id,t.slot,i.id FROM items i
+                   JOIN item_templates t ON t.id=i.template_id WHERE i.id IN ('gloves','blade')
+                   ON CONFLICT (player_id,slot) DO UPDATE SET item_id=EXCLUDED.item_id;""")
+
+        def bonus(stats):
+            sql(f"UPDATE items SET bonus_stats='{stats}' WHERE id='gloves';")
+
+        for stats, *wrong in (('{"attack":500,"health":30000,"critChance":0.05,"critDamage":2.5}',),
+                              ('{"attack":501}', "player_equipment.attack"), ('{"health":30001}', "player_equipment.health"),
+                              ('{"attack":1001}', "items.bonus_stats", "player_equipment.attack"),
+                              ('{"attack":2.5}', "items.bonus_stats"), ('{"attack":-1}', "items.bonus_stats"),
+                              ('{"armor":65536}', "items.bonus_stats"), ('{"attack":"5"}', "items.bonus_stats")):
+            bonus(stats)
+            only(*wrong)
+        # A broken piece comes back with a repair, and whoever puts on a piece of the bag can fight no more either.
+        bonus('{"accuracy":1000}')
+        sql("""UPDATE items SET current_durability=0,max_durability=200 WHERE id='gloves';
+               UPDATE item_templates SET base_stats='{"accuracy":1}' WHERE id='gloves';""")
+        only("player_equipment.accuracy")
+        sql("""UPDATE player_equipment SET item_id=NULL WHERE item_id IN ('gloves','blade');
+               UPDATE item_templates SET base_stats='{"magicPower":1001}' WHERE id='gloves';""")
+        only("item_templates.base_stats")
+        sql("DELETE FROM items WHERE id IN ('gloves','blade'); DELETE FROM item_templates WHERE id IN ('gloves','blade');")
+        # Unspent points count too, because nobody can spend them any more.
+        sql("""UPDATE players SET attributes='{"vitality":100}',attribute_points=61;""")
+        only("players.attribute budget")
         # The operator command must never inherit the disposable server's transport exception.
         unsafe = command("check", DATABASE_URL=PLAIN, PORT="0")
         sql("""UPDATE players SET attributes='{"vitality":160}',attribute_points=0;
