@@ -4,6 +4,7 @@
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import json
 import subprocess
 import sys
 
@@ -151,6 +152,21 @@ def tutorial(s):
     print("ok tutorial unlock, duplicate refusal and zone announcement cooldown")
 
 
+def saved_balance(s):
+    who = player(523)
+    assert read(s, who, "skillpoints")["availablePoints"] == 5
+    for extra, code, message in (
+        ({}, "INSUFFICIENT_POINTS", "Not enough skill points (need 5, have 1)"),
+        ({"melee_power_strike": 5}, "ALREADY_ALLOCATED", "Node 'melee_power_strike' is already unlocked"),
+    ):
+        saved = {"some_cheap_node": 4, **extra}
+        sql(f"""UPDATE skill_point_allocations SET allocations='{json.dumps(saved)}' WHERE player_id='{who}'""")
+        status, body, _ = s.ask("POST", "/api/v1/skillpoints/allocate", who, {"nodeId": "melee_power_strike"})
+        assert status == 400 and (body["error"]["code"], body["error"]["message"]) == (code, message), body
+        assert read(s, who, "skillpoints")["allocations"] == saved
+    print("ok unknown talent counts toward the balance, duplicate still comes first")
+
+
 def lowered_level(s):
     who = player(517)
     sql(f"""INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
@@ -263,7 +279,8 @@ def shared_rules(s):
     print("ok level 20 with zero XP, two low thresholds, one boosted grant, knockout and resource floor")
 
 
-TESTS = (absence, expiry, concurrent, recovery, taxed_rest, tutorial, lowered_level, host_limits, views, equipment, shared_rules)
+TESTS = (absence, expiry, concurrent, recovery, taxed_rest, tutorial, saved_balance, lowered_level,
+         host_limits, views, equipment, shared_rules)
 
 if __name__ == "__main__":
     program, *names = sys.argv[1:]
