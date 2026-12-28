@@ -1,6 +1,7 @@
 # Support triage
 
-Call `created` after saving a support ticket and its history in the same transaction. An absent or blank
+Call `created` after saving a support ticket and its history in the same transaction.
+The server trims JavaScript whitespace around the webhook URL before checking it. An absent or blank
 `DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL` skips delivery. The first confirmed creation initializes the optional queue.
 If initialization fails, later cards also fail until restart. A bot key is independent of this setting.
 HTTPS requires TLS 1.3. A TLS 1.2-only service gets no card and the sender warns.
