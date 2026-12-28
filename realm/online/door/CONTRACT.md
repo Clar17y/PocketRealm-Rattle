@@ -58,7 +58,9 @@ A well-framed JSON request over 102400 bytes gets the recorded 500. Polling has 
    new one. Take that many addresses from the right, or all if there are fewer, and use the leftmost of them.
    Fall back to the peer if it is not an address. Direct exposure of the server or of a later proxy and too high a
    number permit IP spoofing.
-   Group IPv6 at /56.
+   Group IPv6 at /56, and count a mapped address (::ffff:0:0/96) as its IPv4 address in every way of writing. The original
+   decides by the text. There each IPv6 address with an IPv4 address at its end counts as that one, such as 64:ff9b::10.9.8.7,
+   and a mapped address in digits alone belongs to its /56. Proxies write ::ffff:10.9.8.7, which counts the same on both.
    Door::set_clock sets the limiter clock in milliseconds for a deterministic replay.
 4. JSON must be an object or array when nonempty. Invalid input gives 500 INTERNAL_ERROR.
    The health reads precede JSON. For a missing or different media type the application
