@@ -1,21 +1,24 @@
 # Offline bot lab
 
-Run from the repository root with the prepared image and a game checkout containing revision 49b2bb4e. The wrapper reads the original source from the commit. It compiles that source and runs both sides in a container with only loopback. All accounts and credentials are fixtures. No live bot configuration is needed.
+Follow the [reference lab setup](../reference/README.md#run-from-the-rattle-repository-root) through the image build. Run the commands below from the repository root. Replace `game` with the path to a local Git repository containing revision 49b2bb4e. The wrapper reads the original source from the commit. It compiles that source and runs both sides in a container with only loopback. All accounts and credentials are fixtures. No live bot configuration is needed.
 
 ```
 python -m online.bot.lab --game game test
+python -B -m unittest online.bot.test_lab
 python -m online.bot.lab --game game replay start lookup
 python -m online.bot.lab --game game record pure-xp
 python -m online.bot.lab --game game --bot ./discordbot replay start
 ```
 
-In the managed lab use the request service from the root. Send `record SUITE...`, `original SUITE...`, `test` or `commit`. Use at most six suites per request. Record only when changing the reference. The wrapper copies out only the names supplied to record.
+Use `replay` without names to run every applicable suite. With `--bot`, supply a Linux x86-64 executable. Use `record` only to replace reference files with results from the original. Both labs require at least one suite name for `record`. Use `--output DIR` before `record` to save a separate copy. The lab exits with 0 for success, 1 for a completed replay with differences and 2 for a failed run. The launcher checks for a completion marker before accepting 1.
+
+The standalone `test` checks the comparison, Discord requests and runner exits. The Python tests check both launchers without starting containers.
 
 ## Recordings
 
 Each file in `recordings` is a gzip compressed JSON array. Each entry is one step, in order. Cases live in `cases`. A wire suite starts a new bot and normally adds a ready step. A case supplies the event and game answers. It can schedule a Discord failure by method and route, reject a Redis operation or stop the bot. Unrecognized requests, unused failures and unconsumed answers fail the run.
 
-Use `original malformed malformed-duel` to replay successful HTTP responses with a maintenance page, an empty object or a null field. Each interaction starts with fresh input. The counts include the ready step.
+Use `python -m online.bot.lab --game game replay malformed malformed-duel` to replay successful HTTP responses with a maintenance page, an empty object or a null field. Each interaction starts with fresh input. The counts include the ready step.
 
 | Suite | Steps | Coverage |
 | --- | ---: | --- |
@@ -34,7 +37,9 @@ Initial reads and scripted job reads count. Other empty timer polls are checked 
 
 Wall time is fixed. The original loads `time.mjs` to divide its three job intervals by 60. Redis expiry uses the same factor on a monotonic clock. The replacement must provide equivalent lab timing for timed cases. The expiry suite takes just over a minute. Network waits use real time. Steps wait for pending replies and a quiet period, with explicit waits for startup, jobs, reconnects, delays and signals. A quiet period cannot prove the absence of arbitrarily late work.
 
-The stand-ins implement the subset exercised by the bot. The gateway supports small masked client frames and JSON dispatch. Game answers come from the original response types. The lab tests client behavior against those answers. It does not validate a live service, game persistence or operator scripts.
+Both labs check the bot token on Discord REST requests except interaction callbacks and webhooks. Discord bodies must contain JSON with media type `application/json`. The gateway requires `v=10` and `encoding=json` and checks the token on identify and resume. These checks happen before comparison. The gateway supports small masked client frames and JSON dispatch.
+
+The stand-ins cover the requests exercised by the bot. Game answers in the standalone lab come from the original response types. It tests client behavior against those answers. It does not check live authentication, Discord permissions or rendering, game persistence or the operator scripts for previews and emojis.
 
 ## Bot and game together
 
@@ -49,7 +54,7 @@ python -m online.bot.pair --game game replay pair-link pair-duel
 python -m online.bot.pair --game game --bot ./botstandstill --server ./standstill replay pair-link
 ```
 
-Either replacement can run alone with the other original. Only the original pair may record. The managed service accepts up to six names per request. Use `record`, `original`, `bot`, `server` or `both` with paired names. Use `alone` with standalone names. The paired `test` checks that removing, duplicating or changing a Discord message, a game exchange or a row causes a difference. It also checks status, outside deliveries, website replies and references to generated values.
+Pass only `--bot` or only `--server` to run one replacement beside the other original. Omit both to replay the original pair. Only the original pair may record. The paired `test` checks that removing, duplicating or changing a Discord message, a game exchange or a row causes a difference. It also checks status, outside deliveries, website replies and references to generated values.
 
 Cases are in `pairs/cases`. Each starts with the reference world and four players, fresh caches, a new Discord server and a new bot. They use the same fixed clock and faster bot timers as the standalone lab. Website requests use the reference player sessions. Fixture steps change specific rows, for instance to bring a deadline forward. A step waits for pending traffic and a quiet period. Steps expecting a job also wait for its receipt or another named event.
 

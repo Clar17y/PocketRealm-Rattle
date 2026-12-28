@@ -10,7 +10,7 @@ import {game,polls} from './game.mjs'
 import {interaction,discord,rest} from './discord.mjs'
 import {upgrade} from './gateway.mjs'
 
-async function http(lab,req,res) {
+export async function http(lab,req,res) {
   lab.pending++
   let idle = false
   try {
@@ -24,7 +24,15 @@ async function http(lab,req,res) {
       return [k,values.length===1?values[0]:values]
     }))
     const r = {service,method:req.method,path:url.pathname.replaceAll('%40','@'),query}
-    if (chunks.length) r.body = JSON.parse(Buffer.concat(chunks))
+    if (service==='discord' && !/^\/api\/v10\/(interactions|webhooks)\//.test(r.path) &&
+        req.headers.authorization!=='Bot '+lab.env.DISCORD_BOT_TOKEN)
+      throw Error('Discord REST requires Authorization with the correct Bot token')
+    if (chunks.length) {
+      if (service==='discord' && req.headers['content-type']?.split(';',1)[0].trim().toLowerCase()!=='application/json')
+        throw Error('Discord REST bodies require Content-Type application/json')
+      try { r.body = JSON.parse(Buffer.concat(chunks)) }
+      catch { throw Error(service+' request body is not valid JSON') }
+    }
     if (req.headers['x-audit-log-reason']) r.reason = decodeURIComponent(req.headers['x-audit-log-reason'])
     if (service==='game' && req.headers['x-pocketrealm-bot-key']!==lab.env.DISCORD_INTERNAL_API_KEY)
       throw Error('Missing game identity')
@@ -151,7 +159,7 @@ export async function wire(suite,action) {
     (req,res)=>http(lab,req,res))
   https.on('connection',socket=>lab.track(socket))
   https.on('upgrade',(req,socket)=>{
-    try {upgrade(lab,req,socket)} catch(e) {lab.error=e;socket.destroy()}
+    try {upgrade(lab,req,socket)} catch(e) {lab.error??=e;socket.destroy()}
   })
   const cache = redis(lab)
   try {
@@ -170,7 +178,8 @@ export async function wire(suite,action) {
       lab.step?.redis.map(args=>args[0]),lab.diagnostic,lab.notice)
     throw error
   } finally {
-    if (lab.child && !lab.exit) {
+    // A failed spawn has no PID and never emits exit.
+    if (lab.child?.pid && !lab.exit) {
       lab.child.kill('SIGKILL')
       await once(lab.child,'exit')
     }

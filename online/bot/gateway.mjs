@@ -19,6 +19,8 @@ function frame(socket,op,data) {
 export function upgrade(lab,req,socket) {
   const url = new URL(req.url,address)
   if (req.headers.host!=='gateway.discord.gg' || url.pathname!=='/') throw Error('Unknown gateway')
+  if (url.searchParams.get('v')!=='10' || url.searchParams.get('encoding')!=='json')
+    throw Error('Discord gateway requires v=10 and encoding=json')
   const key = createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
   socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+key+'\r\n\r\n')
   socket.setNoDelay(true)
