@@ -204,7 +204,7 @@ impl Headers {
 
     pub fn write(&self, answer: &Answer, last: bool, rest: u64) -> Vec<u8> {
         let mut status = answer.status;
-        let preflight = self.method == Method::Options && !self.denied;
+        let preflight = self.method == Method::Options && status == 204;
         let express = !self.polling;
         let given = given(answer);
         let kind = given.iter().find(|(name, _)| name == "content-type").map(|(_, value)| *value);

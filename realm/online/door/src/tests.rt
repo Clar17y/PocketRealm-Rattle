@@ -178,6 +178,40 @@ fn one_address_has_only_some_of_the_places() {
     let _fourth = ask(&mut door, request);
 }
 
+fn early_reply(door: &mut Door, method: &str, origin: &str) -> String {
+    let mut stream = TcpStream::connect(door.address().unwrap()).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    let head = format!("{method} /a HTTP/1.1\r\nhost: a\r\norigin: {origin}\r\nconnection: close\r\n\r\n");
+    stream.write_all(head.as_bytes()).unwrap();
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    read(&mut stream, "until closed")
+}
+
+#[test]
+fn a_full_address_sends_the_length_of_its_options_error() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits { address: 1, ..Limits::default() }).unwrap();
+    let origin = "http://localhost:3002";
+    let ok = early_reply(&mut door, "OPTIONS", origin);
+    assert!(ok.starts_with("HTTP/1.1 204") && ok.contains("content-length: 0\r\n") && ok.ends_with("\r\n\r\n"));
+    let _first = ask(&mut door, "GET /a HTTP/1.1\r\nhost: a\r\n\r\n");
+    let reply = early_reply(&mut door, "OPTIONS", origin);
+    let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 429") && body.contains("RATE_LIMITED"));
+    assert!(head.lines().any(|line| line == format!("content-length: {}", body.len())));
+    assert!(head.contains("retry-after: 1") && !head.contains("access-control-allow-methods"));
+}
+
+#[test]
+fn only_an_origin_error_that_was_sent_is_logged() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits { address: 1, ..Limits::default() }).unwrap();
+    let origin = "https://blocked.invalid";
+    assert!(early_reply(&mut door, "GET", origin).starts_with("HTTP/1.1 500"));
+    let _first = ask(&mut door, "GET /a HTTP/1.1\r\nhost: a\r\n\r\n");
+    let reply = early_reply(&mut door, "GET", origin);
+    assert!(reply.starts_with("HTTP/1.1 429") && !reply.contains("access-control-allow-origin"));
+    assert_eq!(door.faults(), vec![(String::new(), "origin")]);
+}
+
 #[test]
 fn a_draining_refusal_takes_no_address_place() {
     let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits { address: 2, ..Limits::default() }).unwrap();

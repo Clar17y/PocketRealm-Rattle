@@ -645,17 +645,18 @@ impl Client {
             self.from = 0;
             self.bytes = self.bytes.get(end..).ok_or(400u16)?.to_vec();
             self.last |= head.last;
-            let (headers, mut early) = policy.begin(&mut head, self.peer);
+            let (headers, early) = policy.begin(&mut head, self.peer);
             let longest = if headers.polling { 1_000_000 } else { limits.body };
             let address = Some(headers.ip);
-            if self.address != address && policy.seat(self.address, address) > limits.address {
+            let early = if self.address != address && policy.seat(self.address, address) > limits.address {
                 policy.seat(address, None);
                 self.address = None;
-                early = Some(policy::crowded(&headers.id));
                 self.last = true;
+                Some(policy::crowded(&headers.id))
             } else {
                 self.address = address;
-            }
+                early.unwrap_or_else(|why| Some(policy.refuse(&headers.id, why)))
+            };
             self.headers = Some(headers);
             if let Some(answer) = early {
                 self.draining = head.length > 0 || head.chunked || head.request.upgrade;
