@@ -928,6 +928,33 @@ def abandoned(program):
     assert turns(who) == 88
 
 
+def disband_log(program):
+    leader, other, proxy = player(92), player(93), Proxy()
+    with tempfile.TemporaryFile("w+") as log:
+        expected = []
+        with server(program, proxy.url, log=log) as s:
+            warm_visit(s, leader, other, fixed=False)
+            for i, cut in enumerate(("before", "after")):
+                gid = f"49b2bb4e-0000-4000-8000-00000000920{i}"
+                sql(f"""INSERT INTO guilds(id,name,tag,leader_id) VALUES ('{gid}','PrivateMarker','PMK','{leader}');
+                        INSERT INTO guild_members(guild_id,player_id,role,joined_at,last_active_at)
+                        VALUES ('{gid}','{leader}','leader',now(),now()), ('{gid}','{other}','member',now(),now());""")
+                path = "/api/v1/guild/" + gid
+                try:
+                    assert s.ask("DELETE", path, other)[0] == 403
+                    seen, proxy.plan = proxy.probes, cut
+                    assert s.ask("DELETE", path, leader)[0] == 200
+                    assert proxy.plan is None and proxy.probes > seen
+                    assert not sql(f"SELECT id FROM guilds WHERE id='{gid}'")
+                    expected.append(f"Guild disbanded guild={gid} leader={leader}")
+                finally:
+                    sql(f"DELETE FROM guilds WHERE id='{gid}'")
+        log.seek(0)
+        lines = log.read().splitlines()
+        assert [line for line in lines if line.startswith("Guild disbanded")] == expected, lines
+        assert all("PrivateMarker" not in line and other not in line for line in lines)
+
+
 def traces(program):
     """One line for each 5xx and each failed action in the background, and nothing in it that a player has sent."""
     who, path, secret = player(98), "/api/v1/turns", "never-in-a-log"
@@ -1620,7 +1647,7 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, view, cleanup, release, abandoned, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, polling_cache, session,
+         empty, view, cleanup, release, abandoned, disband_log, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, polling_cache, session,
          presence, departed, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
 

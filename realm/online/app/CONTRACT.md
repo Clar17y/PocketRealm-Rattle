@@ -101,7 +101,8 @@ Standstill and the contention fixture record samples but never save them.
 `LOG_LEVEL` accepts trace, debug, info, warn, error, fatal and silent in that order.
 Startup rejects other values. Diagnostics for a failed start and operator commands stay visible.
 The first info line gives the release from `APP_VERSION` or the program version if the setting is absent or blank.
-The listener, disabled mail and shutdown notices use info. A reduced connection limit uses warn.
+The listener, disabled mail and shutdown notices use info.
+At info a confirmed disband reports just the guild and leader IDs, also after receipt recovery. A reduced connection limit uses warn.
 For status 500 and above, the app writes an error trace to stderr. It lists time, request ID, method, route pattern,
 status, error code and SQLSTATE or worker state. It includes up to 120 characters of the last SQL statement
 when available. `-` marks missing data.

@@ -277,7 +277,8 @@ the program unprivileged from `realm/online/hosting`.
 
 The log includes the selected level and higher levels. A failed start and command diagnostics always give a reason.
 At `info` the first line reads `PocketRealm 0.1.0` or gives the nonblank `APP_VERSION` in its place.
-The server also announces the listener, disabled mail and shutdown at this level. A reduced connection limit is a warning.
+The server also announces the listener, disabled mail and shutdown at this level.
+`Guild disbanded guild=ID leader=ID` appears at `info` once the database confirms the deletion. A reduced connection limit is a warning.
 At `error` it reports answers from 500 on, failed background actions, mail failures and the final mail drop count.
 This includes `RESULT_UNKNOWN` when a change may have been saved without an answer from the database.
 A line such as `TIME REQUEST-ID GET /api/v1/turns 499 CLIENT_LEFT - -` means the peer closed its sending side
