@@ -1,0 +1,248 @@
+#![dialect(Rust)]
+
+mod queue;
+pub use queue::Queue;
+pub use httpspure::{endpoint, line};
+use httpspure::{header, remaining};
+use std::env;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+use tls::client::{ClientConfig, ServerName};
+use tls::stream::TlsStream;
+use x509::trust::{RootVerifier, Roots};
+
+#[derive(Clone)]
+pub struct Trust(Arc<Roots>);
+
+impl Trust {
+    pub fn load() -> Option<Self> {
+        static ROOTS: std::sync::OnceLock<Option<Trust>> = std::sync::OnceLock::new();
+        ROOTS.get_or_init(|| authorities().map(|roots| Trust(Arc::new(roots)))).clone()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Reach { Any, Public }
+
+pub struct Ask<'a> {
+    pub method: &'static str,
+    pub path: &'a str,
+    pub headers: &'a [(&'a str, &'a str)],
+    pub body: &'a [u8],
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Answer {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+pub struct Host {
+    reach: Reach,
+    host: String,
+    port: u16,
+    authority: String,
+    config: Arc<ClientConfig>,
+    resolving: Option<mpsc::Receiver<Vec<SocketAddr>>>,
+}
+
+fn setting(key: &str, default: &str) -> Option<String> {
+    match env::var(key) {
+        Ok(value) => Some(value),
+        Err(env::VarError::NotPresent) => Some(default.to_string()),
+        Err(_) => None,
+    }
+}
+
+fn authorities() -> Option<Roots> {
+    let path = setting("SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt")?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut roots = Roots::new();
+    for cert in tls::pem::certificates(&text).ok()? {
+        // Like the database client, skip unsupported algorithms in the system bundle.
+        let _ = roots.add_der(&cert);
+    }
+    (!roots.is_empty()).then_some(roots)
+}
+
+fn public(address: &SocketAddr) -> bool {
+    match address.ip() {
+        std::net::IpAddr::V4(ip) => httpspure::public_v4(ip.octets()),
+        std::net::IpAddr::V6(ip) => httpspure::public_v6(ip.segments()),
+    }
+}
+
+pub fn valid_url(url: &str) -> bool {
+    endpoint(url).is_some_and(|(_, host, _, _)| ServerName::parse(host).is_ok())
+}
+
+impl Host {
+    pub fn new(trust: &Trust, url: &str, reach: Reach) -> Option<(Self, String)> {
+        let (authority, host, port, path) = endpoint(url)?;
+        let name = ServerName::parse(host).ok()?;
+        let verifier = RootVerifier::new(trust.0.clone());
+        let config = Arc::new(ClientConfig::new(name, Box::new(verifier)));
+        Some((Self {
+            authority: authority.to_string(), host: host.to_string(), port, config, reach, resolving: None,
+        }, path))
+    }
+
+    // Keep at most one pending system lookup, even when the resolver exceeds the deadline.
+    fn addresses(&mut self, end: Instant) -> Option<Vec<SocketAddr>> {
+        if let Ok(ip) = self.host.parse::<std::net::IpAddr>() { return Some(vec![SocketAddr::new(ip, self.port)]); }
+        if self.resolving.is_none() {
+            let (send, receive) = mpsc::channel();
+            let host = self.host.clone();
+            let port = self.port;
+            thread::Builder::new().spawn(move || {
+                let addresses = (host.as_str(), port).to_socket_addrs().map(Iterator::collect).unwrap_or_default();
+                let _ = send.send(addresses);
+            }).ok()?;
+            self.resolving = Some(receive);
+        }
+        let result = self.resolving.as_ref()?.recv_timeout(end.saturating_duration_since(Instant::now()));
+        if matches!(result, Err(mpsc::RecvTimeoutError::Timeout)) { return None; }
+        self.resolving = None;
+        result.ok()
+    }
+
+    pub fn send(&mut self, ask: &Ask<'_>, limit: Duration) -> Option<Answer> {
+        self.exchange(ask, limit, None)
+    }
+
+    /// Mail has a separate time allowance after the handshake.
+    pub fn exchange(&mut self, ask: &Ask<'_>, limit: Duration, transfer: Option<Duration>) -> Option<Answer> {
+        let end = Instant::now().checked_add(limit)?;
+        if !line(ask.method) || !ask.path.starts_with('/') || !line(ask.path) ||
+            ask.headers.iter().any(|(name, value)| !header(name, value)) { return None; }
+        let addresses = self.addresses(end)?;
+        if matches!(self.reach, Reach::Public) && !addresses.iter().all(public) { return None; }
+        let socket = addresses.into_iter().find_map(|address| {
+            TcpStream::connect_timeout(&address, end.saturating_duration_since(Instant::now())).ok()
+        })?;
+        let mut stream = TlsStream::connect(socket, self.config.clone(), Some(end)).ok()?;
+        if let Some(time) = transfer { stream.set_deadline(Some(Instant::now().checked_add(time)?)); }
+        write!(stream, "{} {} HTTP/1.1\r\nHost: {}\r\n", ask.method, ask.path, self.authority).ok()?;
+        for (name, value) in ask.headers { write!(stream, "{name}: {value}\r\n").ok()?; }
+        write!(stream, "Connection: close\r\nContent-Length: {}\r\n\r\n", ask.body.len()).ok()?;
+        stream.write_all(ask.body).ok()?;
+        stream.flush().ok()?;
+        response(stream)
+    }
+}
+
+fn next(input: &mut impl BufRead) -> Option<String> {
+    let mut line = String::new();
+    input.read_line(&mut line).ok()?;
+    line.strip_suffix("\r\n").map(String::from)
+}
+
+fn read_exact(input: &mut impl Read, size: u64, body: &mut Vec<u8>) -> Option<()> {
+    let count = input.take(size).read_to_end(body).ok()?;
+    (u64::try_from(count).ok()? == size).then_some(())
+}
+
+fn chunks(input: &mut impl BufRead, body: &mut Vec<u8>) -> Option<()> {
+    loop {
+        let line = next(input)?;
+        let size = u64::from_str_radix(line.split(';').next()?, 16).ok()?;
+        if size == 0 {
+            while !next(input)?.is_empty() {}
+            return Some(());
+        }
+        read_exact(input, size, body)?;
+        if !next(input)?.is_empty() { return None; }
+    }
+}
+
+fn response(stream: impl Read) -> Option<Answer> {
+    let mut input = BufReader::new(stream.take(remaining(0) as u64));
+    let status = next(&mut input)?;
+    let mut fields = status.split(' ');
+    if !matches!(fields.next()?, "HTTP/1.1" | "HTTP/1.0") { return None; }
+    let number = fields.next()?;
+    if number.len() != 3 || !number.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    let code = number.parse::<u16>().ok()?;
+    let mut body = Vec::new();
+    let mut headers = Vec::new();
+    let mut length = None;
+    let mut chunked = false;
+    loop {
+        let field = next(&mut input)?;
+        if field.is_empty() { break; }
+        let (key, value) = field.split_once(':')?;
+        headers.push((key.to_ascii_lowercase(), value.trim().to_string()));
+        if key.eq_ignore_ascii_case("content-length") {
+            if length.is_some() { return None; }
+            length = Some(value.trim().parse::<u64>().ok()?);
+        } else if key.eq_ignore_ascii_case("transfer-encoding") {
+            if chunked || !value.trim().eq_ignore_ascii_case("chunked") { return None; }
+            chunked = true;
+        }
+    }
+    match (chunked, length) {
+        (true, Some(_)) => return None,
+        (true, None) => chunks(&mut input, &mut body)?,
+        (false, Some(size)) => read_exact(&mut input, size, &mut body)?,
+        (false, None) if code != 204 => {
+            input.read_to_end(&mut body).ok()?;
+            if input.get_ref().limit() == 0 { return None; }
+        }
+        _ => {}
+    }
+    Some(Answer { status: code, headers, body })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn framing() {
+        let reply = response(&b"HTTP/1.1 401 Bad\r\nContent-Length: 0\r\n\r\n"[..]).unwrap();
+        assert_eq!(reply.status, 401);
+        assert_eq!(reply.headers, vec![("content-length".into(), "0".into())]);
+        let reply = response(&b"HTTP/1.1 429 Wait\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n1\r\ny\r\n0\r\n\r\n"[..]).unwrap();
+        assert_eq!(reply.status, 429);
+        assert_eq!(reply.body, b"xy");
+        assert_eq!(response(&b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nx"[..]), None);
+        let large = format!("HTTP/1.1 200 OK\r\nContent-Length: 65536\r\n\r\n{}", "x".repeat(65536));
+        assert_eq!(response(large.as_bytes()), None);
+    }
+
+    #[test]
+    fn reach_after_resolution() {
+        for host in ["0.0.0.0", "127.0.0.1", "10.1.1.1", "172.31.255.255", "192.168.1.1", "169.254.1.1",
+            "100.64.1.1", "192.0.2.1", "198.18.0.1", "224.1.1.1", "255.255.255.255", "::1", "::ffff:127.0.0.1",
+            "fe80::1", "fc00::1", "ff02::1", "2001:db8::1", "2002:7f00:1::1"] {
+            assert!(!public(&SocketAddr::new(host.parse().unwrap(), 443)));
+        }
+        assert!(public(&"1.1.1.1:443".parse().unwrap()));
+        assert!(public(&"[2606:4700:4700::1111]:443".parse().unwrap()));
+    }
+
+    #[test]
+    fn bounded_queue() {
+        let (sent, started) = mpsc::channel();
+        let queue = Queue::with_wait(2, 2, move |item, wait| {
+            sent.send(item).unwrap();
+            assert!(!wait(Duration::from_secs(10)));
+        }).unwrap();
+        for i in 0..2 {
+            assert!(queue.put(i));
+            assert_eq!(started.recv_timeout(Duration::from_secs(3)).unwrap(), i);
+        }
+        assert!(queue.put(2) && queue.put(3) && !queue.put(4));
+        queue.stop();
+        queue.stop();
+        assert!(!queue.put(5));
+        assert_eq!(queue.dropped(), 4);
+        let since = Instant::now();
+        while !queue.finished() && since.elapsed() < Duration::from_secs(3) { thread::yield_now(); }
+        assert!(queue.finished() && queue.unfinished() == 3);
+    }
+}

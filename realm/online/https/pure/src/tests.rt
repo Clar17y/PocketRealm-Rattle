@@ -1,0 +1,21 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn bounds_and_fields()
+    panics_only_if { ⊤ }
+{
+    assert!(room(255, 256) && !room(256, 256) && !room(usize::MAX, usize::MAX));
+    assert_eq!(remaining(65535), 1);
+    assert_eq!(remaining(65536), 0);
+    assert!(line("key") && !line("k\rey") && !line("k\ney"));
+    assert!(!header("Host", "elsewhere") && !header("X", "abc\r\nX: b") && !header("X:", "x"));
+    assert!(header("Authorization", "Bearer value"));
+    assert!(endpoint("http://local/emails").is_none());
+    assert!(endpoint("https://local/emails\r\nHost: wrong").is_none());
+    assert!(endpoint("https://name@host/").is_none());
+    assert_eq!(endpoint("https://local:444/a?q=x").unwrap().3, "/a?q=x");
+    assert_eq!(endpoint("https://local").unwrap().3, "/");
+    assert_eq!(endpoint("https://[::1]:444?q=x").unwrap().3, "/?q=x");
+}

@@ -45,9 +45,8 @@ once per letter without supplying an idempotency key.
 
 ## Evidence
 
-The [pure crate](pure/src/lib.rt) builds the two letters and parses the destination.
-Rattle contracts bound admission, response bytes and retry delays and exclude CR and LF from
-accepted header bytes. Socket, trust store, thread and transaction behavior are checked by
+The [pure crate](pure/src/lib.rt) builds the two letters and bounds retry delays.
+The [shared HTTPS client](../https/CONTRACT.md) handles transport and queue admission. Socket, trust store, thread and transaction behavior are checked by
 [the closed trial](../trial/mail.py). [The comparison](../../checks/mail-reference.mjs)
 uses the pinned email service and sanitizer, replacing delivery with a local capture. It checks
 both kinds for 512 names and addresses. Neither check requires a provider account.
