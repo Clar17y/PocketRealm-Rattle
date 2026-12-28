@@ -1,0 +1,48 @@
+use crate::Bot;
+use botgate::{get, number, text};
+use json::{Json, object};
+
+fn sync(bot: &Bot, message: &Json, grant: &Json, now: u64) {
+    let (Some(old), Some(level)) = (number(grant, "previousLevel"), number(grant, "newLevel")) else { return };
+    let profile = text(grant, "profileId");
+    if level <= old || profile.is_empty() { return; }
+    let Some(role) = botrules::highest_role(get(&bot.settings, "levelRoleMap"), level as f64) else { return };
+    let guild = text(message, "guild_id");
+    let user = text(get(message, "author"), "id");
+    if !matches!(get(message, "member"), Json::Object(_)) && bot.discord.member(guild, user).is_err() { return; }
+    if bot.discord.add_role(guild, user, role, "").is_err() { return; }
+    let _ = bot.game.post("/api/v1/discord/xp/role-sync", object!{
+        "profileId":profile, "discordGuildId":guild, "discordUserId":user, "roleId":role,
+        "level":level, "syncedAt":gatepure::iso(now)
+    });
+}
+
+pub fn run(bot: &Bot, message: &Json, channel: &Json) {
+    let guild = text(message, "guild_id");
+    let author = get(message, "author");
+    let user = text(author, "id");
+    let id = text(message, "id");
+    let room = text(message, "channel_id");
+    let evaluated = botrules::evaluate(&object!{
+        "guildId":guild, "channelId":room, "id":id, "content":text(message,"content"),
+        "author":author.clone(), "channel":object!{
+            "type":get(channel,"type").clone(), "name":text(channel,"name"), "parentId":text(channel,"parent_id")
+        }
+    }, &bot.settings);
+    if get(&evaluated, "eligible") != &Json::Flag(true) { return; }
+    let key = format!("discord:xp:cooldown:{guild}:{user}");
+    let Some(receipt) = bot.claims.acquire(&key, 90) else { return };
+    let now = (bot.now)();
+    let response = bot.game.post("/api/v1/discord/xp/messages", object!{
+        "discordGuildId":guild, "discordUserId":user, "channelId":room, "messageId":id,
+        "messageFingerprint":text(&evaluated,"fingerprint")
+    });
+    if let Ok(value) = response {
+        let grant = get(&value, "result");
+        if get(grant, "eligible") == &Json::Flag(true) {
+            sync(bot, message, grant, now);
+            return;
+        }
+    }
+    bot.claims.give_back(&key, receipt);
+}
