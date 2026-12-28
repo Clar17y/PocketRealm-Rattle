@@ -7,6 +7,7 @@ pub struct Bot {
     pub discord: Discord,
     pub game: Game,
     pub claims: Claims,
+    pub syncing: std::sync::atomic::AtomicBool,
     /// The fields of parseBotConfig, with the original names.
     pub settings: Json,
     /// Unix time in milliseconds.

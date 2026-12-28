@@ -1,12 +1,13 @@
 use super::{Interaction, PocketRealmApiError, Refusal, Reply, absent, bytes, cache::Cache, get, number, take_answer, text};
 use json::{Json, object};
+use super::routes::{lane, limited, Routes};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use onlinehttps::{Answer, Ask, Host, Reach, Trust};
 
 fn host(trust: &Trust, url: &str) -> Option<Host> {
     Some(Host::new(trust, url, Reach::Any)?.0.with_response_limit(1_048_576))
 }
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -36,6 +37,9 @@ fn game_reply(answer: Option<Answer>) -> Result<Json, PocketRealmApiError> {
     Err(PocketRealmApiError { status, code, message, body: value })
 }
 
+fn profile_budget(age: Duration) -> Duration { Duration::from_secs(2).saturating_sub(age) }
+fn callback_budget(age: Duration) -> Duration { Duration::from_secs(3).saturating_sub(age) }
+
 impl Game {
     pub fn new(trust: &Trust, url: &str, key: &str) -> Option<Self> {
         let mut hosts = Vec::new();
@@ -47,28 +51,40 @@ impl Game {
         Some(Self { hosts, base: path.trim_end_matches('/').to_string(), key: key.to_string() })
     }
 
-    fn request(&self, method: &'static str, path: &str, data: &[u8]) -> Option<Answer> {
+    fn request(&self, method: &'static str, path: &str, data: &[u8], limit: Duration) -> Option<Answer> {
         if !path.starts_with('/') || path.starts_with("//") || path.contains('\\') { return None; }
+        if path.split('/').any(|part| matches!(part, "." | "..")) { return None; }
         let mut host = self.hosts.iter().find_map(|h| h.try_lock().ok())?;
         let path = format!("{}{path}", self.base);
         let headers = [("x-pocketrealm-bot-key", self.key.as_str()), ("content-type", "application/json")];
-        host.send(&Ask { method, path: &path, headers: &headers, body: data }, LIMIT)
+        if limit.is_zero() { return None; }
+        host.send(&Ask { method, path: &path, headers: &headers, body: data }, limit)
     }
 
     pub fn get(&self, path: &str) -> Result<Json, PocketRealmApiError> {
-        game_reply(self.request("GET", path, &[]))
+        game_reply(self.request("GET", path, &[], LIMIT))
+    }
+
+    // A modal must be the first reply. Reserve a second for the callback.
+    pub fn before_modal(&self, path: &str, i: &Interaction) -> Result<Json, PocketRealmApiError> {
+        game_reply(self.request("GET", path, &[], profile_budget(i.received.elapsed())))
     }
 
     pub fn post(&self, path: &str, data: Json) -> Result<Json, PocketRealmApiError> {
-        game_reply(self.request("POST", path, &bytes(&data)))
+        game_reply(self.request("POST", path, &bytes(&data), LIMIT))
     }
 }
 
 pub struct Discord {
-    routes: Vec<Mutex<Host>>,
+    routes: Routes,
+    hosts: Vec<Mutex<Host>>,
     authorization: String,
     app: String,
     cache: Mutex<Cache>,
+}
+
+fn discord_id(id: &str) -> Result<&str, Refusal> {
+    if !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()) { Ok(id) } else { Err(absent()) }
 }
 
 fn escape(value: &str) -> String {
@@ -108,59 +124,55 @@ fn delay(answer: &Answer) -> Option<Duration> {
     Some(Duration::from_millis(ms))
 }
 
-// Independent lanes for callbacks, webhooks, users, guilds, and channels.
-// Requests in a lane keep their place through retries.
-fn lane(path: &str) -> usize {
-    match path.split('/').nth(1) {
-        Some("interactions") => 0,
-        Some("webhooks") => 1,
-        Some("users") => 2,
-        Some("guilds") => 3,
-        Some("channels") => 4,
-        _ => 5,
-    }
-}
-
 impl Discord {
     pub fn new(trust: &Trust, token: &str, app: &str, guild: &str) -> Option<Self> {
-        let mut routes = Vec::new();
-        for _ in 0..6 {
-            routes.push(Mutex::new(host(trust, "https://discord.com")?));
+        let mut hosts = Vec::new();
+        for _ in 0..8 {
+            hosts.push(Mutex::new(host(trust, "https://discord.com")?));
         }
-        Some(Self { routes, authorization: format!("Bot {token}"), app: app.to_string(), cache: Mutex::new(Cache::new(guild)) })
+        Some(Self { routes: Routes::default(), hosts,
+            authorization: format!("Bot {token}"), app: app.to_string(), cache: Mutex::new(Cache::new(guild)) })
     }
 
     fn call(&self, method: &'static str, path: &str, data: Option<Json>, reason: &str) -> Reply {
-        let index = lane(path);
-        let mut host = self.routes.get(index).ok_or_else(absent)?.lock().map_err(|_| absent())?;
+        self.request(method, path, data, reason, LIMIT, lane(path))
+    }
+
+    fn request(&self, method: &'static str, path: &str, data: Option<Json>, reason: &str, limit: Duration, key: String) -> Reply {
+        if path.split('/').any(|part| matches!(part, "." | "..")) { return Err(absent()); }
+        let end = Instant::now().checked_add(limit).ok_or_else(absent)?;
+        let mut turn = self.routes.take(key, end)?;
+        let mut host = self.hosts.iter().find_map(|h| h.try_lock().ok()).ok_or_else(limited)?;
+        let authorized = !path.starts_with("/interactions/") && !path.starts_with("/webhooks/");
         let path = format!("/api/v10{path}");
         let mut headers = vec![("User-Agent", "DiscordBot (https://pocketrealm.com, 1.0)")];
-        if index > 1 { headers.push(("Authorization", self.authorization.as_str())); }
+        if authorized { headers.push(("Authorization", self.authorization.as_str())); }
         let reason = escape(reason);
         if !reason.is_empty() { headers.push(("X-Audit-Log-Reason", reason.as_str())); }
         if data.is_some() { headers.push(("Content-Type", "application/json")); }
         let payload = data.as_ref().map(bytes).unwrap_or_default();
         let ask = Ask { method, path: &path, headers: &headers, body: &payload };
-        let start = Instant::now();
         for tries in 0..=3 {
-            let answer = host.send(&ask, LIMIT.saturating_sub(start.elapsed())).ok_or_else(absent)?;
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() { return Err(limited()); }
+            let answer = host.send(&ask, left).ok_or_else(absent)?;
             if gatepure::again(answer.status, tries) { continue; }
-            if answer.status == 429 && tries < 3 {
-                if let Some(wait) = delay(&answer) {
-                    if wait < LIMIT.saturating_sub(start.elapsed()) {
-                        std::thread::sleep(wait);
-                        continue;
-                    }
-                }
+            if answer.status != 429 { return response(&answer); }
+            let wait = delay(&answer).unwrap_or(Duration::from_secs(1));
+            let now = Instant::now();
+            if tries == 3 || wait >= end.saturating_duration_since(now) {
+                turn.until = now.checked_add(wait);
+                return Err(limited());
             }
-            return response(&answer);
+            std::thread::sleep(wait);
         }
-        Err(absent())
+        Err(limited())
     }
 
     pub fn gateway(&self) -> Reply { self.call("GET", "/gateway/bot", None, "") }
 
     pub fn register(&self, guild: &str, commands: Json) -> Reply {
+        discord_id(guild)?;
         self.call("PUT", &format!("/applications/{}/guilds/{guild}/commands", self.app), Some(commands), "")
     }
 
@@ -169,33 +181,38 @@ impl Discord {
         let data = if matches!(kind, 4 | 7) { message(data) } else { data };
         let payload = if kind == 6 { object!{"type":kind} } else { object!{"type":kind,"data":data} };
         let query = if kind == 8 { "" } else { "?with_response=false" };
-        let path = format!("/interactions/{}/{}/callback{query}", i.id, escape(&i.token));
-        self.call("POST", &path, Some(payload), "")
+        let path = format!("/interactions/{}/{}/callback{query}", discord_id(&i.id)?, escape(&i.token));
+        self.request("POST", &path, Some(payload), "", callback_budget(i.received.elapsed()), lane(&path))
     }
 
     pub fn edit_answer(&self, i: &Interaction, data: Json) -> Reply {
         let path = format!("/webhooks/{}/{}/messages/@original", self.app, escape(&i.token));
-        self.call("PATCH", &path, Some(message(data)), "")
+        self.request("PATCH", &path, Some(message(data)), "", LIMIT, format!("webhook/{}", i.id))
     }
 
     pub fn follow_up(&self, i: &Interaction, data: Json) -> Reply {
         let path = format!("/webhooks/{}/{}?wait=true", self.app, escape(&i.token));
-        self.call("POST", &path, Some(message(data)), "")
+        self.request("POST", &path, Some(message(data)), "", LIMIT, format!("webhook/{}", i.id))
     }
 
     pub fn send(&self, channel: &str, data: Json) -> Reply {
-        self.call("POST", &format!("/channels/{channel}/messages"), Some(message(data)), "")
+        self.call("POST", &format!("/channels/{}/messages", discord_id(channel)?), Some(message(data)), "")
     }
 
     pub fn edit(&self, channel: &str, id: &str, data: Json) -> Reply {
+        discord_id(channel)?;
+        discord_id(id)?;
         self.call("PATCH", &format!("/channels/{channel}/messages/{id}"), Some(message(data)), "")
     }
 
     pub fn delete(&self, channel: &str, id: &str) -> Reply {
+        discord_id(channel)?;
+        discord_id(id)?;
         self.call("DELETE", &format!("/channels/{channel}/messages/{id}"), None, "")
     }
 
     pub fn messages(&self, channel: &str, limit: u32) -> Reply {
+        discord_id(channel)?;
         self.call("GET", &format!("/channels/{channel}/messages?limit={limit}"), None, "")
     }
 
@@ -213,6 +230,7 @@ impl Discord {
     pub fn cached_channel(&self, id: &str) -> Option<Json> { self.cache().channels.get(id).cloned() }
 
     pub fn channel(&self, id: &str) -> Reply {
+        discord_id(id)?;
         if let Some(v) = self.cached_channel(id) { return Ok(v); }
         let result = self.call("GET", &format!("/channels/{id}"), None, "")?;
         self.cache().channel(&result);
@@ -220,6 +238,8 @@ impl Discord {
     }
 
     pub fn member(&self, guild: &str, user: &str) -> Reply {
+        discord_id(guild)?;
+        discord_id(user)?;
         {
             let cache = self.cache();
             if guild != cache.id { return Err(absent()); }
@@ -233,6 +253,7 @@ impl Discord {
     pub fn user_id(&self) -> String { self.app.clone() }
 
     pub fn user(&self, user: &str) -> Reply {
+        discord_id(user)?;
         if let Some(value) = self.cache().users.get(user) { return Ok(value.clone()); }
         let result = self.call("GET", &format!("/users/{user}"), None, "")?;
         self.cache().user(&result);
@@ -245,20 +266,27 @@ impl Discord {
     }
 
     pub fn add_role(&self, guild: &str, user: &str, role: &str, reason: &str) -> Reply {
+        discord_id(guild)?;
+        discord_id(user)?;
+        discord_id(role)?;
         self.call("PUT", &format!("/guilds/{guild}/members/{user}/roles/{role}"), None, reason)
     }
 
     pub fn open_thread(&self, channel: &str, data: Json, reason: &str) -> Reply {
+        discord_id(channel)?;
         let value = self.call("POST", &format!("/channels/{channel}/threads"), Some(data), reason)?;
         self.cache().channel(&value);
         Ok(value)
     }
 
     pub fn add_thread_member(&self, thread: &str, user: &str) -> Reply {
+        discord_id(thread)?;
+        discord_id(user)?;
         self.call("PUT", &format!("/channels/{thread}/thread-members/{user}"), None, "")
     }
 
     pub fn set_archived(&self, thread: &str, archived: bool, reason: &str) -> Reply {
+        discord_id(thread)?;
         let value = self.call("PATCH", &format!("/channels/{thread}"), Some(object!{"archived":archived}), reason)?;
         self.cache().channel(&value);
         Ok(value)
@@ -268,6 +296,7 @@ impl Discord {
     pub fn unarchive_thread(&self, thread: &str, reason: &str) -> Reply { self.set_archived(thread, false, reason) }
 
     pub fn delete_thread(&self, thread: &str, reason: &str) -> Reply {
+        discord_id(thread)?;
         let value = self.call("DELETE", &format!("/channels/{thread}"), None, reason)?;
         self.cache().channels.remove(thread);
         Ok(value)
@@ -285,4 +314,33 @@ fn failure_details() {
     assert_eq!(err.code, "POCKETREALM_API_ERROR");
     assert_eq!(game_reply(None).err().unwrap().status, 0);
     assert_eq!(escape("A b/%"), "A%20b%2F%25");
+}
+
+#[test]
+fn independent_routes() {
+    assert_ne!(lane("/channels/11/messages"), lane("/channels/22/messages"));
+    assert_ne!(lane("/interactions/11/token/callback"), lane("/interactions/22/token/callback"));
+    assert_eq!(lane("/channels/11/messages/123"), lane("/channels/11/messages/456"));
+}
+
+#[test]
+fn first_answer_budget() {
+    let age = Duration::from_millis(2300);
+    assert!(profile_budget(Duration::ZERO) <= Duration::from_secs(2));
+    assert_eq!(profile_budget(age), Duration::ZERO);
+    assert!(callback_budget(age) <= Duration::from_millis(700));
+    assert_eq!(callback_budget(Duration::from_secs(3)), Duration::ZERO);
+}
+
+#[test]
+fn fractional_codes_are_not_events() {
+    assert_eq!(number(&object!{"op":0.5f64}, "op"), None);
+}
+
+#[test]
+fn ids_are_single_segments() {
+    assert_eq!(discord_id("1500000000000000005").unwrap(), "1500000000000000005");
+    for bad in ["", ".", "..", "1/2", "3?x", "4#part", "5%20", "6\n", "12@here"] {
+        assert!(discord_id(bad).is_err());
+    }
 }

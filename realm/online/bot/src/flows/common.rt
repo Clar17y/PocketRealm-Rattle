@@ -24,7 +24,7 @@ pub(super) fn set(v: &mut Json, key: &str, val: Json) {
     }
 }
 
-pub(super) fn encoded(input: &str) -> String {
+pub(crate) fn encoded(input: &str) -> String {
     let mut out = String::new();
     for b in input.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
@@ -65,20 +65,26 @@ pub(super) fn button(i: &Interaction, parser: &str) -> Option<Json> {
     botcards::components::call(parser, &i.name, &Json::Null)
 }
 
+#[derive(Debug, PartialEq)]
 pub(super) enum DeliveryFailure {
     Retry,
+    Limited,
     Uncertain,
+}
+
+fn delivery_error(e: Refusal, sending: bool) -> DeliveryFailure {
+    if e.status == Some(429) { return DeliveryFailure::Limited; }
+    if !sending || e.status.is_some() { DeliveryFailure::Retry } else { DeliveryFailure::Uncertain }
 }
 
 pub(super) fn dm(bot: &Bot, user: &str, data: Json) -> Result<(), DeliveryFailure> {
     // Losing the channel lookup cannot have delivered a message. Losing the send response can.
-    let channel = bot.discord.private(user).map_err(|_| DeliveryFailure::Retry)?;
+    let channel = bot.discord.private(user).map_err(|e| delivery_error(e, false))?;
     let id = field(&channel, "id");
     if id.is_empty() { return Err(DeliveryFailure::Retry); }
     match bot.discord.send(id, data) {
         Ok(_) => Ok(()),
-        Err(e) if e.status.is_some() => Err(DeliveryFailure::Retry),
-        Err(_) => Err(DeliveryFailure::Uncertain),
+        Err(e) => Err(delivery_error(e, true)),
     }
 }
 
@@ -135,4 +141,15 @@ pub(super) fn is_staff(bot: &Bot, i: &Interaction) -> bool {
 #[test]
 fn escape_query_and_path_parts() {
     assert_eq!(encoded("x @#? à/%!"), "x%20%40%23%3F%20%C3%A0%2F%25!");
+}
+
+#[test]
+fn limited_delivery_is_not_a_failure() {
+    for sending in [false, true] {
+        let err = |status| delivery_error(Refusal { status, code: None }, sending);
+        assert_ne!(err(Some(429)), DeliveryFailure::Retry);
+        assert_ne!(err(Some(429)), DeliveryFailure::Uncertain);
+        assert_eq!(err(Some(403)), DeliveryFailure::Retry);
+        assert_eq!(err(None), if sending { DeliveryFailure::Uncertain } else { DeliveryFailure::Retry });
+    }
 }

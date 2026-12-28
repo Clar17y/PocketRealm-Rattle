@@ -71,7 +71,7 @@ fn run(now: fn() -> u64, speed: u32) -> Result<(), &'static str> {
     if let Json::Object(entries) = &mut settings {
         entries.retain(|(name, _)| !matches!(name.as_str(), "token" | "internalApiKey" | "redisUrl"));
     }
-    let bot = Bot { discord, game, claims: Claims::new(speed), settings, now };
+    let bot = Bot { discord, game, claims: Claims::new(speed), syncing: Default::default(), settings, now };
     Err(jobs::listen(&trust, bot, &token, speed))
 }
 

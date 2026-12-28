@@ -18,6 +18,7 @@ pub fn run(bot: &Bot) -> Done {
         let card = botcards::notification(event, field(&bot.settings, "webBaseUrl"), get(&bot.settings, "emojiMap"));
         match dm(bot, user, wire(card)) {
             Ok(()) => delivered.push(id),
+            Err(DeliveryFailure::Limited) => bot.claims.give_back(&key, receipt),
             Err(DeliveryFailure::Retry) => {
                 failed.push(id);
                 bot.claims.give_back(&key, receipt);

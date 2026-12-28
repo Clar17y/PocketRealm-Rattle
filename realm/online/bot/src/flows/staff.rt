@@ -27,28 +27,9 @@ fn sync(bot: &Bot, guild: &str) -> Json {
     if bot.discord.guild(guild).is_err() {
         return status(bot, "error", "Guild unavailable", "Could not sync roles because the guild is unavailable.");
     }
-    let configured = field(&bot.settings, "guildId");
-    let Ok(batch) = bot.game.get(&format!("{API}/links/unsynced?guildId={configured}")) else {
+    let Some(crate::roles::Summary { total, synced, missing, failed }) = crate::roles::sync(bot, guild) else {
         return status(bot, "error", "Role sync failed", "Could not sync roles right now. Try again or check bot logs.");
     };
-    let links = list(get(&batch, "links"));
-    let (mut synced, mut missing, mut failed) = (0usize, 0usize, 0usize);
-    let player = field(&bot.settings, "playerRoleId");
-    let verified = field(&bot.settings, "verifiedRoleId");
-    for link in links {
-        let user = field(link, "discordUserId");
-        let id = encoded(field(link, "id"));
-        if user.is_empty() || bot.discord.member(guild, user).is_err() {
-            missing = missing.saturating_add(1);
-        } else if bot.discord.add_role(guild, user, player, "").is_err()
-            || (verified != player && bot.discord.add_role(guild, user, verified, "").is_err())
-            || bot.game.post(&format!("{API}/links/{id}/synced"), object!{}).is_err() {
-            failed = failed.saturating_add(1);
-        } else {
-            synced = synced.saturating_add(1);
-        }
-    }
-    let total = links.len();
     status(bot, "success", "Role sync complete",
         &format!("Role sync complete: {synced} synced, {missing} missing, {failed} failed out of {total} linked players."))
 }

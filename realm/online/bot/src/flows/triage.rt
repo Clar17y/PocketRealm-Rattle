@@ -1,5 +1,8 @@
 use super::common::*;
 
+// A lost response can hide a saved mapping. Do not delete the card it points to.
+fn rollback(status: u16) -> bool { status != 0 }
+
 fn post(bot: &Bot, channel: &str, ticket: &Json, public_id: &str) -> bool {
     let data = wire(botcards::triage(ticket, get(&bot.settings, "emojiMap")));
     let message = match bot.discord.send(channel, data) {
@@ -11,7 +14,10 @@ fn post(bot: &Bot, channel: &str, ticket: &Json, public_id: &str) -> bool {
     let path = format!("{API}/support/tickets/{}/triage-message", encoded(public_id));
     let mapping = object!{"guildId": field(&bot.settings, "guildId"), "triageChannelId": channel, "triageMessageId": id};
     // Keep the claim when the card may still be visible without a mapping.
-    bot.game.post(&path, mapping).is_ok() || bot.discord.delete(channel, id).is_ok()
+    match bot.game.post(&path, mapping) {
+        Ok(_) => true,
+        Err(e) => rollback(e.status) && bot.discord.delete(channel, id).is_ok(),
+    }
 }
 
 pub fn run(bot: &Bot) -> Done {
@@ -29,4 +35,10 @@ pub fn run(bot: &Bot) -> Done {
         }
     }
     Ok(())
+}
+
+#[test]
+fn lost_registration_may_have_committed() {
+    assert!(!rollback(0));
+    assert!(rollback(400) && rollback(503));
 }

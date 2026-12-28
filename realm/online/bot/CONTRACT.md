@@ -14,10 +14,20 @@ closes with 4200. A resumable invalid session sends a resume. A lost session sta
 Each accepted dispatch updates the sequence before work is queued. Reconnect waits double from
 one second to one minute. Authentication, shard, version and intent failures end the program.
 
-Discord calls are serialized by route family through retries. A complete 5xx answer permits up to
-three retries. A 429 waits for Retry-After within the call budget. An incomplete response ends
-the attempt. Game calls have no automatic retry. A transport failure has no Discord status or
-code and game status zero. The HTTPS reader has a 1 MiB wire limit and a ten second deadline.
+The bot and game server share one HTTPS client. The bot asks for a 1 MiB wire limit and a
+ten second deadline. A first callback has three seconds from local receipt, including queue
+and retry time. The profile check before the report form has two seconds of that budget.
+Only a definite missing link blocks the form. A timeout leaves the final check to submission.
+An expired callback is dropped. Delivery within three seconds cannot be guaranteed.
+
+Discord calls on the same route wait their turn through retries. Separate channels and
+interaction IDs can make progress independently. The route table holds up to 8,192 entries.
+A complete 5xx answer permits retries, with four attempts total. A 429 waits for Retry-After
+or one second without a usable delay. If the delay will not fit, the route stays paused.
+The bot treats this as a temporary limit, including during private channel setup. It releases
+the notice claim without reporting a failed attempt. An incomplete response ends the call.
+Game requests have no automatic retry. A transport failure has no Discord status or code
+and game status zero.
 
 ## Work
 
@@ -28,7 +38,10 @@ duel update can release the reservation. An ambiguous outcome keeps it.
 
 After the first guild snapshot, send the health card once. Start linked roles every minute,
 and ticket and notice work every 30 seconds. Run all three immediately and skip ticks while
-the same job waits or runs. Confirm linked roles only after every required grant succeeds.
+the same job waits or runs. Manual and scheduled role sync share one
+reservation. Repeated link IDs count once per batch. Confirm a link only after every
+required grant succeeds. A later poll can repeat an idempotent role grant after partial
+success or loss of the receipt.
 Only a successful XP award holds the 90 second cooldown. Release on refusal with the original
 expiry as a receipt. Sync the highest matching role only on a level increase.
 Welcome members on entry or when screening changes from pending to approved.
@@ -42,7 +55,15 @@ Use `xp`, `jobs` and `expiry` to compare cooldowns, delivery and claim expiry.
 The separate `redis-xp` and `redis-jobs` suites inject Redis failures and apply only
 to the original. A registered ticket is released after the game acknowledges it.
 A repeated ticket in a later batch can then be posted again. An ambiguous send
-holds the claim until expiry. The original keeps running jobs after gateway close
+holds the claim until expiry. The private confirmation of a duel can fail independently of
+registration of its public message. A lost ticket registration response can mean the game
+already saved the message. Leave the card in place and hold its claim. A definite refusal
+permits rollback. A failed rollback or an unconfirmed thread mapping may need manual repair.
+
+A lost notice acknowledgement leaves the delivery suppressed until expiry. An unanswered
+message send is also suppressed. A lost XP role receipt is not queued for a later attempt.
+A fresh process, claim expiry or a server error after a write can lead to repeated work.
+The two services do not share a transaction. The original keeps running jobs after gateway close
 4014. This client reports the missing intents and exits with status 1.
 
 ## Evidence and differences

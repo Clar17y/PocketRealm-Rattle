@@ -82,6 +82,7 @@ impl Cache {
     }
 
     pub fn interaction(&self, raw: Json) -> Option<Interaction> {
+        let received = std::time::Instant::now();
         let kind = number(&raw, "type")?;
         let data = get(&raw, "data");
         if kind == 2 && number(data, "type") != Some(1) { return None; }
@@ -106,7 +107,7 @@ impl Cache {
         }
         let name = if kind == 3 || kind == 5 { "custom_id" } else { "name" };
         Some(Interaction {
-            kind, id: text(&raw, "id").to_string(), token: text(&raw, "token").to_string(),
+            received, kind, id: text(&raw, "id").to_string(), token: text(&raw, "token").to_string(),
             name: text(data, name).to_string(), user: text(user, "id").to_string(),
             guild: guild.to_string(), channel: text(&raw, "channel_id").to_string(), roles,
             permissions: text(member, "permissions").parse().unwrap_or_default(),

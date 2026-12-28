@@ -48,7 +48,7 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     let name = botcards::components::label(kind).unwrap_or_default();
     if enabled {
         let confirmation = status(bot, "success", "Notification enabled", &format!("I'll DM you when **{name}** fires."));
-        if dm(bot, &i.user, confirmation).is_err() {
+        if let Err(DeliveryFailure::Retry | DeliveryFailure::Uncertain) = dm(bot, &i.user, confirmation) {
             let reverted = save(false).is_ok();
             if reverted { enabled = false; }
             if !reverted || follow(bot, i, status(bot, "warning", "DM blocked", concat!(

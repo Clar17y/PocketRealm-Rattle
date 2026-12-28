@@ -46,7 +46,7 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     }
     if i.kind == 2 {
         // Only an explicit missing link should keep the reporter from opening the form.
-        let profile = bot.game.get(&super::player::path(bot, &i.user, "profile"));
+        let profile = bot.game.before_modal(&super::player::path(bot, &i.user, "profile"), i);
         if matches!(profile, Err(e) if e.code == "DISCORD_LINK_REQUIRED") {
             return reply(bot, i, status(bot, "warning", "Link required", NEED_LINK));
         }

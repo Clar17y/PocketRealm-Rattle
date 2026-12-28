@@ -16,6 +16,11 @@ fn creation_error(bot: &Bot, code: &str) -> Json {
     }
 }
 
+fn finish(receipt: Done, register: impl FnOnce()) -> Done {
+    register();
+    receipt
+}
+
 fn challenge(bot: &Bot, i: &Interaction) -> Done {
     let channel = field(&bot.settings, "duelsChannelId");
     if i.channel != channel {
@@ -51,12 +56,13 @@ fn challenge(bot: &Bot, i: &Interaction) -> Done {
     let Ok(message) = send else {
         return edit(bot, i, status(bot, "warning", "Post failed", "Could not post the public duel challenge. Please run /duel again."));
     };
-    edit(bot, i, status(bot, "success", "Posted", "Friendly simulation challenge posted."))?;
-    // Only the public message can be registered. The private receipt has a separate ID.
-    if let Some(Json::Text(message_id)) = message.get("id").or_else(|| get(get(&message, "resource"), "message").get("id")) {
-        let _ = bot.game.post(&format!("{API}/duels/{}/message", encoded(id)), object!{"messageId": message_id.as_str()});
-    }
-    Ok(())
+    let receipt = edit(bot, i, status(bot, "success", "Posted", "Friendly simulation challenge posted."));
+    finish(receipt, || {
+        // Only the public message can be registered. The private receipt has a separate ID.
+        if let Some(Json::Text(message_id)) = message.get("id").or_else(|| get(get(&message, "resource"), "message").get("id")) {
+            let _ = bot.game.post(&format!("{API}/duels/{}/message", encoded(id)), object!{"messageId": message_id.as_str()});
+        }
+    })
 }
 
 fn resolution_error(bot: &Bot, error: &PocketRealmApiError) -> Json {
@@ -129,4 +135,14 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
         Err(error) => follow(bot, i, resolution_error(bot, &error)),
         Ok(value) => apply(bot, i, card("discord/duelCard", "buildResultCard", &[get(&value, "duel").clone()])?, true),
     }
+}
+
+#[test]
+fn register_public_card_even_if_private_edit_fails() {
+    let mut count = 0;
+    let lost = Refusal { status: None, code: None };
+    assert!(finish(Err(lost), || count += 1).is_err());
+    assert_eq!(count, 1);
+    assert!(finish(Ok(()), || count += 1).is_ok());
+    assert_eq!(count, 2);
 }
