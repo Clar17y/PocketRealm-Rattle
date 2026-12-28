@@ -181,6 +181,9 @@ The replay record names each place that came out in the other order with `other_
 winner needs investigation.
 Within a step and table, the [checker](../../realm/online/compare/named.py) matches row changes
 one to one because database snapshot order can vary. Row contents, replies and live event order still matter.
+One order in replies does not: the original reads the new and changed items of an action (`inventoryAdded` and
+`inventoryUpdated`) without asking for an order. The [comparison](../reference/compare.mjs) therefore sorts both lists on
+both sides, in every suite. Another item, quantity or number of items is still a difference.
 
 The table gives the reasons. In `seasons` the two characters tie in every recorded category.
 [Standings](../../realm/online/parts/office/src/rewards.rt) break ties by descending player ID.

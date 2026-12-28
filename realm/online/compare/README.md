@@ -23,7 +23,8 @@ that matches the recording has an empty list. Each entry in `fields` is one name
 pointer relative to the step.
 Within one table and step, whole rows can trade positions because the database
 snapshot has no fixed row order. Each named position must match exactly once.
-Late rows stay separate. Response, message and nested array positions stay literal.
+Late rows stay separate. Response, message and nested array positions stay literal. Only the lists `inventoryAdded` and
+`inventoryUpdated` arrive here already sorted, because the original asks for their items without an order.
 There are no wildcards or prefix matches.
 Changed rows require the table and recorded primary key. Extra mutations without
 a recorded key require the exact operation and table and both complete row images.

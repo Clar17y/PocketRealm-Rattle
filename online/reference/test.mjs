@@ -181,6 +181,32 @@ async function checks() {
   const empty = result(other)
   empty.rows = []
   assert.equal((await compare.compare(step, empty)).length, 1)
+
+  // The changed items of a reply have no order. Everything else about them counts, and so does the order of other lists.
+  const reply = (json, rows = []) => ({ responses: [{ status: 200, json }], messages: {}, rows })
+  const replies = (comparator, a, b) => comparator.compare({ name: 'items', requests: [{}], ...a }, b)
+  const paths = async (a, b) => (await replies(new Comparator({ known: [id, other] }, []), reply(a), reply(b)))
+    .map(d => d.path.replace('/items/responses/0/json/', ''))
+  const [sword, plank] = [{ id, quantity: 1 }, { id: other, quantity: 2 }]
+  for (const list of ['inventoryAdded', 'inventoryUpdated']) {
+    const seen = (before, after) => paths({ stateUpdates: { [list]: before } }, { stateUpdates: { [list]: after } })
+    const at = 'stateUpdates/' + list
+    assert.deepEqual(await seen([sword, plank], [plank, sword]), [])
+    assert.deepEqual(await seen([sword, { ...sword, id: other }], [{ ...sword, id: other }, sword]), [])
+    assert.deepEqual(await seen([sword, plank], [{ ...plank, quantity: 3 }, sword]), [at + '/1/quantity'])
+    assert.deepEqual(await seen([sword, plank], [sword]), [at + '/1'])
+    assert.deepEqual(await seen([sword, plank], [plank, sword, plank]), [at + '/2'])
+    assert.deepEqual(await seen([sword, plank], [{ ...sword, quantity: 2 }, { ...plank, quantity: 1 }]),
+      [at + '/0/id', at + '/1/id'])
+  }
+  assert.equal((await paths({ inventory: [sword, plank] }, { inventory: [plank, sword] })).length, 4)
+  // A name that the candidate gave to an item in an earlier step counts as known, too.
+  const renamed = new Comparator({}, [{ name: 'items', keys: ['id'] }])
+  const fourth = '00000000-0000-4000-8000-000000000004'
+  const pair = (...ids) => ({ inventoryUpdated: ids.map(id => ({ id, quantity: 1 })) })
+  const made = (...ids) => ids.map((id, slot) => ({ table: 'items', before: null, after: { id, slot } }))
+  assert.deepEqual(await replies(renamed, reply(pair(id, other), made(id, other)), reply(pair(fourth, third), made(fourth, third))), [])
+  assert.deepEqual(await replies(renamed, reply(pair(id, other)), reply(pair(third, fourth))), [])
 }
 
 async function sockets() {

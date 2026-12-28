@@ -343,14 +343,16 @@ def observe(runs):
     """Keep an earlier run of all suites, which can take several logs, as historical evidence only."""
     groups = expected()
     totals = replay([line for _, path in runs for line in named.records(path)], groups, catalogue(groups))
-    commit, = {commit for commit, _ in runs}
+    commits = {commit for commit, _ in runs}
+    if len(commits) != 1:
+        raise ValueError("the logs are of several commits")
     logs = {}
     for _, path in runs:
         for part in named.files(path):
             if part.name in logs:
                 raise ValueError(f"two logs are named {part.name}")
             logs[part.name] = digest(part)
-    return {"suites": totals, "differences": digest(named.DEFAULT), "commit": commit, "logs": logs}
+    return {"suites": totals, "differences": digest(named.DEFAULT), "commit": commits.pop(), "logs": logs}
 
 
 def storm_sample(commit, path):
