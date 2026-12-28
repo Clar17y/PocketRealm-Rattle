@@ -339,6 +339,11 @@ impl Scene<'_> {
         let count = run.party.len();
         let _ = write!(out, "<p>{}</p><p>Participants {} / {} · Rooms: {}</p>", raidfight::theme(run.theme), count, LEAST,
             expedition::layout(run.tier - 1).size);
+        let _ = write!(out, "<p>{}", needed(run));
+        if count < LEAST as usize {
+            out.push_str(" The expedition will be called off at the deadline unless enough people sign up or an officer starts it early.");
+        }
+        out.push_str("</p>");
         self.next(out, run, "Starts");
         let code = registration(Some(run), true, self.actor, self.g, self.now)?;
         match code {

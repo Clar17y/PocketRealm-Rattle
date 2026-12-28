@@ -1306,6 +1306,21 @@ pub mod tests {
     }
 
     #[test]
+    fn sign_up_warns_only_below_the_minimum() {
+        let mut t = Trip::new("shortfall", 40);
+        let id = t.launch(1);
+        for actor in 1..=5 {
+            let page = t.page(actor, "/expeditions").unwrap();
+            assert!(page.contains("called off at the deadline") && page.contains("starts it early"));
+            if actor == 5 { assert!(page.contains("One more person")); }
+            t.join(actor, id);
+        }
+        let page = t.page(1, "/expeditions").unwrap();
+        assert!(page.contains("Enough people") && !page.contains("called off"));
+        t.camp.close();
+    }
+
+    #[test]
     fn recruitment_follows_the_current_attempt_and_guild() {
         let mut t = Trip::new("recruit", 10);
         let read = |t: &Trip, actor| {
