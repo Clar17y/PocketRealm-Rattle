@@ -106,12 +106,10 @@ pub(super) fn prefix(key: Option<&str>) -> u32 {
 pub(super) fn vitals(row: &Mob, slot: &onlineground::Mob, multiplier: f64) -> Work<(u32, u32)> {
     let k = prefix(slot.prefix.as_deref());
     let base = prefixes::apply(k, row.hp.max(1) as u32, 0, 0, 0, 0, 1, 1, row.xp_reward.max(0) as u32, 0);
-    let modified = (f64::from(base.hp) * multiplier.max(0.1)).round().max(1.0);
-    if !modified.is_finite() || modified > 1_000_000.0 { return Err(Fault::BadRow); }
     let (hp, xp) = match slot.role.as_str() {
         "elite" => (160, 140), "mini_boss" => (240, 200), _ => (100, 100),
     };
-    Ok((wilds::promoted(modified as u32, hp, 1), wilds::promoted(base.xp, xp, 1)))
+    Ok((wilds::promoted(load::scaled(base.hp, multiplier)?, hp, 1), wilds::promoted(base.xp, xp, 1)))
 }
 
 fn preview(tx: &mut Tx<'_>, row: EncounterSite, state: Site, zone: String, family: String) -> Work<Json> {

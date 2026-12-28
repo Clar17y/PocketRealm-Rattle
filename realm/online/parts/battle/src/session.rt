@@ -99,6 +99,10 @@ impl Room {
         let mut fight = enter(hero, *first)?;
         for place in others { fight.foes.extend(enter(bare()?, *place)?.foes); }
         for (member, foe) in list(&base, "party")?.iter().zip(&mut fight.foes) {
+            // Older sessions keep the catalogue stats and event marks used when they started.
+            if member.get("stats").is_some() {
+                foe.configure(array(member, "stats")?).map_err(|_| Fault::BadRow)?;
+            }
             if member.get("cap").is_some() {
                 foe.cap = uint(member, "cap")?;
                 foe.hp = foe.cap;

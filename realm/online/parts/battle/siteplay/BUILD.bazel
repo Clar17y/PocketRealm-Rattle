@@ -1,0 +1,57 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# Keep the room rules, tests and proofs together. Only this build accepts a saved enemy from the server.
+genrule(
+    name = "sources",
+    srcs = ["//realm/siteplay:siteplay_files", "configure.rt"],
+    outs = [
+        "proofs/Invariants.antt",
+        "proofs/Lib.antt",
+        "specs/Lib.antt",
+        "src/data.rt",
+        "src/lib.rt",
+        "src/round.rt",
+        "src/tests.rt",
+    ],
+    cmd = """
+        for file in $(OUTS); do
+            cat "realm/siteplay/$${file#$(RULEDIR)/}" > "$$file"
+        done
+        cat $(location configure.rt) >> $(location src/round.rt)
+    """,
+)
+
+rattle_library(
+    name = "siteplay",
+    root = "src/lib.rt",
+    srcs = ["src/data.rt", "src/lib.rt", "src/round.rt", "src/tests.rt"],
+    proofs = ["proofs/Invariants.antt", "proofs/Lib.antt"],
+    specs = ["specs/Lib.antt"],
+    deps = [
+        "//actions:actions",
+        "//curves:curves",
+        "//damage:damage",
+        "//power:power",
+        "//prefixes:prefixes",
+        "//realm/arena:arena",
+        "//realm/attributes:attributes",
+        "//realm/dens:dens",
+        "//realm/outfit:outfit",
+        "//realm/roster:roster",
+        "//realm/rotations:rotations",
+        "//realm/styles:styles",
+        "//realm/tactics:tactics",
+        "//realm/talents:talents",
+        "//realm/wilds:wilds",
+        "//realm/worldevents:worldevents",
+        "//resources:resources",
+        "//support:support",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "siteplay_test",
+    size = "small",
+    crate = ":siteplay",
+)

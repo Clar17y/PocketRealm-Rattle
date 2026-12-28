@@ -1,0 +1,22 @@
+
+impl Foe {
+    /// The snapshot includes the prefix and zone effects. Apply only the role here.
+    pub fn configure(&mut self, values: [u32; 7]) -> Result<(), &'static str> {
+        let [accuracy, defence, magic_defence, evasion, low, high, magic] = values;
+        if low == 0 || low > high || magic > 1 { return Err("invalid room stats"); }
+        let m = roster::mob(self.mob).ok_or("invalid room occupant")?;
+        let enemy = roster::Mob { accuracy, defence, magic_defence, evasion, low, high, magic: magic == 1, ..m };
+        let s = arena::opponent(&enemy, 0, self.role);
+        self.accuracy = s.accuracy;
+        self.defence = s.defence;
+        self.ward = s.magic_defence;
+        self.evasion = s.evasion;
+        self.low = s.low;
+        self.high = s.high;
+        self.magic = s.magic != 0;
+        let (setup, special) = super::moves(self.mob, enemy.family, self.prefix, self.role, self.magic);
+        self.setup = setup;
+        self.special = special;
+        Ok(())
+    }
+}

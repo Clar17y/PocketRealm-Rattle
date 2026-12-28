@@ -36,8 +36,9 @@ Decay and the room preview keep slot order. The next enemy and the party enterin
 (ordinary, elite, mini-boss), then slot. A target still names its original slot. After a chest grant the
 locked site is deleted by player and site ID, even if decay changed its occupants.
 Starting manual play resumes a stored room or snapshots its party,
-equipment, guild combat bonuses, pools and supplies. Snapshot mob HP and XP from the same
-prefix, event and role calculation as the preview. Refresh the template at each round. A private snapshot expires
+equipment, guild combat bonuses, pools and supplies. Both modes use enemy stats from the table.
+Apply the prefix, then zone events, then the role. A saved enemy keeps those values even if its template
+or events change later. Refresh the player's plan at each round. A private snapshot expires
 after 84 hours. Only a terminal round charges turns. Automatic play first discards manual state.
 The board serializes a player's rounds. In the original, two ongoing rounds can read the same Redis state.
 The last save then wins. A terminal round deletes the session.
@@ -82,10 +83,9 @@ Training never pays turns, grants XP or persists wounds.
 Startup installs `rattle.cooldowns` for practice and checks `rattle.room_fights`.
 It adds missing indexes on `encounter_sites(source_log_id)` and `player_equipment(item_id)`.
 Rooms admit up to five living enemies. Admin sites can draw eligible members of one family across zones.
-Ordinary monsters use their home zone's roster entries. So a host who changes the damage, accuracy, defences or damage
-type of a known monster in `mob_templates` changes it in zone fights and explorations, but rooms keep the numbers of the
-catalogue. They take only its HP and XP from the table. The original uses the table in rooms too. Site events affect HP.
-Unlisted ordinary monsters fail lookup. Expedition monsters use roster entry `0` with their own calculated HP and XP.
+Ordinary monsters use their home zone's roster entries for identity. Unlisted ordinary monsters fail lookup.
+Expedition monsters use roster entry `0` with their own stats. Room sessions saved before enemy stats were
+included keep the catalogue values and event marks they started with.
 The kernel must support the gear, effects and consumables.
 The log of a room names the shortage behind an exhausted action and what a potion without healing does.
 In ordinary combat the defence scroll is applied

@@ -215,6 +215,49 @@ def training_prefix(s):
         assert set(enemies) == {name}, (prefix, enemies)
 
 
+def active_plan(who, *actions):
+    sql(f"INSERT INTO combat_templates(id,player_id,name,is_active,updated_at) VALUES ('{who}','{who}','Plan',true,{NOW})")
+    for order, action in enumerate(actions):
+        sql(f"""INSERT INTO combat_template_slots(id,template_id,sort_order,action_id)
+            VALUES ('{who}-{order}','{who}',{order},'{action}')""")
+
+
+def room_stats(s):
+    """The saved party keeps its stats. Only the player's plan changes between rounds."""
+    who, manual = site(554)
+    other, auto = site(555)
+    headers = {"x-request-id": player(1200)}
+    sql(f"""
+        UPDATE encounter_sites SET mobs=jsonb_set(jsonb_set(mobs,'{{mobs,0,role}}','"mini_boss"'),
+            '{{mobs,0,prefix}}','"tough"') WHERE player_id IN ('{who}','{other}');
+        UPDATE mob_templates SET hp=100,damage_min=10,damage_max=10,accuracy=100,evasion=20,
+            defence=5000,magic_defence=5000,damage_type='magic' WHERE id='{MOUSE}';
+        INSERT INTO world_events(id,type,zone_id,title,description,effect_type,effect_value,started_at,status,created_by)
+            VALUES ('room-damage','mob','{ZONE}','Extra damage','Trial','damage_up',0.5,{NOW},'active','system');
+    """)
+    try:
+        assert s.ask("POST", manual + "start-room", who, {})[0] == 200
+        status, result, _ = s.ask("POST", auto + "auto-resolve", other, {}, headers=headers)
+        assert status == 200, (status, result.get("error"))
+    finally:
+        sql(f"""DELETE FROM world_events WHERE id='room-damage';
+            UPDATE mob_templates SET hp=8,damage_min=1,damage_max=3,accuracy=8,evasion=2,
+                defence=1,magic_defence=0,damage_type='physical' WHERE id='{MOUSE}';""")
+    active_plan(who, "fire_bolt")
+    resumed = s.ask("POST", manual + "start-room", who, {})[1]
+    assert resumed["mobs"][0]["maxHp"] == 360
+    status, reply, _ = s.ask("POST", manual + "round", who, {}, headers=headers)
+    assert status == 200 and reply["outcome"] == "ongoing", status
+    for log, action in ((reply["roundLog"], "fire_bolt"), (result["rounds"][0]["log"], "light_attack")):
+        phases = log["phases"]
+        attack, move = phases["playerAttacks"][0], phases["mobActions"][0]
+        assert (attack["actionId"], attack["defenderAvoidScore"], attack.get("totalDamage")) == (action, 21, 1), attack
+        assert move["actionId"] == "boss_magic_attack", move
+        target = move["targets"][0]
+        # Tough raises 10 to 11, the event rounds 16.5 to 17, the role rounds 22.1 to 22.
+        assert (target["mobHitScore"], target["damageRoll"]) == (112, 22), target
+
+
 def wounded(s):
     """A returning mouse has regenerated two HP. Only a win against that mouse removes the wound."""
     who, _ = site(533)
@@ -534,7 +577,7 @@ def routes(names):
         s.send = lambda method, path, who=None, *more, headers=(), **options: send(method, path, who, *more, **options,
             headers={"x-forwarded-for": f"192.0.2.{int((who or '0')[-12:], 16) % 250 + 1}", **dict(headers)})
         for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, spiderling, gone, views, wounded, returning, giant,
-                     exhausted, order, ranks, expired_room, slow_training, training_prefix, wilds):
+                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
                 print("ok", test.__name__, flush=True)
