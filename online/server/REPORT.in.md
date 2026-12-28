@@ -293,12 +293,19 @@ Arena was saved and answered with an error.
 The program was built on 27 December before 23:11 UTC, so it lacks the repairs `4122b713`, `a0e07c0e` and all later ones.
 Its commit was not recorded.
 
-On 28 December the same twelve players spent 62 minutes on the program `online` of `d5ff6c61`. It has @@EVENING@@
-the program of the trials. They sent 55,510 requests, and 5,699 of them changed something. We restarted the server twice,
-paused the database for ten seconds and broke connections. Again we found nothing lost, no request that counted twice and
-nothing that the wrong player got. During the pause two reading requests got `503 BUSY`. Another 33 requests got 500 when
-two heroes spent a point: our script had given them all 160 attribute points at once, two more came with later rewards,
-and the server does not calculate with more than 160. Nobody can earn more in normal play.
+On 28 December the same twelve players spent 62 minutes on the first released program, `online` of `d5ff6c61`.
+They sent 55,510 requests, and 5,699 of them changed something. We restarted the server twice, paused the database for ten
+seconds and broke connections. Again we found nothing lost, no request that counted twice and nothing that the wrong player
+got. During the pause two reading requests got `503 BUSY`. Another 33 requests got 500 when two heroes spent a point: our
+script had given them all 160 attribute points at once, two more came with later rewards, and the server does not calculate
+with more than 160. Nobody can earn more in normal play.
+
+That evening they also spent 51 minutes on `online` of `dc0e2c4d`, before the service additions. It has @@EVENING@@
+the program of the trials. With two restarts, one pause and broken connections they sent 60,875 requests, and 5,411 of them
+changed something. The comparisons again found nothing wrong, and no answer had a status of 500 or above. Two pages of one
+player renewed the sign-in within 20 milliseconds. The first got a new token, but the browser went on with the old one, so
+the player had to sign in again. [The original](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/authRouteService.ts#L373-L383)
+also accepts such a token only once.
 
 The logs of these evenings are unpublished.
 
