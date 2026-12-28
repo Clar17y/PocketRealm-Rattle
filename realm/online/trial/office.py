@@ -160,8 +160,18 @@ def season(s, proxy, pool):
             FROM seasons WHERE status='active';
     """)
     post(s, path + "end")
-    for _ in range(2):
-        assert post(s, path + "evaluate-rewards")["hallOfFameEntries"] == 1
+    sql("""INSERT INTO season_archives(id,account_id,season_id,username,character_level,character_xp,
+                                       attributes,skills,stats,rewards_earned)
+            SELECT 'edited-archive',account_id,season_id,username,character_level,character_xp,attributes,'[]','{}','null'::jsonb
+            FROM players WHERE id='crop'""")
+    try:
+        for _ in range(2):
+            assert post(s, path + "evaluate-rewards")["hallOfFameEntries"] == 1
+            earned = sql("""SELECT jsonb_typeof(rewards_earned),rewards_earned->'character_level'->>'rank',
+                                   rewards_earned - 'character_level' FROM season_archives WHERE id='edited-archive'""")
+            assert earned == [["object", "1", "{}"]], earned
+    finally:
+        sql("DELETE FROM season_archives WHERE id='edited-archive'")
     assert sql("SELECT count(*) FROM hall_of_fame_entries") == [["1"]]
     assert sql("SELECT count(*) FROM player_achievements WHERE achievement_id='first'") == [["1"]]
     assert sql("SELECT count(*) FROM items WHERE is_soulbound AND in_stash AND template_id='gift'") == [["1"]]
@@ -952,6 +962,9 @@ def main(program):
     with server(program, proxy.url, WORKERS=4) as s, server(program, WORKERS=4) as other, ThreadPoolExecutor(20) as pool:
         client(s)
         client(other)
+        if "archive" in sys.argv[2:]:
+            season(s, proxy, pool)
+            return
         if "stored" in sys.argv[2:]:
             stored_bets(s)
             return

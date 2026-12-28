@@ -88,7 +88,8 @@ It still reserves the active slot. An already admitted action can finish. A join
 as in the original, so a very slow one can still arrive after the season is archived. Legacy ended seasons
 also build missing boards in portions on evaluation or merge. Neither operation consumes a partial board.
 Evaluation upserts hall entries for surviving winners, adds missing achievements and soulbound items
-to permanent recipients and updates only existing archives. Removing a winner promotes nobody.
+to permanent recipients and updates only existing archives. JSON null for earned rewards counts as an empty object.
+Repeating evaluation replaces the reward for that category. Removing a winner promotes nobody.
 Any existing hall entry for that winner remains.
 
 Merge takes the season lock followed by all its expeditions in one ordered statement for planning.
