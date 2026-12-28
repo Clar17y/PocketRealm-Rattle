@@ -288,3 +288,23 @@ Responses are in request order. The row count covers the whole group.
 | `GET /health` | 200 | — |
 | `GET /health/live` | 200 | — |
 | `GET /health/ready` | 200 | 503 |
+
+## With stand-ins for the services outside
+
+These suites run with keys for payments, push messages and Discord, whose [stand-ins](README.md#payments-push-messages-and-discord) answer in the lab. They hold 22 HTTP requests to 13 routes, 2 of them among the 32 that the other suites leave out.
+
+| Route | 2xx | Observed refusals and failures |
+| --- | --- | --- |
+| `GET /api/v1/discord/link` | 200 | — |
+| `POST /api/v1/discord/link` | 201 | 400 DISCORD\_LINK\_CODE\_INVALID |
+| `POST /api/v1/discord/link-codes` | 201 | 401 BOT\_UNAUTHORIZED |
+| `GET /api/v1/notifications/status` | 200 | — |
+| `POST /api/v1/notifications/subscribe` | 200 | — |
+| `PATCH /api/v1/player/settings` | 200 | — |
+| `POST /api/v1/premium/checkout` | 200 | — |
+| `POST /api/v1/premium/confirm` | 200 | 409 PURCHASE\_PLAYER\_MISMATCH, 409 STRIPE\_SESSION\_NOT\_FULFILLABLE |
+| `GET /api/v1/premium/purchases` | 200 | — |
+| `POST /api/v1/premium/webhook/stripe` | 200 | 400 STRIPE\_SIGNATURE\_MISSING |
+| `POST /api/v1/pvp/scout` | 200 | — |
+| `POST /api/v1/support/tickets` | 201 | — |
+| `POST /api/v1/zones/travel` | 200 | — |

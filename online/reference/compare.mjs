@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import jwt from 'jsonwebtoken'
 import bcrypt from 'bcrypt'
+import { enabled } from './services.mjs'
 import { secret, now } from './session.mjs'
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i
@@ -9,6 +10,8 @@ const cuid = /^c[a-z0-9]{24}$/
 const ticket = /^SUP-[A-F0-9]{8}$/
 const embedded = /[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|SUP-[A-F0-9]{8}|\bc[a-z0-9]{24}\b/ig
 const sha = text => createHash('sha256').update(text).digest('hex')
+const linkCode = /^[A-Z0-9]{8}$/
+const keyed = code => createHmac('sha256', process.env.DISCORD_LINK_CODE_SECRET).update(code).digest('hex')
 export const pointer = key => String(key).replaceAll('~', '~0').replaceAll('/', '~1')
 const object = x => x !== null && typeof x === 'object'
 const absent = { $absent: true }
@@ -81,7 +84,7 @@ export class Comparator {
     }
     // A later fixture can introduce previously unseen IDs. Neither a recorded
     // fixture ID nor its already-materialized counterpart can be a new alias.
-    for (const input of [step.setup, step.cacheSetup, step.requests]) {
+    for (const input of [step.setup, step.cacheSetup, step.replies, step.requests]) {
       if (!input) continue
       for (const id of JSON.stringify(input).match(embedded) ?? []) {
         this.fixed.add(id)
@@ -103,6 +106,12 @@ export class Comparator {
     walkPair(step.responses, result.responses, pair)
     walkPair(step.messages, result.messages, pair)
     for (let i = 0; i < step.responses.length; ++i) {
+      // Both servers draw a link code at random and keep only this HMAC of it.
+      const [a, b] = [step, result].map(({ responses }) => responses[i]?.json?.expiresAt && responses[i].json.code)
+      if (enabled && linkCode.test(a) && linkCode.test(b)) {
+        this.bind(a, b)
+        this.bind(keyed(a), keyed(b))
+      }
       for (const key of ['accessToken', 'refreshToken']) {
         const a = step.responses[i]?.json?.[key], b = result.responses[i]?.json?.[key]
         if (!a || !b) continue

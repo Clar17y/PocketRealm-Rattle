@@ -1,4 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises'
+import { arrange, enabled } from './services.mjs'
 import { delta } from './storage.mjs'
 
 export async function applyCache(redis, changes) {
@@ -99,7 +100,7 @@ async function interleave(db, change, send) {
 export function takeMessages(clients) {
   const delivered = clients.messages
   clients.messages = {}
-  return delivered
+  return arrange(delivered)
 }
 
 export async function boundary(store, clients, previous) {
@@ -134,7 +135,8 @@ export async function observe(clients, store, requests, before) {
     /\/auth\/(logout|switch-player|join-season|change-password|reset-password)$/.test(r.url))
   const scheduler = requests.some(r =>
     /\/auth\/(login|register|forgot-password|change-email|refresh|resend-verification)$/.test(r.url))
-  await wait(presence ? 1250 : scheduler ? 650 : requests.some(r => r.event) ? 180 : 65)
+  // A push leaves only after the answer and needs a new connection.
+  await wait(presence ? 1250 : scheduler ? 650 : enabled ? 300 : requests.some(r => r.event) ? 180 : 65)
   let current = await store.snapshot()
   for (let i = 0; i < 20; ++i) {
     const count = JSON.stringify(clients.messages)

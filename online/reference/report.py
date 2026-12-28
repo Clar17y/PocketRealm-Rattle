@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
+from .lab import SERVICE_SUITE
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE / "recordings"
 
@@ -18,9 +20,11 @@ def read(name):
         return json.load(f)
 
 
-def names():
+def names(services=False):
+    """The recorded suites without stand-ins for the services outside, or only those with them."""
     return sorted(p.name.removesuffix(".json.gz") for p in ROOT.glob("*.json.gz")
-                  if p.name not in {"world.json.gz", "players.json.gz", "migrated.json.gz"})
+                  if p.name not in {"world.json.gz", "players.json.gz", "migrated.json.gz"}
+                  and bool(SERVICE_SUITE.match(p.name)) == services)
 
 
 def matcher(included):
@@ -44,19 +48,20 @@ def matcher(included):
 def outcome(reply):
     obj = reply.get("json")
     code = None
-    if isinstance(obj, dict):
+    if isinstance(obj, dict) and reply["status"] >= 400:
         error = obj.get("error")
         code = error.get("code") if isinstance(error, dict) else obj.get("code")
     return str(reply["status"]) + (" " + code if isinstance(code, str) else "")
 
 
-def collect():
+def collect(services=False):
     manifest = json.loads((ROOT / "routes.json").read_text(encoding="utf-8"))
-    match = matcher(manifest["included"])
-    results = {route: defaultdict(list) for route in manifest["included"]}
+    routes = [*manifest["included"], *(manifest["excluded"] if services else [])]
+    match = matcher(routes)
+    results = {route: defaultdict(list) for route in routes}
     stats = Counter()
     races = []
-    for name in names():
+    for name in names(services):
         suite = read(name)
         assert suite["suite"] == name and suite["steps"]
         seen = set()
@@ -123,7 +128,7 @@ def check_coverage(collected):
     assert len(results) == len(set(manifest["included"])) == 246
     assert len(manifest["excluded"]) == 32
     assert not set(results).intersection(manifest["excluded"])
-    assert set(names()) == {path.stem for path in (HERE / "cases").glob("*.mjs")}
+    assert set(names()) | set(names(services=True)) == {path.stem for path in (HERE / "cases").glob("*.mjs")}
     assert stats["handshakes"] >= 3
     # Check actual outcomes on each protected route. A generic 400 cannot
     # substitute for an authentication, role or season refusal.
@@ -150,8 +155,20 @@ def check_coverage(collected):
     return stats
 
 
-def matrix(collected):
+def table(results):
+    lines = ["| Route | 2xx | Observed refusals and failures |", "| --- | --- | --- |"]
+    for route in sorted(results, key=lambda r: r.split()[::-1]):
+        outcomes = sorted(results[route])
+        ok = ", ".join(o for o in outcomes if o.startswith("2")) or "—"
+        bad = ", ".join(o.replace("_", "\\_") for o in outcomes if not o.startswith("2")) or "—"
+        lines.append(f"| `{route}` | {ok} | {bad} |")
+    return lines
+
+
+def matrix(collected, services):
     manifest, results, stats, races = collected
+    _, answered, sent, _ = services
+    asked = {route: outcomes for route, outcomes in answered.items() if outcomes}
     lines = [
         "# Recorded outcomes", "",
         f"PocketRealm `49b2bb4e` exposed {len(results) + len(manifest['excluded'])} Express routes. "
@@ -172,13 +189,13 @@ def matrix(collected):
         "| Case | Replies | Changed rows |", "| --- | --- | ---: |",
     ]
     lines += [f"| `{name}` | {', '.join(answers)} | {rows} |" for name, answers, rows in races]
-    lines += ["", "## HTTP routes", "",
-              "| Route | 2xx | Observed refusals and failures |", "| --- | --- | --- |"]
-    for route in sorted(results, key=lambda r: r.split()[::-1]):
-        outcomes = sorted(results[route])
-        ok = ", ".join(o for o in outcomes if o.startswith("2")) or "—"
-        bad = ", ".join(o.replace("_", "\\_") for o in outcomes if not o.startswith("2")) or "—"
-        lines.append(f"| `{route}` | {ok} | {bad} |")
+    lines += ["", "## HTTP routes", "", *table(results), "",
+              "## With stand-ins for the services outside", "",
+              "These suites run with keys for payments, push messages and Discord, whose "
+              "[stand-ins](README.md#payments-push-messages-and-discord) answer in the lab. "
+              f"They hold {sent['http']:,} HTTP requests to {len(asked)} routes, "
+              f"{len(set(asked) & set(manifest['excluded']))} of them among the {len(manifest['excluded'])} "
+              "that the other suites leave out.", "", *table(asked)]
     return "\n".join(lines) + "\n"
 
 
@@ -193,7 +210,7 @@ def main():
     args = parser.parse_args()
     if args.show:
         name, _, case = args.show.partition("/")
-        if name not in names():
+        if name not in {*names(), *names(services=True)}:
             parser.error("unknown suite")
         data = read(name)
         if case:
@@ -204,9 +221,11 @@ def main():
     elif args.route or args.gaps:
         _, results, _, _ = collect()
         if args.route:
-            if args.route not in results:
+            _, others, _, _ = collect(services=True)
+            if args.route not in others:
                 parser.error("use a route template from recordings/routes.json")
-            print(json.dumps(results[args.route], indent=2))
+            print(json.dumps({**results.get(args.route, {}), **{
+                outcome + " with stand-ins": cases for outcome, cases in others[args.route].items()}}, indent=2))
         else:
             # Advisory only. Shared callees, caught exceptions and impossible states
             # can appear in the static inventory. Never infer reachability here.
@@ -216,7 +235,7 @@ def main():
                     print(route, *codes, sep=" | ")
     else:
         collected = collect()
-        page = matrix(collected)
+        page = matrix(collected, collect(services=True))
         dest = HERE / "COVERAGE.md"
         if args.write:
             dest.write_text(page, encoding="utf-8", newline="\n")

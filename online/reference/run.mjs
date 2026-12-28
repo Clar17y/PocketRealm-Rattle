@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util'
 import { appendFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { enabled, needsServices, startServices } from './services.mjs'
 import { checkDatabase, isLocalLab, proveTarget } from './target.mjs'
 
 async function main() {
@@ -41,9 +42,9 @@ async function main() {
   if (action !== 'bench' && (timeout || live || reverse || people !== undefined)) throw Error('benchmark options require bench')
   if ((pause || seconds) && people === undefined) throw Error('--pause and --seconds require --people')
   const names = readdirSync(new URL('./cases/', import.meta.url))
-    .filter(n => n.endsWith('.mjs')).map(n => n.slice(0, -4))
+    .filter(n => n.endsWith('.mjs')).map(n => n.slice(0, -4)).filter(n => needsServices(n) === enabled)
   const suites = fixturesOnly ? [] :
-    selection.length ? selection : ['journey', ...names.filter(s => s !== 'journey').sort()]
+    selection.length ? selection : [...names.filter(s => s === 'journey'), ...names.filter(s => s !== 'journey').sort()]
   if (action === 'record' || action === 'replay') {
     for (const suite of suites)
       if (!/^[a-z][a-z0-9-]*$/.test(suite) || !names.includes(suite)) throw Error('unknown suite ' + suite)
@@ -54,6 +55,7 @@ async function main() {
   const base = values.url?.replace(/\/$/, '') ?? original
   const store = await database(dbUrl, external)
   const redis = new Redis(values.redis ?? process.env.REDIS_URL, { maxRetriesPerRequest: 2 })
+  const stopServices = enabled ? await startServices() : null
   try {
     if (fixturesOnly || values.fresh) {
       const { seedWorld, registerFixtures } = await import('./fixtures.mjs')
@@ -121,6 +123,7 @@ async function main() {
       }
     }
   } finally {
+    stopServices?.()
     redis.disconnect()
     await store.db.$disconnect()
   }
