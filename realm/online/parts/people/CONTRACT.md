@@ -62,6 +62,8 @@ Bracket and turn refusals retain the applicable initialization writes. A challen
 outside the bracket while waiting for the bank gets 409, also if the turns are too few. The original checks
 the turns first and answers 400 then. Nobody pays in either case. The locked pair decides both ratings,
 streaks and the match. Account roles from the database govern cooldown and rating exemptions.
+An unarmed Arena fighter uses the strongest combat skill for weapon damage and costs in both
+the reply and the saved match. The displayed style stays melee.
 Combat uses `onlinefighters` preparation and log mapping and the `pvp` kernel. The adapter
 requires equipment and plans representable by the kernel. After a win against a human, the
 attacker gets the saved result with status 200. Neither side receives quest, badge or guild

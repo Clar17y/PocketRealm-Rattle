@@ -46,6 +46,8 @@ No route of this part sets a header of its own or looks at the state before its 
   recognized numeric attribute, it also checks the combined total under `players.attribute budget`.
   Zone fights, rooms and duels return 500 above 160 spent points. If only the combined total exceeds
   160, the hero can fight but spending a point returns 500.
+  More than 160 points in Vitality alone also prevent the game from loading and the hero from
+  resting or travelling. All three need the maximum health of the hero.
 - Two requests of one player wait for each other. In recovery the second of two simultaneous rests goes on
   healing where the first one stopped, and the second recovery sees `NOT_RECOVERING`. The original
   answers one of the two with `HP_STATE_CHANGED` or `RECOVERY_STATE_CHANGED`.

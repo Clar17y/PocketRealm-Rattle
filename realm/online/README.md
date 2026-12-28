@@ -25,6 +25,8 @@ The latter changes the bank and inserts the audit row together. Both use the sam
    Collect tax, experience and contracts in `onlinesettle::Dues`. Call `settle` (or `settle_all` for several
    players) last, after the bank, pools, activity log and personal achievements. See [the settlement trial](trial/settle.py).
    Only a refusal whose writes must survive gets `save_refusal`. Put messages in delivery order in `Done.live`.
+   Use `Tx::aside` for an optional step such as a chat announcement. Return its messages to the caller
+   only on success. Connection loss and conflicts still affect the whole attempt.
    Round timers submit `BossClock` or `RaidClock` with `Locks.due`.
    Both recheck the current round, status and deadline under lock.
 6. Add cases in `trial/check.py` for both the response and the changed rows. Include a refusal, a retry and any
@@ -41,8 +43,8 @@ Apply the original migrations first. Startup installs the [private schema](app/s
 before opening the listener. Repeated starts add absent tables and the receipts index without replacing data.
 The role needs permission to create the missing objects. Generate the [standalone SQL](trial/receipts.sql)
 with `python realm/online/tools/private.py` and verify it with `--check`. The database trial
-`check.py ./online private startup` compares the columns, defaults, identities, keys and indexes after
-a fresh start and an upgrade, then checks that incompatible columns stop startup.
+`check.py ./online private startup private_keys` compares the columns, defaults, identities, keys and indexes after
+a fresh start and an upgrade, then checks that incompatible columns and missing keys stop startup.
 
 The comparison program accepts only the disposable database. The prototype spend endpoint requires that
 database and `ONLINE_TRIAL=1`. It exists for the contention and recovery trials.
@@ -61,7 +63,7 @@ per elapsed kind. A backward jump waits for a new slot. Restart scans immediatel
 | Latency samples | One minute, `services/apiLatencyMetricsService.ts:86,443-469` | `Trace::answered` calls `record_latency`, then `Slot::Latency` calls `flush_latency` | A tick submits at most one batch and skips empty minutes. A full board, failed write or stop can lose samples. |
 | Latency retention | Daily after a flush, keep 30 days, `services/apiLatencyMetricsService.ts:87,433,728-740` | Daily `Slot::Retention` calls `Cleanup::Samples`, even when idle | Retry failed or full batches next second. Startup also checks old rows. |
 | Boss rounds | Per deadline, five minutes, `services/roundTimerRegistry.ts:62-85`, **game** 752 | Each second, `Slot::BossRounds` calls `schedule_rounds` for bosses | Recheck under lock. A rollback or busy root leaves the deadline due. Victory clears the deadline. Otherwise the round sets a new one. |
-| Expedition rooms | Per deadline, two or three minutes, five minutes of rest, `services/roundTimerRegistry.ts:62-85`, **game** 1638-1645 | Each second, `Slot::ExpeditionRounds` calls `schedule_rounds` for expeditions | Resume one due step under lock. The run fails if too few players join by the deadline. A failed room update stays due for retry. |
+| Expedition rooms | Per deadline, two or three minutes, five minutes of rest, `services/roundTimerRegistry.ts:62-85`, **game** 1638-1645 | Each second, `Slot::ExpeditionRounds` calls `schedule_rounds` for expeditions | Resume one due step under lock. The run fails if too few players join by the deadline. A refused order keeps its deadline. A missing theme or room ends the run when due. Other failed updates stay due for retry. |
 | Event expiration and spawns | Expire on demand. Check spawns at most once a minute. Scheduled boss attempts use a 12-hour timer. `services/eventSchedulerService.ts:16,266-294,363-396`, **game** 758 | Every minute, `Slot::Spawns` calls `spawn_job`. Login, refresh, the events list and exploration also trigger checks. | Database cooldowns survive restart. Failure rolls back the markers. No burst of missed draws. |
 | Roulette | On access, 60 seconds, `services/casinoService.ts:81,263,294`, **game** 1540 | Each second, `Slot::Roulette` calls `due_roulette`. Reads and bets can also call `settle_round`. | An unpaid round stays due. Recheck the locked wheel and bettors before payout. |
 | Champion expiry | Startup and hourly, `index.ts:84-87`, `services/premiumReconciliation.ts:7-18` | `Slot::Spawns` calls the rounds service's `events::background` every minute, with an hourly deadline | Retry next minute after rollback. A restart checks expired accounts even if a prior deadline remains. |
@@ -71,7 +73,7 @@ per elapsed kind. A backward jump waits for a new slot. Restart scans immediatel
 
 Run [jobs.py](trial/jobs.py) with `./online` for the production callbacks, including weekly recovery
 with one worker, latency retention without traffic and a failed expedition. Due bosses and
-expeditions each run in their own transaction. A failed round logs its status and retries after
+expeditions each run in their own transaction. A failed round reports its status at `error` and retries after
 5 seconds, doubling up to 300 seconds. Other due rounds continue independently. Failed round scans log the status
 and a retry delay of one second. Other worker failures log the status and a fixed error code.
 The logs omit response bodies. [awards_review.py](trial/awards_review.py)

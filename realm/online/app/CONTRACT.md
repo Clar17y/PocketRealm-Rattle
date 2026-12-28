@@ -173,6 +173,8 @@ Only the live executable accepts commands. The health command connects to the co
 listener and checks the HTTP status of GET /health/live. The check command needs the database
 settings alone. It checks the original columns, keys and enums first. One read-only snapshot at `REPEATABLE READ`
 covers all checks. SQL checks the [numeric and structural bounds](src/sql/check.sql) and equipment bonuses.
+The check reports negative recipe and journey prices as `crafting_recipes.turn_cost` and `zones.travel_cost`.
+Zero is a valid price.
 The command checks content against the rule catalogues and combat slots with `onlinefighters`.
 It reports every failing key it finds without dumping row contents. A schema mismatch stops
 the row checks. It rolls back, never creates private tables, and never starts game jobs.
