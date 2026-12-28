@@ -77,3 +77,11 @@ fn one_answer() {
     assert!(take_answer(&flag));
     assert!(!take_answer(&flag));
 }
+
+#[test]
+fn concurrent_callbacks() {
+    let flag = std::sync::Arc::new(AtomicBool::new(false));
+    let other = flag.clone();
+    let worker = std::thread::spawn(move || take_answer(&other));
+    assert_ne!(take_answer(&flag), worker.join().unwrap());
+}

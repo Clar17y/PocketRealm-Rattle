@@ -4,6 +4,7 @@ exports_files(["standstill.rt"])
 
 rattle_library(
     name = "botgate",
+    const_eval = True,
     deps = [
         "//realm/json:json",
         "//realm/base64:base64",
