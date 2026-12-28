@@ -1,11 +1,11 @@
 # SQL per request
 
-The following measurements used PostgreSQL 16 and the server at `4a462988`.
+The first table matches the run recorded just after commit `4a462988`.
 The [release trials](../../../scripts/verify-server.sh) run [statements.py](statements.py)
-in a fresh disposable database. A release needs exactly the counts of this page, because the
+in a fresh PostgreSQL 16 database. A release needs exactly the counts of this page, because the
 [hosting guide](../HOSTING.md) builds on them. Whoever changes the statements of a request
-measures again and changes both. The fixed clock, recorded request IDs and restored
-public rows give one player the same starting conditions for each request. The defeat uses
+measures again and changes both. Each case restores its own public rows for player `a`.
+The clock is fixed. The measured HTTP requests reuse their recorded IDs. The defeat uses
 one HP in the recorded danger zone. The rounds add seeded bots in ID order.
 The boss survives the first round. Chat measures a send through receipt of the live message.
 
@@ -18,8 +18,9 @@ including RETURNING, independent of the database query plan. Fixture loading, st
 first visit, socket sign-in and the board's dedicated health connection are excluded.
 
 The bet locks a running wheel before the player. Chat waits for the socket sign-in's
-asynchronous room lookup to finish before counting the send's own lookup. The leaderboard is a page
-that the server has not kept yet. While it keeps the page, it only asks for the player's own place.
+asynchronous room lookup to finish before counting the send's own lookup. The trial measures an
+uncached `character_level` leaderboard. Even with the page cached, the server ranks the players
+to find the viewer's place and reads the viewer's crown counts separately.
 
 | Request | Statements | After lock | Rows read |
 |---|---:|---:|---:|

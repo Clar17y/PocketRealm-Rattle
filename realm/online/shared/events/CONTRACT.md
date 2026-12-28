@@ -5,14 +5,15 @@ Apply zone multipliers before global ones, clamping each reduction factor at 0.1
 precedence over a resource match when both contexts exist. Filter badges independently by entity type.
 
 Spawning enforces per-zone cap (2), global ambient cap (4, excluding bosses) and per-zone effect-type
-uniqueness within the caller's transaction. Expiring stale events transitions active rows past `expires_at`,
-cancels waiting or in-progress boss encounters on stale boss events, and appends world and zone end messages
-to `Done.live` after persisting `chat_messages`. Cancelling an event expires it at `tx.now` and cancels any
-active boss encounter.
+uniqueness within the caller's transaction. At or after `expires_at`, mark active events and their
+`waiting` or `in_progress` boss encounters as `expired`. Always announce expiry worldwide.
+Send zone messages only for zoned events. Save messages in `chat_messages` before adding them to `Done.live`.
+Cancelling an event expires it at `tx.now` and cancels any active boss encounter.
 
-The catch-up scheduler runs expiry, the caller's due-boss hook, the 12-hour boss spawn check, and the
-30-minute ambient spawn check (50/50 world-wide vs zone) in the original RNG draw order. Scheduled and
-administrative writers acquire `Root::Slot(SPAWN_SLOT)`. Explorations already hold a player, so they only
+In production, `check_and_spawn` runs expiry and an empty hook before the minute check.
+Boss rounds run separately. When due, the scheduler checks the 12-hour boss cooldown before the
+30-minute ambient delay. World and zone rolls are equally likely.
+Scheduled and administrative writers acquire `Root::Slot(SPAWN_SLOT)`. Explorations already hold a player, so they only
 try the same transaction slot for pending expiry, a due clock or a rolled discovery. A busy slot skips that
 operation without changing events, messages or clocks. The winner rechecks expiry, the minute gate and
 spawn limits as applicable under the slot. A player-discovered boss bypasses ambient caps but still requires

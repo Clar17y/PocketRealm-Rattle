@@ -1,15 +1,17 @@
 # Awards
 
-`onlineawards` handles 16 routes. All changes use the caller's transaction and the worker's player lock.
+`onlineawards` handles 16 routes. For writes on these routes the worker locks the player within the transaction.
 A refused purchase rolls back its debit, purchase row and effects. Messages leave only after commit.
 
 ## Quests
 
 - `GET /quests` uses a read-only snapshot for a current board. A missing state or overdue reset starts
-  the action again under the player lock. UTC midnight expires open dailies and resets the bonus and
-  reroll allowance. Monday also replaces the weekly quest. Skipping several days issues one batch.
+  the action again under the player lock. The first board read after UTC midnight expires open dailies
+  and resets the bonus and reroll allowance. Until then, completed dailies remain claimable.
+  The first read since Monday at 00:00 UTC also replaces the weekly quest. Skipping several days issues one batch.
   Daily assignments use rising millisecond timestamps in reverse display order. A new weekly
-  in the same reset has the earliest time. The batch fits before the next UTC midnight. Reads use descending time and bytewise ID.
+  in the same reset has the earliest time. The batch fits before the next UTC midnight.
+  Reads use descending time and bytewise ID.
 - `quests::open` selects the three dailies from the player's unlocks. Its level input is limited to
   1 through 100, preserving the reward bracket. Only the shuffle, prizes and optional prefix consume
   draws on an ordinary day. A weekly reset then draws one template and its prize.
@@ -22,9 +24,10 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
 
 ## Achievements, titles and tokens
 
-- The achievements list and unclaimed count use the badge catalog and the 55 metrics from
-  `onlineprogress`. Secret details stay hidden until unlocked. A claim must identify a known,
-  unlocked and unclaimed badge. Its claim marker, points, turns and legendary item are atomic.
+- The achievements list and unclaimed count use the badge catalog. Only the list reads the 55 metrics
+  from `onlineprogress`. For locked secrets the list hides the title and description but shows the goal and progress.
+  A claim must identify a known, unlocked and unclaimed badge.
+  Its claim marker, points, turns and legendary item are atomic.
   A nonempty title must be an unlocked badge with a title reward. An empty string and null
   are stored and returned distinctly. A clear with no player fails with HTTP 500.
 - The shop checks the enabled item, balance, weekly and lifetime limits, and active buffs before
@@ -43,75 +46,78 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   outside that page. Centered pages use the same bounds as the pure rule. Only the viewer's
   own category rank contains the private ID and administrator flag. The public summary shows
   up to three collectors and the permanent leaders for weekly XP, kills, PvP rating and casino profit.
-  The refresh time is the moment of the calculation. An empty summary has a null timestamp, where the original sends the
-  time of its last calculation.
+  The summary gives the calculation time or `null` if both lists are empty.
+  The original gives the last successful refresh time for permanent boards or `null` if none is recorded.
   Each query selects only its category's source. The summary takes the best gain per category in
   one statement without computing full ranks.
   A live board of an ended season reflects the remaining players as merge portions commit.
 - Install `rattle.week_jobs` and `rattle.week_scores` from `trial/receipts.sql`. Once per minute
   submit `weekly_tick(now_ms)` to the board. On success submit the actions from `weekly_pieces(&done)`
-  one at a time, continuing past failures. Deliver their live messages after commit. The application and trial both drive
-  this sequence.
-- The first tick of a week registers its Monday, however late. Weeks without a tick are never
-  fabricated. Registration fixes the permanent and active seasonal realms and all categories,
-  including empty ones. One advisory slot serializes writers. Each piece saves current scores,
-  crowns, badge changes and its completion count in one transaction. Completed pieces keep their scores.
+  one at a time, continuing past failures. The app publishes live messages after commit.
+  The trial submits plans at a fixed time and checks the messages.
+- Weekly writers share one advisory lock. A tick does nothing if the lock is busy or its week has passed.
+  The first tick that gets the lock for the current week and commits registers that Monday.
+  Registration fixes the permanent and active seasonal realms and all categories, including empty ones.
+  Each piece saves current scores, crowns, badge changes and its completion count in one transaction.
+  Completed pieces keep their scores.
   Gains up to the actual sampling time count toward the previous week, even after a late restart.
-- A piece can be tried again every minute, but only in its own week. The first tick of the next week
-  closes what is still open as failed: no crowns for it, no world message for that week, and one log line
-  `background weekly-piece/JOB 500 closed` without names. `rattle.week_jobs` shows the realm and the
-  category of that job for one more week. The new week starts in the same tick. A category that failed
-  has no baseline for the new week, so it pays again one Monday later.
-- The original admits only during Monday's first two UTC minutes. Missing that window leaves the
-  undated Redis baseline in place, so the board keeps counting. The 14-day snapshot marker can
-  still allow crowns the following Monday. Here a late tick creates the dated baseline, and only
-  an exact preceding Monday can yield crowns. A completely skipped week has no such baseline.
+- A piece can be retried every minute, but only in its own week. Registration closes older unfinished jobs
+  without paying crowns for them or sending a world message for those weeks. After commit the worker logs
+  `background weekly-piece/JOB 500 closed` once per closed job. The tick deletes jobs from
+  `rattle.week_jobs` dated before the preceding Monday. After a gap the next successful piece sets
+  a new baseline for its realm and category. Crowns are possible the following week.
+- On startup the original schedules an immediate run only in Monday's first two UTC minutes.
+  A timer already set can fire later. Skipping a week leaves the undated Redis baseline in place,
+  so the board keeps counting. The 14-day snapshot marker can still allow crowns the following Monday.
+  Here only scores from the preceding Monday's baseline can yield crowns. A skipped week has no baseline.
 - The minute tick runs an hourly sweep. A full batch of 20,000 obsolete scores schedules another
   batch at the next tick, even without weekly work. Only an exhausted sweep waits another hour.
   It preserves the baseline of the preceding Monday and every newer score.
 - Weekly ranks require a matching baseline and a positive gain. Character and skill level boards
-  compare XP. The job scans the first 500 gains before removing bots and awards at most five
-  crowns at competition ranks one through three. Ties share the rank. Guilds receive no crowns.
+  compare XP. Only PvP includes bots in the top 500 gains. The job removes bots before ranking
+  those gains. At most five players at competition ranks one through three earn crowns per board.
+  Ties share the rank. Guilds receive no crowns.
   The job locks tentative winners and requests a retry if a new winner appears while locking.
   Only inserted crowns trigger group badge checks. The final piece writes a single world message
   when the week earned any crowns. A lost COMMIT reply uses the ordinary receipt protocol.
 
 ## Kept rankings
 
-`RANKING_SECONDS` (0 to 900, default 60) is the time that this process keeps a finished page: the
-summary, the crowns, and each category with its period and season. The original's boards in Redis are up
-to 15 minutes old, so these are never older. With 0 every question is calculated. That is the value for
-the comparison with the original. These rules hold for every value:
+`RANKING_SECONDS` (0 to 900, default 60) limits how long this process reuses the summary, the
+collectors board and each category page by period and season. The original tries to refresh category
+boards after 15 minutes but can serve older scores. We use 0 for replay to calculate every answer.
 
 1. **Age.** It counts from before the first statement of the calculation. A page that has reached
    `RANKING_SECONDS` answers no new question. A payout of crowns and the end, evaluation or merge of a
    season empty the store, and a calculation that began before that is not kept. Another process on the
    same database doesn't notice. Its own pages answer until they reach that age.
 2. **Nobody's page.** It is calculated without a viewer, so it is the answer for somebody who isn't signed in.
-   It never holds a player ID, an administrator flag or an own place. The own rank and the page around
-   it come from their own statement at the time of the question. The original takes both from one
-   refresh. Here the own rank can be newer than the page beside it. The website marks the row with
-   that rank as the player's own, so for at most `RANKING_SECONDS` the mark can be on a neighbour.
+   It never holds a player ID, an administrator flag or the viewer's rank. A centered page and the
+   viewer's rank come from one fresh ranking query. The original reads category ranks and pages
+   separately, so a Redis refresh can fall between them. Here the viewer's rank can be newer than
+   the cached top page. The website highlights the row at that rank. It can mark another player
+   until the website loads fresh data.
 3. **Bound.** At most 256 pages of at most 25 entries. After that a new page takes the place of the oldest.
-   A season without characters and guilds costs one small statement and leaves no page, so invented
-   names can't push out real ones.
+   Each calculation checks once for players or guilds in the requested season. A signed-in request can
+   check twice. A zero byte in the ID skips the query. Empty seasons cannot evict pages because we never cache them.
 4. **Two workers at most.** A kept answer asks no statement and has no board key. It needs a free worker for a
    moment only. All other ranking questions share the key `awards/rankings`, so one worker answers them.
-   The weekly job and the end, evaluation and merge of a season share `awards/work`. Visitors can't hold those up.
+   The weekly job and the end, evaluation and merge of a season share `awards/work`.
+   Visitors can fill the shared queue and delay weekly work until a later tick.
    With fewer than three `WORKERS` these two can still keep everybody else waiting.
-5. **No lock during a calculation.** The store is locked only to look or to put. Equal questions that wait
-   look again when their turn comes, so one calculation answers all of them.
+5. **No lock during a calculation.** Waiting requests for the same top page check the cache again.
+   They reuse the page only while it remains available and fresh.
 
-A question for the own place costs as much as a page and helps nobody else. Four of them can wait for each player.
-The next one gets HTTP 503 with `BUSY` at once. Other questions can still outwait the patience
-of the board when a calculation is slow. They get the same answer then.
+A signed-in request for a top page can fill the public cache. It calculates the viewer's rank separately.
+Each process allows four rank requests per player, including any running request.
+The next gets HTTP 503 with `BUSY` immediately. A request that waits too long gets the same response.
 
 ## Measured ranking cost
 
 From the record [scale-sample.json](../../../../online/server/results/scale-sample.json), measured with
 `trial/awards_scale.py`, today's mode `weekly`, at revision `2e673563`. The record has the digests of the logs, and
-the revision is our own statement. One run for each size on a shared host with
-PostgreSQL 16. No page was kept. The first Monday saves the baselines, the second one also pays crowns.
+the revision is our own statement. The record gives one sample per size. No page was kept.
+The first Monday saves the baselines. The second also pays crowns.
 
 | Characters | Public summary | First Monday | Second Monday |
 | ---: | ---: | ---: | ---: |
@@ -132,9 +138,10 @@ the minimum and maximum rewards generated at each level bracket.
   duplicate jobs and three lost COMMIT cases on purchases.
 - `trial/awards_review.py` checks transfer size, tied collectors, partial failure, late recovery with
   a lost COMMIT reply, two processes, a piece that still fails on the next Monday and multi-batch cleanup.
-- `trial/awards_kept.py` checks kept pages: locked tables, invented seasons, the first visitor's data, the age,
-  a shared calculation, the places of one account, season steps and a payout.
-- `trial/awards_flood.py` runs the weekly job and a season end while one address asks for all boards.
+- `trial/awards_kept.py` checks locked tables, invented seasons, privacy, expiry, shared calculations,
+  the limit per player, season steps and a payout.
+- `trial/awards_flood.py` runs the weekly job and ends a season while one address requests the summary
+  and category boards.
 - `trial/awards_scale.py` checks 28 scores, private and centered ranks, summary and weekly jobs
   on up to 20,000 characters. A held table forces eight reads to overlap an ordinary turn read.
   The default pages run seeds just the five weekly baselines it reads. Add `weekly` after the size
@@ -144,7 +151,7 @@ the minimum and maximum rewards generated at each level bracket.
 
 - The reference clock gives every newly generated quest the same timestamp. The three daily
   assignments use successive milliseconds so their times differ from the frozen clock.
-- With a running clock the order of new quests differs: the original lists a new weekly first and the
-  dailies in reverse draw order, here the dailies come in draw order and the weekly last.
+- With distinct creation times the original lists a new weekly first and the dailies in reverse draw order.
+  It leaves ties unordered. Here the dailies follow draw order and the new weekly comes last.
 - In `tavern`, personal badge events arrive before the earlier zone discovery chat while the app
   resolves membership. This difference concerns message delivery outside this part.

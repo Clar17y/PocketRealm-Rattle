@@ -1,6 +1,11 @@
 # What a server can decide before it asks the game
 
-A player sends a travel request with an empty body. Without a sign-in, the [original route](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/zones.ts) asks the player to sign in. For a signed-in player in an active season, the route can check the body and report the missing destination. The [request tests](../../realm/api/src/tests.rt) check both answers with the sender supplied. The caller checks the season.
+A player sends a travel request with an empty JSON object (`{}`). The [original route][go] asks the player
+to sign in first. For a signed-in player in an active season, it can report the missing destination.
+The [request tests](../../realm/api/src/tests.rt) check both answers with the sender supplied.
+The caller checks the season.
+
+[go]: https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/zones.ts
 
 These 8 libraries read requests, check credentials and write replies and live messages. The [online server](../server/REPORT.md) is built on them and has a report of its own. The proofs check the rules linked below under the language's resource assumptions. The [comparisons](../../realm/checks/) test whether those rules match examples from outside the libraries.
 
@@ -17,9 +22,18 @@ These 8 libraries read requests, check credentials and write replies and live me
 | [Frames](../../realm/frames/CONTRACT.md) | Masking a byte, length width and close codes | 1,732 cases against a separate reader that sees the whole buffer | Fragmentation, errors and wire bytes are tested |
 | [Packets](../../realm/packets/CONTRACT.md) | Type marks, separator and appending a JSON body | 883 cases including 702 recorded deliveries | The recordings hold decoded events, so their text was rebuilt, read and written again. Event formatting, parsing and joining batches are tested. No session ran |
 
-The [records](results/) show no differences among the cases checked. Of the recorded requests, 1,592 matched the exact refusal status and JSON. For 3,875 the check compared the route and input variant or confirmed that no route matched. It skipped 139 that needed state and 32 handled before field checks. No later game answer was compared. The library gets addresses, sessions and bodies that are read already. For this comparison Node reads them, and the server has a [reader of its own](../../realm/online/app/src/entry.rt).
+The [records](results/) show no differences among the cases checked. Of the recorded requests, 1,592
+matched the exact refusal status and JSON. For 3,875 the check compared the route and input variant or
+confirmed that no route matched. It skipped 139 that needed state and 32 handled
+before field checks. No later game answer was compared. Node prepares the address and body and supplies the sender.
+The Rattle probe matches the route and parses the query and JSON. The [server](../../realm/online/app/src/entry.rt)
+reads the request and checks the token itself.
 
-The [schema reader](../../realm/checks/api_schemas.mjs) reads the pinned TypeScript as text. The [generated cases](../../realm/checks/api_boundaries.mjs) check converted values or refusal status and code. They cover 190 bounds, 294 field omissions, 29 field defaults and 2 object defaults. The expected handlers and some rules are [listed by hand](../../realm/checks/api_routes.txt).
+The [schema reader](../../realm/checks/api_schemas.mjs) reads the pinned TypeScript as text.
+The [generated cases](../../realm/checks/api_boundaries.mjs) check converted values, refusal status and code,
+or the absence of a matching route. They cover 190 bounds, 294 field omissions,
+29 field defaults and 2 object defaults.
+The expected handlers and some rules are [listed by hand](../../realm/checks/api_routes.txt).
 
 ## Details that affect clients
 
@@ -31,7 +45,10 @@ The [original writes JSON through Express](https://github.com/Clar17y/PocketReal
 
 Paths are case-sensitive here. The request code treats `page[]` and `page` as different names. A support ticket's URL gets a simpler check than a browser gives it. The token reader requires the exact header and an expiry. JSON with more than 32 lists or objects inside of each other is refused, and so is half of a surrogate pair. Events require a text name. The original packages may accept mixed-case paths, single-item query lists, other signed headers, tokens without an expiry or numeric event names. They may replace malformed text or reject additional URL hosts.
 
-We used the original's [recordings](../reference/README.md) and source files. We did not run Zod, jsonwebtoken, bcrypt or Socket.IO from the original. HTTP error handling, unsolicited pongs, empty session IDs and transport upgrades are outside these libraries. The names of events that Socket.IO refuses come from the source of its parser 4.2.6. Nothing here measures speed or proves constant time.
+We used the original's [recordings](../reference/README.md) and source files. We did not run `Zod`, `jsonwebtoken`,
+`bcrypt` or `Socket.IO` from the original. HTTP error handling, unsolicited pongs, empty session IDs and transport
+upgrades are outside these libraries. The packet comparison lists six event names it expects `socket.io-parser`
+version `4.2.6` to refuse. Nothing here measures speed or proves constant time.
 
 ## Repeat the checks
 

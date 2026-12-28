@@ -25,7 +25,8 @@ The latter changes the bank and inserts the audit row together. Both use the sam
    Collect tax, experience and contracts in `onlinesettle::Dues`. Call `settle` (or `settle_all` for several
    players) last, after the bank, pools, activity log and personal achievements. See [the settlement trial](trial/settle.py).
    Only a refusal whose writes must survive gets `save_refusal`. Put messages in delivery order in `Done.live`.
-   Clock jobs submit the same actions with `Locks.due` and recheck the round, status and deadline under lock.
+   Round timers submit `BossClock` or `RaidClock` with `Locks.due`.
+   Both recheck the current round, status and deadline under lock.
 6. Add cases in `trial/check.py` for both the response and the changed rows. Include a refusal, a retry and any
    shared lock. Compare against the recorded original and run the proved targets before handoff.
 
@@ -56,13 +57,13 @@ per elapsed kind. A backward jump waits for a new slot. Restart scans immediatel
 
 | Job | Original interval and source | Application call | Failure or pause |
 | --- | --- | --- | --- |
-| Weekly crowns and baselines | Monday 00:00 UTC, first two minutes, `index.ts:59-69`, `jobs/weeklyLeaderboardJob.ts:37-39` | Every minute, `Slot::Weekly` schedules `weekly_tick`, then `Week::enqueue` submits `weekly_pieces` | Each committed realm and category stays complete. A failed piece leaves its siblings runnable and is tried again every minute of its week. The first tick of the next week closes it without crowns. A late first tick still opens its week. |
-| Latency samples | One minute, `services/apiLatencyMetricsService.ts:86,443-469` | `Trace::answered` calls `record_latency`, then `Slot::Latency` calls `flush_latency` | One nonempty batch per tick. A full board, failed write or stop can lose samples. No synthetic samples for missed minutes. |
+| Weekly crowns and baselines | Monday 00:00 UTC, first two minutes, `index.ts:59-69`, `jobs/weeklyLeaderboardJob.ts:37-39` | Every minute, `Slot::Weekly` tries to schedule `weekly_tick`, then `Week::enqueue` submits `weekly_pieces` | Committed pieces stay complete. After a failure the next piece can run. A full board defers the rest to a later scan. The first committed plan opens its week even if late and closes older unfinished pieces without crowns. |
+| Latency samples | One minute, `services/apiLatencyMetricsService.ts:86,443-469` | `Trace::answered` calls `record_latency`, then `Slot::Latency` calls `flush_latency` | A tick submits at most one batch and skips empty minutes. A full board, failed write or stop can lose samples. |
 | Latency retention | Daily after a flush, keep 30 days, `services/apiLatencyMetricsService.ts:87,433,728-740` | Daily `Slot::Retention` calls `Cleanup::Samples`, even when idle | Retry failed or full batches next second. Startup also checks old rows. |
-| Boss rounds | Per deadline, five minutes, `services/roundTimerRegistry.ts:62-85`, **game** 752 | Each second, `Slot::BossRounds` calls `schedule_rounds` for bosses | Recheck under lock. A rollback or busy root leaves the deadline due. A committed round sets its next deadline. |
-| Expedition rooms | Per deadline, two or three minutes, five minutes of rest, `services/roundTimerRegistry.ts:62-85`, **game** 1638-1645 | Each second, `Slot::ExpeditionRounds` calls `schedule_rounds` for expeditions | Resume one due step under lock. The next scan can retry or expire the run. |
-| Event expiration and spawns | On demand, at most once per minute, boss attempts 12 hours apart, `services/eventSchedulerService.ts:16,266-269,363-396`, **game** 758 | Every minute, `Slot::Spawns` calls `spawn_job`. Login, refresh and events also check. | Database cooldowns survive restart. Failure rolls back the markers. No burst of missed draws. |
-| Roulette | On access, 60 seconds, `services/casinoService.ts:81,263,294`, **game** 1540 | Each second, `Slot::Roulette` calls `due_roulette`, also on access | An unpaid round stays due. Recheck the locked wheel and bettors before payout. |
+| Boss rounds | Per deadline, five minutes, `services/roundTimerRegistry.ts:62-85`, **game** 752 | Each second, `Slot::BossRounds` calls `schedule_rounds` for bosses | Recheck under lock. A rollback or busy root leaves the deadline due. Victory clears the deadline. Otherwise the round sets a new one. |
+| Expedition rooms | Per deadline, two or three minutes, five minutes of rest, `services/roundTimerRegistry.ts:62-85`, **game** 1638-1645 | Each second, `Slot::ExpeditionRounds` calls `schedule_rounds` for expeditions | Resume one due step under lock. The run fails if too few players join by the deadline. A failed room update stays due for retry. |
+| Event expiration and spawns | Expire on demand. Check spawns at most once a minute. Scheduled boss attempts use a 12-hour timer. `services/eventSchedulerService.ts:16,266-294,363-396`, **game** 758 | Every minute, `Slot::Spawns` calls `spawn_job`. Login, refresh, the events list and exploration also trigger checks. | Database cooldowns survive restart. Failure rolls back the markers. No burst of missed draws. |
+| Roulette | On access, 60 seconds, `services/casinoService.ts:81,263,294`, **game** 1540 | Each second, `Slot::Roulette` calls `due_roulette`. Reads and bets can also call `settle_round`. | An unpaid round stays due. Recheck the locked wheel and bettors before payout. |
 | Champion expiry | Startup and hourly, `index.ts:84-87`, `services/premiumReconciliation.ts:7-18` | `Slot::Spawns` calls the rounds service's `events::background` every minute, with an hourly deadline | Retry next minute after rollback. A restart checks expired accounts even if a prior deadline remains. |
 | Receipts | Server recovery protocol, no original job | Hourly `Slot::Cleanup` calls `Cleanup::Receipts` | Keep at least one hour. Retry full or failed batches next second. |
 | Fight sessions and pending loot | Redis expiry, 84 hours, two hours and 600 seconds, `services/encounterSiteManualCombat.ts:99,151`, `services/expeditionCombatCache.ts:27,40`, `services/pendingLootService.ts:51`, **game** 362 | Hourly `Slot::Cleanup` calls `Cleanup::Sessions` | Reads check expiry immediately. Locked rows wait for a later sweep. Full or failed batches retry next second. |
@@ -71,7 +72,8 @@ per elapsed kind. A backward jump waits for a new slot. Restart scans immediatel
 Run [jobs.py](trial/jobs.py) with `./online` for the production callbacks, including weekly recovery
 with one worker, latency retention without traffic and a failed expedition. Due bosses and
 expeditions each run in their own transaction. A failed round logs its status and retries after
-5 seconds, doubling up to 300 seconds. Other due rounds continue independently. Other failed clock
-actions log their status and fixed error code. Neither log contains the response body. [awards_review.py](trial/awards_review.py)
+5 seconds, doubling up to 300 seconds. Other due rounds continue independently. Failed round scans log the status
+and a retry delay of one second. Other worker failures log the status and a fixed error code.
+The logs omit response bodies. [awards_review.py](trial/awards_review.py)
 also checks admission, two processes and a lost commit reply. The original public refresh-token rows
 retain their per-account deletion on session issue (`services/authSessionService.ts:56`).

@@ -5,21 +5,23 @@ A database or data error aborts settlement. The caller commits messages only wit
 
 - The first active plan supplies slots in ascending order. Without one use a single light attack.
   A broken main hand still chooses the attack skill. Only working equipment contributes bonuses.
-  Without a weapon, take the requested skill or melee. Missing levels are one.
+  Without a weapon, preparation reports the requested skill or melee. Missing levels are one.
+  Unarmed attacks that scale with the weapon use the best skill in direct combat and melee in rooms.
 - Preparation uses projected resources, the player's allocation and unlocked actions, and carried potions
   only when the plan can drink. It can create an allocation. The combatant carries the filtered definitions.
 - Guild bonuses round both damage endpoints and both defences. The log keeps every original entry and
   adds actor-relative fields for resolved choices, preserving null enemy pools and zero costs.
-- Victory rolls each drop and quantity in database order. Equipment rolls all bonuses even for overflow.
+- Victory rolls positive drop chances in `ctid` order. Only successes get a quantity roll.
+  Equipment rolls all bonuses even for overflow.
   Existing stacks accept drops with a full bag. Create new stacks before individual items and return the
   distinct created and updated IDs separately. Store overflow once before awarding XP.
-- The shares kernel apportions whole damage and resource costs in melee, ranged, magic order.
+- `shares` splits XP among melee, ranged and magic. The weight is twice the damage plus the resource cost.
   At zero XP grant once to the fallback or sole contributor, never to several contributors.
-  Apply the daily window separately to each grant. Then update the optional bestiary and the kill,
-  family and optional prefix quests. Zone fights own their separate sighting update.
-- Victory writes nothing to the guild. It returns the point and the contract counts as `dues`, and the action
-  settles them as its last step.
-- `loot` rolls the same drops alone. With `limited` false it never looks at the bag, as for bosses and expeditions.
+  Apply the daily window to each grant. Then update the optional bestiary and `kill_count` quests.
+  A prefix also counts for `kill_prefix`. Zone fights update sightings separately.
+- Victory returns 1 guild XP and the `kill_count` and `kill_family` contract counts in `dues`.
+  The action settles them last.
+- Bosses and expeditions call `loot` with `limited` false. It skips the bag limit but still adds to carried stacks.
 - `defeat` draws once. It takes the gold and sets health and its clock, or starts the recovery. Stamina and mana
   stay as they are. Only with `home` does a knocked out player wake up in the home town, or in the starter zone
   without one. The caller counts the death, because a trip counts it together with its turns.
@@ -32,13 +34,15 @@ The unit cases cover XP, actor mapping, rounding and healing. The fighter trial 
 transactions on the disposable tables. Its settle mode adds a victory with its dues, a changed plan, a full bag and
 every end of a lost fight.
 
-Battle, world and Arena use the same slot, unlock and equipment adapter. `gear` gives them the sums that the preparation
-has read (`../hand`), also for a piece that the catalogue doesn't know. Critical chance and damage arrive exactly. All other
-sums have to be whole numbers for the rules, so a fight cuts off a fraction and takes a sum below zero as zero. The original
-fights with the exact sums, and the power rating of a scouted opponent uses them here too. Health is stricter: a sum with a
-fraction, below zero or above 65,535 ends every action that reads the hero's health with 500 (`../pools`). The pieces of the
-original have only whole and positive numbers for all of them, and `./online check` reports all others. Nothing limits the sum
-of critical damage. With values near 65,535 on most pieces a hit can exceed the numbers that a duel stores, and the duel then
-answers 500. A piece that breaks counts until the end of the action. A broken
-main hand supplies only the kind of the weapon. A weapon can ask for more skill than the hero has. It then counts with the
-real skill. Missing durability on both instance and template means the item does not wear out.
+Battle, world and Arena share the slot, unlock and equipment adapter. `gear` passes equipment totals to `../hand`
+even for items outside the catalogue. It preserves critical chance and damage. It truncates the other totals
+and replaces negative values with zero. The original uses unrounded totals, as does this server's scouting power rating.
+When `../pools` calculates HP, the gear health total must be an integer from 0 to 65,535 or the request returns 500.
+Reading stored HP alone skips this check. `./online check` tests template and bonus values separately.
+It accepts zero and allows fractions only for `critChance` and `critDamage`. The 65,535 limit on `critDamage`
+applies per value. A challenge returns 500 if quest tracking receives over 2,147,483,647 damage from one fighter.
+Spars skip this step, as do challenges where the attacker beats a human.
+A piece that breaks counts until the action ends. A broken main hand supplies only the weapon type.
+A weapon uses the hero's actual skill even below its requirement.
+Wear requires a maximum durability on the template. It supplies the maximum if the item lacks one.
+Missing current durability defaults to the item's maximum.

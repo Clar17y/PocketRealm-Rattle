@@ -7,9 +7,9 @@ No route of this part sets a header of its own or looks at the state before its 
 
 ## Reads and writes
 
-- The profile and the skill points run as `View`, so they normally neither wait for the player nor leave
-  a receipt. They write in two cases only: a stale encounter pointer is cleared, and the first look at
-  the skill points creates the allocation.
+- Profile and skill point reads queue behind earlier jobs for the same player. Both start as `View`
+  without locking the player row or leaving a receipt. The worker restarts as a write to clear a stale
+  encounter pointer or create the first skill point allocation.
 - The profile retains raw account flags and dates. Settings patch only supplied fields.
   A home town must be the current zone and a town.
 - The first starter weapon creates one item with the template's durability. Refuse a second starter
@@ -29,16 +29,19 @@ No route of this part sets a header of its own or looks at the state before its 
   after everything else, so the guild is locked last. Recovery pays no tax. Host changes record one
   admin action. Setting a level uses threshold XP. Granting XP awards points only for positive level changes.
 - Row, conversion and rule-domain failures abort the transaction. Domain refusals use the API error
-  envelope. The worker owns serialization, receipt lookup after a lost commit and delivery of queued events.
+  envelope. The worker serializes actions and checks the receipt if the commit reply is lost.
+  The app queues events and passes them to the live bridge.
 
 ## Recording differences on the integrated server
 
 - Host edits that would exceed one billion character XP or 160 allocated plus unspent attribute
   points return 400 before writing. The original permits these values. They would prevent later
   progression or allocation under the online rule limits. A database of the original can hold such a character.
-  `./online check` reports it as `players.attribute budget`, also while some of its points are unspent. The fights count
-  only spent points: with more than 160 they answer 500 here, in the zones, in rooms and against players. With fewer the
-  hero can fight, but spending another point answers 500.
+  `./online check` reports excess XP as
+  `players.character_xp` and excess unspent points as `players.attribute_points`. With at least one
+  recognized numeric attribute, it also checks the combined total under `players.attribute budget`.
+  Zone fights, rooms and duels return 500 above 160 spent points. If only the combined total exceeds
+  160, the hero can fight but spending a point returns 500.
 - Two requests of one player wait for each other. In recovery the second of two simultaneous rests goes on
   healing where the first one stopped, and the second recovery sees `NOT_RECOVERING`. The original
   answers one of the two with `HP_STATE_CHANGED` or `RECOVERY_STATE_CHANGED`.
@@ -47,8 +50,8 @@ No route of this part sets a header of its own or looks at the state before its 
   the paid reset complete.
 
 A rest gives two points of health and a fifth of the vitality level per turn, which can end in a
-fraction. As in the original the answer shows it. The row and `stateUpdates` keep the whole points.
-No recording has such a rest, and what the original's database layer does with the fraction is not known.
+fraction. The reply shows the fraction in `currentHp`. The row and `stateUpdates` keep the whole points.
+The original returns the fraction if the write to its integer column succeeds. No recording tests that write.
 
 The closed database trial `trial/hero.py` checks bank limits, expiry, concurrent spends, recovery,
 taxed rest, announcement cooldown, talent purchases after a level decrease, a reset, the limits of the

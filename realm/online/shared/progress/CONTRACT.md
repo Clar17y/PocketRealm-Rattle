@@ -1,7 +1,7 @@
 # Counters, quests, achievements and action logs (`onlineprogress`)
 
-All functions use the caller's transaction and expect the player's lock from the worker. Contracts of a guild are not in
-here. The same call for a contract goes into `onlinesettle::Dues`.
+Database calls use the caller's transaction. The worker locks players for personal updates.
+Guild announcements can include other members without locking them. Put contract progress in `onlinesettle::Dues`.
 
 ```rust
 pub fn track(tx: &mut Tx<'_>, player: &str, kind: &str, amount: u32, metadata: &Metadata) -> Work<Vec<Json>>
@@ -15,9 +15,9 @@ pub fn announce(tx: &mut Tx<'_>, unlocked: &[(String, Vec<Achievement>)], live: 
 
 ## Quests
 
-`track` advances every active quest of this kind, and a prefix quest only for its own prefix. A quest that reaches its
-target stops there and is completed at the action's time. The answer lists the quests in the order of their rows. An
-amount of zero does nothing.
+`track` advances active quests of this kind. A prefix quest requires a match only if `filter_value` is nonempty.
+A quest that reaches its target stops there and is completed at the action's time. Updates follow the query's
+unspecified row order. An amount of zero does nothing.
 
 ## Counters
 
@@ -32,8 +32,8 @@ amount of zero does nothing.
   `stat_keys` it checks the names of the counters, also those with a zero. An empty list checks only the families.
 - `check` reads the values after the counting. It goes through the names in the caller's order, then the family, and
   inserts each achievement that is reached and missing. It returns only what this action has inserted.
-- `check` can read the four statistics of a guild, but it doesn't lock the guild. After a change of a guild
-  `onlinesettle` checks all members.
+- `check` can read the four guild statistics without locking the guild. `onlinesettle` checks all members when the
+  guild gains a level, finishes a contract or receives dues with `joined` set.
 - `announce` writes in this order: first one row in `activity_logs` for each achievement of all players. Then for each
   player and achievement the event `achievement_unlocked` to the player, followed by the line in the zone's chat if the
   player is in a zone. `onlinenews` keeps the 60 seconds, so of several achievements only the first gets a line.
@@ -50,9 +50,10 @@ Its `action` comes first, a field with that name in the details replaces the val
 The unit tests compare all achievements and quest templates with the kernels and cover the names and sums of the
 counters. `bin/progress_trial`, started by `trial/awards.py`, checks prefix quests, counters, families,
 the 60 seconds and the audit against real tables. It checks that a guild with a matching contract stays
-unchanged. Two defender victories advance the win and damage quests to completion with one personal
-badge notification. The damage counter stops at 25 after hits of 4 and 42.
+unchanged. Two simulated wins complete the win and damage quests and produce one personal badge notification.
+The damage counter stops at 25 after hits of 4 and 42.
 
 Activity logs, admin audit details, duel histories, expedition logs and season overrides round
-fractional JSON numbers to 16 significant digits, including nested lists and objects. The response
-keeps the unrounded values. Use `stored` for a serialized copy and `shorten` only on storage data.
+fractional JSON numbers to 16 significant digits, including nested lists and objects. Season creation returns
+the rounded overrides. Duel and automatic expedition replies keep the original rolls.
+Use `stored` for a serialized copy and `shorten` only on storage data.

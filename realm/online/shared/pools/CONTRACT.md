@@ -5,14 +5,15 @@ its own clock. Negative ages count as zero. The rules see at most 31,536,000,999
 at most the derived cap for the stored amount. The projection specification states this minimum.
 
 Use vitality up to 160 and integral equipment health up to 65,535, including rerolled awards
-above the usual 137. Larger bonuses fail the load with 500. Combat keeps its separate equipment limit. Combat skills range from 1 through 100.
+above the usual 137. Larger bonuses fail the load with 500. Combat keeps its separate equipment limit.
+Combat skills range from 1 through 100.
 Use the evasion skill, defaulting to one. The independent resource rules support online rows with
 unrelated point totals, overfull pools and premium entitlement. Estimates use the projected rates.
 
 Setting all three values floors each at zero or above and stamps all three clocks together.
 Setting HP alone touches only that value and its clock, preserving even a pending recovery.
-Knockout sets health to zero and saves the cost from the maximum at that instant. Health stays down
-until recovery spends the stored cost without tax and restores a quarter of the current maximum.
+Knockout sets HP to zero and saves the current maximum as the cost. HP does not regenerate during
+recovery. Paying that cost tax-free restores a quarter of the current maximum, rounded down.
 
 Resting all pools rejects recovery and charges for the longest heal. It reports the health gain.
 Single-pool rest updates just the selected pool and clock. A read of a full pool cannot by itself

@@ -20,8 +20,8 @@ All operations use the caller's transaction. The caller holds the player for wri
   scoped to its owner and expires after 600 seconds. Startup installs the private table before any claims.
   Reading leaves the session intact. Taking deletes and returns one unexpired session in the caller's transaction.
   A rollback restores it. Expired sessions are invisible. Physical removal is a maintenance concern.
-- `keep` turns a rolled drop into an item, right after the fight or from a session. A sum of fractions is stored with
-  16 significant digits, as the original's database driver writes it. A session keeps the full number.
+- `keep` turns a rolled drop into an item, right after the fight or from a session. It rounds fractional bonus
+  values to 16 significant digits before saving the item. Pending loot keeps the full precision.
 
 The database trial in `parts/goods/trials` exercises these services. `trial/goods.py` checks persisted values,
 competing requests and recovery when the connection is cut during commit.

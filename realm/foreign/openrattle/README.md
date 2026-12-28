@@ -9,13 +9,17 @@ The server uses four third-party packages for PostgreSQL and other tasks. They c
 | `x509` | Checks that a certificate belongs to the server |
 | `crypto` | Does the arithmetic behind both |
 
-The 73 files in the `src` folders are unchanged. They come from the folder `stack` at commit `f9cd6f89d1423695806cc7320c71807d98fb471c` under the [Apache License 2.0](LICENSE) with this [notice](NOTICE). The four `BUILD.bazel` files are ours. Separate test files, scripts and build files were left out.
+The 73 files in the `src` folders are unchanged. They come from the folder `stack` at commit
+`f9cd6f89d1423695806cc7320c71807d98fb471c` under the [Apache License 2.0](LICENSE) with this [notice](NOTICE).
+Every build first compares them with the hashes in `SOURCES.json`. The four `BUILD.bazel` files are ours.
+Separate test files, scripts and build files were left out.
 
 ## What was checked
 
 Two independent automated reviews in December 2026 reported no backdoor. No person read every line.
-The first builds and runs took place in a closed environment without network access.
-The reviews and the log of those runs are unpublished.
+The first build ran in a closed environment without network access. The first watched run could reach only
+a test database. It opened `/dev/urandom` and that connection, nothing else.
+The reviews and the log of that run are unpublished.
 
 ## When the checks run
 
@@ -49,7 +53,9 @@ and references to those packages in the source. The [report](../../../online/ser
 | [`door/src/wire.rt`](../../online/door/src/wire.rt) | `crypto` | SHA-1 for HTTP entity tags |
 | [`parts/office/src/support.rt`](../../online/parts/office/src/support.rt) | `crypto` | Random public ticket IDs |
 | [`rows/common/src/write.rt`](../../online/rows/common/src/write.rt) | `crypto` | Random bytes for row IDs |
-| [`shared/news/src/lib.rt`](../../online/shared/news/src/lib.rt) | `crypto` | UUIDs for friendships, blocks, duels and loot sessions |
+| [`shared/news/src/lib.rt`](../../online/shared/news/src/lib.rt) | `crypto` | Friendship, block, cooldown, loot UUIDs |
+
+`fresh_uuid` supplies duel cooldown and pending loot session IDs. `PvpMatch::create` generates match IDs.
 
 ## A newer version
 

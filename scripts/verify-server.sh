@@ -239,6 +239,9 @@ step_trials() {
 step_replay() {
     local suites
     record suites > "$box/suites"
+    # Docker Desktop stops its engine after five minutes without a container. Until the next one starts,
+    # it finds no image by a digest.
+    "${client[@]}" run --rm --pull=never --network none "$image" true
     while read -ra suites; do replay "${suites[@]}"; done < "$box/suites"
 }
 

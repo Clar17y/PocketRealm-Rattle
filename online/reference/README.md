@@ -32,6 +32,10 @@ python -B -m online.reference.lab --game /path/to/PocketRealm test
 python -B -m online.reference.lab --game /path/to/PocketRealm replay
 ```
 
+Docker Desktop stops its engine after five minutes without a container. Until the next one starts,
+`replay --server` and `bench` end with `No such image`, because they name the last image by its digest.
+Start any container first, for example with `docker run --rm --network none postgres:16-alpine true`.
+
 The build reads the exact Git object. It leaves the checkout alone and ignores local
 environment files. It checks registry hosts and integrity fields in the original lockfile,
 runs `npm ci --ignore-scripts` and then `build:api` with the pinned Prisma generator.
@@ -84,8 +88,8 @@ The command also checks late writes and events, fixture identities, headers, soc
 reconnections and refusals, token signatures and password hashes. It verifies that
 reset restores the roulette sequence after a transaction advances it and rolls back.
 Reset must also empty the tables that a server keeps in a schema of its own, and a run against
-an external server must refuse to start while they hold rows. Redis must be idle between
-requests although its clock stands still. At the end three people click for two seconds in a
+an external server must refuse to start while they hold rows. The test fills Redis and flushes it.
+Redis must use less than half a CPU second in the next second. At the end three people click for two seconds in a
 thread of their own, as in `bench --people`.
 
 ## Compare another server
@@ -113,7 +117,8 @@ mind. The program must implement the random stream below.
 `bench` measures the original and the program in turns, each trial with a fresh process and a
 fresh copy of the same data in memory or on disk. It also records the CPU time and memory that
 each of them needs. Redis counts for a server that connects to it. With `bench --people 100,500`
-the players pause between two clicks, and the result says how many of them a server can bear.
+the lab tests 100 and then 500 players who pause between clicks. Run `timings.py` on the results to find
+the highest tested load that meets both the response rate and latency limits.
 If one server breaks down, its result says why, and the other one goes on.
 [The measurement guide](measurements/README.md) explains the options.
 
@@ -167,12 +172,14 @@ An external target that cannot sign in cannot pass the database check.
 ### Read replay results
 
 Every difference is a JSON line on stdout, with the suite, path, expected and actual values.
-A path starts with the case name. The remaining components use JSON Pointer escaping.
-Row differences include the table and primary key. A simultaneous step gives its batch size.
+Paths start with the case name, except for opening events under `/connect`. Path components use JSON Pointer escaping.
+Differences for recorded rows and late writes include `table` and `primaryKey`.
+Extra rows appear in `actual` without those top-level fields. A simultaneous step gives its batch size.
 For later steps, `previousBatch` identifies the last multi-request group. The `bankWriters`
 and `interleave` fields identify additional database clients on the step itself.
 Replay continues after a differing answer, failed connection or mismatched row.
-A failed setup, server startup, recording load or observation stops that suite.
+If the native server fails to start, replay stops before the first suite.
+An error setting up a suite, starting the original, loading a recording or observing a step stops only that suite.
 The diagnostic names the suite, step (or opening), phase and number of steps
 still uncompared. This includes the current step until comparison finishes.
 If the recording cannot be read, the count is `unknown`. A failure to count
@@ -218,8 +225,8 @@ HTTP replies include CORS, Vary, content type and disposition, cache control,
 retry and rate limits, cookies, redirects and request IDs when present.
 The [header list](session.mjs) also retains the security headers set by Helmet,
 including their values, and detects an exposed `X-Powered-By`.
-`recordings/environment.json` gives image IDs and PostgreSQL, Redis and Node versions
-for the latest recording run.
+When the launcher exports recordings, it writes the run's image IDs and PostgreSQL, Redis and Node versions
+to `recordings/environment.json` by default. Earlier suites in the same directory can come from other runs.
 The actor in `who` selects the Bearer token. `bind` reuses a session returned by the server.
 
 The case modules run **only during recording**. Replay uses the saved requests and
@@ -257,7 +264,8 @@ that many real milliseconds later. The `rechecks` suite also holds one database 
 to create a repeatable precondition change between two reads. When the challenge blocks
 on its turn bank the other transaction changes the defender's rating. When expedition
 resolution blocks on the expedition row the other transaction advances its round.
-The lock is released on commit or error, with a maximum 2.5-second wait for contention.
+The observer checks a 2.5-second deadline before each poll for contention. A poll can finish later.
+The transaction releases the lock on commit or rollback.
 
 `versions` reuses 26 existing pre-request states. It replenishes the acting player's
 turns where necessary. With `bankWriters`, four database sessions keep committing
@@ -273,7 +281,7 @@ when the original tries to update `pvpWins`. That reply is saved and retried too
 The recorder allows up to 12 attempts per operation. Each attempt
 keeps its own request ID, response and changes. Replay plays the saved attempts
 once each, regardless of which ones succeed. See the [recording results](REFUSALS.md#competing-writes).
-The `versions-missing` suite removes the same account's turn bank instead. Only
+The `versions-missing` suite removes the acting character's turn bank instead. Only
 generation reads the source cases. Each resulting recording contains its full setup and
 requests. Replay rebuilds each independent probe's starting rows from these deltas.
 It reports any unexpected writes before resetting them, so a successful guild creation
@@ -292,23 +300,27 @@ assertions and setup failures stop the suite immediately. Replay never retries.
 
 ### Random walks
 
-The suites `walk-*` are cases that nobody planned. [walk.mjs](walk.mjs) throws the dice, and each module in
-[walks](walks) has the moves of one area. A seed and the original's answers decide every step: who acts, what they do
-and which of their things they use. Most walks have about 300 steps.
+After setup, [walk.mjs](walk.mjs) uses a seed to choose moves by weight.
+Each module in [walks](walks) defines moves for one area. Setup can include fixed requests.
+The original's replies can affect what a player does next. Most walks have about 300 steps.
 
 | Suite | Who does what |
 | --- | --- |
-| `walk-roads-8` | One player travels, explores, clears rooms, rests and claims quests and badges. |
+| `walk-roads-8` | One player travels, explores, abandons two sites, rests and claims quest rewards and badges. |
 | `walk-fights-1` | Four players duel in the Arena and spar with friends. |
 | `walk-fights-5` | Four players hunt with weapons, skills, plans and potions. |
 | `walk-trade-2` | Four players craft, forge, mine, wear and store their gear and buy from the shops. |
-| `walk-crowd-5`, `walk-crowd-9` | Seven players open accounts, make friends, write letters and tickets, chat, bet and read rankings. In walk 9 some have won crowns. |
+| `walk-crowd-5`, `walk-crowd-9` | Seven players make friends, send mail, file tickets, chat, bet and read rankings. |
 | `walk-guild-26` | Two guilds take in members, build, fight bosses and send expeditions. It has 150 steps, because the log of a raid is long. |
 | `walk-odd-6` | Players and an administrator call 169 routes in changing states, mostly with wrong fields, bodies, paths or sessions. It has 400 steps. |
 | `walk-office-1` | An administrator grants, spawns and cancels, and the players look at the result. |
 
-The number counts our walks of that area, and the case file has the seed. A new recording with the same seed can still
-take another way: the database draws new IDs each time, and a pick from a list depends on them. We recorded 218
+In each crowd walk, three players register and join four existing players.
+Setup for `walk-crowd-9` also adds nine crowns.
+
+The number identifies a walk within its area. The case file gives the seed. For example, `walk-roads-8` uses `7993`.
+A new recording can take a different path with the same seed. The database draws new IDs each time,
+and those IDs can affect which item a player picks from a list. We recorded 218
 walks, 38 of them only for the guilds, and publish these. They were chosen because the original repeats them and the
 Rattle server answers them without a difference, so they cannot show how often a walk differs. The
 [report of that server](../server/REPORT.md#random-steps) says how many did and why. Some moves avoid input on which
@@ -317,7 +329,7 @@ the servers are known to differ or where chance decides the original's answer. C
 `walk-odd-limits` has no dice. Its 285 steps are a list that asks which checks come before a request limit, what counts
 for it and which answer wins when it is used up.
 
-The suites `found-*` keep the shortest steps that show what a walk had found. Each guards repairs of the Rattle server.
+The `found-*` suites reproduce problems that walks uncovered. Each guards repairs of the Rattle server.
 
 | Suite | What it keeps |
 | --- | --- |
@@ -335,15 +347,15 @@ The suites `found-*` keep the shortest steps that show what a walk had found. Ea
   `TIME` and Node `Date.now()`. Real sleeps, network timeouts and the benchmark use elapsed time.
   On glibc Prisma loads its engine with the flag `RTLD_DEEPBIND`, which would give it the real clock.
   [determinism.cjs](determinism.cjs) takes this flag away.
-* Each HTTP request starts its own stream of random numbers. Parse the last eight hex
-  characters of `x-request-id` as an unsigned 32-bit state. For each draw, multiply the state
+* Each HTTP request with a nonempty `x-request-id` starts its own stream of random numbers.
+  Parse the last eight hex characters of the ID as an unsigned 32-bit state. For each draw, multiply the state
   by 1664525, add 1013904223 and keep the low 32 bits. Return the new state divided by
   4294967296. The [Rattle rules](../../realm/wilds/src/lib.rt) use the same generator, so a
-  request can be compared draw for draw. The seed outside HTTP is hex `49b2bb4e`, and each worker
-  thread has another one. For a state of 0, the first five states are 1013904223, 1196435762,
+  request can be compared draw for draw. Outside a request stream the main thread uses seed `0x49b2bb4e`.
+  Each worker thread has its own seed. For a state of 0, the first five states are 1013904223, 1196435762,
   3519870697, 2868466484 and 1649599747. [determinism.cjs](determinism.cjs) uses async-local request state.
-  The original's activity worker mode is `off` so inline travel and exploration inherit
-  that stream. It uses the original inline services.
+  Recording and replay set `ACTIVITY_WORKER_MODE=off` on the original so travel and exploration use the
+  request stream. Benchmarks of the original use activity workers by default.
 * The synthetic HS256 key is `reference-fixture-only-do-not-use-outside-lab`.
   [session.mjs](session.mjs) specifies the actor claims, token lifetime, request headers and
   connection handshake. Seed template UUIDs come from a sequence during seeding only.
@@ -370,8 +382,9 @@ compares their content and order as usual, but does not report the delay. Replay
 again before each setup and after the last step, allowing another 100 ms. Extra rows and
 messages appear under the preceding step's `late` path. Recording stops on drift before
 it can become fixture data.
-The first snapshot follows the server's start. Rows that a server writes while
-starting belong to the baseline and show only if a later step touches them.
+The original starts after fixture setup. A native server starts before setup, so the reset can erase its
+startup writes. An external run can reject an occupied database before setup. Replay takes its baseline
+from the public game tables just before the first sockets connect.
 Timers beyond the final check, outgoing mail, Redis contents, key lifetimes and the
 tables that a server keeps in schemas of its own are outside the comparison. The sign-in probe checks the database. It cannot establish
 whether the candidate uses the supplied Redis instance.

@@ -159,14 +159,14 @@ def matrix(collected):
         "",
         f"The fixtures exercise **{stats['observed']} of {len(results)}** in-scope routes. "
         f"**{stats['success']}** returned at least one 2xx response. "
-        f"{stats['http']:,} HTTP requests, {stats['handshakes']} refused Socket.IO connections "
-        f"and {stats['emits']} client events produced "
-        f"{stats['deliveries']:,} observed deliveries and {stats['rows']:,} row changes. "
+        f"The recordings hold {stats['http']:,} HTTP requests, {stats['handshakes']} refused Socket.IO connections "
+        f"and {stats['emits']} client events. {stats['deliveries']:,} socket events and {stats['rows']:,} row changes "
+        "followed them. A few of these rows the recorder changed itself, to compete with a request. "
         "Counts exclude fixture setup and opening presence messages.", "",
         "Each row lists observed status and error codes. A dash means there is no recording of that kind. "
         "Several validation messages can share one code. Use `python -m online.reference.report --route "
         "'POST /api/v1/zones/travel'` for the individual case names and `--show journey/fight` "
-        "for the full request, response, events and row values.", "",
+        "for the recorded request, response, events and row values.", "",
         "## Simultaneous requests", "",
         "Responses are in request order. The row count covers the whole group.", "",
         "| Case | Replies | Changed rows |", "| --- | --- | ---: |",

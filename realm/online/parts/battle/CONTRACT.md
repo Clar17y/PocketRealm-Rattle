@@ -1,13 +1,13 @@
 # Battle
 
-All writes run with the actor and turn bank held. Database faults abort the action.
+Writes lock the player and turn bank rows that exist. Database faults abort the action.
 Refusals that keep cleanup, allocation or lockout changes are marked for commit.
 Live messages leave with the action. What an action owes to the guild is settled once, as the last step of `run`.
-A refusal and a lost fight owe nothing. A cleared room counts its victims for the contracts without a point for the guild.
+Refusals and losses without a room clear owe nothing. Clears count new kills for contracts but give no direct guild XP.
 
 Wrong fields of a fight or a practice fight count after the activity: inside a site or an expedition the player hears
 about that, and the lock on a site that is gone or lies in another zone is cleared. The list of sites is a plain read.
-It becomes a write only when a monster has left meanwhile.
+It retries as a write to save decay or delete a matching site with no living enemies.
 
 ## Fights
 
@@ -17,20 +17,21 @@ tactics and render its journal without drawing more words. Charge 50 turns befor
 Settle potion use, wear, resources, loot, XP, sightings, quest progress, achievements and history.
 After defeat use the escape result for remaining health, gold and recovery. The original
 deducts gold and applies normal wear and potion consumption without dropping carried gear.
-Returning enemies start with regenerated HP and keep their stored maximum in the response and log.
-The kernel takes no wounded enemy with more than 787 HP, so more in a stored wound counts as 787. The original keeps it.
-Only the strongest enemies of the expeditions have more. They and the others of their kind stand in the table for one zone,
-where a player who knows their ID can fight them. A fresh one has all its health.
+For returning enemies, the adapter caps both regenerated HP and the stored maximum at 787 for combat.
+The response and log show the capped `mobMaxHp`. The original has no such limit.
+Only expedition bosses exceed 787 base HP in the seed. Players can fight expedition enemies by ID in `Forest Edge`.
+Fresh enemies start at full health.
 Victory deletes the original wound using the stored HP as the guard. A fresh injury uses
-the new prefix. The history list, individual log and exploration fights belong to their player.
-A page of the history whose first row has a number above 64 bits is empty. The original answers 500.
+the new prefix. Players see only their own combat logs. The `/fights` route requires an `encounter_site` summary.
+History returns an empty page if the offset exceeds the signed 64-bit limit. The original answers 500.
 The stored history keeps 16 significant digits of a number, as the original's database driver does.
 The answer has them all.
 
 ## Rooms
 
 List sites after decay. Each filter keeps the first occurrence of each ID, then sorts by name.
-The filters and the list have a query each. Sites of the same moment come in the order in which PostgreSQL finds them.
+Filters and results scan sites separately. Each scan fetches labels per surviving site.
+Sites appear newest first with ties in database order. The `danger` sort then puts sites with more living enemies first.
 Decay and the room preview keep slot order. The next enemy and the party entering combat use role order
 (ordinary, elite, mini-boss), then slot. A target still names its original slot. After a chest grant the
 locked site is deleted by player and site ID, even if decay changed its occupants.
@@ -38,20 +39,22 @@ Starting manual play resumes a stored room or snapshots its party,
 equipment, guild combat bonuses, pools and supplies. Snapshot mob HP and XP from the same
 prefix, event and role calculation as the preview. Refresh the template at each round. A private snapshot expires
 after 84 hours. Only a terminal round charges turns. Automatic play first discards manual state.
-Two rounds ordered together are played one after the other, because the orders of a player wait for each other.
-The original starts both from the same stored state and keeps the later result.
-Both paths use siteplay. Manual defeat leaves kills unrecorded. Automatic defeat records fallen
-enemies. A clear grants XP for newly defeated slots and either advances or grants a chest.
+The board serializes a player's rounds. In the original, two ongoing rounds can read the same Redis state.
+The last save then wins. A terminal round deletes the session.
+Both modes use `siteplay`. If enemies survive, only automatic play records fallen enemies.
+A manual double knockout counts as a clear even when the reply says `defeated`.
+Settlement checks decay again before charging. A clear with new kills awards their XP and advances or grants a chest.
+If all defeated slots have decayed, the player still pays but gets no XP, progress or chest.
 
-Two simultaneous orders for a site pay once. The original can pay twice. In the recording `recovery`, `resolve-twice`,
-it answers the first order with 500 and settles the second. Here either order can win. An automatic order
-admitted while another automatic order or a manual round for that player and site is pending waits on the board.
-It sees a deleted site as missing (404) or a surviving site as unavailable (409), even when the manual round
-settled nothing. The refused order pays nothing. A later order can proceed. This overlap check is local to the single server
-and does not deduplicate requests made after a previous response was lost. An absent manual
-session clears the lockout. A terminal refusal can remove the session without paying for a room.
-A session can outlive its player. Then a room answers 404 here, because the site is gone too, and leaving a site does nothing.
-The original answers 500 to both, because it can't write the lock into the missing row.
+Overlapping automatic orders for one player and site pay at most once per server. The original can charge twice.
+In `recovery`, `resolve-twice`, the original returns 500 for the first order and settles the second.
+Here an automatic order waits behind a pending automatic order or manual round for the same player and site.
+It then costs nothing and returns 404 if the site is gone or 409 if it remains.
+The overlap check cannot prevent a second charge after a lost response.
+A round without a manual session clears the lockout and returns 400. A terminal refusal can end the session at no cost.
+If a login outlives its player, fresh entry returns 404. A manual start can still resume a saved fight.
+Abandoning that site deletes the fight and reports zero sites. The original returns 500 on entry and abandonment
+because it cannot update the missing player.
 
 The original gives up with 409 `TURN_STATE_CHANGED` when somebody else changes the turn bank at each of its
 attempts to settle the last round. Here the bank is held, so the other one waits and the room is settled
@@ -61,8 +64,8 @@ attempts to settle the last round. Here the bank is held, so the other one waits
 
 The first template is active. Check the limit before validating each slot and its alternative.
 A place above 2147483647 is refused last, with 400 `INVALID_INPUT`. The original fails to write it and answers 500.
-An action named like something that every JavaScript object has, such as `constructor`, is unknown here. The original takes
-it for a locked one. Both answer 400, with `UNKNOWN_ACTION` here and `ACTION_UNAVAILABLE` there.
+Both servers return 400 for an action ID inherited from JavaScript's `Object.prototype`, such as `constructor`.
+This server reports `UNKNOWN_ACTION`. The original reports `ACTION_UNAVAILABLE`.
 Replacement edits delete old slots together. A player can only edit or activate their own plans
 and cannot delete their active plan. Without a plan use a light attack.
 
@@ -73,12 +76,15 @@ bonuses, then sets a 60 second cooldown. It never pays turns, grants XP or persi
 
 ## Integration and limits
 
-The waiting time after a practice fight is a row in `rattle.cooldowns`, which the application installs. The application also
-checks `rattle.room_fights` at startup. The public schema stays unchanged.
-Room play accepts the catalog of siteplay, at most five living enemies at entry. They belong to one family, but not always
-to one zone: the administrator's desk fills a site with the whole family, and each monster fights with the values of its own zone. Gear, effects
-and consumables must be representable by the kernel. A custom mob absent from the roster cannot
-be played. The log of a room names the shortage behind an exhausted action and what a potion without healing does.
+Startup installs `rattle.cooldowns` for practice and checks `rattle.room_fights`.
+It adds missing indexes on `encounter_sites(source_log_id)` and `player_equipment(item_id)`.
+Rooms admit up to five living enemies. Admin sites can draw eligible members of one family across zones.
+Ordinary monsters use their home zone's roster entries. So a host who changes the damage, accuracy, defences or damage
+type of a known monster in `mob_templates` changes it in zone fights and explorations, but rooms keep the numbers of the
+catalogue. They take only its HP and XP from the table. The original uses the table in rooms too. Site events affect HP.
+Unlisted ordinary monsters fail lookup. Expedition monsters use roster entry `0` with their own calculated HP and XP.
+The kernel must support the gear, effects and consumables.
+The log of a room names the shortage behind an exhausted action and what a potion without healing does.
 In ordinary combat the defence scroll is applied
 after the guild bonus rounds. The kernel shares one multiplier for physical and magical defence. While
 a scroll raises armour this can also raise magical defence, unlike the original. Practice has no scrolls.

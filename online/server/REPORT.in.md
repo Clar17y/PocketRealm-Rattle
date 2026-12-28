@@ -15,8 +15,11 @@ website -- HTTP and live sockets --> door --> identity and route checks
                                     \           |          /
                                PostgreSQL tables and receipts
                                                  |
-                            after commit --> reply, live messages, mail queue
+                            after commit --> write reply, live messages, mail queue
 ```
+
+With mail enabled, the server answers a request for a password reset link without waiting for the background job.
+It queues the letter only after commit.
 
 ## What the checks establish
 
@@ -29,8 +32,8 @@ They cannot establish SQL effects, thread scheduling, network delivery or agreem
 The [lab](../reference/README.md) replays @@ROUTES@@ routes across @@SUITES@@ suites and @@STEPS@@ steps.
 It checks parsed replies, selected headers, changes to public rows and messages in order on each
 socket. It misses writes that cancel within a step and activity after its observation window.
-The replay uses `standstill`, the same server with a fixed clock and no timers, and sets `RANKING_SECONDS=0`,
-so every ranking is calculated for its request. By default the server keeps a ranking for 60 seconds.
+Replay uses `standstill` with a fixed game clock and no periodic game jobs. Live pings and timeouts still run.
+Replay sets `RANKING_SECONDS=0` so each request gets a fresh ranking. The default cache lifetime is 60 seconds.
 Further probes compare early refusals, routing, live messages, emails, game mail, friendships and
 player combat with the original's code.
 
@@ -40,15 +43,17 @@ It skips @@STATE@@ requests that need state and @@UNREADABLE@@ handled before fi
 The other probes check @@LIVE@@ live cases, @@LETTERS@@ email bodies,
 @@MAIL@@ game mail cases, @@FRIENDS@@ friendship cases and @@PVP@@ player combat cases.
 
-Runs of each step with exactly these inputs: @@STEP_RUNS@@.
+For these inputs the run counts were @@STEP_RUNS@@.
 The build of the newest `prove` run, with all proofs and tests, took @@BUILD@@ seconds in @@FOLDER@@.
-Its programs `online` with @@ONLINE@@ bytes and `standstill` with @@STANDSTILL@@ bytes ran in the newest trials, replay
-and fault run, with PostgreSQL from the image `@@IMAGE@@`. The [speed tests](../reference/measurements/README.md) used
+Its programs `online` with @@ONLINE@@ bytes and `standstill` with @@STANDSTILL@@ bytes ran in the trials.
+Replay used `standstill`. The fault checks used `online` and a modified server.
+All three used PostgreSQL image `@@IMAGE@@`.
+The [speed tests](../reference/measurements/README.md) used
 @@MEASURED@@ `standstill`.
 
 The inputs are our [sources, build rules, checks and recordings](steps.py). A run that failed or was stopped
-after its preparation keeps its numbered log, and the record of the step has its digest. Every change of an input starts the count again, so runs
-of earlier versions are not in it.
+after its preparation keeps its numbered log, and the record of the step has its digest.
+Each set of inputs has its own count. Restoring earlier inputs resumes their count if the logs remain.
 The compiler, the original game, Node and the Docker images are no inputs. [`common.sh`](../../scripts/common.sh), itself
 an input, requires the first two at fixed commits and Node in a fixed version before each build.
 The tag of the PostgreSQL image can move, so the records of the trials, the replay and the faults have its ID, which must be
@@ -68,11 +73,12 @@ The @@CHECKS@@ [core checks](../../realm/online/trial/check.py) race requests fo
 cut connections before, during and after commit and verify receipts and balances.
 
 While one player waited for a lock, another completed @@OTHER@@ actions. The slowest took about @@SLOWEST@@ ms.
-During @@ASKED@@ actions the database ended @@ENDED@@ connections in five cuts. @@SAVED@@ of the actions
-were saved, each once. @@BUSY@@ got `503 BUSY` and changed nothing.
+During @@ASKED@@ actions PostgreSQL, on orders of the trial, ended @@ENDED@@ connections in five cuts. @@SAVED@@ of the actions
+returned `200`, and the receipt count rose by the same number. @@BUSY@@ returned `503 BUSY`.
+Each player finished with 1,000 turns minus one per success, plus zero to 30 turns.
 When the database stayed unreachable, the server reported an unknown result after about @@UNKNOWN@@ seconds.
 The mixed game runs recorded @@PROBES@@ receipt probes after lost replies.
-In those runs @@STORM@@.
+The totals include requests the clients abandoned. In those runs @@STORM@@.
 
 The logs must contain @@RECOVERY@@ specific [recovery results](steps.py) across registration,
 exploration, battle, guild settlement, mail and season transfers. The checks include a failed
@@ -89,10 +95,11 @@ Long lock waits, a costly character or a large ranking scan can still miss a dea
 
 Of @@READS@@ timed reads, @@LIMITED@@ hit the request limit.
 All @@WRITES@@ writes succeeded, with a 95th percentile of @@WRITE_P95@@ ms.
-The first public ranking summary took @@PAGES@@ characters. On @@WORLD@@ characters the slower
-weekly job took @@WEEKLY@@ seconds. Closing that season took @@END@@ requests with a deliberate
-pause to test recovery across restarts. A separate @@SEASON@@-character season
-merge took @@PORTIONS@@ portions, the slowest @@MERGE@@ seconds, including a deliberate lock wait.
+The first public ranking summary took @@PAGES@@ characters. With @@WORLD@@ permanent characters the slower
+weekly job took @@WEEKLY@@ seconds. Closing a separate season of the same size took @@END@@ requests.
+The trial delayed ranking inserts during the first request and restarted the server between requests.
+Merging a season of @@SEASON@@ characters took @@PORTIONS@@ requests. The slowest took @@MERGE@@ seconds.
+The trial held a lock on one player during the first request.
 With @@BLOCKED@@ characters blocked by existing bets, the server transferred the remaining
 @@FREE@@ in @@BACKLOG@@ seconds of merge requests. With only blocked characters left, the next
 request waited for the expedition lock and ran @@LOCK_SQL@@ statements without transferring anyone.
@@ -100,18 +107,19 @@ In a separate [roulette trial](../../realm/online/trial/office.py), paying @@WIN
 took @@WHEEL_SQL@@ statements and @@PAYOUT@@ seconds. The trial checked balances, payouts and new achievements.
 
 In a separate [ranking trial](results/scale-sample.json) the public summary took
-@@SCALE@@ characters. Each time is one read on a shared machine, excluding fixture setup.
+@@SCALE@@ characters. Each time covers one read after setup.
 
 On `@@SAMPLE_COMMIT@@`, [two runs](results/storm-sample.json) used @@SAMPLE_PLAYERS@@ players and seed @@SEED@@.
-The first failed with two `503 BUSY` expedition reads in @@SAMPLE@@ requests. The repeat passed
-@@REPEAT@@ requests. Both detected all @@CAUGHT@@ deliberate SQL faults. The retry does not erase the failure.
-The refused reads took @@REFUSED@@ seconds, which fits the limit of three seconds for a lock on a due round that somebody
-else holds, and since `e8a8c4b7` such a page shows what is saved instead (`kept` in [`rounds.py`](../../realm/online/trial/rounds.py)).
+The first failed with two `503 BUSY` expedition reads in @@SAMPLE@@ attempts. The repeat passed with
+@@REPEAT@@ attempts. Each count includes 20 abandoned sends. Both runs detected all @@CAUGHT@@ deliberate SQL faults.
+The refused reads took @@REFUSED@@ seconds. These times fit the three-second limit for a lock on a due round.
+Since `e8a8c4b7` the page shows the saved state if the wait times out
+(`kept` in [`rounds.py`](../../realm/online/trial/rounds.py)).
 
 Earlier [storm runs](../../realm/online/trial/STORM.md) on `e427410f` included two process kills per run.
 An older build returned busy errors at 200 players. Repeating a seed does not repeat thread timing.
 
-| Players | Seed | Requests | Slowest (s) |
+| Players | Seed | HTTP attempts | Slowest (s) |
 | ---: | ---: | ---: | ---: |
 @@HISTORY@@
 
@@ -124,7 +132,8 @@ stored rows after a clean check and roll back. No trial exhausts all inputs or i
 
 ### What each method found
 
-These faults were in earlier versions of the server. A review is an independent automated reading of the code.
+These faults were in earlier versions of the server. The first column gives our account of how we found them.
+A review is an independent automated reading of the code.
 The comparison is the replay. In the browser we used the original website. The random players are programs that send
 the same random requests to both servers.
 We have no record of a fault that a proof found in a finished part.
@@ -135,8 +144,8 @@ on the older version.
 | --- | --- | --- | --- |
 | Review | A victory over a monster that had healed a little since the last fight was lost. | `42d78432` | `wounded` in [`battle.py`](../../realm/online/trial/battle.py) |
 | Review | An item that had rolled the same bonus twice ended every fight of its wearer. | `e5d679f0` | [`gear.py`](../../realm/online/trial/gear.py) |
-| Review | A season with some hundred characters could never be merged. | `7b3ab18c` | `large` in [`office.py`](../../realm/online/trial/office.py) |
-| Second review | After that repair one character with a long history still stopped the merge. | `04766171` | `backlog` in [`office.py`](../../realm/online/trial/office.py) |
+| Review | A large merge could time out and lose all progress. | `7b3ab18c` | `large` in [`office.py`][office] |
+| Second review | A long player history could still stall a batch. | `04766171` | `backlog` in [`office.py`][office] |
 | Review | All bosses that were due were played in one transaction, and so were all expeditions. | `f02fc787` | `many_bosses` and `many_runs` in [`rounds.py`](../../realm/online/trial/rounds.py) |
 | Review | One player or one address could take the places of all others. | `5ba76a6b` | `crowd` in [`check.py`](../../realm/online/trial/check.py), `addresses` in [`door.py`](../../realm/online/trial/door.py) |
 | Review | An administrator who had lost the role kept it until the token ended. | `4cac7bb2` | `grant` in [`check.py`](../../realm/online/trial/check.py) |
@@ -152,12 +161,15 @@ on the older version.
 | Random players | A hero could not fight with a reward for 5,000 kills that had got bonuses. | `ac66d5c8` | [`gear.py`](../../realm/online/trial/gear.py), `arena` and `friendly_duels` in [`people.py`](../../realm/online/trial/people.py) |
 | Random players | An enemy of the expeditions could not be fought by its ID. | `3927f355` | `spiderling` in [`battle.py`](../../realm/online/trial/battle.py) |
 | Random players | The log of a room left out exhaustion and potions without healing. | `d9aa9a97` | Unit tests of the [battle part](../../realm/online/parts/battle/src/rounds.rt) |
-| Random players | The attacker's damage in the Arena left out wounds that go on. | `3080382c` | Unit tests of the [people part](../../realm/online/parts/people/src/tests.rt) |
+| Random players | The attacker's Arena totals by skill omitted damage over time. | `3080382c` | [Tests][people] |
 | Random players | Every line in the log of an ambush called an elite monster elite. The original says it only when the monster appears. | `109f2681` | Suites `found-roads` and `found-fights` |
 | Random players | A spar of two players whose IDs are also those of accounts ended in an error. | `6add538a` | Suite `found-fights` |
 | Random players | An address that nobody can decode was refused before the session was asked for. | `8008ff5f`, `5f2bac51` | `check.py`, case `admission`, and suite `found-odd` |
 | Random players | A fight plan with a place above 2,147,483,647 was refused before its other faults. | `e41a0c64` | Suite `found-odd` |
 | Random players | Nodes that were found at the same moment came in another order. | `e40e0e4c` | Suite `found-trade` |
+
+[office]: ../../realm/online/trial/office.py
+[people]: ../../realm/online/parts/people/src/tests.rt
 
 ### Random steps
 
@@ -167,8 +179,8 @@ or more. We replayed their 49,529 steps on the build of `b67ee3ee`, which has th
 above. 95 walks had no difference. In the other 85 walks 717 steps differed.
 
 They showed one more fault: rooms and expeditions saved the wound of Death Mark with a kind of damage that the original
-leaves out. `044428e2` repairs it. Contracts of the server name the reasons of all other differences. In the first 104
-walks with 26,279 steps they were:
+leaves out. `044428e2` repairs it. We attributed the other differences to behaviour described in the server contracts.
+The table counts steps by reason in the first 104 walks (26,279 steps).
 
 | What differs | Steps |
 | --- | ---: |
@@ -177,8 +189,8 @@ walks with 26,279 steps they were:
 | The original still sends the lines of a zone to a page whose player has left it. | 93 |
 | Our public summary of the rankings has no time while it is empty. | 33 |
 | Our archive of a season has ranks, even if nobody had opened a ranking. | 30 |
-| The original takes the names of all actions in an expedition from the first fighter. | 19 |
-| Our administrator can't give more than 160 attribute points. | 17 |
+| The original uses the first expedition fighter's action definitions to name player actions. | 19 |
+| We reject host edits that raise spent and unspent attribute points above 160 in total. | 17 |
 | A guild earns two badges at once, and the chat has one line for them. | 16 |
 | 18 other reasons, each at one to seven steps | 45 |
 
@@ -189,8 +201,8 @@ dice. We chose walks without a difference, so they do not show how often one dif
 recordings of 150 steps. Three had no difference, and the original repeats one of these: the tenth suite,
 `walk-guild-26`. The other 35 differed at one to 15 steps for reasons of the same kinds, three also for Death Mark.
 
-The suites `found-*` keep the shortest steps for repairs of which most have no other check here. On the build of
-`a8626e42`, which lacks these repairs, each of the four differs at the steps of its repairs.
+The four `found-*` suites keep short examples of faults from the walks. We saw each suite differ at the affected
+steps on `a8626e42`, which lacks those repairs.
 
 The recordings of the other walks are unpublished, and so are the logs of all walks, also those of the evening that found
 the faults above.
@@ -204,9 +216,8 @@ broken connections and double clicks were part of it. After each part we compare
 comparisons we found nothing lost, no request that counted twice and nothing that the wrong player got.
 
 The server did worse than the original in fights at a site that an administrator had made and with a weapon above the hero's
-skill. Both are repaired. In single trials a second click soon after the first counted on more buttons than on the original,
-because the answers come sooner. While the twelve played, 19 of 282 second clicks counted on the Rattle server and 17 of 98
-on the original.
+skill. Both are repaired. In single trials more buttons accepted a second click on Rattle than on the original.
+While the twelve played, 19 of 282 second clicks counted on the Rattle server and 17 of 98 on the original.
 
 A first evening on the original had ended after five minutes: the database paused for ten seconds, and the original's process
 stopped. In the 16 minutes two of ten roulette rounds were never paid, because nobody looked at the wheel in the ten seconds
@@ -214,7 +225,16 @@ after their end. Two officers who bought the same upgrade at once both paid for 
 Arena was saved and answered with an error.
 
 The program was built on 27 December before 23:11 UTC, so it lacks the repairs `4122b713`, `a0e07c0e` and all later ones.
-Its commit was not recorded. The logs of these evenings are unpublished.
+Its commit was not recorded.
+
+On 28 December the same twelve players spent 62 minutes on the final program, `online` of `d5ff6c61`. They sent 55,510
+requests, and 5,699 of them changed something. We restarted the server twice, paused the database for ten seconds and broke
+connections. Again we found nothing lost, no request that counted twice and nothing that the wrong player got. During the
+pause two reading requests got `503 BUSY`. Another 33 requests got 500 when two heroes spent a point: our script had given
+them all 160 attribute points at once, two more came with later rewards, and the server does not calculate with more than
+160. Nobody can earn more in normal play.
+
+The logs of these evenings are unpublished.
 
 ## What changes
 
@@ -226,9 +246,10 @@ after a change of the address or the password. Both stay because the comparison 
 A new `JWT_SECRET` ends all sessions of everybody at once. See the
 [account contract](../../realm/online/parts/entry/CONTRACT.md) before exposing this service.
 
-We prevent duplicate room payments and treasury overspending. Saving a guild specialization or
-winning against a person in the Arena now returns success even when the original failed while encoding the saved result.
-Requests for the same player wait for each other. Private PostgreSQL rows replace Redis sessions and locks.
+We prevent duplicate room payments and treasury overspending. Saving a guild specialization now returns success.
+The original could not encode the guild's `xp` in JSON. An attacker who beats another player in the Arena now gets
+the saved result. The original tried to update a missing `pvpWins` field after saving the match.
+Jobs that claim the same player key wait for each other. Private PostgreSQL rows replace Redis sessions and locks.
 
 ### Named replay differences
 
@@ -247,9 +268,9 @@ The replay record names each place that came out in the other order with `other_
 winner needs investigation.
 Within a step and table, the [checker](../../realm/online/compare/named.py) matches row changes
 one to one because database snapshot order can vary. Row contents, replies and live event order still matter.
-One order in replies does not: the original reads the new and changed items of an action (`inventoryAdded` and
-`inventoryUpdated`) without asking for an order. The [comparison](../reference/compare.mjs) therefore sorts both lists on
-both sides, in every suite. Another item, quantity or number of items is still a difference.
+The [comparison](../reference/compare.mjs) sorts `inventoryAdded` and `inventoryUpdated` in both replies in every suite.
+On an equipment swap both servers list the newly equipped item first and the displaced item second.
+Replay would miss a reversal. Another item, quantity or number of items is still a difference.
 
 The table gives the reasons. In `seasons` the two characters tie in every recorded category.
 [Standings](../../realm/online/parts/office/src/rewards.rt) break ties by descending player ID.
@@ -261,6 +282,10 @@ The comparison maps generated IDs to recorded IDs, so the deltas alone cannot ve
 
 ### Limits outside those observations
 
+Automated readers also compared 2,402 unit tests of the original with this server, only by reading.
+They found [54 more differences](../original_tests/README.md). None looked serious to us, and 30 of them are better in the original.
+A player can meet 15 of the 54 in normal play. For example, a manual room fight ends here after round 1,000.
+
 In a separate [browser test](results/website-sample.json), the unchanged website passed the same
 @@BROWSER_STEPS@@ steps and @@BALANCES@@ checks of prices, rewards and balances on both servers.
 That run used an earlier build without proofs. The release script does not run the browser.
@@ -268,8 +293,7 @@ That run used an earlier build without proofs. The release script does not run t
 - @@UNSERVED@@ of the @@ALL_ROUTES@@ addresses of the original are not served and answer @@PURCHASE@@:
   @@DISCORD@@ for Discord, the callback of the payment service and `GET /admin/premium/purchases/:playerId`,
   where the original answers @@LIST@@ with a list of purchases. The [inventory](../reference/recordings/routes.json)
-  names each one under `excluded`. The website does not request them, but the original's Discord bot and
-  the payment service do.
+  lists them under `excluded`. The website calls none of these routes. The purchase lookup is for administrators.
 - Unknown addresses under `/admin` return @@UNKNOWN_ROUTE@@ for everyone. The original checks access
   first and returned @@DENIED@@ for a signed-in player without the role.
 - After `session:revoked`, the WebSocket closes with code @@CLOSE@@. The original sent no code.
@@ -287,15 +311,19 @@ skip a discovery when the clock is busy. [Season closure](../../realm/online/par
 can take several requests. Each character transfer commits separately. A failed transfer can be
 retried. Public rankings reflect the remaining characters while archives keep the end-time ranks.
 
-There is no compression. Invalid UTF-8 and unpaired escapes can be rejected. Searches treat
-wildcards literally. Withdrawal results are restricted to the owner. Host edits beyond the game
+There is no compression. Invalid UTF-8 and unpaired escapes can be rejected.
+Guild search treats `%` and `_` literally. Combat history treats them as wildcards.
+Withdrawal results are restricted to the owner. Host edits beyond the game
 rules are refused. A boss round admits at most @@CAPACITY@@ fighters. Custom enemies need catalogue support,
 training requires positive health and a defence scroll can affect magic defence too.
 Pre-epoch season dates are unsupported. Some process gauges read zero. A crash can lose queued
 mail or latency samples. None of these limits permits an extra replay difference.
 
-There is no Discord bot, payment processor or push delivery. The website asks for eight addresses of
-these services. They exist and answer with local state or a configuration error.
+There is no Discord bot, payment processor or push delivery. The website calls nine routes across these services.
+Four cover premium features including status, three handle push subscriptions and two handle Discord links.
+Status, purchase history and push subscriptions use local data.
+For an existing player, valid checkout and confirmation requests return `503 STRIPE_NOT_CONFIGURED`.
+The server rejects even well-formed Discord link codes with `400 DISCORD_LINK_CODE_INVALID`.
 Without a mail key, password recovery and verification resend report
 that email is unavailable. The [sender trial](../../realm/online/mail/CONTRACT.md) uses a local
 stand-in. No real mail service was called.
@@ -327,14 +355,14 @@ bash scripts/verify-server.sh sources replay
 ```
 
 The steps are `sources prove compare trials replay faults records`. `SERVER_JOBS` sets how many build steps
-run at a time, three by default. With `SERVER_WORK` naming an existing folder outside `/mnt` the build results stay
-in its subfolder `pocketrealm-verify`, and another run repeats only what a change touches. One run at a time can use it.
+run at a time, three by default. Set `SERVER_WORK` to an existing folder outside `/mnt` to keep the Bazel cache
+in its subfolder `pocketrealm-verify`. Each requested step runs again. Only one run at a time can use the folder.
 The script marks this subfolder with the file `made-by-verify-server` and refuses a link or files without that mark.
 Build dependencies are fetched before isolation. Programs run with private loopback and no host home.
 Each replay gets a fresh server, including draining and degraded.
 `sources` also runs the tests of the comparison and of this check and looks at the generated files.
-Every run of a step has a numbered log in `ordered/server`, in a folder named after the inputs. A run counts from the
-moment when its preparation has ended, so a failed download before the build leaves no log.
-The last step requires that the newest run of every step has passed, checks that all used the same
-inputs and writes the [records](results/baseline.json) and this report.
+Each run of the first six steps has a numbered log under `ordered/server`, grouped by input digest.
+Logging starts after preparation, so a failed download before the build leaves no log.
+`records` checks that the latest runs of all six steps passed with the same inputs.
+It writes the [records](results/baseline.json) and this report without a numbered log of its own.
 Use `python3 -B online/server/check.py` to check a published release. For a draft, add `--draft`.

@@ -138,6 +138,7 @@ class Script(unittest.TestCase):
     LAB = '''check_programs() { :; }
              image=known
              postgres_image() { echo "${tag:-known}"; }
+             docker() { echo "docker $*" >> "$box/calls"; }
              record() { printf 'admin\\ndraining\\n'; }
              python3() {
                  cat > /dev/null
@@ -148,13 +149,19 @@ class Script(unittest.TestCase):
              }
           '''
 
+    def lab_calls(self):
+        # Docker wakes up before the lab looks for its images.
+        wake, *calls = (self.box / "calls").read_text().splitlines()
+        self.assertEqual(wake, "docker run --rm --pull=never --network none known true")
+        return calls
+
     def test_every_suite_is_replayed(self):
         # 1 says that there are differences. The record decides whether they are named.
         self.run_script(self.LAB + "answer=1 step_replay")
         self.assertEqual((self.box / "log").read_text().splitlines(),
                          ["admin 3 steps, 1 differences in 1 cases", '{"row": 1}',
                           "draining 3 steps, 1 differences in 1 cases", '{"row": 1}'])
-        calls = (self.box / "calls").read_text().splitlines()
+        calls = self.lab_calls()
         self.assertEqual([call.split(" replay ")[1] for call in calls], ["admin", "draining"])
         self.assertEqual(["REFERENCE_DRAINING=1" in call for call in calls], [False, True])
         for call in calls:
@@ -162,11 +169,11 @@ class Script(unittest.TestCase):
 
     def test_a_broken_replay_ends_the_run(self):
         self.run_script(self.LAB + "answer=2 step_replay", code=2)
-        self.assertEqual(len((self.box / "calls").read_text().splitlines()), 1)
+        self.assertEqual(len(self.lab_calls()), 1)
 
     def test_a_replay_with_another_image_ends_the_run(self):
         self.assertIn("no longer has the image known", self.run_script(self.LAB + "answer=0 tag=other step_replay", code=1).stderr)
-        self.assertEqual(len((self.box / "calls").read_text().splitlines()), 1)
+        self.assertEqual(len(self.lab_calls()), 1)
 
     # The call that contains $broken fails. Tests write to stderr.
     SOURCES = '''python3() {
