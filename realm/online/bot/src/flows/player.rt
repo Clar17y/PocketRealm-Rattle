@@ -45,7 +45,11 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
         }
     };
     let response = match bot.game.get(&path(bot, user, &resource)) {
-        Ok(value) => card("interactions/playerCommands", builder, &[get(&value, name).clone(), emojis(bot)])?,
+        Ok(value) => {
+            // There is no card to edit into the deferred reply on a malformed success.
+            let Some(data @ (Json::Object(_) | Json::List(_))) = value.get(name) else { return Ok(()); };
+            card("interactions/playerCommands", builder, &[data.clone(), emojis(bot)])?
+        }
         Err(e) => failure(bot, &e.code, other),
     };
     edit(bot, i, response)

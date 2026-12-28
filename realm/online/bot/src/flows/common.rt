@@ -113,7 +113,14 @@ pub(super) fn staff_roles(bot: &Bot) -> &[Json] {
 }
 
 pub(super) fn is_staff(bot: &Bot, i: &Interaction) -> bool {
-    staff_roles(bot).iter().any(|role| i.roles.iter().any(|r| r == text(role)))
+    // In the configured guild, removed roles must disappear from the member's cached roles.
+    // For an uncached guild the interaction supplies a raw member instead.
+    if i.guild.is_empty() { return false; }
+    if i.guild == field(&bot.settings, "guildId") {
+        return staff_roles(bot).iter().any(|role| i.roles.iter().any(|r| r == text(role)));
+    }
+    let raw = list(get(get(&i.raw, "member"), "roles"));
+    staff_roles(bot).iter().any(|role| raw.contains(role))
 }
 
 #[test]
