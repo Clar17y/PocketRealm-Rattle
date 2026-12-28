@@ -232,6 +232,14 @@ def outside_edits(helper):
             ('target_player_id", &[&id, &user, &now]', 'target_player_id", &[&id, &user, &now, &(' + switch("repeat_duel") + ')]'),
         ],
         "push/src/lib.rt": [
+            ("player: &device.player", f'player: if {switch("push_player")} {{ &device.id }} else {{ &device.player }}'),
+            ("wire::PER_SERVICE,", f'if {switch("push_service")} {{ wire::THREADS }} else {{ wire::PER_SERVICE }},'),
+            ("if timeouts().resting", f'if !({switch("push_rest")}) && timeouts().resting'),
+            ("DESC LIMIT 10", "DESC LIMIT (CASE WHEN $4::boolean THEN 11 ELSE 10 END)"),
+            ("&kind.preference(), &true]", f'&kind.preference(), &true, &({switch("push_limit")})]'),
+            ("&note.kind.preference(), &false]", f'&note.kind.preference(), &false, &({switch("push_limit")})]'),
+            ("Err(_) => self.report(note.kind, 0),", f'Err(_) => {{ if {switch("push_page")} {{ return None; }} '
+             'self.report(note.kind, 0); }'),
             (later, f'if {switch("push_early")} {{ service.queue.put(job); }} else {{ {later} }}'),
             ("if expired(status)", f'if expired(status) && !(status == 410 && {switch("gone_push")})'),
         ],

@@ -187,7 +187,7 @@ def bound():
             eventually(lambda: box.received)
             assert scout(s, i=16, target=player(15)) == 200
             eventually(lambda: len(box.received) >= 2, seconds=4)
-            assert [r[1] for r in box.received[1:]] == ['/good'], 'other player delayed'
+            assert [r[1] for r in box.received[1:]] == ['/good'], 'parallel sends for one player'
             assert s.ask('GET', STATUS, TARGET)[0] == 200
             eventually(lambda: len(box.received) >= 3, seconds=13)
             assert len(box.received) == 3 and 'Push pvpScout 0' in logs(log)
@@ -197,18 +197,57 @@ def bound():
     assert len({request[1] for request in box.received}) == 11
 
 
+def services():
+    setup()
+    with outside.certified() as path, outside.service(path, *(['hold'] * 6)) as (slow, tls):
+        with outside.service(path) as (good, _), server(standstill(PROGRAM), **SETTINGS, **tls) as s:
+            for i in (15, 16):
+                s.tokens[player(i)] = token(player(i), accountId=f'account-{i}', username='BrowserTrial')
+            sql(f"""UPDATE players SET notify_pvp_scout=true WHERE id BETWEEN '{TARGET}' AND '{player(22)}';
+                DELETE FROM push_subscriptions WHERE player_id BETWEEN '{TARGET}' AND '{player(22)}';
+                INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth)
+                    SELECT id,id,(CASE WHEN id='{player(22)}' THEN '{slow.url.replace("localhost", "LOCALHOST")}'
+                        ELSE '{slow.url}' END)||'/device/'||id,'{BROWSER}','{AUTH}'
+                    FROM players WHERE id BETWEEN '{TARGET}' AND '{player(22)}'""")
+            subscribe(s, good.url + '/good', player(15))
+            try:
+                for i in range(17, 21):
+                    assert scout(s, target=player(i)) == 200
+                eventually(lambda: len(slow.received) == 4)
+                start = time.monotonic()
+                assert scout(s, i=16, target=player(15)) == 200
+                eventually(lambda: good.received, seconds=3, message='healthy service delayed')
+                assert time.monotonic() - start < 3, 'healthy service delayed'
+                assert scout(s, target=player(21)) == 200
+                eventually(lambda: len(slow.received) == 5)
+                assert scout(s, target=player(22)) == 200
+                assert scout(s, i=16, target=player(15)) == 200
+                eventually(lambda: len(good.received) == 2, seconds=3)
+                time.sleep(.2)
+                assert len(slow.received) == 5, 'sixth send started'
+            finally:
+                slow.release.set()
+            eventually(lambda: len(slow.received) == 6)
+
+
 def rest():
     with fixture('hold', 'hold', 'hold', 201) as (s, box, log):
         subscribe(s, box.url + '/device/quiet')
-        for count in range(1, 4):
+        for count in (1, 2):
             assert scout(s) == 200
             eventually(lambda: logs(log).count('Push pvpScout 0') == count, seconds=15)
+        # The third send succeeds after six seconds. It still starts the rest.
+        assert scout(s) == 200
+        eventually(lambda: len(box.received) == 3)
+        time.sleep(6)
+        box.release.set()
         # An older device on the same player is a completion marker for the skipped one.
         sql(f"""INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth,created_at)
             VALUES ('marker','{TARGET}','{box.url}/marker','{BROWSER}','{AUTH}',timestamp '2000-01-01')""")
         assert scout(s) == 200
         eventually(lambda: len(box.received) >= 4)
-        assert [r[1] for r in box.received] == ['/device/quiet'] * 3 + ['/marker']
+        assert [r[1] for r in box.received] == ['/device/quiet'] * 3 + ['/marker'], 'device did not rest'
+        assert logs(log).count('Push pvpScout 0') == 2
 
 
 def limits():
@@ -223,8 +262,13 @@ def limits():
         assert scout(s) == 200
         eventually(lambda: len(box.received) >= 10)
         expected = {f'/device/{i}' for i in range(4, 13)} | {edge[len(box.url):]}
-        assert {r[1] for r in box.received} == expected, 'wrong devices'
         assert sql(f"SELECT count(*) FROM push_subscriptions WHERE player_id='{TARGET}'") == [['14']]
+        # A later send for this player must follow even an unwanted eleventh post.
+        sql(f"DELETE FROM push_subscriptions WHERE player_id='{TARGET}'")
+        subscribe(s, box.url + '/marker')
+        assert scout(s) == 200
+        eventually(lambda: any(r[1] == '/marker' for r in box.received))
+        assert len(box.received) == 11 and {r[1] for r in box.received[:-1]} == expected, 'wrong devices'
 
 
 def page_retry():
@@ -381,5 +425,6 @@ def explore():
 
 
 if __name__ == '__main__':
-    cases = (settings, local, legacy_tls, outcomes, commits, limits, bound, rest, page_retry, wins, pages, broadcast, periodic, disabled, refresh, explore)
+    cases = (settings, local, legacy_tls, outcomes, commits, limits, bound, services, rest, page_retry,
+             wins, pages, broadcast, periodic, disabled, refresh, explore)
     run_tests({test.__name__: lambda _, test=test: test() for test in cases})
