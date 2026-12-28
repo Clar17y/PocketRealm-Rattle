@@ -1,4 +1,8 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { isDeepStrictEqual } from 'node:util'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { difference, test } from './compare.mjs'
 import { wire } from './wire.mjs'
@@ -11,9 +15,7 @@ if (action==='test') {
 if (!['record','replay'].includes(action)) throw Error('Expected record, replay or test')
 const dir = 'bot/recordings'
 mkdirSync(dir,{recursive:true})
-if (!names.length) names.push(...readdirSync('bot/cases')
-  .filter(f=>f.endsWith('.mjs') && !(process.env.BOT_PROGRAM && f.startsWith('pure-')))
-  .map(f=>f.slice(0,-4)))
+if (!names.length) names.push(...readdirSync('bot/cases').filter(f=>f.endsWith('.mjs')).map(f=>f.slice(0,-4)))
 
 async function pure(suite) {
   const steps = []
@@ -35,10 +37,38 @@ async function pure(suite) {
   return steps
 }
 
+// Another program gets the recorded calls as lines {path, name, args} and answers each with {value} or {error: true}.
+// Whether a call fails has to agree, the words of the error don't.
+async function answers(name,steps) {
+  const child = spawn(process.env.BOT_PROGRAM,['pure'],{env:{},stdio:['pipe','pipe','inherit']})
+  child.stdin.on('error',()=>{})
+  const ended = once(child,'exit')
+  const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]()
+  let wrong = 0
+  for (const {path,name:call,args,...expected} of steps) {
+    child.stdin.write(JSON.stringify({path,name:call,args})+'\n')
+    const {value,done} = await lines.next()
+    if (done) throw Error(name+': the program ended at '+path+'.'+call)
+    const answer = JSON.parse(value)
+    if (expected.error ? answer.error : !answer.error && isDeepStrictEqual(answer.value,expected.value)) continue
+    process.exitCode = 1
+    if (++wrong <= 20) console.log(JSON.stringify({suite:name,call:path+'.'+call,args,
+      expected:expected.error?{error:true}:expected.value,actual:answer}))
+  }
+  child.stdin.end()
+  const [code] = await ended
+  if (code !== 0) throw Error(name+': the program ended with '+code)
+  console.log(name,steps.length,'calls',wrong,'different')
+}
+
 for (const name of names) {
   if (!/^[a-z-]+$/.test(name)) throw Error('Invalid suite name')
-  if (process.env.BOT_PROGRAM && name.startsWith('pure-')) throw Error('Pure calls require the original modules')
   const file = dir+'/'+name+'.json.gz'
+  if (process.env.BOT_PROGRAM && name.startsWith('pure-')) {
+    if (action === 'record') throw Error('Only the original can be recorded')
+    await answers(name,JSON.parse(gunzipSync(readFileSync(file))))
+    continue
+  }
   const suite = (await import('./cases/'+name+'.mjs')).default
   const steps = name.startsWith('pure-') ? await pure(suite) : await wire(suite,action)
   const json = JSON.stringify(steps)
