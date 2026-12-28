@@ -134,14 +134,16 @@ def names(groups):
         for key in ("suite", "step", "reason", "reference", *race - {"other"}):
             if not isinstance(group[key], str) or not group[key].strip():
                 raise ValueError(f"empty {key}")
-        if not isinstance(group["fields"], list) or not group["fields"] or not isinstance(group.get("other", []), list):
+        # One order of a race can match the recording, but not both.
+        fields, other = group["fields"], group.get("other", [])
+        if not isinstance(fields, list) or not isinstance(other, list) or not (fields or other):
             raise ValueError("empty field list")
         # The other order takes the place of `fields`, so each list is checked for itself.
-        for field in group["fields"]:
+        for field in fields:
             add(result, group, field)
-        other = set()
-        for field in group.get("other", []):
-            add(other, group, field)
+        turned = set()
+        for field in other:
+            add(turned, group, field)
     return result
 
 
@@ -327,8 +329,8 @@ def other_order(groups, race):
     """The names when this race comes out the other way round."""
     if race == SEASON_TIE:
         return season_tie(groups)
-    turned = [dict(group, fields=group["other"]) if group.get("race") == race else group for group in groups]
-    return [group for group in turned if group["fields"]]
+    return [dict(group, fields=group["other"], other=group["fields"]) if group.get("race") == race else group
+            for group in groups]
 
 
 def compare(lines, groups):

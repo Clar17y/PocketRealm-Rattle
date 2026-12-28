@@ -18,8 +18,9 @@ Override it with `--names FILE`. Two characters tie in `seasons`, and random IDs
 The command accepts both orders and says when the other one came out. Each group names a
 suite and a step, gives a reason and identifies its decision or contract. A group with
 `race` belongs to two things that happen at the same moment: its `other` holds the names for
-the other order, which is just as right, and the command says which of them came out. Each entry
-in `fields` is one name. Its path is a JSON pointer relative to the step.
+the other order, which is just as right, and the command says which of them came out. The order
+that matches the recording has an empty list. Each entry in `fields` is one name. Its path is a JSON
+pointer relative to the step.
 Within one table and step, whole rows can trade positions because the database
 snapshot has no fixed row order. Each named position must match exactly once.
 Late rows stay separate. Response, message and nested array positions stay literal.

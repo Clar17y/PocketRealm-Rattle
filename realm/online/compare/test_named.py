@@ -19,11 +19,12 @@ class StrictNames(unittest.TestCase):
         self.group = {"suite": "guild", "step": "race", "reason": "One debit only",
                       "reference": "hall/CONTRACT.md", "fields": [self.row, self.answer]}
 
+    def lines(self, *fields):
+        return [f"guild 4 steps, {len(fields)} differences in {int(bool(fields))} cases",
+                *(json.dumps({**field, "suite": "guild", "case": "race", "path": "/race" + field["path"]}) for field in fields)]
+
     def run_check(self, *fields, groups=None):
-        lines = [f"guild 4 steps, {len(fields)} differences in {int(bool(fields))} cases"]
-        for field in fields:
-            lines.append(json.dumps({**field, "suite": "guild", "case": "race", "path": "/race" + field["path"]}))
-        return named.check(lines, [self.group] if groups is None else groups)
+        return named.check(self.lines(*fields), [self.group] if groups is None else groups)
 
     def test_exact_and_other_suite(self):
         self.assertEqual(self.run_check(self.row, self.answer, groups=[self.group, dict(self.group, suite="other")]), [])
@@ -139,6 +140,19 @@ class StrictNames(unittest.TestCase):
         value["after"]["id"] = second
         self.assertTrue(self.run_check(response, extra, groups=[group]))
         self.assertEqual(self.run_check(dict(response, actual=second), extra, groups=[group]), [])
+
+    def test_one_order_of_a_race_can_match_the_recording(self):
+        race = dict(self.group, race="grant and upgrade", fields=[], other=self.group["fields"])
+        for fields, errors, turned in (((), 0, {}), ((self.row, self.answer), 0, {"guild": ["grant and upgrade"]}),
+                                       # Half of the other order belongs to neither, and so does a wrong field.
+                                       ((self.row,), 1, {}), ((self.row, dict(self.answer, actual=409)), 2, {})):
+            with self.subTest(fields=len(fields), errors=errors):
+                found = named.compare(self.lines(*fields), [race])
+                self.assertEqual((len(found[0]), found[1]), (errors, turned))
+        # Turned twice it is as before, whichever list is empty.
+        self.assertEqual(named.other_order(named.other_order([race], race["race"]), race["race"]), [race])
+        with self.assertRaisesRegex(ValueError, "empty"):
+            named.names([dict(race, other=[])])
 
     def test_escaped_step(self):
         row = dict(self.answer, suite="guild", case="path/a~b", path="/path~1a~0b/responses/1/status")

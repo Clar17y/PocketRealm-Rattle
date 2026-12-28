@@ -112,7 +112,7 @@ def totals_for(base, observed=None):
             require(named.races(groups).get(race, ("",))[0] == suite, "unknown race")
             groups = named.other_order(groups, race)
     fields = Counter(g["suite"] for g in groups for _ in g["fields"])
-    changed = Counter(g["suite"] for g in groups)
+    changed = Counter(g["suite"] for g in groups if g["fields"])
     return {s: dict(steps=v["steps"], fields=fields[s], changed=changed[s],
                     **({"other_order": turned[s]} if s in turned else {})) for s, v in base["suites"].items()}
 

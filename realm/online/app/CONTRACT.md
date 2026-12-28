@@ -11,9 +11,11 @@ or the season.
 For the nine routes marked in the route table the part sees a refusal of the fields as `Input::Refused`
 and answers after it has looked at the state. If no part takes such a request, the refusal is the answer.
 Only an ended season is refused with 403. Every other state than active is 503, like a missing season.
-A query that nobody can decode keeps its raw text. A path segment like that is a 500, but only for somebody who passes
-the sign-in and the role. The PvP limiter and the season of the quests count before it too, because the original asks
-for them at the whole router. Every other limiter and season check comes behind it.
+A query that nobody can decode keeps its raw text, and a field without a name or named `__proto__` doesn't count. The
+original also turns more than twenty values of one name into an object and splits a field at `]=` before `=`. Here they
+stay a list, and the first `=` splits. A path segment that nobody can decode is a 500, but only for somebody who passes the
+sign-in. The role at the administrator's desk, the PvP limiter and the season of the quests and of `/combat` count before it
+too, because the original asks for them at the whole router. Every other limiter, season and role comes behind it.
 Exactly one registration owns each route. The app handles health and dispatches the other
 twenty-four entry routes to the accounts crate. Each remaining route goes to one part. A registered
 part that returns no action still gives a 404 or the deferred refusal.
@@ -21,9 +23,9 @@ part that returns no action still gives a 404 or the deferred refusal.
 The website locks a button only while its request runs, and these answers come sooner. When double clicks were tried, half of
 them came within 13 ms, in the original within 46 ms. So the second click more often counts as an order of its own.
 Where rows carry the same time, or a list has no order at all, PostgreSQL decides, and the two servers ask in different ways.
-The start page's bag, buffs, sites, members of a guild, skills and worn pieces can come in another order, and so can the stash,
-guilds of the same level and the wear of two pieces in a fight. A draw from such a list can meet another entry, such as the
-family of an event or a member of a party. A real clock seldom gives two rows the same time.
+The start page's bag, buffs, sites, members of a guild, skills and worn pieces can come in another order, and so can the
+skills in a reply, the stash, guilds of the same level and the wear of two pieces in a fight. A draw from such a list can
+meet another entry, such as the family of an event or a member of a party. A real clock seldom gives two rows the same time.
 
 A visit writes the time of the last activity at most once a minute per player, for each route with a
 sign-in and for the rankings if somebody has signed in. It comes behind the request itself, and because

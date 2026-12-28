@@ -436,7 +436,7 @@ def baseline():
             "observations": digest(RESULTS / "observations.json"), "storm_history": list(map(list, prior)),
             "client": sources(), "suites": suites,
             "routes": len(routes["included"]), "unserved": Counter(routes["excluded"].values()),
-            "differences": digest(named.DEFAULT), "fields": len(named.names(groups)), "changed": len(groups),
+            "differences": digest(named.DEFAULT), "fields": len(named.names(groups)), "changed": sum(bool(g["fields"]) for g in groups),
             "plan": controls.plan(), "template": digest(HERE / "REPORT.in.md")}
 
 

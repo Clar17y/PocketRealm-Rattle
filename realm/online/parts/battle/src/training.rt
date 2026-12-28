@@ -15,6 +15,16 @@ fn remaining(tx: &mut Tx<'_>, key: &str) -> Work<u64> {
     Ok(rules::seconds(until.saturating_sub(tx.now).saturating_add(500)))
 }
 
+/// The stamina and mana at the end. The hero also pays for an action that the last blow of the enemy interrupts, and no
+/// event tells of that.
+pub(super) fn rest(battle: &tactics::Battle) -> Work<(f64, f64)> {
+    let last = battle.events.last().ok_or(Fault::BadRow)?;
+    let (stamina, mana) = (f64::from_bits(last.stamina), f64::from_bits(last.mana));
+    let Some(step) = battle.steps.last().filter(|step| !step.executed) else { return Ok((stamina, mana)); };
+    let action = rotations::action(step.action).ok_or(Fault::BadRow)?;
+    Ok(((stamina - f64::from(action.stamina)).max(0.0), (mana - f64::from(action.mana)).max(0.0)))
+}
+
 impl Battle {
     pub(super) fn cooldown(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let seconds = remaining(tx, &format!("training:cooldown:{}", self.player))?;
@@ -60,10 +70,8 @@ impl Battle {
         tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ($1::text,$2::bigint)
             ON CONFLICT (subject) DO UPDATE SET until_ms=EXCLUDED.until_ms", &[&key, &until])?;
         let battle = result.battle;
+        let (stamina, mana) = rest(&battle)?;
         let fight = battle.fight;
-        let final_event = battle.events.last();
-        let stamina = final_event.map_or(f64::from(fight.stamina), |e| f64::from_bits(e.stamina));
-        let mana = final_event.map_or(f64::from(fight.mana), |e| f64::from_bits(e.mana));
         let combat = object! {
             "outcome": outcome(fight.outcome), "combatantAMaxHp": hp.max, "combatantBMaxHp": fight.maximum,
             "combatantAHpRemaining": fight.hp, "combatantBHpRemaining": fight.enemy,
