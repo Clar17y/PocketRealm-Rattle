@@ -77,8 +77,6 @@ fn inspect(base: &mut Base) -> Work<bool> {
         Ok((!(0..tokens::COUNT).filter_map(tokens::product).any(|p| p.key==key)).then_some("shop_items.key"))
     })?;
     clean &= scan(base, "SELECT id,name,required_level,slot,stackable FROM item_templates", item)?;
-    clean &= scan(base, "SELECT i.id,t.name,t.required_level,t.slot,i.rarity,i.bonus_stats::text
-        FROM items i JOIN item_templates t ON t.id=i.template_id WHERE NOT t.stackable AND i.bonus_stats IS NOT NULL", bonus)?;
     clean &= scan(base, "SELECT r.id,r.skill_type,t.name FROM crafting_recipes r JOIN item_templates t ON t.id=r.result_template_id",
         recipe)?;
     clean &= scan(base, &rows::combat_template_slots::TABLE.select(), |row| {
@@ -109,26 +107,17 @@ fn resource(row: &Row) -> Work<Option<&'static str>> {
     Ok((!known).then_some("resource_nodes.resource_type/zone"))
 }
 
-fn piece(row: &Row) -> Work<Option<u32>> {
-    let name = text(row, 1)?;
-    let required = rowbase::int(row, 2)?.and_then(|level| u32::try_from(level).ok());
-    let slot = rowbase::text(row, 3)?;
-    Ok((1..=wardrobe::COUNT).filter_map(wardrobe::piece)
-        .find(|p| p.name == name && Some(p.required) == required && slot.as_deref() == Some(p.slot)).map(|p| p.id))
-}
-
 fn item(row: &Row) -> Work<Option<&'static str>> {
     let name = text(row, 1)?;
     let known = if rowbase::flag(row, 4)? == Some(true) {
         (0..artisan::PARTS).filter_map(|i| artisan::part(artisan::part_key(i))).any(|part| part.name == name)
-    } else { piece(row)?.is_some() };
+    } else {
+        let required = rowbase::int(row, 2)?.and_then(|level| u32::try_from(level).ok());
+        let slot = rowbase::text(row, 3)?;
+        (1..=wardrobe::COUNT).filter_map(wardrobe::piece)
+            .any(|p| p.name == name && Some(p.required) == required && slot.as_deref() == Some(p.slot))
+    };
     Ok((!known).then_some("item_templates.name/level/slot"))
-}
-
-fn bonus(row: &Row) -> Work<Option<&'static str>> {
-    let Some(kind) = piece(row)? else { return Ok(Some("items.template_id")) };
-    let result = onlinegear::combat_code(kind, text(row, 4)?, rowbase::text(row, 5)?.as_deref());
-    Ok(result.is_err().then_some("items.bonus_stats"))
 }
 
 fn recipe(row: &Row) -> Work<Option<&'static str>> {

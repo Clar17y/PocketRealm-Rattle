@@ -1,6 +1,6 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
-# The fights with monsters of //realm/tactics, built once more with this server's check of the weapon in the hand.
+# The fights with monsters of //realm/tactics, built once more for the sums that this server takes for the worn gear.
 genrule(
     name = "sources",
     srcs = ["//realm/tactics:tactics_files"],
@@ -14,9 +14,11 @@ genrule(
     ],
     cmd = """
         for file in $(OUTS); do
-            sed 's/styles::rewarded(/onlinehand::rewarded(/' "realm/tactics/$${file#$(RULEDIR)/}" > "$$file"
+            sed 's/styles::rewarded(/onlinehand::rewarded(/;s/outfit::awarded(/onlinehand::awarded(/' \\
+                "realm/tactics/$${file#$(RULEDIR)/}" > "$$file"
         done
         grep -q 'onlinehand::rewarded(' $(location src/lib.rt)
+        grep -q 'onlinehand::awarded(' $(location src/lib.rt)
     """,
 )
 

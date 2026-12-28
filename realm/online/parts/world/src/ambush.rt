@@ -178,7 +178,7 @@ impl Party {
         let name = load::display(&title, key.as_deref());
         let stats = frontier::stats(enemy, prefix, elite);
         let might = load::might(&self.prep, &self.buffs, area.road)?;
-        let result = load::play(tx, player, &world.username, self.hp, &self.prep, self.stamina, self.mana,
+        let result = load::play(tx, &world.username, self.hp, &self.prep, self.stamina, self.mana,
             might, enemy, &name, prefix, elite)?;
         let fight = &result.battle.fight;
         self.stamina = result.stamina;

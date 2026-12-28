@@ -9,7 +9,7 @@ import json
 import subprocess
 import uuid
 
-from gear import blade, ring
+from gear import SCORE, armed, ring
 from hall import NOW, meet
 from check import Proxy, Server, player, put_many, receipts, run_tests, server, sql, standstill, token, turns, warm_visit
 
@@ -276,7 +276,7 @@ def friendly_duels(program: str) -> None:
     duel, back, part = ("POST", path + "/spar", a), ("POST", path + "/spar", b), ("DELETE", path, b)
     # A duel compares the players' IDs with the accounts of the friendship, so here both are the same.
     sql(f"UPDATE accounts SET id=p.id FROM players p WHERE p.account_id=accounts.id AND p.id IN ('{a}','{b}');")
-    blade(a)
+    armed(a)
 
     def fight(servers, asks, amount, codes, left):
         put_many(pair, amount, 0, NOW)
@@ -485,7 +485,7 @@ def arena(program: str) -> None:
         f"UPDATE turn_banks SET current_turns=10000,last_regen_at=TIMESTAMP '2100-01-01' WHERE player_id IN ({ids});"
     )
     ring(player(c))
-    blade(player(c))
+    armed(player(c))
     # The first attacker has an ordinary craft, the second has a working boss stone.
     sql(f"""
         INSERT INTO player_skills(id,player_id,skill_type,level,xp) VALUES
@@ -522,8 +522,8 @@ def arena(program: str) -> None:
         assert status == 400 and error["error"]["code"] == "ON_COOLDOWN", error
         assert call(s, "GET", path + "/history/" + first, b)[0] == 403
         combat = results[0][1]["combat"]
-        # The defender strikes with his Melee 10, although his blade asks for 30.
-        assert {e["attackerHitScore"] for e in combat["log"] if e["actor"] == "combatantB" and "attackerHitScore" in e} == {5}
+        # The defender strikes with his Melee 10, although his blade asks for 30, and with everything that he wears.
+        assert {e["attackerHitScore"] for e in combat["log"] if e["actor"] == "combatantB" and "attackerHitScore" in e} == {SCORE}
         stored = sql(f"SELECT combat_log::text FROM pvp_matches WHERE id='{first}';")[0][0]
         history = call(s, "GET", path + "/history/" + first, c)[1]["combatLog"]
         rounded = json.loads(json.dumps(combat), parse_float=lambda n: float(format(float(n), ".15e")))
