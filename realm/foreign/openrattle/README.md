@@ -11,8 +11,8 @@ The server uses four third-party packages for PostgreSQL and other tasks. They c
 
 The 73 files in the `src` folders are unchanged. They come from the folder `stack` at commit
 `f9cd6f89d1423695806cc7320c71807d98fb471c` under the [Apache License 2.0](LICENSE) with this [notice](NOTICE).
-Every build first compares them with the hashes in `SOURCES.json`. The four `BUILD.bazel` files are ours.
-Separate test files, scripts and build files were left out.
+[SOURCES.json](SOURCES.json) has a hash of each file, and [our checks](#when-the-checks-run) compare them.
+The four `BUILD.bazel` files are ours. Separate test files, scripts and build files were left out.
 
 ## What was checked
 

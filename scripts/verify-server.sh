@@ -198,7 +198,8 @@ replay() {
 }
 
 # What needs no build: the tests of the comparison and of this check, and the files that our own programs have written.
-# The last step runs the tests of this check again, because they also read texts, which are no inputs.
+# The last step runs the tests of this check and of the page about the original's tests again, because they also read
+# texts, which are no inputs.
 step_sources() {
     local commit schema
     # The files of the checkout can be missing or changed, and it can stand at another commit.
@@ -207,7 +208,7 @@ step_sources() {
     # The log keeps their output only when one of them fails.
     {
         local folder
-        for folder in "$server" realm/online/{compare,tools}; do python3 -B -m unittest discover -s "$folder"; done
+        for folder in "$server" online/original_tests realm/online/{compare,tools}; do python3 -B -m unittest discover -s "$folder"; done
         python3 -B realm/online/tools/private.py --check
         python3 -B realm/online/tools/rows.py --check --schema /dev/stdin <<< "$schema"
     } 2>&1 | tee "$log"
@@ -260,6 +261,7 @@ step_faults() {
 
 step_records() {
     python3 -B -m unittest discover -s "$server"
+    python3 -B -m unittest discover -s online/original_tests
     record publish "$out"
     python3 -B "$server/check.py"
 }

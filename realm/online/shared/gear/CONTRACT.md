@@ -20,5 +20,4 @@ All operations use the caller's transaction. The caller holds the player for wri
 `src/rules.rt` specifies the warning predicate. The database trial in `parts/goods/trials` checks slot initialization,
 real stat totals, wear, broken equipment and missing durability.
 
-For `../hand`, `../fighters` converts eight totals to `u32` and preserves both critical values.
-It omits luck and inventory slots.
+The contracts of [`fighters`](../fighters/CONTRACT.md) and [`hand`](../hand/CONTRACT.md) say how these totals reach a fight.

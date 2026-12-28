@@ -27,17 +27,17 @@ In December 2026 we asked for each of the other 2,402: would the Rattle server d
 | Everything else | 86 | 37 | 16 | 8 | 25 |
 | **Total** | **2,402** | **2,024** | **154** | **89** | **135** |
 
-A known difference was already in one of our [contracts](../../realm/online/README.md). The last column has tests of parts that this server doesn't need, for example of Redis. [`verdicts.jsonl`](verdicts.jsonl) has one line for each test, with a short note and the matching place in our source at [`0372c6b1`](https://github.com/Clar17y/PocketRealm-Rattle/tree/0372c6b12027bc7683b25459e71c117ca8395c8c).
+A known difference was already in one of the server's own [contracts](../../realm/online/README.md). The contracts of the rules that it shares with the local game don't count here. One of them does name the limit of 1,000 rounds below. The last column has tests of parts that this server doesn't need, for example of Redis. [`verdicts.jsonl`](verdicts.jsonl) has one line for each test, with a short note and the matching place in our source at [`0372c6b1`](https://github.com/Clar17y/PocketRealm-Rattle/tree/0372c6b12027bc7683b25459e71c117ca8395c8c).
 
 ## How far to trust these answers
 
-Nine other automated readers checked all 89 tests with a new difference and 90 random tests with the answer "same", also by reading. All 89 differences are real.
+Nine other automated readers checked all 89 tests with a new difference and 90 random tests with the answer "same", also by reading. Their answers stand under `second` in the list. All 89 differences are real.
 Of the 90, 88 were right in full. The game does the same in the other two as well, but each test also looks at a detail that is different here:
 
 - If two requests unlock an achievement at the same moment, the original can announce it twice, this server once ([achievementService:124](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/achievementService.test.ts#L124)).
 - The original keeps its list of monsters in Redis for a day, and this server asks the database ([staticDataCacheService:136](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/__tests__/staticDataCacheService.test.ts#L136)).
 
-So a few dozen more small differences may be hidden among the tests with the answer "same". The [recorded games](../server/REPORT.md#what-the-checks-establish) are stronger evidence, because there both servers really ran.
+Two of 90 would be about 45 of the 2,024 tests with the answer "same", but such a small sample can't rule out 150. The [recorded games](../server/REPORT.md#what-the-checks-establish) are stronger evidence, because there both servers really ran.
 
 ## The new differences
 
@@ -47,7 +47,7 @@ The 89 tests come down to 54 differences. We found none serious enough to hold b
 
 - **Original.** Without a weapon a hero hits with the best combat skill. The original counts the stamina and the damage of such a hit for this skill. Here the Arena's reply and the saved match count them for melee, also when the skill was ranged or magic.
   [pvpCombatantBuilder:579](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/pvpCombatantBuilder.test.ts#L579)
-- **Original.** If both sides still live after round 1,000 of a manual room fight, the original lets the player go on. Here the fight ends as a defeat and costs its turns if the player has them.
+- **Original.** If both sides still live after round 1,000 of a manual room fight, the original saves the fight and the player goes on. Here it ends as a defeat, although the hero still lives. If the player has the turns, they are charged, the enemies killed in this fight are back, and chance decides as after every defeat whether the hero escapes or is knocked out. That can cost gold and health and can send the hero home.
   [encounterSiteCombatService:1280](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteCombatService.test.ts#L1280)
 - **Original.** Damage that lasts after a hit, for example from Flame Sword, names its skill in the original (`sourceScalingStat`). The log of a room fight here leaves the field out. The XP is the same.
   [encounterSiteCombatService:583](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteCombatService.test.ts#L583), [encounterSiteCombatService:1392](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteCombatService.test.ts#L1392)

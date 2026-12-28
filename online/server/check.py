@@ -159,6 +159,10 @@ def labelled(readme, draft):
     return before + LINK + (DRAFT if draft else "") + after
 
 
+# The program `online` of the second evening in the browser, whose log is unpublished.
+EVENING = "350a688d89b8edf3a906cc5c053a8df5cc5edc39f4dff669680f16957d67c6bf"
+
+
 def measured(program):
     """Whether every published speed test ran this program."""
     runs = [read(path)["servers"] for path in (ROOT / "online/reference/measurements").glob("*/*/run.json")]
@@ -212,6 +216,7 @@ def render(base, records):
                              if proof["earlier_results"] else "an empty folder",
                       ONLINE=f"{proof['bytes']['online']:,}", STANDSTILL=f"{proof['bytes']['standstill']:,}",
                       IMAGE=records["trials"]["image"], MEASURED=measured(proof["programs"]["standstill"]),
+                      EVENING="the same SHA-256 as" if proof["programs"]["online"] == EVENING else "another SHA-256 than",
                       STEP_RUNS=", ".join(f"`{step}` {records[step]['runs']}" +
                                           (f" ({len(lost)} failed)" if (lost := records[step]["failed"]) else "") for step in STEPS),
                       OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],

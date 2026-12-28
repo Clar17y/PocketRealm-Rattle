@@ -39,8 +39,9 @@ even for items outside the catalogue. It preserves critical chance and damage. I
 and replaces negative values with zero. The original uses unrounded totals, as does this server's scouting power rating.
 When `../pools` calculates HP, the gear health total must be an integer from 0 to 65,535 or the request returns 500.
 Reading stored HP alone skips this check. `./online check` tests template and bonus values separately.
-It accepts zero and allows fractions only for `critChance` and `critDamage`. The 65,535 limit on `critDamage`
-applies per value. A challenge returns 500 if quest tracking receives over 2,147,483,647 damage from one fighter.
+It accepts zero and allows fractions only for `critChance` and `critDamage`. It limits each `attack`, `rangedPower`,
+`magicPower` and `accuracy` value to 1,000 and every other value, including `critDamage`, to 65,535. It also adds up
+what a hero wears, broken pieces included, and reports more than 1,000 of these four or 65,535 health. A challenge returns 500 if quest tracking receives over 2,147,483,647 damage from one fighter.
 Spars skip this step, as do challenges where the attacker beats a human.
 A piece that breaks counts until the action ends. A broken main hand supplies only the weapon type.
 A weapon uses the hero's actual skill even below its requirement.

@@ -35,7 +35,8 @@ The original matched its four steps in one replay too.
 
 On 28 December 2026 the 14 suites `found-*` and `walk-*` with 2,966 steps were recorded. The
 original then matched all of them in two replays, and `walk-guild-26` in two more.
-@@AGAIN@@
+Later that day `found-fights`, `found-roads` and `walk-odd-6` were recorded again, 407 steps in all.
+The original matched them too, `walk-odd-6` in three replays and the other two in one.
 
 Other walks do not repeat so well: a second recording with the seed of `walk-guild-26` differed at 16
 steps with 294 fields in one replay and at three steps with 38 fields in the next. The original
@@ -121,7 +122,8 @@ is empty and the first parallel lookup to fail supplies the name.
 ## Reproduce
 
 Run the first command at `e34f6f92` for the 55 Alpine suites and the second at
-`0bc4c712` for the 57 glibc suites. Both commands replay every suite in the
+`0bc4c712` for the 57 glibc suites. `e34f6f92` follows `0f13c3f9` and published
+the recordings of the first run. Its code is the same. Both commands replay every suite in the
 local checkout against its local recording. Race outcomes can change on replay.
 
 ```sh

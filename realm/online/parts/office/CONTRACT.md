@@ -68,8 +68,8 @@ one hour in HTTP caches.
 
 Closure, evaluation and merge share the board key `awards/work` with the weekly ranking pieces, because each can
 build missing standings. These jobs hold the key for the whole request even if a board already exists.
-Visitors share the queue and workers with these jobs. A cache hit before queuing takes no key.
-Other ranking requests use `awards/rankings`. Ordinary play uses other keys.
+Visitors who [ask for rankings](../awards/CONTRACT.md#kept-rankings) share the queue and workers with these jobs.
+Ordinary play uses other keys.
 Closure saves one category at a time, including seasons without reward tiers. Ties follow
 descending byte order of player ID. At six seconds it stops starting categories. A partial response
 gives `categoriesRemaining`. Each category uses one statement. Both casino categories group settled bets

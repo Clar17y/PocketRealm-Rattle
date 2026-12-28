@@ -6,8 +6,8 @@ Unknown paths under /admin return 404 for everyone. The original checks access f
 Of the 36 routers mounted after JSON parsing in the original, 32 check the session before matching the route.
 Administrator routes check the account role on every request. A missing account or a revoked
 role returns 403. A failed role lookup returns 500. A token alone cannot grant this access.
-When an administrator spawns an event or boss, the spawn and audit commit together.
-If the administrator's character is gone, the audit fails and the server returns 500. The original keeps the spawn.
+When an administrator spawns an event or a boss or creates a season, the change and its audit commit together.
+If the administrator's character is gone, the audit fails and the server returns 500. The original keeps the change.
 For season actions, the audit can name the permanent character after a merge.
 A merge writes its audit with the final report. A failed audit leaves earlier rankings and transfers intact.
 If the worker gives up after a partial commit, the server returns 500 `RESULT_UNKNOWN`.
@@ -56,7 +56,7 @@ and send results back to the door. Board admission includes preparation time. Ov
 `CONNECTIONS` defaults to 4,096. At startup the server lowers this limit if there are too few file descriptors.
 It reports any reduction and refuses to start with fewer than eight slots.
 The server reserves one slot for every full group of eight. That leaves up to 3,584 live sessions by default.
-A page can stay open while disconnected.
+This limits connected pages, not open ones, because a page can stay open while disconnected.
 
 PER_ADDRESS (default 256) limits the connections of one address. It stays the same with fewer CONNECTIONS, so
 lower it too if one address may not take them all. See the door and the live part for the other limits of
@@ -147,10 +147,10 @@ The probes trial also disconnects a running server and checks that it recovers.
 
 Hosted startup requires `NODE_ENV=production`, a list of origins and a signing key.
 Set `TRUST_PROXY` to the number of trusted proxies, from 1 to 8.
-The database requires TLS unless `ALLOW_INSECURE_DATABASE=1`. With a mail key, set `APP_URL` for public links.
+The database requires TLS unless `ALLOW_INSECURE_DATABASE=1`. With a mail key, startup also requires a valid `APP_URL`.
 `EMAIL_FROM` defaults to `noreply@pocketrealm.gg` and cannot be blank. The door compares origins literally.
-Use lowercase and omit default ports. The original also checks the length of `JWT_SECRET` at startup.
-It requires at least 32 UTF-16 code units and trusts one proxy.
+Use lowercase and omit default ports. The signing key `JWT_SECRET` needs at least 32 characters without the spaces
+around it. The original asks for at least 32 UTF-16 code units and trusts one proxy.
 See [hosting](../HOSTING.md) for the network boundary and settings. Standstill allows development defaults.
 So does the live loopback fixture on port zero. Both read positive decimal prefixes for token lifetimes.
 Out-of-range values use the defaults. Standstill accepts the passwordless local replay database.

@@ -138,7 +138,7 @@ class Script(unittest.TestCase):
     LAB = '''check_programs() { :; }
              image=known
              postgres_image() { echo "${tag:-known}"; }
-             docker() { echo "docker $*" >> "$box/calls"; }
+             docker() { echo "docker $*" >> "$box/calls"; return "${asleep:-0}"; }
              record() { printf 'admin\\ndraining\\n'; }
              python3() {
                  cat > /dev/null
@@ -167,6 +167,10 @@ class Script(unittest.TestCase):
         for call in calls:
             self.assertIn("--server-env RANKING_SECONDS=0 ", call)
 
+    def test_no_suite_is_replayed_without_docker(self):
+        self.run_script(self.LAB + "answer=0 asleep=125 step_replay", code=125)
+        self.assertEqual(self.lab_calls(), [])
+
     def test_a_broken_replay_ends_the_run(self):
         self.run_script(self.LAB + "answer=2 step_replay", code=2)
         self.assertEqual(len(self.lab_calls()), 1)
@@ -190,13 +194,14 @@ class Script(unittest.TestCase):
         self.run_script(self.SOURCES + "broken= step_sources")
         calls = (self.box / "calls").read_text().splitlines()
         self.assertEqual(calls, ["-B -m unittest discover -s online/server",
+                                 "-B -m unittest discover -s online/original_tests",
                                  "-B -m unittest discover -s realm/online/compare",
                                  "-B -m unittest discover -s realm/online/tools",
                                  "-B realm/online/tools/private.py --check",
                                  "-B realm/online/tools/rows.py --check --schema /dev/stdin",
                                  "-B online/server/record.py sources"])
         self.assertEqual((self.box / "log").read_text(), "record\n")
-        for number, broken in enumerate(("-s online/server", "online/compare", "online/tools", "private.py", "rows.py", "record.py"), 1):
+        for number, broken in enumerate(("-s online/server", "original_tests", "online/compare", "online/tools", "private.py", "rows.py", "record.py"), 1):
             with self.subTest(broken=broken):
                 (self.box / "calls").unlink()
                 self.run_script(self.SOURCES + f"broken='{broken}'\nstep_sources", code=1)

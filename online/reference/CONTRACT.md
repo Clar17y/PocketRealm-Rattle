@@ -13,16 +13,13 @@ The adapter exercises the original routes through HTTP and Socket.IO. It does no
 | Record competing updates even when the original loses a write | Simultaneous mail and gift attempts, guild treasury, Arena, boss, expedition and roulette requests in overlapping batches | Ordered replies per sender, ordered events per recipient, one committed row delta per batch. Scheduling differences must remain visible. |
 | Replay is independent of the implementation | Recreate prerequisites from fixture rows. Rebind new opaque IDs consistently. Preserve stable IDs, arrays, error codes, balances and timestamps. | [Journey fault injection](README.md#test-the-lab) and checks for missing and extra data |
 | Compare equivalent load | 1, 10, 100 and 1,000 authenticated actors on the same workload. Both servers take turns, each trial in a fresh process on a fresh copy of the same database. Keep setup, warm-up, row scans and compilation outside timed intervals. | Samples, errors, throughput, latency percentiles, CPU time and memory with the server, its SHA-256 or commit, storage and settings in [every result](measurements/README.md#how-much-work-a-server-gets-done) |
-| Load with pauses | Use the same schedule. | [Results](measurements/README.md#how-many-people-a-server-can-bear) |
+| Load with pauses | Both servers get the same players, planned schedule and duration. | [Results](measurements/README.md#how-many-people-a-server-can-bear) |
 
 The stream test draws from JavaScript's `Math.random` after each of five waits per request.
 It compares the two sequences with fixed values. PostgreSQL defaults, Prisma timestamps and JavaScript time must agree.
 
-In `bench --people`, each player has a live connection and pauses between clicks.
-The client polls four routes every minute and three every five minutes for each player.
-The schedule ignores the player's screen and health.
-Both servers get the same players for the same duration. Compare scheduled, answered, late and failed requests.
-Find the highest tested load that meets both limits.
+[The measurement guide](measurements/README.md#how-many-people-a-server-can-bear) describes the pauses, the polling and
+the limits of `bench --people`. Compare scheduled, answered, late and failed requests.
 
 ## Scenario checks during recording
 
@@ -39,13 +36,11 @@ the resulting requests and setup rows without running the scenario code again.
 | [brews](cases/brews.mjs) | Follow potion use through effect expiry and an empty stack. Track scroll charges through the last use and compare protected and unprotected forge failures. |
 | [escapes](cases/escapes.mjs) | Observe both kinds of escape and a knockout. Meet a wounded opponent again, age the wound and verify full health and removal of the old row. |
 | [finale](cases/finale.mjs) | Rank seasonal characters, grant permanent rewards and reconcile each merge result with the character, archive, account view and final season status. |
-| [tavern](cases/tavern.mjs) | Check achievement and discovery reactions for `b`. A repeat read must return none. |
-| `tavern` after expiry | Neither `b` nor the new listener `c` should get a reaction. |
+| [tavern](cases/tavern.mjs) | Check achievement and discovery reactions for `b`. A repeat read must return none. After expiry, neither `b` nor the new listener `c` should get a reaction. |
 | [guild](cases/guild.mjs) | After disband, use a new guild. Grant 5,000 turns on top of 3,000 and delay Crafting Fortune by 250 ms. Require both successes and a zero balance. Record the upgrade deletion and reset to 3,000 before the final undelayed race. Check the balance against its replies. |
 | [expedition](cases/expedition.mjs) | Sign up fighters sequentially before combat. When the wipe reopens recruitment, race two signups, verify both members and abandon the expedition. |
 | [recovery](cases/recovery.mjs) | Resolve the same one-room site twice concurrently. Require one 200 and one 500 `INTERNAL_ERROR` and verify that the turn bank fell by exactly 50. |
-| [boss](cases/boss.mjs) | The wounded boss must die and the event must end. Check that `rewardsByPlayer` is truthy. |
-| `boss` | Race two signups and cancel a second encounter. Check for an empty active list after each encounter. |
+| [boss](cases/boss.mjs) | The wounded boss must die and the event must end. Check that `rewardsByPlayer` is truthy. Race two signups and cancel a second encounter. Check for an empty active list after each encounter. |
 | [combat](cases/combat.mjs) and [forage](cases/forage.mjs) | Remove starter discoveries before testing empty lists. Win with three attack skills and verify a defeat leaves a wounded creature in storage. |
 | [rechecks](cases/rechecks.mjs) | Require 409 `OUT_OF_BRACKET` after a rating change, 409 `CONCURRENT_MODIFICATION` after a round advance and 409 `ENCOUNTER_SITE_UNAVAILABLE` after abandonment. |
 | [contention](cases/contention.mjs) | All three exchanges must succeed and together spend exactly 33 turns. |

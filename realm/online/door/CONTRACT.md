@@ -39,7 +39,8 @@ A ticket keeps the address of its request, so Door::limit counts also for somebo
 
 See [onlinewords](../words/CONTRACT.md) for framing. A framing error gets a final HTTP
 status with zero length. `Door` drains after framing errors and after early middleware replies to
-requests with a positive body length, chunked encoding or an upgrade. It finishes the reply and
+requests with a positive body length, chunked encoding or an upgrade. A WebSocket offer that the application
+refuses drains too. It finishes the reply and
 shuts down writes to avoid a TCP reset hiding the reply. The first sweep after a second of draining
 closes the connection if the peer has not already closed it.
 A well-framed JSON request over 102400 bytes gets the recorded 500. Polling has its own

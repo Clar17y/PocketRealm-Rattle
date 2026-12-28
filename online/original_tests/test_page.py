@@ -27,6 +27,17 @@ class Page(unittest.TestCase):
                 self.assertEqual(numbers, [counts[area, verdict] for verdict in verdicts])
                 self.assertEqual(int(whole.replace(",", "")), sum(numbers))
 
+    def test_the_second_answers_are_counted(self):
+        second = Counter((test["verdict"], test["second"]) for test in self.tests if "second" in test)
+        new, right, partly = (second.pop(key) for key in (("new", "right"), ("same", "right"), ("same", "partly right")))
+        self.assertFalse(second)
+        self.assertEqual(new, sum(test["verdict"] == "new" for test in self.tests))
+        self.assertIn(f"checked all {new} tests with a new difference and {right + partly} random tests", self.page)
+        self.assertIn(f"Of the {right + partly}, {right} were right in full.", self.page)
+        named = re.findall(ORIGINAL, self.page.partition("\n## The new differences\n")[0])
+        self.assertEqual(sorted(named), sorted((test["file"], str(test["line"])) for test in self.tests
+                                               if test.get("second") == "partly right"))
+
     def test_every_new_difference_is_described_once(self):
         _, _, listed = self.page.partition("\n## The new differences\n")
         entries = re.findall(r"^- \*\*(?:Original|Rattle|Neither)\.\*\* .+\n  \[.+$", listed, re.M)
@@ -34,6 +45,12 @@ class Page(unittest.TestCase):
         self.assertEqual(sorted(re.findall(ORIGINAL, "\n".join(entries))), new)
         self.assertEqual(sorted(re.findall(ORIGINAL, listed)), new)
         self.assertIn(f"The {len(new)} tests come down to {len(entries)} differences.", listed)
+        better = sum(entry.startswith("- **Original.**") for entry in entries)
+        played = listed.partition("\n### In normal play\n")[2].partition("\n### ")[0].count("\n- **")
+        report = " ".join((HERE.parent / "server/REPORT.in.md").read_text(encoding="utf-8").split())
+        for sentence in (f"[{len(entries)} more differences](../original_tests/README.md)", f"{better} of them are better in the original.",
+                         f"A player can meet {played} of the {len(entries)} in normal play."):
+            self.assertIn(sentence, report)
 
 
 if __name__ == "__main__":

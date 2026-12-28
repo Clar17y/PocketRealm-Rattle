@@ -39,15 +39,15 @@ The bank belongs to a player whom the worker has already locked. No function her
   Players who leave or get kicked can keep cached bonuses until expiry. Before deleting a guild, the original tries
   to clear them for everyone.
   After 48 hours away, a member can keep cached zero bonuses even after a tax credit restores activity.
-  When an administrator adds expedition fighters, members without cached results can get higher upgrade bonuses at once.
+  When an administrator adds expedition fighters, members with cached results get the higher upgrade bonuses only after
+  these expire, and the others at once.
 - `require_role` returns the member and the guild, or the refusal of the original for a player without a guild or with a
   lower role.
 
 `rate` and `inflated_cost` accept 0 to 99 percent. `effective_turns` also accepts 100 and returns zero.
 Values outside those ranges, missing required numbers and inflated costs above `u32::MAX` give `Fault::BadRow`.
 
-Guild experience belongs to `onlinesettle`. A monster kill outside a site returns its point and contract counts in
-the reward's `dues`.
+Guild experience belongs to [`onlinesettle`](../settle/CONTRACT.md).
 
 ## Checks
 
