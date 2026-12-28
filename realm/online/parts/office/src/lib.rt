@@ -237,9 +237,8 @@ impl Act for Office {
     fn mode(&self) -> Mode {
         match self.action {
             Action::Merge(_) => Mode::One,
-            Action::SeasonPage(Page::List) => Mode::Snapshot,
+            Action::SeasonPage(Page::List) | Action::ListTickets(_) => Mode::Snapshot,
             Action::SeasonPage(_)
-            | Action::ListTickets(_)
             | Action::AnalyticsLatencyActions(_)
             | Action::RouletteHistory
             | Action::RouletteStats => Mode::One,

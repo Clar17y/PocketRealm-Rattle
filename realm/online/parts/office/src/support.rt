@@ -326,21 +326,26 @@ impl Office {
             _ => vec!["new".to_string(), "needs_info".to_string()],
         };
         let limit = input.limit.map(|v| (v as usize).min(500)).unwrap_or(100);
-        let take = i32::try_from(limit.saturating_add(1)).map_err(|_| Fault::BadRow)?;
         let created_after_ms: Option<i64> = match &input.created_after {
             Some(s) => Some(pure::parse_iso_ms(s).ok_or(Fault::BadRow)?),
             None => None,
         };
+        // Neither view uses attachments. Keep the column position for SupportTicket::read.
         let query = format!(
             "{} WHERE status = ANY($1::text[]) AND ($2::bigint IS NULL OR created_at >= \
              (TIMESTAMP 'epoch' + ($2::bigint / 86400000) * INTERVAL '1 day' + ($2::bigint % 86400000) * INTERVAL '1 ms')) \
-             ORDER BY support_tickets.created_at ASC LIMIT $3::integer",
-            support_tickets::TABLE.select()
+             ORDER BY created_at, id COLLATE \"C\" LIMIT $3::integer OFFSET $4::integer",
+            support_tickets::TABLE.select().replace("attachment_metadata::text", "NULL::text")
         );
-        let rows = tx.ask(&query, &[&statuses, &created_after_ms, &take])?;
-        let mut tickets = Vec::with_capacity(rows.len());
-        for row in &rows {
-            tickets.push(SupportTicket::read(row)?);
+        // Bound each database reply even with long multibyte fields. All reads share one snapshot.
+        let mut tickets = Vec::with_capacity(limit.saturating_add(1));
+        while tickets.len() <= limit {
+            let offset = i32::try_from(tickets.len()).map_err(|_| Fault::BadRow)?;
+            let count = limit.saturating_add(1).saturating_sub(tickets.len()).min(128);
+            let take = i32::try_from(count).map_err(|_| Fault::BadRow)?;
+            let rows = tx.ask(&query, &[&statuses, &created_after_ms, &take, &offset])?;
+            for row in &rows { tickets.push(SupportTicket::read(row)?); }
+            if rows.len() < count { break; }
         }
         let has_more = tickets.len() > limit;
         tickets.truncate(limit);

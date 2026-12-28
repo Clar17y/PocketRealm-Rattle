@@ -140,6 +140,34 @@ def tickets(program):
             bot(s, path + "status", dict(status=state, **actor))
         assert sql("SELECT status,closed_at IS NULL FROM support_tickets") == [["accepted", "t"]]
         assert sql("SELECT count(*) FROM support_ticket_events") == [["4"]]
+        staff_pages(s, rounds.login(s)[-1])
+
+
+def staff_pages(s, admin):
+    # Even a short page would exceed the database reply limit with its unused attachments.
+    path = "/api/v1/support/tickets"
+    for first, last in ((1, 187), (188, 501)):
+        sql(f"""INSERT INTO support_tickets(id,public_id,source,privacy,category,area,title,description,
+                reporter_account_id,reporter_display_name,realm_label,attachment_metadata,updated_at)
+            SELECT 'wide-'||i,'Report-'||i,'web','private','bug','other','Issue','My problem',
+                reporter_account_id,'Tester','World',jsonb_build_array(jsonb_build_object('name','image',
+                'url','data:image/png;base64,'||repeat('A',90000))),now()
+            FROM support_tickets CROSS JOIN generate_series({first},{last}) i WHERE status='accepted'""")
+        if last > 500:
+            sql("""UPDATE support_tickets SET description=repeat(chr(30000),4000),staff_notes=repeat(chr(30000),4000),
+                expected_behavior=repeat(chr(30000),2000),actual_behavior=repeat(chr(30000),2000),
+                reproduction_steps=repeat(chr(30000),3000) WHERE status='new'""")
+        limit = min(last, 500)
+        status, data, _ = s.ask("GET", path + f"?limit={limit}", admin)
+        assert status == 200 and data["hasMore"] == (last > limit), ('ticket page', status)
+        ids = [item["id"] for item in data["tickets"]]
+        assert len(ids) == len(set(ids)) == limit
+        connection, _ = s.send("GET", path + f"/export?limit={limit}", admin)
+        with connection.getresponse() as reply:
+            assert reply.status == 200 and (reply.headers.get("x-truncated") == "true") == (last > limit)
+            records = [json.loads(line) for line in reply.read().splitlines()]
+        connection.close()
+        assert [row["id"] for row in records] == ids and all(row["body"].startswith("Private report") for row in records)
 
 
 def notices(program):
