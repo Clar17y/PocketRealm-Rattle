@@ -386,10 +386,13 @@ def main():
     args = parser.parse_args()
     try:
         groups = decode(args.names.read_text(encoding="utf-8"))
-        errors, turned = compare((line for path in args.results for line in records(path)), groups)
+        lines = [line for path in args.results for line in records(path)]
+        errors, turned = compare(lines, groups)
     except (OSError, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 2
+    read = [int(m[2]) for line in lines if (m := SUMMARY.fullmatch(line.strip()))]
+    print(f"{len(read)} suites with {sum(read)} steps")
     for suite, found in turned.items():
         print(f"{suite}: {', '.join(found)} in the other order", file=sys.stderr)
     for reason, suite, step, path in errors:

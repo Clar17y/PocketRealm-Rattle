@@ -515,17 +515,24 @@ def load(path):
            DELETE FROM email_verification_tokens WHERE account_id IN
              (SELECT 'account-' || i FROM generate_series(100,699) i)""")
     # Two equal servers on a shared machine already differ by up to 0.6 ms in the p50 and by up to 6 ms in the p95.
+    # What the sender causes is there again in two more runs.
+    assert same_latency(path, 0) or same_latency(path, 2), 'play latency rose twice'
+
+
+def same_latency(path, first):
     samples = {False: ([], []), True: ([], [])}
-    for run in range(2):
+    for run in (first, first + 1):
         together(path, run, samples)
     for enabled, (burst, steady) in samples.items():
         print('mail', enabled, 'play ms p50/p95 during 300 address changes and after',
               times(burst), times(steady), 'counts', len(burst), len(steady), flush=True)
+    rises = []
     for off, on in zip(samples[False], samples[True]):
         middle, tail = (quantiles(on, n=20)[i] - quantiles(off, n=20)[i] for i in (9, 18))
         print(f'blocked sender minus no mail: p50 {middle:+.2f} ms, p95 {tail:+.2f} ms', flush=True)
         assert max(off + on) < 5000
-        assert middle <= 2 and tail <= 25, 'play latency rose'
+        rises.append((middle, tail))
+    return all(middle <= 2 and tail <= 10 for middle, tail in rises)
 
 
 if __name__ == '__main__':

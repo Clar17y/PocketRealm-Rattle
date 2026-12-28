@@ -64,7 +64,7 @@ REPAIRS = {
     "parts/battle/src/rounds.rt": ("tick", "source(t.skill)", "None"),
     "shared/foes/src/lib.rt": ("reward", "row.xp_reward.max(0)", "row.xp_reward.max(10)"),
     "parts/hero/src/skill.rt": ("balance", "points.available < i64::from(node.cost)", "false"),
-    "parts/awards/src/kept.rt": ("expired", "shelf().last(board).map(|kept| kept.page.clone())", "None"),
+    "parts/awards/src/kept.rt": ("expired", "shelf().last(board).filter(|kept| kept.serves(week)).map(|kept| kept.page.clone())", "None"),
     "parts/rounds/src/boss_json.rt": ("warning", "onlineworks::log::enabled(onlineworks::log::WARN)", "true"),
     "parts/rounds/src/raid.rt": ("deadline", "play == Play::Due && (room.is_none() || theme.is_none())", "false"),
     "parts/rounds/src/expedition.rt": ("status", '"failed"', 'e.status.as_str()'),

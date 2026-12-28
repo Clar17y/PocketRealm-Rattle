@@ -136,12 +136,15 @@ network time for the whole request at a steady 20 ms per statement.
 |---|---:|---:|
 | Boss round, 40 fighters | 302 | 6.04 s |
 | Boss round, 64 fighters | 470 | 9.40 s |
+| Boss round, 40 fighters who all sign up again | 424 | 8.48 s |
+| Boss round, 64 fighters who all sign up again | 664 | 13.28 s |
 | Expedition, 64 members clearing room one | 1428 | 28.56 s |
 | Season merge, one character | 43 | 0.86 s |
 | Season merge, two characters | 64 | 1.28 s |
 | Season merge, three characters | 85 | 1.70 s |
 
-For that expedition, even **7 ms** per round trip exceeds the budget before COMMIT.
+For that expedition, even **7 ms** per round trip exceeds the budget before COMMIT. For the largest boss round
+with automatic renewals it takes 15 ms.
 At 2 ms the network takes about 2.86 seconds, leaving time for queueing, locks, SQL and combat.
 Other fights can cost more. The measured merges added 21 statements per character with an existing
 ranking board and no items to move. Each transfer commits separately. After six seconds the merge
@@ -281,7 +284,8 @@ The server also announces the listener, disabled mail and shutdown at this level
 `Guild disbanded guild=ID leader=ID` appears at `info` once the database confirms the deletion. A reduced connection limit is a warning.
 At `warn`, `warning invalid boss JSON COLUMN` names a discarded column without its contents.
 At `error`, `optional step refused SQLSTATE FIXED_SQL` reports a rejected step that the transaction can skip.
-It includes at most 120 characters of the fixed statement, without parameter values.
+`ranking read refused SQLSTATE FIXED_SQL` means that visitors see an older page of a ranking.
+Both include at most 120 characters of the fixed statement, without parameter values.
 A failed round reports `background KIND/ID STATUS retry=Ns`. An older weekly job closed without a payout
 reports `background weekly-piece/JOB 500 closed`. Both use `error`.
 At `error` it reports answers from 500 on, failed background actions, mail failures and the final mail drop count.
@@ -344,6 +348,7 @@ When taking over a database, run `./online check` on a copy first. It also names
 Ancient Spirit, more than 64 signups in a boss round and missing or unknown expedition themes.
 An unsupported boss or too many signups can stall a fight and block the next boss. Ask an administrator to cancel affected events.
 An expedition with a missing room or an unknown theme ends as failed when the next step is due.
+The original plays on with an unknown theme until the group loses.
 Ask a leader or officer of the guild to abandon affected expeditions still recruiting or in progress.
 Correct the reported rows and rerun the check.
 
