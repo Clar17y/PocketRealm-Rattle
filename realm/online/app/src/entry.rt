@@ -286,7 +286,8 @@ impl Game {
             }
         };
         let Some((route, params)) = matched else { return Ok(missing(request.method, &request.path)) };
-        let address = address(params).ok_or_else(internal)?;
+        // An address that nobody can decode stays empty until `walk` refuses it.
+        let address = address(params).unwrap_or(Json::Null);
         let seed = (self.seed)(&trace.id).ok_or_else(internal)?;
         let claims = request.token.as_ref().and_then(|raw| jwt::check(raw.as_bytes(), now / 1000, &self.secret));
         let sender = match &claims {
@@ -334,7 +335,11 @@ impl Game {
     }
 
     fn walk(&self, mut a: Admission, now: u64, door: &mut Door, ticket: Ticket) -> Result<Dispatch, Stop> {
+        // The original decodes an address behind the guards of the whole router and before those of the single route.
+        let broken = a.call.address == Json::Null;
+        let shared = ["/api/v1/pvp/", "/api/v1/quests/"].iter().any(|router| a.route.path.starts_with(router));
         while let Some(guard) = a.route.guards.get(a.next) {
+            if broken && !shared && matches!(guard, Guard::Season | Guard::Limit(_)) { break; }
             a.next = a.next.saturating_add(1);
             match guard {
                 Guard::SignedIn => signed_in(a.call.sender)?,
@@ -354,6 +359,7 @@ impl Game {
                 }
             }
         }
+        if broken { return Err(internal().into()); }
         let input = routes::check(a.route, &a.call)?;
         if let ("/api/v1/guild/:id/log", Input::Refused(error)) = (a.route.path, &input) {
             let Some(Json::Text(guild)) = a.call.address.get("id") else { return Err(internal().into()); };
