@@ -21,6 +21,7 @@ import random
 import shlex
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -896,6 +897,37 @@ def release(program):
         assert log.readline().strip() == "PocketRealm release forged"
 
 
+def abandoned(program):
+    """A disconnected client leaves a trace even when the action later succeeds."""
+    who = player(91)
+    path = "/api/v1/turns/spend"
+    put(who, 100, last="TIMESTAMP '2026-06-17 12:00'")
+    with tempfile.TemporaryFile("w+") as log:
+        with server(standstill(program), log=log) as s:
+            for i, reset in enumerate((False, True)):
+                number = f"49b2bb4e-0000-4000-8000-00000000910{i}"
+                with held(f"players WHERE id='{who}'"):
+                    conn, _ = s.send("POST", path + "?note=private-marker", who, {"amount": 5}, headers={"x-request-id": number})
+                    waits()
+                    if reset:
+                        conn.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                    conn.close()
+                    for _ in range(100):
+                        if number in os.pread(log.fileno(), 65536, 0).decode():
+                            break
+                        time.sleep(0.01)
+                    else:
+                        raise AssertionError("no trace while the abandoned action waited")
+                assert s.ask("GET", "/api/v1/turns", who)[0] == 200
+                assert s.spend(who, 1)[0] == 200
+        log.seek(0)
+        text = log.read()
+        lines = [line.split(" ", 1)[1] for line in text.splitlines() if "CLIENT_LEFT" in line]
+        assert lines == [f"49b2bb4e-0000-4000-8000-00000000910{i} POST /api/v1/turns 499 CLIENT_LEFT - -" for i in range(2)], lines
+        assert "private-marker" not in text and who not in text and s.tokens[who] not in text
+    assert turns(who) == 88
+
+
 def traces(program):
     """One line for each 5xx and each failed action in the background, and nothing in it that a player has sent."""
     who, path, secret = player(98), "/api/v1/turns", "never-in-a-log"
@@ -1588,7 +1620,7 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, view, cleanup, release, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, polling_cache, session,
+         empty, view, cleanup, release, abandoned, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, polling_cache, session,
          presence, departed, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
 

@@ -211,6 +211,10 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 };
                 let matched = game.find(&request);
                 let trace = Trace::new(id, request.method, matched.as_ref().map(|(route, _)| *route), since);
+                if log::enabled(log::ERROR) && !request.path.starts_with("/health") {
+                    let waiting = trace.clone();
+                    door.on_leave(ticket, move || waiting.left());
+                }
                 let route = game.route(&request, matched, &trace, clock(), &mut door, ticket, since);
                 (ticket, since, trace, route)
             } else { break };

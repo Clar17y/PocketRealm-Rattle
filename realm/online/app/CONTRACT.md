@@ -105,6 +105,8 @@ The listener, disabled mail and shutdown notices use info. A reduced connection 
 For status 500 and above, the app writes an error trace to stderr. It lists time, request ID, method, route pattern,
 status, error code and SQLSTATE or worker state. It includes up to 120 characters of the last SQL statement
 when available. `-` marks missing data.
+A peer closing the sending side before the door takes the reply gives one `499 CLIENT_LEFT` trace.
+The number is for the log only. The action can still commit or fail. Health and live connections are excluded.
 Background traces use `background` and the job name. The door uses `door` and the cause for up to 1,024 faults per pass.
 Repeated board refusals for one room share a trace. Round retries log `background`, kind, public ID, status and delay.
 Logs can include a client request ID. They omit bodies and bound values. A full stderr pipe can block the writer.

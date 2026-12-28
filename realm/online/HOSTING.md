@@ -280,6 +280,8 @@ At `info` the first line reads `PocketRealm 0.1.0` or gives the nonblank `APP_VE
 The server also announces the listener, disabled mail and shutdown at this level. A reduced connection limit is a warning.
 At `error` it reports answers from 500 on, failed background actions, mail failures and the final mail drop count.
 This includes `RESULT_UNKNOWN` when a change may have been saved without an answer from the database.
+A line such as `TIME REQUEST-ID GET /api/v1/turns 499 CLIENT_LEFT - -` means the peer closed its sending side
+before the server had a reply. This is an error in the log only. The action can still be saved.
 The server omits player names, messages and addresses.
 Read the log with `docker logs realm`. If the website says `Network error` although `/health/ready` answers 200, look for
 `door origin` there: the origin of the website is missing in `CORS_ORIGINS`. Without such lines check the API address

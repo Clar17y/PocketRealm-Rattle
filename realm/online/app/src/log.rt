@@ -80,6 +80,8 @@ impl Trace {
         say(self.line(now, status, code, failure).trim_end());
     }
 
+    pub fn left(&self) { self.write(499, "CLIENT_LEFT", None); }
+
     pub fn answered(&self, status: u16, body: &str, failure: Option<&Failure>) {
         if let Some(since) = self.since {
             onlineoffice::record_latency(self.method, self.path, status, since.elapsed());

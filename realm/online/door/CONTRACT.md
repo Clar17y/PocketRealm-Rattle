@@ -35,6 +35,8 @@ connection gets 429 RATE_LIMITED and ends, holding no address place while it dra
 Door::shut closes the listener and every connection that has nothing to wait for. Streams stay until
 close, so that the live part can say goodbye. Door::under_way tells whether a request is still coming in
 or waits for its answer.
+Door::on_leave reports a reset or an end of input while the application still owes an answer.
+The first such event takes the callback. A reply or upgrade releases it. A half-closed peer can still receive its reply.
 A ticket keeps the address of its request, so Door::limit counts also for somebody who has left.
 
 See [onlinewords](../words/CONTRACT.md) for framing. A framing error gets a final HTTP
