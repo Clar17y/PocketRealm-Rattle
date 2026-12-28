@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
 mod queue;
-pub use queue::{Queue, Rejected};
+pub use queue::{Queue, Rejected, Schedule};
 pub use httpspure::{endpoint, line};
 use httpspure::{header, remaining};
 use std::env;

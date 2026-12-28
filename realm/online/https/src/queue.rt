@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -7,17 +7,23 @@ struct State<T> {
     pending: VecDeque<T>,
     stopping: bool,
     running: usize,
-    active: Vec<String>,
+    active: Vec<(String, String)>,
     full: usize,
     discarded: usize,
 }
 
 struct Shared<T> {
     places: usize,
-    key: fn(&T) -> Option<&str>,
+    per_service: usize,
+    schedule: fn(&T) -> Schedule<'_>,
     state: Mutex<State<T>>,
     changed: Condvar,
     stopped: Condvar,
+}
+
+pub enum Schedule<'a> {
+    Free,
+    Keyed { player: &'a str, service: &'a str },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -34,13 +40,23 @@ impl<T> Shared<T> {
     fn next(&self) -> Option<(T, Option<String>)> {
         let mut state = self.lock();
         while !state.stopping {
-            let ready = state.pending.iter().position(|item| {
-                (self.key)(item).is_none_or(|key| !state.active.iter().any(|k| k == key))
+            // Remember blocked players too. Their next job might use a different service.
+            let mut seen = HashSet::new();
+            let ready = state.pending.iter().position(|item| match (self.schedule)(item) {
+                Schedule::Free => true,
+                Schedule::Keyed { player, service } => seen.insert(player)
+                    && !state.active.iter().any(|(p, _)| p == player)
+                    && state.active.iter().filter(|(_, s)| s == service).count() < self.per_service,
             });
             if let Some(index) = ready {
                 let item = state.pending.remove(index)?;
-                let key = (self.key)(&item).map(String::from);
-                if let Some(key) = &key { state.active.push(key.clone()); }
+                let key = match (self.schedule)(&item) {
+                    Schedule::Keyed { player, service } => {
+                        state.active.push((player.to_string(), service.to_string()));
+                        Some(player.to_string())
+                    }
+                    Schedule::Free => None,
+                };
                 state.running = state.running.saturating_add(1);
                 return Some((item, key));
             }
@@ -67,22 +83,25 @@ impl<T: Send + 'static> Queue<T> {
     }
 
     /// Jobs sharing a key run in order. Other keys can pass a waiting job.
-    pub fn keyed(threads: usize, places: usize, key: fn(&T) -> Option<&str>, work: impl Fn(T) + Send + Sync + 'static) -> Option<Self> {
-        Self::workers(threads, places, key, move |item, _| work(item))
+    pub fn keyed(threads: usize, places: usize, per_service: usize, schedule: fn(&T) -> Schedule<'_>,
+                 work: impl Fn(T) + Send + Sync + 'static) -> Option<Self> {
+        Self::workers(threads, places, per_service, schedule, move |item, _| work(item))
     }
 
     /// The wait function returns false when shutdown interrupts a retry delay.
     pub fn with_wait(threads: usize, places: usize, work: impl Fn(T, &dyn Fn(Duration) -> bool) + Send + Sync + 'static)
         -> Option<Self>
     {
-        Self::workers(threads, places, |_| None, work)
+        Self::workers(threads, places, threads, |_| Schedule::Free, work)
     }
 
-    fn workers(threads: usize, places: usize, key: fn(&T) -> Option<&str>,
+    fn workers(threads: usize, places: usize, per_service: usize, schedule: fn(&T) -> Schedule<'_>,
                work: impl Fn(T, &dyn Fn(Duration) -> bool) + Send + Sync + 'static) -> Option<Self> {
-        if threads == 0 || places == 0 { return None; }
+        if threads == 0 || places == 0 || per_service == 0 { return None; }
         let state = State { pending: VecDeque::new(), stopping: false, running: 0, active: Vec::new(), full: 0, discarded: 0 };
-        let shared = Arc::new(Shared { places, key, state: Mutex::new(state), changed: Condvar::new(), stopped: Condvar::new() });
+        let shared = Arc::new(Shared {
+            places, per_service, schedule, state: Mutex::new(state), changed: Condvar::new(), stopped: Condvar::new(),
+        });
         let mut queue = Self { shared, workers: Vec::new() };
         let work = Arc::new(work);
         for _ in 0..threads {
@@ -93,8 +112,8 @@ impl<T: Send + 'static> Queue<T> {
                     let mut state = shared.lock();
                     state.running = state.running.saturating_sub(1);
                     if let Some(key) = key {
-                        state.active.retain(|k| k != &key);
-                        shared.changed.notify_one();
+                        state.active.retain(|(player, _)| player != &key);
+                        shared.changed.notify_all();
                     }
                 }
             }).ok()?;
@@ -150,4 +169,43 @@ impl<T> Queue<T> {
 
 impl<T> Drop for Queue<T> {
     fn drop(&mut self) { self.stop(); }
+}
+
+#[test]
+fn service_and_player_order() {
+    use std::sync::mpsc;
+    let (started, receive) = mpsc::channel();
+    let queue = Queue::<(&str, &str)>::keyed(8, 10, 5, |&(player, service)| Schedule::Keyed { player, service }, move |item| {
+        let (release, gate) = mpsc::channel();
+        started.send((item, release)).unwrap();
+        gate.recv_timeout(Duration::from_secs(5)).unwrap();
+    }).unwrap();
+    let next = |expected| {
+        let (item, release) = receive.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(item, expected);
+        release
+    };
+    let mut held = Vec::new();
+    for name in ["a", "b", "c", "d", "e"] {
+        assert!(queue.put((name, "busy")));
+        held.push(next((name, "busy")));
+    }
+    assert!(queue.put(("f", "busy")));
+    assert!(queue.put(("f", "other")));
+    assert!(queue.put(("a", "other")));
+    assert!(queue.put(("g", "other")));
+    held.push(next(("g", "other")));
+    assert!(receive.recv_timeout(Duration::from_millis(100)).is_err());
+    held.remove(4).send(()).unwrap();
+    let first = next(("f", "busy"));
+    assert!(receive.recv_timeout(Duration::from_millis(100)).is_err());
+    first.send(()).unwrap();
+    held.push(next(("f", "other")));
+    queue.stop();
+    for release in held { release.send(()).unwrap(); }
+    let since = Instant::now();
+    while !queue.finished() && since.elapsed() < Duration::from_secs(3) { thread::yield_now(); }
+    assert!(queue.finished());
+    assert_eq!(queue.dropped(), 1);
+    assert_eq!(queue.unfinished(), 1);
 }

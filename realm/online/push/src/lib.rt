@@ -4,7 +4,7 @@
 mod browser;
 
 use onlinebase::{Row, Source};
-use onlinehttps::{Ask, Host, Queue, Reach, Trust};
+use onlinehttps::{Ask, Host, Queue, Reach, Schedule, Trust};
 use onlineworks::{Clock, Live, Target, Tx, Work};
 pub use pushpure::Message;
 use pushpure::{Kind, expired, wire};
@@ -35,7 +35,7 @@ pub fn start(source: &Source, clock: Arc<Clock>, reach: Reach, log: bool,
     let sender = browser::Sender::new(public.clone(), private, contact)?;
     let trust = Trust::load().ok_or("Cannot load SSL_CERT_FILE for push.")?;
     let worker = Worker { source: source.clone(), clock, sender, trust, reach, log, timeouts: Mutex::default() };
-    let queue = Queue::keyed(wire::THREADS, wire::WAITING, Job::player, move |job| worker.run(job))
+    let queue = Queue::keyed(wire::THREADS, wire::WAITING, wire::PER_SERVICE, Job::schedule, move |job| worker.run(job))
         .ok_or("Cannot start push workers.")?;
     SERVICE.set(Service { public, queue }).map_err(|_| "Push already started.")
 }
@@ -60,6 +60,7 @@ struct Device {
     player: String,
     id: String,
     endpoint: String,
+    service: String,
     p256dh: String,
     auth: String,
 }
@@ -75,8 +76,11 @@ enum Job {
 }
 
 impl Job {
-    fn player(&self) -> Option<&str> {
-        match self { Job::Select(..) => None, Job::Post(_, device) => Some(&device.player) }
+    fn schedule(&self) -> Schedule<'_> {
+        match self {
+            Job::Select(..) => Schedule::Free,
+            Job::Post(_, device) => Schedule::Keyed { player: &device.player, service: &device.service },
+        }
     }
 }
 
@@ -84,17 +88,15 @@ impl Job {
 struct Timeouts(BTreeMap<String, (u8, Instant)>);
 
 impl Timeouts {
-    fn resting(&mut self, id: &str, now: Instant) -> bool {
+    fn resting(&self, id: &str, now: Instant) -> bool {
         let Some(&(count, last)) = self.0.get(id) else { return false };
-        if count < 3 { return false; }
-        if now.saturating_duration_since(last) < Duration::from_secs(3600) { return true; }
-        self.0.remove(id);
-        false
+        // Keep the count until a quick probe succeeds or fails.
+        count >= 3 && now.saturating_duration_since(last) < Duration::from_secs(3600)
     }
 
-    fn record(&mut self, id: &str, timeout: bool, now: Instant) {
+    fn record(&mut self, id: &str, elapsed: Duration, now: Instant) {
         let count = self.0.remove(id).map_or(0, |(count, _)| count);
-        if !timeout { return; }
+        if elapsed <= Duration::from_secs(5) { return; }
         if self.0.len() >= wire::WAITING {
             let oldest = self.0.iter().min_by_key(|(_, (_, time))| *time).map(|(id, _)| id.clone());
             if let Some(oldest) = oldest { self.0.remove(&oldest); }
@@ -188,7 +190,9 @@ const DEVICES: &str = "SELECT s.id, s.endpoint, s.p256dh, s.auth, p.id
 
 fn subscription(row: &Row) -> Option<Device> {
     let text = |i| row.get_text(i).ok().flatten().map(String::from);
-    Some(Device { player: text(4)?, id: text(0)?, endpoint: text(1)?, p256dh: text(2)?, auth: text(3)? })
+    let endpoint = text(1)?;
+    let service = wire::audience(wire::destination(&endpoint)).unwrap_or_default();
+    Some(Device { player: text(4)?, id: text(0)?, endpoint, service, p256dh: text(2)?, auth: text(3)? })
 }
 
 impl Worker {
@@ -203,8 +207,8 @@ impl Worker {
                 if timeouts().resting(&device.id, Instant::now()) { return; }
                 let since = Instant::now();
                 let status = self.post(&note, &device, since).unwrap_or(0);
-                let timeout = status == 0 && since.elapsed() >= Duration::from_secs(wire::SECONDS);
-                timeouts().record(&device.id, timeout, Instant::now());
+                let ended = Instant::now();
+                timeouts().record(&device.id, ended.saturating_duration_since(since), ended);
                 if (200..300).contains(&status) { return; }
                 if expired(status) {
                     let deleted = self.source.connect().and_then(|mut db| {
@@ -275,17 +279,25 @@ mod tests {
     fn consecutive_timeouts() {
         let mut history = Timeouts::default();
         let now = Instant::now();
-        for timeout in [true, true, false, true, true] {
-            history.record("a", timeout, now);
+        let slow = Duration::from_millis(5001);
+        let quick = Duration::from_secs(5);
+        for elapsed in [slow, slow, quick, slow, slow] {
+            history.record("a", elapsed, now);
             assert!(!history.resting("a", now));
         }
-        history.record("a", true, now);
+        history.record("a", slow, now);
         assert!(!history.resting("b", now));
         assert!(history.resting("a", now + Duration::from_secs(3599)));
         assert!(!history.resting("a", now + Duration::from_secs(3600)));
-        history.record("a", true, now);
-        assert!(!history.resting("a", now));
-        for n in 0..wire::WAITING { history.record(&n.to_string(), true, now); }
+        let probe = now + Duration::from_secs(3600);
+        history.record("a", slow, probe);
+        assert!(history.resting("a", probe + Duration::from_secs(3599)));
+        let next = probe + Duration::from_secs(3600);
+        assert!(!history.resting("a", next));
+        history.record("a", quick, next);
+        history.record("a", slow, next);
+        assert!(!history.resting("a", next));
+        for n in 0..wire::WAITING { history.record(&n.to_string(), slow, now); }
         assert_eq!(history.0.len(), wire::WAITING);
     }
 }
