@@ -209,13 +209,16 @@ impl Act for Request {
             Input::Empty if self.path == "/api/v1/game/bootstrap" => return self.bootstrap(tx),
             _ => {}
         }
-        let Some(a) = account(tx, &self.account)? else {
-            return Ok(self.error(match self.input {
+        let a = match (account(tx, &self.account)?, &self.input) {
+            (Some(a), _) => a,
+            // A session can outlive its account. These two look for a season and for a hero, and never for the account.
+            (None, Input::SwitchPlayer { .. } | Input::Username { .. }) => Account { id: self.account.clone(), ..Default::default() },
+            (None, input) => return Ok(self.error(match input {
                 Input::Refresh { .. } => identity::bad_refresh(),
                 Input::ResetPassword { .. } => bad_reset(),
                 _ if self.path == "/api/v1/auth/login" => invalid(),
                 _ => missing(),
-            }));
+            })),
         };
         if self.previous.as_ref().is_some_and(|hash| hash != &a.password_hash) { return Ok(self.error(invalid())); }
         match &self.input {
