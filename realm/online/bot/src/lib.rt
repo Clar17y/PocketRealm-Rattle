@@ -2,46 +2,23 @@
 
 pub mod bot;
 pub mod router;
+pub mod pure;
 pub use bot::{Bot, Done, Interaction};
 
-// Replace these modules with the files in flows as they arrive.
 pub mod flows {
-    pub mod lookup {
-        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
-    }
-    pub mod wiki {
-        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
-    }
-    pub mod player {
-        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
-    }
-    pub mod link {
-        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
-    }
-    pub mod report {
-        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
-    }
-    pub mod announce {
-        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
-    }
-    pub mod staff {
-        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
-    }
-    pub mod duel {
-        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
-    }
-    pub mod notify {
-        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
-    }
-    pub mod support {
-        pub fn run(_: &crate::Bot, _: &crate::Interaction) -> crate::Done { Ok(()) }
-    }
-    pub mod triage {
-        pub fn run(_: &crate::Bot) -> crate::Done { Ok(()) }
-    }
-    pub mod notices {
-        pub fn run(_: &crate::Bot) -> crate::Done { Ok(()) }
-    }
+    pub mod common;
+    pub mod lookup;
+    pub mod wiki;
+    pub mod link;
+    pub mod player;
+    pub mod report;
+    pub mod notify;
+    pub mod duel;
+    pub mod announce;
+    pub mod triage;
+    pub mod notices;
+    pub mod support;
+    pub mod staff;
 }
 
 mod jobs;
@@ -85,7 +62,8 @@ fn run(now: fn() -> u64, speed: u32) -> Result<(), &'static str> {
     }).map_err(|_| "Cannot watch for stop signals.")?;
     match std::env::args().nth(1).as_deref() {
         Some("register") => {
-            return Err("Command definitions are unavailable.");
+            discord.register(guild, botcards::commands()).map_err(|_| "Cannot register Discord commands.")?;
+            return Ok(());
         }
         Some(_) => return Err("Expected register or no arguments."),
         None => {}
@@ -98,6 +76,7 @@ fn run(now: fn() -> u64, speed: u32) -> Result<(), &'static str> {
 }
 
 pub fn start(now: fn() -> u64, speed: u32) -> ExitCode {
+    if speed == 60 && std::env::args().nth(1).as_deref() == Some("pure") { return pure::run(); }
     match run(now, speed) {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {

@@ -5,6 +5,7 @@ rattle_library(
     deps = [
         "//realm/json:json",
         "//realm/online/bot/rules:botrules",
+        "//realm/online/bot/cards:botcards",
         "//realm/online/bot/gate/pure:gatepure",
         "//realm/online/bot/gate:botgate",
         "@rattle//library/std",
