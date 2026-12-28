@@ -708,6 +708,24 @@ def tick(kind):
     assert result.returncode == 0, result.stderr
 
 
+def refused_renewal(program):
+    path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
+    sql("""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2099-01-01';
+           UPDATE boss_participants SET current_hp=500,auto_sign_up=true""")
+    with server(program) as s:
+        a, b, _, _ = login(s)
+        for who in (a, b):
+            put(who, 1000)
+            assert s.ask("GET", path, who)[0] == 200
+        with refuse_insert("boss_participants", f"NEW.round_number=2 AND NEW.player_id='{a}'"):
+            sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2001-01-01'")
+            status, answer, _ = s.ask("GET", path, a)
+            assert status == 200 and answer["encounter"]["roundNumber"] == 1, (status, answer)
+        assert sql("SELECT player_id FROM boss_participants WHERE round_number=2") == [[b]]
+        assert turns(a) == 1000 and 800 <= turns(b) <= 805
+        assert sql("SELECT count(*) FROM player_boss_rotations WHERE rounds_revealed=1") == [["2"]]
+
+
 def clocks(program):
     path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
     sql("""UPDATE boss_encounters SET current_hp=max_hp,next_round_at=TIMESTAMP '2099-01-01';
@@ -1242,6 +1260,7 @@ def event_failure(program):
 TESTS = {
     "aside": aside,
     "refused_fall": lambda p: boss_fall(p, True), "refused_event": refused_event,
+    "refused_renewal": refused_renewal,
     "roster": roster,
     "takeover": takeover,
     "reset_locks": reset_locks,

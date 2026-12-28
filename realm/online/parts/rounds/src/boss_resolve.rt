@@ -302,14 +302,20 @@ fn save_turn(tx: &mut Tx<'_>, signup: &rows::boss_participants::BossParticipant,
     tx.ask("INSERT INTO player_boss_rotations (player_id,mob_template_id,rounds_revealed) VALUES ($1::text,$2::text,$3::integer)
         ON CONFLICT (player_id,mob_template_id) DO UPDATE SET
         rounds_revealed=GREATEST(player_boss_rotations.rounds_revealed,$3::integer)", &[player, &mob, &signup.round_number])?;
-    if continuing && signup.auto_sign_up && onlinepools::debit(tx, player, BOSS_SIGNUP_TURN_COST)?.is_ok() {
-        rows::boss_participants::BossParticipant {
+    if continuing && signup.auto_sign_up {
+        let renewal = BossParticipant {
             encounter_id: signup.encounter_id.clone(), player_id: player.clone(),
             round_number: signup.round_number.checked_add(1).ok_or(Fault::BadRow)?,
             turns_committed: BOSS_SIGNUP_TURN_COST as i32, current_hp: t.after.hp as i32,
             current_stamina: stamina, current_mana: mana, threat, template_round: t.after.turn as i32,
             auto_sign_up: true, ..Default::default()
-        }.create(tx, &["current_stamina", "current_mana", "threat", "template_round", "auto_sign_up"])?;
+        };
+        tx.aside(|tx| {
+            if onlinepools::debit(tx, player, BOSS_SIGNUP_TURN_COST)?.is_ok() {
+                renewal.create(tx, &["current_stamina", "current_mana", "threat", "template_round", "auto_sign_up"])?;
+            }
+            Ok(())
+        })?;
     }
     Ok(())
 }
