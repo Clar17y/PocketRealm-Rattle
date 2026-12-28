@@ -15,9 +15,16 @@ genrule(
     ],
     cmd = """
         for file in $(OUTS); do
-            cat "realm/siteplay/$${file#$(RULEDIR)/}" > "$$file"
+            source="realm/siteplay/$${file#$(RULEDIR)/}"
+            if [ "$$file" = "$(location src/round.rt)" ]; then
+                sed 's/pub struct Tick {/pub struct Tick { pub skill: u32,/;s/Tick { foe, name:/Tick { foe, skill: a.skill, name:/' \\
+                    "$$source" > "$$file"
+                grep -Fq 'Tick { foe, skill: a.skill, name:' "$$file"
+                cat $(location configure.rt) >> "$$file"
+            else
+                cat "$$source" > "$$file"
+            fi
         done
-        cat $(location configure.rt) >> $(location src/round.rt)
     """,
 )
 

@@ -8,9 +8,13 @@ fn member(base: &Json, foe: u32) -> Work<&Json> {
     list(base, "party")?.get(foe.checked_sub(1).ok_or(Fault::BadRow)? as usize).ok_or(Fault::BadRow)
 }
 
+fn source(skill: u32) -> Option<Json> {
+    ["melee", "ranged", "magic"].get(skill as usize).map(|&name| name.into())
+}
+
 fn active(values: &[siteplay::Active]) -> Vec<Json> {
     values.iter().map(|a| onlinefighters::active_effect(a.name, a.stat, f64::from(a.gain) - f64::from(a.loss), a.left,
-        a.damage, a.physical, ["melee", "ranged", "magic"].get(a.skill as usize).map(|&skill| skill.into()))).collect()
+        a.damage, a.physical, source(a.skill))).collect()
 }
 
 // Automatic rounds share the mob effect objects in the original. By the time
@@ -215,8 +219,11 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
             let m = member(base, t.foe)?;
             ("mob", text(m, "mobId")?, text(m, "display")?)
         };
-        ticks.push(object! { "targetType": kind, "targetId": target, "targetName": name, "effectName": t.name,
-            "damage": t.damage, "damageType": if t.name == "Bleed" { "physical" } else { "magic" }, "hpAfter": t.after });
+        let mut tick = object! { "targetType": kind, "targetId": target, "targetName": name, "effectName": t.name,
+            "damage": t.damage, "damageType": if t.name == "Bleed" { "physical" } else { "magic" } };
+        if let Some(skill) = source(t.skill) { put(&mut tick, "sourceScalingStat", skill); }
+        put(&mut tick, "hpAfter", t.after);
+        ticks.push(tick);
     }
     let mut telegraphs = Vec::new();
     for (m, foe) in list(base, "party")?.iter().zip(&f.foes) {

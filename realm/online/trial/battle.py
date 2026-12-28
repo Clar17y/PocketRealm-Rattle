@@ -337,6 +337,46 @@ def long_room(s):
         sql(f"UPDATE mob_templates SET damage_max=3 WHERE id='{MOUSE}'")
 
 
+def tick_sources(s):
+    """Two burns of different skills overlap. The last blow is a tick."""
+    who, path = site(558, power=1)
+    other, auto = site(559, power=1)
+    headers = {"x-request-id": player(1200)}
+    for pid in (who, other):
+        active_plan(pid, "flame_sword", "flame_arrow", "defend")
+        sql(f"INSERT INTO player_skills(id,player_id,skill_type) VALUES ('ranged-{pid}','{pid}','ranged')")
+    sql(f"UPDATE mob_templates SET hp=100 WHERE id='{MOUSE}'")
+    try:
+        assert s.ask("POST", path + "start-room", who, {})[0] == 200
+        status, result, _ = s.ask("POST", auto + "auto-resolve", other, {}, headers=headers)
+        assert status == 200, (status, result.get("error"))
+    finally:
+        sql(f"UPDATE mob_templates SET hp=8 WHERE id='{MOUSE}'")
+
+    def ticks(log):
+        return log["phases"]["effectTicks"]
+
+    def play():
+        status, body, _ = s.ask("POST", path + "round", who, {}, headers=headers)
+        assert status == 200, (status, body.get("error"))
+        return ticks(body["roundLog"])
+
+    first, second = play(), play()
+    poison = dict(name="Venom-Touched", stat="poison", gain=0, loss=0, left=1, damage=2, physical=False, skill=3)
+    sql(f"""UPDATE rattle.room_fights SET state=jsonb_set(jsonb_set(state,'{{foes,0,hp}}','1'),
+        '{{effects}}','{json.dumps([poison])}') WHERE player_id='{who}'""")
+    last = play()
+    assert [t.get("sourceScalingStat") for t in first] == ["melee"], first
+    assert [t.get("sourceScalingStat") for t in second] == ["melee", "ranged"], second
+    assert last[0]["hpAfter"] == 0 and last[0]["sourceScalingStat"] == "melee"
+    assert last[1]["targetType"] == "player" and "sourceScalingStat" not in last[1]
+    assert ticks(result["rounds"][0]["log"])[0]["sourceScalingStat"] == "melee"
+    for pid, expected in ((who, last), (other, first)):
+        rounds = sql(f"SELECT (result->'rounds')::text FROM activity_logs WHERE player_id='{pid}' AND activity_type='combat'")
+        saved = json.loads(rounds[0][0])
+        assert ticks(saved[-1] if pid == who else saved[0]["log"]) == expected
+
+
 def wounded(s):
     """A returning mouse has regenerated two HP. Only a win against that mouse removes the wound."""
     who, _ = site(533)
@@ -656,7 +696,7 @@ def routes(names):
         s.send = lambda method, path, who=None, *more, headers=(), **options: send(method, path, who, *more, **options,
             headers={"x-forwarded-for": f"192.0.2.{int((who or '0')[-12:], 16) % 250 + 1}", **dict(headers)})
         for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, spiderling, gone, views, wounded, returning, giant,
-                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, negative_xp, long_room, wilds):
+                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, negative_xp, long_room, tick_sources, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
                 print("ok", test.__name__, flush=True)
