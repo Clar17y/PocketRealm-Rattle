@@ -248,8 +248,8 @@ That evening they also spent 51 minutes on the present version, `online` of `dc0
 the program of the trials. With two restarts, one pause and broken connections they sent 60,875 requests, and 5,411 of them
 changed something. The comparisons again found nothing wrong, and no answer had a status of 500 or above. Two pages of one
 player renewed the sign-in within 20 milliseconds. The first got a new token, but the browser went on with the old one, so
-the player had to sign in again. [The original](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/authRouteService.ts#L373-L383)
-also accepts such a token only once.
+the player had to sign in again. The original also accepts such a token only once
+(`apps/api/src/services/authRouteService.ts`, lines 373 to 383).
 
 The logs of these evenings are unpublished.
 
