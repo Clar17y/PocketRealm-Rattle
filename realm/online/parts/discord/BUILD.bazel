@@ -10,6 +10,7 @@ rattle_library(
         "//realm/jwt:jwt",
         "//realm/online/parts:onlineparts",
         "//realm/online/parts/discord/desk:discorddesk",
+        "//realm/online/parts/discord/member:discordmember",
         "//realm/online/rows:rows",
         "//realm/online/rows/common:rowbase",
         "//realm/online/rows/outside:rowoutside",

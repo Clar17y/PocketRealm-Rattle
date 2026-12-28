@@ -1,0 +1,137 @@
+use super::*;
+
+pub struct Player {
+    pub id: String,
+    pub name: String,
+    level: i32,
+    title: Option<String>,
+    season: Option<String>,
+    realm: Option<String>,
+    active: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Viewer { Profile, Challenger, Target }
+
+impl Viewer {
+    fn missing(self, request: &str, linked: bool) -> Done {
+        let (code, message) = match (self, linked) {
+            (Self::Profile, false) => ("DISCORD_LINK_REQUIRED", "Discord account is not linked to a PocketRealm account"),
+            (Self::Profile, true) => ("DISCORD_PLAYER_NOT_FOUND", "Linked PocketRealm account has no active player"),
+            (Self::Challenger, false) => ("DISCORD_DUEL_CHALLENGER_LINK_REQUIRED", "Challenger Discord account is not linked"),
+            (Self::Challenger, true) => ("DISCORD_DUEL_CHALLENGER_PLAYER_NOT_FOUND", "Challenger linked account has no active player"),
+            (Self::Target, false) => ("DISCORD_DUEL_TARGET_LINK_REQUIRED", "Target Discord account is not linked"),
+            (Self::Target, true) => ("DISCORD_DUEL_TARGET_PLAYER_NOT_FOUND", "Target linked account has no active player"),
+        };
+        error(request, 404, code, message)
+    }
+}
+
+pub fn linked(tx: &mut Tx<'_>, request: &str, guild: &str, user: &str, viewer: Viewer) -> Work<Result<Player, Done>> {
+    let rows = tx.ask("SELECT p.id,p.username,p.character_level,p.active_title,p.season_id,s.name,s.status='active'
+        FROM discord_account_links l JOIN accounts a ON a.id=l.account_id
+        LEFT JOIN players p ON p.id=a.active_player_id LEFT JOIN seasons s ON s.id=p.season_id
+        WHERE l.discord_guild_id=$1 AND l.discord_user_id=$2 AND l.unlinked_at IS NULL ORDER BY l.linked_at DESC LIMIT 1",
+        &[&guild, &user])?;
+    let Some(row) = rows.get(0) else { return Ok(Err(viewer.missing(request, false))); };
+    let Some(id) = text(row, 0)? else { return Ok(Err(viewer.missing(request, true))); };
+    Ok(Ok(Player { id, name: required(row, 1)?, level: rowbase::int(row, 2)?.ok_or(Fault::BadRow)?,
+        title: text(row, 3)?, season: text(row, 4)?, realm: text(row, 5)?, active: rowbase::flag(row, 6)?.unwrap_or(false) }))
+}
+
+// Discord asks for one private position. Share it only with the same player on the same board.
+struct Position {
+    player: String,
+    category: String,
+    season: Option<String>,
+    active: bool,
+    at: u64,
+    value: Json,
+}
+
+static RANKS: std::sync::Mutex<Vec<Position>> = std::sync::Mutex::new(Vec::new());
+
+fn rank(tx: &mut Tx<'_>, request: &str, p: &Player, category: &str, seconds: u64) -> Work<Done> {
+    if onlineprogress::crown_group(category).is_none() && !matches!(category, "guild_level" | "guild_members" | "guild_renown") {
+        return Ok(error(request, 400, "INVALID_CATEGORY", &format!("Invalid leaderboard category: {category}")));
+    }
+    if seconds == 0 { return Ok(json(200, &calculate(tx, p, category)?)); }
+    let same = |r: &Position| r.player == p.id && r.category == category && r.season == p.season && r.active == p.active;
+    let previous = {
+        let ranks = RANKS.lock().unwrap_or_else(|e| e.into_inner());
+        ranks.iter().find(|r| same(r)).map(|r| (r.at, r.value.clone()))
+    };
+    if let Some((at, value)) = &previous {
+        if linkrules::fresh(*at, tx.now, seconds) { return Ok(json(200, value)); }
+    }
+    let value = match calculate(tx, p, category) {
+        Ok(value) => value,
+        Err(e @ Fault::Db(onlinebase::Trouble::Refused(_))) => {
+            let (_, value) = previous.ok_or(e)?;
+            return Ok(json(200, &value));
+        }
+        Err(e) => return Err(e),
+    };
+    let done = json(200, &value);
+    let mut ranks = RANKS.lock().unwrap_or_else(|e| e.into_inner());
+    ranks.retain(|r| !same(r));
+    if ranks.len() >= 256 { ranks.remove(0); }
+    ranks.push(Position { player: p.id.clone(), category: category.to_string(), season: p.season.clone(),
+        active: p.active, at: tx.now, value });
+    Ok(done)
+}
+
+fn calculate(tx: &mut Tx<'_>, p: &Player, category: &str) -> Work<Json> {
+    let mut rank = None;
+    let mut score = None;
+    let mut total = 0.0;
+    // Only permanent and active realms are refreshed.
+    if p.season.is_none() || p.active {
+        let scores = onlineprogress::scores(category)?.replace("$CATEGORY", "$1");
+        let rows = tx.ask(&format!("{scores}, ranked AS (
+            SELECT id,score,row_number() OVER (ORDER BY score DESC,id COLLATE \"C\" DESC) AS place FROM scores
+            WHERE category=$1::text AND season_id IS NOT DISTINCT FROM $2::text)
+            SELECT count(*),max(place) FILTER (WHERE id=$3::text),max(score) FILTER (WHERE id=$3::text) FROM ranked"),
+            &[&category, &p.season, &p.id])?;
+        let row = rows.get(0).ok_or(Fault::BadRow)?;
+        total = rowbase::big(row, 0)?.ok_or(Fault::BadRow)? as f64;
+        rank = rowbase::big(row, 1)?.map(|n| n as f64);
+        score = rowbase::big(row, 2)?.map(|n| n as f64);
+    }
+    Ok(object! { "rank": object! { "category": category, "rank": rank, "score": score,
+        "totalPlayers": total, "lastRefreshedAt": iso(tx.now) } })
+}
+
+#[derive(Clone, Copy)]
+pub enum Read<'a> { Profile, Turns, Skills, Rank(&'a str, u64) }
+
+pub fn show(tx: &mut Tx<'_>, request: &str, guild: &str, user: &str, read: Read<'_>) -> Work<Done> {
+    let p = match linked(tx, request, guild, user, Viewer::Profile)? {
+        Ok(p) => p, Err(done) => return Ok(done),
+    };
+    let body = match read {
+        Read::Profile => {
+            let title = p.title.as_deref().and_then(newspure::resolve_title_display).map(|v| v.title);
+            let realm = if p.season.is_none() { "Preseason" } else { p.realm.as_deref().unwrap_or("Seasonal Realm") };
+            object! { "profile": object! { "username": p.name, "characterLevel": f64::from(p.level),
+                "activeTitle": title, "realmLabel": realm } }
+        }
+        Read::Turns => {
+            let Some(bank) = onlineturns::state(tx, &p.id)? else {
+                return Ok(error(request, 404, "NOT_FOUND", "Turn bank not found"));
+            };
+            object! { "turns": object! { "currentTurns": bank.turns, "timeToCapMs": bank.wait, "lastRegenAt": iso(bank.last) } }
+        }
+        Read::Skills => {
+            let mut skills = Vec::new();
+            for row in &tx.ask("SELECT skill_type,level,xp FROM player_skills WHERE player_id=$1
+                ORDER BY level DESC,xp DESC,skill_type LIMIT 5", &[&p.id])? {
+                skills.push(object! { "skillType": required(row, 0)?, "level": f64::from(rowbase::int(row, 1)?.ok_or(Fault::BadRow)?),
+                    "xp": rowbase::big(row, 2)?.ok_or(Fault::BadRow)? as f64 });
+            }
+            object! { "skills": skills }
+        }
+        Read::Rank(category, seconds) => return rank(tx, request, &p, category, seconds),
+    };
+    Ok(json(200, &body))
+}

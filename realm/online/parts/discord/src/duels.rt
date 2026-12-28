@@ -1,0 +1,13 @@
+use super::{Input, Route, links::Action};
+
+pub(super) fn action(route: &Route, input: &Input) -> Option<Action> {
+    Some(match (route.path, input) {
+        (_, Input::DiscordDuel { guild_id, channel_id, challenger_discord_user_id, target_discord_user_id }) =>
+            Action::Duel(guild_id.clone(), channel_id.clone(), challenger_discord_user_id.clone(), target_discord_user_id.clone()),
+        (_, Input::DiscordMessage { duel_id, message_id }) => Action::Message(duel_id.clone(), message_id.clone()),
+        (_, Input::DiscordResolve { duel_id, accepted_by_discord_user_id }) =>
+            Action::Resolve(duel_id.clone(), accepted_by_discord_user_id.clone()),
+        (_, Input::DiscordReplay { duel_id, page }) => Action::Replay(duel_id.clone(), *page as u32),
+        _ => return None,
+    })
+}

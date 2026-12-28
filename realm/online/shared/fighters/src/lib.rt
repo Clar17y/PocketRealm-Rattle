@@ -9,7 +9,7 @@ use rows::Record;
 
 mod actions;
 mod load;
-pub use load::{book, gear, slot};
+pub use load::{book, equipped, gear, slot};
 mod loot;
 mod wire;
 mod rules;

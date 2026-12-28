@@ -1,0 +1,239 @@
+"""Discord account and duel transactions against the disposable server."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import hmac
+import re
+import sys
+import time
+
+from check import player, server, sql, token
+
+KEY = "test-only-internal-" + "a" * 32
+SECRET = "test-only-dedicated-" + "b" * 32
+GUILD, USER, OTHER = ("1" * 17, "2" * 18, "3" * 20)
+ROOT = "/api/v1/discord/"
+
+
+def pair(first, second):
+    with ThreadPoolExecutor(2) as pool:
+        a = pool.submit(first)
+        b = pool.submit(second)
+        return a.result(), b.result()
+
+
+def bot(app, path, body=None):
+    return app.ask("GET" if body is None else "POST", ROOT + path, None, body, headers={"x-pocketrealm-bot-key": KEY})[:2]
+
+
+def issue(app, user, secret=SECRET):
+    status, body = bot(app, "link-codes", {"discordUserId": user, "discordGuildId": GUILD})
+    assert status == 201, status
+    code = body["code"]
+    assert re.fullmatch("[A-Z0-9]{8}", code)
+    digest = hmac.digest(secret.encode(), code.encode(), "sha256").hex()
+    assert sql(f"""SELECT expires_at-created_at=INTERVAL '15 minutes',used_at IS NULL FROM discord_link_codes
+                   WHERE code_hash='{digest}' AND discord_user_id='{user}'""") == [["t", "t"]]
+    return code
+
+
+def claim(app, number, code):
+    return app.ask("POST", ROOT + "link", player(number), {"code": " " + code.lower() + " "})[:2]
+
+
+def unlink(app, number):
+    status, body, _ = app.ask("DELETE", ROOT + "link", player(number))
+    assert status == 200 and body["unlinked"] and body["link"]["roleSyncedAt"] is None
+
+
+@contextmanager
+def prepared(program, dedicated=True, **settings):
+    sql(f"""DELETE FROM discord_duels WHERE guild_id='{GUILD}';
+        DELETE FROM discord_account_links WHERE discord_guild_id='{GUILD}';
+        DELETE FROM discord_link_codes WHERE discord_guild_id='{GUILD}';
+        DELETE FROM activity_logs WHERE result->>'achievementId'='discord_linked' AND player_id IN ('{player(1)}','{player(2)}');
+        DELETE FROM player_achievements WHERE achievement_id='discord_linked' AND player_id IN ('{player(1)}','{player(2)}');
+        UPDATE accounts a SET active_player_id=p.id FROM players p
+        WHERE p.account_id=a.id AND p.id IN ('{player(1)}','{player(2)}');""")
+    settings["DISCORD_INTERNAL_API_KEY"] = KEY
+    if dedicated:
+        settings["DISCORD_LINK_CODE_SECRET"] = SECRET
+    with server(program, **settings) as app:
+        for number in (1, 2):
+            app.tokens[player(number)] = token(player(number), accountId=f"account-{number}")
+        yield app
+
+
+def links(program):
+    with prepared(program, False) as app:
+        code = issue(app, USER, KEY)
+        responses = pair(lambda: claim(app, 1, code), lambda: claim(app, 2, code))
+        assert sorted(status for status, _ in responses) == [201, 400]
+        winner = 1 if responses[0][0] == 201 else 2
+        link = responses[winner - 1][1]["link"]
+        path = "links/" + link["id"] + "/synced"
+        assert bot(app, path, {})[0] == 200
+        next_code = issue(app, OTHER, KEY)
+        assert claim(app, winner, next_code)[0] == 409
+        unlink(app, winner)
+        assert bot(app, path, {})[0] == 409
+        assert claim(app, winner, next_code)[0] == 201
+        assert sql(f"""SELECT count(*) FROM player_achievements WHERE player_id='{player(winner)}'
+                       AND achievement_id='discord_linked'""") == [["1"]]
+        assert sql(f"""SELECT count(*) FROM activity_logs WHERE player_id='{player(winner)}'
+                       AND result->>'achievementId'='discord_linked'""") == [["1"]]
+
+
+def conflicts(program):
+    with prepared(program) as app:
+        one, two = issue(app, USER), issue(app, USER)
+        results = pair(lambda: claim(app, 1, one), lambda: claim(app, 2, two))
+        assert sorted(status for status, _ in results) == [201, 409]
+        a = 1 if results[0][0] == 201 else 2
+        assert results[2 - a][1]["error"]["code"] == "DISCORD_USER_ALREADY_LINKED"
+        unlink(app, a)
+        pending = two if a == 1 else one
+        third = issue(app, OTHER)
+        results = pair(lambda: claim(app, 1, pending), lambda: claim(app, 1, third))
+        assert sorted(status for status, _ in results) == [201, 409]
+        assert sql(f"""SELECT count(*) FROM discord_link_codes WHERE discord_guild_id='{GUILD}' AND used_at IS NULL""") == [["1"]]
+
+
+def players():
+    ids = f"('{player(1)}','{player(2)}')"
+    return sql(f"""SELECT to_jsonb(p)-'last_active_at' FROM players p WHERE id IN {ids} ORDER BY id;
+        SELECT to_jsonb(b) FROM turn_banks b WHERE player_id IN {ids} ORDER BY player_id;
+        SELECT to_jsonb(s) FROM skill_point_allocations s WHERE player_id IN {ids} ORDER BY player_id;
+        SELECT to_jsonb(r) FROM pvp_ratings r WHERE player_id IN {ids} ORDER BY player_id;
+        SELECT to_jsonb(i) FROM items i WHERE owner_id IN {ids} ORDER BY id;""")
+
+
+def challenge(app):
+    status, body = bot(app, "duels", {"guildId": GUILD, "channelId": GUILD,
+                           "challengerDiscordUserId": USER, "targetDiscordUserId": OTHER})
+    assert status == 201
+    return body["duel"]["id"]
+
+
+def duels(program):
+    with prepared(program) as app:
+        for n, user in [(1, USER), (2, OTHER)]:
+            assert claim(app, n, issue(app, user))[0] == 201
+        duel = challenge(app)
+        path = f"duels/{duel}/"
+        results = pair(lambda: bot(app, path + "message", {"messageId": USER}),
+                       lambda: bot(app, path + "message", {"messageId": OTHER}))
+        assert sorted(status for status, _ in results) == [200, 409]
+        unlink(app, 2)
+        sql(f"UPDATE players SET current_hp=1,current_mana=0,current_stamina=0 WHERE id='{player(2)}'")
+        before = players()
+
+        def resolve():
+            return bot(app, path + "resolve", {"acceptedByDiscordUserId": OTHER})
+
+        sql("""CREATE FUNCTION refuse_duel() RETURNS trigger LANGUAGE plpgsql AS $$
+               BEGIN RAISE EXCEPTION 'trial'; END $$;
+               CREATE TRIGGER refuse_duel BEFORE UPDATE ON discord_duels FOR EACH ROW
+               WHEN (NEW.status='completed') EXECUTE FUNCTION refuse_duel();""")
+        try:
+            assert resolve()[0] == 500
+            assert sql(f"SELECT status,accepted_at IS NULL FROM discord_duels WHERE id='{duel}'") == [["pending", "t"]]
+        finally:
+            sql("DROP TRIGGER refuse_duel ON discord_duels; DROP FUNCTION refuse_duel();")
+        results = pair(resolve, resolve)
+        assert sorted(status for status, _ in results) == [200, 409]
+        assert sql(f"""SELECT status,completed_at=accepted_at,expires_at-created_at=INTERVAL '2 minutes'
+                       FROM discord_duels WHERE id='{duel}'""") == [["completed", "t", "t"]]
+        assert players() == before
+        first = next(data["duel"]["replay"] for status, data in results if status == 200)
+        assert first == bot(app, path + "replay")[1]["replay"]
+        assert first["entries"] and len(first["entries"]) <= 10
+        assert not bot(app, path + "replay?page=100")[1]["replay"]["entries"]
+
+
+def final_read(program):
+    with prepared(program) as app:
+        for n, user in [(1, USER), (2, OTHER)]:
+            assert claim(app, n, issue(app, user))[0] == 201
+        unreadable, gone = challenge(app), challenge(app)
+        # A timestamp outside the integer range fails only when the reply reads it back.
+        sql(f"""CREATE FUNCTION after_duel() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.id='{gone}' THEN DELETE FROM discord_duels WHERE id=NEW.id;
+                    ELSE UPDATE discord_duels SET expires_at='infinity' WHERE id=NEW.id;
+                    END IF;
+                    RETURN NEW;
+                END $$;
+                CREATE TRIGGER after_duel AFTER UPDATE OF status ON discord_duels FOR EACH ROW
+                WHEN (NEW.status='completed') EXECUTE FUNCTION after_duel();""")
+        accept = {"acceptedByDiscordUserId": OTHER}
+        try:
+            assert bot(app, f"duels/{unreadable}/resolve", accept)[0] == 500
+            assert bot(app, f"duels/{gone}/resolve", accept)[0] == 404
+        finally:
+            sql("DROP TRIGGER after_duel ON discord_duels; DROP FUNCTION after_duel();")
+        saved = sql(f"""UPDATE discord_duels SET expires_at=created_at+INTERVAL '2 minutes'
+                        WHERE id IN ('{unreadable}','{gone}') RETURNING id,status,completed_at=accepted_at;""")
+        assert saved == [[unreadable, "completed", "t"]], "a failed reply undid the completed duel"
+        assert bot(app, f"duels/{unreadable}/resolve", accept)[0] == 409
+        assert bot(app, f"duels/{unreadable}/replay")[1]["replay"]["entries"]
+
+
+def failures(program):
+    with prepared(program) as app:
+        # Force the unique index to reject every draw. Sequence advances survive rollback.
+        code = issue(app, USER)
+        sql("""CREATE SEQUENCE attempts;
+            CREATE FUNCTION collide() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM nextval('attempts');
+            NEW.code_hash := (SELECT code_hash FROM discord_link_codes LIMIT 1);
+            RETURN NEW; END $$;
+            CREATE TRIGGER collide BEFORE INSERT ON discord_link_codes FOR EACH ROW EXECUTE FUNCTION collide();""")
+        try:
+            status, body = bot(app, "link-codes", {"discordUserId": OTHER, "discordGuildId": GUILD})
+            assert status == 500 and body["error"]["code"] == "DISCORD_LINK_CODE_GENERATION_FAILED"
+            assert sql("SELECT last_value FROM attempts") == [["5"]]
+        finally:
+            sql("DROP TRIGGER collide ON discord_link_codes; DROP FUNCTION collide(); DROP SEQUENCE attempts;")
+        sql("""CREATE FUNCTION no_log() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'trial'; END $$;
+            CREATE TRIGGER no_log BEFORE INSERT ON activity_logs FOR EACH ROW
+            WHEN (NEW.activity_type='achievement') EXECUTE FUNCTION no_log();""")
+        try:
+            assert claim(app, 1, code)[0] == 500
+        finally:
+            sql("DROP TRIGGER no_log ON activity_logs; DROP FUNCTION no_log();")
+        assert app.ask("GET", ROOT + "link", player(1))[1]["linked"]
+        assert claim(app, 1, code)[0] == 400
+        assert sql(f"""SELECT count(*) FROM player_achievements WHERE player_id='{player(1)}'
+                       AND achievement_id='discord_linked'""") == [["1"]]
+
+
+def ranking(program):
+    path = f"users/{USER}/rank/character_level?guildId={GUILD}"
+    for interval in (2, 0):
+        with prepared(program, RANKING_SECONDS=interval) as app:
+            assert claim(app, 1, issue(app, USER))[0] == 201
+            assert claim(app, 2, issue(app, OTHER))[0] == 201
+            status, body = bot(app, path)
+            assert status == 200
+            first = body["rank"]
+            assert first["rank"] is not None and first["score"] is not None
+            if interval:
+                other = bot(app, path.replace(USER, OTHER))[1]["rank"]
+                assert other["rank"] != first["rank"]
+            sql(f"UPDATE players SET character_level=character_level+1 WHERE id='{player(1)}'")
+            try:
+                if interval:
+                    assert bot(app, path)[1]["rank"] == first, "a warm board changed before the next refresh"
+                    assert bot(app, path.replace("character_level", "boss_damage"))[1]["rank"]["rank"] is None
+                    time.sleep(interval + 0.1)
+                assert bot(app, path)[1]["rank"]["score"] == first["score"] + 1
+            finally:
+                sql(f"UPDATE players SET character_level=character_level-1 WHERE id='{player(1)}'")
+
+
+if __name__ == "__main__":
+    checks = {test.__name__: test for test in (links, conflicts, duels, final_read, failures, ranking)}
+    for name in sys.argv[2:] or checks:
+        checks[name](sys.argv[1])
+        print(name, "passed", flush=True)

@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "linkrules",
+    const_eval = True,
+    deps = [
+        "//realm/json:json",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "linkrules_test",
+    size = "small",
+    crate = ":linkrules",
+)
