@@ -28,7 +28,8 @@ async function http(lab,req,res) {
     if (req.headers['x-audit-log-reason']) r.reason = decodeURIComponent(req.headers['x-audit-log-reason'])
     if (service==='game' && req.headers['x-pocketrealm-bot-key']!==lab.env.DISCORD_INTERNAL_API_KEY)
       throw Error('Missing game identity')
-    const reply = service==='game'?game(lab,r):rest(lab,r)
+    const reply = service==='game' ? lab.forward
+      ? await lab.forward(lab,r,req,Buffer.concat(chunks)) : game(lab,r) : rest(lab,r)
     idle = reply.idle
     if (reply.status===429) lab.retry = {path:r.path,after:performance.now()+Number(reply.headers['retry-after'])*1000}
     else if (lab.retry?.path===r.path) {
@@ -115,7 +116,8 @@ async function run(lab,s) {
     await until(lab,()=>!lab.pending,12000,true)
   } else {
     await until(lab,()=>!lab.pending && performance.now()-lab.last>=(s.quiet??85) &&
-      (!s.jobs || [...lab.answers.values()].every(values=>!values.length)),s.timeout)
+      (!s.jobs || [...lab.answers.values()].every(values=>!values.length)) &&
+      (!s.done || s.done(lab)),s.timeout)
   }
   for (const [key,values] of lab.answers) if (values.length) throw Error('Missing game request '+key)
   for (const fault of lab.faults) if (fault.values.length) throw Error('Unused fault '+fault.match)
@@ -150,7 +152,9 @@ export async function wire(suite,action) {
   })
   const cache = redis(lab)
   try {
-    await Promise.all([once(https.listen(443,'127.0.0.1'),'listening'),once(cache.listen(6379,'127.0.0.1'),'listening')])
+    const host = suite.host??'127.0.0.1'
+    await Promise.all([once(https.listen(443,host),'listening'),once(cache.listen(6379,host),'listening')])
+    if (suite.play) return await suite.play(lab,s=>run(lab,s))
     const cases = [...suite]
     if (!cases[0]?.start && !cases[0]?.register) cases.unshift({start:true,name:'ready'})
     for (const s of cases) await run(lab,s)
