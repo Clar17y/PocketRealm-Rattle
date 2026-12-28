@@ -27,12 +27,14 @@ Back to the [overall report](README.md). Each case names the report that describ
 
 ## Recordings of the original server
 
-The comparisons above run single services of the original on data in memory. For the recordings the whole original server ran in an isolated lab with its real database. They cover all 238<!--=online_routes--> [routes in scope](../online/reference/COVERAGE.md).
+The comparisons above run single services of the original on data in memory. For the recordings the whole original server ran in an isolated lab with its real database. They cover all 246<!--=online_routes--> [routes in scope](../online/reference/COVERAGE.md).
 
 - **Saved, but answered with an error.** Whoever wins an attack in the Arena or chooses the specialization of a guild gets an error after the change is stored. [Writes despite failure](../online/reference/FINDINGS.md#writes-despite-failure).
 - **Answered with success, but not done.** The database refuses to delete a season character with Arena matches or roulette bets, and the merge still answers that it worked. [Season archives](../online/reference/FINDINGS.md#season-archives-and-tavern-announcements).
 - **A treasury below zero.** Two orders at the same moment spent the same turns of a guild. [Concurrency](../online/reference/FINDINGS.md#concurrency).
-- **Answers that depend on timing.** Played again, the original matched its own recordings on 2,648<!--=replay_steps_equal--> of 2,684<!--=replay_steps--> steps. The others came from competing writers, simultaneous requests and what was read after them. A comparison with a new server has to allow for exactly these. [Replay](../online/reference/verification/README.md).
+- **Answers that depend on timing.** Played again, the original matched the first 55<!--=replay_suites--> suites of its own recordings on 2,648<!--=replay_steps_equal--> of 2,684<!--=replay_steps--> steps. The others came from competing writers, simultaneous requests and what was read after them. A comparison with a new server has to allow for exactly these. [Replay](../online/reference/verification/README.md).
+
+These recordings were then replayed against [the online server](SERVER.md#what-did-each-check-find), and they have grown to 5,715<!--=server_steps--> steps since.
 
 ## Deliberate faults
 

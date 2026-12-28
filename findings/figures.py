@@ -23,10 +23,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+sys.path.append(str(ROOT))
+from online.reference import timings  # Reads and checks the records of how many people a server bears.
+
 FIGURES = HERE / "figures.json"
 AREAS = HERE / "AREAS.md"
 MARKED = re.compile(r"(?:[0-9][0-9,.]*[0-9]|[0-9]|\?)<!--=(\w+)-->")
 CLAUSE = re.compile(r"^\s*ensures\b", re.M)
+SERVER = ROOT / "realm" / "online"
 PINNED = "https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/"
 
 # Numbers that belong to another checked-in page: figure -> page and the words around the number.
@@ -83,7 +87,54 @@ CITED = {
     "wiki_drawn": ("realm/wiki/results/REPORT.md", r"we drew (\d+) statements at random"),
     "play_test_requests": ("realm/connections/results/REPORT.md", r"play test sent about ([\d,]+) requests"),
     "online_routes": ("online/README.md", r"row changes for (\d+) routes"),
-    "excluded_routes": ("online/README.md", r"excludes (\d+) routes for"),
+    "excluded_routes": ("online/README.md", r"excludes (\d+) of the original's"),
+    "unserved_discord": ("online/server/REPORT.md", r"(\d+) for Discord, the callback"),
+    "original_tables": ("online/reference/README.md", r"changes across (\d+) PostgreSQL tables"),
+    "stored_digits": ("realm/online/parts/battle/CONTRACT.md", r"keeps (\d+) significant digits"),
+    "server_test_targets": ("online/server/REPORT.md", r"requires (\d+) passing test targets"),
+    "replay_suites": ("online/reference/README.md", r"steps across (\d+) suites\."),
+    "server_steps": ("online/server/REPORT.md", r"suites and ([\d,]+) steps"),
+    "server_steps_equal": ("online/server/REPORT.md", r"In the replay ([\d,]+) steps match completely"),
+    "server_steps_changed": ("online/server/REPORT.md", r"list has [\d,]+ fields at (\d+)\s+steps"),
+    "server_fields": ("online/server/REPORT.md", r"list has ([\d,]+) fields at"),
+    "suites_before_walks": ("online/reference/README.md", r"4 in a (\d+)th, `ranks`"),
+    "walks_all": ("online/server/REPORT.md", r"We recorded (\d+) such walks"),
+    "walks_steps": ("online/server/REPORT.md", r"replayed their ([\d,]+) steps"),
+    "walks_equal": ("online/server/REPORT.md", r"(\d+) walks had\s+no difference"),
+    "walks_differing": ("online/server/REPORT.md", r"In the other \d+ walks (\d+) steps differed"),
+    "walks_guilds": ("online/server/REPORT.md", r"For the guilds we made (\d+) more\s+recordings"),
+    "evening_minutes": ("online/server/REPORT.md", r"played on the Rattle server for (\d+) minutes"),
+    "evening_minutes_original": ("online/server/REPORT.md", r"on the original for (\d+) minutes"),
+    "evening_requests": ("online/server/REPORT.md", r"sent ([\d,]+) requests to the Rattle server"),
+    "evening_changes": ("online/server/REPORT.md", r"and ([\d,]+) of them changed something"),
+    "second_clicks_server": ("online/server/REPORT.md", r"\d+ of (\d+) second clicks counted on the Rattle server"),
+    "second_clicks_counted_server": ("online/server/REPORT.md", r"(\d+) of \d+ second clicks counted on the Rattle server"),
+    "second_clicks_original": ("online/server/REPORT.md", r"counted on the Rattle server and \d+ of (\d+)\s+on the original"),
+    "second_clicks_counted_original": ("online/server/REPORT.md", r"counted on the Rattle server and (\d+) of \d+\s+on the original"),
+    "build_seconds": ("online/server/REPORT.md", r"tests, took ([\d,]+) seconds in"),
+    "program_bytes": ("online/server/REPORT.md", r"programs `online` with ([\d,]+) bytes"),
+    "server_proof_faults": ("online/server/REPORT.md", r"require (\d+) edits to fail"),
+    "server_runtime_faults": ("online/server/REPORT.md", r"and (\d+) runtime faults to be seen"),
+    "boss_fighters": ("online/server/REPORT.md", r"admits at most (\d+) fighters"),
+    "refresh_token_days": ("online/server/REPORT.md", r"until it expires, (\d+) days by default"),
+    "ranking_seconds": ("online/server/REPORT.md", r"can be up to (\d+) seconds old"),
+    "guild_bonus_seconds": ("realm/online/shared/tax/CONTRACT.md", r"bonuses of a player for up to (\d+) seconds"),
+    "attribute_limit": ("realm/online/parts/hero/CONTRACT.md", r"or (\d+) allocated plus unspent attribute"),
+    "storm_players": ("online/server/REPORT.md", r"used (\d+) players and seed"),
+    "storm_failed_requests": ("online/server/REPORT.md", r"expedition reads in ([\d,]+) requests"),
+    "storm_requests": ("online/server/REPORT.md", r"In those runs \d+ players made ([\d,]+) requests"),
+    "storm_requests_many": ("online/server/REPORT.md", r"\(slowest [\d.]+ s\), \d+ players made ([\d,]+) requests"),
+    "storm_players_many": ("realm/online/trial/STORM.md", r"each (\d+)-player run abandoned 100"),
+    "storm_busy_explorations": ("realm/online/trial/STORM.md", r"(\d+) exploration and \d+ roulette bet requests"),
+    "storm_busy_bets": ("realm/online/trial/STORM.md", r"exploration and (\d+) roulette bet requests"),
+    "boss_round_fighters": ("realm/online/HOSTING.md", r"Boss round, (\d+) fighters \| 300 \|"),
+    "boss_round_statements": ("realm/online/HOSTING.md", r"Boss round, 40 fighters \| (\d+) \|"),
+    "small_machine_mb": ("realm/online/HOSTING.md", r"\| Half a processor, (\d+) MB"),
+    "larger_machine_gb": ("realm/online/HOSTING.md", r"\| One processor, (\d+) GB"),
+    "waiting_limit": ("online/reference/measurements/README.md", r"with 503 when more than (\d+) wait"),
+    "waiting_limit_server": ("online/reference/measurements/README.md", r"and ([\d,]+) actions that wait for a worker"),
+    "proof_threads": ("scripts/verify-server.sh", r"One proof can use (\d+) threads"),
+    "proof_gib": ("scripts/verify-server.sh", r"threads and (\d+) GiB"),
     "replay_steps": ("online/reference/README.md", r"exactly on [\d,]+\s+of ([\d,]+) steps"),
     "replay_steps_equal": ("online/reference/README.md", r"exactly on ([\d,]+)\s+of [\d,]+ steps"),
 }
@@ -139,9 +190,9 @@ def crate(folder: Path) -> dict:
     }
 
 
-def used_by_the_game() -> set[Path]:
-    """Every folder under realm/ that the build file of the game needs, directly or through another package."""
-    found, waiting = set(), [ROOT / "realm" / "app"]
+def needed_by(program: Path) -> set[Path]:
+    """Every folder under realm/ that the build file of a program needs, directly or through another package."""
+    found, waiting = set(), [program]
     while waiting:
         folder = waiting.pop()
         if folder not in found:
@@ -152,13 +203,19 @@ def used_by_the_game() -> set[Path]:
 
 
 def crates() -> dict[str, list[dict]]:
-    """Packages by group: the application, what it uses, what only an online server would use, and older studies."""
-    groups: dict[str, list[dict]] = {"application": [], "game": [], "online": [], "engine": []}
-    used = used_by_the_game()
+    """Packages by group: the application, what it uses, the online server and its libraries, and older studies."""
+    groups: dict[str, list[dict]] = {"application": [], "game": [], "online": [], "server": [], "engine": []}
+    game = ROOT / "realm" / "app"
+    used = needed_by(game)
     for lib in sorted([*ROOT.glob("realm/*/src"), *ROOT.glob("realm/*/*/src")]):
         folder = lib.parent
-        if any(lib.glob("*.rt")) and folder.name != "probe":  # A probe only runs a package for a comparison.
-            groups["application" if folder.name == "app" else "game" if folder in used else "online"].append(crate(folder))
+        if folder.name == "probe" or SERVER in folder.parents:  # A probe only runs a package for a comparison.
+            continue
+        if any(lib.glob("*.rt")):
+            groups["application" if folder == game else "game" if folder in used else "online"].append(crate(folder))
+    for lib in sorted(SERVER.glob("**/src")):
+        if any(lib.glob("*.rt")) and "probe" not in lib.parts:
+            groups["server"].append(crate(lib.parent))
     for lib in sorted(ROOT.glob("*/src/lib.rt")):
         groups["engine"].append(crate(lib.parent.parent))
     if (ROOT / "src" / "lib.rt").exists():
@@ -295,6 +352,8 @@ def cited() -> dict:
     return {**found,
             "early_check_s_low": round(found["early_check_s_low"]),
             "early_check_s_high": round(found["early_check_s_high"]),
+            "build_minutes": round(found["build_seconds"] / 60),
+            "program_mib": round(found["program_bytes"] / 2**20, 1),
             "later_comparisons": found["later_rattle_beats_node"] + found["later_node_beats_rattle"]}
 
 
@@ -335,19 +394,6 @@ def bosses() -> dict:
     }
 
 
-def original_server() -> dict:
-    """How fast the original server answered on its own, with one player and with a thousand."""
-    folder = ROOT / "online" / "reference" / "measurements"
-    one, many = (json.loads((folder / name).read_text(encoding="utf-8")) for name in ("1.json", "1000.json"))
-    return {
-        "original_players": many["players"],
-        "original_ms_one": round(one["combined"]["p50Ms"], 1),
-        "original_ms_many": round(many["combined"]["p50Ms"]),
-        "original_requests_s_one": round(one["combined"]["requestsPerSec"]),
-        "original_requests_s_many": round(many["combined"]["requestsPerSec"]),
-    }
-
-
 def findings() -> dict:
     """How many findings each part of ORIGINAL.md lists."""
     parts = re.split(r"^## \d\. ", (HERE / "ORIGINAL.md").read_text(encoding="utf-8"), flags=re.M)[1:]
@@ -381,10 +427,108 @@ def original() -> dict:
     }
 
 
+def server(game: list[dict], own: list[dict]) -> dict:
+    """The online server: its packages, the rules it calls, its checks and the code of others in it."""
+    bare = [c for c in own if not c["clauses"]]
+    dialect = [c for c in own if "dialect(Rust)" in "".join(
+        p.read_text(encoding="utf-8") for p in (ROOT / c["path"] / "src").glob("*.rt") if p.stem in ("lib", "main"))]
+    needed = {p.relative_to(ROOT).as_posix() for p in needed_by(SERVER / "app")}
+    rules = [c for c in game if c["path"] in needed]
+    foreign = sorted((ROOT / "realm" / "foreign").rglob("*.rs"))
+    records = ROOT / "online" / "server"
+    named = json.loads((records / "differences.json").read_text(encoding="utf-8"))
+    website = json.loads((records / "results" / "website-sample.json").read_text(encoding="utf-8"))["chapters"].values()
+    cases = [p.stem for p in (ROOT / "online" / "reference" / "cases").glob("*.mjs")]
+    small, *_, large = json.loads((records / "results" / "scale-sample.json").read_text(encoding="utf-8"))
+    return {
+        "server_crates": len(own),
+        "server_clauses": total(own, "clauses"),
+        "server_code_lines": total(own, "code_lines"),
+        "server_test_lines": total(own, "test_lines"),
+        "server_spec_lines": total(own, "spec_lines"),
+        "server_proof_lines": total(own, "proof_lines"),
+        "server_bare_crates": len(bare),
+        "server_bare_lines": total(bare, "code_lines"),
+        "server_unproved_lines": total(dialect, "code_lines"),
+        "server_rule_crates": len(rules),
+        "server_rule_clauses": total(rules, "clauses"),
+        "server_driver_lines": tree_lines(SERVER, "*/*.py") + tree_lines(records, "*.py"),
+        "server_waits": sum("TURN_STATE_CHANGED" in step["reason"] for step in named),
+        "walks_published": sum(name.startswith("walk-") for name in cases),
+        "found_suites": sum(name.startswith("found-") for name in cases),
+        "website_steps": sum(chapter["steps"] for chapter in website),
+        "website_checks": sum(chapter["checks"] for chapter in website),
+        "ranking_characters_small": small["characters"],
+        "ranking_ms_small": small["summary_ms"],
+        "ranking_characters_large": large["characters"],
+        "ranking_ms_large": large["summary_ms"],
+        "foreign_files": len(foreign),
+        "foreign_lines": sum(lines(p) for p in foreign),
+    }
+
+
+NAMES = {"original": "original", "candidate": "server"}  # What the timing records and the figures call both servers.
+
+
+def people() -> dict:
+    """The largest crowd that each server bore in both runs, what each needed for the original's largest on half a
+    processor, and how quick the original is on Alpine and on Ubuntu."""
+    runs = {size: timings.collect([timings.ROOT / "people" / f"{size}-{run}" for run in (1, 2)], "people")[1]
+            for size in ("half", "one", "whole", "alpine")}
+    data = {"people_open_end": [], "people_only_refused": []}
+    for size in ("half", "one", "whole"):
+        for name, who in NAMES.items():
+            data[f"people_{who}_{size}"], open_end = timings.highest(runs[size][name])
+            data["people_open_end"] += [f"{who}_{size}"] * open_end
+        # The original's true limit lies below the next larger crowd that was tried.
+        data[f"people_failed_{size}"] = above = min(n for n, _ in runs[size]["original"] if n > data[f"people_original_{size}"])
+        codes = {code for (n, _), report in runs[size]["original"].items() if n == above for code in report["trials"][0]["statuses"]}
+        data["people_only_refused"] += [size] * (codes == {"200", "503:ACTIVITY_BUSY"})
+    crowd = data["people_original_half"]
+    assert crowd, "the original bore no crowd on half a processor, so the page has to compare another one"
+    data["alpine_people"], = {n for n, _ in runs["alpine"]["original"]}
+    for place, size in (("alpine", "alpine"), ("ubuntu", "whole")):
+        reports = [report for (n, _), report in runs[size]["original"].items() if n == data["alpine_people"]]
+        assert len(reports) == 2 and not any("broken" in report for report in reports), \
+            f"the original broke down on {place}, so the page needs another sentence"
+        data[f"{place}_ms"] = round(max(report["trials"][0]["p95Ms"] for report in reports))
+        data[f"{place}_failed_percent"] = round(max(failed(report["trials"][0]) for report in reports))
+    for name, who in NAMES.items():
+        trials = [report["trials"][0] for (n, _), report in runs["half"][name].items() if n == crowd]
+        uses = [[trial["use"][part] for part in ("server", "redis") if trial["use"][part]] for trial in trials]
+        data[f"crowd_ms_{who}"] = round(max(trial["p50Ms"] for trial in trials), 1)
+        data[f"crowd_cpu_{who}"] = round(max(100 * sum(use["cpuMs"] for use in part) / trial["useMs"] for trial, part in zip(trials, uses)))
+        data[f"crowd_mib_{who}"] = round(max(sum(use["memoryMiB"] for use in part) for part in uses))
+    return data
+
+
+def failed(result: dict) -> float:
+    """The share of the requests that got no answer with 200, in percent."""
+    return 100 * (1 - result["successes"] / result["requests"])
+
+
+def hurry() -> dict:
+    """What the largest crowd got whose players never pause. There the Rattle server is not always the quicker one."""
+    data = {}
+    for storage in ("memory", "disk"):
+        servers = timings.collect([timings.ROOT / "compare" / storage], "players")[1]
+        original, own = (servers[name][max(servers[name])] for name in NAMES)
+        assert original["players"] == own["players"], "both servers need the same crowd"
+        data[f"hurry_routes_slower_{storage}"] = sum(own["routes"][route] > ms for route, ms in original["routes"].items())
+    # The page gives the other results for the data on disk.
+    data |= {"hurry_players": own["players"], "hurry_routes": len(own["routes"])}
+    for who, report in (("original", original), ("server", own)):
+        data[f"hurry_ms_{who}"] = round(report["combined"]["p50Ms"])
+        data[f"hurry_answers_s_{who}"] = round(report["combined"]["successesPerSec"])
+        data[f"hurry_failed_percent_{who}"] = round(failed(report["combined"]))
+    return data
+
+
 def compute() -> dict:
     groups, rows = crates(), releases()
     first, last = rows[0], rows[-1]
     game, app, online, engine = (groups[key] for key in ("game", "application", "online", "engine"))
+    own = groups["server"]
     bare = [c for c in game if not c["clauses"]]
     by_hand = [c for c in game if c["clauses"] and c["hand_proofs"]]
     loops = [c for c in game if c["clauses"] and c["loop_facts"] and not c["hand_proofs"]]
@@ -459,13 +603,15 @@ def compute() -> dict:
         "engine_spec_lines": total(engine, "spec_lines"),
         "engine_proof_lines": total(engine, "proof_lines"),
         "engine_test_lines": total(engine, "test_lines"),
-        "all_clauses": total(game + app + online + engine, "clauses"),
+        "all_clauses": total(game + app + online + own + engine, "clauses"),
         "driver_lines": tree_lines(ROOT / "realm" / "checks", "*.py")
         + tree_lines(ROOT / "realm" / "checks", "*.mjs"),
+        **server(game, own),
+        **people(),
+        **hurry(),
         **cited(),
         **areas(),
         **bosses(),
-        **original_server(),
         **findings(),
         **original(),
         "crates": groups,
@@ -516,7 +662,8 @@ def areas_page(data: dict) -> str:
     titles = {
         "game": "Game packages under `realm/`",
         "application": "The application",
-        "online": "Base libraries for an online server under `realm/`, not used by the game",
+        "online": "Libraries of the online server under `realm/`, not used by the local game",
+        "server": "The online server under `realm/online`",
         "engine": "Engine studies at the repository root",
     }
     for key, title in titles.items():

@@ -11,7 +11,7 @@ To port a rule we had to read it closely, and many rules were then run side by s
 
 ## How to read the tables
 
-Every link in the column "Where" leads to the [pinned revision](https://github.com/Clar17y/PocketRealm/tree/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31) of the original. Nobody tried these cases in the live game, and it may have changed since.
+The column "Native game" names what the local game does. The [online server](SERVER.md#where-does-it-differ-from-the-original) keeps more of the original's behaviour. Every link in the column "Where" leads to the [pinned revision](https://github.com/Clar17y/PocketRealm/tree/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31) of the original. Nobody tried these cases in the live game, and it may have changed since.
 
 - **Ran** means that a check in this repository executed this part of the original's code with made-up data and saw the behaviour. For some rows that was the [whole original server](../online/reference/README.md) with its database. The link leads to the check or its report.
 - **Read** means that we followed the code and did not execute this case. A reading can miss something elsewhere that changes the outcome.

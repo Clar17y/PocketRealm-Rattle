@@ -1,16 +1,16 @@
 # What the port of PocketRealm to Rattle has shown so far
 
-**Every screen area of the original game now has a playable counterpart in one native program whose game rules are machine-checked. It serves one player or a small invited group on one computer and does not replace the online game. The mistakes that reached a finished build were found by other means than proof: comparison with the original, test games, review and play.**
+**Every screen area of the original game now has a playable counterpart in one native program whose game rules are machine-checked. It serves one player or a small invited group on one computer. A second program, [the online server](SERVER.md), serves the original's unchanged website on the original's own database tables. The mistakes that reached a finished build were found by other means than proof: comparison with the original, test games, review and play.**
 
 PocketRealm is a role-playing game for the browser, written in TypeScript with a database behind it. Rattle is a programming language whose compiler refuses to build a function unless it can prove the statements written next to it. This project rebuilds the game in Rattle, area by area, and checks each area against [one fixed revision](https://github.com/Clar17y/PocketRealm/tree/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31) of the original.
 
-After 34<!--=releases--> releases there are playable features in all 27<!--=areas--> of the original's screen areas. That is no claim of complete parity. The [progress page](../realm/PROGRESS.md) names what a player can do in each area and what is still missing. Releases were compared with the original, attacked with deliberate faults, played over HTTP and, later, reviewed by a reader who had not written the code. Each of those methods caught errors that the others had missed. There is no fair speed comparison of the whole game with the original, and nobody measured the effort the port took.
+After 34<!--=releases--> releases there are playable features in all 27<!--=areas--> of the original's screen areas. That is no claim of complete parity. The [progress page](../realm/PROGRESS.md) names what a player can do in each area and what is still missing. Releases were compared with the original, attacked with deliberate faults, played over HTTP and, later, reviewed by a reader who had not written the code. Each of those methods caught errors that the others had missed. The online server was [measured beside the original](SERVER.md#how-many-people-can-play-at-once). The local game never was, and nobody measured the effort the port took.
 
-The latest release covered here brought eleven areas at once, among them seasons, chat, the bestiary, the wiki and a desk for the host. The [report on the seasons](../realm/seasons/results/REPORT.md#measured-cost) names them all. The rule packages of the game now carry 2,417<!--=game_clauses--> statements that the compiler has to prove. The application around them has 40,350<!--=app_code_lines--> lines without its tests and 0<!--=app_clauses--> such statements. It answers requests, builds pages and decides which rule to call and what to save.
+The latest release of the local game brought eleven areas at once, among them seasons, chat, the bestiary, the wiki and a desk for the host. The [report on the seasons](../realm/seasons/results/REPORT.md#measured-cost) names them all. The rule packages of the game now carry 2,417<!--=game_clauses--> statements that the compiler has to prove. The application around them has 40,350<!--=app_code_lines--> lines without its tests and 0<!--=app_clauses--> such statements. It answers requests, builds pages and decides which rule to call and what to save.
 
-The next goal is a server that can take the place of the original's online service. So far the repository holds [recordings of the original server](../online/README.md) to compare it with and 8<!--=online_crates--> [libraries](../online/base/REPORT.md) for it, but no running server.
+The online server has [a page of its own](SERVER.md), because a reader asks it other questions: whether the original's website runs on it, how it copes with many players, and where it differs from the original on purpose. It was compared with [recordings of the original server](../online/README.md) and with random players on both servers. It uses 9<!--=online_crates--> libraries made for it, most of them [released before](../online/base/REPORT.md). The rest of this report is about the local game.
 
-[Every release and package, from the records](AREAS.md) · [What was found in the original game](ORIGINAL.md) · [Which method found what, and where reports and records differ](METHODS.md) · [Play the game](../realm/README.md)
+[The online server](SERVER.md) · [Every release and package, from the records](AREAS.md) · [What was found in the original game](ORIGINAL.md) · [Which method found what, and where reports and records differ](METHODS.md) · [Play the game](../realm/README.md)
 
 Every number written in digits comes from the build and timing records, from the sources or from the page that measured it. [One script](figures.py) collects them. A [test](test_figures.py) fails when a number here has no source or no longer matches it. New releases and packages are found without a change to the script.
 
@@ -27,7 +27,8 @@ A **clause** is a named statement after a function, such as "a refused spend lea
 |---|---:|---:|---:|---:|---:|---:|
 | Rule packages of the game (`realm/`) | 75<!--=game_crates--> | 2,417<!--=game_clauses--> | 35,182<!--=game_code_lines--> | 3,944<!--=game_spec_lines--> | 1,110<!--=game_proof_lines--> | 18,262<!--=game_test_lines--> |
 | The application (`realm/app`) | 1<!--=app_crates--> | 0<!--=app_clauses--> | 40,350<!--=app_code_lines--> | 0<!--=app_spec_lines--> | 12<!--=app_proof_lines--> | 26,500<!--=app_test_lines--> |
-| Libraries for an online server, not used by the game | 8<!--=online_crates--> | 95<!--=online_clauses--> | 3,700<!--=online_code_lines--> | 902<!--=online_spec_lines--> | 1,749<!--=online_proof_lines--> | 861<!--=online_test_lines--> |
+| Libraries of the online server, not used by the local game | 9<!--=online_crates--> | 95<!--=online_clauses--> | 3,787<!--=online_code_lines--> | 902<!--=online_spec_lines--> | 1,749<!--=online_proof_lines--> | 903<!--=online_test_lines--> |
+| [The online server](SERVER.md) (`realm/online`) | 59<!--=server_crates--> | 75<!--=server_clauses--> | 38,969<!--=server_code_lines--> | 153<!--=server_spec_lines--> | 181<!--=server_proof_lines--> | 3,771<!--=server_test_lines--> |
 | Earlier studies of single engine rules | 48<!--=engine_crates--> | 1,893<!--=engine_clauses--> | 13,916<!--=engine_code_lines--> | 4,254<!--=engine_spec_lines--> | 915<!--=engine_proof_lines--> | 18,796<!--=engine_test_lines--> |
 
 Rule lines define what a clause refers to. Proof lines are steps that the compiler did not find by itself. [Appendix A](AREAS.md#game-packages-under-realm) gives the count for each package. Five of the game packages have no clause at all: the [HTTP reader](../realm/http/src/lib.rt), the [file storage](../realm/save/src/lib.rt), the [wiki](../realm/wiki/src/lib.rt), the [sentences of the chat](../realm/chat/words/src/lib.rt) and those about [spare gear](../realm/salvage/text/src/lib.rt).
@@ -46,11 +47,13 @@ A clause says that a function matches a rule that the authors wrote down. It doe
 - The choice of actions: which button leads to which rule, and whether an event reaches quests and achievements.
 - A whole round of a fight. Hit rolls, damage, healing and costs are proved one by one. Who acts, who is attacked and in which order is only compared with the original, for [world bosses](../realm/encounters/results/REPORT.md#proof-coverage), [guild expeditions](../realm/raids/results/REPORT.md#limits), [rooms](../realm/siteplay/results/REPORT.md#compared-with-the-original) and [the Arena](../realm/pvp/results/REPORT.md#how-we-tested-this).
 
+The online server adds [more such parts](SERVER.md#what-is-proved-and-what-is-only-tested): database commands, locks, threads and a database client that others wrote.
+
 Some packages state their own gaps. In Rankings the score, the order of two players and one player's position are proved, but not the functions that [assemble the board](../realm/standings/results/REPORT.md#proof-coverage). For guilds each decision is proved, but not that [the whole state stays right](../realm/guilds/results/REPORT.md#proof-coverage) after many of them.
 
 ## 2. Which method found which mistakes
 
-Seven methods were used. [Appendix C](METHODS.md) lists the cases with links.
+Seven methods were used for the local game. [Appendix C](METHODS.md) lists the cases with links. The online server also went through [storms of many players](SERVER.md#what-did-each-check-find), an evening in real browsers and random players. The last two found faults that [proofs and recordings had missed](SERVER.md#what-the-proofs-and-the-recordings-missed).
 
 | Method | What it is | Typical catch that the others missed |
 |---|---|---|
@@ -72,7 +75,7 @@ Five observations follow from the cases.
 
 ## 3. Bugs and surprises in the original game
 
-[Appendix B](ORIGINAL.md) lists 72<!--=findings--> findings, each with a link to the line in the original: 41<!--=mistakes--> mistakes, 24<!--=surprises--> surprises that may be intended, and 7<!--=text_differences--> texts that say something else than the code. The [report about the wiki](../realm/wiki/results/REPORT.md#what-the-original-wiki-gets-wrong) adds 53<!--=wiki_contradictions--> places where the original's wiki contradicts its own game. The port keeps the original behaviour in most cases and says so. Examples:
+[Appendix B](ORIGINAL.md) lists 72<!--=findings--> findings, each with a link to the line in the original: 41<!--=mistakes--> mistakes, 24<!--=surprises--> surprises that may be intended, and 7<!--=text_differences--> texts that say something else than the code. The [report about the wiki](../realm/wiki/results/REPORT.md#what-the-original-wiki-gets-wrong) adds 53<!--=wiki_contradictions--> places where the original's wiki contradicts its own game. The port keeps the original behaviour in most cases and says so. The column names what the local game does. The online server [keeps more](SERVER.md#where-does-it-differ-from-the-original), because its comparison needs the same answers. Examples:
 
 | Finding in the original | Port |
 |---|---|
@@ -88,7 +91,7 @@ These are findings about one pinned revision, read in the code or run with made-
 
 ## 4. What it cost
 
-All figures are for one build machine and builds that reuse earlier results.
+All figures are for the local game, one build machine and builds that reuse earlier results. The online server has [figures of its own](SERVER.md#what-did-it-cost).
 
 | Measure | First release | Latest release |
 |---|---:|---:|
@@ -103,7 +106,7 @@ The program grew 18.8<!--=binary_growth--> times. The application is compiled as
 
 The full check repeats every proof, every deliberate fault, every comparison and every test game of all releases. It took 21<!--=check_minutes_first--> minutes when first recorded and 121<!--=check_minutes_longest--> minutes at its longest, for the Quests release. Later it was split into parts, and several of them run at once. For the latest release that meant 152<!--=check_minutes_last--> minutes of waiting for 547<!--=check_summed_minutes_last--> minutes of summed work in 67<!--=check_parts_last--> parts, [one of which ran twice](../realm/seasons/results/REPORT.md#measured-cost) because the busy machine had left a request unanswered for five seconds. [Running faults in parallel](../proofbatch/README.md) had earlier cut one set from 368<!--=fault_set_s_before--> to 133<!--=fault_set_s_after--> seconds.
 
-The native unit tests have 44,762<!--=native_test_lines--> lines. The drivers that compare with the original and play campaigns have 87,243<!--=driver_lines--> lines of Python and JavaScript, more than the native game without its tests. Rule text is small: 3,944<!--=game_spec_lines--> lines. Proof text is smaller still, because the compiler finds most proofs by itself. 43<!--=packages_proved_alone--> of the 70<!--=packages_with_clauses--> packages with clauses needed no proof text at all, 20<!--=packages_with_loop_facts--> needed only facts about their loops, and 7<!--=packages_with_hand_proofs--> needed proofs written by hand. The 8<!--=online_crates--> libraries for the server are different: they have 1,749<!--=online_proof_lines--> lines of proof for 95<!--=online_clauses--> clauses.
+The native unit tests have 44,762<!--=native_test_lines--> lines. The drivers that compare with the original and play campaigns have 87,893<!--=driver_lines--> lines of Python and JavaScript, more than the native game without its tests. Rule text is small: 3,944<!--=game_spec_lines--> lines. Proof text is smaller still, because the compiler finds most proofs by itself. 43<!--=packages_proved_alone--> of the 70<!--=packages_with_clauses--> packages with clauses needed no proof text at all, 20<!--=packages_with_loop_facts--> needed only facts about their loops, and 7<!--=packages_with_hand_proofs--> needed proofs written by hand. The libraries of the online server are different: they have 1,749<!--=online_proof_lines--> lines of proof for 95<!--=online_clauses--> clauses.
 
 **Not measured.**
 
@@ -113,20 +116,19 @@ The native unit tests have 44,762<!--=native_test_lines--> lines. The drivers th
 
 ## 5. Speed
 
-**For the whole game there is no fair comparison.** The original server and the native game were each timed alone, with different requests and a different number of players.
+**The online server and the original were measured side by side**, with the same requests on the same machine. The question was [how many people each can bear](SERVER.md#how-many-people-can-play-at-once). On half a processor the original bore 100<!--=people_original_half--> people and the Rattle server 1,200<!--=people_server_half--> or more. On one processor it was 400<!--=people_original_one--> against 2,400<!--=people_server_one--> or more, on the whole computer 1,500<!--=people_original_whole--> against 3,000<!--=people_server_whole--> or more. Part of this comes from another design and not from the language: the original refuses journeys and explorations when too many wait, and the Rattle server lets far more of them wait. [In places the Rattle server is slower](SERVER.md#where-the-rattle-server-is-slower). With 1,000<!--=hurry_players--> players who never pause, its typical answer took 600<!--=hurry_ms_server--> ms and the original's 211<!--=hurry_ms_original--> ms.
 
-- **The native game**, with one client on the same computer: across releases the slowest kind of request had a median near 3.3<!--=slowest_request_ms_median--> ms. These are the requests that save. The quickest read took about 0.25<!--=fastest_request_ms_low--> ms. The runs do not separate the cost of the file write from the rest. The slowest kind of all, creating an account, took 358.8<!--=slowest_request_ms_high--> ms, because a password is slow to check on purpose. [Everybody else waits](../realm/accounts/results/REPORT.md#what-a-slow-hash-costs) during that time.
-- **The original server**, with the client, its cache and its database in memory, all [on one machine](../online/reference/measurements/README.md): one player got half of the answers within 14.7<!--=original_ms_one--> ms. With 1,000<!--=original_players--> players, each of whom sent the next request as soon as the last one was answered, it handled 110<!--=original_requests_s_many--> requests per second, and half of the answers took more than 2,242<!--=original_ms_many--> ms. People who read a page in between would ask far less often. The server ran in the [container](../online/reference/Dockerfile) that was made to record its answers, so these figures say nothing about the game as it was hosted.
+For the local game there is no such comparison. It was timed alone, with one client on the same computer. Across releases the slowest kind of request had a median near 3.3<!--=slowest_request_ms_median--> ms. These are the requests that save. The quickest read took about 0.25<!--=fastest_request_ms_low--> ms. The runs do not separate the cost of the file write from the rest. The slowest kind of all, creating an account, took 358.8<!--=slowest_request_ms_high--> ms, because a password is slow to check on purpose. [Everybody else waits](../realm/accounts/results/REPORT.md#what-a-slow-hash-costs) during that time.
 
-Fair comparisons exist only for single calculations in the earlier studies, with the same inputs in each language:
+The earlier studies compared single calculations, with the same inputs in each language:
 
 - The [first 28<!--=workloads--> workloads](../evidence/README.md) gave 56<!--=workload_comparisons--> comparisons. After a warm-up, Rattle had a lower median than the same calculation in JavaScript in all 56<!--=rattle_beats_node-->. Rust beat Rattle in 39<!--=rust_beats_rattle-->.
 - In 28<!--=later_comparisons--> comparisons with [larger workloads](../synthesis/RESULTS.md), Rattle beat JavaScript in 14<!--=later_rattle_beats_node--> and lost 14<!--=later_node_beats_rattle-->. Rust beat Rattle in 26<!--=later_rust_beats_rattle-->.
 - A Rattle calculator [behind the original service](../turnbridge/results/REPORT.md), in a process of its own, made the service far slower. The median over twenty service scenarios was 29.91<!--=bridge_rattle_ms--> ms instead of 0.449<!--=bridge_original_ms--> ms.
 
-None of this shows that the port is faster for a player.
+None of these studies shows that a player would notice a faster game.
 
-## 6. What was hard, and what a production service would need
+## 6. What was hard, and what the online server has instead
 
 **Hard in Rattle.**
 
@@ -135,7 +137,7 @@ None of this shows that the port is faster for a player.
 - Exact agreement with JavaScript numbers took care. The [sign of zero](../curves/results/REPORT.md) and the [power function](../power/results/REPORT.md) each needed a correction or a study of its own.
 - The proof tool often refuses a fault without giving an example. In [several releases](METHODS.md#deliberate-faults) the expected output had to be corrected, not the clause.
 
-**Worked around.**
+**Worked around in the local game.**
 
 - No database. Each character is one file of about 64<!--=save_kib--> KiB at most, replaced whole under a lock. The original has no such limit. Whoever has a full file [cannot sign up for a world boss](../realm/encounters/README.md) and may even be unable to [take something out of the backpack](../realm/pack/results/REPORT.md).
 - No transactions across files. The game first saves what it has decided, then writes the files one by one, and finishes at the next start if it was stopped. A [paid letter](../realm/mail/results/REPORT.md), a [boss round](../realm/encounters/results/REPORT.md#one-decision-several-files), an [attack in the Arena](../realm/pvp/results/REPORT.md#one-challenge-changes-three-files) and a [round of an expedition](../realm/raids/results/REPORT.md#a-fight-that-nobody-has-to-watch) work that way.
@@ -143,11 +145,12 @@ None of this shows that the port is faster for a player.
 - No live messages. A page shows what was true when it was made, and the page for watching the chat [reloads itself](../realm/chat/CONTRACT.md#seeing-new-messages-without-a-socket).
 - One computer. Members have accounts with passwords, but the connection is local and not encrypted, and another program on that computer [can collect the session](../realm/accounts/results/REPORT.md#limits) of a player who opens its page.
 
-**Needed for many players.** Storage with real transactions and no size limit. Several requests at once, and then proofs or tests about their order: the recordings show [what the original suffers there](../online/reference/FINDINGS.md#concurrency). Encrypted connections, recovery of an account by email, live messages. Clauses, or at least systematic fault tests, for storage and for the order of steps, where the escaped errors were. A way to follow changes in the original.
+**What the [online server](SERVER.md) has instead.** A database with real transactions, many actions at once, live messages, and letters for a forgotten password. A [proxy in front of it](../realm/online/HOSTING.md#start-and-connect) has to encrypt the connections of the players. Still missing there: clauses for the order of steps, more than one process for one world, and a way to follow changes in the original.
 
 ## 7. What remains unproved, untested or outside
 
-- **Outside the port:** the host's desk still has [no forms](../realm/PROGRESS.md#what-is-still-missing-on-these-screens) for guild treasuries, for the waiting times of expeditions, for pinning a chat message and for seasons. Of the original's 278<!--=routes--> [routes](../appmap/HANDLERS.md), 40<!--=excluded_routes--> serve [Discord, payments and push messages](../online/README.md), and the port has none of these.
+- **Outside the port:** the host's desk still has [no forms](../realm/PROGRESS.md#what-is-still-missing-on-these-screens) for guild treasuries, for the waiting times of expeditions, for pinning a chat message and for seasons. Neither program has Discord, payments or push messages. The online server answers 246<!--=online_routes--> of the original's 278<!--=routes--> [routes](../appmap/HANDLERS.md). The [other 32<!--=excluded_routes-->](../online/README.md) serve Discord, the payment service and one list for administrators.
+- **The online server:** what is unproved and untested there stands [on its page](SERVER.md#what-remains-unproved-untested-or-outside). The following points are about the local game.
 - **Unproved:** every part that [has no clause](#1-what-the-compiler-guarantees-and-what-it-does-not). Agreement with the original is tested on chosen inputs, never proved.
 - **Untested:** power loss and failing disks. Several machines on one save directory. More than 8<!--=boss_players_at_once--> players sending requests at the same moment. The native game beside the whole original with its database: the comparisons ran the original's code on data in memory. Real browsers beyond short sessions, several of which [left no record](METHODS.md#where-reports-and-records-differ). Long games from a new character: many cases start from characters that we supplied.
 - **Not protected:** save files have no checksum. The game [refused all 2,827<!--=boss_damaged_sets--> damaged or mismatched sets](../realm/encounters/results/REPORT.md#one-decision-several-files) of boss files that we tried, but accepts a changed value that still makes sense, such as more gold.
@@ -156,10 +159,10 @@ None of this shows that the port is faster for a player.
 ## What a team should take from it
 
 1. Write the rule in plain words before the code, and keep later corrections visible. Each area has such a contract, [for example the seasons](../realm/seasons/CONTRACT.md).
-2. Treat a proof as a check of the code against your rule, and budget separately for checking the rule against reality.
+2. Treat a proof as a check of the code against your rule, and budget separately for checking the rule against reality. Programs that send the same random requests to the original and to your version [can find cases that nobody thought of](SERVER.md#what-the-proofs-and-the-recordings-missed).
 3. Put the most testing where there are no clauses: storage, ordering and pages.
 4. Break each rule on purpose and demand the named failure. It finds weak clauses.
 5. Let the test driver send the forms of the real page, and fill every file to its limit.
 6. Keep an independent review and a real browser session at the end. They found what a green build had hidden.
-7. Record what the running original does before you replace it, including the changed rows. An error message does not mean that nothing was saved.
+7. Record what the running original does before you replace it, including the changed rows. An error message does not mean that nothing was saved. Let time pass in some of the recordings, because a clock that stands still hides every fault that needs waiting.
 8. Record every figure you publish. The figures here that could not be recomputed are listed in [Appendix C](METHODS.md#where-reports-and-records-differ).

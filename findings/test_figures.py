@@ -74,7 +74,8 @@ class Report(unittest.TestCase):
 
     def test_numbers_of_other_pages_are_read_again(self):
         used = {name for page in PAGES for _, name in QUOTED.findall(page.read_text(encoding="utf-8"))}
-        only_for_sums = {"later_comparisons": {"later_rattle_beats_node", "later_node_beats_rattle"}}
+        only_for_sums = {"later_comparisons": {"later_rattle_beats_node", "later_node_beats_rattle"},
+                         "build_minutes": {"build_seconds"}, "program_mib": {"program_bytes"}}
         for name in figures.CITED:
             self.assertTrue(name in used or any(name in parts and total in used for total, parts in only_for_sums.items()), name)
         for pattern in (r"no page says (\d+) of this", r"(\d+)"):  # A lost phrase, and one that no longer names a single number.
@@ -150,7 +151,7 @@ class Report(unittest.TestCase):
     def test_the_text_about_releases_is_current(self):
         # New records change the figures by themselves. These sentences need an editor.
         text = (HERE / "README.md").read_text(encoding="utf-8")
-        self.assertIn("The latest release covered here brought eleven areas at once", text)
+        self.assertIn("The latest release of the local game brought eleven areas at once", text)
         self.assertEqual(self.data["rows"][-1]["area"], "wiki", "the report describes an older release as the latest")
         self.assertIn("Eight areas of the latest release have a report and no build record", (HERE / "METHODS.md").read_text(encoding="utf-8"))
         self.assertEqual(len(self.data["areas_without_record"]), 8)
@@ -162,6 +163,25 @@ class Report(unittest.TestCase):
         outside = re.search(r"\*\*Outside the port:\*\*.*", text)[0]
         self.assertEqual(self.data["areas_unfinished"], ["admin"], "the text names the host's desk as the only area with gaps")
         self.assertIn("the host's desk", outside)
+
+    def test_the_text_about_the_server_is_current(self):
+        text = (HERE / "SERVER.md").read_text(encoding="utf-8")
+        self.assertNotIn("@@", text, "a result of the last run is missing")
+        self.assertGreater(2 * self.data["server_rule_clauses"], self.data["game_clauses"],
+                           "the text says that the server calls most rules of the local game")
+        self.assertTrue(0.9 < self.data["server_code_lines"] / self.data["app_code_lines"] < 1,
+                        "the text says that the server is nearly as large as the application")
+        for size in ("half", "one", "whole"):
+            self.assertGreater(self.data[f"people_server_{size}"], self.data[f"people_failed_{size}"],
+                               "the text says that the Rattle server bore more people on every size of machine")
+        self.assertEqual(self.data["people_only_refused"], ["half", "one"], "the text says where every failed request was a refusal")
+        self.assertGreater(self.data["alpine_ms"], self.data["ubuntu_ms"], "the text says that the original is slower on Alpine")
+        self.assertGreater(self.data["hurry_ms_server"], self.data["hurry_ms_original"], "the text says where the Rattle server is slower")
+
+    def test_a_crowd_above_which_nobody_measured_is_called_or_more(self):
+        for page in PAGES:
+            for name, open_end in re.findall(r"<!--=people_((?:original|server)_\w+)-->( or more)?", page.read_text(encoding="utf-8")):
+                self.assertEqual(bool(open_end), name in self.data["people_open_end"], f"{page.name}: {name}")
 
     def test_links_lead_somewhere(self):
         for page in PAGES:
