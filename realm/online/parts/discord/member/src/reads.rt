@@ -63,6 +63,7 @@ fn rank(tx: &mut Tx<'_>, request: &str, p: &Player, category: &str) -> Work<Done
         "totalPlayers": total, "lastRefreshedAt": iso(tx.now) } }))
 }
 
+#[derive(Clone, Copy)]
 pub enum Read<'a> { Profile, Turns, Skills, Rank(&'a str) }
 
 pub fn show(tx: &mut Tx<'_>, request: &str, guild: &str, user: &str, read: Read<'_>) -> Work<Done> {

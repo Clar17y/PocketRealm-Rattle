@@ -5,6 +5,7 @@ rattle_library(
     const_eval = True,
     deps = [
         "//realm/api:api",
+        "//realm/online/parts/discord/member:discordmember",
         "//realm/json:json",
         "//realm/jwt:jwt",
         "//realm/online/parts:onlineparts",
