@@ -87,6 +87,7 @@ def test_tax_service(standstill: str):
         put(carol, 500, 0, NOW)
         with server(standstill, WORKERS=4) as s:
             check_guild_views(s, alice, bob, dave)
+            check_strange_ids(s, alice, carol)
             status, body, _ = s.ask("POST", "/api/v1/hp/rest", carol, {"turns": 100})
             assert status == 200, (status, body)
             assert sql(f"SELECT treasury_turns FROM guilds WHERE id = '{GUILD}';") == [["350000"]]
@@ -147,6 +148,20 @@ def check_guild_views(s, member, officer, outsider):
     assert status == 200 and body["contracts"] == offers[0], (status, body)
     assert receipts() == before
     print("ok concurrent weekly generation, expiry and read without a write receipt")
+
+
+def check_strange_ids(s, leader, member):
+    # The database refuses a text with a zero character. The rights of the sender are checked before it is asked.
+    for who, method, path, status, code in [
+        (member, "POST", f"{GUILD}/requests/x%00/accept", 403, "INSUFFICIENT_ROLE"),
+        (leader, "POST", f"{GUILD}/requests/x%00/accept", 500, "INTERNAL_ERROR"),
+        (leader, "DELETE", "x%00", 403, "WRONG_GUILD"),
+        (leader, "POST", "x%00/leave", 400, "LEADER_CANNOT_LEAVE"),
+        (member, "POST", "x%00/join", 400, "ALREADY_IN_GUILD"),
+    ]:
+        seen, body, _ = s.ask(method, f"/api/v1/guild/{path}", who)
+        assert (seen, body["error"]["code"]) == (status, code), (path, seen, body)
+    print("ok an ID that no row can have changes no refusal")
 
 
 def test_one_player_simultaneous(standstill: str):

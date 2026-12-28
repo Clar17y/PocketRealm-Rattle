@@ -142,9 +142,11 @@ impl Goods {
         }
         if let Some(stats) = replacement {
             append(&mut result, "previousBonusStats", old);
+            // The answer keeps the full number.
             item.bonus_stats = if matches!(stats, Json::Null) { None } else { Some(encode(&stats)) };
+            let saved = item.bonus_stats.as_ref().map(|_| onlineprogress::stored(&stats)).transpose()?;
             let rows = tx.ask("UPDATE items SET rarity=$2::text,bonus_stats=$3::jsonb WHERE id=$1::text AND owner_id=$4::text",
-                &[&id, &item.rarity, &item.bonus_stats, &p])?;
+                &[&id, &item.rarity, &saved, &p])?;
             if rows.rows_affected() != Some(1) { return Err(Fault::Replan); }
             updated.push(bag::item_dto(&item, &t, None)?);
         }
