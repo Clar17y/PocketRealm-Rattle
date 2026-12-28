@@ -7,7 +7,7 @@ async function main() {
   const { values, positionals, tokens } = parseArgs({
     allowPositionals: true, tokens: true, options: {
       'timeout-ms': { type: 'string' }, live: { type: 'boolean' },
-      people: { type: 'string' }, pause: { type: 'string' }, seconds: { type: 'string' },
+      people: { type: 'string' }, pause: { type: 'string' }, seconds: { type: 'string' }, reverse: { type: 'boolean' },
       url: { type: 'string' }, database: { type: 'string' }, redis: { type: 'string' }, fresh: { type: 'boolean' },
     },
   })
@@ -37,8 +37,8 @@ async function main() {
   } else if (!isLocalLab(dbUrl) || process.env.REDIS_URL !== 'redis://127.0.0.1:6379/0') {
     throw Error('local actions require the disposable lab')
   }
-  const { live, people, pause, seconds, 'timeout-ms': timeout } = values
-  if (action !== 'bench' && (timeout || live || people !== undefined)) throw Error('benchmark options require bench')
+  const { live, people, pause, seconds, reverse, 'timeout-ms': timeout } = values
+  if (action !== 'bench' && (timeout || live || reverse || people !== undefined)) throw Error('benchmark options require bench')
   if ((pause || seconds) && people === undefined) throw Error('--pause and --seconds require --people')
   const names = readdirSync(new URL('./cases/', import.meta.url))
     .filter(n => n.endsWith('.mjs')).map(n => n.slice(0, -4))
@@ -51,20 +51,19 @@ async function main() {
   const { default: Redis } = await import('ioredis')
   const { database } = await import('./storage.mjs')
   const { http, request, original, serve } = await import('./session.mjs')
-  const { seedWorld, registerFixtures, prepare, pristine } = await import('./fixtures.mjs')
-  const { record, recordWithRetries } = await import('./record.mjs')
-  const { replay, replayOpeningFailure } = await import('./replay.mjs')
   const base = values.url?.replace(/\/$/, '') ?? original
   const store = await database(dbUrl, external)
   const redis = new Redis(values.redis ?? process.env.REDIS_URL, { maxRetriesPerRequest: 2 })
   try {
     if (fixturesOnly || values.fresh) {
+      const { seedWorld, registerFixtures } = await import('./fixtures.mjs')
       await seedWorld(store)
       await registerFixtures(store)
     }
     if (action === 'record') execFileSync(process.execPath, ['reference/inventory.cjs'], { stdio: 'inherit' })
     if (external) {
       const { default: bcrypt } = await import('bcrypt')
+      const { pristine } = await import('./fixtures.mjs')
       const initial = await store.snapshot()
       if (!pristine(initial))
         throw Error('expected an empty disposable migrated database, refusing to replace existing data')
@@ -78,11 +77,14 @@ async function main() {
     if (action === 'bench') {
       const { benchmark } = await import('./bench.mjs')
       const servers = external ? [] : candidate ? ['original', 'candidate'] : ['original']
-      await benchmark({ store, base, redis, servers, selected: selection, timeout, live, people, pause, seconds })
+      await benchmark({ store, base, redis, servers, selected: selection, timeout, live, people, pause, seconds, reverse })
     } else if (action === 'test') {
       const { selfTest } = await import('./test.mjs')
       await selfTest(store, redis)
     } else {
+      const { prepare } = await import('./fixtures.mjs')
+      const { record, recordWithRetries } = await import('./record.mjs')
+      const { replay, replayOpeningFailure } = await import('./replay.mjs')
       const failed = new Set()
       const manifest = action === 'record' && process.env.REFERENCE_LAUNCHER === '1'
       if (manifest) writeFileSync('/tmp/recorded-suites', '')

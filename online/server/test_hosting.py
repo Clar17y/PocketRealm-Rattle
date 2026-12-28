@@ -1,8 +1,12 @@
 """Keep the public build and the disposable fault tests in step with their callers."""
+import sys
 import unittest
 
 import controls
-from steps import REALM, ROOT, trials
+from steps import REALM, REFERENCE, ROOT, trials
+
+sys.path.append(str(ROOT))
+from online.reference import timings
 
 
 class Hosting(unittest.TestCase):
@@ -25,6 +29,23 @@ class Hosting(unittest.TestCase):
             self.assertIn(f"| {label} | {count} | {count * .020:.2f} s |", guide.splitlines())
         for phrase in ("same region", "9.5", "Alpha Wolf", "Ancient Spirit", "theme"):
             self.assertIn(phrase, guide)
+
+    def test_machine_sizes(self):
+        """The numbers are those of the published measurements, or the guide calls them provisional."""
+        guide = (REALM / "online/HOSTING.md").read_text(encoding="utf8")
+        sizes = [("Half a processor, 512 MB", "half", {"cpus": 0.5, "memoryMiB": 512}),
+                 ("One processor, 2 GB", "one", {"cpus": 1, "memoryMiB": 2048})]
+        runs = {name: [REFERENCE / f"measurements/people/{name}-{n}" for n in (1, 2)] for _, name, _ in sizes}
+        if not all(run.is_dir() for pair in runs.values() for run in pair):
+            self.assertIn("provisional", guide)
+            self.skipTest("not measured yet")
+        rows = []
+        for size, name, expected in sizes:
+            people, machine, memory, postgresql = timings.bears(runs[name], "candidate")
+            self.assertEqual(machine, expected)
+            rows.append(f"| {size} | {people:,} | {memory:.0f} MiB | {postgresql:.1f} times the server's |\n")
+        self.assertIn("".join(rows), guide)
+        self.assertNotIn("provisional", guide)
 
     def test_session(self):
         for path in ("base/src/lib.rt", "HOSTING.md"):

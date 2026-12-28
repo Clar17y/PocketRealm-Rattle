@@ -4,7 +4,8 @@ import re
 import sys
 
 import record
-from steps import CUTS, HERE, RECOVERY, RESULTS, ROOT, STEPS, callers, expected, inputs, named, read, stated, trial_cases, trials
+from steps import (CUTS, HERE, RECOVERY, RESULTS, ROOT, STEPS, WITH_POSTGRES, callers, expected, inputs, named, read, stated,
+                   trial_cases, trials)
 
 
 def require(condition, message):
@@ -29,6 +30,11 @@ def validate(records, base, current):
     require(proof["tests"] == record.test_labels() and proof["axioms"] == [], "proof or test coverage changed")
     require(set(proof["programs"]) == {"online", "standstill"} and digests(*proof["programs"].values()),
             "missing program digest")
+    require(proof["bytes"].keys() == proof["programs"].keys() and type(proof["earlier_results"]) is bool
+            and all(type(n) is int and n > 0 for n in [*proof["bytes"].values(), proof["seconds"]]), "incomplete build")
+    for name in WITH_POSTGRES:
+        require(records[name]["programs"] == proof["programs"], f"{name} ran other programs than the proved ones")
+        require(records[name]["image"] == records["trials"]["image"], f"{name} ran with another PostgreSQL image than trials")
     compared = data["compare"]
     outcomes = ("api", "routed", "state", "unreadable")
     require(set(compared) == {*outcomes, "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
@@ -177,14 +183,21 @@ def render(base, records):
               "SCALE": ", ".join(f"{r['summary_ms']:,} ms at {r['characters']:,}" for r in base["scale"]),
               "SAMPLE": f"{failed['requests']:,}", "REPEAT": f"{repeated['requests']:,}",
               "SAMPLE_PLAYERS": failed["players"], "SEED": failed["seed"], "CAUGHT": len(failed["caught"]),
+              "REFUSED": " and ".join(map(str, failed["expedition_busy_seconds"])),
               "HISTORY": "\n".join("| " + " | ".join(row) + " |" for row in history)}
     if records:
         data = {k: v["result"] for k, v in records.items()}
+        proof = data["prove"]
         trial = data["trials"]
         core = trial["core"]
         queue = trial["backlog"]
         wheel = trial["roulette"]
         values.update(STATUS="The complete run matched the listed exceptions.",
+                      BUILD=f"{proof['seconds']:,}",
+                      FOLDER="a folder with results of earlier builds, so a clean build can take longer"
+                             if proof["earlier_results"] else "an empty folder",
+                      ONLINE=f"{proof['bytes']['online']:,}", STANDSTILL=f"{proof['bytes']['standstill']:,}",
+                      IMAGE=records["trials"]["image"],
                       STEP_RUNS=", ".join(f"`{step}` {records[step]['runs']}" +
                                           (f" ({len(lost)} failed)" if (lost := records[step]["failed"]) else "") for step in STEPS),
                       OTHER=core["other_actions"], SLOWEST=core["slowest_ms"], UNKNOWN=core["unknown_seconds"],

@@ -271,8 +271,9 @@ async function threads(store, redis) {
   const { trials: [trial] } = JSON.parse(readFileSync(new URL('3.json', folder)))
   assert.deepEqual([trial.threads, trial.sockets.connected, trial.sockets.disconnected], [1, 3, 0])
   // A slow answer near the end leaves clicks that nobody sends any more.
-  assert.deepEqual(trial.statuses, { 200: trial.requests - trial.unsent })
+  assert.equal(trial.successes + (trial.statuses.unsent ?? 0), trial.requests)
   assert.ok(trial.successes > 15, 'only ' + trial.successes + ' answers')
+  assert.ok(trial.busiestThread > 0 && trial.busiestThread < 1.1, 'a thread worked for ' + trial.busiestThread + ' of the time')
 }
 
 export async function selfTest(store, redis) {

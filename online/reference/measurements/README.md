@@ -1,125 +1,40 @@
 # Performance of the game server
 
-`bench` sends the same mixed traffic to the original at `49b2bb4e`, to another server, or to
-both in turns. Without a pause between the requests it shows
-[how much work a server gets done](#compare-both-servers). With `--people` everybody pauses like
-somebody who reads the page, and it shows
-[how many people a server can bear](#how-many-people-a-server-can-bear).
+`bench` compares the original at `49b2bb4e` with the Rattle server, called `candidate` here. Both get
+the same traffic, one after the other, on the same machine and with the same data in the same database.
+It answers two questions:
 
-The numbers below are [earlier results](#earlier-results-of-the-original) of the original alone.
-They stay here as history and were made in other surroundings than a comparison today, so don't
-set them against new numbers.
+* [How many people can one server bear?](#how-many-people-a-server-can-bear) With `--people`
+  everybody pauses like somebody who reads the page.
+* [How much work does a server get done?](#how-much-work-a-server-gets-done) Here nobody pauses.
 
-## Compare both servers
-
-Run this from the repository root with the [reference image](../README.md) built, while the
-machine does nothing else. Numbers at the end select the player counts, for instance `bench 1 10`.
-Add `--live` for a [live socket per player](#http-with-a-live-socket-per-player).
-
-```sh
-python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server \
-  --storage disk --output compare-disk bench
-python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server \
-  --storage memory --output compare-memory bench
-python -B -m online.reference.timings compare-disk
-```
-
-For each player count the lab loads the data once and runs `VACUUM ANALYZE`. Then the servers
-take turns: original, candidate, original, candidate, original, candidate. Before each of
-these six trials
-
-* PostgreSQL makes a fresh copy of the loaded database and writes a checkpoint. Nothing of the
-  trial before is left, neither a row nor an index that a server added.
-* Redis is emptied.
-* a new container starts a fresh process of the server. It ends with the trial.
-* ten players who aren't measured go through the [whole sequence](#workload). A fresh Node
-  process compiles its code during the first requests of each kind, and a server that has run
-  for a while doesn't wait for that. One of the ten goes first, because the original starts its
-  worker threads with the first travel and refuses others who wait for them too long. Whoever is
-  refused all the same on a small machine asks again.
-
-With `--storage memory`, the default, PostgreSQL keeps its data in tmpfs. With `--storage disk`
-they lie in an unnamed volume on Docker's disk. `fsync`, `synchronous_commit` and
-`full_page_writes` are on in both cases, so on disk a commit waits until its log has reached
-the disk. The launcher reads the file system and the settings back from the running database.
-It stops if the data are in the wrong place.
-
-`original` and `candidate` in the output directory hold the [results](#files). Each `N.json`
-also names the server with its program's SHA-256 or commit, its image and its settings, the
-storage with PostgreSQL's settings, and the turn of each trial. The [checker](../timings.py)
-refuses two results without turns or with different surroundings.
-
-Each server keeps its own defaults, for instance for its threads. The original also gets the
-`connection_limit=20` and `pool_timeout=15` that its deployment guide sets for the database.
-Its main thread and each of its four workers have a pool of their own, so PostgreSQL allows 200
-connections here. Change the settings of a server with `--original-env NAME=VALUE` and `--server-env NAME=VALUE`. The original
-answers travel and exploration on up to four worker threads. It refuses them with 503 when more
-than 64 wait or one waits for two seconds. `--original-env ACTIVITY_WORKER_MODE=off` does that
-work on the main thread, as in the earlier results. Leave `RANKING_SECONDS` of the Rattle server
-unset. The 0 for replays calculates every ranking again.
-
-### The system under the servers
-
-Both servers run in containers from the same base image, Ubuntu with glibc. The original was
-hosted on Render, in its native environment for Node. That is
-[Debian 12](https://render.com/docs/native-runtimes), also with glibc.
-
-The recordings of the original come from another image, Alpine with the C library musl. The
-answers are the same there, but not the speed. All threads of a program share one lock for its
-memory on musl. Prisma's query engine starts a thread for each logical processor, and with many
-requests at once these threads spend their time at that lock. We ran the original with 500
-[people](#how-many-people-a-server-can-bear) for a minute on each of the two, with everything else
-the same. On Alpine it needed 7.8 processors, refused 693 of 8,272 requests, and its p95 was
-2,130 ms. With glibc it needed 1.4 processors and answered every request, with a p95 of 56 ms.
-`--original-image pocketrealm-reference:49b2bb4e` runs the original on Alpine again.
-
-`--cpus N` and `--memory MIB` give both servers as little as a small hosted machine has.
-PostgreSQL, Redis and the client keep the whole machine, because a hosted database runs on
-another one. The two smallest paid plans of Render have
-[0.5 CPU with 512 MB and 1 CPU with 2 GB](https://render.com/pricing). These limits stand as
-`machine` in the results. A processor of this machine is not a processor of theirs.
-
-### Redis, CPU time and memory
-
-The original runs with Redis. It keeps its rankings, rate limits, fights in progress and pending
-loot there, and its live messages pass through it. The Rattle server runs without Redis. It keeps
-these data in its own memory and in its own tables in PostgreSQL. This is the one difference in
-the surroundings, so what Redis needs counts for the original. The lab doesn't take that from the
-name of a server. It counts the connections that Redis receives during a trial.
-
-`use` in each trial names the CPU time that the server, Redis, PostgreSQL and the client spent
-while the timer ran, and their memory right after it. Memory means heaps and stacks. It leaves
-out cached files and the buffers that PostgreSQL's processes share. `redis` is `null` for a
-server that didn't connect to it. The comparison table shows:
-
-| Column | Meaning |
-| --- | --- |
-| CPU ms/request | CPU time of the server, and of Redis if the server uses it |
-| PostgreSQL ms/request | CPU time of PostgreSQL. A server without Redis may leave more work to it, so compare the sum of both columns too. |
-| Memory MiB | Memory of the server, and of Redis if the server uses it, in the trial with the most |
-| Client CPU | CPU time of the client as a share of the measured time. The client sends all requests from one thread. Close to 100% it is the limit itself, and a faster server can't show it. |
-
-### What still differs
-
-* The clock stands still for all programs. The original still runs its periodic jobs. The Rattle
-  server's program for the lab, `standstill`, has none.
-* Both servers draw their random numbers per request from [the same generator](../determinism.cjs).
-  The original's worker threads don't know the request. They draw other numbers, so a journey
-  or an exploration can end differently.
+[timings.py](../timings.py) computes all tables on this page from the [published files](#files).
 
 ## How many people a server can bear
 
+These are the highest steps in which a server answered at least 99.9% of the requests, 95% of them in
+less than 500 ms, in each of two runs. [All steps](#all-steps-with-people) stand further below.
+
+<!-- timings summary people/half-1 people/half-2 people/one-1 people/one-2 people/whole-1 people/whole-2 -->
+**Not measured yet.**
+<!-- end -->
+
+Repeat this from the repository root with the [images](../README.md) built, while the machine does
+nothing else. `./server` is `standstill`, the Rattle server's program for the lab. Build
+`//realm/online/app:standstill` like [the real one](../../../realm/online/HOSTING.md#build-on-x86-64-linux).
+
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server \
-  --storage disk --output people-disk bench --people 100,250,500,1000,2000
-python -B -m online.reference.timings people-disk
+  --storage disk --output people-1 bench --people 100,250,500,1000,2000
+python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server \
+  --storage disk --output people-2 bench --people 100,250,500,1000,2000 --reverse
+python -B -m online.reference.timings people-1 people-2
 ```
 
-Each number is a step, and in each step both servers get the same people. A step runs once per
-server. Data, warm-up players, fresh copies and fresh processes are the same as
-[above](#compare-both-servers), and so are the options for storage and settings. These five steps
-take about 20 minutes. If a server breaks down in a step, the results of the steps before it
-are still copied to the output directory.
+Each number is a step, and in each step both servers get the same people. The servers take turns in going
+first from step to step. `--reverse` turns this order round, so over two runs each server goes first
+once in every step. Five steps take about 20 minutes. Another program that writes to the same disk in the
+meantime can slow a server down a lot, because each saved action waits until the disk has it.
 
 | Option of `bench` | Default | Meaning |
 | --- | --- | --- |
@@ -127,6 +42,7 @@ are still copied to the output directory.
 | `--pause SECONDS` | 5 | Average time between two clicks of one person |
 | `--seconds SECONDS` | 60 | Measured time. It begins after a warm-up of two pauses |
 | `--timeout-ms MS` | 10000 | A request without an answer fails after this time |
+| `--reverse` | off | The other server goes first in each step |
 
 ### What the people do
 
@@ -137,8 +53,9 @@ from a fixed seed and are the same for every server and every run.
 
 **The 5 seconds are an assumption. Nobody has measured them with real players.** Somebody who
 reads the report of a fight pauses longer, and somebody who only travels and explores pauses
-shorter. Most of the load comes from the clicks, so with half the pause a server bears little
-more than half of the people. Try another `--pause` before you rely on a number.
+shorter. Most requests come from the clicks, so we expect that with half of this pause a server bears
+little more than half as many people. Nobody has measured that either. Try another `--pause` before you
+rely on a number.
 
 The clicks are the 12 requests of the [workload](#workload), again and again. Everybody begins at
 another one, so at each moment all kinds of requests are on their way. Whoever gets no answer, a
@@ -159,23 +76,23 @@ minutes without a click. Here everybody has fought and nobody rests, so everybod
 things are left out, because they need a certain screen: the combat screen asks for encounters
 every 15 seconds, a guild expedition every 30 seconds, and the roulette table every 3 to 5 seconds.
 
-### What the table shows
+### What the tables show
 
 | Column | Meaning |
 | --- | --- |
+| Run, Turn | Which of the folders, and whether the server went first (1) or second (2) in this step |
 | Wanted/s | Requests that the people and their pages wanted to send, per second of the measured time |
 | Answered/s | Answers with 200 that arrived in the measured time, per second |
 | Answered | Share of the wanted requests that got 200, also when the answer came after the measured time |
-| p50, p95, p99 ms | Time from sending a request to the end of its answer. Failed requests count too. |
+| p50, p95, p99 ms | Time from the moment of the click to the end of the answer. Somebody who clicks while the answer to the click before is still open waits for that one too. Failed requests count, and a dash stands for a request that was never sent. |
 | Late | Clicks at a moment when the answer to the click before was still open. They leave right after it, or never if the measured time is over. |
 | Dropped | Live connections that closed before the end. They aren't opened again. |
 | Client delay ms | p99 of the time by which the client itself sent too late |
 | CPU | CPU time as a share of the measured time. 100% is one processor. A server that runs without Redis has `none` there. |
-| MiB | Memory at the end of the measured time. What it leaves out is [explained above](#redis-cpu-time-and-memory). |
+| MiB | Memory at the end of the measured time. What it leaves out is [explained below](#redis-cpu-time-and-memory). |
 
-Below the table stand all other results by status and the highest step in which p95 stays below
-500 ms and at least 99.9% of the wanted requests are answered. Change these two limits with
-`--p95 MS` and `--answered PERCENT` of `timings.py`. Its text always names them.
+Below each table stand all other results by status and the highest step within both limits in every
+run. Change the limits with `--p95 MS` and `--answered PERCENT` of `timings.py`. Its text always names them.
 
 ### Limits of the servers and of the client
 
@@ -188,42 +105,161 @@ for one address hold for one person, and nothing has to be raised for 2,000 peop
 * The Rattle server allows 256 connections and 10 new live connections per second for one address
   (`PER_ADDRESS`, `LIVE_OPENINGS`), and 2,048 actions that wait for a worker (`PLACES`).
 
-For more than 3,584 people give the Rattle server more connections, such as
-`--server-env CONNECTIONS=16384`. It keeps an eighth of them for requests, so 3,584 of its default
-of 4,096 can be live. The original has no such limit.
+The Rattle server takes 4,096 connections at a time, those of the requests included, and at most 3,584 of
+them can be live. For thousands of people give it more, such as `--server-env CONNECTIONS=16384`. The original
+has no such limit.
 
 If you change a setting with `--server-env` or `--original-env`, the result names it, and the text
 above the table lists all settings that differ from the defaults.
 
 The client sends with one thread for each 500 people. It is the limit itself if its delay comes
-near the answer times or its CPU share near 100% for each thread.
+near the answer times or if one of its threads has hardly any time left. A line below the table names each step in
+which the delay reached half of the p95 or the busiest thread worked for 80% of the time.
 
-## Earlier results of the original
+## How much work a server gets done
 
-These are local end-to-end observations of PocketRealm at `49b2bb4e`. They measure mixed
-authenticated traffic to one server process. Each level uses a fresh process and dataset
-in each of three trials. The client, API, PostgreSQL and Redis shared one Docker
-loopback namespace. The machine reported an AMD Ryzen 7 5700X3D and 16 logical CPUs,
-running Node 24.22.3 on WSL 2. The database was on tmpfs with PostgreSQL JIT off.
-The game clock was frozen at 2026-06-17 12:00 UTC. These timings used the earlier
-xorshift32 stream per request. The functional recordings now use the Rattle generator
-in [`determinism.cjs`](../determinism.cjs). The timing samples have not been rerun.
+Here everybody sends the next request as soon as the answer is there. The databases lie on disk in the first
+comparison and in memory in the second.
 
-The original ran with `ACTIVITY_WORKER_MODE=off` and in the client's container. Nothing ran
-`VACUUM ANALYZE` after loading the data. One profile request per player was the only warm-up,
-so the numbers for one player show the first request of each kind in a fresh process.
-A thread of Redis computed its waiting time from the fixed clock and kept one processor busy for
-about ten seconds after each clean-up. And it ran [on Alpine](#the-system-under-the-servers),
-which slows it down the more, the more players there are. A comparison today changes all of this.
+### On disk
+
+<!-- timings work compare/disk -->
+**Not measured yet.**
+<!-- end -->
+
+### In memory
+
+<!-- timings work compare/memory -->
+**Not measured yet.**
+<!-- end -->
+
+### Repeat the comparison
+
+```sh
+python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server \
+  --storage disk --output compare-disk bench
+python -B -m online.reference.timings compare-disk
+```
+
+Numbers at the end select the player counts, for instance `bench 1 10`. Add `--live` for a live
+connection per player, opened before the warm-up. Without `--server` the lab measures the original alone.
+
+Each player count has three trials of each server. The servers take turns, and in the second and fourth
+player count the other one begins. For each player count the lab loads the data once and runs `VACUUM ANALYZE`.
+Before each trial, also with `--people`,
+
+* PostgreSQL makes a fresh copy of the loaded database and writes a checkpoint. Nothing of the
+  trial before is left, neither a row nor an index that a server added.
+* Redis is emptied.
+* a new container starts a fresh process of the server. It ends with the trial.
+* a hundred players who aren't measured go through the [whole sequence](#workload), ten at a time. A
+  fresh Node process compiles its code during its first requests, and a server that has run for a
+  while doesn't wait for that. After only ten such players the original got less done with 1 and
+  with 10 players, in a test that isn't published here. One of the hundred goes first, because the
+  original starts its worker threads with the first travel and refuses others who wait for them too
+  long. Whoever gets a 5xx all the same asks again.
+
+With `--storage memory`, the default, PostgreSQL keeps its data in tmpfs. With `--storage disk`
+they lie in an unnamed volume on Docker's disk. `fsync`, `synchronous_commit` and
+`full_page_writes` are on in both cases, so on disk a commit waits until its log has reached
+the disk. The launcher reads the file system and the settings back from the running database.
+It stops if the data are in the wrong place.
+
+Each server keeps its own defaults, for instance for its threads. The original also gets the
+`connection_limit=20` and `pool_timeout=15` that its deployment guide sets for the database.
+Its main thread and each of its four workers have a pool of their own, so PostgreSQL allows 200
+connections here. Change the settings of a server with `--original-env NAME=VALUE` and
+`--server-env NAME=VALUE`. The original answers travel and exploration on up to four worker threads. It
+refuses them with 503 when more than 64 wait or one waits for two seconds.
+`--original-env ACTIVITY_WORKER_MODE=off` does that work on the main thread, as in the
+[earlier results](#earlier-results-of-the-original). Leave `RANKING_SECONDS` of the Rattle server
+unset. The 0 for replays calculates every ranking again.
+
+### When a server breaks down
+
+That is a result too. Its file then says why in `broken` and holds what is known. This happens when the server
+
+* exits or isn't ready within 30 seconds,
+* has no live connection for somebody or closes one before the measurement,
+* fails one of the requests before the measurement,
+* or answers none of the measured requests with 200.
+
+It isn't tried with more people, while the other server goes on. The command still exits with 0. Any other failure
+is one of the lab. Then the command exits with 2, and all results that were finished are in the output directory. The
+[checker](#files) refuses such a directory.
+
+## What makes the comparison fair
+
+### The system under the servers
+
+Both servers run in containers from the same base image, Ubuntu with glibc. The [recipe](../Dockerfile.hosted) of
+the original's image names it by its digest, and the launcher takes it from there for the candidate. Before the first
+trial it checks that the original's image begins with the same layers. `--original-image` and `--server-image` choose
+other images, and the tables name them. The original was hosted on Render, in its native environment for Node. That is
+[Debian 12](https://render.com/docs/native-runtimes), also with glibc.
+
+The recordings of the original come from another image, Alpine with the C library musl. In a
+[replay of all recordings](../verification/README.md#in-the-image-for-speed-tests) on Ubuntu the original answered the
+same, except where requests compete at the same moment and right after that. Those answers vary on Alpine too.
+
+This table shows how quick it is in both with 500 people, while everything else is the same.
+`pocketrealm-reference` is the image on Alpine:
+
+<!-- timings images people/whole-1 people/whole-2 people/alpine-1 people/alpine-2 -->
+**Not measured yet.**
+<!-- end -->
+
+A likely cause of the difference is a lock. On musl all threads of a program share one for its memory. In samples
+that aren't published here, the threads of Prisma's query engine waited at it.
+`--original-image pocketrealm-reference:49b2bb4e` runs the original on Alpine again.
+
+`--cpus N` and `--memory MIB` give both servers as little as a small hosted machine has.
+PostgreSQL, Redis and the client keep the whole machine, because a hosted database runs on
+another one. The two smallest paid plans of Render have
+[0.5 CPU with 512 MB and 1 CPU with 2 GB](https://render.com/pricing). These limits stand as
+`machine` in the results. A processor of this machine is not a processor of theirs. The requests never leave the
+machine and no connection is encrypted, so all times are without the way through the internet and without TLS.
+
+### Redis, CPU time and memory
+
+The original runs with Redis. It keeps its rankings, rate limits, fights in progress and pending
+loot there, and its live messages pass through it. The Rattle server runs without Redis. It keeps
+these data in its own memory and in its own tables in PostgreSQL. This is the one difference in
+the surroundings, so what Redis needs counts for the original. The lab doesn't take that from the
+name of a server. It counts the connections that Redis receives during a trial.
+
+`use` in each trial names the CPU time that the server, Redis, PostgreSQL and the client spent
+while the timer ran, and their memory right after it. Memory means heaps and stacks. It leaves
+out cached files and the buffers that PostgreSQL's processes share. `redis` is `null` for a
+server that didn't connect to it. The comparison without pauses shows:
+
+| Column | Meaning |
+| --- | --- |
+| CPU ms/request | CPU time of the server, and of Redis if the server uses it |
+| PostgreSQL ms/request | CPU time of PostgreSQL. A server without Redis may leave more work to it, so compare the sum of both columns too. |
+| Memory MiB | Memory of the server, and of Redis if the server uses it, in the trial with the most |
+| Client CPU | CPU time of the client as a share of the measured time. The client sends all requests from one thread. Close to 100% it is the limit itself, and a faster server can't show it. A line below the table names each player count in which this thread worked for 80% of a trial. |
+
+### What still differs
+
+* The original runs its periodic jobs. Within a trial it saves its response times and counts its live connections
+  once a minute. `standstill`, the Rattle server's program for the lab, runs none. The real one looks
+  for due rounds of bosses, expeditions and roulette every second. Every minute it saves its response times and looks
+  for weekly prizes and new world events, and every hour and every day it deletes old rows. `standstill` records its response times
+  too but doesn't save them. Nobody has measured what these jobs cost.
+* Both servers draw their random numbers per request from [the same generator](../determinism.cjs).
+  The original's worker threads don't know the request. Each of them draws a sequence of its own, so a
+  journey or an exploration can end differently.
+* The clock stands still for all programs. What both servers do at most once a minute for each player happens
+  only once, for instance noting the last activity.
 
 ## Workload
 
 Every actor has a separate registered-account fixture, signed JWT, IP and turn bank.
 The actor starts at level 20 in Forest Edge. A warm-up player read validates the token
 and returned player ID. The timer excludes builds, seed work, connection setup and warm-up.
-All players start the same 12-request sequence together. Each actor waits for its response
-before making the next request, with no think time. This exercises bursts of the same
-action. It does not estimate traffic from 1,000 people reading a page at their own pace.
+Without pauses all players start the same 12-request sequence together, and each waits for the
+response before making the next request. This exercises bursts of the same action.
 
 1. Read the player profile, turns, skills, HP, resources and zones.
 2. Change the combat log speed to 500 ms, travel to Millbrook, and return.
@@ -237,18 +273,51 @@ rank rounded up. The one-player p99 is the maximum of just 36 observations.
 A 180-second request deadline protects the run. The optional `--timeout-ms` accepts
 1 through 300,000 milliseconds.
 
-## HTTP only
+## All steps with people
 
-| Players | Requests | HTTP 200 | Other | Requests/s | 200/s | p50 ms | p95 ms | p99 ms | Max ms |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 36 | 36 | 0 | 21.98 | 21.98 | 14.69 | 220.62 | 221.61 | 221.61 |
-| 10 | 360 | 360 | 0 | 68.58 | 68.58 | 38.77 | 492.59 | 764.28 | 903.08 |
-| 100 | 3,600 | 3,600 | 0 | 98.77 | 98.77 | 263.88 | 3,643.73 | 4,776.68 | 6,855.50 |
-| 1,000 | 36,000 | 35,980 | 20 | 109.51 | 109.45 | 2,242.24 | 30,411.30 | 38,200.33 | 63,789.21 |
+### 0.5 processors and 512 MiB
 
-### Response time by route
+<!-- timings people people/half-1 people/half-2 -->
+**Not measured yet.**
+<!-- end -->
 
-The columns show p95 in milliseconds at each player count, including failed requests.
+### 1 processor and 2,048 MiB
+
+<!-- timings people people/one-1 people/one-2 -->
+**Not measured yet.**
+<!-- end -->
+
+### The whole machine
+
+<!-- timings people people/whole-1 people/whole-2 -->
+**Not measured yet.**
+<!-- end -->
+
+## Earlier results of the original
+
+These stay here as history. They measured the original alone and in other surroundings, so don't set them
+against the tables above. The original ran [on Alpine](#the-system-under-the-servers), with
+`ACTIVITY_WORKER_MODE=off` and in the client's container. The database was in memory, and nothing ran
+`VACUUM ANALYZE` after loading the data. One profile request per player was the only warm-up,
+so the numbers for one player show the first request of each kind in a fresh process.
+A thread of Redis computed its waiting time from the fixed clock and kept a processor busy.
+The random numbers came from another generator than today.
+
+### HTTP only
+
+<!-- timings history earlier/http -->
+* Machine: AMD Ryzen 7 5700X3D 8-Core Processor, 16 logical processors
+
+| Players | Server | Requests | HTTP 200 | Other | Requests/s | 200/s | p50 ms | p95 ms | p99 ms | Max ms |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | original | 36 | 36 | 0 | 21.98 | 21.98 | 14.69 | 220.62 | 221.61 | 221.61 |
+| 10 | original | 360 | 360 | 0 | 68.58 | 68.58 | 38.77 | 492.59 | 764.28 | 903.08 |
+| 100 | original | 3,600 | 3,600 | 0 | 98.77 | 98.77 | 263.88 | 3,643.73 | 4,776.68 | 6,855.50 |
+| 1,000 | original | 36,000 | 35,980 | 20 | 109.51 | 109.45 | 2,242.24 | 30,411.30 | 38,200.33 | 63,789.21 |
+
+* 1,000 players, original: 20 × TypeError:ECONNRESET
+
+The p95 of each route in milliseconds, failed requests included: original
 
 | Route | 1 | 10 | 100 | 1,000 |
 | --- | ---: | ---: | ---: | ---: |
@@ -262,27 +331,27 @@ The columns show p95 in milliseconds at each player count, including failed requ
 | `POST /api/v1/zones/travel` | 55.12 | 273.94 | 1,938.24 | 15,594.22 |
 | `POST /api/v1/exploration/start` | 221.61 | 869.45 | 5,573.73 | 41,677.28 |
 | `POST /api/v1/combat/start` | 140.88 | 521.78 | 3,825.52 | 33,328.04 |
+<!-- end -->
 
-At 1,000 players, 20 connections reset. Every other request returned HTTP 200.
-The slowest request took 63.79 seconds.
+### With a live connection per player
 
-## HTTP with a live socket per player
+This was a separate run, so the difference to the one above includes the variation between runs. The server's
+logs were not saved. So nothing shows why it answered two explorations with 500.
 
-Each player opens a separate authenticated Socket.IO connection over WebSocket before
-the warm-up. All sockets remained connected in all 12 trials. The original broadcast
-2,000, 4,000 and 3,000 chat-message deliveries in the 1,000-player trials. The latency
-samples measure HTTP responses. They do not measure socket-delivery latency.
+<!-- timings history earlier/live -->
+* Machine: AMD Ryzen 7 5700X3D 8-Core Processor, 16 logical processors
 
-| Players | Requests | HTTP 200 | Other | Requests/s | 200/s | p50 ms | p95 ms | p99 ms | Max ms |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 36 | 36 | 0 | 22.02 | 22.02 | 11.42 | 220.10 | 244.93 | 244.93 |
-| 10 | 360 | 360 | 0 | 66.89 | 66.89 | 45.01 | 472.24 | 785.91 | 866.34 |
-| 100 | 3,600 | 3,599 | 1 | 98.83 | 98.80 | 260.00 | 3,588.29 | 4,732.23 | 7,215.31 |
-| 1,000 | 36,000 | 35,999 | 1 | 107.60 | 107.59 | 2,348.40 | 35,160.99 | 45,201.11 | 68,043.17 |
+| Players | Server | Requests | HTTP 200 | Other | Requests/s | 200/s | p50 ms | p95 ms | p99 ms | Max ms |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | original | 36 | 36 | 0 | 22.02 | 22.02 | 11.42 | 220.10 | 244.93 | 244.93 |
+| 10 | original | 360 | 360 | 0 | 66.89 | 66.89 | 45.01 | 472.24 | 785.91 | 866.34 |
+| 100 | original | 3,600 | 3,599 | 1 | 98.83 | 98.80 | 260.00 | 3,588.29 | 4,732.23 | 7,215.31 |
+| 1,000 | original | 36,000 | 35,999 | 1 | 107.60 | 107.59 | 2,348.40 | 35,160.99 | 45,201.11 | 68,043.17 |
 
-### Response time by route
+* 100 players, original: 1 × 500:INTERNAL_ERROR
+* 1,000 players, original: 1 × 500:INTERNAL_ERROR
 
-The columns show p95 in milliseconds at each player count, including failed requests.
+The p95 of each route in milliseconds, failed requests included: original
 
 | Route | 1 | 10 | 100 | 1,000 |
 | --- | ---: | ---: | ---: | ---: |
@@ -296,47 +365,42 @@ The columns show p95 in milliseconds at each player count, including failed requ
 | `POST /api/v1/zones/travel` | 60.69 | 285.44 | 2,202.02 | 18,821.71 |
 | `POST /api/v1/exploration/start` | 244.93 | 810.73 | 5,321.95 | 51,077.34 |
 | `POST /api/v1/combat/start` | 141.46 | 496.78 | 3,802.16 | 36,923.13 |
+<!-- end -->
 
-One exploration request at 100 players and one at 1,000 players returned 500.
-The server logs were not saved, so the samples cannot establish the cause.
-No requests hit the 180-second deadline.
-The profiles were run separately. Differences between them also include run-to-run variation.
+### With a deadline of 20 seconds
 
-## Earlier 20-second deadline
+This first run used an earlier version of `bench.mjs` with the same sequence. Its files don't name the deadline.
+A timed-out action may still complete on the server, so the next request can find the player in another zone.
 
-The [initial run](20s) used an earlier version of `bench.mjs` with the same HTTP sequence.
-Those files lack the `timeoutMs` field, so the configured deadline cannot be verified from them.
-At 1,000 players the client timed out 5,915 times. There were also nine HTTP 500 responses,
-five fetch errors, two `ALREADY_IN_ZONE` and four `WRONG_ZONE` replies. A timed-out action
-may still complete on the server. The following request may therefore observe a different
-zone. Use the longer-deadline runs above for comparisons of response times.
+<!-- timings history earlier/20s -->
+* Machine: AMD Ryzen 7 5700X3D 8-Core Processor, 16 logical processors
 
-| Players | Requests | HTTP 200 | Other | Requests/s | 200/s | p50 ms | p95 ms | p99 ms | Max ms |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 36 | 36 | 0 | 21.87 | 21.87 | 11.02 | 222.21 | 242.26 | 242.26 |
-| 10 | 360 | 360 | 0 | 66.74 | 66.74 | 40.34 | 515.49 | 803.24 | 952.66 |
-| 100 | 3,600 | 3,600 | 0 | 95.81 | 95.81 | 304.38 | 3,622.65 | 4,915.34 | 7,223.08 |
-| 1,000 | 36,000 | 30,065 | 5,935 | 112.07 | 93.60 | 2,568.24 | 20,001.71 | 20,074.65 | 20,151.55 |
+| Players | Server | Requests | HTTP 200 | Other | Requests/s | 200/s | p50 ms | p95 ms | p99 ms | Max ms |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | original | 36 | 36 | 0 | 21.87 | 21.87 | 11.02 | 222.21 | 242.26 | 242.26 |
+| 10 | original | 360 | 360 | 0 | 66.74 | 66.74 | 40.34 | 515.49 | 803.24 | 952.66 |
+| 100 | original | 3,600 | 3,600 | 0 | 95.81 | 95.81 | 304.38 | 3,622.65 | 4,915.34 | 7,223.08 |
+| 1,000 | original | 36,000 | 30,065 | 5,935 | 112.07 | 93.60 | 2,568.24 | 20,001.71 | 20,074.65 | 20,151.55 |
 
-## Repeat one server alone
+* 1,000 players, original: 5,915 × TimeoutError, 9 × 500:INTERNAL_ERROR, 5 × TypeError, 2 × 400:ALREADY_IN_ZONE, 4 × 403:WRONG_ZONE
 
-Without `--server` the lab measures the original alone, with the same preparations. Every
-benchmark needs `--output`, so that no run replaces the published results.
+The p95 of each route in milliseconds, failed requests included: original
 
-```sh
-python -B -m online.reference.lab --game /path/to/PocketRealm --output original bench
-python -B -m online.reference.lab --game /path/to/PocketRealm --output original-live bench --live
-python -B -m online.reference.lab --game /path/to/PocketRealm --output diagnostic bench --timeout-ms 20000
-python -B -m online.reference.timings original
-```
+| Route | 1 | 10 | 100 | 1,000 |
+| --- | ---: | ---: | ---: | ---: |
+| `GET /api/v1/player` | 9.92 | 61.31 | 707.78 | 20,085.15 |
+| `GET /api/v1/turns` | 6.64 | 29.32 | 171.60 | 13,714.06 |
+| `GET /api/v1/player/skills` | 5.97 | 33.94 | 1,210.62 | 10,927.51 |
+| `GET /api/v1/hp` | 11.02 | 51.58 | 397.75 | 2,921.83 |
+| `GET /api/v1/resources` | 5.92 | 28.82 | 1,736.83 | 12,168.40 |
+| `GET /api/v1/zones` | 28.20 | 126.06 | 684.35 | 10,506.40 |
+| `PATCH /api/v1/player/settings` | 24.80 | 37.67 | 213.59 | 1,219.98 |
+| `POST /api/v1/zones/travel` | 55.48 | 283.65 | 2,209.45 | 17,729.90 |
+| `POST /api/v1/exploration/start` | 242.26 | 869.43 | 5,672.14 | 20,006.58 |
+| `POST /api/v1/combat/start` | 159.39 | 542.18 | 3,808.33 | 20,001.60 |
+<!-- end -->
 
-These print the tables of the earlier results again:
-
-```sh
-python -B -m online.reference.timings
-python -B -m online.reference.timings online/reference/measurements/live
-python -B -m online.reference.timings online/reference/measurements/20s
-```
+## Measure an external server
 
 The same client can measure a fresh test deployment. Follow the
 [external deployment requirements](../README.md#use-an-external-deployment). Use the same
@@ -346,22 +410,47 @@ yourself. That server also remains running for all trials. Restarting it and tes
 at a time reduces carry-over between levels.
 
 ```sh
-python -B -m online.reference.lab --network parity --output candidate bench --live 100 \
+python -B -m online.reference.lab --network parity --output external bench --live 100 \
   --url http://candidate:4000 \
   --database postgresql://postgres@db:5432/pocketrealm_parity \
   --redis redis://cache:6379/0
-python -B -m online.reference.timings candidate --players 100
+python -B -m online.reference.timings external
 ```
 
 ## Files
 
-Each `N.json` contains the trial durations, status counts, aggregate and per-route timings.
-In the private lab it also holds the [CPU time and memory](#redis-cpu-time-and-memory) of each trial.
-Each `N.samples.json.gz` holds three arrays of observations. The fields are the zero-based
-actor, zero-based trace position, route, result code and elapsed microseconds. The independent
-[checker](../timings.py) validates the request sequence for every actor and recomputes counts,
-rates, means and percentiles. There is no retry of a failed HTTP action.
+Every benchmark needs `--output` with a new or empty directory. `original` and `candidate` in it hold the results of
+the two servers. Those of an external server lie in the directory itself. The published ones are in
+[people](people), [compare](compare) and [earlier](earlier).
 
-With `--people`, `N` is the number of people, and the samples are one array that begins with the
-warm-up. `wanted` and `sent` are milliseconds from the start of the measured time, and `late`
-marks a click that had to wait.
+`N.json` is the result with N players. It names
+
+* the server with its program's SHA-256 or commit, its image and its settings. The commit stands there only if
+  the image holds the files of that commit.
+* the IDs of all other images, the storage with PostgreSQL's settings, the limits of the machine and its processor
+* in `lab` one SHA-256 over all files of the lab that a benchmark uses
+* for each trial its turn, status counts, times for all requests and for each route, and the
+  [CPU time and memory](#redis-cpu-time-and-memory)
+
+`N.samples.json.gz` holds every single request of each trial, as columns of equal length: the zero-based actor,
+the zero-based position in the sequence, the route, the result code and the elapsed microseconds `us`. The earlier results
+hold rows instead. With `--people` there is no position. The samples begin with the warm-up there. `wanted` is the
+moment of the click in milliseconds from the start of the measured time, `delay` the milliseconds until the request left, and
+`late` marks a click that had to wait. A request that was never sent has the code `unsent` and no `delay` and `us`.
+
+The [checker](../timings.py) computes everything again from the samples, without the code of the client. It refuses
+
+* a run in which a server has no result for a step, unless it broke down before
+* two servers without turns, and two runs in the same order
+* results of different servers, surroundings or labs. That holds for all tables of this page together, apart from the
+  earlier results. Only the size of the machine, the storage and the original's image change from table to table.
+* a sequence with gaps
+
+The first command prints the tables of any results, the second compares this page with the published files, and the
+third writes its tables again:
+
+```sh
+python -B -m online.reference.timings FOLDER
+python -B -m online.reference.timings --check
+python -B -m online.reference.timings --write
+```
