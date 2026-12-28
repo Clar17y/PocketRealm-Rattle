@@ -2695,252 +2695,6 @@
     ]
   },
   {
-    "suite": "questing",
-    "step": "explore-for-loot-2",
-    "reason": "Unordered item scans bind the same grants in different positions.",
-    "reference": "parts/world/CONTRACT.md, Loot order",
-    "fields": [
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/templateId",
-        "expected": "49b2bb4e-0000-4000-8000-000000000046",
-        "actual": "49b2bb4e-0000-4000-8000-00000000006a"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/quantity",
-        "expected": 2,
-        "actual": 1
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/template/id",
-        "expected": "49b2bb4e-0000-4000-8000-000000000046",
-        "actual": "49b2bb4e-0000-4000-8000-00000000006a"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/template/name",
-        "expected": "Cut Ruby",
-        "actual": "Rat Pelt"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/template/flavorText",
-        "expected": "A Forest Edge ruby, polished and faceted into a deep red stone that catches light like a drop of blood. Small, but Kessa sets them into hilts for good reason.",
-        "actual": "A scrap of coarse, greasy fur stripped from a forest rat. Bram Holloway buys them by the armful and never explains what he does with them all, though the general store's suspiciously warm insulation offers a clue."
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/templateId",
-        "expected": "49b2bb4e-0000-4000-8000-00000000006a",
-        "actual": "49b2bb4e-0000-4000-8000-00000000006c"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/template/id",
-        "expected": "49b2bb4e-0000-4000-8000-00000000006a",
-        "actual": "49b2bb4e-0000-4000-8000-00000000006c"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/template/name",
-        "expected": "Rat Pelt",
-        "actual": "Spider Silk"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/2/template/flavorText",
-        "expected": "A scrap of coarse, greasy fur stripped from a forest rat. Bram Holloway buys them by the armful and never explains what he does with them all, though the general store's suspiciously warm insulation offers a clue.",
-        "actual": "Sticky, translucent thread harvested from the webs of Forest Edge spiders. Remarkably strong for its weight; the weavers of Millbrook spin it into cloth that is both lightweight and deeply unpleasant to think about too carefully."
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/3/templateId",
-        "expected": "49b2bb4e-0000-4000-8000-00000000006c",
-        "actual": "49b2bb4e-0000-4000-8000-000000000050"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/3/template/id",
-        "expected": "49b2bb4e-0000-4000-8000-00000000006c",
-        "actual": "49b2bb4e-0000-4000-8000-000000000050"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/3/template/name",
-        "expected": "Spider Silk",
-        "actual": "Cut Resin"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/3/template/flavorText",
-        "expected": "Sticky, translucent thread harvested from the webs of Forest Edge spiders. Remarkably strong for its weight; the weavers of Millbrook spin it into cloth that is both lightweight and deeply unpleasant to think about too carefully.",
-        "actual": "Forest Edge resin, polished into a golden bead. The vanilla scent survives the process, and the hardness makes it useful as a setting stone for delicate metalwork."
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/templateId",
-        "expected": "49b2bb4e-0000-4000-8000-000000000050",
-        "actual": "49b2bb4e-0000-4000-8000-000000000046"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/quantity",
-        "expected": 1,
-        "actual": 2
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/template/id",
-        "expected": "49b2bb4e-0000-4000-8000-000000000050",
-        "actual": "49b2bb4e-0000-4000-8000-000000000046"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/template/name",
-        "expected": "Cut Resin",
-        "actual": "Cut Ruby"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/4/template/flavorText",
-        "expected": "Forest Edge resin, polished into a golden bead. The vanilla scent survives the process, and the hardness makes it useful as a setting stone for delicate metalwork.",
-        "actual": "A Forest Edge ruby, polished and faceted into a deep red stone that catches light like a drop of blood. Small, but Kessa sets them into hilts for good reason."
-      },
-      {
-        "path": "/rows/9/after/template_id",
-        "table": "items",
-        "primaryKey": {
-          "id": "72829cb8-f8f3-4787-9f90-e3e55ed3bb73"
-        },
-        "expected": "49b2bb4e-0000-4000-8000-000000000046",
-        "actual": "49b2bb4e-0000-4000-8000-00000000006a"
-      },
-      {
-        "path": "/rows/9/after/quantity",
-        "table": "items",
-        "primaryKey": {
-          "id": "72829cb8-f8f3-4787-9f90-e3e55ed3bb73"
-        },
-        "expected": 2,
-        "actual": 1
-      },
-      {
-        "path": "/rows/10/after/template_id",
-        "table": "items",
-        "primaryKey": {
-          "id": "e820c149-e92c-4771-b321-660d4bd3d754"
-        },
-        "expected": "49b2bb4e-0000-4000-8000-00000000006a",
-        "actual": "49b2bb4e-0000-4000-8000-00000000006c"
-      },
-      {
-        "path": "/rows/11/after/template_id",
-        "table": "items",
-        "primaryKey": {
-          "id": "b1ee6a59-52bb-402b-a04c-1eceaa64e518"
-        },
-        "expected": "49b2bb4e-0000-4000-8000-00000000006c",
-        "actual": "49b2bb4e-0000-4000-8000-000000000050"
-      },
-      {
-        "path": "/rows/12/after/template_id",
-        "table": "items",
-        "primaryKey": {
-          "id": "6264edb5-e54a-4822-aecc-d4fb8ec9f6a9"
-        },
-        "expected": "49b2bb4e-0000-4000-8000-000000000050",
-        "actual": "49b2bb4e-0000-4000-8000-000000000046"
-      },
-      {
-        "path": "/rows/12/after/quantity",
-        "table": "items",
-        "primaryKey": {
-          "id": "6264edb5-e54a-4822-aecc-d4fb8ec9f6a9"
-        },
-        "expected": 1,
-        "actual": 2
-      }
-    ]
-  },
-  {
-    "suite": "questing",
-    "step": "explore-for-loot-3",
-    "reason": "Unordered item scans bind the same grants in different positions.",
-    "reference": "parts/world/CONTRACT.md, Loot order",
-    "fields": [
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/templateId",
-        "expected": "49b2bb4e-0000-4000-8000-00000000006c",
-        "actual": "49b2bb4e-0000-4000-8000-00000000006d"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/quantity",
-        "expected": 3,
-        "actual": 1
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/template/id",
-        "expected": "49b2bb4e-0000-4000-8000-00000000006c",
-        "actual": "49b2bb4e-0000-4000-8000-00000000006d"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/template/name",
-        "expected": "Spider Silk",
-        "actual": "Rat Tail"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/0/template/flavorText",
-        "expected": "Sticky, translucent thread harvested from the webs of Forest Edge spiders. Remarkably strong for its weight; the weavers of Millbrook spin it into cloth that is both lightweight and deeply unpleasant to think about too carefully.",
-        "actual": "A thin, leathery tail severed at the base. Alchemists use them in poultices for reasons they refuse to elaborate on. The smell suggests the reasons are bad."
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/templateId",
-        "expected": "49b2bb4e-0000-4000-8000-00000000006d",
-        "actual": "49b2bb4e-0000-4000-8000-00000000006c"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/quantity",
-        "expected": 1,
-        "actual": 3
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/template/id",
-        "expected": "49b2bb4e-0000-4000-8000-00000000006d",
-        "actual": "49b2bb4e-0000-4000-8000-00000000006c"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/template/name",
-        "expected": "Rat Tail",
-        "actual": "Spider Silk"
-      },
-      {
-        "path": "/responses/0/json/stateUpdates/inventoryAdded/1/template/flavorText",
-        "expected": "A thin, leathery tail severed at the base. Alchemists use them in poultices for reasons they refuse to elaborate on. The smell suggests the reasons are bad.",
-        "actual": "Sticky, translucent thread harvested from the webs of Forest Edge spiders. Remarkably strong for its weight; the weavers of Millbrook spin it into cloth that is both lightweight and deeply unpleasant to think about too carefully."
-      },
-      {
-        "path": "/rows/5/after/template_id",
-        "table": "items",
-        "primaryKey": {
-          "id": "227c10db-a2d6-4695-a2a7-6434a5357bdb"
-        },
-        "expected": "49b2bb4e-0000-4000-8000-00000000006c",
-        "actual": "49b2bb4e-0000-4000-8000-00000000006d"
-      },
-      {
-        "path": "/rows/5/after/quantity",
-        "table": "items",
-        "primaryKey": {
-          "id": "227c10db-a2d6-4695-a2a7-6434a5357bdb"
-        },
-        "expected": 3,
-        "actual": 1
-      },
-      {
-        "path": "/rows/6/after/template_id",
-        "table": "items",
-        "primaryKey": {
-          "id": "e1758908-e283-42ac-a35c-6880af0af326"
-        },
-        "expected": "49b2bb4e-0000-4000-8000-00000000006d",
-        "actual": "49b2bb4e-0000-4000-8000-00000000006c"
-      },
-      {
-        "path": "/rows/6/after/quantity",
-        "table": "items",
-        "primaryKey": {
-          "id": "e1758908-e283-42ac-a35c-6880af0af326"
-        },
-        "expected": 1,
-        "actual": 3
-      }
-    ]
-  },
-  {
     "suite": "rechecks",
     "step": "abandon-in-progress",
     "reason": "Resolution holds the actor through settlement. Abandonment cannot interrupt the second read.",
@@ -7701,7 +7455,7 @@
           "$absent": true
         },
         "actual": {
-          "sha256": "525ee17b94e4b79a0c4e94ad6d7dce89a4811b6a5f242f341524be3b5a87640b"
+          "sha256": "c37037599415298c78d16d19908817a5dfdad46917f7c7d0fe553802f6dbadaf"
         }
       },
       {
@@ -7747,7 +7501,7 @@
           "$absent": true
         },
         "actual": {
-          "sha256": "35ab35fd610590dc1353d3e2daf1f5db48500f95d8c253f79dafb376b9594741"
+          "sha256": "f77dcb7a52fb184fddd48bf3191896717d94045a8c2ba8f868eddd7be940e830"
         }
       },
       {
@@ -7776,7 +7530,7 @@
         },
         "insert": "activity_logs",
         "actual": {
-          "sha256": "98a1cffe83aad560e04b20a004391b580063456ba24fda24b394eb1ebb84984d"
+          "sha256": "bc0ac1cc850df6aef10987df3242dcbd2d051004469f56c96d2aa17876254256"
         }
       },
       {

@@ -147,6 +147,7 @@ The last column names what covers the fault in this release. We chose it by read
 | Browser | Some answers had their fields in another order. | `811dc2c0` | [`order.py`](../../realm/online/trial/order.py) |
 | Browser | A hero whose weapon asks for more skill than the hero has could not fight. | `4122b713` | [`gear.py`](../../realm/online/trial/gear.py), `arena` and `friendly_duels` in [`people.py`](../../realm/online/trial/people.py) |
 | Browser | A site that an administrator had made with monsters of two zones could not be fought. | `a0e07c0e` | `spawned` in [`battle.py`](../../realm/online/trial/battle.py) |
+| Random players | A hero could not fight with a reward for 5,000 kills that had got bonuses. | `ac66d5c8` | [`gear.py`](../../realm/online/trial/gear.py), `arena` and `friendly_duels` in [`people.py`](../../realm/online/trial/people.py) |
 | Random players | An enemy of the expeditions could not be fought by its ID. | `3927f355` | `spiderling` in [`battle.py`](../../realm/online/trial/battle.py) |
 | Random players | The log of a room left out exhaustion and potions without healing. | `d9aa9a97` | Unit tests of the [battle part](../../realm/online/parts/battle/src/rounds.rt) |
 | Random players | The attacker's damage in the Arena left out wounds that go on. | `3080382c` | Unit tests of the [people part](../../realm/online/parts/people/src/tests.rt) |
@@ -167,10 +168,8 @@ Requests for the same player wait for each other. Private PostgreSQL rows replac
 
 ### Named replay differences
 
-The [earlier runs](results/observations.json) combine the original series on `@@SERIES@@` with the
-outside suite on `@@OUTSIDE@@`. The older series had 799 guards and predates `ranks`.
-The release check requires `ranks` and all @@GUARDS@@ guards.
-The logs of these runs and of the two storm runs above are unpublished. Their digests are in the records.
+An [earlier run](results/observations.json) of all @@SUITES@@ suites on `@@SERIES@@` had these differences and no others.
+The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 A log does not name its build, so the commits are the author's word.
 The [exact list](differences.json) covers @@FIELDS@@ fields at @@CHANGED@@ steps. Each entry pins a
 field path, both values or their digests, and row identity where applicable. The checker rejects
@@ -182,7 +181,7 @@ winner needs investigation.
 Within a step and table, the [checker](../../realm/online/compare/named.py) matches row changes
 one to one because database snapshot order can vary. Row contents, replies and live event order still matter.
 
-The table describes the earlier runs. In `seasons` the two characters tie in every recorded category.
+The table gives the reasons. In `seasons` the two characters tie in every recorded category.
 [Standings](../../realm/online/parts/office/src/rewards.rt) break ties by descending player ID.
 Registration assigns random UUIDs. Either character can lead, but every category in both archive rows
 and the account reply must agree on the order.
