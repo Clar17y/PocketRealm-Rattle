@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 
 import rows
-from check import DATABASE, SECRET, Proxy, Session, newcomer, server, sql, waits
+from check import DATABASE, SECRET, Proxy, Session, newcomer, port, server, sql, waits
 
 PROGRAM = sys.argv[1]
 DB = urlsplit(DATABASE)
@@ -31,11 +31,6 @@ INDEXES = {
     "rattle_encounter_sites_source_log_id": "encounter_sites(source_log_id)",
     "rattle_player_equipment_item_id": "player_equipment(item_id)",
 }
-
-
-def port():
-    with socket.create_server(("127.0.0.1", 0)) as reserve:
-        return reserve.getsockname()[1]
 
 
 def refused(expected, **changes):

@@ -42,6 +42,11 @@ def standstill(program: str) -> str:
     return str(Path(program).absolute().with_name("standstill"))
 
 
+def port():
+    with socket.create_server(("127.0.0.1", 0)) as reserve:
+        return reserve.getsockname()[1]
+
+
 def recording(name):
     with gzip.open(RECORDINGS / (name + ".json.gz")) as file:
         return json.load(file)

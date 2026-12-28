@@ -11,10 +11,9 @@ import time
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
-from check import Proxy, Session, example, held, ids, put, receipts, recording, run_tests, server, soon, sql, token, turns, until, waits, warm_visit
+from check import (Proxy, Session, example, held, ids, port, put, receipts, recording, run_tests, server, soon,
+                   sql, standstill, token, turns, until, waits, warm_visit)
 import rows
-from hosted import port
-from check import standstill
 
 
 def aside(_program):
