@@ -146,9 +146,9 @@ def compile_clock(docker):
     return base64.b64encode(output).decode("ascii")
 
 
-def certificates(docker, clock):
+def certificates(docker, clock, hosts=SERVICE_HOSTS):
     """An authority for one run and the certificate that it gives to the stand-ins. Nobody keeps their keys."""
-    names = ",".join("DNS:" + host for host in SERVICE_HOSTS)
+    names = ",".join("DNS:" + host for host in hosts)
     key = "-newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes"
     script = f"""cd /tmp
 printf '[req]\ndistinguished_name=name\n[name]\n' > plain
