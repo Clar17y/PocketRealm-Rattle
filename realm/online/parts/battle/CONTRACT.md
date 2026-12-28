@@ -67,7 +67,8 @@ bonuses, then sets a 60 second cooldown. It never pays turns, grants XP or persi
 
 The waiting time after a practice fight is a row in `rattle.cooldowns`, which the application installs. The application also
 checks `rattle.room_fights` at startup. The public schema stays unchanged.
-Room play accepts the catalog of siteplay, at most five living enemies at entry. Gear, effects
+Room play accepts the catalog of siteplay, at most five living enemies at entry. They belong to one family, but not always
+to one zone: the administrator's desk fills a site with the whole family, and each monster fights with the values of its own zone. Gear, effects
 and consumables must be representable by the kernel. A custom mob absent from the roster cannot
 be played. Room logs for special actions and effects still need comparison beyond the recorded
 basic attacks. In ordinary combat the defence scroll is applied

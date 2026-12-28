@@ -64,7 +64,9 @@ fn discard(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<()> {
 
 fn plan(slots: &[fighters::Slot]) -> Work<Vec<rotations::Slot>> { slots.iter().map(fighters::slot).collect() }
 
-fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, zone: &str, multiplier: f64) -> Work<(Vec<Json>, u32)> {
+fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, site: &EncounterSite, zone: &str, multiplier: f64)
+    -> Work<(Vec<Json>, u32)>
+{
     let mut result = Vec::new();
     let mut family = 0;
     // Combat uses role order. Decay still consumes the stored slots in order.
@@ -78,7 +80,11 @@ fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, zone: &str, multiplier: 
     living.sort_by_key(|(rank, _, m)| (*rank, m.slot));
     for (rank, label, m) in living {
         let Some(row) = wild::find(tx, &m.template_id)? else { continue; };
-        let mob = load::mob(&row, zone, 1.0, 1.0)?;
+        // A site from the administrator's desk holds the whole family, also its members from other zones.
+        let home = if row.zone_id == site.zone_id { None } else {
+            onlineground::zone(tx, onlineground::ZoneKey::Id(&row.zone_id))?
+        };
+        let mob = load::mob(&row, home.as_ref().map_or(zone, |z| z.name.as_str()), 1.0, 1.0)?;
         let (cap, xp) = sites::vitals(&row, m, multiplier)?;
         family = mob.family;
         result.push(object! { "slot": f64::from(m.slot), "mobId": format!("encounter-mob-{}", m.slot), "mob": mob.id,
@@ -139,7 +145,7 @@ impl Battle {
         let mut local = onlineevents::active(tx, Some(&site.zone_id))?;
         let global = onlineevents::active(tx, None)?;
         let modifiers = onlineevents::effects(&local, &global, Some(&site.mob_family_id), None)?.multipliers;
-        let (members, group) = party(tx, &state.mobs, current, &zone, modifiers.mob_hp)?;
+        let (members, group) = party(tx, &state.mobs, current, &site, &zone, modifiers.mob_hp)?;
         if members.is_empty() { return Ok(self.error(410, "SITE_DECAYED", "No valid mobs in encounter room")); }
         local.extend(global);
         let events = marks(&local, &site, group);
