@@ -21,6 +21,31 @@ fn finish(receipt: Done, register: impl FnOnce()) -> Done {
     receipt
 }
 
+fn challenge_id(result: &Json) -> Option<&str> {
+    let id = field(get(result, "duel"), "id");
+    (!id.trim().is_empty() && !id.contains(':')).then_some(id)
+}
+
+fn resolved(result: &Json) -> Option<&Json> {
+    challenge_id(result)?;
+    let duel = get(result, "duel");
+    if field(duel, "challengerUsername").is_empty() || field(duel, "targetUsername").is_empty() { return None; }
+    match get(duel, "isDraw") {
+        Json::Flag(true) => Some(duel),
+        Json::Flag(false) if !field(duel, "winnerUsername").is_empty() => Some(duel),
+        _ => None,
+    }
+}
+
+fn replay_data(result: &Json) -> Option<&Json> {
+    let replay = get(result, "replay");
+    if field(replay, "id").trim().is_empty() || !matches!(get(replay, "entries"), Json::List(_))
+        || !matches!(get(replay, "hasMore"), Json::Flag(_)) { return None; }
+    let page = botgate::number(replay, "page")?;
+    let size = botgate::number(replay, "pageSize")?;
+    (page > 0 && size > 0).then_some(replay)
+}
+
 fn challenge(bot: &Bot, i: &Interaction) -> Done {
     let channel = field(&bot.settings, "duelsChannelId");
     if i.channel != channel {
@@ -49,13 +74,13 @@ fn challenge(bot: &Bot, i: &Interaction) -> Done {
         Ok(result) => result,
         Err(e) => return edit(bot, i, creation_error(bot, &e.code)),
     };
-    let id = field(get(&result, "duel"), "id");
+    let failed = || edit(bot, i, status(bot, "warning", "Post failed",
+        "Could not post the public duel challenge. Please run /duel again."));
+    let Some(id) = challenge_id(&result) else { return failed(); };
     let input = object!{"duelId": id, "challengerMention": format!("<@{}>", i.user),
         "opponentMention": format!("<@{opponent}>"), "opponentDiscordUserId": opponent};
     let send = card("discord/duelCard", "buildChallengeCard", &[input]).and_then(|data| bot.discord.send(channel, data));
-    let Ok(message) = send else {
-        return edit(bot, i, status(bot, "warning", "Post failed", "Could not post the public duel challenge. Please run /duel again."));
-    };
+    let Ok(message) = send else { return failed(); };
     let receipt = edit(bot, i, status(bot, "success", "Posted", "Friendly simulation challenge posted."));
     finish(receipt, || {
         // Only the public message can be registered. The private receipt has a separate ID.
@@ -97,8 +122,8 @@ fn replay(bot: &Bot, i: &Interaction, id: &str, page: &Json) -> Done {
     bot.discord.answer(i, 6, Json::Null)?;
     let page = botcards::show(page);
     let path = format!("{API}/duels/{id}/replay?page={page}");
-    if let Ok(result) = bot.game.get(&path) {
-        if let Ok(data) = card("discord/duelCard", "buildReplayCard", &[get(&result, "replay").clone()]) {
+    if let Some(replay) = bot.game.get(&path).ok().and_then(|value| replay_data(&value).cloned()) {
+        if let Ok(data) = card("discord/duelCard", "buildReplayCard", &[replay]) {
             if edit(bot, i, data).is_ok() { return Ok(()); }
         }
     }
@@ -131,7 +156,11 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     let body = object!{"acceptedByDiscordUserId": i.user.clone()};
     match bot.game.post(&format!("{API}/duels/{id}/resolve"), body) {
         Err(error) => follow(bot, i, resolution_error(bot, &error)),
-        Ok(value) => apply(bot, i, card("discord/duelCard", "buildResultCard", &[get(&value, "duel").clone()])?, true),
+        Ok(value) => match resolved(&value) {
+            Some(duel) => apply(bot, i, card("discord/duelCard", "buildResultCard", &[duel.clone()])?, true),
+            // The button is already acknowledged. Leave the public challenge intact.
+            None => Ok(()),
+        },
     }
 }
 
@@ -143,4 +172,26 @@ fn register_public_card_even_if_private_edit_fails() {
     assert_eq!(count, 1);
     assert!(finish(Ok(()), || count += 1).is_ok());
     assert_eq!(count, 2);
+}
+
+#[test]
+fn malformed_challenge() {
+    for data in [Json::from("<html>"), object!{}, object!{"duel":Json::Null}, object!{"duel":object!{"id":""}}] {
+        assert!(challenge_id(&data).is_none());
+    }
+    assert_eq!(challenge_id(&object!{"duel":object!{"id":"d1"}}), Some("d1"));
+}
+
+#[test]
+fn malformed_resolution() {
+    for data in [Json::from("<html>"), object!{}, object!{"duel":Json::Null}, object!{"duel":object!{"id":"d1"}}] {
+        assert!(resolved(&data).is_none());
+    }
+}
+
+#[test]
+fn malformed_replay() {
+    for data in [Json::from("<html>"), object!{}, object!{"replay":Json::Null}, object!{"replay":object!{}}] {
+        assert!(replay_data(&data).is_none());
+    }
 }

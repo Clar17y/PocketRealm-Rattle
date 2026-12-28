@@ -105,7 +105,7 @@ impl Pool {
 pub fn listen(trust: &botgate::Trust, bot: Bot, token: &str, speed: u32) -> &'static str {
     let bot = Arc::new(bot);
     let pool = Arc::new(Pool::default());
-    for _ in 0..8 {
+    for _ in 0..botgate::WORKERS {
         let (pool, bot) = (pool.clone(), bot.clone());
         if thread::Builder::new().spawn(move || pool.worker(&bot)).is_err() { return "Cannot start bot workers."; }
     }

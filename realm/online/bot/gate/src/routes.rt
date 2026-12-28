@@ -21,6 +21,7 @@ pub(super) struct Routes {
     // None means a caller owns this route. A time means Discord asked us to wait.
     entries: Mutex<BTreeMap<String, Option<Instant>>>,
     changed: Condvar,
+    global: Mutex<Option<Instant>>,
 }
 
 pub(super) struct Turn<'a> {
@@ -32,6 +33,24 @@ pub(super) struct Turn<'a> {
 pub(super) fn limited() -> Refusal { Refusal { status: Some(429), code: None } }
 
 impl Routes {
+    pub fn pause_global(&self, until: Instant) -> Result<(), Refusal> {
+        let mut deadline = self.global.lock().map_err(|_| absent())?;
+        *deadline = (*deadline).max(Some(until));
+        Ok(())
+    }
+
+    // Check again after sleeping. Another response can extend the pause.
+    pub fn wait_global(&self, end: Instant) -> Result<(), Refusal> {
+        loop {
+            let deadline = *self.global.lock().map_err(|_| absent())?;
+            let Some(until) = deadline else { return Ok(()) };
+            if until >= end { return Err(limited()); }
+            let wait = until.saturating_duration_since(Instant::now());
+            if wait.is_zero() { return Ok(()); }
+            std::thread::sleep(wait);
+        }
+    }
+
     pub fn take(&self, key: String, end: Instant) -> Result<Turn<'_>, Refusal> {
         let mut entries = self.entries.lock().map_err(|_| absent())?;
         loop {
@@ -79,4 +98,17 @@ fn long_retry_blocks_only_its_route() {
     assert_eq!(routes.take("one".into(), end).err().unwrap().status, Some(429));
     drop(other);
     assert!(routes.take("two".into(), end).is_ok());
+}
+
+#[test]
+fn global_pause_covers_other_routes_and_retries() {
+    let routes = Routes::default();
+    let now = Instant::now();
+    let end = now.checked_add(std::time::Duration::from_secs(1)).unwrap();
+    let _first = routes.take("one".into(), end).unwrap();
+    assert!(routes.wait_global(end).is_ok());
+    routes.pause_global(end).unwrap();
+    routes.pause_global(now).unwrap();
+    let _second = routes.take("two".into(), end).unwrap();
+    assert_eq!(routes.wait_global(end).unwrap_err().status, Some(429));
 }

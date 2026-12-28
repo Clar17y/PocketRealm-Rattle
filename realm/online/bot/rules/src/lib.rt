@@ -8,8 +8,6 @@ mod rank;
 mod xp;
 mod tables;
 mod unicode;
-mod permissions;
-pub use permissions::permissions;
 pub use settings::{config, emoji, highest_role};
 pub use xp::{evaluate, normalize};
 

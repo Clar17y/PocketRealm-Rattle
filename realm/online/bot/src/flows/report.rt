@@ -40,6 +40,11 @@ fn report(fields: &Json, guild: &str, user: &str) -> Json {
     data
 }
 
+fn created(result: &Json) -> bool {
+    let ticket = get(result, "ticket");
+    !field(ticket, "publicId").is_empty() && !field(ticket, "status").is_empty()
+}
+
 pub fn run(bot: &Bot, i: &Interaction) -> Done {
     if i.guild.is_empty() {
         return reply(bot, i, status(bot, "warning", "Server only", "Reports only work in the PocketRealm Discord server."));
@@ -55,7 +60,7 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     defer(bot, i, true)?;
     let body = report(&i.fields, &i.guild, &i.user);
     let response = match bot.game.post(&format!("{API}/reports"), body) {
-        Ok(result) if result.get("ticket").is_some() => {
+        Ok(result) if created(&result) => {
             let ticket = get(&result, "ticket");
             status(bot, "support", "Report created", &format!("Report `{}` created with status `{}`.",
                 field(ticket, "publicId"), field(ticket, "status")))
@@ -75,4 +80,10 @@ fn report_fields_use_the_actor_and_skip_empty_steps() {
     assert_eq!(field(&data, "privacy"), "public_candidate");
     assert!(data.get("reproductionSteps").is_none());
     assert_eq!(field(&report(&Json::Null, "", ""), "privacy"), "not_sure");
+}
+
+#[test]
+fn malformed_report() {
+    assert!(!created(&object!{"ticket":Json::Null}));
+    assert!(!created(&object!{"ticket":object!{}}));
 }

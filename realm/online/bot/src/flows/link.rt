@@ -1,17 +1,29 @@
 use super::common::*;
 
+fn link_code(value: &Json) -> Option<(&str, &str)> {
+    let code = field(value, "code");
+    (!code.trim().is_empty()).then_some((code, field(value, "expiresAt")))
+}
+
 pub fn run(bot: &Bot, i: &Interaction) -> Done {
     if i.guild.is_empty() {
         return reply(bot, i, status(bot, "warning", "Server only", "/link only works in the PocketRealm Discord server."));
     }
     defer(bot, i, true)?;
     let body = object!{"discordUserId": i.user.clone(), "discordGuildId": i.guild.clone()};
-    let Ok(value) = bot.game.post(&format!("{API}/link-codes"), body) else {
+    let response = bot.game.post(&format!("{API}/link-codes"), body);
+    let Some((code, expires)) = response.as_ref().ok().and_then(link_code) else {
         return edit(bot, i, status(bot, "error", "Link failed",
             "Unable to create a PocketRealm link code right now. Please try again later."));
     };
-    let when = botcards::timestamp(field(&value, "expiresAt"), "F", "the listed expiry time");
-    let code = field(&value, "code");
+    let when = botcards::timestamp(expires, "F", "the listed expiry time");
     edit(bot, i, status(bot, "link", "Link PocketRealm",
         &format!("Enter this code in PocketRealm Settings: `{code}`\nExpires {when}.")))
+}
+
+#[test]
+fn malformed_link() {
+    for data in [Json::from("<html>"), object!{}, object!{"code":Json::Null}, object!{"code":" "}] {
+        assert!(link_code(&data).is_none());
+    }
 }

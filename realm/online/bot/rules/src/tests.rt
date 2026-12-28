@@ -45,30 +45,6 @@ fn evaluation()
 }
 
 #[test]
-fn role_precedence()
-    panics_only_if { ⊤ }
-{
-    let guild = object!{ "id": "g", "owner_id": "o", "roles": vec![
-        object!{ "id": "g", "permissions": "1" }, object!{ "id": "r", "permissions": "2" },
-        object!{ "id": "admin", "permissions": "8" }
-    ] };
-    let channel = object!{ "permission_overwrites": vec![
-        object!{ "id": "g", "type": 0u32, "deny": "2", "allow": "4" },
-        object!{ "id": "r", "type": 0u32, "deny": "1", "allow": "2" },
-        object!{ "id": "s", "type": 0u32, "deny": "2" },
-        object!{ "id": "m", "type": 1u32, "deny": "4", "allow": "16" }
-    ] };
-    let member = object!{ "user": object!{ "id": "m" }, "roles": vec!["r", "s"] };
-    assert_eq!(permissions(&guild, &member, &Json::Null), 3);
-    assert_eq!(permissions(&guild, &member, &channel), 18);
-    let admin = object!{ "user": object!{ "id": "m" }, "roles": vec!["admin"] };
-    assert_eq!(permissions(&guild, &admin, &channel), u64::MAX);
-    let owner = object!{ "user": object!{ "id": "o" } };
-    assert_eq!(permissions(&guild, &owner, &channel), u64::MAX);
-    assert_eq!(permissions(&guild, &Json::Null, &channel), 0);
-}
-
-#[test]
 fn role_threshold()
     panics_only_if { ⊤ }
 {

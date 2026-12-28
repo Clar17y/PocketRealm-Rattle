@@ -14,6 +14,27 @@
     "proof": true
   },
   {
+    "name": "identify_delay.budget",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "remaining == 0 && reset > gap",
+    "new": "remaining != 0 && reset > gap",
+    "proof": true
+  },
+  {
+    "name": "identify_delay.spacing",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "5000u64.saturating_sub(elapsed)",
+    "new": "4999u64.saturating_sub(elapsed)",
+    "proof": true
+  },
+  {
+    "name": "resume.abandoned",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "failures < 3 && !fatal(code)",
+    "new": "failures <= 3 && !fatal(code)",
+    "proof": true
+  },
+  {
     "name": "again.bounded",
     "file": "bot/gate/pure/src/lib.rt",
     "old": "status >= 500 && status < 600 && attempts < 3",
@@ -306,5 +327,44 @@
     "old": "\"deliveredIds\": delivered, \"failedIds\": failed",
     "new": "\"deliveredIds\": failed, \"failedIds\": delivered",
     "suite": "jobs"
+  },
+  {
+    "name": "announce-rights",
+    "file": "bot/src/flows/announce.rt",
+    "old": "!is_staff(bot, i)",
+    "new": "false",
+    "suite": "announce"
+  },
+  {
+    "name": "staff-rights",
+    "file": "bot/src/flows/staff.rt",
+    "old": "!is_staff(bot, i)",
+    "new": "false",
+    "suite": "staff"
+  },
+  {
+    "name": "support-rights",
+    "file": "bot/src/flows/support.rt",
+    "old": "!is_staff(bot, i)",
+    "new": "false",
+    "suite": "support",
+    "step": "denied",
+    "unexpected": "GET support/tickets/SUP-ABCD1234/action-context"
+  },
+  {
+    "name": "duel-rights",
+    "file": "bot/src/flows/duel.rt",
+    "old": "field(&parsed, \"targetDiscordUserId\") != i.user",
+    "new": "false",
+    "suite": "duel",
+    "step": "wrong player",
+    "unexpected": "POST duels/d1/resolve"
+  },
+  {
+    "name": "global-retry",
+    "file": "bot/gate/src/http.rt",
+    "old": "if authorized { routes.wait_global(end)?; }",
+    "new": "if authorized && tries == 0 { routes.wait_global(end)?; }",
+    "test": "global_limits_across_calls"
   }
 ]
