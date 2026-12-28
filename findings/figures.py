@@ -108,6 +108,9 @@ CITED = {
     "evening_requests": ("online/server/REPORT.md", r"sent ([\d,]+) requests to the Rattle server"),
     "evening_changes": ("online/server/REPORT.md", r"requests to the Rattle server, and ([\d,]+) of them changed something"),
     "evening_two_minutes": ("online/server/REPORT.md", r"the same twelve players spent (\d+) minutes"),
+    "evening_two_errors": ("online/server/REPORT.md", r"Another (\d+) requests got 500"),
+    "ranking_week_alone_s": ("online/server/REPORT.md", r"measured ([\d.]+) seconds for one weekly job"),
+    "ranking_week_flood_s": ("online/server/REPORT.md", r"alone and ([\d.]+) seconds while one address kept asking"),
     "evening_two_requests": ("online/server/REPORT.md", r"They sent ([\d,]+) requests, and [\d,]+ of them changed something\."),
     "unit_tests_read": ("online/server/REPORT.md", r"compared ([\d,]+) unit tests of the original"),
     "unit_tests_same": ("online/original_tests/README.md", r"\| \*\*Total\*\* \| \*\*[\d,]+\*\* \| \*\*([\d,]+)\*\*"),
@@ -220,8 +223,8 @@ def crates() -> dict[str, list[dict]]:
             continue
         if any(lib.glob("*.rt")):
             groups["application" if folder == game else "game" if folder in used else "online"].append(crate(folder))
-    for lib in sorted(SERVER.glob("**/src")):
-        if any(lib.glob("*.rt")) and "probe" not in lib.parts:
+    for lib in sorted(SERVER.glob("**/src")):  # Programs for trials are no part of the server.
+        if any(lib.glob("*.rt")) and not {"probe", "trials"} & set(lib.parts):
             groups["server"].append(crate(lib.parent))
     for lib in sorted(ROOT.glob("*/src/lib.rt")):
         groups["engine"].append(crate(lib.parent.parent))
@@ -338,7 +341,7 @@ def report_disagreements() -> list[str]:
     for row in releases():
         text = (ROOT / row["report"]).read_text(encoding="utf-8")
         checks = {
-            "native tests": (stated(text, r"([\d,]+) native tests"), row["native_tests"], False),
+            "native tests": (stated(text, r"\b(\d[\d,]*)(?: native)? tests\b"), row["native_tests"], True),
             "application tests": (stated(text, r"([\d,]+) application tests"), row["app_tests"], False),
             "executable bytes": (stated(text, r"([\d,]{6,})[- ]byte"), row["binary_bytes"], True),
         }
@@ -462,6 +465,7 @@ def server(game: list[dict], own: list[dict]) -> dict:
         "server_rule_crates": len(rules),
         "server_rule_clauses": total(rules, "clauses"),
         "server_driver_lines": tree_lines(SERVER, "*/*.py") + tree_lines(records, "*.py"),
+        "server_trial_lines": sum(crate(p)["code_lines"] for p in SERVER.glob("**/trials") if (p / "src").is_dir()),
         "server_waits": sum("TURN_STATE_CHANGED" in step["reason"] for step in named),
         "walks_published": sum(name.startswith("walk-") for name in cases),
         "found_suites": sum(name.startswith("found-") for name in cases),
@@ -556,6 +560,7 @@ def compute() -> dict:
 
     return {
         "releases": programs(rows),
+        "release_reports": len(rows),
         "native_tests_first": first["native_tests"],
         "native_tests_last": last["native_tests"],
         "app_tests_last": last["app_tests"],
@@ -654,6 +659,8 @@ def areas_page(data: dict) -> str:
         "One row per `build.json`, ordered by the cumulative number of native tests. "
         "Tests, sources and executable size are totals for the whole game at that release. "
         "Faults and witnesses are the ones that release added; early records name them differently and show a dash. "
+        "The row of the wiki counts the faults of its whole release, those of seasons and rematches included, "
+        "so the overall report does not add these two again. "
         "The build columns give the longest recorded successful build command and the highest peak memory of any. "
         "Full check is the wall time of the first complete run of the whole verification script, and the faults it refused in total. "
         "Fastest and slowest are the medians of the quickest and the slowest kind of request in that release's timing run.",

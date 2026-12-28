@@ -5,7 +5,7 @@ Back to the [overall report](README.md). Each case names the report that describ
 ## Proofs
 
 - **Missing conditions in new code.** The first integrated build of the first release stopped because a reused buffer had no proved length. Early builds of most areas stopped on test code that read a list without a proved bound. [First campaign](../realm/results/REPORT.md), [Hunts](../realm/wilds/results/REPORT.md), [Exploration](../realm/trail/results/REPORT.md).
-- **An off-by-one that tests could have missed.** Changing `<` to `<=` in the very first rule made the compiler name a balance of one and a cost of one as the case that fails. [Root index](../README.md#what-the-proof-caught).
+- **An off-by-one, named with an example.** Changing `<` to `<=` in the very first rule made the compiler name a balance of one and a cost of one as the case that fails. One of the original's own tests fails at the same change. [Root index](../README.md#what-the-proof-caught), [Regeneration](../regen/README.md).
 - **A limit that nothing guaranteed.** The build stopped at three calls for the figures on the host's desk, because nothing showed that a percentage, a step in time and two levels stay within their limits. Every value that can occur did, so no test had noticed. [Host's desk](../realm/operations/results/REPORT.md#what-is-proved).
 - **A fault that passed all 28<!--=regen_tests--> original tests.** A wrong waiting time in turn regeneration failed its proof. [Regeneration](../regen/README.md).
 - **What proofs did not see.** A proved potion rule failed 183<!--=potion_rounds--> rounds against the game. A proved power function changed 24<!--=hit_chances--> hit chances. A first test accepted the wrong sign of zero. [Boss rounds](../boss/results/REPORT.md), [Hit probabilities](../accuracy/results/REPORT.md), [Curves](../curves/results/REPORT.md).
@@ -27,10 +27,10 @@ Back to the [overall report](README.md). Each case names the report that describ
 
 ## Recordings of the original server
 
-The comparisons above run single services of the original on data in memory. For the recordings the whole original server ran in an isolated lab with its real database. They cover all 246<!--=online_routes--> [routes in scope](../online/reference/COVERAGE.md).
+The comparisons above run single services of the original on data in memory. For the recordings the whole original server ran in an isolated lab with its real database. They ask all 246<!--=online_routes--> [routes in scope](../online/reference/COVERAGE.md), a few of them only in ways that the original refuses.
 
 - **Saved, but answered with an error.** Whoever wins an attack in the Arena or chooses the specialization of a guild gets an error after the change is stored. [Writes despite failure](../online/reference/FINDINGS.md#writes-despite-failure).
-- **Answered with success, but not done.** The database refuses to delete a season character with Arena matches or roulette bets, and the merge still answers that it worked. [Season archives](../online/reference/FINDINGS.md#season-archives-and-tavern-announcements).
+- **Answered with success, but not done.** The database refuses to delete a season character with Arena matches or roulette bets. The merge still answers with success, and only a list inside the answer names the errors. [Season archives](../online/reference/FINDINGS.md#season-archives-and-tavern-announcements).
 - **A treasury below zero.** Two orders at the same moment spent the same turns of a guild. [Concurrency](../online/reference/FINDINGS.md#concurrency).
 - **Answers that depend on timing.** Played again, the original matched the first 55<!--=replay_suites--> suites of its own recordings on 2,648<!--=replay_steps_equal--> of 2,684<!--=replay_steps--> steps. The others came from competing writers, simultaneous requests and what was read after them. A comparison with a new server has to allow for exactly these. [Replay](../online/reference/verification/README.md).
 
@@ -38,20 +38,17 @@ These recordings were then replayed against [the online server](SERVER.md#what-d
 
 ## Deliberate faults
 
-- **Weak or missing clauses.** Several areas had to add an exact rule before a fault could be refused for the right reason: the fare equation, the recipe table, the admission formula, the selection and rarity rules. [First trip](../realm/field/results/REPORT.md), [Workshop](../realm/workshop/results/REPORT.md), [Storage](../realm/pack/results/REPORT.md), [Exploration](../realm/trail/results/REPORT.md).
+- **Rules that nobody had written out.** The tool that plants the faults looks for a package's folder of written rules. In three areas a package had none at first: for the fare of a trip, for what fits into the storage, and for the choice and the rarity of a find. These rules were then written out and proved, and the faults had to break them. [First trip](../realm/field/results/REPORT.md), [Storage](../realm/pack/results/REPORT.md), [Exploration](../realm/trail/results/REPORT.md).
 - **A fault that missed its branch.** One planted fault did not reach the code it was meant to break. [Equipment](../realm/outfit/results/REPORT.md).
 - **Wrong expectations about the proof tool.** In at least six releases a fault was refused without the concrete example the authors expected. The expectation was corrected and the clause kept. [Hunts](../realm/wilds/results/REPORT.md), [Exploration](../realm/trail/results/REPORT.md), [Rooms](../realm/rooms/results/REPORT.md), [Gear in combat](../realm/kit/results/REPORT.md), [Storage](../realm/pack/results/REPORT.md), [Equipment](../realm/outfit/results/REPORT.md).
 
 ## Test games over HTTP, restarts and damaged files
 
-- **A valid win refused.** The first native version answered a win at zero health with an error before saving. [Rooms](../realm/rooms/results/REPORT.md), [Sites](../realm/vault/results/REPORT.md).
 - **Forms of the real page refused.** The game rejected "Leave the desk", "Mark all as read" and a member's report. Two refusals also had another status than in the original. The application tests had passed. [Host's desk](../realm/operations/results/REPORT.md#compared-with-the-original).
 - **A contract that spoiled the save.** A replaced guild contract was paid, but the game could not read its save again, because the price was missing from the sum of all purchases. The action was refused and nothing was lost. [Guilds](../realm/guilds/results/REPORT.md#how-we-tested-this).
 - **A season that could never be prepared.** A stop in the very first write of a new season left a temporary file. The game then took the folder for somebody else's and refused it forever. [Seasons](../realm/seasons/results/REPORT.md#every-step-can-stop-after-each-file).
 - **A program stopped between two files.** Besides the boss rounds in the overall report, 68<!--=arena_states--> states of an interrupted challenge in the Arena and 49<!--=season_stops--> interrupted steps of a season all ended like an undisturbed game. In 12<!--=season_lost_notices--> of the steps the notice about the week was lost. [Arena](../realm/pvp/results/REPORT.md#one-challenge-changes-three-files), [Seasons](../realm/seasons/results/REPORT.md#every-step-can-stop-after-each-file).
 - **A long absence.** A long-idle save showed none of its seven workshop forms, because the page and the action read the clock differently. [Workshop](../realm/workshop/results/REPORT.md).
-- **A friendship that moved to another player.** The first version opened a member's file by the name in the group's file. If a damaged file exchanged two names, the wrong player could inherit the friendship. [Friends](../realm/friends/results/REPORT.md).
-- **An invitation spent for nothing.** If the new page could not open, the invitation was used up and the working session was already replaced. [Friends](../realm/friends/results/REPORT.md).
 - **An old number of unread letters.** Rankings refused to show a page after a character file or the group's file had been replaced, but not after the mailbox had. [Rankings](../realm/standings/results/REPORT.md).
 - **A point that nobody earned.** A damaged older save with an extra attribute point used to open. [Attribute awards](../realm/rewards/results/REPORT.md).
 - **A file near its limit.** A save of 65,516<!--=room_save_bytes--> bytes refused even to abandon a site, and later a discard. [Rooms](../realm/rooms/results/REPORT.md), [Storage](../realm/pack/results/REPORT.md).
@@ -61,6 +58,9 @@ These recordings were then replayed against [the online server](SERVER.md#what-d
 ## Review
 
 - **Two ways to win every round of roulette.** The length of a save gave away the hidden number. A computer clock set back after the wheel had stopped opened the bets again on a number that everybody had seen. The game now closes both, except for somebody who can change that clock and restart the game. [Casino](../realm/casino/results/REPORT.md#two-ways-that-did-give-it-away).
+- **A valid win refused.** The first native version answered a win at zero health with an error before saving. [Rooms](../realm/rooms/results/REPORT.md#a-win-at-zero-health).
+- **A friendship that moved to another player.** The first version opened a member's file by the name in the group's file. If a damaged file exchanged two names, the wrong player could inherit the friendship. [Friends](../realm/friends/results/REPORT.md).
+- **An invitation spent for nothing.** If the new page could not open, the invitation was used up and the working session was already replaced. [Friends](../realm/friends/results/REPORT.md).
 - **A save that could never be opened again.** If the clock went back by a millisecond, the game accepted another find during a world event and could then not be started. [World events](../realm/worldevents/results/REPORT.md#one-find-two-files).
 - **A failed upgrade that could not be saved.** It takes two special shields at the Forge, and the game refused the result. [Vex exchange](../realm/vex/results/REPORT.md#how-we-tested-this).
 - **Mail, after every check had passed.** A letter of 1,000<!--=letter_characters--> characters with one line break was refused. Every form showed a number that changed when others wrote. The unit test for it could not have failed. [Mail](../realm/mail/results/REPORT.md).
@@ -89,7 +89,7 @@ The [sign-in with passwords](../realm/accounts/results/REPORT.md#how-we-tested-t
 
 ## Where reports and records differ
 
-We compared the test counts, program sizes, build times and memory figures in the text of all 34<!--=releases--> release reports with each report's own `build.json` and the other JSON files beside it.
+We compared the test counts, program sizes, build times and memory figures in the text of 41<!--=release_reports--> area reports, from all 34<!--=releases--> releases, with each report's own `build.json` and the other JSON files beside it.
 
 The [test](test_figures.py) repeats the comparison of test counts and program sizes for every release, including new ones. The comparison of build times and memory was done once.
 
@@ -104,6 +104,7 @@ The [test](test_figures.py) repeats the comparison of test counts and program si
 | [Achievements](../realm/badges/results/REPORT.md) | 56<!--=altered_diagnostics--> altered diagnostics refused | A log that is not checked in, as the report says |
 | [Friends](../realm/friends/results/REPORT.md) | Two access checks by hand over 39<!--=friend_pages--> pages and 93<!--=friend_forms--> forms | None, as the report says |
 | [Achievements](../realm/badges/results/REPORT.md), [Attribute awards](../realm/rewards/results/REPORT.md), [Family rewards](../realm/gifts/results/REPORT.md), [Rankings](../realm/standings/results/REPORT.md) | The browser session, and in one case two sweeps of page reads | None, as each report says |
+| [Attributes](../realm/attributes/results/REPORT.md), [Combat styles](../realm/styles/results/REPORT.md), [New adventurer](../realm/arrival/results/REPORT.md), [Talents](../realm/talents/results/REPORT.md), [Tactics](../realm/tactics/results/REPORT.md) | The browser session | None |
 | [World bosses](../realm/encounters/results/REPORT.md), [World events](../realm/worldevents/results/REPORT.md), [Vex exchange](../realm/vex/results/REPORT.md), [Casino](../realm/casino/results/REPORT.md), [Accounts](../realm/accounts/results/REPORT.md), [Bestiary](../realm/bestiary/results/REPORT.md) | What agents found when they reviewed or played an earlier build | Not among the recorded checks, as the reports say |
 
 Four further points about the records:
