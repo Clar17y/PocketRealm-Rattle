@@ -1,6 +1,7 @@
 """Discord community, ticket and notification trials on the disposable database."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -230,6 +231,53 @@ def clocks(program):
     assert all(who == USER and p["currentTurns"] == p["bankCap"] == 64800 for who, p in events("turns_capped"))
 
 
+def episodes(program):
+    """One sweep can both skip a bad preference and serve another one. A restart retries the failure."""
+    rows.load(rows.tables())
+    users = recording("players")["users"]
+    third, fourth = "123456789012345673", "123456789012345674"
+    for name, user in zip("abcd", (USER, OTHER, third, fourth)):
+        link(name, user, ["turns_capped"])
+    a, _, c, _ = (users[key]["id"] for key in "abcd")
+    sql(f"""UPDATE accounts SET is_premium=true,premium_expires_at=CASE WHEN active_player_id='{a}'
+            THEN TIMESTAMP '2100-01-01' ELSE TIMESTAMP '2001-01-01' END;
+            UPDATE turn_banks SET current_turns=CASE WHEN player_id='{a}' THEN 95039 ELSE 64800 END,
+                regen_progress=90,last_regen_at=now()-interval '5 seconds';
+            DELETE FROM turn_banks WHERE player_id='{c}';
+            UPDATE discord_account_links SET unlinked_at=now() WHERE discord_user_id='{fourth}'""")
+    banks = "SELECT player_id,current_turns,regen_progress,last_regen_at FROM turn_banks ORDER BY player_id"
+    before = sql(banks)
+    state = f"SELECT discord_user_id,armed FROM {PREFS} ORDER BY 1"
+    with tempfile.TemporaryFile("w+") as log, rounds.refuse_insert(EVENTS, f"NEW.discord_user_id='{USER}'"):
+        with server(program, ONLINE_TRIAL=0, log=log, **ON):
+            soon(state, [[USER, "t"], [OTHER, "f"], [third, "t"], [fourth, "t"]])
+            stop = time.monotonic() + 5
+            while "discord-turns 500" not in os.pread(log.fileno(), 65536, 0).decode():
+                assert time.monotonic() < stop
+                time.sleep(.05)
+    assert [(who, p["bankCap"]) for who, p in events("turns_capped")] == [(OTHER, 64800)]
+    with server(program, ONLINE_TRIAL=0, **ON):
+        soon(state, [[USER, "f"], [OTHER, "f"], [third, "t"], [fourth, "t"]])
+    assert [(who, p["bankCap"]) for who, p in events("turns_capped")] == [(USER, 95040), (OTHER, 64800)]
+    assert sql(banks) == before
+    sql(f"UPDATE {PREFS} SET armed=true,last_fired_at=NULL WHERE discord_user_id='{USER}'")
+    with server(program, ONLINE_TRIAL=0, **ON):
+        soon(state, [[USER, "f"], [OTHER, "f"], [third, "t"], [fourth, "t"]])
+    assert len(events("turns_capped")) == 2
+
+
+def concurrent_receipts(program):
+    rows.load(rows.tables())
+    with server(program, **ON) as s, ThreadPoolExecutor(2) as pool:
+        sent, failed = [r[0] for r in sql(f"""INSERT INTO {EVENTS}(id,discord_guild_id,type,payload,attempts)
+            SELECT gen_random_uuid()::text,'{GUILD}','boss_appeared','{{}}',4 FROM generate_series(1,2) RETURNING id""")]
+        def attempt(_):
+            return bot(s, "notifications/ack", dict(deliveredIds=[sent], failedIds=[failed]))["result"]
+        results = sorted(pool.map(attempt, range(2)), key=lambda r: r["delivered"])
+        assert results == [dict(delivered=0, failed=0), dict(delivered=1, failed=1)]
+        assert sql(f"SELECT attempts FROM {EVENTS} WHERE failed_at IS NOT NULL") == [["5"]]
+
+
 def scout(program):
     rows.load(rows.tables())
     link(kinds=["pvp_scout", "pvp_attack"])
@@ -299,5 +347,6 @@ def kill(program):
 
 
 if __name__ == "__main__":
-    run_tests({t.__name__: t for t in [messages, adjustments, race, tickets, webhook, notices, clocks, scout, launch, finish, appearance, kill]}
-              | {"wipe": lambda p: finish(p, True)})
+    cases = [messages, adjustments, race, tickets, webhook, notices, concurrent_receipts,
+             clocks, episodes, scout, launch, finish, appearance, kill]
+    run_tests({t.__name__: t for t in cases} | {"wipe": lambda p: finish(p, True)})
