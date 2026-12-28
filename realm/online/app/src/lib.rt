@@ -118,11 +118,13 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     if only.is_some() && log::enabled(log::WARN) { say("The clock stands still. This program is only for comparisons."); }
     // This has to come before the first thread.
     let Ok(signals) = Signals::new(&[Signal::Interrupt, Signal::Terminate]) else { return complain("The signals to stop can't be caught.") };
-    let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial } =
+    let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial, outside } =
         match settings::load(only) {
             Ok(config) => config,
             Err(message) => return complain(&message),
         };
+    let bot = outside.bot;
+    let stripe = outside.key.is_some() || outside.webhook.is_some();
     onlineawards::keep(rankings as u64);
     // At its limit of open files the server could not reach the database again. So the door takes fewer connections.
     let own = workers.saturating_add(hashes).saturating_add(32);
@@ -152,6 +154,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     if mail.is_none() && log::enabled(log::INFO) { say("This server sends no mail."); }
     let Ok(listener) = TcpListener::bind((host, port)) else { return complain("Cannot listen on HOST and PORT.") };
     let Ok(mut door) = Door::open(listener, limits) else { return complain("The door doesn't open.") };
+    if stripe { door.enable_stripe(); }
     if only.is_some() { door.set_clock(clock.clone()); }
     let mut live = livebridge::Bridge::new(limits.streams(), secret.as_bytes().to_vec());
     let (publish, events) = mpsc::channel::<Vec<onlineworks::Live>>();
@@ -168,7 +171,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
 
     let mut game = Game {
         mail: mail.as_ref().map(onlinemail::Sender::mailbox),
-        board: board.clone(), secret: secret.into_bytes(), seed, trial,
+        board: board.clone(), secret: secret.into_bytes(), seed, trial, bot, stripe,
         ttl,
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
         visits: Default::default(), visitor: None,

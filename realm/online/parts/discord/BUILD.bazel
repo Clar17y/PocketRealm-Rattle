@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "onlinediscord",
+    const_eval = True,
+    deps = [
+        "//realm/api:api",
+        "//realm/json:json",
+        "//realm/jwt:jwt",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows/outside:rowoutside",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)

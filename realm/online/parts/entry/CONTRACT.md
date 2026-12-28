@@ -1,7 +1,7 @@
 # Accounts and first page
 
 The application answers three health requests. This crate handles fourteen auth routes, premium
-status, game bootstrap and the eight website routes below. It accepts checked fields and claims. It uses the server clock for
+status, game bootstrap and the seven additional routes below. It accepts checked fields and claims. It uses the server clock for
 lifetimes, a fresh random salt for each password, and independent randomness for each refresh ID
 and mail link. Only digests of links and refresh tokens are persisted. The comparison program routes mail to a closed loopback port.
 
@@ -75,9 +75,7 @@ A second server with a different key rejects them.
 
 Push status checks whether the signed-in player has any subscription. The VAPID key is always null.
 Upsert and removal also use the endpoint. Purchases appear newest first for that player. Checkout looks up the player
-before the Stripe configuration error, confirm validates the session ID first. Discord status reads the
-account's current link. A valid Discord code returns 400 DISCORD_LINK_CODE_INVALID in place of the
-original's missing-key failure. These routes never contact a provider.
+before the Stripe configuration error, confirm validates the session ID first. An administrator can read the same history for a named character when payments are enabled. These routes never contact a provider.
 
 ## Email links
 
