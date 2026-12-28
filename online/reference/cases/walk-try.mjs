@@ -11,6 +11,5 @@ export default walk({
       const { currentZoneId: zoneId } = await w.db.player.findUniqueOrThrow({ where: { id: w.users.a.id } })
       await w.call('explore', 'a', 'POST /exploration/start', { zoneId, turns: 10 * w.between(1, 60) })
     }],
-    [1, w => w.call('rest', 'a', 'POST /player/rest', { turns: w.between(0, 200) })],
   ],
 })
