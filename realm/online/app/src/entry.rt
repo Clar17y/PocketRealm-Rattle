@@ -20,6 +20,8 @@ pub struct Game {
     pub secret: Vec<u8>,
     pub bot: Option<[u8; 32]>,
     pub stripe: bool,
+    pub checkout: bool,
+    pub webhook: Option<String>,
     pub ttl: onlineentry::Lifetimes,
     pub stopping: bool,
     pub seed: fn(&str) -> Option<u32>,
@@ -34,6 +36,8 @@ pub enum Dispatch {
     Reply(Answer),
     Busy(Failure),
     Password(onlineentry::Request),
+    Payment(crate::payments::Payment),
+    Confirm(onlinechampion::Delivery, onlinechampion::Status),
     Do(Box<dyn Act + Send>, Option<u32>),
     /// The answer comes before the work, so that not even its time tells what the work has found.
     Later(Box<dyn Act + Send>, Done),
@@ -287,13 +291,19 @@ impl Game {
                 let well = self.board.connected() > 0 && self.board.beat().is_some_and(|beat| beat < Duration::from_secs(3));
                 if let Some(answer) = health(route.path, self.stopping, well) { return Ok(answer); }
             }
-        }
-        if let Some((route, _)) = &matched {
             if route.path == "/api/v1/premium/webhook/stripe" {
-                if request.signature.as_deref().is_none_or(str::is_empty) {
-                    return Err(refusal(400, "STRIPE_SIGNATURE_MISSING", "Missing Stripe signature").into());
-                }
-                return Err(refusal(503, "STRIPE_NOT_CONFIGURED", "Stripe is not configured").into());
+                let signature = request.signature.as_deref().filter(|s| !s.is_empty())
+                    .ok_or_else(|| refusal(400, "STRIPE_SIGNATURE_MISSING", "Missing Stripe signature"))?;
+                if !self.checkout { return Err(refusal(503, "STRIPE_NOT_CONFIGURED", "Stripe is not configured").into()); }
+                let secret = self.webhook.as_ref().ok_or_else(||
+                    refusal(503, "STRIPE_WEBHOOK_NOT_CONFIGURED", "Stripe webhook is not configured"))?;
+                let raw: &[u8] = if request.json { &request.body } else { &[] };
+                let seed = (self.seed)(&trace.id).ok_or_else(internal)?;
+                let delivery = onlinechampion::webhook(secret.as_bytes(), raw, signature, now, &trace.id, seed)?;
+                return Ok(match delivery {
+                    Some(delivery) => Dispatch::Do(Box::new(delivery), None),
+                    None => Dispatch::Say(onlinechampion::received()),
+                });
             }
         }
         let body = if !request.json || request.body.is_empty() { object! {} } else {
@@ -396,6 +406,15 @@ impl Game {
             let Some(Json::Text(guild)) = a.call.address.get("id") else { return Err(internal().into()); };
             let sender = a.claims.as_ref().ok_or_else(internal)?;
             return Ok(Dispatch::Do(onlinehall::refused_log(sender, guild, error, &a.trace.id, a.seed), None));
+        }
+        if self.checkout && matches!(a.route.path, "/api/v1/premium/checkout" | "/api/v1/premium/confirm") {
+            let player = a.claims.ok_or_else(internal)?.player;
+            let session = match input {
+                Input::Confirm { session_id } => Some(session_id),
+                Input::Empty => None,
+                _ => return Err(internal().into()),
+            };
+            return Ok(Dispatch::Payment(crate::payments::Payment { player, session, request: a.trace.id, seed: a.seed }));
         }
         if onlineentry::handles(a.route) {
             let request = onlineentry::route(a.route, input, a.claims, a.trace.id, a.seed, &self.secret, now, self.ttl)?
