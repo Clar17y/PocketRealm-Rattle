@@ -174,6 +174,31 @@ def plans(s):
     print("templates and practice including cooldown, no payment or persistent damage")
 
 
+def slow_training(s):
+    """Hold the bestiary read after the worker samples the clock."""
+    who = player(551)
+    sql(f"""UPDATE players SET current_zone_id='town',current_hp=100 WHERE id='{who}';
+        INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at) VALUES ('{who}','{MOUSE}',1,{NOW});""")
+    warm_visit(s, who)
+    holder = Session()
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            holder.ask("BEGIN; LOCK TABLE player_bestiary IN ACCESS EXCLUSIVE MODE;")
+            fight = pool.submit(s.ask, "POST", "/api/v1/training/fight", who, {"mobTemplateId": MOUSE})
+            waits()
+            time.sleep(0.15)
+            assert not fight.done()
+        finally:
+            holder.close()
+        status, body, _ = fight.result()
+    assert status == 200 and body["cooldownSeconds"] == 60, status
+    # The comparison clock is fixed. The stored deadline must also include the preparation delay.
+    wait = sql(f"""SELECT until_ms-(extract(epoch FROM {NOW})*1000)::bigint FROM rattle.cooldowns
+        WHERE subject='training:cooldown:{who}'""")
+    assert int(wait[0][0]) >= 60150, wait
+    assert s.ask("POST", "/api/v1/training/fight", who, {"mobTemplateId": MOUSE})[0] == 429
+
+
 def wounded(s):
     """A returning mouse has regenerated two HP. Only a win against that mouse removes the wound."""
     who, _ = site(533)
@@ -493,9 +518,10 @@ def routes(names):
         s.send = lambda method, path, who=None, *more, headers=(), **options: send(method, path, who, *more, **options,
             headers={"x-forwarded-for": f"192.0.2.{int((who or '0')[-12:], 16) % 250 + 1}", **dict(headers)})
         for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, spiderling, gone, views, wounded, returning, giant,
-                     exhausted, order, ranks, expired_room, wilds):
+                     exhausted, order, ranks, expired_room, slow_training, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
+                print("ok", test.__name__, flush=True)
 
 
 def fighters(settle):

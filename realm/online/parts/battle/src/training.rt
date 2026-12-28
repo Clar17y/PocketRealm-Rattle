@@ -31,7 +31,7 @@ impl Battle {
         Ok(json(200, &object! { "cooldownSeconds": seconds }))
     }
 
-    pub(super) fn train(&self, tx: &mut Tx<'_>, mob_id: &str, prefix: Option<&str>) -> Work<Done> {
+    pub(super) fn train(&self, tx: &mut Tx<'_>, mob_id: &str, prefix: Option<&str>, since: std::time::Instant) -> Work<Done> {
         let player = self.player.as_str();
         let location = tx.ask("SELECT p.current_zone_id,z.zone_type,p.username FROM players p LEFT JOIN zones z ON z.id=p.current_zone_id
             WHERE p.id=$1::text", &[&player])?;
@@ -66,7 +66,9 @@ impl Battle {
         let prep = fighters::practice(tx, player)?;
         let result = load::play(tx, &username, hp, &prep, opponent, &name, sites::prefix(prefix), 0, 0,
             &onlinegrowth::CombatBuffs::default())?;
-        let until = i64::try_from(tx.now.saturating_add(60_000)).map_err(|_| Fault::BadRow)?;
+        // The worker sampled its clock just before running this attempt.
+        let elapsed = u64::try_from(since.elapsed().as_millis()).map_err(|_| Fault::BadRow)?;
+        let until = i64::try_from(tx.now.saturating_add(elapsed).saturating_add(60_000)).map_err(|_| Fault::BadRow)?;
         tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ($1::text,$2::bigint)
             ON CONFLICT (subject) DO UPDATE SET until_ms=EXCLUDED.until_ms", &[&key, &until])?;
         let battle = result.battle;
