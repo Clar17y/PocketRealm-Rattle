@@ -12,7 +12,7 @@ pub fn scan() -> Job {
         let cutoff = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?.saturating_sub(RETENTION_MS);
         tx.ask("DELETE FROM discord_notification_events WHERE id IN
             (SELECT id FROM discord_notification_events
-             WHERE delivered_at<TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms' ORDER BY id COLLATE \"C\" FOR UPDATE)",
+             WHERE delivered_at<TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms' ORDER BY id COLLATE \"C\" LIMIT 10000 FOR UPDATE SKIP LOCKED)",
             &[&cutoff])?;
         let rows = tx.ask("SELECT id FROM discord_notification_preferences WHERE type='turns_capped' AND enabled", &[])?;
         let mut ids = Vec::with_capacity(rows.len());

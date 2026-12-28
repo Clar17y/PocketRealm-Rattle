@@ -134,18 +134,30 @@ pub fn confirm(session: &Json, player: &str, request: &str, seed: u32) -> Result
     Ok(delivery(session, player, None, request, seed))
 }
 
+// The webhook returns a public refusal directly. Keep its diagnostic out of the response.
+fn webhook_failure(request: &str, cause: &'static str) -> Refusal {
+    use onlineworks::log;
+    use std::io::Write;
+    if log::enabled(log::ERROR) {
+        let _ = writeln!(std::io::stderr(), "{} stripe webhook 500 INTERNAL_ERROR {cause}", log::public_id(request));
+    }
+    internal()
+}
+
 pub fn webhook(secret: &[u8], raw: &[u8], header: &str, now: u64, request: &str, seed: u32) -> Result<Option<Delivery>, Refusal> {
-    let tag = pure::signature(secret, raw, header, now / 1000).ok_or_else(internal)?;
+    let signature = || webhook_failure(request, "signature");
+    let tag = pure::signature(secret, raw, header, now / 1000).ok_or_else(signature)?;
     let mut verified = false;
     for candidate in header.split(',').filter_map(|part| part.strip_prefix("v1=")) {
         verified |= crypto::ct::eq(tag.as_bytes(), candidate.as_bytes());
     }
-    if !verified { return Err(internal()); }
-    let event = json::read(raw).ok_or_else(internal)?;
-    let data = event.get("data").filter(|v| !matches!(v, Json::Null)).ok_or_else(internal)?;
+    if !verified { return Err(signature()); }
+    let answer = || webhook_failure(request, "answer");
+    let event = json::read(raw).ok_or_else(answer)?;
+    let data = event.get("data").filter(|v| !matches!(v, Json::Null)).ok_or_else(answer)?;
     let Some(session) = data.get("object") else { return Ok(None) };
     if !pure::eligible(pure::text(&event, "type")) || pure::text(session, "object") != Some("checkout.session") ||
-        !pure::paid(session).ok_or_else(internal)? { return Ok(None); }
+        !pure::paid(session).ok_or_else(answer)? { return Ok(None); }
     let player = pure::owner(session).ok_or_else(missing)?;
     Ok(Some(delivery(session, player, Some(&event), request, seed)))
 }

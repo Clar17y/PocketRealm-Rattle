@@ -81,6 +81,8 @@ pub fn valid_url(url: &str) -> bool {
     endpoint(url).is_some_and(|(_, host, _, _)| ServerName::parse(host).is_ok())
 }
 
+fn public_answers(addresses: &[SocketAddr]) -> bool { addresses.iter().all(public) }
+
 impl Host {
     pub fn new(trust: &Trust, url: &str, reach: Reach) -> Option<(Self, String)> {
         let (authority, host, port, path) = endpoint(url)?;
@@ -119,7 +121,7 @@ impl Host {
 
     pub fn connect(&mut self, end: Instant) -> Option<TlsStream<TcpStream>> {
         let addresses = self.addresses(end)?;
-        if matches!(self.reach, Reach::Public) && !addresses.iter().all(public) { return None; }
+        if matches!(self.reach, Reach::Public) && !public_answers(&addresses) { return None; }
         let socket = addresses.into_iter().find_map(|address| {
             TcpStream::connect_timeout(&address, end.saturating_duration_since(Instant::now())).ok()
         })?;
@@ -173,45 +175,69 @@ fn chunks(input: &mut impl BufRead, body: &mut Vec<u8>) -> Option<()> {
 
 fn response(stream: impl Read, limit: usize) -> Option<Answer> {
     let mut input = BufReader::new(stream.take(remaining(limit, 0) as u64));
-    let status = next(&mut input)?;
-    let mut fields = status.split(' ');
-    if !matches!(fields.next()?, "HTTP/1.1" | "HTTP/1.0") { return None; }
-    let number = fields.next()?;
-    if number.len() != 3 || !number.bytes().all(|b| b.is_ascii_digit()) { return None; }
-    let code = number.parse::<u16>().ok()?;
-    let mut body = Vec::new();
-    let mut headers = Vec::new();
-    let mut length = None;
-    let mut chunked = false;
+    let mut interim = 0u8;
     loop {
-        let field = next(&mut input)?;
-        if field.is_empty() { break; }
-        let (key, value) = field.split_once(':')?;
-        headers.push((key.to_ascii_lowercase(), value.trim().to_string()));
-        if key.eq_ignore_ascii_case("content-length") {
-            if length.is_some() { return None; }
-            length = Some(value.trim().parse::<u64>().ok()?);
-        } else if key.eq_ignore_ascii_case("transfer-encoding") {
-            if chunked || !value.trim().eq_ignore_ascii_case("chunked") { return None; }
-            chunked = true;
+        let status = next(&mut input)?;
+        let mut fields = status.split(' ');
+        if !matches!(fields.next()?, "HTTP/1.1" | "HTTP/1.0") { return None; }
+        let number = fields.next()?;
+        if number.len() != 3 || !number.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        let code = number.parse::<u16>().ok()?;
+        let mut body = Vec::new();
+        let mut headers = Vec::new();
+        let mut length = None;
+        let mut chunked = false;
+        loop {
+            let field = next(&mut input)?;
+            if field.is_empty() { break; }
+            let (key, value) = field.split_once(':')?;
+            headers.push((key.to_ascii_lowercase(), value.trim().to_string()));
+            if key.eq_ignore_ascii_case("content-length") {
+                if length.is_some() { return None; }
+                length = Some(value.trim().parse::<u64>().ok()?);
+            } else if key.eq_ignore_ascii_case("transfer-encoding") {
+                if chunked || !value.trim().eq_ignore_ascii_case("chunked") { return None; }
+                chunked = true;
+            }
         }
-    }
-    match (chunked, length) {
-        (true, Some(_)) => return None,
-        (true, None) => chunks(&mut input, &mut body)?,
-        (false, Some(size)) => read_exact(&mut input, size, &mut body)?,
-        (false, None) if code != 204 => {
-            input.read_to_end(&mut body).ok()?;
-            if input.get_ref().limit() == 0 { return None; }
+        if (100..200).contains(&code) {
+            if code == 101 || interim >= 4 || chunked || length.is_some() { return None; }
+            interim = interim.saturating_add(1);
+            continue;
         }
-        _ => {}
+        match (chunked, length) {
+            (true, Some(_)) => return None,
+            (true, None) => chunks(&mut input, &mut body)?,
+            (false, Some(size)) => read_exact(&mut input, size, &mut body)?,
+            (false, None) if code != 204 => {
+                input.read_to_end(&mut body).ok()?;
+                if input.get_ref().limit() == 0 { return None; }
+            }
+            _ => {}
+        }
+        return Some(Answer { status: code, headers, body });
     }
-    Some(Answer { status: code, headers, body })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn informational() {
+        let hint = "HTTP/1.1 103 Early Hints\r\nLink: ignored\r\n\r\n";
+        for (count, status) in [(1, 201), (1, 410), (4, 201), (5, 410)] {
+            let raw = format!("{}HTTP/1.1 {status} Final\r\nContent-Length: 2\r\n\r\nok", hint.repeat(count));
+            let answer = response(raw.as_bytes(), raw.len());
+            if count > 4 { assert!(answer.is_none()); }
+            else {
+                assert_eq!(answer, Some(Answer { status, headers: vec![("content-length".into(), "2".into())], body: b"ok".to_vec() }));
+            }
+            assert!(response(raw.as_bytes(), raw.len() - 1).is_none());
+        }
+        assert!(response(&b"HTTP/1.1 101 Switching\r\n\r\nHTTP/1.1 200 OK\r\n\r\n"[..], 65536).is_none());
+        assert!(response(hint.as_bytes(), 65536).is_none());
+    }
 
     #[test]
     fn framing() {
@@ -246,10 +272,15 @@ mod tests {
     fn reach_after_resolution() {
         for host in ["0.0.0.0", "127.0.0.1", "10.1.1.1", "172.31.255.255", "192.168.1.1", "169.254.1.1",
             "100.64.1.1", "192.0.2.1", "198.18.0.1", "224.1.1.1", "255.255.255.255", "::1", "::ffff:127.0.0.1",
-            "fe80::1", "fc00::1", "ff02::1", "2001:db8::1", "2002:7f00:1::1"] {
+            "fe80::1", "fc00::1", "ff02::1", "2001:db8::1", "2002:7f00:1::1", "192.0.0.1", "192.88.99.1",
+            "198.51.100.1", "203.0.113.1", "240.0.0.1", "64:ff9b::1", "2001::1", "3fff:fff::1"] {
             assert!(!public(&SocketAddr::new(host.parse().unwrap(), 443)));
         }
-        assert!(public(&"1.1.1.1:443".parse().unwrap()));
+        let good = "1.1.1.1:443".parse().unwrap();
+        let local = "[::1]:443".parse().unwrap();
+        assert!(public_answers(&[good]));
+        assert!(!public_answers(&[local, good]));
+        assert!(!public_answers(&[good, local]));
         assert!(public(&"[2606:4700:4700::1111]:443".parse().unwrap()));
     }
 

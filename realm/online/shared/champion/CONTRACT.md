@@ -10,6 +10,7 @@ keeps the audit in this transaction. Empty IDs are stored but do not identify re
 session without either identifier has no deduplication key, as in the original.
 
 A signature authenticates the decimal timestamp, a period and the unchanged body with HMAC-SHA-256.
+The log distinguishes signature failure from an invalid signed answer without including the event.
 Compare all version-one tags in constant time for equal lengths. The last timestamp wins. Only past
 timestamps older than five minutes fail the age check. Parse JSON only after verification.
 Confirmation checks ownership before payment. A webhook checks event and payment before ownership.

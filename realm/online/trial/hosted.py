@@ -49,6 +49,75 @@ def refused(expected, **changes):
     return err
 
 
+def notice_backlog():
+    import discord_desk as desk
+    from check import soon
+    rows.load(rows.tables())
+    desk.link(kinds=["turns_capped"])
+    sql(f"""UPDATE accounts SET is_premium=false;
+            UPDATE turn_banks SET current_turns=64800,last_regen_at=now();
+            INSERT INTO {desk.EVENTS}(id,discord_guild_id,type,payload,delivered_at)
+            SELECT 'old-'||i,'{desk.GUILD}','other','{{}}',now()-interval '31 days' FROM generate_series(1,10005) i""")
+    old = f"SELECT count(*) FROM {desk.EVENTS} WHERE delivered_at IS NOT NULL"
+    with hosted(**desk.ON):
+        soon(f"SELECT count(*) FROM {desk.EVENTS} WHERE type='turns_capped'", [["1"]])
+        assert sql(old) == [["5"]], "unbounded notice cleanup"
+    with hosted(**desk.ON):
+        soon(old, [["0"]])
+    assert len(desk.events("turns_capped")) == 1
+
+
+def triage_queue():
+    import discord_desk as desk
+    import outside
+    from check import eventually
+    rows.load(rows.tables())
+    desk.link()
+    warning = "warning support triage delivery failed"
+    with outside.certified() as path, tempfile.TemporaryFile() as log:
+        # A missing trust file at the first ticket prevents initialization. The ticket still commits.
+        url = "https://localhost:1/private-marker"
+        with hosted(log=log, SSL_CERT_FILE=path / "missing", DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL=url, **desk.ON) as app:
+            for _ in range(2):
+                desk.bot(app, "reports", desk.REPORT, 201)
+        assert logs(log).count(warning) == 2
+        with hosted(log=log, SSL_CERT_FILE=path / "issuer.crt", DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL=url, **desk.ON) as app:
+            desk.bot(app, "reports", desk.REPORT, 201)
+            eventually(lambda: logs(log).count(warning) == 3)
+        with outside.service(path, "hold") as (box, tls):
+            with hosted(log=log, DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL=box.url, **desk.ON, **tls) as app:
+                desk.bot(app, "reports", desk.REPORT, 201)
+                eventually(lambda: box.received)
+                def create(i):
+                    headers = {"x-pocketrealm-bot-key": outside.BOT_KEY, "X-Forwarded-For": f"192.0.2.{1+i//100}"}
+                    assert app.ask("POST", outside.DISCORD + "reports", body=desk.REPORT, headers=headers)[0] == 201
+                with ThreadPoolExecutor(8) as pool:
+                    list(pool.map(create, range(256)))
+                assert len(box.received) == 1 and logs(log).count(warning) == 3
+                create(256)
+                eventually(lambda: logs(log).count(warning) == 4)
+                assert len(box.received) == 1, "first card timed out before saturation"
+                box.release.set()
+                eventually(lambda: len(box.received) == 257, seconds=30)
+        assert logs(log).count(warning) == 4 and "private-marker" not in logs(log)
+        assert sql("SELECT count(*) FROM support_tickets WHERE discord_message_id IS NULL") == [["261"]]
+
+
+def stripe_settings():
+    from outside import certified
+    with certified() as path:
+        tls = dict(SSL_CERT_FILE=path / "issuer.crt")
+        key = dict(STRIPE_SECRET_KEY="private-marker", **tls)
+        for name in ("STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"):
+            for suffix in (" ", "\n"):
+                refused(name + " needs", APP_URL="https://game.invalid", **tls, **{name: "private-marker" + suffix})
+        for url in (None, "", "https://game.invalid/", "https://game.invalid/path"):
+            refused("APP_URL needs", APP_URL=url, **key)
+        with hosted(APP_URL="https://game.invalid", **key) as app:
+            app.ready()
+    print("Stripe secrets and checkout return origin passed")
+
+
 def outside_settings():
     for name in ("DISCORD_INTERNAL_API_KEY", "DISCORD_LINK_CODE_SECRET"):
         refused(name + " needs", **{name: "x" * 31})
@@ -595,7 +664,7 @@ def memory():
 
 
 if __name__ == "__main__":
-    for case in (settings, outside_settings, unreachable, log_levels, origins, letters, health, tls, memory, outage, batches, prebuilt, unbuilt,
-                 beside, lifecycle, preflight):
+    for case in (settings, outside_settings, stripe_settings, unreachable, log_levels, origins, letters, health, tls, memory, outage, batches,
+                 prebuilt, unbuilt, beside, lifecycle, preflight, notice_backlog, triage_queue):
         if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
             case()

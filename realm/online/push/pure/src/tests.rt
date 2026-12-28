@@ -8,11 +8,7 @@ fn preference_for_each_kind()
 {
     let kinds = [Kind::Attack, Kind::Scout, Kind::Appeared, Kind::Killed, Kind::Full, Kind::Started, Kind::Finished];
     for (n, kind) in kinds.iter().enumerate() {
-        for i in 0..7 {
-            let mut flags = [false; 7];
-            *flags.get_mut(i).unwrap() = true;
-            assert_eq!(kind.enabled(flags), n == i);
-        }
+        assert_eq!(kind.preference(), n as i32 + 1);
     }
 }
 

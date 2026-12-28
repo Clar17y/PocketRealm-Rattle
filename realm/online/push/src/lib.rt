@@ -8,8 +8,9 @@ use onlinehttps::{Ask, Host, Queue, Reach, Trust};
 use onlineworks::{Clock, Live, Target, Tx, Work};
 pub use pushpure::Message;
 use pushpure::{Kind, expired, wire};
+use std::collections::BTreeMap;
 use std::io::{self, Write};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 struct Service {
@@ -26,14 +27,15 @@ struct Worker {
     trust: Trust,
     reach: Reach,
     log: bool,
+    timeouts: Mutex<Timeouts>,
 }
 
 pub fn start(source: &Source, clock: Arc<Clock>, reach: Reach, log: bool,
              public: String, private: &str, contact: String) -> Result<(), &'static str> {
     let sender = browser::Sender::new(public.clone(), private, contact)?;
     let trust = Trust::load().ok_or("Cannot load SSL_CERT_FILE for push.")?;
-    let worker = Worker { source: source.clone(), clock, sender, trust, reach, log };
-    let queue = Queue::start(wire::THREADS, wire::WAITING, move |job| worker.run(job))
+    let worker = Worker { source: source.clone(), clock, sender, trust, reach, log, timeouts: Mutex::default() };
+    let queue = Queue::keyed(wire::THREADS, wire::WAITING, Job::player, move |job| worker.run(job))
         .ok_or("Cannot start push workers.")?;
     SERVICE.set(Service { public, queue }).map_err(|_| "Push already started.")
 }
@@ -55,6 +57,7 @@ pub enum Audience {
 }
 
 struct Device {
+    player: String,
     id: String,
     endpoint: String,
     p256dh: String,
@@ -69,6 +72,35 @@ struct Note {
 enum Job {
     Select(Arc<Note>, Audience),
     Post(Arc<Note>, Device),
+}
+
+impl Job {
+    fn player(&self) -> Option<&str> {
+        match self { Job::Select(..) => None, Job::Post(_, device) => Some(&device.player) }
+    }
+}
+
+#[derive(Default)]
+struct Timeouts(BTreeMap<String, (u8, Instant)>);
+
+impl Timeouts {
+    fn resting(&mut self, id: &str, now: Instant) -> bool {
+        let Some(&(count, last)) = self.0.get(id) else { return false };
+        if count < 3 { return false; }
+        if now.saturating_duration_since(last) < Duration::from_secs(3600) { return true; }
+        self.0.remove(id);
+        false
+    }
+
+    fn record(&mut self, id: &str, timeout: bool, now: Instant) {
+        let count = self.0.remove(id).map_or(0, |(count, _)| count);
+        if !timeout { return; }
+        if self.0.len() >= wire::WAITING {
+            let oldest = self.0.iter().min_by_key(|(_, (_, time))| *time).map(|(id, _)| id.clone());
+            if let Some(oldest) = oldest { self.0.remove(&oldest); }
+        }
+        self.0.insert(id.to_string(), (count.saturating_add(1), now));
+    }
 }
 
 pub fn send(tx: &mut Tx<'_>, message: Message<'_>, audience: impl FnOnce() -> Audience) {
@@ -90,9 +122,7 @@ pub fn finish(tx: &mut Tx<'_>, message: Message<'_>, roster: impl FnOnce() -> Ve
     let note = Arc::new(Note { kind, payload });
     let players = roster();
     let bots = tx.aside(|tx| {
-        let rows = tx.ask("SELECT s.id, s.endpoint, s.p256dh, s.auth
-            FROM push_subscriptions s JOIN players p ON p.id=s.player_id
-            WHERE p.id=ANY($1::text[]) AND p.is_bot AND p.notify_expedition_finished", &[&players])?;
+        let rows = tx.ask(DEVICES, &[&players, &kind.preference(), &true])?;
         Ok(rows.iter().filter_map(subscription).collect::<Vec<_>>())
     })?;
     tx.after_commit(move || {
@@ -138,23 +168,27 @@ pub fn take(event: &Live) -> bool {
     true
 }
 
-// One row per device, even if a player appears in several rounds or shares an endpoint.
-const DEVICES: &str = "SELECT s.id, s.endpoint, s.p256dh, s.auth,
-    p.notify_pvp_attack, p.notify_pvp_scout, p.notify_boss_appeared, p.notify_boss_killed,
-    p.notify_turn_bank_full, p.notify_expedition_started, p.notify_expedition_finished
-    FROM push_subscriptions s JOIN players p ON p.id=s.player_id
-    WHERE $1::boolean OR s.player_id=ANY($2::text[]) OR s.player_id IN
-        (SELECT player_id FROM guild_members WHERE guild_id=$3::text)";
+// Read the cursor separately so even a failed device query leaves the next page reachable.
+const PAGE: &str = "SELECT p.id FROM players p
+    WHERE ($1::boolean OR p.id=ANY($2::text[]) OR p.id IN
+        (SELECT player_id FROM guild_members WHERE guild_id=$3::text))
+    AND p.id COLLATE \"C\" > $4::text
+    AND EXISTS (SELECT 1 FROM push_subscriptions s WHERE s.player_id=p.id)
+    ORDER BY p.id COLLATE \"C\" LIMIT 50";
 
-fn device(row: &Row, kind: Kind) -> Option<Device> {
-    let flag = |i| row.get_bool(i).ok().flatten();
-    if !kind.enabled([flag(4)?, flag(5)?, flag(6)?, flag(7)?, flag(8)?, flag(9)?, flag(10)?]) { return None; }
-    subscription(row)
-}
+// At most 50 players and 500 devices. Keep the same selection for disappearing bots.
+const DEVICES: &str = "SELECT s.id, s.endpoint, s.p256dh, s.auth, p.id
+    FROM players p CROSS JOIN LATERAL (
+        SELECT id, endpoint, p256dh, auth FROM push_subscriptions
+        WHERE player_id=p.id AND octet_length(endpoint)<=2048
+        ORDER BY created_at DESC, id COLLATE \"C\" DESC LIMIT 10
+    ) s WHERE p.id=ANY($1::text[]) AND (NOT $3::boolean OR p.is_bot)
+    AND (ARRAY[p.notify_pvp_attack, p.notify_pvp_scout, p.notify_boss_appeared, p.notify_boss_killed,
+        p.notify_turn_bank_full, p.notify_expedition_started, p.notify_expedition_finished])[$2::integer]";
 
 fn subscription(row: &Row) -> Option<Device> {
     let text = |i| row.get_text(i).ok().flatten().map(String::from);
-    Some(Device { id: text(0)?, endpoint: text(1)?, p256dh: text(2)?, auth: text(3)? })
+    Some(Device { player: text(4)?, id: text(0)?, endpoint: text(1)?, p256dh: text(2)?, auth: text(3)? })
 }
 
 impl Worker {
@@ -165,7 +199,12 @@ impl Worker {
                 (note.kind, 0)
             }
             Job::Post(note, device) => {
-                let status = self.post(&note, &device).unwrap_or(0);
+                let timeouts = || self.timeouts.lock().unwrap_or_else(|e| e.into_inner());
+                if timeouts().resting(&device.id, Instant::now()) { return; }
+                let since = Instant::now();
+                let status = self.post(&note, &device, since).unwrap_or(0);
+                let timeout = status == 0 && since.elapsed() >= Duration::from_secs(wire::SECONDS);
+                timeouts().record(&device.id, timeout, Instant::now());
                 if (200..300).contains(&status) { return; }
                 if expired(status) {
                     let deleted = self.source.connect().and_then(|mut db| {
@@ -185,18 +224,33 @@ impl Worker {
             Audience::Guild(id) => (false, Vec::new(), Some(id)),
             Audience::All => (true, Vec::new(), None),
         };
-        let rows = self.source.connect().ok()?.ask(DEVICES, &[&all, &players, &guild]).ok()?;
         let queue = &SERVICE.get()?.queue;
-        for row in &rows {
-            if let Some(device) = device(row, note.kind) {
-                queue.put(Job::Post(note.clone(), device));
+        let mut cursor = String::new();
+        loop {
+            let page = || {
+                let mut db = self.source.connect()?;
+                let ids = db.ask(PAGE, &[&all, &players, &guild, &cursor])?;
+                Ok::<_, onlinebase::Trouble>((db, ids))
+            };
+            let (mut db, rows) = page().or_else(|_| page()).ok()?;
+            let ids = rows.iter().filter_map(|row| row.get_text(0).ok().flatten().map(String::from)).collect::<Vec<_>>();
+            let Some(last) = ids.last() else { break };
+            cursor.clone_from(last);
+            match db.ask(DEVICES, &[&ids, &note.kind.preference(), &false]) {
+                Ok(devices) => {
+                    for device in devices.iter().filter_map(subscription) {
+                        if !queue.put(Job::Post(note.clone(), device)) { return None; }
+                    }
+                }
+                Err(_) if self.log => { let _ = writeln!(io::stderr(), "Push {} 0", note.kind.name()); }
+                Err(_) => {}
             }
+            if rows.len() < 50 { break; }
         }
         Some(())
     }
 
-    fn post(&self, note: &Note, device: &Device) -> Option<u16> {
-        let since = Instant::now();
+    fn post(&self, note: &Note, device: &Device, since: Instant) -> Option<u16> {
         let url = wire::destination(&device.endpoint);
         let (mut host, path) = Host::new(&self.trust, url, self.reach)?;
         let body = browser::encrypt(&device.p256dh, &device.auth, &note.payload)?;
@@ -207,5 +261,28 @@ impl Worker {
         ];
         let ask = Ask { method: "POST", path: &path, headers: &headers, body: &body };
         Some(host.send(&ask, Duration::from_secs(wire::SECONDS).checked_sub(since.elapsed())?)?.status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consecutive_timeouts() {
+        let mut history = Timeouts::default();
+        let now = Instant::now();
+        for timeout in [true, true, false, true, true] {
+            history.record("a", timeout, now);
+            assert!(!history.resting("a", now));
+        }
+        history.record("a", true, now);
+        assert!(!history.resting("b", now));
+        assert!(history.resting("a", now + Duration::from_secs(3599)));
+        assert!(!history.resting("a", now + Duration::from_secs(3600)));
+        history.record("a", true, now);
+        assert!(!history.resting("a", now));
+        for n in 0..wire::WAITING { history.record(&n.to_string(), true, now); }
+        assert_eq!(history.0.len(), wire::WAITING);
     }
 }

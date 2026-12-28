@@ -7,7 +7,7 @@ import json
 import sys
 import time
 
-from check import Proxy, player, run_tests, server, sql, token
+from check import Proxy, held, logs, player, run_tests, server, sql, token, waits
 from outside import certified, service
 from rounds import refuse_insert
 
@@ -47,17 +47,22 @@ def guards():
         assert app.ask('POST', bot, body={}, headers={name: ' ' + key + ' '})[0] == 400
         assert app.ask('POST', WEBHOOK, body={})[0] == 400
         assert app.ask(*signed(player(1), 'disabled'))[1]['error']['code'] == 'STRIPE_NOT_CONFIGURED'
-    with server(PROGRAM, STRIPE_SECRET_KEY=KEY, STRIPE_URL='https://localhost:1', SSL_CERT_FILE=SETTINGS['SSL_CERT_FILE']) as app:
+    with TemporaryFile() as log, server(PROGRAM, log=log, STRIPE_SECRET_KEY=KEY, STRIPE_URL='https://localhost:1',
+                                        SSL_CERT_FILE=SETTINGS['SSL_CERT_FILE']) as app:
+        assert logs(log).count('without STRIPE_WEBHOOK_SECRET') == 1 and KEY not in logs(log), 'missing startup warning'
         assert app.ask(*signed(player(1), 'disabled'))[1]['error']['code'] == 'STRIPE_WEBHOOK_NOT_CONFIGURED'
     print('disabled routes, bot before fields and webhook configuration passed', flush=True)
 
 
 def ownership():
-    with server(PROGRAM, **SETTINGS) as app:
+    with TemporaryFile() as log, server(PROGRAM, log=log, **SETTINGS) as app:
+        assert 'without STRIPE_WEBHOOK_SECRET' not in logs(log)
         first = signed(player(9), 'one-grant')
         assert app.ask(*first)[0] == 200, 'valid signature rejected'
         first[3]['id'] += '-changed'
         assert app.ask(*first)[0] == 500, 'changed payment accepted'
+        assert '500 INTERNAL_ERROR signature' in logs(log), 'missing signature cause'
+        assert SECRET not in logs(log) and 'one-grant' not in logs(log)
         expiry = "SELECT premium_expires_at FROM accounts WHERE id='account-9'"
         before = sql(expiry)
         assert len(before) == 1 and before[0][0] and count('one-grant') == 1
@@ -113,10 +118,16 @@ def concurrent():
            FOR EACH ROW EXECUTE FUNCTION pause_payment();""")
     try:
         with server(PROGRAM, **SETTINGS) as a, server(PROGRAM, **SETTINGS) as b, ThreadPoolExecutor(2) as pool:
-            for name, other, expected in [('same', 3, [200, 200]), ('rival', 5, [200, 409])]:
-                first = 3 if name == 'same' else 7
-                jobs = [pool.submit(app.ask, *signed(player(i), name)) for app, i in ((a, first), (b, other))]
-                assert sorted(job.result()[0] for job in jobs) == expected and count(name) == 1
+            # The same player serializes before the insert. Hold that row until both servers reach it.
+            with held(f"players WHERE id='{player(3)}'"):
+                jobs = [pool.submit(app.ask, *signed(player(3), 'same')) for app in (a, b)]
+                waits(2)
+                assert all(not job.done() for job in jobs)
+            assert [job.result()[0] for job in jobs] == [200, 200] and count('same') == 1
+            assert sql("SELECT a.premium_expires_at=p.granted_until FROM accounts a CROSS JOIN premium_purchases p "
+                       "WHERE a.id='account-3' AND p.provider_session_id='same'") == [['t']]
+            jobs = [pool.submit(app.ask, *signed(player(i), 'rival')) for app, i in ((a, 7), (b, 5))]
+            assert sorted(job.result()[0] for job in jobs) == [200, 409] and count('rival') == 1
             assert sql("SELECT last_value FROM contenders") == [['2']]
             assert sql("""SELECT a.premium_expires_at = p.granted_until
                           FROM accounts a JOIN players u ON u.account_id=a.id
@@ -129,7 +140,8 @@ def concurrent():
 
 def transport(path):
     success = 200, dict(id='cs_fixture', url='https://fixture.invalid/private-marker')
-    with service(path, 503, 'break', success, 'hold', success) as (box, tls), TemporaryFile() as log:
+    plan = [503, 'break', success, 'hold', success, (401, b'private-marker'), (200, b'private-marker')]
+    with service(path, *plan) as (box, tls), TemporaryFile() as log:
         options = dict(SETTINGS, **tls, APP_URL='https://app.invalid', WORKERS=1)
         options['STRIPE_URL'] = box.url
         with server(PROGRAM, log=log, **options) as app, ThreadPoolExecutor(2) as pool:
@@ -158,6 +170,10 @@ def transport(path):
             assert app.ask('POST', CHECKOUT, who, {})[0] == 200
             assert len(box.received) == 5
             assert box.received[4][2]['Idempotency-Key'] != headers[0]['Idempotency-Key']
+            assert app.ask('POST', CHECKOUT, who, {})[0] == 500
+            assert app.ask('POST', '/api/v1/premium/confirm', who, dict(sessionId='cs_fixture'))[0] == 500
+            for cause in ('timeout', 'refused', 'answer'):
+                assert logs(log).count('500 INTERNAL_ERROR ' + cause) == 1, cause
         log.seek(0)
         text = log.read()
         for word in (KEY, SECRET, 'private-marker', 'cs_fixture', '@example.invalid'):

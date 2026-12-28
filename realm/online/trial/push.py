@@ -44,7 +44,7 @@ def setup():
             notify_pvp_scout=true WHERE id IN ('{player(15)}','{player(16)}','{TARGET}');
         UPDATE turn_banks SET current_turns=10000,last_regen_at=TIMESTAMP '2100-01-01'
             WHERE player_id IN ('{player(15)}','{player(16)}');
-        DELETE FROM push_subscriptions WHERE player_id='{TARGET}';
+        DELETE FROM push_subscriptions WHERE player_id IN ('{TARGET}', '{player(15)}');
         DELETE FROM pvp_scout_logs WHERE target_id='{TARGET}'""")
 
 
@@ -53,15 +53,15 @@ def subscribe(s, url, who=TARGET):
     assert s.ask('POST', '/api/v1/notifications/subscribe', who, body)[0] == 200
 
 
-def scout(s, i=15):
-    return s.ask('POST', SCOUT, player(i), dict(targetId=TARGET))[0]
+def scout(s, i=15, target=TARGET):
+    return s.ask('POST', SCOUT, player(i), dict(targetId=target))[0]
 
 
 @contextmanager
-def fixture(*plan, program=None, url=DATABASE, enabled=True):
+def fixture(*plan, program=None, url=DATABASE, enabled=True, old=False):
     setup()
     with outside.certified() as path, tempfile.TemporaryFile() as log:
-        with outside.service(path, *plan) as (box, certificates):
+        with outside.service(path, *plan, old=old) as (box, certificates):
             settings = SETTINGS if enabled else {}
             with server(program or standstill(PROGRAM), url, log=log, **settings, **certificates) as s:
                 for i in (15, 16, 17):
@@ -99,6 +99,15 @@ def local():
             if enabled:
                 eventually(lambda: box.attempts or 'Push pvpScout 0' in logs(log))
         assert not box.attempts, 'private address reached'
+
+
+def legacy_tls():
+    with fixture(old=True) as (s, box, log):
+        subscribe(s, box.url + '/device')
+        assert scout(s) == 200
+        eventually(lambda: 'Push pvpScout 0' in logs(log))
+        assert box.attempts == 1 and not box.received
+        assert s.ask('GET', STATUS, TARGET)[1]['subscribed']
 
 
 def outcomes():
@@ -168,18 +177,89 @@ def wins():
 
 
 def bound():
-    with fixture(*(['hold'] * 4), 201) as (s, box, log):
-        for i in range(5):
-            subscribe(s, box.url + f'/device/{i}')
-        start = time.monotonic()
+    # Another player's delivery must start before the first silent endpoint times out.
+    with fixture('hold', 201, 'hold') as (s, box, log):
+        try:
+            for i in range(10):
+                subscribe(s, box.url + f'/device/{i}')
+            subscribe(s, box.url + '/good', player(15))
+            assert scout(s) == 200
+            eventually(lambda: box.received)
+            assert scout(s, i=16, target=player(15)) == 200
+            eventually(lambda: len(box.received) >= 2, seconds=4)
+            assert [r[1] for r in box.received[1:]] == ['/good'], 'other player delayed'
+            assert s.ask('GET', STATUS, TARGET)[0] == 200
+            eventually(lambda: len(box.received) >= 3, seconds=13)
+            assert len(box.received) == 3 and 'Push pvpScout 0' in logs(log)
+        finally:
+            box.release.set()
+        eventually(lambda: len(box.received) == 11)
+    assert len({request[1] for request in box.received}) == 11
+
+
+def rest():
+    with fixture('hold', 'hold', 'hold', 201) as (s, box, log):
+        subscribe(s, box.url + '/device/quiet')
+        for count in range(1, 4):
+            assert scout(s) == 200
+            eventually(lambda: logs(log).count('Push pvpScout 0') == count, seconds=15)
+        # An older device on the same player is a completion marker for the skipped one.
+        sql(f"""INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth,created_at)
+            VALUES ('marker','{TARGET}','{box.url}/marker','{BROWSER}','{AUTH}',timestamp '2000-01-01')""")
         assert scout(s) == 200
         eventually(lambda: len(box.received) >= 4)
-        assert len(box.received) == 4
-        assert s.ask('GET', STATUS, TARGET)[0] == 200
-        eventually(lambda: len(box.received) == 5, seconds=16)
-        assert 9 <= time.monotonic() - start < 17
-        eventually(lambda: logs(log).count('Push pvpScout 0') == 4)
-    assert len({request[1] for request in box.received}) == 5
+        assert [r[1] for r in box.received] == ['/device/quiet'] * 3 + ['/marker']
+
+
+def limits():
+    with fixture() as (s, box, _):
+        edge = (box.url + '/edge/').ljust(2048, 'x')
+        subscribe(s, edge)
+        subscribe(s, edge + 'x')
+        sql(f"""INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth,created_at)
+            SELECT gen_random_uuid()::text,'{TARGET}','{box.url}/device/'||i,'{BROWSER}','{AUTH}',
+                   timestamp '2000-01-01'+i*interval '1 second' FROM generate_series(1,12) i""")
+        assert scout(s) == 200
+        eventually(lambda: len(box.received) >= 10)
+        expected = {f'/device/{i}' for i in range(4, 13)} | {edge[len(box.url):]}
+        assert {r[1] for r in box.received} == expected, 'wrong devices'
+        assert sql(f"SELECT count(*) FROM push_subscriptions WHERE player_id='{TARGET}'") == [['14']]
+
+
+def pages():
+    # The first 50 players have a broken device read. The next page still has a receiver.
+    import rounds
+    import rows
+    rows.load(rows.tables())
+    sql("""UPDATE zones SET zone_type='town' WHERE zone_type='wild' AND name<>'Deep Forest';
+           INSERT INTO accounts(id,email,password_hash)
+             SELECT 'page-'||i,'page-'||i||'@example.invalid','disabled' FROM generate_series(101,152) i;
+           INSERT INTO players(id,username,account_id,notify_boss_appeared)
+             SELECT 'page-'||i,'Page'||i,'page-'||i,i<>152 FROM generate_series(101,152) i""")
+    with outside.certified() as path, tempfile.TemporaryFile() as log:
+        with outside.service(path) as (box, tls), server(standstill(PROGRAM), log=log, **SETTINGS, **tls) as app:
+            actor = rounds.login(app)[0]
+            sql(f"""INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth)
+                    SELECT id,id,'{box.url}/'||id,'{BROWSER}','{AUTH}' FROM players WHERE id LIKE 'page-%';
+                BEGIN;
+                ALTER TABLE push_subscriptions RENAME TO saved_devices;
+                CREATE FUNCTION read_key(who text, value text) RETURNS text LANGUAGE plpgsql STABLE AS $$
+                BEGIN
+                    IF who='page-101' THEN RAISE EXCEPTION 'refused page'; END IF;
+                    RETURN value;
+                END $$;
+                CREATE VIEW push_subscriptions AS SELECT id,player_id,endpoint,read_key(id,p256dh) AS p256dh,
+                    auth,created_at FROM saved_devices;
+                COMMIT""")
+            try:
+                assert app.ask('GET', '/api/v1/events', actor)[0] == 200
+                eventually(lambda: 'Push bossAppeared 0' in logs(log))
+                eventually(lambda: box.received, message='lost later page')
+            finally:
+                sql("""DROP VIEW push_subscriptions;
+                       ALTER TABLE saved_devices RENAME TO push_subscriptions;
+                       DROP FUNCTION read_key(text,text)""")
+        assert [r[1] for r in box.received] == ['/page-151']
 
 
 def due(trigger):
@@ -245,5 +325,5 @@ def explore():
 
 
 if __name__ == '__main__':
-    cases = (settings, local, outcomes, commits, bound, wins, periodic, disabled, refresh, explore)
+    cases = (settings, local, legacy_tls, outcomes, commits, limits, bound, rest, wins, pages, periodic, disabled, refresh, explore)
     run_tests({test.__name__: lambda _, test=test: test() for test in cases})
