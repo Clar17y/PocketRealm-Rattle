@@ -163,7 +163,7 @@ fn answers_first() {
     let mut q = Pending::default();
     let i = Interaction {
         received: std::time::Instant::now(), kind: 2, id: "i".into(), name: "link".into(), token: String::new(), guild: "g".into(),
-        channel: "c".into(), user: "u".into(), roles: Vec::new(), permissions: 0,
+        channel: "c".into(), user: "u".into(), roles: Vec::new(),
         options: Json::Null, fields: Json::Null, focus: String::new(), message: Json::Null,
         raw: Json::Null, answered: std::sync::atomic::AtomicBool::new(false),
     };

@@ -7,7 +7,7 @@ import json
 import sys
 import time
 
-from check import Proxy, held, logs, player, run_tests, server, sql, token, waits
+from check import Proxy, contend, logs, player, run_tests, server, sql, token
 from outside import certified, service
 from rounds import refuse_insert
 
@@ -119,11 +119,9 @@ def concurrent():
     try:
         with server(PROGRAM, **SETTINGS) as a, server(PROGRAM, **SETTINGS) as b, ThreadPoolExecutor(2) as pool:
             # The same player serializes before the insert. Hold that row until both servers reach it.
-            with held(f"players WHERE id='{player(3)}'"):
-                jobs = [pool.submit(app.ask, *signed(player(3), 'same')) for app in (a, b)]
-                waits(2)
-                assert all(not job.done() for job in jobs)
-            assert [job.result()[0] for job in jobs] == [200, 200] and count('same') == 1
+            same = [lambda app=app: app.ask(*signed(player(3), 'same')) for app in (a, b)]
+            replies = contend(f"SELECT 1 FROM players WHERE id='{player(3)}' FOR NO KEY UPDATE", *same)
+            assert [reply[0] for reply in replies] == [200, 200] and count('same') == 1
             assert sql("SELECT a.premium_expires_at=p.granted_until FROM accounts a CROSS JOIN premium_purchases p "
                        "WHERE a.id='account-3' AND p.provider_session_id='same'") == [['t']]
             jobs = [pool.submit(app.ask, *signed(player(i), 'rival')) for app, i in ((a, 7), (b, 5))]

@@ -15,7 +15,6 @@ pub struct Interaction {
     pub channel: String,
     pub user: String,
     pub roles: Vec<String>,
-    pub permissions: u64,
     pub options: Json,
     pub fields: Json,
     pub focus: String,

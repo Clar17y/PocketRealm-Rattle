@@ -215,6 +215,10 @@ impl Worker {
                 (note.kind, status)
             }
         };
+        self.report(kind, status);
+    }
+
+    fn report(&self, kind: Kind, status: u16) {
         if self.log { let _ = writeln!(io::stderr(), "Push {} {status}", kind.name()); }
     }
 
@@ -242,8 +246,7 @@ impl Worker {
                         if !queue.put(Job::Post(note.clone(), device)) { return None; }
                     }
                 }
-                Err(_) if self.log => { let _ = writeln!(io::stderr(), "Push {} 0", note.kind.name()); }
-                Err(_) => {}
+                Err(_) => self.report(note.kind, 0),
             }
             if rows.len() < 50 { break; }
         }

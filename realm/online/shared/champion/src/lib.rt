@@ -5,7 +5,7 @@ use api::{Refusal, refusal};
 use championpure as pure;
 use json::{Json, object};
 use onlineparts::{encode, json, refused};
-use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+use onlineworks::{Act, Done, Failure, Fault, Mode, Tx, Why, Work};
 use rows::{Record, premium_purchases::{COLUMNS, PremiumPurchase}};
 
 const SUPPORT_TITLE_ACHIEVEMENT_ID: &str = "support_pocketrealm_title";
@@ -134,31 +134,26 @@ pub fn confirm(session: &Json, player: &str, request: &str, seed: u32) -> Result
     Ok(delivery(session, player, None, request, seed))
 }
 
-// The webhook returns a public refusal directly. Keep its diagnostic out of the response.
-fn webhook_failure(request: &str, cause: &'static str) -> Refusal {
-    use onlineworks::log;
-    use std::io::Write;
-    if log::enabled(log::ERROR) {
-        let _ = writeln!(std::io::stderr(), "{} stripe webhook 500 INTERNAL_ERROR {cause}", log::public_id(request));
-    }
-    internal()
-}
+/// The public answer and, for the log alone, what was wrong.
+pub type Rejection = (Refusal, Option<Failure>);
 
-pub fn webhook(secret: &[u8], raw: &[u8], header: &str, now: u64, request: &str, seed: u32) -> Result<Option<Delivery>, Refusal> {
-    let signature = || webhook_failure(request, "signature");
+fn unusable(cause: &str) -> Rejection { (internal(), Some(Failure::new(Why::Broken, cause, ""))) }
+
+pub fn webhook(secret: &[u8], raw: &[u8], header: &str, now: u64, request: &str, seed: u32) -> Result<Option<Delivery>, Rejection> {
+    let signature = || unusable("signature");
     let tag = pure::signature(secret, raw, header, now / 1000).ok_or_else(signature)?;
     let mut verified = false;
     for candidate in header.split(',').filter_map(|part| part.strip_prefix("v1=")) {
         verified |= crypto::ct::eq(tag.as_bytes(), candidate.as_bytes());
     }
     if !verified { return Err(signature()); }
-    let answer = || webhook_failure(request, "answer");
+    let answer = || unusable("answer");
     let event = json::read(raw).ok_or_else(answer)?;
     let data = event.get("data").filter(|v| !matches!(v, Json::Null)).ok_or_else(answer)?;
     let Some(session) = data.get("object") else { return Ok(None) };
     if !pure::eligible(pure::text(&event, "type")) || pure::text(session, "object") != Some("checkout.session") ||
         !pure::paid(session).ok_or_else(answer)? { return Ok(None); }
-    let player = pure::owner(session).ok_or_else(missing)?;
+    let player = pure::owner(session).ok_or_else(|| (missing(), None))?;
     Ok(Some(delivery(session, player, Some(&event), request, seed)))
 }
 
