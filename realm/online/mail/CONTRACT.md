@@ -1,7 +1,8 @@
 # Account letters
 
 The server starts one sender when RESEND_API_KEY is nonempty. Without it the server reports
-once that it sends no mail. Mail never changes the HTTP response to a committed action.
+once at `info` that it sends no mail. The sender reports delivery failures and the final drop count at `error`.
+Mail never changes the HTTP response to a committed action.
 The comparison program confines configured delivery to a closed loopback port.
 
 | Setting | Default |

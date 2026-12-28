@@ -98,7 +98,10 @@ Standstill and the contention fixture record samples but never save them.
 
 ## One line for each failure
 
-For status 500 and above, the app writes a trace to stderr. It lists time, request ID, method, route pattern,
+`LOG_LEVEL` accepts trace, debug, info, warn, error, fatal and silent in that order.
+Startup rejects other values. Diagnostics for a failed start and operator commands stay visible.
+The listener, disabled mail and shutdown notices use info. A reduced connection limit uses warn.
+For status 500 and above, the app writes an error trace to stderr. It lists time, request ID, method, route pattern,
 status, error code and SQLSTATE or worker state. It includes up to 120 characters of the last SQL statement
 when available. `-` marks missing data.
 Background traces use `background` and the job name. The door uses `door` and the cause for up to 1,024 faults per pass.

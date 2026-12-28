@@ -129,6 +129,36 @@ def unreachable():
     print("a database that can't be reached is refused with the reason and without a value")
 
 
+def log_levels():
+    for level in ("trace", "debug", "info", "warn", "error", "fatal", "silent"):
+        chosen = port()
+        env = dict(HOSTED, DATABASE_URL=PLAIN, JWT_SECRET=SECRET, PORT=str(chosen), LOG_LEVEL=level)
+        with subprocess.Popen([PROGRAM], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+            try:
+                end = time.monotonic() + 15
+                while command("health", PORT=str(chosen)).returncode:
+                    assert child.poll() is None and time.monotonic() < end, level
+                    time.sleep(0.05)
+                with closing(http.client.HTTPConnection("127.0.0.1", chosen, timeout=5)) as conn:
+                    conn.request("GET", "/api/v1/turns", headers={"Origin": "https://blocked.invalid"})
+                    assert conn.getresponse().status == 500
+                child.terminate()
+                out, err = child.communicate(timeout=30)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+        info = level in ("trace", "debug", "info")
+        assert child.returncode == 0 and ("Listening on" in out) == info, (level, out)
+        assert ("Stopping." in err) == ("This server sends no mail." in err) == info, (level, err)
+        assert ("door origin 500 INTERNAL_ERROR" in err) == (level not in ("fatal", "silent")), (level, err)
+        if level == "silent":
+            assert not out and not err, (out, err)
+    refused("LOG_LEVEL", LOG_LEVEL="private-marker", PORT=str(port()))
+    refused("LOG_LEVEL", LOG_LEVEL="", PORT=str(port()))
+    refused("JWT_SECRET", LOG_LEVEL="error", JWT_SECRET=None)
+
+
 def origins():
     """The door compares whole texts, so a form that no browser sends would shut out everybody."""
     for browser, written in [
@@ -552,6 +582,7 @@ def memory():
 
 
 if __name__ == "__main__":
-    for case in (settings, unreachable, origins, letters, health, tls, memory, outage, batches, prebuilt, unbuilt, beside, lifecycle, preflight):
+    for case in (settings, unreachable, log_levels, origins, letters, health, tls, memory, outage, batches, prebuilt, unbuilt,
+                 beside, lifecycle, preflight):
         if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
             case()

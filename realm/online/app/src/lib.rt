@@ -101,6 +101,8 @@ fn complain(what: &str) -> ExitCode { say(what); ExitCode::from(2) }
 
 /// Runs until somebody asks it to stop. With `only` it refuses every database of another name.
 pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>) -> ExitCode {
+    if let Err(message) = log::configure() { return complain(message); }
+    if only.is_some() && log::enabled(log::WARN) { say("The clock stands still. This program is only for comparisons."); }
     // This has to come before the first thread.
     let Ok(signals) = Signals::new(&[Signal::Interrupt, Signal::Terminate]) else { return complain("The signals to stop can't be caught.") };
     let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial } =
@@ -116,7 +118,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         let needed = own.saturating_add(settings::FEWEST_CONNECTIONS);
         return complain(&format!("The system allows too few open files. The server needs {needed}."));
     }
-    if clients < connections {
+    if clients < connections && log::enabled(log::WARN) {
         say(&format!("The system allows too few open files. {clients} CONNECTIONS at a time instead of {connections}."));
     }
     let limits = onlinedoor::Limits { clients, address: each, ..onlinedoor::Limits::default() };
@@ -130,17 +132,20 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         let Some(source) = offline.and_then(|a| Source::new(&a, options)) else { return complain("Invalid outage fixture.") };
         source
     } else { source };
-    let mail = match onlinemail::Sender::start(only.is_some()) {
+    let mail = match onlinemail::Sender::start(only.is_some(), log::enabled(log::ERROR)) {
         Ok(mail) => mail,
         Err(message) => return complain(message),
     };
+    if mail.is_none() && log::enabled(log::INFO) { say("This server sends no mail."); }
     let Ok(listener) = TcpListener::bind((host, port)) else { return complain("Cannot listen on HOST and PORT.") };
     let Ok(mut door) = Door::open(listener, limits) else { return complain("The door doesn't open.") };
     if only.is_some() { door.set_clock(clock.clone()); }
     let mut live = livebridge::Bridge::new(limits.streams(), secret.as_bytes().to_vec());
     let (publish, events) = mpsc::channel::<Vec<onlineworks::Live>>();
     let mut messages = messages::Messages::new(events);
-    if let Some(address) = door.address() { println!("Listening on {address}."); }
+    if log::enabled(log::INFO) {
+        if let Some(address) = door.address() { println!("Listening on {address}."); }
+    }
 
     let (board, workers) = start(&source, Settings { workers, places, ..Settings::default() }, clock.clone());
     let bell = door.bell();
@@ -171,7 +176,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         let mut requests = VecDeque::from(door.look(200));
         for (id, why) in door.faults() { log::refused(&id, why); }
         if end.is_none() && stop.load(Ordering::SeqCst) {
-            say("Stopping.");
+            if log::enabled(log::INFO) { say("Stopping."); }
             game.stopping = true;
             if let Some(mail) = &mail { mail.stop(); }
             door.shut();
