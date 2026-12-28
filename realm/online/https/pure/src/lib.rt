@@ -42,21 +42,17 @@ pub fn endpoint(url: &str) -> Option<(&str, &str, u16, String)> {
         },
     };
     if authority.contains('@') { return None; }
-    let (host, suffix) = if let Some(ip) = authority.strip_prefix('[') {
+    let (host, digits) = if let Some(ip) = authority.strip_prefix('[') {
         let (ip, suffix) = ip.split_once(']')?;
         if !ip.contains(':') { return None; }
-        (ip, suffix)
+        (ip, if suffix.is_empty() { None } else { Some(suffix.strip_prefix(':')?) })
     } else if let Some((host, port)) = authority.split_once(':') {
-        if host.is_empty() || port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) { return None; }
-        let port = port.parse::<u16>().ok()?;
-        if port == 0 { return None; }
-        return Some((authority, host, port, path));
-    } else { (authority, "") };
-    let port = if suffix.is_empty() { 443 } else {
-        let digits = suffix.strip_prefix(':')?;
-        if !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        (host, Some(port))
+    } else { (authority, None) };
+    let port = if let Some(digits) = digits {
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
         digits.parse::<u16>().ok()?
-    };
+    } else { 443 };
     if host.is_empty() || port == 0 { return None; }
     Some((authority, host, port, path))
 }

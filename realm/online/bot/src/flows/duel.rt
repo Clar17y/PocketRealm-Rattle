@@ -95,9 +95,7 @@ fn apply(bot: &Bot, i: &Interaction, data: Json, deferred: bool) -> Done {
 
 fn replay(bot: &Bot, i: &Interaction, id: &str, page: &Json) -> Done {
     bot.discord.answer(i, 6, Json::Null)?;
-    let mut digits = Vec::new();
-    json::push_value(&mut digits, page);
-    let page = String::from_utf8(digits).unwrap_or_default();
+    let page = botcards::show(page);
     let path = format!("{API}/duels/{id}/replay?page={page}");
     if let Ok(result) = bot.game.get(&path) {
         if let Ok(data) = card("discord/duelCard", "buildReplayCard", &[get(&result, "replay").clone()]) {

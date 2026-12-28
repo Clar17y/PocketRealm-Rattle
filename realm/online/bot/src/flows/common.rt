@@ -41,7 +41,7 @@ pub(super) fn emojis(bot: &Bot) -> Json {
 }
 
 // Card builders return library options. Only the REST spelling belongs on the wire.
-pub(super) fn wire(mut card: Json) -> Json {
+pub(crate) fn wire(mut card: Json) -> Json {
     if let Json::Object(pairs) = &mut card {
         pairs.retain(|(k, _)| k != "ephemeral");
         for (k, _) in pairs {
@@ -119,7 +119,7 @@ pub(super) fn unavailable(_: PocketRealmApiError) -> Refusal {
     Refusal { status: None, code: None }
 }
 
-pub(super) fn sendable(channel: &Json) -> bool {
+pub(crate) fn sendable(channel: &Json) -> bool {
     matches!(channel.get("type"), Some(Json::Number(n)) if matches!(*n as u32, 0..=3 | 5 | 10..=13))
 }
 

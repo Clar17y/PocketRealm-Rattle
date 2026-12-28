@@ -1,8 +1,8 @@
 //! Settings accept absolute URLs. The HTTP client checks its own scheme,
 //! authority and transport policy separately before using the API address.
-pub(super) fn trimmed(s: &str) -> &str {
-    s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
-}
+pub(super) fn space(c: char) -> bool { (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}' }
+
+pub(super) fn trimmed(s: &str) -> &str { s.trim_matches(space) }
 
 fn port(s: &str) -> bool {
     s.is_empty() || (s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u16>().is_ok())

@@ -1,8 +1,6 @@
 use super::*;
 use crate::unicode::{letter, nfkc};
-use crate::url::trimmed;
-
-fn space(c: char) -> bool { (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}' }
+use crate::url::{space, trimmed};
 
 fn replacement(s: &str) -> Option<(&'static str, &str)> {
     if let Some(after) = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")) {

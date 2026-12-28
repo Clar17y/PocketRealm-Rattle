@@ -1,35 +1,37 @@
 use super::{Interaction, get, list, number, text};
-use json::{Json, object};
-use std::collections::BTreeMap;
+use json::Json;
+#[cfg(test)]
+use json::object;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
 
 type Map = BTreeMap<String, Json>;
+const LIMIT: usize = 8192;
 
 pub struct Cache {
     pub id: String,
     pub channels: Map,
     pub members: Map,
     pub users: Map,
-    roles: Map,
-    owner: String,
+    roles: BTreeSet<String>,
     pub present: bool,
 }
 
 fn put(map: &mut Map, key: &str, value: &Json) {
-    if !key.is_empty() && (map.len() < 8192 || map.contains_key(key)) {
+    if !key.is_empty() && (map.len() < LIMIT || map.contains_key(key)) {
         map.insert(key.to_string(), value.clone());
     }
 }
 
 impl Cache {
     pub fn new(id: &str) -> Self {
-        Self { id: id.to_string(), channels: Map::new(), members: Map::new(), roles: Map::new(),
-            owner: String::new(), users: Map::new(), present: false }
+        Self { id: id.to_string(), channels: Map::new(), members: Map::new(), roles: BTreeSet::new(),
+            users: Map::new(), present: false }
     }
 
-    pub fn guild(&self) -> Json {
-        let roles: Vec<Json> = self.roles.values().cloned().collect();
-        object!{"id": self.id.clone(), "roles": roles, "owner_id": self.owner.clone()}
+    fn role(&mut self, role: &Json) {
+        let id = text(role, "id");
+        if !id.is_empty() && self.roles.len() < LIMIT { self.roles.insert(id.to_string()); }
     }
 
     pub fn channel(&mut self, value: &Json) { put(&mut self.channels, text(value, "id"), value); }
@@ -47,8 +49,7 @@ impl Cache {
             *self = Self::new(&self.id);
             if event == "GUILD_CREATE" {
                 self.present = true;
-                self.owner = text(data, "owner_id").to_string();
-                for role in list(data, "roles") { put(&mut self.roles, text(role, "id"), role); }
+                for role in list(data, "roles") { self.role(role); }
                 for channel in list(data, "channels").iter().chain(list(data, "threads")) { self.channel(channel); }
                 for member in list(data, "members") { self.member(member); }
             }
@@ -56,10 +57,7 @@ impl Cache {
         }
         if text(data, "guild_id") != self.id { return false; }
         match event {
-            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => {
-                let role = get(data, "role");
-                put(&mut self.roles, text(role, "id"), role);
-            }
+            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => self.role(get(data, "role")),
             "GUILD_ROLE_DELETE" => { self.roles.remove(text(data, "role_id")); }
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => self.channel(data),
             "CHANNEL_DELETE" | "THREAD_DELETE" => { self.channels.remove(id); }
@@ -92,7 +90,7 @@ impl Cache {
         let mut roles = Vec::new();
         for value in list(member, "roles") {
             if let Json::Text(role) = value {
-                if guild == self.id && self.roles.contains_key(role) { roles.push(role.clone()); }
+                if guild == self.id && self.roles.contains(role) { roles.push(role.clone()); }
             }
         }
         let mut fields = Vec::new();

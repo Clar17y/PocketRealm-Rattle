@@ -1,22 +1,25 @@
 use super::*;
 use components::duel as id;
 
+const CUSTOM: &[(&str, &str)] = &[
+    ("bar_empty", "1517089386817257472"), ("cleanse", "1517089390386741458"), ("counter", "1517089391170814015"),
+    ("crit", "1517089391712010311"), ("defend", "1517089393024958544"), ("draw", "1517089394056499310"),
+    ("heal_hp", "1517089394798891088"), ("heal_mp", "1517089395658985622"), ("heal_sta", "1517089396535459891"),
+    ("hp_full", "1517089387853254787"), ("ko", "1517089397126729760"), ("loss", "1517089397936361573"),
+    ("magic", "1517089399207100488"), ("miss", "1517089400196960317"), ("mp_full", "1517089388780060763"),
+    ("physical", "1517089401153519636"), ("potion", "1517089408480841729"), ("sta_full", "1517089389182717954"),
+    ("victory", "1517089409353252904"), ("ward", "1517089409995112501"),
+];
+
 fn custom() -> Json {
-    object!{
-        "bar_empty": "1517089386817257472", "cleanse": "1517089390386741458", "counter": "1517089391170814015",
-        "crit": "1517089391712010311", "defend": "1517089393024958544", "draw": "1517089394056499310",
-        "heal_hp": "1517089394798891088", "heal_mp": "1517089395658985622", "heal_sta": "1517089396535459891",
-        "hp_full": "1517089387853254787", "ko": "1517089397126729760", "loss": "1517089397936361573",
-        "magic": "1517089399207100488", "miss": "1517089400196960317", "mp_full": "1517089388780060763",
-        "physical": "1517089401153519636", "potion": "1517089408480841729", "sta_full": "1517089389182717954",
-        "victory": "1517089409353252904", "ward": "1517089409995112501"
-    }
+    Json::Object(CUSTOM.iter().map(|(key, code)| (key.to_string(), Json::from(*code))).collect())
 }
 
 fn icon(key: &str, fallback: &str) -> String {
-    let ids = custom();
-    let code = field(&ids, key);
-    if code.is_empty() { fallback.to_string() } else { format!("<:{key}:{code}>") }
+    for (name, code) in CUSTOM {
+        if *name == key { return format!("<:{key}:{code}>"); }
+    }
+    fallback.to_string()
 }
 
 fn icons(keys: &[&str]) -> Json {

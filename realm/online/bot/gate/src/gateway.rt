@@ -29,6 +29,15 @@ struct Session {
     sequence: Option<u32>,
 }
 
+fn unpack(packet: Json) -> Option<(u32, String, Json)> {
+    let seq = number(&packet, "s")?;
+    let event = text(&packet, "t").to_string();
+    let Json::Object(fields) = packet else { return None };
+    // Like Json::get, take the last occurrence.
+    let data = fields.into_iter().rev().find(|(key, _)| key == "d").map_or(Json::Null, |(_, value)| value);
+    Some((seq, event, data))
+}
+
 impl Session {
     fn identify(&self, token: &str) -> Json {
         if !self.id.is_empty() {
@@ -60,10 +69,9 @@ impl Session {
                 Packet::Event(packet) => packet,
             };
             let op = number(&packet, "op")?;
-            let data = get(&packet, "d");
             match op {
                 10 if heartbeat.is_none() => {
-                    let ms = number(data, "heartbeat_interval")?;
+                    let ms = number(get(&packet, "d"), "heartbeat_interval")?;
                     if ms == 0 { return None; }
                     let period = Duration::from_millis(ms as u64);
                     heartbeat = Some(period);
@@ -71,22 +79,21 @@ impl Session {
                     socket.write(self.identify(token))?;
                 }
                 0 if heartbeat.is_some() => {
-                    let seq = number(&packet, "s")?;
-                    let event = text(&packet, "t");
+                    let (seq, event, data) = unpack(packet)?;
                     if event == "READY" {
-                        self.id = text(data, "session_id").to_string();
-                        self.host = address(text(data, "resume_gateway_url"))?.to_string();
+                        self.id = text(&data, "session_id").to_string();
+                        self.host = address(text(&data, "resume_gateway_url"))?.to_string();
                     } else if self.sequence.is_some_and(|last| seq <= last) {
                         continue;
                     }
                     self.sequence = Some(seq);
-                    if matches!(event, "READY" | "RESUMED") { *wait = 0; }
-                    dispatch(event, data.clone());
+                    if matches!(event.as_str(), "READY" | "RESUMED") { *wait = 0; }
+                    dispatch(&event, data);
                 }
                 1 => { socket.write(object!{"op":1u32,"d":self.sequence})?; pending = true; }
                 11 => pending = false,
                 7 | 9 => {
-                    let action = gatepure::step(op, data == &Json::Flag(true));
+                    let action = gatepure::step(op, get(&packet, "d") == &Json::Flag(true));
                     if action == 6 && !self.id.is_empty() {
                         socket.write(self.identify(token))?;
                     } else {
@@ -123,6 +130,14 @@ pub fn run(trust: &Trust, discord: &Discord, token: &str, mut dispatch: impl FnM
         wait = gatepure::backoff(wait);
         std::thread::sleep(Duration::from_secs(wait));
     }
+}
+
+#[test]
+fn dispatch_fields() {
+    assert!(unpack(object!{"t":"READY"}).is_none());
+    assert!(unpack(object!{"s":1u32}) == Some((1, String::new(), Json::Null)));
+    let packet = object!{"s":1u32,"t":"READY","d":false,"s":2u32,"t":"RESUMED","d":true};
+    assert!(unpack(packet) == Some((2, String::from("RESUMED"), Json::Flag(true))));
 }
 
 #[test]

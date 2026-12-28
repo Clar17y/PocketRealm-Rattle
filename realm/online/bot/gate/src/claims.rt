@@ -30,13 +30,9 @@ impl Claims {
         Some(end)
     }
 
-    pub fn release(&self, key: &str) { self.remove(key, None); }
-
-    pub fn give_back(&self, key: &str, receipt: Instant) { self.remove(key, Some(receipt)); }
-
-    fn remove(&self, key: &str, receipt: Option<Instant>) {
+    pub fn give_back(&self, key: &str, receipt: Instant) {
         if let Ok(mut entries) = self.entries.lock() {
-            if receipt.is_none() || entries.get(key).copied() == receipt { entries.remove(key); }
+            if entries.get(key) == Some(&receipt) { entries.remove(key); }
         }
     }
 }
@@ -48,10 +44,10 @@ fn renewal_and_capacity() {
     let first = claims.acquire("one", 60).unwrap();
     assert!(!claims.claim("other", 30));
     claims.give_back("one", first);
-    assert!(claims.claim("one", 120));
+    let second = claims.acquire("one", 120).unwrap();
     claims.give_back("one", first);
     assert!(!claims.claim("one", 120));
-    claims.release("one");
+    claims.give_back("one", second);
     assert!(claims.claim("other", 60));
 }
 

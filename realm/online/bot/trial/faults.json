@@ -191,8 +191,8 @@
   {
     "name": "old-claim",
     "file": "bot/gate/src/claims.rt",
-    "old": "entries.get(key).copied() == receipt",
-    "new": "receipt.is_some()",
+    "old": "entries.get(key) == Some(&receipt)",
+    "new": "entries.contains_key(key)",
     "test": "renewal_and_capacity"
   },
   {

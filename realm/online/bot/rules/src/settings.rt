@@ -31,16 +31,10 @@ pub(super) fn levels(s: &str) -> Option<Json> {
             if !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
             let level = digits.parse::<f64>().ok()?;
             if !level.is_finite() || level < 1.0 { return None; }
-            let role = id(role)?;
-            let mut replaced = false;
-            for entry in &mut entries {
-                if arg(list(entry), 0) == &Json::Number(level) {
-                    *entry = Json::List(vec![Json::Number(level), Json::from(role)]);
-                    replaced = true;
-                    break;
-                }
-            }
-            if !replaced { entries.push(Json::List(vec![Json::Number(level), Json::from(role)])); }
+            let entry = Json::List(vec![Json::Number(level), Json::from(id(role)?)]);
+            if let Some(old) = entries.iter_mut().find(|item| arg(list(item), 0) == &Json::Number(level)) {
+                *old = entry;
+            } else { entries.push(entry); }
         }
     }
     Some(Json::List(entries))

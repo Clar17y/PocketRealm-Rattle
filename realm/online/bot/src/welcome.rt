@@ -1,17 +1,14 @@
 use crate::Bot;
+use crate::flows::common::{sendable, wire};
 use botgate::{get, number, text};
 use json::Json;
 
-fn send(bot: &Bot, channel: &str, mut data: Json) {
+fn send(bot: &Bot, channel: &str, data: Json) {
     if channel.is_empty() { return; }
     let Ok(room) = bot.discord.channel(channel) else { return };
-    if !matches!(number(&room, "type"), Some(0 | 1 | 2 | 3 | 5 | 10 | 11 | 12 | 13)) { return; }
-    if let Json::Object(fields) = &mut data {
-        for (k, _) in fields {
-            if k == "allowedMentions" { *k = "allowed_mentions".to_string(); }
-        }
-    }
-    let _ = bot.discord.send(channel, data);
+    // Welcome and health messages require an exact integer channel type.
+    if number(&room, "type").is_none() || !sendable(&room) { return; }
+    let _ = bot.discord.send(channel, wire(data));
 }
 
 pub fn ready(bot: &Bot) {

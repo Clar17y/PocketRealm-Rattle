@@ -34,7 +34,7 @@ pub fn sync(bot: &Bot, guild: &str) -> Option<Summary> {
 
 pub fn run(bot: &Bot) {
     let guild = text(&bot.settings, "guildId");
-    if bot.discord.guild(guild).is_ok() { let _ = sync(bot, guild); }
+    if bot.discord.has_guild(guild) { let _ = sync(bot, guild); }
 }
 
 fn batch(bot: &Bot, guild: &str) -> Option<Summary> {

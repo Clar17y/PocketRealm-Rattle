@@ -24,7 +24,7 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
 }
 
 fn sync(bot: &Bot, guild: &str) -> Json {
-    if bot.discord.guild(guild).is_err() {
+    if !bot.discord.has_guild(guild) {
         return status(bot, "error", "Guild unavailable", "Could not sync roles because the guild is unavailable.");
     }
     let Some(crate::roles::Summary { total, synced, missing, failed }) = crate::roles::sync(bot, guild) else {
@@ -38,13 +38,11 @@ fn sync_level(bot: &Bot, guild: &str, adjustment: &Json) {
     let level = number(get(adjustment, "newLevel"));
     let Some(role) = botrules::highest_role(get(&bot.settings, "levelRoleMap"), level as f64) else { return; };
     let user = field(adjustment, "targetDiscordUserId");
-    if user.is_empty() || bot.discord.guild(guild).is_err() || bot.discord.member(guild, user).is_err() { return; }
+    if user.is_empty() || !bot.discord.has_guild(guild) || bot.discord.member(guild, user).is_err() { return; }
     if bot.discord.add_role(guild, user, role, "").is_err() { return; }
     let profile = field(adjustment, "profileId");
     if !profile.is_empty() {
-        let body = object!{"profileId": profile, "discordGuildId": guild, "discordUserId": user,
-            "roleId": role, "level": level, "syncedAt": gatepure::iso((bot.now)())};
-        let _ = bot.game.post(&format!("{API}/xp/role-sync"), body);
+        crate::xp::record_role(bot, profile, guild, user, role, level, (bot.now)());
     }
 }
 

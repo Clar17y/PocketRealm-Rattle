@@ -24,7 +24,7 @@ pub use player::welcome;
 
 fn count(n: f64) -> usize { FloatCast::cast(MaybeNan::new(n)) }
 
-fn show(v: &Json) -> String {
+pub fn show(v: &Json) -> String {
     if let Json::Text(s) = v { return s.clone(); }
     let mut bytes = Vec::new();
     json::push_value(&mut bytes, v);

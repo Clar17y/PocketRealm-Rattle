@@ -16,6 +16,10 @@ fn sync(bot: &Bot, message: &Json, grant: &Json, now: u64) {
     let user = text(get(message, "author"), "id");
     if !matches!(get(message, "member"), Json::Object(_)) && bot.discord.member(guild, user).is_err() { return; }
     if bot.discord.add_role(guild, user, role, "").is_err() { return; }
+    record_role(bot, profile, guild, user, role, level, now);
+}
+
+pub(crate) fn record_role(bot: &Bot, profile: &str, guild: &str, user: &str, role: &str, level: u32, now: u64) {
     let _ = bot.game.post("/api/v1/discord/xp/role-sync", object!{
         "profileId":profile, "discordGuildId":guild, "discordUserId":user, "roleId":role,
         "level":level, "syncedAt":gatepure::iso(now)

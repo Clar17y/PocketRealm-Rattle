@@ -222,9 +222,9 @@ impl Discord {
 
     pub fn interaction(&self, data: Json) -> Option<Interaction> { self.cache().interaction(data) }
 
-    pub fn guild(&self, id: &str) -> Reply {
+    pub fn has_guild(&self, id: &str) -> bool {
         let cache = self.cache();
-        if cache.present && cache.id == id { Ok(cache.guild()) } else { Err(absent()) }
+        cache.present && cache.id == id
     }
 
     pub fn cached_channel(&self, id: &str) -> Option<Json> { self.cache().channels.get(id).cloned() }
