@@ -1,0 +1,178 @@
+use super::{Interaction, get, list, number, text};
+use json::Json;
+#[cfg(test)]
+use json::object;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::AtomicBool;
+
+type Map = BTreeMap<String, Json>;
+const LIMIT: usize = 8192;
+
+pub struct Cache {
+    pub id: String,
+    pub channels: Map,
+    pub members: Map,
+    pub users: Map,
+    roles: BTreeSet<String>,
+    pub present: bool,
+}
+
+fn put(map: &mut Map, key: &str, value: &Json) {
+    if !key.is_empty() && (map.len() < LIMIT || map.contains_key(key)) {
+        map.insert(key.to_string(), value.clone());
+    }
+}
+
+impl Cache {
+    pub fn new(id: &str) -> Self {
+        Self { id: id.to_string(), channels: Map::new(), members: Map::new(), roles: BTreeSet::new(),
+            users: Map::new(), present: false }
+    }
+
+    fn role(&mut self, role: &Json) {
+        let id = text(role, "id");
+        if !id.is_empty() && self.roles.len() < LIMIT { self.roles.insert(id.to_string()); }
+    }
+
+    pub fn channel(&mut self, value: &Json) { put(&mut self.channels, text(value, "id"), value); }
+    pub fn user(&mut self, value: &Json) { put(&mut self.users, text(value, "id"), value); }
+    pub fn member(&mut self, value: &Json) {
+        let user = get(value, "user");
+        self.user(user);
+        put(&mut self.members, text(user, "id"), value);
+    }
+
+    // Return true for a join or the first completed screening.
+    pub fn apply(&mut self, event: &str, data: &Json) -> bool {
+        let id = text(data, "id");
+        if event == "READY" || (matches!(event, "GUILD_CREATE" | "GUILD_DELETE") && id == self.id) {
+            *self = Self::new(&self.id);
+            if event == "GUILD_CREATE" {
+                self.present = true;
+                for role in list(data, "roles") { self.role(role); }
+                for channel in list(data, "channels").iter().chain(list(data, "threads")) { self.channel(channel); }
+                for member in list(data, "members") { self.member(member); }
+            }
+            return false;
+        }
+        if text(data, "guild_id") != self.id { return false; }
+        match event {
+            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => self.role(get(data, "role")),
+            "GUILD_ROLE_DELETE" => { self.roles.remove(text(data, "role_id")); }
+            "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => self.channel(data),
+            "CHANNEL_DELETE" | "THREAD_DELETE" => { self.channels.remove(id); }
+            "GUILD_MEMBER_REMOVE" => { self.members.remove(text(get(data, "user"), "id")); }
+            "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" => {
+                let old = self.members.get(text(get(data, "user"), "id"));
+                let welcome = if event == "GUILD_MEMBER_ADD" {
+                    old.is_none()
+                } else {
+                    old.is_some_and(|m| get(m, "pending") == &Json::Flag(true)) && get(data, "pending") == &Json::Flag(false)
+                };
+                self.member(data);
+                return welcome;
+            }
+            "INTERACTION_CREATE" => self.member(get(data, "member")),
+            "MESSAGE_CREATE" => self.user(get(data, "author")),
+            _ => {}
+        }
+        false
+    }
+
+    pub fn interaction(&self, raw: Json) -> Option<Interaction> {
+        let received = std::time::Instant::now();
+        let kind = number(&raw, "type")?;
+        let data = get(&raw, "data");
+        if kind == 2 && number(data, "type") != Some(1) { return None; }
+        let member = get(&raw, "member");
+        let user = raw.get("user").unwrap_or_else(|| get(member, "user"));
+        let guild = text(&raw, "guild_id");
+        let mut roles = Vec::new();
+        for value in list(member, "roles") {
+            if let Json::Text(role) = value {
+                if guild == self.id && self.roles.contains(role) { roles.push(role.clone()); }
+            }
+        }
+        let mut fields = Vec::new();
+        for row in list(data, "components") {
+            for input in list(row, "components") {
+                fields.push((text(input, "custom_id").to_string(), get(input, "value").clone()));
+            }
+        }
+        let mut focus = String::new();
+        for item in list(data, "options") {
+            if get(item, "focused") == &Json::Flag(true) { focus = text(item, "value").to_string(); }
+        }
+        let name = if kind == 3 || kind == 5 { "custom_id" } else { "name" };
+        Some(Interaction {
+            received, kind, id: text(&raw, "id").to_string(), token: text(&raw, "token").to_string(),
+            name: text(data, name).to_string(), user: text(user, "id").to_string(),
+            guild: guild.to_string(), channel: text(&raw, "channel_id").to_string(), roles,
+            permissions: text(member, "permissions").parse().unwrap_or_default(),
+            options: get(data, "options").clone(), fields: Json::Object(fields), focus,
+            message: get(&raw, "message").clone(), raw, answered: AtomicBool::new(false),
+        })
+    }
+}
+
+#[test]
+fn screening() {
+    let mut cache = Cache::new("g");
+    let member = |pending: bool| object!{"guild_id":"g","user":object!{"id":"u"},"pending":pending};
+    assert!(cache.apply("GUILD_MEMBER_ADD", &member(true)));
+    assert!(!cache.apply("GUILD_MEMBER_UPDATE", &member(true)));
+    assert!(cache.apply("GUILD_MEMBER_UPDATE", &member(false)));
+    assert!(!cache.apply("GUILD_MEMBER_UPDATE", &member(false)));
+    assert!(!cache.apply("GUILD_MEMBER_ADD", &member(false)));
+    cache.apply("GUILD_MEMBER_REMOVE", &member(false));
+    assert!(cache.apply("GUILD_MEMBER_ADD", &member(false)));
+}
+
+#[test]
+fn roles_and_channels() {
+    let mut cache = Cache::new("g");
+    let role = object!{"id":"r"};
+    let event = object!{"guild_id":"g","type":3u32,"member":object!{"roles":vec!["r"]}};
+    cache.apply("GUILD_CREATE", &object!{"id":"g","roles":vec![role.clone()]});
+    assert_eq!(cache.interaction(event.clone()).unwrap().roles, vec![String::from("r")]);
+    cache.apply("GUILD_ROLE_DELETE", &object!{"guild_id":"g","role_id":"r"});
+    assert!(cache.interaction(event.clone()).unwrap().roles.is_empty());
+    cache.apply("GUILD_ROLE_CREATE", &object!{"guild_id":"g","role":role});
+    assert_eq!(cache.interaction(event).unwrap().roles.len(), 1);
+    cache.apply("CHANNEL_CREATE", &object!{"guild_id":"g","id":"c"});
+    cache.apply("CHANNEL_DELETE", &object!{"guild_id":"other","id":"c"});
+    assert!(cache.channels.contains_key("c"));
+    cache.apply("CHANNEL_DELETE", &object!{"guild_id":"g","id":"c"});
+    assert!(cache.channels.is_empty());
+}
+
+#[test]
+fn received_fields() {
+    let mut cache = Cache::new("g");
+    let user = object!{"id":"u"};
+    let row = object!{"components":vec![object!{"custom_id":"reason","value":"ok"}]};
+    let form = object!{
+        "type":5u32, "guild_id":"g", "channel_id":"c", "member":object!{"user":user,"permissions":"3072"},
+        "data":object!{"custom_id":"report:u","components":vec![row]}
+    };
+    cache.apply("INTERACTION_CREATE", &form);
+    let i = cache.interaction(form).unwrap();
+    assert_eq!(i.name, "report:u");
+    assert_eq!(i.user, "u");
+    assert_eq!(i.permissions, 3072);
+    assert_eq!(text(&i.fields, "reason"), "ok");
+    let focused = object!{"type":4u32,"data":object!{"name":"rank","options":vec![object!{"focused":true,"value":"skill"}]}};
+    assert_eq!(cache.interaction(focused).unwrap().focus, "skill");
+    assert!(cache.interaction(object!{"type":2u32,"data":object!{"type":2u32}}).is_none());
+}
+
+#[test]
+fn old_members_leave_on_a_new_session() {
+    let mut cache = Cache::new("g");
+    let guild = object!{"id":"g","members":vec![object!{"user":object!{"id":"u"}}]};
+    cache.apply("GUILD_CREATE", &guild);
+    cache.apply("GUILD_CREATE", &object!{"id":"other"});
+    assert!(cache.members.contains_key("u"));
+    cache.apply("READY", &Json::Null);
+    assert!(!cache.present && cache.members.is_empty());
+}

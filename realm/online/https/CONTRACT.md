@@ -7,7 +7,9 @@ Public reach requires every resolved address to be public before connecting to o
 addresses. It conservatively rejects mapped, tunnel and special-use ranges. TLS checks
 the original host. There is no redirect. The deadline covers lookup through response.
 Mail uses exchange for a separate transfer allowance. Headers have lowercase names in answers.
-Content length, chunks and connection close share a 65,536 byte wire budget including headers.
+Host::connect returns the checked TLS stream for protocol upgrades.
+Content length, chunks and connection close share one wire budget including headers.
+Host::with_response_limit selects it in bytes. The default is 65,536. The bot uses 1,048,576.
 A close-delimited response needs room to detect the end. Incomplete answers give None.
 
 `Queue::start` takes a worker count, a waiting capacity and a shared function. Running jobs occupy no waiting places.

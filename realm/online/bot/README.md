@@ -1,0 +1,56 @@
+# PocketRealm Discord bot
+
+Run one copy beside the game server. The server can run on its own. The bot needs no database access.
+
+Build `//realm/online/bot:discordbot`. Give the process the following environment variables.
+Keep credentials out of command lines and logs.
+
+| Name | Value |
+| --- | --- |
+| DISCORD_BOT_TOKEN | The bot token |
+| DISCORD_INTERNAL_API_KEY | The same key as on the game server, at least 32 characters |
+| POCKETREALM_API_BASE_URL | The game server's HTTPS base URL |
+| POCKETREALM_WEB_BASE_URL | The public game URL for links |
+| REDIS_URL | A valid URL for compatibility. The bot makes no Redis connection. |
+| DISCORD_CLIENT_ID, DISCORD_GUILD_ID | Application and server IDs |
+| DISCORD_BOT_HEALTH_CHANNEL_ID | Where to announce the first successful connection |
+| DISCORD_ANNOUNCEMENT_CHANNEL_ID, DISCORD_DUELS_CHANNEL_ID | Channels for announcements and duels |
+| DISCORD_SUPPORT_TRIAGE_CHANNEL_ID, DISCORD_SUPPORT_CATEGORY_ID | Ticket channel and support category |
+| DISCORD_PLAYER_ROLE_ID, DISCORD_VERIFIED_ROLE_ID | Roles to give linked accounts |
+| DISCORD_WELCOME_CHANNEL_ID | Optional welcome channel. Leave empty to disable greetings. |
+| DISCORD_SUPPORT_STAFF_ROLE_IDS | Optional list of staff role IDs, separated by commas |
+| DISCORD_XP_IGNORED_CHANNEL_IDS, DISCORD_XP_ELIGIBLE_CHANNEL_IDS | Optional comma-separated channel IDs |
+| DISCORD_LEVEL_ROLE_MAP | Optional comma-separated pairs of level and role ID, e.g. `2:123456789012345678` |
+| DISCORD_EMOJI_MAP | Optional comma-separated emoji overrides, e.g. `welcome=<:wave:123456789012345678>` |
+| SSL_CERT_FILE | Optional path to trusted roots in PEM format. Defaults to `/etc/ssl/certs/ca-certificates.crt`. |
+| LOG_LEVEL | Set `silent` to suppress startup and fatal diagnostics. Other values keep them enabled. |
+
+Enable the server members and message content intents. Grant access to the configured channels,
+message history and private threads. Put the bot role above the roles it assigns and allow it
+to manage those roles. IDs have 17 to 20 decimal digits.
+
+Run `discordbot register` once to replace the guild command list and exit.
+Run `discordbot` with the same settings for normal service. Stop with SIGTERM or SIGINT.
+A fatal gateway close requires operator attention. Restarting loses cooldowns and delivery claims.
+
+Use `//realm/online/bot:botstandstill` only in the comparison lab. Its clock reads noon UTC on
+17 June 2026. Polling periods and claim lifetimes are divided by 60. Heartbeats and server retry
+delays use real time. Both binaries use `SSL_CERT_FILE` and accept `pure` for local tests.
+Use only invented settings in these tests. The replies include the input settings.
+Keep the original preview and emoji upload scripts for operator work.
+
+## Delivery and retries
+
+A busy manual role sync can be retried after the scheduled sweep finishes.
+A rate-limited notice stays pending. A missing reply after a message or a ticket
+registration calls for checking both services before posting a replacement.
+
+## Fault checks
+
+Use a checkout reserved for the lab. From the root run
+`python realm/online/bot/trial/faults.py REQUEST_SCRIPT REQUEST_DIRECTORY --check` to check the manifest.
+Replace the last option with proof, runtime or individual fault names to run those
+cases through the lab. With no selection it runs all cases. The log in the request directory, named
+`faults.log` names each detector and its request numbers.
+Each build changes one source temporarily. Wait for restoration before committing.
+Rebuild the unchanged program before comparing the full suites.

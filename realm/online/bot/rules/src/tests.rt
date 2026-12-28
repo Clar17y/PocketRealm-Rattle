@@ -1,0 +1,88 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn settings_and_rank()
+    panics_only_if { ⊤ }
+{
+    assert!(config(&Json::Null).is_none());
+    assert!(url::is_url("https://[::1]:4443/a"));
+    assert!(url::is_url("redis://local:6379"));
+    assert!(!url::is_url("https://example.invalid:65536"));
+    assert!(!url::is_url("https://300.0.0.1/"));
+    assert!(!url::is_url("no scheme"));
+    assert!(settings::ids("1500000000000000001,").is_none());
+    assert!(settings::ids("1234567890123456").is_none());
+    assert!(settings::ids("12345678901234567890").is_some());
+    assert!(settings::ids("123456789012345678901").is_none());
+    assert!(settings::levels("0:1500000000000000001").is_none());
+    assert!(settings::emojis("duel=<:a:1500000000000000001>").is_none());
+    let map = settings::emojis("duel=<:ok:1500000000000000001>, duel = <a:OK:1500000000000000002>").expect("map");
+    assert_eq!(emoji("duel", &map), "<a:OK:1500000000000000002>");
+    assert_eq!(emoji("warning", &map), "⚠️");
+    let rank = rank::call("resolveRankCategory", " PVP--raTING!! ").expect("category");
+    assert_eq!(text(&rank), "pvp_rating");
+    assert_eq!(list(&rank::call("getRankCategoryAutocompleteChoices", "").expect("choices")).len(), 25);
+}
+
+#[test]
+fn evaluation()
+    panics_only_if { ⊤ }
+{
+    let message = object!{
+        "id": "30", "author": object!{ "id": "20" }, "guildId": "2", "channelId": "3",
+        "content": "ＦＵＬＬ width Ⅲ Café cafe\u{301} Ω 漢字 １２３"
+    };
+    let result = evaluate(&message, &Json::Null);
+    assert_eq!(field(&result, "fingerprint"), "7e8f19530980414e20487038f6a1b4f399849a40930206ef749ac08723ce8170");
+    let ignored = object!{ "xpEligibleChannelIds": vec!["3"], "xpIgnoredChannelIds": vec!["3"] };
+    assert_eq!(field(&evaluate(&message, &ignored), "reason"), "ignored_channel");
+    let command = object!{ "content": " /go" };
+    assert_eq!(field(&evaluate(&command, &ignored), "reason"), "command");
+    assert_eq!(field(&evaluate(&Json::Null, &Json::Null), "reason"), "too_short");
+    assert_eq!(normalize("각 각"), "각 각");
+}
+
+#[test]
+fn role_precedence()
+    panics_only_if { ⊤ }
+{
+    let guild = object!{ "id": "g", "owner_id": "o", "roles": vec![
+        object!{ "id": "g", "permissions": "1" }, object!{ "id": "r", "permissions": "2" },
+        object!{ "id": "admin", "permissions": "8" }
+    ] };
+    let channel = object!{ "permission_overwrites": vec![
+        object!{ "id": "g", "type": 0u32, "deny": "2", "allow": "4" },
+        object!{ "id": "r", "type": 0u32, "deny": "1", "allow": "2" },
+        object!{ "id": "s", "type": 0u32, "deny": "2" },
+        object!{ "id": "m", "type": 1u32, "deny": "4", "allow": "16" }
+    ] };
+    let member = object!{ "user": object!{ "id": "m" }, "roles": vec!["r", "s"] };
+    assert_eq!(permissions(&guild, &member, &Json::Null), 3);
+    assert_eq!(permissions(&guild, &member, &channel), 18);
+    let admin = object!{ "user": object!{ "id": "m" }, "roles": vec!["admin"] };
+    assert_eq!(permissions(&guild, &admin, &channel), u64::MAX);
+    let owner = object!{ "user": object!{ "id": "o" } };
+    assert_eq!(permissions(&guild, &owner, &channel), u64::MAX);
+    assert_eq!(permissions(&guild, &Json::Null, &channel), 0);
+}
+
+#[test]
+fn role_threshold()
+    panics_only_if { ⊤ }
+{
+    let map = settings::levels("8:10000000000000000, 2:10000000000000001, 02:10000000000000002").expect("roles");
+    assert_eq!(highest_role(&map, 1.0), None);
+    assert_eq!(highest_role(&map, 2.0), Some("10000000000000002"));
+    assert_eq!(highest_role(&map, 7.0), Some("10000000000000002"));
+    assert_eq!(highest_role(&map, 8.0), Some("10000000000000000"));
+}
+
+#[test]
+fn fingerprint_input()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(normalize("  Å ﬁ Ⅲ <@!3><#1><@&4> HTTP://x é e\u{301}"), "å fi iii <user><channel><role> <url> é é");
+    assert_eq!(normalize("🎶_!"), "");
+}

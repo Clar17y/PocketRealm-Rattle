@@ -1,0 +1,164 @@
+use crate::{Discord, get, number, text, socket::{Packet, Socket}};
+use onlinehttps::{Host, Reach, Trust};
+use json::{Json, object};
+use std::time::{Duration, Instant};
+
+fn address(url: &str) -> Option<&str> {
+    let host = url.strip_prefix("wss://")?.trim_end_matches('/');
+    if host == "gateway.discord.gg" { return Some(host); }
+    let region = host.strip_prefix("gateway-")?.strip_suffix(".discord.gg")?;
+    if region.is_empty() || !region.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') { return None; }
+    Some(host)
+}
+
+fn reason(code: u16) -> &'static str {
+    match code {
+        4004 => "Discord refused the bot identity.",
+        4010 => "Discord refused the shard.",
+        4011 => "Discord requires more shards.",
+        4012 => "Discord refused the gateway version.",
+        4013 => "Discord refused the gateway intents.",
+        4014 => "Enable the member and message content intents for this bot.",
+        _ => "Discord closed the gateway.",
+    }
+}
+
+struct Session {
+    id: String,
+    host: String,
+    sequence: Option<u32>,
+}
+
+fn unpack(packet: Json) -> Option<(u32, String, Json)> {
+    let seq = number(&packet, "s")?;
+    let event = text(&packet, "t").to_string();
+    let Json::Object(fields) = packet else { return None };
+    // Like Json::get, take the last occurrence.
+    let data = fields.into_iter().rev().find(|(key, _)| key == "d").map_or(Json::Null, |(_, value)| value);
+    Some((seq, event, data))
+}
+
+impl Session {
+    fn identify(&self, token: &str) -> Json {
+        if !self.id.is_empty() {
+            return object!{"op":6u32,"d":object!{"token":token,"session_id":self.id.clone(),"seq":self.sequence}};
+        }
+        let properties = object!{"os":"linux","browser":"PocketRealm","device":"PocketRealm"};
+        let presence = object!{"status":"online","since":Json::Null,"activities":Json::List(vec![]),"afk":false};
+        object!{"op":2u32, "d":object!{
+            "token":token,"intents":33283u32,"compress":false,"shard":vec![0u32,1u32],
+            "properties":properties,"presence":presence,"large_threshold":50u32
+        }}
+    }
+
+    fn serve(&mut self, socket: &mut Socket, token: &str, wait: &mut u64, dispatch: &mut impl FnMut(&str, Json)) -> Option<u16> {
+        let mut heartbeat = None;
+        let mut due = Instant::now().checked_add(Duration::from_secs(10))?;
+        let mut pending = false;
+        loop {
+            if Instant::now() >= due {
+                let period = heartbeat?;
+                if pending { socket.close(4200); return Some(4200); }
+                socket.write(object!{"op":1u32,"d":self.sequence})?;
+                pending = true;
+                due = Instant::now().checked_add(period)?;
+            }
+            let packet = match socket.next(due)? {
+                Packet::Idle => continue,
+                Packet::Closed(code) => return Some(code),
+                Packet::Event(packet) => packet,
+            };
+            let op = number(&packet, "op")?;
+            match op {
+                10 if heartbeat.is_none() => {
+                    let ms = number(get(&packet, "d"), "heartbeat_interval")?;
+                    if ms == 0 { return None; }
+                    let period = Duration::from_millis(ms as u64);
+                    heartbeat = Some(period);
+                    due = Instant::now().checked_add(period)?;
+                    socket.write(self.identify(token))?;
+                }
+                0 if heartbeat.is_some() => {
+                    let (seq, event, data) = unpack(packet)?;
+                    if event == "READY" {
+                        self.id = text(&data, "session_id").to_string();
+                        self.host = address(text(&data, "resume_gateway_url"))?.to_string();
+                    } else if self.sequence.is_some_and(|last| seq <= last) {
+                        continue;
+                    }
+                    self.sequence = Some(seq);
+                    if matches!(event.as_str(), "READY" | "RESUMED") { *wait = 0; }
+                    dispatch(&event, data);
+                }
+                1 => { socket.write(object!{"op":1u32,"d":self.sequence})?; pending = true; }
+                11 => pending = false,
+                7 | 9 => {
+                    let action = gatepure::step(op, get(&packet, "d") == &Json::Flag(true));
+                    if action == 6 && !self.id.is_empty() {
+                        socket.write(self.identify(token))?;
+                    } else {
+                        let code = if action == 4200 { 4200 } else { 1000 };
+                        socket.close(code);
+                        return Some(code);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+pub fn run(trust: &Trust, discord: &Discord, token: &str, mut dispatch: impl FnMut(&str, Json)) -> &'static str {
+    let Ok(info) = discord.gateway() else { return "Cannot reach Discord." };
+    let Some(host) = address(text(&info, "url")) else { return "Unexpected Discord gateway address." };
+    let mut session = Session { id: String::new(), host: host.to_string(), sequence: None };
+    let mut wait = 0;
+    let mut connected = String::new();
+    let mut server = None;
+    loop {
+        if connected != session.host {
+            connected = session.host.clone();
+            server = Host::new(trust, &format!("https://{connected}"), Reach::Any).map(|(host, _)| host);
+        }
+        let Some(server) = server.as_mut() else { return "Invalid gateway address." };
+        let code = Socket::connect(&session.host, server)
+            .and_then(|mut socket| session.serve(&mut socket, token, &mut wait, &mut dispatch)).unwrap_or(1006);
+        if gatepure::fatal(code) { return reason(code); }
+        if !gatepure::resume(code) {
+            session = Session { id: String::new(), host: host.to_string(), sequence: None };
+        }
+        wait = gatepure::backoff(wait);
+        std::thread::sleep(Duration::from_secs(wait));
+    }
+}
+
+#[test]
+fn dispatch_fields() {
+    assert!(unpack(object!{"t":"READY"}).is_none());
+    assert!(unpack(object!{"s":1u32}) == Some((1, String::new(), Json::Null)));
+    let packet = object!{"s":1u32,"t":"READY","d":false,"s":2u32,"t":"RESUMED","d":true};
+    assert!(unpack(packet) == Some((2, String::from("RESUMED"), Json::Flag(true))));
+}
+
+#[test]
+fn only_discord_gateways() {
+    assert!(address("wss://gateway.discord.gg/").is_some());
+    assert!(address("wss://gateway-us-east1-b.discord.gg").is_some());
+    for bad in ["ws://gateway.discord.gg", "wss://gateway.discord.gg.example.org", "wss://gateway-1@bad.discord.gg"] {
+        assert!(address(bad).is_none());
+    }
+}
+
+#[test]
+fn reconnect_identity() {
+    let mut session = Session { id: String::new(), host: String::new(), sequence: None };
+    let fresh = session.identify("sample");
+    assert_eq!(number(&fresh, "op"), Some(2));
+    assert_eq!(number(get(&fresh, "d"), "intents"), Some(33283));
+    session.id = "session".into();
+    session.sequence = Some(23);
+    let resume = session.identify("sample");
+    assert_eq!(number(&resume, "op"), Some(6));
+    assert_eq!(number(get(&resume, "d"), "seq"), Some(23));
+    assert_eq!(text(get(&resume, "d"), "session_id"), "session");
+}

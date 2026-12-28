@@ -1,0 +1,109 @@
+#![dialect(Rust)]
+
+use super::*;
+
+fn content(v: &Json) -> &str {
+    let container = arg(list(get(v, "components")), 0);
+    field(arg(list(get(container, "components")), 0), "content")
+}
+
+#[test]
+fn lines_and_surrogates()
+    panics_only_if { ⊤ }
+{
+    assert!(answer(b"invalid") == b"{\"error\":true}");
+    let cut = "{\"path\":\"utils\",\"name\":\"truncateText\",\"args\":[\"a🎵bcdef\",5]}";
+    assert!(answer(cut.as_bytes()) == b"{\"value\":\"a\\ud83c...\"}");
+    let request = b"{\"path\":\"discord/components\",\"name\":\"parseDuelButtonId\",\"args\":[\"duel:replay:d:01\"]}";
+    assert!(answer(request) == b"{\"value\":null}");
+    assert_eq!(truncate("a🎵bcdef", 0), "a🎵bc...");
+    assert_eq!(escape("@here A_B"), "@\u{200b}here A\\_B");
+    assert_eq!(timestamp("1969-12-31T23:59:59.500Z", "F", "?"), "<t:-1:F>");
+    assert_eq!(timestamp("2026-06-17T12:00:00.000Z", "R", "?"), "<t:1781697600:R>");
+    assert_eq!(timestamp("invalid", "R", "?"), "?");
+}
+
+#[test]
+fn registration_and_inputs()
+    panics_only_if { ⊤ }
+{
+    let all = commands();
+    assert_eq!(list(&all).len(), 14);
+    let staff = arg(list(&all), 13);
+    assert_eq!(field(staff, "default_member_permissions"), "32");
+    assert_eq!(list(get(staff, "options")).len(), 6);
+    let report = components::report_form("123");
+    assert_eq!(field(&report, "custom_id"), "report:123");
+    assert_eq!(list(get(&report, "components")).len(), 5);
+    assert_eq!(field(&components::announcement_form(true), "custom_id"), "announcement:1");
+    let parsed = components::call("parseDuelButtonId", "duel:accept:d:42", &Json::Null).expect("button");
+    assert_eq!(field(&parsed, "targetDiscordUserId"), "42");
+    let bad = components::call("parseNotifyButtonId", "notify:toggle:unknown:1", &Json::Null);
+    assert!(matches!(bad, Some(Json::Null)));
+}
+
+#[test]
+fn announcement_limits()
+    panics_only_if { ⊤ }
+{
+    let v = announcement("# @everyone\r\n## Part\r- bullet\n\n\n@here @hereafter", true, &Json::Null).ok().expect("card");
+    assert_eq!(content(&v), "@everyone\n\n📜 **@\u{200b}everyone**\n\n**Part**\n• bullet\n\n@\u{200b}here @hereafter");
+    assert!(announcement("# Announcement", false, &Json::Null).is_err());
+    assert!(announcement(&"x".repeat(3879), false, &Json::Null).is_ok());
+    assert!(announcement(&"x".repeat(3880), false, &Json::Null).is_err());
+}
+
+#[test]
+fn player_and_lookup()
+    panics_only_if { ⊤ }
+{
+    let turns = object!{ "currentTurns": 3u32, "timeToCapMs": 1u32 };
+    let v = call("interactions/playerCommands", "buildTurnsCard", &[turns]).expect("turns");
+    assert_eq!(content(&v), "⚡ **Turns**\n3 turns available.\nTime to cap: 1m.");
+    let mob = object!{ "name": "Fox", "zones": Json::List(Vec::new()), "drops": Json::List(Vec::new()) };
+    let card = call("discord/lookupCard", "buildMobCard", &[mob]).expect("mob");
+    assert_eq!(content(&card), "👹 **Fox**\n**Found in:** _Unknown_\n_No known drops._");
+    let member = welcome("42", &object!{ "duelsChannelId": "7", "webBaseUrl": "game" });
+    let allowed = get(&member, "allowedMentions");
+    assert_eq!(text(arg(list(get(allowed, "users")), 0)), "42");
+    assert!(list(get(allowed, "parse")).is_empty());
+}
+
+#[test]
+fn notices_and_controls()
+    panics_only_if { ⊤ }
+{
+    let v = object!{ "type": "turns_capped", "payload": object!{
+        "currentTurns": 1200u32, "bankCap": 1200u32, "username": "Red"
+    } };
+    let card = notification(&v, "base/", &Json::Null);
+    assert!(content(&card).contains("(1,200/1,200)"));
+    let prefs = Json::List(vec![object!{ "type": "pvp_attack", "enabled": true }; 6]);
+    let rows = notices::rows(&prefs);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(field(arg(list(get(arg(&rows, 1), "components")), 0), "custom_id"), "notify:toggle:pvp_attack:0");
+    let ticket = triage(&object!{ "publicId": "SUP-1", "createdAt": "bad" }, &Json::Null);
+    assert!(content(&ticket).ends_with("Created: <t:NaN:f>"));
+    assert_eq!(list(get(arg(list(get(&ticket, "components")), 0), "components")).len(), 3);
+}
+
+#[test]
+fn filtered_replay_and_icons()
+    panics_only_if { ⊤ }
+{
+    let v = object!{ "id": "d", "page": 2u32, "pageSize": 12u32, "hasMore": true,
+        "entries": vec![object!{ "action": "regen" }] };
+    let card = call("discord/duelCard", "buildReplayCard", &[v]).expect("replay");
+    let parts = list(get(arg(list(get(&card, "components")), 0), "components"));
+    assert_eq!(field(arg(parts, 1), "content"), "No replay entries are available.");
+    let buttons = list(get(arg(parts, 2), "components"));
+    assert_eq!(field(arg(buttons, 0), "custom_id"), "duel:replay:d:1");
+    assert_eq!(field(arg(buttons, 1), "custom_id"), "duel:replay:d:3");
+    let pinned = object!{ "action": "defend", "actionId": "counter", "forcedActionReason": "pinned" };
+    let icon = call("discord/duelCard", "actionIcon", &[pinned]).expect("icon");
+    assert!(text(&icon).starts_with("<:defend:"));
+    let bar = call("discord/duelEmoji", "renderResourceBar", &[
+        Json::Number(1.0), Json::Number(10.0), object!{ "full": "+", "empty": "." }, Json::Number(5.0),
+    ]).expect("bar");
+    assert_eq!(text(&bar), "+....");
+}

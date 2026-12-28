@@ -42,12 +42,6 @@ EDITS = {
                "seconds.exact": ("999", "998")},
     "live": {"delay.ping": ("INTERVAL", "TIMEOUT"), "delay.pong": ("TIMEOUT", "INTERVAL"),
              "fits.bounded": ("return false", "return true")},
-    "https/pure": {
-        "room.limit": ("< places", "<= places"),
-        "remaining.limit": ("65536", "65537"),
-        "remaining.room": ("65536", "65535"),
-        "visible.single": (">= 33", ">= 10"),
-    },
     "mail/pure": {
         "delay.bounded": ("{ 10 }", "{ 11 }"),
         "delay.last": ("tries == 1", "tries <= 2"),
@@ -147,6 +141,12 @@ def dictionary(file, name):
     return ast.literal_eval(value)
 
 
+def local_root(folder, source):
+    if source.startswith("//"):
+        return (ROOT / source[2:].replace(":", "/")).relative_to(folder).as_posix()
+    return source
+
+
 def packages():
     for rule in sorted(ONLINE.rglob("BUILD.bazel"), key=Path.as_posix):
         body = rule.read_text(encoding="utf8")
@@ -155,7 +155,7 @@ def packages():
         targets = {}
         for kind, name, options in re.findall(r'rattle_(library|binary)\(\s*name\s*=\s*"(\w+)"([^)]*)', body):
             root = re.search(r'\broot\s*=\s*"([^"]+)"', options)
-            source = root[1] if root else ("src/lib.rt" if kind == "library" else "src/main.rt")
+            source = local_root(rule.parent, root[1]) if root else ("src/lib.rt" if kind == "library" else "src/main.rt")
             if source in made:
                 continue
             if not (rule.parent / source).is_file() or source in targets.values():
@@ -168,7 +168,15 @@ def packages():
 
 
 def mutations():
-    pending = {(crate, key) for crate, cases in EDITS.items() for key in cases}
+    pending = {(crate, key): pair for crate, cases in EDITS.items() for key, pair in cases.items()}
+    # The bot trials already exercise all clauses of the bot and its shared HTTPS client.
+    for case in json.loads((ONLINE / "bot/trial/faults.json").read_text(encoding="utf8")):
+        if case.get("proof"):
+            crate = case["file"].split("/src/")[0]
+            key = case["name"]
+            if (crate, key) in pending:
+                raise ValueError(f"duplicate control for {crate}/{key}")
+            pending[crate, key] = case["old"], case["new"]
     for crate, _ in packages():
         for path in sorted((ONLINE / crate / "src").rglob("*.rt"), key=Path.as_posix):
             text = path.read_text(encoding="utf8")
@@ -177,10 +185,9 @@ def mutations():
                 key = function + "." + match[2]
                 if match[1] != "ensures" or (crate, key) not in pending:
                     raise ValueError(f"need a new control for {crate}/{key}")
-                pending.remove((crate, key))
+                old, new = pending.pop((crate, key))
                 start = text.index("\n{\n", match.end())
                 end = text.index("\n}", start) + 1
-                old, new = EDITS[crate][key]
                 body = text[start:end]
                 if body.count(old) != 1 or old == new:
                     raise ValueError(f"stale mutation {crate}/{key}")
@@ -291,14 +298,22 @@ def copy_crate(crate, dest):
     for folder in ("src", "proofs", "specs"):
         if (src / folder).exists():
             shutil.copytree(src / folder, dest / folder)
-    shutil.copyfile(src / "BUILD.bazel", dest / "BUILD.bazel")
+    # botstandstill has its root in the gate subpackage. Point both srcs and root
+    # at the disposable file so Bazel actually builds the harmless edit.
+    rule = (src / "BUILD.bazel").read_text(encoding="utf8")
+    for source in re.findall(r'\broot\s*=\s*"(//[^"]+)"', rule):
+        local = local_root(src, source)
+        (dest / local).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src / local, dest / local)
+        rule = rule.replace(f'"{source}"', f'"{local}"')
+    (dest / "BUILD.bazel").write_text(rule, encoding="utf8", newline="\n")
 
 
 def prove(parent):
     targets = dict(packages())
     good = []
     for crate, roots in targets.items():
-        dest = parent / "good" / crate
+        dest = parent / "good" / crate / "copy"
         copy_crate(crate, dest)
         for name, source in roots.items():
             with (dest / source).open("a", encoding="utf8") as file:

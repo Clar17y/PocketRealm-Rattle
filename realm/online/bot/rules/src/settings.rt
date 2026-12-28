@@ -1,0 +1,133 @@
+use super::*;
+use crate::url::{trimmed, is_url};
+
+#[total]
+fn width(n: usize) -> bool
+    ensures lower { result ≡ true → 17 ≤ n }
+    ensures upper { result ≡ true → n ≤ 20 }
+{
+    n >= 17 && n <= 20
+}
+
+fn id(s: &str) -> Option<&str> {
+    let s = trimmed(s);
+    if width(s.len()) && s.bytes().all(|b| b.is_ascii_digit()) { Some(s) } else { None }
+}
+
+pub(super) fn ids(s: &str) -> Option<Json> {
+    let mut out = Vec::new();
+    if !trimmed(s).is_empty() {
+        for entry in s.split(',') { out.push(Json::from(id(entry)?)); }
+    }
+    Some(Json::List(out))
+}
+
+pub(super) fn levels(s: &str) -> Option<Json> {
+    let mut entries: Vec<Json> = Vec::new();
+    if !trimmed(s).is_empty() {
+        for pair in s.split(',') {
+            let (n, role) = pair.split_once(':')?;
+            let digits = trimmed(n);
+            if !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
+            let level = digits.parse::<f64>().ok()?;
+            if !level.is_finite() || level < 1.0 { return None; }
+            let entry = Json::List(vec![Json::Number(level), Json::from(id(role)?)]);
+            if let Some(old) = entries.iter_mut().find(|item| arg(list(item), 0) == &Json::Number(level)) {
+                *old = entry;
+            } else { entries.push(entry); }
+        }
+    }
+    Some(Json::List(entries))
+}
+
+pub fn highest_role(map: &Json, level: f64) -> Option<&str> {
+    let mut best = 0.0;
+    let mut role = None;
+    for entry in list(map) {
+        if let [Json::Number(n), Json::Text(id)] = list(entry) {
+            if *n > best && *n <= level { best = *n; role = Some(id.as_str()); }
+        }
+    }
+    role
+}
+
+pub(super) fn defaults() -> Json {
+    object!{
+        "duel": "⚔️", "scout": "🔍", "boss": "🐉", "victory": "🏆", "expedition": "🧭", "turns": "⚡", "link": "🔗",
+        "notify": "🔔", "announcement": "📜", "wiki": "📖", "item": "🗡️", "mob": "👹", "resource": "⛏️",
+        "profile": "🧙", "skills": "✨", "support": "🛟", "welcome": "👋", "success": "✅",
+        "warning": "⚠️", "error": "❌", "info": "ℹ️"
+    }
+}
+
+pub(super) fn keys() -> Json {
+    let mut names = Vec::new();
+    if let Json::Object(pairs) = defaults() {
+        for (name, _) in pairs { names.push(Json::Text(name)); }
+    }
+    Json::List(names)
+}
+
+pub fn emoji(key: &str, map: &Json) -> String {
+    if let Json::Text(value) = get(map, key) { value.clone() } else { field(&defaults(), key).to_string() }
+}
+
+pub(super) fn emojis(s: &str) -> Option<Json> {
+    let mut out: Vec<(String, Json)> = Vec::new();
+    let allowed = defaults();
+    if !trimmed(s).is_empty() {
+        for entry in s.split(',') {
+            let (key, value) = entry.split_once('=')?;
+            let key = trimmed(key);
+            allowed.get(key)?;
+            let value = trimmed(value);
+            let inner = value.strip_prefix("<:").or_else(|| value.strip_prefix("<a:"))?.strip_suffix('>')?;
+            let (name, code) = inner.split_once(':')?;
+            if name.len() < 2 || name.len() > 32 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                || id(code)? != code { return None; }
+            if let Some((_, item)) = out.iter_mut().find(|(k, _)| k.as_str() == key) {
+                *item = Json::from(value);
+            } else { out.push((key.to_string(), Json::from(value))); }
+        }
+    }
+    Some(Json::Object(out))
+}
+
+fn required<'a>(env: &'a Json, key: &str) -> Option<&'a str> {
+    let value = trimmed(field(env, key));
+    if value.is_empty() { None } else { Some(value) }
+}
+
+fn url<'a>(env: &'a Json, key: &str) -> Option<&'a str> {
+    let value = required(env, key)?;
+    if is_url(value) { Some(value) } else { None }
+}
+
+pub fn config(env: &Json) -> Option<Json> {
+    let key = required(env, "DISCORD_INTERNAL_API_KEY")?;
+    if units(key) < 32 { return None; }
+    let welcome = trimmed(field(env, "DISCORD_WELCOME_CHANNEL_ID"));
+    let channel = if welcome.is_empty() { None } else { Some(id(welcome)?) };
+    Some(object!{
+        "token": required(env, "DISCORD_BOT_TOKEN")?,
+        "clientId": id(field(env, "DISCORD_CLIENT_ID"))?,
+        "guildId": id(field(env, "DISCORD_GUILD_ID"))?,
+        "apiBaseUrl": url(env, "POCKETREALM_API_BASE_URL")?,
+        "webBaseUrl": url(env, "POCKETREALM_WEB_BASE_URL")?,
+        "redisUrl": url(env, "REDIS_URL")?,
+        "internalApiKey": key,
+        "botHealthChannelId": id(field(env, "DISCORD_BOT_HEALTH_CHANNEL_ID"))?,
+        "announcementChannelId": id(field(env, "DISCORD_ANNOUNCEMENT_CHANNEL_ID"))?,
+        "welcomeChannelId": channel,
+        "supportTriageChannelId": id(field(env, "DISCORD_SUPPORT_TRIAGE_CHANNEL_ID"))?,
+        "supportCategoryId": id(field(env, "DISCORD_SUPPORT_CATEGORY_ID"))?,
+        "duelsChannelId": id(field(env, "DISCORD_DUELS_CHANNEL_ID"))?,
+        "playerRoleId": id(field(env, "DISCORD_PLAYER_ROLE_ID"))?,
+        "verifiedRoleId": id(field(env, "DISCORD_VERIFIED_ROLE_ID"))?,
+        "supportStaffRoleIds": ids(field(env, "DISCORD_SUPPORT_STAFF_ROLE_IDS"))?,
+        "xpIgnoredChannelIds": ids(field(env, "DISCORD_XP_IGNORED_CHANNEL_IDS"))?,
+        "xpEligibleChannelIds": ids(field(env, "DISCORD_XP_ELIGIBLE_CHANNEL_IDS"))?,
+        "levelRoleMap": levels(field(env, "DISCORD_LEVEL_ROLE_MAP"))?,
+        "emojiMap": emojis(field(env, "DISCORD_EMOJI_MAP"))?
+    })
+}
