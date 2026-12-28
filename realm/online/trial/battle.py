@@ -199,6 +199,22 @@ def slow_training(s):
     assert s.ask("POST", "/api/v1/training/fight", who, {"mobTemplateId": MOUSE})[0] == 429
 
 
+def training_prefix(s):
+    for i, (prefix, name, hp) in enumerate((("Fierce", "Field Mouse", 8), ("tough", "Tough Field Mouse", 12)), 552):
+        who = player(i)
+        sql(f"""UPDATE players SET current_zone_id='town',current_hp=100 WHERE id='{who}';
+            INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at) VALUES ('{who}','{MOUSE}',1,{NOW});
+            INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_seen_at)
+                VALUES ('{who}','{MOUSE}','{prefix}',1,{NOW});""")
+        path = "/api/v1/training/fight"
+        status, error, _ = s.ask("POST", path, who, {"mobTemplateId": MOUSE, "prefix": "swift"})
+        assert status == 400 and error["error"]["code"] == "PREFIX_NOT_IN_BESTIARY"
+        status, body, _ = s.ask("POST", path, who, {"mobTemplateId": MOUSE, "prefix": prefix})
+        assert status == 200 and body["combat"]["combatantBMaxHp"] == hp, status
+        enemies = [e["actorName"] for e in body["combat"]["log"] if e["actor"] == "combatantB"]
+        assert set(enemies) == {name}, (prefix, enemies)
+
+
 def wounded(s):
     """A returning mouse has regenerated two HP. Only a win against that mouse removes the wound."""
     who, _ = site(533)
@@ -518,7 +534,7 @@ def routes(names):
         s.send = lambda method, path, who=None, *more, headers=(), **options: send(method, path, who, *more, **options,
             headers={"x-forwarded-for": f"192.0.2.{int((who or '0')[-12:], 16) % 250 + 1}", **dict(headers)})
         for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, spiderling, gone, views, wounded, returning, giant,
-                     exhausted, order, ranks, expired_room, slow_training, wilds):
+                     exhausted, order, ranks, expired_room, slow_training, training_prefix, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
                 print("ok", test.__name__, flush=True)

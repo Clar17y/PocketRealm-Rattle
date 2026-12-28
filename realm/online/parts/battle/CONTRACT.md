@@ -71,6 +71,8 @@ and cannot delete their active plan. Without a plan use a light attack.
 
 Town training checks cooldown and bestiary first. At zero HP it returns 400 `NO_HP` without starting a cooldown.
 The original lets the player act at zero HP, which the combat kernel cannot do.
+If a seen prefix is unknown, practice and initial room snapshots use the base creature's name and stats.
+Site labels can still show the stored prefix.
 With positive HP training plays the current plan without carried potions or guild
 bonuses. The 60 second cooldown starts after the fight, so time spent preparing it does not shorten the wait.
 Training never pays turns, grants XP or persists wounds.

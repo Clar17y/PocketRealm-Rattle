@@ -8,6 +8,11 @@ pub(super) const PREFIXES: [&str; 11] = [
     "", "weak", "frail", "tough", "gigantic", "swift", "ferocious", "shaman", "venomous", "ancient", "spectral",
 ];
 
+// Combatants carry the name of the applied variant. Site labels can also show an unknown stored prefix.
+pub(super) fn variant(name: &str, modifier: u32) -> String {
+    display(name, PREFIXES.get(modifier as usize).copied())
+}
+
 pub(super) fn display(name: &str, prefix: Option<&str>) -> String {
     match prefix.and_then(|s| s.chars().next().map(|first| (first, s))) {
         Some((first, s)) => format!("{}{} {name}", first.to_ascii_uppercase(), s.get(1..).unwrap_or("")),
