@@ -1,0 +1,60 @@
+{
+  "checksum": "4ba704dd91624e08424df277910e21ca499f61fcb9ce02a2b8c93bc79fdbf48c",
+  "failed": [],
+  "input": "42de36f61f580e0a34eeff765d4b4485d89e65046398442d23986a27de4dd35d",
+  "log": "95bfa4d28869aea0d4457c28398047dce22e4f2fbf3b9eb765ad967b5f541e35",
+  "result": {
+    "axioms": [],
+    "bytes": {
+      "online": 10453112,
+      "standstill": 10326584
+    },
+    "earlier_results": true,
+    "programs": {
+      "online": "350a688d89b8edf3a906cc5c053a8df5cc5edc39f4dff669680f16957d67c6bf",
+      "standstill": "d1bae872cd14da6d8aa67cd3dc720d6225a8e8433efb79fac84a3b8049b0d79c"
+    },
+    "seconds": 13,
+    "tests": [
+      "//realm/online/app:onlineapp_test",
+      "//realm/online/desk:onlinedesk_test",
+      "//realm/online/door:onlinedoor_test",
+      "//realm/online/limits:onlinelimits_test",
+      "//realm/online/live/bridge:livebridge_test",
+      "//realm/online/live:onlinelive_test",
+      "//realm/online/mail/pure:mailpure_test",
+      "//realm/online/mail:onlinemail_test",
+      "//realm/online/parts/awards:onlineawards_test",
+      "//realm/online/parts/battle:onlinebattle_test",
+      "//realm/online/parts/entry:onlineentry_test",
+      "//realm/online/parts/goods:onlinegoods_test",
+      "//realm/online/parts/hall:onlinehall_test",
+      "//realm/online/parts/hero:onlinehero_test",
+      "//realm/online/parts/office:onlineoffice_test",
+      "//realm/online/parts/people:onlinepeople_test",
+      "//realm/online/parts/rounds:onlinerounds_test",
+      "//realm/online/parts/world:onlineworld_test",
+      "//realm/online/rows:rows_test",
+      "//realm/online/shared/bag:onlinebag_test",
+      "//realm/online/shared/events:onlineevents_test",
+      "//realm/online/shared/fighters:onlinefighters_test",
+      "//realm/online/shared/gear:onlinegear_test",
+      "//realm/online/shared/ground:onlineground_test",
+      "//realm/online/shared/growth:onlinegrowth_test",
+      "//realm/online/shared/hand/pvp:pvp_test",
+      "//realm/online/shared/hand/tactics:onlinetactics_test",
+      "//realm/online/shared/hand:onlinehand_test",
+      "//realm/online/shared/news/pure:newspure_test",
+      "//realm/online/shared/news:onlinenews_test",
+      "//realm/online/shared/pools:onlinepools_test",
+      "//realm/online/shared/progress:onlineprogress_test",
+      "//realm/online/shared/settle:onlinesettle_test",
+      "//realm/online/shared/tax:onlinetax_test",
+      "//realm/online/turns:onlineturns_test",
+      "//realm/online/words:onlinewords_test",
+      "//realm/online/works:onlineworks_test",
+      "//realm/storage/client:storageclient_test"
+    ]
+  },
+  "runs": 1
+}

@@ -2,7 +2,7 @@
 
 **[What the whole port has shown so far](findings/README.md).** One report across all releases: what is proved, what is only tested, what was found in the original, what it cost and what is still missing.
 
-**[The online server](online/server/REPORT.md)** (draft, the results follow with the release) replaces the game backend. See how to host it, what the proofs cover and where replies, live messages and database writes differ from [the recorded original](online/README.md). Its base libraries have [a report of their own](online/base/REPORT.md).
+**[The online server](online/server/REPORT.md)** replaces the game backend. See how to host it, what the proofs cover and where replies, live messages and database writes differ from [the recorded original](online/README.md). Its base libraries have [a report of their own](online/base/REPORT.md).
 
 **[Play the native game](realm/README.md)** · [What runs in Rattle today](realm/PROGRESS.md) · [The first playable release](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
 

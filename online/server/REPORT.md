@@ -1,6 +1,6 @@
 # PocketRealm online server
 
-**Draft. The release check has not run. Results below come from the earlier runs that the text names.**
+**The complete run matched the listed exceptions.**
 
 The original website can use one Rattle program and PostgreSQL in place of the Express API,
 its workers and Redis. [Hosting instructions](../../realm/online/HOSTING.md) cover setup and shutdown.
@@ -37,7 +37,22 @@ Replay sets `RANKING_SECONDS=0` so each request gets a fresh ranking. The defaul
 Further probes compare early refusals, routing, live messages, emails, game mail, friendships and
 player combat with the original's code.
 
-Follows with the release.
+In the replay 5637 steps match completely.
+The API probe checks 1592 early refusals, 3875 routing decisions and 1602 generated cases.
+It skips 139 requests that need state and 32 handled before field validation.
+The other probes check 1416 live cases, 1024 email bodies,
+899 game mail cases, 851 friendship cases and 20918 player combat cases.
+
+For these inputs the run counts were `sources` 1, `prove` 1, `compare` 1, `trials` 1, `replay` 1, `faults` 1.
+The build of the newest `prove` run, with all proofs and tests, took 13 seconds in a folder with results of earlier builds, so a clean build can take longer.
+Its programs `online` with 10,453,112 bytes and `standstill` with 10,326,584 bytes ran in the trials.
+Replay used `standstill`. The fault checks used `online` and a modified server.
+All three used PostgreSQL image `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d`.
+The [speed tests](../reference/measurements/README.md) used
+the same `standstill`.
+
+On the earlier commit `89128ba6` a build with all proofs and tests from an empty folder took 2,385 seconds. A build of
+that commit in another folder gave the same two programs, byte for byte. The logs of these two builds are unpublished.
 
 The inputs are our [sources, build rules, checks and recordings](steps.py). A run that failed or was stopped
 after its preparation keeps its numbered log, and the record of the step has its digest.
@@ -60,7 +75,13 @@ monster families appear in order across 9 wild zones.
 The 47 [core checks](../../realm/online/trial/check.py) race requests for the same player,
 cut connections before, during and after commit and verify receipts and balances.
 
-Follows with the release.
+While one player waited for a lock, another completed 50 actions. The slowest took about 10 ms.
+During 1,211 actions PostgreSQL, on orders of the trial, ended 22 connections in five cuts. 1,211 of the actions
+returned `200`, and the receipt count rose by the same number. 0 returned `503 BUSY`.
+Each player finished with 1,000 turns minus one per success, plus zero to 30 turns.
+When the database stayed unreachable, the server reported an unknown result after about 15 seconds.
+The mixed game runs recorded 4 receipt probes after lost replies.
+The totals include requests the clients abandoned. In those runs 40 players made 2980 requests (slowest 1.371 s), 200 players made 9848 requests (slowest 1.998 s).
 
 The logs must contain 13 specific [recovery results](steps.py) across registration,
 exploration, battle, guild settlement, mail and season transfers. The checks include a failed
@@ -75,10 +96,24 @@ Warm-up also counts against the request limit, so its timings cannot establish t
 The trial-only spend route is exempt. The trials do not establish capacity limits.
 Long lock waits, a costly character or a large ranking scan can still miss a deadline.
 
-Follows with the release.
+Of 38968 timed reads, 38968 hit the request limit.
+All 8106 writes succeeded, with a 95th percentile of 3.08 ms.
+In the [scale trial](../../realm/online/trial/awards_scale.py) the first public ranking summary took 17.1 ms at 1,000, 54.0 ms at 5,000, 237.5 ms at 20,000
+characters. With 20,000 permanent characters the slower of its two weekly jobs took 5.052 seconds. The
+[flood trial](../../realm/online/trial/awards_flood.py), with as many characters, measured 5.9 seconds for one weekly job
+alone and 7.2 seconds while one address kept asking for rankings.
+Closing a separate season of the size of the scale trial took 2 requests.
+The trial delayed ranking inserts during the first request and restarted the server between requests.
+Merging a season of 1,000 characters took 2 requests. The slowest took 6.01 seconds.
+The trial held a lock on one player during the first request.
+With 3,000 characters blocked by existing bets, the server transferred the remaining
+50 in 0.607 seconds of merge requests. With only blocked characters left, the next
+request waited for the expedition lock and ran 14 statements without transferring anyone.
+In a separate [roulette trial](../../realm/online/trial/office.py), paying 3,000 winners
+took 24 statements and 0.37 seconds. The trial checked balances, payouts and new achievements.
 
-In a separate [ranking trial](results/scale-sample.json) the public summary took
-64.8 ms at 1,000, 657.6 ms at 5,000, 2,423.5 ms at 20,000 characters. Each time covers one read after setup.
+On the earlier commit `2e673563` the public summary was slower. In an [earlier run](results/scale-sample.json) of the
+scale trial it took 64.8 ms at 1,000, 657.6 ms at 5,000, 2,423.5 ms at 20,000 characters. Each time covers one read after setup.
 
 On `eccc3c82`, [two runs](results/storm-sample.json) used 40 players and seed 51.
 The first failed with two `503 BUSY` expedition reads in 1,740 attempts. The repeat passed with
@@ -200,7 +235,12 @@ Arena was saved and answered with an error.
 The program was built on 27 December before 23:11 UTC, so it lacks the repairs `4122b713`, `a0e07c0e` and all later ones.
 Its commit was not recorded.
 
-Follows with the release.
+On 28 December the same twelve players spent 62 minutes on the program `online` of `d5ff6c61`. It has the same SHA-256 as
+the program of the trials. They sent 55,510 requests, and 5,699 of them changed something. We restarted the server twice,
+paused the database for ten seconds and broke connections. Again we found nothing lost, no request that counted twice and
+nothing that the wrong player got. During the pause two reading requests got `503 BUSY`. Another 33 requests got 500 when
+two heroes spent a point: our script had given them all 160 attribute points at once, two more came with later rewards,
+and the server does not calculate with more than 160. Nobody can earn more in normal play.
 
 The logs of these evenings are unpublished.
 
