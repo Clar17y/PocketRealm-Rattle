@@ -319,11 +319,11 @@ def refusals(s):
 
 def spawned(s):
     """The desk fills a site with the whole family, also with its members from another zone."""
-    who, _ = site(545)
+    who, _ = site(547)
     cave, vermin = ZONE[:-1] + "2", ZONE[:-1] + "3"
-    s.tokens[who] = token(who, accountId="account-545", role="admin")
+    s.tokens[who] = token(who, accountId="account-547", role="admin")
     sql(f"""
-        UPDATE accounts SET role='admin' WHERE id='account-545'; DELETE FROM encounter_sites WHERE player_id='{who}';
+        UPDATE accounts SET role='admin' WHERE id='account-547'; DELETE FROM encounter_sites WHERE player_id='{who}';
         INSERT INTO zones(id,name,travel_cost,zone_type) VALUES ('{cave}','Cave Entrance',1,'wilderness');
         INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large) VALUES ('{vermin}','Vermin','Nest','Warren','Burrow');
         INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
