@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 import gzip
-from itertools import groupby
+from itertools import groupby, pairwise
 import json
 from math import ceil, inf
 from pathlib import Path
@@ -13,8 +13,6 @@ import re
 SERVERS = ("original", "candidate")
 ROOT = Path(__file__).resolve().parent / "measurements"
 README = ROOT / "README.md"
-# All other parts of a report describe the surroundings. The storage is compared on its own, because some tables vary it.
-OWN = {"server", "storage", "people", "players", "broken", "trials", "combined", "routes"}
 WORK = ("Requests", "HTTP 200", "Other", "Requests/s", "200/s", "p50 ms", "p95 ms", "p99 ms", "Max ms")
 NEEDS = ("CPU ms/request", "PostgreSQL ms/request", "Memory MiB", "Client CPU")
 PEOPLE = ("Wanted/s", "Answered/s", "Answered", "p50 ms", "p95 ms", "p99 ms", "Late", "Dropped", "Client delay ms")
@@ -76,14 +74,13 @@ def load(place, n):
     return report, trials
 
 
-def read_level(place, n):
-    """The checked report of a benchmark without pauses."""
-    report, trials = load(place, n)
-    assert report["players"] == n and ("broken" in report or len(trials) == 3)
+def check_level(report, trials, settings):
+    """Compare a result without pauses with its samples, and add the p95 of each route."""
+    n = report["players"]
     sequence = [(actor, position, route) for actor in range(n) for position, route in enumerate(TRACE)]
     for rows, trial in zip(trials, report["trials"]):
         assert [(row["actor"], row["position"], row["route"]) for row in rows] == sequence
-        assert "sockets" not in trial or trial["sockets"]["connected"] == n
+        assert trial.get("sockets", {"connected": 0})["connected"] == (n if settings["live"] else 0)
         verify(rows, trial)
         verify_rates(trial, trial["elapsedMs"], trial["requests"], trial["successes"])
     if total := [row for rows in trials for row in rows]:
@@ -92,14 +89,11 @@ def read_level(place, n):
         assert abs(combined["elapsedMs"] - sum(trial["elapsedMs"] for trial in report["trials"])) < 0.002
         verify_rates(combined, combined["elapsedMs"], combined["requests"], combined["successes"])
         report["routes"] = {route: calculate(rows)["p95Ms"] for route, rows in by_route(total).items()}
-    return report
 
 
-def read_step(place, n):
-    """The checked report of one step with people who pause. The samples begin with the warm-up, before the time 0."""
-    report, trials = load(place, n)
-    end = report["measuredMs"]
-    assert report["people"] == n and ("broken" in report or len(trials) == 1)
+def check_step(report, trials, settings):
+    """Compare a result with pauses with its samples. These begin with the warm-up, before the time 0."""
+    n, end = report["people"], settings["measuredMs"]
     for rows, trial in zip(trials, report["trials"]):
         assert trial["sockets"]["connected"] == n and {row["actor"] for row in rows} == set(range(n))
         arrived = 0
@@ -114,70 +108,67 @@ def read_step(place, n):
         delays = sorted(row["delay"] for row in wanted if row["us"] is not None and not row["late"])
         assert trial.get("clientDelayP99Ms") == (rank(delays, 99) if delays else None)
         assert trial["late"] == sum(row["late"] for row in wanted)
-    return report
 
 
-def places(folder):
-    """The results of each server. Those of an external one lie in the folder itself."""
-    return {name: folder / name for name in SERVERS if (folder / name).is_dir()} or {"external": folder}
+CHECKS = {"people": check_step, "players": check_level}
 
 
-def steps(place):
-    return [int(path.stem) for path in place.glob("[0-9]*.json")]
+def read_plan(folder):
+    """What a run was going to do. It writes that down before its first trial."""
+    file = folder / "run.json"
+    assert file.is_file(), f"{folder} has no run.json, so nobody knows what was planned"
+    return json.loads(file.read_bytes())
 
 
-def first(place):
-    """The first result of a server. All others name the same surroundings."""
-    found = steps(place)
-    assert found, f"{place} has no results"
-    return json.loads((place / f"{min(found)}.json").read_bytes())
+def read_run(folder, kind):
+    """The plan of a run and the checked reports of each server by step. All that was planned is there, and nothing else."""
+    plan = read_plan(folder)
+    assert kind in plan, f"{folder} holds the other benchmark"
+    servers, files = {}, {folder / "run.json"}
+    for name in plan["servers"]:
+        servers[name] = {}
+        for step in plan["steps"]:
+            n, order = step["size"], step["order"]
+            pair = [folder / name / f"{n}{end}" for end in (".json", ".samples.json.gz")]
+            assert all(file.is_file() for file in pair), f"{folder} is incomplete: the {name} has no result at step {n:,}"
+            files.update(pair)
+            report, trials = load(folder / name, n)
+            origin = [report.get(key) for key in ("run", "server", kind)]
+            assert origin == [plan["run"], name, n], f"{pair[0]} comes from another run or place"
+            turns = [*range(order.index(name) + 1, len(order) * plan[kind]["trials"] + 1, len(order))]
+            ran = [trial["turn"] for trial in report["trials"]]
+            assert ran == (turns[:len(ran)] if "broken" in report else turns), f"{pair[0]}: the {name} didn't take its turns"
+            CHECKS[kind](report, trials, plan[kind])
+            servers[name][n] = report
+            if "broken" in report:
+                break  # It isn't tried with more.
+    others = [str(file) for file in folder.rglob("*") if file.is_file() and file not in files]
+    assert not others, f"{', '.join(others)} can't come from this run: not planned, or above a breakdown"
+    return plan, servers
 
 
-def same(report, source, known, varied=()):
-    """Check that a result is of the same servers in the same surroundings as those before it, which `known` describes."""
-    # The two benchmarks have times of their own.
-    times = {key: value for key, value in report.items() if key.endswith("Ms")}
-    server, storage = report.get("server", {}), report.get("storage", {})
-    parts = {"people" if "people" in report else "players": times, server.get("name", "server"): server, "storage": storage,
-             "surroundings": {key: value for key, value in report.items() if key not in OWN | times.keys()}}
+def same(plan, folder, known, varied=()):
+    """Check that a run had the same servers, surroundings and settings as the others, which `known` describes."""
+    parts = plan["servers"] | {name: part for name, part in plan.items() if name not in ("run", "steps", "servers")}
     facts = {f"{name}.{key}": value for name, part in parts.items() for key, value in part.items()}
     # Nothing may be missing in one of them either.
     facts |= {f"parts of {name}": sorted(part) for name, part in parts.items()}
+    facts |= {"servers": [*plan["servers"]], "steps": [step["size"] for step in plan["steps"]]}
     changed = [name for name, value in facts.items() if name not in varied and known.setdefault(name, value) != value]
-    assert not changed, f"{source} differs from the results before it in {', '.join(changed)}"
+    assert not changed, f"{folder} differs from the other runs in {', '.join(changed)}"
 
 
-def complete(servers, folders):
-    """Check that no run was interrupted and that the servers took turns, over two runs in the opposite order."""
-    tried = sorted({n for reports in servers.values() for n, _ in reports})
-    for name, reports in servers.items():
-        for run, folder in enumerate(folders, 1):
-            for n in tried:
-                assert (n, run) in reports, f"{folder} is incomplete: the {name} has no result at step {n:,}"
-                if "broken" in reports[n, run]:
-                    break  # It wasn't tried with more.
-    if len(servers) == 1:
-        return
-    ran = [(n, run, name, trial["turn"]) for name, reports in servers.items() for (n, run), report in reports.items()
-           for trial in report["trials"]]
-    for (n, run, _), count in Counter((n, run, turn) for n, run, _, turn in ran).items():
-        assert count == 1, f"{folders[run - 1]}: the servers didn't take turns at step {n:,}"
-    for (n, name, _), count in Counter((n, name, turn) for n, _, name, turn in ran).items():
-        assert 2 * count <= len(folders) + 1, (
-            f"{', '.join(map(str, folders))}: the servers ran in the same order at step {n:,}, so one run needs --reverse")
-
-
-def collect(folders, read):
-    """The reports of each server by step and run, and one of them for what all have in common."""
-    servers, known = {name: {} for folder in folders for name in places(folder)}, {}
-    for run, folder in enumerate(folders, 1):
-        for name, place in places(folder).items():
-            for n in steps(place):
-                servers[name][n, run] = report = read(place, n)
-                same(report, place / f"{n}.json", known)
-    assert known, "there are no results"
-    complete(servers, folders)
-    return {name: dict(sorted(reports.items())) for name, reports in servers.items()}, report
+def collect(folders, kind):
+    """The plan that some runs share apart from the order of the servers, and the reports of each server by step and run."""
+    runs = [read_run(folder, kind) for folder in folders]
+    plans, known, names = [plan for plan, _ in runs], {}, ", ".join(map(str, folders))
+    for folder, plan in zip(folders, plans):
+        same(plan, folder, known)
+    assert len({plan["run"] for plan in plans}) == len(plans), f"{names}: one run counts twice"
+    for one, other in pairwise([step["order"] for step in plan["steps"]] for plan in plans):
+        assert one == [order[::-1] for order in other], f"{names}: every second run needs --reverse"
+    return plans[0], {name: dict(sorted(((n, run), report) for run, (_, servers) in enumerate(runs, 1)
+                                        for n, report in servers[name].items())) for name in plans[0]["servers"]}
 
 
 def table(head, rows):
@@ -196,13 +187,16 @@ def size(machine):
     return " and ".join(parts) or "the whole machine"
 
 
-def describe(servers, about):
-    """The surroundings and the servers in words. The files hold the rest."""
-    lines = [f"* Machine: {about['cpu']}, {about['logicalCpus']} logical processors"]
-    if "storage" in about:
-        lines.append(f"* A server gets {size(about['machine'])}. PostgreSQL keeps its data {STORAGE[about['storage']['kind']]}.")
-    for name, reports in servers.items():
-        if server := next(iter(reports.values())).get("server"):
+def describe(plan):
+    """The surroundings and the servers in words. The plan holds the rest."""
+    lines = ["* Machine: {cpu}, {logicalCpus} logical processors".format(**plan["client"])]
+    if "storage" in plan:
+        lines.append(f"* A server gets {size(plan['lab']['machine'])}. "
+                     f"PostgreSQL keeps its data {STORAGE[plan['storage']['kind']]}.")
+    if plan.get("players", {}).get("live"):
+        lines.append("* Each player has a live connection.")
+    for name, server in plan["servers"].items():
+        if server:
             origin = [f"{key} `{server[key]}`" for key in ("commit", "program", "sha256") if key in server]
             changed = [f"{key}={value}" for key, value in server["settings"].items()] + server.get("arguments", [])
             lines.append(f"* {name.capitalize()}: " + ", ".join([*origin, *(f"image `{image}`" for image in server["image"])]) +
@@ -244,7 +238,21 @@ def needs(report):
 
 def work(folder):
     """How much each server of one run gets done when nobody pauses."""
-    servers, about = collect([folder], read_level)
+    return compare(*collect([folder], "players"))
+
+
+def history(folder):
+    """The same for a run of the original in the earlier laboratory, which wrote no plan."""
+    reports = {}
+    for n in sorted(int(path.stem) for path in (folder / "original").glob("[0-9]*.json")):
+        report, trials = load(folder / "original", n)
+        assert report["players"] == n and len(trials) == 3
+        check_level(report, trials, {"live": "sockets" in report["trials"][0]})
+        reports[n, 1] = report
+    return compare({"client": report, "servers": {}}, {"original": reports})
+
+
+def compare(plan, servers):
     reports = sorted(((n, name, report) for name, found in servers.items() for (n, _), report in found.items()),
                      key=lambda item: item[0])
     rows, notes, routes = [], [], defaultdict(dict)
@@ -260,7 +268,7 @@ def work(folder):
                      *(needs(report) if "use" in report["trials"][0] else ())])
         notes += remarks(who, total["statuses"], report["trials"])
         routes[n][name] = report["routes"]
-    parts = [describe(servers, about)]
+    parts = [describe(plan)]
     if rows:
         parts.append(table(("Players", "Server", *WORK, *NEEDS)[:len(rows[0])], rows))
     if notes:
@@ -305,14 +313,14 @@ def highest(reports, p95=500, answered=99.9):
 
 
 def bears(folders, name):
-    """The most people that a server bears in every run, its machine, the most MiB that its program needs for them, and
+    """The most people that a server bears in every run, the plan, the most MiB that its program needs for them, and
     PostgreSQL's processor time as a multiple of its own. Tests of other texts with these numbers can use it."""
-    servers, about = collect(folders, read_step)
+    plan, servers = collect(folders, "people")
     best, _ = highest(servers[name])
     assert best, f"no step of the {name} is within the limits"
     used = [report["trials"][0]["use"] for (n, _), report in servers[name].items() if n == best]
     server, postgresql = (sum(use[program]["cpuMs"] for use in used) for program in ("server", "postgresql"))
-    return best, about["machine"], max(use["server"]["memoryMiB"] for use in used), postgresql / server
+    return best, plan, max(use["server"]["memoryMiB"] for use in used), postgresql / server
 
 
 def verdict(reports, p95, answered):
@@ -331,9 +339,9 @@ def verdict(reports, p95, answered):
 
 def people(folders, p95=500, answered=99.9):
     """For how many people each server stays quick. Several runs of the same servers share a table."""
-    servers, about = collect(folders, read_step)
-    pause, warm, measured, limit = (about[key] / 1000 for key in ("pauseMs", "warmMs", "measuredMs", "timeoutMs"))
-    parts = [describe(servers, about),
+    plan, servers = collect(folders, "people")
+    pause, warm, measured, limit = (plan["people"][key] / 1000 for key in ("pauseMs", "warmMs", "measuredMs", "timeoutMs"))
+    parts = [describe(plan),
              f"Everybody clicks every {pause:g} s on average. {measured:g} s count, after {warm:g} s of warm-up. "
              f"A request without an answer fails after {limit:g} s. 100% CPU is one processor."]
     for name, reports in servers.items():
@@ -359,9 +367,10 @@ def summary(folders):
     """The most people that each server bears on each machine."""
     rows = []
     for _, runs in groupby(folders, series):
-        servers, about = collect([*runs], read_step)
+        plan, servers = collect([*runs], "people")
         found = [highest(servers[name]) for name in SERVERS]
-        rows.append([size(about["machine"]), *((f"{best:,}" if best else "no step") + " or more" * top for best, top in found)])
+        rows.append([size(plan["lab"]["machine"]),
+                     *((f"{best:,}" if best else "no step") + " or more" * top for best, top in found)])
     return table(("The server gets", *(name.capitalize() for name in SERVERS)), rows)
 
 
@@ -370,57 +379,63 @@ def images(folders, n=500):
     rows, notes = [], []
     for _, runs in groupby(folders, series):
         runs = [*runs]
-        reports = collect(runs, read_step)[0]["original"]
+        plan, servers = collect(runs, "people")
+        (image,) = plan["servers"]["original"]["image"]
         for run, folder in enumerate(runs, 1):
             # A server that broke down with fewer people wasn't tried with so many.
-            report = next((report for (step, number), report in reports.items()
+            report = next((report for (step, number), report in servers["original"].items()
                            if number == run and (step == n or step < n and "broken" in report)), None)
             assert report, f"{folder} has neither a result at step {n:,} nor a breakdown before it"
-            (image,) = report["server"]["image"]
-            broken = ["broke down", *["–"] * (len(PEOPLE) + 2 * len(PROGRAMS) - 1)] if "broken" in report else None
-            rows.append([f"`{image}`", str(run), *(broken or step_cells(report["trials"][0]))])
-            if broken:
-                notes.append(f"* `{image}` in run {run}: broke down at {report['people']:,} people, because {report['broken']}")
+            who = f"`{image}` in run {run}"
+            if "broken" in report:
+                cells = ["broke down", *["–"] * (len(PEOPLE) + 2 * len(PROGRAMS) - 1)]
+                notes.append(f"* {who}: broke down at {report['people']:,} people, because {report['broken']}")
+            else:
+                (trial,) = report["trials"]
+                cells = step_cells(trial)
+                notes += remarks(who, trial["statuses"], [trial])
+            rows.append([f"`{image}`", str(run), *cells])
     return "\n\n".join([step_table(("Image", "Run"), rows)] + ["\n".join(notes)] * bool(notes))
 
 
-def one_run(folders):
-    return work(*folders)
-
-
-PAGES = {"history": one_run, "work": one_run, "people": people, "summary": summary, "images": images}
+PAGES = {"history": lambda folders: history(*folders), "work": lambda folders: work(*folders),
+         "people": people, "summary": summary, "images": images}
 # What the runs of these tables vary on purpose. All else is the same on the whole page, apart from its history.
-VARIED = {"summary": {"surroundings.machine"}, "people": {"surroundings.machine"}, "images": {"original.image"},
-          "work": {"storage.kind", "storage.filesystem"}}
+# On Alpine only the original runs.
+VARIED = {"summary": {"lab.machine", "steps"}, "people": {"lab.machine", "steps"},
+          "images": {"original.image", "servers", "steps"}, "work": {"storage.kind", "storage.filesystem"}}
 
 
 def belong(page, folders, heading, known):
     """Check that the runs of a table were made as its heading says, and like all others on the page."""
-    # On Alpine only the original runs.
-    for place in [folder / name for folder in folders for name in (SERVERS[:1] if page == "images" else SERVERS)]:
-        report = first(place)
-        same(report, place, known, VARIED[page])
+    for folder in folders:
+        plan = read_plan(folder)
+        same(plan, folder, known, VARIED[page])
+        twin = known.setdefault(plan["run"], folder)
+        assert twin == folder, f"{folder} is a copy of {twin}"
         if page == "people":
-            proper = size(report["machine"])
+            proper = size(plan["lab"]["machine"])
         elif page == "work":
-            proper = STORAGE[report["storage"]["kind"]]
+            proper = STORAGE[plan["storage"]["kind"]]
         else:
             continue
-        assert proper.lower() == heading.lower(), f"{place} belongs below the heading {proper!r}, not below {heading!r}"
+        assert proper.lower() == heading.lower(), f"{folder} belongs below the heading {proper!r}, not below {heading!r}"
 
 
 def published():
     """The README with all tables computed again from the published files, and the runs that are still missing."""
     text = README.read_text(encoding="utf-8")
-    missing, known = {}, {}
+    missing, known = {}, {"servers": [*SERVERS]}
 
     def fill(match):
         begin, page, names = match.groups()
         folders = {name: ROOT / name for name in names.split()}
-        absent = [name for name, folder in folders.items() if not any(map(steps, places(folder).values()))]
+        absent = [name for name, folder in folders.items() if not folder.is_dir()]
         missing.update(dict.fromkeys(absent))
-        if page in VARIED and not absent:
-            belong(page, folders.values(), re.findall("^#+ (.+)$", text[:match.start()], re.M)[-1], known)
+        if page in VARIED:
+            # A run that doesn't belong here shows up before the others of its table are there.
+            belong(page, [folder for name, folder in folders.items() if name not in absent],
+                   re.findall("^#+ (.+)$", text[:match.start()], re.M)[-1], known)
         return f"{begin}\n{'**Not measured yet.**' if absent else PAGES[page]([*folders.values()])}\n<!-- end -->"
 
     return re.sub(r"(<!-- timings (\w+) (.+?) -->)\n.*?<!-- end -->", fill, text, flags=re.S), [*missing]
@@ -449,7 +464,7 @@ def main(argv=None):
         print("The tables of measurements/README.md fit the published files")
     elif not args.folders:
         parser.error("name the output of bench, or use --check or --write")
-    elif "people" in first(next(iter(places(args.folders[0]).values()))):
+    elif "people" in read_plan(args.folders[0]):
         print(people(args.folders, args.p95, args.answered))
     else:
         print("\n\n".join(map(work, args.folders)))

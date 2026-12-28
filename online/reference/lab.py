@@ -170,7 +170,8 @@ def tar(files):
 
 @dataclass(frozen=True)
 class Server:
-    """What a fresh container needs to run a server, and what a result says about it."""
+    """What a fresh container needs to run a server, and what the plan of a benchmark says about it."""
+    name: str
     image: str
     options: list[str]
     command: list[str]
@@ -208,10 +209,10 @@ def original(docker, opt):
     name = opt.original_image or HOSTED
     image = image_id(docker, name)
     commit = {"commit": schema.PINNED_COMMIT} if has_original(docker, opt.game, image) else {}
-    return Server(image, [*limits(opt), "--entrypoint", "node"],
+    return Server("original", image, [*limits(opt), "--entrypoint", "node"],
                   ["--require", "/tmp/determinism.cjs", "apps/api/dist/index.js"],
                   {"determinism.cjs": (HERE / "determinism.cjs").read_bytes()}, {**ORIGINAL_ENV, **env},
-                  "/health/ready", {"name": "original", **commit, "image": {name: image}, "settings": env})
+                  "/health/ready", {**commit, "image": {name: image}, "settings": env})
 
 
 def candidate(docker, opt):
@@ -222,9 +223,9 @@ def candidate(docker, opt):
     env = settings(opt.server_env)
     name = opt.server_image or COMPILER
     image = image_id(docker, name)
-    return Server(image, [*limits(opt), "--user", "65534:65534", "--entrypoint", "/tmp/candidate"],
+    return Server("candidate", image, [*limits(opt), "--user", "65534:65534", "--entrypoint", "/tmp/candidate"],
                   opt.server_arg, {"candidate": program}, env, "/health/live",
-                  {"name": "candidate", "program": opt.server.name, "sha256": hashlib.sha256(program).hexdigest(),
+                  {"program": opt.server.name, "sha256": hashlib.sha256(program).hexdigest(),
                    "image": {name: image}, "settings": env, "arguments": opt.server_arg})
 
 
@@ -241,7 +242,7 @@ def started(service, node, clock, server):
             yield cid
             check_running(docker, cid)
         except Exception:
-            print(f"Last lines of the {server.about['name']}:", file=sys.stderr)
+            print(f"Last lines of the {server.name}:", file=sys.stderr)
             logs(docker, cid, 40)
             # Whatever failed, a server that has gone is the reason for it.
             check_running(docker, cid)
@@ -406,10 +407,14 @@ def run_trials(service, node, clock, run, servers, surroundings, save):
             client.stdin.flush()
 
         try:
-            # A line names the server for the next trial. In a trial the client asks for the
-            # counters. Another line follows when the trial is over.
+            # The client begins with the plan of its run, and asks for what only the launcher knows. After that a
+            # line names the server for the next trial. In a trial the client asks for the counters. Another line
+            # follows when the trial is over.
             for line in client.stdout:
-                # Whatever fails from now on, the results so far are safe.
+                if line == b"plan\n":
+                    reply({"servers": {name: server.about for name, server in servers.items()}, **surroundings})
+                    continue
+                # Whatever fails from now on, the plan and the results so far are safe.
                 save()
                 server = servers.get(line.decode().strip())
                 if not server:
@@ -417,18 +422,18 @@ def run_trials(service, node, clock, run, servers, surroundings, save):
                 # Nothing that a server adds to its database, like an index, may reach the next one.
                 admin(f"DROP DATABASE {database} WITH (FORCE)",
                       f"CREATE DATABASE {database} TEMPLATE {database}_fixture", "CHECKPOINT")
-                about, end = {"server": server.about, **surroundings}, "stopped"
+                end = "stopped"
                 try:
                     with started(service, node, clock, server) as cid, counters(docker, {
                             "server": cid, "redis": service.redis, "postgresql": service.postgres, "client": node}) as use:
-                        reply(about)
+                        reply({})
                         while (line := client.stdout.readline()) == b"use\n":
                             reply(use())
                 except Breakdown as reason:
                     end = {"broken": str(reason)}
                     if line != b"stop\n":
                         # The client still waits for the server or its counters.
-                        reply(None if line == b"use\n" else about | end)
+                        reply(None if line == b"use\n" else end)
                         while (line := client.stdout.readline()) == b"use\n":
                             reply(None)
                 if line:
@@ -518,7 +523,9 @@ def launch(argv):
         parser.error("unexpected arguments")
     docker = local_docker()
     servers = {}
-    if opt.action == "bench" and not external:
+    trials = opt.action == "bench" and not external
+    if trials:
+        lab = digest()
         servers["original"] = original(docker, opt)
     if opt.server:
         servers["candidate"] = candidate(docker, opt)
@@ -548,12 +555,14 @@ def launch(argv):
     with context as active:
         node, service, clock = (active, None, None) if external else active
         copy_code(docker, node, recordings=True)
+        # From here on nothing reads the lab's files again.
+        if trials and digest() != lab:
+            raise ValueError("the lab's files changed while it started")
         env = ["env", "REFERENCE_LAUNCHER=1"]
         if not external:
             env.append("LD_PRELOAD=/tmp/time.so")
         if opt.server:
             env.append("REFERENCE_NATIVE=1")
-        trials = opt.action == "bench" and not external
         if trials:
             env.append(f"DATABASE_URL={DATABASE}_fixture")
         run = [*docker, "exec", "-i", node, *env, "node", "reference/run.mjs", opt.action, *args]
@@ -567,8 +576,8 @@ def launch(argv):
             subprocess.run([*docker, "cp", node + f":/game/reference/{folder}/{name}", dest], check=check)
 
         if trials:
-            surroundings = {"storage": storage(service, opt.storage or "memory"), "machine": machine(opt),
-                            "images": used_images(service, node), "lab": digest()}
+            surroundings = {"storage": storage(service, opt.storage or "memory"),
+                            "lab": {"sha256": lab, "machine": machine(opt), "images": used_images(service, node)}}
             code = run_trials(service, node, clock, run, servers, surroundings, save=lambda: copy(".", check=False))
         elif opt.server:
             with started(service, node, clock, servers["candidate"]) as server:

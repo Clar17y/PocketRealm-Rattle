@@ -264,11 +264,13 @@ async function threads(store, redis) {
   const folder = new URL('file:///tmp/people/')
   const stop = await serve()
   try {
-    await benchmark({ store, redis, base: original, selected: [], people: '3', pause: '0.2', seconds: '2', folder })
+    await benchmark({
+      store, redis, base: original, external: true, selected: [], people: '3', pause: '0.2', seconds: '2', folder,
+    })
   } finally {
     await stop()
   }
-  const { trials: [trial] } = JSON.parse(readFileSync(new URL('3.json', folder)))
+  const { trials: [trial] } = JSON.parse(readFileSync(new URL('external/3.json', folder)))
   assert.deepEqual([trial.threads, trial.sockets.connected, trial.sockets.disconnected], [1, 3, 0])
   // A slow answer near the end leaves clicks that nobody sends any more.
   assert.equal(trial.successes + (trial.statuses.unsent ?? 0), trial.requests)
