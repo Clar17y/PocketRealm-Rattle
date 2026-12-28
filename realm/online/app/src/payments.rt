@@ -61,7 +61,8 @@ impl Client {
                 .map_err(|error| if error.status == 500 { failed("answer") } else { error.into() })?;
             return Ok(Dispatch::Confirm(delivery, onlinechampion::Status { player, request }));
         }
-        let email = self.email(&player, end)?;
+        let email = self.email(&player, end)
+            .map_err(|error| if error.status == 500 { failed("database") } else { error.into() })?;
         let form = pure::checkout(&self.app, &player, &email);
         let path = self.base.clone();
         let value = self.call("POST", &path, &form, end)?;

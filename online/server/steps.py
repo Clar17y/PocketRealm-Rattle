@@ -214,7 +214,7 @@ def trial_cases():
     cases["hosted.py"] = ["settings", "outside_settings", "stripe_settings", "unreachable", "log_levels", "origins", "letters", "health", "tls",
                           "memory", "outage", "batches", "prebuilt", "unbuilt", "beside", "lifecycle", "preflight",
                           "notice_backlog", "triage_queue"]
-    cases["payments.py"] = ["guards", "ownership", "recovery", "concurrent", "transport"]
+    cases["payments.py"] = ["guards", "ownership", "recovery", "concurrent", "causes", "transport"]
     cases["push.py"] = ["settings", "local", "legacy_tls", "outcomes", "commits", "limits", "bound", "services", "rest",
                         "page_retry", "wins", "pages", "broadcast", "periodic", "disabled", "refresh", "explore"]
     cases["discord_links.py"] = ["links", "code_lifetime", "conflicts", "duels", "final_read", "failures", "ranking"]

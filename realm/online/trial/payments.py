@@ -136,6 +136,27 @@ def concurrent():
     print('concurrent same and different account deliveries passed', flush=True)
 
 
+def causes(path):
+    with service(path, 'break', 'break', 'break') as (box, tls), TemporaryFile() as log:
+        options = dict(SETTINGS, **tls, APP_URL='https://app.invalid')
+        options['STRIPE_URL'] = box.url
+        with server(PROGRAM, log=log, **options) as app:
+            who = player(6)
+            app.tokens[who] = token(who, accountId='account-6')
+            sql('ALTER TABLE accounts RENAME COLUMN email TO hidden_email')
+            try:
+                assert app.ask('POST', CHECKOUT, who, {})[0] == 500
+                assert not box.received
+                assert logs(log).count('500 INTERNAL_ERROR database') == 1, 'missing database cause'
+            finally:
+                sql('ALTER TABLE accounts RENAME COLUMN hidden_email TO email')
+            assert app.ask('POST', CHECKOUT, who, {})[0] == 500
+            assert len(box.received) == 3
+            assert logs(log).count('500 INTERNAL_ERROR answer') == 1, 'missing connection cause'
+            assert logs(log).count('500 INTERNAL_ERROR database') == 1
+        assert not any(word in logs(log) for word in (KEY, SECRET, 'hidden_email', '@example.invalid'))
+
+
 def transport(path):
     success = 200, dict(id='cs_fixture', url='https://fixture.invalid/private-marker')
     plan = [503, 'break', success, 'hold', success, (401, b'private-marker'), (200, b'private-marker')]
@@ -189,4 +210,4 @@ if __name__ == '__main__':
         SETTINGS['SSL_CERT_FILE'] = path / 'issuer.crt'
         run_tests({'guards': lambda _: guards(), 'ownership': lambda _: ownership(),
                    'recovery': lambda _: recovery(), 'concurrent': lambda _: concurrent(),
-                   'transport': lambda _: transport(path)})
+                   'causes': lambda _: causes(path), 'transport': lambda _: transport(path)})
