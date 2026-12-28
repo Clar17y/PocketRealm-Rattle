@@ -117,9 +117,9 @@ entire change, including rewards, and the board delivers messages after commit.
   If the definition is missing, the original displays `fire_bolt` as `fire bolt`.
 * A boss round with a number above 2,147,483,647 is missing like any other, with 404 `NOT_FOUND`. The original answers
   500, because the number doesn't fit into its column.
-* When loading a boss or expedition fighter, the server caps current HP at 1,037. The original loads the
-  stored HP directly. The pieces of the catalogue allow no more. Only a family reward with bonuses or a piece that
-  somebody added or changed does. During `auto-resolve`, healing can carry more than 1,037 HP into a later round.
+* Both combat kernels accept at most 1,037 current HP on entry, so the server caps the loaded value even
+  when gear raises maximum HP further. The original loads stored HP directly. During `auto-resolve`,
+  healing can carry more than 1,037 HP into a later round.
 * An enemy that dies from its own wound keeps the former number of rounds of that wound in the saved room. The original
   saves one round less. Nobody reads the effects of a dead enemy.
 * The combat-site interruption and abandonment cases in the mixed suites belong to battle.
