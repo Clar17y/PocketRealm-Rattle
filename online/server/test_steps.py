@@ -52,11 +52,10 @@ class Sources(unittest.TestCase):
         routes = steps.read(steps.ARCHIVES / "routes.json")
         self.assertEqual(record.route_count(routes), 278)
 
-    def test_service_trials_exclude_the_stand_in_library(self):
+    def test_service_trials_include_the_joint_delivery_check(self):
         runs = steps.trials()
-        for script in ("payments", "push", "discord_links", "discord_desk", "outside_fields"):
+        for script in ("payments", "push", "discord_links", "discord_desk", "outside_fields", "outside"):
             self.assertEqual(runs.count(f"{script}.py ./online"), 1)
-        self.assertNotIn("outside.py ./online", runs)
 
 
 class Bot(unittest.TestCase):

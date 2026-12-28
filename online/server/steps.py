@@ -208,6 +208,8 @@ LISTED = ("check.py", "people.py", "hall.py")
 def trial_cases():
     cases = {file: [test.id for test in assignment(file, "TESTS").elts] for file in LISTED}
     cases["rounds.py"] = [key.value for key in assignment("rounds.py", "TESTS").keys]
+    # The shared HTTPS fixture also runs a joint push and Discord trial when invoked directly.
+    cases["outside.py"] = ["scheduled"]
     cases["statements.py"] = [label for label, _, _ in ast.literal_eval(assignment("statements.py", "CASES"))]
     if any(not names or len(set(names)) != len(names) for names in cases.values()):
         raise ValueError("missing or repeated trial case")
@@ -226,8 +228,7 @@ def trials():
     special["awards_scale"] = ["./online 1000 pages", "./online 5000 pages", "./online 20000 pages",
                                "./online 20000 weekly", "./online 20000 end"]
     special["office"] = ["./online", "./online repairs", "./online winners", "./online integration"]
-    # outside.py supplies the local HTTPS server to trials. It has no trial of its own.
-    scripts = {path.stem for path in folder.glob("*.py")} - {"outside"}
+    scripts = {path.stem for path in folder.glob("*.py")}
     if special.keys() - scripts:
         raise ValueError("missing trial script")
     runs = [f"{name}.py {args}".strip() for name in sorted(scripts) for args in special.get(name, ["./online"])]

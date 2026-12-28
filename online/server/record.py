@@ -10,7 +10,7 @@ import re
 import sys
 
 import controls
-from steps import (ARCHIVES, COMPARE, CUTS, HERE, LISTED, PROGRAMS, REALM, RECOVERY, RESULTS, ROOT, STEPS, WITH_POSTGRES,
+from steps import (ARCHIVES, COMPARE, CUTS, HERE, PROGRAMS, REALM, RECOVERY, RESULTS, ROOT, STEPS, WITH_POSTGRES,
                    bot_catalogue, catalogue, digest, expected, inputs, named, read, sources, stated, statement_counts,
                    trial_cases, trials)
 
@@ -251,6 +251,7 @@ def trial_results(text):
     markers = list(re.finditer(r"^(BEGIN|PASS) (.*)$", text, re.M))
     if [m.groups() for m in markers] != [(kind, cmd) for cmd in runs for kind in ("BEGIN", "PASS")]:
         raise ValueError("incomplete trials")
+    required = trial_cases()
     cases = {}
     result = dict(runs=runs, cases=cases, storm=[], load=[], scale=[], merge=[], recovery={}, statements={})
     for begin, end in zip(markers[::2], markers[1::2]):
@@ -262,7 +263,7 @@ def trial_results(text):
             if observed != RECOVERY[cmd]:
                 raise ValueError(f"missing or repeated recovery result in {cmd}")
             result["recovery"][cmd] = observed
-        if script in (*LISTED, "rounds.py"):
+        if script in required and script != "statements.py":
             cases[script] = CASE_OK.findall(part)
             if script == "check.py":
                 result["core"] = core_results(part)
@@ -296,7 +297,7 @@ def trial_results(text):
             result["merge"] = portions("large portion", part)
         elif cmd == "office.py ./online repairs":
             result["backlog"] = backlog(part)
-    if cases != trial_cases() or result["recovery"] != RECOVERY:
+    if cases != required or result["recovery"] != RECOVERY:
         raise ValueError("missing or repeated trial case")
     if (counts := result["statements"]) != (known := stated()):
         changed = {label: counts.get(label) for label in counts.keys() | known.keys() if counts.get(label) != known.get(label)}

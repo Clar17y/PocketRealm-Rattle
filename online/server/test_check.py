@@ -60,7 +60,9 @@ def trial_log():
         script = cmd.split()[0]
         log.append("BEGIN " + cmd)
         log.extend(RECOVERY.get(cmd, []))
-        if script in ("check.py", "people.py", "hall.py", "rounds.py"):
+        if script == "outside.py":
+            log.append("ok scheduled (2.4 s)")
+        elif script in ("check.py", "people.py", "hall.py", "rounds.py"):
             for name in cases[script]:
                 if script == "check.py":
                     log.extend(CORE.get(name, []))
@@ -576,6 +578,17 @@ class Records(unittest.TestCase):
         for changed in (start, finish, start + "\n" + start, finish + "\n" + start, "trial bad_boss\n" + finish):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 record.trial_results(good.replace(start + "\n" + finish, changed))
+
+    def test_scheduled_delivery_must_pass_in_its_own_trial(self):
+        good = trial_log()
+        line = "ok scheduled (2.4 s)"
+        record.trial_results(good)
+        missing = good.replace(line, "")
+        duplicate = good.replace(line, line + "\n" + line)
+        moved = missing.replace("PASS push.py", line + "\nPASS push.py")
+        for reason, bad in (("missing", missing), ("duplicate", duplicate), ("moved", moved)):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "trial case"):
+                record.trial_results(bad)
 
     def test_statement_counts_are_those_of_the_documents(self):
         good = trial_log()
