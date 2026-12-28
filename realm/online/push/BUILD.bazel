@@ -2,6 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinepush",
+    const_eval = True,
     deps = [
         "//realm/foreign/openrattle/crypto",
         "//realm/online/base:onlinebase",

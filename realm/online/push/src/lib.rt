@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-//! The action only registers a callback. Both the query and delivery run on the push queue.
+//! Delivery runs on the push queue after commit. Only disappearing bot devices need an earlier read.
 mod browser;
 
 use onlinebase::{Row, Source};
