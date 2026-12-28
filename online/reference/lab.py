@@ -45,6 +45,7 @@ ORIGINAL_SETTINGS = {"NODE_ENV": "production", "LOG_LEVEL": "error"}
 # the SHA-256 of "pocketrealm reference fixture, not a secret".
 SERVICE_HOSTS = ("api.stripe.com", "push.example.invalid", "discord.example.invalid")
 SERVICE_SUITE = re.compile("(pay|push|discord)-")
+BESIDE = "127.0.0.2"  # for a second stand-in on port 443
 SERVICE_ENV = {
     "STRIPE_SECRET_KEY": "sk_test_local_fixture", "STRIPE_WEBHOOK_SECRET": "whsec_local_fixture",
     "VAPID_PUBLIC_KEY": "BJwYrYTna9FPTRDEY9mQG3Q2PhWew6WkwWuUZW1bnOVvyRbhGe9mJZahoN3Zk2ZZM7qSpl8dijtqTjAFgA_TjFc",
@@ -331,10 +332,12 @@ def environment(service, node):
 
 
 @contextmanager
-def sandbox(docker, game, opt):
+def sandbox(docker, game, opt, more=()):
+    """With --services the names of `more` lead to the stand-in at BESIDE."""
     clock = compile_clock(docker)
-    services = certificates(docker, clock) if opt.services else {}
-    hosts = [arg for host in SERVICE_HOSTS if services for arg in ("--add-host", host + ":127.0.0.1")]
+    names = {**dict.fromkeys(SERVICE_HOSTS, "127.0.0.1"), **dict.fromkeys(more, BESIDE)} if opt.services else {}
+    services = certificates(docker, clock, names) if names else {}
+    hosts = [arg for host, address in names.items() for arg in ("--add-host", f"{host}:{address}")]
     clock_env = ["-e", "REFERENCE_SECONDS=" + SECONDS, "-e", "CLOCK_BASE64=" + clock]
     unpack = 'echo "$CLOCK_BASE64" | base64 -d > /tmp/time.so; unset CLOCK_BASE64; '
     with ExitStack() as stack:
@@ -383,6 +386,12 @@ def sandbox(docker, game, opt):
                  "mkdir -p reference/recordings && cat > reference/recordings/environment.json",
                  data=info.encode())
         yield node, service, clock, services
+
+
+def with_services(server, services):
+    """The settings of the services outside for a program in the original's place."""
+    return replace(server, files={**server.files, "authority.pem": services["authority.pem"]},
+                   env={**SERVICE_ENV, "SSL_CERT_FILE": "/tmp/authority.pem", **server.env})
 
 
 def run_client(docker, run, server):
@@ -628,8 +637,7 @@ def launch(argv):
         elif opt.server:
             native = servers["candidate"]
             if services:
-                native = replace(native, files={**native.files, "authority.pem": services["authority.pem"]},
-                                 env={**SERVICE_ENV, "SSL_CERT_FILE": "/tmp/authority.pem", **native.env})
+                native = with_services(native, services)
             with started(service, node, clock, native) as server:
                 code = run_client(docker, run, server)
         else:

@@ -34,9 +34,16 @@ def own_files():
     files = {}
     for path in sorted(HERE.rglob("*")):
         name = path.relative_to(HERE)
-        if path.is_file() and not path.is_symlink() and (path.suffix in CODE or name.parts[0] == "recordings"):
+        if path.is_file() and not path.is_symlink() and (path.suffix in CODE or "recordings" in name.parts):
             files["bot/" + name.as_posix()] = path.read_bytes()
     return files
+
+
+def install(docker, node, game):
+    """The runner and the original bot, compiled as in its own build script."""
+    _run(*docker, "exec", "-i", node, "tar", "-xf", "-", "-C", "/game",
+         data=lab.tar({**original_files(game), **own_files()}), timeout=60)
+    _run(*docker, "exec", "-w", "/game/apps/discord-bot", node, "node", "../../node_modules/typescript/bin/tsc", timeout=180)
 
 
 def main(argv=None):
@@ -57,10 +64,7 @@ def main(argv=None):
     hosts = [arg for host in HOSTS for arg in ("--add-host", host + ":127.0.0.1")]
     with container(docker, lab.IMAGE, [*hosts, "-w", "/game", "-e", "REFERENCE_SECONDS=" + lab.SECONDS, "-e", "TZ=UTC",
                                        "--entrypoint", "sleep"], ["infinity"], archive=lab.tar(files)) as node:
-        _run(*docker, "exec", "-i", node, "tar", "-xf", "-", "-C", "/game",
-             data=lab.tar({**original_files(opt.game), **own_files()}), timeout=60)
-        # As in the bot's own build script.
-        _run(*docker, "exec", "-w", "/game/apps/discord-bot", node, "node", "../../node_modules/typescript/bin/tsc", timeout=180)
+        install(docker, node, opt.game)
         code = subprocess.run([*docker, "exec", "-i", node, "env", "NODE_EXTRA_CA_CERTS=/tmp/authority.pem",
                                "LD_PRELOAD=/tmp/time.so", *(["BOT_PROGRAM=/tmp/candidate"] if opt.bot else []),
                                "node", "bot/run.mjs", opt.action, *opt.suites]).returncode
