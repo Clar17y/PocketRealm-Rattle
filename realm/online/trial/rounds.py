@@ -506,6 +506,39 @@ def excess_wipes(_program):
                             ["failed", str(min(count + 1, 2**31 - 1)), "t", "t", "1", "8"]], count
 
 
+def broken_run(program):
+    path = long_room()
+    run = path.rsplit("/", 1)[1]
+    with server(program) as s:
+        who = login(s)[0]
+        for change, expected in (("theme_id=NULL", (500, "NO_THEMES")),
+                                 ("theme_id='bandit_camp',room_definitions='[]'", (400, "NO_ROOM"))):
+            sql(f"UPDATE guild_expeditions SET {change}")
+            status, body, _ = s.ask("POST", path + "/auto-resolve", who, {})
+            assert (status, body["error"]["code"]) == expected, (status, body)
+            assert sql("""SELECT status,next_round_at=TIMESTAMP '2099-01-01',round_number
+                          FROM guild_expeditions""") == [["in_progress", "t", "0"]]
+        sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01'")
+        status, body, _ = s.ask("GET", path, who)
+        assert status == 200 and body["expedition"]["status"] == "failed", (run, body)
+
+    runs = batch(False, 3)[:3]
+    sql(f"""UPDATE guild_expeditions SET theme_id='missing' WHERE id='{runs[0][0]}';
+            UPDATE guild_expeditions SET room_definitions='[]' WHERE id='{runs[1][0]}';
+            UPDATE guild_expeditions SET room_definitions='[{{}}]' WHERE id='{runs[2][0]}';
+            UPDATE players SET is_bot=true WHERE username LIKE 'Ranger%x8';
+            INSERT INTO rattle.expedition_fights SELECT expedition_id,player_id,0,4102444800000,'{{}}'
+            FROM guild_expedition_members""")
+    tick("raid")
+    tick("raid")
+    for root, _ in runs:
+        assert sql(f"""SELECT status,round_number,completed_at IS NOT NULL,next_round_at IS NULL,
+                       (SELECT count(*) FROM guild_logs WHERE guild_id=e.guild_id AND event_type='expedition_failed'),
+                       (SELECT count(*) FROM rattle.expedition_fights WHERE expedition_id=e.id),
+                       (SELECT count(*) FROM guild_expedition_members WHERE expedition_id=e.id)
+                       FROM guild_expeditions e WHERE id='{root}'""") == [["failed", "0", "t", "t", "1", "0", "7"]]
+
+
 def final_room(program):
     path = before_step("conquest", "clear-room-5")["requests"][0]["url"]
     sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2099-01-01';")
@@ -1188,7 +1221,8 @@ def broken_pair(boss):
         sql(f"""UPDATE boss_encounters SET mob_template_id=(SELECT id FROM mob_templates WHERE name NOT IN
                 ('Alpha Wolf','Ancient Spirit') LIMIT 1) WHERE id='{bad[0]}'""")
     else:
-        sql(f"UPDATE guild_expeditions SET theme_id='missing' WHERE id='{bad[0]}'")
+        # A bad round number remains a worker failure. A missing theme now ends the run.
+        sql(f"UPDATE guild_expeditions SET round_number=-1 WHERE id='{bad[0]}'")
     return bad, good
 
 
@@ -1215,7 +1249,7 @@ def isolated(program, boss):
     table = "boss_encounters" if boss else "guild_expeditions"
     with server(program) as s:
         page(s, boss, good, not boss)
-        assert sql(f"SELECT round_number FROM {table} WHERE id='{bad[0]}'") == [["0"]]
+        assert sql(f"SELECT round_number FROM {table} WHERE id='{bad[0]}'") == [["0" if boss else "-1"]]
         if boss:
             for path in ("/api/v1/events", "/api/v1/boss/active"):
                 assert s.ask("GET", path, good[1])[0] == 200
@@ -1348,6 +1382,7 @@ TESTS = {
     "refused_renewal": refused_renewal,
     "boss_columns": boss_columns, "boss_carry": boss_carry,
     "excess_wipes": excess_wipes,
+    "broken_run": broken_run,
     "roster": roster,
     "takeover": takeover,
     "reset_locks": reset_locks,

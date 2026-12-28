@@ -64,6 +64,9 @@ entire change, including rewards, and the board delivers messages after commit.
   abandonment, bot fill, cooldown reset, shop purchases and gear grants are atomic. Active and detail
   reads can close recruitment or play due rounds.
 * `force-round` plays at most one round. `auto-resolve` clears at most one room.
+  A refused order keeps the deadline. If the current room, its list of enemies or the theme is
+  missing or unrecognized, the clock or a page closes the run as failed when it is due. This clears
+  the fight cache and bots without charging players a weekly cooldown.
   After the guards pass, `orders.rt` records the local step count for the run. A round, a start, failed
   recruitment or abandonment counts as a step, including work by the clock. If a commit is still pending
   when the order holds the run and its members, the order waits up to a second for the result.
@@ -98,7 +101,7 @@ entire change, including rewards, and the board delivers messages after commit.
   `INVALID_BOSS` instead of creating an encounter that cannot be resolved.
 * Before taking over an existing database, run `./online check`. It reports unsupported bosses by encounter ID
   and boss rounds with over 64 signups by encounter ID and round number. It lists expeditions by ID if they
-  have over 64 members or a missing or unknown theme. These rows can stall the affected fight.
+  have over 64 members or a missing or unknown theme. Oversized rosters can stall the affected fight.
   An open boss can also prevent the next scheduled boss from spawning. Have an administrator cancel the
   boss event or a guild officer abandon the expedition. Cancellation frees the slot but the check also examines history,
   so correct the reported rows on a copy and repeat the check before switching servers.

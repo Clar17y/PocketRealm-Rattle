@@ -62,8 +62,7 @@ def weekly(program):
 
 
 def failed_round(program):
-    (bad, _), (good, _) = rounds.batch(False, 2)[:2]
-    sql(f"UPDATE guild_expeditions SET theme_id='unrecognized' WHERE id='{bad}'")
+    (bad, _), (good, _) = rounds.broken_pair(False)
     with tempfile.TemporaryFile("w+") as log:
         with server(program, log=log, ONLINE_TRIAL=0):
             # At least one more scan, and both within the five seconds before the next try.
@@ -72,7 +71,7 @@ def failed_round(program):
         log.seek(0)
         lines = [line.strip() for line in log if line.startswith("background run/")]
     assert lines == [f"background run/{bad} 500 retry=5s"], lines
-    assert sql(f"SELECT round_number FROM guild_expeditions WHERE id='{bad}'") == [["0"]]
+    assert sql(f"SELECT round_number FROM guild_expeditions WHERE id='{bad}'") == [["-1"]]
     print("ok one logged expedition failure, healthy peer advanced independently", flush=True)
 
 
