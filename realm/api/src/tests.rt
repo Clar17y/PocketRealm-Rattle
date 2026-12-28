@@ -4,7 +4,7 @@ use super::*;
 use crate::routes::{Method, ROUTES, check, find};
 
 fn refused(method: Method, path: &str, sender: Sender, body: &str) -> Option<String>
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     let (route, address) = find(method, path).unwrap();
     let call = Call { sender, address, query: Json::Object(vec![]), body: json::read(body.as_bytes()).unwrap() };
@@ -21,9 +21,9 @@ fn error(checked: Result<Input, Refusal>) -> Option<Refusal> {
 
 #[test]
 fn no_route_hides_another()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
-    assert_eq!(ROUTES.len(), 246);
+    assert_eq!(ROUTES.len(), 278);
     for route in ROUTES {
         let path = route.path.replace(':', "");
         let (found, _) = find(route.method, &path).unwrap();
@@ -40,7 +40,7 @@ fn no_route_hides_another()
 
 #[test]
 fn common_passwords_agree_with_accounts()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     for word in &crate::common::WORDS {
         assert!(accounts::password(word) == accounts::COMMON);
@@ -49,7 +49,7 @@ fn common_passwords_agree_with_accounts()
 
 #[test]
 fn guards_come_before_fields()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     let travel = "/api/v1/zones/travel";
     let refusal = refused(Method::Post, travel, Sender::Nobody, "{}").unwrap();
@@ -62,7 +62,7 @@ fn guards_come_before_fields()
 
 #[test]
 fn all_wrong_fields_are_named_in_order()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     let refusal = refused(Method::Post, "/api/v1/auth/register", Sender::Nobody, r#"{"username":"a!","password":7}"#);
     assert_eq!(
@@ -76,7 +76,7 @@ fn all_wrong_fields_are_named_in_order()
 
 #[test]
 fn nine_routes_look_at_the_state_before_they_refuse_the_fields()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     let marked: Vec<&str> = ROUTES.iter().filter(|route| route.state_first).map(|route| route.path).collect();
     assert_eq!(marked, [
@@ -95,9 +95,9 @@ fn nine_routes_look_at_the_state_before_they_refuse_the_fields()
 // zod asks a rule about several fields only if each of them has the right type.
 #[test]
 fn a_wrong_type_silences_the_rules_about_several_fields()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
-    let explore = |body: &str| panics_only_if { ⊤ } { refused(Method::Post, "/api/v1/exploration/start", Sender::Player, body).unwrap() };
+    let explore = |body: &str| panics_only_if { âŠ¤ } { refused(Method::Post, "/api/v1/exploration/start", Sender::Player, body).unwrap() };
     let id = "49b2bb4e-0000-4000-8000-000000000002";
     let both = format!(r#""trackingFamilyId":"{id}","prospectingResourceNodeId":"{id}""#);
     assert_eq!(
@@ -113,14 +113,14 @@ fn a_wrong_type_silences_the_rules_about_several_fields()
 
 #[test]
 fn addresses_of_mail()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     for text in ["a@b.cd", "A.b+c'd-e_f@x-y.example.com", "+@a.bc", "a-@0.zz"] {
         assert!(text::is_email(text), "{text}");
     }
     for text in [
         "", "a", "a@b", "@b.cd", "a@b.c", ".a@b.cd", "a.@b.cd", "a..b@c.de", "a@.cd", "a@-b.cd", "a@b..cd", "a b@c.de",
-        "a@b.c1", "a@b@c.de", "é@b.cd",
+        "a@b.c1", "a@b@c.de", "Ã©@b.cd",
     ] {
         assert!(!text::is_email(text), "{text}");
     }
@@ -128,7 +128,7 @@ fn addresses_of_mail()
 
 #[test]
 fn moments()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     for text in ["2026-06-17T12:00:00.000Z", "2024-02-29T23:59Z", "2000-02-29T00:00:00Z"] {
         assert!(text::is_date_time(text), "{text}");
@@ -142,7 +142,7 @@ fn moments()
 }
 
 fn request(method: Method, suffix: &str, query: &str, body: &str) -> Result<Input, Refusal>
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     let path = format!("/api/v1/{suffix}");
     let (route, address) = find(method, &path).unwrap();
@@ -152,7 +152,7 @@ fn request(method: Method, suffix: &str, query: &str, body: &str) -> Result<Inpu
 }
 
 fn invalid(method: Method, path: &str, query: &str, body: &str, message: &str)
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     let error = error(request(method, path, query, body)).unwrap();
     assert_eq!(error.status, 400, "{path}");
@@ -162,7 +162,7 @@ fn invalid(method: Method, path: &str, query: &str, body: &str, message: &str)
 
 #[test]
 fn optional_bodies_still_check_the_supplied_fields()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     use Method::*;
     invalid(Put, "achievements/title", "{}", r#"{"achievementId":1}"#, "achievementId: Expected string, received number");
@@ -180,7 +180,7 @@ fn optional_bodies_still_check_the_supplied_fields()
 
 #[test]
 fn pagination_and_filter_order()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     for path in ["boss/history", "expedition/history", "pvp/history"] {
         invalid(Method::Get, path, r#"{"page":" ","pageSize":"51"}"#, "{}",
@@ -201,7 +201,7 @@ fn pagination_and_filter_order()
 
 #[test]
 fn analytics_periods_and_nested_records()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     use Method::*;
     invalid(Get, "admin/analytics/balance", r#"{"period":"6h"}"#, "{}",
@@ -221,7 +221,7 @@ fn analytics_periods_and_nested_records()
 
 #[test]
 fn permissive_filters_and_unconstrained_addresses()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     use Method::*;
     for path in ["admin/mob-families", "admin/resource-nodes"] {
@@ -254,7 +254,7 @@ fn permissive_filters_and_unconstrained_addresses()
 
 #[test]
 fn conversions_keep_the_values_the_rules_use()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     let id = "00000000-0000-0000-0000-000000000000";
     for quantity in ["true", r#""0b1""#, r#"[" 1 "]"#, "1e0"] {
@@ -273,7 +273,7 @@ fn conversions_keep_the_values_the_rules_use()
 
 #[test]
 fn mixed_source_errors_keep_the_first_parse_and_the_route_envelope()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     let signup = error(request(Method::Post, "boss/bad/signup", "{}", "[]")).unwrap();
     assert_eq!(signup.status, 500);
@@ -290,7 +290,7 @@ fn mixed_source_errors_keep_the_first_parse_and_the_route_envelope()
 
 #[test]
 fn multiples_require_a_zero_remainder()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     for (value, step, expected) in [(100.0, 25, true), (-0.0, 25, true), (101.0, 25, false),
         (f64::INFINITY, 25, false), (100.0, 0, false)] {
@@ -303,9 +303,9 @@ fn multiples_require_a_zero_remainder()
 
 #[test]
 fn optional_object_lists_preserve_order_and_report_each_bad_item()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
-    let edit = |body: &str| panics_only_if { ⊤ } { request(Method::Patch, "templates/example", "{}", body) };
+    let edit = |body: &str| panics_only_if { âŠ¤ } { request(Method::Patch, "templates/example", "{}", body) };
     assert!(matches!(edit("{}"), Ok(Input::EditTemplate { slots: None, .. })));
     let body = r#"{"slots":[{"actionId":"b","sortOrder":2},{"actionId":"a","sortOrder":1}]}"#;
     assert!(matches!(edit(body), Ok(Input::EditTemplate { slots: Some(slots), .. })
@@ -318,7 +318,7 @@ fn optional_object_lists_preserve_order_and_report_each_bad_item()
 
 #[test]
 fn support_urls_and_strict_attachments()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     for url in ["mailto:a", "data:,x", "ftp://a", "HTTPS://a:443/a b", "http://[::1]", "https://u:p@x/?k=1"] {
         assert!(text::is_url(url), "{url}");
@@ -334,7 +334,7 @@ fn support_urls_and_strict_attachments()
 
 #[test]
 fn object_order_and_repeated_keys()
-    panics_only_if { ⊤ }
+    panics_only_if { âŠ¤ }
 {
     let valid = request(Method::Patch, "support/tickets/SUP-X", "{}", r#"{"note":false,"note":"ok"}"#);
     assert!(matches!(valid, Ok(Input::UpdateTicket { note: Some(note), .. }) if note == "ok"));
@@ -344,4 +344,21 @@ fn object_order_and_repeated_keys()
     let result = request(Method::Post, "admin/player/attributes", "{}", body);
     assert!(matches!(result, Ok(Input::Attributes { attributes: Some(entries), .. })
         if entries == vec![(String::from("luck"), 2.0), (String::from("strength"), 1.0)]));
+}
+
+#[test]
+fn bot_fields_and_guards()
+    panics_only_if { ⊤ }
+{
+    let path = "/api/v1/discord/link-codes";
+    assert_eq!(refused(Method::Post, path, Sender::Player, "{}").unwrap(), "401 BOT_UNAUTHORIZED Bot API key missing or invalid");
+    let valid = r#"{"discordUserId":"12345678901234567","discordGuildId":"12345678901234567890"}"#;
+    assert!(refused(Method::Post, path, Sender::Bot, valid).is_none());
+    assert!(refused(Method::Post, path, Sender::Bot, &valid.replace("1234", "123")).is_some());
+    assert!(refused(Method::Post, path, Sender::Bot, &valid.replace("1234", "12345")).is_some());
+    assert!(refused(Method::Post, path, Sender::Bot, &valid.replace("{", r#"{"extra":1,"#)).is_some());
+    let ack = "/api/v1/discord/notifications/ack";
+    let both = r#"{"deliveredIds":["49b2bb4e-0000-4000-8000-000000000002"],"failedIds":["49b2bb4e-0000-4000-8000-000000000002"]}"#;
+    assert!(refused(Method::Post, ack, Sender::Bot, both).unwrap().contains("must not overlap"));
+    assert!(refused(Method::Post, ack, Sender::Bot, r#"{"deliveredIds":[],"failedIds":[]}"#).is_none());
 }

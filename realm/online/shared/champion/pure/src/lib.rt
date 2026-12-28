@@ -1,0 +1,117 @@
+#![never_panics]
+
+//! The one-time Support purchase and the signed delivery envelope.
+use json::Json;
+
+#[total]
+pub fn days_ms(days: u32) -> u64
+    ensures exact { result ≡ days * specs.day }
+{
+    u64::from(days) * 86_400_000
+}
+
+#[total]
+pub fn start(now: u64, expiry: u64) -> u64
+    ensures current { now ≤ result }
+    ensures retained { expiry ≤ result }
+    ensures choice { (result ≡ now) ⊎ (result ≡ expiry) }
+{
+    if expiry > now { expiry } else { now }
+}
+
+pub fn window(now: u64, expiry: Option<i64>, days: i32) -> Option<(i64, i64)> {
+    if days <= 0 { return None; }
+    let expiry = expiry.and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+    let from = start(now, expiry);
+    let until = from.checked_add(days_ms(u32::try_from(days).ok()?))?;
+    Some((i64::try_from(from).ok()?, i64::try_from(until).ok()?))
+}
+
+#[total]
+pub fn fresh(now: u64, stamp: u64) -> bool
+    ensures age { result ≡ true → now ≤ stamp + 300 }
+{
+    now.saturating_sub(stamp) <= 300
+}
+
+pub fn signature(secret: &[u8], raw: &[u8], header: &str, now: u64) -> Option<String> {
+    let mut stamp = None;
+    for part in header.split(',') {
+        if let Some(value) = part.strip_prefix("t=") { stamp = value.parse::<u64>().ok(); }
+    }
+    let stamp = stamp?;
+    if !fresh(now, stamp) || raw.is_empty() || secret.is_empty() { return None; }
+    let mut message = format!("{stamp}.").into_bytes();
+    message.extend_from_slice(raw);
+    if secret.len() >= 1_048_576 || message.len() >= 1_048_576 { return None; }
+    Some(jwt::hex(&digest::hmac(secret, &message)))
+}
+
+pub fn text<'a>(value: &'a Json, name: &str) -> Option<&'a str> {
+    match value.get(name) { Some(Json::Text(s)) => Some(s.as_str()), _ => None }
+}
+
+pub fn owner(session: &Json) -> Option<&str> {
+    text(session.get("metadata")?, "playerId").filter(|s| !s.is_empty())
+}
+
+pub fn intent(session: &Json) -> Option<&str> {
+    match session.get("payment_intent")? {
+        Json::Text(s) => Some(s.as_str()),
+        value => text(value, "id"),
+    }
+}
+
+pub fn eligible(kind: Option<&str>) -> bool {
+    matches!(kind, Some("checkout.session.completed" | "checkout.session.async_payment_succeeded"))
+}
+
+/// None denotes a provider value on which lowercasing would fail.
+pub fn paid(session: &Json) -> Option<bool> {
+    if text(session, "payment_status") != Some("paid") ||
+        session.get("metadata").and_then(|m| text(m, "productType")) != Some("support_pocketrealm") ||
+        !matches!(session.get("amount_total"), Some(Json::Number(n)) if *n == 499.0) { return Some(false); }
+    match session.get("currency") {
+        None | Some(Json::Null) => Some(false),
+        Some(Json::Text(currency)) => Some(currency.eq_ignore_ascii_case("gbp")),
+        _ => None,
+    }
+}
+
+#[total]
+pub fn retry(status: u16, tries: u8) -> bool
+    ensures last { 2 ≤ tries → result ≡ false }
+{
+    tries < 2 && (status == 0 || status == 409 || (status >= 500 && status < 600))
+}
+
+pub fn component(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push('%');
+            for n in [byte / 16, byte % 16] {
+                let digit = if n < 10 { b'0'.saturating_add(n) } else { b'A'.saturating_add(n.saturating_sub(10)) };
+                out.push(digit as char);
+            }
+        }
+    }
+    out
+}
+
+pub fn checkout(app: &str, player: &str, email: &str) -> Vec<u8> {
+    let success = component(&format!("{app}/game?screen=settings&support=success&session_id={{CHECKOUT_SESSION_ID}}"));
+    let cancel = component(&format!("{app}/game?screen=settings&support=cancelled"));
+    let customer = if email.is_empty() { String::new() } else { format!("&customer_email={}", component(email)) };
+    let who = component(player);
+    format!("mode=payment&success_url={success}&cancel_url={cancel}{customer}&submit_type=donate\
+        &metadata[playerId]={who}&metadata[source]=support_pocketrealm_api&metadata[productType]=support_pocketrealm\
+        &line_items[0][quantity]=1&line_items[0][price_data][currency]=gbp&line_items[0][price_data][unit_amount]=499\
+        &line_items[0][price_data][product_data][name]=Support%20Pocketrealm\
+        &line_items[0][price_data][product_data][description]=30%20Champion%20days").into_bytes()
+}
+
+#[cfg(test)]
+mod tests;

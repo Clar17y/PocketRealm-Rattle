@@ -16,7 +16,8 @@ Ordinary actions handle missing rows themselves.
 
 Each attempt starts its draw stream at the admission seed. The reducer gets its time after all locks.
 Only a successful write or an explicitly saved refusal commits. All other results discard live events.
-`Tx::after_commit` is called when a success is saved, also if only the receipt shows it. `Tx::if_undone` is called
+Every callback registered through `Tx::after_commit` runs once in registration order when a success is saved,
+also if only the receipt shows it. A refused optional step discards just its own callbacks. `Tx::if_undone` is called
 when nothing of the transaction can have been saved, and always before the next try. Without that call its changes
 are saved or could be. In `One` the action manages any transactions itself and cannot register `Tx::if_undone`.
 The unique receipt insert resolves an uncertain commit even if the roster is empty. A probe always rolls back.

@@ -1,0 +1,127 @@
+use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+struct State<T> {
+    pending: VecDeque<T>,
+    stopping: bool,
+    running: usize,
+    full: usize,
+    discarded: usize,
+}
+
+struct Shared<T> {
+    places: usize,
+    state: Mutex<State<T>>,
+    changed: Condvar,
+    stopped: Condvar,
+}
+
+pub struct Queue<T> {
+    shared: Arc<Shared<T>>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl<T> Shared<T> {
+    fn lock(&self) -> MutexGuard<'_, State<T>> { self.state.lock().unwrap_or_else(|e| e.into_inner()) }
+
+    fn next(&self) -> Option<T> {
+        let mut state = self.lock();
+        while !state.stopping {
+            if let Some(item) = state.pending.pop_front() {
+                state.running = state.running.saturating_add(1);
+                return Some(item);
+            }
+            state = self.changed.wait(state).unwrap_or_else(|e| e.into_inner());
+        }
+        None
+    }
+
+    fn wait(&self, duration: Duration) -> bool {
+        let start = Instant::now();
+        let mut state = self.lock();
+        while !state.stopping {
+            let left = duration.saturating_sub(start.elapsed());
+            if left.is_zero() { return true; }
+            state = self.stopped.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        false
+    }
+}
+
+impl<T: Send + 'static> Queue<T> {
+    pub fn start(threads: usize, places: usize, work: impl Fn(T) + Send + Sync + 'static) -> Option<Self> {
+        Self::with_wait(threads, places, move |item, _| work(item))
+    }
+
+    /// The wait function returns false when shutdown interrupts a retry delay.
+    pub fn with_wait(threads: usize, places: usize, work: impl Fn(T, &dyn Fn(Duration) -> bool) + Send + Sync + 'static)
+        -> Option<Self>
+    {
+        if threads == 0 || places == 0 { return None; }
+        let state = State { pending: VecDeque::new(), stopping: false, running: 0, full: 0, discarded: 0 };
+        let shared = Arc::new(Shared { places, state: Mutex::new(state), changed: Condvar::new(), stopped: Condvar::new() });
+        let mut queue = Self { shared, workers: Vec::new() };
+        let work = Arc::new(work);
+        for _ in 0..threads {
+            let (shared, work) = (queue.shared.clone(), work.clone());
+            let worker = thread::Builder::new().spawn(move || {
+                while let Some(item) = shared.next() {
+                    work(item, &|duration| shared.wait(duration));
+                    let mut state = shared.lock();
+                    state.running = state.running.saturating_sub(1);
+                }
+            }).ok()?;
+            queue.workers.push(worker);
+        }
+        Some(queue)
+    }
+}
+
+impl<T> Queue<T> {
+    pub fn put(&self, item: T) -> bool {
+        let mut state = self.shared.lock();
+        if state.stopping {
+            state.discarded = state.discarded.saturating_add(1);
+            return false;
+        }
+        if !httpspure::room(state.pending.len(), self.shared.places) {
+            state.full = state.full.saturating_add(1);
+            return false;
+        }
+        state.pending.push_back(item);
+        drop(state);
+        self.shared.changed.notify_one();
+        true
+    }
+
+    pub fn stop(&self) {
+        let mut state = self.shared.lock();
+        state.stopping = true;
+        state.discarded = state.discarded.saturating_add(state.pending.len());
+        let pending = std::mem::take(&mut state.pending);
+        drop(state);
+        self.shared.changed.notify_all();
+        self.shared.stopped.notify_all();
+        drop(pending);
+    }
+
+    pub fn finished(&self) -> bool { self.workers.iter().all(JoinHandle::is_finished) }
+    pub fn stopping(&self) -> bool { self.shared.lock().stopping }
+
+    pub fn dropped(&self) -> usize {
+        let state = self.shared.lock();
+        state.discarded.saturating_add(state.full)
+    }
+
+    /// The mail sender counts full refusals separately.
+    pub fn unfinished(&self) -> usize {
+        let state = self.shared.lock();
+        state.discarded.saturating_add(state.running)
+    }
+}
+
+impl<T> Drop for Queue<T> {
+    fn drop(&mut self) { self.stop(); }
+}

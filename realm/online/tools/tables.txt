@@ -756,6 +756,126 @@ SupportTicketEvent support_ticket_events id
   metadata Json?
   created_at DateTime now()
 
+DiscordAccountLink discord_account_links id
+  id String uuid()
+  discord_user_id varchar(32)
+  discord_guild_id varchar(32)
+  account_id String
+  linked_at DateTime now()
+  unlinked_at DateTime?
+  role_synced_at DateTime?
+  created_at DateTime now()
+  updated_at DateTime updatedAt
+
+DiscordLinkCode discord_link_codes id code_hash
+  id String uuid()
+  discord_user_id varchar(32)
+  discord_guild_id varchar(32)
+  code_hash varchar(64)
+  expires_at DateTime
+  used_at DateTime?
+  created_at DateTime now()
+
+DiscordCommunityProfile discord_community_profiles id discord_guild_id+discord_user_id
+  id String uuid()
+  discord_user_id varchar(32)
+  discord_guild_id varchar(32)
+  xp Int 0
+  level Int 1
+  daily_xp Int 0
+  daily_xp_date Date?
+  last_xp_granted_at DateTime?
+  last_role_sync_at DateTime?
+  excluded_from_xp Boolean false
+  created_at DateTime now()
+  updated_at DateTime updatedAt
+
+DiscordXpEvent discord_xp_events id discord_guild_id+message_id
+  id String uuid()
+  discord_user_id varchar(32)
+  discord_guild_id varchar(32)
+  channel_id varchar(32)
+  message_id varchar(32)
+  message_fingerprint varchar(64)
+  xp Int
+  reason varchar(32)
+  created_at DateTime now()
+
+DiscordDuel discord_duels id
+  id String uuid()
+  guild_id varchar(32)
+  channel_id varchar(32)
+  message_id varchar(32)?
+  thread_id varchar(32)?
+  challenger_discord_user_id varchar(32)
+  target_discord_user_id varchar(32)
+  challenger_player_id String
+  target_player_id String
+  status varchar(24) "pending"
+  winner_player_id String?
+  is_draw Boolean false
+  combat_log Json?
+  summary Json?
+  created_at DateTime now()
+  accepted_at DateTime?
+  completed_at DateTime?
+  expires_at DateTime
+
+SupportTicketDiscordThread support_ticket_discord_threads id ticket_id
+  id String uuid()
+  ticket_id String
+  guild_id varchar(32)
+  triage_channel_id varchar(32)
+  triage_message_id varchar(32)
+  thread_id varchar(32)?
+  reporter_discord_user_id varchar(32)?
+  created_by_discord_user_id varchar(32)?
+  status varchar(24) "triage_posted"
+  created_at DateTime now()
+  archived_at DateTime?
+
+DiscordBotAuditEvent discord_bot_audit_events id
+  id String uuid()
+  guild_id varchar(32)
+  actor_discord_user_id varchar(32)?
+  target_discord_user_id varchar(32)?
+  command varchar(80)
+  status varchar(24)
+  error_code varchar(64)?
+  metadata Json?
+  created_at DateTime now()
+
+DiscordNotificationPreference discord_notification_preferences id discord_guild_id+discord_user_id+type
+  id String uuid()
+  discord_user_id varchar(32)
+  discord_guild_id varchar(32)
+  type varchar(32)
+  enabled Boolean false
+  armed Boolean true
+  last_fired_at DateTime?
+  created_at DateTime now()
+  updated_at DateTime updatedAt
+
+DiscordNotificationEvent discord_notification_events id dedup_key
+  id String uuid()
+  discord_guild_id varchar(32)
+  discord_user_id varchar(32)?
+  type varchar(32)
+  payload Json
+  dedup_key varchar(128)?
+  attempts Int 0
+  created_at DateTime now()
+  delivered_at DateTime?
+  failed_at DateTime?
+
+PushSubscription push_subscriptions id player_id+endpoint
+  id String uuid()
+  player_id String
+  endpoint String
+  p256dh varchar(255)
+  auth varchar(255)
+  created_at DateTime now()
+
 ApiLatencySnapshot api_latency_snapshots id bucket_start+bucket_size_seconds+action+method+route
   id String uuid()
   bucket_start DateTime
