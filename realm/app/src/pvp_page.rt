@@ -399,6 +399,7 @@ pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, all: &[Summar
     let route = route(path)?;
     let v = View { group, state, actor, g, all, now };
     let mut out = page::start("Arena", "/arena");
+    crate::raid_page::banner(&mut out, g, now);
     out.push_str(r#"<div class="boss-page arena-page"><div class="row tools">"#);
     v.tabs(&mut out, route);
     out.push_str(r#"<a href="/">Back to game</a></div>"#);

@@ -455,6 +455,7 @@ pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, path: &str, n
         Route::History(_) => ("/bosses/history", "Boss History"),
     };
     let mut out = page::start(title, "/bosses");
+    crate::raid_page::banner(&mut out, g, now);
     out.push_str(r#"<div class="boss-page"><div class="row tools"><nav aria-label="World bosses">"#);
     for (path, label) in [("/bosses", "Latest boss"), ("/bosses/history", "Boss History")] {
         let here = if path == tab { r#" aria-current="page""# } else { "" };

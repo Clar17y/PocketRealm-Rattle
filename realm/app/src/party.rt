@@ -469,6 +469,8 @@ impl Party {
         let (mut g, raw) = self.character(save, actor, time)?;
         if fields.is_some() { guide_page::begin(&g, hints); }
         g.raids.away = self.raids.engaged(&self.guilds.present.hall, actor);
+        g.raids.boss_signup = g.raids.away && g.version < u32::MAX && self.bosses.state.open()
+            .is_some_and(|f| f.waiting() && bosses::registration(f, actor, &g, time) == Ok(0));
         if path == "/events" {
             self.shared.intact(save, Shared::Events)?;
             self.shared.intact(save, Shared::Encounters)?;
@@ -1205,6 +1207,24 @@ mod tests {
         // A file that something else has replaced is not shown.
         assert_eq!(camp.store.commit_character(&member_key(2), Some(&r.home.admitted[1]), &members[1]), Ok(true));
         assert!(matches!(open(&mut r, 1, "/friends/2"), Err("SAVE_CONFLICT")));
+        camp.close();
+    }
+
+    #[test]
+    fn expedition_banners_only_offer_a_waiting_local_boss() {
+        let (camp, at) = expeditions::tests::departed("banner", |g, _| g.clone());
+        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let hint = "You can still sign up for a world boss";
+        for path in ["/", "/arena", "/bosses", "/casino"] {
+            let html = p.member(&camp.store, 3, path, None, at, &mut 0).unwrap();
+            assert_eq!(html.matches("You are on an expedition").count(), 1, "{path}");
+            assert!(!html.contains(hint));
+        }
+        let zone = world::zone(&camp.game(3, at));
+        p.bosses.state.begin(bossfight::ALPHA_WOLF, zone, 0, at);
+        assert!(p.member(&camp.store, 3, "/", None, at, &mut 0).unwrap().contains(hint));
+        p.bosses.state.fights.last_mut().unwrap().zone = zone + 1;
+        assert!(!p.member(&camp.store, 3, "/", None, at, &mut 0).unwrap().contains(hint));
         camp.close();
     }
 

@@ -233,6 +233,7 @@ pub fn render(g: &Game, hall: &Hall, now: u64, view: View) -> Outcome<String> {
     let idle = phase == 0 && matches!(view, View::Wait);
     let turns = g.view(now)?.turns;
     let mut out = page::start("Casino", "/casino");
+    crate::raid_page::banner(&mut out, g, now);
     page::player_bar(&mut out, g, "/casino");
     let _ = write!(out, r#"<div class="casino-page"><div class="scene casino"><h1>Casino</h1><strong>{} gold</strong></div>"#, amount(g.field.gold as u64));
     if !cargo::in_town(g) {

@@ -568,7 +568,9 @@ impl Scene<'_> {
 /// comes first.
 pub fn banner(out: &mut String, g: &Game, now: u64) {
     if g.raids.away && !site_fight::locked(g, now) {
-        out.push_str(r#"<div class="notice"><a href="/expeditions">You are on an expedition</a> · Travel, fights, journeys, gathering, crafting and training have to wait until it ends. You can still sign up for a world boss.</div>"#);
+        out.push_str(r#"<div class="notice"><a href="/expeditions">You are on an expedition</a> · Travel, fights, journeys, gathering, crafting and training have to wait until the attempt ends."#);
+        if g.raids.boss_signup { out.push_str(" You can still sign up for a world boss."); }
+        out.push_str("</div>");
     }
 }
 
