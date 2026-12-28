@@ -28,12 +28,12 @@ A **clause** is a named statement after a function, such as "a refused spend lea
 | Rule packages of the game (`realm/`) | 75<!--=game_crates--> | 2,417<!--=game_clauses--> | 35,182<!--=game_code_lines--> | 3,944<!--=game_spec_lines--> | 1,110<!--=game_proof_lines--> | 18,262<!--=game_test_lines--> |
 | The application (`realm/app`) | 1<!--=app_crates--> | 0<!--=app_clauses--> | 40,350<!--=app_code_lines--> | 0<!--=app_spec_lines--> | 12<!--=app_proof_lines--> | 26,500<!--=app_test_lines--> |
 | Libraries of the online server, not used by the local game | 9<!--=online_crates--> | 95<!--=online_clauses--> | 3,787<!--=online_code_lines--> | 902<!--=online_spec_lines--> | 1,749<!--=online_proof_lines--> | 903<!--=online_test_lines--> |
-| [The online server](SERVER.md) (`realm/online`) | 45<!--=server_crates--> | 75<!--=server_clauses--> | 37,139<!--=server_code_lines--> | 153<!--=server_spec_lines--> | 181<!--=server_proof_lines--> | 3,771<!--=server_test_lines--> |
+| [The online server](SERVER.md) (`realm/online`) | 46<!--=server_crates--> | 75<!--=server_clauses--> | 37,237<!--=server_code_lines--> | 153<!--=server_spec_lines--> | 182<!--=server_proof_lines--> | 3,857<!--=server_test_lines--> |
 | Earlier studies of single engine rules | 48<!--=engine_crates--> | 1,893<!--=engine_clauses--> | 13,916<!--=engine_code_lines--> | 4,254<!--=engine_spec_lines--> | 915<!--=engine_proof_lines--> | 18,796<!--=engine_test_lines--> |
 
 Rule lines define what a clause refers to. Proof lines are steps that the compiler did not find by itself. [Appendix A](AREAS.md#game-packages-under-realm) gives the count for each package. Five of the game packages have no clause at all: the [HTTP reader](../realm/http/src/lib.rt), the [file storage](../realm/save/src/lib.rt), the [wiki](../realm/wiki/src/lib.rt), the [sentences of the chat](../realm/chat/words/src/lib.rt) and those about [spare gear](../realm/salvage/text/src/lib.rt).
 
-The application, those five packages and one file each in three others are written in the easier dialect. One of these files [puts a week's winners in order](../realm/seasons/src/table.rt). The [first release report](../realm/results/REPORT.md#what-is-proved) describes the application as safety-checked only: no proof of correct results or of termination. An overflow or a wrong index stops the program there. The compiler still demands that the stated conditions of every called rule are proved. The application states no clause of its own.
+The application, those five packages and one file each in three others are written in the easier dialect. One of these files [puts a week's winners in order](../realm/seasons/src/table.rt). The [first release report](../realm/results/REPORT.md#what-is-proved) describes the application as safety-checked only: no proof of correct results or of termination. An overflow or a wrong index stops the program there, but the compiler still demands that the stated conditions of every called rule are proved. The application states no clause of its own.
 
 A clause says that a function matches a rule that the authors wrote down. It does not say that this rule is the original game's rule. That link comes only from comparisons. One early study proved [a potion rule](../boss/results/REPORT.md) and then failed 183<!--=potion_rounds--> rounds against the game. Another proved [a power calculation](../accuracy/results/REPORT.md) that changed 24<!--=hit_chances--> hit chances.
 
@@ -53,7 +53,7 @@ Some packages state their own gaps. In Rankings the score, the order of two play
 
 ## 2. Which method found which mistakes
 
-Seven methods were used for the local game. [Appendix C](METHODS.md) lists the cases with links. The online server also went through [storms of many players](SERVER.md#what-did-each-check-find), two evenings in real browsers and random players. The last two found faults that [proofs and recordings had missed](SERVER.md#what-the-proofs-and-the-recordings-missed).
+Seven methods were used for the local game. [Appendix C](METHODS.md) lists the cases with links. The online server also went through [storms of many players](SERVER.md#what-did-each-check-find), three long sessions in real browsers and random players. The last two found faults that [proofs and recordings had missed](SERVER.md#what-the-proofs-and-the-recordings-missed).
 
 | Method | What it is | Typical catch that the others missed |
 |---|---|---|
