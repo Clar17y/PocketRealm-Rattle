@@ -29,8 +29,29 @@ pub struct Activity {
 
 /// Two-number advisory locks of this class belong to rows of rattle.cooldowns.
 const SILENCE: i32 = 71_002;
+
+// Keep the line private until its message, optional activity and cooldown all survive.
+fn announce(tx: &mut Tx<'_>, live: &mut Vec<Live>,
+    save: impl FnOnce(&mut Tx<'_>, &mut Vec<Live>) -> Work<()>) -> Work<()> {
+    let saved = tx.aside(|tx| {
+        let mut pending = Vec::new();
+        save(tx, &mut pending)?;
+        Ok(pending)
+    })?;
+    if let Some(lines) = saved { live.extend(lines); }
+    Ok(())
+}
+
+pub fn system(tx: &mut Tx<'_>, channel_type: &str, channel_id: &str, message: &str, activity: bool,
+    live: &mut Vec<Live>) -> Work<()> {
+    announce(tx, live, |tx, pending| {
+        save_system(tx, channel_type, channel_id, message, activity, pending)?;
+        Ok(())
+    })
+}
+
 /// systemMessageService.ts:9. A longer text is cut for the table and the room alike.
-pub fn system(
+fn save_system(
     tx: &mut Tx<'_>,
     channel_type: &str,
     channel_id: &str,
@@ -108,11 +129,15 @@ fn sentence(item: &Activity) -> String {
 pub fn activity(tx: &mut Tx<'_>, item: &Activity, live: &mut Vec<Live>) -> Work<()> {
     if !is_activity_event_type(&item.event_type) { return Err(Fault::BadRow); }
     let place = place(item)?;
+    announce(tx, live, |tx, pending| save_activity(tx, item, place, pending))
+}
+
+fn save_activity(tx: &mut Tx<'_>, item: &Activity, place: Place, live: &mut Vec<Live>) -> Work<()> {
     if let Some(actor) = item.actor_player_id.as_deref().filter(|id| !id.is_empty()) {
         if !allowed(tx, actor, &item.event_type)? { return Ok(()); }
     }
     let message = sentence(item);
-    let saved = system(tx, place.kind, &place.channel, &message, true, live)?;
+    let saved = save_system(tx, place.kind, &place.channel, &message, true, live)?;
     let expires = i64::try_from(tx.now.saturating_add(NPC_REACTION_LOOKBACK_MS)).map_err(|_| Fault::BadRow)?;
     chat_activities::ChatActivity {
         chat_message_id: Some(saved.id),

@@ -53,6 +53,8 @@ entire change, including rewards, and the board delivers messages after commit.
   A wipe retains the weakened boss and applies defeat without moving players home. A kill closes the event.
   Contributors receive skill XP and any available trophies. The server rolls for drops and, if the boss
   has a family, a new recipe. It checks for achievements.
+  A permanent database refusal of a chat announcement leaves the round and its rewards intact.
+  World and zone lines can succeed independently.
 * Expedition launch checks treasury under the guild lock. Admission, targets, recovery, early start,
   abandonment, bot fill, cooldown reset, shop purchases and gear grants are atomic. Active and detail
   reads can close recruitment or play due rounds.

@@ -179,18 +179,7 @@ pub fn spawn(tx: &mut Tx<'_>, params: &SpawnParams) -> Work<Option<Event>> {
     Ok(Some(Event { row: created, zone_name }))
 }
 
-/// systemMessageService.ts:9 and chatService.ts:19.
-pub fn system_message(
-    tx: &mut Tx<'_>,
-    channel_type: &str,
-    channel_id: &str,
-    message: &str,
-    activity: bool,
-    live: &mut Vec<Live>,
-) -> Work<(String, i64)> {
-    let row = onlinenews::system(tx, channel_type, channel_id, message, activity, live)?;
-    Ok((row.id, row.created_at))
-}
+pub use onlinenews::system as system_message;
 
 /// worldEventService.ts:297 and eventSchedulerService.ts:363.
 pub fn expire_stale(tx: &mut Tx<'_>, live: &mut Vec<Live>) -> Work<Vec<Event>> {

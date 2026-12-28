@@ -352,12 +352,39 @@ def recover(program):
     print("  recovery survived a dropped COMMIT and two duplicate requests with one debit")
 
 
-def boss_fall(program):
+@contextmanager
+def refuse_insert(table, condition="true"):
+    """Only fixed trial table names and conditions belong here."""
+    sql(f"""CREATE FUNCTION rattle.refuse_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'trial refusal'; END $$;
+            CREATE TRIGGER refuse_insert BEFORE INSERT ON {table} FOR EACH ROW
+            WHEN ({condition}) EXECUTE FUNCTION rattle.refuse_insert()""")
+    try:
+        yield
+    finally:
+        sql(f"DROP TRIGGER refuse_insert ON {table}; DROP FUNCTION rattle.refuse_insert()")
+
+
+def refused_event(program):
+    rows.load(rows.tables())
+    sql("""INSERT INTO world_events(id,type,title,description,effect_type,effect_value,started_at,expires_at)
+           VALUES ('ended','mob','Ended','Trial','damage_up',0.1,now()-interval '2 minutes',now()-interval '1 minute')""")
+    with refuse_insert("chat_messages", "NEW.message LIKE 'Event ended: %'"), server(program) as s:
+        assert s.ask("GET", "/api/v1/events", login(s)[0])[0] == 200
+        assert sql("SELECT status FROM world_events WHERE id='ended'") == [["expired"]]
+        assert sql("SELECT count(*) FROM chat_messages WHERE message LIKE 'Event ended: %'") == [["0"]]
+
+
+def boss_fall(program, refuse=False):
     path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
     # Force a lethal rescale even when both attacks miss. Leave nothing due during warmup.
     sql("UPDATE boss_encounters SET current_hp=1,max_hp=1000000,next_round_at=TIMESTAMP '2099-01-01';")
     proxy = Proxy()
-    with server(program, proxy.url, WORKERS=4) as s:
+    with ExitStack() as stack:
+        if refuse:
+            stack.enter_context(refuse_insert("chat_activities", "NEW.event_type='boss_defeat' AND NEW.scope='global'"))
+        log = stack.enter_context(tempfile.TemporaryFile("w+"))
+        s = stack.enter_context(server(program, proxy.url, WORKERS=4, log=log))
         a, b, visitor, _ = login(s)
         for who in (a, b, visitor):
             assert s.ask("GET", path, who)[0] == 200
@@ -384,7 +411,13 @@ def boss_fall(program):
         status, result, _ = s.ask("GET", path, visitor)
         assert status == 200 and result["myRewards"] is None and result["encounter"]["killedBy"] is None
         assert sql(totals) == paid
-        assert sql("SELECT count(*) FROM chat_activities WHERE event_type='boss_defeat'") == [["2"]]
+        assert sql("SELECT scope FROM chat_activities WHERE event_type='boss_defeat' ORDER BY scope") == (
+            [["zone"]] if refuse else [["global"], ["zone"]])
+        if refuse:
+            assert sql("""SELECT count(*) FROM chat_messages WHERE channel_id='world'
+                          AND message LIKE '%has been defeated%'""") == [["0"]]
+            log.seek(0)
+            assert sum("optional step refused P0001" in line and "chat_activities" in line for line in log) == 1
     print("  lost lethal COMMIT, both owners paid once and bystander rewards hidden")
 
 
@@ -1208,6 +1241,7 @@ def event_failure(program):
 
 TESTS = {
     "aside": aside,
+    "refused_fall": lambda p: boss_fall(p, True), "refused_event": refused_event,
     "roster": roster,
     "takeover": takeover,
     "reset_locks": reset_locks,

@@ -128,6 +128,22 @@ def finish():
     print("ok finish-gathering: one reward, both members unlock it, one stays silent within the minute")
 
 
+def refused_news():
+    """A failed chat activity cannot unsend the private unlock or cancel the guild settlement."""
+    from rounds import refuse_insert
+
+    who = player(663)
+    zone(who)
+    key = guild("mute", who, contracts=[("pvp_wins", 0, 1)])
+    before = sql("SELECT count(*) FROM chat_messages")
+    with refuse_insert("chat_activities"):
+        answer, = trial(act(owes(who, contracts=[["pvp_wins", 1]])))
+    assert events(answer) == [(who, "guild_contracts_1")], answer
+    assert unlocked(who) == [[who, "guild_contracts_1"]] and numbers(key) == [1, 50, 125, 7]
+    assert sql("SELECT count(*) FROM chat_messages") == before
+    assert sql(f"SELECT count(*) FROM rattle.cooldowns WHERE subject='chat_activity:{who}:achievement'") == [["0"]]
+
+
 def rise():
     """The second of three kills finishes a contract, and its reward raises the guild."""
     a, b, c = player(633), player(632), player(631)
@@ -374,6 +390,6 @@ def site():
 
 if __name__ == "__main__":
     cases = {case.__name__: case for case in (finish, rise, vault, alone, fifth, same, crowd, cross, lost, left, removed, party,
-                                              expeditions, mine, site)}
+                                              expeditions, refused_news, mine, site)}
     for name in sys.argv[1:] or cases:
         cases[name]()
