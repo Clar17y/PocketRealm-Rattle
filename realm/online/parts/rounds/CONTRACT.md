@@ -87,6 +87,12 @@ entire change, including rewards, and the board delivers messages after commit.
   world chat can reach the client before earlier zone messages. This changes delivery order and the
   comparison's mapping of chat IDs in messages and activity rows. The part queues each achievement and
   its zone message before the world and zone defeat announcements.
+* The log of an expedition writes the name of every action, such as Fire Bolt. The original takes all names from the actions
+  of the first fighter. One that he has not learned appears there as its key, `fire bolt`.
+* A boss round with a number above 2,147,483,647 is missing like any other, with 404 `NOT_FOUND`. The original answers 500,
+  because the number doesn't fit into its column.
+* An enemy that dies from its own wound keeps the former number of rounds of that wound in the saved room. The original
+  saves one round less. Nobody reads the effects of a dead enemy.
 * The combat-site interruption and abandonment cases in the mixed suites belong to battle.
 
 ## Evidence

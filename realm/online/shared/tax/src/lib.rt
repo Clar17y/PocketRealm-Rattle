@@ -211,15 +211,24 @@ pub fn spend(tx: &mut Tx<'_>, player: &str, base: u32) -> Work<Result<Spend, api
 }
 
 /// guildUpgradeService.ts:228
-pub fn modifiers(tx: &mut Tx<'_>, player: &str) -> Work<Modifiers> {
-    let rows = tx.ask("SELECT m.guild_id,(extract(epoch FROM m.last_active_at)*1000)::bigint,g.specialization,g.level
+pub fn modifiers(tx: &mut Tx<'_>, player: &str) -> Work<Modifiers> { bonuses(tx, player, 0) }
+
+/// The same after a tax of this action. If the treasury takes a part of it, the member is active again. The original
+/// writes that at once, `onlinesettle` only at the end.
+pub fn modifiers_after(tx: &mut Tx<'_>, player: &str, tax: &Tax) -> Work<Modifiers> { bonuses(tx, player, tax.tax_amount) }
+
+fn bonuses(tx: &mut Tx<'_>, player: &str, paid: u32) -> Work<Modifiers> {
+    let rows = tx.ask("SELECT m.guild_id,(extract(epoch FROM m.last_active_at)*1000)::bigint,g.specialization,g.level,g.treasury_turns
         FROM guild_members m JOIN guilds g ON g.id=m.guild_id WHERE m.player_id=$1::text", &[&player])?;
     let Some(row) = rows.get(0) else { return Ok(Modifiers::default()) };
-    if !is_active(rowbase::ms(row, 1)?.ok_or(Fault::BadRow)?, tx.now) { return Ok(Modifiers::default()); }
+    let level = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?.max(0) as u32;
+    let treasury = rowbase::int(row, 4)?.ok_or(Fault::BadRow)?.max(0) as u64;
+    let active = is_active(rowbase::ms(row, 1)?.ok_or(Fault::BadRow)?, tx.now);
+    let returned = !active && guildworks::received(paid, level, treasury) > 0;
+    if !active && !returned { return Ok(Modifiers::default()); }
     let guild = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
     let path = path_index(rowbase::text(row, 2)?.as_deref());
-    let level = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
-    let rung = guildworks::rung(level.max(0) as u32);
+    let rung = guildworks::rung(level);
     let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
 
     // Keep the member count an uncorrelated subquery, evaluated once and only for live upgrades.
@@ -238,6 +247,7 @@ pub fn modifiers(tx: &mut Tx<'_>, player: &str) -> Work<Modifiers> {
             let Some(kind) = upgrade_index(&key) else { continue };
             let tier = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
             let pct = guildworks::strength(kind, tier.max(0) as u32);
+            let count = count.saturating_add(i64::from(returned));
             let scaled = guildworks::bonus(pct, count.clamp(0, 10) as u32, 0, 0);
             add_effect(&mut mods, kind, f64::from_bits(scaled.to_bits()));
         } else if let Some(index) = project_index(&key) {

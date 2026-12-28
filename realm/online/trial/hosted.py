@@ -179,6 +179,18 @@ def preflight():
             print(f"checked {count} original records, {len(expected)} expected issues, unchanged")
 
         check([])
+        # A reward for 5,000 kills can have any bonus of the forge. A bonus that is no number, or too large, is strange.
+        reward = """INSERT INTO item_templates(id,name,item_type,slot,required_level,max_durability,base_stats)
+            VALUES ('gloves','Ratcatcher''s Gloves','armor','gloves',1,200,'{"attack":5,"dodge":3}') ON CONFLICT DO NOTHING;
+            DELETE FROM items WHERE id='gloves';
+            INSERT INTO items(id,template_id,owner_id,rarity,quantity,bonus_stats)
+                SELECT 'gloves','gloves',id,'epic',1,'%s' FROM players LIMIT 1;"""
+        sql(reward % '{"attack":5,"critChance":0.05}')
+        check([])
+        for strange in ('{"health":0.5}', '{"attack":65536}', '{"attack":-1}', '{"attack":"5"}'):
+            sql(reward % strange)
+            check(["items.bonus_stats"])
+        sql("DELETE FROM items WHERE id='gloves'; DELETE FROM item_templates WHERE id='gloves';")
         # The operator command must never inherit the disposable server's transport exception.
         unsafe = command("check", DATABASE_URL=PLAIN, PORT="0")
         sql("""UPDATE players SET attributes='{"vitality":160}',attribute_points=0;

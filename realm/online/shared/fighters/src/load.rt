@@ -2,6 +2,7 @@
 
 //! One catalogue and rotation adapter for battles, exploration and the Arena.
 use super::*;
+use core::num::MaybeNan;
 use rows::{ConditionType as C, ResourceType as R};
 
 fn positive(value: i32) -> Work<u32> {
@@ -36,53 +37,11 @@ pub fn book(unlocked: &[String]) -> Work<talents::Book> {
     Ok(result)
 }
 
-pub fn gear(tx: &mut Tx<'_>, player: &str, form: &mut styles::Form) -> Work<(u32, [u32; 12])> {
-    let mut worn = [0u32; 12];
-    let mut mask = 0u32;
-    for row in &tx.ask("SELECT e.slot,t.name,t.required_level,COALESCE(i.current_durability,t.max_durability,1)>0,
-        i.rarity,i.bonus_stats::text FROM player_equipment e JOIN items i ON i.id=e.item_id
-        JOIN item_templates t ON i.template_id=t.id WHERE e.player_id=$1::text", &[&player])? {
-        let position = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
-        let working = rowbase::flag(row, 3)?.ok_or(Fault::BadRow)?;
-        if !working && position != "main_hand" { continue; }
-        let name = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
-        let level = positive(rowbase::int(row, 2)?.ok_or(Fault::BadRow)?)?;
-        let piece = (1..=wardrobe::COUNT).filter_map(wardrobe::piece)
-            .find(|p| p.name == name && p.slot == position && p.required == level).ok_or(Fault::BadRow)?;
-        if !working { form.broken = piece.id; continue; }
-        let rarity = rowbase::text(row, 4)?.ok_or(Fault::BadRow)?;
-        wear(&mut mask, &mut worn, piece.id, &rarity, rowbase::text(row, 5)?.as_deref())?;
-    }
-    Ok((mask, worn))
-}
-
-fn wear(mask: &mut u32, worn: &mut [u32; 12], kind: u32, rarity: &str, bonus: Option<&str>) -> Work<()> {
-    let code = onlinegear::combat_code(kind, rarity, bonus)?;
-    if (1..=4).contains(&code) {
-        *mask |= 1u32 << code.saturating_sub(1);
-    } else {
-        let index = wardrobe::slot(kind).checked_sub(1).ok_or(Fault::BadRow)?;
-        *worn.get_mut(index as usize).ok_or(Fault::BadRow)? = code;
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_piece_in_battle_arena_and_exploration() {
-        let form = styles::Form { ranged: 1, magic: 1, broken: 0 };
-        let physical = r#"{"attack":2,"accuracy":2,"armor":1,"health":3}"#;
-        let magic = r#"{"magicPower":3,"accuracy":2,"magicDefence":2,"health":4}"#;
-        for kind in 1..=wardrobe::COUNT {
-            let stone = match kind { 33 | 34 => Some(physical), 35 | 36 => Some(magic), _ => None };
-            for bonus in [None, Some("{}")].into_iter().chain(stone.map(Some)) {
-                let (mut mask, mut worn) = (0, [0; 12]);
-                wear(&mut mask, &mut worn, kind, "common", bonus).unwrap();
-                assert!(styles::award_hand(mask, &worn, form).is_ok(), "{kind} {bonus:?}");
-            }
-        }
-    }
+/// The sums of the start, in the form that the fights take (`../hand`). The original keeps them for a whole trip, so a piece
+/// that breaks on the way still counts until its end.
+pub fn gear(p: &Prepared) -> (u32, [u32; 12]) {
+    let weapon = match p.scaling.required_skill.as_deref() { Some("melee") => 0, Some("ranged") => 1, Some("magic") => 2, _ => 3 };
+    let e = &p.equipment;
+    let sums = [e.attack, e.ranged_power, e.magic_power, e.accuracy, e.armor, e.magic_defence, e.health, e.dodge];
+    onlinehand::packed(weapon, sums.map(|n| n as u32), [MaybeNan::new(e.crit_chance), MaybeNan::new(e.crit_damage)])
 }

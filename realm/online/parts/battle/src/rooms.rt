@@ -151,8 +151,7 @@ impl Battle {
         let events = marks(&local, &site, group);
         let prep = fighters::prepare(tx, player, None, hp.max)?;
         let levels = prep.scaling.levels;
-        let mut form = styles::Form { ranged: levels.ranged as u32, magic: levels.magic as u32, broken: 0 };
-        let (mask, worn) = fighters::gear(tx, player, &mut form)?;
+        let (mask, worn) = fighters::gear(&prep);
         let (stock, bottles) = load::stock(&prep.potions)?;
         let s = prep.progression.attributes;
         let base = object! {
@@ -160,7 +159,7 @@ impl Battle {
             "mobFamilyId": site.mob_family_id, "mobFamilyName": family, "zoneId": site.zone_id, "zoneName": zone,
             "room": f64::from(current), "totalRooms": f64::from(site.total_rooms), "marks": events, "party": members,
             "attributes": vec![s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion],
-            "skills": vec![levels.melee as u32, form.ranged, form.magic, form.broken], "mask": mask, "worn": worn.to_vec(),
+            "skills": vec![levels.melee as u32, levels.ranged as u32, levels.magic as u32, 0], "mask": mask, "worn": worn.to_vec(),
             "attackSkill": prep.attack_skill, "boost": prep.guild.xp_boost, "stock": stock.to_vec(),
             "guildDamage": prep.guild.combat_damage, "guildDefence": prep.guild.defense_boost,
             "bottles": bottles.into_iter().map(|b| object! { "index": b.index, "id": b.id, "name": b.name }).collect::<Vec<_>>(),

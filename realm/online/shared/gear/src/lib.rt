@@ -4,8 +4,6 @@
 //! Source locations below are relative to apps/api/src/services.
 
 mod rules;
-mod combat;
-pub use combat::combat_code;
 
 use json::Json;
 use onlineworks::{Fault, Tx, Work};

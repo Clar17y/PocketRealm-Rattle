@@ -163,6 +163,11 @@ GET /admin/premium/purchases/:playerId is outside the server with payments. No w
 - The public live ranking of an ended season reflects remaining characters as portions commit.
   Archives and rewards retain end-time ranks. One very expensive transfer or a long lock wait
   can still exceed the deadline. Evaluation still grants all eligible prizes in one request.
+- A character whose gold doesn't fit into the bank of the permanent one stays in the season on both servers. The entry in
+  `errors` says `numeric value out of range` here. The original shows the text of its database driver.
+- A new season shows its zones, recipes and bosses at once. The original keeps these lists for 24 hours, and preparing a
+  season doesn't empty them. If somebody has opened such a page before, the characters of the new season miss them there
+  until the next day.
 - Fractional season overrides are stored with 16 significant digits. Season dates before 1970
   cannot be formatted by this server and creation returns 500 where the original accepts them.
 - A failed flush or restart can lose pending latency samples.

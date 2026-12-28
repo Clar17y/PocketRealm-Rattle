@@ -109,8 +109,8 @@ The Rattle server takes 4,096 connections at a time, those of the requests inclu
 them can be live. For thousands of people give it more, such as `--server-env CONNECTIONS=16384`. The original
 has no such limit.
 
-If you change a setting with `--server-env` or `--original-env`, the result names it, and the text
-above the table lists all settings that differ from the defaults.
+If you change a setting with `--server-env` or `--original-env`, the text above the table names it, like all
+settings that differ from the defaults.
 
 The client sends with one thread for each 500 people. It is the limit itself if its delay comes
 near the answer times or if one of its threads has hardly any time left. A line below the table names each step in
@@ -141,7 +141,7 @@ python -B -m online.reference.lab --game /path/to/PocketRealm --server ./server 
 python -B -m online.reference.timings compare-disk
 ```
 
-Numbers at the end select the player counts, for instance `bench 1 10`. Add `--live` for a live
+Rising numbers at the end select the player counts, for instance `bench 1 10`. Add `--live` for a live
 connection per player, opened before the warm-up. Without `--server` the lab measures the original alone.
 
 Each player count has three trials of each server. The servers take turns, and in the second and fourth
@@ -186,7 +186,7 @@ That is a result too. Its file then says why in `broken` and holds what is known
 
 It isn't tried with more people, while the other server goes on. The command still exits with 0. Any other failure
 is one of the lab. Then the command exits with 2, and all results that were finished are in the output directory. The
-[checker](#files) refuses such a directory.
+[checker](#files) refuses it, because it knows from the plan what is missing.
 
 ## What makes the comparison fair
 
@@ -202,8 +202,8 @@ The recordings of the original come from another image, Alpine with the C librar
 [replay of all recordings](../verification/README.md#in-the-image-for-speed-tests) on Ubuntu the original answered the
 same, except where requests compete at the same moment and right after that. Those answers vary on Alpine too.
 
-This table shows how quick it is in both with 500 people, while everything else is the same.
-`pocketrealm-reference` is the image on Alpine:
+This table shows how quick it is in both with 500 people. On Alpine (`pocketrealm-reference`) it ran alone and only with
+so many. Everything else was the same:
 
 <!-- timings images people/whole-1 people/whole-2 people/alpine-1 people/alpine-2 -->
 **Not measured yet.**
@@ -216,9 +216,9 @@ that aren't published here, the threads of Prisma's query engine waited at it.
 `--cpus N` and `--memory MIB` give both servers as little as a small hosted machine has.
 PostgreSQL, Redis and the client keep the whole machine, because a hosted database runs on
 another one. The two smallest paid plans of Render have
-[0.5 CPU with 512 MB and 1 CPU with 2 GB](https://render.com/pricing). These limits stand as
-`machine` in the results. A processor of this machine is not a processor of theirs. The requests never leave the
-machine and no connection is encrypted, so all times are without the way through the internet and without TLS.
+[0.5 CPU with 512 MB and 1 CPU with 2 GB](https://render.com/pricing). A processor of this machine is not a
+processor of theirs. The requests never leave the machine and no connection is encrypted, so all times are without
+the way through the internet and without TLS.
 
 ### Redis, CPU time and memory
 
@@ -419,18 +419,23 @@ python -B -m online.reference.timings external
 
 ## Files
 
-Every benchmark needs `--output` with a new or empty directory. `original` and `candidate` in it hold the results of
-the two servers. Those of an external server lie in the directory itself. The published ones are in
-[people](people), [compare](compare) and [earlier](earlier).
+Every benchmark needs `--output` with a new or empty directory. The published ones are in [people](people),
+[compare](compare) and [earlier](earlier). Before the first trial the client writes down in `run.json` what it is going
+to do:
 
-`N.json` is the result with N players. It names
+| Part | Content |
+| --- | --- |
+| `run` | A random number. Every result of the run carries it. |
+| `steps` | The numbers of players, and for each the order in which the servers take turns |
+| `people` or `players` | The settings of the traffic: pause, times, live connections, trials and warm-up |
+| `servers` | The program's SHA-256 or commit, the image and the settings of each server. The commit stands there only if the image holds the files of that commit. |
+| `storage` | The file system and PostgreSQL's settings |
+| `lab` | One SHA-256 over all files of the lab that a benchmark uses, the limits of the servers' machine, and the IDs of the other images |
+| `client` | The processors, the memory, the kernel and Node |
 
-* the server with its program's SHA-256 or commit, its image and its settings. The commit stands there only if
-  the image holds the files of that commit.
-* the IDs of all other images, the storage with PostgreSQL's settings, the limits of the machine and its processor
-* in `lab` one SHA-256 over all files of the lab that a benchmark uses
-* for each trial its turn, status counts, times for all requests and for each route, and the
-  [CPU time and memory](#redis-cpu-time-and-memory)
+The results lie in `original` and `candidate`, and those of an external server in `external`. `N.json` holds for each
+trial with N players its turn, status counts, times for all requests and for each route, and the
+[CPU time and memory](#redis-cpu-time-and-memory).
 
 `N.samples.json.gz` holds every single request of each trial, as columns of equal length: the zero-based actor,
 the zero-based position in the sequence, the route, the result code and the elapsed microseconds `us`. The earlier results
@@ -438,15 +443,21 @@ hold rows instead. With `--people` there is no position. The samples begin with 
 moment of the click in milliseconds from the start of the measured time, `delay` the milliseconds until the request left, and
 `late` marks a click that had to wait. A request that was never sent has the code `unsent` and no `delay` and `us`.
 
-The [checker](../timings.py) computes everything again from the samples, without the code of the client. It refuses
+The [checker](../timings.py) computes everything again from the samples, without the code of the client. It reads in
+the plan what a run has to hold, and refuses
 
-* a run in which a server has no result for a step, unless it broke down before
-* two servers without turns, and two runs in the same order
-* results of different servers, surroundings or labs. That holds for all tables of this page together, apart from the
-  earlier results. Only the size of the machine, the storage and the original's image change from table to table.
+* a run without a planned result, unless the server broke down before
+* results that weren't planned, come from another run or stand above a breakdown
+* a server that didn't take its turns, and two runs in the same order
+* the same run twice
+* runs of different servers, surroundings, settings or labs. That holds for all tables of this page together. Only the
+  size of the machine, the numbers of people, the storage and the original's image change from table to table.
+  The plan of an external server names neither its program nor the lab, so nobody can compare those.
 * a sequence with gaps
 
-The first command prints the tables of any results, the second compares this page with the published files, and the
+The [earlier results](#earlier-results-of-the-original) have no plan, so only their numbers are checked.
+
+The first command prints the tables of any run, the second compares this page with the published files, and the
 third writes its tables again:
 
 ```sh

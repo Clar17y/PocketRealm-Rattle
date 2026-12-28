@@ -32,8 +32,7 @@ The unit cases cover XP, actor mapping, rounding and healing. The fighter trial 
 transactions on the disposable tables. Its settle mode adds a victory with its dues, a changed plan, a full bag and
 every end of a lost fight.
 
-Battle, world and Arena use the same slot, unlock and equipment adapter. The first four pieces use
-a mask. Other working pieces use the catalogue slot and the gear service's combat code, including
-unrolled crafts and active boss stones. A broken main hand supplies only the broken weapon kind.
-A weapon can ask for more skill than the hero has. It then counts with the real skill (`../hand`).
-Missing durability on both instance and template means the item does not wear out.
+Battle, world and Arena use the same slot, unlock and equipment adapter. `gear` gives them the sums that the preparation
+has read (`../hand`), so whatever the database holds for a worn piece counts. A piece that breaks counts until the end of
+the action. A broken main hand supplies only the kind of the weapon. A weapon can ask for more skill than the hero has. It
+then counts with the real skill. Missing durability on both instance and template means the item does not wear out.

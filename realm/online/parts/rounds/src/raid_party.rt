@@ -20,7 +20,10 @@ fn active(value: Option<&Json>) -> Work<Vec<Active>> {
     list.iter().map(|entry| {
         let name = text(entry, "name")?;
         let stat = text(entry, "stat")?;
-        let origin = (0..104).find(|&n| raid::nature(n).is_some_and(|e| e.name == name && e.stat == stat)).ok_or(Fault::BadRow)?;
+        // A Bleed or a Burn comes from two actions, one of each kind of weapon. The source of the wound tells which.
+        let source = entry.get("sourceScalingStat");
+        let origin = (0..104).filter(|&n| raid::nature(n).is_some_and(|e| e.name == name && e.stat == stat))
+            .min_by_key(|&n| raid_log::source(n).as_ref() != source).ok_or(Fault::BadRow)?;
         Ok(Active { origin, left: number(entry, "roundsRemaining"), bite: number(entry, "damagePerRound") })
     }).collect()
 }
@@ -34,11 +37,7 @@ fn effects(items: &[Active]) -> Work<Json> {
         if item.bite > 0 {
             put(&mut entry, "damagePerRound", Json::Number(f64::from(item.bite)))?;
             put(&mut entry, "dotDamageType", Json::Text(if e.physical { "physical" } else { "magic" }.into()))?;
-            if let Some(a) = rotations::action(item.origin) {
-                if a.scaling != "weapon" && !a.scaling.is_empty() {
-                    put(&mut entry, "sourceScalingStat", Json::Text(a.scaling.into()))?;
-                }
-            }
+            if let Some(stat) = raid_log::source(item.origin) { put(&mut entry, "sourceScalingStat", stat)?; }
         }
         list.push(entry);
     }
@@ -188,5 +187,16 @@ impl Load {
             if !used.is_empty() { onlinebag::deduct_potions(tx, id, &used)?; }
         }
         Ok(())
+    }
+}
+
+#[test]
+fn a_stored_effect_is_read_as_it_was() {
+    for origin in 0..104 {
+        let Some(e) = raid::nature(origin) else { continue };
+        let bite = if e.flat > 0 || e.percent > 0 { 3 } else { 0 };
+        let stored = effects(&[Active { origin, left: 2, bite }]).unwrap();
+        let again = effects(&active(Some(&stored)).unwrap()).unwrap();
+        assert!(again == stored, "{origin}: {}", encode(&again));
     }
 }
