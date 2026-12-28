@@ -89,6 +89,9 @@ async function until(lab,done,timeout=12000,allowExit=false) {
   }
 }
 
+// Where the original goes on for nothing, another program ends itself.
+const ends = s=>process.env.BOT_PROGRAM && s.ends
+
 async function run(lab,s) {
   lab.current = s
   lab.step = {name:s.name,lanes:{},ids:[],redis:[],idle:[]}
@@ -105,12 +108,12 @@ async function run(lab,s) {
   }
   if (s.act) await s.act(lab,(fn,ms,exit)=>until(lab,fn,ms,exit),wait)
   if (s.command || s.button || s.modal) interaction(lab,s)
-  if (s.pause) await wait(s.pause)
+  if (s.pause && !ends(s)) await wait(s.pause)
   if (s.signal) {
     if (s.inFlight) await until(lab,()=>lab.pending && !lab.answers.get(s.inFlight)?.length)
     lab.child.kill(s.signal)
   }
-  if (s.signal || s.failStart || s.register) {
+  if (s.signal || s.failStart || s.register || ends(s)) {
     await until(lab,()=>lab.exit,12000,true)
     lab.step.exit = lab.exit
     await until(lab,()=>!lab.pending,12000,true)
@@ -157,7 +160,10 @@ export async function wire(suite,action) {
     if (suite.play) return await suite.play(lab,s=>run(lab,s))
     const cases = [...suite]
     if (!cases[0]?.start && !cases[0]?.register) cases.unshift({start:true,name:'ready'})
-    for (const s of cases) await run(lab,s)
+    for (const s of cases) {
+      await run(lab,s)
+      if (ends(s)) break
+    }
     return lab.steps
   } catch (error) {
     console.error(lab.step?.name, Object.values(lab.step?.lanes??{}).flat().map(r=>r.path??r.op??r.close),

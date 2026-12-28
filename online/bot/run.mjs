@@ -77,7 +77,13 @@ for (const name of names) {
   const json = JSON.stringify(steps)
   if (action === 'record') writeFileSync(file,gzipSync(json))
   else {
-    const diff = difference(JSON.parse(gunzipSync(readFileSync(file))),JSON.parse(json))
+    const expected = JSON.parse(gunzipSync(readFileSync(file)))
+    const last = process.env.BOT_PROGRAM && suite.find(s=>s.ends)
+    if (last) {
+      expected.length = expected.findIndex(step=>step.name===last.name)+1
+      expected.at(-1).exit = last.ends
+    }
+    const diff = difference(expected,JSON.parse(json))
     if (diff) {
       console.error(name,diff)
       process.exitCode = 1

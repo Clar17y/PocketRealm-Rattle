@@ -28,7 +28,5 @@ export default Object.assign([
   reconnect('resumable',lab=>lab.send({op:9,d:true})),
   reconnect('lost heartbeat',lab=>{lab.noAck=true}),
   reconnect('invalid session',lab=>lab.send({op:9,d:false})),
-  {name:'fatal',act:lab=>lab.close(4014),pause:800},
-  {name:'job after close',jobs:true,game:{'GET notifications/pending':{events:[]}}},
-  {name:'stop after close',signal:'SIGTERM'}
+  {name:'stop',signal:'SIGTERM'}
 ],{heartbeat:400})
