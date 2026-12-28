@@ -35,6 +35,8 @@ pub struct PocketRealmApiError {
 }
 
 mod claims;
+mod socket;
+pub mod gateway;
 mod cache;
 mod http;
 pub use claims::Claims;

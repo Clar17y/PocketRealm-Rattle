@@ -1,0 +1,150 @@
+use crate::{bytes, number};
+use json::Json;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tls::client::{ClientConfig, ServerName};
+use tls::stream::TlsStream;
+use x509::trust::{RootVerifier, Roots};
+
+pub struct Socket {
+    stream: TlsStream<TcpStream>,
+    input: Vec<u8>,
+    partial: Option<Vec<u8>>,
+}
+
+pub enum Packet {
+    Idle,
+    Event(Json),
+    Closed(u16),
+}
+
+pub fn roots() -> Option<Arc<Roots>> {
+    let path = std::env::var("SSL_CERT_FILE").unwrap_or_else(|_| "/etc/ssl/certs/ca-certificates.crt".to_string());
+    let pem = std::fs::read_to_string(path).ok()?;
+    let mut roots = Roots::new();
+    for cert in tls::pem::certificates(&pem).ok()? { let _ = roots.add_der(&cert); }
+    (!roots.is_empty()).then_some(Arc::new(roots))
+}
+
+fn upgraded(data: &[u8], key: &[u8]) -> Option<()> {
+    let mut lines = std::str::from_utf8(data).ok()?.split("\r\n");
+    if !lines.next()?.starts_with("HTTP/1.1 101 ") { return None; }
+    let mut protocol = false;
+    let mut connection = false;
+    let mut accepted = false;
+    for line in lines {
+        if line.is_empty() { break; }
+        let (name, value) = line.split_once(':')?;
+        let value = value.trim();
+        if name.eq_ignore_ascii_case("upgrade") { protocol = value.eq_ignore_ascii_case("websocket"); }
+        if name.eq_ignore_ascii_case("connection") {
+            connection = value.split(',').any(|s| s.trim().eq_ignore_ascii_case("upgrade"));
+        }
+        if name.eq_ignore_ascii_case("sec-websocket-accept") {
+            if accepted || value.as_bytes() != sha::accept(key)?.as_slice() { return None; }
+            accepted = true;
+        }
+        if name.eq_ignore_ascii_case("sec-websocket-extensions") || name.eq_ignore_ascii_case("sec-websocket-protocol") {
+            return None;
+        }
+    }
+    (protocol && connection && accepted).then_some(())
+}
+
+impl Socket {
+    pub fn connect(host: &str, roots: Arc<Roots>) -> Option<Self> {
+        let end = Instant::now().checked_add(Duration::from_secs(10))?;
+        let config = ClientConfig::new(ServerName::parse(host).ok()?, Box::new(RootVerifier::new(roots)));
+        let socket = (host, 443).to_socket_addrs().ok()?.find_map(|addr| {
+            TcpStream::connect_timeout(&addr, end.saturating_duration_since(Instant::now())).ok()
+        })?;
+        socket.set_nodelay(true).ok()?;
+        let mut stream = TlsStream::connect(socket, Arc::new(config), Some(end)).ok()?;
+        let mut key = Vec::new();
+        base64::push_base64(&mut key, &crypto::random::array::<16>().ok()?, &base64::STANDARD);
+        key.extend_from_slice(b"==");
+        let nonce = std::str::from_utf8(&key).ok()?;
+        write!(stream, "GET /?v=10&encoding=json HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+            Sec-WebSocket-Key: {nonce}\r\nSec-WebSocket-Version: 13\r\n\r\n").ok()?;
+        stream.flush().ok()?;
+        let mut input = Vec::new();
+        let mut buf = [0u8; 4096];
+        while input.len() < 16384 {
+            let count = stream.read(&mut buf).ok()?;
+            if count == 0 { break; }
+            input.extend_from_slice(buf.get(..count)?);
+            if let Some(pos) = input.windows(4).position(|s| s == b"\r\n\r\n") {
+                let start = pos.checked_add(4)?;
+                upgraded(input.get(..start)?, &key)?;
+                return Some(Self { stream, input: input.get(start..)?.to_vec(), partial: None });
+            }
+        }
+        None
+    }
+
+    fn send(&mut self, op: u8, data: &[u8]) -> Option<()> {
+        let frame = gatepure::mask(op, data, crypto::random::array::<4>().ok()?)?;
+        self.stream.set_deadline(Some(Instant::now().checked_add(Duration::from_secs(2))?));
+        self.stream.write_all(&frame).ok()?;
+        self.stream.flush().ok()
+    }
+
+    pub fn write(&mut self, data: Json) -> Option<()> { self.send(1, &bytes(&data)) }
+    pub fn close(&mut self, code: u16) { let _ = self.send(8, &code.to_be_bytes()); }
+
+    fn frame(&mut self, last: bool, op: u8, data: Vec<u8>) -> Option<Packet> {
+        match op {
+            8 => {
+                let code = match data.as_slice() {
+                    [] => 1005,
+                    [a,b,..] => u16::from_be_bytes([*a,*b]),
+                    _ => return None,
+                };
+                let _ = self.send(8, &data);
+                return Some(Packet::Closed(code));
+            }
+            9 => { self.send(10, &data)?; return Some(Packet::Idle); }
+            10 => return Some(Packet::Idle),
+            1 if self.partial.is_none() => self.partial = Some(data),
+            0 => {
+                let partial = self.partial.as_mut()?;
+                if partial.len().checked_add(data.len())? > gatepure::MAX { return None; }
+                partial.extend_from_slice(&data);
+            }
+            _ => return None,
+        }
+        if !last { return Some(Packet::Idle); }
+        let packet = json::read(&self.partial.take()?)?;
+        number(&packet, "op")?;
+        Some(Packet::Event(packet))
+    }
+
+    pub fn next(&mut self, end: Instant) -> Option<Packet> {
+        if let Some((last, op, offset, len)) = gatepure::header(&self.input).ok()? {
+            let stop = offset.checked_add(len)?;
+            if let Some(data) = self.input.get(offset..stop) {
+                let data = data.to_vec();
+                self.input.drain(..stop);
+                return self.frame(last, op, data);
+            }
+        }
+        self.stream.set_deadline(Some(end));
+        let mut buf = [0u8; 16384];
+        match self.stream.read(&mut buf) {
+            Ok(0) => return None,
+            Ok(n) => self.input.extend_from_slice(buf.get(..n)?),
+            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+            Err(_) => return None,
+        }
+        Some(Packet::Idle)
+    }
+}
+
+#[test]
+fn handshake() {
+    let reply = b"HTTP/1.1 101 OK\r\nUpgrade: WebSocket\r\nConnection: upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
+    assert!(upgraded(reply, b"dGhlIHNhbXBsZSBub25jZQ==").is_some());
+    assert!(upgraded(reply, b"AAAAAAAAAAAAAAAAAAAAAA==").is_none());
+}
