@@ -1,0 +1,47 @@
+#![never_panics]
+
+use json::{Json, object};
+
+mod settings;
+mod rank;
+mod xp;
+mod tables;
+mod unicode;
+mod permissions;
+pub use permissions::permissions;
+pub use settings::{config, emoji, highest_role};
+pub use xp::{evaluate, normalize};
+
+pub fn get<'a>(v: &'a Json, key: &str) -> &'a Json { v.get(key).unwrap_or(&Json::Null) }
+pub fn arg(args: &[Json], index: usize) -> &Json { args.get(index).unwrap_or(&Json::Null) }
+pub fn text(v: &Json) -> &str { if let Json::Text(s) = v { s } else { "" } }
+pub fn field<'a>(v: &'a Json, key: &str) -> &'a str { text(get(v, key)) }
+pub fn list(v: &Json) -> &[Json] { if let Json::List(a) = v { a } else { &[] } }
+pub fn yes(v: &Json) -> bool { matches!(v, Json::Flag(true)) }
+pub fn units(s: &str) -> usize { s.chars().fold(0usize, |n, c| n.saturating_add(c.len_utf16())) }
+
+pub fn call(path: &str, name: &str, args: &[Json]) -> Option<Json> {
+    let a = arg(args, 0);
+    let b = arg(args, 1);
+    match (path, name) {
+        ("config", "parseBotConfig") => config(a),
+        ("config", "parseLevelRoleMap") => settings::levels(text(a)),
+        ("config", "parseSnowflakeList") => settings::ids(text(a)),
+        ("discord/emojis", "DISCORD_EMOJI_KEYS") => Some(settings::keys()),
+        ("discord/emojis", "DEFAULT_DISCORD_EMOJIS") => Some(settings::defaults()),
+        ("discord/emojis", "parseDiscordEmojiMap") => settings::emojis(text(a)),
+        ("discord/emojis", "formatDiscordEmoji") => {
+            let key = text(a);
+            let value = get(b, key);
+            Some(if !matches!(value, Json::Null) { value.clone() }
+                else if let Some(fallback) = args.get(2) { fallback.clone() }
+                else { get(&settings::defaults(), key).clone() })
+        }
+        ("rankCategories", _) => rank::call(name, text(a)),
+        ("xp/messageXp", "evaluateXpMessage") => Some(evaluate(a, get(b, "config"))),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;
