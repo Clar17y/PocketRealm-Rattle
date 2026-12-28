@@ -54,12 +54,14 @@ pub fn webhook(card: &Card<'_>, stamp: &str) -> Vec<u8> {
     let id = card.public_id;
     let reporter = if restricted(card.privacy) { format!("Reporter {id}") } else { card.name.to_string() };
     let title = if card.title.is_empty() { id.to_string() } else { redact_support_text(card.title) };
+    let title = truncate_utf16(&format!("{id}: {title}"), 256);
+    let screen = match card.screen { Some(value) if !value.is_empty() => value, _ => "unknown" };
     let fields = vec![
         field("Privacy", card.privacy), field("Category", card.category), field("Area", card.area),
-        field("Reporter", &reporter), field("Realm", card.realm), field("Screen", card.screen.unwrap_or("unknown")),
+        field("Reporter", &reporter), field("Realm", card.realm), field("Screen", screen),
     ];
     let embed = object! {
-        "title": format!("{id}: {title}"), "description": "New support ticket created in PocketRealm.",
+        "title": title, "description": "New support ticket created in PocketRealm.",
         "color": 0xd4a84bu32, "fields": Json::List(fields), "timestamp": stamp
     };
     let mut bytes = Vec::new();

@@ -201,7 +201,7 @@ Include a boss announcement with many subscribed players. Use `docker stats real
 | `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | 15 / 30 | 10 minutes / 7 days |
 | `RESEND_API_KEY` | unset, no mail | Set the sending key as a runtime secret to enable Resend |
 | `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain |
-| `APP_URL` | required for mail and `./online link`, checkout defaults to `http://localhost:3002` | `https://play.example.org`, the website's origin without a slash at the end |
+| `APP_URL` | required for mail, hosted Stripe checkout and `./online link` | `https://play.example.org`, the website's origin without a slash at the end |
 | `RESEND_URL` | `https://api.resend.com/emails` | Keep this endpoint. It receives the key |
 | `SSL_CERT_FILE` | `/etc/ssl/certs/ca-certificates.crt` | Trusted PEM roots for mail, Stripe, browser push and triage. PostgreSQL uses `sslrootcert` separately |
 | `STRIPE_SECRET_KEY` | unset, no checkout or confirmation | Secret API key for the selected Stripe environment |
@@ -328,7 +328,7 @@ For optional services look for these lines as well.
 | `Push dropped COUNT` (warning on shutdown) | Jobs refused or discarded from the queue. One job can cover many players. |
 | `warning support triage delivery failed` (standard error) | Check the webhook, certificates and staff channel. The ticket remains saved. This warning bypasses the log level. |
 | `background discord-scan` or `background discord-turns` (error) | Check the database and the next five-minute scan. |
-| `STRIPE_NOT_CONFIGURED` or `STRIPE_WEBHOOK_NOT_CONFIGURED` in a 503 | Check which runtime secret is absent. A failed signature or provider call can appear as `INTERNAL_ERROR`. |
+| `STRIPE_NOT_CONFIGURED` or `STRIPE_WEBHOOK_NOT_CONFIGURED` in a 503 | Check which runtime secret is absent. Payment 500 logs distinguish signature, timeout, refused and answer (unusable reply). |
 
 The [bot](#discord-bot) writes its own diagnostics. Keep tokens, webhook URLs, request bodies and link codes out of proxy logs.
 Read the log with `docker logs realm`. If the website says `Network error` although `/health/ready` answers 200, look for
@@ -354,10 +354,11 @@ Use [Stripe's keys guide](https://docs.stripe.com/keys) and
 
 1. Set `APP_URL=https://play.example.org` to your real website origin. Checkout returns to its Settings page.
    Copy the secret API key into `STRIPE_SECRET_KEY` in the API environment. Keep `STRIPE_URL` at its default.
-   Startup rejects a key containing spaces or line breaks, a base URL with a query, an invalid return URL or
+   Startup rejects spaces or line breaks in either secret, a base URL with a query, a missing or invalid return URL or
    unreadable HTTPS roots. Successful startup does not check the key with Stripe.
 2. Register `https://api.example.org/api/v1/premium/webhook/stripe` for `checkout.session.completed` and
    `checkout.session.async_payment_succeeded`. Put that destination's signing secret in `STRIPE_WEBHOOK_SECRET`.
+   Without the webhook secret, startup warns that customers who never return get no credit until someone confirms the session.
    Pass POST requests, `Content-Type: application/json`, `Stripe-Signature` and the exact body through the proxy.
    Changing whitespace breaks verification. Keep the clock synchronized. The server rejects signatures older
    than five minutes. This route has its own limit of 60 calls per minute per client address and a 100 KiB body limit.
@@ -410,8 +411,11 @@ JS
 Leaving all three values unset disables sending. The key in status is null and subscription changes still persist.
 After a key change, disable and re-enable notifications on each device. Four workers share 4,096 waiting
 places for recipient lists and individual sends. Each can use one database connection or one HTTPS request
-at a time. Allow for the full subscription query result on broadcasts, a 4 KiB encrypted record per active
-send and up to 64 KiB per HTTPS reply. A send has ten seconds and no retry. A 404 or 410 removes that
+at a time. Delivery skips endpoints above 2,048 bytes and uses the ten newest remaining subscriptions per player.
+Status still counts every subscription. Allow for up to 500 devices per read, a 4 KiB encrypted record per active
+send and up to 64 KiB per HTTPS reply. Only one send per player runs at once. Each has ten seconds and no retry.
+After three consecutive timeouts a device rests for an hour. Restart or eviction from the 4,096-entry history clears the pause.
+Services limited to TLS 1.2 fail with status zero because the sender requires TLS 1.3. A 404 or 410 removes that
 subscription by ID. Other failures keep it. A restart or a full queue loses pending messages.
 
 ## Discord interface

@@ -83,7 +83,7 @@ This update is independent of the one-second delay on chat presence broadcasts.
 
 One production thread schedules boss and expedition rounds and roulette every second.
 With the bot key set, the production scheduler runs `Slot::Discord` at startup and every five minutes.
-It removes notices delivered more than 30 days ago and checks full turn banks for players with the preference enabled.
+It removes up to 10,000 unlocked notices delivered more than 30 days ago and checks full turn banks for players with the preference enabled.
 Each preference has its own transaction. The next scan picks up missed work.
 It schedules spawns, latency writes and weekly jobs every minute, private cleanup hourly and latency retention daily.
 After a gap it scans each due slot once.
@@ -161,7 +161,7 @@ The probes trial also disconnects a running server and checks that it recovers.
 
 Hosted startup requires `NODE_ENV=production`, a list of origins and a signing key.
 Set `TRUST_PROXY` to the number of trusted proxies, from 1 to 8.
-The database requires TLS unless `ALLOW_INSECURE_DATABASE=1`. With a mail key, startup also requires a valid `APP_URL`.
+The database requires TLS unless `ALLOW_INSECURE_DATABASE=1`. With a mail or Stripe API key, hosted startup also requires a valid `APP_URL`.
 `EMAIL_FROM` defaults to `noreply@pocketrealm.gg` and cannot be blank. The door compares origins literally.
 Use lowercase and omit default ports. The signing key `JWT_SECRET` needs at least 32 characters without the spaces
 around it. The original asks for at least 32 UTF-16 code units and trusts one proxy.
@@ -180,6 +180,9 @@ boss notifications out of each committed batch before passing it to the socket b
 An internal scheduler request starts the usual boss jobs after commit and never reaches a socket.
 Stopping discards waiting work and gives active sends the remaining shutdown time.
 Stripe uses STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and the optional HTTPS base STRIPE_URL.
+Both secrets must be single visible tokens. Hosted checkout requires APP_URL, the same website origin as mail.
+A key without a webhook secret gives one startup warning. Customers who never return need someone to confirm the session.
+Payment errors log a fixed cause (signature, timeout, refused or answer) without provider text.
 Either secret exposes the webhook and administrator purchase history. Processing a webhook delivery needs both secrets.
 With neither secret, both routes stay absent. Without a bot key the bot
 routes and DELETE link stay absent. The prior website routes remain available in both cases.

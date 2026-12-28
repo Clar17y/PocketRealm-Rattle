@@ -5,6 +5,7 @@ use championpure as pure;
 use json::{Json, object};
 use onlineentry::Stop;
 use onlinehttps::{Ask, Host, Reach, Trust};
+use onlineworks::{Failure, Why};
 use std::time::{Duration, Instant};
 
 pub struct Payment {
@@ -32,9 +33,13 @@ pub fn start(outside: &Outside, source: &Source, bell: &Bell) -> Result<Option<P
             host, base: format!("{}/v1/checkout/sessions", path.trim_end_matches('/')),
             app: outside.app.clone(), bearer: format!("Bearer {key}"), source: source.clone(),
         };
-        workers.push(move |payment, since| client.prepare(payment, since).map_err(Stop::from));
+        workers.push(move |payment, since| client.prepare(payment, since));
     }
     Ok(Some(Pool::payments(bell, workers)))
+}
+
+fn failed(cause: &'static str) -> Stop {
+    Stop { error: internal(), failure: Some(Failure::new(Why::Broken, cause, "")) }
 }
 
 impl Client {
@@ -46,13 +51,14 @@ impl Client {
         row.get_text(0).ok().flatten().map(String::from).ok_or_else(internal)
     }
 
-    fn prepare(&mut self, payment: Payment, since: Instant) -> Result<Dispatch, Refusal> {
+    fn prepare(&mut self, payment: Payment, since: Instant) -> Result<Dispatch, Stop> {
         let end = since.checked_add(Duration::from_secs(9)).ok_or_else(internal)?;
         let Payment { player, request, seed, session } = payment;
         if let Some(session) = session {
             let path = format!("{}/{}", self.base, pure::component(&session));
             let value = self.call("GET", &path, &[], end)?;
-            let delivery = onlinechampion::confirm(&value, &player, &request, seed)?;
+            let delivery = onlinechampion::confirm(&value, &player, &request, seed)
+                .map_err(|error| if error.status == 500 { failed("answer") } else { error.into() })?;
             return Ok(Dispatch::Confirm(delivery, onlinechampion::Status { player, request }));
         }
         let email = self.email(&player, end)?;
@@ -68,13 +74,15 @@ impl Client {
         Ok(Dispatch::Say(onlineparts::json(200, &body)))
     }
 
-    fn call(&mut self, method: &'static str, path: &str, body: &[u8], end: Instant) -> Result<Json, Refusal> {
-        let mut headers = vec![("Authorization", self.bearer.as_str()), ("Stripe-Version", "2025-08-27.basil")];
+    fn call(&mut self, method: &'static str, path: &str, body: &[u8], end: Instant) -> Result<Json, Stop> {
+        let mut headers = vec![
+            ("Authorization", self.bearer.as_str()), ("Stripe-Version", "2025-08-27.basil"),
+            ("Content-Type", "application/x-www-form-urlencoded"),
+        ];
         let id;
         if method == "POST" {
             let random = crypto::random::array::<16>().map_err(|_| internal())?;
             id = format!("stripe-node-retry-{}", jwt::uuid(random));
-            headers.push(("Content-Type", "application/x-www-form-urlencoded"));
             headers.push(("Idempotency-Key", id.as_str()));
         }
         let ask = Ask { method, path, headers: &headers, body };
@@ -89,12 +97,12 @@ impl Client {
                 std::thread::sleep(delay);
                 continue;
             }
-            let reply = answer.ok_or_else(internal)?;
-            if !(200..300).contains(&reply.status) { break; }
-            let value = json::read(&reply.body).ok_or_else(internal)?;
-            if value.get("error").is_some_and(|v| !matches!(v, Json::Null)) { break; }
+            let reply = answer.ok_or_else(|| failed(if Instant::now() >= end { "timeout" } else { "answer" }))?;
+            if !(200..300).contains(&reply.status) { return Err(failed("refused")); }
+            let value = json::read(&reply.body).ok_or_else(|| failed("answer"))?;
+            if value.get("error").is_some_and(|v| !matches!(v, Json::Null)) { return Err(failed("refused")); }
             return Ok(value);
         }
-        Err(internal())
+        Err(failed("timeout"))
     }
 }

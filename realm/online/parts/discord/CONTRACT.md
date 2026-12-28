@@ -44,7 +44,8 @@ deliveries before failures. A permanent failure of the second step preserves del
 before commit can undo both groups together. The fifth failure ends polling. Late delivery still counts.
 
 With a bot key the live scheduler checks delivered events older than 30 days and enabled turn preferences
-on startup and every five minutes. Each preference has its own transaction. It rechecks the link and active
+on startup and every five minutes. Each scan deletes at most 10,000 old delivered notices and skips locked rows.
+Each preference has its own transaction. It rechecks the link and active
 character and projects the turn bank without writing it. Firing and disarming commit together. Below cap the
 preference arms again. A full board defers remaining work to the next scan.
 

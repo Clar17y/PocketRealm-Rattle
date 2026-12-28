@@ -7,12 +7,14 @@ struct State<T> {
     pending: VecDeque<T>,
     stopping: bool,
     running: usize,
+    active: Vec<String>,
     full: usize,
     discarded: usize,
 }
 
 struct Shared<T> {
     places: usize,
+    key: fn(&T) -> Option<&str>,
     state: Mutex<State<T>>,
     changed: Condvar,
     stopped: Condvar,
@@ -29,12 +31,18 @@ pub struct Queue<T> {
 impl<T> Shared<T> {
     fn lock(&self) -> MutexGuard<'_, State<T>> { self.state.lock().unwrap_or_else(|e| e.into_inner()) }
 
-    fn next(&self) -> Option<T> {
+    fn next(&self) -> Option<(T, Option<String>)> {
         let mut state = self.lock();
         while !state.stopping {
-            if let Some(item) = state.pending.pop_front() {
+            let ready = state.pending.iter().position(|item| {
+                (self.key)(item).is_none_or(|key| !state.active.iter().any(|k| k == key))
+            });
+            if let Some(index) = ready {
+                let item = state.pending.remove(index)?;
+                let key = (self.key)(&item).map(String::from);
+                if let Some(key) = &key { state.active.push(key.clone()); }
                 state.running = state.running.saturating_add(1);
-                return Some(item);
+                return Some((item, key));
             }
             state = self.changed.wait(state).unwrap_or_else(|e| e.into_inner());
         }
@@ -58,22 +66,36 @@ impl<T: Send + 'static> Queue<T> {
         Self::with_wait(threads, places, move |item, _| work(item))
     }
 
+    /// Jobs sharing a key run in order. Other keys can pass a waiting job.
+    pub fn keyed(threads: usize, places: usize, key: fn(&T) -> Option<&str>, work: impl Fn(T) + Send + Sync + 'static) -> Option<Self> {
+        Self::workers(threads, places, key, move |item, _| work(item))
+    }
+
     /// The wait function returns false when shutdown interrupts a retry delay.
     pub fn with_wait(threads: usize, places: usize, work: impl Fn(T, &dyn Fn(Duration) -> bool) + Send + Sync + 'static)
         -> Option<Self>
     {
+        Self::workers(threads, places, |_| None, work)
+    }
+
+    fn workers(threads: usize, places: usize, key: fn(&T) -> Option<&str>,
+               work: impl Fn(T, &dyn Fn(Duration) -> bool) + Send + Sync + 'static) -> Option<Self> {
         if threads == 0 || places == 0 { return None; }
-        let state = State { pending: VecDeque::new(), stopping: false, running: 0, full: 0, discarded: 0 };
-        let shared = Arc::new(Shared { places, state: Mutex::new(state), changed: Condvar::new(), stopped: Condvar::new() });
+        let state = State { pending: VecDeque::new(), stopping: false, running: 0, active: Vec::new(), full: 0, discarded: 0 };
+        let shared = Arc::new(Shared { places, key, state: Mutex::new(state), changed: Condvar::new(), stopped: Condvar::new() });
         let mut queue = Self { shared, workers: Vec::new() };
         let work = Arc::new(work);
         for _ in 0..threads {
             let (shared, work) = (queue.shared.clone(), work.clone());
             let worker = thread::Builder::new().spawn(move || {
-                while let Some(item) = shared.next() {
+                while let Some((item, key)) = shared.next() {
                     work(item, &|duration| shared.wait(duration));
                     let mut state = shared.lock();
                     state.running = state.running.saturating_sub(1);
+                    if let Some(key) = key {
+                        state.active.retain(|k| k != &key);
+                        shared.changed.notify_one();
+                    }
                 }
             }).ok()?;
             queue.workers.push(worker);

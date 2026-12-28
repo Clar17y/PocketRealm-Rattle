@@ -22,16 +22,16 @@ impl Kind {
         }
     }
 
-    pub fn enabled(self, flags: [bool; 7]) -> bool {
-        let [attack, scout, appeared, killed, full, started, finished] = flags;
+    /// One-based position in the SQL preference array.
+    pub fn preference(self) -> i32 {
         match self {
-            Self::Scout => scout,
-            Self::Attack => attack,
-            Self::Appeared => appeared,
-            Self::Killed => killed,
-            Self::Full => full,
-            Self::Started => started,
-            Self::Finished => finished,
+            Self::Attack => 1,
+            Self::Scout => 2,
+            Self::Appeared => 3,
+            Self::Killed => 4,
+            Self::Full => 5,
+            Self::Started => 6,
+            Self::Finished => 7,
         }
     }
 }

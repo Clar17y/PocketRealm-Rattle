@@ -18,11 +18,19 @@ A successful action registers work for the confirmed commit, including recovery 
 Scheduled appearances and kills travel with committed announcements because an exploration or signup
 can be refused after the boss change is saved. The app consumes those events before socket delivery.
 
-Four workers share 4096 waiting places for audience lookups and device sends. A single query
-on an independent connection reads preferences and subscriptions for a player, roster, guild or broadcast.
-It closes before HTTPS. One exception concerns bots on a finished expedition. Their subscriptions
-disappear with the bots at cleanup. The game saves their opted-in devices before deletion in a
+Four workers share 4096 waiting places for lookups and sends. Only one send per player runs at once.
+Three consecutive ten-second timeouts put a device to rest for one hour. Restart clears the history.
+It holds up to 4096 subscriptions and evicts the oldest timeout first.
+
+Unlike the original, delivery skips addresses over 2048 bytes and uses only the ten newest remaining
+devices per player, breaking time ties by descending ID. Subscription writes and status stay unchanged.
+An independent connection selects players by ID in groups of 50 for a player, roster, guild or broadcast.
+SQL checks the preference and returns at most 500 devices per group. A failed device read skips that group.
+The sender retries a failed ID lookup once. No send requires a database lock.
+
+Bot subscriptions disappear with the bots at expedition cleanup. The game saves their opted-in devices before deletion in a
 savepoint and queues those devices only after confirmed commit. Delivery has ten seconds including lookup of the host. No retries or redirects.
+Only TLS 1.3 is supported. With a TLS 1.2-only service the message fails with status zero and the subscription stays.
 Public address checks apply outside the comparison program. A full queue, failed read, crash or shutdown
 can lose notifications. A 404 or 410 deletes by subscription ID, including any in-place refresh of that row.
 At error level a failed lookup or send logs only kind and status. Zero includes a failed database read,

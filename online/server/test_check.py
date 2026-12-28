@@ -583,7 +583,7 @@ class Records(unittest.TestCase):
     def test_service_cases_must_pass_in_their_own_trials(self):
         good = trial_log()
         cases = record.trial_results(good)["cases"]
-        for script, case in (("outside", "scheduled"), ("payments", "recovery"), ("push", "disabled"),
+        for script, case in (("outside", "scheduled"), ("hosted", "outside_settings"), ("payments", "recovery"), ("push", "disabled"),
                              ("discord_links", "conflicts"), ("discord_desk", "concurrent_receipts")):
             with self.subTest(script=script):
                 self.assertIn(case, cases.get(script + ".py", []))

@@ -211,8 +211,12 @@ def trial_cases():
     # These trials register cases in several ways, including aliases and closures.
     # Require each result even if the trial stops selecting it by default.
     cases["outside.py"] = ["scheduled"]
+    cases["hosted.py"] = ["settings", "outside_settings", "stripe_settings", "unreachable", "log_levels", "origins", "letters", "health", "tls",
+                          "memory", "outage", "batches", "prebuilt", "unbuilt", "beside", "lifecycle", "preflight",
+                          "notice_backlog", "triage_queue"]
     cases["payments.py"] = ["guards", "ownership", "recovery", "concurrent", "transport"]
-    cases["push.py"] = ["settings", "local", "outcomes", "commits", "bound", "wins", "periodic", "disabled", "refresh", "explore"]
+    cases["push.py"] = ["settings", "local", "legacy_tls", "outcomes", "commits", "limits", "bound", "rest", "wins", "pages",
+                        "periodic", "disabled", "refresh", "explore"]
     cases["discord_links.py"] = ["links", "code_lifetime", "conflicts", "duels", "final_read", "failures", "ranking"]
     cases["discord_desk.py"] = ["messages", "adjustments", "race", "tickets", "webhook", "delivery", "notices", "concurrent_receipts",
                                 "clocks", "episodes", "scout", "launch", "finish", "appearance", "kill", "wipe"]

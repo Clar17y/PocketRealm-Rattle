@@ -180,6 +180,9 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         Ok(pool) => pool,
         Err(message) => return complain(message),
     };
+    if payments.is_some() && outside.webhook.is_none() && log::enabled(log::WARN) {
+        say("Warning: without STRIPE_WEBHOOK_SECRET a customer who never returns is not credited until someone confirms the session.");
+    }
     onlinediscord::configure(outside.link_secret, outside.web, rankings as u64, bot.is_some(), outside.triage);
     let mut game = Game {
         checkout: payments.is_some(), webhook: outside.webhook,
