@@ -1,14 +1,13 @@
 {
-  "commit": "3ddcd9d3",
+  "commit": "d5ff6c61",
   "differences": "05c8250268a9265d1d363d2176ff823a0ee1e324c97abd903f6ff2778177c0eb",
   "logs": {
-    "full-828.txt": "311cfc178b4736627508a9d6fb942917a0ccb64a3b421d9e387fe3cff36e08c1",
-    "full-830.txt": "6bb55a8290f9cf98926ec6352d9058d8cd2e8aa3b3fed70a76bdbe2f506bdd3c",
-    "full-831.txt": "cb77dbbc6be21a0e35f2ecb52d70a184f4d7feee404842682688c96e141750a7",
-    "out-828.txt": "7ac87408e5a147a1dea2e4289ff6ee637281274c1d006258f52c18d195c0998b",
-    "out-830.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "out-831.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "walks.txt": "c9718222731ef795b013646fc97c8659dcea8a531f6d7ecd0a68f19399014d3d"
+    "run-0.txt": "ea80bfce4340a41ff3239736aec86f4f03a30d3dbdb52ef6cd6f14354784440d",
+    "run-1.txt": "a8a03ee8d23edc596f70a9a8eaacd21fd164daf420df83879c2167ccd532658a",
+    "run-2.txt": "ea8857e5484722182efec4b7c3d1c4357a94892763a457d70c60d4d9654f1c72",
+    "run-3.txt": "bf6b5e6f2599403ab30797975c9db551351a3148d17db1d9b4e8f8add9ad2ef8",
+    "run-degraded.txt": "6bb55a8290f9cf98926ec6352d9058d8cd2e8aa3b3fed70a76bdbe2f506bdd3c",
+    "run-draining.txt": "cb77dbbc6be21a0e35f2ecb52d70a184f4d7feee404842682688c96e141750a7"
   },
   "suites": {
     "admin": {
@@ -42,12 +41,8 @@
       "steps": 21
     },
     "casino": {
-      "changed": 1,
-      "fields": 16,
-      "other_order": [
-        "simultaneous bets",
-        "stored bets"
-      ],
+      "changed": 2,
+      "fields": 31,
       "steps": 32
     },
     "catalog": {
@@ -258,6 +253,9 @@
     "seasons": {
       "changed": 2,
       "fields": 51,
+      "other_order": [
+        "season tie"
+      ],
       "steps": 39
     },
     "shop": {

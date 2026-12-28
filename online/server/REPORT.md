@@ -207,9 +207,9 @@ Requests for the same player wait for each other. Private PostgreSQL rows replac
 
 ### Named replay differences
 
-An [earlier run](results/observations.json) of all 71 suites on `3ddcd9d3`, divided among several labs, had only
+An [earlier run](results/observations.json) of all 71 suites on `d5ff6c61`, divided among several labs, had only
 differences from the [exact list](differences.json). In its default order the list has 1016 fields at 78
-steps, and that run had 1001 at 77, because `casino` (simultaneous bets, stored bets) came out in the other order.
+steps, and that run had 1016 at 78, because `seasons` (season tie) came out in the other order.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 The log of a single suite without differences is one line, so its digest repeats from run to run.
 A log does not name its build, so the commits are the author's word.
