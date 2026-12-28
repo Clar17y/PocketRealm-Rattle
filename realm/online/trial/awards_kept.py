@@ -76,6 +76,8 @@ def no_statement(program):
         boards = count.boards
         with ThreadPoolExecutor(8) as pool:
             empty = list(pool.map(lambda i: get(s, f"skill_melee?seasonId=invented-{i}", address=10+i//100), range(600)))
+        # No text in the database can hold the last two.
+        empty += [get(s, "skill_melee?seasonId=" + season, address=20) for season in ("%00", "permanent%00")]
         assert all((page["entries"], page["totalPlayers"]) == ([], 0) for page in empty)
         with held("players,guilds,player_crowns,player_skills"):
             assert {path: get(s, path, address=4) for path in BOARDS} == first

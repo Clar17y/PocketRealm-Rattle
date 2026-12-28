@@ -391,6 +391,8 @@ fn crowns_page(tx: &mut Tx<'_>, viewer: Option<&str>, around: bool, size: usize)
 
 // Anybody can invent a season. Without characters and guilds it costs no calculation and never stays.
 fn inhabited(tx: &mut Tx<'_>, season: &str) -> Work<bool> {
+    // No text in the database holds this character.
+    if season.contains('\0') { return Ok(false); }
     let found = tx.ask("SELECT 1 WHERE EXISTS(SELECT 1 FROM players WHERE season_id=$1::text)
         OR EXISTS(SELECT 1 FROM guilds WHERE season_id=$1::text)", &[&season])?;
     Ok(!found.is_empty())
