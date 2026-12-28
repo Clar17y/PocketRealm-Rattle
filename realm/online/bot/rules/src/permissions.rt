@@ -1,0 +1,37 @@
+use super::*;
+
+fn bits(v: &Json, key: &str) -> u64 { field(v, key).parse().unwrap_or(0) }
+
+fn has_role(member: &Json, role: &str) -> bool {
+    list(get(member, "roles")).iter().any(|v| text(v) == role)
+}
+
+fn apply(base: u64, deny: u64, allow: u64) -> u64 { (base & !deny) | allow }
+
+/// The guild owner and administrators bypass channel overrides. Apply the
+/// everyone role, the union of member roles and the user override in order.
+pub fn permissions(guild: &Json, member: &Json, channel: &Json) -> u64 {
+    let user = field(get(member, "user"), "id");
+    let everyone = field(guild, "id");
+    if user.is_empty() || everyone.is_empty() { return 0; }
+    if field(guild, "owner_id") == user { return u64::MAX; }
+    let mut base = 0u64;
+    for role in list(get(guild, "roles")) {
+        let id = field(role, "id");
+        if id == everyone || has_role(member, id) { base |= bits(role, "permissions"); }
+    }
+    if base & 8 != 0 { return u64::MAX; }
+    let mut deny = 0u64;
+    let mut allow = 0u64;
+    let mut personal = None;
+    for entry in list(get(channel, "permission_overwrites")) {
+        let id = field(entry, "id");
+        let mask = (bits(entry, "deny"), bits(entry, "allow"));
+        if get(entry, "type") == &Json::Number(0.0) {
+            if id == everyone { base = apply(base, mask.0, mask.1); }
+            else if has_role(member, id) { deny |= mask.0; allow |= mask.1; }
+        } else if get(entry, "type") == &Json::Number(1.0) && id == user { personal = Some(mask); }
+    }
+    let roles = apply(base, deny, allow);
+    if let Some((deny, allow)) = personal { apply(roles, deny, allow) } else { roles }
+}

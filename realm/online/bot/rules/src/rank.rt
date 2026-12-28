@@ -1,0 +1,76 @@
+use super::*;
+
+fn options() -> Json {
+    Json::List(vec![
+        object!{ "name": "PvP Rating", "value": "pvp_rating", "aliases": vec!["pvp","rating","arena"] },
+        object!{ "name": "PvP Wins", "value": "pvp_wins", "aliases": vec!["wins"] },
+        object!{ "name": "Best Rating", "value": "pvp_best_rating", "aliases": vec!["best pvp rating"] },
+        object!{ "name": "Win Streak", "value": "pvp_win_streak", "aliases": vec!["streak"] },
+        object!{ "name": "Total Kills", "value": "total_kills", "aliases": vec!["kills"] },
+        object!{ "name": "Boss Damage", "value": "boss_damage", "aliases": vec!["boss"] },
+        object!{ "name": "Melee", "value": "skill_melee" },
+        object!{ "name": "Ranged", "value": "skill_ranged" },
+        object!{ "name": "Magic", "value": "skill_magic" },
+        object!{ "name": "Mining", "value": "skill_mining" },
+        object!{ "name": "Refining", "value": "skill_refining" },
+        object!{ "name": "Tanning", "value": "skill_tanning" },
+        object!{ "name": "Weaving", "value": "skill_weaving" },
+        object!{ "name": "Weaponsmithing", "value": "skill_weaponsmithing", "aliases": vec!["weapon smithing"] },
+        object!{ "name": "Armorsmithing", "value": "skill_armorsmithing", "aliases": vec!["armor smithing","armour smithing"] },
+        object!{ "name": "Leatherworking", "value": "skill_leatherworking", "aliases": vec!["leather working"] },
+        object!{ "name": "Tailoring", "value": "skill_tailoring" },
+        object!{ "name": "Alchemy", "value": "skill_alchemy" },
+        object!{ "name": "Foraging", "value": "skill_foraging" },
+        object!{ "name": "Woodcutting", "value": "skill_woodcutting", "aliases": vec!["wood cutting"] },
+        object!{ "name": "Character Level", "value": "character_level", "aliases": vec!["level","character"] },
+        object!{ "name": "Total XP", "value": "character_xp", "aliases": vec!["xp","experience","character xp"] },
+        object!{ "name": "Total Skill Level", "value": "total_skill_level", "aliases": vec!["skills","skill level"] },
+        object!{ "name": "Casino Profit", "value": "casino_profit", "aliases": vec!["profit"] },
+        object!{ "name": "Total Wagered", "value": "casino_wagered", "aliases": vec!["wagered"] },
+
+    ])
+}
+
+fn normalized(s: &str) -> String {
+    let mut out = String::new();
+    for c in api::text::trimmed(&s.to_lowercase()).chars() {
+        if c.is_ascii_alphanumeric() { out.push(c); }
+        else if (c == '_' || c == '-' || c.is_whitespace()) && !out.ends_with(' ') { out.push(' '); }
+    }
+    out
+}
+
+fn matches_option(item: &Json, key: &str, exact: bool) -> bool {
+    let test = |s: &str| if exact { normalized(s) == key } else { normalized(s).contains(key) };
+    test(field(item, "name")) || test(field(item, "value")) || list(get(item, "aliases")).iter().any(|v| test(text(v)))
+}
+
+pub(super) fn call(name: &str, input: &str) -> Option<Json> {
+    let all = options();
+    let key = normalized(input);
+    match name {
+        "RANK_CATEGORY_OPTIONS" => Some(all),
+        "INVALID_RANK_CATEGORY_COPY" => {
+            let mut names = Vec::new();
+            for item in list(&all).iter().take(5) { names.push(field(item, "value")); }
+            Some(Json::from(format!("Unknown ranking category. Pick a category from autocomplete, or try {}.", names.join(", "))))
+        }
+        "resolveRankCategory" => {
+            for item in list(&all) {
+                if matches_option(item, &key, true) { return Some(get(item, "value").clone()); }
+            }
+            Some(Json::Null)
+        }
+        "getRankCategoryAutocompleteChoices" => {
+            let mut found = Vec::new();
+            for item in list(&all) {
+                if key.is_empty() || matches_option(item, &key, false) {
+                    found.push(object!{ "name": field(item, "name"), "value": field(item, "value") });
+                    if found.len() == 25 { break; }
+                }
+            }
+            Some(Json::List(found))
+        }
+        _ => None,
+    }
+}
