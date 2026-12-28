@@ -13,6 +13,7 @@ use std::time::Instant;
 pub type Clock = dyn Fn() -> u64 + Send + Sync;
 
 pub struct Policy {
+    pub stripe: bool,
     pub clock: Arc<Clock>,
     origins: Vec<String>,
     development: bool,
@@ -58,7 +59,7 @@ impl Policy {
         let origins = allowed.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
         let start = Instant::now();
         Self {
-            origins, proxies, counters: Counters::new(16_384), seats: BTreeMap::new(), faults: Vec::new(),
+            stripe: false, origins, proxies, counters: Counters::new(16_384), seats: BTreeMap::new(), faults: Vec::new(),
             development: env::var("NODE_ENV").ok().as_deref() != Some("production"),
             clock: Arc::new(move || start.elapsed().as_millis() as u64),
         }
@@ -107,6 +108,12 @@ impl Policy {
         let Some(id) = &request.id else { return (headers, Err("random")) };
         headers.id = id.clone();
         let path = request.path.as_str();
+        if self.stripe && webhook(request) {
+            let ip = headers.ip;
+            let answer = self.limit((self.clock)(), Some(&mut headers), ip, "stripe-webhook", 60, 60,
+                "Too many webhook requests, please try again later");
+            return (headers, Ok(answer));
+        }
         // The extra spend action belongs only to the database concurrency trial.
         if (path == "/api/v1" || path.starts_with("/api/v1/")) &&
             !matches!(path, "/api/v1/premium/webhook/stripe" | "/api/v1/turns/spend") {
@@ -139,6 +146,11 @@ fn sender(text: &str) -> Option<IpAddr> {
         None => text.split_once(':').filter(|(_, port)| !port.contains(':')).map_or(text, |(host, _)| host),
     };
     host.parse().ok()
+}
+
+pub fn webhook(request: &Request) -> bool {
+    request.method == Method::Post && matches!(request.path.as_str(),
+        "/api/v1/premium/webhook/stripe" | "/api/v1/premium/webhook/stripe/")
 }
 
 pub fn reads_json(request: &Request) -> bool {

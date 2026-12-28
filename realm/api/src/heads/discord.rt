@@ -1,0 +1,225 @@
+use super::{Checked, support::public_id};
+use crate::{Call, Input, Refusal, check::Fields};
+
+const NOTICES: &[&str] = &[
+    "turns_capped", "pvp_attack", "pvp_scout", "boss_appeared", "boss_defeated", "expedition_recruiting", "expedition_finished",
+];
+const STATUSES: &[&str] = &["needs_info", "accepted", "rejected", "security", "closed"];
+
+pub(super) fn snow(fields: &mut Fields, key: &'static str) -> String {
+    fields.at(key).text().like(|s| {
+        s.len() >= 17 && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit())
+    }, "Invalid").get()
+}
+
+fn fingerprint(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b >= b'a' && b <= b'f'))
+}
+
+fn category(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b == b'_')
+}
+
+fn strict(mut fields: Fields) -> Result<(), Refusal> {
+    fields.nothing_else();
+    fields.end()
+}
+
+fn guild(call: &Call) -> Result<String, Refusal> {
+    let mut query = Fields::new(&call.query);
+    let guild_id = snow(&mut query, "guildId");
+    strict(query)?;
+    Ok(guild_id)
+}
+
+pub fn unsynced(call: &Call) -> Checked {
+    Ok(Input::DiscordGuild { guild_id: guild(call)? })
+}
+
+pub fn user(call: &Call) -> Checked {
+    let mut address = Fields::new(&call.address);
+    let discord_user_id = snow(&mut address, "discordUserId");
+    strict(address)?;
+    Ok(Input::DiscordUser { guild_id: guild(call)?, discord_user_id })
+}
+
+pub fn user_rank(call: &Call) -> Checked {
+    let mut address = Fields::new(&call.address);
+    let discord_user_id = snow(&mut address, "discordUserId");
+    let category = address.at("category").text().like(category, "Invalid").get();
+    strict(address)?;
+    Ok(Input::DiscordRank { guild_id: guild(call)?, discord_user_id, category })
+}
+
+fn search(call: &Call, maximum: usize) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let q = query.at("q").text().trim().least(1).most(maximum).get();
+    strict(query)?;
+    Ok(Input::DiscordSearch { q })
+}
+
+pub fn wiki_search(call: &Call) -> Checked { search(call, 120) }
+pub fn lookup(call: &Call) -> Checked { search(call, 64) }
+
+pub fn limited(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let limit = query.at("limit").given().map(|v| v.coerced().least(1).most(50).get());
+    strict(query)?;
+    Ok(Input::DiscordLimit { limit })
+}
+
+fn uuid(call: &Call, key: &'static str) -> Result<String, Refusal> {
+    let mut address = Fields::new(&call.address);
+    let id = address.at(key).text().uuid().get();
+    strict(address)?;
+    Ok(id)
+}
+
+pub fn synced(call: &Call) -> Checked {
+    Ok(Input::Id { id: uuid(call, "id")? })
+}
+
+pub fn ticket_context(call: &Call) -> Checked {
+    Ok(Input::Id { id: public_id(call)? })
+}
+
+pub fn duel_replay(call: &Call) -> Checked {
+    let duel_id = uuid(call, "duelId")?;
+    let mut query = Fields::new(&call.query);
+    let page = query.at("page").given().map(|v| v.coerced().least(1).most(100).get()).unwrap_or(1.0);
+    strict(query)?;
+    Ok(Input::DiscordReplay { duel_id, page })
+}
+
+pub fn get_preferences(call: &Call) -> Checked {
+    let mut query = Fields::new(&call.query);
+    let guild_id = snow(&mut query, "guildId");
+    let discord_user_id = snow(&mut query, "discordUserId");
+    strict(query)?;
+    Ok(Input::DiscordUser { guild_id, discord_user_id })
+}
+
+pub fn ack_notes(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let delivered_ids = body.at("deliveredIds").list(0, 100, |it| it.text().uuid().get());
+    let failed_ids = body.at("failedIds").list(0, 100, |it| it.text().uuid().get());
+    body.nothing_else();
+    let overlap = delivered_ids.iter().any(|id| failed_ids.contains(id));
+    body.refuse_if(overlap, "", "deliveredIds and failedIds must not overlap");
+    body.end()?;
+    Ok(Input::DiscordAck { delivered_ids, failed_ids })
+}
+
+pub fn link_codes(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let discord_user_id = snow(&mut body, "discordUserId");
+    let discord_guild_id = snow(&mut body, "discordGuildId");
+    strict(body)?;
+    Ok(Input::DiscordLink { discord_user_id, discord_guild_id })
+}
+
+pub fn new_duel(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let guild_id = snow(&mut body, "guildId");
+    let channel_id = snow(&mut body, "channelId");
+    let challenger_discord_user_id = snow(&mut body, "challengerDiscordUserId");
+    let target_discord_user_id = snow(&mut body, "targetDiscordUserId");
+    strict(body)?;
+    Ok(Input::DiscordDuel { guild_id, channel_id, challenger_discord_user_id, target_discord_user_id })
+}
+
+pub fn duel_message(call: &Call) -> Checked {
+    let duel_id = uuid(call, "duelId")?;
+    let mut body = Fields::new(&call.body);
+    let message_id = snow(&mut body, "messageId");
+    strict(body)?;
+    Ok(Input::DiscordMessage { duel_id, message_id })
+}
+
+pub fn duel_resolve(call: &Call) -> Checked {
+    let duel_id = uuid(call, "duelId")?;
+    let mut body = Fields::new(&call.body);
+    let accepted_by_discord_user_id = snow(&mut body, "acceptedByDiscordUserId");
+    strict(body)?;
+    Ok(Input::DiscordResolve { duel_id, accepted_by_discord_user_id })
+}
+
+pub fn xp_message(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let discord_guild_id = snow(&mut body, "discordGuildId");
+    let discord_user_id = snow(&mut body, "discordUserId");
+    let channel_id = snow(&mut body, "channelId");
+    let message_id = snow(&mut body, "messageId");
+    let message_fingerprint = body.at("messageFingerprint").text().like(fingerprint, "Invalid").get();
+    strict(body)?;
+    Ok(Input::DiscordXp { discord_guild_id, discord_user_id, channel_id, message_id, message_fingerprint })
+}
+
+pub fn xp_adjustment(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let discord_guild_id = snow(&mut body, "discordGuildId");
+    let actor_discord_user_id = snow(&mut body, "actorDiscordUserId");
+    let target_discord_user_id = snow(&mut body, "targetDiscordUserId");
+    let amount = body.at("amount").whole().get();
+    let reason = body.at("reason").text().trim().least(1).most(500).get();
+    strict(body)?;
+    Ok(Input::DiscordAdjustment { discord_guild_id, actor_discord_user_id, target_discord_user_id, amount, reason })
+}
+
+pub fn xp_role(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let profile_id = body.at("profileId").text().uuid().get();
+    let discord_guild_id = snow(&mut body, "discordGuildId");
+    let discord_user_id = snow(&mut body, "discordUserId");
+    let role_id = snow(&mut body, "roleId");
+    let level = body.at("level").whole().least(1).get();
+    let synced_at = body.at("syncedAt").given().map(|it| it.text().date_time().get());
+    strict(body)?;
+    Ok(Input::DiscordRole { profile_id, discord_guild_id, discord_user_id, role_id, level, synced_at })
+}
+
+pub fn triage_message(call: &Call) -> Checked {
+    let public_id = public_id(call)?;
+    let mut body = Fields::new(&call.body);
+    let guild_id = snow(&mut body, "guildId");
+    let triage_channel_id = snow(&mut body, "triageChannelId");
+    let triage_message_id = snow(&mut body, "triageMessageId");
+    strict(body)?;
+    Ok(Input::DiscordTriage { public_id, guild_id, triage_channel_id, triage_message_id })
+}
+
+pub fn ticket_thread(call: &Call) -> Checked {
+    let public_id = public_id(call)?;
+    let mut body = Fields::new(&call.body);
+    let thread_id = snow(&mut body, "threadId");
+    let created_by_discord_user_id = snow(&mut body, "createdByDiscordUserId");
+    strict(body)?;
+    Ok(Input::DiscordThread { public_id, thread_id, created_by_discord_user_id })
+}
+
+pub fn archive_thread(call: &Call) -> Checked {
+    let public_id = public_id(call)?;
+    let mut body = Fields::new(&call.body);
+    let actor_discord_user_id = snow(&mut body, "actorDiscordUserId");
+    strict(body)?;
+    Ok(Input::DiscordArchive { public_id, actor_discord_user_id })
+}
+
+pub fn ticket_status(call: &Call) -> Checked {
+    let public_id = public_id(call)?;
+    let mut body = Fields::new(&call.body);
+    let status = body.at("status").one_of(STATUSES);
+    let actor_discord_user_id = snow(&mut body, "actorDiscordUserId");
+    strict(body)?;
+    Ok(Input::DiscordStatus { public_id, status, actor_discord_user_id })
+}
+
+pub fn put_preference(call: &Call) -> Checked {
+    let mut body = Fields::new(&call.body);
+    let discord_guild_id = snow(&mut body, "discordGuildId");
+    let discord_user_id = snow(&mut body, "discordUserId");
+    let kind = body.at("type").one_of(NOTICES);
+    let enabled = body.at("enabled").flag();
+    strict(body)?;
+    Ok(Input::DiscordPreference { discord_guild_id, discord_user_id, kind, enabled })
+}

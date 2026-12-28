@@ -43,6 +43,14 @@ pub fn tickets(call: &Call) -> Checked {
 }
 
 pub fn open_ticket(call: &Call) -> Checked {
+    ticket(call, false)
+}
+
+pub fn report(call: &Call) -> Checked {
+    ticket(call, true)
+}
+
+fn ticket(call: &Call, discord: bool) -> Checked {
     let mut body = Fields::new(&call.body);
     let privacy = body.at("privacy").one_of(&["public_candidate", "private", "not_sure"]);
     let category = body.at("category").one_of(CATEGORIES);
@@ -61,6 +69,17 @@ pub fn open_ticket(call: &Call) -> Checked {
     let sentry_event_id = body.at("sentryEventId").given().map(|it| it.text().trim().most(64).get());
     let attachments = body.at("attachments").given()
         .map(|it| it.objects(0, 5, read_attachment));
+    if discord {
+        let discord_guild_id = super::discord::snow(&mut body, "discordGuildId");
+        let discord_user_id = super::discord::snow(&mut body, "discordUserId");
+        body.nothing_else();
+        body.end()?;
+        return Ok(Input::DiscordReport {
+            discord_guild_id, discord_user_id,
+            privacy, category, area, title, description, expected_behavior, actual_behavior, reproduction_steps,
+            screen, app_version, api_version, browser, device, request_id, sentry_event_id, attachments,
+        });
+    }
     body.nothing_else();
     body.end()?;
     Ok(Input::Ticket {
@@ -69,11 +88,16 @@ pub fn open_ticket(call: &Call) -> Checked {
     })
 }
 
-pub fn change_ticket(call: &Call) -> Checked {
+pub(super) fn public_id(call: &Call) -> Result<String, crate::Refusal> {
     let mut address = Fields::new(&call.address);
     let public_id = address.at("publicId").text().trim().like(crate::text::is_ticket, "Invalid").get();
     address.nothing_else();
     address.end()?;
+    Ok(public_id)
+}
+
+pub fn change_ticket(call: &Call) -> Checked {
+    let public_id = public_id(call)?;
     let mut body = Fields::new(&call.body);
     let status = body.at("status").given().map(|it| it.one_of(STATUSES));
     let note = body.at("note").given().map(|it| it.text().trim().most(2000).get());

@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinehttps",
+    const_eval = True,
+    deps = [
+        "//realm/foreign/openrattle/tls",
+        "//realm/foreign/openrattle/x509",
+        "//realm/online/https/pure:httpspure",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinehttps_test",
+    size = "small",
+    crate = ":onlinehttps",
+)

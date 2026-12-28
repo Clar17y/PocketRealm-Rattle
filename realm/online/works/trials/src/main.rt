@@ -123,9 +123,14 @@ impl Example {
         tx.if_undone(|| println!("action undone"))?;
         if self.name == "aside" {
             // This rollback must leave the earlier callbacks registered.
-            assert!(tx.aside(|tx| tx.ask("INSERT INTO rattle.example(id,n) VALUES(1,0)", &[]))?.is_none());
+            assert!(tx.aside(|tx| {
+                tx.after_commit(|| println!("wrong delivery"))?;
+                tx.after_commit(|| println!("wrong delivery"))?;
+                tx.ask("INSERT INTO rattle.example(id,n) VALUES(1,0)", &[])
+            })?.is_none());
         }
         let event = tx.aside(|tx| {
+            tx.after_commit(|| println!("saved inside"))?;
             tx.ask("UPDATE rattle.example SET n = n + 1 WHERE id = 1", &[])?;
             if attempt == 0 {
                 match self.name.as_str() {
@@ -141,6 +146,7 @@ impl Example {
             }
             Ok(Live { to: Target::Room("trial".into()), event: "kept".into(), json: "null".into() })
         })?;
+        tx.after_commit(|| println!("saved last"))?;
         Ok(Done { status: 200, body: self.name.clone(), live: event.into_iter().collect(), ..Done::default() })
     }
 }

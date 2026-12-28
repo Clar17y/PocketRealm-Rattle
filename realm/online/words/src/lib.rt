@@ -24,6 +24,8 @@ pub struct Request {
     pub path: String,
     pub query: String,
     pub token: Option<String>,
+    pub bot_key: Option<String>,
+    pub signature: Option<String>,
     pub id: Option<String>,
     pub json: bool,
     pub body: Vec<u8>,
@@ -45,6 +47,15 @@ pub struct Head {
     pub no_cache: bool,
     pub key: Option<String>,
     pub encoded: bool,
+}
+
+fn append_header(target: &mut Option<String>, value: &str) {
+    if let Some(current) = target {
+        current.push_str(", ");
+        current.push_str(value);
+    } else {
+        *target = Some(String::from(value));
+    }
 }
 
 fn name(text: &str) -> bool {
@@ -98,6 +109,7 @@ fn start(line: &str) -> Result<(Request, bool), u16> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     Ok((Request {
         method, path: path.to_string(), query: query.to_string(), token: None, id: None,
+        bot_key: None, signature: None,
         json: false, body: Vec::new(), upgrade: false,
     }, old))
 }
@@ -152,6 +164,8 @@ pub fn head(bytes: &[u8]) -> Result<Head, u16> {
                 }
             }
             "content-encoding" => h.encoded |= !value.eq_ignore_ascii_case("identity"),
+            "x-pocketrealm-bot-key" => append_header(&mut h.request.bot_key, value),
+            "stripe-signature" => append_header(&mut h.request.signature, value),
             "authorization" => {
                 if auth { return Err(400); }
                 auth = true;

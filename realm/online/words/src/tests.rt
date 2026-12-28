@@ -20,6 +20,8 @@ fn methods_and_head_boundaries()
         Authorization: Bearer abc\r\nx-request-id: 00000000-0000-4000-8000-000000000001").unwrap();
     assert!(h.request.method == Method::Patch && h.length == 7 && h.request.json && !h.last);
     assert!(h.request.token.as_deref() == Some("abc") && h.request.id.is_some());
+    let bot = head(b"POST / HTTP/1.1\r\nHost: a\r\nX-PocketRealm-Bot-Key: abc\r\nStripe-Signature: t=1\r\nstripe-signature: v1=x").unwrap();
+    assert!(bot.request.bot_key.as_deref() == Some("abc") && bot.request.signature.as_deref() == Some("t=1, v1=x"));
     assert!(Body::new(&h, 6).err() == Some(413));
     assert!(head(b"GET / HTTP/1.0").unwrap().last);
     assert!(head("GET / HTTP/1.1\r\nhost: a\r\nx-title: caf\u{e9}".as_bytes()).is_ok());

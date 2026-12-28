@@ -9,40 +9,6 @@ pub const APP: &str = "http://localhost:3002";
 pub const FROM: &str = "noreply@pocketrealm.gg";
 
 #[total]
-pub fn space(waiting: usize) -> bool
-    ensures limit { result ≡ true → waiting + 1 ≤ specs.capacity }
-{
-    waiting < 256
-}
-
-#[total]
-pub fn remaining(read: usize) -> usize
-    ensures limit { result ≤ specs.maximum }
-    ensures room { result ≡ specs.maximum - read }
-{
-    65536usize.saturating_sub(read)
-}
-
-#[total]
-fn visible(byte: u8) -> bool
-    ensures single { result ≡ true → (¬ (byte ≡ 10)) × (¬ (byte ≡ 13)) }
-{
-    byte >= 33 && byte <= 126
-}
-
-pub fn line(text: &str) -> bool { !text.is_empty() && text.bytes().all(visible) }
-
-pub fn endpoint(url: &str) -> Option<(&str, &str, u16, &str)> {
-    if !line(url) || url.bytes().any(|b| matches!(b, b'#' | b'@' | b'\\')) { return None; }
-    let (authority, path) = url.strip_prefix("https://")?.split_once('/')?;
-    let (host, port) = if let Some((name, port)) = authority.split_once(':') {
-        (name, port.parse::<u16>().ok()?)
-    } else { (authority, 443) };
-    if host.is_empty() || port == 0 { return None; }
-    Some((authority, host, port, path))
-}
-
-#[total]
 pub fn delay(status: u16, tries: u8) -> u64
     ensures bounded { result ≤ 10 }
     ensures last { 2 ≤ tries → result ≡ 0 }

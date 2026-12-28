@@ -18,6 +18,10 @@ pub struct Game {
     pub mail: Option<onlinemail::Mailbox>,
     pub board: Arc<Board>,
     pub secret: Vec<u8>,
+    pub bot: Option<[u8; 32]>,
+    pub stripe: bool,
+    pub checkout: bool,
+    pub webhook: Option<String>,
     pub ttl: onlineentry::Lifetimes,
     pub stopping: bool,
     pub seed: fn(&str) -> Option<u32>,
@@ -32,6 +36,8 @@ pub enum Dispatch {
     Reply(Answer),
     Busy(Failure),
     Password(onlineentry::Request),
+    Payment(crate::payments::Payment),
+    Confirm(onlinechampion::Delivery, onlinechampion::Status),
     Do(Box<dyn Act + Send>, Option<u32>),
     /// The answer comes before the work, so that not even its time tells what the work has found.
     Later(Box<dyn Act + Send>, Done),
@@ -208,6 +214,7 @@ struct Part {
 const PARTS: &[Part] = &[
     Part { route: onlineawards::route, handles: onlineawards::handles },
     Part { route: onlinebattle::route, handles: onlinebattle::handles },
+    Part { route: onlinediscord::route, handles: onlinediscord::handles },
     Part { route: onlinegoods::route, handles: onlinegoods::handles },
     Part { route: onlinehall::route, handles: onlinehall::handles },
     Part { route: onlinehero::route, handles: onlinehero::handles },
@@ -270,6 +277,10 @@ impl Game {
     pub fn find(&self, request: &Request) -> Option<(&'static Route, Json)> {
         if self.spends(request) { return routes::find(routes::Method::Get, "/api/v1/turns"); }
         let path = request.path.strip_suffix('/').unwrap_or(&request.path);
+        if !self.stripe && matches!(path, "/api/v1/premium/webhook/stripe") { return None; }
+        if !self.stripe && path.starts_with("/api/v1/admin/premium/purchases/") { return None; }
+        if self.bot.is_none() && path.starts_with("/api/v1/discord/") &&
+            (path != "/api/v1/discord/link" || request.method == Method::Delete) { return None; }
         method(request.method).and_then(|m| routes::find(m, path))
     }
 
@@ -279,6 +290,20 @@ impl Game {
             if route.path.starts_with("/health") {
                 let well = self.board.connected() > 0 && self.board.beat().is_some_and(|beat| beat < Duration::from_secs(3));
                 if let Some(answer) = health(route.path, self.stopping, well) { return Ok(answer); }
+            }
+            if route.path == "/api/v1/premium/webhook/stripe" {
+                let signature = request.signature.as_deref().filter(|s| !s.is_empty())
+                    .ok_or_else(|| refusal(400, "STRIPE_SIGNATURE_MISSING", "Missing Stripe signature"))?;
+                if !self.checkout { return Err(refusal(503, "STRIPE_NOT_CONFIGURED", "Stripe is not configured").into()); }
+                let secret = self.webhook.as_ref().ok_or_else(||
+                    refusal(503, "STRIPE_WEBHOOK_NOT_CONFIGURED", "Stripe webhook is not configured"))?;
+                let raw: &[u8] = if request.json { &request.body } else { &[] };
+                let seed = (self.seed)(&trace.id).ok_or_else(internal)?;
+                let delivery = onlinechampion::webhook(secret.as_bytes(), raw, signature, now, &trace.id, seed)?;
+                return Ok(match delivery {
+                    Some(delivery) => Dispatch::Do(Box::new(delivery), None),
+                    None => Dispatch::Say(onlinechampion::received()),
+                });
             }
         }
         let body = if !request.json || request.body.is_empty() { object! {} } else {
@@ -291,11 +316,22 @@ impl Game {
         // An address that nobody can decode stays empty until `walk` refuses it.
         let address = address(params).unwrap_or(Json::Null);
         let seed = (self.seed)(&trace.id).ok_or_else(internal)?;
+        let bot = route.guards.iter().any(|g| matches!(g, Guard::Bot));
         let claims = request.token.as_ref().and_then(|raw| jwt::check(raw.as_bytes(), now / 1000, &self.secret));
-        let sender = match &claims {
-            Some(_) => Sender::Player,
-            None if request.token.is_some() => Sender::Unknown,
-            None => Sender::Nobody,
+        let (claims, sender) = if bot {
+            let expected = self.bot.as_ref().ok_or_else(|| refusal(500, "BOT_AUTH_NOT_CONFIGURED", "Discord bot API key is not configured"))?;
+            let provided = request.bot_key.as_deref().unwrap_or_default().trim();
+            if provided.is_empty() || !crypto::ct::eq(expected, &crypto::sha2::sha256(provided.as_bytes())) {
+                return Err(refusal(401, "BOT_UNAUTHORIZED", "Bot API key missing or invalid").into());
+            }
+            (None, Sender::Bot)
+        } else {
+            let sender = match &claims {
+                Some(_) => Sender::Player,
+                None if request.token.is_some() => Sender::Unknown,
+                None => Sender::Nobody,
+            };
+            (claims, sender)
         };
         let query = query(&request.query);
         let call = Call { sender, address, query, body };
@@ -346,6 +382,7 @@ impl Game {
             if broken && !shared && !matches!(guard, Guard::SignedIn) { break; }
             a.next = a.next.saturating_add(1);
             match guard {
+                Guard::Bot => {},
                 Guard::SignedIn => signed_in(a.call.sender)?,
                 Guard::Admin => {
                     let account = a.claims.as_ref().ok_or_else(internal)?.account.clone();
@@ -370,6 +407,15 @@ impl Game {
             let sender = a.claims.as_ref().ok_or_else(internal)?;
             return Ok(Dispatch::Do(onlinehall::refused_log(sender, guild, error, &a.trace.id, a.seed), None));
         }
+        if self.checkout && matches!(a.route.path, "/api/v1/premium/checkout" | "/api/v1/premium/confirm") {
+            let player = a.claims.ok_or_else(internal)?.player;
+            let session = match input {
+                Input::Confirm { session_id } => Some(session_id),
+                Input::Empty => None,
+                _ => return Err(internal().into()),
+            };
+            return Ok(Dispatch::Payment(crate::payments::Payment { player, session, request: a.trace.id, seed: a.seed }));
+        }
         if onlineentry::handles(a.route) {
             let request = onlineentry::route(a.route, input, a.claims, a.trace.id, a.seed, &self.secret, now, self.ttl)?
                 .with_mail(self.mail.clone())?;
@@ -392,10 +438,11 @@ mod tests {
 
     #[test]
     fn exactly_one_owner_for_each_route() {
-        assert_eq!(routes::ROUTES.len(), 246);
+        assert_eq!(routes::ROUTES.len(), 278);
         let mut entry = 0;
         for route in routes::ROUTES {
-            let here = usize::from(health(route.path, false, true).is_some()) + usize::from(onlineentry::handles(route));
+            let here = usize::from(route.path == "/api/v1/premium/webhook/stripe")
+                + usize::from(health(route.path, false, true).is_some()) + usize::from(onlineentry::handles(route));
             let others = usize::from(onlineoffice::handles(route)) + PARTS.iter().filter(|part| (part.handles)(route)).count();
             assert_eq!(here + others, 1, "{}", route.path);
             entry += here;
