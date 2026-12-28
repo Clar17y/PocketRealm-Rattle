@@ -1,0 +1,83 @@
+#![dialect(Rust)]
+
+//! Exercise the socket action and presence snapshots on the worker board.
+use api::routes::{Method, find};
+use json::{Json, object};
+use jwt::Claims;
+use onlinebase::{Limits, Source};
+use onlineworks::{Act, Board, Done, Settings, Target, start};
+use std::sync::{Arc, mpsc};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+use storageclient::Address;
+
+fn submit(board: &Board, action: Box<dyn Act + Send>) -> Done {
+    let (send, receive) = mpsc::channel();
+    board.put(action, move |result| send.send(result).unwrap()).unwrap();
+    receive.recv_timeout(Duration::from_secs(20)).unwrap().unwrap()
+}
+
+fn main() {
+    let address = Address::read(&std::env::var("DATABASE_URL").unwrap()).unwrap();
+    assert!(address.database == "pocketrealm_parity");
+    let source = Source::new(&address, Limits { kept: 0, ..Limits::default() }).unwrap();
+    let now = Arc::new(AtomicU64::new(1_781_697_600_000));
+    let clock = now.clone();
+    let (board, workers) = start(&source, Settings { workers: 2, ..Settings::default() },
+        Arc::new(move || clock.load(Ordering::SeqCst)));
+    let actor = Claims {
+        player: "49b2bb4e-beef-4000-8000-000000000191".into(), account: "account-191".into(),
+        username: "Trial191".into(), role: "player".into(), season: None, name: None,
+    };
+    let send = |kind: &str, channel: &str, message: &str| {
+        let value = object! { "channelType": kind, "channelId": channel, "message": message };
+        let act = onlinepeople::chat("s".into(), actor.clone(), "chat:send".into(), value, 0).unwrap();
+        let done = submit(&board, act);
+        assert_eq!(done.status, 204);
+        done.live
+    };
+    let check = |kind: &str, channel: &str, error: Option<&str>| {
+        let events = send(kind, channel, "\u{1} Hello\u{7f}");
+        let [event] = events.as_slice() else { panic!("expected a single event"); };
+        let value = json::read(event.json.as_bytes()).unwrap();
+        if let Some(code) = error {
+            assert_eq!(event.to, Target::Socket("s".into()));
+            assert_eq!(event.event, "chat:error");
+            assert!(value.get("code") == Some(&Json::from(code)));
+        } else {
+            assert_eq!(event.to, Target::Room(format!("chat:{channel}")));
+            assert_eq!(event.event, "chat:message");
+            assert!(value.get("message") == Some(&Json::from(" Hello")));
+            assert!(value.get("title") == Some(&Json::from("Champion")));
+        }
+    };
+    assert!(send("world", "world", "\u{80}").is_empty());
+    assert!(send("world", "world", &"\u{1f43a}".repeat(101)).is_empty());
+    check("zone", "zone:away", Some("NOT_IN_CHANNEL"));
+    check("guild", "guild:away", Some("NOT_IN_CHANNEL"));
+    check("zone", "zone:here", None);
+    check("guild", "guild:here", None);
+    check("world", "world", None);
+    now.fetch_add(999, Ordering::SeqCst);
+    check("zone", "zone:here", Some("RATE_LIMITED"));
+    now.fetch_add(1, Ordering::SeqCst);
+    check("zone", "zone:here", None);
+    now.fetch_add(999, Ordering::SeqCst);
+    check("world", "world", Some("RATE_LIMITED"));
+    now.fetch_add(1, Ordering::SeqCst);
+    check("world", "world", None);
+
+    let (route, _) = find(Method::Get, "/api/v1/friends").unwrap();
+    let friend = "49b2bb4e-beef-4000-8000-000000000192".to_string();
+    for online in [false, true, false] {
+        onlinepeople::set_online_players(if online { std::slice::from_ref(&friend) } else { &[] });
+        let Ok(Some(act)) = onlinepeople::route(route, &api::Input::Empty, Some(&actor), "test", 0) else { panic!("no action"); };
+        let done = submit(&board, act);
+        let value = json::read(done.body.as_bytes()).unwrap();
+        let Some(Json::List(friends)) = value.get("friends") else { panic!("no friends list"); };
+        let [item] = friends.as_slice() else { panic!("expected a single friend"); };
+        assert!(item.get("isOnline") == Some(&Json::from(online)));
+    }
+    board.close();
+    workers.join();
+}

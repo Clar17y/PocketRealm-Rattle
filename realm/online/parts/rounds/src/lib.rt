@@ -1,0 +1,381 @@
+#![dialect(Rust)]
+
+//! World events, world bosses and guild expeditions.
+
+mod admin;
+mod clock;
+pub use clock::schedule_rounds;
+mod rules;
+mod boss;
+mod combat;
+mod raid;
+mod raid_finish;
+mod raid_log;
+mod raid_party;
+mod raid_stats;
+mod boss_resolve;
+mod boss_loot;
+mod events;
+mod orders;
+mod shop;
+mod expedition;
+mod layout;
+use expedition::Command;
+
+use api::routes::{Method, Route};
+use api::{Input, Refusal};
+use jwt::Claims;
+use onlinebase::Base;
+use std::cell::Cell;
+use onlineevents::SPAWN_SLOT;
+use onlineworks::{Act, Done, Locks, Mode, Root, Tx, Work};
+
+enum Action {
+    RaidClock(String),
+    RaidPage(Option<String>),
+    Force(raid::Attempt),
+    BossClock(String),
+    SpawnClock,
+    BossActive,
+    BossDetail(String),
+    BossSignup(String, bool, orders::Order),
+    BossRefused(Done),
+    HistoryRefused(Done),
+    Events,
+    // World events
+    EventsByZone(String),
+    EventDetail(String),
+    // Admin events, boss, expedition, scheduler
+    AdminEventTemplates,
+    AdminEventsActive,
+    AdminEventSpawn { template_index: f64, zone_id: String, duration_hours: f64, target: Option<String> },
+    AdminEventCancel(String),
+    AdminSchedulerStatus,
+    Shop(Option<String>),
+    AdminBossSpawn(String, String),
+    Fill,
+    Reset,
+    BossRound(String, f64),
+    BossHistory(f64, u32),
+    Cooldowns,
+    History(f64, u32),
+    Launch(u32),
+    Command(String, Command),
+}
+
+struct Rounds {
+    player: String,
+    request: String,
+    seed: u32,
+    action: Action,
+    /// This page shows what is saved, without catching up first.
+    saved: Cell<bool>,
+}
+
+/// Address ownership is independent of request validation and authentication.
+pub fn handles(route: &Route) -> bool {
+    matches!((route.method, route.path),
+        (Method::Post, "/api/v1/admin/boss/spawn") |
+        (Method::Post, "/api/v1/admin/events/:id/cancel") |
+        (Method::Get, "/api/v1/admin/events/active") |
+        (Method::Post, "/api/v1/admin/events/spawn") |
+        (Method::Get, "/api/v1/admin/events/templates") |
+        (Method::Post, "/api/v1/admin/expedition/fill") |
+        (Method::Post, "/api/v1/admin/expedition/reset-cooldowns") |
+        (Method::Get, "/api/v1/admin/scheduler-status") |
+        (Method::Get, "/api/v1/boss/:id") |
+        (Method::Get, "/api/v1/boss/:id/round/:num") |
+        (Method::Post, "/api/v1/boss/:id/signup") |
+        (Method::Get, "/api/v1/boss/active") |
+        (Method::Get, "/api/v1/boss/history") |
+        (Method::Get, "/api/v1/events") |
+        (Method::Get, "/api/v1/events/:id") |
+        (Method::Get, "/api/v1/events/zone/:zoneId") |
+        (Method::Get, "/api/v1/expedition/:id") |
+        (Method::Post, "/api/v1/expedition/:id/abandon") |
+        (Method::Post, "/api/v1/expedition/:id/auto-resolve") |
+        (Method::Post, "/api/v1/expedition/:id/force-round") |
+        (Method::Post, "/api/v1/expedition/:id/force-start") |
+        (Method::Patch, "/api/v1/expedition/:id/heal-target") |
+        (Method::Post, "/api/v1/expedition/:id/recover") |
+        (Method::Post, "/api/v1/expedition/:id/signup") |
+        (Method::Patch, "/api/v1/expedition/:id/target") |
+        (Method::Get, "/api/v1/expedition/active") |
+        (Method::Get, "/api/v1/expedition/cooldowns") |
+        (Method::Get, "/api/v1/expedition/history") |
+        (Method::Post, "/api/v1/expedition/launch") |
+        (Method::Get, "/api/v1/expedition/shop") |
+        (Method::Post, "/api/v1/expedition/shop/purchase")
+    )
+}
+
+/// The action behind a checked request, or None if the address belongs to another part.
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
+    -> Result<Option<Box<dyn Act + Send>>, Refusal>
+{
+    let Some(sender) = claims else { return Ok(None) };
+    let action = match (route.method, route.path, input) {
+        (Method::Get, "/api/v1/events", Input::Empty) => Action::Events,
+        (Method::Get, "/api/v1/boss/active", Input::Empty) => Action::BossActive,
+        (Method::Get, "/api/v1/boss/:id", Input::Id { id }) => Action::BossDetail(id.clone()),
+        (Method::Post, "/api/v1/boss/:id/signup", Input::Signup { id, auto_sign_up }) =>
+            Action::BossSignup(id.clone(), *auto_sign_up, orders::Order::admit(orders::seat(id, &sender.player))),
+        (Method::Get, "/api/v1/boss/:id", Input::Refused(error)) |
+        (Method::Post, "/api/v1/boss/:id/signup", Input::Refused(error)) => Action::BossRefused(onlineparts::refused(error, id)),
+        (Method::Get, "/api/v1/expedition/history", Input::Refused(error)) => Action::HistoryRefused(onlineparts::refused(error, id)),
+        (Method::Get, "/api/v1/events/zone/:zoneId", Input::Zone { zone_id }) => Action::EventsByZone(zone_id.clone()),
+        (Method::Get, "/api/v1/events/:id", Input::Id { id }) => Action::EventDetail(id.clone()),
+        (Method::Get, "/api/v1/admin/events/templates", Input::Empty) => Action::AdminEventTemplates,
+        (Method::Get, "/api/v1/admin/events/active", Input::Empty) => Action::AdminEventsActive,
+        (Method::Post, "/api/v1/admin/events/spawn", Input::SpawnEvent { template_index, zone_id, duration_hours, target }) =>
+            Action::AdminEventSpawn {
+                template_index: *template_index,
+                zone_id: zone_id.clone(),
+                duration_hours: *duration_hours,
+                target: target.clone(),
+            },
+        (Method::Post, "/api/v1/admin/events/:id/cancel", Input::Id { id }) => Action::AdminEventCancel(id.clone()),
+        (Method::Get, "/api/v1/admin/scheduler-status", Input::Empty) => Action::AdminSchedulerStatus,
+        (Method::Get, "/api/v1/expedition/active", Input::Empty) => Action::RaidPage(None),
+        (Method::Get, "/api/v1/expedition/:id", Input::Id { id }) => Action::RaidPage(Some(id.clone())),
+        (Method::Post, "/api/v1/expedition/:id/auto-resolve", Input::Id { id }) => Action::Force(raid::Attempt::new(id, true)),
+        (Method::Post, "/api/v1/expedition/:id/force-round", Input::Id { id }) => Action::Force(raid::Attempt::new(id, false)),
+        (Method::Get, "/api/v1/expedition/shop", Input::Empty) => Action::Shop(None),
+        (Method::Post, "/api/v1/expedition/shop/purchase", Input::Item { item_id }) => Action::Shop(Some(item_id.clone())),
+        (Method::Get, "/api/v1/expedition/cooldowns", Input::Empty) => Action::Cooldowns,
+        (Method::Get, "/api/v1/expedition/history", Input::Pagination { page, page_size }) => Action::History(*page, *page_size as u32),
+        (Method::Post, "/api/v1/expedition/launch", Input::Launch { tier }) => Action::Launch(*tier as u32),
+        (Method::Post, "/api/v1/expedition/:id/signup", Input::Id { id }) => Action::Command(id.clone(), Command::Signup),
+        (Method::Post, "/api/v1/expedition/:id/force-start", Input::Id { id }) => Action::Command(id.clone(), Command::Start),
+        (Method::Post, "/api/v1/expedition/:id/recover", Input::Id { id }) => Action::Command(id.clone(), Command::Recover),
+        (Method::Post, "/api/v1/expedition/:id/abandon", Input::Id { id }) => Action::Command(id.clone(), Command::Abandon),
+        (Method::Patch, "/api/v1/expedition/:id/target", Input::TargetMob { id, target_mob_id }) =>
+            Action::Command(id.clone(), Command::Target(target_mob_id.clone())),
+        (Method::Patch, "/api/v1/expedition/:id/heal-target", Input::Heal { id, heal_target_player_id }) =>
+            Action::Command(id.clone(), Command::Heal(heal_target_player_id.clone())),
+        (Method::Post, "/api/v1/admin/boss/spawn", Input::SpawnBoss { mob_template_id, zone_id }) =>
+            Action::AdminBossSpawn(mob_template_id.clone(), zone_id.clone()),
+        (Method::Post, "/api/v1/admin/expedition/reset-cooldowns", Input::Empty) => Action::Reset,
+        (Method::Post, "/api/v1/admin/expedition/fill", Input::Empty) => Action::Fill,
+        (Method::Get, "/api/v1/boss/:id/round/:num", Input::BossRound { id, num }) => Action::BossRound(id.clone(), *num),
+        (Method::Get, "/api/v1/boss/history", Input::Pagination { page, page_size }) => Action::BossHistory(*page, *page_size as u32),
+        _ => return Ok(None),
+    };
+    Ok(Some(Box::new(Rounds {
+        player: sender.player.clone(),
+        request: id.to_string(),
+        seed,
+        action,
+        saved: Cell::new(false),
+    })))
+}
+
+fn clock(action: Action, seed: u32) -> Box<dyn Act + Send> {
+    Box::new(Rounds { player: String::new(), request: String::new(), seed, action, saved: Cell::new(false) })
+}
+
+pub fn spawn_job(seed: u32) -> Box<dyn Act + Send> { clock(Action::SpawnClock, seed) }
+
+fn empty() -> Done {
+    Done { status: 204, body: String::new(), headers: Vec::new(), live: Vec::new(), save_refusal: false }
+}
+
+impl Act for Rounds {
+    fn players(&self) -> &[String] {
+        match self.action {
+            Action::RaidClock(_) | Action::BossClock(_) | Action::SpawnClock | Action::Events | Action::BossActive
+            | Action::EventsByZone(_) | Action::EventDetail(_) | Action::AdminEventTemplates
+            | Action::AdminEventsActive | Action::AdminSchedulerStatus => &[],
+            _ => std::slice::from_ref(&self.player),
+        }
+    }
+
+    fn shared_keys(&self) -> Vec<String> {
+        match &self.action {
+            Action::SpawnClock | Action::AdminEventSpawn { .. }
+            | Action::AdminEventCancel(_) | Action::AdminBossSpawn(..) => vec!["events/spawn".to_string()],
+            Action::BossClock(id) | Action::BossSignup(id, ..) | Action::BossDetail(id) => vec![format!("boss/{id}")],
+            Action::RaidClock(id) | Action::Command(id, _) => vec![orders::run(id)],
+            Action::Force(attempt) => vec![orders::run(&attempt.id)],
+            _ => Vec::new(),
+        }
+    }
+
+    fn mode(&self) -> Mode {
+        match self.action {
+            Action::EventsByZone(_) | Action::EventDetail(_) | Action::AdminEventTemplates
+            | Action::AdminEventsActive => Mode::Snapshot,
+            Action::AdminSchedulerStatus | Action::Shop(None) | Action::Cooldowns | Action::History(..) | Action::BossHistory(..)
+            | Action::BossRound(..) | Action::HistoryRefused(_) => Mode::Snapshot,
+            Action::BossActive | Action::BossRefused(_) => Mode::Snapshot,
+            Action::Events | Action::BossDetail(_) | Action::RaidPage(_) | Action::SpawnClock => Mode::View,
+            _ => Mode::Write,
+        }
+    }
+
+    fn seed(&self) -> u32 { self.seed }
+
+    fn as_saved(&self) -> bool {
+        matches!(self.action, Action::Events | Action::BossDetail(_) | Action::RaidPage(_)) && !self.saved.replace(true)
+    }
+
+    fn locks(&self, db: &mut Base, as_of: u64) -> Work<Locks> {
+        if self.saved.get() { return Ok(Locks::default()); }
+        let mut roots = Vec::new();
+        match &self.action {
+            Action::BossClock(id) | Action::BossDetail(id) | Action::BossSignup(id, ..) => roots.push(Root::Boss(id.clone())),
+            Action::RaidClock(id) => roots.push(Root::Run(id.clone())),
+            Action::RaidPage(id) => raid::plan(db, &self.player, id.as_deref(), &mut roots)?,
+            _ => {}
+        }
+        if matches!(self.action, Action::Events) {
+            let slot = db.ask("SELECT pg_try_advisory_xact_lock($1::bigint)", &[&SPAWN_SLOT])?;
+            if !slot.get(0).is_some_and(|r| r.get_bool(0).ok().flatten() == Some(true)) {
+                self.saved.set(true);
+                return Ok(Locks::default());
+            }
+        }
+        if matches!(self.action, Action::Events | Action::SpawnClock) {
+            if matches!(self.action, Action::SpawnClock) { roots.push(Root::Slot(SPAWN_SLOT)); }
+            let stale = db.ask("SELECT b.id FROM boss_encounters b JOIN world_events e ON e.id=b.event_id
+                WHERE e.status='active' AND e.expires_at<=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'
+                AND b.status IN ('waiting','in_progress')", &[&as_of])?;
+            for r in &stale { roots.push(Root::Boss(rowbase::text(r, 0)?.ok_or(onlineworks::Fault::BadRow)?)); }
+        }
+        if matches!(self.action, Action::AdminEventCancel(_) | Action::AdminEventSpawn { .. } | Action::AdminBossSpawn(..)) {
+            roots.push(Root::Slot(SPAWN_SLOT));
+        }
+        if let Action::AdminEventCancel(event) = &self.action {
+            let rows = db.ask("SELECT id FROM boss_encounters WHERE event_id=$1::text", &[event])?;
+            for row in &rows {
+                roots.push(Root::Boss(rowbase::text(row, 0)?.ok_or(onlineworks::Fault::BadRow)?));
+            }
+        }
+        if let Action::Command(id, _) = &self.action { roots.push(Root::Run(id.clone())); }
+        if let Action::Force(attempt) = &self.action {
+            attempt.observe(db)?;
+            roots.push(Root::Run(attempt.id.clone()));
+        }
+        if matches!(self.action, Action::Fill | Action::Reset) {
+            let query = if matches!(self.action, Action::Reset) { admin::FINISHED } else {
+                "SELECT e.id FROM guild_expeditions e JOIN guild_members m ON m.guild_id=e.guild_id
+                    WHERE m.player_id=$1::text AND e.status='recruiting'"
+            };
+            let rows = db.ask(query, &[&self.player])?;
+            for row in &rows {
+                roots.push(Root::Run(rowbase::text(row, 0)?.ok_or(onlineworks::Fault::BadRow)?));
+            }
+        }
+        Ok(Locks { roots, due: matches!(self.action, Action::BossClock(_) | Action::RaidClock(_) | Action::SpawnClock) })
+    }
+
+    fn roster(&self, db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
+        if matches!(self.action, Action::Events | Action::SpawnClock | Action::Reset) { return Ok(Vec::new()); }
+        let ids: Vec<String> = roots.iter().filter_map(|r| match r { Root::Run(id) => Some(id.clone()), _ => None }).collect();
+        if ids.is_empty() { return boss_resolve::boss_roster(db, roots); }
+        let rows = db.ask("SELECT player_id FROM guild_expedition_members WHERE expedition_id=ANY($1::text[])", &[&ids])?;
+        rows.iter().map(|r| rowbase::text(r, 0)?.ok_or(onlineworks::Fault::BadRow)).collect()
+    }
+
+    fn guilds(&self, db: &mut Base, _ids: &[String]) -> Work<Vec<String>> {
+        if !matches!(self.action, Action::Launch(_) | Action::Fill | Action::Reset | Action::Command(_, Command::Start | Command::Abandon)) {
+            return Ok(Vec::new());
+        }
+        let rows = db.ask("SELECT guild_id FROM guild_members WHERE player_id=$1::text", &[&self.player])?;
+        rows.iter().map(|r| rowbase::text(r, 0)?.ok_or(onlineworks::Fault::BadRow)).collect()
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.action {
+            Action::RaidPage(id) => self.raids(tx, id.as_deref(), false),
+            Action::RaidClock(id) => self.raids(tx, Some(id), true),
+            Action::Force(attempt) => self.forced(tx, attempt),
+            Action::HistoryRefused(refusal) => {
+                if onlinetax::guild_id(tx, &self.player)?.is_none() { self.history(tx, 1.0, 10) } else { Ok(refusal.clone()) }
+            }
+            Action::BossActive => boss::active(tx),
+            Action::BossClock(id) | Action::BossDetail(id) | Action::BossSignup(id, ..) => self.boss(tx, id),
+            Action::BossRefused(refusal) => Ok(refusal.clone()),
+            Action::Events => events::page(tx, &self.saved),
+            Action::SpawnClock => events::background(tx),
+            Action::EventsByZone(z) => events::by_zone(tx, z),
+            Action::EventDetail(id) => events::detail(tx, id, &self.request),
+            Action::AdminEventTemplates => admin::event_templates(),
+            Action::AdminEventsActive => admin::active_events(tx),
+            Action::AdminEventSpawn { template_index, zone_id, duration_hours, target } =>
+                admin::spawn_event(tx, &self.player, *template_index, zone_id, *duration_hours, target.as_deref()),
+            Action::AdminEventCancel(id) => admin::cancel_event(tx, &self.player, id),
+            Action::AdminSchedulerStatus => admin::scheduler_status(tx),
+            Action::AdminBossSpawn(mob, zone) => admin::spawn_boss(tx, &self.player, mob, zone),
+            Action::Fill => admin::fill_expedition(tx, &self.player, &self.request),
+            Action::Reset => admin::reset_expedition_cooldowns(tx, &self.player, &self.request),
+            Action::BossRound(id, num) => boss::round_detail(tx, id, *num, &self.player, &self.request),
+            Action::BossHistory(page, size) => boss::history(tx, &self.player, *page, *size),
+            Action::Cooldowns => self.cooldowns(tx),
+            Action::History(page, size) => self.history(tx, *page, *size),
+            Action::Launch(tier) => self.launch(tx, *tier),
+            Action::Command(id, cmd) => self.command(tx, id, cmd),
+            Action::Shop(buy) => shop::visit(tx, &self.player, buy.as_deref(), &self.request),
+        }
+    }
+}
+
+#[cfg(test)]
+mod round_tests;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shared_combat_pools() {
+        use super::rules::pools;
+        assert_eq!(pools(20, 20, 20, 0), (139, 110));
+        assert_eq!(pools(u32::MAX, 101, 110, 161), pools(100, 100, 100, 160));
+    }
+
+    #[test]
+    fn boss_capacity() {
+        let limit = bossfight::ROSTER as u64;
+        assert_eq!(super::rules::vacancies(limit, 63), 1);
+        assert_eq!(super::rules::vacancies(limit, 64), 0);
+        assert_eq!(super::rules::vacancies(limit, u64::MAX), 0);
+    }
+
+    #[test]
+    fn owns_rounds_addresses() {
+        let owned = api::routes::ROUTES.iter().filter(|route| super::handles(route)).count();
+        assert_eq!(owned, 31);
+    }
+}
+
+impl Rounds {
+    fn boss(&self, tx: &mut Tx<'_>, id: &str) -> Work<Done> {
+        let mut live = Vec::new();
+        let mut awards = boss_resolve::Awards::default();
+        if !self.saved.get() { boss_resolve::resolve(tx, id, &mut live, &mut awards)?; }
+        let done = match &self.action {
+            Action::BossDetail(id) => boss::detail(tx, id, &self.player, &self.request)?,
+            Action::BossSignup(id, auto, order) => {
+                // An automatic signup is for the next round in any case.
+                let bought = if *auto { None } else { order.late() };
+                let reply = boss::signup(tx, id, &self.player, *auto, bought, &self.request)?;
+                if reply.status == 200 { awards.registered(&self.player); }
+                reply
+            }
+            _ => empty(),
+        };
+        awards.finish(tx, done, live)
+    }
+}
+
+fn usernames(tx: &mut Tx<'_>, pids: Vec<String>) -> Work<std::collections::BTreeMap<String, String>> {
+    let mut usernames = std::collections::BTreeMap::new();
+    if !pids.is_empty() {
+        let urows = tx.ask("SELECT id, username FROM players WHERE id = ANY($1::text[])", &[&pids])?;
+        for r in &urows {
+            if let (Some(uid), Some(name)) = (rowbase::text(r, 0)?, rowbase::text(r, 1)?) {
+                usernames.insert(uid, name);
+            }
+        }
+    }
+    Ok(usernames)
+}

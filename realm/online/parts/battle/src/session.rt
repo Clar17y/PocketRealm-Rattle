@@ -1,0 +1,171 @@
+#![dialect(Rust)]
+
+//! Private room state. Store the inputs for immutable combat stats and the
+//! cursor of the current round. Reopening never replays a previous draw.
+use super::*;
+use core::num::MaybeNan;
+use siteplay::{Active, Fight};
+
+pub(super) fn list<'a>(v: &'a Json, k: &str) -> Work<&'a [Json]> {
+    match v.get(k) { Some(Json::List(a)) => Ok(a), _ => Err(Fault::BadRow) }
+}
+
+pub(super) fn number(v: &Json, k: &str) -> Work<f64> {
+    match v.get(k) { Some(Json::Number(n)) if n.is_finite() => Ok(*n), _ => Err(Fault::BadRow) }
+}
+
+pub(super) fn uint(v: &Json, k: &str) -> Work<u32> {
+    let n = number(v, k)?;
+    if f64::from(n as u32) != n { return Err(Fault::BadRow); }
+    Ok(n as u32)
+}
+
+fn array<const N: usize>(v: &Json, key: &str) -> Work<[u32; N]> {
+    let values = list(v, key)?;
+    if values.len() != N { return Err(Fault::BadRow); }
+    let mut result = [0u32; N];
+    for (out, value) in result.iter_mut().zip(values) {
+        let Json::Number(n) = value else { return Err(Fault::BadRow); };
+        if *n != f64::from(*n as u32) { return Err(Fault::BadRow); }
+        *out = *n as u32;
+    }
+    Ok(result)
+}
+
+pub(super) fn real(n: MaybeNan<f64>) -> f64 { f64::from_bits(n.to_bits()) }
+
+fn effects(values: &[Active]) -> Vec<Json> {
+    values.iter().map(|a| object! {
+        "name": a.name, "stat": a.stat, "gain": a.gain, "loss": a.loss, "left": a.left,
+        "damage": a.damage, "physical": a.physical, "skill": a.skill
+    }).collect()
+}
+
+fn restore(v: &Json) -> Work<Vec<Active>> {
+    let mut result = Vec::new();
+    for a in list(v, "effects")? {
+        let key = (text(a, "name")?, text(a, "stat")?);
+        let (name, stat) = (0..rotations::COUNT).filter_map(tactics::effect).map(|e| (e.name, e.stat))
+            .chain((1..=7).filter_map(|k| siteplay::data::aftermath(k, false)).map(|e| (e.name, e.stat)))
+            .chain([("Resist Potion", "defence"), ("Resist Potion (Magic)", "magicDefence"),
+                ("Elixir of Power", "attackPercent"), ("Potion Sickness", "potionSickness")])
+            .find(|pair| *pair == key).ok_or(Fault::BadRow)?;
+        result.push(Active { name, stat, gain: uint(a, "gain")?, loss: uint(a, "loss")?, left: uint(a, "left")?,
+            damage: uint(a, "damage")?, physical: matches!(a.get("physical"), Some(Json::Flag(true))), skill: uint(a, "skill")? });
+    }
+    Ok(result)
+}
+
+pub(super) struct Room {
+    pub base: Json,
+    pub fight: Fight,
+    pub logs: Vec<Json>,
+    pub consumed: Vec<String>,
+}
+
+impl Room {
+    pub fn open(base: Json, seed: u32, manual: bool) -> Work<Self> {
+        let [vitality, strength, dexterity, intelligence, luck, evasion] = array(&base, "attributes")?;
+        let stats = attributes::Stats { vitality, strength, dexterity, intelligence, luck, evasion };
+        let [melee, ranged, magic, broken] = array(&base, "skills")?;
+        let form = styles::Form { ranged, magic, broken };
+        // The pools depend on the skills alone, so they come from bare hands.
+        let bare = || siteplay::hero(&stats, 1, melee, 0, &[0; 12], styles::Form { broken: 0, ..form }).map_err(|_| Fault::BadRow);
+        let mut hero = bare()?;
+        hero.stats = onlinehand::rewarded(&stats, uint(&base, "hp")?, melee, uint(&base, "mask")?, &array(&base, "worn")?, form, true)
+            .map_err(|_| Fault::BadRow)?;
+        if base.get("guildDamage").is_some() {
+            let damage = MaybeNan::new(number(&base, "guildDamage")?);
+            let defence = MaybeNan::new(number(&base, "guildDefence")?);
+            let h = &mut hero.stats;
+            h.low = guildworks::boosted(h.low, damage);
+            h.high = guildworks::boosted(h.high, damage);
+            h.defence = guildworks::boosted(h.defence, defence);
+            h.magic_defence = guildworks::boosted(h.magic_defence, defence);
+        }
+        let mut party = Vec::new();
+        for member in list(&base, "party")? {
+            party.push(dens::Slot { mob: uint(member, "mob")?, role: uint(member, "rank")?,
+                room: uint(&base, "room")?, prefix: uint(member, "modifier")? });
+        }
+        let mut marks = Vec::new();
+        for mark in list(&base, "marks")? { marks.push((uint(mark, "kind")?, uint(mark, "target")?)); }
+        let (stamina, mana, stock) = (uint(&base, "stamina")?, uint(&base, "mana")?, array(&base, "stock")?);
+        let enter = |hero: siteplay::Hero, place: dens::Slot| {
+            siteplay::open(hero, &marks, &[place], stamina, mana, &stock, seed, manual).map_err(|_| Fault::BadRow)
+        };
+        // The released rule lets only neighbours into a room together. So each monster enters alone and joins the first.
+        let (first, others) = party.split_first().filter(|(_, others)| others.len() < 5).ok_or(Fault::BadRow)?;
+        let mut fight = enter(hero, *first)?;
+        for place in others { fight.foes.extend(enter(bare()?, *place)?.foes); }
+        for (member, foe) in list(&base, "party")?.iter().zip(&mut fight.foes) {
+            if member.get("cap").is_some() {
+                foe.cap = uint(member, "cap")?;
+                foe.hp = foe.cap;
+                foe.xp = uint(member, "xp")?;
+            }
+        }
+        Ok(Self { base, fight, logs: Vec::new(), consumed: Vec::new() })
+    }
+
+    pub fn snapshot(&self) -> Json {
+        let f = &self.fight;
+        let foes = f.foes.iter().map(|m| object! { "hp": m.hp, "effects": effects(&m.effects) }).collect::<Vec<_>>();
+        object! {
+            "base": self.base.clone(), "logs": self.logs.clone(), "round": f.rounds, "hp": f.hp, "stamina": real(f.stamina),
+            "mana": real(f.mana), "effects": effects(&f.effects), "foes": foes, "damage": f.damage.to_vec(),
+            "cost": f.cost.to_vec(), "stock": f.stock.to_vec(), "used": f.consumed.to_vec(), "bottles": self.consumed.clone(),
+            "playerHits": f.player_hits, "mobHits": f.mob_hits
+        }
+    }
+
+    pub fn resume(state: &Json, seed: u32) -> Work<Self> {
+        let mut room = Self::open(state.get("base").ok_or(Fault::BadRow)?.clone(), seed, true)?;
+        room.logs = list(state, "logs")?.to_vec();
+        for id in list(state, "bottles")? {
+            let Json::Text(value) = id else { return Err(Fault::BadRow); };
+            room.consumed.push(value.clone());
+        }
+        let f = &mut room.fight;
+        f.rounds = uint(state, "round")?;
+        f.hp = uint(state, "hp")?;
+        f.stamina = MaybeNan::new(number(state, "stamina")?);
+        f.mana = MaybeNan::new(number(state, "mana")?);
+        f.stock = array(state, "stock")?;
+        f.consumed = array(state, "used")?;
+        f.damage = array(state, "damage")?;
+        f.cost = array(state, "cost")?;
+        f.player_hits = uint(state, "playerHits")?;
+        f.mob_hits = uint(state, "mobHits")?;
+        f.effects = restore(state)?;
+        let foes = list(state, "foes")?;
+        if foes.len() != f.foes.len() || f.rounds as usize != room.logs.len() || f.rounds >= siteplay::MANUAL_ROUNDS {
+            return Err(Fault::BadRow);
+        }
+        for (foe, saved) in f.foes.iter_mut().zip(foes) {
+            foe.hp = uint(saved, "hp")?;
+            foe.effects = restore(saved)?;
+        }
+        Ok(room)
+    }
+
+    pub fn save(&self, tx: &mut Tx<'_>, player: &str, id: &str) -> Work<()> {
+        let expires = i64::try_from(tx.now.saturating_add(302_400_000)).map_err(|_| Fault::BadRow)?;
+        let state = onlineparts::encode(&self.snapshot());
+        tx.ask("INSERT INTO rattle.room_fights(player_id,site_id,expires_ms,state)
+            VALUES($1::text,$2::text,$3::bigint,$4::text::jsonb)
+            ON CONFLICT (player_id,site_id) DO UPDATE SET expires_ms=EXCLUDED.expires_ms,state=EXCLUDED.state",
+            &[&player, &id, &expires, &state])?;
+        Ok(())
+    }
+
+    pub fn read(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Option<Self>> {
+        let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        tx.ask("DELETE FROM rattle.room_fights WHERE player_id=$1::text AND expires_ms<=$2::bigint", &[&player, &now])?;
+        let rows = tx.ask("SELECT state::text FROM rattle.room_fights WHERE player_id=$1::text AND site_id=$2::text",
+            &[&player, &id])?;
+        let Some(row) = rows.get(0) else { return Ok(None); };
+        let state = parse(&rowbase::text(row, 0)?.ok_or(Fault::BadRow)?)?;
+        Ok(Some(Self::resume(&state, tx.rng.x)?))
+    }
+}

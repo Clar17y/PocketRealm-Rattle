@@ -1,0 +1,149 @@
+#![dialect(Rust)]
+
+use crate::{Letter, transport::Service};
+use mailpure::{delay, space};
+use std::collections::VecDeque;
+use std::env;
+use std::io::{self, Write};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+struct State {
+    letters: VecDeque<Letter>,
+    stopping: bool,
+    running: bool,
+    dropped: usize,
+}
+
+#[derive(Default)]
+struct Queue {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+#[derive(Clone)]
+pub struct Mailbox(Arc<Queue>);
+
+pub struct Sender {
+    queue: Mailbox,
+    worker: JoinHandle<()>,
+}
+
+impl Sender {
+    pub fn start(comparison: bool) -> Result<Option<Self>, &'static str> {
+        let key = match env::var("RESEND_API_KEY") {
+            Ok(key) => key,
+            Err(env::VarError::NotPresent) => String::new(),
+            Err(_) => return Err("Invalid RESEND_API_KEY."),
+        };
+        if key.is_empty() {
+            let _ = writeln!(io::stderr(), "This server sends no mail.");
+            return Ok(None);
+        }
+        let service = Service::load(key, comparison).ok_or("Invalid mail settings or certificate file.")?;
+        let queue = Mailbox(Arc::new(Queue::default()));
+        let work = queue.clone();
+        let worker = thread::Builder::new().spawn(move || work.run(service)).map_err(|_| "Cannot start mail sender.")?;
+        Ok(Some(Self { queue, worker }))
+    }
+
+    pub fn mailbox(&self) -> Mailbox { self.queue.clone() }
+
+    pub fn stop(&self) {
+        let mut state = self.queue.lock();
+        state.stopping = true;
+        state.dropped = state.letters.len();
+        state.letters.clear();
+        self.queue.0.changed.notify_one();
+    }
+
+    pub fn finished(&self) -> bool { self.worker.is_finished() }
+
+    pub fn report(&self) {
+        let state = self.queue.lock();
+        let count = state.dropped.saturating_add(usize::from(state.running));
+        let _ = writeln!(io::stderr(), "Mail dropped: {count}");
+    }
+}
+
+impl Mailbox {
+    fn lock(&self) -> MutexGuard<'_, State> { self.0.state.lock().unwrap_or_else(|e| e.into_inner()) }
+
+    pub fn enqueue(&self, letter: Letter) {
+        let mut state = self.lock();
+        if state.stopping {
+            state.dropped = state.dropped.saturating_add(1);
+        } else if space(state.letters.len()) {
+            let wake = !state.running && state.letters.is_empty();
+            state.letters.push_back(letter);
+            drop(state);
+            if wake { self.0.changed.notify_one(); }
+        } else {
+            drop(state);
+            let _ = writeln!(io::stderr(), "Mail: full");
+        }
+    }
+
+    fn next(&self) -> Option<Letter> {
+        let mut state = self.lock();
+        state.running = false;
+        while !state.stopping {
+            if let Some(letter) = state.letters.pop_front() {
+                state.running = true;
+                return Some(letter);
+            }
+            state = self.0.changed.wait(state).unwrap_or_else(|e| e.into_inner());
+        }
+        None
+    }
+
+    fn retry(&self, seconds: u64) -> bool {
+        let start = Instant::now();
+        let mut state = self.lock();
+        while !state.stopping {
+            let left = Duration::from_secs(seconds).saturating_sub(start.elapsed());
+            if left.is_zero() { return true; }
+            state = self.0.changed.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        false
+    }
+
+    fn run(&self, mut service: Service) {
+        while let Some(letter) = self.next() {
+            let body = letter.body(&service.from, &service.app);
+            for tries in 0..3 {
+                let status = service.post(letter.key, &body).unwrap_or(0);
+                if (200..300).contains(&status) { break; }
+                let wait = delay(status, tries);
+                if wait == 0 || !self.retry(wait) {
+                    let _ = writeln!(io::stderr(), "Mail: {status}");
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Kind;
+
+    #[test]
+    fn admission_is_bounded_and_stops_with_the_server() {
+        let queue = Mailbox(Arc::new(Queue::default()));
+        let letter = || Letter::new([0; 16], Kind::Verify, "fixture", String::new(), "");
+        for _ in 0..257 { queue.enqueue(letter()); }
+        assert_eq!(queue.lock().letters.len(), 256);
+        assert!(queue.next().is_some());
+        queue.enqueue(letter());
+        assert_eq!(queue.lock().letters.len(), 256);
+        queue.lock().stopping = true;
+        queue.enqueue(letter());
+        assert_eq!(queue.lock().dropped, 1);
+        assert!(!queue.retry(10));
+        assert!(queue.next().is_none());
+    }
+}

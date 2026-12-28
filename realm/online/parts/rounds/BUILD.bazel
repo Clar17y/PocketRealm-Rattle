@@ -1,0 +1,46 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinerounds",
+    const_eval = True,
+    deps = [
+        "//damage:damage",
+        "//realm/bossfight:bossfight",
+        "//realm/bossloot:bossloot",
+        "//realm/encounters:encounters",
+        "//realm/outfit:outfit",
+        "//realm/rotations:rotations",
+        "//realm/styles:styles",
+        "//realm/online/shared/fighters:onlinefighters",
+        "//realm/online/shared/gear:onlinegear",
+        "//realm/online/shared/news:onlinenews",
+        "//realm/online/shared/settle:onlinesettle",
+        "//realm/api:api",
+        "//realm/json:json",
+        "//realm/jwt:jwt",
+        "//realm/online/base:onlinebase",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/shared/events:onlineevents",
+        "//realm/online/shared/progress:onlineprogress",
+        "//realm/online/turns:onlineturns",
+        "//realm/online/works:onlineworks",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/bag:onlinebag",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/pools:onlinepools",
+        "//realm/online/shared/tax:onlinetax",
+        "//realm/raidfight:raidfight",
+        "//realm/tactics:tactics",
+        "//realm/raids:raids",
+        "//realm/wilds:wilds",
+        "//resources:resources",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinerounds_test",
+    size = "small",
+    crate = ":onlinerounds",
+)

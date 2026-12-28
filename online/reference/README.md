@@ -6,38 +6,53 @@ Replay sends the saved requests to a test server and reports differences.
 
 In one full replay, the original matched the recordings exactly on 2,648
 of 2,684 steps across 55 suites. The [replay report](verification/README.md)
-explains the 36 differing steps and why the count varies. See the [route matrix](COVERAGE.md) for outcomes and the
+explains the 36 differing steps and why the count varies. It also covers the 65 steps
+recorded since, 40 of them in a 56th suite, `outside`, and 4 in a 57th, `ranks`, the 2,966 steps in 14 suites
+of [random walks](#random-walks) and of what they found, and a replay of the first 57 suites in the
+image for speed tests. See the [route matrix](COVERAGE.md) for outcomes and the
 [contract](CONTRACT.md) for scenario checks. The [speed tests](measurements/README.md)
-use a separate workload and random stream.
+use a separate workload and can compare two servers.
 
 ## Run from the Rattle repository root
 
 Use Python 3.12+, Git, and local Linux containers in Docker. The lab expects local images
-`node:24-alpine`, `postgres:16-alpine`, `redis:7-alpine` and `swift:6.2-noble`. The last image
-provides Clang to compile the clock shim without installing a compiler. Leave `DOCKER_HOST`
-unset. Supply a local Git repository containing the original commit, in any checkout state.
-The default is `game`. Pull any missing images before building.
+`node:24-alpine`, `postgres:16-alpine`, `redis:7-alpine` and `swift:6.2-noble` with the digest below. The last
+image provides Clang to compile the clock shim without installing a compiler. Leave `DOCKER_HOST` unset.
+Supply a local Git repository containing the original commit, in any checkout state. The default is
+`game`. Pull any missing images before building.
 
 ```sh
 docker pull node:24-alpine
 docker pull postgres:16-alpine
 docker pull redis:7-alpine
-docker pull swift:6.2-noble
+docker pull swift:6.2-noble@sha256:27e5cc21c07d96c69772d5ac5051c96fbb5c0ea4732ffcc598f173d8a29e4670
 python -B -m online.reference.lab --game /path/to/PocketRealm build
 python -B -m online.reference.lab --game /path/to/PocketRealm replay journey
 python -B -m online.reference.lab --game /path/to/PocketRealm test
 python -B -m online.reference.lab --game /path/to/PocketRealm replay
 ```
 
+Docker Desktop stops its engine after five minutes without a container. Until the next one starts,
+`replay --server` and `bench` end with `No such image`, because they name the last image by its digest.
+Start any container first, for example with `docker run --rm --network none postgres:16-alpine true`.
+
 The build reads the exact Git object. It leaves the checkout alone and ignores local
 environment files. It checks registry hosts and integrity fields in the original lockfile,
 runs `npm ci --ignore-scripts` and then `build:api` with the pinned Prisma generator.
 All installation happens inside the build.
 
+It makes two images. `pocketrealm-reference:49b2bb4e` serves recordings and replays.
+`pocketrealm-hosted:49b2bb4e` has the same files on a system with glibc for the
+[speed tests](measurements/README.md#the-system-under-the-servers). The build fetches its two base images by
+their digests if they are missing, and Prisma's query engine for Debian from `binaries.prisma.sh`, whose
+SHA-256 it checks. With `--original-image pocketrealm-hosted:49b2bb4e` a replay runs the original in this image.
+
 Local runs use a new network namespace with only loopback. PostgreSQL 16, Redis 7,
 the original API and the client share it. No host mounts or published ports are used.
-The data directories are tmpfs. The launcher removes its labeled containers and volumes
-when the command exits. Docker retains the build image for repeated runs.
+The data directories are tmpfs, except in `bench --storage disk`. The launcher removes its
+containers and volumes when the command exits or is stopped with Ctrl-C. After a forced kill, use `docker rm -fv` on the
+containers with the label `pocketrealm.reference.run`. Docker retains the build image for
+repeated runs.
 The original API has only fixture credentials. Email cannot leave the namespace.
 The [schema loader](../postgres/README.md) reads the original migrations and checks the resulting tables.
 The original seed supplies game data and Arena bots.
@@ -72,6 +87,10 @@ only if replay reports exactly those two differences.
 The command also checks late writes and events, fixture identities, headers, socket
 reconnections and refusals, token signatures and password hashes. It verifies that
 reset restores the roulette sequence after a transaction advances it and rolls back.
+Reset must also empty the tables that a server keeps in a schema of its own, and a run against
+an external server must refuse to start while they hold rows. The test fills Redis and flushes it.
+Redis must use less than half a CPU second in the next second. At the end three people click for two seconds in a
+thread of their own, as in `bench --people`.
 
 ## Compare another server
 
@@ -79,11 +98,11 @@ reset restores the roulette sequence after a transaction advances it and rolls b
 
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm replay journey --server ./server
-python -B -m online.reference.lab --game /path/to/PocketRealm --output candidate bench 10 --server ./server
+python -B -m online.reference.lab --game /path/to/PocketRealm --output compare bench 10 --server ./server
 ```
 
-Supply a dynamically linked Linux x86-64 executable and a local runtime image (`--server-image`, default
-`swift:6.2-noble`). The launcher copies the program and clock shim into a separate
+Supply a dynamically linked Linux x86-64 executable and a local runtime image (`--server-image`). The default is
+the `swift:6.2-noble` on which `pocketrealm-hosted` is built. The launcher copies the program and clock shim into a separate
 container. It runs as UID and GID 65534 on the private loopback network. It receives
 `DATABASE_URL`, `REDIS_URL`, `PORT=4000`, `TZ=UTC`, the test `JWT_SECRET` and the
 clock preload. Repeat `--server-env NAME=VALUE` or `--server-arg=VALUE` as needed.
@@ -91,9 +110,17 @@ For the fixed clock to work, the program must read wall time through
 `gettimeofday` or `clock_gettime(CLOCK_REALTIME)` in the dynamic runtime.
 Static binaries bypass the preload. It leaves `time()` and `CLOCK_REALTIME_COARSE` alone.
 The program must answer `GET /health/live` on port 4000 within 30 seconds.
-One process serves the selected suites or trials. The lab resets the database and
-Redis before each, so keep any in-process state in mind. The program must implement
-the random stream below. Use a separate output directory for candidate timings.
+One process serves the selected suites. Before each, the lab resets Redis and the database,
+including tables that the program keeps in schemas of its own. Keep any in-process state in
+mind. The program must implement the random stream below.
+
+`bench` measures the original and the program in turns, each trial with a fresh process and a
+fresh copy of the same data in memory or on disk. It also records the CPU time and memory that
+each of them needs. Redis counts for a server that connects to it. With `bench --people 100,500`
+the lab tests 100 and then 500 players who pause between clicks. Run `timings.py` on the results to find
+the highest tested load that meets both the response rate and latency limits.
+If one server breaks down, its result says why, and the other one goes on.
+[The measurement guide](measurements/README.md) explains the options.
 
 Run `degraded` and `draining` separately from the ordinary suites. A single healthy
 process cannot match all three conditions. Use `--server-env` with the program's own
@@ -107,8 +134,12 @@ Leave all tables empty or keep exactly the backpack recipes and item templates
 from the migrations. Keep other clients and scheduled tasks out.
 
 The runner **writes and resets fixtures** between suites, including the roulette
-spin sequence. Give its test role data and sequence privileges. Use the
-[clock, random stream and session settings](#clock-and-randomness-contract) below.
+spin sequence. Give its test role data and sequence privileges. A server that keeps
+state of its own in the database, like the original does in Redis, puts it into the
+schema `rattle`. The runner refuses to start while a table there holds rows, and
+empties these tables with every reset. It leaves all other schemas alone.
+
+Use the [clock, random stream and session settings](#clock-and-randomness-contract) below.
 The client container must be able to reach all three URLs.
 
 ```sh
@@ -129,9 +160,10 @@ from test traffic and honor `X-Forwarded-For`.
 
 The public fixture password is `Sample-Only-4567`, including for the admin.
 An external run leaves the last fixture and its changes, including accounts, sessions,
-game rows, sequence values and Redis keys. A failed suite can leave partial changes.
-Discard both stores and restart the process after use. The `closed` suite
-needs Redis for a specific betting boundary, a held resolution lock and a malformed loot session.
+game rows, the server's own rows, sequence values and Redis keys. A failed suite can
+leave partial changes. Discard both stores and restart the process after use. The `closed`
+suite needs Redis for a specific betting boundary, a held resolution lock and a malformed
+loot session.
 The `interruptions` suite also uses Redis to exercise an unreadable combat session.
 The `degraded` and `draining` suites expect the target to be in those states.
 The runner cannot put a candidate into shutdown or disconnect its database.
@@ -140,12 +172,14 @@ An external target that cannot sign in cannot pass the database check.
 ### Read replay results
 
 Every difference is a JSON line on stdout, with the suite, path, expected and actual values.
-A path starts with the case name. The remaining components use JSON Pointer escaping.
-Row differences include the table and primary key. A simultaneous step gives its batch size.
+Paths start with the case name, except for opening events under `/connect`. Path components use JSON Pointer escaping.
+Differences for recorded rows and late writes include `table` and `primaryKey`.
+Extra rows appear in `actual` without those top-level fields. A simultaneous step gives its batch size.
 For later steps, `previousBatch` identifies the last multi-request group. The `bankWriters`
 and `interleave` fields identify additional database clients on the step itself.
 Replay continues after a differing answer, failed connection or mismatched row.
-A failed setup, server startup, recording load or observation stops that suite.
+If the native server fails to start, replay stops before the first suite.
+An error setting up a suite, starting the original, loading a recording or observing a step stops only that suite.
 The diagnostic names the suite, step (or opening), phase and number of steps
 still uncompared. This includes the current step until comparison finishes.
 If the recording cannot be read, the count is `unknown`. A failure to count
@@ -191,8 +225,8 @@ HTTP replies include CORS, Vary, content type and disposition, cache control,
 retry and rate limits, cookies, redirects and request IDs when present.
 The [header list](session.mjs) also retains the security headers set by Helmet,
 including their values, and detects an exposed `X-Powered-By`.
-`recordings/environment.json` gives image IDs and PostgreSQL, Redis and Node versions
-for the latest recording run.
+When the launcher exports recordings, it writes the run's image IDs and PostgreSQL, Redis and Node versions
+to `recordings/environment.json` by default. Earlier suites in the same directory can come from other runs.
 The actor in `who` selects the Bearer token. `bind` reuses a session returned by the server.
 
 The case modules run **only during recording**. Replay uses the saved requests and
@@ -230,7 +264,8 @@ that many real milliseconds later. The `rechecks` suite also holds one database 
 to create a repeatable precondition change between two reads. When the challenge blocks
 on its turn bank the other transaction changes the defender's rating. When expedition
 resolution blocks on the expedition row the other transaction advances its round.
-The lock is released on commit or error, with a maximum 2.5-second wait for contention.
+The observer checks a 2.5-second deadline before each poll for contention. A poll can finish later.
+The transaction releases the lock on commit or rollback.
 
 `versions` reuses 26 existing pre-request states. It replenishes the acting player's
 turns where necessary. With `bankWriters`, four database sessions keep committing
@@ -246,7 +281,7 @@ when the original tries to update `pvpWins`. That reply is saved and retried too
 The recorder allows up to 12 attempts per operation. Each attempt
 keeps its own request ID, response and changes. Replay plays the saved attempts
 once each, regardless of which ones succeed. See the [recording results](REFUSALS.md#competing-writes).
-The `versions-missing` suite removes the same account's turn bank instead. Only
+The `versions-missing` suite removes the acting character's turn bank instead. Only
 generation reads the source cases. Each resulting recording contains its full setup and
 requests. Replay rebuilds each independent probe's starting rows from these deltas.
 It reports any unexpected writes before resetting them, so a successful guild creation
@@ -263,6 +298,46 @@ Each attempt restores the starting rows, flushes Redis and restarts the original
 Only the successful attempt is saved. Retry notices go to stderr. Ordinary
 assertions and setup failures stop the suite immediately. Replay never retries.
 
+### Random walks
+
+After setup, [walk.mjs](walk.mjs) uses a seed to choose moves by weight.
+Each module in [walks](walks) defines moves for one area. Setup can include fixed requests.
+The original's replies can affect what a player does next. Most walks have about 300 steps.
+
+| Suite | Who does what |
+| --- | --- |
+| `walk-roads-8` | One player travels, explores, abandons two sites, rests and claims quest rewards and badges. |
+| `walk-fights-1` | Four players duel in the Arena and spar with friends. |
+| `walk-fights-5` | Four players hunt with weapons, skills, plans and potions. |
+| `walk-trade-2` | Four players craft, forge, mine, wear and store their gear and buy from the shops. |
+| `walk-crowd-5`, `walk-crowd-9` | Seven players make friends, send mail, file tickets, chat, bet and read rankings. |
+| `walk-guild-26` | Two guilds take in members, build, fight bosses and send expeditions. It has 150 steps, because the log of a raid is long. |
+| `walk-odd-6` | Players and an administrator call 169 routes in changing states, mostly with wrong fields, bodies, paths or sessions. It has 400 steps. |
+| `walk-office-1` | An administrator grants, spawns and cancels, and the players look at the result. |
+
+In each crowd walk, three players register and join four existing players.
+Setup for `walk-crowd-9` also adds nine crowns.
+
+The number identifies a walk within its area. The case file gives the seed. For example, `walk-roads-8` uses `7993`.
+A new recording can take a different path with the same seed. The database draws new IDs each time,
+and those IDs can affect which item a player picks from a list. We recorded 218
+walks, 38 of them only for the guilds, and publish these. They were chosen because the original repeats them and the
+Rattle server answers them without a difference, so they cannot show how often a walk differs. The
+[report of that server](../server/REPORT.md#random-steps) says how many did and why. Some moves avoid input on which
+the servers are known to differ or where chance decides the original's answer. Comments in the modules name these places.
+
+`walk-odd-limits` has no dice. Its 285 steps are a list that asks which checks come before a request limit, what counts
+for it and which answer wins when it is used up.
+
+The `found-*` suites reproduce problems that walks uncovered. Each guards repairs of the Rattle server.
+
+| Suite | What it keeps |
+| --- | --- |
+| `found-roads` | An elite monster on a journey and in an exploration. It is announced as elite, but the log of the blows leaves the word out. |
+| `found-fights` | The same for a hunted family and a fight plan. Then a spar of two players whose IDs are also those of accounts. |
+| `found-odd` | What is checked before an address that cannot be decoded, and before a place in a fight plan above 2,147,483,647. |
+| `found-trade` | The order of nodes that were found at the same moment. |
+
 ## Clock and randomness contract
 
 * Set the game clock to **2026-06-17 12:00:00 UTC**, Unix milliseconds **1781697600000**.
@@ -270,15 +345,17 @@ assertions and setup failures stop the suite immediately. Replay never retries.
   reads in Node (including Prisma), PostgreSQL backends and Redis. The postmaster and
   monotonic interval clocks keep running. The launcher checks PostgreSQL `now()`, Redis
   `TIME` and Node `Date.now()`. Real sleeps, network timeouts and the benchmark use elapsed time.
-* Each HTTP request starts its own stream of random numbers. Parse the last eight hex
-  characters of `x-request-id` as an unsigned 32-bit state. For each draw, multiply the state
+  On glibc Prisma loads its engine with the flag `RTLD_DEEPBIND`, which would give it the real clock.
+  [determinism.cjs](determinism.cjs) takes this flag away.
+* Each HTTP request with a nonempty `x-request-id` starts its own stream of random numbers.
+  Parse the last eight hex characters of the ID as an unsigned 32-bit state. For each draw, multiply the state
   by 1664525, add 1013904223 and keep the low 32 bits. Return the new state divided by
   4294967296. The [Rattle rules](../../realm/wilds/src/lib.rt) use the same generator, so a
-  request can be compared draw for draw. The seed outside HTTP is hex `49b2bb4e`. For a state
-  of 0, the first five states are 1013904223, 1196435762, 3519870697, 2868466484 and 1649599747.
-  [determinism.cjs](determinism.cjs) uses async-local request state.
-  The original's activity worker mode is `off` so inline travel and exploration inherit
-  that stream. It uses the original inline services.
+  request can be compared draw for draw. Outside a request stream the main thread uses seed `0x49b2bb4e`.
+  Each worker thread has its own seed. For a state of 0, the first five states are 1013904223, 1196435762,
+  3519870697, 2868466484 and 1649599747. [determinism.cjs](determinism.cjs) uses async-local request state.
+  Recording and replay set `ACTIVITY_WORKER_MODE=off` on the original so travel and exploration use the
+  request stream. Benchmarks of the original use activity workers by default.
 * The synthetic HS256 key is `reference-fixture-only-do-not-use-outside-lab`.
   [session.mjs](session.mjs) specifies the actor claims, token lifetime, request headers and
   connection handshake. Seed template UUIDs come from a sequence during seeding only.
@@ -299,18 +376,23 @@ The database reader uses a single PostgreSQL snapshot for all public game tables
 compares complete rows by primary key, including composite keys. It reuses unchanged
 table snapshots only while the complete tuple-location and transaction-ID lists agree.
 It takes two quiet samples after a response and waits longer for sign-in, disconnection,
-presence and asynchronous mail. Replay checks again before each setup and after the last
-step, allowing another 100 ms. Extra rows and messages appear under the preceding step's
-`late` path. Recording stops on drift before it can become fixture data.
-The first snapshot follows the server's start. Rows that a server writes while
-starting belong to the baseline and show only if a later step touches them.
-Timers beyond the final check, outgoing mail, Redis contents and key lifetimes are
-outside the comparison. The sign-in probe checks the database. It cannot establish
+presence and asynchronous mail. The first live messages after connecting may arrive up to
+two seconds later than in the recording, which allows 1.25 seconds for them. Replay
+compares their content and order as usual, but does not report the delay. Replay checks
+again before each setup and after the last step, allowing another 100 ms. Extra rows and
+messages appear under the preceding step's `late` path. Recording stops on drift before
+it can become fixture data.
+The original starts after fixture setup. A native server starts before setup, so the reset can erase its
+startup writes. An external run can reject an occupied database before setup. Replay takes its baseline
+from the public game tables just before the first sockets connect.
+Timers beyond the final check, outgoing mail, Redis contents, key lifetimes and the
+tables that a server keeps in schemas of its own are outside the comparison. The sign-in probe checks the database. It cannot establish
 whether the candidate uses the supplied Redis instance.
 Replay compares parsed JSON values, so number spellings such as `1` and `1.0` agree.
 Only selected headers are compared. For `ETag` the comparison distinguishes weak,
 strong and absent tags and ignores the opaque value.
-Replay preserves array order, including SQL ties, and event order within each socket.
+Replay preserves array order, including SQL ties, and event order within each socket. Only the new and
+changed items of a reply can come in any order, because the original asks for them without one.
 It ignores order across sockets. Writes that cancel out within a step leave no row delta.
 
 An observed result applies to the recorded input and state. The [refusal audit](REFUSALS.md)
@@ -318,5 +400,5 @@ explains which other failures may be possible.
 
 ## Clean up
 
-Remove the locally built `pocketrealm-reference:49b2bb4e` image when it is no longer
-in use. Keep the shared base images and unrelated build data.
+Remove the locally built `pocketrealm-hosted:49b2bb4e` and `pocketrealm-reference:49b2bb4e`
+images when they are no longer in use. Keep the shared base images and unrelated build data.

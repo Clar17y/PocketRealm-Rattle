@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "tls",
+    const_eval = True,
+    proves_on_build = False,
+    deps = [
+        "//realm/foreign/openrattle/crypto",
+        "@rattle//library/std",
+    ],
+)

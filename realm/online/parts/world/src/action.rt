@@ -1,0 +1,52 @@
+#![dialect(Rust)]
+
+use super::*;
+
+impl World {
+    pub(super) fn available(&self, tx: &mut Tx<'_>, run: impl FnOnce(&mut Tx<'_>) -> Work<Done>) -> Work<Done> {
+        let activity = onlineevents::check_activity(tx, &self.player)?;
+        let mut done = match activity.refusal {
+            Some(error) => refused(&error, &self.request),
+            None => run(tx)?,
+        };
+        if done.status >= 300 && activity.cleared_stale_site { done.save_refusal = true; }
+        Ok(done)
+    }
+
+    pub(super) fn spend(&self, tx: &mut Tx<'_>, amount: u32) -> Work<Result<Json, Done>> {
+        Ok(match onlineturns::checked_change(tx, &self.player, amount, false)? {
+            Err(r) => Err(refused(&r, &self.request)),
+            Ok(s) => Ok(object! { "previousTurns": s.previous, "spent": amount, "currentTurns": s.balance,
+                "lastRegenAt": onlineturns::iso(tx.now), "timeToCapMs": s.wait }),
+        })
+    }
+
+    pub(super) fn refund(&self, tx: &mut Tx<'_>, amount: u32) -> Work<Json> {
+        let onlineturns::Change::Saved(s) = onlineturns::change(tx, &self.player, amount, true)? else { return Err(Fault::BadRow) };
+        Ok(object! { "previousTurns": s.previous, "refunded": amount, "currentTurns": s.balance,
+            "lastRegenAt": onlineturns::iso(tx.now), "timeToCapMs": s.wait })
+    }
+
+    pub(super) fn combat_updates(&self, tx: &mut Tx<'_>, kills: u32, grants: Option<&onlinebag::Granted>) -> Work<Json> {
+        use onlinebag::Field;
+        let mut fields = vec![Field::Hp, Field::Resources];
+        if kills > 0 { fields.extend([Field::Skills, Field::CharacterProgression]); }
+        let mut data = onlinebag::updates(tx, &self.player, &fields)?;
+        if let Some(ids) = grants {
+            onlinebag::merge_loot(tx, &self.player, ids, &mut data)?;
+            // The item/template join can return a different order from the grants.
+            if let Json::Object(fields) = &mut data {
+                if let Some((_, Json::List(added))) = fields.iter_mut().find(|(key, _)| key == "inventoryAdded") {
+                    added.sort_by_key(|item| {
+                        let id = text(item, "id").ok();
+                        ids.new_item_ids.iter().position(|s| Some(s.as_str()) == id).unwrap_or(usize::MAX)
+                    });
+                }
+            }
+        }
+        Ok(data)
+    }
+}
+
+pub(super) use onlinegrowth::grant_json as xp;
+pub(super) use onlineprogress::log;

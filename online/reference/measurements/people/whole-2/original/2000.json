@@ -1,0 +1,272 @@
+{
+  "run": "81de722a-c7fb-4dd5-a10b-e1e7c756e627",
+  "server": "original",
+  "people": 2000,
+  "trials": [
+    {
+      "turn": 1,
+      "threads": 4,
+      "busiestThread": 0.126,
+      "requests": 33206,
+      "successes": 28372,
+      "statuses": {
+        "200": 28372,
+        "503:ACTIVITY_BUSY": 3759,
+        "TimeoutError": 1024,
+        "400:ALREADY_IN_ZONE": 27,
+        "403:WRONG_ZONE": 13,
+        "TypeError:UND_ERR_CONNECT_TIMEOUT": 4,
+        "TypeError:ECONNRESET": 7
+      },
+      "meanMs": 908.279,
+      "p50Ms": 88.367,
+      "p90Ms": 1481.569,
+      "p95Ms": 7315.303,
+      "p99Ms": 10002.186,
+      "maxMs": 20971.019,
+      "late": 1730,
+      "requestsPerSec": 553.43,
+      "successesPerSec": 478.05,
+      "clientDelayP99Ms": 2.3,
+      "byRoute": {
+        "GET /api/v1/player/skills": {
+          "requests": 1723,
+          "successes": 1672,
+          "statuses": {
+            "200": 1672,
+            "TimeoutError": 50,
+            "TypeError:ECONNRESET": 1
+          },
+          "meanMs": 771.221,
+          "p50Ms": 90.535,
+          "p90Ms": 1645.05,
+          "p95Ms": 6624.72,
+          "p99Ms": 10001.945,
+          "maxMs": 17288.092
+        },
+        "GET /api/v1/hp": {
+          "requests": 3751,
+          "successes": 3629,
+          "statuses": {
+            "200": 3629,
+            "TimeoutError": 122
+          },
+          "meanMs": 694.416,
+          "p50Ms": 86.422,
+          "p90Ms": 317.769,
+          "p95Ms": 6570.495,
+          "p99Ms": 10001.724,
+          "maxMs": 20539.629
+        },
+        "GET /api/v1/resources": {
+          "requests": 3777,
+          "successes": 3644,
+          "statuses": {
+            "200": 3644,
+            "TimeoutError": 132,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 1
+          },
+          "meanMs": 747.537,
+          "p50Ms": 76.331,
+          "p90Ms": 239.529,
+          "p95Ms": 8545.422,
+          "p99Ms": 10002.041,
+          "maxMs": 17868.949
+        },
+        "GET /api/v1/zones": {
+          "requests": 1813,
+          "successes": 1752,
+          "statuses": {
+            "200": 1752,
+            "TimeoutError": 60,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 1
+          },
+          "meanMs": 1054.593,
+          "p50Ms": 276.113,
+          "p90Ms": 2740.379,
+          "p95Ms": 7790.297,
+          "p99Ms": 10008.316,
+          "maxMs": 20834.577
+        },
+        "GET /api/v1/turns": {
+          "requests": 3686,
+          "successes": 3600,
+          "statuses": {
+            "200": 3600,
+            "TimeoutError": 85,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 1
+          },
+          "meanMs": 504.29,
+          "p50Ms": 52.847,
+          "p90Ms": 138.814,
+          "p95Ms": 2950.507,
+          "p99Ms": 10001.438,
+          "maxMs": 16185.306
+        },
+        "GET /api/v1/achievements/unclaimed-count": {
+          "requests": 2000,
+          "successes": 1860,
+          "statuses": {
+            "200": 1860,
+            "TimeoutError": 138,
+            "TypeError:UND_ERR_CONNECT_TIMEOUT": 1,
+            "TypeError:ECONNRESET": 1
+          },
+          "meanMs": 1107.011,
+          "p50Ms": 54.707,
+          "p90Ms": 7231.036,
+          "p95Ms": 10001.306,
+          "p99Ms": 10002.3,
+          "maxMs": 10004.714
+        },
+        "GET /api/v1/friends/mail/unread-count": {
+          "requests": 409,
+          "successes": 368,
+          "statuses": {
+            "200": 368,
+            "TimeoutError": 41
+          },
+          "meanMs": 1708.51,
+          "p50Ms": 82.505,
+          "p90Ms": 10001.044,
+          "p95Ms": 10002.297,
+          "p99Ms": 10003.15,
+          "maxMs": 10004.466
+        },
+        "GET /api/v1/friends/requests/incoming": {
+          "requests": 409,
+          "successes": 372,
+          "statuses": {
+            "200": 372,
+            "TimeoutError": 37
+          },
+          "meanMs": 1578.066,
+          "p50Ms": 81.903,
+          "p90Ms": 9593.296,
+          "p95Ms": 10001.73,
+          "p99Ms": 10003.375,
+          "maxMs": 10004.543
+        },
+        "GET /api/v1/pvp/notifications/count": {
+          "requests": 409,
+          "successes": 379,
+          "statuses": {
+            "200": 379,
+            "TimeoutError": 29,
+            "TypeError:ECONNRESET": 1
+          },
+          "meanMs": 1282.93,
+          "p50Ms": 81.792,
+          "p90Ms": 9009.367,
+          "p95Ms": 10001.486,
+          "p99Ms": 10002.929,
+          "maxMs": 10003.699
+        },
+        "PATCH /api/v1/player/settings": {
+          "requests": 1828,
+          "successes": 1793,
+          "statuses": {
+            "200": 1793,
+            "TimeoutError": 34,
+            "TypeError:ECONNRESET": 1
+          },
+          "meanMs": 592.967,
+          "p50Ms": 52.608,
+          "p90Ms": 337.591,
+          "p95Ms": 4678.945,
+          "p99Ms": 10001.255,
+          "maxMs": 17961.808
+        },
+        "POST /api/v1/zones/travel": {
+          "requests": 6752,
+          "successes": 3141,
+          "statuses": {
+            "200": 3141,
+            "503:ACTIVITY_BUSY": 3450,
+            "TimeoutError": 132,
+            "400:ALREADY_IN_ZONE": 27,
+            "TypeError:ECONNRESET": 2
+          },
+          "meanMs": 942.933,
+          "p50Ms": 637.917,
+          "p90Ms": 1148.227,
+          "p95Ms": 4997.356,
+          "p99Ms": 10001.669,
+          "maxMs": 20971.019
+        },
+        "POST /api/v1/exploration/start": {
+          "requests": 1865,
+          "successes": 1509,
+          "statuses": {
+            "200": 1509,
+            "TimeoutError": 41,
+            "503:ACTIVITY_BUSY": 309,
+            "403:WRONG_ZONE": 6
+          },
+          "meanMs": 1328.379,
+          "p50Ms": 910.393,
+          "p90Ms": 1463.774,
+          "p95Ms": 5249.692,
+          "p99Ms": 10001.854,
+          "maxMs": 18882.369
+        },
+        "POST /api/v1/combat/start": {
+          "requests": 1540,
+          "successes": 1484,
+          "statuses": {
+            "200": 1484,
+            "TimeoutError": 49,
+            "403:WRONG_ZONE": 7
+          },
+          "meanMs": 2026.1,
+          "p50Ms": 1219.388,
+          "p90Ms": 3890.249,
+          "p95Ms": 8029.256,
+          "p99Ms": 12409.747,
+          "maxMs": 19024.451
+        },
+        "GET /api/v1/player": {
+          "requests": 3244,
+          "successes": 3169,
+          "statuses": {
+            "200": 3169,
+            "TimeoutError": 74,
+            "TypeError:ECONNRESET": 1
+          },
+          "meanMs": 771.054,
+          "p50Ms": 92.498,
+          "p90Ms": 2061.879,
+          "p95Ms": 6044.499,
+          "p99Ms": 10002.04,
+          "maxMs": 15235.143
+        }
+      },
+      "sockets": {
+        "connected": 2000,
+        "disconnected": 0,
+        "events": {
+          "chat:presence": 3000
+        }
+      },
+      "use": {
+        "server": {
+          "cpuMs": 331391.553,
+          "memoryMiB": 1078.6
+        },
+        "redis": {
+          "cpuMs": 3162.055,
+          "memoryMiB": 5.7
+        },
+        "postgresql": {
+          "cpuMs": 106242.395,
+          "memoryMiB": 296.6
+        },
+        "client": {
+          "cpuMs": 37911.871,
+          "memoryMiB": 992
+        }
+      },
+      "useMs": 60004.224
+    }
+  ]
+}

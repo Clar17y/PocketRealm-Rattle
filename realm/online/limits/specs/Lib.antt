@@ -1,0 +1,8 @@
+from Prim.Native.Nat use ℕ, ◌-◌, ◌+◌, ◌/◌
+
+-- Headers after counting the request. Reset rounds up to a whole second.
+abbrev pub remaining : ℕ → ℕ → ℕ
+remaining most count = most - count
+
+abbrev pub seconds : ℕ → ℕ
+seconds ms = (ms + 999) / 1000

@@ -1,0 +1,592 @@
+#![dialect(Rust)]
+
+use super::*;
+
+fn now(elapsed: u64) -> Time { Time { elapsed, unix: 100_000 } }
+
+fn open(ticket: Ticket, ws: bool) -> Input {
+    Input::Open { ticket, address: 0, websocket: ws, sid: format!("s{ticket}"), socket: format!("n{ticket}") }
+}
+
+fn auth(player: &str, lifetime: u64) -> String
+    panics_only_if { ⊤ }
+{
+    let claims = Claims {
+        player: player.to_string(), account: "account".to_string(), role: "player".to_string(),
+        username: "A".to_string(), season: None, name: None,
+    };
+    let token = String::from_utf8(jwt::issue(&claims, 100, lifetime, b"test")).unwrap();
+    format!("40{{\"token\":\"{token}\"}}")
+}
+
+fn masked(text: &str) -> Vec<u8> {
+    let mut wire = vec![129];
+    if text.len() < 126 {
+        wire.push(128 | text.len() as u8);
+    } else {
+        wire.push(254);
+        wire.extend_from_slice(&(text.len() as u16).to_be_bytes());
+    }
+    wire.extend_from_slice(&[0; 4]);
+    wire.extend_from_slice(text.as_bytes());
+    wire
+}
+
+fn ws(ticket: Ticket, text: &str) -> Input { Input::Bytes(ticket, masked(text)) }
+
+fn reply(effects: &[Effect], id: Ticket, status: u16) -> String
+    panics_only_if { ⊤ }
+{
+    for effect in effects {
+        if let Effect::Reply(ticket, code, bytes) = effect {
+            if *ticket == id && *code == status { return String::from_utf8(bytes.clone()).unwrap(); }
+        }
+    }
+    panic!("missing reply")
+}
+
+fn sent(effects: &[Effect], id: Ticket, text: &str) -> bool
+    panics_only_if { ⊤ }
+{
+    let wire = frames::encode(frames::TEXT, text.as_bytes()).unwrap();
+    effects.iter().any(|e| matches!(e, Effect::Send(t, v) if *t == id && *v == wire))
+}
+
+fn login(hub: &mut Hub, ticket: Ticket, player: &str)
+    panics_only_if { ⊤ }
+{
+    hub.step(now(0), open(ticket, true));
+    let effects = hub.step(now(0), ws(ticket, &auth(player, 900)));
+    assert!(sent(&effects, ticket, &format!("40{{\"sid\":\"n{ticket}\"}}")));
+    assert!(effects.iter().any(|e| matches!(e, Effect::Lookup { serial: 1, .. })));
+}
+
+fn membership(ticket: Ticket, serial: u64) -> Input {
+    Input::Membership(format!("n{ticket}"), serial, Some(Membership {
+        zone: Some("z".to_string()), guild: Some("g".to_string()),
+    }))
+}
+
+fn known(players: &[(&str, bool)]) -> Members {
+    let mut members = Members::new();
+    for (id, member) in players { members.insert(id.to_string(), *member); }
+    members
+}
+
+fn publish(room: &str, players: &[(&str, bool)]) -> Input {
+    Input::Publish { room: room.to_string(), name: "a".to_string(), value: Json::Null, members: known(players) }
+}
+
+fn inside(hub: &Hub, room: &str, players: &[&str]) -> bool {
+    let found = hub.players(room);
+    found.len() == players.len() && found.iter().zip(players).all(|(a, b)| a.as_str() == *b)
+}
+
+fn closed(effects: &[Effect], id: Ticket) -> bool { effects.iter().any(|e| matches!(e, Effect::Close(t) if *t == id)) }
+
+#[test]
+fn polling_then_upgrade_with_queued_events()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(3, b"test".to_vec());
+    let start = hub.step(now(0), open(1, false));
+    assert_eq!(reply(&start, 1, 200), concat!(
+        r#"0{"sid":"s1","upgrades":["websocket"],"pingInterval":25000,"pingTimeout":20000,"maxPayload":1000000}"#
+    ));
+    let posted = hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
+    assert_eq!(reply(&posted, 2, 200), "ok");
+    let poll = hub.step(now(0), Input::Poll(3, "s1".into()));
+    assert_eq!(reply(&poll, 3, 200), r#"40{"sid":"n1"}"#);
+    assert!(hub.step(now(1), Input::Poll(4, "s1".into())).is_empty());
+    hub.step(now(2), Input::Upgrade(5, "s1".into()));
+    let probe = hub.step(now(3), ws(5, "2probe"));
+    assert!(sent(&probe, 5, "3probe"));
+    assert_eq!(reply(&probe, 4, 200), "6");
+    hub.step(now(4), publish("p", &[]));
+    hub.step(now(4), Input::Direct("n1".into(), "b".into(), Json::Null));
+    let mut both = masked("5");
+    both.extend_from_slice(&masked("42[\"chat:join-casino\"]"));
+    let upgraded = hub.step(now(5), Input::Bytes(5, both));
+    assert_eq!(upgraded.len(), 2);
+    assert!(sent(&upgraded[..1], 5, r#"42["a",null]"#));
+    assert!(sent(&upgraded[1..], 5, r#"42["b",null]"#));
+    assert!(sent(&hub.step(now(5), publish("chat:casino", &[])), 5, r#"42["a",null]"#));
+    assert!(reply(&hub.step(now(6), Input::Poll(6, "s1".into())), 6, 400).contains("Bad request"));
+}
+
+#[test]
+fn failed_probe_and_overlaps()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Upgrade(2, "s1".into()));
+    hub.step(now(0), ws(2, "5"));
+    assert_eq!(hub.count(), 1);
+    hub.step(now(0), Input::Upgrade(3, "s1".into()));
+    let expired = hub.step(now(10_000), Input::Tick);
+    assert!(expired.iter().any(|e| matches!(e, Effect::Close(3))));
+    hub.step(now(10_000), Input::Poll(4, "s1".into()));
+    let double = hub.step(now(10_000), Input::Poll(5, "s1".into()));
+    assert_eq!(reply(&double, 4, 200), "1");
+    assert!(reply(&double, 5, 400).contains("Bad request"));
+    assert_eq!(hub.count(), 0);
+    hub.step(now(10_000), open(6, false));
+    hub.step(now(10_000), Input::Begin(7, "s6".into()));
+    let double = hub.step(now(10_000), Input::Post(8, "s6".into(), b"40".to_vec()));
+    assert!(reply(&double, 7, 400).contains("Bad request"));
+    assert!(reply(&double, 8, 400).contains("Bad request"));
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn handshake_denials_and_heartbeat()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1, b"test".to_vec());
+    let start = hub.step(now(0), open(1, true));
+    assert!(sent(&start, 1, r#"0{"sid":"s1","upgrades":[],"pingInterval":25000,"pingTimeout":20000,"maxPayload":1000000}"#));
+    for text in ["40", "40{}", "40{\"token\":\"\"}"] {
+        assert!(sent(&hub.step(now(0), ws(1, text)), 1, r#"44{"message":"Missing auth token"}"#));
+    }
+    assert_eq!(hub.count(), 0);
+    hub.step(now(0), open(1, true));
+    for text in [auth("p", 0), "40{\"token\":\"bad\"}".to_string()] {
+        assert!(sent(&hub.step(now(0), ws(1, &text)), 1, r#"44{"message":"Invalid or expired token"}"#));
+    }
+    assert!(hub.step(now(0), publish("chat:world", &[])).is_empty());
+    hub.step(now(0), ws(1, &auth("p", 900)));
+    assert!(hub.step(now(24_999), Input::Tick).is_empty());
+    assert!(sent(&hub.step(now(25_000), Input::Tick), 1, "2"));
+    assert!(hub.step(now(44_999), ws(1, "3")).is_empty());
+    assert!(sent(&hub.step(now(69_999), Input::Tick), 1, "2"));
+    hub.step(now(89_999), ws(1, "3"));
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn expiry_and_polling_revocation()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(3, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
+    hub.step(now(0), open(3, true));
+    hub.step(now(0), ws(3, &auth("q", 1)));
+    assert_eq!(hub.take_online().unwrap(), (2, vec!["p".to_string(), "q".to_string()]));
+    let expired = hub.step(now(1000), publish("q", &[]));
+    assert_eq!(hub.take_online().unwrap(), (1, vec!["p".to_string()]));
+    assert!(sent(&expired, 3, "41"));
+    assert!(!sent(&expired, 3, r#"42["a",null]"#));
+    hub.step(now(1000), Input::Revoke("p".into(), "logout".into()));
+    assert_eq!(hub.take_online().unwrap(), (0, vec![]));
+    hub.step(now(1000), membership(1, 1));
+    hub.step(now(1000), publish("p", &[]));
+    let end = hub.step(now(1000), Input::Poll(4, "s1".into()));
+    assert_eq!(reply(&end, 4, 200), "40{\"sid\":\"n1\"}\x1e42[\"session:revoked\",{\"reason\":\"logout\"}]\x1e41\x1e1");
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn a_full_hub_keeps_the_last_poll_after_revocation()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(2, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
+    assert_eq!(reply(&hub.step(now(0), Input::Poll(3, "s1".into())), 3, 200), r#"40{"sid":"n1"}"#);
+    hub.step(now(1), open(4, true));
+    hub.step(now(2), Input::Revoke("p".into(), "logout".into()));
+    assert_eq!(hub.count(), 2);
+    let newcomer = hub.step(now(3), open(5, true));
+    let end = hub.step(now(4), Input::Poll(6, "s1".into()));
+    assert_eq!(reply(&end, 6, 200), "42[\"session:revoked\",{\"reason\":\"logout\"}]\x1e41\x1e1");
+    assert!(closed(&newcomer, 4) && hub.count() == 1);
+}
+
+#[test]
+fn refused_sessions_make_room()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(3, b"test".to_vec());
+    for ticket in 1..4 {
+        hub.step(now(0), open(ticket, false));
+        hub.step(now(0), Input::Post(ticket + 10, format!("s{ticket}"), b"40\x1e40\x1e40".to_vec()));
+    }
+    assert_eq!(hub.count(), 3);
+    assert!(hub.step(now(1), open(4, true)).iter().any(|e| matches!(e, Effect::Accept(4))));
+    assert_eq!(hub.count(), 3);
+    // Whoever still has his place hears why he was refused.
+    let end = hub.step(now(2), Input::Poll(20, "s3".into()));
+    assert!(reply(&end, 20, 200).ends_with("Missing auth token\"}\x1e1"));
+}
+
+#[test]
+fn one_player_waits_for_few_last_polls()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(40, b"test".to_vec());
+    for ticket in 1..21 {
+        hub.step(now(0), open(ticket, false));
+        hub.step(now(0), Input::Post(ticket + 100, format!("s{ticket}"), auth("p", 900).into_bytes()));
+    }
+    assert_eq!(hub.count(), 2 * DEVICES);
+    let last = hub.step(now(1), Input::Poll(200, "s5".into()));
+    assert_eq!(reply(&last, 200, 200), "40{\"sid\":\"n5\"}\x1e41\x1e1");
+    assert!(reply(&hub.step(now(1), Input::Poll(201, "s4".into())), 201, 400).contains("Session ID unknown"));
+}
+
+#[test]
+fn rooms_and_stale_answers()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(2, b"test".to_vec());
+    login(&mut hub, 1, "p");
+    login(&mut hub, 2, "q");
+    hub.step(now(0), membership(1, 2));
+    hub.step(now(0), membership(2, 1));
+    assert!(inside(&hub, "chat:guild:g", &["q"]));
+    let first = hub.step(now(0), publish("chat:guild:g", &[("p", true), ("q", true)]));
+    assert_eq!(first.len(), 1);
+    assert!(sent(&first, 2, r#"42["a",null]"#));
+    hub.step(now(0), membership(1, 1));
+    assert!(inside(&hub, "chat:guild:g", &["p", "q"]));
+    assert!(hub.players("chat:guild:z").is_empty() && hub.players("chat:world").is_empty());
+    // Somebody who came after the question gets nothing, but he stays in the room.
+    let late = hub.step(now(0), publish("chat:guild:g", &[("p", true)]));
+    assert_eq!(late.len(), 1);
+    assert!(sent(&late, 1, r#"42["a",null]"#));
+    assert!(inside(&hub, "chat:guild:g", &["p", "q"]));
+    let prune = hub.step(now(0), publish("chat:guild:g", &[("p", true), ("q", false)]));
+    assert_eq!(prune.len(), 1);
+    assert!(sent(&prune, 1, r#"42["a",null]"#));
+    assert!(inside(&hub, "chat:guild:g", &["p"]));
+    assert!(hub.step(now(0), publish("chat:guild:g", &[("q", true)])).is_empty());
+    hub.step(now(0), ws(1, r#"42["chat:join-casino"]"#));
+    hub.step(now(0), ws(1, r#"42["chat:leave-casino"]"#));
+    assert!(hub.step(now(0), publish("chat:casino", &[])).is_empty());
+    let updates = hub.step(now(1000), Input::Tick);
+    assert!(sent(&updates, 1, r#"42["chat:presence",{"worldOnline":2,"zoneOnline":{"z":2}}]"#));
+    let revoked = hub.step(now(1001), Input::Revoke("account".into(), "reset".into()));
+    assert!(sent(&revoked, 1, "41") && sent(&revoked, 2, "41"));
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn slow_queue_isolated_from_other_readers()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(3, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
+    login(&mut hub, 3, "q");
+    for _ in 0..BATCH { hub.step(now(0), publish("chat:world", &[])); }
+    assert_eq!(hub.count(), 1);
+    assert!(sent(&hub.step(now(0), publish("chat:world", &[])), 3, r#"42["a",null]"#));
+    hub.step(now(0), Input::Bytes(3, vec![129, 0]));
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn query_and_refusals()
+    panics_only_if { ⊤ }
+{
+    let request = |method, query: &str, upgrade| {
+        handshake(1, 0, method, query, upgrade, Vec::new(), Some(("s".into(), "n".into())))
+    };
+    assert!(matches!(request(Method::Get, "t=x&transport=polling&EIO=4", false), Ok(Input::Open { websocket: false, .. })));
+    assert!(matches!(request(Method::Get, "EIO=4&transport=websocket", true), Ok(Input::Open { websocket: true, .. })));
+    assert!(matches!(request(Method::Get, "transport=websocket&sid=s&EIO=4", true), Ok(Input::Upgrade(1, _))));
+    assert!(matches!(request(Method::Post, "transport=polling&sid=s&EIO=4", false), Ok(Input::Post(1, _, _))));
+    assert!(matches!(request(Method::Get, "transport=unknown", false), Err(0)));
+    assert!(matches!(request(Method::Get, "transport=polling&sid=", false), Err(1)));
+    assert!(matches!(request(Method::Post, "transport=polling", false), Err(2)));
+    assert!(matches!(request(Method::Get, "transport=websocket&EIO=4", false), Err(3)));
+    assert!(matches!(request(Method::Get, "transport=polling&sid=1&sid=2", false), Err(3)));
+    assert!(matches!(request(Method::Get, "transport=polling&EIO=3", false), Err(5)));
+    assert_eq!(error(4).0, 403);
+}
+
+#[test]
+fn split_frames_and_many_listeners()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1000, b"test".to_vec());
+    for ticket in 1..=1000 {
+        hub.step(now(0), open(ticket, true));
+        let bytes = masked(&auth(&format!("p{ticket}"), 900));
+        let (a, b) = bytes.split_at(ticket as usize % bytes.len());
+        let part = hub.step(now(0), Input::Bytes(ticket, a.to_vec()));
+        if a.is_empty() { assert!(part.is_empty()); }
+        else { assert!(matches!(part.as_slice(), [Effect::Held(t, n)] if *t == ticket && *n == a.len())); }
+        hub.step(now(0), Input::Bytes(ticket, b.to_vec()));
+    }
+    assert!(reply(&hub.step(now(0), open(1001, false)), 1001, 400).contains("Bad request"));
+    assert_eq!(hub.step(now(0), publish("account", &[])).len(), 1000);
+    hub.step(now(0), Input::Gone(7));
+    assert_eq!(hub.step(now(25_000), Input::Tick).len(), 1998);
+    hub.step(now(45_000), Input::Tick);
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn revoke_during_upgrade_cancels_post_and_ignores_late_work()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Post(2, "s1".into(), auth("p", 900).into_bytes()));
+    hub.step(now(0), Input::Poll(3, "s1".into()));
+    hub.step(now(0), Input::Begin(4, "s1".into()));
+    hub.step(now(0), Input::Upgrade(5, "s1".into()));
+    assert!(sent(&hub.step(now(0), ws(5, "2probe")), 5, "3probe"));
+    let effects = hub.step(now(1), Input::Revoke("account".into(), "reset".into()));
+    assert!(effects.iter().any(|e| matches!(e, Effect::Close(5))));
+    assert!(reply(&effects, 4, 400).contains("Bad request"));
+    assert!(hub.step(now(1), ws(5, "5")).is_empty());
+    assert!(hub.step(now(1), membership(1, 1)).is_empty());
+    assert!(hub.step(now(1), publish("p", &[])).is_empty());
+    let end = hub.step(now(2), Input::Poll(6, "s1".into()));
+    assert_eq!(reply(&end, 6, 200), "42[\"session:revoked\",{\"reason\":\"reset\"}]\x1e41\x1e1");
+    assert_eq!(hub.count(), 0);
+    let late = hub.step(now(3), Input::Post(7, "s1".into(), b"3".to_vec()));
+    assert!(reply(&late, 7, 400).contains("Session ID unknown"));
+}
+
+#[test]
+fn broken_probe_preserves_poll_and_cancelled_poll_retires_session()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Poll(2, "s1".into()));
+    hub.step(now(0), Input::Upgrade(3, "s1".into()));
+    let broken = hub.step(now(0), Input::Bytes(3, vec![129, 0]));
+    assert!(broken.iter().any(|e| matches!(e, Effect::Close(3))));
+    assert!(hub.step(now(0), Input::Gone(3)).is_empty());
+    let denied = hub.step(now(1), Input::Post(4, "s1".into(), b"40".to_vec()));
+    assert_eq!(reply(&denied, 2, 200), r#"44{"message":"Missing auth token"}"#);
+    hub.step(now(2), Input::Poll(5, "s1".into()));
+    hub.step(now(3), Input::Upgrade(6, "s1".into()));
+    let cancelled = hub.step(now(4), Input::Gone(5));
+    assert!(cancelled.iter().any(|e| matches!(e, Effect::Close(6))));
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn scoped_pins_and_serial_chat_checks()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1, b"test".to_vec());
+    let pin = |id| Input::Publish {
+        room: "chat:guild:g".into(), name: "chat:pinned".into(), value: object! { "id": id },
+        members: known(&[("p", true)]),
+    };
+    hub.step(now(0), pin(Json::from("one")));
+    login(&mut hub, 1, "p");
+    let send = |text: &str| ws(1, &format!(
+        r#"42["chat:send",{{"channelType":"guild","channelId":"guild:g","message":"{text}"}}]"#
+    ));
+    assert!(hub.step(now(0), send("ignored")).is_empty());
+    assert!(hub.step(now(0), send(r" hi\u0001 ")).is_empty());
+    let first = hub.step(now(0), membership(1, 1));
+    assert!(sent(&first, 1, r#"42["chat:pinned",{"id":"one"}]"#));
+    assert!(first.iter().any(|e| matches!(e, Effect::Lookup { serial: 2, .. })));
+    let failed = hub.step(now(0), Input::Membership("n1".into(), 2, None));
+    assert!(matches!(failed.as_slice(), [Effect::Lookup { serial: 3, .. }]));
+    assert!(hub.step(now(0), membership(1, 2)).is_empty());
+    let chat = hub.step(now(0), membership(1, 3));
+    let [Effect::Chat { actor, value, .. }] = chat.as_slice() else { panic!("missing message") };
+    assert!(actor.player == "p" && value.get("message") == Some(&Json::from("hi")));
+    for (n, serial, expected) in [(100, 4, 1), (101, 5, 0)] {
+        hub.step(now(0), send(&"\u{1f602}".repeat(n)));
+        let result = hub.step(now(0), membership(1, serial));
+        assert_eq!(result.len(), expected);
+    }
+    hub.step(now(0), pin(Json::Null));
+    hub.step(now(0), ws(1, r#"42["chat:refresh-rooms"]"#));
+    assert!(hub.step(now(0), membership(1, 6)).is_empty());
+}
+
+#[test]
+fn polling_boundaries_and_abandoned_disconnect()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1, b"test".to_vec());
+    let mut batch = b"40".to_vec();
+    for _ in 1..BATCH { batch.extend_from_slice(b"\x1e40"); }
+    hub.step(now(0), open(1, false));
+    let ack = hub.step(now(0), Input::Post(2, "s1".into(), batch.clone()));
+    assert_eq!(reply(&ack, 2, 200), "ok");
+    let all = hub.step(now(0), Input::Poll(3, "s1".into()));
+    let text = reply(&all, 3, 200);
+    assert_eq!(text.matches("Missing auth token").count(), 3);
+    assert!(text.ends_with("\x1e1"));
+    assert_eq!(hub.count(), 0);
+    hub.step(now(0), open(1, false));
+    batch.extend_from_slice(b"\x1e40");
+    let over = hub.step(now(0), Input::Post(4, "s1".into(), batch));
+    assert_eq!(reply(&over, 4, 413), "");
+    assert_eq!(hub.count(), 0);
+
+    hub.step(now(0), open(5, false));
+    let mut body = auth("p", 1).into_bytes();
+    body.resize(EARLY, b' ');
+    let ack = hub.step(now(0), Input::Post(6, "s5".into(), body));
+    assert_eq!(reply(&ack, 6, 200), "ok");
+    // A signed-in player may send much more at once.
+    let mut body = b"42[\"a\"]".to_vec();
+    body.resize(MAX, b' ');
+    let ack = hub.step(now(0), Input::Post(10, "s5".into(), body));
+    assert_eq!(reply(&ack, 10, 200), "ok");
+    let connected = hub.step(now(0), Input::Poll(7, "s5".into()));
+    assert_eq!(reply(&connected, 7, 200), r#"40{"sid":"n5"}"#);
+    hub.step(now(1000), Input::Tick);
+    hub.step(now(20_999), Input::Tick);
+    assert_eq!(hub.count(), 1);
+    hub.step(now(21_000), Input::Tick);
+    assert_eq!(hub.count(), 0);
+
+    hub.step(now(21_000), open(8, false));
+    let over = hub.step(now(21_000), Input::Post(9, "s8".into(), vec![0; EARLY + 1]));
+    assert_eq!(reply(&over, 9, 413), "");
+    assert_eq!(hub.count(), 0);
+}
+
+#[test]
+fn the_oldest_makes_room()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1000, b"test".to_vec());
+    for ticket in 1..=8 { login(&mut hub, ticket, "p"); }
+    // The ninth device of a player takes the place of the first, which hears that it shall not come back.
+    hub.step(now(0), open(9, true));
+    let ninth = hub.step(now(0), ws(9, &auth("p", 900)));
+    assert!(sent(&ninth, 1, "41") && closed(&ninth, 1) && !closed(&ninth, 2));
+    assert!(sent(&ninth, 9, r#"40{"sid":"n9"}"#));
+    assert_eq!(hub.count(), DEVICES);
+    login(&mut hub, 10, "q");
+    let strangers = STRANGERS as u64;
+    for ticket in 11..11 + strangers { assert!(!hub.step(now(0), open(ticket, true)).iter().any(|e| matches!(e, Effect::Close(_)))); }
+    // Players stay, and of those without a sign-in the oldest one goes.
+    let next = hub.step(now(0), open(2000, true));
+    assert!(closed(&next, 11) && !closed(&next, 12) && !closed(&next, 2));
+    assert_eq!(hub.count(), DEVICES + 1 + STRANGERS);
+
+    let mut hub = Hub::new(2, b"test".to_vec());
+    login(&mut hub, 1, "p");
+    hub.step(now(0), open(2, true));
+    assert!(closed(&hub.step(now(0), open(3, true)), 2));
+    hub.step(now(0), ws(3, &auth("q", 900)));
+    assert!(reply(&hub.step(now(0), open(4, false)), 4, 400).contains("Bad request"));
+    assert_eq!(hub.count(), 2);
+}
+
+#[test]
+fn one_player_has_so_many_events_over_all_devices()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(3, b"test".to_vec());
+    for (ticket, player) in [(1, "p"), (2, "p"), (3, "q")] { login(&mut hub, ticket, player); }
+    let join = |ticket| ws(ticket, r#"42["chat:join-casino"]"#);
+    let error = r#"42["chat:error",{"code":"RATE_LIMITED","message":"Sending too fast, slow down."}]"#;
+    for n in 0..EVENTS { assert!(hub.step(now(0), join(1 + u64::from(n % 2))).is_empty()); }
+    // Nothing of the next one reaches the application.
+    let pin = hub.step(now(0), ws(2, r#"42["chat:pin",{"channelId":"world","message":"x"}]"#));
+    assert!(pin.len() == 1 && sent(&pin, 2, error));
+    assert!(hub.step(now(0), join(3)).is_empty());
+    assert!(sent(&hub.step(now(WINDOW - 1), join(1)), 1, error));
+    assert!(hub.step(now(WINDOW), join(1)).is_empty());
+}
+
+#[test]
+fn unfinished_messages_are_short_before_the_sign_in_and_counted()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(3, b"test".to_vec());
+    let long = masked(&format!("42[\"a\"]{}", " ".repeat(EARLY)));
+    hub.step(now(0), open(1, true));
+    let head = long.get(..8).unwrap().to_vec();
+    assert!(closed(&hub.step(now(0), Input::Bytes(1, head.clone())), 1));
+    assert_eq!(hub.count(), 0);
+    login(&mut hub, 2, "p");
+    assert!(matches!(hub.step(now(0), Input::Bytes(2, head)).as_slice(), [Effect::Held(2, 8)]));
+    let rest = hub.step(now(0), Input::Bytes(2, long.get(8..).unwrap().to_vec()));
+    assert!(matches!(rest.as_slice(), [Effect::Held(2, 0)]));
+    // The first part of a message, a ping that comes between, a part of a ping, its rest and the end.
+    let part = hub.step(now(0), Input::Bytes(2, vec![1, 129, 0, 0, 0, 0, b'3']));
+    assert!(matches!(part.as_slice(), [Effect::Held(2, 7)]));
+    let ping = hub.step(now(0), Input::Bytes(2, vec![137, 129, 0, 0, 0, 0, 88]));
+    assert!(matches!(ping.as_slice(), [Effect::Send(2, _)]));
+    assert!(matches!(hub.step(now(0), Input::Bytes(2, vec![137, 129, 0])).as_slice(), [Effect::Held(2, 10)]));
+    let ping = hub.step(now(0), Input::Bytes(2, vec![0, 0, 0, 88]));
+    assert!(matches!(ping.as_slice(), [Effect::Send(2, _), Effect::Held(2, 7)]));
+}
+
+#[test]
+fn online_until_the_last_device_leaves()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(3, b"test".to_vec());
+    assert_eq!(hub.take_online().unwrap(), (0, vec![]));
+    hub.step(now(0), open(3, true));
+    hub.step(now(0), ws(3, "40{}"));
+    assert!(hub.take_online().is_none());
+    login(&mut hub, 1, "p");
+    login(&mut hub, 2, "p");
+    assert_eq!(hub.take_online().unwrap(), (2, vec!["p".to_string()]));
+    assert!(hub.take_online().is_none());
+    hub.step(now(0), Input::Gone(1));
+    assert_eq!(hub.take_online().unwrap(), (1, vec!["p".to_string()]));
+    hub.step(now(0), Input::Stop);
+    assert_eq!(hub.take_online().unwrap(), (0, vec![]));
+}
+
+#[test]
+fn a_stop_ends_every_session_and_opens_no_other()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(8, b"test".to_vec());
+    login(&mut hub, 1, "p");
+    hub.step(now(0), open(2, false));
+    hub.step(now(0), Input::Poll(3, "s2".to_string()));
+    let last = hub.step(now(0), Input::Stop);
+    // The poll that waits gets the last packet of its session, not an error.
+    assert!(closed(&last, 1) && reply(&last, 3, 200) == "1");
+    assert_eq!(hub.count(), 0);
+    assert!(reply(&hub.step(now(0), open(4, false)), 4, 400).contains("Bad request"));
+}
+
+#[test]
+fn crowded_addresses_and_ties()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(4, b"test".to_vec());
+    let from = |ticket, address| Input::Open {
+        ticket, address, websocket: false, sid: format!("s{ticket}"), socket: format!("n{ticket}"),
+    };
+    for (ticket, address) in [(1, 1), (2, 2), (3, 2), (4, 2)] { hub.step(now(0), from(ticket, address)); }
+    hub.step(now(0), Input::Poll(5, "s2".into()));
+    assert_eq!(reply(&hub.step(now(0), from(6, 1)), 5, 200), "1");
+    hub.step(now(0), Input::Poll(7, "s1".into()));
+    assert_eq!(reply(&hub.step(now(0), from(8, 3)), 7, 200), "1");
+    assert_eq!(hub.count(), 4);
+}
+
+#[test]
+fn refusals_follow_an_upgrade_and_stop_a_batch()
+    panics_only_if { ⊤ }
+{
+    let mut hub = Hub::new(1, b"test".to_vec());
+    hub.step(now(0), open(1, false));
+    hub.step(now(0), Input::Post(2, "s1".into(), b"40\x1e40".to_vec()));
+    hub.step(now(0), Input::Upgrade(3, "s1".into()));
+    hub.step(now(0), ws(3, "2probe"));
+    hub.step(now(0), ws(3, "5"));
+    let mut batch = masked("40");
+    batch.extend_from_slice(&masked(&auth("p", 900)));
+    let last = hub.step(now(0), Input::Bytes(3, batch));
+    assert!(sent(&last, 3, r#"44{"message":"Missing auth token"}"#) && closed(&last, 3));
+    assert!(!last.iter().any(|effect| matches!(effect, Effect::Lookup { .. })));
+    assert_eq!(hub.count(), 0);
+}

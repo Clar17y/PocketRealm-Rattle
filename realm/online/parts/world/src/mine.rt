@@ -1,0 +1,169 @@
+#![dialect(Rust)]
+
+//! gatheringRouteService.mineResourceNode. Capacity is planned before inflating the actual debit.
+use super::*;
+use core::num::MaybeNan as F;
+use gathering::Node;
+use onlinebag::{Field, Granted};
+
+fn normalized(name: &str) -> String { name.split_whitespace().collect::<Vec<_>>().join("_").to_lowercase() }
+
+fn template(tx: &mut Tx<'_>, kind: &str) -> Work<Option<(String, bool)>> {
+    let key = normalized(kind);
+    for r in &tx.ask("SELECT id,name,stackable FROM item_templates WHERE item_type='resource'", &[])? {
+        if normalized(&string(r, 1)?) == key {
+            return Ok(Some((string(r, 0)?, rowbase::flag(r, 2)?.ok_or(Fault::BadRow)?)));
+        }
+    }
+    Ok(None)
+}
+
+fn gems(tx: &mut Tx<'_>, player: &str, node: &Node, level: i32, premium: bool, actions: u32,
+    ids: &mut Granted) -> Work<Option<(Json, Json)>> {
+    let Some(name) = cache::gem(&node.skill, node.level) else { return Ok(None) };
+    let rows = tx.ask("SELECT id FROM item_templates WHERE item_type='resource' AND name=$1::text LIMIT 1", &[&name])?;
+    let Some(r) = rows.get(0) else { return Ok(None) };
+    let id = string(r, 0)?;
+    let luck = onlinegear::stats(tx, player)?.luck;
+    let p = rolls::gem(level.max(0) as u32, node.level.max(0) as u32, luck as u32, u32::from(premium));
+    let chance = f64::from_bits(p.to_bits());
+    let n = (0..actions).filter(|_| tx.rng.unit() < chance).count();
+    if n == 0 { return Ok(None); }
+    let stack = onlinebag::add_stackable(tx, player, &id, i32::try_from(n).map_err(|_| Fault::BadRow)?, false)?
+        .map_err(|_| Fault::BadRow)?;
+    let log = object! { "itemTemplateId": id, "gemName": name, "gemsFound": n as u64 };
+    let mut data = log.clone();
+    put(&mut data, "itemId", Json::Text(stack.item_id.clone()));
+    put(&mut data, "critChance", Json::Number(chance));
+    if stack.created { ids.new_item_ids.push(stack.item_id); } else { ids.updated_item_ids.push(stack.item_id); }
+    Ok(Some((log, data)))
+}
+
+impl World {
+    fn inventory(&self, tx: &mut Tx<'_>, ids: Granted) -> Work<Json> {
+        let mut data = onlinebag::updates(tx, &self.player, &[Field::Skills, Field::CharacterProgression,
+            Field::Resources, Field::InventoryUsedSlots, Field::MaterialTotals])?;
+        for (key, list) in [("inventoryAdded", ids.new_item_ids), ("inventoryUpdated", ids.updated_item_ids)] {
+            if list.is_empty() { continue; }
+            let items = onlinebag::items(tx, &list, None)?;
+            if !items.is_empty() { put(&mut data, key, Json::List(items)); }
+        }
+        // Gathering puts item changes first and progression before resources.
+        if let Json::Object(fields) = &mut data {
+            fields.sort_by_key(|(key, _)| match key.as_str() {
+                "inventoryAdded" | "inventoryUpdated" => 0, "skills" => 1, "characterProgression" => 2, _ => 3,
+            });
+        }
+        Ok(data)
+    }
+
+    pub(super) fn mine(&self, tx: &mut Tx<'_>, id: &str, offer: u32, dues: &mut Dues) -> Work<Done> {
+        let player = self.player.as_str();
+        let Some(hp) = onlinepools::hp(tx, player)? else { return Ok(self.error(404, "NOT_FOUND", "Player not found")) };
+        if hp.recovering {
+            return Ok(self.error(400, "IS_RECOVERING", "Cannot perform action while recovering"));
+        }
+        let Some(node) = self.node(tx, id)? else { return Ok(self.error(404, "NOT_FOUND", "Resource node not found")) };
+        let (left, target) = node.capacity(tx.now);
+        if left <= 0 {
+            node.save(tx, player, 0, target)?;
+            let mut done = self.error(400, "NODE_DEPLETED", "Node is depleted");
+            done.save_refusal = true;
+            return Ok(done);
+        }
+        let level = onlinegrowth::skill_level(tx, player, &node.skill)?;
+        if level < node.level {
+            return Ok(self.error(400, "INSUFFICIENT_LEVEL", "Insufficient level to gather this resource"));
+        }
+        if offer < 30 { return Ok(self.error(400, "INVALID_TURNS", "Minimum is 30 turns")); }
+        let Some((resource, stackable)) = template(tx, &node.kind)? else {
+            let message = format!("No resource item template found for resourceType={}", node.kind);
+            return Ok(self.error(400, "MISSING_TEMPLATE", &message));
+        };
+        let existing = !tx.ask("SELECT id FROM items WHERE owner_id=$1::text AND template_id=$2::text AND NOT in_stash LIMIT 1",
+            &[&player, &resource])?.is_empty();
+        if !existing {
+            if let Err(e) = onlinebag::assert_not_over_encumbered(tx, player)? { return Ok(refused(&e, &self.request)); }
+            if onlinebag::state(tx, player)?.available_slots == 0 {
+                return Ok(self.error(400, "BACKPACK_FULL", "Backpack is full. Make space before gathering."));
+            }
+        }
+        let here = onlineevents::active(tx, Some(&node.zone))?;
+        let world = onlineevents::active(tx, None)?;
+        let multiplier = onlineevents::effects(&here, &world, None, Some(&node.kind))?.multipliers.resource_yield;
+        let guild = onlinetax::modifiers(tx, player)?;
+        let buff = onlinegrowth::buff(tx, player, "gathering_yield")?.map_or(0.0, |b| b.bonus);
+        let premium = onlinegrowth::premium(tx, player)?;
+        let champion = if premium { 1.1 } else { 1.0 };
+        let base = f64::from(node.base.max(1));
+        let scale = 1.0 + 0.1 * f64::from(level.saturating_sub(node.level));
+        let bonus = 1.0 + (guild.gathering_yield + buff);
+        let total = scale * bonus * champion;
+        let per = (base * scale).floor();
+        if tx.ask("SELECT id FROM players WHERE id=$1::text AND current_zone_id=$2::text", &[&player, &node.zone])?.is_empty() {
+            return Ok(self.error(400, "WRONG_ZONE", "You must travel to this zone to gather this resource"));
+        }
+        let rate = onlinetax::rate(tx, player)?;
+        let turns = onlinetax::effective_turns(offer, rate.percent)?;
+        let plan = events::gather(turns, left as u32, F::new(base * total), F::new(multiplier));
+        let actions = plan.actions;
+        if actions == 0 { return Ok(self.error(400, "INSUFFICIENT_TURNS", "Not enough turns after guild tax")); }
+        let actual = onlinetax::inflated_cost(u32::try_from(plan.spent).map_err(|_| Fault::BadRow)?, rate.percent)?;
+        if !stackable { return Ok(self.error(400, "NOT_STACKABLE", "Template is not stackable")); }
+        let spend = match self.spend(tx, actual)? { Ok(s) => s, Err(done) => return Ok(done) };
+        let tax = onlinetax::assess(rate, actual);
+        node.save(tx, player, plan.remaining as i32, target)?;
+        let quantity = i32::try_from(plan.quantity).map_err(|_| Fault::BadRow)?;
+        let stack = onlinebag::add_stackable(tx, player, &resource, quantity, false)?.map_err(|_| Fault::BadRow)?;
+        if buff > 0.0 { onlinegrowth::consume_buff(tx, player, "gathering_yield")?; }
+        let amount = actions.saturating_mul(5u32.saturating_add((node.level.max(0) as u32) / 4));
+        let grant = onlinegrowth::grant_skill_xp(tx, player, &node.skill, amount, Some(guild.xp_boost))?;
+        let quests = onlineprogress::track(tx, player, "gather_actions", actions, &Default::default())?;
+        let mut ids = Granted::default();
+        if existing { ids.updated_item_ids.push(stack.item_id.clone()); } else { ids.new_item_ids.push(stack.item_id.clone()); }
+        let crit = gems(tx, player, &node, level, premium, actions, &mut ids)?;
+        let mut keys = vec!["totalGatheringActions"];
+        if grant.new_level > 0 { keys.push("highestSkillLevel"); }
+        if i64::from(grant.character_level_after) > i64::from(grant.character_level_before) { keys.push("highestCharacterLevel"); }
+        let mut live = Vec::new();
+        let counters = [("totalGatheringActions", actions), ("totalTurnsSpent", actual)];
+        onlineprogress::achieve(tx, player, &counters, Some(&keys), &[], &mut live)?;
+        let updates = self.inventory(tx, ids)?;
+        let xp = action::xp(&grant);
+        let depleted = plan.depleted == 1;
+        let limited = plan.unclamped > left as u32;
+        let mut record = object! { "zoneId": node.zone.as_str(), "zoneName": node.name.as_str(), "playerNodeId": id,
+            "resourceNodeId": node.template.as_str(), "resourceType": node.kind.as_str(), "actions": actions, "baseYield": base,
+            "yieldMultiplier": scale, "totalYield": plan.quantity, "remainingCapacity": plan.remaining, "nodeDepleted": depleted,
+            "itemTemplateId": resource.as_str(), "itemId": stack.item_id.as_str(), "xp": xp.clone() };
+        if let Some((ref log, _)) = crit { put(&mut record, "gemCrit", log.clone()); }
+        let log = action::log(tx, player, &node.skill, actual, &record)?;
+        let mut badges = Vec::new();
+        let mut title = Json::Null;
+        for event in here.iter().chain(&world).map(|e| &e.row) {
+            if multiplier != 1.0 && matches!(title, Json::Null) && matches!(event.effect_type.as_str(), "yield_up" | "yield_down") {
+                title = Json::Text(event.title.clone());
+            }
+            badges.push(object! { "title": event.title.as_str(), "effectType": event.effect_type.as_str(), "effectValue": event.effect_value });
+        }
+        if buff > 0.0 { badges.push(gathering::scroll(buff)); }
+        let breakdown = object! { "baseYieldPerAction": per, "totalYieldPerAction": per, "totalMultiplier": total,
+            "championMultiplier": champion, "bonusMultiplier": bonus, "rawTotalYield": plan.raw, "unclampedRawYield": plan.unclamped,
+            "capacityLimited": limited, "eventModifier": multiplier, "turnCostPerAction": plan.unit_cost, "eventTitle": title };
+        let view = object! { "id": id, "templateId": node.template, "zoneId": node.zone, "zoneName": node.name,
+            "resourceType": node.kind, "levelRequired": f64::from(node.level), "remainingCapacity": plan.remaining, "nodeDepleted": depleted };
+        let results = object! { "actions": actions, "baseYield": base, "yieldMultiplier": scale, "totalMultiplier": total,
+            "championMultiplier": champion, "totalYield": plan.quantity, "capacityLimited": limited,
+            "itemTemplateId": resource, "itemId": stack.item_id };
+        let mut body = object! { "logId": log.id, "turns": spend, "node": view, "results": results, "xp": xp };
+        if let Some((_, data)) = crit { put(&mut body, "gemCrit", data); }
+        if !badges.is_empty() { put(&mut body, "activeEvents", Json::List(badges)); }
+        put(&mut body, "yieldBreakdown", breakdown);
+        put(&mut body, "tax", onlinetax::info(&tax)?);
+        if !quests.is_empty() { put(&mut body, "questProgress", Json::List(quests)); }
+        put(&mut body, "stateUpdates", updates);
+        dues.tax = Some(tax);
+        dues.contracts.push(("gather_actions", actions));
+        Ok(Done { live, ..json(200, &body) })
+    }
+}

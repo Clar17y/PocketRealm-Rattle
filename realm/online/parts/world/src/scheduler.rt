@@ -1,0 +1,66 @@
+#![dialect(Rust)]
+
+//! Player discoveries bypass the ambient spawn caps only for bosses.
+use super::*;
+use onlineevents::{templates, system_message, spawn, SpawnParams};
+use onlineevents::schedule::{exploration_due, try_spawn_slot};
+use rows::world_events::WorldEvent;
+
+/// eventSchedulerService.ts:380. Expiration is independent of the one-minute gate.
+pub fn catch_up(tx: &mut Tx<'_>, done: &mut Done) -> Work<()> {
+    let (expired, due) = exploration_due(tx)?;
+    if !(expired || due) || !try_spawn_slot(tx)? { return Ok(()); }
+    if !due {
+        onlineevents::expire_stale(tx, &mut done.live)?;
+        return Ok(());
+    }
+    // Due rounds need a shared resolver with the roster locked before the player.
+    onlineevents::check_and_spawn(tx, &mut done.live, |_, _| Ok(()))
+}
+
+fn boss_available(tx: &mut Tx<'_>) -> Work<bool> {
+    Ok(tx.ask("SELECT 1 FROM boss_encounters WHERE status IN ('waiting','in_progress') LIMIT 1", &[])?.is_empty())
+}
+
+/// explorationOutcomeService.ts:295. Discovery rolls for a boss before choosing a zone-wide event.
+pub fn discover(tx: &mut Tx<'_>, done: &mut Done, id: &str, name: &str, turn: u32) -> Work<Option<Json>> {
+    tx.rng.unit();
+    if places::boss_roll(true, tx.rng.x) && boss_available(tx)? {
+        let mobs = tx.ask("SELECT id,name,coalesce(boss_base_hp,hp) FROM mob_templates WHERE is_boss AND id IN
+            (SELECT f.mob_template_id FROM mob_family_members f JOIN zone_mob_families z USING(mob_family_id)
+             WHERE z.zone_id=$1::text)", &[&id])?;
+        if !mobs.is_empty() {
+            let row = mobs.get((tx.rng.unit() * mobs.len() as f64) as usize).ok_or(Fault::BadRow)?;
+            if !try_spawn_slot(tx)? || !boss_available(tx)? { return Ok(None); }
+            let mob = string(row, 1)?;
+            let hp = rowbase::int(row, 2)?.ok_or(Fault::BadRow)?;
+            let title = format!("{mob} Awakens");
+            let event = WorldEvent { kind: "boss".into(), zone_id: Some(id.into()), title: title.clone(),
+                description: format!("A powerful {mob} has appeared in {name}!"), effect_type: "damage_up".into(),
+                created_by: "player_discovery".into(), ..Default::default() }.create(tx, &["created_by"])?;
+            let raid = onlineevents::create_boss_encounter(tx, &event.id, &string(row, 0)?, hp)?;
+            system_message(tx, "world", "world", &format!("A boss has appeared in {name}: {title}!"), false, &mut done.live)?;
+            system_message(tx, "zone", &format!("zone:{id}"),
+                &format!("{mob} has awakened! Rally adventurers to defeat it."), false, &mut done.live)?;
+            let description = format!("You discovered a boss: **{title}** \u{2014} a powerful {mob} has appeared in {name}!");
+            let details = object! { "eventId": event.id, "eventTitle": title, "bossEncounterId": raid.id, "bossMobName": mob };
+            return Ok(Some(object! { "turn": turn, "type": "event_discovery", "description": description, "details": details }));
+        }
+    }
+    tx.rng.unit();
+    let i = worldevents::found(wilds::roll(0, 9, tx.rng.x));
+    let template = templates::get(i as usize).ok_or(Fault::BadRow)?;
+    if !try_spawn_slot(tx)? { return Ok(None); }
+    let Some(event) = spawn(tx, &SpawnParams {
+        kind: template.kind.into(), zone_id: Some(id.into()), title: template.title.into(),
+        description: template.description.into(), effect_type: template.effect_type.into(), effect_value: template.effect_value,
+        target_mob_id: None, target_family: None, target_resource: None,
+        duration_hours: Some(templates::duration_hours(template.index)), created_by: "player_discovery".into(),
+    })? else { return Ok(None) };
+    let title = event.row.title;
+    let description = event.row.description;
+    system_message(tx, "world", "world", &format!("New event in {name}: {title} \u{2014} {description}"), false, &mut done.live)?;
+    let details = object! { "eventId": event.row.id, "eventTitle": title.as_str() };
+    let message = format!("You triggered a world event: **{title}** \u{2014} {description}");
+    Ok(Some(object! { "turn": turn, "type": "event_discovery", "description": message, "details": details }))
+}

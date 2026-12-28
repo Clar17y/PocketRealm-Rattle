@@ -9,7 +9,7 @@ Nine routes look at the state before they refuse wrong fields. For them `check` 
 and the game gives that refusal back unless the state refuses earlier. Do not log the input. It can contain
 credentials.
 
-The [238 routes](ROUTES.md) have one [table](src/routes.rt). Each row names a [field check](src/heads.rt).
+The [246 routes](ROUTES.md) have one [table](src/routes.rt). Each row names a [field check](src/heads.rt).
 Routes that take the same input can share a check. Direct calls keep the panic guarantee visible to the prover.
 The caller still enforces limits and season checks that need a clock or stored state.
 
@@ -26,7 +26,7 @@ repository under `game/`. Use only disposable fixtures. The probe returns conver
 through a private pipe and can include test credentials.
 The [report](../../online/base/REPORT.md) describes the boundary checks and deliberate faults.
 The [unit tests](src/tests.rt) also inspect parsed values, including nested objects, duplicate keys and numeric conversions.
-All 966 early refusals matched in the recorded requests. These checks sample agreement with the original implementation.
+The report counts the early refusals that matched. These checks sample agreement with the original implementation.
 
 Not covered are the HTTP reader, everything that needs stored state or a clock, and whether every request outside
 of the recordings gets the original's answer.

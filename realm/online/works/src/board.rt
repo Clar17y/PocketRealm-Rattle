@@ -1,0 +1,270 @@
+//! The waiting actions and the threads that do them.
+
+use crate::act::{Act, Clock, Done, Failure, Why, perform};
+use onlinebase::{Base, Source};
+use onlinedesk::pick;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Settings {
+    pub workers: usize,
+    /// Actions that may wait.
+    pub places: usize,
+    /// Requests of one player or one account that may wait.
+    pub each: usize,
+    /// How long one waits at most before the first statement.
+    pub patience: Duration,
+}
+
+impl Default for Settings {
+    fn default() -> Self { Self { workers: 8, places: 2_048, each: 32, patience: Duration::from_secs(8) } }
+}
+
+/// What a worker is asked, and who gets the answer.
+struct Job { act: Box<dyn Act + Send>, keys: Vec<u64>, since: Instant, tell: Tell }
+
+type Tell = Box<dyn FnOnce(Result<Done, Failure>) + Send>;
+
+// The claims of an order end before anybody hears its answer, so that the next click finds the way free.
+fn answer(act: Box<dyn Act + Send>, tell: Tell, result: Result<Done, Failure>) {
+    drop(act);
+    tell(result);
+}
+
+struct Waiting {
+    jobs: VecDeque<Job>,
+    // The numbers of the players in `jobs`, in the same order, and of those who have a worker now.
+    keys: Vec<Vec<u64>>,
+    busy: Vec<u64>,
+    open: bool,
+}
+
+/// What the rest of the program may know about the database at any time without waiting for it.
+#[derive(Default)]
+pub struct Pulse {
+    connected: AtomicUsize,
+    // Milliseconds since the start at which a statement was last answered, plus one.
+    beat: AtomicU64,
+}
+
+/// Where actions wait for a worker.
+pub struct Board {
+    waiting: Mutex<Waiting>,
+    news: Condvar,
+    settings: Settings,
+    start: Instant,
+    pulse: Pulse,
+}
+
+/// The action didn't get a place. Nobody has begun it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Full;
+
+pub struct Workers(Vec<JoinHandle<()>>);
+
+// Equal texts have equal numbers. If two different ones have the same, those players wait for each other.
+fn number(key: &str) -> u64 { key.bytes().fold(0xcbf2_9ce4_8422_2325, |n, c| (n ^ u64::from(c)).wrapping_mul(0x100_0000_01b3)) }
+
+impl Board {
+    fn new(settings: Settings) -> Self {
+        Self {
+            waiting: Mutex::new(Waiting { jobs: VecDeque::new(), keys: Vec::new(), busy: Vec::new(), open: true }),
+            news: Condvar::new(), settings, start: Instant::now(), pulse: Pulse::default(),
+        }
+    }
+
+    /// Puts an action of the server itself on the board. A worker calls `tell` exactly once with its result.
+    pub fn put(&self, act: Box<dyn Act + Send>, tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
+        self.place(Instant::now(), self.settings.places, act, tell)
+    }
+
+    /// The same for a request. It keeps the time of its admission, also after a database guard, and
+    /// nobody can fill the board with requests of one player.
+    pub fn put_since(&self, since: Instant, act: Box<dyn Act + Send>,
+                     tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
+        self.place(since, self.settings.each, act, tell)
+    }
+
+    fn place(&self, since: Instant, most: usize, act: Box<dyn Act + Send>,
+             tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
+        let shared = act.shared_keys();
+        // Many players may wait for one boss, but only one person sends for a player or an account.
+        let mut own: Vec<u64> = act.players().iter().map(|player| number(&format!("p/{player}"))).collect();
+        own.extend(shared.iter().filter(|key| key.starts_with("account/")).map(|key| number(key)));
+        let mut keys = own.clone();
+        keys.extend(shared.iter().map(|key| number(key)));
+        keys.sort_unstable();
+        keys.dedup();
+        let mut waiting = self.waiting.lock().unwrap();
+        if !waiting.open || waiting.jobs.len() >= self.settings.places
+            || (most < self.settings.places &&
+                own.iter().any(|key| waiting.keys.iter().filter(|keys| keys.contains(key)).take(most).count() >= most)) {
+            return Err(Full);
+        }
+        waiting.keys.push(keys.clone());
+        waiting.jobs.push_back(Job { act, keys, since, tell: Box::new(tell) });
+        drop(waiting);
+        self.news.notify_one();
+        Ok(())
+    }
+
+    /// The oldest action that nobody is in the way of. Waits for one. `None` after `close`, once nothing is left.
+    fn take(&self) -> Option<Job> {
+        let mut waiting = self.waiting.lock().unwrap();
+        loop {
+            let i = pick(&waiting.keys, &waiting.busy);
+            if i < waiting.jobs.len() {
+                waiting.keys.remove(i);
+                let job = waiting.jobs.remove(i)?;
+                waiting.busy.extend_from_slice(&job.keys);
+                // There may be work for somebody else, who has slept through the last call.
+                if !waiting.jobs.is_empty() { self.news.notify_one(); }
+                return Some(job);
+            }
+            if !waiting.open && waiting.jobs.is_empty() {
+                // The others may be asleep, and after this nobody else calls them.
+                self.news.notify_all();
+                return None;
+            }
+            waiting = self.news.wait(waiting).unwrap();
+        }
+    }
+
+    fn done(&self, keys: &[u64]) {
+        let mut waiting = self.waiting.lock().unwrap();
+        for key in keys { if let Some(i) = waiting.busy.iter().position(|busy| busy == key) { waiting.busy.swap_remove(i); } }
+        let more = !waiting.jobs.is_empty() || !waiting.open;
+        drop(waiting);
+        if more { self.news.notify_one(); }
+    }
+
+    /// Refuses everything that has waited too long. Somebody has to call this from time to time,
+    /// because without a connection no worker takes anything.
+    pub fn sweep(&self) {
+        let mut late = Vec::new();
+        let mut waiting = self.waiting.lock().unwrap();
+        // Resumed requests can be older than jobs ahead of them.
+        let now = Instant::now();
+        let Waiting { jobs, keys, .. } = &mut *waiting;
+        let expired = |job: &Job| now.saturating_duration_since(job.since) >= self.settings.patience;
+        if !jobs.iter().any(expired) { return; }
+        // Rotate the jobs once while compacting the matching keys in place.
+        keys.retain(|_| {
+            let Some(job) = jobs.pop_front() else { return false };
+            if expired(&job) {
+                late.push(job);
+                false
+            } else {
+                jobs.push_back(job);
+                true
+            }
+        });
+        drop(waiting);
+        // Somebody may have waited only for one of these.
+        if !late.is_empty() { self.news.notify_one(); }
+        for Job { act, tell, .. } in late { answer(act, tell, Err(Failure::new(Why::Busy, "late", ""))); }
+    }
+
+    /// A tick submits ordinary actions. Their reducers must recheck the deadline and round
+    /// under the root lock. Only the board thread pool may run a reducer.
+    pub fn periodic(self: &Arc<Self>, clock: Arc<Clock>, mut tick: impl FnMut(&Board, u64) + Send + 'static) -> JoinHandle<()> {
+        let board = self.clone();
+        thread::spawn(move || {
+            while board.waiting.lock().unwrap().open {
+                tick(&board, clock());
+                thread::sleep(Duration::from_secs(1));
+            }
+        })
+    }
+
+    /// Takes nothing new. What waits is still done.
+    pub fn close(&self) {
+        self.waiting.lock().unwrap().open = false;
+        self.news.notify_all();
+    }
+
+    fn millis(&self) -> u64 { (self.start.elapsed().as_millis() as u64).saturating_add(1) }
+
+    /// Workers with a connection.
+    pub fn connected(&self) -> usize { self.pulse.connected.load(Ordering::SeqCst) }
+
+    /// How long ago the database last answered, or `None` if it never did.
+    pub fn beat(&self) -> Option<Duration> {
+        let beat = self.pulse.beat.load(Ordering::SeqCst);
+        if beat == 0 { None } else { Some(Duration::from_millis(self.millis().saturating_sub(beat))) }
+    }
+
+    pub(crate) fn alive(&self) { self.pulse.beat.store(self.millis(), Ordering::SeqCst); }
+}
+
+impl Workers {
+    /// Waits until every worker has finished. The board has to be closed.
+    pub fn join(self) { for worker in self.0 { let _ = worker.join(); } }
+
+    pub fn finished(&self) -> bool { self.0.iter().all(|worker| worker.is_finished()) }
+}
+
+/// Starts the workers. Each one connects by itself, as often as it takes.
+pub fn start(source: &Source, settings: Settings, clock: Arc<Clock>) -> (Arc<Board>, Workers) {
+    let board = Arc::new(Board::new(settings));
+    let workers = (0..settings.workers).map(|_| {
+        let (board, source, clock) = (board.clone(), source.clone(), clock.clone());
+        thread::spawn(move || work(&board, &source, &*clock))
+    }).collect();
+    let (watched, source) = (board.clone(), source.clone());
+    thread::spawn(move || watch(&watched, &source));
+    (board, Workers(workers))
+}
+
+fn work(board: &Board, source: &Source, clock: &Clock) {
+    let mut base: Option<Base> = None;
+    let mut pause = Duration::from_millis(50);
+    loop {
+        // Without a connection it takes nothing, so that the others can.
+        if base.is_none() {
+            match source.connect() {
+                Ok(new) => {
+                    base = Some(new);
+                    pause = Duration::from_millis(50);
+                    board.pulse.connected.fetch_add(1, Ordering::SeqCst);
+                    board.alive();
+                }
+                Err(_) => {
+                    if !board.waiting.lock().unwrap().open { return; }
+                    thread::sleep(pause);
+                    pause = (pause * 2).min(Duration::from_secs(2));
+                    continue;
+                }
+            }
+        }
+        let Some(Job { act, keys, since, tell }) = board.take() else { return };
+        let result = if since.elapsed() >= board.settings.patience {
+            Err(Failure::new(Why::Busy, "late", ""))
+        } else {
+            perform(&*act, &mut base, source, clock, since)
+        };
+        if base.is_none() { board.pulse.connected.fetch_sub(1, Ordering::SeqCst); } else { board.alive(); }
+        answer(act, tell, result);
+        board.done(&keys);
+    }
+}
+
+// A connection of its own shows whether the database answers, also when all workers wait.
+fn watch(board: &Board, source: &Source) {
+    let mut base: Option<Base> = None;
+    loop {
+        if base.is_none() { base = source.connect().ok(); }
+        if let Some(open) = &mut base {
+            if open.ask("SELECT 1", &[]).is_ok() { board.alive(); } else { base = None; }
+        }
+        if !board.waiting.lock().unwrap().open { return; }
+        thread::sleep(Duration::from_millis(500));
+    }
+}

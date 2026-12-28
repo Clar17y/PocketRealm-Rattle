@@ -1,0 +1,199 @@
+#![never_panics]
+
+//! HTTP framing only. A head is read once, then each body fragment once.
+
+mod body;
+mod json;
+#[cfg(test)]
+mod tests;
+
+pub use body::Body;
+pub use json::valid_json;
+
+const MOST_HEADERS: usize = 100;
+const HEAD_BYTES: usize = 16 * 1024;
+pub const BASE64: [u8; 64] = *b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method { Get, Head, Post, Put, Patch, Delete, Options }
+
+/// No Debug: may contain credentials.
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub struct Request {
+    pub method: Method,
+    pub path: String,
+    pub query: String,
+    pub token: Option<String>,
+    pub id: Option<String>,
+    pub json: bool,
+    pub body: Vec<u8>,
+    pub upgrade: bool,
+}
+
+#[derive(Drop)]
+pub struct Head {
+    pub request: Request,
+    pub length: usize,
+    pub chunked: bool,
+    pub last: bool,
+    pub expect: bool,
+    pub origin: Option<String>,
+    pub allow_headers: Option<String>,
+    /// The lines of X-Forwarded-For.
+    pub forwarded: Vec<String>,
+    pub tags: Option<String>,
+    pub no_cache: bool,
+    pub key: Option<String>,
+    pub encoded: bool,
+}
+
+fn name(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|c| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_\x60|~".contains(&c))
+}
+
+fn field(line: &str) -> Result<(&str, &str), u16> {
+    let (key, value) = line.split_once(':').ok_or(400u16)?;
+    if !name(key) || !value.bytes().all(|c| (c >= 0x20 && c != 0x7f) || c == b'\t') { return Err(400); }
+    Ok((key, value.trim_matches(|c| c == ' ' || c == '\t')))
+}
+
+fn has(value: &str, token: &str) -> bool {
+    value.split(',').any(|word| word.trim().eq_ignore_ascii_case(token))
+}
+
+pub fn is_uuid(value: &str) -> bool {
+    value.len() == 36 && value.bytes().enumerate().all(|(i, c)| {
+        if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() }
+    })
+}
+
+fn unique(slot: &mut Option<String>, value: &str) -> Result<(), u16> {
+    if slot.is_some() { return Err(400); }
+    *slot = Some(value.to_string());
+    Ok(())
+}
+
+fn valid_key(key: &str) -> bool {
+    let Some(text) = key.strip_suffix("==") else { return false };
+    text.len() == 22 && base64::read_base64(text.as_bytes(), &BASE64).is_some()
+}
+
+fn start(line: &str) -> Result<(Request, bool), u16> {
+    let mut words = line.split(' ');
+    let (Some(method), Some(target), Some(version), None) = (words.next(), words.next(), words.next(), words.next())
+        else { return Err(400) };
+    let method = match method {
+        "GET" => Method::Get,
+        "HEAD" => Method::Head,
+        "POST" => Method::Post,
+        "PUT" => Method::Put,
+        "PATCH" => Method::Patch,
+        "DELETE" => Method::Delete,
+        "OPTIONS" => Method::Options,
+        _ => return Err(400),
+    };
+    let old = match version { "HTTP/1.1" => false, "HTTP/1.0" => true, _ => return Err(505) };
+    if !target.starts_with('/') && !(target == "*" && method == Method::Options) { return Err(400); }
+    if !target.bytes().all(|c| c.is_ascii_graphic() && c != b'#') { return Err(400); }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    Ok((Request {
+        method, path: path.to_string(), query: query.to_string(), token: None, id: None,
+        json: false, body: Vec::new(), upgrade: false,
+    }, old))
+}
+
+/// The final CRLF CRLF has already been removed.
+pub fn head(bytes: &[u8]) -> Result<Head, u16> {
+    if bytes.len() > HEAD_BYTES.saturating_sub(4) { return Err(431); }
+    let mut lines = std::str::from_utf8(bytes).map_err(|_| 400u16)?.split("\r\n");
+    let (request, old) = start(lines.next().ok_or(400u16)?)?;
+    let mut h = Head {
+        request, length: 0, chunked: false, last: false, expect: false, origin: None, allow_headers: None,
+        forwarded: Vec::new(), tags: None, no_cache: false, key: None, encoded: false,
+    };
+    let (mut host, mut length, mut keep, mut kind, mut auth) = (false, false, false, false, false);
+    let (mut change, mut websocket, mut version) = (false, false, false);
+    for (i, line) in lines.enumerate() {
+        if i >= MOST_HEADERS { return Err(431); }
+        let (key, value) = field(line)?;
+        match key.to_ascii_lowercase().as_str() {
+            "host" => {
+                if host || value.is_empty() || value.contains(',') || value.bytes().any(|c| c.is_ascii_whitespace()) { return Err(400); }
+                host = true;
+            }
+            "content-length" => {
+                if length || value.is_empty() || !value.bytes().all(|c| c.is_ascii_digit()) { return Err(400); }
+                h.length = value.parse().map_err(|_| 413u16)?;
+                length = true;
+            }
+            "transfer-encoding" => {
+                if old || h.chunked || !value.eq_ignore_ascii_case("chunked") { return Err(400); }
+                h.chunked = true;
+            }
+            "connection" => {
+                h.last |= has(value, "close");
+                keep |= has(value, "keep-alive");
+                change |= has(value, "upgrade");
+            }
+            "expect" => {
+                if old || !value.eq_ignore_ascii_case("100-continue") { return Err(417); }
+                h.expect = true;
+            }
+            "content-type" => {
+                if kind { return Err(400); }
+                kind = true;
+                let mut parts = value.split(';');
+                h.request.json = parts.next().is_some_and(|part| part.trim().eq_ignore_ascii_case("application/json"));
+                for part in parts {
+                    if let Some((key, charset)) = part.split_once('=') {
+                        h.encoded |= key.trim().eq_ignore_ascii_case("charset") &&
+                            !charset.trim().trim_matches('"').eq_ignore_ascii_case("utf-8");
+                    }
+                }
+            }
+            "content-encoding" => h.encoded |= !value.eq_ignore_ascii_case("identity"),
+            "authorization" => {
+                if auth { return Err(400); }
+                auth = true;
+                h.request.token = value.strip_prefix("Bearer ").map(String::from);
+            }
+            "x-request-id" => if is_uuid(value) { unique(&mut h.request.id, value)?; },
+            "origin" => if !value.is_empty() { unique(&mut h.origin, value)?; },
+            "access-control-request-headers" => unique(&mut h.allow_headers, value)?,
+            "x-forwarded-for" => h.forwarded.push(value.to_string()),
+            "if-none-match" => unique(&mut h.tags, value)?,
+            "cache-control" => h.no_cache |= has(value, "no-cache"),
+            "upgrade" => {
+                if websocket || !value.eq_ignore_ascii_case("websocket") { return Err(400); }
+                websocket = true;
+            }
+            "sec-websocket-key" => unique(&mut h.key, value)?,
+            "sec-websocket-version" => {
+                if version || value != "13" { return Err(400); }
+                version = true;
+            }
+            _ => {}
+        }
+    }
+    if (!host && !old) || (length && h.chunked) { return Err(400); }
+    h.last |= old && !keep;
+    // Some proxies send Connection: upgrade with every request. Without an offer it means nothing.
+    if websocket || version || h.key.is_some() {
+        if !websocket || !change || !version || old || h.last || h.request.method != Method::Get ||
+            h.length != 0 || h.chunked || h.expect || !h.key.as_deref().is_some_and(valid_key) { return Err(400); }
+        h.request.upgrade = true;
+    }
+    Ok(h)
+}
+
+/// Resume at the first possible unfinished delimiter. Return the byte count including the blank line.
+pub fn scan(bytes: &[u8], from: &mut usize) -> Result<Option<(Head, usize)>, u16> {
+    match connections::head_end(bytes, *from) {
+        Ok(end) if end <= HEAD_BYTES => {
+            let text = bytes.get(..end.saturating_sub(4)).ok_or(400u16)?;
+            Ok(Some((head(text)?, end)))
+        }
+        Err(next) if bytes.len() < HEAD_BYTES => { *from = next; Ok(None) }
+        _ => Err(431),
+    }
+}

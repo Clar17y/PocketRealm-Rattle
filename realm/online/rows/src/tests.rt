@@ -1,0 +1,33 @@
+#![dialect(Rust)]
+use super::*;
+use rowbase::pure::{self, valid_decimal};
+
+#[test]
+fn generated_tables() {
+    assert!(TABLES.len() == 77);
+    let mut columns = 0usize;
+    for table in TABLES {
+        assert!(table.columns.iter().any(|c| c.key == 1));
+        columns += table.columns.len();
+    }
+    assert!(columns == 730);
+}
+
+#[test]
+fn exact_words_and_decimals() {
+    assert!(matches!(ConditionType::parse("any_magic_dot"), Ok(ConditionType::AnyMagicDot)));
+    assert!(ResourceType::parse("HP").is_err());
+    assert!(ResourceType::Hp.label() == "hp");
+    assert!(valid_decimal("-9.9999"));
+    for bad in ["10.0000", "1.00001", "NaN", "5.0e00"] { assert!(!valid_decimal(bad)); }
+}
+
+#[test]
+fn uuid_version_and_variant() {
+    assert!(pure::uuid([255; 16]) == "ffffffff-ffff-4fff-bfff-ffffffffffff");
+    assert!(pure::uuid([0; 16]) == "00000000-0000-4000-8000-000000000000");
+    assert!(pure::uuid([0x9a; 16]) == "9a9a9a9a-9a9a-4a9a-9a9a-9a9a9a9a9a9a");
+    assert!(pure::digits(35, 4) == "000z");
+    assert!(pure::digits(36, 4) == "0010");
+    assert!(pure::digits(36u64.pow(4), 4) == "0000");
+}

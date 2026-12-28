@@ -1,0 +1,234 @@
+use crate::{Claims, Context, Effect, Json, Members, Membership, Packet, object};
+use crate::transport::Session;
+use core::num::casts::FloatCast;
+use std::collections::VecDeque;
+
+fn text<'a>(value: &'a Json, name: &str) -> Option<&'a str> {
+    if let Some(Json::Text(s)) = value.get(name) { Some(s.as_str()) } else { None }
+}
+
+fn authenticate(auth: &Json, ctx: &Context) -> Option<(Claims, u64)> {
+    let token = text(auth, "token")?.as_bytes();
+    if token.len() > 16_384 { return None; }
+    let claims = jwt::check(token, ctx.time.unix / 1000, &ctx.key)?;
+    // check verifies exp, but Claims omits the deadline. Read the same signed payload for the timer.
+    let part = token.split(|b| *b == b'.').nth(1)?;
+    let payload = json::read(&base64::read_base64(part, &base64::URL)?)?;
+    let Json::Number(end) = payload.get("exp")? else { return None; };
+    let seconds: u64 = (*end).cast();
+    let until = seconds.saturating_mul(1000);
+    let delay = until.saturating_sub(ctx.time.unix).min(2_147_483_647);
+    Some((claims, ctx.time.elapsed.saturating_add(delay)))
+}
+
+#[derive(Drop)]
+enum Check {
+    Refresh,
+    Switch(String),
+    Send(String, String, String),
+}
+
+#[derive(Drop)]
+pub(crate) struct Rooms {
+    pub actor: Option<Claims>,
+    pub expires: u64,
+    pub out: Vec<Packet>,
+    casino: bool,
+    zone: Option<String>,
+    guild: Option<String>,
+    checks: VecDeque<Check>,
+    serial: u64,
+}
+
+impl Rooms {
+    pub fn new() -> Self {
+        Self {
+            actor: None, expires: 0, out: Vec::new(), casino: false, zone: None, guild: None,
+            checks: VecDeque::new(), serial: 0,
+        }
+    }
+
+    pub fn is(&self, player: &str) -> bool { self.actor.as_ref().is_some_and(|a| a.player.as_str() == player) }
+
+    pub fn personal(&self, room: &str) -> bool {
+        self.actor.as_ref().is_some_and(|a| a.account.as_str() == room || a.player.as_str() == room)
+    }
+
+    /// The player, if the socket is in this room of a zone or a guild.
+    pub fn listener(&self, room: &str) -> Option<&str> {
+        let here = if let Some(id) = room.strip_prefix("chat:zone:") { self.zone.as_deref() == Some(id) }
+            else if let Some(id) = room.strip_prefix("chat:guild:") { self.guild.as_deref() == Some(id) }
+            else { false };
+        if here { self.actor.as_ref().map(|a| a.player.as_str()) } else { None }
+    }
+
+    pub fn receives(&mut self, room: &str, members: &Members) -> bool {
+        let Some(actor) = &self.actor else { return false; };
+        if room == "chat:world" || self.personal(room) { return true; }
+        if room == "chat:casino" { return self.casino; }
+        let (slot, id) = if let Some(id) = room.strip_prefix("chat:zone:") {
+            (&mut self.zone, id)
+        } else if let Some(id) = room.strip_prefix("chat:guild:") {
+            (&mut self.guild, id)
+        } else { return false; };
+        if slot.as_deref() != Some(id) { return false; }
+        let member = members.get(&actor.player).copied();
+        if member == Some(false) { *slot = None; }
+        member == Some(true)
+    }
+
+    pub fn connect(&mut self, socket: &str, auth: Json, ctx: &mut Context) {
+        let Some((actor, expires)) = authenticate(&auth, ctx) else {
+            let missing = match auth.get("token") {
+                None | Some(Json::Null) | Some(Json::Flag(false)) => true,
+                Some(Json::Text(it)) => it.is_empty(),
+                Some(Json::Number(it)) => *it == 0.0,
+                _ => false,
+            };
+            let message = if missing { "Missing auth token" } else { "Invalid or expired token" };
+            self.out.push(Packet::Refused(object! { "message": message }));
+            return;
+        };
+        ctx.joined = Some(actor.player.clone());
+        self.actor = Some(actor);
+        self.expires = expires;
+        self.out.push(Packet::Connect(object! { "sid": socket }));
+        self.pinned("chat:world", ctx);
+        self.enqueue(socket, Check::Refresh, ctx);
+    }
+
+    fn pinned(&mut self, room: &str, ctx: &Context) {
+        if let Some((_, pin)) = ctx.pins.iter().find(|(name, _)| name.as_str() == room) {
+            self.out.push(Packet::Event("chat:pinned".to_string(), vec![pin.clone()]));
+        }
+    }
+
+    fn ask(&mut self, socket: &str, ctx: &mut Context) {
+        if self.checks.is_empty() { return; }
+        if let Some(actor) = &self.actor {
+            self.serial = self.serial.saturating_add(1);
+            ctx.effects.push(Effect::Lookup {
+                socket: socket.to_string(), serial: self.serial, player: actor.player.clone(),
+            });
+        }
+    }
+
+    fn enqueue(&mut self, socket: &str, check: Check, ctx: &mut Context) {
+        if self.checks.len() >= 16 { return; }
+        self.checks.push_back(check);
+        if self.checks.len() == 1 { self.ask(socket, ctx); }
+    }
+
+    fn chat(&self, socket: &str, event: String, value: Json, ctx: &mut Context) {
+        if let Some(actor) = &self.actor {
+            ctx.effects.push(Effect::Chat { socket: socket.to_string(), actor: actor.clone(), event, value });
+        }
+    }
+
+    fn error(&mut self, code: &str, message: &str) {
+        let error = object! { "code": code, "message": message };
+        self.out.push(Packet::Event("chat:error".to_string(), vec![error]));
+    }
+
+    pub fn event(&mut self, socket: &str, name: String, args: Vec<Json>, ctx: &mut Context) {
+        // Before anything goes to the database, and for all events, so that no new one is forgotten.
+        if !self.actor.as_ref().is_some_and(|a| ctx.admits(&a.player)) {
+            self.error("RATE_LIMITED", "Sending too fast, slow down.");
+            return;
+        }
+        let value = args.into_iter().next().unwrap_or(Json::Null);
+        match name.as_str() {
+            "chat:join-casino" => self.casino = true,
+            "chat:leave-casino" => self.casino = false,
+            "chat:refresh-rooms" => self.enqueue(socket, Check::Refresh, ctx),
+            "chat:switch-zone" => {
+                if let Some(zone) = text(&value, "zoneId") {
+                    if zone.len() <= 256 { self.enqueue(socket, Check::Switch(zone.to_string()), ctx); }
+                }
+            }
+            "chat:pin" | "chat:unpin" => self.chat(socket, name, value, ctx),
+            "chat:send" => {
+                let Some(kind) = text(&value, "channelType") else { return; };
+                let Some(id) = text(&value, "channelId") else { return; };
+                let Some(body) = text(&value, "message") else { return; };
+                if !matches!(kind, "world" | "casino" | "zone" | "guild") || id.len() > 256 { return; }
+                let clean: String = api::text::trimmed(body).chars()
+                    .filter(|c| !c.is_control() || matches!(*c, '\t' | '\n' | '\r'))
+                    .take(newspure::MAX_MESSAGE_LENGTH.saturating_add(1)).collect();
+                self.enqueue(socket, Check::Send(kind.to_string(), id.to_string(), clean), ctx);
+            }
+            _ => {}
+        }
+    }
+
+    fn member(&self, kind: &str, id: &str) -> bool {
+        match kind {
+            "world" => id == "world",
+            "casino" => id == "casino" && self.casino,
+            "zone" => self.zone.is_some() && self.zone.as_deref() == id.strip_prefix("zone:"),
+            "guild" => self.guild.is_some() && self.guild.as_deref() == id.strip_prefix("guild:"),
+            _ => false,
+        }
+    }
+
+    pub fn answer(&mut self, socket: &str, serial: u64, result: Option<Membership>, ctx: &mut Context) {
+        if self.serial != serial || self.actor.is_none() { return; }
+        let Some(check) = self.checks.pop_front() else { return; };
+        if let Some(rooms) = result {
+            self.apply(socket, check, rooms, ctx);
+        }
+        self.ask(socket, ctx);
+    }
+
+    fn apply(&mut self, socket: &str, check: Check, rooms: Membership, ctx: &mut Context) {
+        if let Check::Switch(id) = &check {
+            if rooms.zone.as_ref() != Some(id) { return; }
+        } else {
+            self.guild = rooms.guild.filter(|id| !id.is_empty());
+        }
+        self.zone = rooms.zone.filter(|id| !id.is_empty());
+        if let Check::Send(kind, id, body) = check {
+            if !self.member(&kind, &id) {
+                self.error("NOT_IN_CHANNEL", "You are not in that channel.");
+            } else if !body.is_empty() && newspure::utf16_len(&body) <= newspure::MAX_MESSAGE_LENGTH {
+                let data = object! { "channelType": kind, "channelId": id, "message": body };
+                self.chat(socket, "chat:send".to_string(), data, ctx);
+            }
+            return;
+        }
+        if let Some(zone) = &self.zone { self.pinned(&format!("chat:zone:{zone}"), ctx); }
+        if matches!(check, Check::Refresh) {
+            if let Some(guild) = &self.guild { self.pinned(&format!("chat:guild:{guild}"), ctx); }
+        }
+        ctx.changed();
+    }
+}
+
+impl Context {
+    pub fn pin(&mut self, room: &str, value: &Json) {
+        self.pins.retain(|(name, _)| name.as_str() != room);
+        if matches!(value.get("id"), Some(Json::Text(_))) && self.pins.len() < 256 {
+            let mut bytes = Vec::new();
+            json::push_value(&mut bytes, value);
+            if bytes.len() <= 16_384 { self.pins.push((room.to_string(), value.clone())); }
+        }
+    }
+}
+
+pub fn presence(sessions: &[Session]) -> Json {
+    let mut world = 0u32;
+    let mut zones: Vec<(String, u32)> = Vec::new();
+    for s in sessions {
+        if s.rooms.actor.is_none() { continue; }
+        world = world.saturating_add(1);
+        if let Some(zone) = &s.rooms.zone {
+            if let Some((_, count)) = zones.iter_mut().find(|(id, _)| id == zone) {
+                *count = count.saturating_add(1);
+            } else {
+                zones.push((zone.clone(), 1));
+            }
+        }
+    }
+    let counts = Json::Object(zones.into_iter().map(|(id, count)| (id, Json::from(count))).collect());
+    object! { "worldOnline": world, "zoneOnline": counts }
+}

@@ -1,0 +1,216 @@
+#![dialect(Rust)]
+
+//! Public season pages and administrative transitions. The app checks the role.
+
+use super::*;
+use rows::{Record, seasons::Season};
+
+pub(super) enum Page { Active, Archives, Hall(String), List }
+
+#[derive(Clone, Copy)]
+pub(super) enum Change { Bootstrap, Activate, End(std::time::Instant), Evaluate(std::time::Instant) }
+
+const ACTIVE_SLOT: i64 = 0x5345_4153_4f4e;
+
+pub(super) fn locks(id: &str, change: Change) -> Work<Locks> {
+    let mut roots = vec![Root::Season(id.to_string())];
+    if matches!(change, Change::Activate | Change::End(_)) { roots.push(Root::Slot(ACTIVE_SLOT)); }
+    Ok(Locks { roots, due: false })
+}
+
+pub(super) fn roster(db: &mut Base, id: &str) -> Work<Vec<String>> {
+    let found = db.ask(
+        "SELECT p.id FROM players p WHERE p.season_id=$1::text OR \
+         (p.season_id IS NULL AND NOT p.is_bot AND EXISTS \
+           (SELECT 1 FROM players s WHERE s.season_id=$1::text AND s.account_id=p.account_id AND NOT s.is_bot))", &[&id])?;
+    let mut players = Vec::new();
+    for row in &found { players.push(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
+    Ok(players)
+}
+
+pub(super) fn new_season(name: &str, starts: &str, ends: &str,
+    overrides: &Option<Vec<(String, Vec<(String, f64)>)>>, features: &Option<Vec<String>>) -> Season {
+    let values = overrides.as_ref().map(|groups| Json::Object(groups.iter().map(|(group, fields)| {
+        let numbers = fields.iter().map(|(k, v)| {
+            let stored = onlineprogress::stored_number(*v).unwrap_or(*v);
+            (k.clone(), Json::Number(stored))
+        }).collect();
+        (group.clone(), Json::Object(numbers))
+    }).collect())).unwrap_or(Json::Null);
+    Season {
+        name: name.to_string(),
+        starts_at: pure::parse_iso_ms(starts).unwrap_or_default(),
+        ends_at: pure::parse_iso_ms(ends).unwrap_or_default(),
+        constant_overrides: Some(encode(&values)),
+        features: Some(encode(&Json::List(features.iter().flatten().cloned().map(Json::Text).collect()))),
+        ..Season::default()
+    }
+}
+
+fn summary(s: &Season, page: &Page) -> Work<Json> {
+    let mut data = object! {
+        "id": s.id.as_str(), "name": s.name.as_str(), "status": s.status.as_str(),
+        "startsAt": date(s.starts_at)?, "endsAt": date(s.ends_at)?,
+    };
+    if !matches!(page, Page::Archives) {
+        append(&mut data, "constantOverrides", decoded(&s.constant_overrides)?);
+        append(&mut data, "features", decoded(&s.features)?);
+    }
+    if matches!(page, Page::List) { append(&mut data, "createdAt", Json::Text(date(s.created_at)?)); }
+    Ok(data)
+}
+
+fn decoded(field: &Option<String>) -> Work<Json> {
+    json::read(field.as_deref().unwrap_or("null").as_bytes()).ok_or(Fault::BadRow)
+}
+
+fn cached(data: Json) -> Done {
+    let mut done = json(200, &data);
+    done.headers.push(("Cache-Control".to_string(), "public, max-age=3600".to_string()));
+    done
+}
+
+fn hall(tx: &mut Tx<'_>, id: &str) -> Work<Done> {
+    let rows = tx.ask(
+        "SELECT category,rank,username,value,(extract(epoch from created_at)*1000)::bigint \
+         FROM hall_of_fame_entries WHERE season_id=$1::text ORDER BY category,rank", &[&id])?;
+    let mut entries = Vec::new();
+    for row in &rows {
+        entries.push(object! {
+            "category": rowbase::text(row, 0)?.ok_or(Fault::BadRow)?,
+            "rank": f64::from(rowbase::int(row, 1)?.ok_or(Fault::BadRow)?),
+            "username": rowbase::text(row, 2)?.ok_or(Fault::BadRow)?,
+            "value": rowbase::real(row, 3)?.ok_or(Fault::BadRow)?,
+            "createdAt": date(rowbase::big(row, 4)?.ok_or(Fault::BadRow)?)?,
+        });
+    }
+    Ok(cached(object! { "entries": Json::List(entries) }))
+}
+
+const READY: &str = "EXISTS (SELECT 1 FROM zones z WHERE z.season_id=s.id AND z.is_starter) \
+    AND EXISTS (SELECT 1 FROM item_templates t WHERE t.season_id=s.id) \
+    AND EXISTS (SELECT 1 FROM mob_templates m WHERE m.season_id=s.id) \
+    AND EXISTS (SELECT 1 FROM crafting_recipes c WHERE c.season_id=s.id)";
+
+fn select() -> String { rows::seasons::TABLE.select() }
+
+fn prepared(tx: &mut Tx<'_>) -> Work<Vec<String>> {
+    let rows = tx.ask(&format!("SELECT s.id FROM seasons s WHERE {READY}"), &[])?;
+    let mut ids = Vec::new();
+    for row in &rows { ids.push(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
+    Ok(ids)
+}
+
+pub(super) fn page(tx: &mut Tx<'_>, page: &Page) -> Work<Done> {
+    let tail = match page {
+        Page::Hall(id) => return hall(tx, id),
+        Page::Active => "WHERE status='active' ORDER BY starts_at DESC LIMIT 1",
+        Page::Archives => "WHERE status IN ('ended','archived') ORDER BY ends_at DESC",
+        Page::List => "ORDER BY created_at DESC",
+    };
+    let rows = tx.ask(&format!("{} {tail}", select()), &[])?;
+    let ready = if matches!(page, Page::List) { prepared(tx)? } else { Vec::new() };
+    let mut list = Vec::new();
+    for row in &rows {
+        let season = Season::read(row)?;
+        let mut data = summary(&season, page)?;
+        if matches!(page, Page::List) {
+            append(&mut data, "isBootstrapped", Json::from(ready.contains(&season.id)));
+        }
+        list.push(data);
+    }
+    Ok(match page {
+        Page::Active => json(200, &object! { "season": list.pop().unwrap_or(Json::Null) }),
+        Page::Archives => cached(object! { "archives": Json::List(list) }),
+        _ => json(200, &object! { "seasons": Json::List(list) }),
+    })
+}
+
+fn identity(season: &Season) -> Json {
+    object! { "seasonId": season.id.as_str(), "name": season.name.as_str() }
+}
+
+impl Office {
+    pub(super) fn audit(&self, tx: &mut Tx<'_>, action: &str, details: Json) -> Work<()> {
+        let admin = self.claims.as_ref().ok_or(Fault::BadRow)?;
+        if let Some(season) = &admin.season {
+            let found = tx.ask(merge::PREVIOUS_SENDER, &[season, &admin.account, &admin.player])?;
+            if let Some(row) = found.get(0) {
+                let recipient = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+                if tx.players.binary_search(&recipient).is_err() { return Err(Fault::Replan); }
+                return onlineprogress::admin_audit(tx, &recipient, action, &details);
+            }
+        }
+        onlineprogress::admin_audit(tx, &admin.player, action, &details)
+    }
+
+    pub(super) fn create_season(&self, tx: &mut Tx<'_>, input: &Season) -> Work<Done> {
+        let season = input.create(tx, &["features"])?;
+        self.audit(tx, "create_season", identity(&season))?;
+        Ok(json(201, &object! { "season": summary(&season, &Page::List)? }))
+    }
+
+    pub(super) fn change_season(&self, tx: &mut Tx<'_>, id: &str, change: Change) -> Work<Done> {
+        let rows = tx.ask(&format!("{} WHERE id=$1::text", select()), &[&id])?;
+        let Some(row) = rows.get(0) else { return Ok(self.error(500, "INTERNAL_ERROR", "Internal server error")); };
+        let mut season = Season::read(row)?;
+        let status = match season.status.as_str() {
+            "upcoming" => seasons::UPCOMING,
+            "active" => seasons::ACTIVE,
+            "ended" => seasons::ENDED,
+            _ => seasons::ARCHIVED,
+        };
+        match change {
+            Change::Bootstrap => {
+                let existing = !tx.ask(
+                    "SELECT 1 FROM zones WHERE season_id=$1::text UNION ALL \
+                     SELECT 1 FROM item_templates WHERE season_id=$1::text UNION ALL \
+                     SELECT 1 FROM mob_templates WHERE season_id=$1::text UNION ALL \
+                     SELECT 1 FROM crafting_recipes WHERE season_id=$1::text LIMIT 1", &[&id])?.is_empty();
+                match seasons::prepare(status, existing) {
+                    1 => return Ok(self.error(400, "SEASON_NOT_UPCOMING", "Season must be upcoming to bootstrap")),
+                    2 => return Ok(self.error(409, "SEASON_ALREADY_BOOTSTRAPPED", "Season already bootstrapped")),
+                    _ => {}
+                }
+                if let Some(error) = self.bootstrap(tx, id)? { return Ok(error); }
+                self.audit(tx, "bootstrap_season", object! { "seasonId": id })?;
+                Ok(json(200, &object! { "message": "Season bootstrapped", "seasonId": id }))
+            }
+            Change::Activate => {
+                let ready = !tx.ask(&format!("SELECT s.id FROM seasons s WHERE s.id=$1::text AND {READY}"), &[&id])?.is_empty();
+                let other = !tx.ask("SELECT id FROM seasons WHERE status IN ('active','ending') AND id<>$1::text LIMIT 1", &[&id])?.is_empty();
+                match seasons::activate(status, ready, other) {
+                    1 => return Ok(self.error(400, "SEASON_NOT_UPCOMING", "Season must be upcoming to activate")),
+                    2 => return Ok(self.error(400, "SEASON_NOT_BOOTSTRAPPED", "Season must be bootstrapped before activation")),
+                    3 => return Ok(self.error(409, "ACTIVE_SEASON_EXISTS", "Another season is already active")),
+                    _ => {}
+                }
+                tx.ask("UPDATE seasons SET status='active' WHERE id=$1::text", &[&id])?;
+                season.status = "active".to_string();
+                self.audit(tx, "activate_season", identity(&season))?;
+                Ok(json(200, &object! { "season": summary(&season, &Page::List)? }))
+            }
+            Change::End(since) => {
+                if season.status != "ending" && seasons::finish(status) != 0 { return Ok(self.error(400, "SEASON_NOT_ACTIVE", "Season is not active")); }
+                if let Some(partial) = rewards::ensure_board(tx, id, since)? {
+                    tx.ask("UPDATE seasons SET status='ending' WHERE id=$1::text", &[&id])?;
+                    return Ok(partial);
+                }
+                tx.ask("UPDATE seasons SET status='ended' WHERE id=$1::text", &[&id])?;
+                tx.ask("UPDATE world_events SET status='cancelled' WHERE status='active' AND \
+                        zone_id IN (SELECT id FROM zones WHERE season_id=$1::text)", &[&id])?;
+                self.audit(tx, "end_season", identity(&season))?;
+                Ok(json(200, &object! { "message": "Season ended. Run merge when ready." }))
+            }
+            Change::Evaluate(since) => {
+                if seasons::settle(status) != 0 {
+                    return Ok(self.error(400, "SEASON_NOT_ENDED", "Season must be ended before evaluating rewards"));
+                }
+                if let Some(partial) = rewards::ensure_board(tx, id, since)? { return Ok(partial); }
+                let count = rewards::evaluate(tx, id)?;
+                self.audit(tx, "evaluate_season_rewards", object! { "seasonId": id, "hallOfFameEntries": count })?;
+                Ok(json(200, &object! { "message": "Rewards evaluated", "hallOfFameEntries": count }))
+            }
+        }
+    }
+}

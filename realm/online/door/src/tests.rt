@@ -1,0 +1,454 @@
+use crate::{Answer, Bell, Door, Limits, Method, Request, Ticket};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+use std::time::Duration;
+
+fn answer(body: &str) -> Answer { Answer { status: 200, body: body.to_string(), ..Answer::default() } }
+
+// A door in its own thread. The requests come out, and the bell takes the answers.
+fn open(limits: Limits) -> (std::net::SocketAddr, Bell, Receiver<(Ticket, Request)>) {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), limits).unwrap();
+    let (address, bell) = (door.address().unwrap(), door.bell());
+    let (to, from) = channel();
+    thread::spawn(move || loop { for one in door.look(100) { if to.send(one).is_err() { return; } } });
+    (address, bell, from)
+}
+
+fn read(stream: &mut TcpStream, until: &str) -> String {
+    let mut all = Vec::new();
+    let mut one = [0];
+    while !all.ends_with(until.as_bytes()) { if stream.read(&mut one).unwrap() == 0 { break; } all.push(one[0]); }
+    String::from_utf8(all).unwrap()
+}
+
+#[test]
+fn denied_socket_origin_is_a_handshake_error_before_admission() {
+    let (address, _bell, requests) = open(Limits::default());
+    for (path, status) in [("/socket.io/?EIO=4&transport=polling", 400), ("/health", 500)] {
+        let mut stream = TcpStream::connect(address).unwrap();
+        let request = format!("GET {path} HTTP/1.1\r\nhost: a\r\norigin: https://blocked.invalid\r\nconnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let text = read(&mut stream, "until closed");
+        assert!(text.starts_with(&format!("HTTP/1.1 {status} ")));
+        assert!(!text.contains("access-control-") && !text.contains("x-request-id:"));
+        if status == 400 {
+            assert!(text.ends_with(r#"{"code":3,"message":"Bad request"}"#));
+            assert!(!text.contains("etag:"));
+        }
+    }
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn one_connection_has_many_requests_in_order() {
+    let (address, bell, requests) = open(Limits::default());
+    let mut stream = TcpStream::connect(address).unwrap();
+    // Two requests at once, and a third in pieces.
+    stream.write_all(b"GET /1 HTTP/1.1\r\nhost: a\r\n\r\nPOST /2 HTTP/1.1\r\nhost: a\r\ncontent-length: 2\r\n\r\nhi").unwrap();
+    let (first, request) = requests.recv().unwrap();
+    assert!(request.path == "/1");
+    assert!(requests.recv_timeout(Duration::from_millis(100)).is_err());
+    bell.answer(first, answer("one"));
+    assert!(read(&mut stream, "one").starts_with("HTTP/1.1 200 OK\r\n"));
+    let (second, request) = requests.recv().unwrap();
+    assert!(request.path == "/2" && request.body == b"hi");
+    // An answer to an old request changes nothing.
+    bell.answer(first, answer("late"));
+    bell.answer(second, answer("two"));
+    assert!(!read(&mut stream, "two").contains("late"));
+    for piece in ["GET /3 HT", "TP/1.1\r\nhost: a\r\nconnection: close\r\n\r", "\n"] {
+        stream.write_all(piece.as_bytes()).unwrap();
+        thread::sleep(Duration::from_millis(20));
+    }
+    let (third, request) = requests.recv().unwrap();
+    assert!(request.path == "/3");
+    bell.answer(third, answer("three"));
+    let end = read(&mut stream, "nothing");
+    assert!(end.contains("connection: close") && end.ends_with("three"));
+}
+
+#[test]
+fn shut_waits_for_the_rest_of_a_body() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
+    let mut stream = TcpStream::connect(door.address().unwrap()).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    stream.write_all(b"POST /data HTTP/1.1\r\nhost: a\r\ncontent-length: 4\r\n\r\nab").unwrap();
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    assert!(door.under_way());
+    door.shut();
+    assert!(door.under_way());
+    stream.write_all(b"cd").unwrap();
+    let (ticket, request) = (0..20).find_map(|_| door.look(50).pop()).unwrap();
+    assert!(request.body == b"abcd" && door.under_way());
+    assert!(door.reply(ticket, answer("done")).is_empty());
+    let reply = read(&mut stream, "until closed");
+    assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("connection: close\r\n") && reply.ends_with("done"));
+    assert!(!door.under_way() && door.clients() == 0);
+}
+
+#[test]
+fn a_silent_client_leaves_and_a_waiting_one_stays() {
+    let (address, bell, requests) = open(Limits {
+        patience: Duration::from_millis(300), rest: Duration::from_millis(300), clients: 2, ..Limits::default()
+    });
+    let mut waiting = TcpStream::connect(address).unwrap();
+    waiting.write_all(b"GET /slow HTTP/1.1\r\nhost: a\r\n\r\n").unwrap();
+    let (ticket, _) = requests.recv().unwrap();
+    let mut silent = TcpStream::connect(address).unwrap();
+    silent.write_all(b"GET /half").unwrap();
+    assert!(silent.read(&mut [0]).map_or(true, |n| n == 0));
+    thread::sleep(Duration::from_millis(500));
+    bell.answer(ticket, answer("patience"));
+    assert!(read(&mut waiting, "patience").ends_with("patience"));
+}
+
+#[test]
+fn a_full_door_lets_go_of_the_one_that_has_been_quiet_longest() {
+    let (address, bell, requests) = open(Limits { clients: 2, ..Limits::default() });
+    let mut waiting = TcpStream::connect(address).unwrap();
+    waiting.write_all(b"GET /slow HTTP/1.1\r\nhost: a\r\n\r\n").unwrap();
+    let (first, _) = requests.recv().unwrap();
+    let mut silent = TcpStream::connect(address).unwrap();
+    silent.write_all(b"GET /half").unwrap();
+    thread::sleep(Duration::from_millis(50));
+    let mut third = TcpStream::connect(address).unwrap();
+    third.write_all(b"GET /third HTTP/1.1\r\nhost: a\r\n\r\n").unwrap();
+    let (second, request) = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(request.path == "/third" && silent.read(&mut [0]).map_or(true, |n| n == 0));
+    // Both others wait for an answer, so there is no place for a fourth.
+    let mut fourth = TcpStream::connect(address).unwrap();
+    assert!(fourth.read(&mut [0]).map_or(true, |n| n == 0));
+    bell.answer(second, answer("quick"));
+    assert!(read(&mut third, "quick").ends_with("quick"));
+    bell.answer(first, answer("patience"));
+    assert!(read(&mut waiting, "patience").ends_with("patience"));
+}
+
+#[test]
+fn one_address_has_only_some_of_the_places() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits { address: 2, ..Limits::default() }).unwrap();
+    let request = "GET /a HTTP/1.1\r\nhost: a\r\n\r\n";
+    let (first, ticket, _) = ask(&mut door, request);
+    let (_second, _, _) = ask(&mut door, request);
+    let mut third = TcpStream::connect(door.address().unwrap()).unwrap();
+    third.write_all(request.as_bytes()).unwrap();
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    let refusal = read(&mut third, "nothing");
+    assert!(refusal.starts_with("HTTP/1.1 429") && refusal.contains("connection: close"));
+    assert!(refusal.ends_with("{\"error\":\"Too many connections, please try again later\",\"code\":\"RATE_LIMITED\"}"));
+    // A proxy sends for many. Its connection counts for the one who sent the last request.
+    let _other = ask(&mut door, "GET /a HTTP/1.1\r\nhost: a\r\nx-forwarded-for: 192.0.2.7\r\n\r\n");
+    door.reply(ticket, answer("ok"));
+    drop(first);
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    assert!(door.clients() == 2);
+    let _fourth = ask(&mut door, request);
+}
+
+#[test]
+fn a_draining_refusal_takes_no_address_place() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits { address: 2, ..Limits::default() }).unwrap();
+    let request = "GET /a HTTP/1.1\r\nhost: a\r\n\r\n";
+    let (mut a, first, _) = ask(&mut door, request);
+    let (mut b, second, _) = ask(&mut door, request);
+    let mut c = TcpStream::connect(door.address().unwrap()).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    c.write_all(b"POST /c HTTP/1.1\r\nhost: a\r\ncontent-length: 2\r\n\r\nx").unwrap();
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    assert!(read(&mut c, "until closed").starts_with("HTTP/1.1 429"));
+    for (stream, ticket) in [(&mut a, first), (&mut b, second)] {
+        door.reply(ticket, answer("first"));
+        stream.write_all(request.as_bytes()).unwrap();
+        let (next, _) = (0..10).find_map(|_| door.look(20).pop()).expect("existing connection refused");
+        door.reply(next, answer("again"));
+        assert!(read(stream, "again").ends_with("again"));
+    }
+    // A changes address. The fourth can take its place even while C is still draining.
+    a.write_all(b"GET /a HTTP/1.1\r\nhost: a\r\nx-forwarded-for: 192.0.2.7\r\n\r\n").unwrap();
+    let (moved, _) = (0..10).find_map(|_| door.look(20).pop()).unwrap();
+    assert_ne!(moved.address(), first.address());
+    let (_d, fourth, _) = ask(&mut door, request);
+    assert_eq!(fourth.address(), second.address());
+    assert_eq!(door.clients(), 4);
+}
+
+#[test]
+fn a_limit_counts_for_the_address_of_somebody_who_has_left() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
+    let from = |address: &str| format!("GET /a HTTP/1.1\r\nhost: a\r\nx-forwarded-for: {address}\r\n\r\n");
+    let (_first, ticket, _) = ask(&mut door, &from("192.0.2.7:4711"));
+    door.reply(ticket, answer("gone"));
+    let mut count = |door: &mut Door, ticket| door.limit(ticket, "trial", 2, 60, "Later").map(|answer| answer.status);
+    assert!(count(&mut door, ticket).is_none() && count(&mut door, ticket).is_none());
+    assert_eq!(count(&mut door, ticket), Some(429));
+    // The same address without its port, and then another one.
+    let (_second, ticket, _) = ask(&mut door, &from("192.0.2.7"));
+    assert_eq!(count(&mut door, ticket), Some(429));
+    let (_third, ticket, _) = ask(&mut door, &from("[2001:db8::1]:4711"));
+    assert!(count(&mut door, ticket).is_none());
+    let (_fourth, ticket, _) = ask(&mut door, &from("2001:db8::1"));
+    assert!(count(&mut door, ticket).is_none());
+    assert_eq!(count(&mut door, ticket), Some(429));
+}
+
+#[test]
+fn the_first_trusted_proxy_has_seen_the_sender() {
+    for (proxies, forwarded, seen) in [
+        (1, "x-forwarded-for: 192.0.2.1, 192.0.2.7\r\n", "192.0.2.7"),
+        (2, "x-forwarded-for: 192.0.2.1, 192.0.2.7, 192.0.2.3\r\n", "192.0.2.7"),
+        (2, "x-forwarded-for: 192.0.2.1, 192.0.2.7\r\nx-forwarded-for: 192.0.2.3\r\n", "192.0.2.7"),
+        // Somebody has come past the first proxy.
+        (2, "x-forwarded-for: 192.0.2.7\r\n", "192.0.2.7"),
+        (2, "x-forwarded-for: unknown, 192.0.2.3\r\n", "127.0.0.1"),
+        (1, "", "127.0.0.1"),
+    ] {
+        let limits = Limits { proxies, ..Limits::default() };
+        let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), limits).unwrap();
+        let (_one, first, _) = ask(&mut door, &format!("GET /a HTTP/1.1\r\nhost: a\r\n{forwarded}\r\n"));
+        let same = format!("GET /a HTTP/1.1\r\nhost: a\r\nx-forwarded-for: {seen}\r\n\r\n");
+        let (_two, second, _) = ask(&mut door, &same);
+        assert!(door.limit(first, "trial", 1, 60, "Later").is_none());
+        assert_eq!(door.limit(second, "trial", 1, 60, "Later").map(|answer| answer.status), Some(429));
+    }
+}
+
+#[test]
+fn a_slow_reader_gets_everything_as_long_as_it_moves() {
+    for (whole, complete) in [(20, true), (1, false)] {
+        let limits = Limits { patience: Duration::from_millis(400), whole: Duration::from_secs(whole), ..Limits::default() };
+        let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), limits).unwrap();
+        let (mut slow, ticket, _) = ask(&mut door, "GET /a HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n");
+        door.reply(ticket, answer(&"x".repeat(48 << 20)));
+        slow.set_nonblocking(true).unwrap();
+        let mut part = vec![0; 256 * 1024];
+        let mut got = 0;
+        // At most 20 MiB in a second, so that it takes longer than the patience and the shorter limit.
+        loop {
+            door.look(0);
+            thread::sleep(Duration::from_millis(12));
+            match slow.read(&mut part) {
+                Ok(0) => break,
+                Ok(n) => got += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(_) => break,
+            }
+        }
+        assert_eq!(got > 48 << 20, complete);
+    }
+}
+
+#[test]
+fn a_long_answer_waits_for_a_slow_reader() {
+    let (address, bell, requests) = open(Limits::default());
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.write_all(b"GET /long HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n").unwrap();
+    let (ticket, _) = requests.recv().unwrap();
+    bell.answer(ticket, answer(&"x".repeat(8 << 20)));
+    let mut other = TcpStream::connect(address).unwrap();
+    other.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    other.write_all(b"GET /other HTTP/1.1\r\nhost: a\r\n\r\n").unwrap();
+    let (second, request) = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(request.path == "/other");
+    bell.answer(second, answer("short"));
+    assert!(read(&mut other, "short").ends_with("short"));
+    let mut all = Vec::new();
+    stream.read_to_end(&mut all).unwrap();
+    assert!(all.len() > 8 << 20 && all.ends_with(b"xxxx"));
+}
+
+fn ask(door: &mut Door, text: &str) -> (TcpStream, Ticket, Request) {
+    let mut stream = TcpStream::connect(door.address().unwrap()).unwrap();
+    stream.write_all(text.as_bytes()).unwrap();
+    for _ in 0..20 {
+        if let Some((ticket, request)) = door.look(50).pop() { return (stream, ticket, request); }
+    }
+    panic!("no request")
+}
+
+const OFFER: &str = "GET /socket.io/?transport=websocket HTTP/1.1\r\nhost: a\r\nconnection: keep-alive, Upgrade\r\n\
+    upgrade: websocket\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n";
+
+#[test]
+fn refused_offer_finishes_the_error_and_discards_later_bytes() {
+    let (address, bell, requests) = open(Limits::default());
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream.write_all(OFFER.as_bytes()).unwrap();
+    let (ticket, request) = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(request.upgrade);
+    stream.write_all(b"GET /after HTTP/1.1\r\nhost: a\r\n\r\n").unwrap();
+    bell.answer(ticket, Answer { status: 503, later: Some(2), ..answer("busy") });
+    let reply = read(&mut stream, "end");
+    assert!(reply.starts_with("HTTP/1.1 503") && reply.contains("retry-after: 2") && reply.ends_with("busy"));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn upgrade_retains_bytes_and_closes_in_order() {
+    use crate::Event;
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
+    let (mut stream, ticket, request) = ask(&mut door, &format!("{OFFER}abc"));
+    assert!(request.upgrade && door.accept(ticket) && !door.accept(ticket));
+    let mut received = Vec::new();
+    for _ in 0..20 {
+        for event in door.events() {
+            let Event::Bytes(who, part) = event else { panic!("unexpected close") };
+            assert!(who == ticket);
+            received.extend(part);
+        }
+        if received.len() >= 3 { break; }
+        assert!(door.look(50).is_empty());
+    }
+    assert!(received == b"abc");
+    assert!(door.send(ticket, b"xyz"));
+    door.close(ticket);
+    assert!(!door.send(ticket, b"late"));
+    for _ in 0..20 {
+        door.look(50);
+        if door.clients() == 0 { break; }
+    }
+    assert!(matches!(door.events().as_slice(), [Event::Closed(who)] if *who == ticket));
+    let reply = read(&mut stream, "xyz");
+    assert!(reply.starts_with("HTTP/1.1 101") && reply.contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") && reply.ends_with("xyz"));
+
+    let (_next, second, _) = ask(&mut door, OFFER);
+    assert!(door.accept(second) && !door.send(ticket, b"old"));
+    assert!(!door.send(second, &vec![0; 256 * 1024 + 1]));
+    assert!(door.clients() == 0 && matches!(door.events().as_slice(), [Event::Closed(who)] if *who == second));
+}
+
+#[test]
+fn continue_then_chunked_then_pipeline() {
+    let (address, bell, requests) = open(Limits::default());
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.write_all(b"POST /data HTTP/1.1\r\nhost: a\r\nexpect: 100-continue\r\ntransfer-encoding: chunked\r\n\
+        content-type: application/json\r\n\r\n").unwrap();
+    assert!(read(&mut stream, "\r\n\r\n") == "HTTP/1.1 100 Continue\r\n\r\n");
+    for byte in b"1\r\n{\r\n1\r\n}\r\n0\r\n\r\nHEAD /after HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n" {
+        stream.write_all(&[*byte]).unwrap();
+    }
+    let (ticket, request) = requests.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(request.body == b"{}");
+    bell.answer(ticket, answer("done"));
+    let (ticket, request) = requests.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(request.method == Method::Head && request.path == "/after");
+    bell.answer(ticket, answer("hidden"));
+    let all = read(&mut stream, "nothing");
+    assert!(all.contains("doneHTTP/1.1 200 OK") && all.contains("content-length: 6") && !all.contains("hidden"));
+}
+
+#[test]
+fn headers_of_an_answer_replace_ours_and_cannot_begin_another() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
+    let mut reply = |path: &str, headers: &[(&str, &str)]| {
+        let (mut stream, ticket, _) = ask(&mut door, &format!("GET {path} HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n"));
+        let headers = headers.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+        door.reply(ticket, Answer { headers, ..answer("body") });
+        read(&mut stream, "nothing")
+    };
+    let plain = reply("/api/v1/zones", &[]);
+    assert!(plain.contains("cache-control: private, max-age=60\r\n") && plain.contains("etag: W/"));
+    let timed = reply("/api/v1/zones", &[("Cache-Control", "no-store"), ("Content-Length", "1"), ("Date", "never")]);
+    assert!(timed.contains("cache-control: no-store\r\n") && !timed.contains("max-age=60"));
+    assert!(timed.contains("content-length: 4\r\n") && !timed.contains("never") && timed.contains("etag: W/"));
+    let page = reply("/page", &[("content-type", "text/html; charset=utf-8"), ("content-security-policy", "default-src 'none'")]);
+    assert!(page.contains("content-type: text/html; charset=utf-8\r\n") && !page.contains("application/json"));
+    assert!(!page.contains("etag") && !page.contains("'self'") && page.contains("vary: Origin, Accept-Encoding\r\n"));
+    let lines = reply("/lines", &[("content-type", "application/x-ndjson; charset=utf-8"), ("x-truncated", "true")]);
+    assert!(lines.contains("vary: Origin\r\n") && lines.contains("x-truncated: true\r\n") && !lines.contains("etag"));
+    let broken = reply("/page", &[("x-one\r\nx-two", "1"), ("x-three", "1\r\nx-four: 2"), ("", "x-five")]);
+    assert!(!["x-one", "x-two", "x-three", "x-four", "x-five"].iter().any(|text| broken.contains(text)));
+}
+
+#[test]
+fn oversized_polling_body_is_not_a_server_fault() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
+    let mut stream = TcpStream::connect(door.address().unwrap()).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    stream.write_all(b"POST /socket.io/ HTTP/1.1\r\nhost: a\r\ncontent-length: 1000001\r\n\r\n").unwrap();
+    for _ in 0..5 { assert!(door.look(20).is_empty()); }
+    let reply = read(&mut stream, "until closed");
+    assert!(reply.starts_with("HTTP/1.1 413") && reply.contains("cache-control: no-store\r\n"));
+    assert!(door.faults().is_empty());
+}
+
+#[test]
+fn a_refusal_of_the_door_is_told_once() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
+    let mut stream = TcpStream::connect(door.address().unwrap()).unwrap();
+    stream.write_all(b"POST /data HTTP/1.1\r\nhost: a\r\ncontent-type: application/json\r\ncontent-length: 1\r\n\
+        x-request-id: 00000000-0000-4000-8000-000000000001\r\nconnection: close\r\n\r\n{").unwrap();
+    let mut told = Vec::new();
+    for _ in 0..20 {
+        assert!(door.look(50).is_empty());
+        told.extend(door.faults());
+    }
+    assert!(told == vec![("00000000-0000-4000-8000-000000000001".to_string(), "json")]);
+    assert!(read(&mut stream, "nothing").starts_with("HTTP/1.1 500"));
+}
+
+#[test]
+fn whoever_holds_most_leaves_and_some_places_are_never_streams() {
+    use crate::Event;
+    let limits = Limits { clients: 8, extra: 100_000, ..Limits::default() };
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), limits).unwrap();
+    let mut streams = Vec::new();
+    for _ in 0..7 {
+        let (stream, ticket, _) = ask(&mut door, OFFER);
+        assert!(door.accept(ticket));
+        streams.push((stream, ticket));
+    }
+    let (mut eighth, ticket, _) = ask(&mut door, OFFER);
+    assert!(!door.accept(ticket));
+    door.reply(ticket, Answer { status: 400, ..answer("full") });
+    assert!(read(&mut eighth, "full").starts_with("HTTP/1.1 400"));
+    let [(_, a), (_, b), ..] = streams.as_slice() else { panic!("two streams") };
+    door.hold(*a, 90_000);
+    door.hold(*b, 40_000);
+    assert!(door.events().is_empty());
+    // The second one crosses the limit, but the first one has more.
+    door.hold(*b, 60_000);
+    assert!(matches!(door.events().as_slice(), [Event::Closed(who)] if who == a));
+    assert!(!door.send(*a, b"x") && door.send(*b, b"x"));
+    door.hold(*b, 0);
+    let [_, _, (_, c), ..] = streams.as_slice() else { panic!("three streams") };
+    door.hold(*c, 110_000);
+    assert!(door.events().is_empty() && door.send(*c, b"x"));
+}
+
+#[test]
+fn route_rate_headers_replace_global_only_when_reached() {
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), Limits::default()).unwrap();
+    door.set_clock(std::sync::Arc::new(|| 100));
+    for i in 0..=11 {
+        let (mut stream, ticket, _) = ask(&mut door, "POST /api/v1/auth/login HTTP/1.1\r\nhost: a\r\nconnection: close\r\n\r\n");
+        let refusal = if i == 0 { None } else { door.limit(ticket, "login", 10, 900, "Too many login attempts, please try again later") };
+        assert!(refusal.is_some() == (i == 11));
+        door.reply(ticket, refusal.unwrap_or_else(|| answer("ok")));
+        let reply = read(&mut stream, "end");
+        if i == 0 { assert!(reply.contains("ratelimit-policy: 120;w=60")); }
+        else { assert!(reply.contains("ratelimit-policy: 10;w=900") && !reply.contains("ratelimit-policy: 120")); }
+        if i == 11 {
+            assert!(reply.contains("429 Too Many Requests") && reply.contains("retry-after: 900"));
+            assert!(reply.ends_with("{\"error\":\"Too many login attempts, please try again later\",\"code\":\"RATE_LIMITED\"}"));
+        }
+    }
+}
+
+#[test]
+fn opening_window_uses_the_ticket_address() {
+    let limits = Limits { openings: 2, ..Limits::default() };
+    let mut door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), limits).unwrap();
+    let from = |ip: &str| format!("GET /socket.io/ HTTP/1.1\r\nhost: a\r\nx-forwarded-for: {ip}\r\n\r\n");
+    let (_a, a, _) = ask(&mut door, &from("192.0.2.7:4711"));
+    let (_b, b, _) = ask(&mut door, &from("192.0.2.7"));
+    let (_c, c, _) = ask(&mut door, &from("192.0.2.8"));
+    door.set_clock(std::sync::Arc::new(|| 0));
+    assert!(door.opening(a, 0).is_none() && door.opening(b, 0).is_none());
+    assert_eq!(door.opening(a, 999).map(|answer| answer.status), Some(429));
+    assert!(door.opening(c, 999).is_none());
+    // The replay freezes HTTP limits, but another second really passed for the live client.
+    assert!(door.opening(a, 1000).is_none());
+}

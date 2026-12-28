@@ -1,0 +1,198 @@
+#![dialect(Rust)]
+
+//! Profile, skills, health and the host's grants. The worker owns the transaction.
+mod admin;
+mod profile;
+mod rest;
+mod skill;
+
+use json::Json;
+use onlinebag::{Field, updates};
+use onlinegrowth as growth;
+use onlineprogress::log;
+use onlinepools::{self as pools, Kind};
+use rows::{Record, players};
+use rows::players::Player;
+use api::check::Fields;
+use api::routes::{Method, Route};
+use api::{Call, Input, Refusal};
+use json::object;
+use onlineparts::{encode, json, refused};
+use onlineturns::iso;
+use jwt::Claims;
+use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+
+enum Action {
+    Read, Grant(u32), Spend(u32),
+    Profile, Skills, Buffs, Attributes, Allocate(String, u32), Weapon(String), Tutorial(i32), Settings(profile::Settings),
+    Points, Buy(String), Respec,
+    Hp, Resources, Rest(Kind, u32), Estimate(Kind, f64), Recover,
+    Level(u32), Xp(f64), SetSkills(Vec<String>, u32, bool), SetAttributes(Option<f64>, Option<Vec<(String, f64)>>),
+}
+
+struct Hero {
+    player: String,
+    request: String,
+    seed: u32,
+    action: Action,
+}
+
+/// None of these addresses has a second owner for another method.
+pub fn handles(route: &Route) -> bool {
+    matches!(route.path,
+        "/api/v1/turns" | "/api/v1/player" | "/api/v1/player/skills" | "/api/v1/player/buffs" |
+        "/api/v1/player/attributes" | "/api/v1/player/starter-weapon" | "/api/v1/player/tutorial" |
+        "/api/v1/player/settings" | "/api/v1/skillpoints" | "/api/v1/skillpoints/allocate" | "/api/v1/skillpoints/respec" |
+        "/api/v1/hp" | "/api/v1/hp/recover" | "/api/v1/hp/rest" | "/api/v1/hp/rest/estimate" |
+        "/api/v1/resources" | "/api/v1/resources/rest" | "/api/v1/resources/estimate" |
+        "/api/v1/admin/turns/grant" | "/api/v1/admin/player/level" | "/api/v1/admin/player/xp" |
+        "/api/v1/admin/player/attributes" | "/api/v1/admin/set-skill-level" | "/api/v1/admin/set-skill-levels")
+}
+
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
+    -> Result<Option<Box<dyn Act + Send>>, Refusal>
+{
+    let action = match (route.method, route.path, input) {
+        (Method::Get, "/api/v1/turns", Input::Empty) => Action::Read,
+        (Method::Post, "/api/v1/admin/turns/grant", Input::Amount { amount }) => Action::Grant(*amount as u32),
+        (Method::Get, "/api/v1/player", Input::Empty) => Action::Profile,
+        (Method::Get, "/api/v1/player/skills", Input::Empty) => Action::Skills,
+        (Method::Get, "/api/v1/player/buffs", Input::Empty) => Action::Buffs,
+        (Method::Get, "/api/v1/player/attributes", Input::Empty) => Action::Attributes,
+        (Method::Post, "/api/v1/player/attributes", Input::Spend { attribute, points }) =>
+            Action::Allocate(attribute.clone(), *points as u32),
+        (Method::Post, "/api/v1/player/starter-weapon", Input::Weapon { weapon_type }) => Action::Weapon(weapon_type.clone()),
+        (Method::Patch, "/api/v1/player/tutorial", Input::Tutorial { step }) => Action::Tutorial(*step as i32),
+        (Method::Patch, "/api/v1/player/settings", Input::Settings { .. }) => Action::Settings(profile::Settings::read(input)),
+        (Method::Get, "/api/v1/skillpoints", Input::Empty) => Action::Points,
+        (Method::Post, "/api/v1/skillpoints/allocate", Input::Allocate { node_id }) => Action::Buy(node_id.clone()),
+        (Method::Post, "/api/v1/skillpoints/respec", Input::Empty) => Action::Respec,
+        (Method::Get, "/api/v1/hp", Input::Empty) => Action::Hp,
+        (Method::Post, "/api/v1/hp/recover", Input::Empty) => Action::Recover,
+        (Method::Post, "/api/v1/hp/rest", Input::Turns { turns }) => Action::Rest(Kind::All, *turns as u32),
+        (Method::Get, "/api/v1/hp/rest/estimate", Input::Turns { turns }) => Action::Estimate(Kind::All, *turns),
+        (Method::Get, "/api/v1/resources", Input::Empty) => Action::Resources,
+        (Method::Post, "/api/v1/resources/rest", Input::Rest { kind, turns }) => Action::Rest(rest::kind(kind), *turns as u32),
+        (Method::Get, "/api/v1/resources/estimate", Input::Rest { kind, turns }) => Action::Estimate(rest::kind(kind), *turns),
+        (Method::Post, "/api/v1/admin/player/level", Input::Level { level }) => Action::Level(*level as u32),
+        (Method::Post, "/api/v1/admin/player/xp", Input::Amount { amount }) => Action::Xp(*amount),
+        (Method::Post, "/api/v1/admin/player/attributes", Input::Attributes { attribute_points, attributes }) =>
+            Action::SetAttributes(*attribute_points, attributes.clone()),
+        (Method::Post, "/api/v1/admin/set-skill-level", Input::Skill { skill_type, level }) =>
+            Action::SetSkills(vec![skill_type.clone()], *level as u32, false),
+        (Method::Post, "/api/v1/admin/set-skill-levels", Input::Skills { skill_types, level }) =>
+            Action::SetSkills(skill_types.clone(), *level as u32, true),
+        _ => return Ok(None),
+    };
+    let Some(sender) = claims else { return Ok(None) };
+    Ok(Some(Box::new(Hero { player: sender.player.clone(), request: id.to_string(), seed, action })))
+}
+
+/// Only the closed trials call the prototype's spend endpoint.
+pub fn spend(call: &Call, sender: &Claims, id: &str, seed: u32) -> Result<Box<dyn Act + Send>, Refusal> {
+    let mut fields = Fields::new(&call.body);
+    let amount = fields.at("amount").whole().least(0).most(1_000_000_000).get();
+    fields.end()?;
+    let action = Action::Spend(amount as u32);
+    Ok(Box::new(Hero { player: sender.player.clone(), request: id.to_string(), seed, action }))
+}
+
+fn load(tx: &mut Tx<'_>, id: &str) -> Work<Option<Player>> {
+    let sql = format!("{} WHERE id=$1::text", players::TABLE.select());
+    tx.ask(&sql, &[&id])?.get(0).map(Player::read).transpose()
+}
+
+fn append(value: &mut Json, name: &str, field: Json) {
+    if let Json::Object(fields) = value { fields.push((name.to_string(), field)); }
+}
+
+use onlineturns::iso_ms as date;
+
+impl Hero {
+    fn error(&self, status: u16, code: &'static str, message: &str) -> Done {
+        refused(&api::refusal(status, code, message), &self.request)
+    }
+
+    fn missing(&self) -> Done { self.error(404, "NOT_FOUND", "Player not found") }
+}
+
+impl Act for Hero {
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
+    fn mode(&self) -> Mode {
+        match self.action {
+            Action::Read | Action::Attributes | Action::Buffs | Action::Skills => Mode::One,
+            Action::Hp | Action::Resources | Action::Estimate(..) => Mode::Snapshot,
+            Action::Profile | Action::Points => Mode::View,
+            _ => Mode::Write,
+        }
+    }
+    fn seed(&self) -> u32 { self.seed }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.action {
+            Action::Read | Action::Grant(_) | Action::Spend(_) => self.turns(tx),
+            Action::Hp | Action::Resources | Action::Estimate(..) | Action::Rest(..) | Action::Recover => self.pools(tx),
+            Action::Points | Action::Buy(_) | Action::Respec => self.points(tx),
+            Action::Level(_) | Action::Xp(_) | Action::SetSkills(..) | Action::SetAttributes(..) => self.admin(tx),
+            _ => self.profile(tx),
+        }
+    }
+}
+
+impl Hero {
+    fn turns(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let error = |status, code, message: &str| refused(&api::refusal(status, code, message), &self.request);
+        let missing = || error(404, "NOT_FOUND", "Turn bank not found");
+        let (amount, refund) = match self.action {
+            Action::Read => {
+                let Some(bank) = onlineturns::state(tx, &self.player)? else { return Ok(missing()) };
+                return Ok(json(200, &object! {
+                    "currentTurns": bank.turns, "timeToCapMs": bank.wait, "lastRegenAt": iso(bank.last)
+                }));
+            }
+            Action::Spend(amount) => (amount, false),
+            Action::Grant(amount) => (amount, true),
+            _ => return Err(Fault::BadRow),
+        };
+        let step = match onlineturns::checked_change(tx, &self.player, amount, refund)? {
+            Ok(step) => step,
+            Err(r) => return Ok(refused(&r, &self.request)),
+        };
+        let now = tx.now;
+        let body = if refund {
+            log(tx, &self.player, "admin_action", 0, &object! { "action": "grant_turns", "amount": amount })?;
+            object! { "success": true, "previousTurns": step.previous, "refunded": amount, "currentTurns": step.balance,
+                "lastRegenAt": iso(now), "timeToCapMs": step.wait }
+        } else {
+            object! { "previousTurns": step.previous, "spent": amount, "currentTurns": step.balance,
+                "lastRegenAt": iso(now), "timeToCapMs": step.wait }
+        };
+        Ok(json(200, &body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::Sender;
+    use json::Json;
+
+    #[test]
+    fn the_part_owns_25_routes() {
+        assert_eq!(api::routes::ROUTES.iter().filter(|route| handles(route)).count(), 25);
+    }
+
+    #[test]
+    fn grants_are_positive_and_bounded() {
+        let (grant, _) = api::routes::find(Method::Post, "/api/v1/admin/turns/grant").unwrap();
+        for n in [0, 1, 1_000_000, 1_000_001] {
+            let call = Call { sender: Sender::Admin, address: Json::Null, query: Json::Null, body: object! { "amount": n as u32 } };
+            let checked = api::routes::check(grant, &call);
+            if n == 1 || n == 1_000_000 {
+                assert!(matches!(checked, Ok(Input::Amount { amount }) if amount == n as f64));
+            } else {
+                assert!(matches!(checked, Err(error) if error.code == "VALIDATION_ERROR"));
+            }
+        }
+    }
+}

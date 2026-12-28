@@ -1,0 +1,59 @@
+//! NPC reactions to announcements, newest first.
+
+use crate::{NPC_REACTION_LOOKBACK_MS, NPC_REACTION_MAX_PAGES, NPC_REACTION_PAGE_SIZE,
+    is_activity_event_type, is_activity_scope, npc_reaction_line, npc_relevance};
+use onlineworks::{Fault, Tx, Work};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NpcReaction {
+    pub activity_id: String,
+    pub event_type: String,
+    pub line: String,
+}
+
+// Apply the eight-page cap *before* filtering out old reactions. A single statement
+// keeps the window stable even when another player posts during the lookup.
+const CANDIDATES: &str = "SELECT a.id,a.event_type,a.scope,a.zone_id,a.actor_player_id,
+    a.actor_username,a.subject_name,a.subject_rarity,a.message,a.metadata->>'skillType'
+    FROM (SELECT id,event_type,scope,zone_id,actor_player_id,actor_username,subject_name,
+        subject_rarity,message,metadata,created_at FROM chat_activities
+        WHERE created_at>=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'
+        AND expires_at>=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms'
+        ORDER BY created_at DESC,id DESC LIMIT $3::bigint) a
+    WHERE NOT EXISTS (SELECT 1 FROM player_npc_activity_reactions r
+        WHERE r.player_id=$4 AND r.npc_key=$5 AND r.activity_id=a.id)
+    ORDER BY a.created_at DESC,a.id DESC";
+
+const INSERT_NPC_REACTION: &str = "INSERT INTO player_npc_activity_reactions \
+    (player_id, npc_key, activity_id, reacted_at) \
+    VALUES ($1::text, $2::text, $3::text, \
+     (TIMESTAMP 'epoch' + ($4::bigint / 86400000) * INTERVAL '1 day' + ($4::bigint % 86400000) * INTERVAL '1 ms')) \
+    ON CONFLICT (player_id, npc_key, activity_id) DO NOTHING RETURNING activity_id";
+
+/// `apps/api/src/services/chatActivityService.ts:296`
+pub fn get_npc_activity_reaction(
+    tx: &mut Tx<'_>,
+    player_id: &str,
+    npc_key: &str,
+) -> Work<Option<NpcReaction>> {
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let since = i64::try_from(tx.now.saturating_sub(NPC_REACTION_LOOKBACK_MS)).map_err(|_| Fault::BadRow)?;
+    let limit = (NPC_REACTION_MAX_PAGES as i64).saturating_mul(NPC_REACTION_PAGE_SIZE);
+    for row in &tx.ask(CANDIDATES, &[&since, &now, &limit, &player_id, &npc_key])? {
+        let text = |column| rowbase::text(row, column);
+        let event_type = text(1)?.ok_or(Fault::BadRow)?;
+        let scope = text(2)?.ok_or(Fault::BadRow)?;
+        if !is_activity_event_type(&event_type) || !is_activity_scope(&scope) { continue; }
+        if scope == "zone" && text(3)?.is_none() { continue; }
+        let rel = npc_relevance(npc_key, &event_type, text(9)?.as_deref());
+        if !rel.relevant || (rel.prefer_own && text(4)?.as_deref() != Some(player_id)) { continue; }
+        let message = text(8)?.ok_or(Fault::BadRow)?;
+        let Some(line) = npc_reaction_line(npc_key, &event_type, text(5)?.as_deref(),
+            text(6)?.as_deref(), text(7)?.as_deref(), &message) else { continue; };
+        if line.is_empty() { continue; }
+        let id = text(0)?.ok_or(Fault::BadRow)?;
+        let inserted = tx.ask(INSERT_NPC_REACTION, &[&player_id, &npc_key, &id, &now])?;
+        if !inserted.is_empty() { return Ok(Some(NpcReaction { activity_id: id, event_type, line })); }
+    }
+    Ok(None)
+}

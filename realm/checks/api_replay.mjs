@@ -28,7 +28,7 @@ for (const [route, guards] of Object.entries(known.guards)) assert.deepEqual(tab
 
 const plan = routes();
 const wrong = [], codes = {};
-assert.equal(plan.length, 238);
+assert.equal(plan.length, 246);
 assert.deepEqual(plan.map(r => r.method + ' ' + r.path).sort(), [...known.included].sort());
 for (const {method, path, head} of plan) {
   if (handlers.get(method + ' ' + path) !== head) wrong.push([method + ' ' + path, 'wrong handler']);
@@ -50,6 +50,23 @@ function* cases(value) {
   }
 }
 
+// The server reads an address (realm/online/app/src/entry.rt) and the start of a body (realm/online/door/src/policy.rt)
+// before the library gets them. This reads the address with Node's decoder. The first 1,000 pairs of a query count,
+// those without a name or with `__proto__` don't, and what can't be decoded stays as it is.
+function plain(text) {
+  const spaced = text.replaceAll('+', ' ');
+  try { return decodeURIComponent(spaced); } catch { return spaced; }
+}
+function address(url) {
+  const [path, query] = url.split(/\?(.*)/s);
+  if (query === undefined) return path;
+  const pairs = query.split('&').slice(0, 1000).map(pair => pair.split(/=(.*)/s).slice(0, 2).map(plain));
+  return path + '?' + pairs.filter(([name]) => name && name !== '__proto__').map(pair => pair.map(encodeURIComponent).join('=')).join('&');
+}
+function isDecodable(path) {
+  try { decodeURIComponent(path); return true; } catch { return false; }
+}
+
 // The fixtures give user d the role of an administrator.
 const senders = {invalid: 'unknown', expired: 'unknown', d: 'admin', retired: 'admin'};
 const count = {requests: 0, compared: 0, rules: 0, needsState: 0, unreadable: 0};
@@ -66,14 +83,17 @@ for (const file of readdirSync(folder).filter(name => name.endsWith('.json.gz'))
       count.requests++;
       const headers = request.headers ?? {};
       let body = request.raw ?? (request.body === undefined ? undefined : JSON.stringify(request.body));
-      if (body !== undefined && !/json/.test(headers['content-type'] ?? 'json')) body = undefined;
-      const isOwn = headers.authorization !== undefined;
-      const sender = isOwn || !request.who ? 'nobody' : senders[request.who] ?? 'player';
+      const type = (headers['content-type'] ?? 'application/json').split(';')[0].trim().toLowerCase();
+      if (type !== 'application/json') body = undefined;
+      if (body?.startsWith('\ufeff')) body = body.slice(1);
+      const own = headers.authorization;
+      const sender = own === undefined ? request.who ? senders[request.who] ?? 'player' : 'nobody'
+        : own.startsWith('Bearer ') ? 'unknown' : 'nobody';
       const id = headers['x-request-id'] ?? '';
       const error = response.json?.error ?? {};
-      if (error.code === 'INTERNAL_ERROR' && (request.raw !== undefined || headers.origin)) return void count.unreadable++;
-      if (['SEASON_ENDED', 'SEASON_STATE_UNAVAILABLE', 'RATE_LIMITED'].includes(response.json?.code ?? error.code)) return void count.needsState++;
       const path = request.url.split('?')[0];
+      if (error.code === 'INTERNAL_ERROR' && (request.raw !== undefined || headers.origin || !isDecodable(path))) return void count.unreadable++;
+      if (['SEASON_ENDED', 'SEASON_STATE_UNAVAILABLE', 'RATE_LIMITED'].includes(response.json?.code ?? error.code)) return void count.needsState++;
       const byFields = fieldErrors.has(error.code)
         || (error.code === 'INVALID_TEMPLATE' && path === '/api/v1/admin/events/spawn')
         || (error.code === 'INVALID_ITEM' && path === '/api/v1/expedition/shop/purchase')
@@ -81,7 +101,7 @@ for (const file of readdirSync(folder).filter(name => name.endsWith('.json.gz'))
         || (error.code === 'INVALID_TURNS' && path === '/api/v1/exploration/estimate');
       const isEarly = byFields || error.code === 'UNAUTHORIZED'
         || error.message === 'Invalid or expired token' || error.message === 'Admin access required';
-      lines.push([request.method, request.url, sender, body === undefined ? '-' : Buffer.from(body).toString('hex'), id].join('\t'));
+      lines.push([request.method, address(request.url), sender, body === undefined ? '-' : Buffer.from(body).toString('hex'), id].join('\t'));
       answers.push({name: `${file.split('.')[0]}/${name}`, error, route: match(request.method, path),
         isRoute: response.json !== undefined || response.status !== 404,
         early: isEarly ? `${response.status}\t${JSON.stringify(response.json)}` : null});

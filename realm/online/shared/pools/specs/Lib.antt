@@ -1,0 +1,5 @@
+from Prim.Native.Nat use ℕ, min
+
+-- A read cannot bring a stored surplus into the regeneration calculation.
+abbrev pub projected : ℕ → ℕ → ℕ
+projected stored cap = min stored cap

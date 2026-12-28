@@ -6,12 +6,20 @@ The adapter exercises the original routes through HTTP and Socket.IO. It does no
 
 | Invariant | Checks | Evidence |
 | --- | --- | --- |
-| One clock, independent draws per request | PostgreSQL defaults, Prisma timestamps and JS agree. Interleave two request streams, including seed zero, and check the Rattle generator after each await. | [Clock and stream checks](test-clock.cjs), recorded timestamps and [one full replay against the original](verification/README.md) |
+| Independent draws | Interleave two requests, one seeded with zero. | [Clock and stream checks](test-clock.cjs) |
+| One clock | Compare timestamps. | Recorded times and [one full replay against the original](verification/README.md) |
 | Correct account and character | Register, duplicate, failed login, login, refresh, logout, revoked tokens, switch character, wrong role and frozen season | Status, JSON, socket recipients and changed rows at each boundary |
 | Refusals preserve the original side effects | Test missing or invalid auth separately from malformed inputs and domain checks. Keep writes even on unsuccessful responses. | Per-case before and after values across the whole public schema |
 | Record competing updates even when the original loses a write | Simultaneous mail and gift attempts, guild treasury, Arena, boss, expedition and roulette requests in overlapping batches | Ordered replies per sender, ordered events per recipient, one committed row delta per batch. Scheduling differences must remain visible. |
 | Replay is independent of the implementation | Recreate prerequisites from fixture rows. Rebind new opaque IDs consistently. Preserve stable IDs, arrays, error codes, balances and timestamps. | [Journey fault injection](README.md#test-the-lab) and checks for missing and extra data |
-| Compare equivalent load | 1, 10, 100 and 1,000 authenticated actors on the same workload. Keep setup, warm-up, row scans and compilation outside timed intervals. | Samples, errors, throughput and latency percentiles with environment recorded separately |
+| Compare equivalent load | 1, 10, 100 and 1,000 authenticated actors on the same workload. Both servers take turns, each trial in a fresh process on a fresh copy of the same database. Keep setup, warm-up, row scans and compilation outside timed intervals. | Samples, errors, throughput, latency percentiles, CPU time and memory with the server, its SHA-256 or commit, storage and settings in [every result](measurements/README.md#how-much-work-a-server-gets-done) |
+| Load with pauses | Both servers get the same players, planned schedule and duration. | [Results](measurements/README.md#how-many-people-a-server-can-bear) |
+
+The stream test draws from JavaScript's `Math.random` after each of five waits per request.
+It compares the two sequences with fixed values. PostgreSQL defaults, Prisma timestamps and JavaScript time must agree.
+
+[The measurement guide](measurements/README.md#how-many-people-a-server-can-bear) describes the pauses, the polling and
+the limits of `bench --people`. Compare scheduled, answered, late and failed requests.
 
 ## Scenario checks during recording
 
@@ -28,11 +36,11 @@ the resulting requests and setup rows without running the scenario code again.
 | [brews](cases/brews.mjs) | Follow potion use through effect expiry and an empty stack. Track scroll charges through the last use and compare protected and unprotected forge failures. |
 | [escapes](cases/escapes.mjs) | Observe both kinds of escape and a knockout. Meet a wounded opponent again, age the wound and verify full health and removal of the old row. |
 | [finale](cases/finale.mjs) | Rank seasonal characters, grant permanent rewards and reconcile each merge result with the character, archive, account view and final season status. |
-| [tavern](cases/tavern.mjs) | Link reactions to achievement and discovery announcements. Check a second read and an expired announcement for both a returning and a new listener. |
+| [tavern](cases/tavern.mjs) | Check achievement and discovery reactions for `b`. A repeat read must return none. After expiry, neither `b` nor the new listener `c` should get a reaction. |
 | [guild](cases/guild.mjs) | After disband, use a new guild. Grant 5,000 turns on top of 3,000 and delay Crafting Fortune by 250 ms. Require both successes and a zero balance. Record the upgrade deletion and reset to 3,000 before the final undelayed race. Check the balance against its replies. |
 | [expedition](cases/expedition.mjs) | Sign up fighters sequentially before combat. When the wipe reopens recruitment, race two signups, verify both members and abandon the expedition. |
 | [recovery](cases/recovery.mjs) | Resolve the same one-room site twice concurrently. Require one 200 and one 500 `INTERNAL_ERROR` and verify that the turn bank fell by exactly 50. |
-| [boss](cases/boss.mjs) | The final round kills a wounded boss, grants loot, closes the event and removes the boss from the active list. Race two signups on a separate encounter and verify the list is empty after cancellation. |
+| [boss](cases/boss.mjs) | The wounded boss must die and the event must end. Check that `rewardsByPlayer` is truthy. Race two signups and cancel a second encounter. Check for an empty active list after each encounter. |
 | [combat](cases/combat.mjs) and [forage](cases/forage.mjs) | Remove starter discoveries before testing empty lists. Win with three attack skills and verify a defeat leaves a wounded creature in storage. |
 | [rechecks](cases/rechecks.mjs) | Require 409 `OUT_OF_BRACKET` after a rating change, 409 `CONCURRENT_MODIFICATION` after a round advance and 409 `ENCOUNTER_SITE_UNAVAILABLE` after abandonment. |
 | [contention](cases/contention.mjs) | All three exchanges must succeed and together spend exactly 33 turns. |
@@ -41,11 +49,10 @@ the resulting requests and setup rows without running the scenario code again.
 
 ## Synthetic states
 
-This inventory covers deliberate departures from normal play. To check it,
-we grouped the setup rows of all 55 recordings by table and changed column,
-then checked the scenario writes, shared fixtures, cache entries and concurrent
-writers against the original handlers. Responses and their side effects are
-observations, even when the original itself leaves an inconsistent state.
+These are examples of deliberate departures from normal play. To check a suite,
+group its `setup` rows by table and changed column. Compare the scenario writes,
+shared fixtures, cache entries and concurrent writers with the original handlers.
+Responses and their side effects are observations, even when the original itself leaves an inconsistent state.
 
 * The shared accounts skip progression, verification, tutorial and token history.
   Balances, skill and character levels, points, titles, premium access, gear,
@@ -91,6 +98,20 @@ observations, even when the original itself leaves an inconsistent state.
   cooldown histories. `admin` adds empty and roaming-only mob families,
   omits recruiting room details, disables potion stacking and seeds latency data.
   `interruptions` uses a retired theme after a wipe and an unreadable session.
+* `outside` stores one purchase that an administrator granted. Its keys for push
+  messages are no real keys, nothing is ever sent.
+* `ranks` stores a mini-boss and an elite in the first two slots of a room.
+  The `start-room` and `auto-resolve` replies list the two ordinary enemies first, then the elite and the mini-boss.
+  The suite also sets a Dryad's evasion to 1,000 and gives her 35 of 36 HP. A fresh Dryad has 45 HP.
+* The random walks assign levels, points, gear, balances, guilds and old times at the start.
+  Between their steps they heal or hurt, move and pay players without play, end waiting times,
+  weaken bosses and the enemies of expeditions and give guild members another rank.
+  `walk-fights-5`, `walk-trade-2` and `walk-odd-6` give a Field Mouse a guaranteed drop.
+  `walk-guild-26` writes the fighters of a boss again before each round and spreads the times of
+  signing up for an expedition, so that both servers see them in one order. `walk-fights-1` and
+  `found-fights` add accounts with player IDs. Only `walk-fights-1` links a player (`d`) to a new account.
+  `found-roads` and `found-fights` leave two players a single skill each, so that no reply lists rows in an order
+  that chance decides.
 * `rechecks` installs a retired project and changes a rating or round under
   a lock without playing the intervening match or round. `versions`, `rooms`
   and `spar` advance fractional regeneration with competing writers.

@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "events_trial",
+    deps = [
+        "//realm/json:json",
+        "//realm/online/base:onlinebase",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/events:onlineevents",
+        "//realm/online/works:onlineworks",
+        "//realm/storage/client:storageclient",
+        "@rattle//library/std",
+    ],
+)

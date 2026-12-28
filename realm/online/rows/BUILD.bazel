@@ -1,0 +1,24 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "rows",
+    const_eval = True,
+    deps = [
+        "//realm/online/base:onlinebase",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/rows/accounts:rowaccounts",
+        "//realm/online/rows/events:rowevents",
+        "//realm/online/rows/guilds:rowguilds",
+        "//realm/online/rows/items:rowitems",
+        "//realm/online/rows/quests:rowquests",
+        "//realm/online/rows/support:rowsupport",
+        "//realm/online/rows/world:rowworld",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "rows_test",
+    size = "small",
+    crate = ":rows",
+)

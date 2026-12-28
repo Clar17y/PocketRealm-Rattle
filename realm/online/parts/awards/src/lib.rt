@@ -1,0 +1,263 @@
+#![dialect(Rust)]
+
+//! Quests, achievements, titles, rankings, crowns and the token shop.
+
+mod achievements;
+mod kept;
+mod leaderboard;
+mod quests;
+mod rules;
+mod shop;
+mod weekly;
+
+pub use kept::{forget, keep};
+pub use weekly::{weekly, weekly_tick, weekly_pieces};
+
+use api::routes::{Method, Route};
+use api::{Input, Refusal};
+use json::Json;
+use jwt::Claims;
+use onlinebase::Base;
+use onlineparts::{encode, json, refused};
+use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+
+enum Action {
+    QuestsList,
+    QuestBonus,
+    QuestClaim(String),
+    QuestReroll(String),
+    AdminGrantTokens(i32),
+    AchievementsList,
+    AchievementsUnclaimed,
+    AchievementClaim(String),
+    TitleGet,
+    TitleSet(Option<String>),
+    ShopList,
+    ShopPurchase {
+        item_id: String,
+        target_zone_id: Option<String>,
+        target_mob_template_id: Option<String>,
+        target_contract_id: Option<String>,
+    },
+    LeaderboardCategories,
+}
+
+struct Awards {
+    players: Vec<String>,
+    request: String,
+    seed: u32,
+    action: Action,
+}
+
+pub fn handles(route: &Route) -> bool {
+    matches!(route.path,
+        "/api/v1/quests" | "/api/v1/quests/bonus" | "/api/v1/quests/:id/claim" | "/api/v1/quests/:id/reroll" |
+        "/api/v1/admin/tokens/grant" | "/api/v1/achievements" | "/api/v1/achievements/unclaimed-count" |
+        "/api/v1/achievements/:id/claim" | "/api/v1/achievements/title" | "/api/v1/shop" | "/api/v1/shop/purchase/:itemId" |
+        "/api/v1/leaderboard/categories" | "/api/v1/leaderboard/public-summary" |
+        "/api/v1/leaderboard/crowns" | "/api/v1/leaderboard/:category")
+}
+
+/// The action behind a checked request, or None if the address belongs to another part.
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
+    -> Result<Option<Box<dyn Act + Send>>, Refusal>
+{
+    if let Some(ranking) = leaderboard::question(route, input, claims)? { return Ok(Some(ranking)); }
+    let action = match (route.method, route.path, input) {
+        (Method::Get, "/api/v1/quests", Input::Empty) => Action::QuestsList,
+        (Method::Post, "/api/v1/quests/bonus", Input::Empty) => Action::QuestBonus,
+        (Method::Post, "/api/v1/quests/:id/claim", Input::Id { id }) => Action::QuestClaim(id.clone()),
+        (Method::Post, "/api/v1/quests/:id/reroll", Input::Id { id }) => Action::QuestReroll(id.clone()),
+        (Method::Post, "/api/v1/admin/tokens/grant", Input::Amount { amount }) => Action::AdminGrantTokens(*amount as i32),
+        (Method::Get, "/api/v1/achievements", Input::Empty) => Action::AchievementsList,
+        (Method::Get, "/api/v1/achievements/unclaimed-count", Input::Empty) => Action::AchievementsUnclaimed,
+        (Method::Post, "/api/v1/achievements/:id/claim", Input::Id { id }) => Action::AchievementClaim(id.clone()),
+        (Method::Get, "/api/v1/achievements/title", Input::Empty) => Action::TitleGet,
+        (Method::Put, "/api/v1/achievements/title", Input::Title { achievement_id }) => {
+            let target = achievement_id.clone().flatten();
+            Action::TitleSet(target)
+        }
+        (Method::Get, "/api/v1/shop", Input::Empty) => Action::ShopList,
+        (Method::Post, "/api/v1/shop/purchase/:itemId", Input::Purchase {
+            item_id, target_zone_id, target_mob_template_id, target_contract_id,
+        }) => Action::ShopPurchase {
+            item_id: item_id.clone(),
+            target_zone_id: target_zone_id.clone(),
+            target_mob_template_id: target_mob_template_id.clone(),
+            target_contract_id: target_contract_id.clone(),
+        },
+        (Method::Get, "/api/v1/leaderboard/categories", Input::Empty) => Action::LeaderboardCategories,
+        _ => return Ok(None),
+    };
+
+    let players = match (&action, claims) {
+        (Action::LeaderboardCategories, _) => Vec::new(),
+        (_, Some(c)) => vec![c.player.clone()],
+        (_, None) => return Ok(None),
+    };
+    Ok(Some(Box::new(Awards { players, request: id.to_string(), seed, action })))
+}
+
+fn now_ms(tx: &Tx<'_>) -> Work<i64> {
+    i64::try_from(tx.now).map_err(|_| Fault::BadRow)
+}
+
+use onlineturns::iso_ms as date;
+
+fn roll_inclusive(tx: &mut Tx<'_>, low: u32, high: u32) -> Work<u32> {
+    if low > high {
+        return Err(Fault::BadRow);
+    }
+    tx.rng.x = wilds::next(tx.rng.x);
+    tx.rng.count = tx.rng.count.saturating_add(1);
+    Ok(wilds::roll(low, high, tx.rng.x))
+}
+
+fn choose<'a, T>(tx: &mut Tx<'_>, values: &'a [T]) -> Work<&'a T> {
+    let last = values.len().checked_sub(1).and_then(|i| u32::try_from(i).ok()).ok_or(Fault::BadRow)?;
+    let index = roll_inclusive(tx, 0, last)?;
+    values.get(index as usize).ok_or(Fault::BadRow)
+}
+
+fn append(value: &mut Json, key: &str, field: Json) {
+    if let Json::Object(fields) = value {
+        fields.push((key.to_string(), field));
+    }
+}
+
+impl Awards {
+    fn player(&self) -> Work<&str> {
+        self.players.first().map(String::as_str).ok_or(Fault::BadRow)
+    }
+
+    fn error(&self, status: u16, code: &'static str, message: &str) -> Done {
+        refused(&api::refusal(status, code, message), &self.request)
+    }
+}
+
+impl Act for Awards {
+    fn players(&self) -> &[String] { &self.players }
+
+    fn mode(&self) -> Mode {
+        match self.action {
+            Action::QuestsList => Mode::View,
+            Action::AchievementsUnclaimed | Action::TitleGet | Action::LeaderboardCategories => Mode::One,
+            Action::AchievementsList | Action::ShopList => Mode::Snapshot,
+            _ => Mode::Write,
+        }
+    }
+
+    fn seed(&self) -> u32 { self.seed }
+
+    fn guilds(&self, db: &mut Base, ids: &[String]) -> Work<Vec<String>> {
+        if let Action::ShopPurchase { target_contract_id: Some(_), .. } = &self.action {
+            if let Some(player) = ids.first() {
+                let rows = db.ask("SELECT guild_id FROM guild_members WHERE player_id=$1::text LIMIT 1", &[player])?;
+                if let Some(row) = rows.get(0) {
+                    if let Some(gid) = row.get_text(0).map_err(|_| Fault::BadRow)? {
+                        return Ok(vec![gid.to_string()]);
+                    }
+                }
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.action {
+            Action::QuestsList => self.quests_list(tx),
+            Action::QuestBonus => self.quest_bonus(tx),
+            Action::QuestClaim(id) => self.quest_claim(tx, id),
+            Action::QuestReroll(id) => self.quest_reroll(tx, id),
+            Action::AdminGrantTokens(amount) => self.admin_grant_tokens(tx, *amount),
+            Action::AchievementsList => self.achievements_list(tx),
+            Action::AchievementsUnclaimed => self.achievements_unclaimed(tx),
+            Action::AchievementClaim(id) => self.achievement_claim(tx, id),
+            Action::TitleGet => self.title_get(tx),
+            Action::TitleSet(target) => self.title_set(tx, target.as_deref()),
+            Action::ShopList => self.shop_list(tx),
+            Action::ShopPurchase { item_id, target_zone_id, target_mob_template_id, target_contract_id } => {
+                self.shop_purchase(
+                    tx,
+                    item_id,
+                    target_zone_id.as_deref(),
+                    target_mob_template_id.as_deref(),
+                    target_contract_id.as_deref(),
+                )
+            }
+            Action::LeaderboardCategories => Ok(leaderboard::groups()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::Call;
+    use api::Sender;
+
+    #[test]
+    fn reward_and_page_boundaries() {
+        assert_eq!(rules::bonus(1), 5);
+        assert_eq!(rules::bonus(20), 15);
+        assert_eq!(rules::bonus(21), 15);
+        assert_eq!(rules::centered(2, 1, 25), 0);
+        assert_eq!(rules::centered(90, 35, 25), 23);
+        assert_eq!(rules::centered(90, 89, 25), 65);
+        assert!(weekly(1_781_481_599_999).is_some());
+        assert!(weekly(1_781_481_600_000).is_some());
+        assert!(weekly(1_781_481_719_999).is_some());
+        assert!(weekly(1_781_481_720_000).is_some());
+    }
+
+    #[test]
+    fn routes_dispatch_all_sixteen_endpoints() {
+        let claims = Claims {
+            account: "acc".to_string(),
+            player: "00000000-0000-4000-8000-000000000001".to_string(),
+            username: "Hero".to_string(),
+            role: "admin".to_string(),
+            season: None,
+            name: None,
+        };
+        let cases = [
+            (Method::Get, "/api/v1/quests", Input::Empty, false),
+            (Method::Post, "/api/v1/quests/bonus", Input::Empty, false),
+            (Method::Post, "/api/v1/quests/:id/claim", Input::Id { id: "a".to_string() }, false),
+            (Method::Post, "/api/v1/quests/:id/reroll", Input::Id { id: "a".to_string() }, false),
+            (Method::Post, "/api/v1/admin/tokens/grant", Input::Amount { amount: 10.0 }, false),
+            (Method::Get, "/api/v1/achievements", Input::Empty, false),
+            (Method::Get, "/api/v1/achievements/unclaimed-count", Input::Empty, false),
+            (Method::Post, "/api/v1/achievements/:id/claim", Input::Id { id: "x".to_string() }, false),
+            (Method::Get, "/api/v1/achievements/title", Input::Empty, false),
+            (Method::Put, "/api/v1/achievements/title", Input::Title { achievement_id: None }, false),
+            (Method::Get, "/api/v1/shop", Input::Empty, false),
+            (Method::Post, "/api/v1/shop/purchase/:itemId", Input::Purchase {
+                item_id: "x".to_string(), target_zone_id: None, target_mob_template_id: None, target_contract_id: None,
+            }, false),
+            (Method::Get, "/api/v1/leaderboard/categories", Input::Empty, true),
+            (Method::Get, "/api/v1/leaderboard/public-summary", Input::Empty, true),
+            (Method::Get, "/api/v1/leaderboard/crowns", Input::Crowns { around_me: false, limit: None }, true),
+            (Method::Get, "/api/v1/leaderboard/:category", Input::Ranking {
+                category: "character_level".to_string(), around_me: false, period: "alltime".to_string(), season_id: None,
+            }, true),
+        ];
+        for (method, path, input, anon) in cases {
+            let (r, _) = api::routes::find(method, path).unwrap();
+            assert!(handles(r));
+            let got = route(r, &input, if anon { None } else { Some(&claims) }, "req", 1).ok().flatten();
+            let action = got.expect("missing route");
+            if anon && !path.ends_with("/categories") {
+                assert_eq!(action.shared_keys(), vec![leaderboard::KEY.to_string()]);
+            } else {
+                assert!(action.shared_keys().is_empty());
+            }
+        }
+        let (other, _) = api::routes::find(Method::Get, "/api/v1/turns").unwrap();
+        assert!(!handles(other));
+        assert!(route(other, &Input::Empty, Some(&claims), "req", 1).ok().flatten().is_none());
+        let call = Call { sender: Sender::Nobody, address: json::object! { "category": "missing" }, query: Json::Null, body: Json::Null };
+        let (lb, _) = api::routes::find(Method::Get, "/api/v1/leaderboard/missing").unwrap();
+        assert!(api::routes::check(lb, &call).is_err());
+    }
+}

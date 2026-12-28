@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.onlinedesk.crate.given as given
+use Rattle.onlinedesk.specs as S
+from Prim.Native.Nat use ◌+◌
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub has-size {𝓁} : given.has-size-type {𝓁}
+has-size keys _ = length keys.now
+
+abbrev pub free-size {𝓁} : given.free-size-type {𝓁}
+free-size keys _ = length keys.now
+
+abbrev pub join {𝓁} : given.join-given {𝓁, _}
+join = record {
+  loop-rest = λ now. S.join now.taken now.rest.now ≡ S.join now.args.taken now.args.keys.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub pick {𝓁} : given.pick-given {𝓁, _}
+pick = record {
+  loop-rest = λ now. (now.i + S.pick now.rest.now now.taken ≡ S.pick now.waiting.now now.busy.now)
+    × (now.i + length now.rest.now ≡ length now.waiting.now);
+  loop-rest-measure = λ now. length now.rest;
+}

@@ -1,0 +1,106 @@
+#![dialect(Rust)]
+
+//! The turn bank on the original's tables: one action that only reads and one
+//! that writes. The proved rules `regen` and `bank` do the arithmetic.
+
+use onlinebase::Row;
+use onlineworks::{Fault, Tx, Work};
+
+#[cfg(test)]
+mod tests;
+
+/// More is never in a bank, so a larger number means the same to the rules.
+const FULL: u64 = 95_041;
+/// The longest time that the rules know, about a year. Every bank is full after a day.
+const LONGEST: u64 = 31_536_000_999;
+
+struct Bank { stored: u64, carry: u64, last: u64, champion: bool }
+
+const READ: &str = "SELECT t.current_turns, t.regen_progress, (extract(epoch FROM t.last_regen_at) * 1000)::bigint, \
+    a.is_premium, (extract(epoch FROM a.premium_expires_at) * 1000)::bigint \
+    FROM turn_banks t JOIN players p ON p.id = t.player_id JOIN accounts a ON a.id = p.account_id WHERE t.player_id = $1::text";
+const WRITE: &str = "UPDATE turn_banks SET current_turns = $2::integer, regen_progress = $3::integer, \
+    last_regen_at = TIMESTAMP 'epoch' + $4::bigint * INTERVAL '1 ms' WHERE player_id = $1::text";
+
+fn count(row: &Row, i: usize) -> Work<u64> { row.get_i64(i).ok().flatten().and_then(|n| u64::try_from(n).ok()).ok_or(Fault::BadRow) }
+
+fn read(base: &mut Tx<'_>, player: &str, now: u64) -> Work<Option<Bank>> {
+    let rows = base.ask(READ, &[&player])?;
+    let Some(row) = rows.get(0) else { return Ok(None) };
+    let until = row.get_i64(4).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+    let champion = row.get_bool(3).ok().flatten().ok_or(Fault::BadRow)? && u64::try_from(until).is_ok_and(|until| until > now);
+    Ok(Some(Bank { stored: count(row, 0)?, carry: count(row, 1)?, last: count(row, 2)?, champion }))
+}
+
+/// What the rules get in place of a longer time. The bank is full either way, and the part of a turn
+/// that is left over repeats every ten seconds.
+#[total]
+fn known(elapsed: u64) -> u64
+    ensures bound { result ≤ 31536000999 }
+    ensures same { elapsed ≤ 31536000999 → result ≡ elapsed }
+    ensures full { 31536000999 < elapsed → 31535990000 ≤ result }
+    ensures part { (result / 1000) % 10 ≡ (elapsed / 1000) % 10 }
+{
+    if elapsed <= LONGEST { elapsed } else { 31_535_990_000 + elapsed % 10_000 }
+}
+
+pub fn iso_ms(ms: i64) -> Work<String> {
+    Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
+}
+
+/// The form that JavaScript gives a date.
+pub fn iso(millis: u64) -> String {
+    let (days, rest) = (millis / 86_400_000, millis % 86_400_000);
+    // Years begin in March here, so that the leap day is the last one.
+    let z = days + 719_468;
+    let (era, day) = (z / 146_097, z % 146_097);
+    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let date = day - (153 * month + 2) / 5 + 1;
+    let (month, year) = if month < 10 { (month + 3, year + era * 400) } else { (month - 9, year + era * 400 + 1) };
+    format!("{year:04}-{month:02}-{date:02}T{:02}:{:02}:{:02}.{:03}Z", rest / 3_600_000, rest / 60_000 % 60, rest / 1_000 % 60, rest % 1_000)
+}
+
+pub struct State { pub turns: u64, pub wait: Option<u64>, pub last: u64 }
+
+pub enum Change { Invalid, Missing, Insufficient, Saved(bank::Step) }
+
+/// The common HTTP result. Credits and callers with a different zero-cost rule check that first.
+pub fn checked_change(tx: &mut Tx<'_>, player: &str, amount: u32, refund: bool) -> Work<Result<bank::Step, api::Refusal>> {
+    Ok(match change(tx, player, amount, refund)? {
+        Change::Invalid => Err(api::refusal(400, "INVALID_TURNS", "Turn spend amount must be a positive integer")),
+        Change::Missing => Err(api::refusal(404, "NOT_FOUND", "Turn bank not found")),
+        Change::Insufficient => Err(api::refusal(400, "INSUFFICIENT_TURNS", "Insufficient turns")),
+        Change::Saved(step) => Ok(step),
+    })
+}
+
+pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Option<State>> {
+    let now = tx.now;
+    let Some(bank) = read(tx, player, now)? else { return Ok(None) };
+    if bank.carry > 99 { return Err(Fault::BadRow); }
+    let (stored, elapsed) = (bank.stored.min(FULL), known(now.saturating_sub(bank.last)));
+    let (whole, _, left) = if bank.champion {
+        regen::read_champion(stored, bank.carry, elapsed)
+    } else { regen::read_free(stored, bank.carry, elapsed) };
+    Ok(Some(State { turns: whole, wait: left, last: bank.last }))
+}
+
+pub fn change(tx: &mut Tx<'_>, player: &str, amount: u32, refund: bool) -> Work<Change> {
+    let now = tx.now;
+    if amount == 0 { return Ok(Change::Invalid); }
+    let Some(Bank { stored, carry, last, champion }) = read(tx, player, now)? else { return Ok(Change::Missing) };
+    if carry > 99 { return Err(Fault::BadRow); }
+    let elapsed = known(now.saturating_sub(last));
+    // Above both caps, every debit fails and every credit fills the bank.
+    let step = bank::project(champion as u32, refund as u32, amount.min(95_042), 1, stored.min(FULL), carry, elapsed, 1);
+    match step.code {
+        0 => {}
+        3 => return Ok(Change::Insufficient),
+        _ => return Err(Fault::BadRow),
+    }
+    let changed = tx.ask(WRITE, &[&player, &step.balance, &step.progress, &now])?;
+    if changed.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    Ok(Change::Saved(step))
+}

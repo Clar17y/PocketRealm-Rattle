@@ -1,0 +1,138 @@
+#![dialect(Rust)]
+
+//! Freeze the final standings under the season lock. Redis orders tied members by descending ID.
+
+use super::*;
+
+const CATEGORIES: &[&str] = &[
+    "character_level", "character_xp", "total_skill_level", "skill_melee", "skill_ranged", "skill_magic",
+    "skill_mining", "skill_foraging", "skill_woodcutting", "skill_refining", "skill_tanning", "skill_weaving",
+    "skill_weaponsmithing", "skill_armorsmithing", "skill_leatherworking", "skill_tailoring", "skill_alchemy",
+    "total_kills", "boss_damage", "pvp_rating", "pvp_wins", "pvp_best_rating", "pvp_win_streak", "casino_profit", "casino_wagered",
+];
+
+fn freeze(tx: &mut Tx<'_>, id: &str, category: &str) -> Work<()> {
+    let (score, source) = match category {
+        "character_level" => ("p.character_level", ""),
+        "character_xp" => ("p.character_xp", ""),
+        "total_skill_level" => ("m.n", "JOIN (SELECT player_id,sum(level) n FROM player_skills GROUP BY player_id) m ON m.player_id=p.id"),
+        name if name.starts_with("skill_") => ("m.level", "JOIN player_skills m ON m.player_id=p.id
+            AND m.skill_type=substring($2::text FROM 7)"),
+        "total_kills" => ("m.n", "JOIN (SELECT player_id,sum(kills) n FROM player_bestiary GROUP BY player_id) m ON m.player_id=p.id"),
+        "boss_damage" => ("m.n", "JOIN (SELECT player_id,sum(total_damage) n FROM boss_participants GROUP BY player_id) m ON m.player_id=p.id"),
+        "pvp_rating" => ("m.rating", "JOIN pvp_ratings m ON m.player_id=p.id"),
+        "pvp_wins" => ("m.wins", "JOIN pvp_ratings m ON m.player_id=p.id"),
+        "pvp_best_rating" => ("m.best_rating", "JOIN pvp_ratings m ON m.player_id=p.id"),
+        "pvp_win_streak" => ("m.win_streak", "JOIN pvp_ratings m ON m.player_id=p.id"),
+        "casino_profit" => ("m.n", "JOIN (SELECT player_id,sum(payout)-sum(amount) n FROM roulette_bets
+            WHERE payout IS NOT NULL GROUP BY player_id) m ON m.player_id=p.id"),
+        "casino_wagered" => ("m.n", "JOIN (SELECT player_id,sum(amount) n FROM roulette_bets
+            WHERE payout IS NOT NULL GROUP BY player_id) m ON m.player_id=p.id"),
+        _ => return Err(Fault::BadRow),
+    };
+    let bots = if category.starts_with("pvp_") { "" } else { "AND NOT p.is_bot" };
+    let sql = format!(r#"INSERT INTO rattle.season_board (season_id,category,place,player_id,account_id,username,score)
+        SELECT $1::text,$2::text,row_number() OVER (ORDER BY {score} DESC,p.id COLLATE "C" DESC),
+               p.id,p.account_id,p.username,{score}
+        FROM players p {source} WHERE p.season_id=$1::text {bots}"#);
+    tx.ask(&sql, &[&id, &category])?;
+    Ok(())
+}
+
+// Place zero never qualifies for a prize. Its score records the next category, including
+// empty categories. Older complete boards have either real places or a zero-score marker.
+pub(super) fn ensure_board(tx: &mut Tx<'_>, id: &str, since: std::time::Instant) -> Work<Option<Done>> {
+    let state = tx.ask("SELECT score FROM rattle.season_board WHERE season_id=$1::text AND category='' AND place=0", &[&id])?;
+    let mut next = match state.get(0) {
+        Some(row) => {
+            let saved = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?;
+            if saved == 0 { return Ok(None); }
+            usize::try_from(saved).map_err(|_| Fault::BadRow)?.saturating_sub(1)
+        }
+        None => {
+            if !tx.ask("SELECT 1 FROM rattle.season_board WHERE season_id=$1::text LIMIT 1", &[&id])?.is_empty() {
+                return Ok(None);
+            }
+            0
+        }
+    };
+    for category in CATEGORIES.iter().skip(next) {
+        if since.elapsed().as_secs() >= 6 { break; }
+        freeze(tx, id, category)?;
+        next = next.saturating_add(1);
+    }
+    let left = CATEGORIES.len().checked_sub(next).ok_or(Fault::BadRow)?;
+    // Store a one-based cursor so even a request that arrived late can suspend play.
+    let cursor = if left == 0 { 0 } else { i64::try_from(next.saturating_add(1)).map_err(|_| Fault::BadRow)? };
+    tx.ask("INSERT INTO rattle.season_board(season_id,category,place,player_id,account_id,username,score)
+            VALUES ($1::text,'',0,'','','',$2::bigint)
+            ON CONFLICT(season_id,player_id,category) DO UPDATE SET score=excluded.score", &[&id,&cursor])?;
+    if left == 0 { return Ok(None); }
+    Ok(Some(json(200, &object! { "message": "Season standings in progress", "categoriesRemaining": left as f64 })))
+}
+
+fn reward_ids(reward: &Json, single: &str, many: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    if let Some(Json::Text(id)) = reward.get(single) {
+        if !id.is_empty() { ids.push(id.clone()); }
+    }
+    if let Some(Json::List(items)) = reward.get(many) {
+        for item in items {
+            if let Json::Text(id) = item {
+                if !ids.contains(id) { ids.push(id.clone()); }
+            }
+        }
+    }
+    ids
+}
+
+fn grant(tx: &mut Tx<'_>, player: &str, reward: &Json) -> Work<()> {
+    if !tx.players.iter().any(|p| p == player) { return Err(Fault::Replan); }
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    for achievement in reward_ids(reward, "achievementId", "achievementIds") {
+        tx.ask("INSERT INTO player_achievements (player_id,achievement_id,unlocked_at,reward_claimed)
+                VALUES ($1::text,$2::text,TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms',false)
+                ON CONFLICT (player_id,achievement_id) DO NOTHING", &[&player, &achievement, &now])?;
+    }
+    for template in reward_ids(reward, "exclusiveItemTemplateId", "exclusiveItemTemplateIds") {
+        tx.ask("INSERT INTO items (id,owner_id,template_id,rarity,quantity,in_stash,is_soulbound,max_durability,current_durability,created_at)
+                SELECT gen_random_uuid()::text,$1::text,t.id,'common',1,true,true,t.max_durability,t.max_durability,
+                    TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'
+                FROM item_templates t WHERE t.id=$2::text AND NOT EXISTS (
+                    SELECT 1 FROM items i WHERE i.owner_id=$1::text AND i.template_id=t.id AND i.is_soulbound)",
+            &[&player, &template, &now])?;
+    }
+    Ok(())
+}
+
+pub(super) fn evaluate(tx: &mut Tx<'_>, id: &str) -> Work<f64> {
+    let query = "SELECT r.account_id,r.username,r.category,r.place::integer,r.score,t.rewards::text,
+               (SELECT id FROM players a WHERE a.account_id=r.account_id AND a.season_id IS NULL AND NOT a.is_bot LIMIT 1)
+        FROM season_reward_tiers t JOIN rattle.season_board r ON r.season_id=t.season_id AND r.category=t.category
+            AND r.place>0 AND r.place BETWEEN t.min_rank AND t.max_rank
+        JOIN players p ON p.id=r.player_id AND p.season_id=r.season_id AND p.account_id=r.account_id
+        WHERE t.season_id=$1::text ORDER BY t.category,t.min_rank,r.place";
+    let awards = tx.ask(query, &[&id])?;
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    for row in &awards {
+        let account = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let username = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let category = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
+        let rank = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
+        let score = rowbase::big(row, 4)?.ok_or(Fault::BadRow)?;
+        let raw = rowbase::text(row, 5)?.ok_or(Fault::BadRow)?;
+        tx.ask("INSERT INTO hall_of_fame_entries (id,season_id,category,rank,account_id,username,value,created_at)
+                VALUES (gen_random_uuid()::text,$1::text,$2::text,$3::integer,$4::text,$5::text,$6::bigint,
+                        TIMESTAMP 'epoch'+$7::bigint*INTERVAL '1 ms')
+                ON CONFLICT (season_id,category,rank) DO UPDATE SET account_id=excluded.account_id,
+                    username=excluded.username,value=excluded.value",
+            &[&id, &category, &rank, &account, &username, &score, &now])?;
+        tx.ask("UPDATE season_archives SET rewards_earned=rewards_earned || jsonb_build_object($3::text,
+                jsonb_build_object('rank',$4::integer,'value',$5::bigint,'rewards',$6::text::jsonb))
+                WHERE season_id=$1::text AND account_id=$2::text", &[&id, &account, &category, &rank, &score, &raw])?;
+        if let Some(player) = rowbase::text(row, 6)? {
+            grant(tx, &player, &json::read(raw.as_bytes()).ok_or(Fault::BadRow)?)?;
+        }
+    }
+    Ok(awards.len() as f64)
+}

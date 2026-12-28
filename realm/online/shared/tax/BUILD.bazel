@@ -1,0 +1,23 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinetax",
+    deps = [
+        "//realm/api:api",
+        "//realm/guilds:guilds",
+        "//realm/guildworks:guildworks",
+        "//realm/json:json",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/rows:rows",
+        "//realm/online/turns:onlineturns",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinetax_test",
+    size = "small",
+    crate = ":onlinetax",
+)

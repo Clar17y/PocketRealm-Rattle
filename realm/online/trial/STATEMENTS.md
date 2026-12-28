@@ -1,0 +1,69 @@
+# SQL per request
+
+The first table matches the run recorded just after commit `4a462988`.
+The [release trials](../../../scripts/verify-server.sh) run [statements.py](statements.py)
+in a fresh PostgreSQL 16 database. A release needs exactly the counts of this page, because the
+[hosting guide](../HOSTING.md) builds on them. Whoever changes the statements of a request
+measures again and changes both. Each case restores its own public rows for player `a`.
+The clock is fixed. The measured HTTP requests reuse their recorded IDs. The defeat uses
+one HP in the recorded danger zone. The rounds add seeded bots in ID order.
+The boss survives the first round. Chat measures a send through receipt of the live message.
+
+The server connection requests PostgreSQL's statement log with parameter values disabled.
+Count executions, including transaction control, and check against completions. A rejected
+read-only write can return 25006 before the execution notice. Count that attempt once.
+After lock counts later statements through commit or rollback in the same transaction,
+excluding the first explicit row or advisory lock itself. Rows read counts DataRow messages
+including RETURNING, independent of the database query plan. Fixture loading, startup,
+first visit, socket sign-in and the board's dedicated health connection are excluded.
+
+The bet locks a running wheel before the player. Chat waits for the socket sign-in's
+asynchronous room lookup to finish before counting the send's own lookup. The trial measures an
+uncached `character_level` leaderboard. Even with the page cached, the server ranks the players
+to find the viewer's place and reads the viewer's crown counts separately.
+
+| Request | Statements | After lock | Rows read |
+|---|---:|---:|---:|
+| bootstrap | 32 | 0 | 619 |
+| explore | 89 | 87 | 202 |
+| won fight | 60 | 58 | 66 |
+| lost fight | 61 | 59 | 67 |
+| room | 47 | 45 | 53 |
+| clear site | 63 | 61 | 71 |
+| gather | 56 | 54 | 176 |
+| craft | 58 | 56 | 58 |
+| repair | 12 | 10 | 6 |
+| equip | 15 | 13 | 31 |
+| buy | 11 | 9 | 9 |
+| quest board | 4 | 0 | 5 |
+| travel | 73 | 71 | 165 |
+| guild | 5 | 0 | 3 |
+| contribute | 14 | 12 | 23 |
+| boss signup | 20 | 18 | 12 |
+| boss 5 | 55 | 49 | 52 |
+| boss 40 | 300 | 294 | 475 |
+| expedition 5 | 95 | 92 | 133 |
+| chat | 7 | 4 | 4 |
+| leaderboard | 6 | 0 | 5 |
+| bet | 15 | 13 | 10 |
+
+## Full rosters and season transfers
+
+The [hosting trial](../../../online/server/near.py) runs in another fresh database during
+`bash scripts/verify-server.sh trials`. It uses the same meter, warms one worker and disables
+Nagle's algorithm on both sides of the measuring proxy. It repeats boss 40 as a cross-check.
+The 64-member expedition clears the first room in one forced round, including its rewards.
+These are samples of particular fights. The counts depend on the outcome.
+
+The merge starts with an evaluated season. Each seasonal character has a permanent recipient,
+three gold and no items. Each request finishes the season. The differences between successive
+totals give 21 statements per additional character, with 22 for the rest of the request.
+Larger inventories or a missing ranking board can change the cost.
+
+| Request | Statements | After lock | Rows read |
+|---|---:|---:|---:|
+| merge 1 | 43 | 36 | 11 |
+| merge 2 | 64 | 55 | 15 |
+| merge 3 | 85 | 74 | 19 |
+| boss 64 | 468 | 462 | 907 |
+| expedition 64 | 1428 | 1425 | 1932 |

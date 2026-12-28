@@ -1,0 +1,190 @@
+#![dialect(Rust)]
+
+//! Stat resolution for achievements, matching services/statsService.ts.
+
+use onlineworks::{Fault, Tx, Work};
+
+pub const TOTAL_PREFIX_COUNT: i64 = 10;
+
+pub const FAMILY_NAMES: [(&str, &str, u32); 19] = [
+    ("Vermin", "vermin", 36),
+    ("Spiders", "spiders", 37),
+    ("Boars", "boars", 38),
+    ("Wolves", "wolves", 39),
+    ("Bandits", "bandits", 40),
+    ("Treants", "treants", 41),
+    ("Spirits", "spirits", 42),
+    ("Fae", "fae", 43),
+    ("Bats", "bats", 44),
+    ("Goblins", "goblins", 45),
+    ("Golems", "golems", 46),
+    ("Crawlers", "crawlers", 47),
+    ("Harpies", "harpies", 48),
+    ("Undead", "undead", 49),
+    ("Swamp Beasts", "swampBeasts", 50),
+    ("Witches", "witches", 51),
+    ("Elementals", "elementals", 52),
+    ("Serpents", "serpents", 53),
+    ("Abominations", "abominations", 54),
+];
+
+// Indices are the badge kernel's metric numbers. Family metrics follow these.
+const STAT_KEYS: [&str; 36] = [
+    "totalKills", "totalZonesDiscovered", "totalZonesFullyExplored", "totalCrafts", "totalRaresCrafted",
+    "totalEpicsCrafted", "totalForgeUpgrades", "highestCharacterLevel", "highestSkillLevel", "totalGatheringActions",
+    "totalUniqueMonsterKills", "totalBestiaryCompleted", "totalTurnsSpent", "totalDeaths", "totalRecipesLearned",
+    "totalLegendariesCrafted", "totalSalvages", "totalBossKills", "totalPvpWins", "bestPvpWinStreak",
+    "guildContractsCompleted", "guildLevel", "guildMemberCount", "guildTurnsContributed", "peakGoldHeld",
+    "totalBetsPlaced", "totalGoldWagered", "totalTurnsExchanged", "tutorialCompleted",
+    "crowns_pvp", "crowns_combat", "crowns_skills", "crowns_crafting", "crowns_gathering", "crowns_progression", "crowns_casino",
+];
+
+pub fn stat_metric(key: &str) -> Option<u32> {
+    STAT_KEYS.iter().position(|&name| name == key).map(|i| i as u32)
+}
+
+pub fn metric_stat_key(metric: u32) -> Option<&'static str> {
+    STAT_KEYS.get(metric as usize).copied()
+}
+
+pub fn family_metric_by_name(name: &str) -> Option<u32> {
+    FAMILY_NAMES.iter().find(|(db_name, _, _)| *db_name == name).map(|(_, _, metric)| *metric)
+}
+
+pub fn metric_family_key(metric: u32) -> Option<&'static str> {
+    FAMILY_NAMES.iter().find(|(_, _, m)| *m == metric).map(|(_, key, _)| *key)
+}
+
+fn crown_metric(category: &str) -> Option<usize> {
+    match category {
+        "pvp_rating" | "pvp_wins" | "pvp_best_rating" | "pvp_win_streak" => Some(29),
+        "total_kills" | "boss_damage" => Some(30),
+        "skill_melee" | "skill_ranged" | "skill_magic" | "skill_mining" => Some(31),
+        "skill_refining" | "skill_tanning" | "skill_weaving" | "skill_weaponsmithing"
+        | "skill_armorsmithing" | "skill_leatherworking" | "skill_tailoring" | "skill_alchemy" => Some(32),
+        "skill_foraging" | "skill_woodcutting" => Some(33),
+        "character_level" | "character_xp" | "total_skill_level" => Some(34),
+        "casino_profit" | "casino_wagered" => Some(35),
+        _ => None,
+    }
+}
+
+/// The same group selects a collector's top groups and the badges checked after a payout.
+pub fn crown_group(category: &str) -> Option<&'static str> {
+    STAT_KEYS.get(crown_metric(category)?)?.strip_prefix("crowns_")
+}
+
+fn non_neg_u64(v: Option<i64>) -> Work<u64> {
+    Ok(v.ok_or(Fault::BadRow)?.max(0) as u64)
+}
+
+/// Resolve metrics 0..36 (derived stats, player_stats counters, guild stats and crown counts).
+pub fn resolve_stats_values(tx: &mut Tx<'_>, player: &str) -> Work<badges::Values> {
+    selected(tx, player, None)
+}
+
+pub(super) fn selected(tx: &mut Tx<'_>, player: &str, metrics: Option<&[u32]>) -> Work<badges::Values> {
+    let needed = |group: &[u32]| metrics.map_or(true, |keys| keys.iter().any(|key| group.contains(key)));
+    let mut values: badges::Values = [0; badges::METRICS];
+
+    let derived_metrics = [0, 17, 18, 19, 1, 2, 14, 11, 10, 7, 8];
+    if needed(&derived_metrics) {
+        let derived = tx.ask(
+            "SELECT \
+                b.total,\
+                COALESCE((SELECT COUNT(DISTINCT bp.encounter_id)::bigint FROM boss_participants bp \
+                    JOIN boss_encounters be ON be.id=bp.encounter_id WHERE bp.player_id=$1::text AND be.status='defeated'),0),\
+                COALESCE(p.wins::bigint,0),\
+                COALESCE(p.best_win_streak::bigint,0),\
+                COALESCE((SELECT COUNT(*)::bigint FROM player_zone_discoveries WHERE player_id=$1::text),0),\
+                COALESCE((SELECT COUNT(*)::bigint FROM player_zone_explorations pze JOIN zones z ON z.id=pze.zone_id \
+                    WHERE pze.player_id=$1::text AND z.turns_to_explore IS NOT NULL AND pze.turns_explored>=z.turns_to_explore),0),\
+                COALESCE((SELECT COUNT(*)::bigint FROM player_recipes WHERE player_id=$1::text),0),\
+                COALESCE((SELECT COUNT(*)::bigint FROM (SELECT pb.mob_template_id FROM player_bestiary_prefixes pb \
+                    WHERE pb.player_id=$1::text GROUP BY pb.mob_template_id HAVING COUNT(DISTINCT pb.prefix)>=$2::bigint) c),0),\
+                b.kinds,\
+                COALESCE((SELECT character_level::bigint FROM players WHERE id=$1::text),1),\
+                COALESCE((SELECT MAX(level)::bigint FROM player_skills WHERE player_id=$1::text),1)
+             FROM (SELECT COALESCE(SUM(kills)::bigint,0) AS total, COUNT(*) FILTER (WHERE kills>0) AS kinds
+                   FROM player_bestiary WHERE player_id=$1::text) b
+             LEFT JOIN pvp_ratings p ON p.player_id=$1::text",
+            &[&player, &TOTAL_PREFIX_COUNT],
+        )?;
+        let d = derived.get(0).ok_or(Fault::BadRow)?;
+        for (i, metric) in derived_metrics.into_iter().enumerate() {
+            *values.get_mut(metric as usize).ok_or(Fault::BadRow)? = non_neg_u64(rowbase::big(d, i)?)?;
+        }
+    }
+
+    let counter_metrics = [3, 4, 5, 15, 16, 6, 9, 12, 13, 28, 25, 26, 27, 24];
+    if needed(&counter_metrics) {
+        let counters = tx.ask(
+            "SELECT total_crafts,total_rares_crafted,total_epics_crafted,total_legendaries_crafted,\
+                total_salvages,total_forge_upgrades,total_gathering_actions,total_turns_spent,\
+                total_deaths,tutorial_completed,total_bets_placed,total_gold_wagered,\
+                total_turns_exchanged,peak_gold_held \
+             FROM player_stats WHERE player_id=$1::text",
+            &[&player],
+        )?;
+        if let Some(c) = counters.get(0) {
+            for (i, metric) in counter_metrics.into_iter().enumerate() {
+                *values.get_mut(metric as usize).ok_or(Fault::BadRow)? = rowbase::int(c, i)?.ok_or(Fault::BadRow)?.max(0) as u64;
+            }
+        }
+    }
+
+    let guild_metrics = [21, 20, 23, 22];
+    if needed(&guild_metrics) {
+        let guild = tx.ask(
+            "SELECT COALESCE(g.level,0)::bigint,\
+                COALESCE((SELECT COUNT(*)::bigint FROM guild_contracts gc WHERE gc.guild_id=gm.guild_id AND gc.status='completed'),0),\
+                COALESCE(gm.total_turns_contributed,0)::bigint,\
+                COALESCE((SELECT COUNT(*)::bigint FROM guild_members gm2 WHERE gm2.guild_id=gm.guild_id),0) \
+             FROM guild_members gm JOIN guilds g ON g.id=gm.guild_id WHERE gm.player_id=$1::text LIMIT 1",
+            &[&player],
+        )?;
+        if let Some(g) = guild.get(0) {
+            for (i, metric) in guild_metrics.into_iter().enumerate() {
+                *values.get_mut(metric as usize).ok_or(Fault::BadRow)? = non_neg_u64(rowbase::big(g, i)?)?;
+            }
+        }
+    }
+
+    if needed(&[29, 30, 31, 32, 33, 34, 35]) {
+        let crowns = tx.ask("SELECT category,count(*) FROM player_crowns WHERE player_id=$1::text GROUP BY category", &[&player])?;
+        for row in &crowns {
+            let cat = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            if let Some(index) = crown_metric(&cat) {
+                if let Some(slot) = values.get_mut(index) {
+                    *slot = slot.saturating_add(non_neg_u64(rowbase::big(row, 1)?)?);
+                }
+            }
+        }
+    }
+
+    Ok(values)
+}
+
+/// Resolve all 55 achievement metrics (stats + guild + crowns + all 19 mob families).
+pub fn resolve_all_values(tx: &mut Tx<'_>, player: &str) -> Work<badges::Values> {
+    let mut values = resolve_stats_values(tx, player)?;
+    let rows = tx.ask(
+        "SELECT mf.name, COALESCE(SUM(pb.kills)::bigint,0) \
+         FROM player_bestiary pb \
+         JOIN mob_family_members mfm ON mfm.mob_template_id=pb.mob_template_id \
+         JOIN mob_families mf ON mf.id=mfm.mob_family_id \
+         WHERE pb.player_id=$1::text \
+         GROUP BY mf.id, mf.name",
+        &[&player],
+    )?;
+    for row in &rows {
+        let name = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let kills = non_neg_u64(rowbase::big(row, 1)?)?;
+        if let Some(metric) = family_metric_by_name(&name) {
+            if let Some(slot) = values.get_mut(metric as usize) {
+                *slot = slot.saturating_add(kills);
+            }
+        }
+    }
+    Ok(values)
+}

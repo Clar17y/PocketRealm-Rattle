@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinemail",
+    deps = [
+        "//realm/foreign/openrattle/tls",
+        "//realm/foreign/openrattle/x509",
+        "//realm/online/mail/pure:mailpure",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinemail_test",
+    size = "small",
+    crate = ":onlinemail",
+)

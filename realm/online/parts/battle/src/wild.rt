@@ -1,0 +1,106 @@
+#![dialect(Rust)]
+
+use super::*;
+use rows::persisted_mobs::{self, PersistedMob};
+
+pub(super) fn find(tx: &mut Tx<'_>, id: &str) -> Work<Option<Mob>> {
+    let sql = format!("{} WHERE id=$1::text", rows::mob_templates::TABLE.select());
+    tx.ask(&sql, &[&id])?.get(0).map(Mob::read).transpose()
+}
+
+fn tier(tx: &mut Tx<'_>, zone: &rows::zones::Zone, percent: f64) -> Work<(i32, i32)> {
+    let tiers = match &zone.exploration_tiers {
+        Some(raw) => parse(raw)?,
+        None => object! { "1": 0u32, "2": 25u32, "3": 50u32, "4": 75u32 },
+    };
+    let Json::Object(entries) = tiers else { return Err(Fault::BadRow); };
+    let (mut min, mut max, mut current) = (i32::MAX, 0, 0);
+    for (id, value) in entries {
+        let Ok(i) = id.parse::<i32>() else { continue };
+        min = min.min(i);
+        max = max.max(i);
+        if matches!(value, Json::Number(n) if n <= percent) { current = current.max(i); }
+    }
+    if max <= 0 { return Ok((current, current)); }
+    let x = tx.rng.unit();
+    let delta = if x < 0.1 { -2 } else if x < 0.25 { -1 } else if x < 0.75 { 0 } else if x < 0.9 { 1 } else { 2 };
+    let picked = current.saturating_add(delta);
+    Ok((current, if picked < min { current } else { picked.min(max) }))
+}
+
+pub(super) fn choose(tx: &mut Tx<'_>, zone: &rows::zones::Zone, percent: f64) -> Work<Option<Mob>> {
+    let sql = format!("{} WHERE zone_id=$1::text", rows::mob_templates::TABLE.select());
+    let mut rows = Vec::new();
+    for row in &tx.ask(&sql, &[&zone.id])? { rows.push(Mob::read(row)?); }
+    let (current, picked) = tier(tx, zone, percent)?;
+    for id in [picked, current] {
+        if rows.iter().any(|m| m.exploration_tier == id) {
+            rows.retain(|m| m.exploration_tier == id);
+            break;
+        }
+    }
+    let highest = rows.iter().map(|m| m.exploration_tier).max().unwrap_or(0);
+    if highest <= 0 { return Ok(None); }
+    let several = rows.iter().any(|m| m.exploration_tier != highest);
+    let weight = |m: &Mob| f64::from(m.encounter_weight.max(0)) *
+        if several && m.exploration_tier == highest { 2.0 } else { 1.0 };
+    let total: f64 = rows.iter().map(weight).sum();
+    if total == 0.0 { return Ok(None); }
+    let mut cursor = tx.rng.unit() * total;
+    Ok(rows.into_iter().find(|m| { cursor -= weight(m); cursor <= 0.0 }))
+}
+
+fn injury(tx: &mut Tx<'_>, player: &str, mob: &Mob) -> Work<Option<PersistedMob>> {
+    let sql = format!("{} WHERE player_id=$1::text AND zone_id=$2::text AND mob_template_id=$3::text LIMIT 1",
+        persisted_mobs::TABLE.select());
+    tx.ask(&sql, &[&player, &mob.zone_id, &mob.id])?.get(0).map(PersistedMob::read).transpose()
+}
+
+pub(super) fn encounter(tx: &mut Tx<'_>, player: &str, mob: &Mob) -> Work<Option<(PersistedMob, u32)>> {
+    let Some(row) = injury(tx, player, mob)? else { return Ok(None); };
+    let now = tx.now;
+    let word = wilds::next(tx.rng.x);
+    let check = escape::encounter(1, row.current_hp.max(0) as u32, row.max_hp.max(0) as u32,
+        row.damaged_at.max(0) as u64, now, wilds::draw(word));
+    if check.deleted == 1 { row.delete(tx)?; }
+    if check.used == 1 { tx.rng.unit(); }
+    if check.returned == 0 { return Ok(None); }
+    // Regeneration belongs to the fight. A guarded delete needs the unchanged row.
+    Ok(Some((row, check.returned)))
+}
+
+pub(super) fn save(tx: &mut Tx<'_>, player: &str, mob: &Mob, hp: u32, max: u32) -> Work<()> {
+    let old = injury(tx, player, mob)?;
+    if hp >= max {
+        if let Some(record) = old { record.delete(tx)?; }
+        return Ok(());
+    }
+    let row = PersistedMob {
+        id: old.as_ref().map(|r| r.id.clone()).unwrap_or_default(),
+        player_id: player.to_string(), zone_id: mob.zone_id.clone(), mob_template_id: mob.id.clone(),
+        current_hp: i32::try_from(hp).map_err(|_| Fault::BadRow)?, max_hp: i32::try_from(max).map_err(|_| Fault::BadRow)?,
+        damaged_at: i64::try_from(tx.now).map_err(|_| Fault::BadRow)?,
+    };
+    if let Some(before) = old {
+        before.patch(tx, &row, &[persisted_mobs::CURRENT_HP, persisted_mobs::MAX_HP, persisted_mobs::DAMAGED_AT], true)?;
+    } else { row.create(tx, &[persisted_mobs::DAMAGED_AT])?; }
+    Ok(())
+}
+
+pub(super) fn modifiers(tx: &mut Tx<'_>, zone: &str, family: Option<&str>) -> Work<(onlineevents::Effects, Vec<Json>)> {
+    let local = onlineevents::active(tx, Some(zone))?;
+    let global = onlineevents::active(tx, None)?;
+    let mut effects = onlineevents::effects(&local, &global, family, None)?;
+    if family.is_none() { effects.badges.clear(); }
+    let mut active = Vec::new();
+    for event in local.iter().chain(global.iter()) {
+        let row = &event.row;
+        let applied = effects.badges.iter().any(|b| {
+            matches!(b.get("title"), Some(Json::Text(t)) if *t == row.title) &&
+            matches!(b.get("effectType"), Some(Json::Text(t)) if *t == row.effect_type)
+        });
+        active.push(object! { "title": row.title.clone(), "effectType": row.effect_type.clone(),
+            "effectValue": row.effect_value, "appliedToThisMob": applied });
+    }
+    Ok((effects, active))
+}

@@ -12,15 +12,14 @@ export const missing = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
 export const secret = 'reference-fixture-only-do-not-use-outside-lab'
 export const password = 'Sample-Only-4567'
 
-export async function serve(bench = false, suite = '') {
+export async function serve(suite = '') {
   const conditions = {}
   if (suite === 'degraded')
     conditions.DATABASE_URL = 'postgresql://postgres@127.0.0.1:1/pocketrealm_parity?connect_timeout=1'
   if (suite === 'draining') conditions.REFERENCE_DRAINING = '1'
   const probe = Object.keys(conditions).length ? '/health/live' : '/health/ready'
-  const proc = fork(new URL(bench ? '../apps/api/dist/index.js' : './server.cjs', import.meta.url), [], {
+  const proc = fork(new URL('./server.cjs', import.meta.url), [], {
     env: { ...process.env, ...conditions, LD_PRELOAD: '/tmp/time.so' },
-    execArgv: bench ? ['--require', './reference/determinism.cjs'] : [],
     stdio: ['ignore', process.stderr, process.stderr, 'ipc'],
   })
   async function close() {

@@ -1,0 +1,27 @@
+# What a hero fights with
+
+The original server sums the stats of working gear. Combat can reuse cached or preloaded sums.
+The server checks a weapon's minimum skill level on equip (`equipmentService.ts:186`). Combat still uses
+the player's level in that skill. The local rules check the minimum in each fight by catalogue number.
+The catalogue cannot represent a family reward with forge bonuses or a new template added to the database.
+
+- The rules stay as they are. Their fights take a mask and twelve numbers for the gear, and this service sends the sums
+  through the same two values. `packed` fills them, with a mask that no catalogue has.
+- `chosen`, `awarded`, `rewarded_maximum` and `rewarded` replace the rules of the same name. With packed sums,
+  combat uses the player's skill levels and skips the weapon's minimum level check. Rooms saved with
+  catalogue numbers still use the catalogue rules.
+- `tactics` and `pvp` are the fights with monsters and between heroes, built once more from the files of the rules with
+  these four in place of theirs. Contracts, proofs and tests are the same. The build stops when a replaced text is gone.
+- `../fighters` preserves the bits of critical chance and damage. It converts the other eight sums to `u32`.
+  The HP check rejects fractional gear health. Duel targets skip this check and lose the fraction.
+- `rewarded` rejects zero HP, HP above the maximum, combat skills outside 1 to 100 and excess attributes.
+  Duels pass maximum HP to `rewarded` and supply the attacker's current HP separately. A player outside recovery
+  can start a friendly spar at zero HP. The Arena rejects challenges at zero HP.
+- Duels reject attack, ranged power, magic power or accuracy above 1,000. `tactics` rejects them above 1,000,000.
+  Rooms, bosses and expeditions cap these values at 1,000,000.
+- Luck and the slots of a bag do not count in a fight and are not sent. Bosses and expeditions read the sums themselves.
+
+Unit tests cover packing, skill selection, an empty hand and invalid inputs. At skill level 100 the tests compare
+fighters built from sums and catalogue IDs 5 through 162, including family rewards. The gear trial fights
+with a blade above the skill, a reward with bonuses and a piece that the catalogue doesn't know. It does so in practice,
+rooms, a zone and an ambush, and the people trials do so in a friendly duel and in the Arena.

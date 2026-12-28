@@ -1,0 +1,7 @@
+from Prim.Native.Nat use ℕ
+
+abbrev pub capacity : ℕ
+capacity = 256
+
+abbrev pub maximum : ℕ
+maximum = 65536

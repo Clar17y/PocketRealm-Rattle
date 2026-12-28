@@ -1,9 +1,14 @@
 // No database, network or package installation. Refuse actual client construction.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { registerHooks } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
+import { gunzipSync } from 'node:zlib'
 import { checkDatabase, proveTarget } from './target.mjs'
 
 const packages = new Set(['bcrypt', 'jsonwebtoken', 'socket.io', 'socket.io-client', '@prisma/client'])
@@ -11,7 +16,8 @@ const hooks = registerHooks({
   resolve(name, context, next) {
     if (!packages.has(name)) return next(name, context)
     const stub = 'export class PrismaClient {constructor(){throw Error("offline")}};' +
-      'export const io=null,Server=null;export default {}'
+      'export const Server=null,io=(base,{auth})=>globalThis.connect(auth.token);' +
+      'export default {sign(claims){return claims.playerId}}'
     return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(stub) }
   },
 })
@@ -20,6 +26,9 @@ const { probeBank } = await import('./cases/versions.mjs')
 const { record, recordCases, recordWithRetries, missedRace } = await import('./record.mjs')
 const { replay, replayOpeningFailure, replaySteps } = await import('./replay.mjs')
 const { applyRows } = await import('./storage.mjs')
+const { benchmark } = await import('./bench.mjs')
+const { crowd, plan, schedule, visit } = await import('./people.mjs')
+const { connectedPlayers } = await import('./traffic.mjs')
 hooks.deregister()
 
 test('late rows and events before setup and at suite end', boundaryChecks)
@@ -109,6 +118,22 @@ test('rows written while the first sockets connect are differences and stop a re
   const [other, sockets] = connecting()
   await assert.rejects(recordCases('delayed', other, users, null, sockets, () => assert.fail('the cases ran after a write')),
     /delayed\/opening: late change in players key {"id":1}/)
+})
+
+test('the first messages may arrive late, but not changed', async () => {
+  const users = { a: { id: 'a'.repeat(36) } }
+  const step = { name: 'first', requests: [{ url: '/player' }], responses: [{ status: 200, headers: {} }], rows: [], messages: {} }
+  const run = online => {
+    const clients = {
+      messages: {}, close() {}, play: async () => ({ status: 200, headers: {} }),
+      connect() { setTimeout(() => { clients.messages.a = [['chat:presence', online]] }, 1500) },
+    }
+    return replaySteps({ suite: 'slow', steps: [step], opening: { a: [['chat:presence', 4]] } },
+      { tables: [], snapshot: async () => ({}) }, users, clients)
+  }
+  const [equal, changed] = await Promise.all([run(4), run(5)])
+  assert.deepEqual(equal, [])
+  assert.deepEqual(changed.map(d => [d.case, d.path, d.actual]), [['opening', '/connect/a/0/1', 5]])
 })
 
 test('a snapshot after cache-only setup is a fixture observation', async () => {
@@ -268,6 +293,303 @@ test('a server write between two fixture writes cannot become setup', async () =
   }), /fixtures\/play: late change in players key {"id":1}/)
   assert.equal(updates, 1)
 })
+
+// A benchmark without a lab. `answer` decides about every request, and `calls` lists what happens.
+async function bench(t, answer = () => 200) {
+  const calls = []
+  const store = {
+    async reset() { calls.push('load') }, async apply() {},
+    db: { async $executeRawUnsafe(sql) { calls.push(sql) }, async $disconnect() { calls.push('leave') } },
+  }
+  let visits = 1, cpuUs = 0
+  const redis = {
+    async flushdb() { calls.push('flush') },
+    async info() { return 'total_connections_received:' + visits + '\r\n' },
+  }
+  const lab = {
+    servers: { original: { commit: '4b' }, candidate: { sha256: 'c4' } },
+    async plan() { calls.push('plan'); return { servers: lab.servers, storage: { kind: 'disk' } } },
+    async start(name) { calls.push(name); visits += name === 'original'; return {} },
+    async use() {
+      calls.push('use')
+      cpuUs += 1500
+      return Object.fromEntries(['server', 'redis'].map(name => [name, { cpuUs, memoryBytes: 3 * 2 ** 20 }]))
+    },
+    async stop() { calls.push('stop'); return 'stopped' },
+    close() { calls.push('close') },
+  }
+  const server = createServer((req, res) => {
+    res.statusCode = answer(req)
+    res.end(JSON.stringify({ player: { id: req.headers.authorization.slice(7) } }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const dir = mkdtempSync(join(tmpdir(), 'bench-'))
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+    rmSync(dir, { recursive: true })
+  })
+  const file = name => readFileSync(join(dir, name))
+  return {
+    calls, lab,
+    run: options => benchmark({
+      store, redis, lab, early: 10, selected: ['1'], base: 'http://127.0.0.1:' + server.address().port,
+      folder: pathToFileURL(dir + '/'), ...options,
+    }),
+    report: name => JSON.parse(file(name + '.json')),
+    samples: name => JSON.parse(gunzipSync(file(name + '.samples.json.gz'))),
+  }
+}
+
+test('a benchmark loads its data once and then measures the servers in turns', async t => {
+  let sent = 0
+  const { calls, lab, run, report, samples } = await bench(t, () => ++sent === 5 ? 500 : 200)
+  await run()
+  const round = ['original', 'candidate'].flatMap(name => ['flush', name, 'use', 'use', 'stop'])
+  assert.deepEqual(calls, ['plan', 'load', 'VACUUM ANALYZE', 'leave', ...round, ...round, ...round, 'close'])
+  const plan = report('run')
+  for (const [name, turns] of [['original', [1, 3, 5]], ['candidate', [2, 4, 6]]]) {
+    const { run, server, players, trials, combined, broken } = report(name + '/1')
+    assert.deepEqual([run, server, players, broken], [plan.run, name, 1, undefined])
+    assert.deepEqual(trials.map(t => t.turn), turns)
+    assert.ok(trials.every(t => t.busiestThread >= 0))
+    assert.deepEqual([combined.requests, combined.successes], [36, 36])
+    // Redis counts for the server that connects to it, and only what the timed part used.
+    const part = { cpuMs: 1.5, memoryMiB: 3 }
+    for (const trial of trials) assert.deepEqual(trial.use, { server: part, redis: name === 'original' ? part : null })
+    assert.deepEqual(samples(name + '/1').map(({ position }) => position), Array(3).fill([...Array(12).keys()]))
+  }
+  // Ten more players come before the timer, and the measured one reads its profile once. Whoever gets
+  // a 500 before the timer asks again.
+  assert.equal(sent, 6 * (10 * 12 + 1 + 12) + 1)
+  // An external server works on the loaded rows themselves, so every trial loads them again.
+  calls.length = 0
+  lab.servers = { external: {} }
+  lab.use = async () => {}
+  await run({ external: true })
+  assert.deepEqual(calls, ['plan', ...Array(3).fill(['load', 'flush', 'external', 'stop']).flat(), 'close'])
+  assert.deepEqual(report('external/1').trials.map(t => t.turn), [1, 2, 3])
+})
+
+test('a benchmark writes down its plan before the first trial', async t => {
+  const { lab, run, report } = await bench(t)
+  lab.start = async () => { throw Error('Docker has gone') }
+  async function planned(options) {
+    await assert.rejects(run(options), /Docker has gone/)
+    return report('run')
+  }
+  const { run: number, client, ...plan } = await planned({ selected: ['1', '10', '100'], live: true, timeout: '9' })
+  assert.match(number, /^[0-9a-f-]{36}$/)
+  assert.deepEqual(Object.keys(client), ['cpu', 'logicalCpus', 'memoryGiB', 'os', 'node'])
+  const [first, second] = [['original', 'candidate'], ['candidate', 'original']]
+  assert.deepEqual(plan, {
+    steps: [{ size: 1, order: first }, { size: 10, order: second }, { size: 100, order: first }],
+    players: { timeoutMs: 9, live: true, trials: 3, warmUpPlayers: 10 },
+    servers: lab.servers, storage: { kind: 'disk' },
+  })
+  const people = await planned({ selected: [], people: '20,100', reverse: true })
+  assert.notEqual(people.run, number)
+  assert.deepEqual(people.steps, [{ size: 20, order: second }, { size: 100, order: first }])
+  assert.deepEqual(people.people, {
+    pauseMs: 5000, warmMs: 10000, measuredMs: 60000, timeoutMs: 10000, live: true, trials: 1, warmUpPlayers: 10,
+  })
+  for (const selected of [['2'], ['10', '1'], ['10', '10']])
+    await assert.rejects(run({ selected }), /expected 1, 10, 100 or 1000 in rising order/)
+})
+
+test('a server that breaks down leaves a record, and the other one goes on in its turn', async t => {
+  const { calls, lab, run, report, samples } = await bench(t)
+  const { start } = lab
+  lab.start = async name => {
+    await start(name)
+    return name === 'original' && calls.filter(call => call === name).length === 2 ? { broken: 'never ready' } : {}
+  }
+  await run({ selected: ['1', '10'], reverse: true })
+  const names = calls.filter(call => ['load', 'original', 'candidate'].includes(call))
+  assert.deepEqual(names, ['load', 'candidate', 'original', 'candidate', 'original', 'candidate', 'load', ...Array(3).fill('candidate')])
+  const { broken, trials, combined } = report('original/1')
+  assert.deepEqual([broken, trials.map(t => t.turn), combined.requests], ['never ready', [2], 12])
+  assert.equal(samples('original/1').length, 1)
+  assert.throws(() => report('original/10'), /ENOENT/)
+  // In the second step the original would have gone first.
+  assert.deepEqual([1, 10].map(n => report('candidate/' + n).trials.map(t => t.turn)), [[1, 3, 5], [2, 4, 6]])
+})
+
+test('a record says why a server broke down, and a fault of the lab is no breakdown', async t => {
+  let sent = 0, good = 0
+  const { calls, lab, run, report, samples } = await bench(t, () => sent++ < good ? 200 : 403)
+  lab.servers = { original: {} }
+  await run()
+  assert.deepEqual([report('original/1').broken, report('original/1').trials, samples('original/1')],
+    ['a player before the measurement failed at GET /api/v1/player with 403:error', [], []])
+  sent = 0, good = 10 * 12
+  await run()
+  assert.equal(report('original/1').broken, 'the first GET /api/v1/player of somebody failed with 403:error')
+  sent = 0, good = 10 * 12 + 1
+  await run()
+  assert.equal(report('original/1').broken, 'it answered none of 12 requests with 200')
+  // The server ends during the measurement, so nobody can read its counters, but the samples stay.
+  sent = 0
+  Object.assign(lab, { use: async () => null, stop: async () => ({ broken: 'the server exited' }) })
+  await run()
+  const { broken, trials: [{ use, statuses }] } = report('original/1')
+  assert.deepEqual([broken, use, statuses], ['the server exited', undefined, { '403:error': 12 }])
+  assert.equal(samples('original/1')[0].code.length, 12)
+  calls.length = 0
+  lab.start = async () => { throw Error('Docker has gone') }
+  await assert.rejects(run(), /Docker has gone/)
+  assert.equal(calls.at(-1), 'close')
+})
+
+test('people start apart, click every two to eight seconds and have a page that asks by itself', () => {
+  const settings = { pauseMs: 5000, warmMs: 10000, measuredMs: 290000 }
+  const plans = Array.from({ length: 1000 }, (_, i) => plan(i, settings))
+  assert.deepEqual(plan(7, settings), plans[7])
+  for (let tenth = 0; tenth < 10; tenth++) {
+    const begin = plans.filter(({ clicks }) => Math.floor(clicks[0] / 500) === tenth).length
+    assert.ok(begin > 60 && begin < 140, begin + ' of 1000 people begin in the same half second')
+  }
+  const pauses = plans.flatMap(({ clicks }) => clicks.slice(1).map((at, i) => at - clicks[i])).sort((a, b) => a - b)
+  assert.ok(pauses[0] >= 2000 && pauses.at(-1) <= 8000)
+  assert.ok(Math.abs(pauses.reduce((a, b) => a + b) / pauses.length - 5000) < 50)
+  // Five minutes hold five of the one interval and one of the other, at another moment for each page.
+  const count = {}
+  for (const { asks } of plans) for (const [, path] of asks) count[path] = (count[path] ?? 0) + 1
+  assert.deepEqual(count, {
+    '/turns': 5000, '/hp': 5000, '/resources': 5000, '/achievements/unclaimed-count': 5000,
+    '/pvp/notifications/count': 1000, '/friends/requests/incoming': 1000, '/friends/mail/unread-count': 1000,
+  })
+  const early = plans.filter(({ asks }) => asks.some(([at, path]) => path === '/turns' && at < 30000)).length
+  assert.ok(early > 440 && early < 560, early + ' of 1000 pages ask in the first half of a minute')
+})
+
+test('people need rising numbers, and nobody may reach the limit for one address', () => {
+  assert.deepEqual(schedule({ people: '20,100', timeoutMs: 9 }),
+    { steps: [20, 100], settings: { pauseMs: 5000, warmMs: 10000, measuredMs: 60000, timeoutMs: 9 } })
+  for (const people of ['', '0', '1.5', '100,20', '20,20', '20,x', '10001'])
+    assert.throws(() => schedule({ people }), /rising numbers/)
+  for (const options of [{ pause: '0' }, { pause: '61' }, { seconds: '0' }, { seconds: 'x' }])
+    assert.throws(() => schedule({ people: '1', ...options }), /--pause expects/)
+  assert.throws(() => schedule({ people: '1', seconds: '900' }), /refuse more than 120 from one address/)
+})
+
+test('people click on while others wait, repeat what failed and share the threads', async t => {
+  const seen = {}, sockets = {}
+  globalThis.connect = id => sockets[id] = {
+    connected: true, onAny() {}, disconnect() {}, once(event, done) { if (event === 'connect') done() },
+  }
+  const server = createServer((req, res) => {
+    const id = req.headers.authorization.slice(7)
+    const route = req.url.slice('/api/v1'.length)
+    const clicks = seen[id] ??= []
+    clicks.push(route)
+    // The first person hears once that the server is busy. The second never gets an answer to a travel.
+    const travels = clicks.filter(url => url === '/travel').length
+    if (id === '0' && route === '/travel' && travels === 1) {
+      res.statusCode = 503
+      return res.end('{"code":"BUSY"}')
+    }
+    if (id !== '1' || route !== '/travel') res.end(JSON.stringify({ player: { id } }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+    delete globalThis.connect
+  })
+  const settings = { pauseMs: 100, warmMs: 200, measuredMs: 1500, timeoutMs: 700 }
+  const request = (method, path) => ({ method, url: '/api/v1' + path, headers: {} })
+  const actors = ['0', '1', '2'].map(id => ({
+    id, jwt: id, ip: '10.0.0.' + id, warm: request('GET', '/player'),
+    trace: [request('POST', '/travel'), request('GET', '/turns')],
+  }))
+  const parts = []
+  async function open(data) {
+    const signedIn = Promise.withResolvers(), started = Promise.withResolvers()
+    const result = visit(data, () => {
+      signedIn.resolve()
+      return started.promise
+    })
+    await signedIn.promise
+    parts.push(data.people.map(person => person.id))
+    return { visit(begin) { started.resolve(begin); return result }, close() {} }
+  }
+  // One thread works for 60% of the measured time, and the other for 80%.
+  const worked = [900_000, 1_200_000]
+  t.mock.method(process, 'threadCpuUsage', before => before ?? { user: worked.shift(), system: 0 })
+  let uses = 0, before
+  const lab = { async use() {
+    if (!uses++) {
+      before = Object.values(seen).flat().length
+      sockets[2].connected = false
+    }
+    return { server: { cpuUs: uses * 1000, memoryBytes: 2 ** 20 } }
+  } }
+  const { summary, samples } = await crowd('http://127.0.0.1:' + server.address().port, actors, settings, lab, open, 2)
+  assert.deepEqual(parts, [['0', '1'], ['2']])
+  assert.equal(summary.threads, 2)
+  assert.ok(Math.abs(summary.busiestThread - 0.8) < 0.1, 'the busiest thread: ' + summary.busiestThread)
+  assert.deepEqual(summary.use, { server: { cpuMs: 1, memoryMiB: 1 } })
+  assert.ok(before > actors.length, 'the counters were read before the first click')
+  assert.ok(summary.useMs > 1400, 'the counters were read ' + summary.useMs + ' ms apart')
+  assert.deepEqual([summary.sockets.connected, summary.sockets.disconnected], [3, 1])
+  // Every planned request counts, whether it was sent or not.
+  const planned = actors.map((_, i) => plan(i, settings))
+    .flatMap(({ clicks, asks }) => [...clicks, ...asks.map(([at]) => at)]).filter(at => at >= settings.warmMs)
+  assert.equal(summary.requests, planned.length)
+  assert.equal(Object.values(summary.statuses).reduce((a, b) => a + b), planned.length)
+  assert.equal(summary.requestsPerSec, +(planned.length / 1.5).toFixed(2))
+  assert.ok(samples.every(sample => sample.delay === null || sample.delay >= 0))
+  const of = actor => samples.filter(sample => sample.actor === actor).sort((a, b) => a.wanted - b.wanted)
+  const { TimeoutError: failed, unsent } = summary.statuses
+  assert.ok(failed >= 1 && unsent >= 1 && summary.late > unsent)
+  // Whoever clicks while an answer is still open waits for that one too, and an unsent request waits longest.
+  assert.ok(of(1).some(sample => sample.late && sample.delay > 100 && sample.us < 700_000 + 100_000))
+  assert.equal(summary.maxMs, Infinity)
+  assert.deepEqual(new Set(of(1).filter(sample => sample.code !== '200').map(sample => sample.code)), new Set(['TimeoutError', 'unsent']))
+  assert.ok(of(1).filter(sample => sample.code === 'unsent').every(sample => sample.late && sample.us === null))
+  // Nobody waits for another person, and the same click follows a refusal.
+  assert.ok(of(2).every(sample => sample.code === '200'))
+  const codes = of(0).map(sample => sample.code), refused = codes.indexOf('503:BUSY')
+  assert.equal(codes.filter(code => code !== '200').length, 1)
+  assert.equal(of(0)[refused + 1].route, 'POST /api/v1/travel')
+  assert.equal(of(0)[refused + 2].route, 'GET /api/v1/turns')
+})
+
+test('a server breaks down if it has no live connection for somebody or drops one too early', async t => {
+  const sockets = {}
+  const answers = {
+    refused: ['connect_error', { message: 'websocket error', description: { message: 'Unexpected server response: 503' } }],
+    closed: ['disconnect', 'transport close'],
+    silent: [],
+  }
+  globalThis.connect = id => sockets[id] = {
+    connected: !answers[id], onAny() {}, disconnect() {},
+    once(event, done) {
+      const [name, value] = answers[id] ?? ['connect']
+      if (event === name) done(value)
+    },
+  }
+  t.after(() => delete globalThis.connect)
+  const people = (...ids) => ids.map(jwt => ({ jwt }))
+  await assert.rejects(connectedPlayers('', people('1', 'refused', '2'), 500), {
+    name: 'Breakdown', message: 'it had 502 live connections when one failed (Unexpected server response: 503)',
+  })
+  await assert.rejects(connectedPlayers('', people('1', 'closed')), {
+    name: 'Breakdown', message: 'it had 1 live connections when one failed (transport close)',
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const waiting = assert.rejects(connectedPlayers('', people('1', 'silent')), {
+    name: 'Breakdown', message: 'it had 1 live connections when one failed (timeout)',
+  })
+  t.mock.timers.tick(20000)
+  await waiting
+  t.mock.timers.reset()
+  const live = await connectedPlayers('', people('1', '2'))
+  sockets[2].connected = false
+  assert.throws(() => live.begin(), { name: 'Breakdown', message: 'it dropped 1 live connections before the measurement' })
+})
+
 test('reject other database names before opening a client', () => {
   const prefix = 'postgresql://user@db:5432/'
   checkDatabase(prefix + 'pocketrealm_parity')

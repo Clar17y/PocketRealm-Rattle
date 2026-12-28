@@ -1,0 +1,249 @@
+#![dialect(Rust)]
+
+//! Load the original drop pools without imposing an order on them. Only recipes have an explicit ordering.
+
+use crate::{Chest, Rewards, materials};
+use core::num::MaybeNan;
+use json::{Json, object};
+use onlinebag::{Granted, Pending};
+use onlineworks::{Draw, Fault, Tx, Work};
+use rowbase::{Row, flag, int, real, text};
+use rows::{Record, items::Item, player_recipes::PlayerRecipe};
+use std::collections::HashMap;
+
+struct DropRow {
+    id: String,
+    name: String,
+    kind: String,
+    stack: bool,
+    durability: Option<i32>,
+    weight: f64,
+    low: i32,
+    high: i32,
+    rarity: String,
+    family: String,
+    zone: String,
+}
+
+fn string(row: &Row, index: usize) -> Work<String> { text(row, index)?.ok_or(Fault::BadRow) }
+
+impl DropRow {
+    fn template(row: &Row) -> Work<Self> {
+        let kind = string(row, 2)?;
+        let durability = if matches!(kind.as_str(), "weapon" | "armor") { int(row, 4)? } else { None };
+        Ok(Self { id: string(row, 0)?, name: string(row, 1)?, kind, stack: flag(row, 3)?.ok_or(Fault::BadRow)?,
+            durability, weight: 1.0, low: 1, high: 1, rarity: String::new(), family: String::new(), zone: String::new() })
+    }
+
+    fn signature(&self) -> bool { self.kind == "resource" && !materials::ambient(&self.name) }
+    fn preferred(&self) -> bool { materials::preferred(&self.family, &self.zone, &self.name) }
+    fn allowed(&self) -> bool {
+        self.kind != "resource" || !materials::ambient(&self.name) || materials::thematic(&self.family, &self.name)
+    }
+
+    fn pending(&self, quantity: i32) -> Pending {
+        let wear = if self.stack { None } else { self.durability.map(f64::from) };
+        Pending { template_id: self.id.clone(), template_name: self.name.clone(), rarity: "common".into(),
+            quantity, bonus_stats: None, current_durability: wear, max_durability: wear }
+    }
+}
+
+const RARITIES: [&str; 5] = ["common", "uncommon", "rare", "epic", "legendary"];
+
+fn pool(tx: &mut Tx<'_>, chest: &Chest, rarities: &[&str]) -> Work<Vec<DropRow>> {
+    let labels: Vec<String> = rarities.iter().map(|s| s.to_string()).collect();
+    let zones = chest.zone_id.as_deref().filter(|id| !id.is_empty()).map(Some).into_iter().chain(std::iter::once(None));
+    for zone in zones {
+        let rows = tx.ask("SELECT t.id,t.name,t.item_type,t.stackable,t.max_durability,d.drop_chance::float8,
+                d.min_quantity,d.max_quantity,d.chest_rarity,f.name,z.name
+            FROM chest_drop_tables d JOIN item_templates t ON t.id=d.item_template_id
+            JOIN mob_families f ON f.id=d.mob_family_id LEFT JOIN zones z ON z.id=d.zone_id
+            WHERE d.mob_family_id=$1::text AND d.zone_id IS NOT DISTINCT FROM $2::text AND d.chest_rarity=ANY($3::text[])",
+            &[&chest.family_id, &zone, &labels])?;
+        let mut found = Vec::new();
+        for row in &rows {
+            let mut drop = DropRow::template(row)?;
+            drop.weight = real(row, 5)?.ok_or(Fault::BadRow)?.max(0.0);
+            drop.low = int(row, 6)?.ok_or(Fault::BadRow)?;
+            drop.high = int(row, 7)?.ok_or(Fault::BadRow)?;
+            drop.rarity = string(row, 8)?;
+            drop.family = string(row, 9)?;
+            drop.zone = text(row, 10)?.unwrap_or_default();
+            found.push(drop);
+        }
+        if !found.is_empty() { return Ok(found); }
+    }
+    Ok(Vec::new())
+}
+
+fn signatures<'a>(pool: &'a [DropRow], rarities: &[&str]) -> Vec<&'a DropRow> {
+    for &rarity in rarities {
+        let mut matches: Vec<_> = pool.iter().filter(|d| d.rarity == rarity && d.signature()).collect();
+        if matches.iter().any(|d| d.preferred()) { matches.retain(|d| d.preferred()); }
+        if !matches.is_empty() { return matches; }
+    }
+    Vec::new()
+}
+
+fn pick<'a>(rng: &mut Draw, pool: &[&'a DropRow]) -> Option<(&'a DropRow, i32)> {
+    let total: f64 = pool.iter().map(|d| d.weight).sum();
+    if total <= 0.0 { return None; }
+    let mut roll = rng.unit() * total;
+    let drop = pool.iter().copied().find(|d| { roll -= d.weight; roll <= 0.0 }).or_else(|| pool.last().copied())?;
+    let width = f64::from(drop.high) - f64::from(drop.low) + 1.0;
+    let quantity = ((rng.unit() * width).floor() + f64::from(drop.low)) as i32;
+    Some((drop, quantity.max(1)))
+}
+
+struct Grants<'a> {
+    player: &'a str,
+    slots: Option<u32>,
+    used: u32,
+    stacks: HashMap<String, String>,
+    overflow: Vec<Pending>,
+    loot: Vec<(String, i32)>,
+    ids: Granted,
+}
+
+fn add_id(ids: &mut Vec<String>, id: String) {
+    if !ids.contains(&id) { ids.push(id); }
+}
+
+impl Grants<'_> {
+    fn reserve(&mut self) -> bool {
+        if let Some(slots) = self.slots {
+            if self.used >= slots { return false; }
+            self.used = self.used.saturating_add(1);
+        }
+        true
+    }
+
+    // dropRollingService.ts groups stack overflow within a phase only. Gear appears in loot even when it overflows.
+    fn roll(&mut self, tx: &mut Tx<'_>, entries: &[&DropRow], rolls: u32) -> Work<()> {
+        let start = self.overflow.len();
+        for _ in 0..rolls {
+            let Some((d, quantity)) = pick(&mut tx.rng, entries) else { break };
+            if d.stack {
+                if let Some(id) = self.stacks.get(&d.id) {
+                    let updated = tx.ask("UPDATE items SET quantity=quantity+$2::integer WHERE id=$1::text", &[id, &quantity])?;
+                    if updated.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+                    add_id(&mut self.ids.updated_item_ids, id.clone());
+                } else if self.reserve() {
+                    let item = Item { owner_id: self.player.into(), template_id: d.id.clone(), quantity, ..Default::default() }
+                        .create(tx, &[rows::items::QUANTITY])?;
+                    self.stacks.insert(d.id.clone(), item.id.clone());
+                    self.ids.new_item_ids.push(item.id);
+                } else {
+                    match self.overflow.iter_mut().skip(start).find(|p| p.template_id == d.id) {
+                        Some(p) => p.quantity = p.quantity.checked_add(quantity).ok_or(Fault::BadRow)?,
+                        None => self.overflow.push(d.pending(quantity)),
+                    }
+                    continue;
+                }
+            } else {
+                for _ in 0..quantity {
+                    if !self.reserve() {
+                        self.overflow.push(d.pending(1));
+                        continue;
+                    }
+                    let item = Item { template_id: d.id.clone(), owner_id: self.player.to_string(), max_durability: d.durability,
+                        current_durability: d.durability.map(f64::from), ..Default::default() }.create(tx, &[])?;
+                    self.ids.new_item_ids.push(item.id);
+                }
+            }
+            match self.loot.iter_mut().find(|(id, _)| *id == d.id) {
+                Some((_, n)) => *n = n.checked_add(quantity).ok_or(Fault::BadRow)?,
+                None => self.loot.push((d.id.clone(), quantity)),
+            }
+        }
+        Ok(())
+    }
+
+    fn special(&mut self, tx: &mut Tx<'_>, family: &str, budget: &chests::Reward) -> Work<Option<Json>> {
+        let recipe = tx.rng.unit() < f64::from_bits(budget.recipe.to_bits());
+        let advanced = f64::from_bits(budget.advanced.to_bits());
+        if !recipe && tx.rng.unit() >= advanced { return Ok(None); }
+        let rows = tx.ask("SELECT t.id,t.name,t.item_type,t.stackable,t.max_durability,r.id,r.soulbound,k.recipe_id IS NULL
+            FROM crafting_recipes r JOIN item_templates t ON t.id=r.result_template_id
+            LEFT JOIN player_recipes k ON k.recipe_id=r.id AND k.player_id=$1::text
+            WHERE r.mob_family_id=$2::text AND r.is_advanced ORDER BY r.required_level,r.id", &[&self.player, &family])?;
+        let mut all = Vec::new();
+        let mut unknown = Vec::new();
+        for row in &rows {
+            all.push(row);
+            if flag(row, 7)? == Some(true) { unknown.push(row); }
+        }
+        if recipe {
+            if !unknown.is_empty() {
+                let index = (tx.rng.unit() * unknown.len() as f64) as usize;
+                let row = unknown.get(index).ok_or(Fault::BadRow)?;
+                let id = string(row, 5)?;
+                PlayerRecipe { player_id: self.player.to_string(), recipe_id: id.clone(), ..Default::default() }.create(tx, &[])?;
+                return Ok(Some(object! { "recipeId": id, "resultTemplateId": string(row, 0)?, "recipeName": string(row, 1)?,
+                    "soulbound": flag(row, 6)?.unwrap_or(false) }));
+            }
+            if tx.rng.unit() >= advanced { return Ok(None); }
+        }
+        if !all.is_empty() {
+            let index = (tx.rng.unit() * all.len() as f64) as usize;
+            let item = DropRow::template(all.get(index).ok_or(Fault::BadRow)?)?;
+            self.roll(tx, &[&item], 1)?;
+        }
+        Ok(None)
+    }
+}
+
+/// chestService.ts:387. The kernel supplies the budget. The actual pools determine which draws occur.
+pub fn chest(tx: &mut Tx<'_>, player: &str, chest: &Chest) -> Work<Rewards> {
+    let zero = MaybeNan::new(0.0);
+    let budget = chests::rewards(chest.total_rooms, chest.auto_resolved_bonus_rooms.min(chest.total_rooms),
+        chest.elites.min(1000), chest.mini_bosses.min(1000), 1, 1, 0, 0, MaybeNan::new(tx.rng.unit()), zero, zero, zero);
+    let tiers = RARITIES.get(budget.tier as usize..).ok_or(Fault::BadRow)?;
+    let (rarity, higher) = tiers.split_first().ok_or(Fault::BadRow)?;
+    let entries = pool(tx, chest, &[*rarity])?;
+    let mut signature = signatures(&entries, &[*rarity]);
+    let fallback;
+    if signature.is_empty() && !higher.is_empty() {
+        fallback = pool(tx, chest, higher)?;
+        signature = signatures(&fallback, higher);
+    }
+    let mut random: Vec<_> = entries.iter().filter(|d| d.allowed()).collect();
+    if random.iter().all(|d| d.kind == "consumable") { random.clear(); }
+    let bonus: Vec<_> = random.iter().copied().filter(|d| d.kind == "resource").collect();
+    let mut grants = Grants { player, slots: chest.available_slots, used: 0, stacks: HashMap::new(), overflow: Vec::new(),
+        loot: Vec::new(), ids: Granted::default() };
+    for row in &tx.ask("SELECT DISTINCT ON (i.template_id) i.template_id,i.id FROM items i
+        JOIN item_templates t ON t.id=i.template_id WHERE i.owner_id=$1::text AND NOT i.in_stash AND t.stackable
+        ORDER BY i.template_id,i.ctid", &[&player])? {
+        grants.stacks.insert(string(row, 0)?, string(row, 1)?);
+    }
+    grants.roll(tx, &signature, budget.signature)?;
+    grants.roll(tx, &random, budget.base)?;
+    grants.roll(tx, &bonus, budget.extra)?;
+    let recipe_unlocked = grants.special(tx, &chest.family_id, &budget)?;
+    let loot = grants.loot.into_iter().map(|(id, n)| {
+        object! { "itemTemplateId": id, "quantity": f64::from(n), "rarity": "common" }
+    }).collect();
+    Ok(Rewards { chest_rarity: rarity.to_string(), material_rolls: budget.reported, loot, recipe_unlocked,
+        overflow: grants.overflow, slots_consumed: grants.used, granted: grants.ids })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn singleton_still_draws_twice() {
+        let mut rng = Draw { x: 0, count: 0 };
+        let mut d = DropRow { id: "i".into(), kind: "resource".into(), stack: true, durability: None,
+            name: "Warg Hide".into(), weight: 0.0, low: 3, high: 3, rarity: "rare".into(), family: "Wolves".into(),
+            zone: "Whispering Plains".into() };
+        assert!(pick(&mut rng, &[&d]).is_none());
+        assert_eq!(rng.count, 0);
+        assert!(d.preferred());
+        d.weight = 1.0;
+        assert_eq!(pick(&mut rng, &[&d]).unwrap().1, 3);
+        assert_eq!(rng.count, 2);
+        assert_eq!(rng.x, 1196435762);
+    }
+}

@@ -1,0 +1,168 @@
+//! Which action is next, and what the replies of the database mean for it. The
+//! caller has the threads, the connections and the clock.
+
+#[cfg(test)]
+mod tests;
+
+ghost { from native.List use get_elem? as at, length };
+
+/// Maximum retries after the first attempt.
+const MOST: u32 = 2;
+
+/// Where an action is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Anywhere before the COMMIT.
+    Body,
+    Commit,
+    /// Somebody looks for its receipt, through the unique index.
+    Receipt,
+}
+
+/// What came back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reply {
+    /// It is done, or the receipt is there.
+    Done,
+    /// There is no receipt.
+    Missing,
+    /// Two transactions were in each other's way, and this one has been undone.
+    Clash,
+    /// It has taken too long and has been undone.
+    Slow,
+    /// The database has refused it for any other reason.
+    Refused,
+    /// There is no complete answer.
+    Lost,
+}
+
+/// What the worker does now.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    Commit,
+    /// It is saved. The player gets the answer.
+    Saved,
+    /// Nothing is saved. Once more from the start.
+    Again,
+    /// Nothing is saved. The player may try again later.
+    Busy,
+    /// Nothing is saved, and it would fail again.
+    Broken,
+    /// Nobody knows. Look for the receipt.
+    Ask,
+}
+
+#[total]
+fn again(tries: u32) -> Next
+    ensures ends { result ≡ types.Next.Again → tries < 2 }
+    ensures only { (result ≡ types.Next.Again) ⊎ (result ≡ types.Next.Busy) }
+{
+    if tries < MOST { Next::Again } else { Next::Busy }
+}
+
+/// What a reply means for the whole action.
+///
+/// The database keeps nothing before the COMMIT, and a complete answer to that is true. So is what
+/// the search for the receipt finds. Then the player hears that the action is saved only if it is,
+/// and it starts again only if the attempt before is not.
+#[total]
+pub fn after(step: Step, reply: Reply, tries: u32) -> Next
+    ensures onward { result ≡ types.Next.Commit → (step ≡ types.Step.Body) × (reply ≡ types.Reply.Done) }
+    ensures saved { result ≡ types.Next.Saved → (reply ≡ types.Reply.Done) × ¬ (step ≡ types.Step.Body) }
+    ensures undone {
+        (result ≡ types.Next.Again) ⊎ (result ≡ types.Next.Busy) ⊎ (result ≡ types.Next.Broken)
+            → (step ≡ types.Step.Body)
+                ⊎ (step ≡ types.Step.Commit) × ¬ (reply ≡ types.Reply.Done) × ¬ (reply ≡ types.Reply.Lost)
+                ⊎ (step ≡ types.Step.Receipt) × (reply ≡ types.Reply.Missing)
+    }
+    ensures unknown { result ≡ types.Next.Ask → ¬ (step ≡ types.Step.Body) }
+    ensures ends { result ≡ types.Next.Again → tries < 2 }
+{
+    match step {
+        Step::Body => match reply {
+            Reply::Done => Next::Commit,
+            Reply::Clash | Reply::Lost => again(tries),
+            Reply::Slow => Next::Busy,
+            Reply::Missing | Reply::Refused => Next::Broken,
+        },
+        Step::Commit => match reply {
+            Reply::Done => Next::Saved,
+            Reply::Clash => again(tries),
+            Reply::Slow => Next::Busy,
+            Reply::Missing | Reply::Refused => Next::Broken,
+            Reply::Lost => Next::Ask,
+        },
+        Step::Receipt => match reply {
+            Reply::Done => Next::Saved,
+            Reply::Missing => again(tries),
+            Reply::Clash | Reply::Slow | Reply::Refused | Reply::Lost => Next::Ask,
+        },
+    }
+}
+
+#[total]
+fn has(keys: &[u64], key: u64) -> bool
+    ensures exact { result ≡ specs.has keys.now key }
+{
+    match keys {
+        [] => false,
+        [first, rest @ ..] => *first == key || has(rest, key),
+    }
+}
+
+/// Whether nobody of these is busy.
+#[total]
+fn free(keys: &[u64], busy: &[u64]) -> bool
+    ensures exact { result ≡ specs.free keys.now busy.now }
+{
+    match keys {
+        [] => true,
+        [first, rest @ ..] => !has(busy, *first) && free(rest, busy),
+    }
+}
+
+/// Adds those who aren't there yet, so that the list never gets longer than there are players.
+#[total]
+fn join(mut taken: Vec<u64>, keys: &[u64]) -> Vec<u64>
+    ensures exact { result ≡ specs.join taken keys.now }
+{
+    let mut rest = keys;
+    while let [key, later @ ..] = rest {
+        if !has(&taken, *key) { taken.push(*key); }
+        rest = later;
+    }
+    taken
+}
+
+/// The place of the first action that nobody is in the way of, or the number of all actions. Those
+/// in the way are the busy players and also the players of every older action, so nobody is overtaken
+/// by his own later action, and an action of two players isn't overtaken for ever.
+#[total]
+pub fn pick(waiting: &[Vec<u64>], busy: &[u64]) -> usize
+    ensures exact { result ≡ specs.pick waiting.now busy.now }
+    ensures bound { result ≤ length waiting.now }
+    ensures chosen {
+        (keys : List ℕ) → at waiting.now result ≡ Some keys
+            → specs.free keys (specs.before waiting.now result busy.now) ≡ true
+    }
+    ensures first {
+        (i : ℕ) (keys : List ℕ) → i < result → at waiting.now i ≡ Some keys
+            → specs.free keys (specs.before waiting.now i busy.now) ≡ false
+    }
+    ensures idle { (keys : List ℕ) → at waiting.now result ≡ Some keys → specs.free keys busy.now ≡ true }
+    ensures order {
+        (i : ℕ) (older keys : List ℕ) → i < result → at waiting.now i ≡ Some older
+            → at waiting.now result ≡ Some keys → specs.free keys older ≡ true
+    }
+{
+    let mut taken = busy.to_vec();
+    let mut rest = waiting;
+    let mut i = 0;
+    while let [first, later @ ..] = rest {
+        if free(first, &taken) { return i; }
+        taken = join(taken, first);
+        rest = later;
+        i += 1;
+    }
+    i
+}

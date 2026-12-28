@@ -1,0 +1,345 @@
+#![dialect(Rust)]
+
+//! The server: one thread for all clients, several workers for the database.
+
+mod entry;
+mod log;
+mod link;
+mod messages;
+mod chat;
+mod passwords;
+mod schedule;
+mod settings;
+mod check;
+#[cfg(test)]
+mod tests;
+
+use entry::{Admission, Dispatch, Game};
+pub use log::say;
+use log::Trace;
+use onlinebase::{Base, Limits, Source};
+use onlinedoor::{Answer, Bell, Door, Ticket};
+use onlineworks::{Clock, Done, Failure, Settings, Why, start};
+use std::collections::VecDeque;
+use std::env;
+use std::net::TcpListener;
+use std::process::ExitCode;
+use std::signal::{Signal, Signals};
+use std::sync::{Arc, mpsc};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+use storageclient::Address;
+
+/// Seconds that everybody gets to finish after the signal to stop.
+const FAREWELL: u64 = 20;
+
+// Only the fixed, embedded schema script goes into the installation block.
+const PRIVATE: &str = include_str!("sql/receipts.sql");
+
+// Indexes that are missing on tables of the game, if this role cannot act for their owner.
+const UNBUILT: &str = "SELECT i.name FROM (VALUES
+    ('rattle_encounter_sites_source_log_id', 'encounter_sites'),
+    ('rattle_player_equipment_item_id', 'player_equipment')) AS i(name, place)
+    JOIN pg_catalog.pg_class t ON t.oid = to_regclass(i.place)
+    WHERE to_regclass(i.name) IS NULL AND NOT pg_has_role(t.relowner, 'USAGE')";
+
+/// The refusal of the database has only a code. Say which index it was about.
+fn unbuilt(base: &mut Base) -> Option<&'static str> {
+    let missing = base.ask(UNBUILT, &[]).ok()?;
+    for row in &missing { say(&format!("Missing index {}.", row.get_text(0).ok().flatten()?)); }
+    (!missing.is_empty()).then_some("Only the owner of a table can build its index. \
+        Have the owner of the game tables run the two CREATE INDEX statements of HOSTING.md.")
+}
+
+fn schema(source: &Source) -> Result<(), String> {
+    let mut base = source.first().map_err(|why| format!("Cannot connect to DATABASE_URL for the schema check. {why}"))?;
+    let receipts = "Check rattle.receipts, its action UUID primary key and made column. Apply trial/receipts.sql.";
+    // One round trip and one implicit transaction, including the lock, even on a remote database.
+    let ddl = format!("DO $install$ BEGIN PERFORM pg_advisory_xact_lock(73829104::bigint);\n{PRIVATE}\nEND; $install$");
+    if base.ask(&ddl, &[]).is_err() {
+        return Err(unbuilt(&mut base).unwrap_or("Cannot install missing private tables. Apply trial/receipts.sql.").into());
+    }
+    base.ask("EXPLAIN INSERT INTO rattle.week_jobs (monday, realm, category, earned) \
+        VALUES (0, '', '', NULL) ON CONFLICT (monday, realm, category) DO NOTHING RETURNING job", &[])
+        .map_err(|_| "Check rattle.week_jobs. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.week_scores (monday, realm, category, id, points, bot) \
+        VALUES (0, '', '', '', 0, false) ON CONFLICT (monday, realm, category, id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.week_scores. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.pending_loot (player_id, session_id, items, expires_at) \
+        VALUES ('', '', '[]'::jsonb, 0) ON CONFLICT (player_id, session_id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.pending_loot. Apply trial/receipts.sql.")?;
+    base.ask("SELECT subject, until_ms, tries FROM rattle.attempts LIMIT 0", &[])
+        .map_err(|_| "Check rattle.attempts. Apply trial/receipts.sql.")?;
+    base.ask("SELECT subject, until_ms FROM rattle.cooldowns LIMIT 0", &[])
+        .map_err(|_| "Check rattle.cooldowns. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.room_fights (player_id, site_id, expires_ms, state) \
+        VALUES ('', '', 0, '{}'::jsonb) ON CONFLICT (player_id, site_id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.room_fights. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.expedition_fights (expedition_id, player_id, room, expires_ms, state) \
+        VALUES ('', '', 0, 0, '{}'::jsonb) ON CONFLICT (expedition_id, player_id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.expedition_fights. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.roulette_phase (round_id, phase) VALUES ('', '') ON CONFLICT (singleton) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.roulette_phase. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.season_board (season_id, category, place, player_id, account_id, username, score) \
+        VALUES ('', '', 1, '', '', '', 0) ON CONFLICT (season_id, player_id, category) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.season_board. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.merge_failures (season_id, player_id, failed_at) \
+        VALUES ('', '', now()) ON CONFLICT (season_id, player_id) DO NOTHING", &[])
+        .map_err(|_| "Check rattle.merge_failures. Apply trial/receipts.sql.")?;
+    base.ask("EXPLAIN INSERT INTO rattle.receipts(action) VALUES (gen_random_uuid()) \
+        ON CONFLICT(action) DO NOTHING RETURNING action, made", &[]).map_err(|_| receipts)?;
+    let differences = rows::check(&mut base).map_err(|_| "Cannot check the game tables.")?;
+    if let Some(problem) = differences.first() {
+        say(problem);
+        return Err("Game tables differ. Apply the original migrations.".into());
+    }
+    Ok(())
+}
+
+fn complain(what: &str) -> ExitCode { say(what); ExitCode::from(2) }
+
+/// Runs until somebody asks it to stop. With `only` it refuses every database of another name.
+pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>) -> ExitCode {
+    // This has to come before the first thread.
+    let Ok(signals) = Signals::new(&[Signal::Interrupt, Signal::Terminate]) else { return complain("The signals to stop can't be caught.") };
+    let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial } =
+        match settings::load(only) {
+            Ok(config) => config,
+            Err(message) => return complain(&message),
+        };
+    onlineawards::keep(rankings as u64);
+    // At its limit of open files the server could not reach the database again. So the door takes fewer connections.
+    let own = workers.saturating_add(hashes).saturating_add(32);
+    let clients = connections.min(onlinedoor::files().unwrap_or(usize::MAX).saturating_sub(own));
+    if clients < settings::FEWEST_CONNECTIONS {
+        let needed = own.saturating_add(settings::FEWEST_CONNECTIONS);
+        return complain(&format!("The system allows too few open files. The server needs {needed}."));
+    }
+    if clients < connections {
+        say(&format!("The system allows too few open files. {clients} CONNECTIONS at a time instead of {connections}."));
+    }
+    let limits = onlinedoor::Limits { clients, address: each, ..onlinedoor::Limits::default() };
+    let options = Limits { kept, ..Limits::default() };
+    let Some(source) = Source::new(&address, options) else { return complain("Cannot read trusted authorities for DATABASE_URL.") };
+    if let Err(message) = schema(&source) { return complain(&message); }
+    // After checking the disposable database, give every worker an unreachable address.
+    // Standstill exercises the same health checks as an outage during play.
+    let source = if only.is_some() && env::var("REFERENCE_DEGRADED").as_deref() == Ok("1") {
+        let offline = Address::read("postgresql://trial@127.0.0.1:1/pocketrealm_parity");
+        let Some(source) = offline.and_then(|a| Source::new(&a, options)) else { return complain("Invalid outage fixture.") };
+        source
+    } else { source };
+    let mail = match onlinemail::Sender::start(only.is_some()) {
+        Ok(mail) => mail,
+        Err(message) => return complain(message),
+    };
+    let Ok(listener) = TcpListener::bind((host, port)) else { return complain("Cannot listen on HOST and PORT.") };
+    let Ok(mut door) = Door::open(listener, limits) else { return complain("The door doesn't open.") };
+    if only.is_some() { door.set_clock(clock.clone()); }
+    let mut live = livebridge::Bridge::new(limits.streams(), secret.as_bytes().to_vec());
+    let (publish, events) = mpsc::channel::<Vec<onlineworks::Live>>();
+    let mut messages = messages::Messages::new(events);
+    if let Some(address) = door.address() { println!("Listening on {address}."); }
+
+    let (board, workers) = start(&source, Settings { workers, places, ..Settings::default() }, clock.clone());
+    let bell = door.bell();
+    let (stop, waker) = (Arc::new(AtomicBool::new(false)), door.bell());
+    let told = stop.clone();
+    thread::spawn(move || if signals.wait().is_ok() { told.store(true, Ordering::SeqCst); waker.ring(); });
+
+    let mut game = Game {
+        mail: mail.as_ref().map(onlinemail::Sender::mailbox),
+        board: board.clone(), secret: secret.into_bytes(), seed, trial,
+        ttl,
+        stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
+        visits: Default::default(), visitor: None,
+    };
+    let production = only.is_none() && !trial;
+    let _timer = if only.is_none() {
+        let mut slots = schedule::Schedule::default();
+        let (publish, bell, jobs) = (publish.clone(), bell.clone(), board.clone());
+        Some(board.periodic(clock.clone(), move |board, now| {
+            slots.tick(board, now, production, |slot| schedule::periodic(&jobs, &publish, &bell, slot, now, seed));
+        }))
+    } else { None };
+    let (resume, ready) = mpsc::channel::<(Ticket, Admission, Result<u16, Failure>)>();
+    let mut passwords = passwords::Pool::new(&source, &bell, hashes);
+    let mut swept = Instant::now();
+    let mut end: Option<Instant> = None;
+    loop {
+        let mut requests = VecDeque::from(door.look(200));
+        for (id, why) in door.faults() { log::refused(&id, why); }
+        if end.is_none() && stop.load(Ordering::SeqCst) {
+            say("Stopping.");
+            game.stopping = true;
+            if let Some(mail) = &mail { mail.stop(); }
+            door.shut();
+            // Whoever only listens goes first. Everybody else still gets an answer.
+            live.stop(&mut door, &mut requests, clock());
+            end = Some(Instant::now());
+        }
+        live.pump(&mut door, &mut requests, clock());
+        loop {
+            game.visit(clock());
+            messages.drain(&mut live, &mut door, &mut requests, &board, &publish, &clock);
+            // A database guard resumes at the next guard on this thread. Workers never wait for workers.
+            let (ticket, since, trace, route) = if let Some(item) = passwords.next() {
+                item
+            } else if let Ok((ticket, admission, result)) = ready.try_recv() {
+                (ticket, admission.since, admission.trace.clone(), game.resume(admission, result, clock(), &mut door, ticket))
+            } else if let Some((ticket, request)) = requests.pop_front() {
+                if request.path == "/socket.io/" {
+                    live.request(&mut door, &mut requests, clock(), ticket, request);
+                    continue;
+                }
+                let since = Instant::now();
+                let id = request.id.clone().or_else(|| crypto::random::array::<16>().ok().map(jwt::uuid));
+                let Some(id) = id else {
+                    requests.extend(door.reply(ticket, busy(String::new())));
+                    continue;
+                };
+                let matched = game.find(&request);
+                let trace = Trace::new(id, request.method, matched.as_ref().map(|(route, _)| *route), since);
+                let route = game.route(&request, matched, &trace, clock(), &mut door, ticket, since);
+                (ticket, since, trace, route)
+            } else { break };
+            let (route, mut failure) = match route {
+                Ok(route) => (route, None),
+                Err(stop) => (Dispatch::Say(onlineparts::refused(&stop.error, &trace.id)), stop.failure),
+            };
+            let (bell, own, id) = (bell.clone(), trace.clone(), trace.id.clone());
+            let answer = match route {
+                Dispatch::Reply(answer) => answer,
+                Dispatch::Say(done) => answer(done, id, None),
+                Dispatch::Busy(why) => {
+                    failure = Some(why);
+                    busy(id)
+                }
+                Dispatch::Password(request) => {
+                    if passwords.submit(ticket, since, own, request) { continue; }
+                    failure = Some(full());
+                    busy(id)
+                }
+                Dispatch::Later(act, done) => {
+                    let trace = Trace::background(&id, "reset");
+                    let own = trace.clone();
+                    if board.put_since(since, act, move |result| match result {
+                        Ok(done) => own.answered(done.status, &done.body, None),
+                        Err(failure) => own.failed(&failure),
+                    }).is_err() { trace.crowded(); }
+                    answer(done, id, None)
+                }
+                Dispatch::Do(act, catch_up) => {
+                    let (publish, jobs) = (publish.clone(), board.clone());
+                    let season = act.shared_keys().iter().any(|key| key == onlineparts::RANKING_WORK);
+                    if board.put_since(since, act, move |result| {
+                        // Also after a failure, because a merge commits in portions.
+                        if season { onlineawards::forget(); }
+                        let seed = catch_up.filter(|_| result.as_ref().is_ok_and(|d| d.status == 200));
+                        let trace = Trace::background(&own.id, "events");
+                        tell(&bell, ticket, result, own, &publish);
+                        if let Some(seed) = seed {
+                            schedule::submit(&jobs, &publish, &bell, trace, onlinerounds::spawn_job(seed));
+                        }
+                    }).is_ok() { continue; }
+                    failure = Some(full());
+                    busy(id)
+                }
+                Dispatch::Lookup(lookup, admission) => {
+                    let resume = resume.clone();
+                    if board.put_since(since, Box::new(lookup), move |result| {
+                        let _ = resume.send((ticket, admission, result.map(|done| done.status)));
+                        bell.ring();
+                    }).is_ok() { continue; }
+                    failure = Some(full());
+                    busy(id)
+                }
+            };
+            trace.answered(answer.status, &answer.body, failure.as_ref());
+            requests.extend(door.reply(ticket, answer));
+        }
+        if swept.elapsed() >= Duration::from_millis(250) { swept = Instant::now(); board.sweep(); }
+        if let Some(since) = end {
+            // No request can come to the board any more, from its first byte to its last check.
+            if !door.under_way() { board.close(); }
+            // The workers are done, and everybody has the answer.
+            let sent = mail.as_ref().map_or(true, onlinemail::Sender::finished);
+            if (sent && workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
+        }
+    }
+    if let Some(mail) = &mail { mail.report(); }
+    if workers.finished() { ExitCode::SUCCESS } else { ExitCode::from(1) }
+}
+
+fn full() -> Failure { Failure::new(Why::Busy, "full", "") }
+
+fn late() -> Failure { Failure::new(Why::Busy, "late", "") }
+
+fn tell(bell: &Bell, ticket: Ticket, result: Result<Done, Failure>, trace: Trace, publish: &mpsc::Sender<Vec<onlineworks::Live>>) {
+    let id = trace.id.clone();
+    match result {
+        Ok(done) => {
+            trace.answered(done.status, &done.body, None);
+            let mut batch = Vec::new();
+            done.deliver(|response| bell.answer(ticket, answer(response, id, None)), |event| batch.push(event));
+            messages::send(publish, bell, batch);
+        }
+        Err(failure) => {
+            let response = match failure.why {
+                Why::Busy => busy(id),
+                Why::Unknown => {
+                    let why = api::refusal(500, "RESULT_UNKNOWN", "The result is unknown");
+                    answer(onlineparts::refused(&why, &id), id, None)
+                }
+                Why::Broken => answer(onlineparts::refused(&entry::internal(), &id), id, None),
+            };
+            trace.answered(response.status, &response.body, Some(&failure));
+            bell.answer(ticket, response);
+        }
+    }
+}
+
+fn answer(done: Done, id: String, later: Option<u32>) -> Answer {
+    Answer { status: done.status, id, later, headers: done.headers, body: done.body }
+}
+
+fn busy(id: String) -> Answer {
+    let error = api::refusal(503, "BUSY", "The server is busy");
+    answer(onlineparts::refused(&error, &id), id, Some(1))
+}
+
+// A scratch image has no shell or HTTP utilities.
+fn health() -> std::io::Result<bool> {
+    use std::io::{Read, Write};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
+    let host = match env::var("HOST").ok().and_then(|s| s.parse::<IpAddr>().ok()) {
+        Some(ip) if !ip.is_unspecified() => ip,
+        Some(IpAddr::V6(_)) => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        _ => IpAddr::V4(Ipv4Addr::LOCALHOST),
+    };
+    let Ok(port) = settings::number("PORT", "4000", 1, 65535) else { return Ok(false) };
+    let wait = Duration::from_secs(2);
+    let mut stream = TcpStream::connect_timeout(&(host, port as u16).into(), wait)?;
+    stream.set_read_timeout(Some(wait))?;
+    stream.set_write_timeout(Some(wait))?;
+    stream.write_all(b"GET /health/live HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+    let mut status = [0; 13];
+    stream.read_exact(&mut status)?;
+    Ok(&status == b"HTTP/1.1 200 ")
+}
+
+pub fn command() -> Option<ExitCode> {
+    let mut args = env::args().skip(1);
+    let mode = args.next()?;
+    Some(match (mode.as_str(), args.next()) {
+        ("link", Some(kind)) => match (args.next(), args.next()) {
+            (Some(name), None) => link::run(&kind, name),
+            _ => complain("Use online link verify NAME or online link reset NAME."),
+        },
+        ("check", None) => check::run(),
+        ("health", None) if health().unwrap_or(false) => ExitCode::SUCCESS,
+        ("health", None) => ExitCode::from(1),
+        _ => complain("Usage: online [check|health|link verify NAME|link reset NAME]"),
+    })
+}

@@ -1,0 +1,440 @@
+//! Admission follows the guard list before asking the route about its fields.
+
+use crate::log::{Trace, verb};
+use api::{Call, Input, Refusal, Sender, refusal};
+use api::routes::{self, Guard, Route};
+use json::{Json, object};
+use jwt::Claims;
+use onlinedoor::{Answer, Door, Method, Request, Ticket};
+use onlineentry::Stop;
+use onlineworks::{Act, Board, Done, Failure, Mode, Tx, Work};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+type Visits = Arc<Mutex<BTreeMap<String, u64>>>;
+
+pub struct Game {
+    pub mail: Option<onlinemail::Mailbox>,
+    pub board: Arc<Board>,
+    pub secret: Vec<u8>,
+    pub ttl: onlineentry::Lifetimes,
+    pub stopping: bool,
+    pub seed: fn(&str) -> Option<u32>,
+    pub trial: bool,
+    pub visits: Visits,
+    /// The player and the number of the last request.
+    pub visitor: Option<(String, String)>,
+}
+
+pub enum Dispatch {
+    Say(Done),
+    Reply(Answer),
+    Busy(Failure),
+    Password(onlineentry::Request),
+    Do(Box<dyn Act + Send>, Option<u32>),
+    /// The answer comes before the work, so that not even its time tells what the work has found.
+    Later(Box<dyn Act + Send>, Done),
+    Lookup(Lookup, Admission),
+}
+
+impl Dispatch {
+    pub fn prepared(request: onlineentry::Request) -> Self {
+        if let Some(done) = request.known() { return Self::Later(Box::new(request), done); }
+        let catch_up = request.catch_up();
+        Self::Do(Box::new(request), catch_up)
+    }
+}
+
+struct Visit { player: String, now: u64 }
+
+impl Act for Visit {
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
+    // It can happen twice without harm, so it needs no receipt.
+    fn mode(&self) -> Mode { Mode::One }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let rows = tx.ask("UPDATE players SET last_active_at = TIMESTAMP 'epoch' + $2::bigint * INTERVAL '1 ms' \
+            WHERE id = $1::text", &[&self.player, &self.now])?;
+        Ok(Done { status: if rows.rows_affected() == Some(1) { 204 } else { 404 }, ..Done::default() })
+    }
+}
+
+fn forget(visits: &Visits, player: &str, now: u64) {
+    let mut map = visits.lock().unwrap();
+    if map.get(player) == Some(&now) { map.remove(player); }
+}
+
+pub enum Lookup { Season(String), Admin(String) }
+
+impl Act for Lookup {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { Mode::One }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let status = match self {
+            Self::Admin(account) => {
+                let rows = tx.ask("SELECT role FROM accounts WHERE id = $1::text", &[account])?;
+                if rows.get(0).and_then(|row| row.get_text(0).ok().flatten()) == Some("admin") { 200 } else { 403 }
+            }
+            Self::Season(id) => {
+                let rows = tx.ask("SELECT status FROM seasons WHERE id = $1::text", &[id])?;
+                match rows.get(0).and_then(|row| row.get_text(0).ok().flatten()) {
+                    Some("active") => 200,
+                    Some("ended" | "ending") => 403,
+                    _ => 503,
+                }
+            }
+        };
+        Ok(Done { status, ..Done::default() })
+    }
+}
+
+pub struct Admission {
+    pub since: Instant,
+    pub trace: Trace,
+    route: &'static Route,
+    call: Call,
+    claims: Option<Claims>,
+    next: usize,
+    seed: u32,
+}
+
+fn decode(raw: &str, form: bool) -> Option<String> {
+    let mut out = Vec::new();
+    let mut bytes = raw.bytes();
+    while let Some(b) = bytes.next() {
+        out.push(match b {
+            b'+' if form => b' ',
+            b'%' => {
+                let a = (bytes.next()? as char).to_digit(16)?;
+                let b = (bytes.next()? as char).to_digit(16)?;
+                ((a << 4) | b) as u8
+            }
+            _ => b,
+        });
+    }
+    String::from_utf8(out).ok()
+}
+
+// The original keeps the raw text of a name or a value that it can't decode, except for the pluses.
+fn field(raw: &str) -> String { decode(raw, true).unwrap_or_else(|| raw.replace('+', " ")) }
+
+fn query(raw: &str) -> Json {
+    let mut pairs: Vec<(String, Json)> = Vec::new();
+    let mut positions: BTreeMap<String, usize> = BTreeMap::new();
+    for pair in raw.split('&').take(1000).filter(|pair| !pair.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let (name, value) = (field(name), Json::Text(field(value)));
+        // The original's reader drops both names.
+        if name.is_empty() || name == "__proto__" { continue; }
+        let place = positions.get(&name).copied();
+        if let Some((_, first)) = place.and_then(|place| pairs.get_mut(place)) {
+            if let Json::List(items) = first { items.push(value); }
+            else { *first = Json::List(vec![std::mem::replace(first, Json::Null), value]); }
+        } else {
+            positions.insert(name.clone(), pairs.len());
+            pairs.push((name, value));
+        }
+    }
+    Json::Object(pairs)
+}
+
+// Decode only captured segments, after matching. An escaped slash belongs to the parameter.
+fn address(mut params: Json) -> Option<Json> {
+    if let Json::Object(fields) = &mut params {
+        for (_, value) in fields {
+            if let Json::Text(raw) = value { *raw = decode(raw, false)?; }
+        }
+    }
+    Some(params)
+}
+
+fn method(method: Method) -> Option<routes::Method> {
+    match method {
+        Method::Get | Method::Head => Some(routes::Method::Get),
+        Method::Post => Some(routes::Method::Post),
+        Method::Patch => Some(routes::Method::Patch),
+        Method::Put => Some(routes::Method::Put),
+        Method::Delete => Some(routes::Method::Delete),
+        Method::Options => None,
+    }
+}
+
+// Express answers this one itself, with a policy of its own and no entity tag.
+fn missing(method: Method, path: &str) -> Dispatch {
+    let method = verb(method);
+    let path = path.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        .replace('"', "&quot;").replace('\'', "&#39;");
+    let body = format!("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n\
+        </head>\n<body>\n<pre>Cannot {method} {path}</pre>\n</body>\n</html>\n");
+    let headers = [("content-security-policy", "default-src 'none'"), ("content-type", "text/html; charset=utf-8")];
+    Dispatch::Say(Done { status: 404, body, headers: headers.map(|(name, value)| (name.to_string(), value.to_string())).to_vec(),
+        ..Done::default() })
+}
+
+pub fn internal() -> Refusal { refusal(500, "INTERNAL_ERROR", "Internal server error") }
+
+fn unavailable() -> Refusal {
+    refusal(503, "SEASON_STATE_UNAVAILABLE", "Season state is temporarily unavailable. Please retry in a moment.")
+}
+
+fn signed_in(sender: Sender) -> Result<(), Refusal> {
+    match sender {
+        Sender::Nobody => Err(refusal(401, "UNAUTHORIZED", "Missing or invalid authorization header")),
+        Sender::Unknown => Err(refusal(401, "INVALID_TOKEN", "Invalid or expired token")),
+        _ => Ok(()),
+    }
+}
+
+pub fn health(path: &str, stopping: bool, well: bool) -> Option<Dispatch> {
+    let (code, status) = match path {
+        "/health/live" => (200, "ok"),
+        "/health/ready" if stopping => (503, "shutting_down"),
+        "/health/ready" if !well => (503, "error"),
+        "/health" if !well => (200, "degraded"),
+        "/health" | "/health/ready" => (200, "ok"),
+        _ => return None,
+    };
+    Some(Dispatch::Say(onlineparts::json(code, &object! { "status": status })))
+}
+
+/// How a part of the game takes its requests.
+struct Part {
+    handles: fn(&Route) -> bool,
+    route: fn(&Route, &Input, Option<&Claims>, &str, u32) -> Result<Option<Box<dyn Act + Send>>, Refusal>,
+}
+
+const PARTS: &[Part] = &[
+    Part { route: onlineawards::route, handles: onlineawards::handles },
+    Part { route: onlinebattle::route, handles: onlinebattle::handles },
+    Part { route: onlinegoods::route, handles: onlinegoods::handles },
+    Part { route: onlinehall::route, handles: onlinehall::handles },
+    Part { route: onlinehero::route, handles: onlinehero::handles },
+    Part { route: onlinepeople::route, handles: onlinepeople::handles },
+    Part { route: onlinerounds::route, handles: onlinerounds::handles },
+    Part { route: onlineworld::route, handles: onlineworld::handles },
+];
+
+/// Only the owner sees the checked input.
+fn action(parts: &[Part], route: &Route, input: Input, claims: Option<&Claims>, id: &str, seed: u32)
+    -> Result<Box<dyn Act + Send>, Refusal>
+{
+    if let Some(part) = parts.iter().find(|part| (part.handles)(route)) {
+        if let Some(action) = (part.route)(route, &input, claims, id, seed)? { return Ok(action); }
+    }
+    // A part that never looks at the state of a marked route leaves the wrong fields to us.
+    Err(if let Input::Refused(error) = input { error } else { refusal(404, "NOT_FOUND", "Not found") })
+}
+
+// The player whose visit this is, and the number of the request. The rankings also take requests without a sign-in.
+fn visitor(a: &Admission) -> Option<(String, String)> {
+    let counts = a.route.guards.iter().any(|guard| matches!(guard, Guard::SignedIn))
+        || a.route.path.starts_with("/api/v1/leaderboard/");
+    a.claims.as_ref().filter(|_| counts).map(|c| (c.player.clone(), a.trace.id.clone()))
+}
+
+impl Game {
+    /// Call it after the last request has its place on the board. It would wait for its own visit otherwise.
+    pub fn visit(&mut self, now: u64) {
+        if let Some((player, id)) = self.visitor.take() { self.touch(&player, &id, now); }
+    }
+
+    fn touch(&self, player: &str, id: &str, now: u64) {
+        let mut visits = self.visits.lock().unwrap();
+        if visits.get(player).is_some_and(|last| now.saturating_sub(*last) < 60_000) { return; }
+        if visits.len() >= 65_536 {
+            visits.retain(|_, last| now.saturating_sub(*last) < 60_000);
+            if visits.len() >= 65_536 { return; }
+        }
+        visits.insert(player.to_string(), now);
+        drop(visits);
+        let visit = Visit { player: player.to_string(), now };
+        let (map, key) = (self.visits.clone(), player.to_string());
+        let trace = Trace::background(id, "visit");
+        let own = trace.clone();
+        if self.board.put(Box::new(visit), move |result| {
+            if let Err(failure) = &result { own.failed(failure); }
+            if !result.is_ok_and(|done| done.status == 204) { forget(&map, &key, now); }
+        }).is_err() {
+            trace.crowded();
+            forget(&self.visits, player, now);
+        }
+    }
+
+    fn spends(&self, request: &Request) -> bool {
+        self.trial && request.method == Method::Post && request.path == "/api/v1/turns/spend"
+    }
+
+    /// The line of the table. The extra action of the trials borrows one.
+    pub fn find(&self, request: &Request) -> Option<(&'static Route, Json)> {
+        if self.spends(request) { return routes::find(routes::Method::Get, "/api/v1/turns"); }
+        let path = request.path.strip_suffix('/').unwrap_or(&request.path);
+        method(request.method).and_then(|m| routes::find(m, path))
+    }
+
+    pub fn route(&mut self, request: &Request, matched: Option<(&'static Route, Json)>, trace: &Trace, now: u64, door: &mut Door,
+                 ticket: Ticket, since: Instant) -> Result<Dispatch, Stop> {
+        if let Some((route, _)) = &matched {
+            if route.path.starts_with("/health") {
+                let well = self.board.connected() > 0 && self.board.beat().is_some_and(|beat| beat < Duration::from_secs(3));
+                if let Some(answer) = health(route.path, self.stopping, well) { return Ok(answer); }
+            }
+        }
+        let body = if !request.json || request.body.is_empty() { object! {} } else {
+            match json::read(&request.body) {
+                Some(value @ (Json::Object(_) | Json::List(_))) => value,
+                _ => return Err(internal().into()),
+            }
+        };
+        let Some((route, params)) = matched else { return Ok(missing(request.method, &request.path)) };
+        // An address that nobody can decode stays empty until `walk` refuses it.
+        let address = address(params).unwrap_or(Json::Null);
+        let seed = (self.seed)(&trace.id).ok_or_else(internal)?;
+        let claims = request.token.as_ref().and_then(|raw| jwt::check(raw.as_bytes(), now / 1000, &self.secret));
+        let sender = match &claims {
+            Some(_) => Sender::Player,
+            None if request.token.is_some() => Sender::Unknown,
+            None => Sender::Nobody,
+        };
+        let query = query(&request.query);
+        let call = Call { sender, address, query, body };
+        if self.spends(request) {
+            signed_in(sender)?;
+            return Ok(Dispatch::Do(onlinehero::spend(&call, claims.as_ref().ok_or_else(internal)?, &trace.id, seed)?, None));
+        }
+        self.advance(Admission { since, trace: trace.clone(), route, call, claims, next: 0, seed }, now, door, ticket)
+    }
+
+    pub fn resume(&mut self, mut admission: Admission, result: Result<u16, Failure>, now: u64, door: &mut Door, ticket: Ticket)
+        -> Result<Dispatch, Stop>
+    {
+        // Also for somebody whom this check refuses.
+        self.visitor = visitor(&admission);
+        let admin = matches!(admission.route.guards.get(admission.next.saturating_sub(1)), Some(Guard::Admin));
+        let status = result.map_err(|failure| Stop {
+            error: if admin { internal() } else { unavailable() }, failure: Some(failure),
+        })?;
+        match (admin, status) {
+            // Only a current database grant may satisfy the second guard pass in routes::check.
+            (true, 200) => admission.call.sender = Sender::Admin,
+            (true, _) => return Err(refusal(403, "FORBIDDEN", "Admin access required").into()),
+            (false, 200) => {}
+            (false, 403) => {
+                return Err(refusal(403, "SEASON_ENDED", "This season has ended. Your character is frozen pending merge.").into());
+            }
+            (false, _) => return Err(unavailable().into()),
+        }
+        self.advance(admission, now, door, ticket)
+    }
+
+    fn advance(&mut self, a: Admission, now: u64, door: &mut Door, ticket: Ticket) -> Result<Dispatch, Stop> {
+        let disabled = self.mail.is_none() && onlineentry::needs_mail(a.route.path);
+        let visitor = visitor(&a).filter(|_| !disabled);
+        let result = self.walk(a, now, door, ticket);
+        self.visitor = visitor.filter(|_| !matches!(&result, Ok(Dispatch::Lookup(..))));
+        result
+    }
+
+    fn walk(&self, mut a: Admission, now: u64, door: &mut Door, ticket: Ticket) -> Result<Dispatch, Stop> {
+        // The original decodes an address behind the guards of the whole router and before those of the single route.
+        // Only these routers have another one than the sign-in.
+        let broken = a.call.address == Json::Null;
+        let shared = ["/api/v1/admin/", "/api/v1/combat/", "/api/v1/pvp/", "/api/v1/quests/"].iter()
+            .any(|router| a.route.path.starts_with(router));
+        while let Some(guard) = a.route.guards.get(a.next) {
+            if broken && !shared && !matches!(guard, Guard::SignedIn) { break; }
+            a.next = a.next.saturating_add(1);
+            match guard {
+                Guard::SignedIn => signed_in(a.call.sender)?,
+                Guard::Admin => {
+                    let account = a.claims.as_ref().ok_or_else(internal)?.account.clone();
+                    return Ok(Dispatch::Lookup(Lookup::Admin(account), a));
+                }
+                Guard::Season => {
+                    if let Some(id) = a.claims.as_ref().and_then(|c| c.season.clone()).filter(|id| !id.is_empty()) {
+                        return Ok(Dispatch::Lookup(Lookup::Season(id), a));
+                    }
+                }
+                Guard::Limit(rule) => {
+                    if let Some(answer) = door.limit(ticket, rule.name, rule.most, rule.seconds, rule.message) {
+                        return Ok(Dispatch::Reply(answer));
+                    }
+                }
+            }
+        }
+        if broken { return Err(internal().into()); }
+        let input = routes::check(a.route, &a.call)?;
+        if let ("/api/v1/guild/:id/log", Input::Refused(error)) = (a.route.path, &input) {
+            let Some(Json::Text(guild)) = a.call.address.get("id") else { return Err(internal().into()); };
+            let sender = a.claims.as_ref().ok_or_else(internal)?;
+            return Ok(Dispatch::Do(onlinehall::refused_log(sender, guild, error, &a.trace.id, a.seed), None));
+        }
+        if onlineentry::handles(a.route) {
+            let request = onlineentry::route(a.route, input, a.claims, a.trace.id, a.seed, &self.secret, now, self.ttl)?
+                .with_mail(self.mail.clone())?;
+            return Ok(if request.password() { Dispatch::Password(request) } else { Dispatch::prepared(request) });
+        }
+        if onlineoffice::handles(a.route) {
+            if let Some(act) = onlineoffice::route_since(a.route, &input, a.claims.as_ref(), &a.trace.id, a.seed, a.since)? {
+                return Ok(Dispatch::Do(act, None));
+            }
+        }
+        Ok(Dispatch::Do(action(PARTS, a.route, input, a.claims.as_ref(), &a.trace.id, a.seed)?, None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Taken = Result<Option<Box<dyn Act + Send>>, Refusal>;
+
+    #[test]
+    fn exactly_one_owner_for_each_route() {
+        assert_eq!(routes::ROUTES.len(), 246);
+        let mut entry = 0;
+        for route in routes::ROUTES {
+            let here = usize::from(health(route.path, false, true).is_some()) + usize::from(onlineentry::handles(route));
+            let others = usize::from(onlineoffice::handles(route)) + PARTS.iter().filter(|part| (part.handles)(route)).count();
+            assert_eq!(here + others, 1, "{}", route.path);
+            entry += here;
+        }
+        assert_eq!(entry, 27);
+    }
+
+    fn owner(_: &Route, input: &Input, _: Option<&Claims>, _: &str, _: u32) -> Taken {
+        if let Input::Refused(_) = input { return Err(refusal(403, "FORBIDDEN", "Not a member")); }
+        Ok(Some(Box::new(Lookup::Season(String::new()))))
+    }
+
+    #[test]
+    fn the_owner_of_a_marked_route_answers_before_its_wrong_fields_count() {
+        let (route, _) = routes::find(routes::Method::Get, "/api/v1/guild/a/log").unwrap();
+        let nobody = Part { handles: |_| false, route: owner };
+        let owner = Part { handles: |_| true, route: owner };
+        let wrong = || Input::Refused(refusal(400, "VALIDATION_ERROR", "Wrong"));
+        let status = |parts: &[Part], input: Input| match action(parts, route, input, None, "", 0) {
+            Ok(_) => 200,
+            Err(error) => error.status,
+        };
+        let parts = [nobody, owner];
+        assert_eq!(status(&parts, wrong()), 403);
+        assert_eq!(status(&parts[..1], wrong()), 400);
+        assert_eq!(status(&parts, Input::Empty), 200);
+        assert_eq!(status(&parts[..1], Input::Empty), 404);
+    }
+
+    #[test]
+    fn decode_segments_after_matching_and_group_query_values() {
+        let (_, params) = routes::find(routes::Method::Get, "/api/v1/boss/a+b%2Fc").unwrap();
+        assert!(address(params) == Some(object! { "id": "a+b/c" }));
+        let expected = Json::List(vec![Json::from("x y"), Json::from("x+y"), Json::from("")]);
+        let fields = query("status=x+y&limit=5&%73tatus=x%2By&status");
+        assert!(fields.get("status") == Some(&expected));
+        assert!(fields.get("limit") == Some(&Json::from("5")));
+        assert!(decode("%ff", false).is_none() && decode("a%0", true).is_none());
+        assert!(query("x=%&a+b=%zz+%41&c=%ff") == object! { "x": "%", "a b": "%zz %41", "c": "%ff" });
+        assert!(query("=2&%5f_proto__=1&d=") == object! { "d": "" });
+    }
+}

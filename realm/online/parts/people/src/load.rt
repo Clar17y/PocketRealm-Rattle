@@ -1,0 +1,17 @@
+//! Adapt saved plans and equipment to the Arena kernel.
+use onlinefighters as fighters;
+use onlineworks::Work;
+
+pub fn kit(prepared: &fighters::Prepared) -> Work<pvp::Loadout> {
+    let levels = prepared.scaling.levels;
+    let form = styles::Form { ranged: levels.ranged.clamp(1.0, 100.0) as u32,
+        magic: levels.magic.clamp(1.0, 100.0) as u32, broken: 0 };
+    let (mask, worn) = fighters::gear(prepared);
+    Ok(pvp::Loadout {
+        stats: prepared.progression.attributes,
+        melee: levels.melee.clamp(1.0, 100.0) as u32,
+        form, mask, worn,
+        slots: prepared.template.iter().map(fighters::slot).collect::<Work<Vec<_>>>()?,
+        book: fighters::book(&prepared.unlocked_actions)?,
+    })
+}

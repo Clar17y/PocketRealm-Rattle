@@ -107,6 +107,7 @@
       "message": "Cannot perform this action on an equipped item"
     }
   ],
+  "DELETE /api/v1/notifications/unsubscribe": [],
   "DELETE /api/v1/templates/:id": [
     {
       "status": 404,
@@ -418,6 +419,7 @@
     }
   ],
   "GET /api/v1/crafting/recipes": [],
+  "GET /api/v1/discord/link": [],
   "GET /api/v1/events": [
     {
       "status": 404,
@@ -886,6 +888,7 @@
   "GET /api/v1/leaderboard/categories": [],
   "GET /api/v1/leaderboard/crowns": [],
   "GET /api/v1/leaderboard/public-summary": [],
+  "GET /api/v1/notifications/status": [],
   "GET /api/v1/player": [
     {
       "status": 404,
@@ -907,6 +910,7 @@
   "GET /api/v1/player/buffs": [],
   "GET /api/v1/player/equipment": [],
   "GET /api/v1/player/skills": [],
+  "GET /api/v1/premium/purchases": [],
   "GET /api/v1/premium/status": [
     {
       "status": 404,
@@ -3681,6 +3685,64 @@
       "message": "Turn bank state changed; try again"
     }
   ],
+  "POST /api/v1/discord/link": [
+    {
+      "status": 500,
+      "code": "DISCORD_LINK_CODE_HMAC_NOT_CONFIGURED",
+      "file": "services/discordAccountLinkService.ts",
+      "line": 57,
+      "message": "Discord link code HMAC secret is not configured"
+    },
+    {
+      "status": 409,
+      "code": "DISCORD_USER_ALREADY_LINKED",
+      "file": "services/discordAccountLinkService.ts",
+      "line": 99,
+      "message": "Discord user is already linked to a PocketRealm account"
+    },
+    {
+      "status": 409,
+      "code": "DISCORD_ACCOUNT_ALREADY_LINKED",
+      "file": "services/discordAccountLinkService.ts",
+      "line": 107,
+      "message": "PocketRealm account is already linked to a Discord user"
+    },
+    {
+      "status": 409,
+      "code": "DISCORD_USER_ALREADY_LINKED",
+      "file": "services/discordAccountLinkService.ts",
+      "line": 128,
+      "message": "Discord user is already linked to a PocketRealm account"
+    },
+    {
+      "status": 409,
+      "code": "DISCORD_ACCOUNT_ALREADY_LINKED",
+      "file": "services/discordAccountLinkService.ts",
+      "line": 136,
+      "message": "PocketRealm account is already linked to a Discord user"
+    },
+    {
+      "status": 400,
+      "code": "DISCORD_LINK_CODE_INVALID",
+      "file": "services/discordAccountLinkService.ts",
+      "line": 182,
+      "message": "Discord link code expired or invalid"
+    },
+    {
+      "status": 400,
+      "code": "DISCORD_LINK_CODE_INVALID",
+      "file": "services/discordAccountLinkService.ts",
+      "line": 197,
+      "message": "Discord link code expired or invalid"
+    },
+    {
+      "status": 404,
+      "code": "PLAYER_NOT_FOUND",
+      "file": "services/discordAccountLinkService.ts",
+      "line": 231,
+      "message": "Player not found"
+    }
+  ],
   "POST /api/v1/equipment/equip": [
     {
       "status": 404,
@@ -6408,6 +6470,7 @@
       "message": "Player not found"
     }
   ],
+  "POST /api/v1/notifications/subscribe": [],
   "POST /api/v1/player/attributes": [
     {
       "status": 400,
@@ -6445,6 +6508,93 @@
       "file": "routes/player.ts",
       "line": 315,
       "message": "Starter weapon template missing"
+    }
+  ],
+  "POST /api/v1/premium/checkout": [
+    {
+      "status": 503,
+      "code": "STRIPE_NOT_CONFIGURED",
+      "file": "services/stripeService.ts",
+      "line": 15,
+      "message": "Stripe is not configured"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/stripeService.ts",
+      "line": 70,
+      "message": "Player not found"
+    },
+    {
+      "status": 502,
+      "code": "STRIPE_CHECKOUT_URL_MISSING",
+      "file": "services/stripeService.ts",
+      "line": 88,
+      "message": "Stripe checkout session did not include a URL"
+    }
+  ],
+  "POST /api/v1/premium/confirm": [
+    {
+      "status": 400,
+      "code": "INVALID_DAYS",
+      "file": "services/premiumService.ts",
+      "line": 31
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/premiumService.ts",
+      "line": 74,
+      "message": "Player not found"
+    },
+    {
+      "status": 400,
+      "code": "STRIPE_PLAYER_ID_MISSING",
+      "file": "services/premiumService.ts",
+      "line": 88,
+      "message": "Stripe checkout session missing playerId metadata"
+    },
+    {
+      "status": 409,
+      "code": "PURCHASE_PLAYER_MISMATCH",
+      "file": "services/premiumService.ts",
+      "line": 149,
+      "message": "Stripe purchase belongs to another player"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/premiumService.ts",
+      "line": 164,
+      "message": "Player not found"
+    },
+    {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "file": "services/premiumService.ts",
+      "line": 177,
+      "message": "Account not found"
+    },
+    {
+      "status": 409,
+      "code": "PURCHASE_PLAYER_MISMATCH",
+      "file": "services/premiumService.ts",
+      "line": 269,
+      "message": "Stripe purchase belongs to another player"
+    },
+    {
+      "status": 409,
+      "code": "STRIPE_SESSION_NOT_FULFILLABLE",
+      "file": "services/premiumService.ts",
+      "line": 273,
+      "message": "Stripe checkout session is not a paid Support Pocketrealm purchase"
+    },
+    {
+      "status": 503,
+      "code": "STRIPE_NOT_CONFIGURED",
+      "file": "services/stripeService.ts",
+      "line": 15,
+      "message": "Stripe is not configured"
     }
   ],
   "POST /api/v1/pvp/challenge": [

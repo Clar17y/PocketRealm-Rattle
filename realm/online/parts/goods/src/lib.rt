@@ -1,0 +1,372 @@
+#![dialect(Rust)]
+
+//! Bag, gear, stash, selling, repair, pending loot, Vex and crafting.
+
+mod inventory;
+mod make;
+mod roll;
+mod rules;
+mod salvage;
+mod stash;
+mod trade;
+mod temper;
+mod vex;
+
+use api::routes::{Method, Route};
+use api::{Input, Refusal};
+use json::{Json, object};
+use jwt::Claims;
+use onlinebag as bag;
+use onlinebag::{JOINED_ITEM_COLS, read_joined};
+use onlinegear as gear;
+use onlinegrowth as growth;
+use onlineparts::{encode, json, refused};
+use onlinepools as pools;
+use onlinetax as tax;
+use onlineturns::iso;
+use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+use rows::item_templates::ItemTemplate;
+use rows::items::Item;
+
+use onlinegrowth::SKILLS as ALL_SKILLS;
+
+enum Action {
+    InventoryList,
+    PlayerEquipment,
+    EquipInit,
+    Equip { item_id: String, slot: String },
+    Unequip { slot: String },
+    DeleteItem { id: String, quantity: Option<i32> },
+    UseConsumable { item_id: String },
+    LootGet { session_id: String },
+    LootClaim { session_id: String, selected_indices: Vec<i32> },
+    StashList,
+    StashDeposit { item_id: String, quantity: Option<i32> },
+    StashDepositBatch { item_ids: Vec<String> },
+    StashWithdraw { item_id: String, quantity: Option<i32> },
+    StashWithdrawBatch { item_ids: Vec<String> },
+    Sell { item_id: String, quantity: Option<i32> },
+    SellBulk { item_ids: Vec<String> },
+    Repair { item_id: String },
+    RepairEquipped,
+    VexList,
+    VexPurchase { exchange_key: String, target_item_id: Option<String> },
+    Salvage(Vec<String>, bool),
+    Forge(String, String, bool),
+    Craft(String, u32),
+    Grant(String, String, u32),
+    CraftingRecipes,
+    AdminTemplates { search: Option<String>, kind: Option<String> },
+}
+
+struct Goods {
+    player: String,
+    username: String,
+    request: String,
+    seed: u32,
+    action: Action,
+}
+
+fn opt_qty(q: Option<f64>) -> Option<i32> {
+    q.map(|n| n as i32)
+}
+
+pub fn handles(route: &Route) -> bool {
+    matches!(route.path,
+        "/api/v1/inventory" | "/api/v1/player/equipment" | "/api/v1/equipment/init" |
+        "/api/v1/equipment/equip" | "/api/v1/equipment/unequip" | "/api/v1/inventory/:id" |
+        "/api/v1/inventory/use" | "/api/v1/inventory/loot/:sessionId" | "/api/v1/inventory/loot/claim" |
+        "/api/v1/inventory/stash" | "/api/v1/inventory/stash/deposit" | "/api/v1/inventory/stash/deposit/batch" |
+        "/api/v1/inventory/stash/withdraw" | "/api/v1/inventory/stash/withdraw/batch" | "/api/v1/inventory/sell" |
+        "/api/v1/inventory/sell/bulk" | "/api/v1/inventory/repair" | "/api/v1/inventory/repair-equipped" |
+        "/api/v1/vex/exchanges" | "/api/v1/vex/exchanges/:exchangeKey/purchase" | "/api/v1/crafting/forge/upgrade" |
+        "/api/v1/crafting/forge/reroll" | "/api/v1/crafting/salvage" | "/api/v1/crafting/salvage/batch" |
+        "/api/v1/crafting/craft" | "/api/v1/admin/items/grant" | "/api/v1/crafting/recipes" |
+        "/api/v1/admin/items/templates")
+}
+
+/// The action behind a checked request, or None if the address belongs to another part.
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
+    -> Result<Option<Box<dyn Act + Send>>, Refusal>
+{
+    let action = match (route.method, route.path, input) {
+        (Method::Get, "/api/v1/inventory", Input::Empty) => Action::InventoryList,
+        (Method::Get, "/api/v1/player/equipment", Input::Empty) => Action::PlayerEquipment,
+        (Method::Post, "/api/v1/equipment/init", Input::Empty) => Action::EquipInit,
+        (Method::Post, "/api/v1/equipment/equip", Input::Equip { item_id, slot }) =>
+            Action::Equip { item_id: item_id.clone(), slot: slot.clone() },
+        (Method::Post, "/api/v1/equipment/unequip", Input::Unequip { slot }) =>
+            Action::Unequip { slot: slot.clone() },
+        (Method::Delete, "/api/v1/inventory/:id", Input::Discard { id, quantity }) =>
+            Action::DeleteItem { id: id.clone(), quantity: opt_qty(*quantity) },
+        (Method::Post, "/api/v1/inventory/use", Input::Item { item_id }) =>
+            Action::UseConsumable { item_id: item_id.clone() },
+        (Method::Get, "/api/v1/inventory/loot/:sessionId", Input::Session { session_id }) =>
+            Action::LootGet { session_id: session_id.clone() },
+        (Method::Post, "/api/v1/inventory/loot/claim", Input::Loot { session_id, selected_indices }) =>
+            Action::LootClaim {
+                session_id: session_id.clone(),
+                selected_indices: selected_indices.iter().map(|n| *n as i32).collect(),
+            },
+        (Method::Get, "/api/v1/inventory/stash", Input::Empty) => Action::StashList,
+        (Method::Post, "/api/v1/inventory/stash/deposit", Input::Stack { item_id, quantity }) =>
+            Action::StashDeposit { item_id: item_id.clone(), quantity: opt_qty(*quantity) },
+        (Method::Post, "/api/v1/inventory/stash/deposit/batch", Input::Items { item_ids }) =>
+            Action::StashDepositBatch { item_ids: item_ids.clone() },
+        (Method::Post, "/api/v1/inventory/stash/withdraw", Input::Stack { item_id, quantity }) =>
+            Action::StashWithdraw { item_id: item_id.clone(), quantity: opt_qty(*quantity) },
+        (Method::Post, "/api/v1/inventory/stash/withdraw/batch", Input::Items { item_ids }) =>
+            Action::StashWithdrawBatch { item_ids: item_ids.clone() },
+        (Method::Post, "/api/v1/inventory/sell", Input::Stack { item_id, quantity }) =>
+            Action::Sell { item_id: item_id.clone(), quantity: opt_qty(*quantity) },
+        (Method::Post, "/api/v1/inventory/sell/bulk", Input::Items { item_ids }) =>
+            Action::SellBulk { item_ids: item_ids.clone() },
+        (Method::Post, "/api/v1/inventory/repair", Input::Item { item_id }) =>
+            Action::Repair { item_id: item_id.clone() },
+        (Method::Post, "/api/v1/inventory/repair-equipped", Input::Empty) => Action::RepairEquipped,
+        (Method::Get, "/api/v1/vex/exchanges", Input::Empty) => Action::VexList,
+        (Method::Post, "/api/v1/vex/exchanges/:exchangeKey/purchase", Input::Vex { exchange_key, target_item_id }) =>
+            Action::VexPurchase { exchange_key: exchange_key.clone(), target_item_id: target_item_id.clone() },
+        (Method::Post, "/api/v1/crafting/forge/upgrade", Input::Forge { item_id, sacrificial_item_id }) =>
+            Action::Forge(item_id.clone(), sacrificial_item_id.clone(), false),
+        (Method::Post, "/api/v1/crafting/forge/reroll", Input::Forge { item_id, sacrificial_item_id }) =>
+            Action::Forge(item_id.clone(), sacrificial_item_id.clone(), true),
+        (Method::Post, "/api/v1/crafting/salvage", Input::Item { item_id }) =>
+            Action::Salvage(vec![item_id.clone()], false),
+        (Method::Post, "/api/v1/crafting/salvage/batch", Input::Items { item_ids }) =>
+            Action::Salvage(item_ids.clone(), true),
+        (Method::Post, "/api/v1/crafting/craft", Input::Craft { recipe_id, quantity }) =>
+            Action::Craft(recipe_id.clone(), *quantity as u32),
+        (Method::Post, "/api/v1/admin/items/grant", Input::GrantItem { template_id, rarity, quantity }) =>
+            Action::Grant(template_id.clone(), rarity.clone(), *quantity as u32),
+        (Method::Get, "/api/v1/crafting/recipes", Input::Empty) => Action::CraftingRecipes,
+        (Method::Get, "/api/v1/admin/items/templates", Input::ItemFilter { search, kind }) =>
+            Action::AdminTemplates { search: search.clone(), kind: kind.clone() },
+        _ => return Ok(None),
+    };
+    let Some(sender) = claims else { return Ok(None) };
+    Ok(Some(Box::new(Goods { player: sender.player.clone(), username: sender.username.clone(),
+        request: id.to_string(), seed, action })))
+}
+
+impl Act for Goods {
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
+
+    fn mode(&self) -> Mode {
+        match self.action {
+            Action::StashList | Action::AdminTemplates { .. } => Mode::One,
+            Action::PlayerEquipment => Mode::View,
+            Action::InventoryList | Action::LootGet { .. } | Action::VexList | Action::CraftingRecipes => Mode::Snapshot,
+            _ => Mode::Write,
+        }
+    }
+
+    fn seed(&self) -> u32 { self.seed }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.action {
+            Action::InventoryList => self.inventory_list(tx),
+            Action::PlayerEquipment => self.player_equipment(tx),
+            Action::EquipInit => self.equip_init(tx),
+            Action::Equip { item_id, slot } => self.equip(tx, item_id, slot),
+            Action::Unequip { slot } => self.unequip(tx, slot),
+            Action::DeleteItem { id, quantity } => self.delete_item(tx, id, *quantity),
+            Action::UseConsumable { item_id } => self.use_consumable(tx, item_id),
+            Action::LootGet { session_id } => self.loot_get(tx, session_id),
+            Action::LootClaim { session_id, selected_indices } => self.loot_claim(tx, session_id, selected_indices),
+            Action::StashList => self.stash_list(tx),
+            Action::StashDeposit { item_id, quantity } => self.stash_deposit(tx, item_id, *quantity),
+            Action::StashDepositBatch { item_ids } => self.stash_deposit_batch(tx, item_ids),
+            Action::StashWithdraw { item_id, quantity } => self.stash_withdraw(tx, item_id, *quantity),
+            Action::StashWithdrawBatch { item_ids } => self.stash_withdraw_batch(tx, item_ids),
+            Action::Sell { item_id, quantity } => self.sell(tx, item_id, *quantity),
+            Action::SellBulk { item_ids } => self.sell_bulk(tx, item_ids),
+            Action::Repair { item_id } => self.repair(tx, item_id),
+            Action::RepairEquipped => self.repair_equipped(tx),
+            Action::VexList => self.vex_list(tx),
+            Action::VexPurchase { exchange_key, target_item_id } =>
+                self.vex_purchase(tx, exchange_key, target_item_id.as_deref()),
+            Action::Craft(..) | Action::Forge(..) | Action::Salvage(..) => self.workshop(tx),
+            Action::Grant(id, rank, qty) => self.grant(tx, id, rank, *qty),
+            Action::CraftingRecipes => self.crafting_recipes(tx),
+            Action::AdminTemplates { search, kind } =>
+                self.admin_templates(tx, search.as_deref(), kind.as_deref()),
+        }
+    }
+}
+
+impl Goods {
+    fn error(&self, status: u16, code: &'static str, message: &str) -> Done {
+        refused(&api::refusal(status, code, message), &self.request)
+    }
+
+    fn fail(&self, err: &api::Refusal) -> Done {
+        refused(err, &self.request)
+    }
+}
+
+fn is_skill_type(value: &str) -> bool {
+    ALL_SKILLS.contains(&value)
+}
+
+use onlineturns::iso_ms as date;
+
+fn append(value: &mut Json, key: &str, field: Json) {
+    if let Json::Object(fields) = value {
+        fields.push((key.to_string(), field));
+    }
+}
+
+fn raw_template(t: &ItemTemplate) -> Work<Json> {
+    let base_stats = json::read(t.base_stats.as_bytes()).ok_or(Fault::BadRow)?;
+    let consumable_effect = match &t.consumable_effect {
+        Some(raw) => json::read(raw.as_bytes()).ok_or(Fault::BadRow)?,
+        None => Json::Null,
+    };
+    Ok(object! {
+        "id": t.id.clone(),
+        "name": t.name.clone(),
+        "seasonId": t.season_id.clone(),
+        "itemType": t.item_type.clone(),
+        "weightClass": t.weight_class.clone(),
+        "setId": t.set_id.clone(),
+        "slot": t.slot.clone(),
+        "tier": f64::from(t.tier),
+        "baseStats": base_stats,
+        "requiredSkill": t.required_skill.clone(),
+        "requiredLevel": f64::from(t.required_level),
+        "maxDurability": f64::from(t.max_durability),
+        "stackable": t.stackable,
+        "consumableEffect": consumable_effect,
+        "sellPrice": t.sell_price.map(f64::from),
+        "flavorText": t.flavor_text.clone(),
+    })
+}
+
+fn raw_item(item: &Item) -> Work<Json> {
+    let bonus_stats = match &item.bonus_stats {
+        Some(raw) => json::read(raw.as_bytes()).ok_or(Fault::BadRow)?,
+        None => Json::Null,
+    };
+    Ok(object! {
+        "id": item.id.clone(),
+        "templateId": item.template_id.clone(),
+        "ownerId": item.owner_id.clone(),
+        "rarity": item.rarity.clone(),
+        "currentDurability": item.current_durability,
+        "maxDurability": item.max_durability.map(f64::from),
+        "quantity": f64::from(item.quantity),
+        "bonusStats": bonus_stats,
+        "createdAt": date(item.created_at)?,
+        "inStash": item.in_stash,
+        "isSoulbound": item.is_soulbound,
+    })
+}
+
+fn raw_item_with_template(item: &Item, template: &ItemTemplate, equipped_slot: Option<Option<&str>>) -> Work<Json> {
+    let mut obj = raw_item(item)?;
+    append(&mut obj, "template", raw_template(template)?);
+    if let Some(slot) = equipped_slot {
+        append(&mut obj, "equippedSlot", Json::from(slot.map(str::to_string)));
+    }
+    Ok(obj)
+}
+
+fn load_item_with_template(tx: &mut Tx<'_>, item_id: &str) -> Work<Option<(Item, ItemTemplate)>> {
+    let sql = format!(
+        "SELECT {JOINED_ITEM_COLS} \
+         FROM public.items i \
+         JOIN public.item_templates t ON t.id = i.template_id \
+         WHERE i.id = $1::text"
+    );
+    let rows = tx.ask(&sql, &[&item_id])?;
+    match rows.get(0) {
+        Some(row) => Ok(Some(read_joined(row, 0)?)),
+        None => Ok(None),
+    }
+}
+
+// A repeated ID moves or sells only once. Keep the order of its first occurrence.
+fn batch_items(tx: &mut Tx<'_>, player: &str, ids: &[String], stash: bool) -> Work<Vec<(Item, ItemTemplate)>> {
+    let sql = format!("SELECT {JOINED_ITEM_COLS}
+        FROM (SELECT id,min(pos) AS first_pos FROM unnest($2::text[]) WITH ORDINALITY AS ids(id,pos) GROUP BY id) wanted
+        JOIN items i ON i.id=wanted.id JOIN item_templates t ON t.id=i.template_id
+        WHERE i.owner_id=$1::text AND i.in_stash=$3::boolean
+          AND ($3::boolean OR NOT EXISTS (SELECT 1 FROM player_equipment e WHERE e.player_id=i.owner_id AND e.item_id=i.id))
+        ORDER BY wanted.first_pos");
+    let rows = tx.ask(&sql, &[&player, &ids.to_vec(), &stash])?;
+    let mut items = Vec::with_capacity(rows.len());
+    for row in &rows { items.push(read_joined(row, 0)?); }
+    Ok(items)
+}
+
+fn is_equipped(tx: &mut Tx<'_>, player: &str, item_id: &str) -> Work<bool> {
+    let rows = tx.ask(
+        "SELECT 1 FROM public.player_equipment WHERE player_id=$1::text AND item_id=$2::text LIMIT 1",
+        &[&player, &item_id],
+    )?;
+    Ok(rows.get(0).is_some())
+}
+
+fn assert_not_recovering(tx: &mut Tx<'_>, player: &str) -> Work<Result<pools::Hp, Refusal>> {
+    let Some(hp) = pools::hp(tx, player)? else {
+        return Ok(Err(api::refusal(404, "NOT_FOUND", "Player not found")));
+    };
+    if hp.recovering {
+        return Ok(Err(api::refusal(400, "IS_RECOVERING", "Cannot perform action while recovering")));
+    }
+    Ok(Ok(hp))
+}
+
+fn assert_in_town(tx: &mut Tx<'_>, player: &str) -> Work<Result<(), Refusal>> {
+    let rows = tx.ask("SELECT p.current_zone_id,z.zone_type FROM players p
+        LEFT JOIN zones z ON z.id=p.current_zone_id WHERE p.id=$1::text", &[&player])?;
+    let Some(row) = rows.get(0).filter(|r| rowbase::text(r, 0).ok().flatten().is_some()) else {
+        return Ok(Err(api::refusal(400, "NO_ZONE", "Not in a zone")));
+    };
+    let ztype = rowbase::text(row, 1)?;
+    if ztype.as_deref() != Some("town") {
+        return Ok(Err(api::refusal(403, "NOT_IN_TOWN", "Must be in a town for this action")));
+    }
+    Ok(Ok(()))
+}
+
+fn turn_spend_json(previous: u64, spent: u32, current: u64, last: u64, wait: Option<u64>) -> Json {
+    object! {
+        "previousTurns": previous,
+        "spent": spent,
+        "currentTurns": current,
+        "lastRegenAt": iso(last),
+        "timeToCapMs": wait,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repair_boundaries() {
+        assert_eq!(rules::repair_price(2, true), 113);
+        assert_eq!(rules::repair_price(5, true), 225);
+        assert_eq!(rules::repair_price(0, false), 100);
+        assert_eq!(rules::decay(0, 0), 1);
+        assert_eq!(rules::decay(0, u32::MAX), 5);
+        assert_eq!(rules::decay(4, u32::MAX), 1);
+    }
+
+    #[test]
+    fn route_claims_goods_endpoints() {
+        assert_eq!(api::routes::ROUTES.iter().filter(|r| handles(r)).count(), 28);
+        let (r, _) = api::routes::find(Method::Get, "/api/v1/inventory").unwrap();
+        let claims = Claims {
+            account: "acc".to_string(),
+            player: "p1".to_string(),
+            username: "Hero".to_string(),
+            season: None,
+            role: "player".to_string(),
+            name: None,
+        };
+        assert!(matches!(route(r, &Input::Empty, Some(&claims), "req", 1), Ok(Some(_))));
+    }
+}

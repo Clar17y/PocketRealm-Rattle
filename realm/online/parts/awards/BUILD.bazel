@@ -1,0 +1,33 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlineawards",
+    const_eval = True,
+    deps = [
+        "//realm/api:api",
+        "//realm/badges:badges",
+        "//realm/guildworks:guildworks",
+        "//realm/json:json",
+        "//realm/jwt:jwt",
+        "//realm/online/base:onlinebase",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/bag:onlinebag",
+        "//realm/online/shared/events:onlineevents",
+        "//realm/online/shared/news:onlinenews",
+        "//realm/online/shared/progress:onlineprogress",
+        "//realm/online/shared/tax:onlinetax",
+        "//realm/online/turns:onlineturns",
+        "//realm/online/works:onlineworks",
+        "//realm/quests:quests",
+        "//realm/wilds:wilds",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlineawards_test",
+    size = "small",
+    crate = ":onlineawards",
+)

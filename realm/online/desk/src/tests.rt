@@ -1,0 +1,30 @@
+use super::*;
+use std::vec;
+
+#[test]
+fn nobody_waits_for_a_stranger() {
+    assert!(pick(&[], &[1]) == 0);
+    assert!(pick(&[vec![1], vec![2]], &[]) == 0);
+    assert!(pick(&[vec![1], vec![1, 3], vec![4]], &[1, 2]) == 2);
+    assert!(pick(&[vec![1], vec![2]], &[2, 1]) == 2);
+}
+
+#[test]
+fn nobody_is_overtaken_by_an_action_of_the_same_player() {
+    // The first one waits for player 1. Player 2 could go on, but then it might wait for ever.
+    assert!(pick(&[vec![1, 2], vec![2], vec![3, 2], vec![3]], &[1]) == 4);
+    assert!(pick(&[vec![1, 2], vec![2], vec![3]], &[1]) == 2);
+    assert!(join(vec![1], &[2, 1, 2, 3]) == [1, 2, 3]);
+}
+
+#[test]
+fn only_a_certain_end_is_an_end() {
+    assert!(after(Step::Commit, Reply::Lost, 0) == Next::Ask);
+    assert!(after(Step::Receipt, Reply::Lost, 9) == Next::Ask);
+    assert!(after(Step::Receipt, Reply::Missing, 0) == Next::Again);
+    assert!(after(Step::Body, Reply::Lost, 1) == Next::Again);
+    assert!(after(Step::Body, Reply::Clash, 2) == Next::Busy);
+    assert!(after(Step::Receipt, Reply::Missing, 2) == Next::Busy);
+    assert!(after(Step::Receipt, Reply::Slow, 2) == Next::Ask);
+    assert!(after(Step::Commit, Reply::Clash, 0) == Next::Again);
+}

@@ -1,0 +1,192 @@
+use super::*;
+use crate::{Mode, Tx, Work, Fault};
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
+
+/// An action that nobody runs here.
+struct Named(Vec<String>);
+
+impl Act for Named {
+    fn players(&self) -> &[String] { &self.0 }
+
+    fn shared_keys(&self) -> Vec<String> {
+        if self.0.iter().any(|id| id == "alice" || id == "bob") { return vec!["boss/a".to_string()]; }
+        self.0.iter().filter(|id| id.starts_with("account/")).cloned().collect()
+    }
+
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
+
+    fn run(&self, _: &mut Tx<'_>) -> Work<Done> { Err(Fault::BadRow) }
+}
+
+/// An action that notes when it is over.
+struct Claim { players: Vec<String>, over: Arc<AtomicBool> }
+
+impl Drop for Claim {
+    fn drop(&mut self) { self.over.store(true, Ordering::SeqCst); }
+}
+
+impl Act for Claim {
+    fn players(&self) -> &[String] { &self.players }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, _: &mut Tx<'_>) -> Work<Done> { Err(Fault::BadRow) }
+}
+
+fn board(patience: u64) -> Arc<Board> { Arc::new(Board::new(Settings { patience: Duration::from_millis(patience), ..Settings::default() })) }
+
+fn put(board: &Board, players: &[&str]) {
+    let act = Named(players.iter().map(|name| name.to_string()).collect());
+    assert!(board.put(Box::new(act), |_| {}).is_ok());
+}
+
+fn take(board: &Board) -> Job { board.take().unwrap() }
+
+fn rest(millis: u64) { thread::sleep(Duration::from_millis(millis)); }
+
+#[test]
+fn nobody_is_overtaken_by_the_same_player() {
+    let board = board(60_000);
+    put(&board, &["a"]);
+    let first = take(&board);
+    for players in [&["a", "b"][..], &["b"], &["c"]] { put(&board, players); }
+    // One waits for a, and the next one for its turn with b.
+    assert!(take(&board).act.players() == ["c".to_string()]);
+    board.done(&first.keys);
+    let both = take(&board);
+    assert!(both.act.players().len() == 2);
+    board.done(&both.keys);
+    assert!(take(&board).act.players() == ["b".to_string()]);
+}
+
+#[test]
+fn nobody_sleeps_through_the_end() {
+    let board = board(60_000);
+    put(&board, &["a"]);
+    let first = take(&board);
+    put(&board, &["a"]);
+    let others: Vec<_> = (0..3).map(|_| {
+        let board = board.clone();
+        thread::spawn(move || while let Some(job) = board.take() { board.done(&job.keys); })
+    }).collect();
+    rest(200);
+    board.close();
+    rest(200);
+    assert!(!others.iter().any(|other| other.is_finished()));
+    board.done(&first.keys);
+    rest(1_000);
+    assert!(others.iter().all(|other| other.is_finished()));
+}
+
+#[test]
+fn whoever_was_behind_a_late_action_can_go() {
+    let board = board(2_000);
+    put(&board, &["a"]);
+    let _first = take(&board);
+    put(&board, &["a", "b"]);
+    rest(1_500);
+    put(&board, &["b"]);
+    let sleeper = board.clone();
+    let other = thread::spawn(move || take(&sleeper).act.players().len());
+    rest(600);
+    assert!(!other.is_finished());
+    board.sweep();
+    rest(500);
+    assert!(other.is_finished() && other.join().unwrap() == 1);
+}
+
+#[test]
+fn a_claim_ends_before_its_answer() {
+    let board = board(0);
+    let over = Arc::new(AtomicBool::new(false));
+    let seen = over.clone();
+    let (told, heard) = mpsc::channel();
+    let act = Claim { players: vec!["a".to_string()], over };
+    assert!(board.put(Box::new(act), move |_| { let _ = told.send(seen.load(Ordering::SeqCst)); }).is_ok());
+    board.sweep();
+    assert!(heard.try_recv() == Ok(true));
+}
+
+#[test]
+fn a_full_or_closed_board_takes_nothing() {
+    let board = Board::new(Settings { places: 1, ..Settings::default() });
+    put(&board, &["a"]);
+    assert!(board.put(Box::new(Named(vec!["b".to_string()])), |_| {}) == Err(Full));
+    let _ = take(&board);
+    board.close();
+    assert!(board.put(Box::new(Named(vec!["b".to_string()])), |_| {}) == Err(Full));
+    assert!(board.take().is_none());
+}
+
+#[test]
+fn one_player_cannot_fill_the_board() {
+    let board = Board::new(Settings { each: 2, ..Settings::default() });
+    let ask = |players: &[&str]| {
+        let act = Named(players.iter().map(|name| name.to_string()).collect());
+        board.put_since(Instant::now(), Box::new(act), |_| {}).is_ok()
+    };
+    assert!(ask(&["a"]) && ask(&["a", "b"]) && !ask(&["a"]) && !ask(&["c", "a"]));
+    assert!(ask(&["b"]) && !ask(&["b"]) && ask(&["c"]));
+    // Whoever has a worker doesn't wait any more.
+    let _first = take(&board);
+    assert!(ask(&["a"]) && !ask(&["a"]));
+    assert!(ask(&["account/x"]) && ask(&["account/x"]) && !ask(&["account/x"]));
+    // The server's own actions and a boss for many players have only the common limit.
+    put(&board, &["a"]);
+    for _ in 0..3 { put(&board, &["alice"]); }
+    assert!(ask(&["bob"]));
+}
+
+#[test]
+fn a_resumed_request_cannot_start_a_fresh_wait() {
+    let board = board(100);
+    let since = Instant::now();
+    rest(120);
+    put(&board, &["new"]);
+    let (send, receive) = std::sync::mpsc::channel();
+    board.put_since(since, Box::new(Named(vec!["old".to_string()])), move |result| send.send(result).unwrap()).unwrap();
+    board.sweep();
+    assert_eq!(receive.try_recv().unwrap(), Err(Failure::new(Why::Busy, "late", "")));
+    board.close();
+    assert!(take(&board).act.players() == ["new".to_string()]);
+}
+
+#[test]
+fn sweeping_interleaved_deadlines_keeps_jobs_and_keys_together() {
+    let board = board(60_000);
+    let old = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    for name in ["a", "old", "b", "older", "c"] {
+        let since = if name.starts_with("old") { old } else { Instant::now() };
+        let send = send.clone();
+        board.put_since(since, Box::new(Named(vec![name.to_string()])), move |result| {
+            assert_eq!(result, Err(Failure::new(Why::Busy, "late", "")));
+            send.send(name).unwrap();
+        }).unwrap();
+    }
+    board.sweep();
+    board.sweep();
+    assert_eq!(receive.try_iter().collect::<Vec<_>>(), vec!["old", "older"]);
+    board.close();
+    for name in ["a", "b", "c"] {
+        let job = take(&board);
+        assert_eq!(job.keys, vec![number(&format!("p/{name}"))]);
+        assert_eq!(job.act.players(), &[name.to_string()]);
+        board.done(&job.keys);
+    }
+    assert!(board.take().is_none());
+}
+
+#[test]
+fn players_and_early_roots_have_distinct_keys() {
+    let board = board(60_000);
+    put(&board, &["alice"]);
+    let first = take(&board);
+    assert!(first.keys.contains(&number("p/alice")));
+    put(&board, &["bob"]);
+    put(&board, &["boss/a"]);
+    assert!(take(&board).act.players() == ["boss/a".to_string()]);
+    board.done(&first.keys);
+    assert!(take(&board).act.players() == ["bob".to_string()]);
+}

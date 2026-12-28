@@ -1,0 +1,19 @@
+#![dialect(Rust)]
+
+//! Several workers, each with one connection of its own to the database. One
+//! action is one transaction. The actions of one player follow each other, and
+//! those of different players don't wait for each other.
+
+mod act;
+mod board;
+
+pub use act::{Act, Clock, Done, Draw, Failure, Fault, Live, Locks, Mode, Root, Target, Tx, Why, Work};
+pub use board::{Board, Full, Pulse, Settings, Workers, start};
+
+impl Done {
+    pub fn deliver(mut self, answer: impl FnOnce(Done), mut send: impl FnMut(Live)) {
+        let events = std::mem::take(&mut self.live);
+        answer(self);
+        for event in events { send(event); }
+    }
+}

@@ -1,6 +1,6 @@
-//! The original's routes that belong to the game, one line each: the method, the address, what has to hold before the
-//! route's own function runs, in the original's order, and that function. The routes that are left out, for example
-//! payments, are under `excluded` in `online/reference/recordings/routes.json`.
+//! The original's routes that the game and its website use, one line each: the method, the address, what has to hold
+//! before the route's own function runs, in the original's order, and that function. The routes that are left out, for
+//! example the Discord bot's, are under `excluded` in `online/reference/recordings/routes.json`.
 
 use json::Json;
 
@@ -287,6 +287,14 @@ routes! {
     row(Get, "/api/v1/player/skills", &[SignedIn], heads::player::get_skills),
     row(Post, "/api/v1/player/starter-weapon", &[SignedIn], heads::player::claim_starter_weapon),
     row(Patch, "/api/v1/player/tutorial", &[SignedIn], heads::player::advance_tutorial),
+    row(Get, "/api/v1/notifications/status", &[SignedIn], heads::outside::get_notifications_status),
+    row(Post, "/api/v1/notifications/subscribe", &[SignedIn], heads::outside::post_subscribe),
+    row(Delete, "/api/v1/notifications/unsubscribe", &[SignedIn], heads::outside::delete_unsubscribe),
+    row(Get, "/api/v1/premium/purchases", &[SignedIn], heads::outside::get_purchases),
+    row(Post, "/api/v1/premium/checkout", &[SignedIn], heads::outside::post_checkout),
+    row(Post, "/api/v1/premium/confirm", &[SignedIn], heads::outside::post_confirm),
+    row(Get, "/api/v1/discord/link", &[SignedIn], heads::outside::get_link),
+    row(Post, "/api/v1/discord/link", &[SignedIn], heads::outside::post_link),
     row(Get, "/api/v1/premium/status", &[SignedIn], heads::premium::get_status),
     #[state_first]
     row(Post, "/api/v1/pvp/challenge", &[SignedIn, Limit(PVP), Season], heads::pvp::post_challenge),

@@ -1,0 +1,41 @@
+//! Projection only. A capped view never implies a database update.
+
+use onlinegrowth::elapsed;
+
+#[total]
+fn projected(stored: u32, cap: u32) -> u32
+    ensures exact { result ≡ specs.projected stored cap }
+    ensures bounded { result ≤ cap }
+{
+    if stored > cap { cap } else { stored }
+}
+
+#[total]
+pub fn hp(vitality: u32, gear: u32, stored: u32, age: u64, down: bool) -> Option<resources::Pool> {
+    if vitality > 160 || gear > 65535 { return None; }
+    let cap = 100 + 5 * vitality + gear;
+    let value = projected(stored, cap);
+    Some(resources::read_at_level(0, vitality, gear, value, elapsed(age), if down { 1 } else { 0 }))
+}
+
+#[total]
+pub fn energy(melee: u32, ranged: u32, evasion: u32, magic: u32, stamina: u32, mana: u32, s_age: u64, m_age: u64)
+    -> Option<(resources::Pool, resources::Pool)>
+{
+    if melee == 0 || melee > 100 || ranged == 0 || ranged > 100
+        || evasion == 0 || evasion > 100 || magic == 0 || magic > 100 { return None; }
+    let level = (melee + ranged + evasion) / 3;
+    let s_cap = 100 + 3 * level;
+    let m_cap = 50 + 3 * magic;
+    let s = projected(stamina, s_cap);
+    let m = projected(mana, m_cap);
+    Some((resources::read_at_level(1, level, 0, s, elapsed(s_age), 0),
+        resources::read_at_level(2, magic, 0, m, elapsed(m_age), 0)))
+}
+
+#[total]
+pub fn heal(kind: u32, level: u32, max: u32, current: u32, turns: u32) -> Option<resources::Rest> {
+    if kind > 2 || level > 160 || (kind > 0 && level > 100)
+        || max == 0 || max > 1_000_000 || current > max || turns > 95_042 { return None; }
+    Some(resources::rest_at_level(kind, level, max, current, turns))
+}

@@ -1,0 +1,11 @@
+-- Milliseconds on the transport clock, independent of the game's fixed time.
+from Prim.Native.Nat use ℕ
+
+abbrev pub interval : ℕ
+interval = 25000
+
+abbrev pub timeout : ℕ
+timeout = 20000
+
+abbrev pub maximum : ℕ
+maximum = 1000000

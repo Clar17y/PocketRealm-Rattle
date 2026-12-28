@@ -1,0 +1,33 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlineentry",
+    deps = [
+        "//realm/api:api",
+        "//realm/online/shared/bag:onlinebag",
+        "//realm/online/shared/events:onlineevents",
+        "//realm/online/shared/gear:onlinegear",
+        "//realm/online/shared/pools:onlinepools",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/badges:badges",
+        "//realm/talents:talents",
+        "//realm/bcrypt:bcrypt",
+        "//realm/digest:digest",
+        "//realm/foreign/openrattle/crypto",
+        "//realm/json:json",
+        "//realm/jwt:jwt",
+        "//realm/online/base:onlinebase",
+        "//realm/online/mail:onlinemail",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows:rows",
+        "//realm/online/turns:onlineturns",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlineentry_test",
+    size = "small",
+    crate = ":onlineentry",
+)

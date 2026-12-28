@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "office_clock",
+    deps = [
+        "//realm/api:api",
+        "//realm/jwt:jwt",
+        "//realm/online/base:onlinebase",
+        "//realm/online/parts/office:onlineoffice",
+        "//realm/online/works:onlineworks",
+        "//realm/storage/client:storageclient",
+        "@rattle//library/std",
+    ],
+)

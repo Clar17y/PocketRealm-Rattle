@@ -1,0 +1,11 @@
+#![dialect(Rust)]
+
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+fn now() -> u64 { SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64) }
+
+fn seed(_: &str) -> Option<u32> { crypto::random::array::<4>().ok().map(u32::from_le_bytes) }
+
+fn main() -> ExitCode { onlineapp::command().unwrap_or_else(|| onlineapp::run(Arc::new(now), seed, None)) }

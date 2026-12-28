@@ -1,0 +1,78 @@
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+use onlinelive::{Effect, Hub, Input, Members, Membership, Time};
+
+// The script names those who are members. The others of the room are not.
+fn members(hub: &Hub, room: &str, players: &str) -> Members {
+    let mut members = Members::new();
+    for id in hub.players(room) { members.insert(id, false); }
+    for id in players.split(',') { members.insert(id.to_string(), true); }
+    members
+}
+
+fn input(hub: &Hub, fields: &[&str]) -> Option<Input> {
+    Some(match fields {
+        ["tick"] => Input::Tick,
+        ["open", id, socket] => Input::Open {
+            ticket: id.parse().ok()?, address: 0, websocket: true, sid: format!("sid-{socket}"), socket: socket.to_string(),
+        },
+        ["bytes", id, hex] => {
+            let bytes = hex.as_bytes().chunks(2).map(|pair|
+                u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()
+            ).collect::<Option<Vec<u8>>>()?;
+            Input::Bytes(id.parse().ok()?, bytes)
+        }
+        ["member", socket, serial, zone, guild] => Input::Membership(
+            socket.to_string(), serial.parse().ok()?,
+            // The library takes an empty name for none.
+            Some(Membership { zone: Some(zone.to_string()), guild: Some(guild.to_string()) }),
+        ),
+        ["publish", room, name, value, players] => Input::Publish {
+            room: room.to_string(), name: name.to_string(), value: json::read(value.as_bytes())?,
+            members: members(hub, room, players),
+        },
+        ["direct", socket, name, value] => Input::Direct(socket.to_string(), name.to_string(), json::read(value.as_bytes())?),
+        ["revoke", room, reason] => Input::Revoke(room.to_string(), reason.to_string()),
+        _ => return None,
+    })
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    let mut hub = Hub::new(1024, b"test".to_vec());
+    for line in io::stdin().lines() {
+        let line = line?;
+        let mut fields = line.split('\t');
+        let time = Time { elapsed: fields.next().unwrap().parse::<u64>().unwrap(), unix: 100_000 };
+        let args: Vec<&str> = fields.collect();
+        if args.first() == Some(&"reset") {
+            hub = Hub::new(1024, b"test".to_vec());
+        } else {
+            let input = input(&hub, &args).unwrap();
+            for effect in hub.step(time, input) {
+                match effect {
+                    Effect::Accept(id) => write!(out, "accept:{id}\t")?,
+                    Effect::Send(id, bytes) => {
+                        write!(out, "wire:{id}:")?;
+                        for byte in bytes { write!(out, "{byte:02x}")?; }
+                        write!(out, "\t")?;
+                    }
+                    Effect::Close(id) => write!(out, "close:{id}\t")?,
+                    Effect::Held(_, _) => {}
+                    Effect::Lookup { socket, serial, .. } => write!(out, "lookup:{socket}:{serial}\t")?,
+                    Effect::Chat { socket, event, value, .. } => {
+                        let mut text = Vec::new();
+                        json::push_value(&mut text, &value);
+                        write!(out, "chat:{socket}:{event}:")?;
+                        out.write_all(&text)?;
+                        write!(out, "\t")?;
+                    }
+                    Effect::Reply(_, _, _) => write!(out, "unexpected\t")?,
+                }
+            }
+        }
+        writeln!(out)?;
+    }
+    out.flush()
+}

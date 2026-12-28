@@ -1,0 +1,372 @@
+#![dialect(Rust)]
+
+//! Guild tax, turn debits, bonuses and membership. Rates are percentages, bonuses are fractions.
+//! Tax is only calculated here. `onlinesettle` writes it as the last step of the action.
+//! Source locations below are relative to apps/api/src/services.
+
+use json::{Json, object};
+use onlineworks::{Fault, Tx, Work};
+use rows::Record;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rate { pub percent: u32, pub guild_id: Option<String> }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tax {
+    pub pre_tax_amount: u32,
+    pub tax_amount: u32,
+    pub post_tax_amount: u32,
+    pub rate: Rate,
+}
+
+pub struct Spend {
+    pub previous: u64,
+    pub spent: u32,
+    pub current: u64,
+    pub last: u64,
+    pub wait: Option<u64>,
+    pub tax: Tax,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Modifiers {
+    pub xp_boost: f64,
+    pub gathering_yield: f64,
+    pub crafting_crit: f64,
+    pub combat_damage: f64,
+    pub defense_boost: f64,
+    pub travel_cost_reduction: f64,
+    pub repair_cost_reduction: f64,
+}
+
+pub const CONTRACT_KEYS: [&str; 8] = [
+    "kill_count",
+    "kill_family",
+    "boss_rounds",
+    "craft_items",
+    "craft_rare",
+    "gather_actions",
+    "exploration_turns",
+    "pvp_wins",
+];
+
+pub enum Role { Leader, Officer }
+pub struct Membership { pub member: rows::guild_members::GuildMember, pub guild: rows::guilds::Guild }
+
+fn no_tax(turns: u32) -> Tax {
+    Tax { pre_tax_amount: turns, tax_amount: 0, post_tax_amount: turns, rate: Rate { percent: 0, guild_id: None } }
+}
+
+/// Whether `last_active_at` (epoch ms) lies strictly within the 48-hour eligibility window.
+pub fn is_active(last_active_ms: i64, now: u64) -> bool {
+    if last_active_ms < 0 {
+        now.saturating_add(last_active_ms.unsigned_abs()) < 172_800_000
+    } else {
+        guildworks::active(last_active_ms as u64, now)
+    }
+}
+
+fn role_rank(role: &str) -> u32 {
+    match role {
+        "leader" => guilds::LEADER,
+        "officer" => guilds::OFFICER,
+        "member" => guilds::MEMBER,
+        _ => 0,
+    }
+}
+
+fn upgrade_index(key: &str) -> Option<u32> {
+    match key {
+        "xp_boost" => Some(0),
+        "gathering_yield" => Some(1),
+        "crafting_fortune" => Some(2),
+        "warriors_might" => Some(3),
+        "iron_skin" => Some(4),
+        _ => None,
+    }
+}
+
+fn project_index(key: &str) -> Option<u32> {
+    match key {
+        "guild_forge" => Some(0),
+        "war_room" => Some(1),
+        "scout_network" => Some(2),
+        "advanced_forge" => Some(3),
+        "barracks" => Some(4),
+        "cartographers_lodge" => Some(5),
+        "apothecary" => Some(6),
+        "master_workshop" => Some(7),
+        "raid_hall" => Some(8),
+        "explorers_guild" => Some(9),
+        _ => None,
+    }
+}
+
+fn path_index(path: Option<&str>) -> u32 {
+    match path {
+        Some("warfare") => 1,
+        Some("industry") => 2,
+        Some("discovery") => 3,
+        _ => 0,
+    }
+}
+
+fn add_effect(mods: &mut Modifiers, effect: u32, value: f64) {
+    match effect {
+        0 => mods.xp_boost += value,
+        1 => mods.gathering_yield += value,
+        2 => mods.crafting_crit += value,
+        3 => mods.combat_damage += value,
+        4 => mods.defense_boost += value,
+        5 => mods.travel_cost_reduction += value,
+        6 => mods.repair_cost_reduction += value,
+        _ => {}
+    }
+}
+
+/// guildTaxService.ts:21,33 Zero tax has no guild ID.
+pub fn rate(tx: &mut Tx<'_>, player: &str) -> Work<Rate> {
+    let rows = tx.ask(
+        "SELECT g.id, g.tax_rate FROM guild_members m JOIN guilds g ON g.id = m.guild_id WHERE m.player_id = $1::text",
+        &[&player],
+    )?;
+    let Some(row) = rows.get(0) else { return Ok(Rate { percent: 0, guild_id: None }) };
+    let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let tax_rate = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+    if tax_rate == 0 {
+        return Ok(Rate { percent: 0, guild_id: None });
+    }
+    if !(1..100).contains(&tax_rate) {
+        return Err(Fault::BadRow);
+    }
+    Ok(Rate { percent: tax_rate as u32, guild_id: Some(id) })
+}
+
+/// guildTaxService.ts:37
+pub fn inflated_cost(base: u32, percent: u32) -> Work<u32> {
+    if percent == 0 { return Ok(base); }
+    if percent >= 100 { return Err(Fault::BadRow); }
+    let raw = (f64::from(base) / (1.0 - f64::from(percent) / 100.0)).ceil();
+    if !raw.is_finite() || raw < 0.0 || raw > f64::from(u32::MAX) {
+        return Err(Fault::BadRow);
+    }
+    Ok(guildworks::raised(base, percent))
+}
+
+/// guildTaxService.ts:42
+pub fn effective_turns(turns: u32, percent: u32) -> Work<u32> {
+    if percent == 0 { return Ok(turns); }
+    if percent > 100 { return Err(Fault::BadRow); }
+    if percent == 100 { return Ok(0); }
+    Ok(guildworks::lowered(turns, percent))
+}
+
+/// guildTaxService.ts:47 Null if the assessed tax is zero.
+pub fn info(tax: &Tax) -> Work<Json> {
+    let Some(guild_id) = tax.rate.guild_id.as_deref() else { return Ok(Json::Null) };
+    if tax.tax_amount == 0 { return Ok(Json::Null); }
+    Ok(object! {
+        "rate": tax.rate.percent,
+        "amount": tax.tax_amount,
+        "guildId": guild_id,
+    })
+}
+
+/// guildTaxService.ts:116. The tax on the gross debit, also if the treasury has no room for it.
+pub fn assess(rate: Rate, turns: u32) -> Tax {
+    if rate.percent == 0 || rate.guild_id.is_none() { return no_tax(turns); }
+    let tax_amount = guildworks::tax(turns, rate.percent);
+    Tax { pre_tax_amount: turns, tax_amount, post_tax_amount: turns.saturating_sub(tax_amount), rate }
+}
+
+/// guildTaxService.ts:61. Inflate and debit. The caller has to settle the tax. Zero cost only reads the bank.
+pub fn spend(tx: &mut Tx<'_>, player: &str, base: u32) -> Work<Result<Spend, api::Refusal>> {
+    if base == 0 {
+        let Some(bank) = onlineturns::state(tx, player)? else {
+            return Ok(Err(api::refusal(404, "NOT_FOUND", "Turn bank not found")));
+        };
+        return Ok(Ok(Spend {
+            previous: bank.turns,
+            spent: 0,
+            current: bank.turns,
+            last: bank.last,
+            wait: bank.wait,
+            tax: no_tax(0),
+        }));
+    }
+    let tax_rate = rate(tx, player)?;
+    let actual_cost = inflated_cost(base, tax_rate.percent)?;
+    let step = match onlineturns::checked_change(tx, player, actual_cost, false)? {
+        Ok(step) => step,
+        Err(error) => return Ok(Err(error)),
+    };
+    Ok(Ok(Spend {
+        previous: step.previous,
+        spent: actual_cost,
+        current: step.balance,
+        last: tx.now,
+        wait: step.wait,
+        tax: assess(tax_rate, actual_cost),
+    }))
+}
+
+/// guildUpgradeService.ts:228
+pub fn modifiers(tx: &mut Tx<'_>, player: &str) -> Work<Modifiers> { bonuses(tx, player, 0) }
+
+/// The same after a tax of this action. If the treasury takes a part of it, the member is active again. The original
+/// writes that at once, `onlinesettle` only at the end.
+pub fn modifiers_after(tx: &mut Tx<'_>, player: &str, tax: &Tax) -> Work<Modifiers> { bonuses(tx, player, tax.tax_amount) }
+
+fn bonuses(tx: &mut Tx<'_>, player: &str, paid: u32) -> Work<Modifiers> {
+    let rows = tx.ask("SELECT m.guild_id,(extract(epoch FROM m.last_active_at)*1000)::bigint,g.specialization,g.level,g.treasury_turns
+        FROM guild_members m JOIN guilds g ON g.id=m.guild_id WHERE m.player_id=$1::text", &[&player])?;
+    let Some(row) = rows.get(0) else { return Ok(Modifiers::default()) };
+    let level = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?.max(0) as u32;
+    let treasury = rowbase::int(row, 4)?.ok_or(Fault::BadRow)?.max(0) as u64;
+    let active = is_active(rowbase::ms(row, 1)?.ok_or(Fault::BadRow)?, tx.now);
+    let returned = !active && guildworks::received(paid, level, treasury) > 0;
+    if !active && !returned { return Ok(Modifiers::default()); }
+    let guild = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let path = path_index(rowbase::text(row, 2)?.as_deref());
+    let rung = guildworks::rung(level);
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+
+    // Keep the member count an uncorrelated subquery, evaluated once and only for live upgrades.
+    let effects = tx.ask("SELECT upgrade_type,tier,
+            (SELECT count(*) FROM guild_members WHERE guild_id=$1::text
+             AND (extract(epoch FROM last_active_at)*1000)::bigint > $2::bigint-172800000)
+        FROM guild_upgrades WHERE guild_id=$1::text AND expires_at >
+            TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms'
+        UNION ALL SELECT project_key,NULL,NULL FROM guild_projects WHERE guild_id=$1::text AND status='completed'",
+        &[&guild, &now])?;
+    let mut mods = Modifiers::default();
+    let mut built = Vec::new();
+    for row in &effects {
+        let key = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if let Some(count) = rowbase::big(row, 2)? {
+            let Some(kind) = upgrade_index(&key) else { continue };
+            let tier = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+            let pct = guildworks::strength(kind, tier.max(0) as u32);
+            let count = count.saturating_add(i64::from(returned));
+            let scaled = guildworks::bonus(pct, count.clamp(0, 10) as u32, 0, 0);
+            add_effect(&mut mods, kind, f64::from_bits(scaled.to_bits()));
+        } else if let Some(index) = project_index(&key) {
+            built.push(index);
+        }
+    }
+    // Preserve the order of floating-point additions, even for repeated upgrade rows.
+    for effect in 0..7 {
+        let project = guildworks::best(&built, effect);
+        let gift = guildworks::gift(path, rung, effect);
+        add_effect(&mut mods, effect, f64::from_bits(guildworks::bonus(0, 0, project, 0).to_bits()));
+        add_effect(&mut mods, effect, f64::from_bits(guildworks::bonus(0, 0, 0, gift).to_bits()));
+    }
+    Ok(mods)
+}
+
+/// guildService.ts:233
+pub fn guild_id(tx: &mut Tx<'_>, player: &str) -> Work<Option<String>> {
+    let rows = tx.ask("SELECT guild_id FROM guild_members WHERE player_id = $1::text", &[&player])?;
+    let Some(row) = rows.get(0) else { return Ok(None) };
+    Ok(Some(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?))
+}
+
+/// guildService.ts:107
+pub fn add_log(tx: &mut Tx<'_>, guild: &str, event: &str, message: &str, metadata: Option<&Json>) -> Work<()> {
+    let row = rows::guild_logs::GuildLog {
+        guild_id: guild.to_string(),
+        event_type: event.to_string(),
+        message: message.to_string(),
+        metadata: metadata.map(onlineparts::encode),
+        ..Default::default()
+    };
+    row.create(tx, &[])?;
+    Ok(())
+}
+
+/// guildService.ts:290
+pub fn require_role(tx: &mut Tx<'_>, player: &str, minimum: Role) -> Work<Result<Membership, api::Refusal>> {
+    let m_sql = format!("{} WHERE player_id = $1::text", rows::guild_members::TABLE.select());
+    let m_rows = tx.ask(&m_sql, &[&player])?;
+    let Some(m_row) = m_rows.get(0) else {
+        return Ok(Err(api::refusal(400, "NOT_IN_GUILD", "Not in a guild")));
+    };
+    let member = rows::guild_members::GuildMember::read(m_row)?;
+    let rank = role_rank(&member.role);
+    match minimum {
+        Role::Leader => {
+            if guilds::leader(rank) != 0 {
+                return Ok(Err(api::refusal(403, "NOT_LEADER", "Only the leader can do this")));
+            }
+        }
+        Role::Officer => {
+            if guilds::officer(rank) != 0 {
+                return Ok(Err(api::refusal(403, "INSUFFICIENT_ROLE", "Only officers and leaders can do this")));
+            }
+        }
+    }
+    let g_sql = format!("{} WHERE id = $1::text", rows::guilds::TABLE.select());
+    let g_rows = tx.ask(&g_sql, &[&member.guild_id])?;
+    let guild = rows::guilds::Guild::read(g_rows.get(0).ok_or(Fault::BadRow)?)?;
+
+    Ok(Ok(Membership { member, guild }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inflated_and_effective_turns_match_original_math() {
+        assert_eq!(inflated_cost(100, 0).unwrap(), 100);
+        assert_eq!(inflated_cost(100, 10).unwrap(), 112);
+        assert_eq!(inflated_cost(50, 10).unwrap(), 56);
+        assert_eq!(inflated_cost(0, 10).unwrap(), 0);
+        assert!(inflated_cost(100, 100).is_err());
+
+        assert_eq!(effective_turns(100, 0).unwrap(), 100);
+        assert_eq!(effective_turns(137, 10).unwrap(), 123);
+        assert_eq!(effective_turns(70, 10).unwrap(), 63);
+        assert_eq!(effective_turns(100, 100).unwrap(), 0);
+        assert!(effective_turns(100, 101).is_err());
+    }
+
+    #[test]
+    fn tax_info_omits_zero_or_guildless() {
+        assert!(info(&no_tax(100)).unwrap() == Json::Null);
+        let zero_tax = Tax {
+            pre_tax_amount: 5,
+            tax_amount: 0,
+            post_tax_amount: 5,
+            rate: Rate { percent: 10, guild_id: Some("g1".to_string()) },
+        };
+        assert!(info(&zero_tax).unwrap() == Json::Null);
+        let paid = Tax {
+            pre_tax_amount: 137,
+            tax_amount: 13,
+            post_tax_amount: 124,
+            rate: Rate { percent: 10, guild_id: Some("g1".to_string()) },
+        };
+        assert!(info(&paid).unwrap() == object! { "rate": 10u32, "amount": 13u32, "guildId": "g1" });
+    }
+
+    #[test]
+    fn assessment_is_the_floor_of_the_share() {
+        let rate = |percent| Rate { percent, guild_id: Some("g1".to_string()) };
+        let tax = assess(rate(10), 137);
+        assert_eq!((tax.pre_tax_amount, tax.tax_amount, tax.post_tax_amount), (137, 13, 124));
+        assert_eq!(assess(rate(10), 9).tax_amount, 0);
+        assert_eq!(assess(rate(10), 9).rate, rate(10));
+        assert_eq!(assess(rate(0), 100), no_tax(100));
+        assert_eq!(assess(Rate { percent: 10, guild_id: None }, 100), no_tax(100));
+    }
+
+    #[test]
+    fn activity_window_boundary() {
+        let now: u64 = 1_781_697_600_000;
+        let window: u64 = 172_800_000;
+        assert!(is_active((now - window + 1) as i64, now));
+        assert!(!is_active((now - window) as i64, now));
+        assert!(is_active((now + 1000) as i64, now));
+    }
+}

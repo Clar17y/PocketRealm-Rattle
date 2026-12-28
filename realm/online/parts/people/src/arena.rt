@@ -1,0 +1,159 @@
+//! Ladder, match history and inboxes. Reads never acknowledge notifications.
+use crate::err_done;
+use json::{Json, object};
+use onlineparts::json;
+use onlineworks::{Done, Fault, Tx, Work};
+use rows::{Record, pvp_ratings::{self, PvpRating}};
+use rowbase::{Row, text, int, flag};
+
+pub fn rating(tx: &mut Tx<'_>, player: &str) -> Work<PvpRating> {
+    let sql = format!("{} WHERE player_id=$1::text", pvp_ratings::TABLE.select());
+    if let Some(row) = tx.ask(&sql, &[&player])?.get(0) {
+        return PvpRating::read(row);
+    }
+    PvpRating { player_id: player.into(), ..Default::default() }.create(tx, &[])
+}
+
+fn summary(r: &PvpRating) -> Json {
+    object! { "rating": f64::from(r.rating), "wins": f64::from(r.wins), "losses": f64::from(r.losses), "draws": f64::from(r.draws),
+        "winStreak": f64::from(r.win_streak), "bestRating": f64::from(r.best_rating) }
+}
+
+fn string(row: &Row, index: usize) -> Work<String> { text(row, index)?.ok_or(Fault::BadRow) }
+fn number(row: &Row, index: usize) -> Work<i32> { int(row, index)?.ok_or(Fault::BadRow) }
+
+fn time(row: &Row, index: usize) -> Work<String> {
+    let ms = rowbase::ms(row, index)?.ok_or(Fault::BadRow)?;
+    Ok(onlineturns::iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
+}
+
+pub fn standings(tx: &mut Tx<'_>, player: &str, ladder: bool) -> Work<Done> {
+    let r = rating(tx, player)?;
+    if !ladder { return Ok(json(200, &summary(&r))); }
+    let now = tx.now;
+    let own = u32::try_from(r.rating).map_err(|_| Fault::BadRow)?;
+    // Ten expansions of 50 points are the most the ladder can ever show.
+    let lower = i64::from(pvp::lower(own).saturating_sub(500));
+    let upper = i64::try_from(pvp::upper(own).saturating_add(500)).map_err(|_| Fault::BadRow)?;
+    let rows = tx.ask("SELECT p.id,p.username,r.rating,p.character_level,a.role='admin',p.active_title
+        FROM pvp_ratings r JOIN players p ON p.id=r.player_id JOIN accounts a ON a.id=p.account_id
+        WHERE p.id<>$1::text AND p.character_level >= $2::integer
+        AND r.rating BETWEEN $4::bigint AND $5::bigint
+        AND NOT EXISTS (SELECT 1 FROM pvp_cooldowns c JOIN players me ON me.id=c.attacker_id
+            JOIN accounts own ON own.id=me.account_id WHERE c.attacker_id=$1 AND c.defender_id=p.id
+            AND own.role<>'admin' AND c.expires_at > TIMESTAMP 'epoch' + $3::bigint * INTERVAL '1 ms')
+        ORDER BY r.rating DESC", &[&player, &(pvp::LEVEL as i32), &now, &lower, &upper])?;
+    let mut ratings = Vec::new();
+    for row in &rows { ratings.push(number(row, 2)? as u32); }
+    // The kernel counts at most 64 opponents. A full server can have more.
+    let widen = if ratings.len() <= 64 { pvp::widening(own, &ratings) } else {
+        (0..10).find(|step| ratings.iter().filter(|v| pvp::close(own, *step, **v)).take(10).count() == 10).unwrap_or(10)
+    };
+    let mut opponents = Vec::new();
+    for row in &rows {
+        let value = number(row, 2)?;
+        if !pvp::close(own, widen, value as u32) { continue; }
+        let mut opponent = object! { "playerId": string(row, 0)?, "username": string(row, 1)?, "rating": f64::from(value),
+            "characterLevel": f64::from(number(row, 3)?), "isAdmin": flag(row, 4)?.ok_or(Fault::BadRow)? };
+        if let Json::Object(fields) = &mut opponent {
+            onlinenews::push_title_fields(fields, text(row, 5)?.as_deref());
+        }
+        opponents.push(opponent);
+    }
+    Ok(json(200, &object! { "myRating": summary(&r), "opponents": Json::List(opponents) }))
+}
+
+fn count(tx: &mut Tx<'_>, sql: &str, player: &str) -> Work<i32> {
+    number(tx.ask(sql, &[&player])?.get(0).ok_or(Fault::BadRow)?, 0)
+}
+
+const MATCH: &str = "SELECT m.id,m.attacker_id,a.username,m.defender_id,b.username,m.winner_id,
+    m.attacker_rating,m.defender_rating,m.attacker_rating_change,m.defender_rating_change,
+    m.attacker_style,m.defender_style,m.is_revenge,m.turns_spent,(extract(epoch from m.created_at)*1000)::bigint,
+    CASE WHEN $1::boolean THEN m.combat_log::text END
+    FROM pvp_matches m JOIN players a ON a.id=m.attacker_id JOIN players b ON b.id=m.defender_id";
+
+fn entry(row: &Row) -> Work<Json> {
+    let mut value = object! {
+        "matchId": string(row, 0)?, "attackerId": string(row, 1)?, "attackerName": string(row, 2)?,
+        "defenderId": string(row, 3)?, "defenderName": string(row, 4)?, "winnerId": text(row, 5)?,
+        "attackerRating": f64::from(number(row, 6)?), "defenderRating": f64::from(number(row, 7)?),
+        "attackerRatingChange": f64::from(number(row, 8)?), "defenderRatingChange": f64::from(number(row, 9)?),
+        "attackerStyle": string(row, 10)?, "defenderStyle": string(row, 11)?,
+        "isRevenge": flag(row, 12)?.ok_or(Fault::BadRow)?, "turnsSpent": f64::from(number(row, 13)?), "createdAt": time(row, 14)?
+    };
+    if let (Some(log), Json::Object(fields)) = (text(row, 15)?, &mut value) {
+        let combat = json::read(log.as_bytes()).ok_or(Fault::BadRow)?;
+        fields.push(("combatLog".into(), combat));
+    }
+    Ok(value)
+}
+
+pub fn detail(tx: &mut Tx<'_>, player: &str, id: &str, req: &str) -> Work<Done> {
+    let sql = format!("{MATCH} WHERE m.id=$2::text");
+    let rows = tx.ask(&sql, &[&true, &id])?;
+    let Some(row) = rows.get(0) else { return Ok(err_done(req, 404, "NOT_FOUND", "Match not found")); };
+    if string(row, 1)? != player && string(row, 3)? != player {
+        return Ok(err_done(req, 403, "FORBIDDEN", "Not authorized to view this match"));
+    }
+    Ok(json(200, &entry(row)?))
+}
+
+pub fn history(tx: &mut Tx<'_>, player: &str, page: f64, size: f64) -> Work<Done> {
+    let total = count(tx, "SELECT count(*)::integer FROM pvp_matches WHERE attacker_id=$1 OR defender_id=$1", player)?;
+    let limit = (size as i64).max(1);
+    let offset = (page as i64).saturating_sub(1).saturating_mul(limit);
+    let pages = (f64::from(total) / size.max(1.0)).ceil().max(1.0);
+    let sql = format!("{MATCH} WHERE m.attacker_id=$2 OR m.defender_id=$2 ORDER BY m.created_at DESC,m.ctid LIMIT $3::bigint OFFSET $4::bigint");
+    let mut matches = Vec::new();
+    for row in &tx.ask(&sql, &[&false, &player, &limit, &offset])? { matches.push(entry(row)?); }
+    Ok(json(200, &object! { "matches": Json::List(matches), "pagination": object! {
+        "page": page, "pageSize": size, "total": f64::from(total), "totalPages": pages, "hasNext": page < pages, "hasPrevious": page > 1.0
+    }}))
+}
+
+pub fn unread(tx: &mut Tx<'_>, player: &str, scouts: bool, only_count: bool) -> Work<Done> {
+    if only_count {
+        let sql = if scouts { "SELECT count(*)::integer FROM pvp_scout_logs WHERE target_id=$1 AND NOT is_read" }
+            else { "SELECT count(*)::integer FROM pvp_matches WHERE defender_id=$1 AND NOT defender_read" };
+        return Ok(json(200, &object! { "count": f64::from(count(tx, sql, player)?) }));
+    }
+    let sql = if scouts {
+        "SELECT s.id,p.username,(extract(epoch from s.created_at)*1000)::bigint
+         FROM pvp_scout_logs s JOIN players p ON p.id=s.scouter_id
+         WHERE target_id=$1 AND NOT is_read ORDER BY s.created_at DESC,s.ctid LIMIT $2::integer"
+    } else {
+        "SELECT m.id,p.username,(extract(epoch from m.created_at)*1000)::bigint,m.winner_id,m.defender_rating_change,m.is_revenge
+         FROM pvp_matches m JOIN players p ON p.id=m.attacker_id
+         WHERE defender_id=$1 AND NOT defender_read ORDER BY m.created_at DESC,m.ctid LIMIT $2::integer"
+    };
+    let mut notices = Vec::new();
+    for row in &tx.ask(sql, &[&player, &(pvp::NOTICES as i32)])? {
+        notices.push(if scouts {
+            object! { "id": string(row, 0)?, "scouterName": string(row, 1)?, "createdAt": time(row, 2)? }
+        } else {
+            object! { "matchId": string(row, 0)?, "attackerName": string(row, 1)?, "winnerId": text(row, 3)?,
+                "defenderRatingChange": f64::from(number(row, 4)?), "isRevenge": flag(row, 5)?.ok_or(Fault::BadRow)?, "createdAt": time(row, 2)? }
+        });
+    }
+    Ok(json(200, &object! { "notifications": Json::List(notices) }))
+}
+
+#[total]
+fn all_notices(scouts: bool, omitted: bool, empty: bool) -> bool
+    ensures exact { result ≡ specs.all_notices scouts omitted empty }
+{
+    omitted || (scouts && empty)
+}
+
+pub fn acknowledge(tx: &mut Tx<'_>, player: &str, scouts: bool, ids: Option<&Vec<String>>) -> Work<Done> {
+    let sql = if scouts {
+        "UPDATE pvp_scout_logs SET is_read=true WHERE target_id=$1 AND NOT is_read AND ($2::boolean OR id=ANY($3::text[]))"
+    } else {
+        "UPDATE pvp_matches SET defender_read=true WHERE defender_id=$1 AND NOT defender_read AND ($2::boolean OR id=ANY($3::text[]))"
+    };
+    let empty: Vec<String> = Vec::new();
+    let all = all_notices(scouts, ids.is_none(), ids.is_some_and(Vec::is_empty));
+    tx.ask(sql, &[&player, &all, ids.unwrap_or(&empty)])?;
+    Ok(json(200, &object! { "success": true }))
+}
