@@ -21,7 +21,7 @@ python3 -B -m unittest discover -s findings
 
 ## 1. What the compiler guarantees, and what it does not
 
-A **clause** is a named statement after a function, such as "a refused spend leaves the balance unchanged". The compiler proves each clause for every input that meets the function's stated conditions. If the source marks a function as total, it also proves that the function always returns, that no addition or multiplication overflows and that no list is read outside its bounds. In the rule packages of the game 1,299<!--=game_total_functions--> functions are marked so. The reports state that no release enabled an unproved assumption. All of this rests on the [compiler's own stated trust assumptions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md).
+A **clause** is a named statement after a function, such as "a refused spend leaves the balance unchanged". The compiler proves each clause for every input that meets the function's stated conditions. Rattle has a strict dialect and an easier one that is close to Rust. The rules of the game are written in the strict one. There the compiler also demands a proof that no addition or multiplication overflows and that no list is read outside its bounds. If the source marks a function as total, it proves as well that the function never stops the program and always returns. In the rule packages of the game 1,299<!--=game_total_functions--> functions are marked so. The reports state that no release enabled an unproved assumption. All of this rests on the [compiler's own stated trust assumptions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md).
 
 | Part of the repository | Packages | Clauses | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
@@ -33,7 +33,7 @@ A **clause** is a named statement after a function, such as "a refused spend lea
 
 Rule lines define what a clause refers to. Proof lines are steps that the compiler did not find by itself. [Appendix A](AREAS.md#game-packages-under-realm) gives the count for each package. Five of the game packages have no clause at all: the [HTTP reader](../realm/http/src/lib.rt), the [file storage](../realm/save/src/lib.rt), the [wiki](../realm/wiki/src/lib.rt), the [sentences of the chat](../realm/chat/words/src/lib.rt) and those about [spare gear](../realm/salvage/text/src/lib.rt).
 
-The application is different. Its root file selects a dialect of Rattle that the [first release report](../realm/results/REPORT.md#what-is-proved) describes as safety-checked only: no proof of correct results or of termination. It must still prove the stated conditions of every rule it calls. It states no clause of its own.
+The application and those five packages are written in the easier dialect. The [first release report](../realm/results/REPORT.md#what-is-proved) describes the application as safety-checked only: no proof of correct results or of termination. An overflow or a wrong index stops the program there. The compiler still demands that the stated conditions of every called rule are proved. The application states no clause of its own.
 
 A clause says that a function matches a rule that the authors wrote down. It does not say that this rule is the original game's rule. That link comes only from comparisons. One early study proved [a potion rule](../boss/results/REPORT.md) and then failed 183<!--=potion_rounds--> rounds against the game. Another proved [a power calculation](../accuracy/results/REPORT.md) that changed 24<!--=hit_chances--> hit chances.
 
@@ -60,7 +60,7 @@ Seven methods were used for the local game. [Appendix C](METHODS.md) lists the c
 | Proof | The compiler checks every clause. | Overflow, out-of-range reads and missing conditions in new code, before any test ran. |
 | Comparison | The pinned TypeScript and the native code get the same inputs and random draws. | Rules that were proved but wrong: 207<!--=room_fights--> room fights differed because a "Venomous" rat uses spider abilities. |
 | Recordings of the original server | The whole original runs in an isolated lab. Its replies, live messages and changed rows are recorded. | A guild's choice of a specialization, which the original saves and still answers with an error. |
-| Deliberate faults | A rule is broken on purpose. The build must fail at the named clause. | Rules that nobody had written out, and wrong expectations about what the proof tool reports. |
+| Deliberate faults | A rule is broken on purpose. The build must fail at the named clause. | Rules without a formal statement, and wrong expectations about what the proof tool reports. |
 | Test games over HTTP | Real requests against the program, with restarts, forced stops and damaged files. | A season that could never be prepared, a button whose form the game refused, a replaced file that was accepted as unchanged. |
 | Review | A reader who did not write the code. | A save file whose length gave away the next roulette number. A valid win refused with an error. A test that could not fail. |
 | Play | A person or an agent uses the pages like a player, partly in a real browser at phone width. | A security header that broke form submissions. A character with a full save that could no longer go back to town. |
@@ -132,7 +132,7 @@ None of these studies shows that a player would notice a faster game.
 
 **Hard in Rattle.**
 
-- Every list access, every addition and every conversion to a smaller number type needs a proof, in tests too. [Early builds of most areas](METHODS.md#proofs) failed on test code.
+- In the strict dialect every list access, every addition and every conversion to a smaller number type needs a proof. [Early builds of most areas](METHODS.md#proofs) failed on test code for that reason.
 - A proved limit can stop a correct game later. Six libraries allowed 128<!--=health_limit_before--> points of health from gear, and [a stronger shield](../realm/vex/results/REPORT.md#more-health-than-the-game-allowed) needed 137<!--=health_limit-->. The wear of gear is proved for 500<!--=wear_hits--> hits at once, and [very long fights](../realm/siteplay/results/REPORT.md#long-fights) land more.
 - Exact agreement with JavaScript numbers took care. The [sign of zero](../curves/results/REPORT.md) and the [power function](../power/results/REPORT.md) each needed a correction or a study of its own.
 - The proof tool often refuses a fault without giving an example. In [several releases](METHODS.md#deliberate-faults) the expected output had to be corrected, not the clause.

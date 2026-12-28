@@ -224,7 +224,7 @@ def crates() -> dict[str, list[dict]]:
         if any(lib.glob("*.rt")):
             groups["application" if folder == game else "game" if folder in used else "online"].append(crate(folder))
     for lib in sorted(SERVER.glob("**/src")):  # Programs for trials are no part of the server.
-        if any(lib.glob("*.rt")) and not {"probe", "trials"} & set(lib.parts):
+        if any(lib.glob("*.rt")) and not {"probe", "trials"} & set(lib.relative_to(SERVER).parts):
             groups["server"].append(crate(lib.parent))
     for lib in sorted(ROOT.glob("*/src/lib.rt")):
         groups["engine"].append(crate(lib.parent.parent))
@@ -465,7 +465,7 @@ def server(game: list[dict], own: list[dict]) -> dict:
         "server_rule_crates": len(rules),
         "server_rule_clauses": total(rules, "clauses"),
         "server_driver_lines": tree_lines(SERVER, "*/*.py") + tree_lines(records, "*.py"),
-        "server_trial_lines": sum(crate(p)["code_lines"] for p in SERVER.glob("**/trials") if (p / "src").is_dir()),
+        "server_trial_lines": sum(crate(p.parent)["code_lines"] for p in SERVER.glob("**/src") if "trials" in p.relative_to(SERVER).parts),
         "server_waits": sum("TURN_STATE_CHANGED" in step["reason"] for step in named),
         "walks_published": sum(name.startswith("walk-") for name in cases),
         "found_suites": sum(name.startswith("found-") for name in cases),
