@@ -161,6 +161,9 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
     Ok(Some(Box::new(Hall { player: sender.player.clone(), players, request: id.to_string(), seed, action })))
 }
 
+/// The database refuses to look for a text with a zero character. No row has such an ID, so nothing needs a lock.
+fn lockable(id: &str) -> Option<&str> { (!id.contains('\0')).then_some(id) }
+
 impl Hall {
     fn target_guild(&self) -> Option<&str> {
         match &self.action {
@@ -169,7 +172,7 @@ impl Hall {
                 | Action::Promote { id, .. } | Action::Demote { id, .. } | Action::Transfer { id, .. }
                 | Action::ActivateUpgrade { id, .. } | Action::GetContracts(id) | Action::StartProject { id, .. }
                 | Action::ContributeTurns { id, .. } | Action::ContributeMaterials { id, .. }
-                | Action::SelectSpecialization { id, .. } | Action::RespecSpecialization { id, .. } => Some(id.as_str()),
+                | Action::SelectSpecialization { id, .. } | Action::RespecSpecialization { id, .. } => lockable(id),
             _ => None,
         }
     }
@@ -199,8 +202,8 @@ impl Act for Hall {
 
     fn locks(&self, db: &mut Base, _as_of: u64) -> Work<Locks> {
         let mut locks = Locks::default();
-        if let Action::Disband(id) = &self.action {
-            for row in &db.ask(core::OPEN_RUNS, &[id, &self.player])? {
+        if let (Action::Disband(_), Some(id)) = (&self.action, self.target_guild()) {
+            for row in &db.ask(core::OPEN_RUNS, &[&id, &self.player])? {
                 let run = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
                 locks.roots.push(Root::Run(run.to_string()));
             }
@@ -211,7 +214,8 @@ impl Act for Hall {
     fn roster(&self, db: &mut Base, _roots: &[Root]) -> Work<Vec<String>> {
         let mut ids = Vec::new();
         if let Action::RespondRequest { request_id, accept: true, .. } = &self.action {
-            let rows = db.ask("SELECT player_id FROM guild_join_requests WHERE id = $1::text", &[request_id])?;
+            let Some(request) = lockable(request_id) else { return Ok(ids); };
+            let rows = db.ask("SELECT player_id FROM guild_join_requests WHERE id = $1::text", &[&request])?;
             if let Some(row) = rows.get(0) {
                 if let Some(pid) = row.get_text(0).map_err(|_| Fault::BadRow)? {
                     ids.push(pid.to_string());

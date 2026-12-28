@@ -22,7 +22,8 @@ Membership is checked against that ID before returning the page error, including
 
 - A write with an explicit guild uses a guild board key. The worker locks players and banks before guilds, in byte
   order within each group. Acceptance discovers the applicant before locking and checks the locked roster again.
-  A retry from a view takes the same database locks as a write.
+  A retry from a view takes the same database locks as a write. An ID with a zero character is left out of the plan,
+  because the database refuses it. The action then decides alone, and most never ask for the ID.
 - Disband plans recruiting and in-progress expeditions led by the caller's guild before locking players.
   After checking leadership under the guild lock it replans if an open expedition was missed.
 - Positive project contributions above 2,147,483,647 enter the same checks at that bound. The unmet
