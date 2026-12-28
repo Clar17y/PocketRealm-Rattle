@@ -2,6 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
     name = "onlinetriage",
+    const_eval = True,
     deps = [
         "//realm/online/https:onlinehttps",
         "//realm/online/rows:rows",
