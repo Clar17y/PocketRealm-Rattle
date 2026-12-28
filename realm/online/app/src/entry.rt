@@ -126,6 +126,8 @@ fn query(raw: &str) -> Json {
     for pair in raw.split('&').take(1000).filter(|pair| !pair.is_empty()) {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
         let (name, value) = (field(name), Json::Text(field(value)));
+        // The original's reader drops both names.
+        if name.is_empty() || name == "__proto__" { continue; }
         let place = positions.get(&name).copied();
         if let Some((_, first)) = place.and_then(|place| pairs.get_mut(place)) {
             if let Json::List(items) = first { items.push(value); }
@@ -336,10 +338,12 @@ impl Game {
 
     fn walk(&self, mut a: Admission, now: u64, door: &mut Door, ticket: Ticket) -> Result<Dispatch, Stop> {
         // The original decodes an address behind the guards of the whole router and before those of the single route.
+        // Only these routers have another one than the sign-in.
         let broken = a.call.address == Json::Null;
-        let shared = ["/api/v1/pvp/", "/api/v1/quests/"].iter().any(|router| a.route.path.starts_with(router));
+        let shared = ["/api/v1/admin/", "/api/v1/combat/", "/api/v1/pvp/", "/api/v1/quests/"].iter()
+            .any(|router| a.route.path.starts_with(router));
         while let Some(guard) = a.route.guards.get(a.next) {
-            if broken && !shared && matches!(guard, Guard::Season | Guard::Limit(_)) { break; }
+            if broken && !shared && !matches!(guard, Guard::SignedIn) { break; }
             a.next = a.next.saturating_add(1);
             match guard {
                 Guard::SignedIn => signed_in(a.call.sender)?,
@@ -431,5 +435,6 @@ mod tests {
         assert!(fields.get("limit") == Some(&Json::from("5")));
         assert!(decode("%ff", false).is_none() && decode("a%0", true).is_none());
         assert!(query("x=%&a+b=%zz+%41&c=%ff") == object! { "x": "%", "a b": "%zz %41", "c": "%ff" });
+        assert!(query("=2&%5f_proto__=1&d=") == object! { "d": "" });
     }
 }

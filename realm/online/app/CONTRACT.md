@@ -11,9 +11,11 @@ or the season.
 For the nine routes marked in the route table the part sees a refusal of the fields as `Input::Refused`
 and answers after it has looked at the state. If no part takes such a request, the refusal is the answer.
 Only an ended season is refused with 403. Every other state than active is 503, like a missing season.
-A query that nobody can decode keeps its raw text. A path segment like that is a 500, but only for somebody who passes
-the sign-in and the role. The PvP limiter and the season of the quests count before it too, because the original asks
-for them at the whole router. Every other limiter and season check comes behind it.
+A query that nobody can decode keeps its raw text, and a field without a name or named `__proto__` doesn't count. The
+original also turns more than twenty values of one name into an object and splits a field at `]=` before `=`. Here they
+stay a list, and the first `=` splits. A path segment that nobody can decode is a 500, but only for somebody who passes the
+sign-in. The role at the administrator's desk, the PvP limiter and the season of the quests and of `/combat` count before it
+too, because the original asks for them at the whole router. Every other limiter, season and role comes behind it.
 Exactly one registration owns each route. The app handles health and dispatches the other
 twenty-four entry routes to the accounts crate. Each remaining route goes to one part. A registered
 part that returns no action still gives a 404 or the deferred refusal.

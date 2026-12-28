@@ -963,6 +963,11 @@ def admission(program):
         try:
             s.tokens[who] = token(who, seasonId="trial")
             assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "SEASON_ENDED"
+            # An address that nobody can decode counts behind the guards of a whole router and before those of a single route.
+            for method, path, code in (("GET", "combat/logs/%zz", "SEASON_ENDED"), ("POST", "boss/%zz/signup", "INTERNAL_ERROR"),
+                                       ("POST", "admin/seasons/%zz/end", "FORBIDDEN"),
+                                       ("PATCH", "support/tickets/%zz", "INTERNAL_ERROR")):
+                assert s.ask(method, "/api/v1/" + path, who)[1]["error"]["code"] == code, path
             sql("UPDATE seasons SET status = 'archived' WHERE id = 'trial';")
             assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "SEASON_STATE_UNAVAILABLE"
             sql("UPDATE seasons SET status = 'active' WHERE id = 'trial';")
