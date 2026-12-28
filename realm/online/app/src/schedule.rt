@@ -9,12 +9,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Slot { BossRounds, ExpeditionRounds, Roulette, Spawns, Weekly, Latency, Cleanup, Retention }
+pub enum Slot { BossRounds, ExpeditionRounds, Roulette, Spawns, Weekly, Latency, Cleanup, Retention, Discord }
 
 #[derive(Default)]
 pub struct Schedule {
     second: Option<u64>,
     minute: Option<u64>,
+    discord: Option<u64>,
     hour: Option<u64>,
     day: Option<u64>,
     receipts: Sweep,
@@ -95,6 +96,10 @@ fn reached(last: &mut Option<u64>, slot: u64) -> bool {
 }
 
 impl Schedule {
+    fn notices_due(&mut self, now: u64, enabled: bool) -> bool {
+        enabled && reached(&mut self.discord, now / onlinediscord::sweep::interval())
+    }
+
     fn due(&mut self, now: u64, mut run: impl FnMut(Slot)) {
         if reached(&mut self.second, now / 1000) {
             run(Slot::BossRounds);
@@ -122,6 +127,7 @@ impl Schedule {
         if hourly { self.receipts.start(); }
         self.receipts.step(board, Cleanup::Receipts, "receipts");
         if production {
+            if self.notices_due(now, onlinediscord::sweep::enabled()) { run(Slot::Discord); }
             if hourly { self.sessions.start(); }
             if daily { self.samples.start(); }
             self.sessions.step(board, Cleanup::Sessions, "sessions");
@@ -146,24 +152,35 @@ fn resident_mb(statm: &str) -> f64 {
 type Job = Box<dyn Act + Send>;
 
 // The board calls us after the transaction. Enqueue only the next piece, without waiting for a worker.
-// Every unfinished job remains in week_jobs for the next minute, including after a full queue or restart.
-struct Week {
+// A later scan finds pending weekly work and enabled Discord preferences again.
+struct Batch {
+    slot: Slot,
     board: Arc<Board>,
     publish: Publish,
     bell: Bell,
     pieces: std::collections::VecDeque<Job>,
 }
 
-impl Week {
+impl Batch {
     fn enqueue(mut self, job: Job, plan: bool) {
         let board = self.board.clone();
-        let trace = Trace::background("-", if plan { "weekly" } else { "weekly-piece" });
+        let name = match (self.slot, plan) {
+            (Slot::Discord, true) => "discord-scan",
+            (Slot::Discord, false) => "discord-turns",
+            (_, true) => "weekly",
+            (_, false) => "weekly-piece",
+        };
+        let trace = Trace::background("-", name);
         let own = trace.clone();
         if board.put(job, move |result| {
             match result {
                 Ok(done) => {
                     own.answered(done.status, &done.body, None);
-                    if plan { self.pieces.extend(onlineawards::weekly_pieces(&done)); }
+                    if plan {
+                        self.pieces.extend(if self.slot == Slot::Discord {
+                            onlinediscord::sweep::pieces(&done)
+                        } else { onlineawards::weekly_pieces(&done) });
+                    }
                     messages::send(&self.publish, &self.bell, done.live);
                 }
                 Err(failure) => own.failed(&failure),
@@ -187,9 +204,10 @@ pub fn periodic(board: &Arc<Board>, publish: &Publish, bell: &Bell, slot: Slot, 
         }
         Slot::Roulette => ("roulette", onlineoffice::due_roulette),
         Slot::Spawns => ("events", onlinerounds::spawn_job),
-        Slot::Weekly => {
-            let week = Week { board: board.clone(), publish: publish.clone(), bell: bell.clone(), pieces: Default::default() };
-            week.enqueue(onlineawards::weekly_tick(now), true);
+        Slot::Weekly | Slot::Discord => {
+            let batch = Batch { slot, board: board.clone(), publish: publish.clone(), bell: bell.clone(), pieces: Default::default() };
+            let plan = if slot == Slot::Discord { onlinediscord::sweep::scan() } else { onlineawards::weekly_tick(now) };
+            batch.enqueue(plan, true);
             return;
         }
         Slot::Latency => {
@@ -231,6 +249,17 @@ mod tests {
         assert_eq!(resident_mb("2048 287"), 1.12);
         assert_eq!(resident_mb(""), 0.0);
         assert_eq!(resident_mb("2048 -1"), 0.0);
+    }
+
+    #[test]
+    fn discord_requires_a_key_and_runs_once_per_five_minute_slot() {
+        let mut schedule = Schedule::default();
+        assert!(!schedule.notices_due(0, false));
+        assert!(schedule.notices_due(0, true));
+        assert!(!schedule.notices_due(299_999, true));
+        assert!(schedule.notices_due(300_000, true));
+        assert!(schedule.notices_due(1_500_000, true));
+        assert!(!schedule.notices_due(300_000, true));
     }
 
     #[test]

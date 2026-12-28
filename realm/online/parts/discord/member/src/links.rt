@@ -1,0 +1,125 @@
+use super::*;
+
+fn digest(secret: &str, code: &str) -> String {
+    jwt::hex(&crypto::hmac_sha256(secret.as_bytes(), code.as_bytes()))
+}
+
+pub fn issue(tx: &mut Tx<'_>, request: &str, secret: &str, guild: &str, user: &str) -> Work<Done> {
+    let expires = linkrules::expiry(tx.now, false);
+    let now = tx.now;
+    for _attempt in 0..linkrules::ATTEMPTS {
+        let bytes = crypto::random::array::<8>().map_err(|_| Fault::BadRow)?;
+        let code = linkrules::code(&bytes);
+        let rows = tx.ask("INSERT INTO discord_link_codes(id,discord_guild_id,discord_user_id,code_hash,expires_at,created_at)
+            VALUES(gen_random_uuid()::text,$1,$2,$3,TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms',
+                TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms') ON CONFLICT(code_hash) DO NOTHING RETURNING id",
+            &[&guild, &user, &digest(secret, &code), &expires, &now])?;
+        if !rows.is_empty() { return Ok(json(201, &object! { "code": code, "expiresAt": iso(expires) })); }
+    }
+    Ok(error(request, 500, "DISCORD_LINK_CODE_GENERATION_FAILED", "Discord link code generation failed after repeated collisions"))
+}
+
+const FIELDS: &str = "id,discord_user_id,discord_guild_id,(extract(epoch FROM linked_at)*1000)::bigint,
+    (extract(epoch FROM role_synced_at)*1000)::bigint";
+
+fn link(row: &Row) -> Work<Json> {
+    Ok(object! { "id": required(row, 0)?, "discordUserId": required(row, 1)?, "discordGuildId": required(row, 2)?,
+        "linkedAt": date(row, 3)?, "roleSyncedAt": rowbase::ms(row, 4)?.map(iso_ms).transpose()? })
+}
+
+pub fn status(tx: &mut Tx<'_>, account: &str, unlink: bool) -> Work<Done> {
+    let now = tx.now;
+    let rows = if unlink {
+        tx.ask(&format!("UPDATE discord_account_links SET unlinked_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms',
+            role_synced_at=NULL,updated_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms'
+            WHERE account_id=$1 AND unlinked_at IS NULL RETURNING {FIELDS}"), &[&account, &now])?
+    } else {
+        tx.ask(&format!("SELECT {FIELDS} FROM discord_account_links WHERE account_id=$1 AND unlinked_at IS NULL
+            ORDER BY linked_at DESC LIMIT 1"), &[&account])?
+    };
+    let current = rows.get(0).map(link).transpose()?;
+    let body = if unlink {
+        object! { "unlinked": current.is_some(), "link": current }
+    } else {
+        object! { "linked": current.is_some(), "link": current }
+    };
+    Ok(json(200, &body))
+}
+
+pub fn waiting(tx: &mut Tx<'_>, guild: &str) -> Work<Done> {
+    let rows = tx.ask(&format!("SELECT {FIELDS} FROM discord_account_links WHERE discord_guild_id=$1
+        AND unlinked_at IS NULL AND role_synced_at IS NULL ORDER BY linked_at"), &[&guild])?;
+    Ok(json(200, &object! { "links": rowbase::map_rows(&rows, link)? }))
+}
+
+pub fn sync(tx: &mut Tx<'_>, request: &str, id: &str) -> Work<Done> {
+    let now = tx.now;
+    let rows = tx.ask(&format!("UPDATE discord_account_links SET role_synced_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms',
+        updated_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms' WHERE id=$1 AND unlinked_at IS NULL RETURNING {FIELDS}"),
+        &[&id, &now])?;
+    if let Some(row) = rows.get(0) { return Ok(json(200, &object! { "link": link(row)? })); }
+    if tx.ask("SELECT id FROM discord_account_links WHERE id=$1", &[&id])?.is_empty() {
+        return Ok(error(request, 404, "DISCORD_LINK_NOT_FOUND", "Discord account link not found"));
+    }
+    Ok(error(request, 409, "DISCORD_LINK_INACTIVE", "Discord account link is inactive"))
+}
+
+fn conflict(tx: &mut Tx<'_>, request: &str, guild: &str, user: &str, account: &str) -> Work<Option<Done>> {
+    let rows = tx.ask("SELECT discord_guild_id=$1 AND discord_user_id=$2 AS same_user FROM discord_account_links
+        WHERE unlinked_at IS NULL AND ((discord_guild_id=$1 AND discord_user_id=$2) OR account_id=$3)
+        ORDER BY same_user DESC LIMIT 1", &[&guild, &user, &account])?;
+    let Some(row) = rows.get(0) else { return Ok(None) };
+    Ok(Some(if rowbase::flag(row, 0)?.ok_or(Fault::BadRow)? {
+        error(request, 409, "DISCORD_USER_ALREADY_LINKED", "Discord user is already linked to a PocketRealm account")
+    } else {
+        error(request, 409, "DISCORD_ACCOUNT_ALREADY_LINKED", "PocketRealm account is already linked to a Discord user")
+    }))
+}
+
+pub fn claim(tx: &mut Tx<'_>, request: &str, account: &str, player: &str, secret: &str, code: &str) -> Work<Done> {
+    let invalid = || error(request, 400, "DISCORD_LINK_CODE_INVALID", "Discord link code expired or invalid");
+    if secret.is_empty() { return Ok(invalid()); }
+    let now = tx.now;
+    // A refusal rolls the consumption back. A second claimant waits and rechecks used_at.
+    let codes = tx.ask("UPDATE discord_link_codes SET used_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms'
+        WHERE code_hash=$1 AND used_at IS NULL AND expires_at>TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms'
+        RETURNING discord_guild_id,discord_user_id", &[&digest(secret, code), &now])?;
+    let Some(row) = codes.get(0) else { return Ok(invalid()); };
+    let guild = required(row, 0)?;
+    let user = required(row, 1)?;
+    if let Some(reason) = conflict(tx, request, &guild, &user, account)? { return Ok(reason); }
+    let inserted = tx.ask(&format!("INSERT INTO discord_account_links
+        (id,discord_guild_id,discord_user_id,account_id,linked_at,created_at,updated_at)
+        SELECT gen_random_uuid()::text,$1,$2,$3,t,t,t FROM (SELECT TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms' AS t) times
+        ON CONFLICT DO NOTHING RETURNING {FIELDS}"), &[&guild, &user, &account, &now])?;
+    let Some(row) = inserted.get(0) else {
+        return conflict(tx, request, &guild, &user, account)?.ok_or(Fault::Replan);
+    };
+    if tx.ask("SELECT id FROM players WHERE id=$1", &[&player])?.is_empty() {
+        return Ok(error(request, 404, "PLAYER_NOT_FOUND", "Player not found"));
+    }
+    let first = tx.ask("INSERT INTO player_achievements(player_id,achievement_id,unlocked_at)
+        VALUES($1,$2,TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms') ON CONFLICT DO NOTHING RETURNING player_id",
+        &[&player, &linkrules::TITLE, &now])?;
+    let mut done = json(201, &object! { "link": link(row)?, "titleAchievementId": linkrules::TITLE });
+    if !first.is_empty() {
+        let badge = onlineprogress::Achievement {
+            id: linkrules::TITLE.into(), title: "Linked Adventurer".into(), category: "general".into(),
+        };
+        // The original has already saved the link when it writes the activity log.
+        if tx.aside(|tx| onlineprogress::emit(tx, player, &[badge], &mut done.live))?.is_none() {
+            done = error(request, 500, "INTERNAL_ERROR", "Internal server error");
+            done.save_refusal = true;
+        }
+    }
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn digest_is_lowercase_hex() {
+        assert!(super::digest("fixture-only", "AZ09ABCD") ==
+            "9c19cc697b20bae81d5ba9e3ce723018b45fc4ab87b3ca9e9448094ebd34e78c");
+    }
+}

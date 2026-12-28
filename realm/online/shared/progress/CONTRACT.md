@@ -57,3 +57,8 @@ Activity logs, admin audit details, duel histories, expedition logs and season o
 fractional JSON numbers to 16 significant digits, including nested lists and objects. Season creation returns
 the rounded overrides. Duel and automatic expedition replies keep the original rolls.
 Use `stored` for a serialized copy and `shorten` only on storage data.
+
+## Ranking sources
+
+`scores` selects the same fixed SQL expressions as the weekly boards. The caller validates the category,
+replaces the category placeholder with a parameter number and binds its value. The text never includes player input.

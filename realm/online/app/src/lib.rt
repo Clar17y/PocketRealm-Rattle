@@ -180,6 +180,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         Ok(pool) => pool,
         Err(message) => return complain(message),
     };
+    onlinediscord::configure(outside.link_secret, outside.web, rankings as u64, bot.is_some(), outside.triage);
     let mut game = Game {
         checkout: payments.is_some(), webhook: outside.webhook,
         mail: mail.as_ref().map(onlinemail::Sender::mailbox),

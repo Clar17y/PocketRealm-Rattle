@@ -104,6 +104,7 @@ static BOSSES: Queue = Queue { scanning: AtomicBool::new(false), jobs: Mutex::ne
 static RUNS: Queue = Queue { scanning: AtomicBool::new(false), jobs: Mutex::new(BTreeMap::new()) };
 
 fn report(kind: &str, id: &str, status: u16, delay: u64) {
+    if !onlineworks::log::enabled(onlineworks::log::ERROR) { return; }
     // Only public round identifiers belong in this log. Never print an error body or arbitrary row text.
     let safe = id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     let id = if safe { id } else { "invalid" };

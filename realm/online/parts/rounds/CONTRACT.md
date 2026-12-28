@@ -90,6 +90,8 @@ entire change, including rewards, and the board delivers messages after commit.
 * Each room caches stats for up to two hours. Timed and forced rounds reload plans and potions.
   `auto-resolve` uses one plan and one supply of potions per fighter for the whole room.
   The cache uses `rattle.expedition_fights`. A miss reloads stats from player rows.
+  When the party has a survivor and the last room starts with no living enemies, the server awards completion immediately.
+  The original counts a round, saves a summary and initializes skill points in that case.
   Clearing a room, wiping or abandoning drops the cache. Automatic resolution runs up to 100 rounds.
   The response keeps full precision, while stored round logs use 16 significant digits. Clearing awards
   loot and tokens, then rests the party or archives completion. A wipe reopens recruitment until the
@@ -106,6 +108,10 @@ Launch invites the guild. Victory and the final wipe notify the party including 
 Other room changes, abandonment and failed recruitment are silent.
 
 ## Boundaries and known differences
+
+With the bot key set, an administrative boss spawn notifies linked subscribers. A kill notifies each contributor
+once across rounds. Expedition recruitment reaches all guild members. Victory and the final wipe reach the party.
+An intermediate wipe, failed recruitment and abandonment send no Discord notice. The news service checks each preference.
 
 * The 64-player capacity is intentional. Administrative boss spawns require one of the two combat
   templates supported by `bossfight`, Alpha Wolf or Ancient Spirit. An unsupported mob receives 400

@@ -661,6 +661,21 @@ def guarded():
     print("Scrolls and the guild count where the original counts them:", len(strikes[0]), "equal strikes")
 
 
+def negative_xp(program="./standstill"):
+    """An invalid reward must not prevent the guided ambush or grant experience."""
+    meadow()
+    tutorial(A)
+    sql(f"UPDATE mob_templates SET xp_reward=-10 WHERE id='{MOUSE}'")
+    with server(program, WORKERS=2) as one:
+        event, = trip(one, 4, 100)["events"]
+    assert event["type"] == "ambush_victory", event
+    assert event["details"]["xp"] == 0, "ambush XP"
+    assert sql(f"""SELECT result->'rewards'->>'xp' FROM activity_logs
+                   WHERE id='{event["details"]["combatLogId"]}' AND result->>'source'='exploration_ambush'""") == [["0"]]
+    assert sql(f"SELECT sum(xp) FROM player_skills WHERE player_id='{A}'") == [["0"]]
+    print("Negative ambush reward gave zero XP")
+
+
 def journey():
     """Check guided combat at the daily cap, then a paid road knockout and its recovery guard."""
     meadow()
@@ -746,7 +761,8 @@ def tax():
 if __name__ == "__main__":
     trials = {"ground": ground, "nodes": nodes, "mining": mining, "lost": lost, "locked": locked,
               "beaten": beaten, "found": found, "chosen": chosen, "laden": laden, "guarded": guarded,
-              "journey": journey, "tax": tax, "crowd": crowd, "parallel": parallel, "page": page, "luck": luck, "order": order}
+              "negative_xp": negative_xp, "journey": journey, "tax": tax, "crowd": crowd, "parallel": parallel,
+              "page": page, "luck": luck, "order": order}
     if len(sys.argv) != 2 or sys.argv[1] not in trials:
         raise SystemExit("world.py " + "|".join(trials))
     trials[sys.argv[1]]()

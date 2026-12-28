@@ -8,7 +8,7 @@ import json
 import sys
 import time
 
-from check import Proxy, player, server, sql, token
+from check import Proxy, player, run_tests, server, sql, token
 from outside import authorities, service
 
 PROGRAM = sys.argv[1]
@@ -43,13 +43,28 @@ def guards():
     with server(PROGRAM, DISCORD_INTERNAL_API_KEY=key, STRIPE_WEBHOOK_SECRET=SECRET) as app:
         for supplied in ({}, {name: 'b' * 32}, {name: key + 'x'}):
             status, body, _ = app.ask('POST', bot, player(1), {}, headers=supplied)
-            assert status == 401 and body['error']['code'] == 'BOT_UNAUTHORIZED'
+            assert status == 401 and body['error']['code'] == 'BOT_UNAUTHORIZED', 'bot key ignored'
         assert app.ask('POST', bot, body={}, headers={name: ' ' + key + ' '})[0] == 400
         assert app.ask('POST', WEBHOOK, body={})[0] == 400
         assert app.ask(*signed(player(1), 'disabled'))[1]['error']['code'] == 'STRIPE_NOT_CONFIGURED'
     with server(PROGRAM, STRIPE_SECRET_KEY=KEY, STRIPE_URL='https://localhost:1', SSL_CERT_FILE=SETTINGS['SSL_CERT_FILE']) as app:
         assert app.ask(*signed(player(1), 'disabled'))[1]['error']['code'] == 'STRIPE_WEBHOOK_NOT_CONFIGURED'
     print('disabled routes, bot before fields and webhook configuration passed', flush=True)
+
+
+def ownership():
+    with server(PROGRAM, **SETTINGS) as app:
+        first = signed(player(9), 'one-grant')
+        assert app.ask(*first)[0] == 200, 'valid signature rejected'
+        first[3]['id'] += '-changed'
+        assert app.ask(*first)[0] == 500, 'changed payment accepted'
+        expiry = "SELECT premium_expires_at FROM accounts WHERE id='account-9'"
+        before = sql(expiry)
+        assert len(before) == 1 and before[0][0] and count('one-grant') == 1
+        assert app.ask(*signed(player(9), 'one-grant'))[0] == 200
+        assert sql(expiry) == before and count('one-grant') == 1, 'second grant'
+        assert app.ask(*signed(player(11), 'one-grant'))[0] == 409, 'wrong owner'
+        assert sql("SELECT is_premium FROM accounts WHERE id='account-11'") == [['f']]
 
 
 def recovery():
@@ -161,7 +176,6 @@ if __name__ == '__main__':
         path = Path(folder)
         authorities(path)
         SETTINGS['SSL_CERT_FILE'] = path / 'issuer.crt'
-        guards()
-        recovery()
-        concurrent()
-        transport(path)
+        run_tests({'guards': lambda _: guards(), 'ownership': lambda _: ownership(),
+                   'recovery': lambda _: recovery(), 'concurrent': lambda _: concurrent(),
+                   'transport': lambda _: transport(path)})

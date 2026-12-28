@@ -6,6 +6,8 @@
 use json::{Json, object};
 pub use newspure::*;
 mod activity;
+mod notices;
+pub use notices::{enable_discord, discord_enabled, notify_player, recruiting, boss_appeared};
 pub use activity::{get_npc_activity_reaction, NpcReaction};
 use std::collections::BTreeSet;
 use std::sync::{Mutex, OnceLock};
@@ -80,9 +82,6 @@ fn save_system(
     });
     Ok(Message { id: row.id, created_at: row.created_at })
 }
-
-/// playerNotifier.ts:17. Push and Discord are out of scope, and nothing goes to a socket.
-pub fn notify_player(_player: &str, _kind: &str, _payload: &Json) -> Work<()> { Ok(()) }
 
 /// blockService.ts:14. Blocks belong to accounts and have a direction. A missing player blocks nobody.
 pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool> {

@@ -42,13 +42,46 @@ EDITS = {
                "seconds.exact": ("999", "998")},
     "live": {"delay.ping": ("INTERVAL", "TIMEOUT"), "delay.pong": ("TIMEOUT", "INTERVAL"),
              "fits.bounded": ("return false", "return true")},
-    "mail/pure": {
-        "space.limit": ("< 256", "<= 256"),
+    "https/pure": {
+        "room.limit": ("< places", "<= places"),
         "remaining.limit": ("65536", "65537"),
         "remaining.room": ("65536", "65535"),
         "visible.single": (">= 33", ">= 10"),
+    },
+    "mail/pure": {
         "delay.bounded": ("{ 10 }", "{ 11 }"),
         "delay.last": ("tries == 1", "tries <= 2"),
+    },
+    "shared/champion/pure": {
+        "days_ms.exact": ("86_400_000", "86_400_001"),
+        "start.current": ("else { now }", "else { expiry }"),
+        "start.retained": ("{ expiry }", "{ now }"),
+        "start.choice": ("{ expiry }", "{ expiry.saturating_add(1) }"),
+        "fresh.age": ("<= 300", "<= 301"),
+        "retry.last": ("tries < 2", "tries <= 2"),
+    },
+    "push/pure": {
+        "expired.only": ("status == 404", "status >= 404"),
+        "expired.missing": ("status == 404", "status == 410"),
+        "expired.gone": ("status == 410", "status == 404"),
+        "fits.room": ("4079", "4080"),
+        "fits.accept": ("4079", "4078"),
+        "plaintext.final_mark": ("bytes.push(2)", "bytes.push(1)"),
+        "record.frame": ("16, 0, 65", "16, 0, 64"),
+    },
+    "parts/discord/desk": {
+        "grant.small": ("5 +", "6 +"),
+        "grant.cap": ("500u32", "501u32"),
+        "grant.full": ("500u32", "502u32"),
+    },
+    "parts/discord/member/pure": {
+        "expiry.later": ("saturating_add", "saturating_sub"),
+        "expiry.code": ("900_000", "900_001"),
+        "expiry.challenge": ("120_000", "120_001"),
+        "offset.bound": ("min(100)", "min(101)"),
+        "offset.exact": ("mul(10)", "mul(9)"),
+        "fresh.disabled": (" < seconds", " <= seconds"),
+        "fresh.expired": ("min(900)", "min(901)"),
     },
     "parts/awards": {
         "bonus.exact": ("5 +", "6 +"), "bonus.positive": ("5 +", "4 +"),
@@ -156,15 +189,63 @@ def mutations():
         raise ValueError(f"stale controls {sorted(pending)}")
 
 
+def outside_edits(helper):
+    """Only the disposable runtime copy gets these switches. Each SQL variant stays a fixed statement."""
+    switch = helper.switch
+    scout = "onlinenews::notify_player(tx, target, onlinenews::Notice::Scout(name))?;"
+    later = "let _ = tx.after_commit(move || { service.queue.put(job); });"
+    guard = "provided.is_empty() || !crypto::ct::eq(expected, &crypto::sha2::sha256(provided.as_bytes()))"
+    return {
+        "shared/champion/src/lib.rt": [
+            ("if let Some(saved) = previous(tx, input)? { return", "if let Some(saved) = previous(tx, input)? { "
+             f'if {switch("double_grant")} {{ tx.ask("UPDATE accounts SET premium_expires_at=premium_expires_at'
+             " + interval '30 days' WHERE id=$1\", &[&account_id])?; } return"),
+            ("if saved.player_id == input.player_id", f'if {switch("wrong_owner")} || saved.player_id == input.player_id'),
+            ("let tag = pure::signature(secret, raw,", f'let mut bytes = raw.to_vec(); if {switch("changed_bytes")} {{ bytes.push(32); }} '
+             "let raw = bytes.as_slice(); let tag = pure::signature(secret, raw,"),
+        ],
+        "app/src/entry.rt": [(guard, f'!({switch("bot_key")}) && ({guard})')],
+        "works/src/act.rt": [
+            ("if next == Next::Ask { next = ", "if next == Next::Ask { "
+             f'if {switch("lost_notice")} {{ ends.delivery.clear(); }} next = '),
+        ],
+        "parts/people/src/duel.rt": [(scout, f'{scout} if {switch("twice_scout")} {{ {scout} }}')],
+        "triage/src/lib.rt": [
+            ("if !queue.as_ref()", f'if {switch("twice_ticket")} {{ if let Some(q) = queue {{ q.put(body.clone()); }} }} if !queue.as_ref()'),
+        ],
+        "parts/discord/src/notes.rt": [("if links.is_empty()", f'if !({switch("unlinked")}) && links.is_empty()')],
+        "parts/discord/src/xp.rt": [("grant(old.daily.max(0) as u32,", f'grant(if {switch("over_cap")} {{ 0 }} else {{ old.daily.max(0) as u32 }},')],
+        "parts/discord/member/src/links.rt": [
+            ("AND used_at IS NULL AND expires_at>", "AND (used_at IS NULL OR $3::boolean) AND ($4::boolean OR expires_at>"),
+            ("'1 ms'\n        RETURNING discord_guild_id,discord_user_id", "'1 ms')\n        RETURNING discord_guild_id,discord_user_id"),
+            ("&digest(secret, code), &now]", f'&digest(secret, code), &now, &({switch("reuse_code")}), &({switch("late_code")})]'),
+        ],
+        "parts/discord/member/src/duels.rt": [
+            ("AND status='pending' AND target_discord_user_id", "AND (status='pending' OR $4::boolean) AND target_discord_user_id"),
+            ('target_player_id", &[&id, &user, &now]', 'target_player_id", &[&id, &user, &now, &(' + switch("repeat_duel") + ')]'),
+        ],
+        "push/src/lib.rt": [
+            (later, f'if {switch("push_early")} {{ service.queue.put(job); }} else {{ {later} }}'),
+            ("if expired(status)", f'if expired(status) && !(status == 410 && {switch("gone_push")})'),
+        ],
+        "app/src/settings.rt": [("if comparison { onlinehttps::Reach::Any", f'if comparison || {switch("private_push")} {{ onlinehttps::Reach::Any')],
+    }
+
+
 def trial_edits():
     helper = trial_faults()
-    for name in ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt"):
+    outside = outside_edits(helper)
+    paths = ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt",
+             "parts/entry/src/starter.rt", *helper.REPAIRS, *outside)
+    for name in dict.fromkeys(paths):
         text = (ONLINE / name).read_text(encoding="utf8")
         changed = helper.change(name, text)
         if name == "works/src/act.rt":
             # Enqueue the letter before knowing whether the write commits.
-            keep = "self.ends.delivery = Some(Box::new(enqueue));"
+            keep = "self.ends.delivery.push(Box::new(enqueue));"
             changed = helper.replace(changed, keep, "if " + helper.switch("letter") + " { enqueue(); } else { " + keep + " }")
+        for old, new in outside.get(name, ()):
+            changed = helper.replace(changed, old, new)
         yield name, changed
     # The same contract both earns a payment and causes a level change. Exercise the
     # two independent observations in settle.rise before the real statements run.
@@ -249,9 +330,11 @@ def faulty(parent, output):
     for name, changed in trial_edits():
         (tree / name).write_text(changed, encoding="utf8")
     settle = "shared/settle/trials"
-    subprocess.run([*BAZEL, label(tree / "app", "online"), label(tree / settle, "settle_trial")], cwd=ROOT, check=True)
+    subprocess.run([*BAZEL, label(tree / "app", "online"), label(tree / "app", "standstill"),
+                    label(tree / settle, "settle_trial")], cwd=ROOT, check=True)
     built = ROOT / "bazel-bin" / tree.relative_to(ROOT)
     shutil.copy2(built / "app/online", output / "bin/faulty")
+    shutil.copy2(built / "app/standstill", output / "bin/standstill")
     dest = output / "settlement/bin"
     dest.mkdir(parents=True)
     shutil.copy2(built / settle / "settle_trial", dest)

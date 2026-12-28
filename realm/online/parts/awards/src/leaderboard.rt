@@ -14,7 +14,7 @@ const CACHE_PUBLIC_LONG: &str = "public, max-age=3600";
 const CACHE_PUBLIC_MEDIUM: &str = "public, max-age=900";
 const CACHE_PRIVATE_SHORT: &str = "private, max-age=60";
 /// All calculations for visitors. One worker does them.
-pub(super) const KEY: &str = "awards/rankings";
+pub(super) const KEY: &str = onlineparts::RANKING_READ;
 const PAGE_SIZE: usize = 25;
 const PUBLIC_SUMMARY_LIMIT: usize = 3;
 /// Questions of one player for the own place that may wait. Each costs as much as a page and helps nobody else.

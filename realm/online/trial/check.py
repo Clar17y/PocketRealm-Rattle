@@ -42,6 +42,11 @@ def standstill(program: str) -> str:
     return str(Path(program).absolute().with_name("standstill"))
 
 
+def port():
+    with socket.create_server(("127.0.0.1", 0)) as reserve:
+        return reserve.getsockname()[1]
+
+
 def recording(name):
     with gzip.open(RECORDINGS / (name + ".json.gz")) as file:
         return json.load(file)
@@ -190,10 +195,17 @@ class Proxy:
 class Server:
     def __init__(self, program: str, url: str = DATABASE, log=None, **settings):
         env = {"PATH": "/usr/bin:/bin", "DATABASE_URL": url, "JWT_SECRET": SECRET, "PORT": "0", "ONLINE_TRIAL": "1", **{k: str(v) for k, v in settings.items()}}
-        if program == "./bin/faulty":
+        if program in ("./bin/faulty", standstill("./bin/faulty")):
             env["TRIAL_FAULT"] = os.environ["TRIAL_FAULT"]
         self.process = subprocess.Popen([program], env=env, stdout=subprocess.PIPE, stderr=log, text=True)
-        self.port = int(self.process.stdout.readline().rsplit(":", 1)[1].rstrip(".\n"))
+        # Quiet levels omit the listener line. The caller supplies a port in that case.
+        self.port = int(env["PORT"])
+        if not self.port:
+            if not select.select([self.process.stdout], [], [], 30)[0]:
+                self.process.kill()
+                self.process.wait(10)
+                raise AssertionError("missing listener line")
+            self.port = int(self.process.stdout.readline().rsplit(":", 1)[1].rstrip(".\n"))
         self.tokens = {}
 
     def send(self, method: str, path: str, who: str | None = None, body=None, timeout: float = 60, headers=()):
@@ -232,8 +244,12 @@ class Server:
     def ready(self, wanted: int = 200, seconds: float = 15) -> float:
         start = time.monotonic()
         while time.monotonic() < start + seconds:
-            if self.ask("GET", "/health/ready")[0] == wanted:
-                return time.monotonic() - start
+            try:
+                if self.ask("GET", "/health/ready")[0] == wanted:
+                    return time.monotonic() - start
+            except ConnectionRefusedError:
+                if self.process.poll() is not None:
+                    raise
             time.sleep(0.02)
         raise AssertionError(f"/health/ready is not {wanted}")
 
@@ -890,7 +906,7 @@ def release(program):
             with server(program, log=log, **settings):
                 pass
             log.seek(0)
-            assert log.readline().strip() == f"PocketRealm {expected}"
+            assert log.readline().strip() == f"PocketRealm {expected}", "wrong release"
     with tempfile.TemporaryFile("w+") as log:
         with server(standstill(program), log=log, APP_VERSION="release\nforged"):
             pass
@@ -952,7 +968,7 @@ def disband_log(program):
                     sql(f"DELETE FROM guilds WHERE id='{gid}'")
         log.seek(0)
         lines = log.read().splitlines()
-        assert [line for line in lines if line.startswith("Guild disbanded")] == expected, lines
+        assert [line for line in lines if line.startswith("Guild disbanded")] == expected, ("disband count", lines)
         assert all("PrivateMarker" not in line and other not in line for line in lines)
 
 

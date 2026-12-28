@@ -1,0 +1,31 @@
+#![dialect(Rust)]
+
+//! Arena fights with full resources on both sides.
+use json::Json;
+use onlinefighters as fighters;
+use onlineworks::{Fault, Tx, Work};
+
+mod journal;
+pub use journal::line;
+
+/// A missing allocation is empty. Never create one or consult the player's current pools.
+pub fn ghost_fighter(tx: &mut Tx<'_>, player: &str) -> Work<pvp::Fighter> {
+    let stats = onlinegrowth::progression(tx, player)?.ok_or(Fault::BadRow)?.attributes;
+    let gear = onlinegear::stats(tx, player)?;
+    let hand = fighters::main_hand(tx, player)?;
+    let (mask, worn) = fighters::equipped(hand.as_deref(), &gear);
+    let slots = fighters::active_template(tx, player)?.iter().map(fighters::slot).collect::<Work<Vec<_>>>()?;
+    let allocations = tx.ask("SELECT allocations::text FROM skill_point_allocations WHERE player_id=$1", &[&player])?;
+    let raw = allocations.get(0).map(|row| rowbase::text(row, 0)).transpose()?.flatten();
+    let points = onlinegrowth::points([1; 15], raw.as_deref().unwrap_or("{}"))?;
+    let book = fighters::book(&points.unlocked_actions)?;
+    let mut level = |skill| onlinegrowth::skill_level(tx, player, skill).map(|n| n.clamp(1, 100) as u32);
+    let melee = level("melee")?;
+    let form = styles::Form { ranged: level("ranged")?, magic: level("magic")?, broken: 0 };
+    pvp::fighter(&pvp::Loadout { stats, melee, form, mask, worn, slots, book }).map_err(|_| Fault::BadRow)
+}
+
+pub fn entries(fight: &pvp::Fight, left: &str, right: &str) -> Work<Json> {
+    let rows = fight.log.iter().map(|e| line(e, left, right)).collect::<Work<Vec<_>>>()?;
+    Ok(Json::List(fighters::map_log(&rows)?))
+}

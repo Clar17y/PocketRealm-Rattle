@@ -1,0 +1,61 @@
+# Offline bot lab
+
+Run from the repository root with the prepared image and a game checkout containing revision 49b2bb4e. The wrapper reads the original source from the commit. It compiles that source and runs both sides in a container with only loopback. All accounts and credentials are fixtures. No live bot configuration is needed.
+
+```
+python -m online.bot.lab --game game test
+python -m online.bot.lab --game game replay start lookup
+python -m online.bot.lab --game game record pure-xp
+python -m online.bot.lab --game game --bot ./discordbot replay start
+```
+
+In the managed lab use the request service from the root. Send `record SUITE...`, `original SUITE...`, `test` or `commit`. Use at most six suites per request. Record only when changing the reference. The wrapper copies out only the names supplied to record.
+
+## Recordings
+
+Each file in `recordings` is a gzip compressed JSON array. Each entry is one step, in order. Cases live in `cases`. A wire suite starts a new bot and normally adds a ready step. A case supplies the event and game answers. It can schedule a Discord failure by method and route, reject a Redis operation or stop the bot. Unrecognized requests, unused failures and unconsumed answers fail the run.
+
+The five `pure-*` suites call the original compiled exports. Each entry holds module path, export name, arguments and value or exception. Maps become ordered pairs. Card builders use their own JSON conversion. The XP cases also include normalized text when the original returns a fingerprint. The lab checks the text against that fingerprint. A replacement started with the argument `pure` gets each recorded call as a line `{"path", "name", "args"}` and answers with a line `{"value"}` or `{"error": true}`. Whether a call fails has to agree, the words of an error and the normalized text are not compared. For the wire suites the replacement receives the environment of the original, and the argument `register` for registration.
+
+Wire entries contain a step name, ordered requests grouped in `lanes`, allocated IDs, Redis commands and idle reads. Exits record the exit code and signal. The main lane preserves interaction order across both services. The three jobs may interleave. Each keeps its own order. Generated IDs bind by kind and occurrence, including references in paths and message text. The comparison checks request counts, methods, paths, decoded query parameters, JSON values, audit reasons, identify and resume data and observed close codes. Object key order is immaterial. Array order matters. The comparison test mutates a request sequence and swaps two independent jobs.
+
+Initial reads and scripted job reads count. Other empty timer polls are checked for the expected method, route, query and absence of a body. Their timing and count vary and are kept in `idle` for inspection only. Redis is diagnostic because a replacement may keep claims in memory. In the suites `redis-*` it refuses commands, so only the original can replay them. In `fatal` Discord refuses the bot for good. The original goes on asking the game, while another program has to end with status 1. Library headers, connection properties, credentials, heartbeat jitter and logs are excluded. Heartbeats are acknowledged except during the missed heartbeat case. A 429 retry must respect the supplied wait.
+
+## Time and scope
+
+Wall time is fixed. The original loads `time.mjs` to divide its three job intervals by 60. Redis expiry uses the same factor on a monotonic clock. The replacement must provide equivalent lab timing for timed cases. The expiry suite takes just over a minute. Network waits use real time. Steps wait for pending replies and a quiet period, with explicit waits for startup, jobs, reconnects, delays and signals. A quiet period cannot prove the absence of arbitrarily late work.
+
+The stand-ins implement the subset exercised by the bot. The gateway supports small masked client frames and JSON dispatch. Game answers come from the original response types. The lab tests client behavior against those answers. It does not validate a live service, game persistence or operator scripts.
+
+## Bot and game together
+
+The paired lab uses the same Discord stand-in. A local HTTPS relay forwards the bot's game requests to the running server with a repeatable request ID. It sends the original response bytes back to the bot and decodes a copy for comparison. The server has its own database and cache. The bot uses a separate in-memory cache. The two share only the game API. Outside services stay inside the lab.
+
+Run from the root with the same game checkout and prepared images.
+
+```
+python -m online.bot.pair --game game test
+python -m online.bot.pair --game game record pair-link
+python -m online.bot.pair --game game replay pair-link pair-duel
+python -m online.bot.pair --game game --bot ./botstandstill --server ./standstill replay pair-link
+```
+
+Either replacement can run alone with the other original. Only the original pair may record. The managed service accepts up to six names per request. Use `record`, `original`, `bot`, `server` or `both` with paired names. Use `alone` with standalone names. The paired `test` checks that removing, duplicating or changing a Discord message, a game exchange or a row causes a difference. It also checks status, outside deliveries, website replies and references to generated values.
+
+Cases are in `pairs/cases`. Each starts with the reference world and four players, fresh caches, a new Discord server and a new bot. They use the same fixed clock and faster bot timers as the standalone lab. Website requests use the reference player sessions. Fixture steps change specific rows, for instance to bring a deadline forward. A step waits for pending traffic and a quiet period. Steps expecting a job also wait for its receipt or another named event.
+
+| Suite | Steps | Coverage |
+| --- | ---: | --- |
+| pair-link | 27 | Website claims, roles, player views, unlink, conflicts and expiry |
+| pair-duel | 30 | Decline, fights, every replay page, deadline, two presses and a lost link |
+| pair-support | 18 | Private report, website ticket, staff cards, threads, status and archive |
+| pair-notices | 30 | Preferences, arena, boss, expedition, turn cap and refused delivery |
+| pair-xp | 19 | Counting, cooldown, level role, staff adjustments and daily cap |
+| pair-search | 29 | Catalogue, wiki, choices, misses and retired content |
+| pair-trouble | 13 | Lost requests, lost answers, restart during role sync and ticket recovery |
+
+Each gzip file in `pairs/recordings` holds an ordered JSON array. Each step contains the bot traffic in `lanes`, issued Discord IDs, any website request and answer in `web`, the before and after images of changed rows in `rows`, and outside deliveries in `messages`. A game exchange includes the status and body. A `drop` records which side of the game action lost the connection. Empty successful job reads with the expected query are omitted. A refusal, a nonempty read and a write all count.
+
+Replay binds issued Discord IDs, generated row IDs, public ticket numbers, link codes and their stored hashes across steps. It compares JSON values, request order within each lane, row contents by key and outside deliveries by destination. Library headers, credentials, internal cache calls and timer jitter are excluded. A difference prints the suite and paths into the comparison. A failed setup or missing prerequisite can stop a case before comparison.
+
+The server lab omits scheduled background work. The full-turn case reads the real bank through both interfaces and supplies the event that the separate sweep would queue. The bot polls, sends and acknowledges it. The lab measures requests and committed changes at step boundaries. It cannot show live client rendering, intermediate writes that cancel out within a step, or every possible order of concurrent requests.

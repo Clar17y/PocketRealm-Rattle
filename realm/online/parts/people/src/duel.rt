@@ -149,6 +149,7 @@ fn scout(tx: &mut Tx<'_>, actor: &str, name: &str, target: &str, level: u32, req
         scouter_id: actor.into(), target_id: target.into(), ..Default::default()
     }.create(tx, &[])?;
     onlinepush::player(tx, onlinepush::Message::Scout(name), target);
+    onlinenews::notify_player(tx, target, onlinenews::Notice::Scout(name))?;
     Ok(json(200, &object! {
         "combatLevel": level, "attackStyle": style.as_deref().unwrap_or("melee"), "armorClass": armor.as_deref().unwrap_or("none"),
         "powerRating": power(tx, target)?, "myPowerRating": power(tx, actor)?, "templateInfo": info,
@@ -301,6 +302,7 @@ fn challenge(tx: &mut Tx<'_>, bout: &Bout<'_>, a: &PvpRating, b: &PvpRating, adm
         if amount > 0 { onlineprogress::track(tx, id, "pvp_damage", amount, &onlineprogress::Metadata::default())?; }
     }
     onlinepush::player(tx, onlinepush::Message::Attack(bout.name, &saved.id), target);
+    onlinenews::notify_player(tx, target, onlinenews::Notice::Attack(bout.name))?;
     if let Some(id) = winner { onlinesettle::settle(tx, id, &dues, &mut done.live)?; }
     Ok(done)
 }

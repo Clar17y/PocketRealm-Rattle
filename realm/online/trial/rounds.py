@@ -11,7 +11,8 @@ import time
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
-from check import Proxy, Session, example, held, ids, put, receipts, recording, run_tests, server, soon, sql, token, turns, until, waits, warm_visit
+from check import (Proxy, Session, example, held, ids, port, put, receipts, recording, run_tests, server, soon,
+                   sql, standstill, token, turns, until, waits, warm_visit)
 import rows
 
 
@@ -370,11 +371,16 @@ def refuse_insert(table, condition="true"):
 def refused_event(program):
     rows.load(rows.tables())
     sql("""INSERT INTO world_events(id,type,title,description,effect_type,effect_value,started_at,expires_at)
-           VALUES ('ended','mob','Ended','Trial','damage_up',0.1,now()-interval '2 minutes',now()-interval '1 minute')""")
-    with refuse_insert("chat_messages", "NEW.message LIKE 'Event ended: %'"), server(program) as s:
-        assert s.ask("GET", "/api/v1/events", login(s)[0])[0] == 200
-        assert sql("SELECT status FROM world_events WHERE id='ended'") == [["expired"]]
-        assert sql("SELECT count(*) FROM chat_messages WHERE message LIKE 'Event ended: %'") == [["0"]]
+           VALUES ('ended','mob','Ended','Trial','damage_up',0.1,'2001-01-01','2001-01-02')""")
+    with refuse_insert("chat_messages", "NEW.message LIKE 'Event ended: %'"):
+        for level in ("error", "silent"):
+            sql("UPDATE world_events SET status='active' WHERE id='ended'")
+            with tempfile.TemporaryFile("w+") as log, server(standstill(program), log=log, PORT=port(), LOG_LEVEL=level) as s:
+                assert s.ask("GET", "/api/v1/events", login(s)[0])[0] == 200
+                assert sql("SELECT status FROM world_events WHERE id='ended'") == [["expired"]]
+                assert sql("SELECT count(*) FROM chat_messages WHERE message LIKE 'Event ended: %'") == [["0"]]
+                log.seek(0)
+                assert ("optional step refused P0001" in log.read()) == (level == "error"), level
 
 
 def boss_fall(program, refuse=False):
@@ -433,7 +439,7 @@ REWARD = dict(loot=[dict(itemTemplateId="fang", quantity=2, itemName="Fang", rar
 def boss_columns(program):
     path = before_step("bossfall", "finish-wolf-1-resolve")["requests"][0]["url"]
     sql("UPDATE boss_encounters SET next_round_at=TIMESTAMP '2099-01-01'")
-    with tempfile.TemporaryFile("w+") as log, server(program, log=log) as s:
+    with tempfile.TemporaryFile("w+") as log, server(standstill(program), log=log, PORT=port(), LOG_LEVEL="warn") as s:
         a, b, _, _ = login(s)
 
         def save(effects, summaries, rewards):
@@ -475,6 +481,12 @@ def boss_columns(program):
             save([], None, {a: broken})
             assert read(path)["myRewards"] is None
         assert warnings() == [3, 3, 9]
+    # The last malformed reward is still present. Suppressing the warning must not change the page.
+    with tempfile.TemporaryFile("w+") as log, server(standstill(program), log=log, PORT=port(), LOG_LEVEL="error") as s:
+        status, body, _ = s.ask("GET", path, login(s)[0])
+        assert status == 200 and body["myRewards"] is None
+        log.seek(0)
+        assert "warning invalid boss JSON" not in log.read(), "boss warning at error"
 
 
 def boss_carry(program):
@@ -522,7 +534,7 @@ def broken_run(program):
                           FROM guild_expeditions""") == [["in_progress", "t", "0"]]
         sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01'")
         status, body, _ = s.ask("GET", path, who)
-        assert status == 200 and body["expedition"]["status"] == "failed", (run, body)
+        assert status == 200 and body["expedition"]["status"] == "failed", ("broken run", status, body)
 
     runs = batch(False, 3)[:3]
     sql(f"""UPDATE guild_expeditions SET theme_id='missing' WHERE id='{runs[0][0]}';
@@ -1110,7 +1122,7 @@ def expedition_status(program):
             sql(f"UPDATE guild_expeditions SET status='{saved}'")
             status, body, _ = s.ask("GET", path, who)
             expected = "failed" if saved in ("", "unknown") else saved
-            assert status == 200 and body["expedition"]["status"] == expected, (status, body)
+            assert status == 200 and body["expedition"]["status"] == expected, ("saved status", status, body)
             assert sql("SELECT status,round_number FROM guild_expeditions") == [[saved, "0"]]
 
 

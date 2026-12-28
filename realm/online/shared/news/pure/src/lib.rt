@@ -6,6 +6,37 @@
 #[cfg(test)]
 mod tests;
 
+/// Only these game actions send a notice to an individual player.
+#[derive(Clone, Copy)]
+pub enum Notice<'a> {
+    Scout(&'a str),
+    Attack(&'a str),
+    Defeat(&'a str),
+    Recruiting(u32),
+    Finished(i32, Option<i32>),
+}
+
+pub fn notice(item: Notice<'_>) -> (&'static str, json::Json) {
+    use json::object;
+    match item {
+        Notice::Scout(name) => ("pvp_scout", object! { "scouterName": name }),
+        Notice::Attack(name) => ("pvp_attack", object! { "attackerName": name }),
+        Notice::Defeat(name) => ("boss_defeated", object! { "bossName": name }),
+        Notice::Recruiting(tier) => ("expedition_recruiting", object! { "tier": tier }),
+        Notice::Finished(tier, attempts) => {
+            let tier = f64::from(tier);
+            ("expedition_finished", match attempts {
+                None => object! { "tier": tier, "outcome": "victory" },
+                Some(n) => object! { "tier": tier, "outcome": "failed", "attempts": f64::from(n) },
+            })
+        }
+    }
+}
+
+pub fn appearance(boss: &str, zone: &str) -> json::Json {
+    json::object! { "bossName": boss, "zoneName": zone }
+}
+
 pub const MAX_MESSAGE_LENGTH: usize = 200;
 pub const HISTORY_LIMIT: i64 = 50;
 pub const WORLD_RATE_LIMIT_MS: u64 = 2_000;

@@ -47,9 +47,11 @@ It submits the write once for `chat:send`. Other event names return `None`.
   `chat:pinned` with an ID and message. Unpin clears both fields. Pins are transient.
 - The bridge calls `onlinepeople::set_online_players(&ids)` when the set of players with
   authenticated live sessions changes. The initial set is empty. No friend-specific socket
-  event appears in the friends recording. With push enabled a scout notifies the target,
-  including a self-scout. A challenge notifies the defender with the match ID, except where the original
-  stopped before notifying after a human defender lost. Friendly spars send no push.
+  event appears in the friends recording. The server stores push subscriptions and reads Discord links.
+  With push enabled a scout notifies the target, including a self-scout. A challenge notifies the defender
+  with the match ID, except where the original stopped before notifying after a human defender lost.
+  With the bot key set, a scout or a challenge reaching route credit can also enqueue a Discord notice for the target.
+  Friendly spars notify nobody. A win against a human enqueues no Discord notice. The scout names the signed-in player.
 
 ## Sparring and Arena
 
@@ -63,6 +65,8 @@ Bracket and turn refusals retain the applicable initialization writes. A challen
 outside the bracket while waiting for the bank gets 409, also if the turns are too few. The original checks
 the turns first and answers 400 then. Nobody pays in either case. The locked pair decides both ratings,
 streaks and the match. Account roles from the database govern cooldown and rating exemptions.
+An unarmed Arena fighter uses the strongest combat skill for weapon damage and costs in both
+the reply and the saved match. The displayed style stays melee.
 Combat uses `onlinefighters` preparation and log mapping and the `pvp` kernel. The adapter
 requires equipment and plans representable by the kernel. After a win against a human, the
 attacker gets the saved result with status 200. Neither side receives quest, badge or guild
@@ -87,6 +91,7 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
   initializes the skills and spends 200 turns. The subsequent `fight` starts with those
   skills and 200 fewer turns.
 - In `challenge-revenge-b-vs-a` a saved victory returns 200. The original returned 500.
+  A saved human victory in `push-matches` also returns 200 where the original returned 500.
   In `race-challenge-c` both wins count toward rating and streak. The second match starts
   at the updated rating, which also appears when `notif-read-all-c` acknowledges the match.
   The bridge checks current zone membership. Three former listeners received the Gladiator

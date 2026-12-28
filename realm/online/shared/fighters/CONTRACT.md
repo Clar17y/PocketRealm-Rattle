@@ -48,3 +48,6 @@ A piece that breaks counts until the action ends. A broken main hand supplies on
 A weapon uses the hero's actual skill even below its requirement.
 Wear requires a maximum durability on the template. It supplies the maximum if the item lacks one.
 Missing current durability defaults to the item's maximum.
+
+`equipped` packs a main hand and the equipment totals without loading the live pools.
+Both ordinary preparation and read-only duels use this conversion.

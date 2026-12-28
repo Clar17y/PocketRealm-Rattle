@@ -1,13 +1,15 @@
 #![dialect(Rust)]
 
 mod links;
+pub use links::configure;
 mod reads;
 mod search;
 mod duels;
+mod desk;
 mod xp;
 mod tickets;
 mod notes;
-mod sweep;
+pub mod sweep;
 
 use api::routes::{Method, Route};
 use api::{Input, Refusal, refusal};
@@ -21,5 +23,10 @@ pub fn handles(route: &Route) -> bool {
 pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
     -> Result<Option<Box<dyn Act + Send>>, Refusal>
 {
+    if let Some(job) = xp::route(input, id, seed)
+        .or_else(|| tickets::route(route, input, id, seed))
+        .or_else(|| notes::route(route, input, id, seed)) {
+        return Ok(Some(job));
+    }
     links::route(route, input, claims, id, seed)
 }

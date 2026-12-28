@@ -237,6 +237,7 @@ pub fn spawn_boss(tx: &mut Tx<'_>, admin_id: &str, mob_template_id: &str, zone_i
 
     let zone = event.zone_name.as_deref().unwrap_or("unknown");
     onlinepush::send(tx, onlinepush::Message::Appeared(&mob_name, zone), || onlinepush::Audience::All);
+    onlinenews::boss_appeared(tx, &mob_name, zone)?;
     Ok(json(200, &object! {
         "success": true,
         "event": to_json(&event)?,

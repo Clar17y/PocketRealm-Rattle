@@ -3,7 +3,7 @@
     "suite": "baglimits",
     "step": "mine-node-race",
     "reason": "Both miners act in sequence after the last potion. Two yields and two payments persist.",
-    "reference": "parts/goods/CONTRACT.md, baglimits",
+    "reference": "parts/goods/CONTRACT.md, In `baglimits` the later use, repair or gathering request sees the first result.",
     "fields": [
       {
         "path": "/responses/0/json/stateUpdates/inventoryUsedSlots",
@@ -207,7 +207,7 @@
     "suite": "baglimits",
     "step": "repair-item-race",
     "reason": "The second repair sees full durability and has no cost.",
-    "reference": "parts/goods/CONTRACT.md, baglimits",
+    "reference": "parts/goods/CONTRACT.md, In `baglimits` the later use, repair or gathering request sees the first result.",
     "fields": [
       {
         "path": "/responses/1/status",
@@ -257,7 +257,7 @@
     "suite": "baglimits",
     "step": "use-hp-race",
     "reason": "The second potion heals four HP and removes the final dose.",
-    "reference": "parts/goods/CONTRACT.md, baglimits",
+    "reference": "parts/goods/CONTRACT.md, In `baglimits` the later use, repair or gathering request sees the first result.",
     "fields": [
       {
         "path": "/responses/1/status",
@@ -350,7 +350,7 @@
     "suite": "boss",
     "step": "boss-get-triggers-round-resolution",
     "reason": "World defeat and personal badges pass the two zone announcements during membership checks. Pairing by message position rotates the same chat IDs.",
-    "reference": "app/CONTRACT.md, Each room has its own queue",
+    "reference": "app/CONTRACT.md, Each room has its own queue, and one read serves all that waited when it began.",
     "fields": [
       {
         "path": "/messages/a/1/1/channelType",
@@ -719,7 +719,7 @@
     "suite": "bossfall",
     "step": "finish-wolf-1-resolve",
     "reason": "World defeat and personal badges pass the two zone announcements during membership checks. Pairing by message position rotates the same chat IDs.",
-    "reference": "app/CONTRACT.md, Each room has its own queue",
+    "reference": "app/CONTRACT.md, Each room has its own queue, and one read serves all that waited when it began.",
     "fields": [
       {
         "path": "/messages/a/1/1/channelType",
@@ -1088,7 +1088,7 @@
     "suite": "closed",
     "step": "bad-loot",
     "reason": "The malformed Redis session has no corresponding stored loot.",
-    "reference": "parts/goods/CONTRACT.md, bad-loot",
+    "reference": "parts/goods/CONTRACT.md, The private database has no matching session, so both attempts report expired loot without granting an item.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -1111,7 +1111,7 @@
     "suite": "closed",
     "step": "bad-loot-restored",
     "reason": "The repeated claim still sees no session.",
-    "reference": "parts/goods/CONTRACT.md, bad-loot",
+    "reference": "parts/goods/CONTRACT.md, The private database has no matching session, so both attempts report expired loot without granting an item.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -1134,7 +1134,7 @@
     "suite": "closed",
     "step": "bet-busy",
     "reason": "The late bet sees betting closed after settlement.",
-    "reference": "parts/office/CONTRACT.md, closed",
+    "reference": "parts/office/CONTRACT.md, It pays on the first due request, so that request's seed and event timing carry through the result and history.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -1157,7 +1157,7 @@
     "suite": "closed",
     "step": "resolution-busy",
     "reason": "No Redis resolver lock blocks settlement. First request spins 28 and sends the result.",
-    "reference": "parts/office/CONTRACT.md, closed",
+    "reference": "parts/office/CONTRACT.md, It pays on the first due request, so that request's seed and event timing carry through the result and history.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -1252,7 +1252,7 @@
     "suite": "closed",
     "step": "results",
     "reason": "The history retains spin 28.",
-    "reference": "parts/office/CONTRACT.md, closed",
+    "reference": "parts/office/CONTRACT.md, It pays on the first due request, so that request's seed and event timing carry through the result and history.",
     "fields": [
       {
         "path": "/responses/0/json/history/0/result",
@@ -1265,7 +1265,7 @@
     "suite": "closed",
     "step": "settle",
     "reason": "Spin 28 already paid, skipping the later spin of 33, its payouts and event.",
-    "reference": "parts/office/CONTRACT.md, closed",
+    "reference": "parts/office/CONTRACT.md, It pays on the first due request, so that request's seed and event timing carry through the result and history.",
     "fields": [
       {
         "path": "/responses/0/json/result",
@@ -1313,7 +1313,7 @@
     "suite": "closed",
     "step": "show-result",
     "reason": "The display retains spin 28.",
-    "reference": "parts/office/CONTRACT.md, closed",
+    "reference": "parts/office/CONTRACT.md, It pays on the first due request, so that request's seed and event timing carry through the result and history.",
     "fields": [
       {
         "path": "/responses/0/json/result",
@@ -1326,7 +1326,7 @@
     "suite": "contention",
     "step": "competing-turns",
     "reason": "Three serialized exchanges spend 10, 11 and 12 turns in that order. Only the two intermediate replies change. Final gold and turns agree.",
-    "reference": "works/CONTRACT.md, One board key runs at a time",
+    "reference": "works/CONTRACT.md, One board key runs at a time, so actions that share a key run one after the other.",
     "fields": [
       {
         "path": "/responses/1/json/goldBalance",
@@ -1354,7 +1354,7 @@
     "suite": "craftlimits",
     "step": "forge-reroll-sacrifice-race",
     "reason": "The second reroll sees the consumed sacrifice missing.",
-    "reference": "parts/goods/CONTRACT.md, craftlimits",
+    "reference": "parts/goods/CONTRACT.md, In `craftlimits` a second attempt to spend the same sacrifice finds it missing, and a second salvage finds no eligible piece.",
     "fields": [
       {
         "path": "/responses/1/status",
@@ -1377,7 +1377,7 @@
     "suite": "craftlimits",
     "step": "forge-upgrade-sacrifice-race",
     "reason": "The second upgrade sees the consumed sacrifice missing.",
-    "reference": "parts/goods/CONTRACT.md, craftlimits",
+    "reference": "parts/goods/CONTRACT.md, In `craftlimits` a second attempt to spend the same sacrifice finds it missing, and a second salvage finds no eligible piece.",
     "fields": [
       {
         "path": "/responses/1/status",
@@ -1400,7 +1400,7 @@
     "suite": "craftlimits",
     "step": "salvage-batch-race",
     "reason": "The first caller salvages the batch. The other finds no eligible items.",
-    "reference": "parts/goods/CONTRACT.md, craftlimits",
+    "reference": "parts/goods/CONTRACT.md, In `craftlimits` a second attempt to spend the same sacrifice finds it missing, and a second salvage finds no eligible piece.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -1550,7 +1550,7 @@
     "suite": "craftlimits",
     "step": "salvage-race",
     "reason": "The first caller salvages the item. The other sees a missing item.",
-    "reference": "parts/goods/CONTRACT.md, craftlimits",
+    "reference": "parts/goods/CONTRACT.md, In `craftlimits` a second attempt to spend the same sacrifice finds it missing, and a second salvage finds no eligible piece.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -1668,7 +1668,7 @@
     "suite": "friends",
     "step": "friends-block-c-blocks-a",
     "reason": "Blocking removes the single pending request, leaving no reverse row to delete.",
-    "reference": "parts/people/CONTRACT.md, friends-request-mutual-race",
+    "reference": "parts/people/CONTRACT.md, After `friends-decline-pending`, `friends-block-c-blocks-a` removes one friendship in the original and none here.",
     "fields": [
       {
         "path": "/rows/0",
@@ -1689,7 +1689,7 @@
     "suite": "friends",
     "step": "friends-request-mutual-race",
     "reason": "Only one direction is pending. The second sender sees ALREADY_PENDING.",
-    "reference": "parts/people/CONTRACT.md, friends-request-mutual-race",
+    "reference": "parts/people/CONTRACT.md, Serial execution returns `ALREADY_PENDING` to the second sender.",
     "fields": [
       {
         "path": "/responses/1/status",
@@ -1731,7 +1731,7 @@
     "suite": "guild",
     "step": "guild-admin-treasury-vs-upgrade-race",
     "reason": "An administrator grants 5,000 turns to a treasury of 3,000 while the leader asks for an upgrade for 8,000. In the recorded order the upgrade comes first and is refused, and nothing differs. If the grant comes first, the upgrade succeeds and leaves zero.",
-    "reference": "parts/hall/CONTRACT.md, Differences from the recordings",
+    "reference": "parts/hall/CONTRACT.md, If the grant runs first, the upgrade succeeds and leaves zero.",
     "race": "grant and upgrade",
     "fields": [],
     "other": [
@@ -1842,7 +1842,7 @@
     "suite": "guild",
     "step": "guild-disband-a",
     "reason": "Disband cannot delete the refused upgrade or its log.",
-    "reference": "parts/hall/CONTRACT.md, Treasury race",
+    "reference": "parts/hall/CONTRACT.md, This also changes the rows removed by `guild-disband-a`.",
     "fields": [
       {
         "path": "/rows/27",
@@ -1876,7 +1876,7 @@
     "suite": "guild",
     "step": "guild-spec-respec-a",
     "reason": "The changed specialization is returned with string XP and status 200.",
-    "reference": "parts/hall/CONTRACT.md, specialization",
+    "reference": "parts/hall/CONTRACT.md, `guild-spec-select-a` and `guild-spec-respec-a` return the updated guild with string XP and status 200.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -2024,7 +2024,7 @@
     "suite": "guild",
     "step": "guild-spec-select-a",
     "reason": "The saved specialization is returned with string XP and status 200.",
-    "reference": "parts/hall/CONTRACT.md, specialization",
+    "reference": "parts/hall/CONTRACT.md, `guild-spec-select-a` and `guild-spec-respec-a` return the updated guild with string XP and status 200.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -2172,7 +2172,7 @@
     "suite": "guild",
     "step": "guild-upgrade-treasury-race",
     "reason": "Only one upgrade can spend the last 5,000 turns. The other is refused.",
-    "reference": "parts/hall/CONTRACT.md, Treasury race",
+    "reference": "parts/hall/CONTRACT.md, One request here receives `400 INSUFFICIENT_TREASURY`, leaving zero.",
     "fields": [
       {
         "path": "/responses/1/status",
@@ -2285,7 +2285,7 @@
     "suite": "interruptions",
     "step": "cannot-read-round",
     "reason": "The database session advances one round despite the Redis fault.",
-    "reference": "parts/battle/CONTRACT.md, interruptions",
+    "reference": "parts/battle/CONTRACT.md, The first start can allocate skills, the round can advance and the next start resumes that round.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -2383,7 +2383,7 @@
     "suite": "interruptions",
     "step": "cannot-read-start",
     "reason": "Invalid Redis data cannot block starting a database session and allocating skills.",
-    "reference": "parts/battle/CONTRACT.md, interruptions",
+    "reference": "parts/battle/CONTRACT.md, The first start can allocate skills, the round can advance and the next start resumes that round.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -2463,7 +2463,7 @@
     "suite": "interruptions",
     "step": "resumed",
     "reason": "The saved first round resumes with its damage, resources and log. Skills already exist.",
-    "reference": "parts/battle/CONTRACT.md, interruptions",
+    "reference": "parts/battle/CONTRACT.md, The first start can allocate skills, the round can advance and the next start resumes that round.",
     "fields": [
       {
         "path": "/responses/0/json/mobs/0/hp",
@@ -2518,7 +2518,7 @@
     "suite": "pvp",
     "step": "challenge-revenge-b-vs-a",
     "reason": "A saved victory returns 200.",
-    "reference": "parts/people/CONTRACT.md, challenge-revenge-b-vs-a",
+    "reference": "parts/people/CONTRACT.md, In `challenge-revenge-b-vs-a` a saved victory returns 200.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -2707,7 +2707,7 @@
     "suite": "pvp",
     "step": "notif-read-all-c",
     "reason": "Both images of the acknowledged match retain the updated starting rating.",
-    "reference": "parts/people/CONTRACT.md, notif-read-all-c",
+    "reference": "parts/people/CONTRACT.md, The second match starts at the updated rating, which also appears when `notif-read-all-c` acknowledges the match.",
     "fields": [
       {
         "path": "/rows/0/before/defender_rating",
@@ -2733,7 +2733,7 @@
     "suite": "pvp",
     "step": "race-challenge-c",
     "reason": "The second match sees rating 1015. Both wins count. Three former zone members miss the Gladiator message.",
-    "reference": "parts/people/CONTRACT.md, race-challenge-c",
+    "reference": "parts/people/CONTRACT.md, In `race-challenge-c` both wins count toward rating and streak.",
     "fields": [
       {
         "path": "/responses/1/json/defenderRating",
@@ -2809,7 +2809,7 @@
     "suite": "rechecks",
     "step": "abandon-in-progress",
     "reason": "Resolution holds the actor through settlement. Abandonment cannot interrupt the second read.",
-    "reference": "parts/battle/CONTRACT.md, abandon-in-progress",
+    "reference": "parts/battle/CONTRACT.md, Holding the player through settlement lets the first command finish and pay once.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -2962,7 +2962,7 @@
     "suite": "recovery",
     "step": "recover-twice",
     "reason": "Only the first queued request recovers. The other sees NOT_RECOVERING.",
-    "reference": "parts/hero/CONTRACT.md, the second recovery sees `NOT_RECOVERING`",
+    "reference": "parts/hero/CONTRACT.md, In recovery the second of two simultaneous rests goes on healing where the first one stopped, and the second recovery sees `NOT_RECOVERING`.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -3090,7 +3090,7 @@
     "suite": "recovery",
     "step": "repair-outfit-twice",
     "reason": "After the extra rest one repair spends fifty turns. The second finds no damage.",
-    "reference": "parts/goods/CONTRACT.md, repair-outfit-twice",
+    "reference": "parts/goods/CONTRACT.md, In recovery/repair-outfit-twice the second request waits for the first debit and sees repaired equipment.",
     "fields": [
       {
         "path": "/responses/0/json/turns/previousTurns",
@@ -3168,7 +3168,7 @@
     "suite": "recovery",
     "step": "resolve-twice",
     "reason": "The first seed clears the room. The second sees the site already deleted.",
-    "reference": "parts/battle/CONTRACT.md, Rooms",
+    "reference": "parts/battle/CONTRACT.md, Here an automatic order waits behind a pending automatic order or manual round for the same player and site.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -3510,7 +3510,7 @@
     "suite": "recovery",
     "step": "rest-twice",
     "reason": "The second rest spends ten more turns and heals twenty more HP.",
-    "reference": "parts/hero/CONTRACT.md, simultaneous rests",
+    "reference": "parts/hero/CONTRACT.md, In recovery the second of two simultaneous rests goes on healing where the first one stopped, and the second recovery sees `NOT_RECOVERING`.",
     "fields": [
       {
         "path": "/responses/1/status",
@@ -3620,7 +3620,7 @@
     "suite": "rooms",
     "step": "concurrent-check",
     "reason": "The check sees one more XP and no active site after settlement.",
-    "reference": "parts/battle/CONTRACT.md, concurrent-round-3",
+    "reference": "parts/battle/CONTRACT.md, Here the bank is held, so the other one waits and the room is settled (recording `rooms`, `concurrent-round-3` and `concurrent-check`).",
     "fields": [
       {
         "path": "/responses/0/json/player/characterXp",
@@ -3638,7 +3638,7 @@
     "suite": "rooms",
     "step": "concurrent-round-3",
     "reason": "Holding the bank lets the third round settle and grant loot.",
-    "reference": "parts/battle/CONTRACT.md, concurrent-round-3",
+    "reference": "parts/battle/CONTRACT.md, Here the bank is held, so the other one waits and the room is settled (recording `rooms`, `concurrent-round-3` and `concurrent-check`).",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -3833,7 +3833,7 @@
     "suite": "spar",
     "step": "contended-spar",
     "reason": "The locked bank allows the spar, initializes skills and spends 200 turns.",
-    "reference": "parts/people/CONTRACT.md, contended-spar",
+    "reference": "parts/people/CONTRACT.md, The board waits, initializes the skills and spends 200 turns.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -3946,7 +3946,7 @@
     "suite": "spar",
     "step": "fight",
     "reason": "The next fight inherits initialized skills and 200 fewer turns.",
-    "reference": "parts/people/CONTRACT.md, contended-spar",
+    "reference": "parts/people/CONTRACT.md, The subsequent `fight` starts with those skills and 200 fewer turns.",
     "fields": [
       {
         "path": "/rows/1",
@@ -3998,7 +3998,7 @@
     "suite": "tavern",
     "step": "discover-neighbors",
     "reason": "The actor receives the exploration achievement before the discovery message. NPC responses are unchanged.",
-    "reference": "parts/people/CONTRACT.md, discover-neighbors",
+    "reference": "parts/people/CONTRACT.md, In the tavern's `discover-neighbors` the actor receives the achievement before the discovery.",
     "fields": [
       {
         "path": "/messages/a/1/0",
@@ -4162,7 +4162,7 @@
     "suite": "versions",
     "step": "admin-admin-turns-grant",
     "reason": "Administrative grant commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 10500.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -4246,7 +4246,7 @@
     "suite": "versions",
     "step": "boss-boss-signup-concurrent-ab",
     "reason": "Boss signup commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9800.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -4307,7 +4307,7 @@
     "suite": "versions",
     "step": "casino-exchange-success-a",
     "reason": "Casino exchange commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9900.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -4387,7 +4387,7 @@
     "suite": "versions",
     "step": "combat-auto-resolve-room-1",
     "reason": "First auto-resolved room commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -4552,7 +4552,7 @@
     "suite": "versions",
     "step": "combat-start-melee-victory",
     "reason": "Melee victory commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -4725,7 +4725,7 @@
     "suite": "versions",
     "step": "crafting-craft-no-turns",
     "reason": "Craft and Dedicated badge commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9995.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -4947,7 +4947,7 @@
     "suite": "versions",
     "step": "crafting-forge-reroll-no-turns-retry-3",
     "reason": "Forge reroll commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9925.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5052,7 +5052,7 @@
     "suite": "versions",
     "step": "crafting-forge-upgrade-no-turns-retry-3",
     "reason": "Forge upgrade commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9750. The two unchanged sacrifice identities appear in reversed deletion order in this run.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5167,7 +5167,7 @@
     "suite": "versions",
     "step": "crafting-salvage-batch-no-turns",
     "reason": "Batch salvage commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5298,7 +5298,7 @@
     "suite": "versions",
     "step": "crafting-salvage-no-turns-retry-2",
     "reason": "Salvage commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5413,7 +5413,7 @@
     "suite": "versions",
     "step": "expedition-expedition-recover-ko-success-retry-2",
     "reason": "Expedition recovery commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9500.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5473,7 +5473,7 @@
     "suite": "versions",
     "step": "expedition-expedition-signup-2-b-retry-3",
     "reason": "Expedition signup commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9700.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5533,7 +5533,7 @@
     "suite": "versions",
     "step": "forage-hp-recover-success-retry-3",
     "reason": "HP recovery commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9896.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5631,7 +5631,7 @@
     "suite": "versions",
     "step": "forage-hp-rest-success",
     "reason": "HP rest commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9990.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5743,7 +5743,7 @@
     "suite": "versions",
     "step": "forage-mine-partial",
     "reason": "Partial mining and Dedicated badge commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9940.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -5981,7 +5981,7 @@
     "suite": "versions",
     "step": "forage-resources-rest-stamina-retry-2",
     "reason": "Stamina rest commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9990.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6100,7 +6100,7 @@
     "suite": "versions",
     "step": "guild-guild-create-a",
     "reason": "Guild creation commits under the bank lock instead of TURN_STATE_CHANGED. Balance 60000 to 10000.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6290,7 +6290,7 @@
     "suite": "versions",
     "step": "guild-guild-project-turns-player-a",
     "reason": "Personal project payment commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9900.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6448,7 +6448,7 @@
     "suite": "versions",
     "step": "inventory-repair-damaged-retry-2",
     "reason": "Item repair commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6564,7 +6564,7 @@
     "suite": "versions",
     "step": "inventory-repair-equipped-damaged",
     "reason": "Outfit repair commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6647,7 +6647,7 @@
     "suite": "versions",
     "step": "player-skillpoints-respec-success-retry-2",
     "reason": "Skill point reset commits under the bank lock instead of TURN_STATE_CHANGED. Balance 60000 to 10000.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -6744,7 +6744,7 @@
     "suite": "versions",
     "step": "pvp-challenge-a-vs-b",
     "reason": "BirchLeaf already announced Dedicated after the contested craft. The same achievement cooldown suppresses both Gladiator chat rows.",
-    "reference": "shared/news/CONTRACT.md, One line in 60 seconds",
+    "reference": "shared/news/CONTRACT.md, A player gets one line for each kind of event in 60 seconds.",
     "fields": [
       {
         "path": "/rows/1",
@@ -6778,7 +6778,7 @@
     "suite": "versions",
     "step": "pvp-challenge-a-vs-b-retry-2",
     "reason": "Arena challenge commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9500.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -7078,7 +7078,7 @@
     "suite": "versions",
     "step": "pvp-scout-b",
     "reason": "Arena scouting commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9900.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -7173,7 +7173,7 @@
     "suite": "versions",
     "step": "quests-ach-claim-turns-retry-2",
     "reason": "Achievement claim commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 11000.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -7231,7 +7231,7 @@
     "suite": "versions",
     "step": "travel-explore",
     "reason": "Exploration commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9500.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -7512,7 +7512,7 @@
     "suite": "versions",
     "step": "travel-wild-travel",
     "reason": "Travel and encounter commits under the bank lock instead of TURN_STATE_CHANGED. Balance 10000 to 9950. Since `109f2681` the ambush log in `events` and `activity_logs` names the monster without its role. Since `29edbda6` the comparison sorts the new items in `stateUpdates`.",
-    "reference": "turns/CONTRACT.md, locked bank",
+    "reference": "turns/CONTRACT.md, A successful write updates exactly the locked bank.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -7810,7 +7810,7 @@
     "suite": "quests",
     "step": "quests-list-b",
     "reason": "Daily quests use consecutive milliseconds to keep their draw order. The reference clock gives all three the same time.",
-    "reference": "parts/awards/CONTRACT.md, Replay boundaries",
+    "reference": "parts/awards/CONTRACT.md, The three daily assignments use successive milliseconds so their times differ from the frozen clock.",
     "fields": [
       {
         "path": "/responses/0/json/quests/0/assignedAt",
@@ -7860,7 +7860,7 @@
     "suite": "quests",
     "step": "quests-list-init",
     "reason": "Daily quests use consecutive milliseconds to keep their draw order. The reference clock gives all three the same time.",
-    "reference": "parts/awards/CONTRACT.md, Replay boundaries",
+    "reference": "parts/awards/CONTRACT.md, The three daily assignments use successive milliseconds so their times differ from the frozen clock.",
     "fields": [
       {
         "path": "/responses/0/json/quests/0/assignedAt",
@@ -7910,7 +7910,7 @@
     "suite": "quests",
     "step": "quests-list-repeat",
     "reason": "Daily quests use consecutive milliseconds to keep their draw order. The reference clock gives all three the same time.",
-    "reference": "parts/awards/CONTRACT.md, Replay boundaries",
+    "reference": "parts/awards/CONTRACT.md, The three daily assignments use successive milliseconds so their times differ from the frozen clock.",
     "fields": [
       {
         "path": "/responses/0/json/quests/0/assignedAt",
@@ -7933,7 +7933,7 @@
     "suite": "quests",
     "step": "reroll-daily",
     "reason": "Daily quests use consecutive milliseconds to keep their draw order. The reference clock gives all three the same time.",
-    "reference": "parts/awards/CONTRACT.md, Replay boundaries",
+    "reference": "parts/awards/CONTRACT.md, The three daily assignments use successive milliseconds so their times differ from the frozen clock.",
     "fields": [
       {
         "path": "/rows/1/before/assigned_at",
@@ -7950,7 +7950,7 @@
     "suite": "seasons",
     "step": "admin-seasons-merge-1",
     "reason": "All 17 tied categories were archived at season end. B is first, A second, including A's account view. The recording had no cached ranks.",
-    "reference": "parts/office/CONTRACT.md, Seasons",
+    "reference": "parts/office/CONTRACT.md, Here ranks are saved even without a prior page view or reward tiers.",
     "fields": [
       {
         "path": "/rows/71/after/leaderboard_ranks/skill_magic",
@@ -8332,7 +8332,7 @@
     "suite": "seasons",
     "step": "auth-season-archives-a",
     "reason": "All 17 tied categories were archived at season end. B is first, A second, including A's account view. The recording had no cached ranks.",
-    "reference": "parts/office/CONTRACT.md, Seasons",
+    "reference": "parts/office/CONTRACT.md, Here ranks are saved even without a prior page view or reward tiers.",
     "fields": [
       {
         "path": "/responses/0/json/archives/0/leaderboardRanks/skill_magic",
@@ -8459,7 +8459,7 @@
     "suite": "casino",
     "step": "race-roulette-bets",
     "reason": "Two simultaneous bets, 100 gold on red by AmberOak and 100 on black by BirchLeaf, can commit in either order. Everybody sees both, and the first badge of the first player arrives before the second bet.",
-    "reference": "parts/office/CONTRACT.md, Simultaneous bets",
+    "reference": "parts/office/CONTRACT.md, The worker delivers one action's bet and achievements together.",
     "race": "simultaneous bets",
     "fields": [
       {
@@ -8731,7 +8731,7 @@
     "suite": "casino",
     "step": "roulette-round-after-bets",
     "reason": "The round lists the same two wagers in the order in which they were stored. If AmberOak's came first, nothing differs. Both amounts and all subsequent bets match.",
-    "reference": "parts/office/CONTRACT.md, Simultaneous bets",
+    "reference": "parts/office/CONTRACT.md, This server lists bets by their current physical location (`ctid`).",
     "race": "stored bets",
     "fields": [
       {
@@ -8770,7 +8770,7 @@
   {
     "suite": "outside",
     "step": "link",
-    "reference": "parts/entry/CONTRACT.md, Outside services without keys",
+    "reference": "parts/discord/CONTRACT.md, A well-formed claim gets 400 DISCORD_LINK_CODE_INVALID. The original returns 500 when the link secret is absent.",
     "reason": "A code no bot issued gets an invalid-code reply instead of a missing-key error.",
     "fields": [
       {
@@ -8793,7 +8793,7 @@
   {
     "suite": "outside",
     "step": "link-again",
-    "reference": "parts/entry/CONTRACT.md, Outside services without keys",
+    "reference": "parts/discord/CONTRACT.md, A well-formed claim gets 400 DISCORD_LINK_CODE_INVALID. The original returns 500 when the link secret is absent.",
     "reason": "A code no bot issued gets an invalid-code reply instead of a missing-key error.",
     "fields": [
       {
@@ -8817,7 +8817,7 @@
     "suite": "found-odd",
     "step": "too-large",
     "reason": "A fight plan with a place above 2147483647 is refused before anything is written. The original fails at the database.",
-    "reference": "parts/battle/CONTRACT.md, A place above 2147483647 is refused last",
+    "reference": "parts/battle/CONTRACT.md, A place above 2147483647 is refused last, with 400 `INVALID_INPUT`.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -8840,7 +8840,7 @@
     "suite": "found-odd",
     "step": "change",
     "reason": "The same place in a change of the plan.",
-    "reference": "parts/battle/CONTRACT.md, A place above 2147483647 is refused last",
+    "reference": "parts/battle/CONTRACT.md, A place above 2147483647 is refused last, with 400 `INVALID_INPUT`.",
     "fields": [
       {
         "path": "/responses/0/status",
@@ -8856,6 +8856,1971 @@
         "path": "/responses/0/json/error/code",
         "expected": "INTERNAL_ERROR",
         "actual": "INVALID_INPUT"
+      }
+    ]
+  },
+  {
+    "suite": "expedition",
+    "step": "expedition-no-room-auto",
+    "reason": "A refused auto-resolve keeps the deadline so the clock can end a broken run. The original clears it before reporting NO_ROOM.",
+    "reference": "parts/rounds/CONTRACT.md, A refused order keeps the deadline.",
+    "fields": [
+      {
+        "path": "/rows/0",
+        "table": "guild_expeditions",
+        "primaryKey": {
+          "id": "0a99ce32-86be-4180-aa79-e51f01f130d3"
+        },
+        "expected": {
+          "sha256": "31790ee1070c76b342c0ee71aaeb0077aa251027c0d0e673277455df52fefe41"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "interruptions",
+    "step": "check-due",
+    "reason": "The page closes the due expedition with a retired theme, logs one failure and reports no active run. The original returns NO_THEMES and leaves it due.",
+    "reference": "parts/rounds/CONTRACT.md, If the current room, its list of enemies or the theme is missing or unrecognized, the clock or a page closes the run as failed when it is due.",
+    "fields": [
+      {
+        "actual": 200,
+        "expected": 500,
+        "path": "/responses/0/status"
+      },
+      {
+        "actual": {
+          "$absent": true
+        },
+        "expected": {
+          "sha256": "4447989a33d6bf96a8ef58e537be7a22f1248fed4089f8e8e38c784dfdc11aaa"
+        },
+        "path": "/responses/0/json/error"
+      },
+      {
+        "actual": null,
+        "expected": {
+          "$absent": true
+        },
+        "path": "/responses/0/json/expedition"
+      },
+      {
+        "actual": {
+          "sha256": "3dc8cdde26dfa6e41ed38a91d39a53f7449c07de7e35d10e9a16fb2cfb4dca44"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "path": "/rows/0",
+        "update": "guild_expeditions"
+      },
+      {
+        "actual": {
+          "sha256": "2de17acb0678efda28a8fbaaaf967f4f245b620d79ffa67acd2541430085d1e6"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "insert": "guild_logs",
+        "path": "/rows/1"
+      }
+    ]
+  },
+  {
+    "suite": "interruptions",
+    "step": "check-room",
+    "reason": "The failed expedition and its knocked-out member are visible after the due step. The original tries the retired theme again.",
+    "reference": "parts/rounds/CONTRACT.md, If the current room, its list of enemies or the theme is missing or unrecognized, the clock or a page closes the run as failed when it is due.",
+    "fields": [
+      {
+        "actual": 200,
+        "expected": 500,
+        "path": "/responses/0/status"
+      },
+      {
+        "actual": {
+          "$absent": true
+        },
+        "expected": {
+          "sha256": "002c114b2d55ee855fb759c17a5797b4712c6ac429df9a5894acb5638dd295d0"
+        },
+        "path": "/responses/0/json/error"
+      },
+      {
+        "actual": {
+          "sha256": "61744457804a6b5d36aad10808e1d5e54944c7ce3db233a71377c6188e8f40e0"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "path": "/responses/0/json/expedition"
+      },
+      {
+        "actual": {
+          "sha256": "f018c33a88c3dbec71dd8d1b7d504a47b4931c2b142267d1dbbc0fd7fb9a963c"
+        },
+        "expected": {
+          "$absent": true
+        },
+        "path": "/responses/0/json/members"
+      }
+    ]
+  },
+  {
+    "suite": "interruptions",
+    "step": "force-wipe",
+    "reason": "Force-round refuses a run already closed by the due step. The original tries the retired theme again.",
+    "reference": "parts/rounds/CONTRACT.md, If the current room, its list of enemies or the theme is missing or unrecognized, the clock or a page closes the run as failed when it is due.",
+    "fields": [
+      {
+        "actual": 400,
+        "expected": 500,
+        "path": "/responses/0/status"
+      },
+      {
+        "actual": "Expedition is not active",
+        "expected": "Theme not found for expedition",
+        "path": "/responses/0/json/error/message"
+      },
+      {
+        "actual": "NOT_ACTIVE",
+        "expected": "NO_THEMES",
+        "path": "/responses/0/json/error/code"
+      }
+    ]
+  },
+  {
+    "suite": "interruptions",
+    "step": "auto-wipe",
+    "reason": "Auto-resolve refuses the already failed run. The original clears the deadline before reporting NO_THEMES.",
+    "reference": "parts/rounds/CONTRACT.md, If the current room, its list of enemies or the theme is missing or unrecognized, the clock or a page closes the run as failed when it is due.",
+    "fields": [
+      {
+        "actual": 400,
+        "expected": 500,
+        "path": "/responses/0/status"
+      },
+      {
+        "actual": "Expedition is not active",
+        "expected": "Theme not found for expedition",
+        "path": "/responses/0/json/error/message"
+      },
+      {
+        "actual": "NOT_ACTIVE",
+        "expected": "NO_THEMES",
+        "path": "/responses/0/json/error/code"
+      },
+      {
+        "actual": {
+          "$absent": true
+        },
+        "expected": {
+          "sha256": "4161ca5d088c755f1afe2bd7b23da74b901f1155142a611a25a2390b00e176c0"
+        },
+        "path": "/rows/0",
+        "primaryKey": {
+          "id": "89f72956-1587-498d-84e3-8b757fbf897c"
+        },
+        "table": "guild_expeditions"
+      }
+    ]
+  },
+  {
+    "suite": "push-arena",
+    "step": "challenge",
+    "reason": "The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees.",
+    "reference": "parts/people/CONTRACT.md, The bridge checks current zone membership.",
+    "fields": [
+      {
+        "path": "/messages/a",
+        "expected": {
+          "sha256": "46739d75a15e13bb2ccf17187a6bb59aa1a9879893c1cf686bcac2f841e126eb"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/d",
+        "expected": {
+          "sha256": "46739d75a15e13bb2ccf17187a6bb59aa1a9879893c1cf686bcac2f841e126eb"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "push-expired",
+    "step": "attack",
+    "reason": "The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees.",
+    "reference": "parts/people/CONTRACT.md, The bridge checks current zone membership.",
+    "fields": [
+      {
+        "path": "/messages/d",
+        "expected": {
+          "sha256": "ff78c7d23086ea082f1b8edb392574203e88d45c7ecf79b073aa2bae07087660"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "push-pvp",
+    "step": "challenge-exact",
+    "reason": "The zone membership check drops the Gladiator chat line for former listeners. The browser notification agrees.",
+    "reference": "parts/people/CONTRACT.md, The bridge checks current zone membership.",
+    "fields": [
+      {
+        "path": "/messages/a",
+        "expected": {
+          "sha256": "b9d5cb0fd56fae45301d7ad31b342a37319b31afbf230927d035bad09b8bc1e9"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "push-boss",
+    "step": "defeat",
+    "reason": "The zone check delays Boss Hunter chat. The defeat message and private notices can arrive first, changing the matching of chat IDs.",
+    "reference": "parts/rounds/CONTRACT.md, On a boss kill private achievements and world chat can reach the client before earlier zone messages. This changes delivery order and the comparison's mapping of chat IDs in messages and activity rows.",
+    "fields": [
+      {
+        "path": "/messages/a/1/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/a/1/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/a/1/1/message",
+        "expected": "AmberOak earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. BirchLeaf dealt the final blow."
+      },
+      {
+        "path": "/messages/a/2/1/message",
+        "expected": "CedarFox earned the achievement Boss Hunter.",
+        "actual": "AmberOak earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/a/3/1/message",
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "CedarFox earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/a/4/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/a/4/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/a/4/1/message",
+        "expected": "Alpha Wolf in Forest Edge has been defeated. BirchLeaf dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/b/0/0",
+        "expected": "chat:message",
+        "actual": "achievement_unlocked"
+      },
+      {
+        "path": "/messages/b/0/1/id",
+        "expected": "4759b299-a40d-4e64-99b3-50d0b8fbbfc5",
+        "actual": "combat_boss_1"
+      },
+      {
+        "path": "/messages/b/0/1/channelType",
+        "expected": "zone",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/playerId",
+        "expected": "00000000-0000-0000-0000-000000000000",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/username",
+        "expected": "System",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/message",
+        "expected": "AmberOak earned the achievement Boss Hunter.",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/messageType",
+        "expected": "activity",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/createdAt",
+        "expected": "2026-06-17T12:00:00.000Z",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/title",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "Boss Hunter"
+      },
+      {
+        "path": "/messages/b/0/1/category",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "combat"
+      },
+      {
+        "path": "/messages/b/1/1/id",
+        "expected": "1963eaf6-c35e-4db1-8ec2-d37d11519492",
+        "actual": "4759b299-a40d-4e64-99b3-50d0b8fbbfc5"
+      },
+      {
+        "path": "/messages/b/1/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/b/1/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/b/1/1/message",
+        "expected": "CedarFox earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. BirchLeaf dealt the final blow."
+      },
+      {
+        "path": "/messages/b/2/0",
+        "expected": "achievement_unlocked",
+        "actual": "chat:message"
+      },
+      {
+        "path": "/messages/b/2/1/id",
+        "expected": "combat_boss_1",
+        "actual": "1963eaf6-c35e-4db1-8ec2-d37d11519492"
+      },
+      {
+        "path": "/messages/b/2/1/title",
+        "expected": "Boss Hunter",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/2/1/category",
+        "expected": "combat",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/2/1/channelType",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/b/2/1/channelId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/b/2/1/playerId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "00000000-0000-0000-0000-000000000000"
+      },
+      {
+        "path": "/messages/b/2/1/username",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "System"
+      },
+      {
+        "path": "/messages/b/2/1/message",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "AmberOak earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/b/2/1/messageType",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "activity"
+      },
+      {
+        "path": "/messages/b/2/1/createdAt",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "2026-06-17T12:00:00.000Z"
+      },
+      {
+        "path": "/messages/b/3/1/message",
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "CedarFox earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/b/4/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/b/4/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/b/4/1/message",
+        "expected": "Alpha Wolf in Forest Edge has been defeated. BirchLeaf dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/d/0/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/d/0/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/d/0/1/message",
+        "expected": "AmberOak earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. BirchLeaf dealt the final blow."
+      },
+      {
+        "path": "/messages/d/1",
+        "expected": {
+          "sha256": "3cd72849be3538bde247c59357dd8e9b7ae96271e80ba20babbcd3896de418df"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/d/2",
+        "expected": {
+          "sha256": "99e028d91a00b79238a71dc4bfce5a7b71ed915f053a91392bbd8a84b637531b"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/d/3",
+        "expected": {
+          "sha256": "6e85d61f0a2568c63325a0681b28a32bfbea65cb8a475455ef2d5f0e78b109a5"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/d/4",
+        "expected": {
+          "sha256": "fb2817a8806ec878796833bdec2cfcc9e2882e91676b636bafa389814383b56e"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/c/0/0",
+        "expected": "chat:message",
+        "actual": "achievement_unlocked"
+      },
+      {
+        "path": "/messages/c/0/1/id",
+        "expected": "4759b299-a40d-4e64-99b3-50d0b8fbbfc5",
+        "actual": "combat_boss_1"
+      },
+      {
+        "path": "/messages/c/0/1/channelType",
+        "expected": "zone",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/c/0/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/c/0/1/playerId",
+        "expected": "00000000-0000-0000-0000-000000000000",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/c/0/1/username",
+        "expected": "System",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/c/0/1/message",
+        "expected": "AmberOak earned the achievement Boss Hunter.",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/c/0/1/messageType",
+        "expected": "activity",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/c/0/1/createdAt",
+        "expected": "2026-06-17T12:00:00.000Z",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/c/0/1/title",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "Boss Hunter"
+      },
+      {
+        "path": "/messages/c/0/1/category",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "combat"
+      },
+      {
+        "path": "/messages/c/1/0",
+        "expected": "achievement_unlocked",
+        "actual": "chat:message"
+      },
+      {
+        "path": "/messages/c/1/1/id",
+        "expected": "combat_boss_1",
+        "actual": "4759b299-a40d-4e64-99b3-50d0b8fbbfc5"
+      },
+      {
+        "path": "/messages/c/1/1/title",
+        "expected": "Boss Hunter",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/c/1/1/category",
+        "expected": "combat",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/c/1/1/channelType",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "world"
+      },
+      {
+        "path": "/messages/c/1/1/channelId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "world"
+      },
+      {
+        "path": "/messages/c/1/1/playerId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "00000000-0000-0000-0000-000000000000"
+      },
+      {
+        "path": "/messages/c/1/1/username",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "System"
+      },
+      {
+        "path": "/messages/c/1/1/message",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "Alpha Wolf in Forest Edge has been defeated. BirchLeaf dealt the final blow."
+      },
+      {
+        "path": "/messages/c/1/1/messageType",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "activity"
+      },
+      {
+        "path": "/messages/c/1/1/createdAt",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "2026-06-17T12:00:00.000Z"
+      },
+      {
+        "path": "/messages/c/2/1/message",
+        "expected": "CedarFox earned the achievement Boss Hunter.",
+        "actual": "AmberOak earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/c/3/1/message",
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "CedarFox earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/c/4/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/c/4/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/c/4/1/message",
+        "expected": "Alpha Wolf in Forest Edge has been defeated. BirchLeaf dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/rows/6/after/chat_message_id",
+        "table": "chat_activities",
+        "primaryKey": {
+          "id": "4c94b20d-41f2-42f0-9400-e2be61da1975"
+        },
+        "expected": "4759b299-a40d-4e64-99b3-50d0b8fbbfc5",
+        "actual": "1963eaf6-c35e-4db1-8ec2-d37d11519492"
+      },
+      {
+        "path": "/rows/7/after/chat_message_id",
+        "table": "chat_activities",
+        "primaryKey": {
+          "id": "964671c1-c1a8-433a-9f30-c23c38188e68"
+        },
+        "expected": "1963eaf6-c35e-4db1-8ec2-d37d11519492",
+        "actual": "aea39012-7959-4bf3-ad24-7ba6d817d3cb"
+      },
+      {
+        "path": "/rows/8/after/chat_message_id",
+        "table": "chat_activities",
+        "primaryKey": {
+          "id": "01c1fc83-3c60-45ec-9325-3289121def2c"
+        },
+        "expected": "aea39012-7959-4bf3-ad24-7ba6d817d3cb",
+        "actual": "8a81010d-d782-4042-8f08-c2bc76609aa9"
+      },
+      {
+        "path": "/rows/9/after/chat_message_id",
+        "table": "chat_activities",
+        "primaryKey": {
+          "id": "08f2a51f-fa75-41c4-bc8d-4bc7dc676e9a"
+        },
+        "expected": "8a81010d-d782-4042-8f08-c2bc76609aa9",
+        "actual": "4759b299-a40d-4e64-99b3-50d0b8fbbfc5"
+      },
+      {
+        "path": "/rows/11/after/channel_type",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "4759b299-a40d-4e64-99b3-50d0b8fbbfc5"
+        },
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/rows/11/after/channel_id",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "4759b299-a40d-4e64-99b3-50d0b8fbbfc5"
+        },
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/rows/11/after/message",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "4759b299-a40d-4e64-99b3-50d0b8fbbfc5"
+        },
+        "expected": "AmberOak earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. BirchLeaf dealt the final blow."
+      },
+      {
+        "path": "/rows/12/after/message",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "1963eaf6-c35e-4db1-8ec2-d37d11519492"
+        },
+        "expected": "CedarFox earned the achievement Boss Hunter.",
+        "actual": "AmberOak earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/rows/13/after/message",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "aea39012-7959-4bf3-ad24-7ba6d817d3cb"
+        },
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "CedarFox earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/rows/14/after/channel_type",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "8a81010d-d782-4042-8f08-c2bc76609aa9"
+        },
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/rows/14/after/channel_id",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "8a81010d-d782-4042-8f08-c2bc76609aa9"
+        },
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/rows/14/after/message",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "8a81010d-d782-4042-8f08-c2bc76609aa9"
+        },
+        "expected": "Alpha Wolf in Forest Edge has been defeated. BirchLeaf dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      }
+    ]
+  },
+  {
+    "suite": "push-catchup",
+    "step": "list",
+    "reason": "The zone check delays Boss Hunter chat. The defeat message and private notices can arrive first, changing the matching of chat IDs.",
+    "reference": "parts/rounds/CONTRACT.md, On a boss kill private achievements and world chat can reach the client before earlier zone messages. This changes delivery order and the comparison's mapping of chat IDs in messages and activity rows.",
+    "fields": [
+      {
+        "path": "/messages/a/1/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/a/1/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/a/1/1/message",
+        "expected": "AmberOak earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow."
+      },
+      {
+        "path": "/messages/a/2/1/message",
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "AmberOak earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/a/3/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/a/3/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/a/3/1/message",
+        "expected": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/c/0/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/c/0/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/c/0/1/message",
+        "expected": "AmberOak earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow."
+      },
+      {
+        "path": "/messages/c/1/1/message",
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "AmberOak earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/c/2/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/c/2/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/c/2/1/message",
+        "expected": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/b/0/0",
+        "expected": "chat:message",
+        "actual": "achievement_unlocked"
+      },
+      {
+        "path": "/messages/b/0/1/id",
+        "expected": "8742c329-25b2-4c7d-87b3-1576327c8d9b",
+        "actual": "combat_boss_1"
+      },
+      {
+        "path": "/messages/b/0/1/channelType",
+        "expected": "zone",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/playerId",
+        "expected": "00000000-0000-0000-0000-000000000000",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/username",
+        "expected": "System",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/message",
+        "expected": "AmberOak earned the achievement Boss Hunter.",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/messageType",
+        "expected": "activity",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/createdAt",
+        "expected": "2026-06-17T12:00:00.000Z",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/0/1/title",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "Boss Hunter"
+      },
+      {
+        "path": "/messages/b/0/1/category",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "combat"
+      },
+      {
+        "path": "/messages/b/1/0",
+        "expected": "achievement_unlocked",
+        "actual": "chat:message"
+      },
+      {
+        "path": "/messages/b/1/1/id",
+        "expected": "combat_boss_1",
+        "actual": "8742c329-25b2-4c7d-87b3-1576327c8d9b"
+      },
+      {
+        "path": "/messages/b/1/1/title",
+        "expected": "Boss Hunter",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/1/1/category",
+        "expected": "combat",
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/b/1/1/channelType",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "world"
+      },
+      {
+        "path": "/messages/b/1/1/channelId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "world"
+      },
+      {
+        "path": "/messages/b/1/1/playerId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "00000000-0000-0000-0000-000000000000"
+      },
+      {
+        "path": "/messages/b/1/1/username",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "System"
+      },
+      {
+        "path": "/messages/b/1/1/message",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow."
+      },
+      {
+        "path": "/messages/b/1/1/messageType",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "activity"
+      },
+      {
+        "path": "/messages/b/1/1/createdAt",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "2026-06-17T12:00:00.000Z"
+      },
+      {
+        "path": "/messages/b/2/1/message",
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "AmberOak earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/b/3/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/b/3/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/b/3/1/message",
+        "expected": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/d/0/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/d/0/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/d/0/1/message",
+        "expected": "AmberOak earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow."
+      },
+      {
+        "path": "/messages/d/1/1/message",
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "AmberOak earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/d/2/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/d/2/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/d/2/1/message",
+        "expected": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/rows/5/after/chat_message_id",
+        "table": "chat_activities",
+        "primaryKey": {
+          "id": "eaa22caa-0a03-40bd-bc64-6f2f8d707ddb"
+        },
+        "expected": "8742c329-25b2-4c7d-87b3-1576327c8d9b",
+        "actual": "c989b08e-7963-4ea2-bf0b-2194b1960264"
+      },
+      {
+        "path": "/rows/6/after/chat_message_id",
+        "table": "chat_activities",
+        "primaryKey": {
+          "id": "050cd92c-bd10-4688-90e0-091d9e41b54c"
+        },
+        "expected": "c989b08e-7963-4ea2-bf0b-2194b1960264",
+        "actual": "321f67e6-0b35-4cbf-8156-1499645eca52"
+      },
+      {
+        "path": "/rows/7/after/chat_message_id",
+        "table": "chat_activities",
+        "primaryKey": {
+          "id": "876ed5d2-8554-42e1-8f9c-ce2d46109587"
+        },
+        "expected": "321f67e6-0b35-4cbf-8156-1499645eca52",
+        "actual": "8742c329-25b2-4c7d-87b3-1576327c8d9b"
+      },
+      {
+        "path": "/rows/9/after/channel_type",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "8742c329-25b2-4c7d-87b3-1576327c8d9b"
+        },
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/rows/9/after/channel_id",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "8742c329-25b2-4c7d-87b3-1576327c8d9b"
+        },
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/rows/9/after/message",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "8742c329-25b2-4c7d-87b3-1576327c8d9b"
+        },
+        "expected": "AmberOak earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow."
+      },
+      {
+        "path": "/rows/10/after/message",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "c989b08e-7963-4ea2-bf0b-2194b1960264"
+        },
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "AmberOak earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/rows/11/after/channel_type",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "321f67e6-0b35-4cbf-8156-1499645eca52"
+        },
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/rows/11/after/channel_id",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "321f67e6-0b35-4cbf-8156-1499645eca52"
+        },
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/rows/11/after/message",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "321f67e6-0b35-4cbf-8156-1499645eca52"
+        },
+        "expected": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      }
+    ]
+  },
+  {
+    "suite": "push-expired",
+    "step": "defeat",
+    "reason": "The zone check delays Boss Hunter chat. The defeat message and private notices can arrive first, changing the matching of chat IDs.",
+    "reference": "parts/rounds/CONTRACT.md, On a boss kill private achievements and world chat can reach the client before earlier zone messages. This changes delivery order and the comparison's mapping of chat IDs in messages and activity rows.",
+    "fields": [
+      {
+        "path": "/messages/a/1/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/a/1/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/a/1/1/message",
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow."
+      },
+      {
+        "path": "/messages/a/2/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/a/2/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/a/2/1/message",
+        "expected": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/b/1/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/b/1/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/b/1/1/message",
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow."
+      },
+      {
+        "path": "/messages/b/2/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/b/2/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/b/2/1/message",
+        "expected": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/c/0/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/c/0/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/c/0/1/message",
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow."
+      },
+      {
+        "path": "/messages/c/1/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/c/1/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/c/1/1/message",
+        "expected": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      },
+      {
+        "path": "/messages/d/0/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/d/0/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/d/0/1/message",
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow."
+      },
+      {
+        "path": "/messages/d/1",
+        "expected": {
+          "sha256": "970dea3dd6f5e35cb9bc26741de6ae6acc6403748f68197e3a407986de6b4790"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/messages/d/2",
+        "expected": {
+          "sha256": "d7977f24fad06a726d0e74a4b98309cf0b9e2b734d9c687a2a7f07e9bc5c1984"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/5/after/chat_message_id",
+        "table": "chat_activities",
+        "primaryKey": {
+          "id": "602d4424-fee1-4867-9199-379db20533db"
+        },
+        "expected": "f56f0906-2193-4bf0-92c1-a89a1cad40a9",
+        "actual": "4732eb26-c6e0-4b2c-80d6-76f871f0abd5"
+      },
+      {
+        "path": "/rows/6/after/chat_message_id",
+        "table": "chat_activities",
+        "primaryKey": {
+          "id": "5229a409-ccf6-4573-9a0c-a4dea0d2067d"
+        },
+        "expected": "4732eb26-c6e0-4b2c-80d6-76f871f0abd5",
+        "actual": "f56f0906-2193-4bf0-92c1-a89a1cad40a9"
+      },
+      {
+        "path": "/rows/8/after/channel_type",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "f56f0906-2193-4bf0-92c1-a89a1cad40a9"
+        },
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/rows/8/after/channel_id",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "f56f0906-2193-4bf0-92c1-a89a1cad40a9"
+        },
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/rows/8/after/message",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "f56f0906-2193-4bf0-92c1-a89a1cad40a9"
+        },
+        "expected": "BirchLeaf earned the achievement Boss Hunter.",
+        "actual": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow."
+      },
+      {
+        "path": "/rows/9/after/channel_type",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "4732eb26-c6e0-4b2c-80d6-76f871f0abd5"
+        },
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/rows/9/after/channel_id",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "4732eb26-c6e0-4b2c-80d6-76f871f0abd5"
+        },
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/rows/9/after/message",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "4732eb26-c6e0-4b2c-80d6-76f871f0abd5"
+        },
+        "expected": "Alpha Wolf in Forest Edge has been defeated. AmberOak dealt the final blow.",
+        "actual": "BirchLeaf earned the achievement Boss Hunter."
+      }
+    ]
+  },
+  {
+    "suite": "push-wipe",
+    "step": "wipe",
+    "reason": "World chat announces the wipe before the Humbling Experience zone line. The order also changes the matching of chat IDs.",
+    "reference": "parts/rounds/CONTRACT.md, The application checks zone membership asynchronously.",
+    "fields": [
+      {
+        "path": "/messages/a/1/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/a/1/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/a/1/1/message",
+        "expected": "AmberOak earned the achievement Humbling Experience.",
+        "actual": "The raid against Alpha Wolf in Forest Edge has been wiped!"
+      },
+      {
+        "path": "/messages/a/1/1/messageType",
+        "expected": "activity",
+        "actual": "system"
+      },
+      {
+        "path": "/messages/a/2/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/a/2/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/a/2/1/message",
+        "expected": "The raid against Alpha Wolf in Forest Edge has been wiped!",
+        "actual": "AmberOak earned the achievement Humbling Experience."
+      },
+      {
+        "path": "/messages/a/2/1/messageType",
+        "expected": "system",
+        "actual": "activity"
+      },
+      {
+        "path": "/messages/b/0/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/b/0/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/b/0/1/message",
+        "expected": "AmberOak earned the achievement Humbling Experience.",
+        "actual": "The raid against Alpha Wolf in Forest Edge has been wiped!"
+      },
+      {
+        "path": "/messages/b/0/1/messageType",
+        "expected": "activity",
+        "actual": "system"
+      },
+      {
+        "path": "/messages/b/1/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/b/1/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/b/1/1/message",
+        "expected": "The raid against Alpha Wolf in Forest Edge has been wiped!",
+        "actual": "AmberOak earned the achievement Humbling Experience."
+      },
+      {
+        "path": "/messages/b/1/1/messageType",
+        "expected": "system",
+        "actual": "activity"
+      },
+      {
+        "path": "/messages/d/0/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/d/0/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/d/0/1/message",
+        "expected": "AmberOak earned the achievement Humbling Experience.",
+        "actual": "The raid against Alpha Wolf in Forest Edge has been wiped!"
+      },
+      {
+        "path": "/messages/d/0/1/messageType",
+        "expected": "activity",
+        "actual": "system"
+      },
+      {
+        "path": "/messages/d/1/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/d/1/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/d/1/1/message",
+        "expected": "The raid against Alpha Wolf in Forest Edge has been wiped!",
+        "actual": "AmberOak earned the achievement Humbling Experience."
+      },
+      {
+        "path": "/messages/d/1/1/messageType",
+        "expected": "system",
+        "actual": "activity"
+      },
+      {
+        "path": "/messages/c/0/1/channelType",
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/c/0/1/channelId",
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/messages/c/0/1/message",
+        "expected": "AmberOak earned the achievement Humbling Experience.",
+        "actual": "The raid against Alpha Wolf in Forest Edge has been wiped!"
+      },
+      {
+        "path": "/messages/c/0/1/messageType",
+        "expected": "activity",
+        "actual": "system"
+      },
+      {
+        "path": "/messages/c/1/1/channelType",
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/messages/c/1/1/channelId",
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/messages/c/1/1/message",
+        "expected": "The raid against Alpha Wolf in Forest Edge has been wiped!",
+        "actual": "AmberOak earned the achievement Humbling Experience."
+      },
+      {
+        "path": "/messages/c/1/1/messageType",
+        "expected": "system",
+        "actual": "activity"
+      },
+      {
+        "path": "/rows/3/after/chat_message_id",
+        "table": "chat_activities",
+        "primaryKey": {
+          "id": "77094bca-d1a8-43ba-8106-fa98676cfc73"
+        },
+        "expected": "4e08876b-49cc-4fbd-a89b-1de387a960b0",
+        "actual": "770c1c44-8525-4c16-b926-97b79eacaef2"
+      },
+      {
+        "path": "/rows/4/after/channel_type",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "4e08876b-49cc-4fbd-a89b-1de387a960b0"
+        },
+        "expected": "zone",
+        "actual": "world"
+      },
+      {
+        "path": "/rows/4/after/channel_id",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "4e08876b-49cc-4fbd-a89b-1de387a960b0"
+        },
+        "expected": "zone:49b2bb4e-0000-4000-8000-000000000002",
+        "actual": "world"
+      },
+      {
+        "path": "/rows/4/after/message",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "4e08876b-49cc-4fbd-a89b-1de387a960b0"
+        },
+        "expected": "AmberOak earned the achievement Humbling Experience.",
+        "actual": "The raid against Alpha Wolf in Forest Edge has been wiped!"
+      },
+      {
+        "path": "/rows/4/after/message_type",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "4e08876b-49cc-4fbd-a89b-1de387a960b0"
+        },
+        "expected": "activity",
+        "actual": "system"
+      },
+      {
+        "path": "/rows/5/after/channel_type",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "770c1c44-8525-4c16-b926-97b79eacaef2"
+        },
+        "expected": "world",
+        "actual": "zone"
+      },
+      {
+        "path": "/rows/5/after/channel_id",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "770c1c44-8525-4c16-b926-97b79eacaef2"
+        },
+        "expected": "world",
+        "actual": "zone:49b2bb4e-0000-4000-8000-000000000002"
+      },
+      {
+        "path": "/rows/5/after/message",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "770c1c44-8525-4c16-b926-97b79eacaef2"
+        },
+        "expected": "The raid against Alpha Wolf in Forest Edge has been wiped!",
+        "actual": "AmberOak earned the achievement Humbling Experience."
+      },
+      {
+        "path": "/rows/5/after/message_type",
+        "table": "chat_messages",
+        "primaryKey": {
+          "id": "770c1c44-8525-4c16-b926-97b79eacaef2"
+        },
+        "expected": "system",
+        "actual": "activity"
+      }
+    ]
+  },
+  {
+    "suite": "push-launch",
+    "step": "no-room",
+    "reason": "The refused order leaves next_round_at intact. The original clears it before answering NO_ROOM.",
+    "reference": "parts/rounds/CONTRACT.md, A refused order keeps the deadline.",
+    "fields": [
+      {
+        "path": "/rows/0",
+        "table": "guild_expeditions",
+        "primaryKey": {
+          "id": "87db89cf-fc0b-4609-9bef-d5f613a09507"
+        },
+        "expected": {
+          "sha256": "2757bc5d139aeda4a792f64b89c0214f521b07149164cf477077fb03f88ac3a7"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "push-matches",
+    "step": "winner",
+    "reason": "The original saved the win and then failed. The server returns the saved match. The cooldown and later bot match agree.",
+    "reference": "parts/people/CONTRACT.md, A saved human victory in `push-matches` also returns 200 where the original returned 500.",
+    "fields": [
+      {
+        "path": "/responses/0/status",
+        "expected": 500,
+        "actual": 200
+      },
+      {
+        "path": "/responses/0/json/error",
+        "expected": {
+          "sha256": "371232c6ca9eadf30183fd2434a6df42d5cd893b4db4ef844a5bb88e2cdcef08"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/matchId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "a5051c55-57b9-410d-82c8-65e2c6fc225a"
+      },
+      {
+        "path": "/responses/0/json/attackerId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "bd39d948-82e2-48de-9d48-7b8c7ee087bc"
+      },
+      {
+        "path": "/responses/0/json/defenderId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "43efa1f3-7e6a-4273-b15e-dc76356ce83b"
+      },
+      {
+        "path": "/responses/0/json/attackerName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "CedarFox"
+      },
+      {
+        "path": "/responses/0/json/defenderName",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "DeltaAdmin"
+      },
+      {
+        "path": "/responses/0/json/winnerId",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "bd39d948-82e2-48de-9d48-7b8c7ee087bc"
+      },
+      {
+        "path": "/responses/0/json/isDraw",
+        "expected": {
+          "$absent": true
+        },
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/isRevenge",
+        "expected": {
+          "$absent": true
+        },
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/turnsSpent",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 500
+      },
+      {
+        "path": "/responses/0/json/attackerRating",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1000
+      },
+      {
+        "path": "/responses/0/json/defenderRating",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 1000
+      },
+      {
+        "path": "/responses/0/json/attackerRatingChange",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0
+      },
+      {
+        "path": "/responses/0/json/defenderRatingChange",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 0
+      },
+      {
+        "path": "/responses/0/json/attackerStyle",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "melee"
+      },
+      {
+        "path": "/responses/0/json/defenderStyle",
+        "expected": {
+          "$absent": true
+        },
+        "actual": "melee"
+      },
+      {
+        "path": "/responses/0/json/combat",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "59440e90fc85015dcd4c2b3104814676a8819c092dbe108c0c73701e8dd1afeb"
+        }
+      },
+      {
+        "path": "/responses/0/json/attackerStartHp",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 100
+      },
+      {
+        "path": "/responses/0/json/attackerStartStamina",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 100
+      },
+      {
+        "path": "/responses/0/json/attackerStartMana",
+        "expected": {
+          "$absent": true
+        },
+        "actual": 50
+      },
+      {
+        "path": "/responses/0/json/attackerKnockedOut",
+        "expected": {
+          "$absent": true
+        },
+        "actual": false
+      },
+      {
+        "path": "/responses/0/json/fleeOutcome",
+        "expected": {
+          "$absent": true
+        },
+        "actual": null
+      },
+      {
+        "path": "/responses/0/json/durability",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "981c0f70efdfc75afecba95364cf00754d320f6d45aa720b084fb6523022cdbe"
+        }
+      },
+      {
+        "path": "/responses/0/json/stateUpdates",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "d76f6305ee30a8877b16d247ced5e59636e0d1e12240ecfe4a0aed50a6ed4057"
+        }
+      }
+    ]
+  },
+  {
+    "suite": "push-rounds",
+    "step": "auto",
+    "reason": "With no enemies left alive the last room ends without playing a round, adding a summary or allocating skill points.",
+    "reference": "parts/rounds/CONTRACT.md, When the party has a survivor and the last room starts with no living enemies, the server awards completion immediately. The original counts a round, saves a summary and initializes skill points in that case.",
+    "fields": [
+      {
+        "path": "/responses/0/json/roundsResolved",
+        "expected": 1,
+        "actual": 0
+      },
+      {
+        "path": "/rows/3/after/round_number",
+        "table": "guild_expeditions",
+        "primaryKey": {
+          "id": "0ceb912d-355c-49c6-88b8-fb8e27128f03"
+        },
+        "expected": 1,
+        "actual": 0
+      },
+      {
+        "path": "/rows/3/after/round_summaries",
+        "table": "guild_expeditions",
+        "primaryKey": {
+          "id": "0ceb912d-355c-49c6-88b8-fb8e27128f03"
+        },
+        "expected": {
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "actual": null
+      },
+      {
+        "path": "/rows/7",
+        "table": "skill_point_allocations",
+        "primaryKey": {
+          "id": "bcaaf7ee-f1ce-4dcb-9da1-fa99d5b0eac1"
+        },
+        "expected": {
+          "sha256": "675619b06156aba9506b0de2c571113ac6b9bb8ccd7c56159ce78a50a532c2e8"
+        },
+        "actual": {
+          "$absent": true
+        }
+      }
+    ]
+  },
+  {
+    "suite": "push-spawn",
+    "step": "ordinary-mob",
+    "reason": "The server rejects a Field Mouse as a boss. It creates no event, encounter or audit row and sends no push.",
+    "reference": "parts/rounds/CONTRACT.md, An unsupported mob receives 400 `INVALID_BOSS` instead of creating an encounter that cannot be resolved.",
+    "fields": [
+      {
+        "path": "/responses/0/status",
+        "expected": 200,
+        "actual": 400
+      },
+      {
+        "path": "/responses/0/json/success",
+        "expected": true,
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/event",
+        "expected": {
+          "sha256": "98da57f5ee61a45fc59c299087b36f9d371f9f0d4bf2837dee4a9e3862955013"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/encounter",
+        "expected": {
+          "sha256": "55c4cbc58f8bd1df2882c25446c42d4db2c321ed943f336fa8eda4813d457c67"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/responses/0/json/error",
+        "expected": {
+          "$absent": true
+        },
+        "actual": {
+          "sha256": "4c074d246eb636838ab44192af739de902c83103bb8e5248f4d74aec6a654ec1"
+        }
+      },
+      {
+        "path": "/messages/outside:push",
+        "expected": {
+          "sha256": "46b03b8158c33f064c957fcfda61add0d8fd617a77193abac4e90d985c820689"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/0",
+        "table": "activity_logs",
+        "primaryKey": {
+          "id": "b75cd38b-faaf-48aa-8bb2-e7b632ffb496"
+        },
+        "expected": {
+          "sha256": "b53a77c723bc95d4f334b946248aca54e9f47534d0dfe98b50cacc3a8898ca16"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/1",
+        "table": "boss_encounters",
+        "primaryKey": {
+          "id": "0d05005d-8830-48a6-b9bf-da63cffe99b2"
+        },
+        "expected": {
+          "sha256": "f18c84f4c59b20ac660df836d14d4aeb91b5d5d8a637155de372a956f6edd29d"
+        },
+        "actual": {
+          "$absent": true
+        }
+      },
+      {
+        "path": "/rows/2",
+        "table": "world_events",
+        "primaryKey": {
+          "id": "5c9a04fd-1c64-46cf-8c2c-9bed434040cd"
+        },
+        "expected": {
+          "sha256": "7cf1f397f661940d9173ae5d2428f91fe3b2d24782af9d841025f3956011f73a"
+        },
+        "actual": {
+          "$absent": true
+        }
       }
     ]
   }

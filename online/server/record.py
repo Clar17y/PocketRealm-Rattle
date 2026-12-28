@@ -293,7 +293,7 @@ def faults(text):
         raise ValueError("wrong storm control run")
     if (sorted(re.findall(r"^caught (\w+) [1-9]\d*$", text, re.M)) != plan["storm.py"]
             or sorted(re.findall(r"^(\w+) detected by (\w+)$", text, re.M))
-            != sorted([*plan["check.py"].items(), *plan["rounds.py"].items()])
+            != sorted(pair for script in controls.trial_faults().CASES for pair in plan[script].items())
             or text.splitlines().count("letter detected by deferred refusal") != 1
             or re.findall(r"^settlement (.+)$", text, re.M) != ["clean", *(f"{key} detected" for key in plan["settle.py"])]
             or sorted(f"{c}/{k}" for c, k in re.findall(r"^refused ([\w/]+) ([\w.]+)$", text, re.M)) != sorted(plan["proof"])

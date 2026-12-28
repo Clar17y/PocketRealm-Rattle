@@ -213,7 +213,10 @@ COMPARE = {"api_replay": ("api", "online/reference/recordings"), "live_replay": 
 CUTS = ("before", "after", "late")
 RECOVERY = {
     "battle.py routes": [f"{cut} COMMIT, one receipt, 250 turns spent, 20 XP granted" for cut in CUTS],
-    "entry.py ./online": [f"ok registration with connection lost {cut} COMMIT" for cut in CUTS[:2]],
+    "entry.py ./online": [
+        f"ok registration with connection lost {cut} COMMIT, verification refused={refused}"
+        for cut, refused in (("before", False), ("after", False), ("after", True))
+    ],
     "world.py lost": [f"2500 turns, disconnect {cut} COMMIT, one debit, log and receipt" for cut in CUTS[:2]],
     "settle.py": [f"ok lost COMMIT ({cut}): one settlement, one receipt, one message" for cut in CUTS],
     "mail.py ./online": ["lost COMMIT, recovered receipt, deferred refusal, concurrent resend and replacement"],

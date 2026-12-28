@@ -21,7 +21,10 @@ pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool>
 - A rare loot announcement chooses the highest rarity among named drops of at least rare quality.
   The first drop at that rarity supplies the name, template ID and quantity.
 - `is_blocked` follows the accounts of both players. Blocks have a direction, and a missing player blocks nobody.
-- `notify_player` does nothing. Push and Discord are out of scope.
+- With a configured bot key, `notify_player` writes a Discord event for an opted-in active link of the player's
+  account. The character need not be active. A boss appearance goes to all enabled, linked guild and user pairs.
+  A permanent refusal of a notice rolls back only that step. A rollback of the action removes every new event.
+  No key means no query and no event. These writes never contact Discord.
 
 ## One line in 60 seconds
 

@@ -1,0 +1,32 @@
+#![dialect(Rust)]
+
+//! Database work for Discord account links, character reads, catalogue and friendly fights.
+use json::{object, Json};
+use onlineparts::{json, refused};
+use onlineworks::{Done, Fault, Tx, Work};
+use onlineturns::{iso, iso_ms};
+use rowbase::{Row, text};
+
+pub mod duels;
+pub mod links;
+pub mod reads;
+pub mod search;
+
+fn error(request: &str, status: u16, code: &'static str, message: &str) -> Done {
+    refused(&api::refusal(status, code, message), request)
+}
+
+pub fn required(row: &Row, index: usize) -> Work<String> {
+    text(row, index)?.ok_or(Fault::BadRow)
+}
+
+fn date(row: &Row, index: usize) -> Work<String> {
+    iso_ms(rowbase::ms(row, index)?.ok_or(Fault::BadRow)?)
+}
+
+fn value(row: &Row, index: usize) -> Work<Json> {
+    match text(row, index)? {
+        Some(json) => json::read(json.as_bytes()).ok_or(Fault::BadRow),
+        None => Ok(Json::Null),
+    }
+}

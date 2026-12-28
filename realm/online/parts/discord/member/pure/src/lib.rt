@@ -1,0 +1,136 @@
+#![never_panics]
+
+//! Decisions shared by the Discord reads and writes.
+use json::{object, Json};
+
+mod wiki;
+pub use wiki::search;
+
+#[cfg(test)]
+mod tests;
+
+pub const ATTEMPTS: usize = 5;
+pub const TITLE: &str = "discord_linked";
+
+#[total]
+pub fn expiry(now: u64, duel: bool) -> u64
+    ensures later { now ≤ result }
+    ensures code { duel ≡ false → now < 10000000000000000 → result ≡ now + 900000 }
+    ensures challenge { duel ≡ true → now < 10000000000000000 → result ≡ now + 120000 }
+{
+    now.saturating_add(if duel { 120_000 } else { 900_000 })
+}
+
+pub fn code(bytes: &[u8; 8]) -> String {
+    let mut result = String::new();
+    for &byte in bytes {
+        let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        result.push(char::from(alphabet.get(usize::from(byte % 36)).copied().unwrap_or(b'A')));
+    }
+    result
+}
+
+pub type Error = (u16, &'static str, &'static str);
+
+pub fn refusal(status: &str, expired: bool, target: bool) -> Option<Error> {
+    if status != "pending" {
+        Some((409, "DISCORD_DUEL_NOT_PENDING", "Discord duel is no longer pending"))
+    } else if expired {
+        Some((410, "DISCORD_DUEL_EXPIRED", "Discord duel challenge has expired"))
+    } else if !target {
+        Some((403, "DISCORD_DUEL_NOT_TARGET", "Only the challenged Discord user can accept this duel"))
+    } else { None }
+}
+
+#[total]
+pub fn offset(page: u32) -> u32
+    ensures bound { result ≤ 990 }
+    ensures exact { 1 ≤ page → page ≤ 100 → result ≡ (page - 1) * 10 }
+{
+    page.min(100).saturating_sub(1).saturating_mul(10)
+}
+
+#[total]
+pub fn fresh(at: u64, now: u64, seconds: u64) -> bool
+    ensures disabled { seconds ≡ 0 → result ≡ false }
+    ensures expired { at + 900000 ≤ now → result ≡ false }
+{
+    now >= at && now.saturating_sub(at) < seconds.min(900).saturating_mul(1000)
+}
+
+pub fn replay(id: &str, status: &str, page: u32, summary: Json, log: Json, a: &str, b: &str) -> Json {
+    let mut fields = Vec::new();
+    if let Json::Object(items) = &summary {
+        for (key, value) in items.iter() {
+            if key != "challengerUsername" && key != "targetUsername" {
+                fields.push((key.clone(), value.clone()));
+            }
+        }
+    }
+    fields.push(("challengerUsername".to_string(), Json::from(a)));
+    fields.push(("targetUsername".to_string(), Json::from(b)));
+    let start = offset(page) as usize;
+    let mut entries = Vec::new();
+    let mut more = false;
+    if let Json::List(list) = &log {
+        more = list.len() > start.saturating_add(10);
+        for value in list.iter().skip(start).take(10) { entries.push(value.clone()); }
+    }
+    object! { "id": id, "status": status, "page": page, "pageSize": 10u32, "hasMore": more,
+        "summary": Json::Object(fields), "entries": Json::List(entries) }
+}
+
+pub fn normalize(text: &str) -> String {
+    let mut result = String::new();
+    let mut space = false;
+    for c in text.to_lowercase().chars() {
+        if c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()) {
+            space = !result.is_empty();
+        } else {
+            if space { result.push(' '); }
+            space = false;
+            result.push(c);
+        }
+    }
+    result
+}
+
+// Compare UTF-16 units, as the original does. Keep one row, as wide as the query.
+fn distance(query: &str, name: &str) -> usize {
+    let mut row = vec![0usize];
+    for _unit in query.encode_utf16() { row.push(row.len()); }
+    let mut first = 0usize;
+    for letter in name.encode_utf16() {
+        let mut diagonal = first;
+        first = first.saturating_add(1);
+        let mut left = first;
+        for (cell, other) in row.iter_mut().skip(1).zip(query.encode_utf16()) {
+            let change = if letter == other { diagonal } else { diagonal.saturating_add(1) };
+            diagonal = *cell;
+            left = change.min(left.min(*cell).saturating_add(1));
+            *cell = left;
+        }
+    }
+    if query.is_empty() { first } else { row.last().copied().unwrap_or(0) }
+}
+
+// Lower values come first. A substring is a match only for a resource.
+pub fn priority(query: &str, name: &str) -> Option<usize> {
+    if query.is_empty() { return None; }
+    if query == name { return Some(0); }
+    if name.starts_with(query) { return Some(1); }
+    if name.contains(query) { return Some(2); }
+    let edits = distance(query, name);
+    if edits <= 3 { Some(edits.saturating_add(2)) } else { None }
+}
+
+pub fn stats(values: &Json) -> Json {
+    let mut list = Vec::new();
+    for key in ["attack", "magicPower", "rangedPower", "accuracy", "dodge", "armor", "magicDefence",
+        "health", "luck", "critChance", "critDamage", "inventorySlots"] {
+        if let Some(Json::Number(value)) = values.get(key) {
+            if *value != 0.0 { list.push(object! { "key": key, "value": *value }); }
+        }
+    }
+    Json::List(list)
+}

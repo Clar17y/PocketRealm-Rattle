@@ -8,49 +8,7 @@ use std::io::{self, Write};
 const WEEK: i64 = 604_800_000;
 const SLOT: i64 = 73_829_106;
 
-// Select only the requested source, even after the driver switches to a generic plan.
-// Display and snapshot share the same definition. A weekly level gain measures XP.
-pub(super) fn scores(category: &str) -> Work<String> {
-    let (score, points, source) = match category {
-        "character_level" => ("p.character_level", "p.character_xp", ""),
-        "character_xp" => ("p.character_xp", "p.character_xp", ""),
-        "total_skill_level" => ("m.level", "m.xp", "JOIN (SELECT player_id,sum(level) level,sum(xp) xp
-            FROM player_skills GROUP BY player_id) m ON m.player_id=p.id"),
-        name if name.starts_with("skill_") => ("m.level", "m.xp", "JOIN player_skills m ON m.player_id=p.id
-            AND m.skill_type=substring($CATEGORY::text FROM 7)"),
-        "total_kills" => ("m.n", "m.n", "JOIN (SELECT player_id,sum(kills) n FROM player_bestiary
-            GROUP BY player_id) m ON m.player_id=p.id"),
-        "boss_damage" => ("m.n", "m.n", "JOIN (SELECT player_id,sum(total_damage) n FROM boss_participants
-            GROUP BY player_id) m ON m.player_id=p.id"),
-        "casino_profit" => ("m.n", "m.n", "JOIN (SELECT player_id,sum(payout)-sum(amount) n FROM roulette_bets
-            WHERE payout IS NOT NULL GROUP BY player_id) m ON m.player_id=p.id"),
-        "casino_wagered" => ("m.n", "m.n", "JOIN (SELECT player_id,sum(amount) n FROM roulette_bets
-            WHERE payout IS NOT NULL GROUP BY player_id) m ON m.player_id=p.id"),
-        "pvp_rating" | "pvp_best_rating" | "pvp_wins" | "pvp_win_streak" => {
-            let field = match category {
-                "pvp_rating" => "m.rating",
-                "pvp_best_rating" => "m.best_rating",
-                "pvp_wins" => "m.wins",
-                _ => "m.win_streak",
-            };
-            (field, field, "JOIN pvp_ratings m ON m.player_id=p.id")
-        }
-        "guild_level" | "guild_members" | "guild_renown" => {
-            let field = match category {
-                "guild_level" => "g.level",
-                "guild_renown" => "g.renown",
-                _ => "(SELECT count(*) FROM guild_members gm WHERE gm.guild_id=g.id)",
-            };
-            return Ok(format!("WITH scores AS (SELECT g.id,$CATEGORY::text AS category,{field}::bigint AS score,
-                {field}::bigint AS points,g.season_id,'['||g.tag||'] '||g.name AS username,g.level AS character_level,
-                false AS is_bot,NULL::text AS account_id,NULL::text AS active_title FROM guilds g)"));
-        }
-        _ => return Err(Fault::BadRow),
-    };
-    let filter = if category.starts_with("pvp_") { "" } else { "WHERE NOT p.is_bot" };
-    Ok(format!("WITH scores AS (SELECT p.id,$CATEGORY::text AS category,{score}::bigint AS score,{points}::bigint AS points,
-        p.season_id,p.username,p.character_level,p.is_bot,p.account_id,p.active_title FROM players p {source} {filter})"))
-}
+pub(super) use onlineprogress::scores;
 
 // One admission fixes the realms for the entire run, including empty categories.
 // A duplicate tick reads the remaining work without extending that set.
@@ -153,7 +111,7 @@ impl Monday {
         let failed = tx.ask("UPDATE rattle.week_jobs SET earned=0 WHERE monday<$1::bigint AND earned IS NULL RETURNING job",
                             &[&self.start])?;
         let failed = numbers(&failed)?;
-        if failed.is_empty() { return Ok(()); }
+        if failed.is_empty() || !onlineworks::log::enabled(onlineworks::log::ERROR) { return Ok(()); }
         tx.after_commit(move || for job in failed {
             let _ = writeln!(io::stderr(), "background weekly-piece/{job} 500 closed");
         })
