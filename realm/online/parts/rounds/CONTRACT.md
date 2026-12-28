@@ -97,6 +97,10 @@ entire change, including rewards, and the board delivers messages after commit.
 
 ## Boundaries and known differences
 
+With the bot key set, an administrative boss spawn notifies linked subscribers. A kill notifies each contributor
+once across rounds. Expedition recruitment reaches all guild members. Victory and the final wipe reach the party.
+An intermediate wipe, failed recruitment and abandonment send no Discord notice. The news service checks each preference.
+
 * The 64-player capacity is intentional. Administrative boss spawns require one of the two combat
   templates supported by `bossfight`, Alpha Wolf or Ancient Spirit. An unsupported mob receives 400
   `INVALID_BOSS` instead of creating an encounter that cannot be resolved.

@@ -63,6 +63,13 @@ fn archive(tx: &mut Tx<'_>, e: &Run, party: &[Member], won: bool) -> Work<String
     Ok(encode(&Json::List(attempts)))
 }
 
+fn finished(tx: &mut Tx<'_>, e: &Run, party: &[Member], attempts: Option<i32>) -> Work<()> {
+    for member in party {
+        onlinenews::notify_player(tx, &member.player_id, onlinenews::Notice::Finished(e.tier, attempts))?;
+    }
+    expedition::cooldown(tx, e, party)
+}
+
 pub fn wipe(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<()> {
     let logs = archive(tx, e, party, false)?;
     let now = tx.now;
@@ -76,7 +83,7 @@ pub fn wipe(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<()> {
             &[&e.id,&attempts,&logs,&now])?;
         onlinetax::add_log(tx, &e.guild_id, "expedition_failed", &format!("Expedition failed after {attempts} attempts"),
             Some(&object! { "expeditionId": e.id.as_str(), "wipeCount": f64::from(attempts) }))?;
-        return expedition::cooldown(tx, e, party);
+        return finished(tx, e, party, Some(attempts));
     }
     let theme = layout::theme(e.theme_id.as_deref()).ok_or(Fault::BadRow)?;
     let rooms = layout::generate(tx, theme, e.tier as u32)?;
@@ -168,7 +175,7 @@ pub fn clear(tx: &mut Tx<'_>, e: &mut Run, party: &mut [Member], auto: bool, cre
         credits.0.push((e.guild_id.clone(), raids::VICTORY_EXPERIENCE));
         onlinetax::add_log(tx, &e.guild_id, "expedition_completed", &format!("Tier {} expedition completed!", e.tier),
             Some(&object! { "expeditionId": e.id.as_str() }))?;
-        expedition::cooldown(tx, e, party)?;
+        finished(tx, e, party, None)?;
     } else { rest(tx, e, party, step)?; }
     let extra = if auto { raids::bonus(normal) } else { 0 };
     tokens(tx, e, &ids, extra, false)?;

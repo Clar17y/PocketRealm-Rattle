@@ -1,0 +1,190 @@
+//! Only the bot guard supplies access. A report belongs to the account even without a character.
+use super::{desk::*, *};
+use api::input::Attachment;
+use json::{Json, object};
+use onlineparts::{encode, json};
+use rows::{Record, support_ticket_events::SupportTicketEvent, support_tickets::SupportTicket};
+
+enum Button {
+    Post { guild: String, channel: String, message: String },
+    Thread { thread: String, actor: String },
+    Status { status: String, actor: String },
+    Archive(String),
+}
+
+pub(super) fn route(route: &Route, input: &Input, id: &str, seed: u32) -> Option<Job> {
+    let (public, button) = match input {
+        Input::DiscordReport {
+            discord_guild_id, discord_user_id, privacy, category, area, title, description, expected_behavior, actual_behavior,
+            reproduction_steps, screen, app_version, api_version, browser, device, request_id, sentry_event_id, attachments,
+        } => {
+            let draft = SupportTicket {
+                source: "discord".into(), privacy: privacy.clone(), category: category.clone(), area: area.clone(),
+                title: title.clone(), description: description.clone(), expected_behavior: expected_behavior.clone(),
+                actual_behavior: actual_behavior.clone(), reproduction_steps: reproduction_steps.clone(), screen: screen.clone(),
+                app_version: app_version.clone(), api_version: api_version.clone(), browser: browser.clone(), device: device.clone(),
+                request_id: request_id.clone(), sentry_event_id: sentry_event_id.clone(),
+                attachment_metadata: attachments.as_ref().map(|items| encode(&Json::List(items.iter().map(attachment).collect()))),
+                discord_reporter_guild_id: Some(discord_guild_id.clone()), discord_reporter_user_id: Some(discord_user_id.clone()),
+                ..Default::default()
+            };
+            return Some(job(id, seed, Mode::Write, move |tx, req| report(tx, req, &draft)));
+        }
+        Input::DiscordLimit { limit } if route.path == "/api/v1/discord/support/tickets/unposted" => {
+            let limit = limit.unwrap_or(10.0) as i32;
+            return Some(job(id, seed, Mode::One, move |tx, _| unposted(tx, limit)));
+        }
+        Input::Id { id: public } if route.path == "/api/v1/discord/support/tickets/:publicId/action-context" => {
+            let public = public.clone();
+            return Some(job(id, seed, Mode::One, move |tx, req| context(tx, req, &public)));
+        }
+        Input::DiscordTriage { public_id, guild_id, triage_channel_id, triage_message_id } =>
+            (public_id, Button::Post { guild: guild_id.clone(), channel: triage_channel_id.clone(), message: triage_message_id.clone() }),
+        Input::DiscordThread { public_id, thread_id, created_by_discord_user_id } =>
+            (public_id, Button::Thread { thread: thread_id.clone(), actor: created_by_discord_user_id.clone() }),
+        Input::DiscordStatus { public_id, status, actor_discord_user_id } =>
+            (public_id, Button::Status { status: status.clone(), actor: actor_discord_user_id.clone() }),
+        Input::DiscordArchive { public_id, actor_discord_user_id } => (public_id, Button::Archive(actor_discord_user_id.clone())),
+        _ => return None,
+    };
+    let public = public.clone();
+    Some(job(id, seed, Mode::Write, move |tx, req| press(tx, req, &public, &button)))
+}
+
+fn attachment(a: &Attachment) -> Json {
+    let mut value = object! { "name": a.name.as_str(), "url": a.url.as_str() };
+    if let Json::Object(fields) = &mut value {
+        if let Some(ct) = &a.content_type { fields.push(("contentType".into(), ct.clone().into())); }
+        if let Some(size) = a.size_bytes { fields.push(("sizeBytes".into(), size.into())); }
+    }
+    value
+}
+
+fn report(tx: &mut Tx<'_>, req: &str, draft: &SupportTicket) -> Work<Done> {
+    let guild = draft.discord_reporter_guild_id.as_deref().ok_or(Fault::BadRow)?;
+    let user = draft.discord_reporter_user_id.as_deref().ok_or(Fault::BadRow)?;
+    let linked = tx.ask("SELECT a.id,p.id,p.username,p.season_id,s.name FROM discord_account_links l
+        JOIN accounts a ON l.account_id=a.id LEFT JOIN players p ON p.id=a.active_player_id
+        LEFT JOIN seasons s ON s.id=p.season_id
+        WHERE l.discord_guild_id=$1::text AND l.discord_user_id=$2::text AND l.unlinked_at IS NULL", &[&guild, &user])?;
+    let Some(row) = linked.get(0) else { return Ok(unlinked(req)) };
+    let season = rowbase::text(row, 3)?;
+    let realm = if season.as_deref().unwrap_or_default().is_empty() {
+        "Preseason".into()
+    } else { rowbase::text(row, 4)?.unwrap_or_else(|| "Seasonal Realm".into()) };
+    let created = SupportTicket {
+        public_id: triagepure::public_id(crypto::random::array::<4>().map_err(|_| Fault::BadRow)?),
+        reporter_account_id: text(row, 0)?, reporter_player_id: rowbase::text(row, 1)?,
+        reporter_display_name: rowbase::text(row, 2)?.unwrap_or_else(|| "Discord Adventurer".into()),
+        season_id: season, realm_label: realm, ..draft.clone()
+    }.create(tx, &[])?;
+    SupportTicketEvent {
+        ticket_id: created.id.clone(), actor_account_id: Some(created.reporter_account_id.clone()),
+        event_type: "created".into(), to_status: Some("new".into()), ..Default::default()
+    }.create(tx, &[])?;
+    onlinetriage::created(tx, &created)?;
+    Ok(json(201, &object! { "ticket": object! { "publicId": created.public_id, "status": created.status } }))
+}
+
+fn unposted(tx: &mut Tx<'_>, limit: i32) -> Work<Done> {
+    let rows = tx.ask("SELECT public_id,status,privacy,category,area,sensitivity_flags,title,description,realm_label,
+        (extract(epoch FROM created_at)*1000)::bigint FROM support_tickets
+        WHERE discord_message_id IS NULL AND status IN ('new','needs_info') ORDER BY created_at LIMIT $1::integer", &[&limit])?;
+    let mut list = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let flags = rowbase::array(r, 5)?.unwrap_or_default().into_iter().map(Json::from).collect();
+        let privacy = text(r, 2)?;
+        list.push(object! {
+            "publicId": text(r, 0)?, "status": text(r, 1)?, "privacy": privacy.as_str(),
+            "category": text(r, 3)?, "area": text(r, 4)?, "sensitivityFlags": Json::List(flags),
+            "title": triagepure::title(&text(r, 6)?), "summary": triagepure::summary(&privacy, &text(r, 7)?),
+            "realmLabel": text(r, 8)?, "createdAt": onlineturns::iso_ms(rowbase::ms(r, 9)?.ok_or(Fault::BadRow)?)?
+        });
+    }
+    Ok(json(200, &object! { "tickets": Json::List(list) }))
+}
+
+fn missing(req: &str) -> Done { error(req, 404, "SUPPORT_TICKET_NOT_FOUND", "Support ticket not found") }
+
+fn no_mapping(req: &str) -> Done {
+    error(req, 404, "SUPPORT_DISCORD_THREAD_NOT_FOUND", "Discord support thread mapping not found")
+}
+
+fn conflict(req: &str) -> Done {
+    error(req, 409, "SUPPORT_TRIAGE_MESSAGE_CONFLICT", "Support ticket already has a different Discord triage message")
+}
+
+fn context(tx: &mut Tx<'_>, req: &str, public: &str) -> Work<Done> {
+    let rows = tx.ask("SELECT t.title,d.reporter_discord_user_id,d.thread_id,d.triage_channel_id,d.triage_message_id
+        FROM support_tickets t LEFT JOIN support_ticket_discord_threads d ON t.id=d.ticket_id WHERE t.public_id=$1::text", &[&public])?;
+    let Some(r) = rows.get(0) else { return Ok(missing(req)) };
+    let Some(message) = rowbase::text(r, 4)? else { return Ok(no_mapping(req)) };
+    Ok(json(200, &object! { "ticket": object! {
+        "publicId": public, "title": triagepure::title(&text(r, 0)?), "reporterDiscordUserId": rowbase::text(r, 1)?,
+        "threadId": rowbase::text(r, 2)?, "triageChannelId": text(r, 3)?, "triageMessageId": message
+    } }))
+}
+
+/// Lock the ticket before touching its mapping. Conflicting claims refuse the whole action.
+fn press(tx: &mut Tx<'_>, req: &str, public: &str, button: &Button) -> Work<Done> {
+    let rows = tx.ask("SELECT id,status,discord_message_id FROM support_tickets WHERE public_id=$1::text FOR UPDATE", &[&public])?;
+    let Some(ticket) = rows.get(0) else { return Ok(missing(req)) };
+    let id = text(ticket, 0)?;
+    let now = tx.now;
+    let result = match button {
+        Button::Post { guild, channel, message } => {
+            if let Some(stored) = rowbase::text(ticket, 2)? {
+                if &stored != message { return Ok(conflict(req)); }
+            } else {
+                tx.ask("UPDATE support_tickets SET discord_message_id=$2::text,updated_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'
+                    WHERE id=$1::text", &[&id, message, &now])?;
+            }
+            let saved = tx.ask("INSERT INTO support_ticket_discord_threads AS d(id,ticket_id,guild_id,triage_channel_id,
+                triage_message_id,reporter_discord_user_id,created_at)
+                SELECT gen_random_uuid()::text,t.id,$2::text,$3::text,$4::text,
+                    coalesce(nullif(t.discord_reporter_user_id,''),l.discord_user_id),TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms'
+                FROM support_tickets t LEFT JOIN discord_account_links l ON l.account_id=t.reporter_account_id AND l.unlinked_at IS NULL
+                WHERE t.id=$1::text ON CONFLICT(ticket_id) DO UPDATE SET guild_id=EXCLUDED.guild_id,
+                    triage_channel_id=EXCLUDED.triage_channel_id,triage_message_id=EXCLUDED.triage_message_id
+                WHERE d.triage_message_id=EXCLUDED.triage_message_id OR d.triage_message_id='' RETURNING id",
+                &[&id, guild, channel, message, &now])?;
+            if saved.is_empty() { return Ok(conflict(req)); }
+            object! { "publicId": public, "discordMessageId": message.as_str() }
+        }
+        Button::Thread { thread, actor } => {
+            let saved = tx.ask("UPDATE support_ticket_discord_threads SET thread_id=$2::text,created_by_discord_user_id=$3::text,
+                status='thread_created' WHERE ticket_id=$1::text AND (thread_id IS NULL OR thread_id=$2) RETURNING id",
+                &[&id, thread, actor])?;
+            if saved.is_empty() {
+                if !mapped(tx, &id)? { return Ok(no_mapping(req)); }
+                return Ok(error(req, 409, "SUPPORT_DISCORD_THREAD_CONFLICT", "Support ticket already has a different Discord support thread"));
+            }
+            object! { "publicId": public, "threadId": thread.as_str(), "status": "thread_created" }
+        }
+        Button::Archive(actor) => {
+            let saved = tx.ask("UPDATE support_ticket_discord_threads SET archived_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms',
+                status='archived' WHERE ticket_id=$1::text AND archived_at IS NULL RETURNING id", &[&id, &now])?;
+            if saved.is_empty() && !mapped(tx, &id)? { return Ok(no_mapping(req)); }
+            object! { "publicId": public, "archivedByDiscordUserId": actor.as_str(), "status": "archived" }
+        }
+        Button::Status { status, actor } => {
+            let old = text(ticket, 1)?;
+            if &old != status {
+                tx.ask("UPDATE support_tickets SET status=$2::text,updated_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms',
+                    closed_at=CASE WHEN $2 IN ('closed','rejected') THEN coalesce(closed_at,TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms')
+                    ELSE NULL END WHERE id=$1::text", &[&id, status, &now])?;
+                SupportTicketEvent {
+                    ticket_id: id, event_type: "status_changed".into(), from_status: Some(old), to_status: Some(status.clone()),
+                    metadata: Some(encode(&object! { "actorDiscordUserId": actor.as_str(), "source": "discord_support_button" })),
+                    ..Default::default()
+                }.create(tx, &[])?;
+            }
+            object! { "publicId": public, "status": status.as_str() }
+        }
+    };
+    Ok(json(200, &object! { "ticket": result }))
+}
+
+fn mapped(tx: &mut Tx<'_>, id: &str) -> Work<bool> {
+    Ok(!tx.ask("SELECT 1 FROM support_ticket_discord_threads WHERE ticket_id=$1::text", &[&id])?.is_empty())
+}
