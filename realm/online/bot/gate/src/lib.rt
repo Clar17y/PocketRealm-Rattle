@@ -34,44 +34,33 @@ pub struct PocketRealmApiError {
     pub body: Json,
 }
 
-pub struct Discord;
-pub struct Game;
-pub struct Claims;
-
+mod claims;
+mod cache;
+mod http;
+pub use claims::Claims;
+pub use http::{Discord, Game};
 pub type Reply = Result<Json, Refusal>;
 
-fn offline() -> Reply { Err(Refusal { status: None, code: None }) }
+fn absent() -> Refusal { Refusal { status: None, code: None } }
 
-impl Discord {
-    pub fn answer(&self, _i: &Interaction, _kind: u32, _data: Json) -> Reply { offline() }
-    pub fn edit_answer(&self, _i: &Interaction, _data: Json) -> Reply { offline() }
-    pub fn follow_up(&self, _i: &Interaction, _data: Json) -> Reply { offline() }
-    pub fn send(&self, _channel: &str, _data: Json) -> Reply { offline() }
-    pub fn edit(&self, _channel: &str, _message: &str, _data: Json) -> Reply { offline() }
-    pub fn delete(&self, _channel: &str, _message: &str) -> Reply { offline() }
-    pub fn messages(&self, _channel: &str, _limit: u32) -> Reply { offline() }
-    pub fn channel(&self, _id: &str) -> Reply { offline() }
-    pub fn member(&self, _guild: &str, _user: &str) -> Reply { offline() }
-    pub fn private(&self, _user: &str) -> Reply { offline() }
-    pub fn add_role(&self, _guild: &str, _user: &str, _role: &str, _reason: &str) -> Reply { offline() }
-    pub fn open_thread(&self, _channel: &str, _data: Json, _reason: &str) -> Reply { offline() }
-    pub fn add_thread_member(&self, _thread: &str, _user: &str) -> Reply { offline() }
-    pub fn archive_thread(&self, _thread: &str, _reason: &str) -> Reply { offline() }
-    pub fn delete_thread(&self, _thread: &str, _reason: &str) -> Reply { offline() }
-    pub fn guild(&self, _id: &str) -> Reply { offline() }
-    pub fn user_id(&self) -> String { String::new() }
+pub fn get<'a>(v: &'a Json, key: &str) -> &'a Json { v.get(key).unwrap_or(&Json::Null) }
+pub fn text<'a>(v: &'a Json, key: &str) -> &'a str {
+    if let Json::Text(s) = get(v, key) { s } else { "" }
 }
-
-impl Game {
-    pub fn get(&self, path: &str) -> Result<Json, PocketRealmApiError> { self.post(path, Json::Null) }
-    pub fn post(&self, _path: &str, _data: Json) -> Result<Json, PocketRealmApiError> {
-        Err(PocketRealmApiError { status: 0, code: String::new(), message: String::new(), body: Json::Null })
+pub fn list<'a>(v: &'a Json, key: &str) -> &'a [Json] {
+    if let Json::List(a) = get(v, key) { a } else { &[] }
+}
+pub fn number(v: &Json, key: &str) -> Option<u32> {
+    match get(v, key) {
+        Json::Number(n) if *n >= 0.0 && *n <= u32::MAX as f64 => Some(*n as u32),
+        _ => None,
     }
 }
 
-impl Claims {
-    pub fn claim(&self, _key: &str, _seconds: u64) -> bool { false }
-    pub fn release(&self, _key: &str) {}
+pub fn bytes(v: &Json) -> Vec<u8> {
+    let mut out = Vec::new();
+    json::push_value(&mut out, v);
+    out
 }
 
 fn take_answer(flag: &AtomicBool) -> bool {

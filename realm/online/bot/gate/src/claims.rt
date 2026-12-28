@@ -1,0 +1,64 @@
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+pub struct Claims {
+    entries: Mutex<BTreeMap<String, Instant>>,
+    speed: u32,
+    limit: usize,
+}
+
+impl Claims {
+    pub fn new(speed: u32) -> Self {
+        Self { entries: Mutex::new(BTreeMap::new()), speed, limit: 65536 }
+    }
+
+    pub fn claim(&self, key: &str, seconds: u64) -> bool {
+        self.acquire(key, seconds).is_some()
+    }
+
+    // Keep the expiry as a receipt so a late refusal cannot release a newer cooldown.
+    pub fn acquire(&self, key: &str, seconds: u64) -> Option<Instant> {
+        let delay = Duration::from_secs(seconds).checked_div(self.speed)?;
+        if delay.is_zero() || key.len() > 512 { return None; }
+        let mut entries = self.entries.lock().ok()?;
+        let now = Instant::now();
+        let end = now.checked_add(delay)?;
+        if entries.len() >= self.limit { entries.retain(|_, t| *t > now); }
+        if entries.len() >= self.limit || entries.get(key).is_some_and(|t| *t > now) { return None; }
+        entries.insert(key.to_string(), end);
+        Some(end)
+    }
+
+    pub fn release(&self, key: &str) { self.remove(key, None); }
+
+    pub fn give_back(&self, key: &str, receipt: Instant) { self.remove(key, Some(receipt)); }
+
+    fn remove(&self, key: &str, receipt: Option<Instant>) {
+        if let Ok(mut entries) = self.entries.lock() {
+            if receipt.is_none() || entries.get(key).copied() == receipt { entries.remove(key); }
+        }
+    }
+}
+
+#[test]
+fn renewal_and_capacity() {
+    let mut claims = Claims::new(60);
+    claims.limit = 1;
+    let first = claims.acquire("one", 60).unwrap();
+    assert!(!claims.claim("other", 30));
+    claims.give_back("one", first);
+    assert!(claims.claim("one", 120));
+    claims.give_back("one", first);
+    assert!(!claims.claim("one", 120));
+    claims.release("one");
+    assert!(claims.claim("other", 60));
+}
+
+#[test]
+fn concurrent_delivery() {
+    let claims = std::sync::Arc::new(Claims::new(1));
+    let other = claims.clone();
+    let thread = std::thread::spawn(move || other.claim("same", 3600));
+    assert_ne!(claims.claim("same", 3600), thread.join().unwrap());
+}

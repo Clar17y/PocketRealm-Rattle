@@ -6,6 +6,8 @@ rattle_library(
     name = "botgate",
     deps = [
         "//realm/json:json",
+        "//realm/online/https:onlinehttps",
+        "//realm/online/bot/gate/pure:gatepure",
         "@rattle//library/std",
     ],
 )
