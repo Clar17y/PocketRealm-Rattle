@@ -1,0 +1,51 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn preference_for_each_kind()
+    panics_only_if { ⊤ }
+{
+    let kinds = [Kind::Attack, Kind::Scout, Kind::Appeared, Kind::Killed, Kind::Full, Kind::Started, Kind::Finished];
+    for (n, kind) in kinds.iter().enumerate() {
+        for i in 0..7 {
+            let mut flags = [false; 7];
+            *flags.get_mut(i).unwrap() = true;
+            assert_eq!(kind.enabled(flags), n == i);
+        }
+    }
+}
+
+#[test]
+fn only_dead_subscriptions()
+    panics_only_if { ⊤ }
+{
+    for status in 0..=600 { assert_eq!(expired(status), matches!(status, 404 | 410)); }
+}
+
+#[test]
+fn one_record()
+    panics_only_if { ⊤ }
+{
+    assert!(wire::fits(4079) && !wire::fits(4080) && !wire::fits(usize::MAX));
+    assert_eq!(wire::plaintext(b"x").unwrap(), b"x\x02");
+    assert!(wire::plaintext(&[0; 4080]).is_none());
+    assert!(wire::record(&[0; 16], &[0; 65], &[0; 4097]).is_none());
+    assert_eq!(wire::record(&[0; 16], &[0; 65], &[0; 4096]).unwrap().len(), 4182);
+}
+
+#[test]
+fn published_vapid_claims()
+    panics_only_if { ⊤ }
+{
+    let origin = wire::audience("https://Push.Example.net/device?key").unwrap();
+    assert_eq!(wire::audience("https://test.invalid:8000/a").as_deref(), Some("https://test.invalid:8000"));
+    assert!(wire::audience("http://test.invalid/a").is_none());
+    assert!(wire::token(&origin, "mailto:a", u64::MAX).is_none());
+    // Header and claims of RFC 8292 section 2.
+    let token = wire::token(&origin, "mailto:push@example.com", 1453480568).unwrap();
+    assert_eq!(token, concat!(
+        "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE0NTM1MjM3Njgs",
+        "InN1YiI6Im1haWx0bzpwdXNoQGV4YW1wbGUuY29tIn0"
+    ));
+}

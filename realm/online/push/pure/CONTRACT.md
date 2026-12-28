@@ -1,0 +1,10 @@
+# Browser messages
+
+The seven preferences are independent. No game event sends a browser message for a full turn bank.
+The two kinds of defeat of a boss and an expedition use different tags. Failed and victorious expeditions
+share a tag and a preference. The data holds the screen type and the applicable match, encounter or expedition ID.
+
+The record size is 4096. The last byte of plaintext is 2 and the authentication tag costs 16 bytes.
+The size clauses cover both sides of the resulting 4079-byte limit. Only 404 and 410 mean expired.
+These rules and absence of panic are proof obligations. The message strings, JSON, flag mapping,
+origin, twelve-hour expiry and byte layout are checked by examples and replay.
