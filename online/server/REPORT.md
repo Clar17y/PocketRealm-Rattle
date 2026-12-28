@@ -146,7 +146,7 @@ Requests for the same player wait for each other. Private PostgreSQL rows replac
 
 ### Named replay differences
 
-An [earlier run](results/observations.json) of all 57 suites on `24eff59c` had these differences and no others.
+An [earlier run](results/observations.json) of all 57 suites on `3ddcd9d3` had these differences and no others.
 The logs of this run and of the two storm runs above are unpublished. Their digests are in the records.
 A log does not name its build, so the commits are the author's word.
 The [exact list](differences.json) covers 1010 fields at 76 steps. Each entry pins a
