@@ -9,17 +9,8 @@ fn member(base: &Json, foe: u32) -> Work<&Json> {
 }
 
 fn active(values: &[siteplay::Active]) -> Vec<Json> {
-    values.iter().map(|a| {
-        let modifier = f64::from(a.gain) - f64::from(a.loss);
-        let mut effect = object! { "name": a.name, "stat": a.stat, "roundsRemaining": a.left,
-            "modifier": if a.stat == "attackPercent" { modifier / 100.0 } else { modifier } };
-        if a.damage > 0 {
-            put(&mut effect, "damagePerRound", a.damage);
-            put(&mut effect, "dotDamageType", if a.physical { "physical" } else { "magic" });
-            if let Some(&skill) = ["melee", "ranged", "magic"].get(a.skill as usize) { put(&mut effect, "sourceScalingStat", skill); }
-        }
-        effect
-    }).collect()
+    values.iter().map(|a| onlinefighters::active_effect(a.name, a.stat, f64::from(a.gain) - f64::from(a.loss), a.left,
+        a.damage, a.physical, ["melee", "ranged", "magic"].get(a.skill as usize).map(|&skill| skill.into()))).collect()
 }
 
 // Automatic rounds share the mob effect objects in the original. By the time
@@ -139,17 +130,6 @@ fn cures(effects: &[siteplay::Active]) -> String {
     found.iter().map(|(name, n)| format!("{n}x {name}")).collect::<Vec<_>>().join(", ")
 }
 
-/// Potions for body and mind are named only when they heal. The others always are, with what they do.
-fn drink(index: u32, name: &str, cures: &str) -> Option<String> {
-    let (action, value, left) = tactics::draught(index);
-    match action {
-        9 => Some(format!("{name} (cleanse {cures})")),
-        10 => Some(format!("{name} (defence +{value} ({left} rds), magicDefence +{value} ({left} rds))")),
-        11 => Some(format!("{name} (attackPercent +{} ({left} rds))", f64::from(value) / 100.0)),
-        _ => None,
-    }
-}
-
 fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &str) -> Work<Json> {
     let id = text(base, "playerId")?;
     let user = text(base, "username")?;
@@ -251,7 +231,9 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
     } else {
         let bottle = list(base, "bottles")?.iter().find(|b| uint(b, "index").ok() == Some(row.potion)).ok_or(Fault::BadRow)?;
         let name = text(bottle, "name")?;
-        drink(row.potion, name, cures).or_else(|| (row.healed > 0).then(|| name.to_string()))
+        // Potions for body and mind are named only when they heal.
+        onlinefighters::potion_label(name, tactics::draught(row.potion), cures)
+            .or_else(|| (row.healed > 0).then(|| name.to_string()))
     };
     if let Some(label) = label {
         healing.push(object! { "playerId": id, "username": user, "actionLabel": label,
@@ -316,6 +298,15 @@ mod tests {
         assert_eq!(uint(attack, "totalDamage").unwrap(), 3);
         assert_eq!((f.hp, real(f.stamina), real(f.mana)), (97, 102.6, 58.0));
         assert_eq!(uint(room.states().unwrap().first().unwrap(), "hp").unwrap(), 5);
+    }
+
+    #[test]
+    fn a_wound_names_its_damage_except_death_mark() {
+        let wound = |name, physical, skill| siteplay::Active { name, stat: "defence", gain: 0, loss: 40, left: 4, damage: 5, physical, skill };
+        let shown = active(&[wound("Bleed", true, 0), wound("Burn", false, 2), wound("Death Mark", false, 1)]);
+        let told = shown.iter().map(|e| (text(e, "dotDamageType").ok(), text(e, "sourceScalingStat").unwrap(),
+            uint(e, "damagePerRound").unwrap(), session::number(e, "modifier").unwrap())).collect::<Vec<_>>();
+        assert_eq!(told, [(Some("physical"), "melee", 5, -40.0), (Some("magic"), "magic", 5, -40.0), (None, "ranged", 5, -40.0)]);
     }
 
     #[test]

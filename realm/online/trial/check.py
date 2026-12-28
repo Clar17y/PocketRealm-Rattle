@@ -965,15 +965,19 @@ def admission(program):
             assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "SEASON_ENDED"
             # An address that nobody can decode counts behind the guards of a whole router and before those of a single route.
             for method, path, code in (("GET", "combat/logs/%zz", "SEASON_ENDED"), ("POST", "boss/%zz/signup", "INTERNAL_ERROR"),
-                                       ("POST", "admin/seasons/%zz/end", "FORBIDDEN"),
+                                       ("POST", "admin/seasons/%zz/end", "FORBIDDEN"), ("POST", "quests/%zz/claim", "SEASON_ENDED"),
                                        ("PATCH", "support/tickets/%zz", "INTERNAL_ERROR")):
                 assert s.ask(method, "/api/v1/" + path, who)[1]["error"]["code"] == code, path
+                assert s.ask(method, "/api/v1/" + path)[0] == 401, path
             sql("UPDATE seasons SET status = 'archived' WHERE id = 'trial';")
             assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "SEASON_STATE_UNAVAILABLE"
             sql("UPDATE seasons SET status = 'active' WHERE id = 'trial';")
             for _ in range(30):
                 assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["error"]["code"] == "VALIDATION_ERROR"
             assert s.ask("POST", "/api/v1/casino/exchange", who, {})[1]["code"] == "RATE_LIMITED"
+            for _ in range(10):
+                assert s.ask("GET", "/api/v1/pvp/history/%zz", who)[1]["error"]["code"] == "INTERNAL_ERROR"
+            assert s.ask("GET", "/api/v1/pvp/history/%zz", who)[1]["code"] == "RATE_LIMITED"
         finally:
             sql("DELETE FROM seasons WHERE id = 'trial';")
 

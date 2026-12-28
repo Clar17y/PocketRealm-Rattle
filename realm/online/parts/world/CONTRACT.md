@@ -9,6 +9,7 @@ The actor and the guards come from the authenticated route. The eight admin rout
 - Map reads can discover a starter town and its neighbors. Other zone descriptions stay hidden until discovery.
   A breadcrumb return skips the fare and ambushes. Paid travel uses the departing wild zone or the destination
   when leaving a town. Generate all road chances before choosing the first opponent.
+- A session can outlive its player. An exploration and mining then answer 404 and a journey answers 500, as in the original.
 - An exploration with wrong fields names a lockout first, as the original does. An encounter site that no longer
   exists is left for good, even if the answer is a refusal.
 - The estimate applies the guild rate first. Exploration debits the gross offer and simulates the post-tax turns.

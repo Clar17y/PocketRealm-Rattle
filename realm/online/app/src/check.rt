@@ -60,6 +60,7 @@ fn inspect(base: &mut Base) -> Work<bool> {
     }
 
     let mut clean = scan(base, include_str!("sql/check.sql"), |row| Ok(Some(text(row, 1)?)))?;
+    clean &= scan(base, include_str!("sql/worn.sql"), |row| Ok(Some(text(row, 1)?)))?;
     clean &= scan(base, "SELECT id,name FROM zones", |row| {
         let name = text(row, 1)?;
         Ok((!(0..atlas::ZONE_COUNT).any(|i| atlas::name(i)==name)).then_some("zones.name"))

@@ -192,6 +192,11 @@ def host_limits(s):
     assert s.ask("POST", path + "attributes", who, {"attributePoints": 160})[0] == 200
     assert s.ask("POST", path + "level", who, {"level": 2})[0] == 400
     assert read(s, who, "player/attributes")["attributePoints"] == 160
+    # A database of the original can hold more. The hero then keeps its unspent points.
+    for points, status in ((60, 200), (61, 500)):
+        sql(f"UPDATE players SET attributes=jsonb_build_object('vitality',100),attribute_points={points} WHERE id='{who}'")
+        assert s.ask("POST", "/api/v1/player/attributes", who, {"attribute": "luck", "points": 1})[0] == status, points
+    assert read(s, who, "player/attributes")["attributePoints"] == 61
     print("ok host XP and attribute limits, combined budget, refusal before changes or audit")
 
 

@@ -40,10 +40,12 @@ SELECT id, 'items.' || issue FROM items CROSS JOIN LATERAL (VALUES
     ('bonus_stats', bonus_stats IS NOT NULL AND jsonb_typeof(bonus_stats) NOT IN ('object','null'))
 ) AS fields(issue,bad) WHERE bad
 UNION ALL
-SELECT DISTINCT i.id, 'items.bonus_stats' FROM items i CROSS JOIN LATERAL
-    jsonb_each(CASE WHEN jsonb_typeof(bonus_stats)='object' THEN bonus_stats ELSE '{}'::jsonb END) b
-WHERE CASE WHEN jsonb_typeof(b.value)='number' THEN b.value::numeric NOT BETWEEN 0 AND 65535
-    OR b.key='health' AND trunc(b.value::numeric)<>b.value::numeric ELSE true END
+SELECT DISTINCT s.id, s.field FROM (SELECT id, 'items.bonus_stats' AS field, bonus_stats AS stats FROM items
+    UNION ALL SELECT id, 'item_templates.base_stats', base_stats FROM item_templates) s CROSS JOIN LATERAL
+    jsonb_each(CASE WHEN jsonb_typeof(stats)='object' THEN stats ELSE '{}'::jsonb END) b
+WHERE CASE WHEN jsonb_typeof(b.value)='number' THEN b.value::numeric NOT BETWEEN 0 AND
+        CASE WHEN b.key IN ('attack','rangedPower','magicPower','accuracy') THEN 1000 ELSE 65535 END
+    OR b.key NOT IN ('critChance','critDamage') AND trunc(b.value::numeric)<>b.value::numeric ELSE true END
 UNION ALL
 SELECT owner_id || '/' || template_id, 'items.stack total' FROM items GROUP BY owner_id, template_id HAVING sum(quantity)>1000000
 UNION ALL
