@@ -20,9 +20,7 @@ fn find(table: &str, size: usize, width: usize, key: u64, ranges: bool) -> Optio
     }
     let entry = row(table, size, lo.checked_sub(1)?);
     let value = entry.get(width..)?;
-    if ranges {
-        if key <= hex(value) { return Some(value); }
-    }
+    if ranges && key <= hex(value) { return Some(value); }
     if key == hex(entry.get(..width)?) { Some(value) } else { None }
 }
 
@@ -38,6 +36,10 @@ fn emit(out: &mut Vec<char>, code: u32) {
     if let Some(c) = char::from_u32(code) { out.push(c); }
 }
 
+fn mapping(code: u64) -> Option<&'static str> {
+    find(MAP_LOW, 12, 6, code, false).or_else(|| find(MAP_HIGH, 12, 6, code, false))
+}
+
 fn decompose(out: &mut Vec<char>, c: char) {
     let code = c as u32;
     if c.is_ascii() { out.push(c); }
@@ -46,11 +48,11 @@ fn decompose(out: &mut Vec<char>, c: char) {
         emit(out, 0x1100u32.saturating_add(syllable / 588));
         emit(out, 0x1161u32.saturating_add((syllable % 588) / 28));
         if syllable % 28 != 0 { emit(out, 0x11a7u32.saturating_add(syllable % 28)); }
-    } else if let Some(entry) = find(MAP, 12, 6, code as u64, false) {
-        let start = hex(entry.get(..4).unwrap_or("")) as usize;
-        let count = hex(entry.get(4..).unwrap_or("")) as usize;
+    } else if let Some(entry) = mapping(code as u64) {
+        let start = usize::from_str_radix(entry.get(..4).unwrap_or(""), 16).unwrap_or(0);
+        let count = usize::from_str_radix(entry.get(4..).unwrap_or(""), 16).unwrap_or(0);
         for i in start..start.saturating_add(count) {
-            emit(out, hex(row(POOL, 6, i)) as u32);
+            if let Ok(code) = u32::from_str_radix(row(POOL, 6, i), 16) { emit(out, code); }
         }
     } else { out.push(c); }
 }
@@ -67,7 +69,7 @@ fn compose(a: char, b: char) -> Option<char> {
     }
     if b.is_ascii() { return None; }
     let pair = ((x as u64) << 24) | (y as u64);
-    char::from_u32(hex(find(PAIRS, 18, 12, pair, false)?) as u32)
+    char::from_u32(u32::from_str_radix(find(PAIRS, 18, 12, pair, false)?, 16).ok()?)
 }
 
 pub(super) fn nfkc(input: &str) -> String {

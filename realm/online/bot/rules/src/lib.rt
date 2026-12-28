@@ -3,6 +3,7 @@
 use json::{Json, object};
 
 mod settings;
+mod url;
 mod rank;
 mod xp;
 mod tables;

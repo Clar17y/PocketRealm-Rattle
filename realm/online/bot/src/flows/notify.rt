@@ -1,0 +1,67 @@
+use super::common::*;
+
+fn panel(bot: &Bot, i: &Interaction) -> Result<Json, Json> {
+    let path = format!("{API}/notifications/preferences?guildId={}&discordUserId={}", encoded(&i.guild), encoded(&i.user));
+    match bot.game.get(&path) {
+        Ok(result) => {
+            let preferences = get(&result, "preferences");
+            return Ok(wire(botcards::preference(preferences, get(&bot.settings, "emojiMap"))));
+        }
+        Err(e) if e.code == "DISCORD_LINK_REQUIRED" => return Err(link_required(bot)),
+        Err(_) => {}
+    }
+    Err(status(bot, "error", "Load failed",
+        "Unable to load your notification settings right now. Please try again later."))
+}
+
+fn link_required(bot: &Bot) -> Json {
+    status(bot, "warning", "Link required", "Link your PocketRealm account first with /link, then run /notify again.")
+}
+
+pub fn run(bot: &Bot, i: &Interaction) -> Done {
+    if i.kind == 2 {
+        if i.guild.is_empty() {
+            return reply(bot, i, status(bot, "warning", "Server only", "/notify only works in the PocketRealm Discord server."));
+        }
+        defer(bot, i, true)?;
+        return edit(bot, i, panel(bot, i).unwrap_or_else(|failure| failure));
+    }
+    let Some(parsed @ Json::Object(_)) = button(i, "parseNotifyButtonId") else {
+        return unsupported(bot, i);
+    };
+    if i.guild.is_empty() { return Ok(()); }
+    bot.discord.answer(i, 6, Json::Null)?;
+    let kind = field(&parsed, "type");
+    let mut enabled = yes(get(&parsed, "nextEnabled"));
+    let save = |value: bool| bot.game.post(&format!("{API}/notifications/preferences"), object!{
+        "discordGuildId": i.guild.clone(), "discordUserId": i.user.clone(), "type": kind, "enabled": value
+    });
+    if let Err(e) = save(enabled) {
+        let message = if e.code == "DISCORD_LINK_REQUIRED" {
+            link_required(bot)
+        } else {
+            status(bot, "error", "Update failed", "Unable to update that notification setting right now. Please try again later.")
+        };
+        return follow(bot, i, message);
+    }
+
+    let name = botcards::components::label(kind).unwrap_or_default();
+    if enabled {
+        let confirmation = status(bot, "success", "Notification enabled", &format!("I'll DM you when **{name}** fires."));
+        if dm(bot, &i.user, confirmation).is_err() {
+            let reverted = save(false).is_ok();
+            if reverted { enabled = false; }
+            if !reverted || follow(bot, i, status(bot, "warning", "DM blocked", concat!(
+                "I could not DM you, so that notification stays off. Enable \"Allow direct messages from server members\" ",
+                "for this server, then try again."))).is_err() {
+                follow(bot, i, status(bot, "error", "Update failed",
+                    "I could not DM you and could not update that setting. Please run /notify again to turn it off."))?;
+            }
+        }
+    }
+    if let Ok(menu) = panel(bot, i) {
+        if edit(bot, i, menu).is_ok() { return Ok(()); }
+    }
+    let state = if enabled { "ON" } else { "OFF" };
+    follow(bot, i, status(bot, "success", "Saved", &format!("{name} is now {state}. Run /notify again to refresh the menu.")))
+}

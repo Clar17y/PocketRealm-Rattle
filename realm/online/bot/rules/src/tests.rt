@@ -7,6 +7,11 @@ fn settings_and_rank()
     panics_only_if { ⊤ }
 {
     assert!(config(&Json::Null).is_none());
+    assert!(url::is_url("https://[::1]:4443/a"));
+    assert!(url::is_url("redis://local:6379"));
+    assert!(!url::is_url("https://example.invalid:65536"));
+    assert!(!url::is_url("https://300.0.0.1/"));
+    assert!(!url::is_url("no scheme"));
     assert!(settings::ids("1500000000000000001,").is_none());
     assert!(settings::ids("1234567890123456").is_none());
     assert!(settings::ids("12345678901234567890").is_some());

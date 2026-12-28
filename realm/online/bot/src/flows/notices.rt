@@ -1,0 +1,33 @@
+use super::common::*;
+
+pub fn run(bot: &Bot) -> Done {
+    let batch = bot.game.get(&format!("{API}/notifications/pending?limit=50")).map_err(unavailable)?;
+    let mut delivered = Vec::new();
+    let mut failed = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for event in list(get(&batch, "events")) {
+        let id = field(event, "id");
+        if id.is_empty() || !seen.insert(id) { continue; }
+        let user = field(event, "discordUserId");
+        if user.is_empty() {
+            failed.push(id);
+            continue;
+        }
+        let key = format!("discord:notifications:delivery:{id}");
+        let Some(receipt) = bot.claims.acquire(&key, 3600) else { continue; };
+        let card = botcards::notification(event, field(&bot.settings, "webBaseUrl"), get(&bot.settings, "emojiMap"));
+        match dm(bot, user, wire(card)) {
+            Ok(()) => delivered.push(id),
+            Err(e) => {
+                failed.push(id);
+                if e.status.is_some() { bot.claims.give_back(&key, receipt); }
+            }
+        }
+    }
+    // Successful sends stay claimed even if the acknowledgement is lost.
+    if !delivered.is_empty() || !failed.is_empty() {
+        let body = object!{"deliveredIds": delivered, "failedIds": failed};
+        bot.game.post(&format!("{API}/notifications/ack"), body).map_err(unavailable)?;
+    }
+    Ok(())
+}

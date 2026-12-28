@@ -1,0 +1,129 @@
+//! Interaction handlers and the two delivery jobs.
+pub(super) use crate::{Bot, Done, Interaction};
+pub(super) use crate::bot::{PocketRealmApiError, Refusal};
+pub(super) use json::{Json, object};
+pub(super) use botrules::{get, text, field, list, yes};
+
+pub(super) const API: &str = "/api/v1/discord";
+
+pub(super) fn option<'a>(options: &'a Json, key: &str) -> &'a Json {
+    list(options).iter().find(|o| field(o, "name") == key).map_or(&Json::Null, |o| get(o, "value"))
+}
+
+pub(super) fn number(v: &Json) -> u32 {
+    if let Json::Number(n) = v { *n as u32 } else { 0 }
+}
+
+pub(super) fn set(v: &mut Json, key: &str, val: Json) {
+    if let Json::Object(pairs) = v {
+        if let Some((_, old)) = pairs.iter_mut().find(|(k, _)| k == key) {
+            *old = val;
+        } else {
+            pairs.push((key.to_string(), val));
+        }
+    }
+}
+
+pub(super) fn encoded(input: &str) -> String {
+    let mut out = String::new();
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub(super) fn emojis(bot: &Bot) -> Json {
+    get(&bot.settings, "emojiMap").clone()
+}
+
+// Card builders return library options. Only the REST spelling belongs on the wire.
+pub(super) fn wire(mut card: Json) -> Json {
+    if let Json::Object(pairs) = &mut card {
+        pairs.retain(|(k, _)| k != "ephemeral");
+        for (k, _) in pairs {
+            if k == "allowedMentions" {
+                *k = "allowed_mentions".into();
+            }
+        }
+    }
+    card
+}
+
+pub(super) fn card(path: &str, name: &str, args: &[Json]) -> Result<Json, Refusal> {
+    botcards::call(path, name, args).map(wire).ok_or(Refusal {status: None, code: None})
+}
+
+pub(super) fn status(bot: &Bot, key: &str, title: &str, detail: &str) -> Json {
+    wire(botcards::status(key, title, detail, get(&bot.settings, "emojiMap")))
+}
+
+pub(super) fn button(i: &Interaction, parser: &str) -> Option<Json> {
+    botcards::components::call(parser, &i.name, &Json::Null)
+}
+
+pub(super) fn dm(bot: &Bot, user: &str, data: Json) -> Done {
+    let channel = bot.discord.private(user)?;
+    let Some(Json::Text(id)) = channel.get("id") else {
+        return Err(Refusal { status: None, code: None });
+    };
+    bot.discord.send(id, data).map(|_| ())
+}
+
+pub(super) fn private(mut data: Json) -> Json {
+    let flags = number(get(&data, "flags")) | 64;
+    set(&mut data, "flags", flags.into());
+    data
+}
+
+pub(super) fn reply(bot: &Bot, i: &Interaction, data: Json) -> Done {
+    bot.discord.answer(i, 4, private(data)).map(|_| ())
+}
+
+pub(super) fn defer(bot: &Bot, i: &Interaction, hidden: bool) -> Done {
+    bot.discord.answer(i, 5, object!{"flags": if hidden {64u32} else {0}}).map(|_| ())
+}
+
+pub(super) fn edit(bot: &Bot, i: &Interaction, data: Json) -> Done {
+    bot.discord.edit_answer(i, data).map(|_| ())
+}
+
+pub(super) fn follow(bot: &Bot, i: &Interaction, data: Json) -> Done {
+    bot.discord.follow_up(i, private(data)).map(|_| ())
+}
+
+pub fn unsupported(bot: &Bot, i: &Interaction) -> Done {
+    reply(bot, i, wire(botcards::status("info", "Unsupported interaction",
+        "This interaction is no longer supported. Try the command again.", &object!{})))
+}
+
+pub(super) fn unavailable(_: PocketRealmApiError) -> Refusal {
+    Refusal { status: None, code: None }
+}
+
+pub(super) fn sendable(channel: &Json) -> bool {
+    matches!(channel.get("type"), Some(Json::Number(n)) if matches!(*n as u32, 0..=3 | 5 | 10..=13))
+}
+
+pub(super) fn staff_roles(bot: &Bot) -> &[Json] {
+    list(get(&bot.settings, "supportStaffRoleIds"))
+}
+
+pub(super) fn is_staff(bot: &Bot, i: &Interaction) -> bool {
+    // In the configured guild, removed roles must disappear from the member's cached roles.
+    // For an uncached guild the interaction supplies a raw member instead.
+    if i.guild.is_empty() { return false; }
+    if i.guild == field(&bot.settings, "guildId") {
+        return staff_roles(bot).iter().any(|role| i.roles.iter().any(|r| r == text(role)));
+    }
+    let raw = list(get(get(&i.raw, "member"), "roles"));
+    staff_roles(bot).iter().any(|role| raw.contains(role))
+}
+
+#[test]
+fn escape_query_and_path_parts() {
+    assert_eq!(encoded("x @#? à/%!"), "x%20%40%23%3F%20%C3%A0%2F%25!");
+}

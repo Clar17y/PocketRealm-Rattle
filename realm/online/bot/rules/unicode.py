@@ -18,7 +18,7 @@ for n in range(0x110000):
     if u.combining(c):
         combining.append(f"{n:06x}{u.combining(c):02x}")
     # Hangul is handled arithmetically.
-    if not u.decomposition(c):
+    if 0xAC00 <= n < 0xD7A4 or not u.decomposition(c):
         continue
     parts = u.normalize("NFKD", c)
     mappings.append(f"{n:06x}{len(pool):04x}{len(parts):02x}")
@@ -41,7 +41,8 @@ tables = [
     table("LETTERS", [f"{a:06x}{b:06x}" for a, b in letters]),
     table("CLASSES", combining),
     table("PAIRS", sorted(composed)),
-    table("MAP", mappings),
+    table("MAP_LOW", mappings[:3072]),
+    table("MAP_HIGH", mappings[3072:]),
     table("POOL", pool),
 ]
 Path(__file__).with_name("src").joinpath("tables.rt").write_text("\n".join(tables), encoding="utf8", newline="\n")
