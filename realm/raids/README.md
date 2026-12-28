@@ -30,7 +30,9 @@ If your save file is full, you can't launch an expedition or sign up for one. It
 
 If you leave the guild on the way, you fight on and are paid, but you no longer see the expedition. While standing, you can still use the two target buttons on a page you kept open. You lose the right to give officer orders. If the guild is disbanded, its expedition is gone at once. Then nobody gets tokens and nobody has to wait.
 
-**History** keeps the guild's expeditions. Each attempt shows the room it reached, everybody's damage and healing, and its rounds in detail. **Auto-Resolve** drops the rounds of earlier rooms from that log, as in the original.
+Home and the guild overview show the sign-up deadline and how many people are missing. The expedition page puts you first in the participant list. After the end it shows the last result and your completion bonus if you won. The weekly launch lock is yours. Another eligible officer can launch once the guild pause ends.
+
+**History** keeps the guild's expeditions and explains how each ended. Each attempt shows the room it reached, everybody's damage and healing, and its rounds in detail. **Auto-Resolve** drops the rounds of earlier rooms from that log, as in the original.
 
 ## Tokens
 

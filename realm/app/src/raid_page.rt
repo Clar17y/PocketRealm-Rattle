@@ -246,10 +246,17 @@ impl Scene<'_> {
             reasons.push(format!("Level {} Required", raids::least_level(tier)));
         }
         match raids::launch(tier, true, true, false, lock, ended, self.now, treasury) {
-            5 => reasons.push(format!("Weekly: until {}", moment(lock))),
-            6 => reasons.push(format!("Cooldown: until {}", moment(ended + raids::PAUSE))),
+            5 => {
+                reasons.push(format!("Your weekly launch lock lasts until {}.", moment(lock)));
+                if raids::themes(tier) > 0 {
+                    reasons.push("Another eligible officer without this lock can launch once the guild pause is over.".to_string());
+                }
+            }
             7 if reasons.is_empty() => reasons.push(format!("The treasury holds {} turns.", amount(treasury))),
             _ => {}
+        }
+        if ended + raids::PAUSE > self.now {
+            reasons.push(format!("The guild must wait until {} to launch again.", moment(ended + raids::PAUSE)));
         }
         (!reasons.is_empty()).then(|| reasons.join(" · "))
     }

@@ -2025,13 +2025,16 @@ pub mod tests {
         t.join(1, id);
         t.take(Command::Abandon(id));
         let idle = t.page(1, "/expeditions").unwrap();
-        assert!(idle.contains("Weekly: until"));
-        assert_eq!(idle.matches("Cooldown: until").count(), 2);
+        assert!(idle.contains("Your weekly launch lock"));
+        assert_eq!(idle.matches("The guild must wait until").count(), 3);
+        assert!(idle.contains("Another eligible officer"));
+        let other = t.page(2, "/expeditions").unwrap();
+        assert!(other.contains("The guild must wait until") && !other.contains("Your weekly launch lock"));
         t.at += raids::PAUSE;
         let later = t.page(1, "/expeditions").unwrap();
-        assert!(later.contains("Weekly: until") && !later.contains("Cooldown: until"));
+        assert!(later.contains("Your weekly launch lock") && !later.contains("The guild must wait until"));
         t.at += raids::LOCKOUT;
-        assert!(!t.page(1, "/expeditions").unwrap().contains("Weekly: until"));
+        assert!(!t.page(1, "/expeditions").unwrap().contains("Your weekly launch lock"));
         t.camp.close();
     }
 
@@ -2059,7 +2062,7 @@ pub mod tests {
         assert_eq!(t.page(4, "/expeditions/1/1/1/1"), Err("NOT_FOUND"));
         t.take(Command::Abandon(id));
         assert!(t.page(4, "/expeditions").unwrap().contains("Only officers"));
-        assert!(t.page(1, "/expeditions").unwrap().contains("Weekly: until"));
+        assert!(t.page(1, "/expeditions").unwrap().contains("Your weekly launch lock"));
         assert!(t.page(4, "/expeditions/1/1").unwrap().contains("Reached room"));
         assert!(t.page(4, "/expeditions/history").unwrap().contains("/expeditions/1/1"));
         assert!(t.page(6, "/expeditions/shop").unwrap().contains("Vanguard Helm"));
