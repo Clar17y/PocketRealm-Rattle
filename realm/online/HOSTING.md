@@ -134,8 +134,8 @@ network time for the whole request at a steady 20 ms per statement.
 
 | Request | Statements | Network time at 20 ms |
 |---|---:|---:|
-| Boss round, 40 fighters | 300 | 6.00 s |
-| Boss round, 64 fighters | 468 | 9.36 s |
+| Boss round, 40 fighters | 302 | 6.04 s |
+| Boss round, 64 fighters | 470 | 9.40 s |
 | Expedition, 64 members clearing room one | 1428 | 28.56 s |
 | Season merge, one character | 43 | 0.86 s |
 | Season merge, two characters | 64 | 1.28 s |

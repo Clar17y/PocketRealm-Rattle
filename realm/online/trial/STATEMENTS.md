@@ -1,6 +1,6 @@
 # SQL per request
 
-The first table matches the run recorded just after commit `4a462988`.
+The two tables below were measured on the server of `a04b8f78`.
 The [release trials](../../../scripts/verify-server.sh) run [statements.py](statements.py)
 in a fresh PostgreSQL 16 database. A release needs exactly the counts of this page, because the
 [hosting guide](../HOSTING.md) builds on them. Whoever changes the statements of a request
@@ -27,21 +27,21 @@ to find the viewer's place and reads the viewer's crown counts separately.
 | bootstrap | 32 | 0 | 619 |
 | explore | 89 | 87 | 202 |
 | won fight | 60 | 58 | 66 |
-| lost fight | 61 | 59 | 67 |
+| lost fight | 63 | 61 | 67 |
 | room | 47 | 45 | 53 |
 | clear site | 63 | 61 | 71 |
-| gather | 56 | 54 | 176 |
-| craft | 58 | 56 | 58 |
+| gather | 58 | 56 | 176 |
+| craft | 60 | 58 | 58 |
 | repair | 12 | 10 | 6 |
 | equip | 15 | 13 | 31 |
 | buy | 11 | 9 | 9 |
 | quest board | 4 | 0 | 5 |
-| travel | 73 | 71 | 165 |
+| travel | 75 | 73 | 164 |
 | guild | 5 | 0 | 3 |
 | contribute | 14 | 12 | 23 |
 | boss signup | 20 | 18 | 12 |
-| boss 5 | 55 | 49 | 52 |
-| boss 40 | 300 | 294 | 475 |
+| boss 5 | 57 | 51 | 52 |
+| boss 40 | 302 | 296 | 475 |
 | expedition 5 | 95 | 92 | 133 |
 | chat | 7 | 4 | 4 |
 | leaderboard | 6 | 0 | 5 |
@@ -65,5 +65,5 @@ Larger inventories or a missing ranking board can change the cost.
 | merge 1 | 43 | 36 | 11 |
 | merge 2 | 64 | 55 | 15 |
 | merge 3 | 85 | 74 | 19 |
-| boss 64 | 468 | 462 | 907 |
+| boss 64 | 470 | 464 | 907 |
 | expedition 64 | 1428 | 1425 | 1932 |
