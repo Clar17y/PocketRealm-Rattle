@@ -23,6 +23,7 @@ Only the strongest enemies of the expeditions have more. They and the others of 
 where a player who knows their ID can fight them. A fresh one has all its health.
 Victory deletes the original wound using the stored HP as the guard. A fresh injury uses
 the new prefix. The history list, individual log and exploration fights belong to their player.
+A page of the history whose first row has a number above 64 bits is empty. The original answers 500.
 The stored history keeps 16 significant digits of a number, as the original's database driver does.
 The answer has them all.
 

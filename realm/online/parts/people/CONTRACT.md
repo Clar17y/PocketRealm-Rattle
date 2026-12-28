@@ -13,6 +13,7 @@ an accepted friendship, no block in either direction and enough gold on the send
 The fee is `mail::PRICE`. Payment, insertion and trimming to 100 received and 50 sent letters
 share a transaction. System mail is excluded from Sent. Pages hold 20 letters. A recipient
 opening an unread letter marks it read. Deletion hides only that side until both sides delete it.
+A page of letters or of the Arena's history whose first row has a number above 64 bits is empty. The original answers 500.
 
 The worker locks players and banks in ID order. For pair writes, the roster includes players
 from both accounts, resolved through the friendship, block or letter for requests by row ID.
