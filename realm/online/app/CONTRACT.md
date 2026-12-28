@@ -39,7 +39,8 @@ Both servers check recovery first for travel.
 
 A visit writes the time of the last activity at most once a minute per player, for each route with a
 sign-in and for the rankings if somebody has signed in. The visit can run while a password change is still
-in preparation. Repeating the update is harmless, so it needs no receipt. A failed update clears its reservation.
+in preparation. The update keeps the later of the stored time and the visit time,
+even across servers. Repeating it is harmless, so it needs no receipt. A failed update clears its reservation.
 After a successful login or refresh the server tries to queue an event check. The job expires stale events.
 It checks for new events at most once a minute across all players.
 With mail enabled the server tries to queue a password reset. It gives the same reply for every address

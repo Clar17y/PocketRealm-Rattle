@@ -1024,6 +1024,19 @@ def warm_visit(s, *players, fixed=True):
     soon(f"SELECT count(*) FROM players WHERE id IN ({selected}) AND last_active_at {expected};", [[str(len(players))]])
 
 
+def visit_order(program):
+    past, missing, future = (player(i) for i in (94, 95, 96))
+    sql(f"""UPDATE players SET last_active_at=CASE id
+            WHEN '{past}' THEN TIMESTAMP '2026-06-17 11:59' WHEN '{future}' THEN TIMESTAMP '2026-06-17 12:01' END
+            WHERE id IN ({ids((past, missing, future))})""")
+    with server(standstill(program)) as s:
+        for who in (past, missing, future):
+            assert s.ask("GET", "/api/v1/turns", who)[0] == 200
+    # Graceful stop drains the visit queue.
+    visits = sql(f"SELECT last_active_at FROM players WHERE id IN ({ids((past, missing, future))}) ORDER BY id")
+    assert visits == [["2026-06-17 12:00:00"], ["2026-06-17 12:00:00"], ["2026-06-17 12:01:00"]], visits
+
+
 def admission(program):
     who = player(99)
     with server(program) as s:
@@ -1647,7 +1660,7 @@ def lockout(program):
 
 
 TESTS = (health, rules, strangers, alone, lost, killed, gone, outage, limits, circle, mixed, farewell, crash, order, names, rounds,
-         empty, view, cleanup, release, abandoned, disband_log, traces, unique, refusal, shared, roster, repeat, timer, grant, admission, private, startup, probes, input_edges, polling_cache, session,
+         empty, view, cleanup, release, abandoned, disband_log, traces, unique, refusal, shared, roster, repeat, timer, grant, visit_order, admission, private, startup, probes, input_edges, polling_cache, session,
          presence, departed, crowd, hashes, forgotten, runs, rooms, rotation, stale_password, lockout, lifetimes, periodic, latency)
 
 
