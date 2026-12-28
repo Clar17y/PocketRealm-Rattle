@@ -1,6 +1,6 @@
 use super::*;
 use crate::unicode::{letter, nfkc};
-use api::text::trimmed;
+use crate::url::trimmed;
 
 fn space(c: char) -> bool { (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}' }
 

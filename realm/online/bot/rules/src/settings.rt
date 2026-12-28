@@ -1,5 +1,5 @@
 use super::*;
-use api::text::{trimmed, is_url};
+use crate::url::{trimmed, is_url};
 
 #[total]
 fn width(n: usize) -> bool

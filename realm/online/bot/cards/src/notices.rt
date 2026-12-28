@@ -1,0 +1,86 @@
+use super::*;
+
+pub fn triage(ticket: &Json, map: &Json) -> Json {
+    let id = field(ticket, "publicId");
+    let action = |key: &str, label: &str, style: u32| button(components::support(key, id), label, style);
+    let rows = vec![
+        row(vec![action("ask_reporter", "Ask Reporter", 2), action("needs_info", "Needs Info", 2),
+            action("accepted", "Accepted", 3), action("rejected", "Rejected", 4), action("security", "Security", 1)]),
+        row(vec![action("closed", "Closed", 4), action("archive_thread", "Archive Thread", 2)]),
+    ];
+    let summary = field(ticket, "summary");
+    let realm = match get(ticket, "realmLabel") { Json::Text(s) => s.as_str(), _ => "Unknown" };
+    let flags = strings(get(ticket, "sensitivityFlags"));
+    let sensitivity = if flags.is_empty() { "none".to_string() } else { flags.join(", ") };
+    lines("support", &format!("{id} - {}", field(ticket, "title")), &[
+        if summary.is_empty() { "No summary provided.".to_string() } else { summary.to_string() },
+        format!("Status: `{}`", field(ticket, "status")),
+        format!("Privacy: `{}`", field(ticket, "privacy")),
+        format!("Category: `{}`", field(ticket, "category")),
+        format!("Area: `{}`", field(ticket, "area")),
+        format!("Realm: {realm}"),
+        format!("Sensitivity: {sensitivity}"),
+        format!("Created: {}", timestamp(field(ticket, "createdAt"), "f", "<t:NaN:f>")),
+    ], map, &object!{ "accentColor": 0x2f80edu32, "actionRows": rows })
+}
+
+pub(super) fn rows(preferences: &Json) -> Vec<Json> {
+    let mut out = Vec::new();
+    for group in list(preferences).chunks(5) {
+        let mut buttons = Vec::new();
+        for preference in group {
+            let kind = field(preference, "type");
+            let on = yes(get(preference, "enabled"));
+            let label = components::label(kind).unwrap_or("undefined");
+            let state = if on { "ON" } else { "OFF" };
+            buttons.push(button(components::toggle(kind, !on), &format!("{label}: {state}"), if on { 3 } else { 2 }));
+        }
+        out.push(row(buttons));
+    }
+    out
+}
+
+pub fn preference(preferences: &Json, map: &Json) -> Json {
+    let detail = "Choose which PocketRealm events DM you. Everything is off until you turn it on.";
+    lines("notify", "Discord notifications", &[detail.to_string()], map, &object!{ "actionRows": rows(preferences) })
+}
+
+fn grouped(s: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in s.char_indices() {
+        if i > 0 && s.len().saturating_sub(i) % 3 == 0 { out.push(','); }
+        out.push(c);
+    }
+    out
+}
+
+pub fn notification(event: &Json, base: &str, map: &Json) -> Json {
+    let p = get(event, "payload");
+    let game = format!("{}/game", base.strip_suffix('/').unwrap_or(base));
+    let guild = format!("{game}?screen=guild&tab=expeditions");
+    let title = format!("Tier {} expedition", value(p, "tier"));
+    match field(event, "type") {
+        "pvp_attack" => status("duel", field(p, "attackerName"),
+            &format!("challenged you in the arena! [Fight back ->]({game}?screen=arena)"), map),
+        "pvp_scout" => status("scout", field(p, "scouterName"),
+            &format!("is sizing you up in the arena. [Check the arena ->]({game}?screen=arena)"), map),
+        "boss_appeared" => status("boss", field(p, "bossName"),
+            &format!("has appeared in **{}**! [Join the fight ->]({game}?screen=worldEvents)", field(p, "zoneName")), map),
+        "boss_defeated" => status("victory", field(p, "bossName"),
+            &format!("has been slain! [Claim your spoils ->]({game}?screen=worldEvents)"), map),
+        "expedition_recruiting" => status("expedition", &title,
+            &format!("A guild expedition is recruiting. [Sign up ->]({guild})"), map),
+        "expedition_finished" if field(p, "outcome") == "victory" => status("success", &title,
+            &format!("Your expedition was victorious! [Collect rewards ->]({guild})"), map),
+        "expedition_finished" => status("warning", &format!("{title} failed"),
+            &format!("Failed after {} attempts. [View expeditions ->]({guild})", value(p, "attempts")), map),
+        "turns_capped" => {
+            let turns = grouped(&value(p, "currentTurns"));
+            let cap = grouped(&value(p, "bankCap"));
+            let user = field(p, "username");
+            status("turns", "Turns capped",
+                &format!("{user}, your turns are full ({turns}/{cap})! Regen is going to waste - time for an adventure."), map)
+        }
+        _ => status("info", "PocketRealm notification", &format!("You have a new PocketRealm notification. {game}"), map),
+    }
+}

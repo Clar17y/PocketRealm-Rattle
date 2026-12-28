@@ -1,0 +1,123 @@
+#![never_panics]
+
+use json::{Json, object};
+use core::num::{casts::FloatCast, MaybeNan};
+
+use botrules::{arg, get, text, field, yes, list, emoji, units};
+
+mod commands;
+pub mod components;
+mod format;
+mod player;
+mod notices;
+mod lookup;
+mod announcement;
+mod duel;
+mod protocol;
+
+pub use commands::commands;
+pub use format::{escape, truncate, timestamp};
+pub use protocol::answer;
+pub use announcement::announcement;
+pub use notices::{preference, notification, triage};
+pub use player::welcome;
+
+fn count(n: f64) -> usize { FloatCast::cast(MaybeNan::new(n)) }
+
+fn show(v: &Json) -> String {
+    if let Json::Text(s) = v { return s.clone(); }
+    let mut bytes = Vec::new();
+    json::push_value(&mut bytes, v);
+    String::from_utf8(bytes).unwrap_or_default()
+}
+
+fn value(v: &Json, key: &str) -> String {
+    match v.get(key) { Some(v) => show(v), None => "undefined".to_string() }
+}
+
+fn number(v: &Json) -> f64 {
+    if let Json::Number(n) = v { *n } else { 0.0 }
+}
+
+fn add(v: &mut Json, key: &str, item: Json) {
+    if let Json::Object(fields) = v { fields.push((key.to_string(), item)); }
+}
+
+fn display(content: &str) -> Json { object!{ "type": 10u32, "content": content } }
+fn row(buttons: Vec<Json>) -> Json { object!{ "type": 1u32, "components": Json::List(buttons) } }
+fn button(id: String, label: &str, style: u32) -> Json {
+    object!{ "type": 2u32, "custom_id": id, "label": label, "style": style }
+}
+
+fn card(parts: Vec<Json>, color: &Json, mentions: &Json, ephemeral: bool) -> Json {
+    let mut container = object!{ "type": 17u32 };
+    if matches!(color, Json::Number(_)) { add(&mut container, "accent_color", color.clone()); }
+    add(&mut container, "components", Json::List(parts));
+    let allowed = if matches!(mentions, Json::Null) { object!{ "parse": Json::List(Vec::new()) } } else { mentions.clone() };
+    let mut out = object!{ "flags": 32768u32, "components": vec![container], "allowedMentions": allowed };
+    if ephemeral { add(&mut out, "ephemeral", Json::Flag(true)); }
+    out
+}
+
+fn headline(key: &str, title: &str, map: &Json) -> String {
+    if key.is_empty() { format!("**{title}**") } else { format!("{} **{title}**", emoji(key, map)) }
+}
+
+fn lines(key: &str, title: &str, body: &[String], map: &Json, options: &Json) -> Json {
+    let mut content = headline(key, title, map);
+    for line in body {
+        if !line.is_empty() { content.push('\n'); content.push_str(line); }
+    }
+    let mut parts = vec![display(&content)];
+    for action in list(get(options, "actionRows")) { parts.push(action.clone()); }
+    card(parts, get(options, "accentColor"), get(options, "allowedMentions"), yes(get(options, "ephemeral")))
+}
+
+pub fn status(key: &str, title: &str, detail: &str, map: &Json) -> Json {
+    lines(key, title, &[detail.to_string()], map, &Json::Null)
+}
+
+fn strings(items: &Json) -> Vec<String> {
+    list(items).iter().map(|item| text(item).to_string()).filter(|s| !s.is_empty()).collect()
+}
+
+pub fn call(path: &str, name: &str, args: &[Json]) -> Option<Json> {
+    let a = arg(args, 0);
+    let b = arg(args, 1);
+    let c = arg(args, 2);
+    let d = arg(args, 3);
+    let s = text(a);
+    Some(match (path, name) {
+        ("commands/definitions", "buildCommandDefinitions") => commands(),
+        ("discord/components", _) => return components::call(name, s, b),
+        ("utils", "escapeDiscordText") => Json::from(escape(s)),
+        ("utils", "truncateText") => Json::from(truncate(s, count(number(b)))),
+        ("utils", "formatDiscordTimestamp") => Json::from(timestamp(s, text(b), text(c))),
+        ("discord/messageFormat", "compactLines") => Json::from(strings(a).join("\n")),
+        ("discord/messageFormat", "botHeadline") => Json::from(headline(s, text(b), c)),
+        ("discord/messageFormat", "botStatus") => Json::from(format!("{} - {}", headline(s, text(b), d), text(c))),
+        ("discord/v2Card", "textCard") =>
+            lines(field(a, "emojiKey"), field(a, "title"), &strings(get(a, "lines")), get(a, "emojiMap"), a),
+        ("discord/v2Card", "statusCard") => lines(s, text(b), &[text(c).to_string()], d, arg(args, 4)),
+        ("discord/welcome", "buildWelcomeCard") => welcome(s, b),
+        ("discord/welcome", "shouldWelcomeAfterMemberUpdate") =>
+            Json::Flag(yes(get(a, "pending")) && matches!(get(b, "pending"), Json::Flag(false))),
+        ("interactions/announcementCommand", "isAnnouncementModalCustomId") => Json::Flag(matches!(s, "announcement:0" | "announcement:1")),
+        ("interactions/announcementCommand", "buildAnnouncementModal") => components::announcement_form(yes(a)),
+        ("interactions/reportCommand", "isReportModalCustomId") => Json::Flag(s.starts_with("report:")),
+        ("interactions/reportCommand", "buildReportModal") => components::report_form(s),
+        ("interactions/playerCommands", _) => return player::build(name, a, b),
+        ("support/triageCards", "buildTriageCard") => triage(a, b),
+        ("interactions/notifyCommand", "buildPreferenceCard") => preference(a, b),
+        ("interactions/notifyCommand", "buildPreferenceComponents") => Json::List(notices::rows(a)),
+        ("notifications/notificationPoll", "buildNotificationCard") => notification(a, text(b), c),
+        ("discord/lookupCard", _) => return lookup::build(name, a, b, c, d),
+        ("discord/announcementCard", "buildAnnouncementCard") => return announcement(field(a, "message"), yes(get(a, "everyone")),
+            get(b, "emojiMap")).ok(),
+        ("discord/duelCard" | "discord/duelEmoji" | "discord/duelCustomEmoji", _) => return duel::call(name, a, b, c, d),
+        _ => return botrules::call(path, name, args),
+    })
+}
+
+#[cfg(test)]
+mod tests;

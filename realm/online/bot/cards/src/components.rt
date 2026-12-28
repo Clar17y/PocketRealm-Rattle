@@ -1,0 +1,85 @@
+use super::*;
+
+pub fn label(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "pvp_attack" => "PvP attack",
+        "pvp_scout" => "PvP scout",
+        "boss_appeared" => "Boss appeared",
+        "boss_defeated" => "Boss defeated",
+        "expedition_recruiting" => "Expedition recruiting",
+        "expedition_finished" => "Expedition finished",
+        "turns_capped" => "Turns capped",
+        _ => return None,
+    })
+}
+
+pub fn toggle(kind: &str, next: bool) -> String {
+    format!("notify:toggle:{kind}:{}", if next { "1" } else { "0" })
+}
+
+pub fn support(action: &str, ticket: &str) -> String { format!("support:{action}:{ticket}") }
+
+pub fn duel(action: &str, duel: &str, target: &str) -> String {
+    if matches!(action, "builds" | "rematch") { format!("duel:{action}:{duel}") }
+    else { format!("duel:{action}:{duel}:{target}") }
+}
+
+fn parsed(scope: &str, id: &str) -> Option<Json> {
+    let mut parts = id.split(':');
+    if parts.next()? != scope { return None; }
+    let action = parts.next()?;
+    let value = parts.next()?;
+    let extra = parts.next();
+    if action.is_empty() || value.is_empty() || parts.next().is_some() { return None; }
+    match (scope, action, extra) {
+        ("duel", "accept" | "decline", Some(user)) if !user.is_empty() =>
+            Some(object!{ "action": action, "duelId": value, "targetDiscordUserId": user }),
+        ("duel", "replay", Some(page)) if !page.starts_with('0') && page.bytes().all(|b| b.is_ascii_digit()) =>
+            Some(object!{ "action": action, "duelId": value, "page": page.parse::<f64>().ok()? }),
+        ("duel", "builds" | "rematch", None) => Some(object!{ "action": action, "duelId": value }),
+        ("support", _, None) => Some(object!{ "action": action, "publicId": value }),
+        ("notify", "toggle", Some(next)) if matches!(next, "0" | "1") && label(value).is_some() =>
+            Some(object!{ "type": value, "nextEnabled": next == "1" }),
+        _ => None,
+    }
+}
+
+pub fn call(name: &str, value: &str, second: &Json) -> Option<Json> {
+    let other = text(second);
+    Some(match name {
+        "supportButtonId" => Json::from(support(value, other)),
+        "notifyToggleButtonId" => Json::from(toggle(value, yes(second))),
+        "duelAcceptButtonId" => Json::from(duel("accept", value, other)),
+        "duelDeclineButtonId" => Json::from(duel("decline", value, other)),
+        "duelReplayButtonId" => Json::from(duel("replay", value, &show(second))),
+        "duelBuildsButtonId" => Json::from(duel("builds", value, "")),
+        "duelRematchButtonId" => Json::from(duel("rematch", value, "")),
+        "parseSupportButtonId" => parsed("support", value).unwrap_or(Json::Null),
+        "parseDuelButtonId" => parsed("duel", value).unwrap_or(Json::Null),
+        "parseNotifyButtonId" => parsed("notify", value).unwrap_or(Json::Null),
+        _ => return None,
+    })
+}
+
+pub fn announcement_form(everyone: bool) -> Json {
+    let id = if everyone { "announcement:1" } else { "announcement:0" };
+    object!{ "custom_id": id, "title": "Post a PocketRealm announcement", "components": vec![
+        row(vec![object!{ "type": 4u32, "custom_id": "message", "label": "Announcement", "style": 2u32,
+            "min_length": 1u32, "max_length": 3900u32, "required": true }])
+    ] }
+}
+
+pub fn report_form(user: &str) -> Json {
+    object!{ "custom_id": format!("report:{user}"), "title": "Report a PocketRealm issue", "components": vec![
+        row(vec![object!{ "type": 4u32, "custom_id": "title", "label": "Title", "style": 1u32,
+            "min_length": 5u32, "max_length": 120u32, "required": true }]),
+        row(vec![object!{ "type": 4u32, "custom_id": "description", "label": "Description", "style": 2u32,
+            "min_length": 10u32, "max_length": 4000u32, "required": true }]),
+        row(vec![object!{ "type": 4u32, "custom_id": "steps", "label": "Steps to reproduce", "style": 2u32,
+            "max_length": 3000u32, "required": false }]),
+        row(vec![object!{ "type": 4u32, "custom_id": "area", "label": "Area", "style": 1u32,
+            "placeholder": "combat, inventory, performance, other", "max_length": 80u32, "required": false }]),
+        row(vec![object!{ "type": 4u32, "custom_id": "privacy", "label": "Privacy", "style": 1u32,
+            "placeholder": "public_candidate, private, not_sure", "max_length": 32u32, "required": false }])
+    ] }
+}
