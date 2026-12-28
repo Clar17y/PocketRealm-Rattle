@@ -26,7 +26,7 @@ Rankings, crowns and past winners can be read without signing in. Anyone who can
 
 ## When the season ends
 
-The host ends a season. The planned date is only shown. From that moment the boards are final and your seasonal character is frozen: it can sort, sell and use what it owns, but it can't travel, gather, fight or craft. You can switch home at any time, but not back.
+The host ends a season. **Notices** tells everyone which character they now play. It lists your reward achievements after evaluation and your weekly crowns while the season still holds them. The planned date is only shown. From that moment the boards are final and your seasonal character is frozen: it can sort, sell and use what it owns, but it can't travel, gather, fight or craft. You can switch home at any time, but not back.
 
 Then the host merges the season. Your first character gets
 

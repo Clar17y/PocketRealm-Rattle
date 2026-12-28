@@ -283,8 +283,9 @@ impl Realms {
     fn notices(&self, actor: u32, now: u64) -> Vec<Notice> {
         let party = self.playing(actor);
         let player = &party.standings[actor as usize - 1];
-        notices::all(&party.group, &party.bosses.state.fights, &party.raids.state.runs, &party.arena.state, &self.office.state,
-            &player.hero, player.notices, actor, now)
+        let all = notices::all(&party.group, &party.bosses.state.fights, &party.raids.state.runs, &party.arena.state, &self.office.state,
+            &player.hero, player.notices, actor, now);
+        notices::seasons(all, &self.seasons.book, actor, party.group.name(actor).unwrap_or(""))
     }
 
     fn seen(&self, actor: u32) -> (u64, u64) {
@@ -1280,9 +1281,12 @@ mod tests {
         let friends = f.play(3, "/play/friend-search", "query=Mos", BORN);
         assert!(friends.is_ok_and(|html| html.contains("Moss")));
 
+        assert!(!f.see(1, "/notices", BORN).contains("Season ended"));
         // The end freezes the characters, but nobody loses the way out.
         let end = BORN + 2 * HOUR;
         f.host(|r, s| r.end(s, 1, end)).unwrap();
+        assert!(f.see(1, "/notices", end).contains("Winter is over. You now play Moss."));
+        assert!(f.see(3, "/notices", end).contains("Winter is over. You now play Cedar."));
         for open in [false, true] {
             if open { f.open(end).unwrap(); }
             assert_eq!(f.gather(1, 30, end).err(), Some("SEASON_ENDED"));
@@ -1296,6 +1300,10 @@ mod tests {
 
         // Rewards go to the permanent characters, once.
         assert_eq!(f.host(|r, s| r.evaluate(s, 1, end)), Ok(2));
+        let prize = badges::definition(10).unwrap();
+        let reward = format!("You won {}.", crate::page::escape_html(prize.title));
+        assert!(f.see(1, "/notices", end).contains(&reward));
+        assert!(!f.see(3, "/notices", end).contains(&reward));
         let paid = f.files();
         for actor in [1, 2] { assert_eq!(f.game(0, actor).badges.unwrap().book.at[10], end); }
         assert!(f.game(0, 3).badges.is_none());
@@ -1311,6 +1319,7 @@ mod tests {
         let (own, more) = (f.game(0, 1), f.game(1, 1));
         assert_eq!(f.host(|r, s| r.merge(s, 1, end + 2)), Ok((2, Vec::new())));
         assert_eq!(f.game(0, 1).field.character_xp, own.field.character_xp + more.field.character_xp);
+        assert!(f.see(1, "/notices", end + 2).contains("Winter is over. You now play Alder."));
         assert_eq!((f.realms().name(1), f.realms().open.len(), f.realms().seasons.book.seasons[0].status), (Ok("Alder"), 0, ARCHIVED));
         assert_eq!(f.host(|r, s| r.merge(s, 1, end + 3)).err(), Some("SEASON_NOT_ENDED"));
         f.gather(1, 30, end + 3).unwrap();
@@ -1570,6 +1579,7 @@ mod tests {
         assert_eq!(f.realms().playing(1).guilds.present.hall.seat(1).guild, 1);
         // Crowns come home but the guild stays in Winter.
         f.host(|r, s| r.end(s, 1, monday + WEEK)).unwrap();
+        assert!(f.see(1, "/notices", monday + WEEK).contains("You earned 4 weekly crowns."));
         f.host(|r, s| r.merge(s, 1, monday + WEEK)).unwrap();
         assert_eq!((f.game(0, 1).seasons.crowns, f.realms().seasons.book.home.groups(1)), (refined, refined));
         assert_eq!(f.realms().playing(1).guilds.present.hall.seat(1).guild, 0);

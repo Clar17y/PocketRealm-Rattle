@@ -94,9 +94,32 @@ pub fn all(group: &Circle, fights: &[Fight], runs: &[Run], arena: &Arena, desk: 
     if let Some((at, cap)) = full(hero, now).filter(|_| told(TURNS_FULL)) {
         all.push(Notice { shared:false, at, title:"Turns capped", text:format!("Your turns are full ({0}/{0})! Regen is going to waste - time for an adventure.", amount(cap)), link:"/" });
     }
+    newest(all)
+}
+
+fn newest(mut all: Vec<Notice>) -> Vec<Notice> {
     all.sort_by_key(|n| Reverse(n.at));
     all.truncate(NOTICES);
     all
+}
+
+/// Season results belong to the member across character switches.
+pub fn seasons(mut all: Vec<Notice>, book: &crate::season_store::Book, actor: u32, playing: &str) -> Vec<Notice> {
+    for s in book.seasons.iter().rev().filter(|s| s.ended != 0) {
+        let mut text = format!("{} is over. You now play {}.", s.name, playing);
+        if s.seat(actor).is_some() {
+            for id in s.gifts(actor) {
+                if let Some(d) = badges::definition(id) { let _ = write!(text, " You won {}.", d.title); }
+            }
+            // Merging moves crowns into the permanent totals and clears this tally.
+            let crowns: u64 = s.tally.groups(actor).iter().map(|&n| n as u64).sum();
+            if crowns > 0 {
+                let _ = write!(text, " You earned {} weekly crown{}.", crowns, if crowns == 1 { "" } else { "s" });
+            }
+        }
+        all.push(Notice { shared:true, at:s.ended, title:"Season ended", text:page::escape_html(&text), link:"/seasons" });
+    }
+    newest(all)
 }
 
 impl Notice {
