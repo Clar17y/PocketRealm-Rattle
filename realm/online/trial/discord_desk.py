@@ -2,7 +2,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
-from pathlib import Path
 import tempfile
 import time
 
@@ -171,9 +170,7 @@ def webhook(program):
     rows.load(rows.tables())
     link()
     proxy = Proxy()
-    with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryFile("w+") as log:
-        path = Path(directory)
-        outside.authorities(path)
+    with outside.certified() as path, tempfile.TemporaryFile("w+") as log:
         with outside.service(path, 204, (400, b"private failure"), 503, "break", "hold", 204) as (box, settings):
             settings["DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL"] = box.url + "/trial/secret"
             with server(program, proxy.url, log=log, **settings, **ON) as s:
@@ -208,9 +205,7 @@ def delivery(program):
     rows.load(rows.tables())
     link()
     proxy = Proxy()
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory)
-        outside.authorities(path)
+    with outside.certified() as path:
         with outside.service(path, 204, 204) as (box, settings):
             settings["DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL"] = box.url + "/reports"
             with server(program, proxy.url, **settings, **ON) as s:

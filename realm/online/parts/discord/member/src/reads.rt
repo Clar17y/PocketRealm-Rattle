@@ -16,7 +16,7 @@ pub enum Viewer { Profile, Challenger, Target }
 impl Viewer {
     fn missing(self, request: &str, linked: bool) -> Done {
         let (code, message) = match (self, linked) {
-            (Self::Profile, false) => ("DISCORD_LINK_REQUIRED", "Discord account is not linked to a PocketRealm account"),
+            (Self::Profile, false) => return unlinked(request),
             (Self::Profile, true) => ("DISCORD_PLAYER_NOT_FOUND", "Linked PocketRealm account has no active player"),
             (Self::Challenger, false) => ("DISCORD_DUEL_CHALLENGER_LINK_REQUIRED", "Challenger Discord account is not linked"),
             (Self::Challenger, true) => ("DISCORD_DUEL_CHALLENGER_PLAYER_NOT_FOUND", "Challenger linked account has no active player"),

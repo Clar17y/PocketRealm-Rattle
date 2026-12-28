@@ -12,15 +12,19 @@ pub mod links;
 pub mod reads;
 pub mod search;
 
-fn error(request: &str, status: u16, code: &'static str, message: &str) -> Done {
+pub fn error(request: &str, status: u16, code: &'static str, message: &str) -> Done {
     refused(&api::refusal(status, code, message), request)
+}
+
+pub fn unlinked(req: &str) -> Done {
+    error(req, 404, "DISCORD_LINK_REQUIRED", "Discord account is not linked to a PocketRealm account")
 }
 
 pub fn required(row: &Row, index: usize) -> Work<String> {
     text(row, index)?.ok_or(Fault::BadRow)
 }
 
-fn date(row: &Row, index: usize) -> Work<String> {
+pub fn date(row: &Row, index: usize) -> Work<String> {
     iso_ms(rowbase::ms(row, index)?.ok_or(Fault::BadRow)?)
 }
 

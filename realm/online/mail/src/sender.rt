@@ -2,8 +2,7 @@
 
 use crate::{Letter, transport::Service};
 use mailpure::delay;
-use onlinehttps::{Queue, Rejected};
-use std::env;
+use onlinehttps::{Queue, Rejected, setting};
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,11 +17,7 @@ pub struct Sender(Mailbox);
 
 impl Sender {
     pub fn start(comparison: bool, log_errors: bool) -> Result<Option<Self>, &'static str> {
-        let key = match env::var("RESEND_API_KEY") {
-            Ok(key) => key,
-            Err(env::VarError::NotPresent) => String::new(),
-            Err(_) => return Err("Invalid RESEND_API_KEY."),
-        };
+        let key = setting("RESEND_API_KEY", "").ok_or("Invalid RESEND_API_KEY.")?;
         if key.is_empty() { return Ok(None); }
         let service = Service::load(key, comparison).ok_or("Invalid mail settings or certificate file.")?;
         let service = Mutex::new(service);

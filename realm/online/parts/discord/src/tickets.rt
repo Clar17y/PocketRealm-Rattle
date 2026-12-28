@@ -97,7 +97,7 @@ fn unposted(tx: &mut Tx<'_>, limit: i32) -> Work<Done> {
             "publicId": text(r, 0)?, "status": text(r, 1)?, "privacy": privacy.as_str(),
             "category": text(r, 3)?, "area": text(r, 4)?, "sensitivityFlags": Json::List(flags),
             "title": triagepure::title(&text(r, 6)?), "summary": triagepure::summary(&privacy, &text(r, 7)?),
-            "realmLabel": text(r, 8)?, "createdAt": onlineturns::iso_ms(rowbase::ms(r, 9)?.ok_or(Fault::BadRow)?)?
+            "realmLabel": text(r, 8)?, "createdAt": date(r, 9)?
         })
     })?;
     Ok(json(200, &object! { "tickets": Json::List(list) }))

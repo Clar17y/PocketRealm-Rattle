@@ -3,7 +3,7 @@ use crypto::{ecdh_p256::SecretKey, gcm::Aes128Gcm, hkdf, p256::SigningKey, rando
 use pushpure::wire;
 
 pub struct Sender {
-    pub public: String,
+    public: String,
     key: SigningKey,
     contact: String,
 }

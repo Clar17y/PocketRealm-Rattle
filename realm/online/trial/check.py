@@ -42,6 +42,17 @@ def standstill(program: str) -> str:
     return str(Path(program).absolute().with_name("standstill"))
 
 
+def logs(log):
+    return os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0).decode()
+
+
+def eventually(test, seconds=6, *, interval=.02, message='condition timed out'):
+    end = time.monotonic() + seconds
+    while not test():
+        assert time.monotonic() < end, message
+        time.sleep(interval)
+
+
 def port():
     with socket.create_server(("127.0.0.1", 0)) as reserve:
         return reserve.getsockname()[1]
@@ -1482,12 +1493,11 @@ def hashes(program):
 @contextmanager
 def reset_owner(program, name):
     """Use the mail trial's trust root and a closed loopback port for the reset link."""
-    from mail import authorities
+    from outside import certified
 
-    with tempfile.TemporaryDirectory() as folder:
-        authorities(Path(folder))
+    with certified() as path:
         with newcomer(program, name, RESEND_API_KEY="re_local_fixture", RESEND_URL="https://127.0.0.1:1/emails",
-                      SSL_CERT_FILE=Path(folder) / "issuer.crt") as owner:
+                      SSL_CERT_FILE=path / "issuer.crt") as owner:
             yield owner
 
 

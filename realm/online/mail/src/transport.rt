@@ -1,7 +1,6 @@
 #![dialect(Rust)]
 
-use onlinehttps::{Ask, Host, Reach, Trust, line};
-use std::env;
+use onlinehttps::{Ask, Host, Reach, Trust, line, setting};
 use std::time::Duration;
 
 pub(super) struct Service {
@@ -10,14 +9,6 @@ pub(super) struct Service {
     host: Host,
     path: String,
     bearer: String,
-}
-
-fn setting(key: &str, default: &str) -> Option<String> {
-    match env::var(key) {
-        Ok(value) => Some(value),
-        Err(env::VarError::NotPresent) => Some(default.to_string()),
-        Err(_) => None,
-    }
 }
 
 impl Service {

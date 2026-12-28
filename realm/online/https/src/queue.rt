@@ -113,7 +113,6 @@ impl<T> Queue<T> {
     }
 
     pub fn finished(&self) -> bool { self.workers.iter().all(JoinHandle::is_finished) }
-    pub fn stopping(&self) -> bool { self.shared.lock().stopping }
 
     pub fn dropped(&self) -> usize {
         let state = self.shared.lock();

@@ -4,8 +4,6 @@ from contextlib import contextmanager, ExitStack
 from hashlib import sha256
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler
-from outside import authorities, service as https_service
-from pathlib import Path
 from statistics import median, quantiles
 import json
 import os
@@ -16,7 +14,8 @@ import sys
 import tempfile
 import time
 
-from check import DATABASE, Proxy, Session, newcomer, player, server, sql, token
+from check import DATABASE, Proxy, Session, eventually, logs, newcomer, player, server, sql, token
+from outside import certified, service as https_service
 
 PROGRAM = sys.argv[1]
 AUTH = '/api/v1/auth/'
@@ -27,13 +26,6 @@ NAME = 'Trial<&"\'>'
 SECRETS = [KEY, APP, NAME, 'Trial1', 'BeforeMail', 'Arrival', '@example.invalid', 'token=', 'Some-Long-Secret-5178', 'U*U']
 
 
-def eventually(test, seconds=6):
-    end = time.monotonic() + seconds
-    while not test():
-        assert time.monotonic() < end, 'condition timed out'
-        time.sleep(.02)
-
-
 @contextmanager
 def audit():
     with tempfile.TemporaryFile() as log:
@@ -42,10 +34,6 @@ def audit():
         assert not any(secret in text for secret in SECRETS)
         assert not re.search(r'\b[0-9a-f]{64}\b', text)
         assert not re.search(r'\beyJ[\w-]+\.[\w-]+\.[\w-]+', text)
-
-
-def logs(log):
-    return os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0).decode()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -475,9 +463,7 @@ if __name__ == '__main__':
     outside()
     manual()
     leftovers()
-    with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder)
-        authorities(path)
+    with certified() as path:
         letters(path)
         certificates(path)
         commits(path)

@@ -2,15 +2,15 @@
 from base64 import urlsafe_b64encode, urlsafe_b64decode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import partial
 import json
-import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
 
-from check import DATABASE, SECRET, Proxy, player, run_tests, server, sql, standstill, token
+import outside
+from check import DATABASE, SECRET, Proxy, eventually as wait_for, logs, player, run_tests, server, sql, standstill, token
 
 PROGRAM = sys.argv[1]
 TARGET = player(17)
@@ -33,11 +33,7 @@ BROWSER = 'BA1Hxzyi1RUM1b5wjxsn7nGxAszw2u61m164i3MrAIxHF6YK5h4SDYic-dRuU_RCPCfA5
 AUTH = 'BTBZMqHH6r4Tts7J_aSIgg'
 
 
-def eventually(test, timeout=8):
-    end = time.monotonic() + timeout
-    while not test():
-        assert time.monotonic() < end, 'missing push result'
-        time.sleep(.025)
+eventually = partial(wait_for, seconds=8, interval=.025, message='missing push result')
 
 
 def setup():
@@ -61,18 +57,11 @@ def scout(s, i=15):
     return s.ask('POST', SCOUT, player(i), dict(targetId=TARGET))[0]
 
 
-def logs(log):
-    return os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0).decode()
-
-
 @contextmanager
 def fixture(*plan, program=None, url=DATABASE, enabled=True):
-    from outside import authorities, service
     setup()
-    with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as log:
-        path = Path(folder)
-        authorities(path)
-        with service(path, *plan) as (box, certificates):
+    with outside.certified() as path, tempfile.TemporaryFile() as log:
+        with outside.service(path, *plan) as (box, certificates):
             settings = SETTINGS if enabled else {}
             with server(program or standstill(PROGRAM), url, log=log, **settings, **certificates) as s:
                 for i in (15, 16, 17):
@@ -187,7 +176,7 @@ def bound():
         eventually(lambda: len(box.received) >= 4)
         assert len(box.received) == 4
         assert s.ask('GET', STATUS, TARGET)[0] == 200
-        eventually(lambda: len(box.received) == 5, 16)
+        eventually(lambda: len(box.received) == 5, seconds=16)
         assert 9 <= time.monotonic() - start < 17
         eventually(lambda: logs(log).count('Push pvpScout 0') == 4)
     assert len({request[1] for request in box.received}) == 5
@@ -196,7 +185,6 @@ def bound():
 def due(trigger):
     # Use the same lethal rescale as the regular timer trial. No boss page drives the transition.
     import rounds
-    from outside import authorities, service
     rounds.before_step('bossfall', 'finish-wolf-1-resolve')
     # Exploration also checks the time of the last system spawn.
     sql("""UPDATE boss_encounters SET current_hp=1,max_hp=1000000,next_round_at=TIMESTAMP '2099-01-01';
@@ -204,10 +192,8 @@ def due(trigger):
            UPDATE players SET notify_boss_appeared=false,notify_boss_killed=true;
            DELETE FROM rattle.cooldowns WHERE subject='events:scheduler'""")
     timer = trigger == 'timer'
-    with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as log:
-        path = Path(folder)
-        authorities(path)
-        with service(path) as (box, certificates):
+    with outside.certified() as path, tempfile.TemporaryFile() as log:
+        with outside.service(path) as (box, certificates):
             program = PROGRAM if timer else standstill(PROGRAM)
             settings = {} if trigger == 'disabled' else SETTINGS
             with server(program, log=log, ONLINE_TRIAL=int(not timer), WORKERS=1, **settings, **certificates) as s:

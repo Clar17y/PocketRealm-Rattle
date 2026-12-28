@@ -34,8 +34,8 @@ pub fn subject(value: &str) -> bool {
 }
 
 pub fn audience(url: &str) -> Option<String> {
-    let (host, _, _, _) = httpspure::endpoint(url)?;
-    Some(format!("https://{}", host.to_ascii_lowercase()))
+    let (authority, _, _, _) = httpspure::endpoint(url)?;
+    Some(format!("https://{}", authority.to_ascii_lowercase()))
 }
 
 pub fn token(origin: &str, contact: &str, now: u64) -> Option<String> {

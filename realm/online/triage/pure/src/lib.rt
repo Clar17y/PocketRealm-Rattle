@@ -6,7 +6,7 @@ mod tests;
 
 use json::{Json, object};
 use newspure::{utf16_len, truncate_utf16};
-use redact::redact_support_text;
+pub use redact::redact_support_text;
 
 pub const DEADLINE_MS: u64 = 5_000;
 const PRIVATE: &str = "Private report body withheld. Review in staff support tools.";
@@ -17,13 +17,7 @@ fn safe(text: &str, limit: usize) -> String {
     let clean = redact_support_text(text);
     if utf16_len(&clean) <= limit { return clean; }
     let short = truncate_utf16(&clean, limit.saturating_sub(3));
-    let mut end = 0usize;
-    let mut used = 0usize;
-    for ch in short.chars() {
-        used = used.saturating_add(ch.len_utf8());
-        if !redact::js_space(ch) { end = used; }
-    }
-    let mut value = short.get(..end).unwrap_or_default().to_string();
+    let mut value = short.trim_end_matches(redact::js_space).to_string();
     value.push_str("...");
     value
 }

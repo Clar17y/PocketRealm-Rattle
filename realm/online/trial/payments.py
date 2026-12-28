@@ -1,7 +1,6 @@
 """Payment checks in the disposable database with local TLS and a separate database proxy."""
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-from tempfile import TemporaryDirectory, TemporaryFile
+from tempfile import TemporaryFile
 import hashlib
 import hmac
 import json
@@ -9,7 +8,8 @@ import sys
 import time
 
 from check import Proxy, player, run_tests, server, sql, token
-from outside import authorities, service
+from outside import certified, service
+from rounds import refuse_insert
 
 PROGRAM = sys.argv[1]
 KEY = 'fixture-api-token'
@@ -86,16 +86,10 @@ def recovery():
         entitlement = "SELECT is_premium, premium_expires_at FROM accounts WHERE id='account-2'"
         before = sql(entitlement)
         assert len(before) == 1
-        sql("""CREATE FUNCTION reject_title() RETURNS trigger LANGUAGE plpgsql AS $$
-               BEGIN RAISE EXCEPTION 'trial'; END $$;
-               CREATE TRIGGER reject_title BEFORE INSERT ON player_achievements
-               FOR EACH ROW EXECUTE FUNCTION reject_title();""")
-        try:
+        with refuse_insert("player_achievements"):
             assert app.ask(*signed(player(2), 'rollback'))[0] == 500
             assert count('rollback') == 0
             assert sql(entitlement) == before
-        finally:
-            sql("DROP TRIGGER reject_title ON player_achievements; DROP FUNCTION reject_title()")
         assert app.ask(*signed(player(2), 'rollback'))[0] == 200 and count('rollback') == 1
     print('title rollback, retry and lost grant replies passed', flush=True)
 
@@ -172,9 +166,7 @@ def transport(path):
 
 
 if __name__ == '__main__':
-    with TemporaryDirectory() as folder:
-        path = Path(folder)
-        authorities(path)
+    with certified() as path:
         SETTINGS['SSL_CERT_FILE'] = path / 'issuer.crt'
         run_tests({'guards': lambda _: guards(), 'ownership': lambda _: ownership(),
                    'recovery': lambda _: recovery(), 'concurrent': lambda _: concurrent(),

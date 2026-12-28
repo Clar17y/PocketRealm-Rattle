@@ -1,6 +1,8 @@
 """An isolated HTTPS service for database trials. A plan entry is a status, a (status, body) pair, hold or break."""
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 import json
 import os
@@ -14,6 +16,14 @@ DISCORD = "/api/v1/discord/"
 
 def bot_request(app, path, body=None):
     return app.ask("GET" if body is None else "POST", DISCORD + path, body=body, headers={"x-pocketrealm-bot-key": BOT_KEY})[:2]
+
+
+@contextmanager
+def certified():
+    with TemporaryDirectory() as folder:
+        path = Path(folder)
+        authorities(path)
+        yield path
 
 
 def authorities(path):
@@ -113,8 +123,6 @@ def service(path, *plan, certificate='valid', old=False, stranger=False, handler
 
 def scheduled(program):
     """A scheduled boss reaches both channels once, even when the page is read twice."""
-    from pathlib import Path
-    from tempfile import TemporaryDirectory
     import discord_desk as desk
     import push
     import rounds
@@ -125,9 +133,7 @@ def scheduled(program):
     desk.link(kinds=["boss_appeared"])
     sql("""UPDATE zones SET zone_type='town' WHERE zone_type='wild' AND name<>'Deep Forest';
            UPDATE players SET notify_boss_appeared=true;""")
-    with TemporaryDirectory() as directory:
-        path = Path(directory)
-        authorities(path)
+    with certified() as path:
         with service(path, 201) as (box, certificates):
             with server(standstill(program), **push.SETTINGS, **desk.ON, **certificates) as app:
                 actor, watcher, *_ = rounds.login(app)
