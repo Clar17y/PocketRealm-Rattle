@@ -8,6 +8,7 @@ and the administrator's database role. Hall keeps the request ID for refusals. A
 - GET requests start in `Mode::View`. The log checks membership before refusing an invalid page. An entry is returned
   only for an explicit guild ID matching the player's membership. Equal timestamps use `ctid DESC` as the tie-breaker
   for the recording's fixed clock. Physical row order is not a permanent insertion sequence.
+- A page of the guild list or of the log whose first row has a number above 64 bits is empty. The original answers 500.
 - A current week's contracts are read in key order without a write receipt. If none exist, the first attempt to expire
   old contracts restarts the action as a write. The worker locks the player and guild and checks the week again.
   Generation takes 16 draws from the request seed through `guildworks::weekly`, creates three contracts in draw order

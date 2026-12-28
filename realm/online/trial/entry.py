@@ -47,6 +47,29 @@ def expiry(program):
     print("ok login and immediate refresh each expire and announce one event")
 
 
+def absent(program):
+    """A session can outlive its account. Joining a season still looks for the season first, and switching for the hero."""
+    with newcomer(program, "AbsentOwner") as (s, who, _, _):
+        sql(f"DELETE FROM accounts WHERE id = (SELECT account_id FROM players WHERE id = '{who}');")
+
+        def check(path, body, *expected):
+            status, answer, _ = s.ask("POST", "/api/v1/auth/" + path, who, body)
+            assert (status, answer["error"]["message"]) == expected, (path, status, answer)
+
+        check("switch-player", {"playerId": who}, 404, "Character not found")
+        check("join-season", {"username": "SeasonOwner"}, 400, "No active season")
+        sql("""INSERT INTO seasons(id, name, status, starts_at, ends_at)
+               VALUES ('absent', 'Absent', 'active', now(), now() + interval '1 day');
+               UPDATE zones SET season_id = 'absent' WHERE id = 'home';""")
+        try:
+            # Nobody can own the new hero.
+            check("join-season", {"username": "SeasonOwner"}, 500, "Internal server error")
+            assert sql("SELECT count(*) FROM players WHERE username = 'SeasonOwner';") == [["0"]]
+        finally:
+            sql("UPDATE zones SET season_id = NULL WHERE id = 'home'; DELETE FROM seasons WHERE id = 'absent';")
+    print("ok a session without its account finds the season and no hero")
+
+
 def reset(program):
     with reset_owner(program, "ResetOwner") as (first, who, refresh, credentials), server(program) as second:
         account = f"(SELECT account_id FROM players WHERE id = '{who}')"
@@ -88,3 +111,4 @@ if __name__ == "__main__":
     registration(program, "after")
     reset(program)
     expiry(program)
+    absent(program)

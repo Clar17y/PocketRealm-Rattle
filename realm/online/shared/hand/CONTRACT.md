@@ -18,5 +18,6 @@ for a family reward with bonuses of the forge, or for a piece that somebody adde
 - Luck and the slots of a bag do not count in a fight and are not sent. Bosses and expeditions read the sums themselves.
 
 The unit cases cover the way of the sums and their bits, the real skill, an empty hand and the refusals that stay. The sums
-of each piece of the catalogue give the same fighter as its number, also those of a family reward. The gear trial fights with a blade above the skill, a reward with bonuses and a piece that the
-catalogue doesn't know in practice, rooms, a zone and an ambush, the people trials in a friendly duel and in the Arena.
+of each piece of the catalogue give the same fighter as its number, also those of a family reward. The gear trial fights
+with a blade above the skill, a reward with bonuses and a piece that the catalogue doesn't know. It does so in practice,
+rooms, a zone and an ambush, and the people trials do so in a friendly duel and in the Arena.

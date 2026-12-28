@@ -163,6 +163,9 @@ GET /admin/premium/purchases/:playerId is outside the server with payments. No w
 - The public live ranking of an ended season reflects remaining characters as portions commit.
   Archives and rewards retain end-time ranks. One very expensive transfer or a long lock wait
   can still exceed the deadline. Evaluation still grants all eligible prizes in one request.
+- The value of a bet on red, black, odd or even is saved as it came. With more than 32 characters it doesn't fit, so both
+  servers answer 500 and take no gold. If it was the first bet of a round, the original keeps the round that it has opened.
+  Here the next visit or bet opens it.
 - A character whose gold doesn't fit into the bank of the permanent one stays in the season on both servers. The entry in
   `errors` says `numeric value out of range` here. The original shows the text of its database driver.
 - A new season shows its zones, recipes and bosses at once. The original keeps these lists for 24 hours, and preparing a

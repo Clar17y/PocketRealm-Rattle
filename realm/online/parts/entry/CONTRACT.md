@@ -13,6 +13,8 @@ and mail link. Only digests of links and refresh tokens are persisted. The compa
   twelve equipment slots, shield, discoveries, starting nodes and encounter site are created in
   the character transaction when the corresponding templates exist. An unseeded world refuses
   registration. Changing characters or joining a season invalidates prior refresh tokens.
+- A session can outlive its account. Joining a season then still looks for the season first, and changing characters for the
+  character. All other changes to an account answer 404 `NOT_FOUND`.
 - Wrong passwords for an existing account increment a private counter, even on refusal. Five
   failures block a correct login for the rest of the fifteen-minute window. A successful login
   clears the counter. Forgot-password has a separate three-per-hour counter and a neutral reply.
