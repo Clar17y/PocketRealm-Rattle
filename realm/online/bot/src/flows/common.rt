@@ -100,6 +100,10 @@ pub fn unsupported(bot: &Bot, i: &Interaction) -> Done {
         "This interaction is no longer supported. Try the command again.", &object!{})))
 }
 
+pub(super) fn unavailable(_: PocketRealmApiError) -> Refusal {
+    Refusal { status: None, code: None }
+}
+
 pub(super) fn sendable(channel: &Json) -> bool {
     matches!(channel.get("type"), Some(Json::Number(n)) if matches!(*n as u32, 0..=3 | 5 | 10..=13))
 }
