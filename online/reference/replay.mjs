@@ -3,6 +3,7 @@ import { Clients, connectAll } from './session.mjs'
 import { applyRows, delta, load, rowKey } from './storage.mjs'
 import { Comparator, differences, pointer } from './compare.mjs'
 import { applyCache, boundary, observe, takeMessages } from './observe.mjs'
+import { deliverTo, prepareReplies } from './services.mjs'
 
 function replayFailure(suite, step, remaining, phase, cause) {
   const detail = [cause.code, cause.meta?.code, cause.meta?.message ?? cause.message].filter(Boolean).join(' ')
@@ -64,6 +65,7 @@ export async function replaySteps({ suite, steps, opening }, store, users, clien
   try {
     const initial = await store.snapshot()
     const compare = new Comparator(initial, store.tables)
+    deliverTo(clients)
     // Rows written while the first sockets connect are differences too.
     after = initial
     // Each bank probe starts from an independent source case. A successful
@@ -105,6 +107,7 @@ export async function replaySteps({ suite, steps, opening }, store, users, clien
       current = step
       if (step.requests.length > 1) lastBatch = step.name
       const requests = compare.materialize(step.requests)
+      prepareReplies(compare.materialize(step.replies))
       phase = requests[0].bankWriters ? 'observation (turn_banks)' : 'observation'
       const observed = await observe(clients, store, requests, before)
       after = observed.after

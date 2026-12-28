@@ -92,6 +92,27 @@ an external server must refuse to start while they hold rows. The test fills Red
 Redis must use less than half a CPU second in the next second. At the end three people click for two seconds in a
 thread of their own, as in `bench --people`.
 
+### Payments, push messages and Discord
+
+Without keys the original refuses payments and Discord, and sends no push messages. The option `--services` gives it
+keys and leads the names of the payment service, a push service and Discord to [stand-ins](services.mjs)
+in the client's container. A certificate made for this run lets the original use its own libraries unchanged.
+Nothing leaves the lab. The recordings are 12 suites of payments (342 steps), 35 of push messages (497) and 25 of
+Discord (519). Each repeats on the original without a difference.
+
+```sh
+python -B -m online.reference.lab --game /path/to/PocketRealm --services replay
+python -B -m online.reference.lab --game /path/to/PocketRealm --services record pay-checkout
+python -B -m online.reference.lab --game /path/to/PocketRealm --services test
+```
+
+The option runs only suites whose names start with `pay-`, `push-` or `discord-`. All others run without it.
+What a server sends to a service is an event of the recipient `outside:stripe`, `outside:push` or
+`outside:discord`. The stand-in for push decrypts each message and checks its signature. A case prepares the next answer of a service
+with `answer('stripe', 'GET /v1/checkout/sessions/x', { status: 200, body })`. Without a status the connection breaks.
+The answer belongs to the recorded step (`replies`), so a replay gives the same one.
+A native server gets the same settings and the name of the certificate file in `SSL_CERT_FILE`.
+
 ## Compare another server
 
 ### Run a native program in the private lab

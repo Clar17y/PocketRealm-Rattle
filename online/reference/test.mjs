@@ -15,6 +15,7 @@ import { database, parse, delta, load } from './storage.mjs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { replay, replaySteps } from './replay.mjs'
 import { recordCases } from './record.mjs'
+import { deliverTo, enabled, prepareReplies, subscription } from './services.mjs'
 
 export async function boundaryChecks() {
   let state = {}, count = 0, reads = 0
@@ -209,6 +210,33 @@ async function checks() {
   assert.deepEqual(await replies(renamed, reply(pair(id, other)), reply(pair(third, fourth))), [])
 }
 
+// A request takes the same way as one of a server: through the names and the certificate of this run.
+async function standIns() {
+  const clients = { messages: {} }
+  deliverTo(clients)
+  const session = 'https://api.stripe.com/v1/checkout/sessions/cs_1'
+  prepareReplies([
+    { to: 'stripe', route: 'GET /v1/checkout/sessions/cs_1', status: 200, body: { id: 'cs_1' } },
+    { to: 'stripe', route: 'GET /v1/checkout/sessions/cs_1' },
+  ])
+  assert.deepEqual(await (await fetch(session)).json(), { id: 'cs_1' })
+  await assert.rejects(fetch(session), /fetch failed/)
+  assert.equal((await fetch(session)).status, 404)
+  assert.equal((await fetch(subscription('phone', 410).endpoint, { method: 'POST', body: 'x' })).status, 410)
+  assert.equal(clients.messages['outside:stripe'].length, 3)
+  assert.equal(clients.messages['outside:push'].length, 1)
+  // Discord gets JSON. A message that the stand-in cannot read breaks the connection and does not pass unnoticed.
+  await assert.rejects(fetch('https://discord.example.invalid/api/webhooks/1/x', { method: 'POST', body: 'x' }), /fetch failed/)
+  assert.equal(clients.messages['outside:error'].length, 1)
+
+  const reply = code => ({ responses: [{ status: 201, json: { code, expiresAt: '2026-06-17T12:15:00.000Z' } }], messages: {}, rows: [] })
+  const code = { name: 'code', requests: [{}], ...reply('ABCD1234') }
+  const compare = new Comparator({}, [])
+  assert.deepEqual(await compare.compare(code, reply('WXYZ9876')), [])
+  assert.deepEqual(compare.materialize({ code: 'ABCD1234' }), { code: 'WXYZ9876' })
+  assert.equal((await new Comparator({}, []).compare(code, reply('short'))).length, 1)
+}
+
 async function sockets() {
   const server = createServer()
   const io = new Server(server)
@@ -305,6 +333,8 @@ async function threads(store, redis) {
 }
 
 export async function selfTest(store, redis) {
+  // Everything else is the same without the stand-ins and has its own run.
+  if (enabled) return standIns()
   await checks()
   await boundaryChecks()
   await refusedConnection()
