@@ -28,9 +28,12 @@ DATABASE = "postgresql://postgres@127.0.0.1:5432/" + schema.TARGET_DATABASE
 SECONDS = "1781697600"
 # The candidate runs in the image that the original for speed tests is built on. Its Clang compiles the clock.
 COMPILER = re.search("^FROM (swift:.+)$", (HERE / "Dockerfile.hosted").read_text(encoding="utf-8"), re.M)[1]
-# Everything here that can change a measurement. Texts, tests and the checker of the results can't.
-SOURCES = ("sandbox.py", "postgres/schema.py", "postgres/*.sql", "reference/lab.py", "reference/Dockerfile*", "reference/clock.c",
-           "reference/*.cjs", "reference/*.mjs", "reference/recordings/world.json.gz", "reference/recordings/players.json.gz")
+# Everything in `online` that `bench` uses. A test follows its imports, so nothing is missing.
+SOURCES = ("sandbox.py", "postgres/schema.py", "postgres/bootstrap_guard.sql", "postgres/validate.sql",
+           *("reference/" + name for name in (
+               "lab.py", "Dockerfile", "Dockerfile.hosted", "clock.c", "determinism.cjs",
+               "run.mjs", "target.mjs", "storage.mjs", "session.mjs", "bench.mjs", "people.mjs", "traffic.mjs",
+               "recordings/world.json.gz", "recordings/players.json.gz")))
 SERVER_ENV = {"DATABASE_URL": DATABASE, "REDIS_URL": "redis://127.0.0.1:6379/0",
               "TZ": "UTC", "PORT": "4000", "JWT_SECRET": "reference-fixture-only-do-not-use-outside-lab"}
 ORIGINAL_ENV = {"DIRECT_DATABASE_URL": DATABASE, "RESEND_API_KEY": "re_local_fixture",
@@ -88,6 +91,14 @@ def build(docker, game):
 
 def image_id(docker, image):
     return _run(*docker, "image", "inspect", "--format", "{{.Id}}", image)
+
+
+def check_base(docker):
+    """Both servers run on the same system only if the original's image was built on the one that the candidate gets."""
+    base, whole = (json.loads(_run(*docker, "image", "inspect", "--format", "{{json .RootFS.Layers}}", image))
+                   for image in (COMPILER, HOSTED))
+    if whole[:len(base)] != base:
+        raise ValueError(f"{HOSTED} wasn't built on {COMPILER}, repeat build")
 
 
 def checksums(files):
@@ -192,6 +203,8 @@ def limits(opt):
 
 def original(docker, opt):
     env = {**ORIGINAL_SETTINGS, "DATABASE_URL": DATABASE + POOL, **settings(opt.original_env)}
+    if not opt.original_image:
+        check_base(docker)
     name = opt.original_image or HOSTED
     image = image_id(docker, name)
     commit = {"commit": schema.PINNED_COMMIT} if has_original(docker, opt.game, image) else {}
@@ -262,9 +275,7 @@ def wait_for_server(docker, node, server, path):
 
 def digest():
     """One SHA-256 over the lab's own code and data, so that nobody compares the results of different labs."""
-    files = {path.relative_to(HERE.parent).as_posix(): path for pattern in SOURCES for path in HERE.parent.glob(pattern)
-             if not path.name.startswith("test")}
-    return hashlib.sha256(checksums((name, path.read_bytes()) for name, path in sorted(files.items())).encode()).hexdigest()
+    return hashlib.sha256(checksums((name, (HERE.parent / name).read_bytes()) for name in SOURCES).encode()).hexdigest()
 
 
 def used_images(service, node):

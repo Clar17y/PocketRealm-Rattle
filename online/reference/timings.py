@@ -220,11 +220,8 @@ def remarks(who, statuses, trials):
 
 
 def strained(trial):
-    """Whether the client's own delay reached half of the p95, or its threads were busy for 80% of the time."""
-    late = 2 * (trial.get("clientDelayP99Ms") or 0) >= (trial["p95Ms"] or inf)
-    if late or "use" not in trial:
-        return late
-    return trial["use"]["client"]["cpuMs"] >= 0.8 * trial.get("threads", 1) * (trial.get("useMs") or trial["elapsedMs"])
+    """Whether the client's own delay reached half of the p95, or one of its threads was busy for 80% of the time."""
+    return 2 * (trial.get("clientDelayP99Ms") or 0) >= (trial["p95Ms"] or inf) or trial.get("busiestThread", 0) >= 0.8
 
 
 def needs(report):

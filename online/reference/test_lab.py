@@ -77,7 +77,7 @@ class LabTests(unittest.TestCase):
         self.sql.assert_any_call(b"check", timeout=60)
 
     def bench(self, *args, lines=b"original\nuse\nstop\ncandidate\nuse\nstop\n", filesystem="tmpfs", states=(),
-              unreadable=(), sources="", command=("bench", "--live", "10")):
+              unreadable=(), sources="", base=("a", "b"), command=("bench", "--live", "10")):
         """Run the launcher for a client that prints these lines, and list what happens in the meantime.
 
         `states` are those of the servers whenever the launcher looks, and afterwards they all run.
@@ -115,6 +115,8 @@ class LabTests(unittest.TestCase):
                     raise sandbox.CommandError(sources)
             if "{{.Id}}" in cmd:
                 return cmd[-1]
+            if "{{json .RootFS.Layers}}" in cmd:
+                return json.dumps(base if cmd[-1] == lab.COMPILER else ["a", "b", "c"])
             return "sha256:image" if "{{.Image}}" in cmd else next(states, RUNNING) if "inspect" in cmd else ""
 
         self.cli.side_effect, self.run.side_effect = containers, run
@@ -170,25 +172,49 @@ class LabTests(unittest.TestCase):
         """The launcher reads its name from the recipe of the original's image, so only the README repeats it."""
         self.assertRegex(lab.COMPILER, "^swift:6.2-noble@sha256:[0-9a-f]{64}$")
         self.assertEqual(re.findall("^docker pull (swift.*)$", (lab.HERE / "README.md").read_text(encoding="utf-8"), re.M), [lab.COMPILER])
+        # Somebody has changed the recipe, but the original's image is still the old one.
+        for base in (["a", "x"], ["a", "b", "c", "d"]):
+            with self.subTest(base=base):
+                self.assertEqual(self.bench(*self.native, base=base), 2)
+                self.assertIn(f"{lab.HOSTED} wasn't built on {lab.COMPILER}, repeat build", self.stderr.getvalue())
+                self.assertEqual(self.steps, [])
+        self.assertEqual(self.bench(*self.native, "--original-image", "local", base=["x"]), 0, self.stderr.getvalue())
 
-    def test_the_digest_of_the_lab(self):
-        online = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        counts = ["sandbox.py", "postgres/schema.py", "postgres/validate.sql", *("reference/" + name for name in (
-            "lab.py", "Dockerfile", "Dockerfile.hosted", "clock.c", "determinism.cjs", "run.mjs", "bench.mjs", "people.mjs", "traffic.mjs",
-            "session.mjs", "recordings/world.json.gz", "recordings/players.json.gz"))]
-        others = ["postgres/test_schema.py", *("reference/" + name for name in (
-            "README.md", "measurements/README.md", "test_lab.py", "test.mjs", "timings.py", "cases/journey.mjs", "recordings/journey.json.gz"))]
-        for name in counts + others:
-            self.assertTrue((lab.HERE.parent / name).is_file(), name)
-            (online / name).parent.mkdir(parents=True, exist_ok=True)
-            (online / name).write_text("first")
-        self.enterContext(mock.patch.object(lab, "HERE", online / "reference"))
-        known = {lab.digest()}
-        for name in counts + others:
+    def test_the_digest_covers_all_that_bench_uses(self):
+        """Follow the imports. A change of any other file leaves the earlier results comparable."""
+        online = lab.HERE.parent
+        names = {".mjs": [("reference/", r"'(?:\./|reference/)([\w/-]+\.[cm]js)'"), ("reference/recordings/", r"\bload\('([\w.]+)'\)")],
+                 ".py": [("reference/", r'\bHERE / "(\w+\.\w+)"'), ("reference/", r'"(Dockerfile)"'), ("postgres/", r'"(\w+\.sql)"')]}
+        # run.mjs and session.mjs load these only for the other actions.
+        others = {"reference/" + name for name in ("fixtures.mjs", "record.mjs", "replay.mjs", "test.mjs", "server.cjs",
+                                                   "inventory.cjs", "recordings/routes.json")}
+        used, todo, left = set(), {"reference/lab.py", "reference/run.mjs"}, set()
+        while todo:
+            used.add(file := todo.pop())
+            suffix = Path(file).suffix
+            text = (online / file).read_text(encoding="utf-8") if suffix in names else ""
+            loaded = {folder + name for folder, pattern in names.get(suffix, ()) for name in re.findall(pattern, text)}
+            for module, name in re.findall(r"^from (?:online)?\.([\w.]+) import (\w+)", text, re.M):
+                module = module.replace(".", "/")
+                loaded.add(module + f"/{name}" * (online / module).is_dir() + ".py")
+            if file in ("reference/run.mjs", "reference/session.mjs"):
+                left |= loaded & others
+                loaded -= others
+            todo |= loaded - used
+        self.assertEqual(left, others)
+        self.assertEqual(used, set(lab.SOURCES))
+        # A change of each of them is a change of the lab.
+        copy, real = Path(self.enterContext(tempfile.TemporaryDirectory())), lab.digest()
+        for name in lab.SOURCES:
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(online / name, copy / name)
+        self.enterContext(mock.patch.object(lab, "HERE", copy / "reference"))
+        self.assertEqual(lab.digest(), real)
+        for name in lab.SOURCES:
             with self.subTest(name=name):
-                (online / name).write_text("second")
-                self.assertEqual(lab.digest() in known, name in others)
-                known.add(lab.digest())
+                (copy / name).write_bytes((online / name).read_bytes() + b" ")
+                self.assertNotEqual(lab.digest(), real)
+                shutil.copy(online / name, copy / name)
 
     def test_a_small_machine_is_the_same_for_both_servers(self):
         self.assertEqual(self.bench(*self.native, "--cpus", "0.5", "--memory", "512", "--original-image", "local"), 0,
@@ -464,7 +490,7 @@ class PeopleTests(unittest.TestCase):
         waits = [row | {"us": row["us"] and row["us"] + round(row["delay"] * 1000)} for row in rows]
         part = {"cpuMs": 5000, "memoryMiB": 30}
         trial = {
-            "turn": 1 + ((name == "candidate") == str(run).endswith("1")), "threads": 1, **timings.calculate(waits),
+            "turn": 1 + ((name == "candidate") == str(run).endswith("1")), "threads": 1, "busiestThread": 0.1, **timings.calculate(waits),
             "late": unsent + late,
             "requestsPerSec": 20, "successesPerSec": arrived / 50, "clientDelayP99Ms": delay, "useMs": 50_000,
             "sockets": {"connected": n, "disconnected": 3, "events": {}},
@@ -549,13 +575,11 @@ class PeopleTests(unittest.TestCase):
             timings.bears(folders, "candidate")
 
     def test_a_client_near_its_limit(self):
-        def busy(share):
-            part = {"cpuMs": 5000, "memoryMiB": 30}
-            return {"threads": 2, "use": {"server": part, "redis": None, "postgresql": part, "client": part | {"cpuMs": share * 100_000}}}
-
         note = "* 20 people in run 1: the client itself was late or busy, so it may have been the limit\n"
         # The answers come 98 ms after the request, so with a delay of 98 ms half of the p95 is the client's own.
-        for fields, limit in [({"change": busy(0.79)}, False), ({"change": busy(0.8)}, True), ({"delay": 97}, False), ({"delay": 98}, True)]:
+        # One of its threads can be the limit while the others still have time.
+        for fields, limit in [({"change": {"threads": 2, "busiestThread": 0.79}}, False), ({"change": {"threads": 2, "busiestThread": 0.8}}, True),
+                              ({"delay": 97}, False), ({"delay": 98}, True)]:
             with self.subTest(fields=fields):
                 self.step("candidate", 20, **fields)
                 self.assertEqual(note in self.page(), limit)

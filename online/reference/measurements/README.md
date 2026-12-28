@@ -113,8 +113,8 @@ If you change a setting with `--server-env` or `--original-env`, the result name
 above the table lists all settings that differ from the defaults.
 
 The client sends with one thread for each 500 people. It is the limit itself if its delay comes
-near the answer times or its CPU share near 100% for each thread. A line below the table names each step in
-which the delay reached half of the p95 or the share 80%.
+near the answer times or if one of its threads has hardly any time left. A line below the table names each step in
+which the delay reached half of the p95 or the busiest thread worked for 80% of the time.
 
 ## How much work a server gets done
 
@@ -192,9 +192,10 @@ is one of the lab. Then the command exits with 2, and all results that were fini
 
 ### The system under the servers
 
-Both servers run in containers from the same base image, Ubuntu with glibc. The [recipe](../Dockerfile.hosted) of the
-original's image names it by its digest, and the launcher takes it from there for the candidate. The original was
-hosted on Render, in its native environment for Node. That is
+Both servers run in containers from the same base image, Ubuntu with glibc. The [recipe](../Dockerfile.hosted) of
+the original's image names it by its digest, and the launcher takes it from there for the candidate. Before the first
+trial it checks that the original's image begins with the same layers. `--original-image` and `--server-image` choose
+other images, and the tables name them. The original was hosted on Render, in its native environment for Node. That is
 [Debian 12](https://render.com/docs/native-runtimes), also with glibc.
 
 The recordings of the original come from another image, Alpine with the C library musl. In a
@@ -237,7 +238,7 @@ server that didn't connect to it. The comparison without pauses shows:
 | CPU ms/request | CPU time of the server, and of Redis if the server uses it |
 | PostgreSQL ms/request | CPU time of PostgreSQL. A server without Redis may leave more work to it, so compare the sum of both columns too. |
 | Memory MiB | Memory of the server, and of Redis if the server uses it, in the trial with the most |
-| Client CPU | CPU time of the client as a share of the measured time. The client sends all requests from one thread. Close to 100% it is the limit itself, and a faster server can't show it. A line below the table names each player count in which a trial reached 80%. |
+| Client CPU | CPU time of the client as a share of the measured time. The client sends all requests from one thread. Close to 100% it is the limit itself, and a faster server can't show it. A line below the table names each player count in which this thread worked for 80% of a trial. |
 
 ### What still differs
 
@@ -427,7 +428,7 @@ the two servers. Those of an external server lie in the directory itself. The pu
 * the server with its program's SHA-256 or commit, its image and its settings. The commit stands there only if
   the image holds the files of that commit.
 * the IDs of all other images, the storage with PostgreSQL's settings, the limits of the machine and its processor
-* in `lab` one SHA-256 over the lab's own code and data. Its texts and tests don't count.
+* in `lab` one SHA-256 over all files of the lab that a benchmark uses
 * for each trial its turn, status counts, times for all requests and for each route, and the
   [CPU time and memory](#redis-cpu-time-and-memory)
 

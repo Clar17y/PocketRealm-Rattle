@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 import { request } from './session.mjs'
-import { ask, byRoute, connectedPlayers, greet, percentile, spent, stats } from './traffic.mjs'
+import { ask, busy, byRoute, connectedPlayers, greet, percentile, spent, stats } from './traffic.mjs'
 
 const minute = 60000
 // What an open page of the original asks by itself (apps/web/src/app/game: useGameController.ts,
@@ -115,8 +115,14 @@ export async function visit({ base, people, from, settings }, ready) {
         await send('GET ' + path, undefined, at, false)
       })])
     }
-    await Promise.all(people.map(person))
-    return { samples, sockets: live.end() }
+    async function work() {
+      await until(begin + settings.warmMs)
+      const share = busy()
+      await until(end)
+      return share()
+    }
+    const [share] = await Promise.all([work(), ...people.map(person)])
+    return { samples, sockets: live.end(), busy: share }
   } finally {
     live.close()
   }
@@ -177,7 +183,10 @@ export async function crowd(base, actors, settings, lab, open = thread, share = 
       for (const [event, count] of Object.entries(part.sockets.events))
         sockets.events[event] = (sockets.events[event] ?? 0) + count
     }
-    return { summary: { threads: threads.length, ...summarize(samples, settings.measuredMs), sockets, ...used }, samples }
+    // One thread can be the limit while the others still have time.
+    const busiestThread = Math.max(...parts.map(part => part.busy))
+    const summary = { threads: threads.length, busiestThread, ...summarize(samples, settings.measuredMs), sockets, ...used }
+    return { summary, samples }
   } finally {
     await Promise.all(threads.map(t => t.close()))
   }
