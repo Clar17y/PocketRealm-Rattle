@@ -98,7 +98,8 @@ Without keys the original refuses payments and Discord, and sends no push messag
 keys and leads the names of the payment service, a push service and Discord to [stand-ins](services.mjs)
 in the client's container. A certificate made for this run lets the original use its own libraries unchanged.
 Nothing leaves the lab. The recordings are 12 suites of payments (342 steps), 35 of push messages (497) and 25 of
-Discord (519). Each repeats on the original without a difference.
+Discord (519). On 28 December 2026 the original at `49b2bb4e` matched all 1,358 steps in those 72 suites
+with the lab at `86114c22`.
 
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm --services replay
@@ -108,7 +109,18 @@ python -B -m online.reference.lab --game /path/to/PocketRealm --services test
 
 The option runs only suites whose names start with `pay-`, `push-` or `discord-`. All others run without it.
 What a server sends to a service is an event of the recipient `outside:stripe`, `outside:push` or
-`outside:discord`. The stand-in for push decrypts each message and checks its signature. A case prepares the next answer of a service
+`outside:discord`. Replay compares calls to Stripe and Discord in arrival order within each service, except in steps
+with several requests. It sorts pushes in every step. It does not compare timing or order across services.
+
+For Stripe the lab keeps the content type and the decoded form fields in order, including repeated names.
+Different encodings of the same pairs compare equal. Within each step the first distinct idempotency key is 1,
+the next is 2 and so on. A retry with the same key keeps its number. The lab does not compare the key text or
+detect reuse across steps. It checks selected headers only.
+
+The push stand-in checks the VAPID signature and decrypts the message. It checks the final record marker
+but discards the padding without recording its length. The lab compares the parsed payload.
+
+A case prepares the next answer of a service
 with `answer('stripe', 'GET /v1/checkout/sessions/x', { status: 200, body })`. Without a status the connection breaks.
 The answer belongs to the recorded step (`replies`), so a replay gives the same one.
 A native server gets the same settings and the name of the certificate file in `SSL_CERT_FILE`.
@@ -386,8 +398,9 @@ The `found-*` suites reproduce problems that walks uncovered. Each guards repair
   and signatures, the linked refresh-token hash, and the submitted password against bcrypt.
   Email and reset link hashes are checked for format and identity because no inbox is attached.
 * HTTP and live observations use the original `createApp`, Socket.IO authentication and
-  handlers, Redis adapter, season cache and realtime bridge. The functional entry point omits
-  unrelated recurring jobs. `degraded` directs only the API to an unavailable loopback database,
+  handlers, Redis adapter, season cache and realtime bridge. The functional entry point skips recurring jobs,
+  including premium expiry and the Discord sweep for players with full turns. Neither job is recorded.
+  `degraded` directs only the API to an unavailable loopback database,
   leaving the observer connected. `draining` calls the original shutdown marker.
   Measurements start the original compiled `index.js` with its normal startup work.
 
