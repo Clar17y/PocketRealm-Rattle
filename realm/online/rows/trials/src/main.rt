@@ -45,6 +45,24 @@ fn id(db: &mut Trial, sql: &str) -> Work<String> {
     Ok(row.get_text(0).ok().flatten().ok_or(Fault::BadRow)?.to_string())
 }
 
+fn calendar(db: &mut Trial) -> Work<()> {
+    use rowoutside::discord_community_profiles::{DiscordCommunityProfile, DAILY_XP_DATE, TABLE};
+    let profile = DiscordCommunityProfile {
+        discord_user_id: "12345678901234567".into(),
+        discord_guild_id: "12345678901234568".into(),
+        daily_xp_date: Some("2024-02-29".into()),
+        ..Default::default()
+    }.create(db, &[DAILY_XP_DATE])?;
+    assert_eq!(profile.daily_xp_date.as_deref(), Some("2024-02-29"));
+    let mut cleared = profile.clone();
+    cleared.daily_xp_date = None;
+    profile.patch(db, &cleared, &[DAILY_XP_DATE], false)?;
+    let rows = db.ask(&format!("{} WHERE id=$1::text", TABLE.select()), &[&profile.id])?;
+    let current = DiscordCommunityProfile::read(rows.get(0).ok_or(Fault::BadRow)?)?;
+    assert!(current.daily_xp_date.is_none());
+    Ok(())
+}
+
 fn defaults(db: &mut Trial) -> Work<()> {
     use rows::{accounts, player_zone_explorations, players, pvp_ratings, roulette_rounds};
     let a = accounts::Account { email: "rows@example.invalid".to_string(), ..Default::default() }.create(db, &[])?;
@@ -221,6 +239,8 @@ fn run(address: &Address, expected: usize) -> Work<()> {
     db.base.ask(COMMIT, &[])?;
     println!("Read and wrote {count} rows across {} tables", rows::TABLES.len());
     db.base.ask(BEGIN, &[])?;
+    calendar(&mut db)?;
+    println!("Optional calendar date and null passed");
     defaults(&mut db)?;
     extremes(&mut db)?;
     malformed(&mut db)?;

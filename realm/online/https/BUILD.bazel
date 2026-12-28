@@ -2,6 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "onlinehttps",
+    const_eval = True,
     deps = [
         "//realm/foreign/openrattle/tls",
         "//realm/foreign/openrattle/x509",

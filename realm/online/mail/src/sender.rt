@@ -2,7 +2,7 @@
 
 use crate::{Letter, transport::Service};
 use mailpure::delay;
-use onlinehttps::Queue;
+use onlinehttps::{Queue, Rejected};
 use std::env;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
@@ -54,7 +54,7 @@ impl Sender {
 
 impl Mailbox {
     pub fn enqueue(&self, letter: Letter) {
-        if !self.queue.put(letter) && !self.queue.stopping() && self.log_errors {
+        if self.queue.try_put(letter) == Err(Rejected::Full) && self.log_errors {
             let _ = writeln!(io::stderr(), "Mail: full");
         }
     }

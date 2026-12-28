@@ -8,6 +8,7 @@ mod link;
 mod messages;
 mod chat;
 mod passwords;
+mod payments;
 mod schedule;
 mod settings;
 mod check;
@@ -118,7 +119,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     if only.is_some() && log::enabled(log::WARN) { say("The clock stands still. This program is only for comparisons."); }
     // This has to come before the first thread.
     let Ok(signals) = Signals::new(&[Signal::Interrupt, Signal::Terminate]) else { return complain("The signals to stop can't be caught.") };
-    let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial, outside } =
+    let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial, mut outside } =
         match settings::load(only) {
             Ok(config) => config,
             Err(message) => return complain(&message),
@@ -147,7 +148,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         let Some(source) = offline.and_then(|a| Source::new(&a, options)) else { return complain("Invalid outage fixture.") };
         source
     } else { source };
-    if let Some((public, private, contact)) = outside.vapid {
+    if let Some((public, private, contact)) = outside.vapid.take() {
         if let Err(message) = onlinepush::start(&source, clock.clone(), outside.push_reach, log::enabled(log::ERROR),
             public, &private, contact) {
             return complain(message);
@@ -175,7 +176,12 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let told = stop.clone();
     thread::spawn(move || if signals.wait().is_ok() { told.store(true, Ordering::SeqCst); waker.ring(); });
 
+    let mut payments = match payments::start(&outside, &source, &bell) {
+        Ok(pool) => pool,
+        Err(message) => return complain(message),
+    };
     let mut game = Game {
+        checkout: payments.is_some(), webhook: outside.webhook,
         mail: mail.as_ref().map(onlinemail::Sender::mailbox),
         board: board.clone(), secret: secret.into_bytes(), seed, trial, bot, stripe,
         ttl,
@@ -191,7 +197,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         }))
     } else { None };
     let (resume, ready) = mpsc::channel::<(Ticket, Admission, Result<u16, Failure>)>();
-    let (rounds, pages) = mpsc::channel::<(Ticket, Instant, Trace, Dispatch)>();
+    let (follow_up, pending) = mpsc::channel::<(Ticket, Instant, Trace, Dispatch)>();
     let mut passwords = passwords::Pool::new(&source, &bell, hashes);
     let mut swept = Instant::now();
     let mut end: Option<Instant> = None;
@@ -215,9 +221,11 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             // A database guard resumes at the next guard on this thread. Workers never wait for workers.
             let (ticket, since, trace, route) = if let Some(item) = passwords.next() {
                 item
+            } else if let Some(item) = payments.as_mut().and_then(|pool| pool.next()) {
+                item
             } else if let Ok((ticket, admission, result)) = ready.try_recv() {
                 (ticket, admission.since, admission.trace.clone(), game.resume(admission, result, clock(), &mut door, ticket))
-            } else if let Ok((ticket, since, trace, dispatch)) = pages.try_recv() {
+            } else if let Ok((ticket, since, trace, dispatch)) = pending.try_recv() {
                 (ticket, since, trace, Ok(dispatch))
             } else if let Some((ticket, request)) = requests.pop_front() {
                 if request.path == "/socket.io/" {
@@ -251,6 +259,25 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     failure = Some(why);
                     busy(id)
                 }
+                Dispatch::Payment(payment) => {
+                    if payments.as_mut().is_some_and(|pool| pool.pay(ticket, since, own, payment)) { continue; }
+                    failure = Some(full());
+                    busy(id)
+                }
+                Dispatch::Confirm(delivery, status) => {
+                    let (after, publish) = (follow_up.clone(), publish.clone());
+                    if board.put_since(since, Box::new(delivery), move |result| {
+                        if result.as_ref().is_ok_and(|done| done.status == 200) {
+                            // Confirmation reads the account again after the grant commits.
+                            let _ = after.send((ticket, since, own, Dispatch::Do(Box::new(status), None)));
+                            bell.ring();
+                        } else {
+                            tell(&bell, ticket, result, own, &publish);
+                        }
+                    }).is_ok() { continue; }
+                    failure = Some(full());
+                    busy(id)
+                }
                 Dispatch::Password(request) => {
                     if passwords.submit(ticket, since, own, request) { continue; }
                     failure = Some(full());
@@ -268,7 +295,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 Dispatch::Rounds(mut scan, act) => {
                     // Keep the original admission time. No worker waits for another worker.
                     if let Some(next) = scan.next() {
-                        let (resume, publish) = (rounds.clone(), publish.clone());
+                        let (resume, publish) = (follow_up.clone(), publish.clone());
                         if board.put_since(since, next, move |result| {
                             match result {
                                 Ok(done) => messages::send(&publish, &bell, done.live),
@@ -280,7 +307,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                         failure = Some(full());
                         busy(id)
                     } else {
-                        let _ = rounds.send((ticket, since, own, Dispatch::Do(act, None)));
+                        let _ = follow_up.send((ticket, since, own, Dispatch::Do(act, None)));
                         continue;
                     }
                 }
