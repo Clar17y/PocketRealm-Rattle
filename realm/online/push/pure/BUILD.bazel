@@ -5,6 +5,7 @@ rattle_library(
     deps = [
         "//realm/base64:base64",
         "//realm/json:json",
+        "//realm/online/https/pure:httpspure",
         "@rattle//library/std",
     ],
 )

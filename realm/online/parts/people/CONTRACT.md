@@ -47,8 +47,9 @@ It submits the write once for `chat:send`. Other event names return `None`.
   `chat:pinned` with an ID and message. Unpin clears both fields. Pins are transient.
 - The bridge calls `onlinepeople::set_online_players(&ids)` when the set of players with
   authenticated live sessions changes. The initial set is empty. No friend-specific socket
-  event appears in the friends recording. The server stores push subscriptions and reads Discord links.
-  It sends no notifications through either service.
+  event appears in the friends recording. With push enabled a scout notifies the target,
+  including a self-scout. A challenge notifies the defender with the match ID, except where the original
+  stopped before notifying after a human defender lost. Friendly spars send no push.
 
 ## Sparring and Arena
 

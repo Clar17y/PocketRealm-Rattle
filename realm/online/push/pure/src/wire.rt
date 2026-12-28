@@ -23,11 +23,7 @@ pub fn subject(value: &str) -> bool {
 }
 
 pub fn audience(url: &str) -> Option<String> {
-    let rest = url.strip_prefix("https://")?;
-    let host = rest.split_once('/').map_or(rest, |(host, _)| host);
-    if host.is_empty() || host.bytes().any(|b| b <= 32 || b >= 127 || matches!(b, b'@' | b'\\' | b'?' | b'#')) {
-        return None;
-    }
+    let (host, _, _, _) = httpspure::endpoint(url)?;
     Some(format!("https://{}", host.to_ascii_lowercase()))
 }
 

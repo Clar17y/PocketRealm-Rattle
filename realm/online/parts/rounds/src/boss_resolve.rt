@@ -254,6 +254,8 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
             &[&encounter_id, &rewards_text],
         )?;
 
+        // An optional announcement can fail even when rewards and push are due.
+        onlinepush::defeat(live, &mob_name, encounter_id, map.into_keys());
         let Some(name) = tx.aside(|tx| crate::boss::resolve_username(tx, killed_by.as_deref()))? else { return Ok(()) };
         let killer_name = name.unwrap_or_else(|| "unknown".to_string());
         onlinenews::activity(tx, &onlinenews::Activity {

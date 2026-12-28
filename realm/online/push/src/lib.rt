@@ -1,3 +1,186 @@
 #![dialect(Rust)]
 
+//! The action only registers a callback. Both the query and delivery run on the push queue.
 mod browser;
+
+use onlinebase::{Row, Source};
+use onlinehttps::{Ask, Host, Queue, Reach, Trust};
+use onlineworks::{Clock, Live, Target, Tx};
+pub use pushpure::Message;
+use pushpure::{Kind, expired, wire};
+use std::io::{self, Write};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+struct Service {
+    public: String,
+    queue: Queue<Job>,
+}
+
+static SERVICE: OnceLock<Service> = OnceLock::new();
+
+struct Worker {
+    source: Source,
+    sender: browser::Sender,
+    clock: Arc<Clock>,
+    trust: Trust,
+    reach: Reach,
+    log: bool,
+}
+
+pub fn start(source: &Source, clock: Arc<Clock>, reach: Reach, log: bool,
+             public: String, private: &str, contact: String) -> Result<(), &'static str> {
+    let sender = browser::Sender::new(public.clone(), private, contact)?;
+    let trust = Trust::load().ok_or("Cannot load SSL_CERT_FILE for push.")?;
+    let worker = Worker { source: source.clone(), clock, sender, trust, reach, log };
+    let queue = Queue::start(wire::THREADS, wire::WAITING, move |job| worker.run(job))
+        .ok_or("Cannot start push workers.")?;
+    SERVICE.set(Service { public, queue }).map_err(|_| "Push already started.")
+}
+
+pub fn public_key() -> Option<&'static str> { SERVICE.get().map(|s| s.public.as_str()) }
+
+pub fn stop() {
+    if let Some(s) = SERVICE.get() { s.queue.stop(); }
+}
+
+pub fn finished() -> bool { SERVICE.get().is_none_or(|s| s.queue.finished()) }
+
+pub fn dropped() -> usize { SERVICE.get().map_or(0, |s| s.queue.dropped()) }
+
+pub enum Audience {
+    Players(Vec<String>),
+    Guild(String),
+    All,
+}
+
+struct Device {
+    id: String,
+    endpoint: String,
+    p256dh: String,
+    auth: String,
+}
+
+struct Note {
+    kind: Kind,
+    payload: Vec<u8>,
+}
+
+enum Job {
+    Select(Arc<Note>, Audience),
+    Post(Arc<Note>, Device),
+}
+
+pub fn send(tx: &mut Tx<'_>, message: Message<'_>, audience: impl FnOnce() -> Audience) {
+    let Some(service) = SERVICE.get() else { return };
+    let (kind, payload) = message.payload();
+    let job = Job::Select(Arc::new(Note { kind, payload }), audience());
+    let _ = tx.after_commit(move || { service.queue.put(job); });
+}
+
+pub fn player(tx: &mut Tx<'_>, message: Message<'_>, id: &str) {
+    send(tx, message, || Audience::Players(vec![id.to_string()]));
+}
+
+// A due boss can be saved even when the surrounding request is refused. Such a commit
+// retains Live but deliberately drops success callbacks. Use its private delivery channel.
+const APPEARED: &str = "push:bossAppeared";
+const KILLED: &str = "push:bossKilled";
+
+pub fn appearance(live: &mut Vec<Live>, name: &str, zone: &str) {
+    if SERVICE.get().is_none() { return; }
+    if let Ok(json) = String::from_utf8(Message::Appeared(name, zone).payload().1) {
+        live.push(Live { to: Target::Room("world".into()), event: APPEARED.into(), json });
+    }
+}
+
+pub fn defeat(live: &mut Vec<Live>, name: &str, id: &str, players: impl Iterator<Item = String>) {
+    if SERVICE.get().is_none() { return; }
+    if let Ok(json) = String::from_utf8(Message::Killed(name, id).payload().1) {
+        for player in players {
+            live.push(Live { to: Target::Room(player), event: KILLED.into(), json: json.clone() });
+        }
+    }
+}
+
+/// Consume internal notifications before the batch reaches any socket.
+pub fn take(event: &Live) -> bool {
+    let (kind, audience) = match (event.event.as_str(), &event.to) {
+        (APPEARED, _) => (Kind::Appeared, Audience::All),
+        (KILLED, Target::Room(id)) => (Kind::Killed, Audience::Players(vec![id.clone()])),
+        _ => return false,
+    };
+    if let Some(service) = SERVICE.get() {
+        let payload = event.json.as_bytes().to_vec();
+        service.queue.put(Job::Select(Arc::new(Note { kind, payload }), audience));
+    }
+    true
+}
+
+// One row per device, even if a player appears in several rounds or shares an endpoint.
+const DEVICES: &str = "SELECT s.id, s.endpoint, s.p256dh, s.auth,
+    p.notify_pvp_attack, p.notify_pvp_scout, p.notify_boss_appeared, p.notify_boss_killed,
+    p.notify_turn_bank_full, p.notify_expedition_started, p.notify_expedition_finished
+    FROM push_subscriptions s JOIN players p ON p.id=s.player_id
+    WHERE $1::boolean OR s.player_id=ANY($2::text[]) OR s.player_id IN
+        (SELECT player_id FROM guild_members WHERE guild_id=$3::text)";
+
+fn device(row: &Row, kind: Kind) -> Option<Device> {
+    let flag = |i| row.get_bool(i).ok().flatten();
+    if !kind.enabled([flag(4)?, flag(5)?, flag(6)?, flag(7)?, flag(8)?, flag(9)?, flag(10)?]) { return None; }
+    let text = |i| row.get_text(i).ok().flatten().map(String::from);
+    Some(Device { id: text(0)?, endpoint: text(1)?, p256dh: text(2)?, auth: text(3)? })
+}
+
+impl Worker {
+    fn run(&self, job: Job) {
+        let (kind, status) = match job {
+            Job::Select(note, audience) => {
+                let kind = note.kind;
+                if self.select(note, audience).is_some() { return; }
+                (kind, 0)
+            }
+            Job::Post(note, device) => {
+                let status = self.post(&note, &device).unwrap_or(0);
+                if (200..300).contains(&status) { return; }
+                if expired(status) {
+                    let deleted = self.source.connect().and_then(|mut db| {
+                        db.ask("DELETE FROM push_subscriptions WHERE id=$1::text", &[&device.id])
+                    });
+                    if deleted.is_ok() { return; }
+                }
+                (note.kind, status)
+            }
+        };
+        if self.log { let _ = writeln!(io::stderr(), "Push {} {status}", kind.name()); }
+    }
+
+    fn select(&self, note: Arc<Note>, audience: Audience) -> Option<()> {
+        let (all, players, guild) = match audience {
+            Audience::Players(ids) => (false, ids, None),
+            Audience::Guild(id) => (false, Vec::new(), Some(id)),
+            Audience::All => (true, Vec::new(), None),
+        };
+        let rows = self.source.connect().ok()?.ask(DEVICES, &[&all, &players, &guild]).ok()?;
+        let queue = &SERVICE.get()?.queue;
+        for row in &rows {
+            if let Some(device) = device(row, note.kind) {
+                queue.put(Job::Post(note.clone(), device));
+            }
+        }
+        Some(())
+    }
+
+    fn post(&self, note: &Note, device: &Device) -> Option<u16> {
+        let since = Instant::now();
+        let (mut host, path) = Host::new(&self.trust, &device.endpoint, self.reach)?;
+        let body = browser::encrypt(&device.p256dh, &device.auth, &note.payload)?;
+        let auth = self.sender.authorization(&device.endpoint, (self.clock)() / 1000)?;
+        let headers = [
+            ("TTL", "3600"), ("Urgency", "high"), ("Content-Type", "application/octet-stream"),
+            ("Content-Encoding", "aes128gcm"), ("Authorization", auth.as_str()),
+        ];
+        let ask = Ask { method: "POST", path: &path, headers: &headers, body: &body };
+        Some(host.send(&ask, Duration::from_secs(wire::SECONDS).checked_sub(since.elapsed())?)?.status)
+    }
+}

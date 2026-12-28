@@ -3,6 +3,8 @@
 //! Active events, lifecycle management, spawning scheduler and activity exclusions.
 //! Source locations below are relative to apps/api/src/services.
 
+pub use onlinepush::public_key as vapid_public_key;
+
 pub mod manage;
 pub mod schedule;
 pub mod templates;

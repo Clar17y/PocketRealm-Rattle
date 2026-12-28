@@ -76,6 +76,9 @@ pub fn wipe(tx: &mut Tx<'_>, e: &Run, party: &[Member]) -> Work<()> {
             &[&e.id,&attempts,&logs,&now])?;
         onlinetax::add_log(tx, &e.guild_id, "expedition_failed", &format!("Expedition failed after {attempts} attempts"),
             Some(&object! { "expeditionId": e.id.as_str(), "wipeCount": f64::from(attempts) }))?;
+        onlinepush::send(tx, onlinepush::Message::Failed(e.tier, &e.id, attempts), || {
+            onlinepush::Audience::Players(party.iter().map(|m| m.player_id.clone()).collect())
+        });
         return expedition::cooldown(tx, e, party);
     }
     let theme = layout::theme(e.theme_id.as_deref()).ok_or(Fault::BadRow)?;
@@ -168,6 +171,7 @@ pub fn clear(tx: &mut Tx<'_>, e: &mut Run, party: &mut [Member], auto: bool, cre
         credits.0.push((e.guild_id.clone(), raids::VICTORY_EXPERIENCE));
         onlinetax::add_log(tx, &e.guild_id, "expedition_completed", &format!("Tier {} expedition completed!", e.tier),
             Some(&object! { "expeditionId": e.id.as_str() }))?;
+        onlinepush::send(tx, onlinepush::Message::Victory(e.tier, &e.id), || onlinepush::Audience::Players(ids.clone()));
         expedition::cooldown(tx, e, party)?;
     } else { rest(tx, e, party, step)?; }
     let extra = if auto { raids::bonus(normal) } else { 0 };

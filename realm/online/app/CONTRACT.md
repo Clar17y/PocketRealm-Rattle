@@ -170,6 +170,9 @@ Empty settings count as absent. The Discord API key and link secret each need 32
 The link secret defaults to the API key. The web address uses POCKETREALM_WEB_BASE_URL,
 then PUBLIC_WEB_URL, then the local website. The triage webhook needs HTTPS.
 Set the three VAPID values together. Only standstill permits push to local addresses.
+The [push service](../push/CONTRACT.md) checks the key pair before listening. The app takes private
+boss notifications out of each committed batch before passing it to the socket bridge.
+Stopping discards waiting work and gives active sends the remaining shutdown time.
 Stripe uses STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and the optional HTTPS base STRIPE_URL.
 Without either Stripe setting, the two additional routes stay absent. Without a bot key the bot
 routes and DELETE link stay absent. The prior website routes remain available in both cases.

@@ -32,7 +32,7 @@ impl Request {
             }
             (Input::Empty, "/api/v1/notifications/status") => {
                 let rows = tx.ask("SELECT id FROM push_subscriptions WHERE player_id = $1 LIMIT 1", &[&player])?;
-                object! { "subscribed": !rows.is_empty(), "vapidPublicKey": Json::Null }
+                object! { "subscribed": !rows.is_empty(), "vapidPublicKey": onlineevents::vapid_public_key() }
             }
             (Input::Empty, "/api/v1/premium/purchases") | (Input::Id { .. }, "/api/v1/admin/premium/purchases/:playerId") => {
                 let target = if let Input::Id { id } = &self.input { id.as_str() } else { player };

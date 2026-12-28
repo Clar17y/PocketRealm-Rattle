@@ -147,6 +147,12 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         let Some(source) = offline.and_then(|a| Source::new(&a, options)) else { return complain("Invalid outage fixture.") };
         source
     } else { source };
+    if let Some((public, private, contact)) = outside.vapid {
+        if let Err(message) = onlinepush::start(&source, clock.clone(), outside.push_reach, log::enabled(log::ERROR),
+            public, &private, contact) {
+            return complain(message);
+        }
+    }
     let mail = match onlinemail::Sender::start(only.is_some(), log::enabled(log::ERROR)) {
         Ok(mail) => mail,
         Err(message) => return complain(message),
@@ -194,6 +200,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         if end.is_none() && stop.load(Ordering::SeqCst) {
             if log::enabled(log::INFO) { say("Stopping."); }
             game.stopping = true;
+            onlinepush::stop();
             if let Some(mail) = &mail { mail.stop(); }
             door.shut();
             // Whoever only listens goes first. Everybody else still gets an answer.
@@ -290,10 +297,11 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             if !door.under_way() { board.close(); }
             // The workers are done, and everybody has the answer.
             let sent = mail.as_ref().map_or(true, onlinemail::Sender::finished);
-            if (sent && workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
+            if (sent && onlinepush::finished() && workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
         }
     }
     if let Some(mail) = &mail { mail.report(); }
+    if onlinepush::dropped() > 0 && log::enabled(log::WARN) { say(&format!("Push dropped {}", onlinepush::dropped())); }
     if workers.finished() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 

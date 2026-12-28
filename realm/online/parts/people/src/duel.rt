@@ -117,7 +117,7 @@ fn power(tx: &mut Tx<'_>, player: &str) -> Work<f64> {
     Ok(value)
 }
 
-fn scout(tx: &mut Tx<'_>, actor: &str, target: &str, level: u32, req: &str) -> Work<Done> {
+fn scout(tx: &mut Tx<'_>, actor: &str, name: &str, target: &str, level: u32, req: &str) -> Work<Done> {
     if let Err(r) = onlinepools::debit(tx, actor, pvp::SCOUT)? { return Ok(refused(&r, req)); }
     let gear = tx.ask("SELECT max(t.weight_class) FILTER (WHERE e.slot='chest'),
         max(t.required_skill) FILTER (WHERE e.slot='main_hand' AND t.required_skill IN ('melee','ranged','magic'))
@@ -148,6 +148,7 @@ fn scout(tx: &mut Tx<'_>, actor: &str, target: &str, level: u32, req: &str) -> W
     pvp_scout_logs::PvpScoutLog {
         scouter_id: actor.into(), target_id: target.into(), ..Default::default()
     }.create(tx, &[])?;
+    onlinepush::player(tx, onlinepush::Message::Scout(name), target);
     Ok(json(200, &object! {
         "combatLevel": level, "attackStyle": style.as_deref().unwrap_or("melee"), "armorClass": armor.as_deref().unwrap_or("none"),
         "powerRating": power(tx, target)?, "myPowerRating": power(tx, actor)?, "templateInfo": info,
@@ -193,7 +194,7 @@ fn attempt(tx: &mut Tx<'_>, actor: &str, name: &str, scout_only: bool, target: &
     }
     if scout_only {
         let Some(other) = player(tx, target)? else { return Ok(err_done(req, 404, "NOT_FOUND", "Target player not found")); };
-        return scout(tx, actor, target, other.level, req);
+        return scout(tx, actor, name, target, other.level, req);
     }
     if me.level < pvp::LEVEL { return Ok(no("INSUFFICIENT_LEVEL", "Must be character level 10+")); }
     let now = tx.now;
@@ -276,7 +277,7 @@ fn challenge(tx: &mut Tx<'_>, bout: &Bout<'_>, a: &PvpRating, b: &PvpRating, adm
     let [start, energy, magic] = bout.start;
     let fields = [Field::Hp, Field::Resources, Field::Skills, Field::CharacterProgression];
     let mut done = json(200, &object! {
-        "matchId": saved.id, "attackerId": actor, "defenderId": target, "attackerName": bout.name, "defenderName": bout.other,
+        "matchId": saved.id.as_str(), "attackerId": actor, "defenderId": target, "attackerName": bout.name, "defenderName": bout.other,
         "winnerId": winner, "isDraw": winner.is_none(), "isRevenge": revenge, "turnsSpent": price,
         "attackerRating": x, "defenderRating": y, "attackerRatingChange": f64::from(delta), "defenderRatingChange": f64::from(opposite),
         "attackerStyle": bout.style.as_str(), "defenderStyle": bout.other_style.as_str(), "combat": combat,
@@ -299,6 +300,7 @@ fn challenge(tx: &mut Tx<'_>, bout: &Bout<'_>, a: &PvpRating, b: &PvpRating, adm
     for (id, amount) in [(actor, dealt), (target, received)] {
         if amount > 0 { onlineprogress::track(tx, id, "pvp_damage", amount, &onlineprogress::Metadata::default())?; }
     }
+    onlinepush::player(tx, onlinepush::Message::Attack(bout.name, &saved.id), target);
     if let Some(id) = winner { onlinesettle::settle(tx, id, &dues, &mut done.live)?; }
     Ok(done)
 }

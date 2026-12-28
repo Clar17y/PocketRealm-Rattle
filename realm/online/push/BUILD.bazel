@@ -4,6 +4,9 @@ rattle_library(
     name = "onlinepush",
     deps = [
         "//realm/foreign/openrattle/crypto",
+        "//realm/online/base:onlinebase",
+        "//realm/online/https:onlinehttps",
+        "//realm/online/works:onlineworks",
         "//realm/online/push/pure:pushpure",
         "@rattle//library/std",
     ],

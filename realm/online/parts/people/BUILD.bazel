@@ -28,6 +28,7 @@ rattle_library(
         "//realm/online/parts:onlineparts",
         "//realm/online/shared/news:onlinenews",
         "//realm/online/turns:onlineturns",
+        "//realm/online/push:onlinepush",
         "//realm/online/works:onlineworks",
         "@rattle//library/std",
     ],

@@ -95,6 +95,13 @@ entire change, including rewards, and the board delivers messages after commit.
   Completion, a final wipe and abandonment also set the weekly player cooldown for that tier.
   Failed recruitment skips it.
 
+## Browser messages
+
+An administrative spawn broadcasts the boss and zone. A kill notifies each distinct contributor,
+including earlier rounds and zero damage. A failed chat announcement leaves the notification intact.
+Launch invites the guild. Victory and the final wipe notify the party including knocked-out members.
+Other room changes, abandonment and failed recruitment are silent.
+
 ## Boundaries and known differences
 
 * The 64-player capacity is intentional. Administrative boss spawns require one of the two combat

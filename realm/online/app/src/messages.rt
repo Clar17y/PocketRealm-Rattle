@@ -20,7 +20,8 @@ const PAUSE_MS: u64 = 250;
 
 pub(crate) type Publish = mpsc::Sender<Vec<Live>>;
 
-pub fn send(publish: &Publish, bell: &Bell, batch: Vec<Live>) {
+pub fn send(publish: &Publish, bell: &Bell, mut batch: Vec<Live>) {
+    batch.retain(|event| !onlinepush::take(event));
     if !batch.is_empty() {
         let _ = publish.send(batch);
         bell.ring();
