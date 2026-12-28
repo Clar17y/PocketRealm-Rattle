@@ -6,7 +6,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
-from check import Proxy, Session, ids, player, put, put_many, receipts, server, sql, token, turns, turns_many, warm_visit
+from check import DATABASE, Proxy, Session, ids, player, put, put_many, receipts, server, sql, token, turns, turns_many, warm_visit
 
 NOW = "TIMESTAMP '2026-06-17 12:00:00'"
 
@@ -110,6 +110,20 @@ def seed_workshop(*players):
 
 def treasury():
     return int(sql("SELECT treasury_turns FROM guilds WHERE id='goods-guild'")[0][0])
+
+
+def check_prices(program):
+    # The trial has invented names and no starter town. Compare only the price diagnostics.
+    expected = {f'crafting_recipes.turn_cost "{RECIPE}"', 'zones.travel_cost "goods-town"'}
+    for recipe, travel in ((-10, -1), (0, 0), (90, 1)):
+        sql(f"""UPDATE crafting_recipes SET turn_cost={recipe} WHERE id='{RECIPE}';
+                UPDATE zones SET travel_cost={travel} WHERE id='goods-town';""")
+        run = subprocess.run([program, "check"], env={"DATABASE_URL": DATABASE, "ALLOW_INSECURE_DATABASE": "1"},
+                             capture_output=True, text=True, timeout=60)
+        assert run.returncode == 1, run.returncode
+        prices = {line for line in run.stdout.splitlines() if line.startswith(("crafting_recipes.turn_cost ", "zones.travel_cost "))}
+        assert prices == (expected if recipe < 0 else set()), prices
+    print("ok database check reports each negative price and accepts free recipes and journeys")
 
 
 def race_craft(program, players):
@@ -352,6 +366,7 @@ if __name__ == "__main__":
     test_bag_gear(sys.argv[1])
     group = [player(i) for i in (602, 603, 604, 605)]
     seed_workshop(*group)
+    check_prices(sys.argv[1])
     race_craft(sys.argv[1], group)
     race_upgrade(sys.argv[1], group[0])
     lost_upgrade(sys.argv[1], group[1])
