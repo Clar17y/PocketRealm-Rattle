@@ -1,0 +1,25 @@
+#![dialect(Rust)]
+
+mod links;
+mod reads;
+mod search;
+mod duels;
+mod xp;
+mod tickets;
+mod notes;
+mod sweep;
+
+use api::routes::{Method, Route};
+use api::{Input, Refusal, refusal};
+use jwt::Claims;
+use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+
+pub fn handles(route: &Route) -> bool {
+    route.path.starts_with("/api/v1/discord/")
+}
+
+pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
+    -> Result<Option<Box<dyn Act + Send>>, Refusal>
+{
+    links::route(route, input, claims, id, seed)
+}

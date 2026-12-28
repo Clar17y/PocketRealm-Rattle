@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "championpure",
+    deps = [
+        "//realm/json:json",
+        "//realm/digest:digest",
+        "//realm/jwt:jwt",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "championpure_test",
+    size = "small",
+    crate = ":championpure",
+)

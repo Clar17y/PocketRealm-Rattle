@@ -22,7 +22,8 @@ The original splits at `]=` first and turns more than twenty values of one name 
 An undecodable path parameter returns 500 after router guards, even on public rankings and the hall of fame.
 Router guards include sign-in, the administrator role, the PvP limit and the season check for quests and combat.
 The app reports decoding errors before it checks route-specific guards.
-Each route has one owner. The app handles health and sends the other 24 entry routes to `onlineentry`.
+Each route has one owner. The app handles health and sends the entry routes to `onlineentry`.
+A bot request uses the trimmed bot header alone. Entry compares fixed-size digests before checking fields.
 If a part returns no action, the app returns the deferred refusal or 404.
 
 Some buttons become available again when the reply arrives. In single trials, second clicks counted on more buttons
@@ -162,6 +163,16 @@ around it. The original asks for at least 32 UTF-16 code units and trusts one pr
 See [hosting](../HOSTING.md) for the network boundary and settings. Standstill allows development defaults.
 So does the live loopback fixture on port zero. Both read positive decimal prefixes for token lifetimes.
 Out-of-range values use the defaults. Standstill accepts the passwordless local replay database.
+
+## Optional services
+
+Empty settings count as absent. The Discord API key and link secret each need 32 characters.
+The link secret defaults to the API key. The web address uses POCKETREALM_WEB_BASE_URL,
+then PUBLIC_WEB_URL, then the local website. The triage webhook needs HTTPS.
+Set the three VAPID values together. Only standstill permits push to local addresses.
+Stripe uses STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and the optional HTTPS base STRIPE_URL.
+Without either Stripe setting, the two additional routes stay absent. Without a bot key the bot
+routes and DELETE link stay absent. The prior website routes remain available in both cases.
 
 ## Operator commands
 

@@ -155,7 +155,7 @@ in place of the original JavaScript heap measurement. New snapshots record zero 
 Repeated flushes preserve the stored lag and take the peak connection, player and memory values.
 Reports average the stored lag values.
 
-GET /admin/premium/purchases/:playerId is outside the server with payments. No website page calls it.
+Entry shares the purchase list with GET /admin/premium/purchases/:playerId after the administrator guard.
 
 ## Comparison limits
 
