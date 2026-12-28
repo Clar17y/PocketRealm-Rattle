@@ -28,7 +28,9 @@ export default async function ({ db, users, call, refuse, now }) {
   assert.equal(revenge.turnsSpent, 250)
 
   // A winning attacker fails during achievement tracking after the match commits.
-  await db.player.update({ where: { id: c.id }, data: { attributes: { strength: 160, dexterity: 80 } } })
+  // 160 points are all that a hero can have earned.
+  await db.player.update({ where: { id: c.id }, data: { attributes: { strength: 100, dexterity: 60 } } })
+  await db.playerSkill.updateMany({ where: { playerId: c.id, skillType: 'melee' }, data: { level: 90 } })
   const target = { targetId: d.id }
   await refuse(500, 'INTERNAL_ERROR', 'winner', 'c', challenge, target)
   const win = await db.pvpMatch.findFirstOrThrow({ where: { attackerId: c.id, defenderId: d.id } })
