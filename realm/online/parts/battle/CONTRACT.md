@@ -21,6 +21,8 @@ For returning enemies, the adapter caps both regenerated HP and the stored maxim
 The response and log show the capped `mobMaxHp`. The original has no such limit.
 Only expedition bosses exceed 787 base HP in the seed. Players can fight expedition enemies by ID in `Forest Edge`.
 Fresh enemies start at full health.
+On an unprefixed victory a negative reward gives zero XP. History keeps the signed value in `baseXp`.
+Prefixes and room roles still apply their minimum reward of one.
 Victory deletes the original wound using the stored HP as the guard. A fresh injury uses
 the new prefix. Players see only their own combat logs. The `/fights` route requires an `encounter_site` summary.
 History returns an empty page if the offset exceeds the signed 64-bit limit. The original answers 500.

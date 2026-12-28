@@ -43,7 +43,7 @@ pub(super) fn mob(row: &Mob, zone: &str, hp: f64, damage: f64) -> Work<roster::M
     m.evasion = positive(row.evasion)?;
     m.level = positive(row.level)?;
     m.magic = row.damage_type == "magic";
-    m.xp = positive(row.xp_reward)?;
+    m.xp = row.xp_reward.max(0) as u32;
     if m.low > m.high { return Err(Fault::BadRow); }
     Ok(m)
 }

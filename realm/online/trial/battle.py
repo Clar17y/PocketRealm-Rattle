@@ -258,6 +258,21 @@ def room_stats(s):
         assert (target["mobHitScore"], target["damageRoll"]) == (112, 22), target
 
 
+def negative_xp(s):
+    who, _ = site(556)
+    sql(f"UPDATE mob_templates SET xp_reward=-10 WHERE id='{MOUSE}'")
+    try:
+        status, data, _ = s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE, "mobTemplateId": MOUSE},
+                                headers={"x-request-id": player(2001)})
+        assert status == 200 and data["combat"]["outcome"] == "victory", (status, data.get("error"))
+        assert data["combat"]["mobPrefix"] is None and data["rewards"]["xp"] == 0
+        assert turns(who) == 950 and sql(f"SELECT sum(xp) FROM player_skills WHERE player_id='{who}'") == [["0"]]
+        assert sql(f"""SELECT result->'rewards'->>'baseXp',result->'rewards'->>'xp' FROM activity_logs
+            WHERE id='{data["logId"]}'""") == [["-10", "0"]]
+    finally:
+        sql(f"UPDATE mob_templates SET xp_reward=4 WHERE id='{MOUSE}'")
+
+
 def wounded(s):
     """A returning mouse has regenerated two HP. Only a win against that mouse removes the wound."""
     who, _ = site(533)
@@ -577,7 +592,7 @@ def routes(names):
         s.send = lambda method, path, who=None, *more, headers=(), **options: send(method, path, who, *more, **options,
             headers={"x-forwarded-for": f"192.0.2.{int((who or '0')[-12:], 16) % 250 + 1}", **dict(headers)})
         for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, spiderling, gone, views, wounded, returning, giant,
-                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, wilds):
+                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, negative_xp, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
                 print("ok", test.__name__, flush=True)
