@@ -83,6 +83,7 @@ EDITS = {
     "shared/gear": {"warning.exact": ("above && low", "above || low"), "warning.exclusive": ("!broken", "broken")},
     "shared/ground": {"target.exact": ("14_400_000", "14_400_001")},
     "shared/growth": {"elapsed.exact": ("{ age }", "{ 0 }"), "elapsed.bounded": ("{ 31_536_000_999 }", "{ 31_536_001_000 }")},
+    "shared/hand": {"bounded.bound": ("1_000_000", "1_000_001")},
     "shared/news/pure": {"chat_rate_limit_ms.positive": ("ZONE_RATE_LIMIT_MS", "999"),
                          "chat_rate_limit_ms.bounded": ("WORLD_RATE_LIMIT_MS", "2001"),
                          "rate_limit_cutoff.monotone": ("now_ms.saturating_sub(window_ms)", "window_ms")},
@@ -113,6 +114,9 @@ def dictionary(file, name):
 def packages():
     for rule in sorted(ONLINE.rglob("BUILD.bazel"), key=Path.as_posix):
         body = rule.read_text(encoding="utf8")
+        # Its sources are copies that the build makes from another package. There is nothing here to change.
+        if "genrule(" in body:
+            continue
         targets = {}
         for kind, name, options in re.findall(r'rattle_(library|binary)\(\s*name\s*=\s*"(\w+)"([^)]*)', body):
             root = re.search(r'\broot\s*=\s*"([^"]+)"', options)
@@ -120,8 +124,6 @@ def packages():
             if not (rule.parent / source).is_file() or source in targets.values():
                 raise ValueError(f"missing or ambiguous crate root in {rule}")
             targets[name] = source
-        if not targets and "genrule(" in body:
-            continue
         if not targets:
             raise ValueError(f"no target in {rule}")
         yield rule.parent.relative_to(ONLINE).as_posix(), targets

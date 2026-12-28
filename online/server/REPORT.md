@@ -20,7 +20,7 @@ website -- HTTP and live sockets --> door --> identity and route checks
 
 ## What the checks establish
 
-The build requires 35 passing test targets, both programs byte-for-byte equal to their verdicts,
+The build requires 38 passing test targets, both programs byte-for-byte equal to their verdicts,
 and no verdict axiom files. The [queue rules](../../realm/online/desk/src/lib.rt) specify which job
 may run and when a write may be retried. Other proofs cover selected calculations such as turn
 bounds, bag space and email limits. Proofs apply to those functions under their stated assumptions.
@@ -54,7 +54,7 @@ The [first page trial](../../realm/online/trial/bootstrap.py) checks that readin
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
 monster families appear in order across 9 wild zones.
-The 46 [core checks](../../realm/online/trial/check.py) race requests for the same player,
+The 47 [core checks](../../realm/online/trial/check.py) race requests for the same player,
 cut connections before, during and after commit and verify receipts and balances.
 
 Follows with the release.
@@ -92,8 +92,8 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 201 | 9,248 | 5.576 |
 | 200 | 202 | 9,048 | 5.914 |
 
-[Deliberate faults](controls.py) require 71 edits to fail at the intended proof clause,
-63 harmless crate edits to build and 25 runtime faults to be seen (11 by `check.py`, 1 by `mail.py`, 1 by `rounds.py`, 2 by `settle.py`, 10 by `storm.py`). The latter change
+[Deliberate faults](controls.py) require 72 edits to fail at the intended proof clause,
+64 harmless crate edits to build and 25 runtime faults to be seen (11 by `check.py`, 1 by `mail.py`, 1 by `rounds.py`, 2 by `settle.py`, 10 by `storm.py`). The latter change
 locks, receipt recovery, read order, queue behaviour, visit times, letter delivery and payments.
 The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
 reward and a level change logged before the contract that earned it. The storm faults change
