@@ -23,6 +23,8 @@ struct Shared<T> {
 
 pub enum Schedule<'a> {
     Free,
+    // A keyed job still holds the resource this job needs.
+    Wait,
     Keyed { player: &'a str, service: &'a str },
 }
 
@@ -42,21 +44,20 @@ impl<T> Shared<T> {
         while !state.stopping {
             // Remember blocked players too. Their next job might use a different service.
             let mut seen = HashSet::new();
-            let ready = state.pending.iter().position(|item| match (self.schedule)(item) {
-                Schedule::Free => true,
-                Schedule::Keyed { player, service } => seen.insert(player)
+            let ready = state.pending.iter().enumerate().find_map(|(index, item)| match (self.schedule)(item) {
+                Schedule::Free => Some((index, None)),
+                Schedule::Keyed { player, service } if seen.insert(player)
                     && !state.active.iter().any(|(p, _)| p == player)
-                    && state.active.iter().filter(|(_, s)| s == service).count() < self.per_service,
+                    && state.active.iter().filter(|(_, s)| s == service).count() < self.per_service =>
+                    Some((index, Some((player.to_string(), service.to_string())))),
+                _ => None,
             });
-            if let Some(index) = ready {
+            if let Some((index, keys)) = ready {
                 let item = state.pending.remove(index)?;
-                let key = match (self.schedule)(&item) {
-                    Schedule::Keyed { player, service } => {
-                        state.active.push((player.to_string(), service.to_string()));
-                        Some(player.to_string())
-                    }
-                    Schedule::Free => None,
-                };
+                let key = keys.map(|(player, service)| {
+                    state.active.push((player.clone(), service));
+                    player
+                });
                 state.running = state.running.saturating_add(1);
                 return Some((item, key));
             }

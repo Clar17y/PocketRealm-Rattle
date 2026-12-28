@@ -71,13 +71,16 @@ struct Note {
 }
 
 enum Job {
-    Select(Arc<Note>, Audience),
+    Select(Arc<Note>, Audience, String),
     Post(Arc<Note>, Device),
 }
 
 impl Job {
     fn schedule(&self) -> Schedule<'_> {
         match self {
+            // Only posts from this page and its continuation own the note. Without this
+            // check idle workers could skip blocked posts and fill the queue with later pages.
+            Job::Select(note, _, cursor) if !cursor.is_empty() && Arc::strong_count(note) > 1 => Schedule::Wait,
             Job::Select(..) => Schedule::Free,
             Job::Post(_, device) => Schedule::Keyed { player: &device.player, service: &device.service },
         }
@@ -108,7 +111,7 @@ impl Timeouts {
 pub fn send(tx: &mut Tx<'_>, message: Message<'_>, audience: impl FnOnce() -> Audience) {
     let Some(service) = SERVICE.get() else { return };
     let (kind, payload) = message.payload();
-    let job = Job::Select(Arc::new(Note { kind, payload }), audience());
+    let job = Job::Select(Arc::new(Note { kind, payload }), audience(), String::new());
     let _ = tx.after_commit(move || { service.queue.put(job); });
 }
 
@@ -131,7 +134,7 @@ pub fn finish(tx: &mut Tx<'_>, message: Message<'_>, roster: impl FnOnce() -> Ve
         for device in bots.unwrap_or_default() {
             service.queue.put(Job::Post(note.clone(), device));
         }
-        service.queue.put(Job::Select(note, Audience::Players(players)));
+        service.queue.put(Job::Select(note, Audience::Players(players), String::new()));
     })
 }
 
@@ -165,7 +168,7 @@ pub fn take(event: &Live) -> bool {
     };
     if let Some(service) = SERVICE.get() {
         let payload = event.json.as_bytes().to_vec();
-        service.queue.put(Job::Select(Arc::new(Note { kind, payload }), audience));
+        service.queue.put(Job::Select(Arc::new(Note { kind, payload }), audience, String::new()));
     }
     true
 }
@@ -198,9 +201,10 @@ fn subscription(row: &Row) -> Option<Device> {
 impl Worker {
     fn run(&self, job: Job) {
         let (kind, status) = match job {
-            Job::Select(note, audience) => {
-                if self.select(&note, audience).is_some() { return; }
-                (note.kind, 0)
+            Job::Select(note, audience, cursor) => {
+                let kind = note.kind;
+                if self.select(note, audience, cursor).is_some() { return; }
+                (kind, 0)
             }
             Job::Post(note, device) => {
                 let timeouts = || self.timeouts.lock().unwrap_or_else(|e| e.into_inner());
@@ -226,34 +230,31 @@ impl Worker {
         if self.log { let _ = writeln!(io::stderr(), "Push {} {status}", kind.name()); }
     }
 
-    fn select(&self, note: &Arc<Note>, audience: Audience) -> Option<()> {
-        let (all, players, guild) = match audience {
+    fn select(&self, note: Arc<Note>, audience: Audience, cursor: String) -> Option<()> {
+        let empty = Vec::new();
+        let (all, players, guild) = match &audience {
             Audience::Players(ids) => (false, ids, None),
-            Audience::Guild(id) => (false, Vec::new(), Some(id)),
-            Audience::All => (true, Vec::new(), None),
+            Audience::Guild(id) => (false, &empty, Some(id.as_str())),
+            Audience::All => (true, &empty, None),
         };
         let queue = &SERVICE.get()?.queue;
-        let mut cursor = String::new();
-        loop {
-            let page = || {
-                let mut db = self.source.connect()?;
-                let ids = db.ask(PAGE, &[&all, &players, &guild, &cursor])?;
-                Ok::<_, onlinebase::Trouble>((db, ids))
-            };
-            let (mut db, rows) = page().or_else(|_| page()).ok()?;
-            let ids = rows.iter().filter_map(|row| row.get_text(0).ok().flatten().map(String::from)).collect::<Vec<_>>();
-            let Some(last) = ids.last() else { break };
-            cursor.clone_from(last);
-            match db.ask(DEVICES, &[&ids, &note.kind.preference(), &false]) {
-                Ok(devices) => {
-                    for device in devices.iter().filter_map(subscription) {
-                        if !queue.put(Job::Post(note.clone(), device)) { return None; }
-                    }
+        let page = || {
+            let mut db = self.source.connect()?;
+            let ids = db.ask(PAGE, &[&all, players, &guild, &cursor])?;
+            Ok::<_, onlinebase::Trouble>((db, ids))
+        };
+        let (mut db, rows) = page().or_else(|_| page()).ok()?;
+        let ids = rows.iter().filter_map(|row| row.get_text(0).ok().flatten().map(String::from)).collect::<Vec<_>>();
+        let Some(last) = ids.last() else { return Some(()) };
+        match db.ask(DEVICES, &[&ids, &note.kind.preference(), &false]) {
+            Ok(devices) => {
+                for device in devices.iter().filter_map(subscription) {
+                    if !queue.put(Job::Post(note.clone(), device)) { return None; }
                 }
-                Err(_) => self.report(note.kind, 0),
             }
-            if rows.len() < 50 { break; }
+            Err(_) => self.report(note.kind, 0),
         }
+        if rows.len() == 50 && !queue.put(Job::Select(note, audience, last.clone())) { return None; }
         Some(())
     }
 
@@ -274,6 +275,34 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_waits_for_its_own_sends_only() {
+        use std::sync::mpsc;
+        let (started, received) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let gate = Mutex::new(gate);
+        let queue = Queue::keyed(3, 4, 1, Job::schedule, move |job| match job {
+            Job::Post(..) => {
+                started.send("post".to_string()).unwrap();
+                gate.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            Job::Select(_, _, cursor) => started.send(cursor).unwrap(),
+        }).unwrap();
+        let note = || Arc::new(Note { kind: Kind::Appeared, payload: Vec::new() });
+        let first = note();
+        let device = Device { player: "p".into(), id: "id".into(), endpoint: String::new(),
+            service: "s".into(), p256dh: String::new(), auth: String::new() };
+        assert!(queue.put(Job::Post(first.clone(), device)));
+        let next = || received.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(next(), "post");
+        assert!(queue.put(Job::Select(first, Audience::All, "next".into())));
+        assert!(queue.put(Job::Select(note(), Audience::All, String::new())));
+        assert_eq!(next(), "");
+        assert!(received.recv_timeout(Duration::from_millis(100)).is_err());
+        release.send(()).unwrap();
+        assert_eq!(next(), "next");
+    }
 
     #[test]
     fn consecutive_timeouts() {

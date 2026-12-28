@@ -227,6 +227,61 @@ def limits():
         assert sql(f"SELECT count(*) FROM push_subscriptions WHERE player_id='{TARGET}'") == [['14']]
 
 
+def page_retry():
+    # Sequence increments survive a failed SELECT. One failure recovers, two must end the job.
+    for failures in (1, 2):
+        with fixture() as (s, box, log):
+            subscribe(s, box.url + '/device/retry')
+            sql(f"""BEGIN;
+                ALTER TABLE push_subscriptions RENAME TO saved_devices;
+                CREATE SEQUENCE page_reads;
+                CREATE FUNCTION allow_page() RETURNS boolean LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF nextval('page_reads') <= {failures} THEN RAISE EXCEPTION 'refused lookup'; END IF;
+                    RETURN true;
+                END $$;
+                CREATE VIEW push_subscriptions AS SELECT id,player_id,endpoint,p256dh,auth,created_at
+                    FROM saved_devices WHERE allow_page();
+                COMMIT""")
+            try:
+                assert scout(s) == 200
+                eventually(lambda: box.received or 'Push pvpScout 0' in logs(log))
+                assert len(box.received) == 2 - failures
+                if failures == 2:
+                    assert sql('SELECT last_value FROM page_reads') == [['2']]
+            finally:
+                sql("""DROP VIEW push_subscriptions;
+                       ALTER TABLE saved_devices RENAME TO push_subscriptions;
+                       DROP FUNCTION allow_page(); DROP SEQUENCE page_reads""")
+
+
+def broadcast():
+    import rounds
+    import rows
+    rows.load(rows.tables())
+    with outside.certified() as path, tempfile.TemporaryFile() as log:
+        with outside.service(path) as (box, tls), server(standstill(PROGRAM), log=log, **SETTINGS, **tls) as app:
+            actor = rounds.login(app)[0]
+            # Use the certificate's loopback address and skip unused session tickets.
+            origin = box.url.replace('localhost', '127.0.0.1')
+            box.context.num_tickets = 0
+            sql(f"""UPDATE zones SET zone_type='town' WHERE zone_type='wild' AND name<>'Deep Forest';
+                INSERT INTO accounts(id,email,password_hash)
+                    SELECT 'many-'||i,'many-'||i||'@example.invalid','disabled' FROM generate_series(100,549) i;
+                INSERT INTO players(id,username,account_id,notify_boss_appeared)
+                    SELECT 'many-'||i,'Many'||i,'many-'||i,true FROM generate_series(100,549) i;
+                INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth)
+                    SELECT id||'-'||d,id,'{origin}/'||id||'-'||d,'{BROWSER}','{AUTH}'
+                    FROM players CROSS JOIN generate_series(1,10) d WHERE id LIKE 'many-%'""")
+            assert app.ask('GET', '/api/v1/events', actor)[0] == 200
+            end = time.monotonic() + 80
+            while len(box.received) < 4500 and 'Push bossAppeared 0' not in logs(log):
+                assert time.monotonic() < end, ('incomplete broadcast', len(box.received), box.attempts)
+                time.sleep(.1)
+        assert len(box.received) == 4500, ('broadcast count', len(box.received))
+        assert {r[1] for r in box.received} == {f'/many-{i}-{d}' for i in range(100, 550) for d in range(1, 11)}
+
+
 def pages():
     # The first 50 players have a broken device read. The next page still has a receiver.
     import rounds
@@ -326,5 +381,5 @@ def explore():
 
 
 if __name__ == '__main__':
-    cases = (settings, local, legacy_tls, outcomes, commits, limits, bound, rest, wins, pages, periodic, disabled, refresh, explore)
+    cases = (settings, local, legacy_tls, outcomes, commits, limits, bound, rest, page_retry, wins, pages, broadcast, periodic, disabled, refresh, explore)
     run_tests({test.__name__: lambda _, test=test: test() for test in cases})
