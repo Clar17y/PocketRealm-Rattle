@@ -148,6 +148,12 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         let Some(source) = offline.and_then(|a| Source::new(&a, options)) else { return complain("Invalid outage fixture.") };
         source
     } else { source };
+    if let Some((public, private, contact)) = outside.vapid {
+        if let Err(message) = onlinepush::start(&source, clock.clone(), outside.push_reach, log::enabled(log::ERROR),
+            public, &private, contact) {
+            return complain(message);
+        }
+    }
     let mail = match onlinemail::Sender::start(only.is_some(), log::enabled(log::ERROR)) {
         Ok(mail) => mail,
         Err(message) => return complain(message),
@@ -192,6 +198,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     } else { None };
     let (resume, ready) = mpsc::channel::<(Ticket, Admission, Result<u16, Failure>)>();
     let (after_grant, granted) = mpsc::channel();
+    let (rounds, pages) = mpsc::channel::<(Ticket, Instant, Trace, Dispatch)>();
     let mut passwords = passwords::Pool::new(&source, &bell, hashes);
     let mut swept = Instant::now();
     let mut end: Option<Instant> = None;
@@ -201,6 +208,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         if end.is_none() && stop.load(Ordering::SeqCst) {
             if log::enabled(log::INFO) { say("Stopping."); }
             game.stopping = true;
+            onlinepush::stop();
             if let Some(mail) = &mail { mail.stop(); }
             door.shut();
             // Whoever only listens goes first. Everybody else still gets an answer.
@@ -220,6 +228,8 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 item
             } else if let Ok((ticket, admission, result)) = ready.try_recv() {
                 (ticket, admission.since, admission.trace.clone(), game.resume(admission, result, clock(), &mut door, ticket))
+            } else if let Ok((ticket, since, trace, dispatch)) = pages.try_recv() {
+                (ticket, since, trace, Ok(dispatch))
             } else if let Some((ticket, request)) = requests.pop_front() {
                 if request.path == "/socket.io/" {
                     live.request(&mut door, &mut requests, clock(), ticket, request);
@@ -285,6 +295,25 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     }).is_err() { trace.crowded(); }
                     answer(done, id, None)
                 }
+                Dispatch::Rounds(mut scan, act) => {
+                    // Keep the original admission time. No worker waits for another worker.
+                    if let Some(next) = scan.next() {
+                        let (resume, publish) = (rounds.clone(), publish.clone());
+                        if board.put_since(since, next, move |result| {
+                            match result {
+                                Ok(done) => messages::send(&publish, &bell, done.live),
+                                Err(error) => Trace::background(&own.id, "rounds").failed(&error),
+                            }
+                            let _ = resume.send((ticket, since, own, Dispatch::Rounds(scan, act)));
+                            bell.ring();
+                        }).is_ok() { continue; }
+                        failure = Some(full());
+                        busy(id)
+                    } else {
+                        let _ = rounds.send((ticket, since, own, Dispatch::Do(act, None)));
+                        continue;
+                    }
+                }
                 Dispatch::Do(act, catch_up) => {
                     let (publish, jobs) = (publish.clone(), board.clone());
                     let season = act.shared_keys().iter().any(|key| key == onlineparts::RANKING_WORK);
@@ -320,10 +349,11 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             if !door.under_way() { board.close(); }
             // The workers are done, and everybody has the answer.
             let sent = mail.as_ref().map_or(true, onlinemail::Sender::finished);
-            if (sent && workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
+            if (sent && onlinepush::finished() && workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
         }
     }
     if let Some(mail) = &mail { mail.report(); }
+    if onlinepush::dropped() > 0 && log::enabled(log::WARN) { say(&format!("Push dropped {}", onlinepush::dropped())); }
     if workers.finished() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 

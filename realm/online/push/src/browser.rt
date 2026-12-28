@@ -1,0 +1,104 @@
+//! Cryptographic operations use the installed P-256, HKDF-SHA-256 and AES-GCM implementations.
+use crypto::{ecdh_p256::SecretKey, gcm::Aes128Gcm, hkdf, p256::SigningKey, random};
+use pushpure::wire;
+
+pub struct Sender {
+    pub public: String,
+    key: SigningKey,
+    contact: String,
+}
+
+impl Sender {
+    pub fn new(public: String, private: &str, contact: String) -> Result<Self, &'static str> {
+        if !wire::subject(&contact) { return Err("Invalid VAPID_SUBJECT."); }
+        let bad = "Invalid VAPID_PRIVATE_KEY.";
+        let bytes: [u8; 32] = wire::decode(private).and_then(|v| v.try_into().ok()).ok_or(bad)?;
+        let key = SigningKey::from_bytes(&bytes).map_err(|_| bad)?;
+        if wire::encode(&key.public_key()).as_ref() != Some(&public) {
+            return Err("VAPID_PUBLIC_KEY must match VAPID_PRIVATE_KEY.");
+        }
+        Ok(Self { public, key, contact })
+    }
+
+    pub fn authorization(&self, endpoint: &str, seconds: u64) -> Option<String> {
+        let token = wire::token(&wire::audience(endpoint)?, &self.contact, seconds)?;
+        let signature = self.key.sign(token.as_bytes());
+        wire::authorization(&token, &signature.to_bytes(), &self.public)
+    }
+}
+
+pub fn encrypt(p256dh: &str, auth: &str, payload: &[u8]) -> Option<Vec<u8>> {
+    let receiver: [u8; 65] = wire::subscription(p256dh)?.try_into().ok()?;
+    let auth = wire::subscription(auth)?;
+    if auth.len() < 16 { return None; }
+    let ephemeral = SecretKey::generate().ok()?;
+    let secret = ephemeral.shared_secret(&receiver).ok()?;
+    seal(&secret, &auth, &receiver, &ephemeral.public_key(), &random::array().ok()?, payload)
+}
+
+fn seal(secret: &[u8; 32], auth: &[u8], receiver: &[u8; 65], sender: &[u8; 65], salt: &[u8; 16],
+        payload: &[u8]) -> Option<Vec<u8>> {
+    let mut ikm = [0; 32];
+    hkdf::expand(&hkdf::extract(auth, secret), &wire::info(receiver, sender), &mut ikm).ok()?;
+    let prk = hkdf::extract(salt, &ikm);
+    let mut key = [0; 16];
+    let mut nonce = [0; 12];
+    hkdf::expand(&prk, b"Content-Encoding: aes128gcm\0", &mut key).ok()?;
+    hkdf::expand(&prk, b"Content-Encoding: nonce\0", &mut nonce).ok()?;
+    let sealed = Aes128Gcm::new(&key).seal(&nonce, &[], &wire::plaintext(payload)?).ok()?;
+    wire::record(salt, sender, &sealed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn published_web_push_record() {
+        // RFC 8291 section 5. Obtain the shared secret from the browser side.
+        let expected = wire::decode(concat!(
+            "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8w",
+            "EqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
+        )).unwrap();
+        let private = wire::decode("q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94").unwrap();
+        let receiver = SecretKey::from_bytes(&private.try_into().unwrap()).unwrap();
+        let auth = wire::decode("BTBZMqHH6r4Tts7J_aSIgg").unwrap();
+        let salt: &[u8; 16] = expected.get(..16).unwrap().try_into().unwrap();
+        let sender: &[u8; 65] = expected.get(21..86).unwrap().try_into().unwrap();
+        let secret = receiver.shared_secret(sender).unwrap();
+        assert_eq!(seal(&secret, &auth, &receiver.public_key(), sender, salt,
+            b"When I grow up, I want to be a watermelon").unwrap(), expected);
+    }
+
+    #[test]
+    fn signs_for_the_origin_and_checks_both_keys() {
+        let private = [7; 32];
+        let public = SigningKey::from_bytes(&private).unwrap().public_key();
+        let key = wire::encode(&public).unwrap();
+        let secret = wire::encode(&private).unwrap();
+        let contact = "mailto:push@example.com";
+        assert!(Sender::new(key.clone(), "!", contact.into()).is_err());
+        assert!(Sender::new(key.clone(), &wire::encode(&[3; 32]).unwrap(), contact.into()).is_err());
+        assert!(Sender::new(key.clone(), &secret, "http://example.org".into()).is_err());
+        let sender = Sender::new(key.clone(), &secret, contact.into()).unwrap();
+        let auth = sender.authorization("https://push.example.net/device?token", 1453480568).unwrap();
+        let (token, rest) = auth.strip_prefix("vapid t=").unwrap().split_once(", k=").unwrap();
+        assert_eq!(rest, key);
+        let (text, signature) = token.rsplit_once('.').unwrap();
+        let signature = crypto::p256::Signature::from_bytes(&wire::decode(signature).unwrap().try_into().unwrap()).unwrap();
+        assert!(sender.key.verifying_key().verify(text.as_bytes(), &signature).is_ok());
+    }
+
+    #[test]
+    fn invalid_subscription_and_fresh_ciphertext() {
+        let point = wire::encode(&SecretKey::from_bytes(&[1; 32]).unwrap().public_key()).unwrap();
+        let auth = wire::encode(&[2; 16]).unwrap();
+        assert!(encrypt("!", &auth, b"text").is_none());
+        assert!(encrypt(&wire::encode(&[4; 65]).unwrap(), &auth, b"text").is_none());
+        assert!(encrypt(&point, &wire::encode(&[2; 15]).unwrap(), b"text").is_none());
+        let first = encrypt(&point, &auth, b"text").unwrap();
+        let next = encrypt(&point, &auth, b"text").unwrap();
+        assert_ne!(first.get(..16), next.get(..16));
+        assert_ne!(first.get(21..86), next.get(21..86));
+    }
+}

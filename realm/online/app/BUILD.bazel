@@ -38,6 +38,7 @@ rattle_library(
         "//realm/online/parts/rounds:onlinerounds",
         "//realm/online/parts/world:onlineworld",
         "//realm/online/parts:onlineparts",
+        "//realm/online/push:onlinepush",
         "//realm/online/works:onlineworks",
         "//realm/storage/client:storageclient",
         "@rattle//library/std",

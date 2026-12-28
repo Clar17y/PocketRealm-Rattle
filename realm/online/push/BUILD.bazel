@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinepush",
+    const_eval = True,
+    deps = [
+        "//realm/foreign/openrattle/crypto",
+        "//realm/online/base:onlinebase",
+        "//realm/online/https:onlinehttps",
+        "//realm/online/works:onlineworks",
+        "//realm/online/push/pure:pushpure",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinepush_test",
+    size = "small",
+    crate = ":onlinepush",
+)

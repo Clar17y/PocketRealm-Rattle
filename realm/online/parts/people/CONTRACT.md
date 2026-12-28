@@ -48,8 +48,10 @@ It submits the write once for `chat:send`. Other event names return `None`.
 - The bridge calls `onlinepeople::set_online_players(&ids)` when the set of players with
   authenticated live sessions changes. The initial set is empty. No friend-specific socket
   event appears in the friends recording. The server stores push subscriptions and reads Discord links.
-  With the bot key set, a scout or a challenge reaching route credit can enqueue a Discord notice for the target.
-  Sparring and a win against a human skip this step. The scout names the signed-in player.
+  With push enabled a scout notifies the target, including a self-scout. A challenge notifies the defender
+  with the match ID, except where the original stopped before notifying after a human defender lost.
+  With the bot key set, a scout or a challenge reaching route credit can also enqueue a Discord notice for the target.
+  Friendly spars notify nobody. A win against a human enqueues no Discord notice. The scout names the signed-in player.
 
 ## Sparring and Arena
 

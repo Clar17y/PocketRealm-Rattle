@@ -12,7 +12,9 @@ For season actions, the audit can name the permanent character after a merge.
 A merge writes its audit with the final report. A failed audit leaves earlier rankings and transfers intact.
 If the worker gives up after a partial commit, the server returns 500 `RESULT_UNKNOWN`.
 Nine routes pass field errors to the handler as `Input::Refused`. It can check game state first.
-Boss detail and signup return the error without checking due rounds.
+By default boss detail and signup return the error without checking due rounds.
+With browser push, the app runs the [due jobs](../parts/rounds/CONTRACT.md) before selected
+pages. They share the original admission time. A callback resumes the request after each job.
 The season guard skips tokens without a season ID. It accepts `active` and returns 403 for `ending` or `ended`.
 Other states and missing season rows return 503.
 The app decodes query names and values separately. If decoding fails, it keeps escapes but replaces `+` with a space.
@@ -170,6 +172,9 @@ Empty settings count as absent. The Discord API key and link secret each need 32
 The link secret defaults to the API key. The web address uses POCKETREALM_WEB_BASE_URL,
 then PUBLIC_WEB_URL, then the local website. The triage webhook needs HTTPS.
 Set the three VAPID values together. Only standstill permits push to local addresses.
+The [push service](../push/CONTRACT.md) checks the key pair before listening. The app takes private
+boss notifications out of each committed batch before passing it to the socket bridge.
+Stopping discards waiting work and gives active sends the remaining shutdown time.
 Stripe uses STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and the optional HTTPS base STRIPE_URL.
 Without either Stripe setting, the two additional routes stay absent. Without a bot key the bot
 routes and DELETE link stay absent. The prior website routes remain available in both cases.

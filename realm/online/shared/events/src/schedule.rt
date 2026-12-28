@@ -175,6 +175,7 @@ fn spawn_boss(tx: &mut Tx<'_>, zone_id: &str, zone_name: &str, live: &mut Vec<Li
     create_boss_encounter(tx, &event.row.id, mob_id, *boss_hp)?;
     system_message(tx, "world", "world", &format!("A boss has appeared in {zone_name}: {mob_name}!"), false, live)?;
     system_message(tx, "zone", &format!("zone:{zone_id}"), &format!("A boss has appeared: {mob_name}! Sign up for the raid!"), false, live)?;
+    onlinepush::appearance(live, mob_name, zone_name);
     Ok(true)
 }
 
@@ -202,6 +203,8 @@ pub fn exploration_due(tx: &mut Tx<'_>) -> Work<(bool, bool)> {
     let row = rows.get(0).ok_or(Fault::BadRow)?;
     Ok((rowbase::flag(row, 0)?.ok_or(Fault::BadRow)?, rowbase::flag(row, 1)?.ok_or(Fault::BadRow)?))
 }
+
+pub fn scheduler_due(tx: &mut Tx<'_>) -> Work<bool> { ready(tx, SCHEDULER) }
 
 fn ready(tx: &mut Tx<'_>, subject: &str) -> Work<bool> {
     let now = time_ms(tx.now)?;

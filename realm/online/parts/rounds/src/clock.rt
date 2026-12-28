@@ -15,6 +15,7 @@ fn due(bosses: bool) -> &'static str {
 
 struct Scan {
     bosses: bool,
+    check: Option<Check>,
     ids: Arc<Mutex<BTreeSet<String>>>,
 }
 
@@ -23,11 +24,51 @@ impl Act for Scan {
     fn mode(&self) -> Mode { Mode::One }
     fn seed(&self) -> u32 { 0 }
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.check {
+            Some(Check::Active(player)) if onlinetax::guild_id(tx, player)?.is_none() => return Ok(crate::empty()),
+            Some(Check::Events) if !onlineevents::schedule::scheduler_due(tx)? => return Ok(crate::empty()),
+            _ => {}
+        }
         let now = tx.now;
         let rows = tx.ask(due(self.bosses), &[&now])?;
         let mut ids = self.ids.lock().map_err(|_| Fault::BadRow)?;
         for row in &rows { ids.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
         Ok(crate::empty())
+    }
+}
+
+enum Check { Active(String), Events, Always }
+
+/// Some reads in the original can finish a fight even when the requested page is refused.
+/// Run the ordinary clock actions separately so each rechecks its deadline and commits alone.
+pub struct CatchUp {
+    scan: Scan,
+    seed: u32,
+}
+
+impl CatchUp {
+    pub fn for_page(path: &str, player: &str, seed: u32) -> Option<Self> {
+        onlinepush::public_key()?;
+        let (bosses, check) = match path {
+            "/api/v1/boss/active" | "/api/v1/boss/:id" | "/api/v1/boss/:id/signup" => (true, Check::Always),
+            "/api/v1/events" => (true, Check::Events),
+            "/api/v1/expedition/active" => (false, Check::Active(player.into())),
+            "/api/v1/expedition/:id" => (false, Check::Always),
+            _ => return None,
+        };
+        let scan = Scan { bosses, check: Some(check), ids: Arc::default() };
+        Some(Self { scan, seed })
+    }
+
+    pub fn next(&mut self) -> Option<Box<dyn Act + Send>> {
+        let bosses = self.scan.bosses;
+        if let Some(check) = self.scan.check.take() {
+            return Some(Box::new(Scan { bosses, check: Some(check), ids: self.scan.ids.clone() }));
+        }
+        let id = self.scan.ids.lock().ok()?.pop_first()?;
+        let seed = self.seed;
+        self.seed = wilds::next(seed);
+        Some(crate::clock(if bosses { Action::BossClock(id) } else { Action::RaidClock(id) }, seed))
     }
 }
 
@@ -89,7 +130,7 @@ pub fn schedule_rounds(board: &Arc<Board>, bosses: bool, seed: u32, publish: imp
     let (queue, kind) = if bosses { (&BOSSES, "boss") } else { (&RUNS, "run") };
     if queue.scanning.swap(true, Ordering::SeqCst) { return; }
     let ids = Arc::new(Mutex::new(BTreeSet::new()));
-    let scan = Scan { bosses, ids: ids.clone() };
+    let scan = Scan { bosses, check: None, ids: ids.clone() };
     let workers = board.clone();
     let publish = Arc::new(publish);
     if board.put(Box::new(scan), move |result| {
