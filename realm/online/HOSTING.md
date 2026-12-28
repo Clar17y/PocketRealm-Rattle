@@ -224,7 +224,9 @@ the program unprivileged from `realm/online/hosting`.
 1. Run `./online check` with the database settings. It reads one snapshot without installing anything.
    Exit 0 means the stored checks passed, 1 means incompatible rows or schema, 2 means incomplete.
    Fix reported rows on a copy first. The check covers stored limits and catalogues.
-   A line such as `player_equipment.attack` names a player who wears too much of it for a duel, which then answers 500.
+   A line such as `player_equipment.attack` names a player who wears too much of it for a duel. The duel answers 500, or will
+   do so after a broken piece is repaired. With `player_equipment.health` every answer that needs the player's health does.
+   Only worn pieces are added up, so run the check again after a change of items by hand.
 2. Allow **only the HTTPS proxy** to reach the HTTP port. Forward upgrades and long polling. Both can be silent for
    25 seconds, so let the proxy wait longer than that. The server closes an idle connection after 75 seconds, so let the
    proxy give it up earlier.

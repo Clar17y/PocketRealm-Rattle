@@ -35,7 +35,10 @@ every end of a lost fight.
 Battle, world and Arena use the same slot, unlock and equipment adapter. `gear` gives them the sums that the preparation
 has read (`../hand`), also for a piece that the catalogue doesn't know. Critical chance and damage arrive exactly. All other
 sums have to be whole numbers for the rules, so a fight cuts off a fraction and takes a sum below zero as zero. The original
-fights with the exact sums, and the Arena rating uses them here too. The pieces of the original have only whole and positive
-numbers for them, and `./online check` reports all others. A piece that breaks counts until the end of the action. A broken
+fights with the exact sums, and the power rating of a scouted opponent uses them here too. Health is stricter: a sum with a
+fraction, below zero or above 65,535 ends every action that reads the hero's health with 500 (`../pools`). The pieces of the
+original have only whole and positive numbers for all of them, and `./online check` reports all others. Nothing limits the sum
+of critical damage. With values near 65,535 on most pieces a hit can exceed the numbers that a duel stores, and the duel then
+answers 500. A piece that breaks counts until the end of the action. A broken
 main hand supplies only the kind of the weapon. A weapon can ask for more skill than the hero has. It then counts with the
 real skill. Missing durability on both instance and template means the item does not wear out.

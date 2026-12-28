@@ -187,7 +187,8 @@ def preflight():
         sql("""UPDATE player_equipment SET item_id=NULL;
                INSERT INTO item_templates(id,name,item_type,slot,required_level,max_durability,base_stats) VALUES
                    ('gloves','Ratcatcher''s Gloves','armor','gloves',1,200,'{"dodge":3}'),
-                   ('blade','Mithril Blade','weapon','main_hand',30,150,'{"attack":500,"health":35535}');
+                   ('blade','Mithril Blade','weapon','main_hand',30,150,
+                    '{"attack":500,"rangedPower":500,"magicPower":500,"health":35535}');
                INSERT INTO items(id,template_id,owner_id,rarity) SELECT t.id,t.id,p.id,'epic' FROM item_templates t,
                    (SELECT id FROM players ORDER BY id LIMIT 1) p WHERE t.id IN ('gloves','blade');
                INSERT INTO player_equipment(player_id,slot,item_id) SELECT i.owner_id,t.slot,i.id FROM items i
@@ -197,8 +198,10 @@ def preflight():
         def bonus(stats):
             sql(f"UPDATE items SET bonus_stats='{stats}' WHERE id='gloves';")
 
-        for stats, *wrong in (('{"attack":500,"health":30000,"critChance":0.05,"critDamage":2.5}',),
+        for stats, *wrong in (('{"attack":500,"rangedPower":500,"magicPower":500,"health":30000,"critChance":0.05,"critDamage":2.5}',),
                               ('{"attack":501}', "player_equipment.attack"), ('{"health":30001}', "player_equipment.health"),
+                              ('{"rangedPower":501}', "player_equipment.rangedPower"),
+                              ('{"magicPower":501}', "player_equipment.magicPower"),
                               ('{"attack":1001}', "items.bonus_stats", "player_equipment.attack"),
                               ('{"attack":2.5}', "items.bonus_stats"), ('{"attack":-1}', "items.bonus_stats"),
                               ('{"armor":65536}', "items.bonus_stats"), ('{"attack":"5"}', "items.bonus_stats")):
