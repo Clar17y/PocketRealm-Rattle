@@ -13,7 +13,8 @@ Item and mob matches use all matching IDs of one season. Resources can match sub
 independently of their zones. Choose the active realm, then permanent, then the newest remaining realm.
 
 A pending duel records both player IDs. Only the challenged user can accept before expiry. The guarded claim,
-fight, completion and first page read share a transaction. Failure therefore needs no compensating update.
+fight and completion share a transaction. Failure before completion leaves the challenge pending.
+A local database refusal or missing row on the final read keeps the completed write.
 A concurrent accept waits for the result. No player, bank, inventory, allocation or rating changes.
 Replay entries keep their names. The summary on a page shows current names for the two participants.
 
@@ -21,4 +22,4 @@ The rules in pure have separate proofs. The database and integration behaviour n
 Up to 256 private rank answers stay for RANKING_SECONDS, keyed by player, category, season and active status.
 Zero disables storage. A refused refresh may use the same position at its old time. The original refreshes
 all realms together every 15 minutes. Here each position has its own refresh time.
-The original performs its final duel read after commit, so a failed final read there can leave a completed duel.
+The original reads after commit. Here a lost connection during the final read can still undo the fight.

@@ -107,14 +107,18 @@ def players():
         SELECT to_jsonb(i) FROM items i WHERE owner_id IN {ids} ORDER BY id;""")
 
 
+def challenge(app):
+    status, body = bot(app, "duels", {"guildId": GUILD, "channelId": GUILD,
+                           "challengerDiscordUserId": USER, "targetDiscordUserId": OTHER})
+    assert status == 201
+    return body["duel"]["id"]
+
+
 def duels(program):
     with prepared(program) as app:
         for n, user in [(1, USER), (2, OTHER)]:
             assert claim(app, n, issue(app, user))[0] == 201
-        status, body = bot(app, "duels", {"guildId": GUILD, "channelId": GUILD,
-                           "challengerDiscordUserId": USER, "targetDiscordUserId": OTHER})
-        assert status == 201
-        duel = body["duel"]["id"]
+        duel = challenge(app)
         path = f"duels/{duel}/"
         results = pair(lambda: bot(app, path + "message", {"messageId": USER}),
                        lambda: bot(app, path + "message", {"messageId": OTHER}))
@@ -144,6 +148,34 @@ def duels(program):
         assert first == bot(app, path + "replay")[1]["replay"]
         assert first["entries"] and len(first["entries"]) <= 10
         assert not bot(app, path + "replay?page=100")[1]["replay"]["entries"]
+
+
+def final_read(program):
+    with prepared(program) as app:
+        for n, user in [(1, USER), (2, OTHER)]:
+            assert claim(app, n, issue(app, user))[0] == 201
+        unreadable, gone = challenge(app), challenge(app)
+        # A timestamp outside the integer range fails only when the reply reads it back.
+        sql(f"""CREATE FUNCTION after_duel() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.id='{gone}' THEN DELETE FROM discord_duels WHERE id=NEW.id;
+                    ELSE UPDATE discord_duels SET expires_at='infinity' WHERE id=NEW.id;
+                    END IF;
+                    RETURN NEW;
+                END $$;
+                CREATE TRIGGER after_duel AFTER UPDATE OF status ON discord_duels FOR EACH ROW
+                WHEN (NEW.status='completed') EXECUTE FUNCTION after_duel();""")
+        accept = {"acceptedByDiscordUserId": OTHER}
+        try:
+            assert bot(app, f"duels/{unreadable}/resolve", accept)[0] == 500
+            assert bot(app, f"duels/{gone}/resolve", accept)[0] == 404
+        finally:
+            sql("DROP TRIGGER after_duel ON discord_duels; DROP FUNCTION after_duel();")
+        saved = sql(f"""UPDATE discord_duels SET expires_at=created_at+INTERVAL '2 minutes'
+                        WHERE id IN ('{unreadable}','{gone}') RETURNING id,status,completed_at=accepted_at;""")
+        assert saved == [[unreadable, "completed", "t"]], "a failed reply undid the completed duel"
+        assert bot(app, f"duels/{unreadable}/resolve", accept)[0] == 409
+        assert bot(app, f"duels/{unreadable}/replay")[1]["replay"]["entries"]
 
 
 def failures(program):
@@ -201,7 +233,7 @@ def ranking(program):
 
 
 if __name__ == "__main__":
-    checks = {test.__name__: test for test in (links, conflicts, duels, failures, ranking)}
+    checks = {test.__name__: test for test in (links, conflicts, duels, final_read, failures, ranking)}
     for name in sys.argv[2:] or checks:
         checks[name](sys.argv[1])
         print(name, "passed", flush=True)

@@ -109,5 +109,9 @@ pub fn resolve(tx: &mut Tx<'_>, request: &str, id: &str, user: &str) -> Work<Don
     if result.is_empty() {
         return Ok(error(request, 409, "DISCORD_DUEL_COMPLETION_CONFLICT", "Discord duel completion could not be applied"));
     }
-    show(tx, request, id, None)
+    // The original has saved the completed fight before it reads the reply.
+    let mut done = tx.aside(|tx| show(tx, request, id, None))?
+        .unwrap_or_else(|| error(request, 500, "INTERNAL_ERROR", "Internal server error"));
+    done.save_refusal = done.status >= 300;
+    Ok(done)
 }
