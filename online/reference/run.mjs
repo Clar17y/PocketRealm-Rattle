@@ -76,8 +76,7 @@ async function main() {
     }
     if (action === 'bench') {
       const { benchmark } = await import('./bench.mjs')
-      const servers = external ? [] : candidate ? ['original', 'candidate'] : ['original']
-      await benchmark({ store, base, redis, servers, selected: selection, timeout, live, people, pause, seconds, reverse })
+      await benchmark({ store, base, redis, external, selected: selection, timeout, live, people, pause, seconds, reverse })
     } else if (action === 'test') {
       const { selfTest } = await import('./test.mjs')
       await selfTest(store, redis)

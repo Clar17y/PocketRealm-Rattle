@@ -40,11 +40,13 @@ class Hosting(unittest.TestCase):
             self.assertIn("provisional", guide)
             self.skipTest("not measured yet")
         rows = []
-        for size, name, expected in sizes:
-            people, machine, memory, postgresql = timings.bears(runs[name], "candidate")
-            self.assertEqual(machine, expected)
+        for size, name, machine in sizes:
+            people, plan, memory, postgresql = timings.bears(runs[name], "candidate")
+            self.assertEqual(plan["lab"]["machine"], machine)
+            self.assertEqual(plan["people"]["pauseMs"], 5000)
             rows.append(f"| {size} | {people:,} | {memory:.0f} MiB | {postgresql:.1f} times the server's |\n")
         self.assertIn("".join(rows), guide)
+        self.assertIn("clicked about every five seconds", " ".join(guide.split()))
         self.assertNotIn("provisional", guide)
 
     def test_session(self):

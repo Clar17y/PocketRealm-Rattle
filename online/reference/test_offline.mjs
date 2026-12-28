@@ -307,7 +307,9 @@ async function bench(t, answer = () => 200) {
     async info() { return 'total_connections_received:' + visits + '\r\n' },
   }
   const lab = {
-    async start(name) { calls.push(name); visits += name === 'original'; return { server: { name } } },
+    servers: { original: { commit: '4b' }, candidate: { sha256: 'c4' } },
+    async plan() { calls.push('plan'); return { servers: lab.servers, storage: { kind: 'disk' } } },
+    async start(name) { calls.push(name); visits += name === 'original'; return {} },
     async use() {
       calls.push('use')
       cpuUs += 1500
@@ -330,8 +332,8 @@ async function bench(t, answer = () => 200) {
   const file = name => readFileSync(join(dir, name))
   return {
     calls, lab,
-    run: (servers, options) => benchmark({
-      store, redis, servers, lab, early: 10, selected: ['1'], base: 'http://127.0.0.1:' + server.address().port,
+    run: options => benchmark({
+      store, redis, lab, early: 10, selected: ['1'], base: 'http://127.0.0.1:' + server.address().port,
       folder: pathToFileURL(dir + '/'), ...options,
     }),
     report: name => JSON.parse(file(name + '.json')),
@@ -342,12 +344,13 @@ async function bench(t, answer = () => 200) {
 test('a benchmark loads its data once and then measures the servers in turns', async t => {
   let sent = 0
   const { calls, lab, run, report, samples } = await bench(t, () => ++sent === 5 ? 500 : 200)
-  await run(['original', 'candidate'])
+  await run()
   const round = ['original', 'candidate'].flatMap(name => ['flush', name, 'use', 'use', 'stop'])
-  assert.deepEqual(calls, ['load', 'VACUUM ANALYZE', 'leave', ...round, ...round, ...round, 'close'])
+  assert.deepEqual(calls, ['plan', 'load', 'VACUUM ANALYZE', 'leave', ...round, ...round, ...round, 'close'])
+  const plan = report('run')
   for (const [name, turns] of [['original', [1, 3, 5]], ['candidate', [2, 4, 6]]]) {
-    const { server, trials, combined, broken } = report(name + '/1')
-    assert.deepEqual([server.name, broken], [name, undefined])
+    const { run, server, players, trials, combined, broken } = report(name + '/1')
+    assert.deepEqual([run, server, players, broken], [plan.run, name, 1, undefined])
     assert.deepEqual(trials.map(t => t.turn), turns)
     assert.ok(trials.every(t => t.busiestThread >= 0))
     assert.deepEqual([combined.requests, combined.successes], [36, 36])
@@ -361,25 +364,51 @@ test('a benchmark loads its data once and then measures the servers in turns', a
   assert.equal(sent, 6 * (10 * 12 + 1 + 12) + 1)
   // An external server works on the loaded rows themselves, so every trial loads them again.
   calls.length = 0
+  lab.servers = { external: {} }
   lab.use = async () => {}
-  await run([])
-  assert.deepEqual(calls.filter(call => call !== 'external'), [...Array(3).fill(['load', 'flush', 'stop']).flat(), 'close'])
-  assert.deepEqual(report('1').trials.map(t => t.turn), [1, 2, 3])
+  await run({ external: true })
+  assert.deepEqual(calls, ['plan', ...Array(3).fill(['load', 'flush', 'external', 'stop']).flat(), 'close'])
+  assert.deepEqual(report('external/1').trials.map(t => t.turn), [1, 2, 3])
+})
+
+test('a benchmark writes down its plan before the first trial', async t => {
+  const { lab, run, report } = await bench(t)
+  lab.start = async () => { throw Error('Docker has gone') }
+  async function planned(options) {
+    await assert.rejects(run(options), /Docker has gone/)
+    return report('run')
+  }
+  const { run: number, client, ...plan } = await planned({ selected: ['1', '10', '100'], live: true, timeout: '9' })
+  assert.match(number, /^[0-9a-f-]{36}$/)
+  assert.deepEqual(Object.keys(client), ['cpu', 'logicalCpus', 'os', 'node'])
+  const [first, second] = [['original', 'candidate'], ['candidate', 'original']]
+  assert.deepEqual(plan, {
+    steps: [{ size: 1, order: first }, { size: 10, order: second }, { size: 100, order: first }],
+    players: { timeoutMs: 9, live: true, trials: 3, warmUpPlayers: 10 },
+    servers: lab.servers, storage: { kind: 'disk' },
+  })
+  const people = await planned({ selected: [], people: '20,100', reverse: true })
+  assert.notEqual(people.run, number)
+  assert.deepEqual(people.steps, [{ size: 20, order: second }, { size: 100, order: first }])
+  assert.deepEqual(people.people, {
+    pauseMs: 5000, warmMs: 10000, measuredMs: 60000, timeoutMs: 10000, live: true, trials: 1, warmUpPlayers: 10,
+  })
+  for (const selected of [['2'], ['10', '1'], ['10', '10']])
+    await assert.rejects(run({ selected }), /expected 1, 10, 100 or 1000 in rising order/)
 })
 
 test('a server that breaks down leaves a record, and the other one goes on in its turn', async t => {
   const { calls, lab, run, report, samples } = await bench(t)
   const { start } = lab
   lab.start = async name => {
-    const about = await start(name)
-    const second = name === 'original' && calls.filter(call => call === name).length === 2
-    return second ? { ...about, broken: 'never ready' } : about
+    await start(name)
+    return name === 'original' && calls.filter(call => call === name).length === 2 ? { broken: 'never ready' } : {}
   }
-  await run(['original', 'candidate'], { selected: ['1', '10'], reverse: true })
+  await run({ selected: ['1', '10'], reverse: true })
   const names = calls.filter(call => ['load', 'original', 'candidate'].includes(call))
   assert.deepEqual(names, ['load', 'candidate', 'original', 'candidate', 'original', 'candidate', 'load', ...Array(3).fill('candidate')])
-  const { server, broken, trials, combined } = report('original/1')
-  assert.deepEqual([server.name, broken, trials.map(t => t.turn), combined.requests], ['original', 'never ready', [2], 12])
+  const { broken, trials, combined } = report('original/1')
+  assert.deepEqual([broken, trials.map(t => t.turn), combined.requests], ['never ready', [2], 12])
   assert.equal(samples('original/1').length, 1)
   assert.throws(() => report('original/10'), /ENOENT/)
   // In the second step the original would have gone first.
@@ -389,25 +418,26 @@ test('a server that breaks down leaves a record, and the other one goes on in it
 test('a record says why a server broke down, and a fault of the lab is no breakdown', async t => {
   let sent = 0, good = 0
   const { calls, lab, run, report, samples } = await bench(t, () => sent++ < good ? 200 : 403)
-  await run(['original'])
+  lab.servers = { original: {} }
+  await run()
   assert.deepEqual([report('original/1').broken, report('original/1').trials, samples('original/1')],
     ['a player before the measurement failed at GET /api/v1/player with 403:error', [], []])
   sent = 0, good = 10 * 12
-  await run(['original'])
+  await run()
   assert.equal(report('original/1').broken, 'the first GET /api/v1/player of somebody failed with 403:error')
   sent = 0, good = 10 * 12 + 1
-  await run(['original'])
+  await run()
   assert.equal(report('original/1').broken, 'it answered none of 12 requests with 200')
   // The server ends during the measurement, so nobody can read its counters, but the samples stay.
   sent = 0
   Object.assign(lab, { use: async () => null, stop: async () => ({ broken: 'the server exited' }) })
-  await run(['original'])
+  await run()
   const { broken, trials: [{ use, statuses }] } = report('original/1')
   assert.deepEqual([broken, use, statuses], ['the server exited', undefined, { '403:error': 12 }])
   assert.equal(samples('original/1')[0].code.length, 12)
   calls.length = 0
   lab.start = async () => { throw Error('Docker has gone') }
-  await assert.rejects(run(['original']), /Docker has gone/)
+  await assert.rejects(run(), /Docker has gone/)
   assert.equal(calls.at(-1), 'close')
 })
 
