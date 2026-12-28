@@ -359,6 +359,8 @@ impl Door {
         }
     }
 
+    pub fn enable_stripe(&mut self) { self.policy.stripe = true; }
+
     pub fn set_clock(&mut self, clock: Arc<Clock>) { self.policy.clock = clock; }
 
     /// Charge just a validated opening, before admitting it to the hub.
@@ -678,7 +680,7 @@ impl Client {
         if used > 0 { self.bytes = self.bytes.get(used..).ok_or(400u16)?.to_vec(); }
         if !done { return Ok(Next::Read); }
         let Some(mut complete) = self.incoming.take() else { return Err(400) };
-        if !policy::valid(&mut complete.request) {
+        if !(policy.stripe && policy::webhook(&complete.request)) && !policy::valid(&mut complete.request) {
             let headers = self.headers.as_ref().ok_or(400u16)?;
             let answer = policy.refuse(&headers.id, "json");
             self.respond(answer, limits);
