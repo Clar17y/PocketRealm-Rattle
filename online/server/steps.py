@@ -208,8 +208,14 @@ LISTED = ("check.py", "people.py", "hall.py")
 def trial_cases():
     cases = {file: [test.id for test in assignment(file, "TESTS").elts] for file in LISTED}
     cases["rounds.py"] = [key.value for key in assignment("rounds.py", "TESTS").keys]
-    # The shared HTTPS fixture also runs a joint push and Discord trial when invoked directly.
+    # These trials register cases in several ways, including aliases and closures.
+    # Require each result even if the trial stops selecting it by default.
     cases["outside.py"] = ["scheduled"]
+    cases["payments.py"] = ["guards", "ownership", "recovery", "concurrent", "transport"]
+    cases["push.py"] = ["settings", "local", "outcomes", "commits", "bound", "wins", "periodic", "disabled", "refresh", "explore"]
+    cases["discord_links.py"] = ["links", "code_lifetime", "conflicts", "duels", "final_read", "failures", "ranking"]
+    cases["discord_desk.py"] = ["messages", "adjustments", "race", "tickets", "webhook", "delivery", "notices", "concurrent_receipts",
+                                "clocks", "episodes", "scout", "launch", "finish", "appearance", "kill", "wipe"]
     cases["statements.py"] = [label for label, _, _ in ast.literal_eval(assignment("statements.py", "CASES"))]
     if any(not names or len(set(names)) != len(names) for names in cases.values()):
         raise ValueError("missing or repeated trial case")

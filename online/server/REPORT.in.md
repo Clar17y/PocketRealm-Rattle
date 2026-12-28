@@ -90,6 +90,9 @@ They cannot establish delivery to a live browser or guild.
   Trials exercise competing claims, repeated receipts and [support forwarding](../../realm/online/triage/CONTRACT.md)
   after commit. A lost connection can still undo a duel during the final read. The original reads after commit.
 
+The [Discord field trial](../../realm/online/trial/outside_fields.py) matched @@DISCORD_REFUSALS@@ recorded field refusals,
+including the error code and message.
+
 The [joint delivery trial](../../realm/online/trial/outside.py) reads the events page twice and checks that
 the scheduled boss appears once, with a single browser push and a single Discord notice.
 The [HTTPS queue](../../realm/online/https/CONTRACT.md) has proofs for capacity and byte limits.

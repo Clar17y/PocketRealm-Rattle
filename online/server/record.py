@@ -246,6 +246,19 @@ def bootstrap_expected():
     return dict(projections=projections, tables=87, visible=200, zones=zones)
 
 
+def discord_refusals():
+    count = 0
+    for path in ARCHIVES.glob("discord-*.json.gz"):
+        with gzip.open(path) as stream:
+            for step in json.load(stream)["steps"]:
+                for reply in step["responses"]:
+                    if reply and reply["status"] == 400 and reply.get("json", {}).get("error", {}).get("code") == "VALIDATION_ERROR":
+                        count += 1
+    if not count:
+        raise ValueError("no recorded Discord field refusals")
+    return count
+
+
 def trial_results(text):
     runs = trials()
     markers = list(re.finditer(r"^(BEGIN|PASS) (.*)$", text, re.M))
@@ -271,6 +284,11 @@ def trial_results(text):
                 events = re.findall(r"^(trial|ok) (\w+)(?: \([\d.]+ s\))?$", part, re.M)
                 if events != [(event, name) for name in cases[script] for event in ("trial", "ok")]:
                     raise ValueError("incomplete rounds trial")
+        elif script == "outside_fields.py":
+            count, different = one(r"^(\d+) recorded field refusals, (\d+) different$", part)
+            if int(count) != discord_refusals() or int(different):
+                raise ValueError("incomplete or different Discord field refusals")
+            result["discord_refusals"] = int(count)
         elif script == "bootstrap.py":
             result["bootstrap"] = bootstrap_results(part)
         elif script in ("statements.py", "near.py"):

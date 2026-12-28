@@ -45,6 +45,8 @@ def validate(records, base, current):
             "comparison disagrees with the game records")
     trial = data["trials"]
     require(trial["runs"] == trials() and trial["cases"] == trial_cases(), "incomplete trials")
+    require(type(trial["discord_refusals"]) is int and trial["discord_refusals"] == record.discord_refusals(),
+            "incomplete Discord field refusals")
     require(trial["bootstrap"] == base["bootstrap"], "first page differs from recordings")
     core = trial["core"]
     times = ("slowest_ms", "read_ms", "killed_ms", "receipt_ms", "unknown_seconds", "ready_ms", "deadlock_ms")
@@ -219,6 +221,7 @@ def render(base, records):
                       ONLINE=f"{proof['bytes']['online']:,}", STANDSTILL=f"{proof['bytes']['standstill']:,}",
                       DISCORDBOT=f"{proof['bytes']['discordbot']:,}", BOTSTANDSTILL=f"{proof['bytes']['botstandstill']:,}",
                       BOT_CALLS=sum(row.get("calls", 0) for row in bot.values()),
+                      DISCORD_REFUSALS=trial["discord_refusals"],
                       BOT_STEPS=sum(row.get("steps", 0) for name, row in bot.items() if not name.startswith("pair-")),
                       PAIR_STEPS=sum(row["steps"] for name, row in bot.items() if name.startswith("pair-")),
                       IMAGE=records["trials"]["image"], MEASURED=measured(proof["programs"]["standstill"]),
