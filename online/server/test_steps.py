@@ -66,7 +66,9 @@ class Bot(unittest.TestCase):
         self.assertEqual(suites["pure-config"], {"calls": 135})
         self.assertFalse(any(name.startswith("redis-") for name in suites))
         self.assertEqual(sum(name.startswith("pair-") for name in suites), 7)
-        self.assertEqual(len(suites), 34)
+        self.assertEqual(suites["malformed"], {"steps": 46})
+        self.assertEqual(suites["malformed-duel"], {"steps": 10})
+        self.assertEqual(len(suites), 36)
 
     def test_missing_cases_and_archives(self):
         with TemporaryDirectory() as temp, patch.object(steps, "ROOT", Path(temp)):
