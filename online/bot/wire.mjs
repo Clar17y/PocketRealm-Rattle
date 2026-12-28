@@ -58,7 +58,7 @@ function launch(lab,register=false) {
   const command = process.env.BOT_PROGRAM
   const args = command ? (register?['register']:[]) :
     ['--import','./bot/time.mjs','apps/discord-bot/dist/'+(register?'commands/register':'index')+'.js']
-  const child = spawn(command??process.execPath,args,{env:{...process.env,...lab.env,LOG_LEVEL:'warn'},
+  const child = spawn(command??process.execPath,args,{env:{...process.env,SSL_CERT_FILE:process.env.NODE_EXTRA_CA_CERTS,...lab.env,LOG_LEVEL:'warn'},
     stdio:['ignore','pipe','pipe']})
   child.stdout.on('data',chunk=>{
     for (const line of String(chunk).split('\n')) {
