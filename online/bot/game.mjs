@@ -39,4 +39,3 @@ export function game(lab,request) {
 function job(route) {
   return route.split('/')[0]
 }
-
