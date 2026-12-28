@@ -12,7 +12,8 @@ for a family reward with bonuses of the forge, or for a piece that somebody adde
   this change can be fought to its end.
 - `tactics` and `pvp` are the fights with monsters and between heroes, built once more from the files of the rules with
   these four in place of theirs. Contracts, proofs and tests are the same. The build stops when a replaced text is gone.
-- The bits of the two critical numbers arrive unchanged, so no rounding is added. Everything else is a whole number.
+- The bits of the two critical numbers arrive unchanged, so no rounding is added. The rules take only whole numbers for all
+  others, so the caller has cut off a fraction before (`../fighters`).
 - Health of zero or above the maximum, a skill outside of 1 to 100 and attributes above their limit are still refused. The
   rules of the fights take no gear with attack, power or accuracy above 1,000 in a duel and 1,000,000 elsewhere.
 - Luck and the slots of a bag do not count in a fight and are not sent. Bosses and expeditions read the sums themselves.

@@ -33,6 +33,9 @@ transactions on the disposable tables. Its settle mode adds a victory with its d
 every end of a lost fight.
 
 Battle, world and Arena use the same slot, unlock and equipment adapter. `gear` gives them the sums that the preparation
-has read (`../hand`), so whatever the database holds for a worn piece counts. A piece that breaks counts until the end of
-the action. A broken main hand supplies only the kind of the weapon. A weapon can ask for more skill than the hero has. It
-then counts with the real skill. Missing durability on both instance and template means the item does not wear out.
+has read (`../hand`), also for a piece that the catalogue doesn't know. Critical chance and damage arrive exactly. All other
+sums have to be whole numbers for the rules, so a fight cuts off a fraction and takes a sum below zero as zero. The original
+fights with the exact sums, which the equipment and the Arena rating show here too. Its own pieces have only whole and
+positive numbers for them, and `./online check` reports all others. A piece that breaks counts until the end of the action.
+A broken main hand supplies only the kind of the weapon. A weapon can ask for more skill than the hero has. It then counts
+with the real skill. Missing durability on both instance and template means the item does not wear out.
