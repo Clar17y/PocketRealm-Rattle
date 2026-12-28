@@ -90,10 +90,15 @@ def image_id(docker, image):
     return _run(*docker, "image", "inspect", "--format", "{{.Id}}", image)
 
 
+def checksums(files):
+    """The text that `sha256sum -c` reads, for pairs of a name and its bytes."""
+    return "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in files)
+
+
 def has_original(docker, game, image):
     """Whether an image holds all files of the pinned commit. That says nothing about the program compiled from them."""
     with original_files(game) as (archive, files):
-        sums = "".join(f"{hashlib.sha256(archive.extractfile(m).read()).hexdigest()}  {m.name}\n" for m in files)
+        sums = checksums((m.name, archive.extractfile(m).read()) for m in files)
     with container(docker, image, ["--entrypoint", "sleep"], ["infinity"]) as cid:
         try:
             _run(*docker, "exec", "-i", "-w", "/game", cid, "sha256sum", "-c", data=sums.encode(), timeout=60)
@@ -259,8 +264,7 @@ def digest():
     """One SHA-256 over the lab's own code and data, so that nobody compares the results of different labs."""
     files = {path.relative_to(HERE.parent).as_posix(): path for pattern in SOURCES for path in HERE.parent.glob(pattern)
              if not path.name.startswith("test")}
-    sums = "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\n" for name, path in sorted(files.items()))
-    return hashlib.sha256(sums.encode()).hexdigest()
+    return hashlib.sha256(checksums((name, path.read_bytes()) for name, path in sorted(files.items())).encode()).hexdigest()
 
 
 def used_images(service, node):
