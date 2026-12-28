@@ -34,6 +34,18 @@ function translate(value, map) {
   return value
 }
 
+// The original asks for these items without an order, so PostgreSQL may return them in any.
+const unordered = new Set(['inventoryAdded', 'inventoryUpdated'])
+
+function arranged(value) {
+  if (Array.isArray(value)) return value.map(arranged)
+  if (!object(value) || JSON.isRawJSON(value)) return value
+  const nameless = item => JSON.stringify(item).replace(embedded, '')
+  return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key,
+    unordered.has(key) && Array.isArray(inner)
+      ? inner.toSorted((a, b) => nameless(a) < nameless(b) ? -1 : nameless(a) > nameless(b) ? 1 : 0) : arranged(inner)]))
+}
+
 function walkPair(a, b, fn) {
   if (object(a) && object(b)) {
     for (const k of Object.keys(a)) walkPair(a[k], b[k], fn)
@@ -60,6 +72,8 @@ export class Comparator {
   }
 
   async compare(step, result) {
+    step = { ...step, responses: arranged(step.responses) }
+    result = { ...result, responses: arranged(result.responses) }
     const newIds = new Set()
     for (const row of step.rows) {
       if (!row.before && (uuid.test(row.after?.id) || cuid.test(row.after?.id))) newIds.add(row.after.id)
