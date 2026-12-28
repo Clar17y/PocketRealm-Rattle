@@ -2,11 +2,16 @@ use crate::Bot;
 use botgate::{get, number, text};
 use json::{Json, object};
 
+fn level_role<'a>(map: &'a Json, grant: &Json) -> Option<(u32, &'a str)> {
+    let old = number(grant, "previousLevel")?;
+    let level = number(grant, "newLevel")?;
+    if level <= old || text(grant, "profileId").is_empty() { return None; }
+    Some((level, botrules::highest_role(map, level as f64)?))
+}
+
 fn sync(bot: &Bot, message: &Json, grant: &Json, now: u64) {
-    let (Some(old), Some(level)) = (number(grant, "previousLevel"), number(grant, "newLevel")) else { return };
+    let Some((level, role)) = level_role(get(&bot.settings, "levelRoleMap"), grant) else { return };
     let profile = text(grant, "profileId");
-    if level <= old || profile.is_empty() { return; }
-    let Some(role) = botrules::highest_role(get(&bot.settings, "levelRoleMap"), level as f64) else { return };
     let guild = text(message, "guild_id");
     let user = text(get(message, "author"), "id");
     if !matches!(get(message, "member"), Json::Object(_)) && bot.discord.member(guild, user).is_err() { return; }
@@ -45,4 +50,24 @@ pub fn run(bot: &Bot, message: &Json, channel: &Json) {
         }
     }
     bot.claims.give_back(&key, receipt);
+}
+
+#[test]
+fn level_receipts() {
+    let map = Json::List(vec![
+        Json::List(vec![Json::from(2u32), Json::from("first")]),
+        Json::List(vec![Json::from(5u32), Json::from("second")]),
+    ]);
+    for grant in [
+        object!{"profileId":"p","previousLevel":4u32},
+        object!{"profileId":"p","newLevel":5u32},
+        object!{"profileId":"p","previousLevel":4u32,"newLevel":4u32},
+        object!{"profileId":"p","previousLevel":5u32,"newLevel":4u32},
+        object!{"previousLevel":4u32,"newLevel":5u32},
+        object!{"profileId":"p","previousLevel":0u32,"newLevel":1u32},
+    ] {
+        assert!(level_role(&map, &grant).is_none());
+    }
+    let grant = object!{"profileId":"p","previousLevel":1u32,"newLevel":6u32};
+    assert_eq!(level_role(&map, &grant), Some((6, "second")));
 }

@@ -164,7 +164,8 @@ impl Discord {
         if !take_answer(&i.answered) { return Err(absent()); }
         let data = if matches!(kind, 4 | 7) { message(data) } else { data };
         let payload = if kind == 6 { object!{"type":kind} } else { object!{"type":kind,"data":data} };
-        let path = format!("/interactions/{}/{}/callback?with_response=false", i.id, escape(&i.token));
+        let query = if kind == 8 { "" } else { "?with_response=false" };
+        let path = format!("/interactions/{}/{}/callback{query}", i.id, escape(&i.token));
         self.call("POST", &path, Some(payload), "")
     }
 
