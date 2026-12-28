@@ -49,6 +49,7 @@ pub fn retry_ms(value: &str) -> Option<u64> {
 
 #[total]
 pub fn fatal(code: u16) -> bool
+    ensures lost { code ≡ 1006 → result ≡ false }
     ensures intents { code ≡ 4014 → result ≡ true }
     ensures credentials { code ≡ 4004 → result ≡ true }
 {
@@ -56,12 +57,13 @@ pub fn fatal(code: u16) -> bool
 }
 
 #[total]
-pub fn resume(code: u16, failures: u32) -> bool
-    ensures abandoned { 3 ≤ failures → result ≡ false }
+pub fn resume(code: u16, failures: u32, offline_secs: u64) -> bool
+    ensures abandoned { 3 ≤ failures → 120 ≤ offline_secs → result ≡ false }
+    ensures brief { code ≡ 1006 → offline_secs < 120 → result ≡ true }
     ensures expired { code ≡ 4009 → result ≡ false }
     ensures invalid { code ≡ 4007 → result ≡ false }
 {
-    failures < 3 && !fatal(code) && !matches!(code, 1000 | 4007 | 4009)
+    (failures < 3 || offline_secs < 120) && !fatal(code) && !matches!(code, 1000 | 4007 | 4009)
 }
 
 // A requested reconnect closes first. A resumable invalid session stays on the same socket.

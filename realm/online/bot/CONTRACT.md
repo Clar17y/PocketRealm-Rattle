@@ -12,13 +12,20 @@ frames with fresh random bytes and accepts text messages up to 8 MiB, including 
 It does not request compression. A missed heartbeat acknowledgement or reconnect request
 closes with 4200. A resumable invalid session sends a resume. A lost session starts fresh.
 Each accepted dispatch updates the sequence before work is queued. Even a repeated sequence
-on RESUMED confirms the connection. Three consecutive failures without READY or RESUMED
-discard the session and its resume address. Reconnect waits double from one second to one
-minute. A connection confirmed for at least 30 seconds resets the next wait to one second.
+on RESUMED confirms the connection. After losing a confirmed connection, keep trying to
+resume until at least three attempts have failed and at least two minutes have passed
+without READY or RESUMED. If Discord rules out resuming, discard the session immediately.
+Dropping the session loses missed events. Members who joined during the break get no
+greeting and messages from that time earn no XP. Reconnect waits double from one second
+to one minute. A connection confirmed for at least 30 seconds resets the next wait to one second.
 Space new sign-ins at least five seconds apart. Count each Identify against the budget
 from discovery. When it runs out, wait for the reset and check again. Resume costs no start.
-Authentication, shard, version and intent failures end the program. A 401 during discovery
-reports a refused bot identity.
+If the initial discovery fails, the program exits. A missing or invalid `session_start_limit`
+is a failure. Both `remaining` and `reset_after` must be unsigned 32-bit integers.
+A valid reply with zero starts counts as success. On later discovery failures, retry
+with waits doubling from one second to one minute. A 401 at any discovery reports a
+refused bot identity and ends the program. Authentication, shard, version and intent
+failures on the gateway also end the program.
 
 The bot and game server share one HTTPS client. The bot asks for a 1 MiB wire limit and a
 ten second deadline. A first callback has three seconds from local receipt, including queue
@@ -82,7 +89,8 @@ The two services do not share a transaction. The original keeps running jobs aft
 
 The strict gateway package checks panic freedom. Clauses cover the growth and cap of retry
 delays, server retry bounds, minimum sign-in spacing, the wait on an exhausted budget,
-abandoning a session after three failures, selected close codes and reconnect actions.
+the failure and time thresholds for abandoning a session, selected close codes and reconnect actions.
+Tests drive sign-in writes, waits and discovery replies with a simulated clock.
 Examples check frame parsing, masking, rate delays and calendar output. TLS, HTTP, scheduling,
 cache updates, signals and end-to-end effects are tested properties outside these clauses.
 

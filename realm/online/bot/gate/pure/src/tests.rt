@@ -7,8 +7,9 @@ fn recovery()
     panics_only_if { ⊤ }
 {
     assert!(fatal(4004) && fatal(4014) && !fatal(4009));
-    assert!(!resume(4007, 0) && !resume(4009, 0) && resume(4200, 0));
-    assert!(resume(1006, 2) && !resume(1006, 3));
+    assert!(!resume(4007, 0, 0) && !resume(4009, 0, 0) && resume(4200, 0, 0));
+    assert!(resume(1006, 2, 120) && !resume(1006, 3, 120));
+    assert!(resume(1006, 3, 119) && resume(4200, u32::MAX, 119));
     assert_eq!(identify_delay(0, 60000, 1000), 60000);
     assert_eq!(identify_delay(0, 1000, 1000), 4000);
     assert_eq!(identify_delay(1, 60000, 4999), 1);

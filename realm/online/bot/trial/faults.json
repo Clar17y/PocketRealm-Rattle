@@ -30,8 +30,15 @@
   {
     "name": "resume.abandoned",
     "file": "bot/gate/pure/src/lib.rt",
-    "old": "failures < 3 && !fatal(code)",
-    "new": "failures <= 3 && !fatal(code)",
+    "old": "failures < 3 || offline_secs < 120",
+    "new": "failures <= 3 || offline_secs < 120",
+    "proof": true
+  },
+  {
+    "name": "resume.brief",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "failures < 3 || offline_secs < 120",
+    "new": "failures < 3",
     "proof": true
   },
   {
@@ -46,6 +53,13 @@
     "file": "bot/gate/pure/src/lib.rt",
     "old": "status >= 500 && status < 600 && attempts < 3",
     "new": "status >= 499 && status < 600 && attempts < 3",
+    "proof": true
+  },
+  {
+    "name": "fatal.lost",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "code == 4004 || (code >= 4010 && code <= 4014)",
+    "new": "code == 1006 || code == 4004 || (code >= 4010 && code <= 4014)",
     "proof": true
   },
   {
@@ -180,6 +194,20 @@
     "old": "byte >= 33",
     "new": "byte >= 10",
     "proof": true
+  },
+  {
+    "name": "uncounted-identify",
+    "file": "bot/gate/src/gateway.rt",
+    "old": "self.remaining = self.remaining.saturating_sub(1);",
+    "new": "",
+    "test": "identify_budget"
+  },
+  {
+    "name": "skip-identify-wait",
+    "file": "bot/gate/src/gateway.rt",
+    "old": "if !delay.is_zero() { sleep(delay); }",
+    "new": "",
+    "test": "identify_budget"
   },
   {
     "name": "resume-sequence",
