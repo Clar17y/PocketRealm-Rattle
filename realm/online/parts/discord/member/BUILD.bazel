@@ -2,6 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "discordmember",
+    const_eval = True,
     deps = [
         "//realm/online/shared/arena:onlinearena",
         "//realm/online/shared/hand/pvp:pvp",
