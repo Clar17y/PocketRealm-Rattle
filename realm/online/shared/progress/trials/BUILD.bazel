@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "progress_trial",
+    deps = [
+        "//realm/json:json",
+        "//realm/online/base:onlinebase",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/progress:onlineprogress",
+        "//realm/online/works:onlineworks",
+        "//realm/storage/client:storageclient",
+        "@rattle//library/std",
+    ],
+)

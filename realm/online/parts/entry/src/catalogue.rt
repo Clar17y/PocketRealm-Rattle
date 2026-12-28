@@ -1,0 +1,128 @@
+//! Bootstrap returns complete item and template rows including stash, soulbound and season fields.
+//! The smaller item view for state updates omits them. Slot counts and totals come from shared/bag.
+//! Read recipes separately from templates. Joining first changes the order of equal levels.
+
+use super::*;
+use std::collections::BTreeMap;
+use views::value;
+
+const TEMPLATES: &str = "SELECT id, json_build_object('id', id, 'name', name, 'seasonId', season_id, \
+    'itemType', item_type, 'weightClass', weight_class, 'setId', set_id, 'slot', slot, 'tier', tier, \
+    'baseStats', base_stats, 'requiredSkill', required_skill, 'requiredLevel', required_level, 'maxDurability', max_durability, \
+    'stackable', stackable, 'consumableEffect', consumable_effect, 'sellPrice', sell_price, 'flavorText', flavor_text)::text \
+    FROM item_templates";
+
+// Count visible rows in the original sort, including ties one at a time. Worn items can be outside the page.
+const ITEMS: &str = "WITH ranked AS (SELECT id, template_id, owner_id, rarity, current_durability, max_durability, \
+    quantity, bonus_stats, created_at, in_stash, is_soulbound, count(*) FILTER (WHERE NOT in_stash) \
+    OVER (ORDER BY created_at DESC ROWS UNBOUNDED PRECEDING) AS position FROM items WHERE owner_id = $1) \
+    SELECT id, template_id, NOT in_stash AND position <= 200 AS visible, json_build_object('id', id, 'templateId', template_id, \
+    'ownerId', owner_id, 'rarity', rarity, 'currentDurability', current_durability, 'maxDurability', max_durability, \
+    'quantity', quantity, 'bonusStats', bonus_stats, 'createdAt', to_char(created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'inStash', in_stash, 'isSoulbound', is_soulbound)::text FROM ranked \
+    WHERE (NOT in_stash AND position <= 200) OR id = ANY($2::text[]) ORDER BY created_at DESC";
+
+const RECIPES: &str = "SELECT id, result_template_id, mob_family_id, is_advanced, materials::text, \
+    skill_type, required_level, soulbound, turn_cost, xp_reward FROM crafting_recipes ORDER BY required_level";
+
+type Index = BTreeMap<String, Json>;
+
+pub fn templates(tx: &mut Tx<'_>) -> Work<Index> {
+    let mut index = BTreeMap::new();
+    for row in &tx.ask(TEMPLATES, &[])? { index.insert(text(row, 0)?, value(row, 1)?); }
+    Ok(index)
+}
+
+fn hint(name: &str, noun: &str) -> String {
+    let singular = onlinebag::singular_family(name);
+    format!("A unique drop from a large {} {}!", singular.to_lowercase(), noun.to_lowercase())
+}
+
+fn materials(values: &Json, templates: &Index) -> Work<Vec<Json>> {
+    let mut result = Vec::new();
+    if let Json::List(items) = values {
+        for item in items {
+            let Some(Json::Text(id)) = item.get("templateId") else { continue };
+            if let Some(t) = templates.get(id) {
+                let get = |key: &str| t.get(key).cloned().ok_or(Fault::BadRow);
+                result.push(object! { "id": id.as_str(), "name": get("name")?, "itemType": get("itemType")?, "stackable": get("stackable")? });
+            }
+        }
+    }
+    Ok(result)
+}
+
+pub fn crafting(tx: &mut Tx<'_>, id: &str, current: &Option<String>, templates: &Index) -> Work<Json> {
+    let mut hints = BTreeMap::new();
+    for row in &tx.ask("SELECT id, name, site_noun_large FROM mob_families", &[])? {
+        hints.insert(text(row, 0)?, hint(&text(row, 1)?, &text(row, 2)?));
+    }
+    let known = onlinebag::learned(tx, id)?;
+    let mut recipes = Vec::new();
+    for row in &tx.ask(RECIPES, &[])? {
+        let found = row.get_bool(3).ok().flatten() == Some(false) || known.contains(&text(row, 0)?);
+        let tip = if found { Json::Null } else {
+            let family = row.get_text(2).map_err(|_| Fault::BadRow)?;
+            Json::from(family.and_then(|f| hints.get(f)).map(String::as_str).unwrap_or("A unique drop from a large encounter site."))
+        };
+        let item = templates.get(&text(row, 1)?).ok_or(Fault::BadRow)?;
+        let mut ingredients = value(row, 4)?;
+        if let Json::List(items) = &mut ingredients {
+            for ingredient in items {
+                if let Json::Object(fields) = ingredient {
+                    if let Some(i) = fields.iter().position(|(key, _)| key == "templateId") {
+                        let id = fields.remove(i);
+                        fields.insert(0, id);
+                    }
+                }
+            }
+        }
+        let supplies = materials(&ingredients, templates)?;
+        let number = |i| row.get_i32(i).map_err(|_| Fault::BadRow).map(|n| n.map(f64::from));
+        recipes.push(object! {
+            "id": text(row, 0)?, "skillType": text(row, 5)?, "requiredLevel": number(6)?, "resultTemplate": item.clone(),
+            "isAdvanced": row.get_bool(3).map_err(|_| Fault::BadRow)?, "isDiscovered": found, "discoveryHint": tip,
+            "soulbound": row.get_bool(7).map_err(|_| Fault::BadRow)?, "mobFamilyId": row.get_text(2).map_err(|_| Fault::BadRow)?,
+            "turnCost": number(8)?, "materials": ingredients, "materialTemplates": supplies, "xpReward": number(9)?
+        });
+    }
+    let rows = tx.ask("SELECT name, max_crafting_level FROM zones WHERE id = $1", &[current])?;
+    let (name, level) = match rows.get(0) {
+        Some(row) => (Some(text(row, 0)?), row.get_i32(1).map_err(|_| Fault::BadRow)?.map(f64::from)),
+        None => (None, Some(0.0)),
+    };
+    Ok(object! { "recipes": recipes, "zoneCraftingLevel": level, "zoneName": name })
+}
+
+pub fn inventory(tx: &mut Tx<'_>, id: &str, templates: &Index) -> Work<(Json, Json)> {
+    let state = onlinebag::state(tx, id)?;
+    let totals = onlinebag::material_totals(tx, id)?;
+    let equipment = tx.ask("SELECT slot, item_id FROM player_equipment WHERE player_id = $1", &[&id])?;
+    let mut slots = BTreeMap::new();
+    for row in &equipment {
+        if let Some(item) = row.get_text(1).map_err(|_| Fault::BadRow)? { slots.insert(item.to_string(), text(row, 0)?); }
+    }
+    let mut items = Vec::new();
+    let mut worn = BTreeMap::new();
+    let equipped: Vec<String> = slots.keys().cloned().collect();
+    for row in &tx.ask(ITEMS, &[&id, &equipped])? {
+        let (key, template) = (text(row, 0)?, text(row, 1)?);
+        let t = templates.get(&template).ok_or(Fault::BadRow)?;
+        let slot = slots.get(&key).map(String::as_str);
+        let mut item = value(row, 3)?;
+        let Json::Object(fields) = &mut item else { return Err(Fault::BadRow) };
+        fields.push(("template".to_string(), t.clone()));
+        if slot.is_some() { worn.insert(key, Json::Object(fields.clone())); }
+        if row.get_bool(2).ok().flatten() != Some(true) { continue; }
+        fields.push(("equippedSlot".to_string(), Json::from(slot)));
+        items.push(item);
+    }
+    let mut gear = Vec::new();
+    for row in &equipment {
+        let key = row.get_text(1).map_err(|_| Fault::BadRow)?;
+        let item = key.and_then(|key| worn.get(key)).cloned().unwrap_or(Json::Null);
+        gear.push(object! { "playerId": id, "slot": text(row, 0)?, "itemId": key, "item": item });
+    }
+    let bag = object! { "items": items, "capacity": state.capacity, "usedSlots": state.used_slots, "materialTotals": totals };
+    Ok((bag, object! { "equipment": gear }))
+}

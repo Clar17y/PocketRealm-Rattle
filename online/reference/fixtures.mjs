@@ -34,6 +34,9 @@ export async function seedWorld(store) {
   save('world.json.gz', await store.snapshot())
 }
 
+// The request ID fixes what chance decides in a request.
+export const draws = id => ({ headers: { 'x-request-id': '49b2bb4e-0000-4000-8000-' + id } })
+
 // Match the early-level scale and the level-one exception in xpForLevel.
 export const levelXp = level => BigInt(level <= 1 ? 0 : Math.min(100, 10 * level) * level ** 2)
 

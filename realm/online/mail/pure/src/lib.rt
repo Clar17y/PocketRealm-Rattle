@@ -1,0 +1,118 @@
+#![never_panics]
+
+//! Account links, templates and delivery limits. No network, system clock or environment.
+
+#[cfg(test)]
+mod tests;
+
+pub const APP: &str = "http://localhost:3002";
+pub const FROM: &str = "noreply@pocketrealm.gg";
+
+#[total]
+pub fn space(waiting: usize) -> bool
+    ensures limit { result ≡ true → waiting + 1 ≤ specs.capacity }
+{
+    waiting < 256
+}
+
+#[total]
+pub fn remaining(read: usize) -> usize
+    ensures limit { result ≤ specs.maximum }
+    ensures room { result ≡ specs.maximum - read }
+{
+    65536usize.saturating_sub(read)
+}
+
+#[total]
+fn visible(byte: u8) -> bool
+    ensures single { result ≡ true → (¬ (byte ≡ 10)) × (¬ (byte ≡ 13)) }
+{
+    byte >= 33 && byte <= 126
+}
+
+pub fn line(text: &str) -> bool { !text.is_empty() && text.bytes().all(visible) }
+
+pub fn endpoint(url: &str) -> Option<(&str, &str, u16, &str)> {
+    if !line(url) || url.bytes().any(|b| matches!(b, b'#' | b'@' | b'\\')) { return None; }
+    let (authority, path) = url.strip_prefix("https://")?.split_once('/')?;
+    let (host, port) = if let Some((name, port)) = authority.split_once(':') {
+        (name, port.parse::<u16>().ok()?)
+    } else { (authority, 443) };
+    if host.is_empty() || port == 0 { return None; }
+    Some((authority, host, port, path))
+}
+
+#[total]
+pub fn delay(status: u16, tries: u8) -> u64
+    ensures bounded { result ≤ 10 }
+    ensures last { 2 ≤ tries → result ≡ 0 }
+{
+    // With 409 the service says that it still works on an earlier attempt with the same key.
+    if status != 409 && status != 429 && (status < 500 || status >= 600) { return 0; }
+    if tries == 0 { 2 } else if tries == 1 { 10 } else { 0 }
+}
+
+#[derive(Clone, Copy)]
+pub enum Kind { Verify, Reset }
+
+impl Kind {
+    pub fn link(self, app: &str, token: &str) -> String {
+        let page = match self { Self::Verify => "verify-email", Self::Reset => "reset-password" };
+        format!("{app}/{page}?token={token}")
+    }
+}
+
+/// The key is random and stays the same in every attempt, so that the service sends the letter once.
+#[derive(Drop)]
+pub struct Letter {
+    pub key: [u8; 16],
+    kind: Kind,
+    email: String,
+    token: String,
+    name: String,
+}
+
+impl Letter {
+    pub fn new(key: [u8; 16], kind: Kind, email: &str, token: String, name: &str) -> Self {
+        Self { key, kind, email: email.to_string(), token, name: name.to_string() }
+    }
+
+    pub fn body(&self, from: &str, app: &str) -> Vec<u8> {
+        let url = self.kind.link(app, &self.token);
+        let name = self.name.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+        let (subject, html) = match self.kind {
+            Kind::Verify => ("Verify your email — Pocketrealm", verify(&name, &url)),
+            Kind::Reset => ("Reset your password — Pocketrealm", reset(&name, &url)),
+        };
+        let mut bytes = Vec::new();
+        let body = json::object! { "from": from, "to": self.email.as_str(), "subject": subject, "html": html };
+        json::push_value(&mut bytes, &body);
+        bytes
+    }
+}
+
+fn verify(name: &str, url: &str) -> String {
+    format!(r##"
+      <div style="font-family: 'Georgia', serif; max-width: 560px; margin: 0 auto; background: #1a1a2e; color: #e0d4b8; padding: 32px; border-radius: 8px;">
+        <h1 style="color: #d4a947; font-size: 24px; margin-bottom: 16px;">Welcome, {name}!</h1>
+        <p style="line-height: 1.6;">Verify your email to unlock <strong>account recovery</strong> and claim <strong style="color: #d4a947;">3 days of Champion</strong>.</p>
+        <div style="text-align: center; margin: 24px 0;">
+          <a href="{url}" style="display: inline-block; background: #d4a947; color: #1a1a2e; padding: 12px 32px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 16px;">Verify Email</a>
+        </div>
+        <p style="font-size: 13px; color: #8a8a8a;">This link expires in 24 hours. If you didn't create a Pocketrealm account, ignore this email.</p>
+      </div>
+    "##)
+}
+
+fn reset(name: &str, url: &str) -> String {
+    format!(r##"
+      <div style="font-family: 'Georgia', serif; max-width: 560px; margin: 0 auto; background: #1a1a2e; color: #e0d4b8; padding: 32px; border-radius: 8px;">
+        <h1 style="color: #d4a947; font-size: 24px; margin-bottom: 16px;">Password Reset</h1>
+        <p style="line-height: 1.6;">Hi {name}, we received a request to reset your password.</p>
+        <div style="text-align: center; margin: 24px 0;">
+          <a href="{url}" style="display: inline-block; background: #d4a947; color: #1a1a2e; padding: 12px 32px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 16px;">Reset Password</a>
+        </div>
+        <p style="font-size: 13px; color: #8a8a8a;">This link expires in 1 hour. If you didn't request this, ignore this email — your password won't change.</p>
+      </div>
+    "##)
+}

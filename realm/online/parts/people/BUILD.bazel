@@ -1,0 +1,40 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinepeople",
+    test_deps = ["//realm/attributes:attributes"],
+    const_eval = True,
+    deps = [
+        "//realm/styles:styles",
+        "//realm/tactics:tactics",
+        "//realm/rotations:rotations",
+        "//realm/online/shared/bag:onlinebag",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/gear:onlinegear",
+        "//realm/online/shared/pools:onlinepools",
+        "//realm/online/shared/fighters:onlinefighters",
+        "//realm/online/shared/events:onlineevents",
+        "//realm/online/shared/progress:onlineprogress",
+        "//realm/online/shared/settle:onlinesettle",
+        "//realm/online/shared/hand/pvp:pvp",
+        "//realm/online/rows:rows",
+        "//realm/online/rows/common:rowbase",
+        "//realm/api:api",
+        "//realm/friends:friends",
+        "//realm/json:json",
+        "//realm/jwt:jwt",
+        "//realm/mail:mail",
+        "//realm/online/base:onlinebase",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/shared/news:onlinenews",
+        "//realm/online/turns:onlineturns",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinepeople_test",
+    size = "small",
+    crate = ":onlinepeople",
+)

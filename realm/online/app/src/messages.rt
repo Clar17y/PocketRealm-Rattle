@@ -1,0 +1,295 @@
+//! Database work never runs on the socket thread. What is for everybody, for one player or for one socket
+//! goes out at once. The room of a zone or a guild needs a read of its members first. Each has a queue of
+//! its own, so nobody waits for the room of others, and one read serves all that waited when it began.
+
+use crate::{Arc, Bell, Clock, Done, Door, Duration, Failure, Instant, Ticket, VecDeque, chat, late, mpsc};
+use crate::entry::Lookup;
+use crate::log::Trace;
+use json::{Json, object};
+use jwt::Claims;
+use livebridge::Bridge;
+use onlinelive::{Effect, Input, Members, Membership};
+use onlineworks::{Act, Board, Fault, Live, Mode, Target, Tx, Work};
+use std::collections::BTreeMap;
+
+/// Messages that wait in one room, and how long they do while the database gives no answer.
+const KEPT: usize = 256;
+const PATIENCE_SECS: u64 = 30;
+/// Before the same room is read again after a failure.
+const PAUSE_MS: u64 = 250;
+
+pub(crate) type Publish = mpsc::Sender<Vec<Live>>;
+
+pub fn send(publish: &Publish, bell: &Bell, batch: Vec<Live>) {
+    if !batch.is_empty() {
+        let _ = publish.send(batch);
+        bell.ring();
+    }
+}
+
+/// Where a player is, or who of these is still in the zone or the guild.
+enum Read { Player(String), Zone(String, Vec<String>), Guild(String, Vec<String>) }
+
+impl Read {
+    fn room(room: &str, players: Vec<String>) -> Option<Self> {
+        if let Some(id) = room.strip_prefix("chat:zone:") { return Some(Self::Zone(id.to_string(), players)); }
+        room.strip_prefix("chat:guild:").map(|id| Self::Guild(id.to_string(), players))
+    }
+}
+
+impl Act for Read {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { Mode::One }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let rows = match self {
+            Self::Player(id) => {
+                let rows = tx.ask("SELECT p.current_zone_id, gm.guild_id FROM players p \
+                    LEFT JOIN guild_members gm ON gm.player_id = p.id WHERE p.id = $1", &[id])?;
+                // The end of a season removes heroes. Their open pages stay in the rooms that are for everybody.
+                let column = |i| Ok::<_, Fault>(rows.get(0).map(|r| r.get_text(i)).transpose().map_err(|_| Fault::BadRow)?.flatten());
+                return Ok(onlineparts::json(200, &object! { "zone": column(0)?, "guild": column(1)? }));
+            }
+            Self::Zone(id, players) =>
+                tx.ask("SELECT id FROM players WHERE current_zone_id = $1 AND id = ANY($2::text[])", &[id, players])?,
+            Self::Guild(id, players) =>
+                tx.ask("SELECT player_id FROM guild_members WHERE guild_id = $1 AND player_id = ANY($2::text[])", &[id, players])?,
+        };
+        let mut ids = Vec::new();
+        for row in &rows {
+            ids.push(Json::from(row.get_text(0).ok().flatten().ok_or(Fault::BadRow)?));
+        }
+        Ok(onlineparts::json(200, &Json::List(ids)))
+    }
+}
+
+fn field(value: &Json, name: &str) -> Option<String> {
+    if let Some(Json::Text(s)) = value.get(name) { Some(s.clone()) } else { None }
+}
+
+fn delivery(event: Live) -> Option<Input> {
+    let value = json::read(event.json.as_bytes());
+    Some(match event.to {
+        Target::Socket(id) => Input::Direct(id, event.event, value?),
+        Target::Revoke(id) => {
+            let reason = value.and_then(|v| field(&v, "reason")).unwrap_or_else(|| "session_revoked".to_string());
+            Input::Revoke(id, reason)
+        }
+        Target::Room(room) => Input::Publish { room, name: event.event, value: value?, members: Members::new() },
+    })
+}
+
+// Nobody waits for these reads, so a failure shows only in the log.
+fn body(what: &'static str, result: Result<Done, Failure>) -> Option<Json> {
+    match result {
+        Ok(done) => json::read(done.body.as_bytes()),
+        Err(failure) => {
+            Trace::background("-", what).failed(&failure);
+            None
+        }
+    }
+}
+
+// Whoever was asked about and is not in the answer has left.
+fn members(players: Vec<String>, answer: Json) -> Option<Members> {
+    let Json::List(ids) = answer else { return None };
+    let mut members = Members::new();
+    for id in players { members.insert(id, false); }
+    for id in ids { if let Json::Text(id) = id { members.insert(id, true); } }
+    Some(members)
+}
+
+enum Answer { Give(Input), Members(String, Option<Members>) }
+
+#[derive(Default)]
+struct Room {
+    // The oldest first, with the time at which each came.
+    waiting: VecDeque<(Instant, String, Json)>,
+    // So many of them get the answer of the read that is under way. Without one it is zero.
+    asked: usize,
+    failed: Option<Instant>,
+}
+
+impl Room {
+    fn give(&mut self, name: &str, many: usize, members: &Members) -> Vec<Input> {
+        let mut out = Vec::new();
+        for _ in 0..many {
+            let Some((_, event, value)) = self.waiting.pop_front() else { break };
+            out.push(Input::Publish { room: name.to_string(), name: event, value, members: members.clone() });
+        }
+        out
+    }
+
+    // Only while no read counts on the first ones.
+    fn forget(&mut self) -> bool {
+        let mut some = false;
+        while self.waiting.front().is_some_and(|(since, _, _)| since.elapsed() >= Duration::from_secs(PATIENCE_SECS)) {
+            self.waiting.pop_front();
+            some = true;
+        }
+        some
+    }
+}
+
+pub struct Messages {
+    events: mpsc::Receiver<Vec<Live>>,
+    rooms: BTreeMap<String, Room>,
+    answers: mpsc::Sender<Answer>,
+    ready: mpsc::Receiver<Answer>,
+    rates: chat::Rates,
+}
+
+// Nobody is an administrator as long as the database doesn't say so.
+fn pin(board: &Board, bell: Bell, publish: Publish, socket: String, actor: Claims, event: String, value: Json) {
+    let trace = Trace::background("-", "chat");
+    let own = trace.clone();
+    if board.put(Box::new(Lookup::Admin(actor.account.clone())), move |result| {
+        if let Err(failure) = &result { own.failed(failure); }
+        let admin = result.is_ok_and(|done| done.status == 200);
+        if let Some(live) = chat::pinned(socket, &actor, &event, &value, admin) { send(&publish, &bell, vec![live]); }
+    }).is_err() { trace.crowded(); }
+}
+
+impl Messages {
+    pub fn new(events: mpsc::Receiver<Vec<Live>>) -> Self {
+        let (answers, ready) = mpsc::channel();
+        Self { events, rooms: BTreeMap::new(), answers, ready, rates: Default::default() }
+    }
+
+    fn lookup(&self, board: &Board, bell: Bell, socket: String, serial: u64, player: String) {
+        let answers = self.answers.clone();
+        let id = socket.clone();
+        if board.put(Box::new(Read::Player(player)), move |result| {
+            let member = body("membership", result)
+                .map(|v| Membership { zone: field(&v, "zone"), guild: field(&v, "guild") });
+            let _ = answers.send(Answer::Give(Input::Membership(id, serial, member)));
+            bell.ring();
+        }).is_err() {
+            Trace::background("-", "membership").crowded();
+            let _ = self.answers.send(Answer::Give(Input::Membership(socket, serial, None)));
+        }
+    }
+
+    /// What goes out now. The rest waits in its room.
+    fn sort(&mut self, event: Live) -> Option<Input> {
+        let input = delivery(event)?;
+        let Input::Publish { room, name, value, members } = input else { return Some(input) };
+        if Read::room(&room, Vec::new()).is_none() { return Some(Input::Publish { room, name, value, members }); }
+        let place = self.rooms.entry(room).or_default();
+        if place.waiting.len() >= KEPT {
+            Trace::background("-", "delivery").crowded();
+        } else { place.waiting.push_back((Instant::now(), name, value)); }
+        None
+    }
+
+    fn answered(&mut self, name: &str, members: Option<Members>) -> Vec<Input> {
+        let Some(room) = self.rooms.get_mut(name) else { return Vec::new() };
+        let asked = std::mem::replace(&mut room.asked, 0);
+        room.failed = if members.is_none() { Some(Instant::now()) } else { None };
+        members.map_or(Vec::new(), |members| room.give(name, asked, &members))
+    }
+
+    // Starts one read for each room where something waits and no other read is under way.
+    // The messages of a room without anybody come back, because nobody has to be asked about.
+    fn ask(&mut self, live: &Bridge, board: &Board, bell: &Bell) -> Vec<Input> {
+        let mut free = Vec::new();
+        for (name, room) in &mut self.rooms {
+            if room.asked > 0 { continue; }
+            if room.forget() { Trace::background("-", "delivery").failed(&late()); }
+            if room.waiting.is_empty() || room.failed.is_some_and(|at| at.elapsed() < Duration::from_millis(PAUSE_MS)) { continue; }
+            let players = live.players(name);
+            if players.is_empty() {
+                let all = room.waiting.len();
+                free.extend(room.give(name, all, &Members::new()));
+                continue;
+            }
+            let Some(read) = Read::room(name, players.clone()) else { continue };
+            let (answers, bell, own) = (self.answers.clone(), bell.clone(), name.clone());
+            if board.put(Box::new(read), move |result| {
+                let members = body("delivery", result).and_then(|answer| members(players, answer));
+                let _ = answers.send(Answer::Members(own, members));
+                bell.ring();
+            }).is_ok() {
+                room.asked = room.waiting.len();
+            } else {
+                if room.failed.is_none() { Trace::background("-", "delivery").crowded(); }
+                room.failed = Some(Instant::now());
+            }
+        }
+        self.rooms.retain(|_, room| !room.waiting.is_empty());
+        free
+    }
+
+    pub fn drain(&mut self, live: &mut Bridge, door: &mut Door, requests: &mut VecDeque<(Ticket, onlinedoor::Request)>,
+                 board: &Board, publish: &Publish, clock: &Arc<Clock>) {
+        loop {
+            for job in std::mem::take(&mut live.jobs) {
+                match job {
+                    Effect::Lookup { socket, serial, player } => self.lookup(board, door.bell(), socket, serial, player),
+                    Effect::Chat { socket, actor, event, value } => {
+                        if event != "chat:send" {
+                            pin(board, door.bell(), publish.clone(), socket, actor, event, value);
+                        } else if self.rates.admits(&actor.player, chat::text(&value, "channelType").unwrap_or_default(), clock()) {
+                            if let Some(message) = onlinepeople::chat(socket, actor, event, value, 0) {
+                                crate::schedule::submit(board, publish, &door.bell(), Trace::background("-", "chat"), message);
+                            }
+                        } else {
+                            live.apply(door, requests, clock(), chat::early(socket));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut inputs = Vec::new();
+            while let Ok(answer) = self.ready.try_recv() {
+                match answer {
+                    Answer::Give(input) => inputs.push(input),
+                    Answer::Members(room, members) => inputs.extend(self.answered(&room, members)),
+                }
+            }
+            while let Ok(batch) = self.events.try_recv() {
+                for event in batch { inputs.extend(self.sort(event)); }
+            }
+            inputs.extend(self.ask(live, board, &door.bell()));
+            if inputs.is_empty() && live.jobs.is_empty() { break; }
+            for input in inputs { live.apply(door, requests, clock(), input); }
+        }
+        if let Some((sessions, players)) = live.take_online() {
+            crate::schedule::presence(sessions, players.len());
+            onlinepeople::set_online_players(&players);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_room_keeps_its_messages_until_a_read_succeeds() {
+        let (_publish, events) = mpsc::channel();
+        let mut messages = Messages::new(events);
+        let live = |to: Target, value: &str| Live { to, event: "a".to_string(), json: value.to_string() };
+        let zone = |value: &str| live(Target::Room("chat:zone:z".to_string()), value);
+        // Only the room of the zone waits.
+        assert!(messages.sort(zone("1")).is_none());
+        assert!(matches!(messages.sort(live(Target::Room("chat:world".to_string()), "1")), Some(Input::Publish { .. })));
+        assert!(matches!(messages.sort(live(Target::Revoke("p".to_string()), "{}")), Some(Input::Revoke(_, _))));
+        messages.rooms.get_mut("chat:zone:z").unwrap().asked = 1;
+        assert!(messages.sort(zone("2")).is_none());
+        // Nobody sees anything after a failed read, and both messages are still there.
+        assert!(messages.answered("chat:zone:z", None).is_empty());
+        let room = messages.rooms.get_mut("chat:zone:z").unwrap();
+        assert!(room.waiting.len() == 2 && room.asked == 0 && room.failed.is_some());
+        // The next read began before the second one came.
+        room.asked = 1;
+        let known = members(vec!["p".to_string(), "q".to_string()], Json::List(vec![Json::from("q")])).unwrap();
+        assert!(known.get("p") == Some(&false) && known.get("q") == Some(&true));
+        let given = messages.answered("chat:zone:z", Some(known));
+        let [Input::Publish { room, value, members, .. }] = given.as_slice() else { panic!("one message") };
+        assert!(room == "chat:zone:z" && *value == Json::Number(1.0) && members.len() == 2);
+        assert!(messages.rooms.get("chat:zone:z").unwrap().waiting.len() == 1);
+        for _ in 0..KEPT { messages.sort(zone("3")); }
+        assert!(messages.rooms.get("chat:zone:z").unwrap().waiting.len() == KEPT);
+    }
+}

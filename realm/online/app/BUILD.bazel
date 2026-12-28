@@ -1,0 +1,68 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlineapp",
+    const_eval = True,
+    deps = [
+        "//realm/foreign/openrattle/crypto",
+        "//realm/artisan:artisan",
+        "//realm/atlas:atlas",
+        "//realm/raidfight:raidfight",
+        "//realm/roster:roster",
+        "//realm/tokens:tokens",
+        "//realm/wardrobe:wardrobe",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/shared/fighters:onlinefighters",
+        "//realm/online/base:onlinebase",
+        "//realm/online/mail:onlinemail",
+        "//realm/online/door:onlinedoor",
+        "//realm/online/live/bridge:livebridge",
+        "//realm/online/live:onlinelive",
+        "//realm/online/rows:rows",
+        "//realm/online/turns:onlineturns",
+        "//realm/api:api",
+        "//realm/json:json",
+        "//realm/jwt:jwt",
+        "//realm/online/parts/awards:onlineawards",
+        "//realm/online/parts/battle:onlinebattle",
+        "//realm/online/parts/entry:onlineentry",
+        "//realm/online/parts/goods:onlinegoods",
+        "//realm/online/parts/hall:onlinehall",
+        "//realm/online/parts/hero:onlinehero",
+        "//realm/online/parts/office:onlineoffice",
+        "//realm/online/parts/people:onlinepeople",
+        "//realm/online/parts/rounds:onlinerounds",
+        "//realm/online/parts/world:onlineworld",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/works:onlineworks",
+        "//realm/storage/client:storageclient",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlineapp_test",
+    size = "small",
+    crate = ":onlineapp",
+)
+
+# The server.
+rattle_binary(
+    name = "online",
+    root = "src/main.rt",
+    deps = [
+        "//realm/foreign/openrattle/crypto",
+        ":onlineapp",
+        "@rattle//library/std",
+    ],
+)
+
+# The same with a clock that stands still, to compare it with the original. Nobody may play on it.
+rattle_binary(
+    name = "standstill",
+    root = "src/standstill.rt",
+    deps = [
+        ":onlineapp",
+        "@rattle//library/std",
+    ],
+)

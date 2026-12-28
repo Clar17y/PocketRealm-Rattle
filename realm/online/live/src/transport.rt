@@ -1,0 +1,360 @@
+use crate::{BATCH, CONNECT, Context, EARLY, Effect, INTERVAL, MAX, PROBE, Packet, Request, TIMEOUT, Ticket};
+use crate::chat::Rooms;
+use json::object;
+
+#[derive(Drop)]
+pub(crate) struct Link {
+    pub ticket: Ticket,
+    reader: frames::Reader,
+    /// The longest message that the reader takes.
+    most: usize,
+    /// What it has got since the end of the last message, and what the door knows of it.
+    held: usize,
+    told: usize,
+    probe: bool,
+    deadline: u64,
+}
+
+impl Link {
+    fn new(ticket: Ticket, most: usize, ctx: &mut Context) -> Self {
+        ctx.effects.push(Effect::Accept(ticket));
+        Self {
+            ticket, reader: frames::Reader::new(most), most, held: 0, told: 0, probe: false,
+            deadline: ctx.time.elapsed.saturating_add(PROBE),
+        }
+    }
+
+    fn send(&self, kind: u8, bytes: &[u8], ctx: &mut Context) {
+        if let Some(frame) = frames::encode(kind, bytes) {
+            ctx.effects.push(Effect::Send(self.ticket, frame));
+        }
+    }
+}
+
+#[derive(Drop)]
+pub(crate) struct Session {
+    pub sid: String,
+    pub address: u128,
+    refusals: u8,
+    pub socket: String,
+    pub rooms: Rooms,
+    pub link: Option<Link>,
+    pub done: bool,
+    polling: bool,
+    get: Option<Ticket>,
+    post: Option<Ticket>,
+    pending: Vec<Vec<u8>>,
+    queued: usize,
+    ping: u64,
+    awaiting: bool,
+    connect: u64,
+    closing: Option<u64>,
+    /// The player whose last packets still wait for a poll.
+    farewell: Option<String>,
+}
+
+#[total]
+fn delay(awaiting: bool) -> u64
+    ensures ping { awaiting ≡ false → result ≡ specs.interval }
+    ensures pong { awaiting ≡ true → result ≡ specs.timeout }
+{
+    if awaiting { TIMEOUT } else { INTERVAL }
+}
+
+#[total]
+fn fits(used: usize, more: usize) -> bool
+    ensures bounded { result ≡ true → used + more ≤ specs.maximum }
+{
+    if used > MAX { return false; }
+    more <= MAX - used
+}
+
+impl Session {
+    pub fn open(ticket: Ticket, address: u128, websocket: bool, sid: String, socket: String, ctx: &mut Context) -> Self {
+        let upgrades: Vec<&str> = if websocket { vec![] } else { vec!["websocket"] };
+        let open = Packet::Open(object! {
+            "sid": sid.clone(), "upgrades": upgrades, "pingInterval": INTERVAL,
+            "pingTimeout": TIMEOUT, "maxPayload": MAX as u64,
+        });
+        let mut session = Self {
+            sid, socket, address, refusals: 0, rooms: Rooms::new(), done: false, polling: !websocket,
+            link: if websocket { Some(Link::new(ticket, EARLY, ctx)) } else { None },
+            get: if websocket { None } else { Some(ticket) }, post: None,
+            pending: Vec::new(), queued: 0, ping: ctx.time.elapsed.saturating_add(delay(false)),
+            awaiting: false, connect: ctx.time.elapsed.saturating_add(CONNECT), closing: None, farewell: None,
+        };
+        session.queue(&open, ctx);
+        session
+    }
+
+    /// Without a player it keeps nobody out, not even while its own last packets wait for a poll.
+    pub fn stranger(&self) -> bool { self.rooms.actor.is_none() && self.farewell.is_none() && !self.done }
+
+    pub fn leaves(&self, player: &str) -> bool { !self.done && self.farewell.as_deref() == Some(player) }
+
+    fn longest(&self) -> usize { if self.rooms.actor.is_some() { MAX } else { EARLY } }
+
+    pub fn queue(&mut self, packet: &Packet, ctx: &mut Context) {
+        let mut bytes = Vec::new();
+        packets::push_packet(&mut bytes, packet);
+        self.deliver(&bytes, ctx);
+    }
+
+    pub fn deliver(&mut self, bytes: &[u8], ctx: &mut Context) {
+        if self.done || self.closing.is_some() { return; }
+        let cost = if self.pending.is_empty() { bytes.len() } else { bytes.len().saturating_add(1) };
+        if !fits(self.queued, cost) || self.pending.len() >= BATCH {
+            self.abort(1009, ctx);
+        } else if self.polling {
+            self.pending.push(bytes.to_vec());
+            self.queued = self.queued.saturating_add(cost);
+        } else if let Some(link) = &self.link {
+            link.send(frames::TEXT, bytes, ctx);
+        }
+    }
+
+    fn drain_chat(&mut self, ctx: &mut Context) {
+        for packet in std::mem::take(&mut self.rooms.out) { self.queue(&packet, ctx); }
+    }
+
+    pub fn flush(&mut self, ctx: &mut Context) {
+        self.drain_chat(ctx);
+        if self.done || self.pending.is_empty() { return; }
+        if self.polling {
+            let Some(ticket) = self.get.take() else { return; };
+            let mut body = Vec::new();
+            for bytes in std::mem::take(&mut self.pending) {
+                if !body.is_empty() { body.push(packets::separator()); }
+                body.extend_from_slice(&bytes);
+            }
+            ctx.effects.push(Effect::Reply(ticket, 200, body));
+            self.done = self.closing.is_some();
+        } else if let Some(link) = &self.link {
+            for bytes in std::mem::take(&mut self.pending) { link.send(frames::TEXT, &bytes, ctx); }
+        }
+        self.queued = 0;
+    }
+
+    fn end_link(&mut self, payload: &[u8], ctx: &mut Context) {
+        if let Some(link) = self.link.take() {
+            link.send(frames::CLOSE, payload, ctx);
+            ctx.effects.push(Effect::Close(link.ticket));
+        }
+    }
+
+    fn detach(&mut self, ctx: &mut Context) {
+        if self.rooms.actor.is_some() {
+            ctx.online_changed = true;
+            ctx.changed();
+        }
+        self.rooms = Rooms::new();
+        if let Some(ticket) = self.post.take() { ctx.error(ticket, 3); }
+    }
+
+    pub fn abort(&mut self, code: u16, ctx: &mut Context) {
+        self.detach(ctx);
+        self.end_link(&code.to_be_bytes(), ctx);
+        if let Some(ticket) = self.get.take() {
+            ctx.effects.push(Effect::Reply(ticket, 200, vec![b'1']));
+        }
+        self.done = true;
+    }
+
+    pub fn disconnect(&mut self, ctx: &mut Context) {
+        if self.done || self.closing.is_some() { return; }
+        self.queue(&Packet::Disconnect, ctx);
+        self.finish(ctx);
+    }
+
+    fn finish(&mut self, ctx: &mut Context) {
+        if self.polling {
+            self.queue(&Packet::Close, ctx);
+            self.farewell = self.rooms.actor.as_ref().map(|actor| actor.player.clone());
+        }
+        self.detach(ctx);
+        self.end_link(&1000u16.to_be_bytes(), ctx);
+        if self.polling {
+            self.closing = Some(ctx.time.elapsed.saturating_add(TIMEOUT));
+        } else {
+            self.done = true;
+        }
+    }
+
+    pub fn gone(&mut self, ticket: Ticket, ctx: &mut Context) {
+        if self.link.as_ref().is_some_and(|link| link.ticket == ticket) {
+            self.link = None;
+            if !self.polling { self.abort(1000, ctx); }
+        } else if self.get == Some(ticket) || self.post == Some(ticket) {
+            if self.get == Some(ticket) { self.get = None; } else { self.post = None; }
+            self.abort(1000, ctx);
+        }
+    }
+
+    pub fn tick(&mut self, ctx: &mut Context) {
+        let now = ctx.time.elapsed;
+        if let Some(deadline) = self.closing {
+            if deadline <= now { self.done = true; }
+            return;
+        }
+        if self.polling && self.link.as_ref().is_some_and(|link| link.deadline <= now) {
+            self.end_link(&1000u16.to_be_bytes(), ctx);
+        }
+        if self.rooms.actor.is_some() && self.rooms.expires <= now {
+            self.disconnect(ctx);
+        } else if self.rooms.actor.is_none() && self.connect <= now {
+            self.abort(1000, ctx);
+        } else if self.ping <= now {
+            if self.awaiting {
+                self.abort(1000, ctx);
+            } else {
+                self.awaiting = true;
+                self.ping = now.saturating_add(delay(true));
+                self.queue(&Packet::Ping, ctx);
+            }
+        }
+    }
+
+    fn packet(&mut self, packet: Packet, ctx: &mut Context) {
+        match packet {
+            Packet::Pong if self.awaiting => {
+                self.awaiting = false;
+                self.ping = ctx.time.elapsed.saturating_add(delay(false));
+            }
+            Packet::Connect(auth) if self.rooms.actor.is_none() => {
+                self.rooms.connect(&self.socket, auth, ctx);
+                if self.rooms.actor.is_none() {
+                    self.refusals = self.refusals.saturating_add(1);
+                    if self.refusals >= 3 {
+                        self.drain_chat(ctx);
+                        self.finish(ctx);
+                        return;
+                    }
+                }
+            }
+            Packet::Event(name, args) if self.rooms.actor.is_some() => self.rooms.event(&self.socket, name, args, ctx),
+            Packet::Close | Packet::Disconnect => self.abort(1000, ctx),
+            _ => self.abort(1002, ctx),
+        }
+        self.drain_chat(ctx);
+    }
+
+    fn release_poll(&mut self, ctx: &mut Context) {
+        if let Some(ticket) = self.get.take() {
+            ctx.effects.push(Effect::Reply(ticket, 200, vec![b'6']));
+        }
+    }
+
+    pub fn request(&mut self, ticket: Ticket, request: Request, ctx: &mut Context) {
+        if !self.polling || self.done || (self.closing.is_some() && !matches!(&request, Request::Poll)) {
+            ctx.error(ticket, 3);
+            return;
+        }
+        match request {
+            Request::Poll if self.get.is_none() => {
+                self.get = Some(ticket);
+                if self.link.as_ref().is_some_and(|l| l.probe) && self.pending.is_empty() {
+                    self.release_poll(ctx);
+                }
+            }
+            Request::Upgrade => {
+                if self.link.is_some() { ctx.error(ticket, 3); }
+                else { self.link = Some(Link::new(ticket, self.longest(), ctx)); }
+            }
+            Request::Begin if self.post.is_none() => self.post = Some(ticket),
+            Request::Post(body) if self.post.is_none() || self.post == Some(ticket) => {
+                self.post = None;
+                if body.len() > self.longest() || body.iter().filter(|b| **b == packets::separator()).count() >= BATCH {
+                    ctx.effects.push(Effect::Reply(ticket, 413, Vec::new()));
+                    self.abort(1009, ctx);
+                    return;
+                }
+                let Some(packets) = packets::read_packets(&body) else {
+                    ctx.error(ticket, 3);
+                    self.abort(1002, ctx);
+                    return;
+                };
+                ctx.effects.push(Effect::Reply(ticket, 200, b"ok".to_vec()));
+                for packet in packets {
+                    self.packet(packet, ctx);
+                    if self.done || self.closing.is_some() { break; }
+                }
+            }
+            _ => {
+                ctx.error(ticket, 3);
+                self.abort(1002, ctx);
+            }
+        }
+    }
+
+    fn websocket(&mut self, message: frames::Message, ctx: &mut Context) -> Result<(), u16> {
+        let Some(link) = &mut self.link else { return Err(1002); };
+        match message.kind {
+            frames::CLOSE => {
+                self.end_link(&message.bytes, ctx);
+                if !self.polling { self.abort(1000, ctx); }
+            }
+            frames::PING => link.send(frames::PONG, &message.bytes, ctx),
+            frames::PONG => {}
+            frames::TEXT => {
+                let packet = packets::read_packet(&message.bytes).ok_or(1002u16)?;
+                if !self.polling {
+                    self.packet(packet, ctx);
+                } else if !link.probe && matches!(packet, Packet::PingProbe) {
+                    link.probe = true;
+                    link.send(frames::TEXT, b"3probe", ctx);
+                    self.release_poll(ctx);
+                } else if link.probe && matches!(packet, Packet::Upgrade) && self.post.is_none() {
+                    self.release_poll(ctx);
+                    self.polling = false;
+                    self.flush(ctx);
+                } else {
+                    return Err(1002);
+                }
+            }
+            _ => return Err(1003),
+        }
+        Ok(())
+    }
+
+    pub fn bytes(&mut self, mut bytes: &[u8], ctx: &mut Context) {
+        let mut count = 0usize;
+        while !bytes.is_empty() && !self.done {
+            let most = self.longest();
+            let Some(link) = &mut self.link else { break; };
+            // Only between two messages, because the reader has the parts of an unfinished one.
+            if link.most < most && link.held == 0 {
+                link.reader = frames::Reader::new(most);
+                link.most = most;
+            }
+            let result = match link.reader.read(bytes) {
+                Ok((n, Some(message))) if n > 0 && count < BATCH => {
+                    count = count.saturating_add(1);
+                    bytes = bytes.get(n..).unwrap_or_default();
+                    // A control frame can stand between the parts of a message. It has six bytes before its own.
+                    let control = matches!(message.kind, frames::CLOSE | frames::PING | frames::PONG);
+                    link.held = if control {
+                        link.held.saturating_add(n).saturating_sub(message.bytes.len().saturating_add(6))
+                    } else { 0 };
+                    self.websocket(message, ctx)
+                }
+                Ok((_, None)) => {
+                    link.held = link.held.saturating_add(bytes.len());
+                    break;
+                }
+                Ok(_) => Err(1009),
+                Err(code) => Err(code),
+            };
+            if let Err(code) = result {
+                if self.polling { self.end_link(&code.to_be_bytes(), ctx); }
+                else { self.abort(code, ctx); }
+                break;
+            }
+        }
+        if let Some(link) = &mut self.link {
+            if link.told != link.held {
+                link.told = link.held;
+                ctx.effects.push(Effect::Held(link.ticket, link.held));
+            }
+        }
+    }
+}

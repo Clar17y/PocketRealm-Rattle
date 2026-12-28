@@ -1,0 +1,4 @@
+from std.Bool use Bool, cond, false
+
+abbrev pub warning : Bool → Bool → Bool → Bool
+warning broken above low = cond broken false (cond above low false)

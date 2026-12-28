@@ -1,0 +1,24 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlineevents",
+    deps = [
+        "//realm/api:api",
+        "//realm/json:json",
+        "//realm/online/shared/news:onlinenews",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/rows:rows",
+        "//realm/online/turns:onlineturns",
+        "//realm/online/works:onlineworks",
+        "//spawns:spawns",
+        "//realm/wilds:wilds",
+        "//realm/worldevents:worldevents",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlineevents_test",
+    size = "small",
+    crate = ":onlineevents",
+)

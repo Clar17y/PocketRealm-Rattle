@@ -1,0 +1,21 @@
+use super::*;
+
+#[test]
+fn dates_look_like_those_of_the_original() {
+    for (millis, text) in [(0, "1970-01-01T00:00:00.000Z"), (1_781_697_600_000, "2026-06-17T12:00:00.000Z"), (951_782_399_999, "2000-02-28T23:59:59.999Z"),
+        (951_782_400_000, "2000-02-29T00:00:00.000Z"), (4_107_542_399_999, "2100-02-28T23:59:59.999Z"), (4_107_542_400_000, "2100-03-01T00:00:00.000Z"),
+        (1_798_761_599_001, "2026-12-31T23:59:59.001Z")] {
+        assert_eq!(iso(millis), text);
+    }
+}
+
+#[test]
+fn a_long_time_leaves_the_same_part_of_a_turn() {
+    for elapsed in [LONGEST + 1, 40_000_000_123, 99_999_999_999, 1_781_697_600_000] {
+        let short = known(elapsed);
+        assert!(short <= LONGEST && short > 86_400_000 * 300);
+        assert_eq!((elapsed / 1_000 * 110) % 100, (short / 1_000 * 110) % 100);
+        assert_eq!(elapsed % 1_000, short % 1_000);
+    }
+    assert_eq!(known(LONGEST), LONGEST);
+}

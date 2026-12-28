@@ -1,0 +1,203 @@
+#![dialect(Rust)]
+
+use super::*;
+
+// Keep each checked field, SQL column and wire name together. Home town is nullable in storage.
+macro_rules! settings {
+    ($( $field:ident: $kind:ident => $wire:literal, )+) => {
+        #[derive(Default)]
+        pub(super) struct Settings {
+            pub home_town_id: Option<String>,
+            $( $field: Option<$kind>, )+
+        }
+
+        impl Settings {
+            pub(super) fn read(input: &Input) -> Self {
+                if let Input::Settings { home_town_id, $( $field, )+ } = input {
+                    Self { home_town_id: home_town_id.clone(), $( $field: settings!(read $kind $field), )+ }
+                } else { Self::default() }
+            }
+
+            fn apply(&self, p: &mut Player) {
+                if self.home_town_id.is_some() { p.home_town_id = self.home_town_id.clone(); }
+                $( if let Some(v) = &self.$field { p.$field = v.clone(); } )+
+            }
+        }
+
+        const PREFERENCES: &[&str] = &[players::HOME_TOWN_ID, $(stringify!($field),)+];
+
+        fn settings(p: &Player) -> Json {
+            object! { "homeTownId": p.home_town_id.clone(), $( $wire: settings!(show $kind p $field), )+ }
+        }
+    };
+    (read i32 $field:ident) => { $field.map(|v| v as i32) };
+    (read $kind:ident $field:ident) => { $field.clone() };
+    (show i32 $p:ident $field:ident) => { $p.$field as f64 };
+    (show $kind:ident $p:ident $field:ident) => { $p.$field.clone() };
+}
+
+settings! {
+    combat_log_speed_ms: i32 => "combatLogSpeedMs",
+    exploration_speed_ms: i32 => "explorationSpeedMs",
+    auto_skip_known_combat: bool => "autoSkipKnownCombat",
+    default_explore_turns: i32 => "defaultExploreTurns",
+    quick_rest_heal_percent: i32 => "quickRestHealPercent",
+    default_refining_max: bool => "defaultRefiningMax",
+    low_hp_warning: bool => "lowHpWarning",
+    confirm_rarity: String => "confirmRarity",
+    loot_reveal_rarity: String => "lootRevealRarity",
+    forge_confirm_rarity: String => "forgeConfirmRarity",
+    show_npc_dialogue: bool => "showNpcDialogue",
+    show_item_flavour_text: bool => "showItemFlavourText",
+    show_bestiary_lore: bool => "showBestiaryLore",
+    notify_pvp_attack: bool => "notifyPvpAttack",
+    notify_pvp_scout: bool => "notifyPvpScout",
+    notify_boss_appeared: bool => "notifyBossAppeared",
+    notify_boss_killed: bool => "notifyBossKilled",
+    notify_turn_bank_full: bool => "notifyTurnBankFull",
+    notify_expedition_started: bool => "notifyExpeditionStarted",
+    notify_expedition_finished: bool => "notifyExpeditionFinished",
+}
+
+pub(super) fn attributes(s: &growth::Stats) -> Json {
+    object! { "vitality": s.vitality, "strength": s.strength, "dexterity": s.dexterity,
+        "intelligence": s.intelligence, "luck": s.luck, "evasion": s.evasion }
+}
+
+pub(super) fn progression(p: &growth::Progression, with_stats: bool) -> Json {
+    let mut value = object! { "characterXp": p.character_xp as f64, "characterLevel": p.character_level as f64,
+        "attributePoints": p.attribute_points as f64 };
+    if with_stats { append(&mut value, "attributes", attributes(&p.attributes)); }
+    value
+}
+
+impl Hero {
+    pub(super) fn profile(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        match &self.action {
+            Action::Skills => Ok(json(200, &object! { "skills": skill::skills(tx, &self.player)? })),
+            Action::Buffs => Ok(json(200, &updates(tx, &self.player, &[Field::Buffs])?)),
+            Action::Attributes => {
+                let Some(p) = growth::progression(tx, &self.player)? else { return Ok(self.missing()) };
+                Ok(json(200, &progression(&p, true)))
+            }
+            Action::Allocate(name, points) => self.allocate(tx, name, *points),
+            Action::Weapon(kind) => self.weapon(tx, kind),
+            Action::Tutorial(step) => self.tutorial(tx, *step),
+            Action::Settings(options) => self.settings(tx, options),
+            Action::Profile => self.page(tx),
+            _ => Err(Fault::BadRow),
+        }
+    }
+
+    fn page(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let Some(mut p) = load(tx, &self.player)? else { return Ok(self.missing()) };
+        let accounts = tx.ask("SELECT email,role,email_verified,is_premium,(extract(epoch FROM premium_expires_at)*1000)::bigint
+            FROM accounts WHERE id=$1::text", &[&p.account_id])?;
+        let a = accounts.get(0).ok_or(Fault::BadRow)?;
+        let account = object! {
+            "email": rowbase::text(a, 0)?, "role": rowbase::text(a, 1)?, "emailVerified": rowbase::flag(a, 2)?,
+            "isPremium": rowbase::flag(a, 3)?, "premiumExpiresAt": rowbase::ms(a, 4)?.map(date).transpose()?
+        };
+        if p.active_encounter_site_id.is_some() && onlineevents::clear_stale_site(tx, &p.id)? {
+            p.active_encounter_site_id = None;
+        }
+        let preferences = settings(&p);
+        let title = p.active_title.as_deref().and_then(newspure::resolve_title_display);
+        let honor = title.as_ref().map(|t| t.title);
+        let style = title.and_then(|t| t.title_style);
+        let stats = growth::normalize(&json::read(p.attributes.as_bytes()).ok_or(Fault::BadRow)?)?;
+        let mut view = object! {
+            "id": p.id, "username": p.username, "accountId": p.account_id, "seasonId": p.season_id,
+            "createdAt": date(p.created_at)?, "lastActiveAt": p.last_active_at.map(date).transpose()?,
+            "characterXp": p.character_xp as f64, "characterLevel": p.character_level as f64,
+            "attributePoints": p.attribute_points as f64, "attributes": attributes(&stats),
+            "tutorialStep": p.tutorial_step as f64
+        };
+        if let (Json::Object(fields), Json::Object(options)) = (&mut view, preferences) {
+            let (notifications, display): (Vec<_>, Vec<_>) = options.into_iter()
+                .partition(|(key, _)| key.starts_with("notify"));
+            fields.extend(display.into_iter().filter(|(key, _)| key != "homeTownId"));
+            fields.push(("activeTitle".into(), Json::from(honor)));
+            fields.push(("gold".into(), Json::from(p.gold as f64)));
+            fields.push(("homeTownId".into(), Json::from(p.home_town_id)));
+            fields.push(("activeEncounterSiteId".into(), Json::from(p.active_encounter_site_id)));
+            fields.extend(notifications);
+            fields.push(("account".into(), account.clone()));
+            if let Json::Object(items) = account { fields.extend(items); }
+            fields.push(("activeTitleStyle".into(), Json::from(style)));
+        }
+        Ok(json(200, &object! { "player": view }))
+    }
+
+    fn settings(&self, tx: &mut Tx<'_>, options: &Settings) -> Work<Done> {
+        let before = load(tx, &self.player)?.ok_or(Fault::BadRow)?;
+        if let Some(town) = &options.home_town_id {
+            if before.current_zone_id.as_ref() != Some(town) {
+                return Ok(self.error(400, "NOT_IN_ZONE", "Must be in the town to set it as home"));
+            }
+            let zones = tx.ask("SELECT zone_type FROM zones WHERE id=$1::text", &[town])?;
+            if rowbase::text(zones.get(0).ok_or(Fault::BadRow)?, 0)?.as_deref() != Some("town") {
+                return Ok(self.error(400, "NOT_A_TOWN", "Can only set a town as home"));
+            }
+        }
+        let mut after = before.clone();
+        options.apply(&mut after);
+        before.patch(tx, &after, PREFERENCES, false)?;
+        Ok(json(200, &settings(&after)))
+    }
+
+    fn allocate(&self, tx: &mut Tx<'_>, name: &str, points: u32) -> Work<Done> {
+        let Some(mut p) = growth::progression(tx, &self.player)? else { return Ok(self.missing()) };
+        if i64::from(p.attribute_points) < i64::from(points) {
+            return Ok(self.error(400, "INSUFFICIENT_ATTRIBUTE_POINTS", "Not enough unspent attribute points"));
+        }
+        let index = match name {
+            "vitality" => 0, "strength" => 1, "dexterity" => 2, "intelligence" => 3, "luck" => 4, "evasion" => 5,
+            _ => return Err(Fault::BadRow),
+        };
+        let (stats, balance) = attributes::rewarded(&p.attributes, p.attribute_points as u32, index, points, true, 56)
+            .map_err(|_| Fault::BadRow)?;
+        p.attributes = stats;
+        p.attribute_points = balance as i32;
+        tx.ask("UPDATE players SET attributes=$2::jsonb,attribute_points=$3::integer WHERE id=$1::text",
+            &[&self.player, &encode(&attributes(&stats)), &balance])?;
+        Ok(json(200, &progression(&p, true)))
+    }
+
+    fn weapon(&self, tx: &mut Tx<'_>, kind: &str) -> Work<Done> {
+        let id = match kind {
+            "melee" => "starter_training_sword", "ranged" => "starter_training_bow", "magic" => "starter_training_staff",
+            _ => return Err(Fault::BadRow),
+        };
+        let prior = tx.ask("SELECT id FROM items WHERE owner_id=$1::text
+            AND template_id IN ('starter_training_sword','starter_training_bow','starter_training_staff') LIMIT 1", &[&self.player])?;
+        if prior.get(0).is_some() { return Ok(self.error(400, "ALREADY_CLAIMED", "Starter weapon already claimed")); }
+        let found = tx.ask("SELECT max_durability FROM item_templates WHERE id=$1::text", &[&id])?;
+        let Some(row) = found.get(0) else { return Ok(self.error(500, "MISSING_TEMPLATE", "Starter weapon template missing")) };
+        let max = rowbase::int(row, 0)?;
+        let item = rows::items::Item {
+            owner_id: self.player.clone(), template_id: id.to_string(), current_durability: max.map(f64::from),
+            max_durability: max, ..Default::default()
+        }.create(tx, &[])?;
+        Ok(json(200, &object! { "success": true, "itemId": item.id, "weaponType": kind }))
+    }
+
+    fn tutorial(&self, tx: &mut Tx<'_>, step: i32) -> Work<Done> {
+        let Some(p) = load(tx, &self.player)? else { return Ok(self.missing()) };
+        let position = |n: i32| -> Work<u32> {
+            match n { -1 => Ok(arrival::SKIPPED), 0..=13 => Ok(n as u32), _ => Err(Fault::BadRow) }
+        };
+        let current = position(p.tutorial_step)?;
+        let requested = position(step)?;
+        if current > 14 || requested > 14 { return Err(Fault::BadRow); }
+        match arrival::tutorial(current, requested) {
+            1 => return Ok(self.error(400, "INVALID_STEP", "Invalid tutorial step")),
+            2 => return Ok(self.error(400, "TUTORIAL_COMPLETE", "Tutorial already completed")),
+            _ => {}
+        }
+        tx.ask("UPDATE players SET tutorial_step=$2::integer WHERE id=$1::text", &[&p.id, &step])?;
+        let mut done = json(200, &object! { "tutorialStep": step as f64 });
+        if step == 13 { onlineprogress::achieve(tx, &p.id, &[("tutorialCompleted", 1)], None, &[], &mut done.live)?; }
+        Ok(done)
+    }
+}

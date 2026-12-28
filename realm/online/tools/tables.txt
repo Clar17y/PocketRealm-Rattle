@@ -1,0 +1,890 @@
+# PocketRealm 49b2bb4e, packages/database/prisma/schema.prisma (MIT).
+# Model, table, primary key and unique keys. Fields use database names.
+
+Account accounts id email active_player_id
+  id String uuid()
+  email varchar(255)
+  password_hash varchar(255)
+  role varchar(16) "player"
+  created_at DateTime now()
+  last_active_at DateTime?
+  active_player_id String?
+  email_verified Boolean false
+  premium_trial_claimed Boolean false
+  is_premium Boolean false
+  premium_expires_at DateTime?
+
+Player players id account_id+season_id
+  id String uuid()
+  username varchar(32)
+  account_id String
+  season_id String?
+  is_bot Boolean false
+  created_at DateTime now()
+  last_active_at DateTime?
+  character_xp BigInt 0
+  character_level Int 1
+  attribute_points Int 0
+  attributes Json "{\"vitality\":0,\"strength\":0,\"dexterity\":0,\"intelligence\":0,\"luck\":0,\"evasion\":0}"
+  gold Int 0
+  current_hp Int 100
+  last_hp_regen_at DateTime now()
+  is_recovering Boolean false
+  recovery_cost Int?
+  current_stamina Int 100
+  last_stamina_regen_at DateTime now()
+  current_mana Int 50
+  last_mana_regen_at DateTime now()
+  tutorial_step Int 0
+  combat_log_speed_ms Int 800
+  exploration_speed_ms Int 800
+  auto_skip_known_combat Boolean false
+  default_explore_turns Int 100
+  quick_rest_heal_percent Int 100
+  default_refining_max Boolean false
+  low_hp_warning Boolean true
+  confirm_rarity varchar(16) "uncommon"
+  loot_reveal_rarity varchar(16) "uncommon"
+  forge_confirm_rarity varchar(16) "rare"
+  show_npc_dialogue Boolean true
+  show_item_flavour_text Boolean true
+  show_bestiary_lore Boolean true
+  notify_pvp_attack Boolean true
+  notify_pvp_scout Boolean true
+  notify_boss_appeared Boolean true
+  notify_boss_killed Boolean true
+  notify_turn_bank_full Boolean true
+  notify_expedition_started Boolean true
+  notify_expedition_finished Boolean true
+  current_zone_id String?
+  last_travelled_from_zone_id String?
+  home_town_id String?
+  active_title String?
+  active_encounter_site_id String?
+  expedition_tokens Int 0
+
+RefreshToken refresh_tokens id token_hash
+  id String uuid()
+  account_id String
+  token_hash varchar(64)
+  expires_at DateTime
+  created_at DateTime now()
+
+EmailVerificationToken email_verification_tokens id token_hash
+  id String uuid()
+  account_id String
+  token_hash varchar(64)
+  expires_at DateTime
+  created_at DateTime now()
+
+PasswordResetToken password_reset_tokens id token_hash
+  id String uuid()
+  account_id String
+  token_hash varchar(64)
+  expires_at DateTime
+  used_at DateTime?
+  created_at DateTime now()
+
+PremiumPurchase premium_purchases id provider_session_id provider_payment_intent_id
+  id String uuid()
+  player_id String
+  provider varchar(32)
+  provider_session_id String?
+  provider_payment_intent_id String?
+  product_type varchar(32)
+  status varchar(16)
+  amount Int
+  currency varchar(8)
+  champion_days_granted Int
+  granted_from DateTime
+  granted_until DateTime
+  metadata Json?
+  created_at DateTime now()
+
+Season seasons id
+  id String uuid()
+  name varchar(64)
+  status varchar(16) "upcoming"
+  starts_at DateTime
+  ends_at DateTime
+  constant_overrides Json?
+  features Json? "[]"
+  created_at DateTime now()
+
+SeasonArchive season_archives id account_id+season_id
+  id String uuid()
+  account_id String
+  season_id String
+  username varchar(32)
+  character_level Int
+  character_xp BigInt
+  attributes Json
+  skills Json
+  stats Json
+  combat_templates Json "[]"
+  leaderboard_ranks Json "{}"
+  rewards_earned Json "{}"
+  merge_log Json "{}"
+  created_at DateTime now()
+
+HallOfFameEntry hall_of_fame_entries id season_id+category+rank
+  id String uuid()
+  season_id String
+  category varchar(32)
+  rank Int
+  account_id String
+  username varchar(32)
+  value Float
+  created_at DateTime now()
+
+SeasonRewardTier season_reward_tiers id
+  id String uuid()
+  season_id String
+  category varchar(32)
+  min_rank Int
+  max_rank Int
+  rewards Json
+
+TurnBank turn_banks player_id
+  player_id String
+  current_turns Int 86400
+  regen_progress Int 0
+  last_regen_at DateTime now()
+
+PlayerSkill player_skills id player_id+skill_type
+  id String uuid()
+  player_id String
+  skill_type varchar(32)
+  level Int 1
+  xp BigInt 0
+  daily_xp_gained Int 0
+  last_xp_reset_at DateTime now()
+
+PlayerEquipment player_equipment player_id+slot
+  player_id String
+  slot varchar(16)
+  item_id String?
+
+ItemTemplate item_templates id
+  id String uuid()
+  name varchar(64)
+  season_id String?
+  item_type varchar(32)
+  weight_class varchar(16)?
+  set_id varchar(64)?
+  slot varchar(16)?
+  tier Int 1
+  base_stats Json "{}"
+  required_skill varchar(32)?
+  required_level Int 1
+  max_durability Int 100
+  stackable Boolean false
+  consumable_effect Json?
+  sell_price Int?
+  flavor_text String?
+
+Item items id
+  id String uuid()
+  template_id String
+  owner_id String
+  rarity varchar(16) "common"
+  current_durability Float?
+  max_durability Int?
+  quantity Int 1
+  bonus_stats Json?
+  created_at DateTime now()
+  in_stash Boolean false
+  is_soulbound Boolean false
+
+ItemAugment item_augments id item_id+augment_type
+  id String uuid()
+  item_id String
+  augment_type varchar(64)
+  source_key varchar(64)
+  metadata Json?
+  applied_at DateTime now()
+
+Zone zones id
+  id String uuid()
+  name varchar(64)
+  season_id String?
+  description String?
+  arrival_text String?
+  ambient_texts Json?
+  environmental_texts Json?
+  difficulty Int 1
+  travel_cost Int
+  is_starter Boolean false
+  zone_type varchar(16) "wild"
+  zone_exit_chance Float?
+  max_crafting_level Int? 0
+  turns_to_explore Int?
+  exploration_tiers Json?
+
+ZoneConnection zone_connections id from_zone_id+to_zone_id
+  id String uuid()
+  from_zone_id String
+  to_zone_id String
+  exploration_threshold Float 0
+
+PlayerZoneDiscovery player_zone_discoveries id player_id+zone_id
+  id String uuid()
+  player_id String
+  zone_id String
+  discovered_at DateTime now()
+
+PlayerZoneExploration player_zone_explorations id player_id+zone_id
+  id String cuid()
+  player_id String
+  zone_id String
+  turns_explored Int 0
+
+MobTemplate mob_templates id
+  id String uuid()
+  name varchar(64)
+  zone_id String
+  season_id String?
+  level Int 1
+  hp Int
+  accuracy Int
+  defence Int
+  magic_defence Int 0
+  evasion Int
+  damage_min Int
+  damage_max Int
+  xp_reward Int
+  encounter_weight Int 100
+  exploration_tier Int 1
+  spell_pattern Json "[]"
+  damage_type String "physical"
+  is_expedition_mob Boolean false
+  is_boss Boolean false
+  boss_aoe_dmg Int?
+  boss_base_hp Int?
+  flavor_appearance String?
+  flavor_behavior String?
+  flavor_lore String?
+
+DropTable drop_tables id
+  id String uuid()
+  mob_template_id String
+  item_template_id String
+  drop_chance Decimal
+  min_quantity Int 1
+  max_quantity Int 1
+
+PlayerBestiary player_bestiary player_id+mob_template_id
+  player_id String
+  mob_template_id String
+  kills Int 0
+  first_encountered_at DateTime now()
+
+PlayerBestiaryPrefix player_bestiary_prefixes player_id+mob_template_id+prefix
+  player_id String
+  mob_template_id String
+  prefix varchar(32)
+  kills Int 0
+  first_seen_at DateTime now()
+
+PlayerExpeditionBestiary player_expedition_bestiary player_id+mob_template_id
+  player_id String
+  mob_template_id varchar(64)
+  theme varchar(32)
+  kill_count Int 0
+  first_encountered_at DateTime now()
+
+ResourceNode resource_nodes id
+  id String uuid()
+  zone_id String
+  resource_type varchar(32)
+  skill_required varchar(32)
+  level_required Int 1
+  base_yield Int
+  discovery_chance Decimal
+  min_capacity Int 20
+  max_capacity Int 100
+  discovery_weight Int 100
+
+PlayerResourceNode player_resource_nodes id
+  id String uuid()
+  player_id String
+  resource_node_id String
+  remaining_capacity Int
+  decayed_capacity Int 0
+  discovered_at DateTime now()
+
+CraftingRecipe crafting_recipes id
+  id String uuid()
+  season_id String?
+  skill_type varchar(32)
+  required_level Int
+  result_template_id String
+  is_advanced Boolean false
+  soulbound Boolean false
+  mob_family_id String?
+  turn_cost Int
+  materials Json
+  xp_reward Int
+
+ActivityLog activity_logs id
+  id String uuid()
+  player_id String
+  activity_type varchar(32)
+  turns_spent Int
+  result Json
+  created_at DateTime now()
+
+MobFamily mob_families id
+  id String uuid()
+  name varchar(64)
+  site_noun_small varchar(64)
+  site_noun_medium varchar(64)
+  site_noun_large varchar(64)
+  flavor_overview String?
+
+MobFamilyMember mob_family_members mob_family_id+mob_template_id+role
+  mob_family_id String
+  mob_template_id String
+  role varchar(24)
+
+ZoneMobFamily zone_mob_families zone_id+mob_family_id
+  zone_id String
+  mob_family_id String
+  discovery_weight Int 100
+  min_size varchar(16)
+  max_size varchar(16)
+
+EncounterSite encounter_sites id
+  id String uuid()
+  player_id String
+  zone_id String
+  mob_family_id String
+  name varchar(128)
+  size varchar(16)
+  mobs Json
+  discovered_at DateTime now()
+  source_log_id String?
+  current_room Int 1
+  room_strategy Json?
+  room_carry_state Json?
+  total_rooms Int 1
+
+PlayerRecipe player_recipes player_id+recipe_id
+  player_id String
+  recipe_id String
+  learned_at DateTime now()
+
+ChestDropTable chest_drop_tables id
+  id String uuid()
+  mob_family_id String
+  zone_id String?
+  chest_rarity varchar(16)
+  item_template_id String
+  drop_chance Decimal
+  min_quantity Int 1
+  max_quantity Int 1
+
+ChatMessage chat_messages id
+  id String uuid()
+  channel_type varchar(16)
+  channel_id varchar(64)
+  player_id String
+  username varchar(32)
+  message varchar(200)
+  message_type varchar(8) "player"
+  created_at DateTime now()
+
+ChatActivity chat_activities id chat_message_id
+  id String uuid()
+  chat_message_id String?
+  event_type varchar(32)
+  scope varchar(16)
+  zone_id String?
+  actor_player_id String?
+  actor_username varchar(32)?
+  subject_name varchar(96)?
+  subject_rarity varchar(16)?
+  message varchar(200)
+  metadata Json "{}"
+  expires_at DateTime?
+  created_at DateTime now()
+
+PlayerNpcActivityReaction player_npc_activity_reactions player_id+npc_key+activity_id
+  player_id String
+  npc_key varchar(64)
+  activity_id String
+  reacted_at DateTime now()
+
+PvpRating pvp_ratings id player_id
+  id String uuid()
+  player_id String
+  rating Int 1000
+  wins Int 0
+  losses Int 0
+  draws Int 0
+  win_streak Int 0
+  best_win_streak Int 0
+  best_rating Int 1000
+  last_fought_at DateTime?
+  created_at DateTime now()
+  updated_at DateTime updatedAt
+
+PvpMatch pvp_matches id
+  id String uuid()
+  attacker_id String
+  defender_id String
+  attacker_rating Int
+  defender_rating Int
+  attacker_rating_change Int
+  defender_rating_change Int
+  winner_id String?
+  combat_log Json
+  attacker_style varchar(16)
+  defender_style varchar(16)
+  turns_spent Int
+  is_revenge Boolean false
+  attacker_read Boolean true
+  defender_read Boolean false
+  created_at DateTime now()
+
+PvpCooldown pvp_cooldowns id attacker_id+defender_id
+  id String uuid()
+  attacker_id String
+  defender_id String
+  expires_at DateTime
+
+WorldEvent world_events id
+  id String uuid()
+  type varchar(16)
+  zone_id String?
+  title varchar(128)
+  description String
+  effect_type varchar(32)
+  effect_value Float
+  target_mob_id String?
+  target_family String?
+  target_resource varchar(64)?
+  started_at DateTime now()
+  expires_at DateTime?
+  status varchar(16) "active"
+  created_by varchar(32) "system"
+
+BossEncounter boss_encounters id event_id
+  id String uuid()
+  event_id String
+  mob_template_id String
+  current_hp Int
+  max_hp Int
+  base_hp Int
+  boss_effects Json "[]"
+  scaled_at DateTime?
+  round_number Int 0
+  next_round_at DateTime?
+  status varchar(16) "waiting"
+  killed_by String?
+  round_summaries Json?
+  rewards_by_player Json?
+
+BossParticipant boss_participants id encounter_id+player_id+round_number
+  id String uuid()
+  encounter_id String
+  player_id String
+  round_number Int
+  turns_committed Int
+  total_damage Int 0
+  total_healing Int 0
+  attacks Int 0
+  hits Int 0
+  crits Int 0
+  auto_sign_up Boolean false
+  current_hp Int
+  current_stamina Int 100
+  current_mana Int 50
+  threat Int 0
+  damage_absorbed Int 0
+  template_round Int 1
+  status varchar(16) "alive"
+
+PlayerBossRotation player_boss_rotations player_id+mob_template_id
+  player_id String
+  mob_template_id String
+  rounds_revealed Int 0
+
+PersistedMob persisted_mobs id
+  id String uuid()
+  player_id String
+  mob_template_id String
+  zone_id String
+  current_hp Int
+  max_hp Int
+  damaged_at DateTime now()
+
+PlayerStats player_stats player_id
+  player_id String
+  total_crafts Int 0
+  total_rares_crafted Int 0
+  total_epics_crafted Int 0
+  total_legendaries_crafted Int 0
+  total_salvages Int 0
+  total_forge_upgrades Int 0
+  total_gathering_actions Int 0
+  total_turns_spent Int 0
+  total_deaths Int 0
+  tutorial_completed Int 0
+  total_bets_placed Int 0
+  total_gold_wagered Int 0
+  total_turns_exchanged Int 0
+  peak_gold_held Int 0
+  updated_at DateTime updatedAt
+
+PlayerAchievement player_achievements player_id+achievement_id
+  player_id String
+  achievement_id String
+  unlocked_at DateTime now()
+  reward_claimed Boolean false
+
+PlayerCrown player_crowns id player_id+category+week_start+realm_id
+  id String uuid()
+  player_id String
+  category varchar(32)
+  realm_id varchar(128) "permanent"
+  rank Int
+  week_start DateTime
+  awarded_at DateTime now()
+
+Guild guilds id name tag
+  id String uuid()
+  name varchar(32)
+  tag varchar(4)
+  season_id String?
+  description varchar(200)?
+  leader_id String
+  level Int 1
+  xp BigInt 0
+  recruitment_mode varchar(16) "request_to_join"
+  min_level_requirement Int 0
+  tax_rate Int 5
+  specialization varchar(16)?
+  renown Int 0
+  seasonal_renown Int 0
+  treasury_turns Int 0
+  created_at DateTime now()
+
+GuildMember guild_members guild_id+player_id player_id
+  guild_id String
+  player_id String
+  role varchar(16) "member"
+  joined_at DateTime now()
+  total_turns_contributed Int 0
+  weekly_turns_contributed Int 0
+  last_active_at DateTime now()
+
+GuildUpgrade guild_upgrades id
+  id String uuid()
+  guild_id String
+  upgrade_type varchar(32)
+  tier Int 1
+  activated_at DateTime now()
+  expires_at DateTime
+  activated_by String
+
+GuildProject guild_projects id guild_id+project_key
+  id String uuid()
+  guild_id String
+  project_key varchar(64)
+  turns_contributed Int 0
+  materials_progress Json "{}"
+  status varchar(16) "active"
+  started_at DateTime now()
+  completed_at DateTime?
+
+GuildProjectContribution guild_project_contributions id project_id+player_id
+  id String uuid()
+  project_id String
+  player_id String
+  turns_contributed Int 0
+  materials_contributed Json "{}"
+
+GuildContract guild_contracts id
+  id String uuid()
+  guild_id String
+  contract_key varchar(64)
+  target_value Int
+  current_value Int 0
+  status varchar(16) "active"
+  reward_guild_xp Int 0
+  reward_treasury_turns Int 0
+  reward_renown Int 0
+  week_started_at DateTime
+  expires_at DateTime
+
+GuildLog guild_logs id
+  id String uuid()
+  guild_id String
+  event_type varchar(32)
+  message varchar(200)
+  metadata Json?
+  created_at DateTime now()
+
+GuildJoinRequest guild_join_requests id guild_id+player_id
+  id String uuid()
+  guild_id String
+  player_id String
+  status varchar(16) "pending"
+  created_at DateTime now()
+
+GuildExpedition guild_expeditions id
+  id String uuid()
+  guild_id String
+  tier Int
+  theme_id varchar(64)?
+  status varchar(16) "recruiting"
+  current_room Int 0
+  total_rooms Int
+  room_definitions Json
+  room_start_snapshot Json?
+  round_number Int 0
+  round_summaries Json?
+  next_round_at DateTime?
+  started_at DateTime now()
+  completed_at DateTime?
+  launched_by String
+  wipe_count Int 0
+  expedition_attempt_logs Json?
+
+GuildExpeditionMember guild_expedition_members id expedition_id+player_id
+  id String uuid()
+  expedition_id String
+  player_id String
+  current_hp Int
+  current_stamina Int
+  current_mana Int
+  max_hp Int
+  max_stamina Int
+  max_mana Int
+  template_round Int 1
+  active_effects Json "[]"
+  threat_value Float 0
+  is_knocked_out Boolean false
+  total_damage BigInt 0
+  total_healing BigInt 0
+  room_damage BigInt 0
+  room_healing BigInt 0
+  target_mob_id String?
+  heal_target_player_id String?
+  tokens_earned Int 0
+  signed_up_at DateTime now()
+
+ExpeditionCooldown expedition_cooldowns id player_id+tier
+  id String uuid()
+  player_id String
+  tier Int
+  expires_at DateTime
+
+Friendship friendships id sender_id+receiver_id
+  id String uuid()
+  sender_id String
+  receiver_id String
+  status varchar(16) "pending"
+  created_at DateTime now()
+  accepted_at DateTime?
+
+PlayerBlock player_blocks id blocker_id+blocked_id
+  id String uuid()
+  blocker_id String
+  blocked_id String
+  created_at DateTime now()
+
+FriendMail friend_mails id
+  id String uuid()
+  sender_id String
+  recipient_id String
+  subject varchar(100)
+  body varchar(1000)
+  gold_cost Int 0
+  is_system Boolean false
+  is_read Boolean false
+  is_deleted_by_sender Boolean false
+  is_deleted_by_recipient Boolean false
+  created_at DateTime now()
+
+SupportTicket support_tickets id public_id
+  id String uuid()
+  public_id varchar(24)
+  source varchar(24)
+  status varchar(24) "new"
+  privacy varchar(24)
+  category varchar(24)
+  area varchar(32)
+  sensitivity_flags String[] []
+  title varchar(120)
+  description varchar(4000)
+  expected_behavior varchar(2000)?
+  actual_behavior varchar(2000)?
+  reproduction_steps varchar(3000)?
+  reporter_account_id String
+  reporter_player_id String?
+  season_id String?
+  reporter_display_name varchar(64)
+  realm_label varchar(80)
+  screen varchar(80)?
+  app_version varchar(80)?
+  api_version varchar(80)?
+  browser varchar(160)?
+  device varchar(160)?
+  request_id varchar(64)?
+  sentry_event_id varchar(64)?
+  attachment_metadata Json?
+  duplicate_ticket_ids String[] []
+  github_issue_url varchar(500)?
+  staff_notes varchar(4000)?
+  discord_message_id varchar(64)?
+  discord_reporter_guild_id varchar(32)?
+  discord_reporter_user_id varchar(32)?
+  created_at DateTime now()
+  updated_at DateTime updatedAt
+  closed_at DateTime?
+
+SupportTicketEvent support_ticket_events id
+  id String uuid()
+  ticket_id String
+  actor_account_id String?
+  event_type varchar(32)
+  from_status varchar(24)?
+  to_status varchar(24)?
+  note varchar(2000)?
+  metadata Json?
+  created_at DateTime now()
+
+ApiLatencySnapshot api_latency_snapshots id bucket_start+bucket_size_seconds+action+method+route
+  id String uuid()
+  bucket_start DateTime
+  bucket_size_seconds Int
+  action varchar(64)
+  method varchar(8)
+  route varchar(160)
+  request_count Int
+  success_count Int
+  client_error_count Int
+  server_error_count Int
+  avg_ms Float
+  min_ms Int
+  max_ms Int
+  p50_ms Int
+  p75_ms Int
+  p90_ms Int
+  p95_ms Int
+  p99_ms Int
+  duration_histogram Json
+  active_connections Int
+  connected_players Int
+  event_loop_lag_ms Float
+  memory_usage_mb Float
+  created_at DateTime now()
+
+enum ConditionType resource_below resource_above has_buff has_debuff no_buff no_debuff any_debuff any_magic_dot
+
+enum ResourceType hp stamina mana
+
+CombatTemplate combat_templates id
+  id String uuid()
+  player_id String
+  name varchar(64)
+  is_active Boolean false
+  created_at DateTime now()
+  updated_at DateTime updatedAt
+
+CombatTemplateSlot combat_template_slots id
+  id String uuid()
+  template_id String
+  sort_order Int
+  action_id String
+  condition_type ConditionType?
+  resource ResourceType?
+  threshold Int?
+  effect_name String?
+  then_action_id String?
+
+SkillPointAllocation skill_point_allocations id player_id
+  id String uuid()
+  player_id String
+  allocations Json "{}"
+  created_at DateTime now()
+  updated_at DateTime updatedAt
+
+PvpScoutLog pvp_scout_logs id
+  id String uuid()
+  scouter_id String
+  target_id String
+  is_read Boolean false
+  created_at DateTime now()
+
+RouletteRound roulette_rounds id
+  id String uuid()
+  spin_number Int autoincrement()
+  result Int?
+  started_at DateTime now()
+  resolved_at DateTime?
+
+RouletteBet roulette_bets id
+  id String uuid()
+  round_id String
+  player_id String
+  bet_type varchar(16)
+  bet_value varchar(32)
+  amount Int
+  payout Int?
+
+PlayerQuest player_quests id
+  id String uuid()
+  player_id String
+  quest_key varchar(64)
+  cadence varchar(8)
+  target_value Int
+  current_value Int 0
+  reward_amount Int
+  status varchar(16) "active"
+  filter_value varchar(64)?
+  assigned_at DateTime now()
+  expires_at DateTime
+  completed_at DateTime?
+  claimed_at DateTime?
+
+PlayerQuestState player_quest_state id player_id
+  id String uuid()
+  player_id String
+  last_daily_reset DateTime now()
+  last_weekly_reset DateTime now()
+  daily_bonus_claimed Boolean false
+  rerolls_used Int 0
+  quest_tokens Int 0
+
+ShopItem shop_items id key
+  id String uuid()
+  key varchar(64)
+  name varchar(128)
+  description varchar(512)
+  cost Int
+  category varchar(16)
+  weekly_limit Int?
+  lifetime_limit Int?
+  buff_type varchar(32)?
+  buff_value Float?
+  buff_uses Int?
+  enabled Boolean true
+  sort_order Int 0
+
+PlayerShopPurchase player_shop_purchases id
+  id String uuid()
+  player_id String
+  shop_item_id String
+  purchased_at DateTime now()
+
+PlayerBuff player_buffs id player_id+buff_type
+  id String uuid()
+  player_id String
+  buff_type varchar(32)
+  remaining_uses Int
+  bonus_value Float
+  shop_item_id String
+  created_at DateTime now()

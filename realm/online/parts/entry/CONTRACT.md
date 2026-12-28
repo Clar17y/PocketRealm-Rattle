@@ -1,0 +1,99 @@
+# Accounts and first page
+
+The application answers three health requests. This crate handles fourteen auth routes, premium
+status, game bootstrap and the eight website routes below. It accepts checked fields and claims. It uses the server clock for
+lifetimes, a fresh random salt for each password, and independent randomness for each refresh ID
+and mail link. Only digests of links and refresh tokens are persisted. The comparison program routes mail to a closed loopback port.
+
+## State transitions
+
+- Preparation loads the credential and drops the connection before bcrypt. The write rechecks
+  the stored hash under an account lock. A stale check cannot overwrite a concurrent change.
+- Registration and joining a season share character creation. The turn bank, fifteen skills,
+  twelve equipment slots, shield, discoveries, starting nodes and encounter site are created in
+  the character transaction when the corresponding templates exist. An unseeded world refuses
+  registration. Changing characters or joining a season invalidates prior refresh tokens.
+- A session can outlive its account. Joining a season then still looks for the season first, and changing characters for the
+  character. All other changes to an account answer 404 `NOT_FOUND`.
+- Wrong passwords for an existing account increment a private counter, even on refusal. Five
+  failures block a correct login for the rest of the fifteen-minute window. A successful login
+  clears the counter. Forgot-password has a separate three-per-hour counter and a neutral reply.
+- Access defaults to fifteen minutes and refresh to thirty days. At startup the application reads
+  ACCESS_TOKEN_TTL_MINUTES and REFRESH_TOKEN_TTL_DAYS. It takes a positive decimal prefix.
+  Missing, invalid, zero and overflowing durations or durations of at least 100 million days
+  use the defaults. Failure to sign either token rolls back the whole action, including rotation.
+  The signed refresh and the stored expiry use the same lifetime. Only the
+  stored time includes fractional seconds. A refresh deletes a live digest and
+  inserts its successor together. Reuse returns 401 and leaves the successor usable.
+  Malformed refresh JWTs return the recorded 500. Logout is idempotent. A consumed logout
+  token revokes the player's live sessions. Password changes and resets remove all refresh
+  tokens for the account and revoke its live sessions. Revocation reaches sockets connected
+  to the process that committed the change. A reset link works once. Verification consumes
+  the link and grants at most one trial.
+- Bootstrap starts in a read-only snapshot. Creating missing slots or discoveries or clearing
+  a stale encounter restarts it as a write through View. The response includes the player, bank, skills, map, inventory, equipment, HP,
+  resources, talents, buffs, cooldowns, zone events, crafting, combat templates and guild.
+  Gear creates missing slots in the original order. Bag supplies the inventory counts and
+  material totals. Events reads active events for the current zone only. Bootstrap returns
+  full item and template fields, including stash and soulbound flags. Profile, talents,
+  recipes, zone map, guild, cooldown and combat views await shared projections.
+- Successful login and refresh separately schedule best-effort catch-up. The current action
+  uses the shared event scheduler to expire stale events and announce their end. Only the
+  spawn check for bosses and ambient events waits a minute between runs. An expiry check
+  with nothing to expire and no boss due during that minute stays read-only. The rounds
+  service resolves due bosses with its own lock plan and keeps the cooldowns across restarts.
+  None of this work belongs to the account transaction.
+
+## Checks
+
+Journey compares the registration response and 38 rows in 11 public tables. The off-hand
+slot is updated last when the shield is equipped. All 15 steps match through travel,
+exploration and combat, including the stored fight log. Unseeded matches the no-zone
+responses and both Vex configuration errors. Auth covers account responses and refusals.
+The bootstrap trial restores the state before the first page and before both
+premium status requests in admin. It compares each response and checks that all 87 public
+tables stay unchanged. The session and presence trials check that a refusal leaves chat
+usable and a friend stays online until the last device leaves. Rotation, stale_password
+and lockout cover competing refreshes, lost commit replies, stale comparisons and expiry
+of the failure window.
+The lifetimes trial checks signed and persisted expiration on registration and rotation.
+The entry trial cuts the registration connection on either side of COMMIT and races two
+processes with one reset link. It checks the winning password and the winning process's sockets.
+The proof clauses cover the defaults. Settings, database behavior and HTTP parity are trial claims.
+
+As in the original, the access path checks the signature and the expiry of a token but not its kind. So
+a refresh token also authorizes requests until its signed expiry, 30 days by default, even after a
+rotation, a logout, a change of the password or a password reset. This is a risk for public deployment.
+It stays because both versions have to give the same answers. The way out is a new JWT_SECRET, which
+ends all sessions of everybody at once. The mail trial shows each of these cases.
+
+## Outside services without keys
+
+Push status, subscription upsert and removal use the signed-in player and endpoint. Status always
+returns a null VAPID key. Purchases are the player's rows newest first. Checkout looks up the player
+before the Stripe configuration error, confirm validates the session ID first. Discord status reads the
+account's current link. A valid Discord code returns 400 DISCORD_LINK_CODE_INVALID in place of the
+original's missing-key failure. These routes never contact a provider.
+
+## Email links
+
+With RESEND_API_KEY set, registration, change of address and resend issue a verification link
+valid for 24 hours. A verified account can request up to three password reset links in one hour.
+Each replaces its predecessor and lasts an hour. The database stores only the SHA-256 digest of
+the 32 random bytes encoded as hexadecimal text. The [sender](../../mail/CONTRACT.md) receives
+the matching plaintext only once the transaction is known to have committed.
+
+A change of the address or of the password leaves an open reset link valid until it expires. This
+weakness of the original stays for the comparison. A newer reset link for the account replaces the old one.
+
+Without a key, registration and changing the address still work. The named difference is that
+POST /auth/resend-verification and POST /auth/forgot-password return 503 EMAIL_NOT_CONFIGURED,
+"This server sends no mail.", after guards and validation but before any account lookup or visit.
+The answer cannot reveal whether an address exists or is verified.
+
+On the host, run `online link verify NAME` or `online link reset NAME` with the same DATABASE_URL,
+database TLS settings and APP_URL as the server. Without a valid APP_URL they change nothing. These
+commands need the private receipt table installed at server startup. A successful command prints the
+link once. Treat it as a secret. Reset confirms the address in that transaction without granting a
+trial. A missing player, a bot, a name shared by different accounts or a database failure gives one
+diagnostic and exit status 1.

@@ -1,0 +1,9 @@
+#![dialect(Rust)]
+
+//! Account mail. Only the sender owns the key and the TLS configuration.
+
+mod transport;
+mod sender;
+
+pub use sender::{Mailbox, Sender};
+pub use mailpure::{APP, FROM, Kind, Letter};

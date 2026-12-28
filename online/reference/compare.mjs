@@ -34,6 +34,20 @@ function translate(value, map) {
   return value
 }
 
+// The original asks for these items without an order, so PostgreSQL may return them in any.
+const unordered = new Set(['inventoryAdded', 'inventoryUpdated'])
+
+// Items sort by all but their IDs. Of two that are otherwise equal, the IDs decide that both servers
+// know: `known` writes such an ID as the candidate does and leaves a new one out.
+function arranged(value, known) {
+  if (Array.isArray(value)) return value.map(v => arranged(v, known))
+  if (!object(value) || JSON.isRawJSON(value)) return value
+  const place = item => ['', known].map(id => JSON.stringify(item).replace(embedded, id)).join('\n')
+  return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key,
+    unordered.has(key) && Array.isArray(inner)
+      ? inner.toSorted((a, b) => place(a) < place(b) ? -1 : place(a) > place(b) ? 1 : 0) : arranged(inner, known)]))
+}
+
 function walkPair(a, b, fn) {
   if (object(a) && object(b)) {
     for (const k of Object.keys(a)) walkPair(a[k], b[k], fn)
@@ -74,6 +88,8 @@ export class Comparator {
         this.fixed.add(this.forward.get(id) ?? id)
       }
     }
+    step = { ...step, responses: arranged(step.responses, id => this.forward.get(id) ?? (this.fixed.has(id) ? id : '')) }
+    result = { ...result, responses: arranged(result.responses, id => this.inverse.has(id) || this.fixed.has(id) ? id : '') }
     for (const res of step.responses) {
       if (res?.json?.pendingLootSessionId) newIds.add(res.json.pendingLootSessionId)
     }

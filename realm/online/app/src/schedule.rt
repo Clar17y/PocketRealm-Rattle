@@ -1,0 +1,245 @@
+//! One periodic thread. Slots submit through the ordinary board, never through the door.
+//! Rounds supplies the due-row scans and reducers. Missed ticks require one scan, not a burst.
+
+use crate::log::Trace;
+use crate::messages::{self, Publish};
+use onlinedoor::Bell;
+use onlineworks::{Act, Board, Done, Failure, Mode, Tx, Why, Work};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot { BossRounds, ExpeditionRounds, Roulette, Spawns, Weekly, Latency, Cleanup, Retention }
+
+#[derive(Default)]
+pub struct Schedule {
+    second: Option<u64>,
+    minute: Option<u64>,
+    hour: Option<u64>,
+    day: Option<u64>,
+    receipts: Sweep,
+    sessions: Sweep,
+    samples: Sweep,
+}
+
+// Each deletion is an independent, idempotent statement. Lock only expired versions.
+// A concurrent renewal either wins the lock or recreates the row after the delete.
+const RECEIPTS: &str = "DELETE FROM rattle.receipts WHERE action IN (SELECT action FROM rattle.receipts
+    WHERE made < now() - INTERVAL '1 hour' ORDER BY made LIMIT 10000 FOR UPDATE SKIP LOCKED)";
+const SAMPLES: &str = "DELETE FROM api_latency_snapshots WHERE ctid IN (SELECT ctid FROM api_latency_snapshots
+    WHERE bucket_start < now() AT TIME ZONE 'UTC' - INTERVAL '30 days' LIMIT 10000 FOR UPDATE SKIP LOCKED)";
+const EXPIRED: [&str; 5] = [
+    "DELETE FROM rattle.room_fights WHERE ctid IN
+        (SELECT ctid FROM rattle.room_fights WHERE expires_ms <= $1::bigint LIMIT 10000 FOR UPDATE SKIP LOCKED)",
+    "DELETE FROM rattle.expedition_fights WHERE ctid IN
+        (SELECT ctid FROM rattle.expedition_fights WHERE expires_ms <= $1::bigint LIMIT 10000 FOR UPDATE SKIP LOCKED)",
+    "DELETE FROM rattle.pending_loot WHERE ctid IN
+        (SELECT ctid FROM rattle.pending_loot WHERE expires_at <= $1::bigint LIMIT 10000 FOR UPDATE SKIP LOCKED)",
+    "DELETE FROM rattle.attempts WHERE ctid IN
+        (SELECT ctid FROM rattle.attempts WHERE until_ms <= $1::bigint LIMIT 10000 FOR UPDATE SKIP LOCKED)",
+    "DELETE FROM rattle.cooldowns WHERE ctid IN
+        (SELECT ctid FROM rattle.cooldowns WHERE until_ms <= $1::bigint LIMIT 10000 FOR UPDATE SKIP LOCKED)",
+];
+
+#[derive(Clone, Copy)]
+enum Cleanup { Receipts, Sessions, Samples }
+
+impl Act for Cleanup {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { Mode::One }
+    fn seed(&self) -> u32 { 0 }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let full = match self {
+            Cleanup::Receipts => tx.ask(RECEIPTS, &[])?.rows_affected() == Some(10_000),
+            Cleanup::Samples => tx.ask(SAMPLES, &[])?.rows_affected() == Some(10_000),
+            Cleanup::Sessions => {
+                let mut more = false;
+                let now = tx.now;
+                for statement in EXPIRED {
+                    more |= tx.ask(statement, &[&now])?.rows_affected() == Some(10_000);
+                }
+                more
+            }
+        };
+        Ok(Done { status: if full { 200 } else { 204 }, ..Done::default() })
+    }
+}
+
+#[derive(Default)]
+struct Sweep { pending: Arc<AtomicBool> }
+
+impl Sweep {
+    fn start(&self) { self.pending.store(true, Ordering::SeqCst); }
+
+    fn step(&self, board: &Board, job: Cleanup, name: &'static str) {
+        if !self.pending.swap(false, Ordering::SeqCst) { return; }
+        let (pending, trace) = (self.pending.clone(), Trace::background("-", name));
+        let own = trace.clone();
+        if board.put(Box::new(job), move |result| match result {
+            Ok(done) => {
+                own.answered(done.status, &done.body, None);
+                if done.status == 200 || done.status >= 500 { pending.store(true, Ordering::SeqCst); }
+            }
+            Err(failure) => { own.failed(&failure); pending.store(true, Ordering::SeqCst); }
+        }).is_err() {
+            trace.crowded();
+            self.start();
+        }
+    }
+}
+
+fn reached(last: &mut Option<u64>, slot: u64) -> bool {
+    if last.is_some_and(|seen| slot <= seen) { return false; }
+    *last = Some(slot);
+    true
+}
+
+impl Schedule {
+    fn due(&mut self, now: u64, mut run: impl FnMut(Slot)) {
+        if reached(&mut self.second, now / 1000) {
+            run(Slot::BossRounds);
+            run(Slot::ExpeditionRounds);
+            run(Slot::Roulette);
+        }
+        if reached(&mut self.minute, now / 60_000) {
+            run(Slot::Weekly);
+            run(Slot::Latency);
+            run(Slot::Spawns);
+        }
+        if reached(&mut self.hour, now / 3_600_000) { run(Slot::Cleanup); }
+        if reached(&mut self.day, now / 86_400_000) { run(Slot::Retention); }
+    }
+
+    pub fn tick(&mut self, board: &Board, now: u64, production: bool, mut run: impl FnMut(Slot)) {
+        let mut hourly = false;
+        let mut daily = false;
+        self.due(now, |slot| match slot {
+            Slot::Cleanup => hourly = true,
+            Slot::Retention => daily = true,
+            _ if production => run(slot),
+            _ => {}
+        });
+        if hourly { self.receipts.start(); }
+        self.receipts.step(board, Cleanup::Receipts, "receipts");
+        if production {
+            if hourly { self.sessions.start(); }
+            if daily { self.samples.start(); }
+            self.sessions.step(board, Cleanup::Sessions, "sessions");
+            self.samples.step(board, Cleanup::Samples, "retention");
+        }
+    }
+}
+
+// Publish the two counts together from the socket thread, only on membership changes.
+static ONLINE: std::sync::Mutex<(usize, usize)> = std::sync::Mutex::new((0, 0));
+
+pub fn presence(sessions: usize, players: usize) {
+    if let Ok(mut pair) = ONLINE.lock() { *pair = (sessions, players); }
+}
+
+// Linux x86-64 uses 4 KiB pages. The second statm field counts resident pages.
+fn resident_mb(statm: &str) -> f64 {
+    let pages = statm.split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    (pages as f64 * 100.0 / 256.0).round() / 100.0
+}
+
+type Job = Box<dyn Act + Send>;
+
+// The board calls us after the transaction. Enqueue only the next piece, without waiting for a worker.
+// Every unfinished job remains in week_jobs for the next minute, including after a full queue or restart.
+struct Week {
+    board: Arc<Board>,
+    publish: Publish,
+    bell: Bell,
+    pieces: std::collections::VecDeque<Job>,
+}
+
+impl Week {
+    fn enqueue(mut self, job: Job, plan: bool) {
+        let board = self.board.clone();
+        let trace = Trace::background("-", if plan { "weekly" } else { "weekly-piece" });
+        let own = trace.clone();
+        if board.put(job, move |result| {
+            match result {
+                Ok(done) => {
+                    own.answered(done.status, &done.body, None);
+                    if plan { self.pieces.extend(onlineawards::weekly_pieces(&done)); }
+                    messages::send(&self.publish, &self.bell, done.live);
+                }
+                Err(failure) => own.failed(&failure),
+            }
+            if let Some(next) = self.pieces.pop_front() { self.enqueue(next, false); }
+        }).is_err() { trace.crowded(); }
+    }
+}
+
+pub fn periodic(board: &Arc<Board>, publish: &Publish, bell: &Bell, slot: Slot, now: u64, seed: fn(&str) -> Option<u32>) {
+    let (name, job): (&'static str, fn(u32) -> Job) = match slot {
+        Slot::BossRounds | Slot::ExpeditionRounds => {
+            let bosses = slot == Slot::BossRounds;
+            let Some(draw) = seed("") else {
+                Trace::background("-", if bosses { "boss" } else { "expedition" }).failed(&Failure::new(Why::Broken, "random", ""));
+                return;
+            };
+            let (publish, bell) = (publish.clone(), bell.clone());
+            onlinerounds::schedule_rounds(board, bosses, draw, move |live| messages::send(&publish, &bell, live));
+            return;
+        }
+        Slot::Roulette => ("roulette", onlineoffice::due_roulette),
+        Slot::Spawns => ("events", onlinerounds::spawn_job),
+        Slot::Weekly => {
+            let week = Week { board: board.clone(), publish: publish.clone(), bell: bell.clone(), pieces: Default::default() };
+            week.enqueue(onlineawards::weekly_tick(now), true);
+            return;
+        }
+        Slot::Latency => {
+            let (sessions, players) = ONLINE.lock().map(|pair| *pair).unwrap_or_default();
+            let memory = std::fs::read_to_string("/proc/self/statm").map_or(0.0, |data| resident_mb(&data));
+            if let Some(flush) = onlineoffice::flush_latency(now, sessions, players, memory) {
+                submit(board, publish, bell, Trace::background("-", "latency"), flush);
+            }
+            return;
+        }
+        Slot::Cleanup | Slot::Retention => return,
+    };
+    let trace = Trace::background("-", name);
+    let Some(seed) = seed("") else {
+        trace.failed(&Failure::new(Why::Broken, "random", ""));
+        return;
+    };
+    submit(board, publish, bell, trace, job(seed));
+}
+
+pub fn submit(board: &Board, publish: &Publish, bell: &Bell, trace: Trace, job: Job) {
+    let (publish, bell, own) = (publish.clone(), bell.clone(), trace.clone());
+    if board.put(job, move |result| match result {
+        Ok(done) => {
+            own.answered(done.status, &done.body, None);
+            messages::send(&publish, &bell, done.live);
+        }
+        Err(failure) => own.failed(&failure),
+    }).is_err() { trace.crowded(); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resident_pages() {
+        assert_eq!(resident_mb("2048 288 20 1"), 1.13);
+        assert_eq!(resident_mb("2048 287"), 1.12);
+        assert_eq!(resident_mb(""), 0.0);
+        assert_eq!(resident_mb("2048 -1"), 0.0);
+    }
+
+    #[test]
+    fn missed_ticks_and_backwards_clock() {
+        let mut schedule = Schedule::default();
+        for (now, expected) in [(0, 8), (999, 0), (1000, 3), (120_000, 6), (0, 0), (3_600_000, 7), (86_400_000, 8)] {
+            let mut slots = Vec::new();
+            schedule.due(now, |slot| slots.push(slot));
+            assert_eq!(slots.len(), expected);
+        }
+    }
+}

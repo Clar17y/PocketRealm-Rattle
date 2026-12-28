@@ -1,0 +1,70 @@
+//! Public world event routes: GET /events/zone/:zoneId, GET /events/:id.
+//! Source: apps/api/src/routes/worldEvents.ts.
+
+use json::{Json, object};
+use onlineevents::{by_id, to_json};
+use onlineparts::{json, refused};
+use onlineworks::{Done, Tx, Work};
+
+pub fn by_zone(tx: &mut Tx<'_>, zone_id: &str) -> Work<Done> {
+    let active = onlineevents::active(tx, Some(zone_id))?;
+    let mut items = Vec::with_capacity(active.len());
+    for ev in &active {
+        items.push(to_json(ev)?);
+    }
+    Ok(json(200, &object! { "events": Json::List(items) }))
+}
+
+pub fn detail(tx: &mut Tx<'_>, id: &str, request_id: &str) -> Work<Done> {
+    let Some(ev) = by_id(tx, id)? else {
+        return Ok(refused(&api::refusal(404, "NOT_FOUND", "Event not found"), request_id));
+    };
+    Ok(json(200, &object! { "event": to_json(&ev)? }))
+}
+
+/// The event scheduler never resolves a combat round.
+pub fn tick(tx: &mut Tx<'_>) -> Work<Done> {
+    let mut done = crate::empty();
+    onlineevents::check_and_spawn(tx, &mut done.live, |_, _| Ok(()))?;
+    Ok(done)
+}
+
+pub fn page(tx: &mut Tx<'_>, saved: &std::cell::Cell<bool>) -> Work<Done> {
+    let mut live = Vec::new();
+    if !saved.get() {
+        match tick(tx) {
+            Ok(done) => live = done.live,
+            // Keep the normal View to Write transition. Any other failure must first roll back
+            // the entire attempt, including its cooldowns and any queued announcements.
+            Err(onlineworks::Fault::Db(onlinebase::Trouble::Refused(code))) if code == "25006" => {
+                return Err(onlinebase::Trouble::Refused(code).into());
+            }
+            Err(_) => {
+                saved.set(true);
+                return Err(onlineworks::Fault::Replan);
+            }
+        }
+    }
+    let rows = onlineevents::all_active(tx)?;
+    let events = rows.iter().map(to_json).collect::<Work<Vec<_>>>()?;
+    let mut done = json(200, &object! { "events": Json::List(events) });
+    done.live = live;
+    Ok(done)
+}
+
+// The background clock runs on startup and every minute. The slot serializes the hourly sweep.
+// A restart must also sweep if the previous process set a deadline less than an hour ago.
+pub fn background(tx: &mut Tx<'_>) -> Work<Done> {
+    static START: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let now = tx.now;
+    let boot = *START.get_or_init(|| now);
+    const HOUR: u64 = 3_600_000;
+    if tx.ask("SELECT 1 FROM rattle.cooldowns WHERE subject='accounts:premium'
+        AND until_ms>$1::bigint AND until_ms>=$2::bigint", &[&now, &boot.saturating_add(HOUR)])?.is_empty() {
+        tx.ask("UPDATE accounts SET is_premium=false WHERE is_premium
+            AND premium_expires_at<=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'", &[&now])?;
+        tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms) VALUES('accounts:premium',$1::bigint)
+            ON CONFLICT(subject) DO UPDATE SET until_ms=excluded.until_ms", &[&now.saturating_add(HOUR)])?;
+    }
+    tick(tx)
+}

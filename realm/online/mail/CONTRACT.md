@@ -1,0 +1,50 @@
+# Account letters
+
+The server starts one sender when RESEND_API_KEY is nonempty. Without it the server reports
+once that it sends no mail. Mail never changes the HTTP response to a committed action.
+The comparison program confines configured delivery to a closed loopback port.
+
+| Setting | Default |
+| --- | --- |
+| EMAIL_FROM | noreply@pocketrealm.gg |
+| APP_URL | http://localhost:3002, but a hosted server needs a value |
+| RESEND_URL | https://api.resend.com/emails |
+| SSL_CERT_FILE | /etc/ssl/certs/ca-certificates.crt |
+
+The HTTPS destination has a DNS or IPv4 host, optional port and a path. No redirects.
+The request target, authority and bearer key contain only visible ASCII bytes. The account's
+email address and the sender are JSON strings, never inserted into HTTP headers. The template
+uses the original's four HTML escapes, preserving apostrophes and whitespace. The link uses
+the configured application URL and a fresh hexadecimal token.
+
+## Sending
+
+A write attempt owns one deferred enqueue. The worker releases it only on success after COMMIT
+or after confirming the saved receipt. Rollback, refusal, abandoned attempts and unresolved
+commits discard it. There is no durable outbox. Crashes can lose pending letters, and a remote
+failure after delivery can leave its outcome unknown.
+
+The queue holds at most 256 waiting letters in addition to the one in progress. The sender takes
+no database connection and releases the queue lock before network I/O. A full queue discards
+the new letter. SIGTERM closes admission, discards waiting letters and wakes retry waits. The
+current attempt can finish within the server's shared 20 seconds. The final count includes
+queued letters, subsequent drops and any unfinished attempt at the deadline.
+
+Only the reviewed TLS 1.3 stream and the system-clock root verifier are used. DNS, TCP and the
+handshake share ten seconds. Writing and reading share another twenty. The entire HTTP response
+is limited to 65,536 bytes, including framing. A complete 2xx succeeds. Only 409, 429 and 500 through
+599 retry, with delays of two and ten seconds. A final failure is logged once as a numeric status
+(0 for transport or framing failure). A full queue logs only "full".
+
+Every letter has an `Idempotency-Key` of its own, 128 random bits as 32 hexadecimal digits, and keeps
+it in each attempt. Resend remembers a key for 24 hours and sends one letter for it, so a retry after
+an unclear answer brings no second copy. The original sends each letter once and without a key.
+
+## Evidence
+
+The [pure crate](pure/src/lib.rt) builds the two letters and parses the destination.
+Rattle contracts bound admission, response bytes and retry delays and exclude CR and LF from
+accepted header bytes. Socket, trust store, thread and transaction behavior are checked by
+[the closed trial](../trial/mail.py). [The comparison](../../checks/mail-reference.mjs)
+uses the pinned email service and sanitizer, replacing delivery with a local capture. It checks
+both kinds for 512 names and addresses. Neither check requires a provider account.

@@ -1,0 +1,140 @@
+#![dialect(Rust)]
+
+//! The main thread calls pump after Door::look, request for /socket.io/ and apply for application replies.
+//! Return pipelined HTTP requests to the application's queue. Hand only Lookup and Chat to workers.
+
+#[cfg(test)]
+mod tests;
+
+use onlinedoor::{Answer, Door, Event, Method, Request, Ticket};
+use onlinelive::{Effect, Hub, Input, Time, error, handshake};
+use std::collections::{BTreeMap, VecDeque};
+use std::time::Instant;
+
+pub struct Bridge {
+    hub: Hub,
+    start: Instant,
+    // By the number of the ticket, which is its name in the hub.
+    routes: BTreeMap<u64, Ticket>,
+    pub jobs: Vec<Effect>,
+}
+
+type Requests = VecDeque<(Ticket, Request)>;
+
+fn fresh() -> Option<(String, String)> {
+    Some((jwt::uuid(crypto::random::array::<16>().ok()?), jwt::uuid(crypto::random::array::<16>().ok()?)))
+}
+
+fn reply(door: &mut Door, requests: &mut Requests, ticket: Ticket, (status, bytes): (u16, Vec<u8>)) {
+    let body = String::from_utf8(bytes).unwrap_or_default();
+    requests.extend(door.reply(ticket, Answer { status, body, ..Answer::default() }));
+}
+
+impl Bridge {
+    pub fn new(limit: usize, key: Vec<u8>) -> Self {
+        Self { hub: Hub::new(limit, key), start: Instant::now(), routes: BTreeMap::new(), jobs: Vec::new() }
+    }
+
+    pub fn take_online(&mut self) -> Option<(usize, Vec<String>)> { self.hub.take_online() }
+
+    /// The players in the room of a zone or a guild.
+    pub fn players(&self, room: &str) -> Vec<String> { self.hub.players(room) }
+
+    fn time(&self, unix: u64) -> Time {
+        Time { unix, elapsed: u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX) }
+    }
+
+    fn remove(&mut self, id: u64) -> Option<Ticket> { self.routes.remove(&id) }
+
+    fn ticket(&self, id: u64) -> Option<Ticket> { self.routes.get(&id).copied() }
+
+    /// Call it when the server stops, after Door::shut. Waiting polls get their last answer.
+    pub fn stop(&mut self, door: &mut Door, requests: &mut Requests, unix: u64) {
+        self.apply(door, requests, unix, Input::Stop);
+    }
+
+    pub fn apply(&mut self, door: &mut Door, requests: &mut Requests, unix: u64, input: Input) {
+        let time = self.time(unix);
+        let mut effects = VecDeque::from(self.hub.step(time, input));
+        while let Some(effect) = effects.pop_front() {
+            let failed = match effect {
+                Effect::Reply(id, status, bytes) => {
+                    if let Some(ticket) = self.remove(id) {
+                        reply(door, requests, ticket, (status, bytes));
+                    }
+                    continue;
+                }
+                Effect::Close(id) => {
+                    if let Some(ticket) = self.remove(id) { door.close(ticket); }
+                    continue;
+                }
+                Effect::Accept(id) => {
+                    let Some(ticket) = self.ticket(id) else { continue; };
+                    if door.accept(ticket) { continue; }
+                    // A last HTTP request can no longer upgrade. Obsolete tickets ignore the reply.
+                    reply(door, requests, ticket, error(3));
+                    id
+                }
+                Effect::Send(id, bytes) => {
+                    if self.ticket(id).is_some_and(|ticket| door.send(ticket, &bytes)) { continue; }
+                    id
+                }
+                Effect::Held(id, bytes) => {
+                    if let Some(ticket) = self.ticket(id) { door.hold(ticket, bytes); }
+                    continue;
+                }
+                job => { self.jobs.push(job); continue; }
+            };
+            if let Some(ticket) = self.remove(failed) {
+                door.close(ticket);
+                effects.extend(self.hub.step(time, Input::Gone(failed)));
+            }
+        }
+    }
+
+    pub fn pump(&mut self, door: &mut Door, requests: &mut Requests, unix: u64) {
+        self.apply(door, requests, unix, Input::Tick);
+        loop {
+            let events = door.events();
+            if events.is_empty() { break; }
+            for event in events {
+                let (ticket, data) = match event {
+                    Event::Closed(ticket) => (ticket, None),
+                    Event::Bytes(ticket, bytes) => (ticket, Some(bytes)),
+                };
+                let id = ticket.number();
+                if self.ticket(id).is_some() {
+                    let input = if let Some(bytes) = data { Input::Bytes(id, bytes) } else {
+                        self.remove(id);
+                        Input::Gone(id)
+                    };
+                    self.apply(door, requests, unix, input);
+                }
+            }
+        }
+    }
+
+    pub fn request(&mut self, door: &mut Door, requests: &mut Requests, unix: u64, ticket: Ticket, req: Request) {
+        let method = match req.method {
+            Method::Get => onlinelive::Method::Get,
+            Method::Post => onlinelive::Method::Post,
+            _ => onlinelive::Method::Other,
+        };
+        let pair = if req.method == Method::Get && !req.query.split('&').any(|f| f.starts_with("sid=")) { fresh() } else { None };
+        let id = ticket.number();
+        match handshake(id, ticket.address(), method, &req.query, req.upgrade, req.body, pair) {
+            Ok(input) => {
+                if matches!(&input, Input::Open { .. }) {
+                    if let Some(answer) = door.opening(ticket, self.time(unix).elapsed) {
+                        requests.extend(door.reply(ticket, answer));
+                        return;
+                    }
+                }
+                self.routes.insert(id, ticket);
+                self.apply(door, requests, unix, input);
+                self.pump(door, requests, unix);
+            }
+            Err(code) => reply(door, requests, ticket, error(code)),
+        }
+    }
+}

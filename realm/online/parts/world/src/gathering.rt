@@ -1,0 +1,157 @@
+#![dialect(Rust)]
+
+//! A list request weathers only its matching nodes, before pagination.
+use super::*;
+use std::collections::{BTreeSet, HashMap};
+
+pub(super) struct Query {
+    pub zone: Option<String>,
+    pub resource: Option<String>,
+    pub skill: Option<String>,
+    pub page: u64,
+    pub size: u64,
+}
+
+pub(super) struct Node {
+    pub id: String,
+    pub template: String,
+    pub zone: String,
+    pub name: String,
+    pub kind: String,
+    pub skill: String,
+    pub level: i32,
+    pub base: i32,
+    pub max: i32,
+    pub remaining: i32,
+    pub decayed: i32,
+    pub at: i64,
+}
+
+const NODES: &str = "SELECT p.id,n.id,z.id,z.name,n.resource_type,n.skill_required,n.level_required,n.base_yield,n.max_capacity,
+    p.remaining_capacity,p.decayed_capacity,(extract(epoch FROM p.discovered_at)*1000)::bigint
+    FROM player_resource_nodes p JOIN resource_nodes n ON n.id=p.resource_node_id JOIN zones z ON z.id=n.zone_id
+    WHERE p.player_id=$1::text AND ($2::text IS NULL OR p.id=$2) AND ($3::text IS NULL OR z.id=$3)
+      AND ($4::text IS NULL OR n.resource_type=$4 OR n.resource_type LIKE '%_' || $4)
+      AND ($5::text IS NULL OR n.skill_required=$5) ORDER BY p.discovered_at DESC,p.ctid";
+
+pub(super) fn size(left: i32, max: i32) -> &'static str {
+    if max == 0 { return "Huge"; }
+    let ratio = f64::from(left) / f64::from(max);
+    if ratio <= 0.25 { "Tiny" } else if ratio <= 0.5 { "Small" } else if ratio <= 0.75 { "Medium" }
+    else if ratio <= 0.9 { "Large" } else { "Huge" }
+}
+
+fn category(name: &str) -> String {
+    let lower = name.trim().to_lowercase();
+    lower.rsplit('_').find(|part| !part.is_empty()).unwrap_or(&lower).to_string()
+}
+
+pub(super) fn scroll(value: f64) -> Json {
+    object! { "title": "Gathering Yield Scroll", "effectType": "yield_up", "effectValue": value, "isGlobal": false }
+}
+
+impl Node {
+    pub fn read(r: &rowbase::Row) -> Work<Self> {
+        Ok(Self { id: string(r, 0)?, template: string(r, 1)?, zone: string(r, 2)?, name: string(r, 3)?,
+            kind: string(r, 4)?, skill: string(r, 5)?, level: integer(r, 6)?, base: integer(r, 7)?, max: integer(r, 8)?,
+            remaining: integer(r, 9)?, decayed: integer(r, 10)?, at: rowbase::ms(r, 11)?.ok_or(Fault::BadRow)? })
+    }
+
+    pub fn capacity(&self, now: u64) -> (i32, i32) {
+        let elapsed = if self.at < 0 { now.saturating_add(self.at.unsigned_abs()) } else { now.saturating_sub(self.at as u64) };
+        let target = (elapsed as f64 / 3_600_000.0 * 0.65).floor() as i32;
+        let lost = target.saturating_sub(self.decayed).max(0);
+        (self.remaining.saturating_sub(lost).max(0), target)
+    }
+
+    pub fn save(&self, tx: &mut Tx<'_>, player: &str, left: i32, target: i32) -> Work<()> {
+        let result = if left <= 0 {
+            tx.ask("DELETE FROM player_resource_nodes WHERE player_id=$1::text AND id=$2::text
+                AND remaining_capacity=$3::integer AND decayed_capacity=$4::integer",
+                &[&player, &self.id, &self.remaining, &self.decayed])?
+        } else {
+            tx.ask("UPDATE player_resource_nodes SET remaining_capacity=$5::integer,decayed_capacity=$6::integer
+                WHERE player_id=$1::text AND id=$2::text AND remaining_capacity=$3::integer AND decayed_capacity=$4::integer",
+                &[&player, &self.id, &self.remaining, &self.decayed, &left, &target])?
+        };
+        if result.rows_affected() != Some(1) { return Err(Fault::Replan); }
+        Ok(())
+    }
+
+    fn view(self, badges: Vec<Json>) -> Work<Json> {
+        let at = onlineturns::iso(u64::try_from(self.at).map_err(|_| Fault::BadRow)?);
+        Ok(object! { "id": self.id, "templateId": self.template, "zoneId": self.zone, "zoneName": self.name,
+            "resourceType": self.kind.as_str(), "resourceTypeCategory": category(&self.kind), "skillRequired": self.skill,
+            "levelRequired": f64::from(self.level), "baseYield": f64::from(self.base), "remainingCapacity": f64::from(self.remaining),
+            "maxCapacity": f64::from(self.max), "sizeName": size(self.remaining, self.max), "discoveredAt": at,
+            "weathered": self.decayed > 0, "eventModifiers": badges })
+    }
+}
+
+impl World {
+    pub(super) fn node(&self, tx: &mut Tx<'_>, id: &str) -> Work<Option<Node>> {
+        let none: Option<String> = None;
+        tx.ask(NODES, &[&self.player, &id, &none, &none, &none])?.get(0).map(Node::read).transpose()
+    }
+
+    pub(super) fn nodes(&self, tx: &mut Tx<'_>, query: &Query) -> Work<Done> {
+        let results = tx.ask(NODES, &[&self.player, &None::<String>, &query.zone, &query.resource, &query.skill])?;
+        let mut visible = Vec::new();
+        let mut zones = BTreeSet::new();
+        let mut kinds = BTreeSet::new();
+        for row in &results {
+            let mut node = Node::read(row)?;
+            let (left, target) = node.capacity(tx.now);
+            if target > node.decayed {
+                node.save(tx, &self.player, left, target)?;
+                node.remaining = left;
+                node.decayed = target;
+            }
+            if node.remaining <= 0 { continue; }
+            zones.insert((node.name.clone(), node.zone.clone()));
+            kinds.insert(category(&node.kind));
+            visible.push(node);
+        }
+        let total = visible.len() as u64;
+        let page_size = query.size.max(1);
+        let pages = total.div_ceil(page_size).max(1);
+        let page = query.page.min(pages);
+        let offset = page.saturating_sub(1).saturating_mul(page_size);
+        let mut nodes = Vec::new();
+        let mut by_zone = HashMap::new();
+        let world = if total > 0 { onlineevents::active(tx, None)? } else { Vec::new() };
+        let buff = onlinegrowth::buff(tx, &self.player, "gathering_yield")?.map_or(0.0, |b| b.bonus);
+        for node in visible.into_iter().skip(offset as usize).take(page_size as usize) {
+            if !by_zone.contains_key(&node.zone) {
+                by_zone.insert(node.zone.clone(), onlineevents::active(tx, Some(&node.zone))?);
+            }
+            let local = by_zone.get(&node.zone).ok_or(Fault::BadRow)?;
+            let mut badges = onlineevents::effects(local, &world, None, Some(&node.kind))?.badges;
+            if buff > 0.0 { badges.push(scroll(buff)); }
+            nodes.push(node.view(badges)?);
+        }
+        let zones: Vec<_> = zones.into_iter().map(|(name, id)| object! { "id": id, "name": name }).collect();
+        let pagination = object! { "page": page, "pageSize": page_size, "total": total, "totalPages": pages,
+            "hasNext": query.page < pages, "hasPrevious": query.page > 1 };
+        let filters = object! { "zones": zones, "resourceTypes": kinds.into_iter().collect::<Vec<_>>() };
+        Ok(json(200, &object! { "nodes": nodes, "pagination": pagination, "filters": filters }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weathering_charges_only_new_units() {
+        let mut node = Node { id: "p".into(), template: "t".into(), zone: "z".into(), name: "Z".into(), kind: "Copper Ore".into(),
+            skill: "mining".into(), level: 1, base: 1, max: 20, remaining: 20, decayed: 0, at: 0 };
+        assert_eq!(node.capacity(72_000_000), (7, 13));
+        node.remaining = 7;
+        node.decayed = 13;
+        assert_eq!(node.capacity(72_000_000), (7, 13));
+        assert_eq!(size(5, 20), "Tiny");
+        assert_eq!(category("Copper Ore"), "copper ore");
+        assert_eq!(category("copper_ore"), "ore");
+    }
+}

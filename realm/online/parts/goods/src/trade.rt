@@ -1,0 +1,339 @@
+#![dialect(Rust)]
+
+//! Selling and durability repair routes.
+
+use super::*;
+
+fn sell_price_unit(item: &Item, tpl: &ItemTemplate) -> i64 {
+    let Some(base) = tpl.sell_price else { return 0 };
+    if base <= 0 {
+        return 0;
+    }
+    let mult: i64 = match item.rarity.as_str() {
+        "common" => 1,
+        "uncommon" => 2,
+        "rare" => 4,
+        "epic" => 8,
+        "legendary" => 16,
+        _ => 1,
+    };
+    let mut price = i64::from(base).saturating_mul(mult);
+    if let (Some(cur), Some(max)) = (item.current_durability, item.max_durability) {
+        if max > 0 {
+            let ratio = cur / f64::from(max);
+            if ratio < 0.5 {
+                price = ((price as f64) * ratio).floor() as i64;
+            }
+        }
+    }
+    price.max(1)
+}
+
+fn repair_turn_cost(tier: i32, broken: bool) -> u32 {
+    rules::repair_price(tier.max(0) as u32, broken)
+}
+
+struct RepairOutcome {
+    new_max: i32,
+    decay: i32,
+    destroyed: bool,
+}
+
+fn apply_repair_durability(tx: &mut Tx<'_>, item: &Item, tpl: &ItemTemplate) -> Work<RepairOutcome> {
+    let max = item.max_durability.unwrap_or(tpl.max_durability);
+    tx.rng.unit();
+    let decay = rules::decay(roll::rank(&item.rarity).unwrap_or(0), tx.rng.x) as i32;
+    let new_max = max.saturating_sub(decay).max(0);
+
+    if new_max <= 0 {
+        tx.ask("UPDATE public.player_equipment SET item_id = NULL WHERE item_id = $1::text", &[&item.id])?;
+        let d = tx.ask("DELETE FROM public.items WHERE id = $1::text", &[&item.id])?;
+        if d.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        return Ok(RepairOutcome { new_max: 0, decay, destroyed: true });
+    }
+
+    let new_cur = f64::from(new_max);
+    let u = tx.ask(
+        "UPDATE public.items SET max_durability=$2::integer, current_durability=$3::double precision \
+         WHERE id=$1::text AND owner_id=$4::text",
+        &[&item.id, &new_max, &new_cur, &item.owner_id],
+    )?;
+    if u.rows_affected() != Some(1) {
+        return Err(Fault::Replan);
+    }
+    Ok(RepairOutcome { new_max, decay, destroyed: false })
+}
+
+fn spend_turns_direct(tx: &mut Tx<'_>, player: &str, amount: u32) -> Work<Result<Json, Refusal>> {
+    Ok(onlineturns::checked_change(tx, player, amount, false)?
+        .map(|step| turn_spend_json(step.previous, amount, step.balance, tx.now, step.wait)))
+}
+
+fn player_gold(tx: &mut Tx<'_>, player: &str) -> Work<i32> {
+    let rows = tx.ask("SELECT gold FROM public.players WHERE id=$1::text", &[&player])?;
+    rowbase::int(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)
+}
+
+impl Goods {
+    pub(super) fn sell(&self, tx: &mut Tx<'_>, item_id: &str, quantity: Option<i32>) -> Work<Done> {
+        let p = &self.player;
+        if let Err(err) = assert_in_town(tx, p)? {
+            return Ok(self.fail(&err));
+        }
+        let Some((item, tpl)) = load_item_with_template(tx, item_id)? else {
+            return Ok(self.error(404, "NOT_FOUND", "Item not found"));
+        };
+        if item.owner_id != *p {
+            return Ok(self.error(404, "NOT_FOUND", "Item not found"));
+        }
+        if is_equipped(tx, p, item_id)? {
+            return Ok(self.error(400, "ITEM_EQUIPPED", "Cannot sell equipped items"));
+        }
+        if item.in_stash {
+            return Ok(self.error(400, "ITEM_STASHED", "Cannot sell stashed items"));
+        }
+        if item.is_soulbound {
+            return Ok(self.error(400, "ITEM_SOULBOUND", "Soulbound items cannot be sold"));
+        }
+        if tpl.sell_price.unwrap_or(0) <= 0 {
+            return Ok(self.error(400, "NOT_SELLABLE", "Item cannot be sold"));
+        }
+        let sell_qty = quantity.unwrap_or(item.quantity);
+        if sell_qty <= 0 || sell_qty > item.quantity {
+            return Ok(self.error(400, "INVALID_QUANTITY", "Invalid quantity"));
+        }
+
+        let unit = sell_price_unit(&item, &tpl);
+        let earned_i64 = unit.checked_mul(i64::from(sell_qty)).ok_or(Fault::BadRow)?;
+        let gold_earned = i32::try_from(earned_i64).map_err(|_| Fault::BadRow)?;
+
+        if sell_qty >= item.quantity {
+            let d = tx.ask("DELETE FROM public.items WHERE id=$1::text", &[&item_id])?;
+            if d.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        } else {
+            let left = item.quantity.checked_sub(sell_qty).ok_or(Fault::BadRow)?;
+            let u = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&item_id, &left])?;
+            if u.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        }
+
+        let g_rows = tx.ask(
+            "UPDATE public.players SET gold = gold + $2::integer WHERE id=$1::text RETURNING gold",
+            &[&p, &gold_earned],
+        )?;
+        let new_gold = rowbase::int(g_rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+
+        let remaining_dtos = if sell_qty < item.quantity {
+            bag::items(tx, std::slice::from_ref(&item.id), None)?
+        } else { Vec::new() };
+        let used = bag::used_slots(tx, p)?;
+        let totals = bag::material_totals(tx, p)?;
+        let mut state_updates = Json::Object(Vec::new());
+        if remaining_dtos.is_empty() {
+            append(&mut state_updates, "inventoryRemoved", Json::from(vec![item_id.to_string()]));
+        } else {
+            append(&mut state_updates, "inventoryUpdated", Json::List(remaining_dtos));
+        }
+        append(&mut state_updates, "gold", Json::from(f64::from(new_gold)));
+        append(&mut state_updates, "inventoryUsedSlots", Json::from(used));
+        append(&mut state_updates, "materialTotals", totals);
+
+        Ok(json(200, &object! {
+            "goldEarned": f64::from(gold_earned),
+            "newGold": f64::from(new_gold),
+            "stateUpdates": state_updates,
+        }))
+    }
+
+    pub(super) fn sell_bulk(&self, tx: &mut Tx<'_>, item_ids: &[String]) -> Work<Done> {
+        let p = &self.player;
+        if let Err(err) = assert_in_town(tx, p)? {
+            return Ok(self.fail(&err));
+        }
+        let mut total_gold: i64 = 0;
+        let mut sold_count: u32 = 0;
+        for (item, tpl) in batch_items(tx, p, item_ids, false)? {
+            if item.is_soulbound || tpl.sell_price.unwrap_or(0) <= 0 { continue; }
+            let earned = sell_price_unit(&item, &tpl).checked_mul(i64::from(item.quantity)).ok_or(Fault::BadRow)?;
+            total_gold = total_gold.checked_add(earned).ok_or(Fault::BadRow)?;
+            sold_count = sold_count.saturating_add(1);
+            let d = tx.ask("DELETE FROM public.items WHERE id=$1::text", &[&item.id])?;
+            if d.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        }
+        let delta = i32::try_from(total_gold).map_err(|_| Fault::BadRow)?;
+        let g_rows = tx.ask(
+            "UPDATE public.players SET gold = gold + $2::integer WHERE id=$1::text RETURNING gold",
+            &[&p, &delta],
+        )?;
+        let new_gold = rowbase::int(g_rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+        let used = bag::used_slots(tx, p)?;
+        let totals = bag::material_totals(tx, p)?;
+
+        Ok(json(200, &object! {
+            "totalGoldEarned": total_gold as f64,
+            "newGold": f64::from(new_gold),
+            "soldCount": sold_count,
+            "stateUpdates": object! {
+                "inventoryRemoved": item_ids.to_vec(),
+                "gold": f64::from(new_gold),
+                "inventoryUsedSlots": used,
+                "materialTotals": totals,
+            },
+        }))
+    }
+
+    pub(super) fn repair(&self, tx: &mut Tx<'_>, item_id: &str) -> Work<Done> {
+        let p = &self.player;
+        let Some((item, tpl)) = load_item_with_template(tx, item_id)? else {
+            return Ok(self.error(404, "NOT_FOUND", "Item not found"));
+        };
+        if item.owner_id != *p {
+            return Ok(self.error(404, "NOT_FOUND", "Item not found"));
+        }
+        if tpl.item_type != "weapon" && tpl.item_type != "armor" {
+            return Ok(self.error(400, "INVALID_ITEM_TYPE", "Only weapons/armor can be repaired"));
+        }
+        let current = item.current_durability.unwrap_or(f64::from(tpl.max_durability));
+        let max = item.max_durability.unwrap_or(tpl.max_durability);
+        if current >= f64::from(max) {
+            return Ok(json(200, &object! {
+                "repaired": false,
+                "itemId": item.id,
+                "currentDurability": current,
+                "maxDurability": f64::from(max),
+            }));
+        }
+
+        let guild_mods = tax::modifiers(tx, p)?;
+        let base_cost = repair_turn_cost(tpl.tier, current <= 0.0);
+        let turn_cost = if guild_mods.repair_cost_reduction > 0.0 {
+            ((f64::from(base_cost) * (1.0 - guild_mods.repair_cost_reduction)).round().max(1.0)) as u32
+        } else {
+            base_cost
+        };
+        let turns = match spend_turns_direct(tx, p, turn_cost)? {
+            Ok(t) => t,
+            Err(err) => return Ok(self.fail(&err)),
+        };
+        let outcome = apply_repair_durability(tx, &item, &tpl)?;
+        let gold = player_gold(tx, p)?;
+
+        let state_updates = if outcome.destroyed {
+            let used = bag::used_slots(tx, p)?;
+            let totals = bag::material_totals(tx, p)?;
+            object! {
+                "inventoryRemoved": vec![item.id.clone()],
+                "inventoryUsedSlots": used,
+                "gold": f64::from(gold),
+                "materialTotals": totals,
+            }
+        } else {
+            let dtos = bag::items(tx, std::slice::from_ref(&item.id), None)?;
+            object! {
+                "inventoryUpdated": Json::List(dtos),
+                "gold": f64::from(gold),
+            }
+        };
+
+        Ok(json(200, &object! {
+            "repaired": true,
+            "turns": turns,
+            "turnCost": turn_cost,
+            "itemId": item.id,
+            "name": tpl.name,
+            "currentDurability": f64::from(outcome.new_max),
+            "maxDurability": f64::from(outcome.new_max),
+            "maxDurabilityDecay": f64::from(outcome.decay),
+            "destroyed": outcome.destroyed,
+            "stateUpdates": state_updates,
+        }))
+    }
+
+    pub(super) fn repair_equipped(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let p = &self.player;
+        let sql = format!(
+            "SELECT e.slot, {JOINED_ITEM_COLS} \
+             FROM public.player_equipment e \
+             JOIN public.items i ON i.id = e.item_id \
+             JOIN public.item_templates t ON t.id = i.template_id \
+             WHERE e.player_id = $1::text AND e.item_id IS NOT NULL ORDER BY e.ctid"
+        );
+        let rows = tx.ask(&sql, &[&p])?;
+        struct Damaged {
+            slot: String,
+            item: Item,
+            tpl: ItemTemplate,
+            turn_cost: u32,
+        }
+        let mut damaged: Vec<Damaged> = Vec::new();
+        let mut total_turn_cost: u32 = 0;
+        for row in &rows {
+            let slot = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            let (item, tpl) = read_joined(row, 1)?;
+            if tpl.item_type != "weapon" && tpl.item_type != "armor" {
+                continue;
+            }
+            let current = item.current_durability.unwrap_or(f64::from(tpl.max_durability));
+            let max = item.max_durability.unwrap_or(tpl.max_durability);
+            if current < f64::from(max) {
+                let cost = repair_turn_cost(tpl.tier, current <= 0.0);
+                total_turn_cost = total_turn_cost.checked_add(cost).ok_or(Fault::BadRow)?;
+                damaged.push(Damaged { slot, item, tpl, turn_cost: cost });
+            }
+        }
+        if damaged.is_empty() {
+            return Ok(json(200, &object! {
+                "repaired": false,
+                "totalTurnCost": 0u32,
+                "items": Json::List(Vec::new()),
+            }));
+        }
+
+        let turns = match spend_turns_direct(tx, p, total_turn_cost)? {
+            Ok(t) => t,
+            Err(err) => return Ok(self.fail(&err)),
+        };
+
+        let mut repaired_json = Vec::with_capacity(damaged.len());
+        let mut surviving_ids = Vec::new();
+        let mut destroyed_ids = Vec::new();
+        for d in damaged {
+            let outcome = apply_repair_durability(tx, &d.item, &d.tpl)?;
+            if outcome.destroyed {
+                destroyed_ids.push(d.item.id.clone());
+            } else {
+                surviving_ids.push(d.item.id.clone());
+            }
+            repaired_json.push(object! {
+                "itemId": d.item.id,
+                "name": d.tpl.name,
+                "slot": d.slot,
+                "turnCost": d.turn_cost,
+                "currentDurability": f64::from(outcome.new_max),
+                "maxDurability": f64::from(outcome.new_max),
+                "maxDurabilityDecay": f64::from(outcome.decay),
+                "destroyed": outcome.destroyed,
+            });
+        }
+
+        let surviving_dtos = bag::items(tx, &surviving_ids, None)?;
+        let gold = player_gold(tx, p)?;
+        let mut state_updates = object! {
+            "inventoryUpdated": Json::List(surviving_dtos),
+        };
+        if !destroyed_ids.is_empty() {
+            append(&mut state_updates, "inventoryRemoved", Json::from(destroyed_ids.clone()));
+        }
+        append(&mut state_updates, "gold", Json::from(f64::from(gold)));
+        if !destroyed_ids.is_empty() {
+            append(&mut state_updates, "materialTotals", bag::material_totals(tx, p)?);
+        }
+
+        Ok(json(200, &object! {
+            "repaired": true,
+            "turns": turns,
+            "totalTurnCost": total_turn_cost,
+            "items": Json::List(repaired_json),
+            "stateUpdates": state_updates,
+        }))
+    }
+}

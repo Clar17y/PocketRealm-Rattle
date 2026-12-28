@@ -1,0 +1,196 @@
+#![dialect(Rust)]
+
+//! Single salvage refuses an invalid piece. A batch skips it, counting each eligible ID once.
+use super::*;
+use make::{Changes, extend, owned_gear, piece, quotes, templates, turns};
+
+struct Plan {
+    item: Item,
+    name: String,
+    recipe: String,
+    cost: u32,
+    materials: Vec<(String, i32)>,
+}
+
+struct Refund {
+    id: String,
+    bag: i32,
+    stash: i32,
+}
+
+fn refunds(materials: Vec<(String, i32)>) -> Vec<(String, i32)> {
+    let mut result = Vec::new();
+    let mut richest = None;
+    let mut largest = 0;
+    for (id, qty) in materials {
+        if qty > largest { richest = Some(id.clone()); largest = qty; }
+        let count = (f64::from(qty) * 0.6).floor() as i32;
+        if count > 0 { result.push((id, count)); }
+    }
+    if result.is_empty() {
+        if let Some(id) = richest { result.push((id, 1)); }
+    }
+    result
+}
+
+fn totals(plans: &[Plan], batch: bool) -> Work<Vec<Refund>> {
+    let mut out: Vec<Refund> = Vec::new();
+    for plan in plans {
+        for (id, qty) in &plan.materials {
+            if batch {
+                if let Some(entry) = out.iter_mut().find(|e| &e.id == id) {
+                    let n = if plan.item.in_stash { &mut entry.stash } else { &mut entry.bag };
+                    *n = n.checked_add(*qty).ok_or(Fault::BadRow)?;
+                    continue;
+                }
+            }
+            let (bag, stash) = if plan.item.in_stash { (0, *qty) } else { (*qty, 0) };
+            out.push(Refund { id: id.clone(), bag, stash });
+        }
+    }
+    Ok(out)
+}
+
+fn mint(tx: &mut Tx<'_>, player: &str, t: &ItemTemplate, refund: Refund, changes: &mut Changes) -> Work<(Json, Vec<String>)> {
+    let total = refund.bag.checked_add(refund.stash).ok_or(Fault::BadRow)?;
+    let mut ids = Vec::new();
+    for (qty, stash) in [(refund.bag, false), (refund.stash, true)] {
+        if qty == 0 { continue; }
+        if t.stackable {
+            let stack = bag::add_stackable(tx, player, &t.id, qty, stash)?.map_err(|_| Fault::BadRow)?;
+            ids.push(changes.stack(stack));
+        } else {
+            let max = matches!(t.item_type.as_str(), "weapon" | "armor").then_some(t.max_durability);
+            for _ in 0..qty {
+                let item = piece(tx, player, &t.id, "common", max, None, stash)?;
+                changes.added.push(item.id.clone());
+                ids.push(item.id);
+            }
+        }
+    }
+    Ok((object! { "templateId": t.id.as_str(), "name": t.name.as_str(), "quantity": f64::from(total) }, ids))
+}
+
+impl Goods {
+    fn salvage_plans(&self, tx: &mut Tx<'_>, ids: &[String], batch: bool) -> Work<Result<Vec<Plan>, Done>> {
+        let p = &self.player;
+        let mut pieces = Vec::new();
+        if batch {
+            let sql = format!("SELECT {JOINED_ITEM_COLS} FROM items i JOIN item_templates t ON i.template_id=t.id
+                WHERE i.owner_id=$1::text AND i.id=ANY($2::text[]) AND i.quantity=1 AND NOT i.is_soulbound
+                AND t.item_type IN ('weapon','armor') AND NOT EXISTS
+                    (SELECT 1 FROM player_equipment e WHERE e.player_id=i.owner_id AND e.item_id=i.id) ORDER BY i.ctid");
+            for row in &tx.ask(&sql, &[&p, &ids.to_vec()])? { pieces.push(read_joined(row, 0)?); }
+        } else {
+            let pair = match owned_gear(tx, p, ids.first().ok_or(Fault::BadRow)?)? {
+                Ok(pair) => pair, Err(e) => return Ok(Err(self.fail(&e))),
+            };
+            if pair.0.is_soulbound { return Ok(Err(self.error(400, "ITEM_SOULBOUND", "Soulbound items cannot be salvaged"))); }
+            pieces.push(pair);
+        }
+        let quotes = quotes(tx, p, pieces.iter().map(|(_, t)| t.id.clone()).collect(), 50)?;
+        let mut plans = Vec::new();
+        for (item, t) in pieces {
+            let Some(r) = quotes.get(&t.id) else {
+                if batch { continue; }
+                return Ok(Err(self.error(400, "NOT_SALVAGEABLE", "This item cannot be salvaged")));
+            };
+            let materials = refunds(inventory::parse_materials(&r.materials)?);
+            if materials.is_empty() {
+                if batch { continue; }
+                return Ok(Err(self.error(400, "NOT_SALVAGEABLE", "No salvageable materials for this item")));
+            }
+            plans.push(Plan { item, name: t.name, recipe: r.id.clone(), cost: r.cost, materials });
+        }
+        if plans.is_empty() { return Ok(Err(self.error(400, "NO_SALVAGEABLE_ITEMS", "No salvageable items in selection"))); }
+        Ok(Ok(plans))
+    }
+
+    pub(super) fn salvage(&self, tx: &mut Tx<'_>, ids: &[String], batch: bool) -> Work<Done> {
+        let p = &self.player;
+        let plans = match self.salvage_plans(tx, ids, batch)? {
+            Ok(plans) => plans, Err(e) => return Ok(e),
+        };
+        let mut changes = Changes::default();
+        let mut cost = 0u32;
+        for plan in &plans {
+            changes.removed.push(plan.item.id.clone());
+            cost = cost.checked_add(plan.cost).ok_or(Fault::BadRow)?;
+        }
+        let mut materials = Vec::new();
+        let refunds = totals(&plans, batch)?;
+        let templates = templates(tx, refunds.iter().map(|r| r.id.clone()).collect())?;
+        for refund in refunds {
+            let Some(t) = templates.get(&refund.id) else {
+                // The original tries the debit before reporting a broken recipe. Keep stale-site cleanup alone.
+                let Some(bank) = onlineturns::state(tx, p)? else { return Ok(self.error(404, "NOT_FOUND", "Turn bank not found")) };
+                if bank.turns < u64::from(tax::inflated_cost(cost, tax::rate(tx, p)?.percent)?) {
+                    return Ok(self.error(400, "INSUFFICIENT_TURNS", "Insufficient turns"));
+                }
+                return Ok(self.error(400, "INVALID_RECIPE", "Recipe references invalid material template"));
+            };
+            materials.push((t, refund));
+        }
+        let spent = match tax::spend(tx, p, cost)? {
+            Ok(s) => s, Err(e) => return Ok(self.fail(&e)),
+        };
+        let deleted = tx.ask("DELETE FROM items WHERE owner_id=$1::text AND id=ANY($2::text[]) AND quantity=1",
+            &[&p, &changes.removed])?;
+        if deleted.rows_affected() != Some(plans.len() as _) { return Err(Fault::Replan); }
+        let mut returned = Vec::new();
+        let mut recorded = Vec::new();
+        for (t, refund) in materials {
+            let (mut entry, ids) = mint(tx, p, t, refund, &mut changes)?;
+            returned.push(entry.clone());
+            if !batch { append(&mut entry, "itemIds", Json::from(ids)); }
+            recorded.push(entry);
+        }
+        let count = plans.len() as u32;
+        let mut live = Vec::new();
+        onlineprogress::achieve(tx, p, &[("totalSalvages", count)], None, &[], &mut live)?;
+        let (kind, result, mut answer) = if batch {
+            let log_items = plans.iter().map(|plan| object! {
+                "itemId": plan.item.id.as_str(), "templateId": plan.item.template_id.as_str(), "turnCost": plan.cost,
+            }).collect();
+            let items = plans.iter().map(|plan| object! {
+                "itemId": plan.item.id.as_str(), "templateName": plan.name.as_str(), "turnCost": plan.cost,
+            }).collect();
+            ("salvage_batch",
+                object! { "itemCount": count, "salvaged": Json::List(log_items), "returnedMaterials": Json::List(recorded) },
+                object! { "salvaged": Json::List(items), "returnedMaterials": Json::List(returned), "totalTurnCost": cost })
+        } else {
+            let plan = plans.first().ok_or(Fault::BadRow)?;
+            let mut salvage = object! {
+                "salvagedItemId": plan.item.id.as_str(), "salvagedTemplateId": plan.item.template_id.as_str(),
+            };
+            let mut log = salvage.clone();
+            extend(&mut log, object! {
+                "salvageRecipeId": plan.recipe.as_str(), "salvageRefundRate": 0.6, "returnedMaterials": Json::List(recorded),
+            });
+            append(&mut salvage, "returnedMaterials", Json::List(returned));
+            ("salvage", log, object! { "salvage": salvage })
+        };
+        let log = onlineprogress::log(tx, p, kind, spent.spent, &result)?;
+        extend(&mut answer, object! {
+            "logId": log.id, "turns": turns(&spent), "tax": tax::info(&spent.tax)?, "stateUpdates": changes.state(tx, p)?,
+        });
+        let mut done = json(200, &answer);
+        done.live = live;
+        let dues = onlinesettle::Dues { tax: Some(spent.tax), xp: 0, contracts: Vec::new(), joined: false };
+        onlinesettle::settle(tx, p, &dues, &mut done.live)?;
+        Ok(done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimum_only_when_every_refund_rounds_to_zero() {
+        let materials = |n| vec![("ore".to_string(), 1), ("wood".to_string(), n)];
+        assert_eq!(refunds(materials(1)), vec![("ore".to_string(), 1)]);
+        assert_eq!(refunds(materials(5)), vec![("wood".to_string(), 3)]);
+        assert!(refunds(Vec::new()).is_empty());
+    }
+}

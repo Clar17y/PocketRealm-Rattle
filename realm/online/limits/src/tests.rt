@@ -1,0 +1,42 @@
+#![dialect(Rust)]
+
+use crate::Counters;
+
+#[test]
+fn every_route_allowance_including_the_last_and_the_first_after_reset()
+    panics_only_if { ⊤ }
+{
+    let mut counters = Counters::new(2);
+    for (name, most, seconds) in [
+        ("api", 120, 60), ("pvp", 10, 60), ("combat", 30, 60), ("crafting", 20, 60), ("exploration", 30, 60),
+        ("casino", 30, 60), ("premium-webhook", 60, 60), ("login", 10, 900), ("register", 5, 900),
+        ("resend-verification", 3, 3600), ("forgot-password", 5, 3600),
+    ] {
+        for i in 1..=most {
+            let hit = counters.count(10, 1, name, most, seconds);
+            assert!(hit.allowed && hit.remaining == most - i && hit.reset == seconds);
+        }
+        let end = 10 + u64::from(seconds) * 1000;
+        assert!(counters.count(1010, 1, name, most, seconds).reset == seconds - 1);
+        let over = counters.count(end - 1, 1, name, most, seconds);
+        assert!(!over.allowed && over.remaining == 0 && over.reset == 1);
+        assert!(counters.count(end - 1, 2, name, most, seconds).allowed);
+        let again = counters.count(end, 1, name, most, seconds);
+        assert!(again.allowed && again.remaining == most - 1 && again.reset == seconds);
+    }
+}
+
+#[test]
+fn a_full_table_lets_go_of_the_window_that_began_first()
+    panics_only_if { ⊤ }
+{
+    let mut counters = Counters::new(2);
+    let mut ask = |time, ip| counters.count(time, ip, "one", 1, 1).allowed;
+    assert!(ask(0, 1) && ask(1, 2) && !ask(2, 1));
+    // The third address takes the place of the first, whose count begins again later.
+    assert!(ask(3, 3) && !ask(4, 2) && ask(5, 1) && !ask(6, 3) && ask(7, 2) && !ask(8, 1));
+    // A window that has ended goes first, and a renewed one is not mistaken for its old start.
+    assert!(ask(1005, 1) && !ask(1006, 2) && ask(1007, 3) && !ask(1008, 1));
+    assert!(ask(u64::MAX, 4) && !ask(u64::MAX, 4));
+    assert!(!Counters::new(0).count(0, 1, "none", 1, 60).allowed);
+}

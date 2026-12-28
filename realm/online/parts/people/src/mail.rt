@@ -1,0 +1,291 @@
+//! Friend mail routes.
+//! Mirrors `apps/api/src/services/friendMailService.ts` and `realm/mail` constants.
+
+use crate::{err_done, missing_player};
+use json::{Json, object};
+use rows::{Record, friend_mails};
+use onlinenews::{player_account, sanitize_user_text, truncate_utf16};
+use onlineparts::json;
+use onlineturns::iso;
+use onlineworks::{Done, Fault, Tx, Work};
+
+const MAX_SUBJECT_LENGTH: usize = 100;
+const MAX_BODY_LENGTH: usize = 1000;
+const MAX_INBOX_SIZE: i64 = 100;
+const MAX_SENT_SIZE: i64 = 50;
+const PAGE_SIZE: i64 = 20;
+
+const CHECK_ACCEPTED_FRIENDSHIP: &str = "SELECT 1 FROM friendships \
+    WHERE status = 'accepted' \
+      AND ((sender_id = $1::text AND receiver_id = $2::text) \
+        OR (sender_id = $2::text AND receiver_id = $1::text)) \
+    LIMIT 1";
+
+const DEBIT_POSTAGE: &str =
+    "UPDATE players SET gold = gold - $2::integer WHERE id = $1::text AND gold >= $2::integer";
+
+const COUNT_INBOX: &str =
+    "SELECT count(*)::bigint FROM friend_mails WHERE recipient_id = $1::text AND is_deleted_by_recipient = false";
+
+const PRUNE_INBOX: &str = "UPDATE friend_mails SET is_deleted_by_recipient = true \
+    WHERE id IN ( \
+      SELECT id FROM friend_mails \
+      WHERE recipient_id = $1::text AND is_deleted_by_recipient = false \
+      ORDER BY created_at ASC LIMIT $2::bigint \
+    )";
+
+const COUNT_SENT: &str = "SELECT count(*)::bigint FROM friend_mails \
+    WHERE sender_id = $1::text AND is_deleted_by_sender = false AND is_system = false";
+
+const PRUNE_SENT: &str = "UPDATE friend_mails SET is_deleted_by_sender = true \
+    WHERE id IN ( \
+      SELECT id FROM friend_mails \
+      WHERE sender_id = $1::text AND is_deleted_by_sender = false AND is_system = false \
+      ORDER BY created_at ASC LIMIT $2::bigint \
+    )";
+
+const MAIL_SELECT: &str = "SELECT m.id, m.sender_id, sp.id, sp.username, m.recipient_id, rp.id, rp.username, \
+    m.subject, m.body, m.gold_cost, m.is_system, m.is_read, (extract(epoch FROM m.created_at) * 1000)::bigint \
+    FROM friend_mails m \
+    LEFT JOIN accounts sa ON sa.id = m.sender_id \
+    LEFT JOIN players sp ON sp.id = sa.active_player_id \
+    LEFT JOIN accounts ra ON ra.id = m.recipient_id \
+    LEFT JOIN players rp ON rp.id = ra.active_player_id";
+
+const LIST_INBOX_SQL: &str = "WHERE m.recipient_id = $1::text AND m.is_deleted_by_recipient = false \
+    ORDER BY m.created_at DESC LIMIT $2::bigint OFFSET $3::bigint";
+
+const LIST_SENT_SQL: &str = "WHERE m.sender_id = $1::text AND m.is_deleted_by_sender = false AND m.is_system = false \
+    ORDER BY m.created_at DESC LIMIT $2::bigint OFFSET $3::bigint";
+
+const COUNT_UNREAD_SQL: &str = "SELECT count(*)::bigint FROM friend_mails \
+    WHERE recipient_id = $1::text AND is_read = false AND is_deleted_by_recipient = false";
+
+const SELECT_VISIBLE_MAIL: &str = "WHERE m.id = $1::text \
+      AND ((m.recipient_id = $2::text AND m.is_deleted_by_recipient = false) \
+        OR (m.sender_id = $2::text AND m.is_deleted_by_sender = false)) \
+    LIMIT 1";
+
+const MARK_MAIL_READ: &str = "UPDATE friend_mails SET is_read = true WHERE id = $1::text";
+
+const SELECT_MAIL_FOR_DELETE: &str = "SELECT sender_id, recipient_id, is_deleted_by_sender, is_deleted_by_recipient \
+    FROM friend_mails WHERE id = $1::text AND (sender_id = $2::text OR recipient_id = $2::text)";
+
+const HARD_DELETE_MAIL: &str = "DELETE FROM friend_mails WHERE id = $1::text";
+const SOFT_DELETE_SENDER: &str = "UPDATE friend_mails SET is_deleted_by_sender = true WHERE id = $1::text";
+const SOFT_DELETE_RECIPIENT: &str = "UPDATE friend_mails SET is_deleted_by_recipient = true WHERE id = $1::text";
+
+fn mail_json(
+    id: &str,
+    sender_id: &str,
+    sender_name: &str,
+    recipient_id: &str,
+    recipient_name: &str,
+    subject: &str,
+    body: &str,
+    gold_cost: i32,
+    is_system: bool,
+    is_read: bool,
+    created_ms: u64,
+) -> Json {
+    object! {
+        "id": id,
+        "senderId": sender_id,
+        "senderName": sender_name,
+        "recipientId": recipient_id,
+        "recipientName": recipient_name,
+        "subject": subject,
+        "body": body,
+        "goldCost": f64::from(gold_cost),
+        "isSystem": is_system,
+        "isRead": is_read,
+        "createdAt": iso(created_ms)
+    }
+}
+
+fn read_mail_row(row: &onlinebase::Row, force_read: Option<bool>) -> Work<Json> {
+    let id = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let sender_acc = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let sender_id = row.get_text(2).map_err(|_| Fault::BadRow)?.unwrap_or(sender_acc);
+    let sender_name = row.get_text(3).map_err(|_| Fault::BadRow)?.unwrap_or("Unknown");
+    let recipient_acc = row.get_text(4).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let recipient_id = row.get_text(5).map_err(|_| Fault::BadRow)?.unwrap_or(recipient_acc);
+    let recipient_name = row.get_text(6).map_err(|_| Fault::BadRow)?.unwrap_or("Unknown");
+    let subject = row.get_text(7).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let body = row.get_text(8).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let gold_cost = row.get_i32(9).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let is_system = row.get_bool(10).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let is_read = force_read.unwrap_or(row.get_bool(11).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?);
+    let created_ms = row.get_i64(12).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let created = u64::try_from(created_ms).map_err(|_| Fault::BadRow)?;
+    Ok(mail_json(
+        id,
+        sender_id,
+        sender_name,
+        recipient_id,
+        recipient_name,
+        subject,
+        body,
+        gold_cost,
+        is_system,
+        is_read,
+        created,
+    ))
+}
+
+pub(crate) fn send_mail(
+    tx: &mut Tx<'_>,
+    actor_id: &str,
+    recipient_id: &str,
+    subject: &str,
+    body: &str,
+    req: &str,
+) -> Work<Done> {
+    if actor_id == recipient_id {
+        return Ok(err_done(req, 400, "SELF_MAIL", "Cannot send mail to yourself"));
+    }
+    let Some((sender_acc, recipient_acc)) = crate::friends::accounts(tx, actor_id, recipient_id)? else {
+        return Ok(missing_player(req));
+    };
+    if sender_acc == recipient_acc {
+        return Ok(err_done(req, 400, "SELF_MAIL", "Cannot send mail to yourself"));
+    }
+    let friends = tx.ask(CHECK_ACCEPTED_FRIENDSHIP, &[&sender_acc, &recipient_acc])?;
+    if friends.is_empty() {
+        return Ok(err_done(req, 400, "NOT_FRIENDS", "You must be friends to send mail"));
+    }
+    if crate::friends::blocks(tx, &sender_acc, &recipient_acc)? != (false, false) {
+        return Ok(err_done(req, 400, "BLOCKED", "Cannot send mail to this player"));
+    }
+    let clean_subject = truncate_utf16(&sanitize_user_text(subject), MAX_SUBJECT_LENGTH);
+    let clean_body = truncate_utf16(&sanitize_user_text(body), MAX_BODY_LENGTH);
+    let price = i32::try_from(mail::PRICE).map_err(|_| Fault::BadRow)?;
+    let debited = tx.ask(DEBIT_POSTAGE, &[&actor_id, &price])?;
+    if debited.rows_affected() != Some(1) {
+        return Ok(err_done(req, 400, "INSUFFICIENT_GOLD", "Insufficient gold"));
+    }
+
+    let saved = friend_mails::FriendMail {
+        sender_id: sender_acc.clone(), recipient_id: recipient_acc.clone(),
+        subject: clean_subject, body: clean_body, gold_cost: price, ..Default::default()
+    }.create(tx, &[friend_mails::GOLD_COST])?;
+
+    let counts = tx.ask("SELECT
+        count(*) FILTER (WHERE recipient_id=$1::text AND NOT is_deleted_by_recipient),
+        count(*) FILTER (WHERE sender_id=$2::text AND NOT is_deleted_by_sender AND NOT is_system)
+        FROM friend_mails WHERE recipient_id=$1::text OR sender_id=$2::text", &[&recipient_acc, &sender_acc])?;
+    let row = counts.get(0).ok_or(Fault::BadRow)?;
+    let inbox_count = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?;
+    let sent_count = rowbase::big(row, 1)?.ok_or(Fault::BadRow)?;
+    if inbox_count > MAX_INBOX_SIZE {
+        let excess = inbox_count.saturating_sub(MAX_INBOX_SIZE);
+        tx.ask(PRUNE_INBOX, &[&recipient_acc, &excess])?;
+    }
+
+    if sent_count > MAX_SENT_SIZE {
+        let excess = sent_count.saturating_sub(MAX_SENT_SIZE);
+        tx.ask(PRUNE_SENT, &[&sender_acc, &excess])?;
+    }
+
+    let displays = tx.ask("SELECT COALESCE(p.id,who.id),COALESCE(p.username,'Unknown')
+        FROM (VALUES (1,$1::text),(2,$2::text)) AS who(pos,id)
+        LEFT JOIN accounts a ON a.id=who.id LEFT JOIN players p ON p.id=a.active_player_id ORDER BY who.pos",
+        &[&sender_acc, &recipient_acc])?;
+    let display = |i| -> Work<(String, String)> {
+        let row = displays.get(i).ok_or(Fault::BadRow)?;
+        Ok((rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, rowbase::text(row, 1)?.ok_or(Fault::BadRow)?))
+    };
+    let (sender_pid, sender_name) = display(0)?;
+    let (recipient_pid, recipient_name) = display(1)?;
+    let entry = mail_json(
+        &saved.id,
+        &sender_pid,
+        &sender_name,
+        &recipient_pid,
+        &recipient_name,
+        &saved.subject,
+        &saved.body,
+        price,
+        false,
+        false,
+        tx.now,
+    );
+    Ok(json(200, &object! { "mail": entry }))
+}
+
+fn list_folder(tx: &mut Tx<'_>, actor_id: &str, page: f64, list_sql: &str, count_sql: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    // The API checks the lower bound. Even an oversized offset must leave the page empty.
+    let offset = ((page.max(1.0) - 1.0) * PAGE_SIZE as f64) as i64;
+    let rows = tx.ask(&format!("{MAIL_SELECT} {list_sql}"), &[&actor_acc, &PAGE_SIZE, &offset])?;
+    let mut items = Vec::with_capacity(rows.len());
+    for i in 0..rows.len() {
+        let row = rows.get(i).ok_or(Fault::BadRow)?;
+        items.push(read_mail_row(row, None)?);
+    }
+    let total_rows = tx.ask(count_sql, &[&actor_acc])?;
+    let total = total_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
+    Ok(json(200, &object! { "mails": Json::List(items), "total": total as f64 }))
+}
+
+pub(crate) fn inbox(tx: &mut Tx<'_>, actor_id: &str, page: f64, req: &str) -> Work<Done> {
+    list_folder(tx, actor_id, page, LIST_INBOX_SQL, COUNT_INBOX, req)
+}
+
+pub(crate) fn sent(tx: &mut Tx<'_>, actor_id: &str, page: f64, req: &str) -> Work<Done> {
+    list_folder(tx, actor_id, page, LIST_SENT_SQL, COUNT_SENT, req)
+}
+
+pub(crate) fn unread_count(tx: &mut Tx<'_>, actor_id: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let rows = tx.ask(COUNT_UNREAD_SQL, &[&actor_acc])?;
+    let count = rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).ok_or(Fault::BadRow)?;
+    Ok(json(200, &object! { "count": count as f64 }))
+}
+
+pub(crate) fn read_mail(tx: &mut Tx<'_>, actor_id: &str, mail_id: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let rows = tx.ask(&format!("{MAIL_SELECT} {SELECT_VISIBLE_MAIL}"), &[&mail_id, &actor_acc])?;
+    let Some(row) = rows.get(0) else {
+        return Ok(err_done(req, 404, "NOT_FOUND", "Mail not found"));
+    };
+    let recipient_acc = row.get_text(4).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let is_read = row.get_bool(11).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let should_mark = recipient_acc == actor_acc && !is_read;
+    let entry = read_mail_row(row, if should_mark { Some(true) } else { None })?;
+    if should_mark {
+        let updated = tx.ask(MARK_MAIL_READ, &[&mail_id])?;
+        if updated.rows_affected() != Some(1) {
+            return Err(Fault::BadRow);
+        }
+    }
+    Ok(json(200, &object! { "mail": entry }))
+}
+
+pub(crate) fn delete_mail(tx: &mut Tx<'_>, actor_id: &str, mail_id: &str, req: &str) -> Work<Done> {
+    let Some(actor_acc) = player_account(tx, actor_id)? else { return Ok(missing_player(req)); };
+    let rows = tx.ask(SELECT_MAIL_FOR_DELETE, &[&mail_id, &actor_acc])?;
+    let Some(row) = rows.get(0) else {
+        return Ok(err_done(req, 404, "NOT_FOUND", "Mail not found"));
+    };
+    let sender_acc = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let recipient_acc = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let deleted_by_sender = row.get_bool(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+    let deleted_by_recipient = row.get_bool(3).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+
+    let is_sender = sender_acc == actor_acc;
+    let is_recipient = recipient_acc == actor_acc;
+    let other_deleted = if is_sender { deleted_by_recipient } else { deleted_by_sender };
+    let sql = if other_deleted {
+        HARD_DELETE_MAIL
+    } else if is_sender && !is_recipient {
+        SOFT_DELETE_SENDER
+    } else {
+        SOFT_DELETE_RECIPIENT
+    };
+    let updated = tx.ask(sql, &[&mail_id])?;
+    if updated.rows_affected() != Some(1) {
+        return Err(Fault::BadRow);
+    }
+    Ok(json(200, &object! { "success": true }))
+}

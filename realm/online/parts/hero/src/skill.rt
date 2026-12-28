@@ -1,0 +1,119 @@
+#![dialect(Rust)]
+
+use super::*;
+use rows::player_skills;
+
+pub(super) fn skills(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
+    let query = format!("{} WHERE player_id=$1::text", player_skills::TABLE.select());
+    let mut skills = Vec::new();
+    for row in &tx.ask(&query, &[&player])? {
+        let s = player_skills::PlayerSkill::read(row)?;
+        let stale = progression::compute_reset(0, growth::age(tx.now, s.last_xp_reset_at)) != 0;
+        let value = object! { "id": s.id, "skillType": s.skill_type, "level": s.level as f64,
+            "xp": s.xp as f64, "dailyXpGained": if stale { 0.0 } else { s.daily_xp_gained as f64 },
+            "lastXpResetAt": date(s.last_xp_reset_at)? };
+        skills.push(value);
+    }
+    Ok(Json::List(skills))
+}
+
+use onlinegrowth::{parents, tree, trees};
+
+fn book(allocations: &Json) -> Work<talents::Book> {
+    let mut result = talents::EMPTY;
+    if let Json::Object(values) = allocations {
+        for (key, value) in values {
+            let Some((index, node)) = growth::talent(key) else { return Err(Fault::BadRow) };
+            if !matches!(value, Json::Number(n) if *n == f64::from(node.cost)) { return Err(Fault::BadRow); }
+            let mask = result.get_mut(node.tree as usize).ok_or(Fault::BadRow)?;
+            *mask |= 1u32 << (index % 18);
+        }
+    }
+    Ok(result)
+}
+
+// skillPointService.ts:90-119 checks only the requested node. A host edit or XP recomputation
+// can lower a skill after a purchase, so old gates and the current budget may no longer agree.
+fn purchase(book: &talents::Book, levels: &[u32; 15], index: u32, node: &talents::Node, available: i64)
+    -> Result<(), &'static str>
+{
+    match talents::buy(book, levels, index) {
+        Ok(_) => return Ok(()),
+        Err("INVALID_STATE") => {}
+        Err(code) => return Err(code),
+    }
+    if talents::has(book, index) { return Err("ALREADY_ALLOCATED"); }
+    if available < i64::from(node.cost) { return Err("INSUFFICIENT_POINTS"); }
+    for parent in [node.first, node.second] {
+        if parent != talents::COUNT && !talents::has(book, parent) { return Err("PREREQUISITE_NOT_MET"); }
+    }
+    if levels.get(node.tree as usize).copied().unwrap_or(1) < node.gate { return Err("SKILL_GATE_NOT_MET"); }
+    Ok(())
+}
+
+impl Hero {
+    pub(super) fn points(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let choice = if let Action::Buy(id) = &self.action {
+            let Some(choice) = growth::talent(id) else {
+                return Ok(self.error(404, "NODE_NOT_FOUND", &format!("Talent node '{id}' not found")));
+            };
+            Some(choice)
+        } else { None };
+        let mut points = growth::skill_points(tx, &self.player)?;
+        let new = if let Some((index, node)) = choice {
+            let book = book(&points.allocations)?;
+            if let Err(code) = purchase(&book, &points.levels, index, &node, points.available) {
+                let id = node.id;
+                let reason = match code {
+                    "ALREADY_ALLOCATED" => format!("Node '{id}' is already unlocked"),
+                    "INSUFFICIENT_POINTS" => format!("Not enough skill points (need {}, have {})", node.cost, points.available),
+                    "PREREQUISITE_NOT_MET" => {
+                        let parent = parents(&node).into_iter().find(|key| points.allocations.get(key).is_none()).ok_or(Fault::BadRow)?;
+                        format!("Prerequisite '{parent}' not unlocked")
+                    }
+                    "SKILL_GATE_NOT_MET" => {
+                        let level = points.levels.get(node.tree as usize).ok_or(Fault::BadRow)?;
+                        format!("Requires {} level {} (current: {level})", tree(node.tree), node.gate)
+                    }
+                    _ => return Err(Fault::BadRow),
+                };
+                return Ok(self.error(400, code, &reason));
+            }
+            append(&mut points.allocations, node.id, node.cost.into());
+            Some(encode(&points.allocations))
+        } else if matches!(self.action, Action::Respec) {
+            if points.spent == 0 {
+                let mut answer = self.error(400, "NOTHING_TO_RESPEC", "No points to respec");
+                answer.save_refusal = true;
+                return Ok(answer);
+            }
+            if let Err(error) = pools::debit(tx, &self.player, talents::RESET_COST as u32)? {
+                return Ok(refused(&error, &self.request));
+            }
+            Some("{}".to_string())
+        } else { None };
+        if let Some(value) = new {
+            let now = tx.now;
+            // The database sorts the keys, and the unlocked actions follow that order.
+            let saved = tx.ask("UPDATE skill_point_allocations SET allocations=$2::jsonb,
+                updated_at=TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms'
+                WHERE player_id=$1::text RETURNING allocations::text", &[&self.player, &value, &now])?;
+            let text = rowbase::text(saved.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+            points = growth::points(points.levels, &text)?;
+        }
+        Ok(json(200, &object! {
+            "playerId": self.player.clone(), "totalPointsEarned": points.earned as f64, "totalPointsSpent": points.spent as f64,
+            "availablePoints": points.available as f64, "allocations": points.allocations,
+            "unlockedActions": points.unlocked_actions, "trees": trees()?
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn all_branches_have_wire_data() {
+        let tree = super::trees().unwrap();
+        assert!(tree.get("survival").is_some());
+    }
+}

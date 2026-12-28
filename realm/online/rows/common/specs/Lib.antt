@@ -1,0 +1,7 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use leb
+from std.Bool use Bool
+
+-- The inclusive JavaScript Date limit in milliseconds on either side of the epoch.
+abbrev pub in_range : ℕ → Bool
+in_range magnitude = leb magnitude 8640000000000000

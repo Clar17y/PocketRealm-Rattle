@@ -1,0 +1,575 @@
+#![dialect(Rust)]
+
+//! routes/casino.ts and services/casinoService.ts, plus the periodic roulette settlement job.
+
+use super::*;
+use onlinebase::Base;
+use onlineprogress::Metadata;
+use onlineworks::{Live, Locks, Root, Target};
+use rows::{Record, roulette_rounds};
+use rows::roulette_bets::RouletteBet;
+use rows::roulette_rounds::RouletteRound;
+use std::collections::BTreeMap;
+
+/// Advisory lock key for the global roulette table (`"ROULETTE"` in ASCII).
+pub(super) const ROULETTE_SLOT_KEY: i64 = 0x524F_554C_4554_5445;
+
+const ROUND_DURATION_MS: i64 = 60_000;
+const MAX_BETS_PER_ROUND: i64 = 12;
+const HISTORY_LIMIT: i32 = 20;
+const STATS_DEPTH: i32 = 200;
+
+pub(super) struct PlaceBet {
+    pub bet_type: String,
+    pub bet_value: String,
+    pub amount: u32,
+}
+
+fn emit_phase(tx: &mut Tx<'_>, round_id: &str, phase: &'static str, time_remaining_ms: i64,
+              result: Option<i32>, bets: Option<&[Json]>, live: &mut Vec<Live>) -> Work<()> {
+    let saved = tx.ask("INSERT INTO rattle.roulette_phase AS last (round_id,phase) VALUES ($1::text,$2::text)
+        ON CONFLICT (singleton) DO UPDATE SET round_id=excluded.round_id, phase=excluded.phase
+        WHERE (last.round_id,last.phase) IS DISTINCT FROM (excluded.round_id,excluded.phase)", &[&round_id, &phase])?;
+    if saved.rows_affected() == Some(0) { return Ok(()); }
+    let mut payload = object! {
+        "phase": phase,
+        "roundId": round_id,
+        "timeRemainingMs": time_remaining_ms as f64,
+    };
+    if phase == "result" {
+        if let Some(n) = result {
+            append(&mut payload, "result", Json::Number(f64::from(n)));
+        }
+    }
+    if phase == "betting" {
+        if let Some(items) = bets {
+            append(&mut payload, "bets", Json::List(items.to_vec()));
+        }
+    }
+    live.push(Live {
+        to: Target::Room("chat:casino".to_string()),
+        event: "casino:phase".to_string(),
+        json: encode(&payload),
+    });
+    Ok(())
+}
+
+fn assert_in_town(tx: &mut Tx<'_>, player_id: &str) -> Work<Result<i32, (u16, &'static str, &'static str)>> {
+    let rows = tx.ask("SELECT current_zone_id, gold FROM players WHERE id = $1::text", &[&player_id])?;
+    let Some(row) = rows.get(0) else {
+        return Ok(Err((400, "NO_ZONE", "Not in a zone")));
+    };
+    let zone_id = row.get_text(0).map_err(|_| Fault::BadRow)?.map(String::from);
+    let gold = row.get_i32(1).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+    let Some(zid) = zone_id else {
+        return Ok(Err((400, "NO_ZONE", "Not in a zone")));
+    };
+    let zrows = tx.ask("SELECT zone_type FROM zones WHERE id = $1::text", &[&zid])?;
+    let ztype = zrows.get(0).and_then(|r| r.get_text(0).ok().flatten());
+    if ztype != Some("town") {
+        return Ok(Err((403, "NOT_IN_TOWN", "Must be in a town for this action")));
+    }
+    Ok(Ok(gold))
+}
+
+fn update_peak_gold(tx: &mut Tx<'_>, player_id: &str, gold: i32, live: &mut Vec<Live>) -> Work<()> {
+    let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    tx.ask(
+        "INSERT INTO player_stats (player_id, peak_gold_held, updated_at) \
+         VALUES ($1::text, $2::integer, (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
+           + ($3::bigint % 86400000) * INTERVAL '1 ms')) \
+         ON CONFLICT (player_id) DO UPDATE SET \
+           peak_gold_held = GREATEST(player_stats.peak_gold_held, $2::integer)",
+        &[&player_id, &gold, &now_ms],
+    )?;
+    let unlocked = onlineprogress::check(tx, player_id, &["peakGoldHeld"], None)?;
+    onlineprogress::emit(tx, player_id, &unlocked, live)
+}
+
+fn public_bets(tx: &mut Tx<'_>, round_id: &str) -> Work<Vec<Json>> {
+    let rows = tx.ask(
+        "SELECT p.username, b.bet_type, b.bet_value, b.amount \
+         FROM roulette_bets b JOIN players p ON p.id = b.player_id \
+         WHERE b.round_id = $1::text ORDER BY b.ctid",
+        &[&round_id],
+    )?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let username = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let bet_type = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let bet_value = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let amount = row.get_i32(3).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+        out.push(object! {
+            "playerName": username,
+            "betType": bet_type,
+            "betValue": bet_value,
+            "amount": f64::from(amount),
+        });
+    }
+    Ok(out)
+}
+
+fn phase(round: &RouletteRound, now: i64) -> u32 {
+    let elapsed = now.saturating_sub(round.started_at).max(0) as u64;
+    let since = now.saturating_sub(round.resolved_at.unwrap_or(round.started_at)).max(0) as u64;
+    pure::wheel_phase(elapsed, round.result.is_some(), since)
+}
+
+// The round on the table. The original forgets a round that nobody visits in time, and its row stays below the newer
+// ones without a result. So every choice of a round uses these words: nobody may draw an older one or lock its bettors.
+const CURRENT: &str = "WHERE result IS NULL OR resolved_at >= started_at + INTERVAL '60 seconds' \
+                       ORDER BY spin_number DESC LIMIT 1";
+
+fn latest_round(tx: &mut Tx<'_>) -> Work<Option<RouletteRound>> {
+    let query = format!("{} {CURRENT}", roulette_rounds::TABLE.select());
+    tx.ask(&query, &[])?.get(0).map(RouletteRound::read).transpose()
+}
+
+/// The same round for the locks before an action, if it has no result yet and this condition holds.
+fn open_round(db: &mut Base, condition: &str, values: &[&dyn rowbase::ToParam]) -> Work<Option<String>> {
+    let query = format!("SELECT id FROM roulette_rounds WHERE id=(SELECT id FROM roulette_rounds {CURRENT})
+        AND result IS NULL {condition}");
+    db.ask(&query, values)?.get(0).map(|row| rowbase::text(row, 0)?.ok_or(Fault::BadRow)).transpose()
+}
+
+pub(super) fn bet_locks(db: &mut Base, as_of: u64) -> Work<Locks> {
+    // Take the round before the player. SHARE conflicts with the draw's NO KEY UPDATE.
+    let now = i64::try_from(as_of).map_err(|_| Fault::BadRow)?;
+    let running = open_round(db, "AND started_at + interval '60 seconds' > timestamp 'epoch' + $1::bigint * interval '1 ms'
+        FOR SHARE", &[&now])?;
+    if running.is_some() { return Ok(Locks::default()); }
+    wheel_locks(db, false, as_of)
+}
+
+pub(super) fn wheel_locks(db: &mut Base, due: bool, as_of: u64) -> Work<Locks> {
+    let mut roots = vec![Root::Slot(ROULETTE_SLOT_KEY)];
+    // The slot serializes creation and turnover. Only a draw needs the other bettors.
+    let now = i64::try_from(as_of).map_err(|_| Fault::BadRow)?;
+    let unpaid = open_round(db, "AND started_at + interval '60 seconds' <= timestamp 'epoch' + $1::bigint * interval '1 ms'", &[&now])?;
+    roots.extend(unpaid.map(Root::Wheel));
+    Ok(Locks { roots, due })
+}
+
+pub(super) fn wheel_roster(db: &mut Base, roots: &[Root], base_players: &[String]) -> Work<Vec<String>> {
+    // A second opener must release the slot and share the new round before waiting on its player.
+    if !base_players.is_empty() && matches!(roots, [Root::Slot(_)]) && open_round(db, "", &[])?.is_some() {
+        return Err(Fault::Replan);
+    }
+    let mut out = base_players.to_vec();
+    for root in roots {
+        if let Root::Wheel(round_id) = root {
+            // A competing draw may have finished while this action waited for the round.
+            let rows = db.ask("SELECT DISTINCT b.player_id FROM roulette_bets b JOIN roulette_rounds r ON r.id=b.round_id
+                WHERE r.id=$1::text AND r.result IS NULL", &[round_id])?;
+            for row in &rows {
+                if let Some(pid) = row.get_text(0).map_err(|_| Fault::BadRow)? {
+                    out.push(pid.to_string());
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+// Players and banks are already locked. A returned peak is the only reason to check a badge.
+// Preserve first winning wager order and the catalogue order within a player's messages.
+const CREDIT: &str = "
+WITH winners AS MATERIALIZED (
+    SELECT id,amount,seq FROM jsonb_to_recordset($1::text::jsonb) AS w(id text,amount bigint,seq integer)
+), paid AS (
+    UPDATE players p SET gold=least(2147483647,p.gold::bigint+w.amount)::integer
+    FROM winners w WHERE p.id=w.id RETURNING p.id,p.gold
+), peaks AS (
+    INSERT INTO player_stats AS s(player_id,peak_gold_held,updated_at)
+    SELECT id,gold,TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms' FROM paid
+    ON CONFLICT(player_id) DO UPDATE SET peak_gold_held=excluded.peak_gold_held
+    WHERE s.peak_gold_held<excluded.peak_gold_held RETURNING player_id,peak_gold_held
+), definitions AS (
+    SELECT id,threshold,seq FROM jsonb_to_recordset($3::text::jsonb) AS d(id text,threshold integer,seq integer)
+), unlocked AS (
+    INSERT INTO player_achievements(player_id,achievement_id,unlocked_at)
+    SELECT p.player_id,d.id,TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms'
+    FROM peaks p JOIN definitions d ON p.peak_gold_held>=d.threshold
+    ON CONFLICT(player_id,achievement_id) DO NOTHING RETURNING player_id,achievement_id
+)
+SELECT u.player_id,d.seq FROM unlocked u JOIN definitions d ON d.id=u.achievement_id
+JOIN winners w ON w.id=u.player_id ORDER BY w.seq,d.seq";
+
+fn credit(tx: &mut Tx<'_>, order: &[String], amounts: &BTreeMap<String, i64>, now: i64, live: &mut Vec<Live>) -> Work<()> {
+    let mut winners = Vec::with_capacity(order.len());
+    for (i, id) in order.iter().enumerate() {
+        let amount = amounts.get(id).ok_or(Fault::BadRow)?;
+        winners.push(object! { "id": id.as_str(), "amount": amount.to_string(), "seq": i as f64 });
+    }
+    let metric = onlineprogress::stat_metric("peakGoldHeld").ok_or(Fault::BadRow)?;
+    let mut defs = Vec::new();
+    for i in 0..badges::COUNT {
+        let Some(d) = badges::definition(i) else { continue };
+        if d.metric == metric {
+            defs.push(object! { "id": d.id, "threshold": f64::from(d.threshold), "seq": f64::from(i) });
+        }
+    }
+    let rows = tx.ask(CREDIT, &[&encode(&Json::List(winners)), &now, &encode(&Json::List(defs))])?;
+    let mut grants: Vec<(String, Vec<onlineprogress::Achievement>)> = Vec::new();
+    for row in &rows {
+        let player = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let index = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+        let d = badges::definition(u32::try_from(index).map_err(|_| Fault::BadRow)?).ok_or(Fault::BadRow)?;
+        if grants.last().map(|pair| &pair.0) != Some(&player) { grants.push((player, Vec::new())); }
+        let (_, items) = grants.last_mut().ok_or(Fault::BadRow)?;
+        items.push(onlineprogress::Achievement {
+            id: d.id.to_string(), title: d.title.to_string(), category: d.category.to_string(),
+        });
+    }
+    onlineprogress::announce(tx, &grants, live)
+}
+
+/// Settle an expired unresolved roulette round once under lock.
+/// Called by both HTTP handlers and the periodic clock thread.
+fn settle_round(tx: &mut Tx<'_>, round: &RouletteRound, live: &mut Vec<Live>) -> Work<i32> {
+    // If the deadline passed while waiting, restart instead of upgrading a shared lock.
+    if !tx.roots.contains(&Root::Wheel(round.id.clone())) { return Err(Fault::Replan); }
+    let bet_rows = tx.ask(
+        "SELECT b.id, b.player_id, p.username, b.bet_type, b.bet_value, b.amount \
+         FROM roulette_bets b JOIN players p ON p.id = b.player_id \
+         WHERE b.round_id = $1::text ORDER BY b.ctid",
+        &[&round.id],
+    )?;
+
+    // Ensure every bettor was locked before crediting gold.
+    for row in &bet_rows {
+        let pid = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        if tx.players.binary_search_by(|p| p.as_str().cmp(pid)).is_err() {
+            return Err(Fault::Replan);
+        }
+    }
+
+    // Advance the request cursor once for the spin result.
+    tx.rng.unit();
+    let spin_u32 = ::casino::reveal(60_000, tx.rng.x).ok_or(Fault::BadRow)?;
+    let spin_i32 = i32::try_from(spin_u32).map_err(|_| Fault::BadRow)?;
+    let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+
+    let updated_round = tx.ask(
+        "UPDATE roulette_rounds SET result = $2::integer, \
+         resolved_at = (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
+           + ($3::bigint % 86400000) * INTERVAL '1 ms') \
+         WHERE id = $1::text AND result IS NULL",
+        &[&round.id, &spin_i32, &now_ms],
+    )?;
+    if updated_round.rows_affected() != Some(1) {
+        return Err(Fault::Replan);
+    }
+
+    let mut payouts = Vec::with_capacity(bet_rows.len());
+    let mut winner_totals: BTreeMap<String, i64> = BTreeMap::new();
+    let mut winner_order: Vec<String> = Vec::new();
+    let mut winning_bets_json: Vec<Json> = Vec::new();
+
+    for row in &bet_rows {
+        let bet_id = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let pid = row.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let username = row.get_text(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let bet_type = row.get_text(3).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let bet_value = row.get_text(4).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let amount = row.get_i32(5).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+        let amount_u32 = u32::try_from(amount.max(0)).map_err(|_| Fault::BadRow)?;
+
+        let (won, payout_u32) = pure::settle_roulette_bet(bet_type, bet_value, amount_u32, spin_u32);
+        let payout_i32 = i32::try_from(payout_u32).map_err(|_| Fault::BadRow)?;
+        payouts.push(object! { "id": bet_id, "payout": f64::from(payout_i32) });
+
+        if won && payout_u32 > 0 {
+            let entry = winner_totals.entry(pid.to_string()).or_insert_with(|| {
+                winner_order.push(pid.to_string());
+                0
+            });
+            *entry = entry.checked_add(i64::from(payout_i32)).ok_or(Fault::BadRow)?;
+            winning_bets_json.push(object! {
+                "playerName": username,
+                "betType": bet_type,
+                "betValue": bet_value,
+                "amount": f64::from(amount),
+                "payout": f64::from(payout_i32),
+            });
+        }
+    }
+
+    let saved = tx.ask("UPDATE roulette_bets b SET payout=paid.payout
+        FROM jsonb_to_recordset($2::text::jsonb) AS paid(id text,payout integer)
+        WHERE b.round_id=$1::text AND b.id=paid.id", &[&round.id, &encode(&Json::List(payouts))])?;
+    if saved.rows_affected() != u64::try_from(bet_rows.len()).ok() { return Err(Fault::Replan); }
+
+    live.push(Live {
+        to: Target::Room("chat:casino".to_string()),
+        event: "casino:result".to_string(),
+        json: encode(&object! {
+            "result": f64::from(spin_i32),
+            "color": pure::roulette_color_name(spin_u32),
+            "winningBets": Json::List(winning_bets_json),
+        }),
+    });
+
+    if !winner_order.is_empty() {
+        credit(tx, &winner_order, &winner_totals, now_ms, live)?;
+    }
+
+    Ok(spin_i32)
+}
+
+impl Office {
+    pub(super) fn casino_exchange(&self, tx: &mut Tx<'_>, turns: u32) -> Work<Done> {
+        let sender = self.claims.as_ref().ok_or(Fault::BadRow)?;
+        let current_gold = match assert_in_town(tx, &sender.player)? {
+            Ok(g) => g,
+            Err((status, code, msg)) => return Ok(self.error(status, code, msg)),
+        };
+        if turns == 0 { return Ok(self.error(400, "INVALID_AMOUNT", "Turns must be a positive integer")); }
+        let step = match onlineturns::checked_change(tx, &sender.player, turns, false)? {
+            Ok(step) => step,
+            Err(r) => return Ok(refused(&r, &self.request)),
+        };
+        let gold_u32 = u32::try_from(current_gold.max(0)).map_err(|_| Fault::BadRow)?;
+        let check = ::casino::exchange(step.previous, gold_u32, 0, turns);
+        if check.reason != 0 {
+            return Err(Fault::BadRow);
+        }
+        let gold_gained = i32::try_from(turns).map_err(|_| Fault::BadRow)?;
+        let updated = tx.ask(
+            "UPDATE players SET gold = gold + $2::integer WHERE id = $1::text RETURNING gold",
+            &[&sender.player, &gold_gained],
+        )?;
+        let new_gold = updated.get(0).and_then(|r| r.get_i32(0).ok().flatten()).ok_or(Fault::BadRow)?;
+
+        let mut live = Vec::new();
+        onlineprogress::achieve(tx, &sender.player, &[("totalTurnsExchanged", turns)], None, &[], &mut live)?;
+        update_peak_gold(tx, &sender.player, new_gold, &mut live)?;
+
+        let mut done = json(200, &object! {
+            "turnsSpent": f64::from(turns),
+            "goldGained": f64::from(gold_gained),
+            "goldBalance": f64::from(new_gold),
+            "turnsRemaining": step.balance as f64,
+        });
+        done.live = live;
+        Ok(done)
+    }
+
+    pub(super) fn roulette_round(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        let mut live = Vec::new();
+        let current = latest_round(tx)?.filter(|round| phase(round, now_ms) != 0);
+        let round = match current {
+            Some(round) => round,
+            None => RouletteRound::default().create(tx, &[])?,
+        };
+        let state = phase(&round, now_ms);
+        let name = match state { 1 => "betting", 2 => "spinning", _ => "result" };
+        // Snapshot reads discard live events. Promote transitions before drawing or queuing an event.
+        if tx.roots.is_empty() {
+            if state == 3 || tx.ask("SELECT 1 FROM rattle.roulette_phase WHERE round_id=$1::text AND phase=$2::text",
+                                    &[&round.id, &name])?.is_empty() {
+                tx.ask("SELECT id FROM roulette_rounds WHERE id=$1::text FOR NO KEY UPDATE", &[&round.id])?;
+            }
+        }
+        let result = if state == 3 { Some(settle_round(tx, &round, &mut live)?) } else { round.result };
+        let remaining = if result.is_some() { 0 } else { ROUND_DURATION_MS.saturating_sub(now_ms.saturating_sub(round.started_at)) };
+        let bets = public_bets(tx, &round.id)?;
+        if !tx.roots.is_empty() {
+            emit_phase(tx, &round.id, name, remaining, result, if state == 1 { Some(&bets) } else { None }, &mut live)?;
+        }
+        let mut done = json(200, &object! {
+            "roundId": round.id,
+            "phase": name,
+            "result": result.map(f64::from),
+            "startedAt": date(round.started_at)?,
+            "timeRemainingMs": remaining as f64,
+            "bets": Json::List(bets),
+        });
+        done.live = live;
+        Ok(done)
+    }
+
+    pub(super) fn roulette_bet(&self, tx: &mut Tx<'_>, input: &PlaceBet) -> Work<Done> {
+        let sender = self.claims.as_ref().ok_or(Fault::BadRow)?;
+        let current_gold = match assert_in_town(tx, &sender.player)? {
+            Ok(g) => g,
+            Err((status, code, msg)) => return Ok(self.error(status, code, msg)),
+        };
+        if let Err(msg) = pure::validate_roulette_bet(&input.bet_type, &input.bet_value, input.amount) {
+            return Ok(self.error(400, "INVALID_BET", msg));
+        }
+
+        let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        let mut live = Vec::new();
+        let current = latest_round(tx)?.filter(|round| phase(round, now_ms) != 0);
+        let opening = current.is_none();
+        let round = match current {
+            Some(r) => {
+                let state = phase(&r, now_ms);
+                if state != 1 {
+                    let mut done = self.error(400, "BETTING_CLOSED", "Betting window closed");
+                    if state == 3 {
+                        settle_round(tx, &r, &mut live)?;
+                        done.live = live;
+                        done.save_refusal = true;
+                    }
+                    return Ok(done);
+                }
+                r
+            }
+            None => RouletteRound::default().create(tx, &[])?,
+        };
+
+        let amount_i32 = i32::try_from(input.amount).map_err(|_| Fault::BadRow)?;
+        if current_gold < amount_i32 {
+            let mut done = self.error(400, "INSUFFICIENT_GOLD", "Insufficient gold");
+            done.save_refusal = opening;
+            return Ok(done);
+        }
+
+        let count_rows = tx.ask(
+            "SELECT COUNT(*)::bigint FROM roulette_bets WHERE round_id = $1::text AND player_id = $2::text",
+            &[&round.id, &sender.player],
+        )?;
+        let existing_bets = count_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).unwrap_or(0);
+        if existing_bets >= MAX_BETS_PER_ROUND {
+            return Ok(self.error(400, "BET_LIMIT", "Maximum bets per round reached"));
+        }
+
+        let updated = tx.ask(
+            "UPDATE players SET gold = gold - $2::integer WHERE id = $1::text AND gold >= $2::integer \
+             RETURNING gold, username",
+            &[&sender.player, &amount_i32],
+        )?;
+        let Some(prow) = updated.get(0) else {
+            let mut done = self.error(400, "INSUFFICIENT_GOLD", "Insufficient gold");
+            done.save_refusal = opening;
+            return Ok(done);
+        };
+        let gold_remaining = prow.get_i32(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+        let username = prow.get_text(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?.to_string();
+
+        let bet_row = RouletteBet {
+            round_id: round.id.clone(),
+            player_id: sender.player.clone(),
+            bet_type: input.bet_type.clone(),
+            bet_value: input.bet_value.clone(),
+            amount: amount_i32,
+            payout: None,
+            ..Default::default()
+        };
+        bet_row.create(tx, &[])?;
+
+        live.push(Live {
+            to: Target::Room("chat:casino".to_string()),
+            event: "casino:bet".to_string(),
+            json: encode(&object! {
+                "playerName": username.as_str(),
+                "betType": input.bet_type.as_str(),
+                "betValue": input.bet_value.as_str(),
+                "amount": f64::from(amount_i32),
+            }),
+        });
+
+        let _ = onlineprogress::track(tx, &sender.player, "casino_bets", 1, &Metadata::default())?;
+        let _ = onlineprogress::track(tx, &sender.player, "casino_wagers", input.amount, &Metadata::default())?;
+
+        onlineprogress::achieve(tx, &sender.player,
+            &[("totalBetsPlaced", 1), ("totalGoldWagered", input.amount)], None, &[], &mut live)?;
+
+        let mut done = json(200, &object! {
+            "roundId": round.id,
+            "goldRemaining": f64::from(gold_remaining),
+            "username": username,
+        });
+        done.live = live;
+        Ok(done)
+    }
+
+    pub(super) fn roulette_history(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let rows = tx.ask(
+            "SELECT spin_number, result, (extract(epoch from resolved_at)*1000)::bigint \
+             FROM roulette_rounds WHERE result IS NOT NULL \
+             ORDER BY resolved_at DESC, spin_number DESC LIMIT $1::integer",
+            &[&HISTORY_LIMIT],
+        )?;
+        let mut history = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let spin_number = row.get_i32(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+            let result = row.get_i32(1).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+            let resolved_at = row.get_i64(2).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+            history.push(object! {
+                "spinNumber": f64::from(spin_number),
+                "result": f64::from(result),
+                "resolvedAt": date(resolved_at)?,
+            });
+        }
+        Ok(json(200, &object! { "history": Json::List(history) }))
+    }
+
+    pub(super) fn roulette_stats(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let rows = tx.ask(
+            "SELECT result FROM roulette_rounds WHERE result IS NOT NULL \
+             ORDER BY resolved_at DESC, spin_number DESC LIMIT $1::integer",
+            &[&STATS_DEPTH],
+        )?;
+        let mut counts = [0u32; 37];
+        for row in &rows {
+            let n = row.get_i32(0).map_err(|_| Fault::BadRow)?.unwrap_or(-1);
+            if let Ok(idx) = usize::try_from(n) {
+                if let Some(slot) = counts.get_mut(idx) {
+                    *slot = slot.saturating_add(1);
+                }
+            }
+        }
+        let mut stats = Vec::with_capacity(37);
+        for (number, count) in counts.iter().enumerate() {
+            stats.push(object! {
+                "number": number as f64,
+                "count": f64::from(*count),
+            });
+        }
+        Ok(json(200, &object! { "stats": Json::List(stats) }))
+    }
+}
+
+/// Periodic clock-thread action that settles an expired roulette round once under lock.
+pub fn due_roulette(seed: u32) -> Box<dyn Act + Send> {
+    Box::new(DueRoulette { seed })
+}
+
+struct DueRoulette {
+    seed: u32,
+}
+
+impl Act for DueRoulette {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { self.seed }
+
+    fn locks(&self, db: &mut Base, as_of: u64) -> Work<Locks> {
+        wheel_locks(db, true, as_of)
+    }
+
+    fn roster(&self, db: &mut Base, roots: &[Root]) -> Work<Vec<String>> {
+        wheel_roster(db, roots, &[])
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let Some(round) = latest_round(tx)? else {
+            return Ok(no_content(Vec::new()));
+        };
+        if round.result.is_some() {
+            return Ok(no_content(Vec::new()));
+        }
+        let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        if phase(&round, now_ms) != 3 {
+            return Ok(no_content(Vec::new()));
+        }
+        let mut live = Vec::new();
+        let res = settle_round(tx, &round, &mut live)?;
+        emit_phase(tx, &round.id, "result", 0, Some(res), None, &mut live)?;
+        Ok(no_content(live))
+    }
+}

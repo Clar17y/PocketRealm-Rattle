@@ -1,0 +1,47 @@
+#![dialect(Rust)]
+
+//! One catalogue and rotation adapter for battles, exploration and the Arena.
+use super::*;
+use core::num::MaybeNan;
+use rows::{ConditionType as C, ResourceType as R};
+
+fn positive(value: i32) -> Work<u32> {
+    u32::try_from(value).map_err(|_| Fault::BadRow)
+}
+
+pub fn slot(row: &Slot) -> Work<rotations::Slot> {
+    let mut slot = rotations::plain(rotations::lookup(&row.action_id));
+    if let Some(kind) = row.condition_type {
+        slot.condition = match kind {
+            C::ResourceBelow => 1, C::ResourceAbove => 2, C::HasBuff => 3, C::HasDebuff => 4,
+            C::NoBuff => 5, C::NoDebuff => 6, C::AnyDebuff => 7, C::AnyMagicDot => 8,
+        };
+        if slot.condition <= 2 {
+            slot.resource = match row.resource.ok_or(Fault::BadRow)? { R::Hp => 0, R::Stamina => 1, R::Mana => 2 };
+            slot.threshold = positive(row.threshold.ok_or(Fault::BadRow)?)?;
+        } else if slot.condition <= 6 { slot.effect = row.effect_name.clone().ok_or(Fault::BadRow)?; }
+        slot.then = rotations::lookup(row.then_action_id.as_deref().ok_or(Fault::BadRow)?);
+    }
+    if !rotations::valid(&slot) { return Err(Fault::BadRow); }
+    Ok(slot)
+}
+
+pub fn book(unlocked: &[String]) -> Work<talents::Book> {
+    let mut result = talents::EMPTY;
+    for id in unlocked {
+        let index = rotations::action(rotations::lookup(id)).ok_or(Fault::BadRow)?.unlock;
+        if index < talents::COUNT {
+            *result.get_mut((index / 18) as usize).ok_or(Fault::BadRow)? |= 1u32 << (index % 18);
+        }
+    }
+    Ok(result)
+}
+
+/// The sums of the start, in the form that the fights take (`../hand`). The original keeps them for a whole trip, so a piece
+/// that breaks on the way still counts until its end.
+pub fn gear(p: &Prepared) -> (u32, [u32; 12]) {
+    let weapon = match p.scaling.required_skill.as_deref() { Some("melee") => 0, Some("ranged") => 1, Some("magic") => 2, _ => 3 };
+    let e = &p.equipment;
+    let sums = [e.attack, e.ranged_power, e.magic_power, e.accuracy, e.armor, e.magic_defence, e.health, e.dodge];
+    onlinehand::packed(weapon, sums.map(|n| n as u32), [MaybeNan::new(e.crit_chance), MaybeNan::new(e.crit_damage)])
+}

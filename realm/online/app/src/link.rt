@@ -1,0 +1,39 @@
+//! The host sees the link only after the account transaction commits.
+use super::*;
+use onlinemail::Kind;
+use std::time::SystemTime;
+
+fn create(kind: Kind, name: String) -> Result<String, &'static str> {
+    let failed = "Cannot create a link in the database.";
+    let website = settings::website()?;
+    let address = settings::database(None, false)?;
+    let source = Source::new(&address, Limits::default()).ok_or(failed)?;
+    let clock = || SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let (board, workers) = start(&source, Settings { workers: 1, ..Settings::default() }, Arc::new(clock));
+    let (send, result) = mpsc::channel();
+    let request = onlineentry::Manual { name, kind };
+    board.put(Box::new(request), move |answer| { let _ = send.send(answer); }).map_err(|_| failed)?;
+    let answer = result.recv_timeout(Duration::from_secs(16));
+    board.close();
+    let done = answer.map_err(|_| failed)?.map_err(|_| failed)?;
+    workers.join();
+    match done.status {
+        200 => Ok(kind.link(&website, &done.body)),
+        404 => Err("No player has that name."),
+        403 => Err("A bot cannot receive a link."),
+        409 => Err("That name belongs to more than one account."),
+        _ => Err(failed),
+    }
+}
+
+pub fn run(mode: &str, name: String) -> ExitCode {
+    let kind = match mode {
+        "verify" => Kind::Verify,
+        "reset" => Kind::Reset,
+        _ => { say("Use online link verify NAME or online link reset NAME."); return ExitCode::from(1); }
+    };
+    match create(kind, name) {
+        Ok(link) => { println!("{link}"); ExitCode::SUCCESS }
+        Err(error) => { say(error); ExitCode::from(1) }
+    }
+}

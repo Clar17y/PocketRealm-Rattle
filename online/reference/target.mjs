@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { setTimeout as wait } from 'node:timers/promises'
 
+// A benchmark prepares its data in a second database. Each server gets a copy under the usual name.
 export function isLocalLab(url) {
-  return url === 'postgresql://postgres@127.0.0.1:5432/pocketrealm_parity' && !!process.env.CLOCK_BASE64
+  return /^postgresql:\/\/postgres@127\.0\.0\.1:5432\/pocketrealm_parity(_fixture)?$/.test(url) &&
+    !!process.env.CLOCK_BASE64
 }
 
 export function checkDatabase(url) {

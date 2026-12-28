@@ -1,0 +1,65 @@
+use super::*;
+
+pub(super) fn handles(path: &str) -> bool {
+    matches!(path, "/api/v1/notifications/status" | "/api/v1/notifications/subscribe" | "/api/v1/notifications/unsubscribe"
+        | "/api/v1/premium/purchases" | "/api/v1/premium/checkout" | "/api/v1/premium/confirm" | "/api/v1/discord/link")
+}
+
+const SUBSCRIBE: &str = "INSERT INTO push_subscriptions (id, player_id, endpoint, p256dh, auth) \
+    VALUES (gen_random_uuid()::text, $1, $2, $3, $4) ON CONFLICT (player_id, endpoint) \
+    DO UPDATE SET p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth";
+
+const PURCHASES: &str = "SELECT json_build_object('id', id, 'playerId', player_id, 'provider', provider, \
+    'providerSessionId', provider_session_id, 'providerPaymentIntentId', provider_payment_intent_id, \
+    'productType', product_type, 'status', status, 'amount', amount, 'currency', currency, \
+    'championDaysGranted', champion_days_granted, 'grantedFrom', to_char(granted_from, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'grantedUntil', to_char(granted_until, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'metadata', metadata, \
+    'createdAt', to_char(created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
+    FROM premium_purchases WHERE player_id = $1 ORDER BY created_at DESC";
+
+const LINK: &str = "SELECT json_build_object('id', id, 'discordUserId', discord_user_id, 'discordGuildId', discord_guild_id, \
+    'linkedAt', to_char(linked_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+    'roleSyncedAt', to_char(role_synced_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text \
+    FROM discord_account_links WHERE account_id = $1 AND unlinked_at IS NULL ORDER BY linked_at DESC LIMIT 1";
+
+impl Request {
+    pub(super) fn outside(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let player = self.player()?;
+        let body = match (&self.input, self.path) {
+            (Input::Subscribe { endpoint, p256dh, auth }, _) => {
+                tx.ask(SUBSCRIBE, &[&player, endpoint, p256dh, auth])?;
+                object! { "success": true }
+            }
+            (Input::Unsubscribe { endpoint }, _) => {
+                tx.ask("DELETE FROM push_subscriptions WHERE player_id = $1 AND endpoint = $2", &[&player, endpoint])?;
+                object! { "success": true }
+            }
+            (Input::Empty, "/api/v1/notifications/status") => {
+                let rows = tx.ask("SELECT id FROM push_subscriptions WHERE player_id = $1 LIMIT 1", &[&player])?;
+                object! { "subscribed": !rows.is_empty(), "vapidPublicKey": Json::Null }
+            }
+            (Input::Empty, "/api/v1/premium/purchases") => {
+                let rows = tx.ask(PURCHASES, &[&player])?;
+                let mut list = Vec::new();
+                for row in &rows { list.push(views::value(row, 0)?); }
+                object! { "purchases": list }
+            }
+            (Input::Empty, "/api/v1/premium/checkout") | (Input::Confirm { .. }, _) => {
+                if matches!(&self.input, Input::Empty) && tx.ask("SELECT id FROM players WHERE id = $1", &[&player])?.is_empty() {
+                    return Ok(self.error(refusal(404, "NOT_FOUND", "Player not found")));
+                }
+                return Ok(self.error(refusal(503, "STRIPE_NOT_CONFIGURED", "Stripe is not configured")));
+            }
+            (Input::Empty, "/api/v1/discord/link") => {
+                let rows = tx.ask(LINK, &[&self.account])?;
+                let link = rows.get(0).map(|row| views::value(row, 0)).transpose()?;
+                object! { "linked": link.is_some(), "link": link }
+            }
+            (Input::Discord { .. }, _) => {
+                return Ok(self.error(refusal(400, "DISCORD_LINK_CODE_INVALID", "Discord link code expired or invalid")));
+            }
+            _ => return Err(Fault::BadRow),
+        };
+        Ok(json(200, &body))
+    }
+}

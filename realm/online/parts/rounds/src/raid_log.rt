@@ -1,0 +1,206 @@
+//! Rebuild the original expedition round log from the kernel's ordered lines.
+//! One MOVE owns all following STRUCK lines. A cleansing potion owns its CURED lines.
+use crate::layout;
+use json::{Json, object};
+use onlineworks::{Fault, Work};
+use raidfight::{self as raid, Line};
+use std::iter::Peekable;
+use std::slice::Iter;
+
+pub const POTIONS: [&str; 14] = [
+    "Minor Health Potion", "Minor Stamina Potion", "Health Potion", "Greater Health Potion",
+    "Resist Potion", "Elixir of Power", "Mana Potion", "Focused Mana Potion", "Greater Mana Potion",
+    "Cleansing Potion", "Stamina Potion", "Greater Stamina Potion", "Minor Mana Potion", "Supreme Mana Potion",
+];
+
+pub fn mob_id(room: u32, id: u32) -> String {
+    if id < raid::SUMMONED { format!("mob-{room}-{}", id / 8) }
+    else { format!("mob-summon-{}-{}", id / raid::SUMMONED, id / 8 % 8) }
+}
+
+fn chance(line: &Line) -> f64 {
+    f64::from_bits(raid::chance(line.score, line.avoid).to_bits())
+}
+
+pub use onlineprogress::shorten as stored;
+
+fn roll(line: &Line) -> f64 { f64::from(line.word) / 4_294_967_296.0 }
+
+fn player(party: &[(String, String)], who: u32) -> Work<(&str, &str)> {
+    let (id, name) = party.get(who as usize).ok_or(Fault::BadRow)?;
+    Ok((id, name))
+}
+
+fn action(index: u32) -> Work<rotations::Action> { rotations::action(index).ok_or(Fault::BadRow) }
+
+fn attack(l: &Line, theme: u32, room: u32, party: &[(String, String)]) -> Work<Json> {
+    let a = action(l.what)?;
+    let (id, name) = player(party, l.who)?;
+    if l.kind == raid::TIRED {
+        let reason = match l.amount { 1 => "stamina", 2 => "mana", 3 => "stamina_and_mana", _ => "invalid_action" };
+        let fallback = action(3)?;
+        return Ok(object! {
+            "entryType": "exhausted", "playerId": id, "username": name,
+            "intendedActionId": a.id, "intendedActionLabel": a.name, "fallbackActionId": fallback.id,
+            "fallbackActionLabel": fallback.name, "reason": reason
+        });
+    }
+    let foe = raid::enemy(theme, l.whom).ok_or(Fault::BadRow)?;
+    let Json::Object(mut fields) = (object! {
+        "entryType": "attack", "playerId": id, "username": name, "actionId": a.id, "actionLabel": a.name,
+        "targetMobId": mob_id(room, l.whom), "targetMobName": foe.name, "hitChance": chance(l), "hitRollValue": roll(l),
+        "attackerHitScore": l.score, "defenderAvoidScore": l.avoid, "staminaCost": a.stamina, "manaCost": a.mana,
+        "hit": l.amount > 0, "crit": l.mark == 1
+    }) else { return Err(Fault::BadRow) };
+    if l.amount > 0 {
+        fields.push(("damageRoll".into(), Json::Number(f64::from(l.rolled))));
+        fields.push(("totalDamage".into(), Json::Number(f64::from(l.amount))));
+    }
+    Ok(Json::Object(fields))
+}
+
+fn target(l: &Line, party: &[(String, String)]) -> Work<Json> {
+    let (id, name) = player(party, l.whom)?;
+    let blocked = l.mark == raid::BLOCKED;
+    let dodged = l.mark == raid::DODGED;
+    let Json::Object(mut fields) = (object! {
+        "playerId": id, "username": name, "damageTaken": l.amount, "blocked": blocked,
+        "dodged": dodged, "knockedOut": l.mark == raid::FELLED
+    }) else { return Err(Fault::BadRow) };
+    if !blocked && !raid::deed(l.what).ok_or(Fault::BadRow)?.sure {
+        fields.push(("hitChance".into(), Json::Number(chance(l))));
+        fields.push(("hitRollValue".into(), Json::Number(roll(l))));
+    }
+    fields.push(("mobHitScore".into(), l.score.into()));
+    fields.push(("playerAvoidScore".into(), l.avoid.into()));
+    if !blocked && !dodged { fields.push(("damageRoll".into(), Json::Number(f64::from(l.rolled)))); }
+    Ok(Json::Object(fields))
+}
+
+fn potion(index: u32, lines: &mut Peekable<Iter<'_, Line>>) -> Work<String> {
+    let label = POTIONS.get(index as usize).ok_or(Fault::BadRow)?;
+    let mut cures = Vec::new();
+    while let Some(c) = lines.next_if(|c| c.kind == raid::CURED) {
+        let effect = raid::nature(c.what).ok_or(Fault::BadRow)?;
+        cures.push(format!("{}x {}", c.amount, effect.name));
+    }
+    Ok(onlinefighters::potion_label(label, tactics::draught(index), &cures.join(", ")).unwrap_or_else(|| (*label).into()))
+}
+
+/// What the wound of an action grows with. Nothing is stored if that is the weapon.
+pub fn source(origin: u32) -> Option<Json> {
+    rotations::action(origin).filter(|a| a.scaling != "weapon" && !a.scaling.is_empty()).map(|a| Json::Text(a.scaling.into()))
+}
+
+fn wound(l: &Line, theme: u32, room: u32, party: &[(String, String)]) -> Work<Json> {
+    let (kind, id, name) = if l.kind == raid::ENEMY_WOUND {
+        ("mob", mob_id(room, l.who), raid::enemy(theme, l.who).ok_or(Fault::BadRow)?.name)
+    } else {
+        let (id, name) = player(party, l.who)?;
+        ("player", id.to_string(), name)
+    };
+    let effect = raid::nature(l.what).ok_or(Fault::BadRow)?;
+    let Json::Object(mut fields) = (object! {
+        "targetType": kind, "targetId": id, "targetName": name, "effectName": effect.name,
+        "damage": l.amount, "damageType": if effect.physical { "physical" } else { "magic" }, "hpAfter": l.rolled
+    }) else { return Err(Fault::BadRow) };
+    if let Some(stat) = source(l.what) { fields.push(("sourceScalingStat".into(), stat)); }
+    Ok(Json::Object(fields))
+}
+
+#[derive(Default)]
+struct Phases {
+    attacks: Vec<Json>,
+    defences: Vec<Json>,
+    moves: Vec<Json>,
+    healing: Vec<Json>,
+    ticks: Vec<Json>,
+    warnings: Vec<Json>,
+}
+
+impl Phases {
+    fn finish(self, l: &Line, room: u32, round: u32) -> Json {
+        let outcome = object! {
+            "mobsAlive": l.who, "mobsKilled": l.what, "playersAlive": l.whom, "playersKnockedOut": l.amount,
+            "roomCleared": l.who == 0, "wipe": l.whom == 0
+        };
+        let phases = object! {
+            "playerAttacks": Json::List(self.attacks), "defences": Json::List(self.defences), "mobActions": Json::List(self.moves),
+            "healing": Json::List(self.healing), "effectTicks": Json::List(self.ticks), "outcome": outcome
+        };
+        object! { "round": round, "roomIndex": room, "phases": phases, "telegraphs": Json::List(self.warnings) }
+    }
+}
+
+pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(String, String)]) -> Work<Vec<Json>> {
+    let mut logs = Vec::new();
+    let mut phases = Phases::default();
+    let mut lines = report.log.iter().peekable();
+    while let Some(l) = lines.next() {
+        match l.kind {
+            raid::TIRED | raid::ATTACK => phases.attacks.push(attack(l, theme, room, party)?),
+            raid::STANCE => {
+                let a = action(l.what)?;
+                let (id, name) = player(party, l.who)?;
+                phases.defences.push(object! {
+                    "entryType": "defensive", "playerId": id, "username": name, "actionId": a.id, "actionLabel": a.name
+                });
+            }
+            raid::HELP | raid::POTION => {
+                let (id, name) = player(party, l.who)?;
+                let (target, other, label) = if l.kind == raid::POTION {
+                    (id, name, potion(l.what, &mut lines)?)
+                } else {
+                    let (target, other) = player(party, l.whom)?;
+                    (target, other, action(l.what)?.name.into())
+                };
+                phases.healing.push(object! {
+                    "playerId": id, "username": name, "actionLabel": label, "amountHealed": l.amount,
+                    "targetPlayerId": target, "targetUsername": other
+                });
+            }
+            raid::MOVE | raid::WARNING => {
+                let foe = raid::enemy(theme, l.who).ok_or(Fault::BadRow)?;
+                let (id, name) = if l.what == raid::PINNED { ("pinned", "Pinned") }
+                    else { (layout::deed(l.what)?, raid::deed(l.what).ok_or(Fault::BadRow)?.name) };
+                if l.kind == raid::WARNING {
+                    phases.warnings.push(object! {
+                        "mobId": mob_id(room, l.who), "mobName": foe.name, "actionId": id, "actionLabel": name,
+                        "targetMode": "aoe", "warningText": format!("{} is preparing {name}!", foe.name)
+                    });
+                } else {
+                    let mut targets = Vec::new();
+                    while let Some(hit) = lines.next_if(|c| c.kind == raid::STRUCK) { targets.push(target(hit, party)?); }
+                    phases.moves.push(object! {
+                        "mobId": mob_id(room, l.who), "mobName": foe.name, "actionId": id, "actionLabel": name,
+                        "targetMode": if l.mark & raid::EVERYONE != 0 { "aoe" } else { "single_target" },
+                        "wasTelegraphed": l.mark & raid::ANNOUNCED != 0, "targets": Json::List(targets)
+                    });
+                }
+            }
+            raid::ENEMY_WOUND | raid::WOUND => phases.ticks.push(wound(l, theme, room, party)?),
+            raid::OUTCOME => {
+                let round = first.saturating_add(logs.len() as u32);
+                logs.push(phases.finish(l, room, round));
+                phases = Phases::default();
+            }
+            _ => return Err(Fault::BadRow),
+        }
+    }
+    if logs.len() != report.rounds as usize { return Err(Fault::BadRow); }
+    Ok(logs)
+}
+
+#[test]
+fn a_potion_tells_what_it_did() {
+    let line = |kind, what, amount| Line { kind, who: 0, what, whom: 0, amount, rolled: 0, word: 0, score: 0, avoid: 0, mark: 0 };
+    let cured = [line(raid::CURED, 25, 2), line(raid::CURED, 15, 1), line(raid::ATTACK, 3, 0)];
+    for (index, after, label) in [(4, 2.., "Resist Potion (defence +15 (5 rds), magicDefence +15 (5 rds))"),
+        (5, 2.., "Elixir of Power (attackPercent +0.25 (5 rds))"), (2, 2.., "Health Potion"),
+        (9, 0.., "Cleansing Potion (cleanse 2x Suppressed, 1x Poison)")]
+    {
+        let mut lines = cured[after].iter().peekable();
+        assert_eq!(potion(index, &mut lines).unwrap(), label);
+        assert_eq!(lines.next().unwrap().kind, raid::ATTACK);
+    }
+}

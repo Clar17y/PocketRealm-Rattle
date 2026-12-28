@@ -1,0 +1,341 @@
+//! Guild membership, join requests and role management.
+
+use crate::core::{err, load_guild, member_count};
+use crate::defs::{JOIN_XP, date, guild_json};
+use json::{Json, object};
+use onlineparts::{json, refused};
+use onlinesettle::Dues;
+use onlineworks::{Done, Fault, Tx, Work};
+use rows::{Record, guild_join_requests, guild_members};
+
+pub fn join_guild(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str) -> Work<Done> {
+    let p_rows = tx.ask("SELECT character_level, username FROM players WHERE id = $1::text", &[&player])?;
+    let Some(p_row) = p_rows.get(0) else {
+        return Ok(err(req_id, 404, "NOT_FOUND", "Player not found"));
+    };
+    let level = rowbase::int(p_row, 0)?.ok_or(Fault::BadRow)?;
+    let username = rowbase::text(p_row, 1)?.ok_or(Fault::BadRow)?;
+
+    if onlinetax::guild_id(tx, player)?.is_some() {
+        return Ok(err(req_id, 400, "ALREADY_IN_GUILD", "Already in a guild"));
+    }
+
+    let Some(guild) = load_guild(tx, guild_id)? else {
+        return Ok(err(req_id, 404, "NOT_FOUND", "Guild not found"));
+    };
+    if level < 10 {
+        return Ok(err(req_id, 400, "LEVEL_TOO_LOW", "Character level 10 required to join a guild"));
+    }
+    if guild.recruitment_mode == "closed" || guild.recruitment_mode == "request_to_join" {
+        return Ok(err(req_id, 400, "RECRUITMENT_CLOSED", "Guild is not open for recruitment"));
+    }
+    if level < guild.min_level_requirement {
+        return Ok(err(req_id, 400, "LEVEL_TOO_LOW", &format!("Character level {} required", guild.min_level_requirement)));
+    }
+    let count = member_count(tx, guild_id)?;
+    let max = i64::from(guilds::room(u32::try_from(guild.level.max(0)).map_err(|_| Fault::BadRow)?));
+    if count >= max {
+        return Ok(err(req_id, 400, "GUILD_FULL", "Guild is full"));
+    }
+
+    guild_members::GuildMember {
+        guild_id: guild_id.to_string(),
+        player_id: player.to_string(),
+        role: "member".to_string(),
+        ..Default::default()
+    }.create(tx, &[guild_members::ROLE])?;
+
+    let mut live = Vec::new();
+    onlinetax::add_log(tx, guild_id, "member_joined", &format!("{username} joined the guild"), None)?;
+    onlinesettle::settle(tx, player, &Dues { xp: JOIN_XP, joined: true, ..Dues::default() }, &mut live)?;
+
+    let updated = load_guild(tx, guild_id)?.ok_or(Fault::BadRow)?;
+    let new_count = count.checked_add(1).ok_or(Fault::BadRow)?;
+    let mut done = json(200, &guild_json(&updated, new_count, None)?);
+    done.live = live;
+    Ok(done)
+}
+
+pub fn leave_guild(tx: &mut Tx<'_>, req_id: &str, player: &str) -> Work<Done> {
+    let rows = tx.ask(
+        "SELECT m.guild_id, g.leader_id, p.username FROM guild_members m \
+         JOIN guilds g ON g.id = m.guild_id JOIN players p ON p.id = m.player_id \
+         WHERE m.player_id = $1::text",
+        &[&player],
+    )?;
+    let Some(row) = rows.get(0) else {
+        return Ok(err(req_id, 400, "NOT_IN_GUILD", "Not in a guild"));
+    };
+    let guild_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let leader_id = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+    let username = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
+    if leader_id == player {
+        return Ok(err(req_id, 400, "LEADER_CANNOT_LEAVE", "Leader must transfer leadership before leaving"));
+    }
+
+    let del = tx.ask(
+        "DELETE FROM guild_members WHERE guild_id = $1::text AND player_id = $2::text",
+        &[&guild_id, &player],
+    )?;
+    if del.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    onlinetax::add_log(tx, &guild_id, "member_left", &format!("{username} left the guild"), None)?;
+
+    Ok(json(200, &object! { "success": true }))
+}
+
+pub fn request_join(tx: &mut Tx<'_>, req_id: &str, player: &str, guild_id: &str) -> Work<Done> {
+    let p_rows = tx.ask("SELECT character_level, username FROM players WHERE id = $1::text", &[&player])?;
+    let Some(p_row) = p_rows.get(0) else {
+        return Ok(err(req_id, 404, "NOT_FOUND", "Player not found"));
+    };
+    let level = rowbase::int(p_row, 0)?.ok_or(Fault::BadRow)?;
+    let username = rowbase::text(p_row, 1)?.ok_or(Fault::BadRow)?;
+
+    if onlinetax::guild_id(tx, player)?.is_some() {
+        return Ok(err(req_id, 400, "ALREADY_IN_GUILD", "Already in a guild"));
+    }
+    if level < 10 {
+        return Ok(err(req_id, 400, "LEVEL_TOO_LOW", "Character level 10 required to join a guild"));
+    }
+
+    let Some(guild) = load_guild(tx, guild_id)? else {
+        return Ok(err(req_id, 404, "NOT_FOUND", "Guild not found"));
+    };
+    if guild.recruitment_mode != "request_to_join" {
+        return Ok(err(req_id, 400, "NOT_INVITE_ONLY", "Guild does not accept join requests"));
+    }
+    let count = member_count(tx, guild_id)?;
+    let max = i64::from(guilds::room(u32::try_from(guild.level.max(0)).map_err(|_| Fault::BadRow)?));
+    if count >= max {
+        return Ok(err(req_id, 400, "GUILD_FULL", "Guild is full"));
+    }
+    if guild.min_level_requirement > 0 && level < guild.min_level_requirement {
+        return Ok(err(req_id, 400, "LEVEL_TOO_LOW", &format!("Character level {} required", guild.min_level_requirement)));
+    }
+
+    let existing = tx.ask(
+        "SELECT id, status FROM guild_join_requests WHERE guild_id = $1::text AND player_id = $2::text",
+        &[&guild_id, &player],
+    )?;
+    if let Some(row) = existing.get(0) {
+        let existing_id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let status = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        if status == "pending" {
+            return Ok(err(req_id, 400, "REQUEST_ALREADY_SENT", "Join request already pending"));
+        }
+        let upd = tx.ask("UPDATE guild_join_requests SET status = 'pending' WHERE id = $1::text", &[&existing_id])?;
+        if upd.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    } else {
+        guild_join_requests::GuildJoinRequest {
+            guild_id: guild_id.to_string(),
+            player_id: player.to_string(),
+            status: "pending".to_string(),
+            ..Default::default()
+        }.create(tx, &[guild_join_requests::STATUS])?;
+    }
+
+    onlinetax::add_log(tx, guild_id, "join_request_sent", &format!("{username} requested to join"), None)?;
+    Ok(json(200, &object! { "success": true }))
+}
+
+pub fn list_requests(tx: &mut Tx<'_>, req_id: &str, officer: &str, guild_id: &str) -> Work<Done> {
+    let membership = match onlinetax::require_role(tx, officer, onlinetax::Role::Officer)? {
+        Ok(m) => m,
+        Err(r) => return Ok(refused(&r, req_id)),
+    };
+    if membership.member.guild_id != guild_id {
+        return Ok(err(req_id, 403, "INSUFFICIENT_ROLE", "Not your guild"));
+    }
+
+    let rows = tx.ask(
+        "SELECT r.id, r.player_id, p.username, p.character_level, \
+         (extract(epoch from r.created_at)*1000)::bigint \
+         FROM guild_join_requests r JOIN players p ON p.id = r.player_id \
+         WHERE r.guild_id = $1::text AND r.status = 'pending' ORDER BY r.created_at ASC",
+        &[&guild_id],
+    )?;
+
+    let mut list = Vec::with_capacity(rows.len());
+    for row in &rows {
+        list.push(object! {
+            "id": rowbase::text(row, 0)?.ok_or(Fault::BadRow)?,
+            "playerId": rowbase::text(row, 1)?.ok_or(Fault::BadRow)?,
+            "username": rowbase::text(row, 2)?.ok_or(Fault::BadRow)?,
+            "characterLevel": f64::from(rowbase::int(row, 3)?.ok_or(Fault::BadRow)?),
+            "createdAt": date(rowbase::ms(row, 4)?.ok_or(Fault::BadRow)?)?,
+        });
+    }
+    Ok(json(200, &object! { "requests": Json::List(list) }))
+}
+
+pub fn respond_request(tx: &mut Tx<'_>, req_id: &str, officer: &str, request_id: &str, accept: bool) -> Work<Done> {
+    let membership = match onlinetax::require_role(tx, officer, onlinetax::Role::Officer)? {
+        Ok(m) => m,
+        Err(r) => return Ok(refused(&r, req_id)),
+    };
+    let guild_id = membership.member.guild_id.as_str();
+
+    let rows = tx.ask(
+        "SELECT r.player_id, p.username FROM guild_join_requests r JOIN players p ON p.id = r.player_id \
+         WHERE r.id = $1::text AND r.guild_id = $2::text AND r.status = 'pending'",
+        &[&request_id, &guild_id],
+    )?;
+    let Some(row) = rows.get(0) else {
+        return Ok(err(req_id, 404, "NOT_FOUND", "Request not found or already processed"));
+    };
+    let applicant = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    let username = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+
+    if !accept {
+        let upd = tx.ask("UPDATE guild_join_requests SET status = 'rejected' WHERE id = $1::text", &[&request_id])?;
+        if upd.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        onlinetax::add_log(tx, guild_id, "join_request_rejected", &format!("{username}'s join request was declined"), None)?;
+        return Ok(json(200, &object! { "success": true }));
+    }
+
+    if !tx.players.contains(&applicant) { return Err(Fault::Replan); }
+    let count = member_count(tx, guild_id)?;
+    let max = i64::from(guilds::room(u32::try_from(membership.guild.level.max(0)).map_err(|_| Fault::BadRow)?));
+    if count >= max {
+        return Ok(err(req_id, 400, "GUILD_FULL", "Guild is full"));
+    }
+
+    if onlinetax::guild_id(tx, &applicant)?.is_some() {
+        // Persist the rejection even on refusal, matching the original.
+        let upd = tx.ask("UPDATE guild_join_requests SET status = 'rejected' WHERE id = $1::text", &[&request_id])?;
+        if upd.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        let mut done = err(req_id, 400, "ALREADY_IN_GUILD", "Player is already in a guild");
+        done.save_refusal = true;
+        return Ok(done);
+    }
+
+    guild_members::GuildMember {
+        guild_id: guild_id.to_string(),
+        player_id: applicant.clone(),
+        role: "member".to_string(),
+        ..Default::default()
+    }.create(tx, &[guild_members::ROLE])?;
+    let upd = tx.ask("UPDATE guild_join_requests SET status = 'accepted' WHERE id = $1::text", &[&request_id])?;
+    if upd.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+
+    let mut live = Vec::new();
+    onlinetax::add_log(tx, guild_id, "join_request_accepted", &format!("{username} was accepted into the guild"), None)?;
+    onlinesettle::settle(tx, &applicant, &Dues { xp: JOIN_XP, joined: true, ..Dues::default() }, &mut live)?;
+
+    let mut done = json(200, &object! { "success": true });
+    done.live = live;
+    Ok(done)
+}
+
+fn load_target(tx: &mut Tx<'_>, target_id: &str, guild_id: &str) -> Work<Option<(String, String)>> {
+    let rows = tx.ask(
+        "SELECT m.role, p.username FROM guild_members m JOIN players p ON p.id = m.player_id \
+         WHERE m.player_id = $1::text AND m.guild_id = $2::text",
+        &[&target_id, &guild_id],
+    )?;
+    let Some(row) = rows.get(0) else { return Ok(None) };
+    Ok(Some((rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, rowbase::text(row, 1)?.ok_or(Fault::BadRow)?)))
+}
+
+pub fn kick_member(tx: &mut Tx<'_>, req_id: &str, requester: &str, target_id: &str) -> Work<Done> {
+    if requester == target_id {
+        return Ok(err(req_id, 400, "SELF_KICK", "Cannot kick yourself"));
+    }
+    let membership = match onlinetax::require_role(tx, requester, onlinetax::Role::Officer)? {
+        Ok(m) => m,
+        Err(r) => return Ok(refused(&r, req_id)),
+    };
+    let guild_id = membership.member.guild_id.as_str();
+    let Some((target_role, username)) = load_target(tx, target_id, guild_id)? else {
+        return Ok(err(req_id, 404, "NOT_IN_GUILD", "Target is not in your guild"));
+    };
+    if target_role == "leader" {
+        return Ok(err(req_id, 403, "CANNOT_KICK_LEADER", "Cannot kick the leader"));
+    }
+    if membership.member.role == "officer" && target_role == "officer" {
+        return Ok(err(req_id, 403, "INSUFFICIENT_ROLE", "Officers cannot kick other officers"));
+    }
+
+    let del = tx.ask(
+        "DELETE FROM guild_members WHERE guild_id = $1::text AND player_id = $2::text",
+        &[&guild_id, &target_id],
+    )?;
+    if del.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    onlinetax::add_log(tx, guild_id, "member_kicked", &format!("{username} was kicked"), None)?;
+    Ok(json(200, &object! { "success": true }))
+}
+
+pub fn promote_member(tx: &mut Tx<'_>, req_id: &str, leader: &str, target_id: &str) -> Work<Done> {
+    let membership = match onlinetax::require_role(tx, leader, onlinetax::Role::Leader)? {
+        Ok(m) => m,
+        Err(r) => return Ok(refused(&r, req_id)),
+    };
+    let guild_id = membership.member.guild_id.as_str();
+    let Some((target_role, username)) = load_target(tx, target_id, guild_id)? else {
+        return Ok(err(req_id, 404, "NOT_IN_GUILD", "Target is not in your guild"));
+    };
+    if target_role != "member" {
+        return Ok(err(req_id, 400, "ALREADY_OFFICER", "Can only promote members to officer"));
+    }
+
+    let upd = tx.ask(
+        "UPDATE guild_members SET role = 'officer' WHERE guild_id = $1::text AND player_id = $2::text",
+        &[&guild_id, &target_id],
+    )?;
+    if upd.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    onlinetax::add_log(tx, guild_id, "member_promoted", &format!("{username} promoted to officer"), None)?;
+    Ok(json(200, &object! { "success": true }))
+}
+
+pub fn demote_member(tx: &mut Tx<'_>, req_id: &str, leader: &str, target_id: &str) -> Work<Done> {
+    let membership = match onlinetax::require_role(tx, leader, onlinetax::Role::Leader)? {
+        Ok(m) => m,
+        Err(r) => return Ok(refused(&r, req_id)),
+    };
+    let guild_id = membership.member.guild_id.as_str();
+    let Some((target_role, username)) = load_target(tx, target_id, guild_id)? else {
+        return Ok(err(req_id, 404, "NOT_IN_GUILD", "Target is not in your guild"));
+    };
+    if target_role != "officer" {
+        return Ok(err(req_id, 400, "NOT_OFFICER", "Can only demote officers to member"));
+    }
+
+    let upd = tx.ask(
+        "UPDATE guild_members SET role = 'member' WHERE guild_id = $1::text AND player_id = $2::text",
+        &[&guild_id, &target_id],
+    )?;
+    if upd.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    onlinetax::add_log(tx, guild_id, "member_demoted", &format!("{username} demoted to member"), None)?;
+    Ok(json(200, &object! { "success": true }))
+}
+
+pub fn transfer_leadership(tx: &mut Tx<'_>, req_id: &str, leader: &str, target_id: &str) -> Work<Done> {
+    let membership = match onlinetax::require_role(tx, leader, onlinetax::Role::Leader)? {
+        Ok(m) => m,
+        Err(r) => return Ok(refused(&r, req_id)),
+    };
+    let guild_id = membership.member.guild_id.as_str();
+    let Some((_, username)) = load_target(tx, target_id, guild_id)? else {
+        return Ok(err(req_id, 404, "NOT_IN_GUILD", "Target is not in your guild"));
+    };
+
+    // Original writes successor first, then former leader, so self-transfer ends as officer.
+    let u1 = tx.ask(
+        "UPDATE guild_members SET role = 'leader' WHERE guild_id = $1::text AND player_id = $2::text",
+        &[&guild_id, &target_id],
+    )?;
+    if u1.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    let u2 = tx.ask(
+        "UPDATE guild_members SET role = 'officer' WHERE guild_id = $1::text AND player_id = $2::text",
+        &[&guild_id, &leader],
+    )?;
+    if u2.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+    let u3 = tx.ask(
+        "UPDATE guilds SET leader_id = $2::text WHERE id = $1::text",
+        &[&guild_id, &target_id],
+    )?;
+    if u3.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+
+    onlinetax::add_log(tx, guild_id, "leadership_transferred", &format!("Leadership transferred to {username}"), None)?;
+    Ok(json(200, &object! { "success": true }))
+}

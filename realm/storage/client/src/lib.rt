@@ -1,0 +1,6 @@
+#![dialect(Rust)]
+
+//! Parse the PostgreSQL address supplied to the server and its database trials.
+
+mod address;
+pub use address::Address;

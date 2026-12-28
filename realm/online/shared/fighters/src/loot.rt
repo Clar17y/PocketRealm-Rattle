@@ -1,0 +1,161 @@
+#![dialect(Rust)]
+
+//! lootService.ts. Stack changes are immediate, single items are inserted after the last draw.
+use super::*;
+use onlinebag::{Granted, Pending};
+use onlineworks::Draw;
+use rows::item_templates::ItemTemplate;
+use std::collections::HashMap;
+
+fn rarity(draw: &mut Draw, level: i32, multiplier: f64) -> (&'static str, usize) {
+    let shift = f64::from(level.saturating_sub(1).max(0)) * 2.0;
+    let shift = shift.min(650.0);
+    let factor = if multiplier.is_finite() { multiplier.max(0.0) } else { 1.0 };
+    let weights = [
+        ("common", 650.0 - shift), ("uncommon", (250.0 + shift * 0.5) * factor),
+        ("rare", (80.0 + shift * 0.3) * factor), ("epic", (18.0 + shift * 0.15) * factor),
+        ("legendary", (2.0 + shift * 0.05) * factor),
+    ];
+    let total: f64 = weights.iter().map(|(_, weight)| *weight).sum();
+    if total <= 0.0 { return ("common", 0); }
+    let mut cursor = draw.unit() * total;
+    for (i, (name, weight)) in weights.into_iter().enumerate() {
+        cursor -= weight;
+        if cursor <= 0.0 { return (name, i); }
+    }
+    ("legendary", 4)
+}
+
+fn stat(base: &Json, key: &str) -> f64 {
+    match base.get(key) { Some(Json::Number(n)) => n.max(0.0), _ => 0.0 }
+}
+
+fn eligible(slot: Option<&str>, weapon: bool, base: &Json) -> Vec<&'static str> {
+    match slot {
+        Some("off_hand") => vec!["armor", "magicDefence", "dodge", "health", "luck"],
+        Some("head") => vec!["armor", "magicDefence", "health", "accuracy", "luck"],
+        Some("chest") => vec!["armor", "magicDefence", "health", "luck"],
+        Some("legs") => vec!["armor", "magicDefence", "health", "dodge", "luck"],
+        Some("boots") => vec!["dodge", "armor", "magicDefence", "luck"],
+        Some("gloves") => vec!["critChance", "accuracy", "critDamage", "attack", "luck"],
+        Some("neck") => vec!["health", "luck", "accuracy"],
+        Some("belt") => vec!["armor", "magicDefence", "health", "luck", "inventorySlots"],
+        Some("ring") => vec!["luck", "accuracy", "critChance", "critDamage", "dodge"],
+        Some("charm") => vec!["luck", "accuracy", "dodge", "critChance", "critDamage", "health"],
+        Some("backpack") => vec!["inventorySlots", "luck"],
+        _ => {
+            let hand = slot == Some("main_hand");
+            let mut pool = if hand || weapon { vec!["attack", "magicPower", "rangedPower"] } else { vec!["armor", "health"] };
+            if pool.iter().any(|k| stat(base, k) > 0.0) { pool.retain(|k| stat(base, k) > 0.0); }
+            if hand { pool.extend(["critChance", "critDamage"]); } else { pool.push("dodge"); }
+            pool.extend(["accuracy", "luck"]);
+            pool
+        }
+    }
+}
+
+fn bonus(draw: &mut Draw, item: &ItemTemplate, count: usize) -> Work<Option<Json>> {
+    if count == 0 { return Ok(None); }
+    let base = json::read(item.base_stats.as_bytes()).ok_or(Fault::BadRow)?;
+    let pool = eligible(item.slot.as_deref(), item.item_type == "weapon", &base);
+    let mut stats: Vec<(String, Json)> = Vec::new();
+    for _ in 0..count {
+        let index = (draw.unit() * pool.len() as f64) as usize;
+        let key = *pool.get(index).ok_or(Fault::BadRow)?;
+        let unit = draw.unit();
+        let value = match key {
+            "critChance" => ((0.03 + unit * (0.05 - 0.03)) * 100.0).round() / 100.0,
+            "critDamage" => ((0.10 + unit * (0.20 - 0.10)) * 100.0).round() / 100.0,
+            _ => (stat(&base, key) * (0.1 + unit * (0.3 - 0.1))).round().max(1.0),
+        };
+        if let Some((_, Json::Number(n))) = stats.iter_mut().find(|(name, _)| name == key) {
+            *n += value;
+            if !n.is_finite() { return Err(Fault::BadRow); }
+        } else { stats.push((key.to_string(), Json::Number(value))); }
+    }
+    Ok(Some(Json::Object(stats)))
+}
+
+fn drop_json(item: &Pending) -> Json {
+    object! { "itemTemplateId": item.template_id.clone(), "quantity": f64::from(item.quantity), "rarity": item.rarity.clone() }
+}
+
+/// Rolled drops. What found no place waits in the pending session.
+pub struct Loot {
+    pub drops: Vec<Json>,
+    pub overflow: Vec<Pending>,
+    pub pending_session: Option<String>,
+    pub granted: Granted,
+}
+
+fn stacks(tx: &mut Tx<'_>, player: &str, mob: &str) -> Work<HashMap<String, String>> {
+    let mut result = HashMap::new();
+    for row in &tx.ask("SELECT id,template_id FROM items WHERE owner_id=$1::text AND NOT in_stash
+        AND template_id IN (SELECT item_template_id FROM drop_tables WHERE mob_template_id=$2::text)", &[&player, &mob])? {
+        result.insert(rowbase::text(row, 1)?.ok_or(Fault::BadRow)?, rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
+    }
+    Ok(result)
+}
+
+/// lootService.ts:24,36. Bosses and expeditions are not `limited` by the bag.
+pub fn loot(tx: &mut Tx<'_>, player: &str, mob: &str, level: i32, multiplier: f64, limited: bool) -> Work<Loot> {
+    // Keep the drop table's heap order even when the join starts from item_templates.
+    let entries = tx.ask("SELECT d.drop_chance::text,d.min_quantity,d.max_quantity,
+        t.id,t.name,t.season_id,t.item_type,t.weight_class,t.set_id,t.slot,t.tier,t.base_stats::text,
+        t.required_skill,t.required_level,t.max_durability,t.stackable,t.consumable_effect::text,t.sell_price,t.flavor_text
+        FROM drop_tables d JOIN item_templates t ON t.id=d.item_template_id WHERE d.mob_template_id=$1::text ORDER BY d.ctid",
+        &[&mob])?;
+    if entries.is_empty() {
+        return Ok(Loot { drops: Vec::new(), overflow: Vec::new(), pending_session: None, granted: Granted::default() });
+    }
+    let mut free = if limited { onlinebag::state(tx, player)?.available_slots } else { u32::MAX };
+    let mut existing = stacks(tx, player, mob)?;
+    let mut granted = Granted::default();
+    let mut drops = Vec::new();
+    let mut overflow = Vec::new();
+    let mut singles = Vec::new();
+    for row in &entries {
+        let chance = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?.parse::<f64>().map_err(|_| Fault::BadRow)?;
+        if chance <= 0.0 || tx.rng.unit() >= chance.min(1.0) { continue; }
+        let min = f64::from(rowbase::int(row, 1)?.ok_or(Fault::BadRow)?);
+        let max = f64::from(rowbase::int(row, 2)?.ok_or(Fault::BadRow)?);
+        let count = ((tx.rng.unit() * (max - min + 1.0)).floor() + min) as i32;
+        if count <= 0 { continue; }
+        let template = onlinebag::read_template(row, 3)?;
+        let equipment = !template.stackable && matches!(template.item_type.as_str(), "weapon" | "armor");
+        let durability = equipment.then(|| f64::from(template.max_durability));
+        let units = if template.stackable { 1 } else { count };
+        if units > 100_000 { return Err(Fault::BadRow); }
+        for _ in 0..units {
+            let (name, picks) = if equipment { rarity(&mut tx.rng, level, multiplier) } else { ("common", 0) };
+            let item = Pending {
+                template_id: template.id.clone(), template_name: template.name.clone(), rarity: name.into(),
+                quantity: if template.stackable { count } else { 1 }, bonus_stats: bonus(&mut tx.rng, &template, picks)?,
+                current_durability: durability, max_durability: durability,
+            };
+            if template.stackable {
+                if let Some(id) = existing.get(&template.id) {
+                    let rows = tx.ask("UPDATE items SET quantity=quantity+$2::integer WHERE id=$1::text", &[id, &count])?;
+                    if rows.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+                    if !granted.updated_item_ids.contains(id) { granted.updated_item_ids.push(id.clone()); }
+                    drops.push(drop_json(&item));
+                    continue;
+                }
+            }
+            if free == 0 { overflow.push(item); continue; }
+            free = free.saturating_sub(1);
+            if template.stackable {
+                let id = onlinebag::keep(tx, player, &item)?;
+                existing.insert(template.id.clone(), id.clone());
+                granted.new_item_ids.push(id);
+                drops.push(drop_json(&item));
+            } else { singles.push(item); }
+        }
+    }
+    for item in singles {
+        granted.new_item_ids.push(onlinebag::keep(tx, player, &item)?);
+        drops.push(drop_json(&item));
+    }
+    let pending_session = if overflow.is_empty() { None } else { Some(onlinebag::store_pending(tx, player, &overflow)?) };
+    Ok(Loot { drops, overflow, pending_session, granted })
+}

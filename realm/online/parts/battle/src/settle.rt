@@ -1,0 +1,57 @@
+#![dialect(Rust)]
+
+use super::*;
+
+pub(super) fn by_skill([melee, ranged, magic]: [u32; 3]) -> fighters::BySkill {
+    fighters::BySkill { melee: melee.into(), ranged: ranged.into(), magic: magic.into() }
+}
+
+pub(super) use onlinegrowth::grant_json as xp;
+pub(super) use onlinegear::loss;
+
+pub(super) fn log(tx: &mut Tx<'_>, player: &str, turns: u32, record: Json) -> Work<rows::activity_logs::ActivityLog> {
+    onlineprogress::log(tx, player, "combat", turns, &record)
+}
+
+pub(super) use onlinebag::names;
+
+impl Battle {
+    /// utils/routeHelpers.ts:243
+    pub(super) fn defeat(&self, tx: &mut Tx<'_>, evasion: u32, level: u32, max_hp: u32,
+        live: &mut Vec<Live>) -> Work<(Json, Option<Json>)>
+    {
+        let end = fighters::defeat(tx, &self.player, evasion, level, max_hp, true)?;
+        let fallen = end.recovery_cost.is_some();
+        if fallen { onlineprogress::achieve(tx, &self.player, &[("totalDeaths", 1)], None, &[], live)?; }
+        Ok((object! { "outcome": end.outcome, "remainingHp": end.hp, "goldLost": end.gold_lost, "isRecovering": fallen,
+            "recoveryCost": end.recovery_cost }, end.town.map(|(id, name)| object! { "townId": id, "townName": name })))
+    }
+
+    pub(super) fn sight(&self, tx: &mut Tx<'_>, mob: &str, prefix: Option<&str>, win: bool) -> Work<()> {
+        if win { return fighters::bestiary(tx, &self.player, mob, prefix); }
+        let now = tx.now;
+        tx.ask("INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at)
+            VALUES($1::text,$2::text,0,timestamp 'epoch'+$3::bigint*interval '1 ms') ON CONFLICT DO NOTHING",
+            &[&self.player, &mob, &now])?;
+        if let Some(name) = prefix {
+            tx.ask("INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_seen_at)
+                VALUES($1::text,$2::text,$3::text,0,timestamp 'epoch'+$4::bigint*interval '1 ms') ON CONFLICT DO NOTHING",
+                &[&self.player, &mob, &name, &now])?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn updates(&self, tx: &mut Tx<'_>, wear: &[onlinegear::Loss], potions: onlinebag::Consumed) -> Work<Json> {
+        use onlinebag::Field::*;
+        let mut updates = onlinebag::updates(tx, &self.player, &[Hp, Skills, Resources, CharacterProgression, Buffs])?;
+        let mut ids = Vec::new();
+        for id in wear.iter().map(|l| &l.item_id).chain(potions.partially_consumed_ids.iter()) {
+            if !ids.contains(id) { ids.push(id.clone()); }
+        }
+        let items = onlinebag::items(tx, &ids, None)?;
+        if !potions.fully_consumed_ids.is_empty() { put(&mut updates, "inventoryRemoved", potions.fully_consumed_ids); }
+        if !items.is_empty() { put(&mut updates, "inventoryUpdated", items); }
+        put(&mut updates, "materialTotals", onlinebag::material_totals(tx, &self.player)?);
+        Ok(updates)
+    }
+}

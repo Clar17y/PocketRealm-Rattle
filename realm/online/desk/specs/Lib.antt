@@ -1,0 +1,30 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- Players are numbers here.
+abbrev pub has : List ℕ → ℕ → Bool
+has [] _ = false
+has (k ∷ rest) key = cond (eqb k key) true (has rest key)
+
+-- None of these players is busy.
+abbrev pub free : List ℕ → List ℕ → Bool
+free [] _ = true
+free (k ∷ rest) busy = cond (has busy k) false (free rest busy)
+
+-- `taken` and the players of the other list, nobody twice.
+abbrev pub join : (taken : List ℕ) → List ℕ → List ℕ
+join taken [] = taken
+join taken (k ∷ rest) = join (cond (has taken k) taken (taken ++ [ k ])) rest
+
+-- The first action that is free of all who are taken already, by a worker or by an older action.
+abbrev pub pick : List (List ℕ) → (taken : List ℕ) → ℕ
+pick [] _ = 0
+pick (keys ∷ rest) taken = cond (free keys taken) 0 (pick rest (join taken keys) + 1)
+
+-- Those who are taken for the action at place `i`.
+abbrev pub before : List (List ℕ) → (i : ℕ) → (taken : List ℕ) → List ℕ
+before _ zero taken = taken
+before [] (suc _) taken = taken
+before (keys ∷ rest) (suc i) taken = before rest i (join taken keys)

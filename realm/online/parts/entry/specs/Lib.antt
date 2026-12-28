@@ -1,0 +1,8 @@
+-- Default signed session lifetimes in seconds.
+from Prim.Native.Nat use ℕ
+
+abbrev pub access : ℕ
+access = 900
+
+abbrev pub refresh : ℕ
+refresh = 2592000

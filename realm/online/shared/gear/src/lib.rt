@@ -1,0 +1,209 @@
+#![dialect(Rust)]
+
+//! Equipped bonuses and wear. Hits are counted from the wearer's perspective.
+//! Source locations below are relative to apps/api/src/services.
+
+mod rules;
+
+use json::Json;
+use onlineworks::{Fault, Tx, Work};
+
+#[derive(Clone, Copy, Default)]
+pub struct Stats {
+    pub attack: f64,
+    pub ranged_power: f64,
+    pub magic_power: f64,
+    pub accuracy: f64,
+    pub armor: f64,
+    pub magic_defence: f64,
+    pub health: f64,
+    pub dodge: f64,
+    pub luck: f64,
+    pub crit_chance: f64,
+    pub crit_damage: f64,
+    pub inventory_slots: f64,
+}
+
+pub struct Loss {
+    pub item_id: String,
+    pub item_name: String,
+    pub amount: f64,
+    pub new_durability: f64,
+    pub max_durability: f64,
+    pub is_broken: bool,
+    pub crossed_warning_threshold: bool,
+}
+
+pub fn loss(l: &Loss) -> Json {
+    json::object! { "itemId": l.item_id.as_str(), "amount": l.amount, "itemName": l.item_name.as_str(),
+        "newDurability": l.new_durability, "maxDurability": l.max_durability, "isBroken": l.is_broken,
+        "crossedWarningThreshold": l.crossed_warning_threshold }
+}
+
+/// All 12 equipment slots in original creation order (player.types.ts:107).
+pub const ALL_SLOTS: [&str; 12] = [
+    "head", "neck", "chest", "gloves", "belt", "legs",
+    "boots", "main_hand", "off_hand", "ring", "charm", "backpack",
+];
+
+fn round2(n: f64) -> f64 {
+    (n * 100.0).round() / 100.0
+}
+
+/// equipmentService.ts:62 Skip broken pieces. Sum numeric base and bonus stats in slot order.
+pub fn stats(tx: &mut Tx<'_>, player: &str) -> Work<Stats> {
+    let rows = tx.ask("SELECT t.base_stats::text, i.bonus_stats::text
+        FROM player_equipment e JOIN items i ON i.id=e.item_id JOIN item_templates t ON t.id=i.template_id
+        WHERE e.player_id=$1::text AND COALESCE(i.current_durability,t.max_durability,1)>0 ORDER BY e.ctid", &[&player])?;
+    let mut stats = Stats::default();
+    for row in &rows {
+        for index in 0..2 {
+            if let Some(raw) = rowbase::text(row, index)? {
+                stats.add(&json::read(raw.as_bytes()).ok_or(Fault::BadRow)?)?;
+            }
+        }
+    }
+    Ok(stats)
+}
+
+/// equipmentService.ts:33 Create only missing slots.
+pub fn ensure_slots(tx: &mut Tx<'_>, player: &str) -> Work<()> {
+    let rows = tx.ask("SELECT slot FROM public.player_equipment WHERE player_id=$1::text", &[&player])?;
+    let mut missing: Vec<String> = ALL_SLOTS.iter().map(|s| s.to_string()).collect();
+    for row in &rows {
+        let slot = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        missing.retain(|key| key != &slot);
+    }
+    // A complete set must stay read-only on a View.
+    if !missing.is_empty() {
+        let saved = tx.ask("INSERT INTO public.player_equipment(player_id,slot,item_id)
+            SELECT $1::text,slot,NULL FROM unnest($2::text[]) WITH ORDINALITY AS slots(slot,place)
+            ORDER BY place", &[&player, &missing])?;
+        if saved.rows_affected() != Some(missing.len() as u64) { return Err(Fault::BadRow); }
+    }
+    Ok(())
+}
+
+/// durabilityService.ts:48,64 Count non-evaded hits with defined damage. Update each item once.
+pub fn degrade(tx: &mut Tx<'_>, player: &str, landed: u32, received: u32, multiplier: f64) -> Work<Vec<Loss>> {
+    if !multiplier.is_finite() || multiplier < 0.0 {
+        return Err(Fault::BadRow);
+    }
+    let weapon_deg = round2(f64::from(landed) * 0.03 * multiplier);
+    let armor_deg = round2(f64::from(received) * 0.03 * multiplier);
+    if !weapon_deg.is_finite() || !armor_deg.is_finite() { return Err(Fault::BadRow); }
+    if weapon_deg <= 0.0 && armor_deg <= 0.0 {
+        return Ok(Vec::new());
+    }
+    let rows = tx.ask(
+        "SELECT i.id, t.name, t.item_type, i.current_durability, i.max_durability, t.max_durability \
+         FROM public.player_equipment e \
+         JOIN public.items i ON i.id = e.item_id \
+         JOIN public.item_templates t ON t.id = i.template_id \
+         WHERE e.player_id = $1::text AND e.item_id IS NOT NULL ORDER BY e.ctid",
+        &[&player],
+    )?;
+    let mut seen: Vec<String> = Vec::new();
+    let mut losses = Vec::new();
+    for row in &rows {
+        let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if seen.iter().any(|s| s == &id) {
+            continue;
+        }
+        seen.push(id.clone());
+        let name = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+        let item_type = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
+        let amount = match item_type.as_str() {
+            "weapon" => weapon_deg,
+            "armor" => armor_deg,
+            _ => continue,
+        };
+        if amount <= 0.0 {
+            continue;
+        }
+        let cur_opt = rowbase::real(row, 3)?;
+        let max_opt = rowbase::int(row, 4)?;
+        let tpl_max = rowbase::int(row, 5)?.ok_or(Fault::BadRow)?;
+        let max_dur = max_opt.unwrap_or(tpl_max);
+        let cur_dur = cur_opt.unwrap_or(f64::from(max_dur));
+        let new_cur = round2((cur_dur - amount).max(0.0));
+        let was_broken = cur_dur <= 0.0;
+        let now_broken = new_cur <= 0.0;
+        let warning_threshold = f64::from(max_dur) * 0.10;
+        let crossed_warning = rules::warning(now_broken, cur_dur > warning_threshold, new_cur <= warning_threshold);
+        losses.push(Loss {
+            item_id: id.clone(),
+            item_name: name,
+            amount: round2(amount),
+            new_durability: new_cur,
+            max_durability: f64::from(max_dur),
+            is_broken: now_broken && !was_broken,
+            crossed_warning_threshold: crossed_warning,
+        });
+        if max_opt.is_none() || cur_opt.is_none() {
+            let res = tx.ask(
+                "UPDATE public.items SET max_durability=$2::integer, current_durability=$3::double precision WHERE id=$1::text",
+                &[&id, &max_dur, &new_cur],
+            )?;
+            if res.rows_affected() != Some(1) {
+                return Err(Fault::BadRow);
+            }
+        } else if new_cur != cur_dur {
+            let res = tx.ask(
+                "UPDATE public.items SET current_durability=$2::double precision WHERE id=$1::text",
+                &[&id, &new_cur],
+            )?;
+            if res.rows_affected() != Some(1) {
+                return Err(Fault::BadRow);
+            }
+        }
+    }
+    Ok(losses)
+}
+
+impl Stats {
+    fn add(&mut self, source: &Json) -> Work<()> {
+        let sum = |value: &mut f64, field: &str| -> Work<()> {
+            if let Some(Json::Number(n)) = source.get(field) {
+                *value += *n;
+                if !value.is_finite() { return Err(Fault::BadRow); }
+            }
+            Ok(())
+        };
+        sum(&mut self.attack, "attack")?;
+        sum(&mut self.ranged_power, "rangedPower")?;
+        sum(&mut self.magic_power, "magicPower")?;
+        sum(&mut self.accuracy, "accuracy")?;
+        sum(&mut self.armor, "armor")?;
+        sum(&mut self.magic_defence, "magicDefence")?;
+        sum(&mut self.health, "health")?;
+        sum(&mut self.dodge, "dodge")?;
+        sum(&mut self.luck, "luck")?;
+        sum(&mut self.crit_chance, "critChance")?;
+        sum(&mut self.crit_damage, "critDamage")?;
+        sum(&mut self.inventory_slots, "inventorySlots")?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stats_from_the_actual_template() {
+        let mut stats = Stats::default();
+        stats.add(&json::object! { "attack": 4u32, "critChance": 0.03, "health": "9" }).unwrap();
+        stats.add(&json::object! { "health": 2u32, "attack": 1u32, "critChance": 0.02 }).unwrap();
+        assert_eq!(stats.attack, 5.0);
+        assert_eq!(stats.health, 2.0);
+        assert_eq!(stats.crit_chance, 0.05);
+    }
+
+    #[test]
+    fn wear_rounding_keeps_service_order() {
+        assert_eq!(round2(11.0 * 0.03 * 1.5), 0.49);
+        assert_eq!(round2(10.0 * 0.03 * 1.0), 0.3);
+        assert_eq!(round2(0.0), 0.0);
+    }
+}

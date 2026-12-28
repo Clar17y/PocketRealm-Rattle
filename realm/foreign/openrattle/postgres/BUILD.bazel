@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "postgres",
+    const_eval = True,
+    proves_on_build = False,
+    deps = [
+        "//realm/foreign/openrattle/crypto",
+        "//realm/foreign/openrattle/tls",
+        "//realm/foreign/openrattle/x509",
+        "@rattle//library/std",
+    ],
+)

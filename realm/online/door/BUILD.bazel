@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinedoor",
+    deps = [
+        "//realm/base64:base64",
+        "//realm/foreign/openrattle/crypto",
+        "//realm/online/limits:onlinelimits",
+        "//realm/online/words:onlinewords",
+        "//realm/sha:sha",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinedoor_test",
+    size = "small",
+    crate = ":onlinedoor",
+)

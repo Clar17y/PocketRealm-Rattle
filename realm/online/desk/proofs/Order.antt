@@ -1,0 +1,77 @@
+-- What the order of waiting actions promises.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.onlinedesk.specs use before, free, has, join, pick
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, some, none
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub has_append : (a b : List ℕ) (k : ℕ) → has (a ++ b) k ≡ cond (has a k) true (has b k)
+has_append [] _ _ = refl
+has_append (x ∷ a) b k = grind only (has_append a b k)
+
+or_false : (b : Bool) → b ≡ cond b true false
+or_false true = refl
+or_false false = refl
+
+pub has_join : (taken keys : List ℕ) (k : ℕ) → has (join taken keys) k ≡ cond (has taken k) true (has keys k)
+has_join taken [] k = or_false (has taken k)
+has_join taken (x ∷ rest) k =
+    grind only (has_join taken rest k, has_join (taken ++ [ x ]) rest k, has_append taken [ x ] k)
+
+pub free_join : (keys a b : List ℕ) → free keys (join a b) ≡ cond (free keys a) (free keys b) false
+free_join [] _ _ = refl
+free_join (k ∷ keys) a b = grind only (free_join keys a b, has_join a b k)
+
+pub chosen_free : (w : List (List ℕ)) (taken keys : List ℕ)
+    → get_elem? w (pick w taken) ≡ some keys → free keys (before w (pick w taken) taken) ≡ true
+chosen_free [] _ _ is = absurd (grind only is)
+chosen_free (first ∷ rest) taken keys is = grind only (is, chosen_free rest (join taken first) keys)
+
+pub first_blocked : (w : List (List ℕ)) (taken : List ℕ) (i : ℕ) (keys : List ℕ)
+    → i < pick w taken → get_elem? w i ≡ some keys → free keys (before w i taken) ≡ false
+first_blocked [] _ _ _ under _ = absurd (omega only under)
+first_blocked (first ∷ rest) taken zero keys under is = grind only (under, is)
+first_blocked (first ∷ rest) taken (suc i) keys under is =
+    grind only (under, is, first_blocked rest (join taken first) i keys)
+
+-- Whoever is free of all who are taken for a later place is free of those who were taken before.
+pub kept : (w : List (List ℕ)) (i : ℕ) (taken keys : List ℕ)
+    → free keys (before w i taken) ≡ true → free keys taken ≡ true
+kept _ zero _ _ is = is
+kept [] (suc _) _ _ is = is
+kept (first ∷ rest) (suc i) taken keys is =
+    grind only (kept rest i (join taken first) keys is, free_join keys taken first)
+
+pub older_free : (w : List (List ℕ)) (i j : ℕ) (taken older keys : List ℕ)
+    → i < j → get_elem? w i ≡ some older → free keys (before w j taken) ≡ true → free keys older ≡ true
+older_free _ _ zero _ _ _ under _ _ = absurd (omega only under)
+older_free [] _ (suc _) _ _ _ _ is _ = absurd (grind only is)
+older_free (first ∷ rest) zero (suc j) taken older keys _ is clear =
+    grind only (is, kept rest j (join taken first) keys clear, free_join keys taken first)
+older_free (first ∷ rest) (suc i) (suc j) taken older keys under is clear =
+    older_free rest i j (join taken first) older keys (omega only under) is clear
+
+-- The same for a place that is known to be the chosen one.
+pub chosen_at : (w : List (List ℕ)) (taken : List ℕ) (r : ℕ) → r ≡ pick w taken
+    → (keys : List ℕ) → get_elem? w r ≡ some keys → free keys (before w r taken) ≡ true
+chosen_at w taken r here keys is =
+    subst (λ i. free keys (before w i taken) ≡ true) (sym here)
+      (chosen_free w taken keys (ap (get_elem? w) (sym here) ∙ is))
+
+pub first_at : (w : List (List ℕ)) (taken : List ℕ) (r : ℕ) → r ≡ pick w taken
+    → (i : ℕ) (keys : List ℕ) → i < r → get_elem? w i ≡ some keys → free keys (before w i taken) ≡ false
+first_at w taken r here i keys under is = first_blocked w taken i keys (subst (λ n. i < n) here under) is
+
+pub idle_at : (w : List (List ℕ)) (taken : List ℕ) (r : ℕ) → r ≡ pick w taken
+    → (keys : List ℕ) → get_elem? w r ≡ some keys → free keys taken ≡ true
+idle_at w taken r here keys is = kept w r taken keys (chosen_at w taken r here keys is)
+
+pub order_at : (w : List (List ℕ)) (taken : List ℕ) (r : ℕ) → r ≡ pick w taken
+    → (i : ℕ) (older keys : List ℕ) → i < r → get_elem? w i ≡ some older → get_elem? w r ≡ some keys
+    → free keys older ≡ true
+order_at w taken r here i older keys under was is =
+    older_free w i r taken older keys under was (chosen_at w taken r here keys is)

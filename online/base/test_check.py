@@ -39,7 +39,7 @@ class Report(unittest.TestCase):
             check.check(self.root)
 
     def test_changed_number(self):
-        self.changed_report(b"238 routes", b"239 routes")
+        self.changed_report(b"246 routes", b"247 routes")
 
     def test_changed_sentence(self):
         self.changed_report(b"Routing, field checks, defaults and error order are tested",

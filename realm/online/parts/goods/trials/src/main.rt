@@ -1,0 +1,215 @@
+#![dialect(Rust)]
+
+//! Direct PostgreSQL trial of the shared `bag` and `gear` services.
+
+use json::Json;
+use onlinebag::{Field, Granted, Pending};
+use onlinebase::{Limits, Source};
+use onlineworks::{Act, Done, Fault, Mode, Settings, Tx, Work, start};
+use std::env;
+use std::process::ExitCode;
+use std::sync::{Arc, mpsc};
+use storageclient::Address;
+
+struct BagGearCheck {
+    player: String,
+    now_ms: u64,
+}
+
+impl Act for BagGearCheck {
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.player) }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 42 }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let p = &self.player;
+
+        // 1. ensure_slots creates all 12 slots once and is idempotent.
+        onlinegear::ensure_slots(tx, p)?;
+        let count_rows = tx.ask("SELECT count(*)::integer FROM public.player_equipment WHERE player_id=$1::text", &[&p])?;
+        assert_eq!(count_rows.get(0).and_then(|r| r.get_i32(0).ok().flatten()), Some(12));
+        onlinegear::ensure_slots(tx, p)?;
+        let count_rows2 = tx.ask("SELECT count(*)::integer FROM public.player_equipment WHERE player_id=$1::text", &[&p])?;
+        assert_eq!(count_rows2.get(0).and_then(|r| r.get_i32(0).ok().flatten()), Some(12));
+
+        // 2. Equip a weapon, an armor piece, a backpack and a belt, then check stats, capacity and degrade.
+        let sword_id = "trial-item-sword";
+        let chest_id = "trial-item-chest";
+        let pack_id = "trial-item-pack";
+        let belt_id = "trial-item-belt";
+        tx.ask("UPDATE public.player_equipment SET item_id=$2::text WHERE player_id=$1::text AND slot='main_hand'", &[&p, &sword_id])?;
+        tx.ask("UPDATE public.player_equipment SET item_id=$2::text WHERE player_id=$1::text AND slot='chest'", &[&p, &chest_id])?;
+        tx.ask("UPDATE public.player_equipment SET item_id=$2::text WHERE player_id=$1::text AND slot='backpack'", &[&p, &pack_id])?;
+        tx.ask("UPDATE public.player_equipment SET item_id=$2::text WHERE player_id=$1::text AND slot='belt'", &[&p, &belt_id])?;
+
+        let st = onlinegear::stats(tx, p)?;
+        assert_eq!(st.attack, 12.0);
+        assert_eq!(st.armor, 8.0);
+        assert_eq!(st.inventory_slots, 4.0);
+
+        // Backpack tier 2 uncommon => 16 + 2 = 18; belt bonus 4; base 24; non-champion => 46.
+        let inv = onlinebag::state(tx, p)?;
+        assert_eq!(inv.capacity, 46);
+        assert_eq!(inv.used_slots, 0);
+        assert_eq!(inv.available_slots, 46);
+        assert!(onlinebag::assert_not_over_encumbered(tx, p)?.is_ok());
+
+        // Degrade weapon (11 hits * 0.03 * 1.5 = 0.49) and 3 armor pieces (5 hits * 0.03 * 1.5 = 0.22 in IEEE-754).
+        let losses = onlinegear::degrade(tx, p, 11, 5, 1.5)?;
+        assert_eq!(losses.len(), 4);
+        let order = tx.ask("SELECT item_id FROM player_equipment WHERE player_id=$1::text AND item_id IS NOT NULL ORDER BY ctid", &[&p])?;
+        for (index, loss) in losses.iter().enumerate() {
+            let row = order.get(index).ok_or(Fault::BadRow)?;
+            assert_eq!(row.get_text(0).ok().flatten().as_deref(), Some(loss.item_id.as_str()));
+        }
+        let sw_loss = losses.iter().find(|l| l.item_id == sword_id).ok_or(Fault::BadRow)?;
+        assert_eq!(sw_loss.amount, 0.49);
+        assert_eq!(sw_loss.new_durability, 0.0);
+        assert!(sw_loss.is_broken);
+        let ch_loss = losses.iter().find(|l| l.item_id == chest_id).ok_or(Fault::BadRow)?;
+        assert_eq!(ch_loss.amount, 0.22);
+        assert_eq!(ch_loss.new_durability, 9.88);
+        assert!(ch_loss.crossed_warning_threshold);
+        let pk_loss = losses.iter().find(|l| l.item_id == pack_id).ok_or(Fault::BadRow)?;
+        assert_eq!(pk_loss.new_durability, 0.0);
+        assert!(!pk_loss.is_broken);
+        let bl_loss = losses.iter().find(|l| l.item_id == belt_id).ok_or(Fault::BadRow)?;
+        assert_eq!(bl_loss.new_durability, 99.78);
+
+        // Broken sword contributes zero stats; non-broken armor still contributes.
+        let st_after = onlinegear::stats(tx, p)?;
+        assert_eq!(st_after.attack, 0.0);
+        assert_eq!(st_after.armor, 8.0);
+
+        // 3. add_stackable refusals and creation/increment in bag and stash.
+        assert!(onlinebag::add_stackable(tx, p, "trial-tpl-ore", 0, false)?.is_err());
+        assert!(onlinebag::add_stackable(tx, p, "missing-tpl", 1, false)?.is_err());
+        assert!(onlinebag::add_stackable(tx, p, "trial-tpl-sword", 1, false)?.is_err());
+
+        let s1 = onlinebag::add_stackable(tx, p, "trial-tpl-ore", 5, false)?.map_err(|_| Fault::BadRow)?;
+        assert!(s1.created && s1.quantity == 5);
+        let s2 = onlinebag::add_stackable(tx, p, "trial-tpl-ore", 3, false)?.map_err(|_| Fault::BadRow)?;
+        assert!(!s2.created && s2.item_id == s1.item_id && s2.quantity == 8);
+        let s3 = onlinebag::add_stackable(tx, p, "trial-tpl-ore", 10, true)?.map_err(|_| Fault::BadRow)?;
+        assert!(s3.created && s3.quantity == 10 && s3.item_id != s1.item_id);
+        tx.ask("UPDATE public.items SET created_at = created_at - INTERVAL '1 second' WHERE id=$1::text", &[&s1.item_id])?;
+
+        // Two stacks of ore (1 in bag, 1 in stash) => used_slots == 1, material_totals == 18.
+        let inv2 = onlinebag::state(tx, p)?;
+        assert_eq!(inv2.used_slots, 1);
+        let totals = onlinebag::material_totals(tx, p)?;
+        assert!(totals.get("trial-tpl-ore") == Some(&Json::Number(18.0)));
+
+        // 4. consume: refusal writes nothing; valid consume spans bag + stash in created_at,id order.
+        let err = onlinebag::consume(tx, p, "trial-tpl-ore", 99)?;
+        assert!(matches!(err, Err(ref r) if r.code == "INSUFFICIENT_ITEMS"));
+        let totals_still = onlinebag::material_totals(tx, p)?;
+        assert!(totals_still.get("trial-tpl-ore") == Some(&Json::Number(18.0)));
+
+        let consumed = onlinebag::consume(tx, p, "trial-tpl-ore", 12)?.map_err(|_| Fault::BadRow)?;
+        assert_eq!(consumed.fully_consumed_ids, vec![s1.item_id.clone()]);
+        assert_eq!(consumed.partially_consumed_ids, vec![s3.item_id.clone()]);
+        let totals_left = onlinebag::material_totals(tx, p)?;
+        assert!(totals_left.get("trial-tpl-ore") == Some(&Json::Number(6.0)));
+
+        // 5. deduct_potions excludes stash.
+        let pot_bag = onlinebag::add_stackable(tx, p, "trial-tpl-potion", 2, false)?.map_err(|_| Fault::BadRow)?;
+        let pot_stash = onlinebag::add_stackable(tx, p, "trial-tpl-potion", 5, true)?.map_err(|_| Fault::BadRow)?;
+        let ded = onlinebag::deduct_potions(tx, p, &[
+            "trial-tpl-potion".to_string(),
+            "trial-tpl-potion".to_string(),
+            "trial-tpl-potion".to_string(),
+        ])?;
+        assert_eq!(ded.fully_consumed_ids, vec![pot_bag.item_id]);
+        assert!(ded.partially_consumed_ids.is_empty());
+        // Stash potion stack is untouched.
+        let pot_rows = tx.ask("SELECT quantity FROM public.items WHERE id=$1::text", &[&pot_stash.item_id])?;
+        assert_eq!(pot_rows.get(0).and_then(|r| r.get_i32(0).ok().flatten()), Some(5));
+
+        // 6. store_pending, get_pending, take_pending.
+        let sid = onlinebag::store_pending(tx, p, &[
+            Pending {
+                template_id: "trial-tpl-ore".to_string(),
+                template_name: "Trial Ore".to_string(),
+                rarity: "common".to_string(),
+                quantity: 4,
+                bonus_stats: None,
+                current_durability: None,
+                max_durability: None,
+            },
+            Pending {
+                template_id: "trial-tpl-ore".to_string(),
+                template_name: "Trial Ore".to_string(),
+                rarity: "common".to_string(),
+                quantity: 6,
+                bonus_stats: None,
+                current_durability: None,
+                max_durability: None,
+            },
+        ])?;
+        let seen = onlinebag::get_pending(tx, p, &sid)?.ok_or(Fault::BadRow)?;
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].quantity, 10);
+        let taken = onlinebag::take_pending(tx, p, &sid)?.ok_or(Fault::BadRow)?;
+        assert_eq!(taken.len(), 1);
+        assert!(onlinebag::get_pending(tx, p, &sid)?.is_none());
+
+        // 7. items, equipment_map, inventory_meta, updates, merge_loot.
+        let dtos = onlinebag::items(tx, &[sword_id.to_string(), s3.item_id.clone()], None)?;
+        assert_eq!(dtos.len(), 2);
+        let eq_map = onlinebag::equipment_map(tx, p)?;
+        assert!(eq_map.get("main_hand").is_some_and(|v| !matches!(v, Json::Null)));
+        assert!(eq_map.get("head") == Some(&Json::Null));
+
+        let mut upd = onlinebag::updates(tx, p, &[
+            Field::Skills, Field::Hp, Field::Resources, Field::CharacterProgression,
+            Field::Gold, Field::Buffs, Field::InventoryCapacity, Field::InventoryUsedSlots, Field::MaterialTotals,
+        ])?;
+        assert!(upd.get("skills").is_some());
+        assert!(upd.get("hp").is_some());
+        assert!(upd.get("resources").is_some());
+        assert!(upd.get("characterProgression").is_some());
+        assert!(upd.get("gold").is_some());
+        assert!(upd.get("buffs").is_some());
+        assert!(upd.get("inventoryCapacity") == Some(&Json::Number(46.0)));
+
+        let granted = Granted {
+            new_item_ids: vec![s3.item_id.clone()],
+            updated_item_ids: vec![s3.item_id.clone(), pot_stash.item_id.clone()],
+        };
+        onlinebag::merge_loot(tx, p, &granted, &mut upd)?;
+        assert!(upd.get("inventoryAdded").is_some());
+        assert!(upd.get("inventoryUpdated").is_some());
+
+        Ok(Done { status: 200, body: format!("ok {}", self.now_ms), headers: Vec::new(), live: Vec::new(), save_refusal: false })
+    }
+}
+
+fn main() -> ExitCode {
+    let Some(address) = env::var("DATABASE_URL").ok().and_then(|s| Address::read(&s)) else { return ExitCode::from(2) };
+    if address.database != "pocketrealm_parity" { return ExitCode::from(2); }
+    let Some(player) = env::args().nth(1) else { return ExitCode::from(2) };
+    let Some(source) = Source::new(&address, Limits::default()) else { return ExitCode::from(2) };
+    let now_ms = 1_781_697_600_000u64;
+    let clock: Arc<onlineworks::Clock> = Arc::new(move || now_ms);
+    let (board, workers) = start(&source, Settings { workers: 1, places: 8, ..Settings::default() }, clock);
+    let (tx, rx) = mpsc::channel();
+    let act = BagGearCheck { player, now_ms };
+    if board.put(Box::new(act), move |res| { let _ = tx.send(res); }).is_err() {
+        eprintln!("Board rejected trial action");
+        return ExitCode::from(1);
+    }
+    let result = rx.recv();
+    board.close();
+    workers.join();
+    match result {
+        Ok(Ok(done)) if done.status == 200 => {
+            println!("bag and gear trial passed: {}", done.body);
+            ExitCode::from(0)
+        }
+        other => {
+            eprintln!("bag and gear trial failed: {other:?}");
+            ExitCode::from(1)
+        }
+    }
+}

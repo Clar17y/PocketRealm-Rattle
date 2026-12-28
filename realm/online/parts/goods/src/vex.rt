@@ -1,0 +1,458 @@
+#![dialect(Rust)]
+
+//! Vex exchange listing and purchases (vexExchangeDefinitions.ts, vexExchangeService.ts).
+
+use super::*;
+use rows::Record;
+use ::vex as catalogue;
+
+const TEMPER: &str = "durability_reinforcement";
+const STONE: &str = "boss_stone";
+
+#[derive(Clone, Copy)]
+enum Effect {
+    Create,
+    Transform,
+    Reinforce { min: i32, max: i32 },
+    Stone { targets: &'static [&'static str], bonuses: &'static [(&'static str, f64)] },
+}
+
+// Match by the actual template, including seasonal gear outside the local wardrobe.
+impl Effect {
+    fn accepts(self, tpl: &ItemTemplate) -> bool {
+        match self {
+            Self::Create => false,
+            Self::Transform => tpl.name == "Wayfarer Aegis",
+            Self::Reinforce { min, max } => matches!(tpl.item_type.as_str(), "weapon" | "armor")
+                && tpl.max_durability > 0 && tpl.tier >= min && tpl.tier <= max,
+            Self::Stone { targets, .. } => targets.contains(&tpl.name.as_str()),
+        }
+    }
+}
+
+const EFFECTS: [Effect; catalogue::COUNT as usize] = [
+    Effect::Create,
+    Effect::Transform,
+    Effect::Reinforce { min: 1, max: 3 },
+    Effect::Reinforce { min: 4, max: 5 },
+    Effect::Stone {
+        targets: &["Wolfsbane Blade", "Alpha Pelt Chest"],
+        bonuses: &[("attack", 2.0), ("accuracy", 2.0), ("armor", 1.0), ("health", 3.0)],
+    },
+    Effect::Stone {
+        targets: &["Spirit Staff", "Ethereal Robes"],
+        bonuses: &[("magicPower", 3.0), ("accuracy", 2.0), ("magicDefence", 2.0), ("health", 4.0)],
+    },
+];
+
+fn price(offer: u32) -> (i32, &'static str, i32) {
+    let name = if catalogue::trophy(offer) == 0 { "Alpha Wolf Fang" } else { "Spirit Essence" };
+    (catalogue::gold(offer) as i32, name, catalogue::trophies(offer) as i32)
+}
+
+struct NamedTemplate {
+    id: String,
+    name: String,
+    max_durability: i32,
+}
+
+fn find_template_by_name(tx: &mut Tx<'_>, name: &str, season_id: Option<&str>) -> Work<Result<NamedTemplate, Refusal>> {
+    let rows = tx.ask(
+        "SELECT id, name, max_durability FROM public.item_templates
+         WHERE name=$1::text AND (season_id=$2::text OR season_id IS NULL)
+         ORDER BY season_id IS NULL, CASE WHEN season_id IS NULL THEN id END, ctid LIMIT 1",
+        &[&name, &season_id],
+    )?;
+    if let Some(row) = rows.get(0) {
+        return Ok(Ok(NamedTemplate {
+            id: rowbase::text(row, 0)?.ok_or(Fault::BadRow)?,
+            name: rowbase::text(row, 1)?.ok_or(Fault::BadRow)?,
+            max_durability: rowbase::int(row, 2)?.ok_or(Fault::BadRow)?,
+        }));
+    }
+    Ok(Err(api::refusal(500, "CONFIG_ERROR", &format!("Item template not found for Vex exchange: {name}"))))
+}
+
+fn to_numeric_stats(raw: Option<&str>) -> Work<Json> {
+    let Some(text) = raw else { return Ok(object! {}) };
+    let Some(Json::Object(fields)) = json::read(text.as_bytes()) else {
+        return Ok(object! {});
+    };
+    let mut out = Vec::new();
+    for (k, v) in fields {
+        if let Json::Number(n) = v {
+            out.push((k, Json::Number(n)));
+        }
+    }
+    Ok(Json::Object(out))
+}
+
+fn merge_stats(raw: Option<&str>, bonuses: &[(&str, f64)]) -> Work<Json> {
+    let Json::Object(mut fields) = to_numeric_stats(raw)? else {
+        return Err(Fault::BadRow);
+    };
+    for &(k, v) in bonuses {
+        if let Some((_, existing)) = fields.iter_mut().find(|(ek, _)| ek == k) {
+            if let Json::Number(cur) = existing {
+                *cur += v;
+            }
+        } else {
+            fields.push((k.to_string(), Json::Number(v)));
+        }
+    }
+    Ok(Json::Object(fields))
+}
+
+fn item_has_augment(tx: &mut Tx<'_>, item_id: &str, augment: &str) -> Work<bool> {
+    let rows = tx.ask(
+        "SELECT 1 FROM public.item_augments WHERE item_id=$1::text AND augment_type=$2::text LIMIT 1",
+        &[&item_id, &augment],
+    )?;
+    Ok(rows.get(0).is_some())
+}
+
+pub(super) fn total_owned_by_template(tx: &mut Tx<'_>, player: &str, template_id: &str) -> Work<i64> {
+    let rows = tx.ask(
+        "SELECT COALESCE(SUM(quantity), 0)::bigint FROM public.items WHERE owner_id=$1::text AND template_id=$2::text",
+        &[&player, &template_id],
+    )?;
+    rowbase::big(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)
+}
+
+impl Goods {
+    pub(super) fn vex_list(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let p = &self.player;
+        let p_rows = tx.ask("SELECT gold, season_id FROM public.players WHERE id=$1::text", &[&p])?;
+        let Some(p_row) = p_rows.get(0) else {
+            return Ok(self.error(404, "NOT_FOUND", "Player not found"));
+        };
+        let gold = rowbase::int(p_row, 0)?.ok_or(Fault::BadRow)?;
+        let season_id = rowbase::text(p_row, 1)?;
+
+        // Load candidate unstacked backpack items once for target options.
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM item_augments a WHERE a.item_id=i.id AND a.augment_type=$2::text),
+                    EXISTS (SELECT 1 FROM item_augments a WHERE a.item_id=i.id AND a.augment_type=$3::text),
+                    {JOINED_ITEM_COLS}
+             FROM items i JOIN item_templates t ON t.id=i.template_id
+             WHERE i.owner_id=$1::text AND i.quantity=1 AND NOT i.in_stash
+             ORDER BY i.created_at ASC, i.id COLLATE \"C\" ASC"
+        );
+        let mut owned = Vec::new();
+        for row in &tx.ask(&sql, &[&p, &TEMPER, &STONE])? {
+            let (item, tpl) = read_joined(row, 2)?;
+            let tempered = rowbase::flag(row, 0)?.ok_or(Fault::BadRow)?;
+            let stone = rowbase::flag(row, 1)?.ok_or(Fault::BadRow)?;
+            owned.push((item, tpl, tempered, stone));
+        }
+
+        let mut exchanges_json = Vec::with_capacity(EFFECTS.len());
+        let mut quantities: Vec<(&str, i64)> = Vec::new();
+        for (index, effect) in EFFECTS.iter().enumerate() {
+            let offer = index as u32;
+            let ex = catalogue::offer(offer).ok_or(Fault::BadRow)?;
+            let (cost, name, qty) = price(offer);
+            let held = match quantities.iter().find(|(key, _)| *key == name) {
+                Some((_, amount)) => *amount,
+                None => {
+                    let trophy = match find_template_by_name(tx, name, season_id.as_deref())? {
+                        Ok(t) => t,
+                        Err(err) => return Ok(self.fail(&err)),
+                    };
+                    let amount = total_owned_by_template(tx, p, &trophy.id)?;
+                    quantities.push((name, amount));
+                    amount
+                }
+            };
+            let requirement = object! {
+                "itemTemplateName": name,
+                "quantity": f64::from(qty),
+                "ownedQuantity": held as f64,
+            };
+
+            let mut target_options = Vec::new();
+            let mut fresh = false;
+            for (item, tpl, tempered, stone) in &owned {
+                if !effect.accepts(tpl) { continue; }
+                let already = catalogue::taken(offer, *tempered, u32::from(*stone));
+                fresh |= !already;
+                let bonus_json = match item.bonus_stats.as_deref() {
+                    Some(raw) => to_numeric_stats(Some(raw))?,
+                    None => Json::Null,
+                };
+                target_options.push(object! {
+                    "itemId": item.id.clone(),
+                    "itemName": tpl.name.clone(),
+                    "slot": tpl.slot.clone(),
+                    "rarity": item.rarity.clone(),
+                    "currentDurability": item.current_durability,
+                    "maxDurability": item.max_durability.map(f64::from),
+                    "alreadyApplied": already,
+                    "baseStats": to_numeric_stats(Some(&tpl.base_stats))?,
+                    "bonusStats": bonus_json,
+                });
+            }
+
+            let blocked_reason = match catalogue::blocked(offer, gold.max(0) as u32,
+                held.clamp(0, i64::from(u32::MAX)) as u32, u32::from(!target_options.is_empty()), u32::from(fresh)) {
+                0 => None,
+                1 => Some("Not enough gold".to_string()),
+                2 => Some(format!("Not enough {name}")),
+                3 => Some("No eligible target item".to_string()),
+                4 => Some("No eligible target item without this augment".to_string()),
+                _ => return Err(Fault::BadRow),
+            };
+            let details_json = ex.details.iter().filter(|s| !s.is_empty()).map(|s| Json::from(*s)).collect();
+            exchanges_json.push(object! {
+                "key": ex.key,
+                "name": ex.name,
+                "description": ex.description,
+                "preview": object! {
+                    "summary": ex.summary,
+                    "details": Json::List(details_json),
+                },
+                "category": ex.category,
+                "goldCost": f64::from(cost),
+                "playerGold": f64::from(gold),
+                "requiredItems": Json::List(vec![requirement]),
+                "targetOptions": Json::List(target_options),
+                "canPurchase": blocked_reason.is_none(),
+                "blockedReason": blocked_reason,
+                "sortOrder": offer.saturating_add(1).saturating_mul(10),
+            });
+        }
+
+        Ok(json(200, &object! {
+            "exchanges": Json::List(exchanges_json),
+            "gold": f64::from(gold),
+        }))
+    }
+
+    fn vex_target(&self, tx: &mut Tx<'_>, id: Option<&str>, effect: Effect) -> Work<Result<(Item, ItemTemplate, bool), Done>> {
+        let Some(id) = id else { return Ok(Err(self.error(400, "TARGET_REQUIRED", "Target item is required"))) };
+        let Some((item, tpl)) = load_item_with_template(tx, id)?.filter(|(i, _)| i.owner_id == self.player) else {
+            return Ok(Err(self.error(404, "NOT_FOUND", "Item not found")));
+        };
+        if item.in_stash { return Ok(Err(self.error(400, "ITEM_STASHED", "Cannot modify stashed items"))); }
+        if !effect.accepts(&tpl) { return Ok(Err(self.error(400, "INVALID_TARGET", "Invalid target item"))); }
+        Ok(Ok((item, tpl, is_equipped(tx, &self.player, id)?)))
+    }
+
+    pub(super) fn vex_purchase(&self, tx: &mut Tx<'_>, exchange_key: &str, target_item_id: Option<&str>) -> Work<Done> {
+        let p = &self.player;
+        let Some((offer, ex)) = (0..catalogue::COUNT).find_map(|i| {
+            catalogue::offer(i).filter(|e| e.key == exchange_key).map(|e| (i, e))
+        }) else {
+            return Ok(self.error(400, "INVALID_EXCHANGE", "Invalid Vex exchange"));
+        };
+
+        let effect = *EFFECTS.get(offer as usize).ok_or(Fault::BadRow)?;
+        if matches!(effect, Effect::Create) {
+            let inv = bag::state(tx, p)?;
+            if inv.available_slots < 1 {
+                return Ok(self.error(400, "BACKPACK_FULL", "Backpack is full. Make space before trading with Vex."));
+            }
+        }
+
+        let p_rows = tx.ask("SELECT gold, season_id FROM public.players WHERE id=$1::text", &[&p])?;
+        let Some(p_row) = p_rows.get(0) else {
+            return Ok(self.error(404, "NOT_FOUND", "Player not found"));
+        };
+        let player_gold = rowbase::int(p_row, 0)?.ok_or(Fault::BadRow)?;
+        let season_id = rowbase::text(p_row, 1)?;
+
+        // Validate effect target and resolve templates BEFORE any writes.
+        enum Plan {
+            Create { tpl: NamedTemplate },
+            Transform { target_id: String, from_tpl_id: String, to_tpl: NamedTemplate, equipped: bool },
+            Reinforce { target_id: String, tpl_name: String, augment: &'static str, prev_max: i32, new_max: i32, equipped: bool },
+            BossStone { target_id: String, tpl_name: String, augment: &'static str, merged: Json, bonus_meta: Json, equipped: bool },
+        }
+
+        let plan = match effect {
+            Effect::Create => {
+                let tpl = match find_template_by_name(tx, ex.name, season_id.as_deref())? {
+                    Ok(t) => t,
+                    Err(err) => return Ok(self.fail(&err)),
+                };
+                Plan::Create { tpl }
+            }
+            Effect::Transform => {
+                let (target, tpl, eq) = match self.vex_target(tx, target_item_id, effect)? {
+                    Ok(v) => v, Err(done) => return Ok(done),
+                };
+                let to_tpl = match find_template_by_name(tx, ex.name, season_id.as_deref())? {
+                    Ok(t) => t,
+                    Err(err) => return Ok(self.fail(&err)),
+                };
+                Plan::Transform { target_id: target.id, from_tpl_id: tpl.id, to_tpl, equipped: eq }
+            }
+            Effect::Reinforce { .. } => {
+                let augment = TEMPER;
+                let (target, tpl, eq) = match self.vex_target(tx, target_item_id, effect)? {
+                    Ok(v) => v, Err(done) => return Ok(done),
+                };
+                if item_has_augment(tx, &target.id, augment)? {
+                    return Ok(self.error(400, "AUGMENT_ALREADY_APPLIED", "Item has already been tempered"));
+                }
+                let prev_max = target.max_durability.unwrap_or(tpl.max_durability);
+                let reinforced = (f64::from(tpl.max_durability) * 1.2).ceil() as i32;
+                let new_max = prev_max.max(reinforced);
+                Plan::Reinforce { target_id: target.id, tpl_name: tpl.name, augment, prev_max, new_max, equipped: eq }
+            }
+            Effect::Stone { bonuses, .. } => {
+                let augment = STONE;
+                let (target, tpl, eq) = match self.vex_target(tx, target_item_id, effect)? {
+                    Ok(v) => v, Err(done) => return Ok(done),
+                };
+                if item_has_augment(tx, &target.id, augment)? {
+                    return Ok(self.error(400, "AUGMENT_ALREADY_APPLIED", "Item already has a boss stone"));
+                }
+                let merged = merge_stats(target.bonus_stats.as_deref(), bonuses)?;
+                let bonus_meta = Json::Object(bonuses.iter().map(|&(k, v)| (k.to_string(), Json::Number(v))).collect());
+                Plan::BossStone { target_id: target.id, tpl_name: tpl.name, augment, merged, bonus_meta, equipped: eq }
+            }
+        };
+
+        let (cost, name, qty) = price(offer);
+        if player_gold < cost {
+            return Ok(self.error(400, "INSUFFICIENT_GOLD", "Not enough gold"));
+        }
+        let trophy = match find_template_by_name(tx, name, season_id.as_deref())? {
+            Ok(t) => t,
+            Err(err) => return Ok(self.fail(&err)),
+        };
+        if total_owned_by_template(tx, p, &trophy.id)? < i64::from(qty) {
+            return Ok(self.error(400, "INSUFFICIENT_ITEMS", "Insufficient materials"));
+        }
+
+        let g_res = tx.ask(
+            "UPDATE public.players SET gold = gold - $2::integer WHERE id=$1::text AND gold >= $2::integer",
+            &[&p, &cost],
+        )?;
+        if g_res.rows_affected() != Some(1) {
+            return Ok(self.error(400, "INSUFFICIENT_GOLD", "Not enough gold"));
+        }
+
+        let spent = match bag::consume(tx, p, &trophy.id, qty)? {
+            Ok(c) => c,
+            Err(err) => return Ok(self.fail(&err)),
+        };
+        let mut added_ids: Vec<String> = Vec::new();
+        let mut updated_ids = spent.partially_consumed_ids;
+        let removed_ids = spent.fully_consumed_ids;
+
+        // Commit effect.
+        let (message, invalidates_equipment) = match plan {
+            Plan::Create { tpl } => {
+                let created = Item {
+                    owner_id: p.clone(),
+                    template_id: tpl.id,
+                    rarity: "common".to_string(),
+                    quantity: 1,
+                    max_durability: Some(tpl.max_durability),
+                    current_durability: Some(f64::from(tpl.max_durability)),
+                    is_soulbound: true,
+                    ..Default::default()
+                }.create(tx, &[rows::items::RARITY, rows::items::QUANTITY, rows::items::IS_SOULBOUND])?;
+                added_ids.push(created.id);
+                (format!("Created {}", tpl.name), false)
+            }
+            Plan::Transform { target_id, from_tpl_id, to_tpl, equipped } => {
+                let dur = f64::from(to_tpl.max_durability);
+                let res = tx.ask(
+                    "UPDATE public.items SET template_id=$2::text, max_durability=$3::integer, \
+                        current_durability=$4::double precision, bonus_stats=NULL, is_soulbound=$5::boolean \
+                     WHERE id=$1::text AND owner_id=$6::text AND template_id=$7::text AND quantity=1",
+                    &[&target_id, &to_tpl.id, &to_tpl.max_durability, &dur, &true, &p, &from_tpl_id],
+                )?;
+                if res.rows_affected() != Some(1) {
+                    return Ok(self.error(400, "INVALID_TARGET", "Invalid target item"));
+                }
+                updated_ids.push(target_id);
+                (format!("Created {}", to_tpl.name), equipped)
+            }
+            Plan::Reinforce { target_id, tpl_name, augment, prev_max, new_max, equipped } => {
+                let dur = f64::from(new_max);
+                let res = tx.ask(
+                    "UPDATE public.items SET max_durability=$2::integer, current_durability=$3::double precision \
+                     WHERE id=$1::text",
+                    &[&target_id, &new_max, &dur],
+                )?;
+                if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+                let meta = encode(&object! {
+                    "previousMaxDurability": f64::from(prev_max),
+                    "newMaxDurability": f64::from(new_max),
+                });
+                rows::item_augments::ItemAugment {
+                    item_id: target_id.clone(),
+                    augment_type: augment.to_string(),
+                    source_key: ex.key.to_string(),
+                    metadata: Some(meta),
+                    ..Default::default()
+                }.create(tx, &[])?;
+                updated_ids.push(target_id);
+                (format!("{tpl_name} tempered"), equipped)
+            }
+            Plan::BossStone { target_id, tpl_name, augment, merged, bonus_meta, equipped } => {
+                let stats_text = encode(&merged);
+                let res = tx.ask(
+                    "UPDATE public.items SET bonus_stats=$2::jsonb WHERE id=$1::text",
+                    &[&target_id, &stats_text],
+                )?;
+                if res.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+                let meta = encode(&object! { "bonusStats": bonus_meta });
+                rows::item_augments::ItemAugment {
+                    item_id: target_id.clone(),
+                    augment_type: augment.to_string(),
+                    source_key: ex.key.to_string(),
+                    metadata: Some(meta),
+                    ..Default::default()
+                }.create(tx, &[])?;
+                updated_ids.push(target_id);
+                (format!("{} applied to {tpl_name}", ex.name), equipped)
+            }
+        };
+
+        // Normalize IDs (removed wins over added/updated, dedup preserving order).
+        let mut final_removed: Vec<String> = Vec::new();
+        for id in removed_ids {
+            if !final_removed.contains(&id) { final_removed.push(id); }
+        }
+        let mut final_added: Vec<String> = Vec::new();
+        for id in added_ids {
+            if !final_removed.contains(&id) && !final_added.contains(&id) { final_added.push(id); }
+        }
+        let mut final_updated: Vec<String> = Vec::new();
+        for id in updated_ids {
+            if !final_removed.contains(&id) && !final_updated.contains(&id) { final_updated.push(id); }
+        }
+
+        let mut state_updates = bag::updates(tx, p, &[
+            bag::Field::Gold,
+            bag::Field::InventoryUsedSlots,
+            bag::Field::InventoryCapacity,
+            bag::Field::MaterialTotals,
+        ])?;
+        let added_dtos = bag::items(tx, &final_added, None)?;
+        let updated_dtos = bag::items(tx, &final_updated, None)?;
+        if !added_dtos.is_empty() {
+            append(&mut state_updates, "inventoryAdded", Json::List(added_dtos));
+        }
+        if !updated_dtos.is_empty() {
+            append(&mut state_updates, "inventoryUpdated", Json::List(updated_dtos));
+        }
+        if !final_removed.is_empty() {
+            append(&mut state_updates, "inventoryRemoved", Json::from(final_removed));
+        }
+        if invalidates_equipment {
+            append(&mut state_updates, "equipment", bag::equipment_map(tx, p)?);
+        }
+
+        Ok(json(200, &object! {
+            "exchangeKey": ex.key,
+            "message": message,
+            "stateUpdates": state_updates,
+        }))
+    }
+}

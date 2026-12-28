@@ -1,0 +1,77 @@
+# Adding an online route
+
+Follow [hero](parts/hero/src/lib.rt) for a read of the turn bank and an administrator's grant.
+The latter changes the bank and inserts the audit row together. Both use the same proved rules as the local game.
+
+1. Add a library and tests in `parts/NAME`. Give it a `route` function with the signature in `hero`.
+   Register its library in `app/BUILD.bazel` and both `handles(&Route) -> bool` and `route` in
+   `app/src/entry.rt`. Use the same selector in dispatch and in the test.
+   Match the method and route pattern. The app test counts owners for all 246 table entries.
+   A unique owner can still have unfinished handlers. Check the responses in replay.
+2. Entry has already found the pattern, checked the token and guards in order, and called `api::routes::check`.
+   Match the route with its checked `api::Input`. Copy only the needed fields, claims, request ID and seed
+   into the action. Use `onlineparts::refused` with the request ID
+   or `onlineparts::json` with a complete JSON value. Never put a secret in an answer or log.
+3. Implement `onlineworks::Act`. Choose `One` for one SELECT, `Snapshot` for several consistent reads, and
+   `Write` for changes. Use `View` for a page that only occasionally writes. It starts as a snapshot
+   and restarts as a write on SQLSTATE 25006. List the known player IDs, possibly none. The board prefixes these with
+   `p/`. Add early shared keys such as `boss/ID` in `shared_keys`. Leave late tax credits off the board.
+4. For writes, `locks` discovers roots. The worker locks slots, seasons, bosses, expeditions and wheels in that order.
+   Use a season lock only for administrative work or a merge. Under those locks, `roster` adds players. Then the worker
+   takes players and banks, asks `guilds` and locks those guilds. Recheck tentative targets. Return `Fault::Replan`
+   if one moved outside the set. Never acquire an extra player late.
+5. In `run`, read through `Tx::ask` with fixed SQL and typed parameters. Calculate from fresh rows, `tx.now` and
+   `tx.rng` before writing. Call other rules with this transaction. Never submit a nested job.
+   Collect tax, experience and contracts in `onlinesettle::Dues`. Call `settle` (or `settle_all` for several
+   players) last, after the bank, pools, activity log and personal achievements. See [the settlement trial](trial/settle.py).
+   Only a refusal whose writes must survive gets `save_refusal`. Put messages in delivery order in `Done.live`.
+   Clock jobs submit the same actions with `Locks.due` and recheck the round, status and deadline under lock.
+6. Add cases in `trial/check.py` for both the response and the changed rows. Include a refusal, a retry and any
+   shared lock. Compare against the recorded original and run the proved targets before handoff.
+
+[Account routes](parts/entry/CONTRACT.md) also need a signing key. The application dispatches them
+separately. A password request goes to the preparation queue first and returns to the same board
+as every other write. Socket actions also use the board. Send a committed event to a room, an
+individual socket or a session revocation target through `Done.live`.
+
+## Startup
+
+Apply the original migrations first. Startup installs the [private schema](app/src/sql/receipts.sql)
+before opening the listener. Repeated starts add absent tables and the receipts index without replacing data.
+The role needs permission to create the missing objects. Generate the [standalone SQL](trial/receipts.sql)
+with `python realm/online/tools/private.py` and verify it with `--check`. The database trial
+`check.py ./online private startup` compares the columns, defaults, identities, keys and indexes after
+a fresh start and an upgrade, then checks that incompatible columns stop startup.
+
+The comparison program accepts only the disposable database. The prototype spend endpoint requires that
+database and `ONLINE_TRIAL=1`. It exists for the contention and recovery trials.
+
+## Periodic work
+
+Original paths below are under `apps/api/src/` at the recording revision. Constants marked **game**
+are in `packages/shared/src/constants/gameConstants.ts`. [The application](app/src/lib.rt) starts
+[one scheduler](app/src/schedule.rt) with the ordinary database board. A forward jump runs one scan
+per elapsed kind. A backward jump waits for a new slot. Restart scans immediately. No timer runs in
+`standstill`. The disposable contention mode runs only receipt cleanup.
+
+| Job | Original interval and source | Application call | Failure or pause |
+| --- | --- | --- | --- |
+| Weekly crowns and baselines | Monday 00:00 UTC, first two minutes, `index.ts:59-69`, `jobs/weeklyLeaderboardJob.ts:37-39` | Every minute, `Slot::Weekly` schedules `weekly_tick`, then `Week::enqueue` submits `weekly_pieces` | Each committed realm and category stays complete. A failed piece leaves its siblings runnable and is tried again every minute of its week. The first tick of the next week closes it without crowns. A late first tick still opens its week. |
+| Latency samples | One minute, `services/apiLatencyMetricsService.ts:86,443-469` | `Trace::answered` calls `record_latency`, then `Slot::Latency` calls `flush_latency` | One nonempty batch per tick. A full board, failed write or stop can lose samples. No synthetic samples for missed minutes. |
+| Latency retention | Daily after a flush, keep 30 days, `services/apiLatencyMetricsService.ts:87,433,728-740` | Daily `Slot::Retention` calls `Cleanup::Samples`, even when idle | Retry failed or full batches next second. Startup also checks old rows. |
+| Boss rounds | Per deadline, five minutes, `services/roundTimerRegistry.ts:62-85`, **game** 752 | Each second, `Slot::BossRounds` calls `schedule_rounds` for bosses | Recheck under lock. A rollback or busy root leaves the deadline due. A committed round sets its next deadline. |
+| Expedition rooms | Per deadline, two or three minutes, five minutes of rest, `services/roundTimerRegistry.ts:62-85`, **game** 1638-1645 | Each second, `Slot::ExpeditionRounds` calls `schedule_rounds` for expeditions | Resume one due step under lock. The next scan can retry or expire the run. |
+| Event expiration and spawns | On demand, at most once per minute, boss attempts 12 hours apart, `services/eventSchedulerService.ts:16,266-269,363-396`, **game** 758 | Every minute, `Slot::Spawns` calls `spawn_job`. Login, refresh and events also check. | Database cooldowns survive restart. Failure rolls back the markers. No burst of missed draws. |
+| Roulette | On access, 60 seconds, `services/casinoService.ts:81,263,294`, **game** 1540 | Each second, `Slot::Roulette` calls `due_roulette`, also on access | An unpaid round stays due. Recheck the locked wheel and bettors before payout. |
+| Champion expiry | Startup and hourly, `index.ts:84-87`, `services/premiumReconciliation.ts:7-18` | `Slot::Spawns` calls the rounds service's `events::background` every minute, with an hourly deadline | Retry next minute after rollback. A restart checks expired accounts even if a prior deadline remains. |
+| Receipts | Server recovery protocol, no original job | Hourly `Slot::Cleanup` calls `Cleanup::Receipts` | Keep at least one hour. Retry full or failed batches next second. |
+| Fight sessions and pending loot | Redis expiry, 84 hours, two hours and 600 seconds, `services/encounterSiteManualCombat.ts:99,151`, `services/expeditionCombatCache.ts:27,40`, `services/pendingLootService.ts:51`, **game** 362 | Hourly `Slot::Cleanup` calls `Cleanup::Sessions` | Reads check expiry immediately. Locked rows wait for a later sweep. Full or failed batches retry next second. |
+| Cooldowns and attempts | Redis expiry, chat and training 60 seconds, login 15 minutes, reset one hour, `services/chatActivityService.ts:156-162`, `services/trainingService.ts:122`, **game** 1551, 1705, 1771, 1794 | Same hourly session sweep | Deadlines still apply while cleanup waits. Renewals and live keys survive. |
+
+Run [jobs.py](trial/jobs.py) with `./online` for the production callbacks, including weekly recovery
+with one worker, latency retention without traffic and a failed expedition. Due bosses and
+expeditions each run in their own transaction. A failed round logs its status and retries after
+5 seconds, doubling up to 300 seconds. Other due rounds continue independently. Other failed clock
+actions log their status and fixed error code. Neither log contains the response body. [awards_review.py](trial/awards_review.py)
+also checks admission, two processes and a lost commit reply. The original public refresh-token rows
+retain their per-account deletion on session issue (`services/authSessionService.ts:56`).

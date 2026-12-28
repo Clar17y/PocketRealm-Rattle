@@ -1,0 +1,82 @@
+#![dialect(Rust)]
+
+//! Against the throwaway database prepared by trial/world.py.
+use onlinebase::{Limits, Source};
+use onlineground::{Chest, ZoneKey, chest, exploration, persist_decay, zone};
+use onlineworks::{Act, Done, Fault, Mode, Settings, Tx, Work};
+use rows::{Record, encounter_sites::EncounterSite};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+use storageclient::Address;
+
+struct Visit(String, u32);
+
+impl Act for Visit {
+    fn seed(&self) -> u32 { self.1 }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn players(&self) -> &[String] { std::slice::from_ref(&self.0) }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let permanent = ZoneKey::Name { name: "Glade", season: None };
+        let seasonal = ZoneKey::Name { name: "Glade", season: Some("season") };
+        assert_eq!(zone(tx, permanent)?.ok_or(Fault::BadRow)?.id, "glade");
+        assert_eq!(zone(tx, seasonal)?.ok_or(Fault::BadRow)?.id, "winter");
+        assert!(zone(tx, ZoneKey::Id("missing"))?.is_none());
+        assert_eq!(exploration(tx, &self.0, "glade")?.percent, 25.0);
+        assert_eq!(exploration(tx, &self.0, "winter")?.percent, 100.0);
+        if self.1 == 0 {
+            let sql = rows::encounter_sites::TABLE.select() + " WHERE player_id=$1::text";
+            let sites = tx.ask(&sql, &[&self.0])?;
+            assert_eq!(sites.len(), 2);
+            for row in &sites {
+                let site = EncounterSite::read(row)?;
+                let result = persist_decay(tx, &site)?;
+                if site.id == "empty" {
+                    assert!(result.is_none());
+                } else {
+                    let kept = result.ok_or(Fault::BadRow)?;
+                    assert_eq!(kept.counts.decayed, 1);
+                    assert_eq!(kept.next.ok_or(Fault::BadRow)?.slot, 2);
+                }
+            }
+        }
+        if matches!(self.1, 1 | 2) {
+            let reward = chest(tx, &self.0, &Chest { family_id: "wolves".into(), total_rooms: 1,
+                auto_resolved_bonus_rooms: 0, zone_id: Some("glade".into()), available_slots: Some(u32::from(self.1 == 1)),
+                elites: 0, mini_bosses: 0 })?;
+            assert_eq!(reward.slots_consumed, u32::from(self.1 == 1));
+            assert_eq!(reward.granted.new_item_ids.len(), usize::from(self.1 == 1));
+            assert_eq!(reward.granted.updated_item_ids.len(), usize::from(self.1 == 2));
+            assert!(reward.overflow.is_empty());
+            return Ok(Done { status: 200, ..Default::default() });
+        }
+        let closed = self.1 == 0;
+        let result = chest(tx, &self.0, &Chest { family_id: if closed { "wolves" } else { "bears" }.into(),
+            total_rooms: 1, auto_resolved_bonus_rooms: 0, zone_id: Some("glade".into()),
+            available_slots: Some(if closed { 0 } else { 2 }), elites: 0, mini_bosses: 0 })?;
+        assert_eq!(result.chest_rarity, "common");
+        assert_eq!(result.material_rolls, 1);
+        assert_eq!(result.recipe_unlocked.is_some(), self.1 == 9);
+        assert_eq!(result.slots_consumed, if closed { 0 } else if self.1 == 9 { 1 } else { 2 });
+        assert_eq!(tx.rng.count, if self.1 == 205 { 8 } else { 5 });
+        if closed {
+            assert_eq!(result.overflow.first().ok_or(Fault::BadRow)?.quantity, 3);
+            assert!(result.loot.is_empty());
+        }
+        Ok(Done { status: 200, ..Default::default() })
+    }
+}
+
+fn main() {
+    let address = Address::read(&std::env::var("DATABASE_URL").unwrap()).unwrap();
+    let source = Source::new(&address, Limits::default()).unwrap();
+    let clock = Arc::new(|| 1_781_697_600_000u64);
+    let (board, workers) = onlineworks::start(&source, Settings { workers: 1, ..Settings::default() }, clock);
+    for seed in [0, 9, 205, 1, 2] {
+        let (send, receive) = mpsc::channel();
+        let visit = Visit("49b2bb4e-beef-4000-8000-000000000001".into(), seed);
+        board.put(Box::new(visit), move |result| { let _ = send.send(result); }).unwrap();
+        assert_eq!(receive.recv_timeout(Duration::from_secs(20)).unwrap().unwrap().status, 200);
+    }
+    board.close();
+    workers.join();
+}

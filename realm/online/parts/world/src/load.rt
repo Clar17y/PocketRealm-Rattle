@@ -1,0 +1,109 @@
+#![dialect(Rust)]
+
+//! Keep database identifiers for settlement. Resolve only the catalog indices required by tactics.
+use super::*;
+use onlinefighters as fighters;
+use rows::mob_templates::MobTemplate as Mob;
+use core::num::MaybeNan;
+
+pub(super) const PREFIXES: [&str; 11] = [
+    "", "weak", "frail", "tough", "gigantic", "swift", "ferocious", "shaman", "venomous", "ancient", "spectral",
+];
+
+pub(super) fn display(name: &str, prefix: Option<&str>) -> String {
+    match prefix.and_then(|s| s.chars().next().map(|first| (first, s))) {
+        Some((first, s)) => format!("{}{} {name}", first.to_ascii_uppercase(), s.get(1..).unwrap_or("")),
+        None => name.to_string(),
+    }
+}
+
+pub(super) fn mob(row: &Mob, zone: &str, hp: f64, damage: f64) -> Work<roster::Mob> {
+    let mut m = (0..roster::MOB_COUNT).filter_map(roster::mob)
+        .find(|m| m.name == row.name && atlas::name(m.zone) == zone && m.boss == row.is_boss)
+        .ok_or(Fault::BadRow)?;
+    let scaled = |value: i32, multiplier: f64| -> Work<u32> {
+        let v = (f64::from(value) * multiplier.max(0.1)).round().max(1.0);
+        if !v.is_finite() || v > 1_000_000.0 { return Err(Fault::BadRow); }
+        Ok(v as u32)
+    };
+    m.hp = scaled(row.hp, hp)?;
+    m.low = scaled(row.damage_min, damage)?;
+    m.high = scaled(row.damage_max, damage)?;
+    m.accuracy = positive(row.accuracy)?;
+    m.defence = positive(row.defence)?;
+    m.magic_defence = positive(row.magic_defence)?;
+    m.evasion = positive(row.evasion)?;
+    m.level = positive(row.level)?;
+    m.magic = row.damage_type == "magic";
+    m.xp = positive(row.xp_reward)?;
+    if m.low > m.high { return Err(Fault::BadRow); }
+    Ok(m)
+}
+
+fn positive(value: i32) -> Work<u32> {
+    u32::try_from(value).map_err(|_| Fault::BadRow)
+}
+
+fn stock(items: &[Json]) -> Work<([u32; 14], Vec<Bottle>)> {
+    let mut quantities = [0u32; 14];
+    let mut bottles = Vec::new();
+    for item in items {
+        let name = text(item, "name")?;
+        let id = text(item, "templateId")?;
+        let Some(Json::Number(heal)) = item.get("healAmount") else { return Err(Fault::BadRow); };
+        let action = match text(item, "potionType")? {
+            "hp" => 6, "stamina" => 7, "mana" => 8, "cleanse" => 9, "buff_defence" => 10, "buff_attack" => 11,
+            _ => return Err(Fault::BadRow),
+        };
+        let index = (0..14).find(|i| {
+            let (a, n, _) = tactics::draught(*i);
+            a == action && (a >= 9 || f64::from(n) == *heal)
+        }).ok_or(Fault::BadRow)?;
+        let count = quantities.get_mut(index as usize).ok_or(Fault::BadRow)?;
+        *count = count.checked_add(1).ok_or(Fault::BadRow)?;
+        if *count == 1 { bottles.push(Bottle { index, name: name.to_string(), id: id.to_string() }); }
+    }
+    Ok((quantities, bottles))
+}
+
+pub(super) struct ResultLog {
+    pub battle: tactics::Battle,
+    pub log: Vec<Json>,
+    pub ids: Vec<String>,
+    pub stamina: MaybeNan<f64>,
+    pub mana: MaybeNan<f64>,
+}
+
+/// On a road the guild's defence counts, in an exploration only the defence scroll, rounded down. The damage scroll never
+/// counts: the original changes the plain damage with it, but takes each strike from the scaling of its action.
+pub(super) fn might(prep: &fighters::Prepared, buffs: &onlinegrowth::CombatBuffs, road: bool) -> Work<tactics::Might> {
+    let armor = prep.equipment.armor;
+    let (_, _, raised) = onlinegrowth::apply_combat(buffs, 0.0, 0.0, armor)?;
+    let defence = if road { prep.guild.defense_boost } else if raised > armor { raised / armor - 1.0 } else { 0.0 };
+    Ok(tactics::Might { damage: MaybeNan::new(prep.guild.combat_damage), defence: MaybeNan::new(defence), ..tactics::alone() })
+}
+
+pub(super) fn play(tx: &mut Tx<'_>, username: &str, hp: u32, prep: &fighters::Prepared,
+    stamina: MaybeNan<f64>, mana: MaybeNan<f64>, might: tactics::Might,
+    mob: roster::Mob, name: &str, prefix: u32, elite: u32) -> Work<ResultLog>
+{
+    let levels = prep.scaling.levels;
+    let form = styles::Form { ranged: levels.ranged as u32, magic: levels.magic as u32, broken: 0 };
+    let (mask, worn) = fighters::gear(prep);
+    let plan = prep.template.iter().map(fighters::slot).collect::<Work<Vec<_>>>()?;
+    let book = fighters::book(&prep.unlocked_actions)?;
+    let (quantities, bottles) = stock(&prep.potions)?;
+    let (battle, stamina, mana) = tactics::ambush_detail(&prep.progression.attributes, hp, stamina, mana,
+        levels.melee as u32, mask, &worn, form, mob, prefix, elite, tx.rng.x,
+        &plan, &book, &quantities, might, true).map_err(|_| Fault::BadRow)?;
+    tx.rng.x = battle.fight.seed;
+    tx.rng.count = tx.rng.count.saturating_add(u64::from(battle.fight.used));
+    let log = journal::render(&battle, username, name, &bottles)?;
+    let mut ids = Vec::new();
+    for s in &battle.steps {
+        if s.potion >= 14 { continue; }
+        let bottle = bottles.iter().find(|b| b.index == s.potion).ok_or(Fault::BadRow)?;
+        ids.push(bottle.id.clone());
+    }
+    Ok(ResultLog { battle, log, ids, stamina, mana })
+}

@@ -1,0 +1,784 @@
+#![dialect(Rust)]
+
+//! Admin premium grants, balance analytics, and API latency snapshots & reporting.
+
+use super::*;
+use rows::Record;
+use rows::api_latency_snapshots::ApiLatencySnapshot;
+use rows::premium_purchases::PremiumPurchase;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+const MS_PER_DAY: i64 = 86_400_000;
+const SUPPORT_TITLE_ACHIEVEMENT_ID: &str = "support_pocketrealm_title";
+const TUTORIAL_COMPLETED: i32 = 13;
+const TUTORIAL_SKIPPED: i32 = -1;
+
+pub(super) struct GrantPremium {
+    pub player_id: String,
+    pub days: i32,
+    pub reason: Option<String>,
+}
+
+pub(super) struct LatencyQuery {
+    pub period: String,
+    pub action: Option<String>,
+}
+
+fn js_round(v: f64) -> f64 {
+    (v + 0.5).floor()
+}
+
+fn round_to(v: f64, decimals: u32) -> f64 {
+    let factor = match decimals {
+        1 => 10.0,
+        2 => 100.0,
+        4 => 10_000.0,
+        _ => 1.0,
+    };
+    js_round(v * factor) / factor
+}
+
+fn percentage(part: i64, total: i64) -> f64 {
+    if total > 0 { js_round((part as f64 / total as f64) * 1000.0) / 10.0 } else { 0.0 }
+}
+
+fn parse_histogram(raw: &str) -> Option<[u64; 11]> {
+    let value = json::read(raw.as_bytes())?;
+    let Json::List(bounds) = value.get("upperBoundsMs")? else { return None };
+    let Json::List(counts) = value.get("counts")? else { return None };
+    if bounds.len() != 11 || counts.len() != 11 { return None; }
+    for (idx, expected) in pure::HISTOGRAM_BOUNDS.iter().enumerate() {
+        let got = bounds.get(idx)?;
+        match (expected, got) {
+            (Some(exp), Json::Number(n)) if *n == f64::from(*exp) => {}
+            (None, Json::Null) => {}
+            _ => return None,
+        }
+    }
+    let mut out = [0u64; 11];
+    for (idx, item) in counts.iter().enumerate() {
+        let Json::Number(n) = item else { return None };
+        if !n.is_finite() || *n < 0.0 { return None; }
+        if let Some(slot) = out.get_mut(idx) {
+            *slot = *n as u64;
+        }
+    }
+    Some(out)
+}
+
+fn merge_histograms(rows: &[&ApiLatencySnapshot]) -> [u64; 11] {
+    let mut merged = [0u64; 11];
+    for row in rows {
+        if let Some(h) = parse_histogram(&row.duration_histogram) {
+            for idx in 0..11 {
+                if let (Some(dst), Some(src)) = (merged.get_mut(idx), h.get(idx)) {
+                    *dst = dst.saturating_add(*src);
+                }
+            }
+        }
+    }
+    merged
+}
+
+fn histogram_json(hist: &[u64; 11]) -> String {
+    let bounds = pure::HISTOGRAM_BOUNDS.iter().map(|b| match b {
+        Some(v) => Json::from(*v),
+        None => Json::Null,
+    }).collect();
+    let counts = hist.iter().map(|c| Json::Number(*c as f64)).collect();
+    encode(&object! { "upperBoundsMs": Json::List(bounds), "counts": Json::List(counts) })
+}
+
+fn weighted_mean(rows: &[&ApiLatencySnapshot], count: i64) -> f64 {
+    if count <= 0 { return 0.0; }
+    let total = rows.iter().map(|r| r.avg_ms * f64::from(r.request_count)).sum::<f64>();
+    round_to(total / count as f64, 2)
+}
+
+fn error_rate(request_count: i64, client_errors: i64, server_errors: i64) -> f64 {
+    if request_count <= 0 { return 0.0; }
+    round_to(client_errors.saturating_add(server_errors) as f64 / request_count as f64, 4)
+}
+
+fn floor_bucket(ms: i64, bucket_secs: i64) -> i64 {
+    let size = bucket_secs.saturating_mul(1000);
+    if size <= 0 { return ms; }
+    ms.div_euclid(size).saturating_mul(size)
+}
+
+
+#[derive(Default)]
+struct SampleBucket {
+    durations_ms: Vec<u32>,
+    success: i32,
+    client_err: i32,
+    server_err: i32,
+}
+
+static LATENCY_SAMPLES: Mutex<Option<BTreeMap<(String, String, String), SampleBucket>>> = Mutex::new(None);
+
+/// Record one timed HTTP request into the current minute's in-memory latency bucket.
+pub fn record_latency(method: &str, route: &str, status: u16, duration_ms: u32) {
+    let Some(action) = pure::classify_latency_action(method, route) else { return };
+    let Ok(mut guard) = LATENCY_SAMPLES.lock() else { return };
+    let map = guard.get_or_insert_with(BTreeMap::new);
+    let entry = map.entry((action.to_string(), method.to_string(), route.to_string())).or_default();
+    entry.durations_ms.push(duration_ms.min(i32::MAX as u32));
+    if status >= 500 {
+        entry.server_err = entry.server_err.saturating_add(1);
+    } else if status >= 400 {
+        entry.client_err = entry.client_err.saturating_add(1);
+    } else {
+        entry.success = entry.success.saturating_add(1);
+    }
+}
+
+/// Build an action that flushes accumulated request latency samples to `api_latency_snapshots`.
+pub fn flush_latency(now: u64, sessions: usize, players: usize, memory_mb: f64) -> Option<Box<dyn Act + Send>> {
+    let Ok(mut guard) = LATENCY_SAMPLES.lock() else { return None };
+    let Some(map) = guard.as_mut() else { return None };
+    if map.is_empty() { return None; }
+    let drained = std::mem::take(map);
+    Some(Box::new(FlushLatency { now, sessions, players, memory_mb, buckets: drained }))
+}
+
+struct FlushLatency {
+    now: u64,
+    sessions: usize,
+    players: usize,
+    memory_mb: f64,
+    buckets: BTreeMap<(String, String, String), SampleBucket>,
+}
+
+// The first flush retains exact percentiles. Only histograms remain for subsequent flushes.
+fn save_samples(tx: &mut Tx<'_>, row: ApiLatencySnapshot) -> Work<()> {
+    use rows::api_latency_snapshots::*;
+    let query = format!("{} WHERE bucket_start=TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms'
+        AND bucket_size_seconds=60 AND action=$2::text AND method=$3::text AND route=$4::text", TABLE.select());
+    let found = tx.ask(&query, &[&row.bucket_start, &row.action, &row.method, &row.route])?;
+    let Some(previous) = found.get(0).map(ApiLatencySnapshot::read).transpose()? else {
+        row.create(tx, &[])?;
+        return Ok(());
+    };
+    let group = [&previous, &row];
+    let hist = merge_histograms(&group);
+    let mut next = previous.clone();
+    next.request_count = previous.request_count.checked_add(row.request_count).ok_or(Fault::BadRow)?;
+    next.success_count = previous.success_count.checked_add(row.success_count).ok_or(Fault::BadRow)?;
+    next.client_error_count = previous.client_error_count.checked_add(row.client_error_count).ok_or(Fault::BadRow)?;
+    next.server_error_count = previous.server_error_count.checked_add(row.server_error_count).ok_or(Fault::BadRow)?;
+    next.avg_ms = weighted_mean(&group, i64::from(next.request_count));
+    next.min_ms = previous.min_ms.min(row.min_ms);
+    next.max_ms = previous.max_ms.max(row.max_ms);
+    next.p50_ms = pure::estimate_percentile(&hist, 50) as i32;
+    next.p75_ms = pure::estimate_percentile(&hist, 75) as i32;
+    next.p90_ms = pure::estimate_percentile(&hist, 90) as i32;
+    next.p95_ms = pure::estimate_percentile(&hist, 95) as i32;
+    next.p99_ms = pure::estimate_percentile(&hist, 99) as i32;
+    next.duration_histogram = histogram_json(&hist);
+    next.active_connections = previous.active_connections.max(row.active_connections);
+    next.connected_players = previous.connected_players.max(row.connected_players);
+    next.memory_usage_mb = previous.memory_usage_mb.max(row.memory_usage_mb);
+    previous.patch(tx, &next, &[REQUEST_COUNT, SUCCESS_COUNT, CLIENT_ERROR_COUNT, SERVER_ERROR_COUNT,
+        AVG_MS, MIN_MS, MAX_MS, P50_MS, P75_MS, P90_MS, P95_MS, P99_MS, DURATION_HISTOGRAM,
+        ACTIVE_CONNECTIONS, CONNECTED_PLAYERS, MEMORY_USAGE_MB], true)
+}
+
+impl Act for FlushLatency {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 0 }
+
+    // A second process can flush the same minute before the first snapshot exists.
+    fn locks(&self, _db: &mut Base, _as_of: u64) -> Work<Locks> {
+        Ok(Locks { roots: vec![Root::Slot(0x4c41_5445_4e43_59)], due: false })
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let bucket_start = floor_bucket(i64::try_from(self.now).map_err(|_| Fault::BadRow)?, 60);
+        for ((action, method, route), bucket) in &self.buckets {
+            let count = bucket.success.saturating_add(bucket.client_err).saturating_add(bucket.server_err);
+            if count <= 0 || bucket.durations_ms.is_empty() { continue; }
+            let mut sorted = bucket.durations_ms.clone();
+            sorted.sort_unstable();
+            let mut hist = [0u64; 11];
+            let mut sum = 0u64;
+            for &d in &sorted {
+                sum = sum.saturating_add(u64::from(d));
+                let idx = pure::histogram_bucket(d);
+                if let Some(slot) = hist.get_mut(idx) {
+                    *slot = slot.saturating_add(1);
+                }
+            }
+            let min_ms = i32::try_from(sorted.first().copied().unwrap_or(0)).unwrap_or(0);
+            let max_ms = i32::try_from(sorted.last().copied().unwrap_or(0)).unwrap_or(0);
+            let avg_ms = round_to(sum as f64 / sorted.len() as f64, 2);
+            let pct = |p: u32| -> i32 {
+                let rank = (u128::from(p).saturating_mul(sorted.len() as u128).saturating_add(99) / 100) as usize;
+                let idx = rank.saturating_sub(1).min(sorted.len().saturating_sub(1));
+                i32::try_from(sorted.get(idx).copied().unwrap_or(0)).unwrap_or(0)
+            };
+            let row = ApiLatencySnapshot {
+                bucket_start,
+                bucket_size_seconds: 60,
+                action: action.clone(),
+                method: method.clone(),
+                route: route.clone(),
+                request_count: count,
+                success_count: bucket.success,
+                client_error_count: bucket.client_err,
+                server_error_count: bucket.server_err,
+                avg_ms,
+                min_ms,
+                max_ms,
+                p50_ms: pct(50),
+                p75_ms: pct(75),
+                p90_ms: pct(90),
+                p95_ms: pct(95),
+                p99_ms: pct(99),
+                duration_histogram: histogram_json(&hist),
+                active_connections: i32::try_from(self.sessions).unwrap_or(i32::MAX),
+                connected_players: i32::try_from(self.players).unwrap_or(i32::MAX),
+                event_loop_lag_ms: 0.0,
+                memory_usage_mb: self.memory_mb,
+                ..Default::default()
+            };
+            save_samples(tx, row)?;
+        }
+        Ok(no_content(Vec::new()))
+    }
+}
+
+
+// One response per validated period. Never hold the process lock while querying the database.
+static BALANCES: Mutex<Option<BTreeMap<String, (u64, Done)>>> = Mutex::new(None);
+
+const LATENCY: &str = r#"
+WITH samples AS MATERIALIZED (
+    SELECT action, date_bin($3::bigint * interval '1 second', bucket_start, timestamp 'epoch') AS step,
+           request_count, client_error_count, server_error_count, avg_ms,
+           connected_players, active_connections, event_loop_lag_ms, memory_usage_mb,
+           CASE WHEN duration_histogram->'upperBoundsMs' = $4::text::jsonb->'upperBoundsMs'
+                AND jsonb_typeof(duration_histogram->'counts') = 'array'
+                AND duration_histogram->'counts'->10 IS NOT NULL AND duration_histogram->'counts'->11 IS NULL
+                AND NOT jsonb_path_exists(duration_histogram, '$.counts[*] ? (@.type() != "number" || @ < 0)')
+                THEN duration_histogram->'counts' END AS h
+    FROM api_latency_snapshots
+    WHERE bucket_start >= timestamp 'epoch' + $1::bigint * interval '1 ms'
+      AND ($2::text IS NULL OR action = $2::text)
+)
+SELECT action, (extract(epoch FROM step)*1000)::bigint,
+       sum(request_count), sum(client_error_count), sum(server_error_count), sum(avg_ms*request_count)::float8,
+       avg(connected_players)::float8, avg(active_connections)::float8, avg(event_loop_lag_ms)::float8, avg(memory_usage_mb)::float8,
+       coalesce(sum(trunc((h->>0)::numeric)),0)::bigint, coalesce(sum(trunc((h->>1)::numeric)),0)::bigint,
+       coalesce(sum(trunc((h->>2)::numeric)),0)::bigint, coalesce(sum(trunc((h->>3)::numeric)),0)::bigint,
+       coalesce(sum(trunc((h->>4)::numeric)),0)::bigint, coalesce(sum(trunc((h->>5)::numeric)),0)::bigint,
+       coalesce(sum(trunc((h->>6)::numeric)),0)::bigint, coalesce(sum(trunc((h->>7)::numeric)),0)::bigint,
+       coalesce(sum(trunc((h->>8)::numeric)),0)::bigint, coalesce(sum(trunc((h->>9)::numeric)),0)::bigint,
+       coalesce(sum(trunc((h->>10)::numeric)),0)::bigint
+FROM samples GROUP BY GROUPING SETS ((action,step),(action)) ORDER BY step,action COLLATE "C"
+"#;
+
+impl Office {
+    pub(super) fn grant_premium(&self, tx: &mut Tx<'_>, input: &GrantPremium) -> Work<Done> {
+        let sender = self.claims.as_ref().ok_or(Fault::BadRow)?;
+        let player_rows = tx.ask("SELECT account_id FROM players WHERE id = $1::text", &[&input.player_id])?;
+        let Some(account_id) = player_rows.get(0).and_then(|r| r.get_text(0).ok().flatten()).map(String::from) else {
+            return Ok(self.error(404, "NOT_FOUND", "Player not found"));
+        };
+        let acc_rows = tx.ask(
+            "SELECT id, (extract(epoch FROM premium_expires_at)*1000)::bigint FROM accounts WHERE id = $1::text FOR UPDATE",
+            &[&account_id],
+        )?;
+        let Some(acc_row) = acc_rows.get(0) else {
+            return Ok(self.error(404, "NOT_FOUND", "Account not found"));
+        };
+        let current_expiry = acc_row.get_i64(1).map_err(|_| Fault::BadRow)?;
+        let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        let granted_from = match current_expiry {
+            Some(exp) if exp > now_ms => exp,
+            _ => now_ms,
+        };
+        let add_ms = i64::from(input.days).checked_mul(MS_PER_DAY).ok_or(Fault::BadRow)?;
+        let granted_until = granted_from.checked_add(add_ms).ok_or(Fault::BadRow)?;
+
+        let mut meta = object! {};
+        if let Some(reason) = &input.reason {
+            if !reason.is_empty() {
+                append(&mut meta, "reason", Json::from(reason.as_str()));
+            }
+        }
+        append(&mut meta, "grantedByAdminId", Json::from(sender.player.as_str()));
+        let purchase_row = PremiumPurchase {
+            player_id: input.player_id.clone(),
+            provider: "admin".to_string(),
+            provider_session_id: None,
+            provider_payment_intent_id: None,
+            product_type: "admin_grant".to_string(),
+            status: "completed".to_string(),
+            amount: 0,
+            currency: "usd".to_string(),
+            champion_days_granted: input.days,
+            granted_from,
+            granted_until,
+            metadata: Some(encode(&meta)),
+            ..Default::default()
+        };
+        let created = purchase_row.create(tx, &[])?;
+
+        tx.ask(
+            "UPDATE accounts SET is_premium = true, \
+             premium_expires_at = (TIMESTAMP 'epoch' + ($2::bigint / 86400000) * INTERVAL '1 day' \
+             + ($2::bigint % 86400000) * INTERVAL '1 ms') WHERE id = $1::text",
+            &[&account_id, &granted_until],
+        )?;
+        tx.ask(
+            "INSERT INTO player_achievements (player_id, achievement_id, unlocked_at, reward_claimed) \
+             VALUES ($1::text, $2::text, (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
+             + ($3::bigint % 86400000) * INTERVAL '1 ms'), false) \
+             ON CONFLICT (player_id, achievement_id) DO NOTHING",
+            &[&input.player_id, &SUPPORT_TITLE_ACHIEVEMENT_ID, &now_ms],
+        )?;
+
+        let mut audit = object! {
+            "targetPlayerId": input.player_id.as_str(),
+            "days": f64::from(input.days),
+            "purchaseId": created.id.as_str(),
+        };
+        if let Some(reason) = &input.reason {
+            if !reason.is_empty() {
+                append(&mut audit, "reason", Json::from(reason.as_str()));
+            }
+        }
+        self.audit(tx, "grant_premium", audit)?;
+
+        let purchase_json = object! {
+            "id": created.id,
+            "playerId": created.player_id,
+            "provider": created.provider,
+            "providerSessionId": created.provider_session_id,
+            "providerPaymentIntentId": created.provider_payment_intent_id,
+            "productType": created.product_type,
+            "status": created.status,
+            "amount": f64::from(created.amount),
+            "currency": created.currency,
+            "championDaysGranted": f64::from(created.champion_days_granted),
+            "grantedFrom": date(created.granted_from)?,
+            "grantedUntil": date(created.granted_until)?,
+            "metadata": meta,
+            "createdAt": date(created.created_at)?,
+        };
+        Ok(json(200, &object! { "success": true, "purchase": purchase_json }))
+    }
+
+    pub(super) fn analytics_balance(&self, tx: &mut Tx<'_>, period: &str) -> Work<Done> {
+        let period_ms = pure::balance_period_ms(period).ok_or(Fault::BadRow)?;
+        let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        if let Ok(cache) = BALANCES.lock() {
+            if let Some((when, answer)) = cache.as_ref().and_then(|entries| entries.get(period)) {
+                if tx.now >= *when && tx.now.saturating_sub(*when) < 600_000 { return Ok(answer.clone()); }
+            }
+        }
+        let cutoff = now_ms.saturating_sub(period_ms);
+        let day_ago = now_ms.saturating_sub(MS_PER_DAY);
+
+        // 1. Active players
+        let active_rows = tx.ask(
+            "SELECT COUNT(DISTINCT a.player_id)::bigint \
+             FROM activity_logs a JOIN players p ON p.id = a.player_id \
+             WHERE a.created_at >= (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+             + ($1::bigint % 86400000) * INTERVAL '1 ms') AND p.is_bot = false",
+            &[&cutoff],
+        )?;
+        let active_players = active_rows.get(0).and_then(|r| r.get_i64(0).ok().flatten()).unwrap_or(0);
+
+        // 2. Skill distribution
+        let skill_rows = tx.ask(
+            "SELECT ps.skill_type, \
+               ROUND(AVG(ps.level)::numeric, 1)::float8, \
+               ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ps.level)::numeric, 1)::float8, \
+               ROUND(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY ps.level)::numeric, 1)::float8, \
+               COUNT(*)::bigint \
+             FROM player_skills ps JOIN players p ON p.id = ps.player_id \
+             WHERE ps.player_id IN (SELECT DISTINCT player_id FROM activity_logs WHERE created_at >= \
+               (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+               + ($1::bigint % 86400000) * INTERVAL '1 ms')) \
+             AND p.is_bot = false AND ps.level >= 1 \
+             GROUP BY ps.skill_type ORDER BY ps.skill_type",
+            &[&cutoff],
+        )?;
+        let mut skill_dist = object! {};
+        for row in &skill_rows {
+            let name = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+            let avg = row.get_f64(1).map_err(|_| Fault::BadRow)?.unwrap_or(0.0);
+            let median = row.get_f64(2).map_err(|_| Fault::BadRow)?.unwrap_or(0.0);
+            let p90 = row.get_f64(3).map_err(|_| Fault::BadRow)?.unwrap_or(0.0);
+            let count = row.get_i64(4).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            append(&mut skill_dist, name, object! {
+                "avg": avg, "median": median, "p90": p90, "playerCount": count as f64,
+            });
+        }
+
+        // 3. Turn distribution
+        let turn_rows = tx.ask(
+            "SELECT a.activity_type, COALESCE(SUM(a.turns_spent), 0)::bigint, COUNT(*)::bigint, \
+               COUNT(DISTINCT a.player_id)::bigint \
+             FROM activity_logs a JOIN players p ON p.id = a.player_id \
+             WHERE a.created_at >= (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+             + ($1::bigint % 86400000) * INTERVAL '1 ms') AND p.is_bot = false \
+             GROUP BY a.activity_type ORDER BY COALESCE(SUM(a.turns_spent), 0) DESC",
+            &[&cutoff],
+        )?;
+        let mut turn_dist = object! {};
+        for row in &turn_rows {
+            let kind = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+            let total = row.get_i64(1).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            let count = row.get_i64(2).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            let unique = row.get_i64(3).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            let avg = if count > 0 { js_round(total as f64 / count as f64) } else { 0.0 };
+            append(&mut turn_dist, kind, object! {
+                "totalTurns": total as f64, "actionCount": count as f64,
+                "avgTurnsPerAction": avg, "uniquePlayers": unique as f64,
+            });
+        }
+
+        // 4. XP efficiency
+        let xp_rows = tx.ask(
+            "SELECT category, COALESCE(SUM(xp), 0)::float8, COALESCE(SUM(turns_spent), 0)::bigint FROM ( \
+               SELECT 'combat' AS category, COALESCE(g.xp, 0) AS xp, a.turns_spent \
+               FROM activity_logs a JOIN players p ON p.id = a.player_id \
+               LEFT JOIN LATERAL ( \
+                 SELECT SUM((elem->>'xpAfterEfficiency')::numeric) AS xp \
+                 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a.result->'rewards'->'skillXpGrants') = 'array' \
+                   THEN a.result->'rewards'->'skillXpGrants' ELSE '[]'::jsonb END) AS elem \
+               ) g ON true \
+               WHERE a.activity_type = 'combat' AND a.created_at >= \
+                 (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+                 + ($1::bigint % 86400000) * INTERVAL '1 ms') AND p.is_bot = false \
+               UNION ALL \
+               SELECT a.activity_type AS category, COALESCE((a.result->'xp'->>'xpAfterEfficiency')::numeric, 0) AS xp, a.turns_spent \
+               FROM activity_logs a JOIN players p ON p.id = a.player_id \
+               WHERE a.activity_type IN ('mining', 'foraging', 'woodcutting') AND a.created_at >= \
+                 (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+                 + ($1::bigint % 86400000) * INTERVAL '1 ms') AND p.is_bot = false \
+               UNION ALL \
+               SELECT 'crafting' AS category, COALESCE((a.result->'xp'->>'xpAfterEfficiency')::numeric, 0) AS xp, a.turns_spent \
+               FROM activity_logs a JOIN players p ON p.id = a.player_id \
+               WHERE a.activity_type = 'crafting' AND a.created_at >= \
+                 (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+                 + ($1::bigint % 86400000) * INTERVAL '1 ms') AND p.is_bot = false \
+             ) sub GROUP BY category ORDER BY category",
+            &[&cutoff],
+        )?;
+        let mut xp_eff = object! {};
+        for row in &xp_rows {
+            let cat = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+            let total_xp = row.get_f64(1).map_err(|_| Fault::BadRow)?.unwrap_or(0.0);
+            let total_turns = row.get_i64(2).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            let per_turn = if total_turns > 0 { round_to(total_xp / total_turns as f64, 2) } else { 0.0 };
+            append(&mut xp_eff, cat, object! {
+                "totalXpGained": js_round(total_xp), "totalTurnsSpent": total_turns as f64, "xpPerTurn": per_turn,
+            });
+        }
+
+        // 5. Progression velocity
+        let prog_rows = tx.ask(
+            "SELECT ps.skill_type, \
+               COUNT(*) FILTER (WHERE ps.level >= 5)::bigint, \
+               COUNT(*) FILTER (WHERE ps.level >= 10)::bigint, \
+               COUNT(*) FILTER (WHERE ps.level >= 15)::bigint, \
+               COUNT(*) FILTER (WHERE ps.level >= 20)::bigint, \
+               COUNT(*) FILTER (WHERE ps.level >= 30)::bigint \
+             FROM player_skills ps JOIN players p ON p.id = ps.player_id \
+             WHERE ps.player_id IN (SELECT DISTINCT player_id FROM activity_logs WHERE created_at >= \
+               (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+               + ($1::bigint % 86400000) * INTERVAL '1 ms')) AND p.is_bot = false \
+             GROUP BY ps.skill_type ORDER BY ps.skill_type",
+            &[&cutoff],
+        )?;
+        let mut prog_vel = object! {};
+        let pct_active = |n: i64| -> f64 {
+            if active_players > 0 { js_round((n as f64 / active_players as f64) * 100.0) } else { 0.0 }
+        };
+        for row in &prog_rows {
+            let name = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+            let l5 = row.get_i64(1).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            let l10 = row.get_i64(2).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            let l15 = row.get_i64(3).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            let l20 = row.get_i64(4).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            let l30 = row.get_i64(5).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            append(&mut prog_vel, name, object! {
+                "atLevel5": pct_active(l5), "atLevel10": pct_active(l10),
+                "atLevel15": pct_active(l15), "atLevel20": pct_active(l20), "atLevel30": pct_active(l30),
+            });
+        }
+
+        // 6. Zone activity
+        let zone_rows = tx.ask(
+            "SELECT zone_name, COALESCE(SUM(turns_spent), 0)::bigint, COUNT(*)::bigint, COUNT(DISTINCT player_id)::bigint FROM ( \
+               SELECT a.player_id, a.turns_spent, COALESCE(a.result->>'zoneName', a.result->'zone'->>'name', 'unknown') AS zone_name \
+               FROM activity_logs a JOIN players p ON p.id = a.player_id \
+               WHERE a.created_at >= (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+                 + ($1::bigint % 86400000) * INTERVAL '1 ms') \
+                 AND a.activity_type IN ('combat', 'exploration', 'mining', 'foraging', 'woodcutting') AND p.is_bot = false \
+             ) sub WHERE zone_name != 'unknown' GROUP BY zone_name ORDER BY COALESCE(SUM(turns_spent), 0) DESC",
+            &[&cutoff],
+        )?;
+        let mut zone_act = object! {};
+        for row in &zone_rows {
+            let name = row.get_text(0).map_err(|_| Fault::BadRow)?.ok_or(Fault::BadRow)?;
+            let total = row.get_i64(1).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            let count = row.get_i64(2).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            let unique = row.get_i64(3).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            append(&mut zone_act, name, object! {
+                "totalTurns": total as f64, "actionCount": count as f64, "uniquePlayers": unique as f64,
+            });
+        }
+
+        // 7. Onboarding funnel
+        let onb_rows = tx.ask(
+            "WITH new_players AS ( \
+               SELECT id FROM players WHERE is_bot = false AND created_at >= \
+                 (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+                 + ($1::bigint % 86400000) * INTERVAL '1 ms') \
+             ) SELECT \
+               (SELECT COUNT(*)::bigint FROM accounts WHERE created_at >= \
+                 (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+                 + ($1::bigint % 86400000) * INTERVAL '1 ms')), \
+               COUNT(*)::bigint, \
+               COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM activity_logs a WHERE a.player_id = new_players.id))::bigint, \
+               COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM activity_logs a WHERE a.player_id = new_players.id AND a.activity_type = 'combat'))::bigint, \
+               COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM activity_logs a WHERE a.player_id = new_players.id AND a.activity_type IN ('mining', 'foraging', 'woodcutting')))::bigint, \
+               COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM activity_logs a WHERE a.player_id = new_players.id AND a.activity_type = 'crafting'))::bigint, \
+               COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM activity_logs a WHERE a.player_id = new_players.id AND a.activity_type = 'exploration'))::bigint \
+             FROM new_players",
+            &[&cutoff],
+        )?;
+        let onb = onb_rows.get(0).ok_or(Fault::BadRow)?;
+        let new_accounts = onb.get_i64(0).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+        let new_players = onb.get_i64(1).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+        let activated = onb.get_i64(2).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+        let onboarding = object! {
+            "newAccounts": new_accounts as f64,
+            "newPlayers": new_players as f64,
+            "activatedPlayers": activated as f64,
+            "activationRate": percentage(activated, new_players),
+            "firstCombatPlayers": onb.get_i64(3).map_err(|_| Fault::BadRow)?.unwrap_or(0) as f64,
+            "firstGatheringPlayers": onb.get_i64(4).map_err(|_| Fault::BadRow)?.unwrap_or(0) as f64,
+            "firstCraftingPlayers": onb.get_i64(5).map_err(|_| Fault::BadRow)?.unwrap_or(0) as f64,
+            "firstExplorationPlayers": onb.get_i64(6).map_err(|_| Fault::BadRow)?.unwrap_or(0) as f64,
+        };
+
+        // 8. Tutorial status
+        let tut_rows = tx.ask(
+            "SELECT tutorial_step, COUNT(*)::bigint FROM players WHERE is_bot = false AND created_at >= \
+               (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+               + ($1::bigint % 86400000) * INTERVAL '1 ms') \
+             GROUP BY tutorial_step ORDER BY tutorial_step",
+            &[&cutoff],
+        )?;
+        let mut by_step = object! {};
+        let (mut completed, mut skipped, mut in_progress, mut not_started) = (0i64, 0i64, 0i64, 0i64);
+        for row in &tut_rows {
+            let step = row.get_i32(0).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            let count = row.get_i64(1).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            append(&mut by_step, &step.to_string(), Json::Number(count as f64));
+            if step >= TUTORIAL_COMPLETED { completed = completed.saturating_add(count); }
+            else if step == TUTORIAL_SKIPPED { skipped = skipped.saturating_add(count); }
+            else if step == 0 { not_started = not_started.saturating_add(count); }
+            else { in_progress = in_progress.saturating_add(count); }
+        }
+        let tut_total = completed.saturating_add(skipped).saturating_add(in_progress).saturating_add(not_started);
+        let tutorial = object! {
+            "completed": completed as f64,
+            "skipped": skipped as f64,
+            "inProgress": in_progress as f64,
+            "notStarted": not_started as f64,
+            "completionRate": percentage(completed, tut_total),
+            "byStep": by_step,
+        };
+
+        // 9. Retention snapshot
+        let ret_rows = tx.ask(
+            "WITH active_period AS ( \
+               SELECT DISTINCT p.id, p.created_at FROM players p JOIN activity_logs a ON a.player_id = p.id \
+               WHERE p.is_bot = false AND a.created_at >= \
+                 (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+                 + ($1::bigint % 86400000) * INTERVAL '1 ms') \
+             ), eligible_new_players AS ( \
+               SELECT id, created_at FROM players WHERE is_bot = false \
+                 AND created_at >= (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+                   + ($1::bigint % 86400000) * INTERVAL '1 ms') \
+                 AND created_at < (TIMESTAMP 'epoch' + ($2::bigint / 86400000) * INTERVAL '1 day' \
+                   + ($2::bigint % 86400000) * INTERVAL '1 ms') \
+             ) SELECT \
+               (SELECT COUNT(*)::bigint FROM active_period), \
+               (SELECT COUNT(*)::bigint FROM active_period WHERE created_at < \
+                 (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+                 + ($1::bigint % 86400000) * INTERVAL '1 ms')), \
+               (SELECT COUNT(*)::bigint FROM eligible_new_players), \
+               (SELECT COUNT(*)::bigint FROM eligible_new_players p WHERE EXISTS ( \
+                 SELECT 1 FROM activity_logs a WHERE a.player_id = p.id \
+                   AND a.created_at >= p.created_at + INTERVAL '24 hours' \
+                   AND a.created_at < p.created_at + INTERVAL '48 hours'))",
+            &[&cutoff, &day_ago],
+        )?;
+        let ret = ret_rows.get(0).ok_or(Fault::BadRow)?;
+        let eligible_new = ret.get_i64(2).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+        let returned_next = ret.get_i64(3).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+        let retention = object! {
+            "activeInPeriod": ret.get_i64(0).map_err(|_| Fault::BadRow)?.unwrap_or(0) as f64,
+            "returningActivePlayers": ret.get_i64(1).map_err(|_| Fault::BadRow)?.unwrap_or(0) as f64,
+            "eligibleNewPlayers": eligible_new as f64,
+            "returnedNextDay": returned_next as f64,
+            "nextDayRetentionRate": percentage(returned_next, eligible_new),
+        };
+
+        // 10. Friction summary
+        let fric_rows = tx.ask(
+            "WITH new_players AS ( \
+               SELECT id, created_at, tutorial_step FROM players WHERE is_bot = false AND created_at >= \
+                 (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+                 + ($1::bigint % 86400000) * INTERVAL '1 ms') \
+             ) SELECT \
+               (SELECT COUNT(*)::bigint FROM new_players p WHERE NOT EXISTS (SELECT 1 FROM activity_logs a WHERE a.player_id = p.id)), \
+               (SELECT COUNT(DISTINCT p.id)::bigint FROM players p JOIN activity_logs a ON a.player_id = p.id \
+                 WHERE p.is_bot = false AND p.character_level < 5 AND a.created_at >= \
+                   (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+                   + ($1::bigint % 86400000) * INTERVAL '1 ms')), \
+               (SELECT COUNT(*)::bigint FROM new_players p WHERE p.created_at < \
+                 (TIMESTAMP 'epoch' + ($2::bigint / 86400000) * INTERVAL '1 day' \
+                 + ($2::bigint % 86400000) * INTERVAL '1 ms') \
+                 AND p.tutorial_step >= 0 AND p.tutorial_step < 13)",
+            &[&cutoff, &day_ago],
+        )?;
+        let fric = fric_rows.get(0).ok_or(Fault::BadRow)?;
+
+        // 11. Combat deaths
+        let death_rows = tx.ask(
+            "SELECT \
+               COALESCE(a.result->>'zoneName', a.result->'zone'->>'name', 'unknown') AS zone_name, \
+               COALESCE(a.result->>'mobDisplayName', a.result->>'mobName', \
+                 NULLIF(CONCAT_WS(' / ', a.result->>'siteName', a.result->>'mobFamilyName'), ''), 'unknown') AS mob_name, \
+               COUNT(*)::bigint AS death_count, \
+               COUNT(DISTINCT a.player_id)::bigint AS unique_players \
+             FROM activity_logs a JOIN players p ON p.id = a.player_id \
+             WHERE a.created_at >= (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+               + ($1::bigint % 86400000) * INTERVAL '1 ms') \
+               AND a.activity_type = 'combat' AND p.is_bot = false \
+               AND a.result->>'outcome' IN ('defeat', 'defeated') \
+             GROUP BY zone_name, mob_name ORDER BY death_count DESC LIMIT 20",
+            &[&cutoff],
+        )?;
+        let mut deaths = object! {};
+        for row in &death_rows {
+            let zone = row.get_text(0).map_err(|_| Fault::BadRow)?.unwrap_or("unknown");
+            let mob = row.get_text(1).map_err(|_| Fault::BadRow)?.unwrap_or("unknown");
+            let count = row.get_i64(2).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            let unique = row.get_i64(3).map_err(|_| Fault::BadRow)?.unwrap_or(0);
+            append(&mut deaths, &format!("{zone} / {mob}"), object! {
+                "count": count as f64, "uniquePlayers": unique as f64,
+            });
+        }
+        let friction = object! {
+            "newPlayersWithoutActions": fric.get_i64(0).map_err(|_| Fault::BadRow)?.unwrap_or(0) as f64,
+            "activePlayersBelowLevel5": fric.get_i64(1).map_err(|_| Fault::BadRow)?.unwrap_or(0) as f64,
+            "staleTutorialPlayers": fric.get_i64(2).map_err(|_| Fault::BadRow)?.unwrap_or(0) as f64,
+            "deaths": deaths,
+        };
+
+        let answer = json(200, &object! {
+            "period": period,
+            "generatedAt": iso(tx.now),
+            "activePlayers": active_players as f64,
+            "onboarding": onboarding,
+            "tutorial": tutorial,
+            "retention": retention,
+            "friction": friction,
+            "skillDistribution": skill_dist,
+            "turnDistribution": turn_dist,
+            "xpEfficiency": xp_eff,
+            "progressionVelocity": prog_vel,
+            "zoneActivity": zone_act,
+        });
+        if let Ok(mut cache) = BALANCES.lock() {
+            cache.get_or_insert_with(BTreeMap::new).insert(period.to_string(), (tx.now, answer.clone()));
+        }
+        Ok(answer)
+    }
+
+    pub(super) fn analytics_latency(&self, tx: &mut Tx<'_>, input: &LatencyQuery) -> Work<Done> {
+        let (period_ms, bucket_secs) = pure::latency_period(&input.period).ok_or(Fault::BadRow)?;
+        let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        let since = now_ms.saturating_sub(period_ms);
+        let expected = histogram_json(&[0; 11]);
+        let rows = tx.ask(LATENCY, &[&since, &input.action, &bucket_secs, &expected])?;
+        let mut summaries = Vec::new();
+        let mut series = Vec::new();
+        for row in &rows {
+            let action = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            let step = rowbase::big(row, 1)?;
+            let count = rowbase::big(row, 2)?.ok_or(Fault::BadRow)?;
+            let client = rowbase::big(row, 3)?.ok_or(Fault::BadRow)?;
+            let server = rowbase::big(row, 4)?.ok_or(Fault::BadRow)?;
+            let duration = rowbase::real(row, 5)?.ok_or(Fault::BadRow)?;
+            let mut hist = [0u64; 11];
+            for (i, n) in hist.iter_mut().enumerate() {
+                *n = rowbase::big(row, i.saturating_add(10))?.ok_or(Fault::BadRow)?.max(0) as u64;
+            }
+            let p95 = pure::estimate_percentile(&hist, 95);
+            let mut point = object! {
+                "action": action,
+                "requestCount": count as f64,
+                "avgMs": if count > 0 { round_to(duration / count as f64, 2) } else { 0.0 },
+                "p50Ms": pure::estimate_percentile(&hist, 50),
+                "p90Ms": pure::estimate_percentile(&hist, 90),
+                "p95Ms": p95,
+                "p99Ms": pure::estimate_percentile(&hist, 99),
+                "errorRate": error_rate(count, client, server),
+            };
+            if let Some(ms) = step {
+                if let Json::Object(fields) = &mut point {
+                    fields.insert(0, ("bucketStart".to_string(), Json::Text(date(ms)?)));
+                }
+                for (index, key) in [(6, "connectedPlayers"), (7, "activeConnections"), (8, "eventLoopLagMs"), (9, "memoryUsageMb")] {
+                    append(&mut point, key, Json::Number(round_to(rowbase::real(row, index)?.ok_or(Fault::BadRow)?, 2)));
+                }
+                series.push(point);
+            } else {
+                summaries.push((p95, point));
+            }
+        }
+        summaries.sort_by(|a, b| b.0.cmp(&a.0));
+        let actions = summaries.into_iter().map(|(_, point)| point).collect();
+
+        Ok(json(200, &object! {
+            "period": input.period.as_str(),
+            "bucketSizeSeconds": bucket_secs as f64,
+            "generatedAt": iso(tx.now),
+            "actions": Json::List(actions),
+            "series": Json::List(series),
+        }))
+    }
+
+    pub(super) fn analytics_latency_actions(&self, tx: &mut Tx<'_>, period: &str) -> Work<Done> {
+        let (period_ms, _) = pure::latency_period(period).ok_or(Fault::BadRow)?;
+        let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+        let since = now_ms.saturating_sub(period_ms);
+        let rows = tx.ask(
+            "SELECT DISTINCT action FROM api_latency_snapshots \
+             WHERE bucket_start >= (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+             + ($1::bigint % 86400000) * INTERVAL '1 ms') \
+             ORDER BY action ASC",
+            &[&since],
+        )?;
+        let mut actions = Vec::with_capacity(rows.len());
+        for row in &rows {
+            if let Some(a) = row.get_text(0).map_err(|_| Fault::BadRow)? {
+                actions.push(Json::from(a));
+            }
+        }
+        Ok(json(200, &object! { "actions": Json::List(actions) }))
+    }
+}

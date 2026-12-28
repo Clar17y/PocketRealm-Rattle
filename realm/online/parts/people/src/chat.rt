@@ -1,0 +1,208 @@
+//! Chat history, NPC activity reactions and live Socket.IO chat actions.
+//! Mirrors `apps/api/src/services/chatService.ts`, `chatActivityService.ts` and `socket/chatHandlers.ts`.
+
+use crate::err_done;
+use json::{Json, object};
+use jwt::Claims;
+use onlinenews::{
+    HISTORY_LIMIT, MAX_MESSAGE_LENGTH, chat_rate_limit_ms, emit_room, emit_socket,
+    get_npc_activity_reaction, is_valid_channel_type, parse_scoped_channel, push_title_fields,
+    rate_limit_cutoff, sanitize_user_text, save_message, utf16_len,
+};
+use onlineparts::json;
+use onlineturns::iso;
+use onlineworks::{Act, Done, Fault, Mode, Tx, Work};
+
+const SELECT_PLAYER_ZONE: &str = "SELECT current_zone_id FROM players WHERE id = $1::text";
+const SELECT_PLAYER_GUILD: &str = "SELECT guild_id FROM guild_members WHERE player_id = $1::text";
+const SELECT_ACTIVE_TITLE: &str = "SELECT active_title FROM players WHERE id = $1::text";
+const CHECK_CHAT_RATE_LIMIT: &str = "SELECT 1 FROM chat_messages \
+    WHERE player_id = $1::text AND channel_type = $2::text AND channel_id = $4::text AND message_type = 'player' \
+      AND created_at > (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
+      + ($3::bigint % 86400000) * INTERVAL '1 ms') \
+    LIMIT 1";
+
+// Activity lines without a live announcement are hidden even in an unfiltered channel.
+// The newest come first, also among lines of the same time. `history` turns them around.
+const HISTORY: &str = "SELECT m.id,m.player_id,m.username,m.message,m.message_type,
+    (extract(epoch FROM m.created_at)*1000)::bigint,p.active_title
+    FROM chat_messages m LEFT JOIN players p ON p.id=m.player_id
+    WHERE m.channel_type=$1 AND m.channel_id=$2
+      AND ($3::text IS NULL OR m.message_type=$3 OR ($3='non_activity' AND m.message_type<>'activity'))
+      AND (m.message_type<>'activity' OR EXISTS (
+        SELECT 1 FROM chat_activities a WHERE a.chat_message_id=m.id
+          AND a.expires_at>=TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms'))
+    ORDER BY m.created_at DESC,m.ctid DESC LIMIT $5::bigint";
+
+fn can_access_channel(tx: &mut Tx<'_>, player_id: &str, channel_type: &str, channel_id: &str) -> Work<bool> {
+    match channel_type {
+        "world" => Ok(channel_id == "world"),
+        "casino" => Ok(channel_id == "casino"),
+        "zone" => {
+            let Some(zone_id) = parse_scoped_channel("zone", channel_id) else { return Ok(false); };
+            let rows = tx.ask(SELECT_PLAYER_ZONE, &[&player_id])?;
+            let current = rows.get(0).map(|r| r.get_text(0)).transpose().map_err(|_| Fault::BadRow)?.flatten();
+            Ok(current == Some(zone_id))
+        }
+        "guild" => {
+            let Some(guild_id) = parse_scoped_channel("guild", channel_id) else { return Ok(false); };
+            let rows = tx.ask(SELECT_PLAYER_GUILD, &[&player_id])?;
+            let current = rows.get(0).map(|r| r.get_text(0)).transpose().map_err(|_| Fault::BadRow)?.flatten();
+            Ok(current == Some(guild_id))
+        }
+        _ => Ok(false),
+    }
+}
+
+pub(crate) fn history(
+    tx: &mut Tx<'_>,
+    actor_id: &str,
+    channel_type: &str,
+    channel_id: &str,
+    message_type: Option<&str>,
+    req: &str,
+) -> Work<Done> {
+    if !can_access_channel(tx, actor_id, channel_type, channel_id)? {
+        return Ok(err_done(req, 403, "FORBIDDEN", "You cannot read that chat channel."));
+    }
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let filter = message_type.map(String::from);
+    let rows = tx.ask(HISTORY, &[&channel_type, &channel_id, &filter, &now, &HISTORY_LIMIT])?;
+    let mut messages = Vec::with_capacity(rows.len());
+    for i in (0..rows.len()).rev() {
+        let row = rows.get(i).ok_or(Fault::BadRow)?;
+        let required = |index| rowbase::text(row, index)?.ok_or(Fault::BadRow);
+        let stamp = rowbase::ms(row, 5)?.ok_or(Fault::BadRow)?;
+        let created = iso(u64::try_from(stamp).map_err(|_| Fault::BadRow)?);
+        let mut message = object! {
+            "id": required(0)?, "channelType": channel_type, "channelId": channel_id,
+            "playerId": required(1)?, "username": required(2)?
+        };
+        if let Json::Object(fields) = &mut message {
+            push_title_fields(fields, rowbase::text(row, 6)?.as_deref());
+            fields.push(("message".into(), required(3)?.into()));
+            fields.push(("messageType".into(), required(4)?.into()));
+            fields.push(("createdAt".into(), created.into()));
+        }
+        messages.push(message);
+    }
+    Ok(json(200, &object! { "messages": Json::List(messages) }))
+}
+
+pub(crate) fn npc_reaction(tx: &mut Tx<'_>, actor_id: &str, npc_key: &str) -> Work<Done> {
+    let reaction = match get_npc_activity_reaction(tx, actor_id, npc_key)? {
+        Some(item) => object! {
+            "activityId": item.activity_id,
+            "eventType": item.event_type,
+            "line": item.line
+        },
+        None => Json::Null,
+    };
+    Ok(json(200, &object! { "reaction": reaction }))
+}
+
+struct LiveChatAct {
+    socket: String,
+    actor: Claims,
+    value: Json,
+    seed: u32,
+}
+
+pub(crate) fn live_action(
+    socket: String,
+    actor: Claims,
+    event: String,
+    value: Json,
+    seed: u32,
+) -> Option<Box<dyn Act + Send>> {
+    if event != "chat:send" { return None; }
+    Some(Box::new(LiveChatAct { socket, actor, value, seed }))
+}
+
+fn text_field<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
+    match value.get(key) {
+        Some(Json::Text(s)) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+fn reply(live: Vec<onlineworks::Live>) -> Done {
+    Done { status: 204, body: String::new(), headers: Vec::new(), live, save_refusal: false }
+}
+
+impl Act for LiveChatAct {
+    fn players(&self) -> &[String] {
+        std::slice::from_ref(&self.actor.player)
+    }
+
+    fn mode(&self) -> Mode {
+        // Mode::Write retains a receipt so Done.live is preserved and delivered after COMMIT.
+        Mode::Write
+    }
+
+    fn seed(&self) -> u32 {
+        self.seed
+    }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let mut live = Vec::new();
+        let (Some(channel_type), Some(channel_id), Some(raw_message)) = (
+            text_field(&self.value, "channelType"),
+            text_field(&self.value, "channelId"),
+            text_field(&self.value, "message"),
+        ) else {
+            return Ok(reply(live));
+        };
+        if !is_valid_channel_type(channel_type) {
+            return Ok(reply(live));
+        }
+        if !can_access_channel(tx, &self.actor.player, channel_type, channel_id)? {
+            emit_socket(&mut live, &self.socket, "chat:error", &object! {
+                "code": "NOT_IN_CHANNEL",
+                "message": "You are not in that channel."
+            });
+            return Ok(reply(live));
+        }
+        // The hub trims before removing controls. Trimming again would remove
+        // spaces originally protected by a leading or trailing control.
+        let cleaned = sanitize_user_text(raw_message);
+        if cleaned.is_empty() || utf16_len(&cleaned) > MAX_MESSAGE_LENGTH {
+            return Ok(reply(live));
+        }
+        let cutoff = i64::try_from(rate_limit_cutoff(tx.now, chat_rate_limit_ms(channel_type)))
+            .map_err(|_| Fault::BadRow)?;
+        let recent = tx.ask(CHECK_CHAT_RATE_LIMIT, &[&self.actor.player, &channel_type, &cutoff, &channel_id])?;
+        if !recent.is_empty() {
+            emit_socket(&mut live, &self.socket, "chat:error", &object! {
+                "code": "RATE_LIMITED",
+                "message": "Sending too fast, slow down."
+            });
+            return Ok(reply(live));
+        }
+
+        let saved = save_message(
+            tx,
+            channel_type,
+            channel_id,
+            &self.actor.player,
+            &self.actor.username,
+            &cleaned,
+        )?;
+        let title_rows = tx.ask(SELECT_ACTIVE_TITLE, &[&self.actor.player])?;
+        let active_title = title_rows.get(0).map(|r| r.get_text(0)).transpose().map_err(|_| Fault::BadRow)?.flatten();
+
+        let mut fields = Vec::with_capacity(11);
+        fields.push(("id".to_string(), Json::from(saved.id.as_str())));
+        fields.push(("channelType".to_string(), Json::from(channel_type)));
+        fields.push(("channelId".to_string(), Json::from(channel_id)));
+        fields.push(("playerId".to_string(), Json::from(self.actor.player.as_str())));
+        fields.push(("username".to_string(), Json::from(self.actor.username.as_str())));
+        push_title_fields(&mut fields, active_title);
+        fields.push(("message".to_string(), Json::from(cleaned.as_str())));
+        fields.push(("createdAt".to_string(), Json::from(iso(tx.now))));
+        fields.push(("role".to_string(), Json::from(self.actor.role.as_str())));
+        let room = format!("chat:{channel_id}");
+        emit_room(&mut live, &room, "chat:message", &Json::Object(fields));
+        Ok(reply(live))
+    }
+}

@@ -1,0 +1,87 @@
+#![dialect(Rust)]
+
+//! The town practice fight uses real combat stats and the active plan.
+//! No potions, victory rewards, turn charge, damage or equipment wear.
+use super::*;
+
+fn by_skill([melee, ranged, magic]: [u32; 3]) -> Json {
+    object! { "melee": melee, "ranged": ranged, "magic": magic }
+}
+
+fn remaining(tx: &mut Tx<'_>, key: &str) -> Work<u64> {
+    let result = tx.ask("SELECT until_ms FROM rattle.cooldowns WHERE subject=$1::text", &[&key])?;
+    let Some(row) = result.get(0) else { return Ok(0); };
+    let until = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?.max(0) as u64;
+    Ok(rules::seconds(until.saturating_sub(tx.now).saturating_add(500)))
+}
+
+/// The stamina and mana at the end. The hero also pays for an action that the last blow of the enemy interrupts, and no
+/// event tells of that.
+pub(super) fn rest(battle: &tactics::Battle) -> Work<(f64, f64)> {
+    let last = battle.events.last().ok_or(Fault::BadRow)?;
+    let (stamina, mana) = (f64::from_bits(last.stamina), f64::from_bits(last.mana));
+    let Some(step) = battle.steps.last().filter(|step| !step.executed) else { return Ok((stamina, mana)); };
+    let action = rotations::action(step.action).ok_or(Fault::BadRow)?;
+    Ok(((stamina - f64::from(action.stamina)).max(0.0), (mana - f64::from(action.mana)).max(0.0)))
+}
+
+impl Battle {
+    pub(super) fn cooldown(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let seconds = remaining(tx, &format!("training:cooldown:{}", self.player))?;
+        Ok(json(200, &object! { "cooldownSeconds": seconds }))
+    }
+
+    pub(super) fn train(&self, tx: &mut Tx<'_>, mob_id: &str, prefix: Option<&str>) -> Work<Done> {
+        let player = self.player.as_str();
+        let location = tx.ask("SELECT p.current_zone_id,z.zone_type,p.username FROM players p LEFT JOIN zones z ON z.id=p.current_zone_id
+            WHERE p.id=$1::text", &[&player])?;
+        let Some(row) = location.get(0) else { return Ok(self.error(400, "NO_ZONE", "Not in a zone")); };
+        if rowbase::text(row, 0)?.is_none_or(|id| id.is_empty()) { return Ok(self.error(400, "NO_ZONE", "Not in a zone")); }
+        if rowbase::text(row, 1)?.as_deref() != Some("town") {
+            return Ok(self.error(403, "NOT_IN_TOWN", "Must be in a town for this action"));
+        }
+        let key = format!("training:cooldown:{player}");
+        let seconds = remaining(tx, &key)?;
+        if seconds > 0 {
+            return Ok(self.error(429, "TRAINING_COOLDOWN", &format!("Training cooldown: {seconds}s remaining")));
+        }
+        let known = tx.ask("SELECT kills FROM player_bestiary WHERE player_id=$1::text AND mob_template_id=$2::text",
+            &[&player, &mob_id])?;
+        if known.is_empty() { return Ok(self.error(400, "MOB_NOT_IN_BESTIARY", "You have not encountered this mob")); }
+        let prefix = prefix.filter(|s| !s.is_empty());
+        if let Some(name) = prefix {
+            let seen = tx.ask("SELECT kills FROM player_bestiary_prefixes
+                WHERE player_id=$1::text AND mob_template_id=$2::text AND prefix=$3::text", &[&player, &mob_id, &name])?;
+            if seen.is_empty() {
+                return Ok(self.error(400, "PREFIX_NOT_IN_BESTIARY", "You have not encountered this prefix variant"));
+            }
+        }
+        let Some(mob) = wild::find(tx, mob_id)? else { return Ok(self.error(404, "NOT_FOUND", "Mob not found")); };
+        let zone = onlineground::zone(tx, onlineground::ZoneKey::Id(&mob.zone_id))?.ok_or(Fault::BadRow)?;
+        let opponent = load::mob(&mob, &zone.name, 1.0, 1.0)?;
+        let name = load::display(&mob.name, prefix);
+        let username = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
+        let hp = onlinepools::hp(tx, player)?.ok_or(Fault::BadRow)?;
+        if hp.current == 0 { return Ok(self.error(400, "NO_HP", "Cannot fight with 0 HP. Rest to recover health.")); }
+        let prep = fighters::practice(tx, player)?;
+        let result = load::play(tx, &username, hp, &prep, opponent, &name, sites::prefix(prefix), 0, 0,
+            &onlinegrowth::CombatBuffs::default())?;
+        let until = i64::try_from(tx.now.saturating_add(60_000)).map_err(|_| Fault::BadRow)?;
+        tx.ask("INSERT INTO rattle.cooldowns(subject,until_ms) VALUES ($1::text,$2::bigint)
+            ON CONFLICT (subject) DO UPDATE SET until_ms=EXCLUDED.until_ms", &[&key, &until])?;
+        let battle = result.battle;
+        let (stamina, mana) = rest(&battle)?;
+        let fight = battle.fight;
+        let combat = object! {
+            "outcome": outcome(fight.outcome), "combatantAMaxHp": hp.max, "combatantBMaxHp": fight.maximum,
+            "combatantAHpRemaining": fight.hp, "combatantBHpRemaining": fight.enemy,
+            "combatantAMaxStamina": prep.resources.stamina.max, "combatantBMaxStamina": Json::Null,
+            "combatantAStaminaRemaining": stamina, "combatantBStaminaRemaining": Json::Null,
+            "combatantAMaxMana": prep.resources.mana.max, "combatantBMaxMana": Json::Null,
+            "combatantAManaRemaining": mana, "combatantBManaRemaining": Json::Null,
+            "log": result.log, "potionsConsumed": result.used, "totalRounds": fight.rounds,
+            "damageByScalingStat": by_skill(battle.damage), "resourceCostByScalingStat": by_skill(battle.cost)
+        };
+        Ok(json(200, &object! { "combat": combat, "cooldownSeconds": 60u32 }))
+    }
+}

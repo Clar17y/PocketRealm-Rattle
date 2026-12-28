@@ -1,0 +1,297 @@
+//! World event reads, spawning, expiry, cancellation, lockouts and system messages.
+//! Source locations are relative to apps/api/src/services.
+
+use crate::Event;
+use json::{Json, object};
+use onlineturns::iso;
+use onlineworks::{Fault, Live, Tx, Work};
+use rows::{Record, world_events::WorldEvent};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const MAX_ZONE_EVENTS: i64 = 2;
+pub const MAX_WORLD_EVENTS: i64 = 1;
+pub const MAX_ACTIVE_EVENTS: i64 = 4;
+pub use onlinenews::SYSTEM_PLAYER_ID;
+
+pub struct SpawnRates {
+    pub by_family: BTreeMap<String, f64>,
+    pub global: f64,
+}
+
+pub struct SpawnParams {
+    pub kind: String,
+    pub zone_id: Option<String>,
+    pub title: String,
+    pub description: String,
+    pub effect_type: String,
+    pub effect_value: f64,
+    pub target_mob_id: Option<String>,
+    pub target_family: Option<String>,
+    pub target_resource: Option<String>,
+    /// None stores NULL expires_at (used for bosses). Some(hours) adds hours * 3_600_000 ms.
+    pub duration_hours: Option<f64>,
+    pub created_by: String,
+}
+
+fn time_ms(now: u64) -> Work<i64> {
+    i64::try_from(now).map_err(|_| Fault::BadRow)
+}
+
+fn iso_ms(ms: i64) -> Work<String> {
+    Ok(iso(u64::try_from(ms).map_err(|_| Fault::BadRow)?))
+}
+
+/// worldEventService.ts:21
+pub fn to_json(event: &Event) -> Work<Json> {
+    let row = &event.row;
+    let scope = if row.zone_id.is_some() { "zone" } else { "world" };
+    let started = iso_ms(row.started_at)?;
+    let expires = match row.expires_at {
+        Some(ms) => Json::Text(iso_ms(ms)?),
+        None => Json::Null,
+    };
+    Ok(object! {
+        "id": row.id.as_str(),
+        "type": row.kind.as_str(),
+        "scope": scope,
+        "zoneId": row.zone_id.as_deref(),
+        "zoneName": event.zone_name.as_deref(),
+        "title": row.title.as_str(),
+        "description": row.description.as_str(),
+        "effectType": row.effect_type.as_str(),
+        "effectValue": row.effect_value,
+        "targetMobId": row.target_mob_id.as_deref(),
+        "targetFamily": row.target_family.as_deref(),
+        "targetResource": row.target_resource.as_deref(),
+        "startedAt": started,
+        "expiresAt": expires,
+        "status": row.status.as_str(),
+        "createdBy": row.created_by.as_str()
+    })
+}
+
+fn read_with_zone(tx: &mut Tx<'_>, where_clause: &str, args: &[&dyn rowbase::ToParam]) -> Work<Vec<Event>> {
+    let select = rows::world_events::TABLE.select() + where_clause;
+    let rows_out = tx.ask(&select, args)?;
+    let mut events = Vec::with_capacity(rows_out.len());
+    let mut zone_ids = Vec::new();
+    for r in &rows_out {
+        let ev = WorldEvent::read(r)?;
+        if let Some(zid) = &ev.zone_id {
+            if !zone_ids.contains(zid) { zone_ids.push(zid.clone()); }
+        }
+        events.push(ev);
+    }
+    let mut names = BTreeMap::new();
+    if !zone_ids.is_empty() {
+        let zrows = tx.ask("SELECT id, name FROM zones WHERE id = ANY($1::text[])", &[&zone_ids])?;
+        for r in &zrows {
+            if let (Some(id), Some(name)) = (rowbase::text(r, 0)?, rowbase::text(r, 1)?) {
+                names.insert(id, name);
+            }
+        }
+    }
+    Ok(events.into_iter().map(|row| {
+        let zone_name = row.zone_id.as_ref().and_then(|id| names.get(id).cloned());
+        Event { row, zone_name }
+    }).collect())
+}
+
+/// worldEventService.ts:214
+pub fn all_active(tx: &mut Tx<'_>) -> Work<Vec<Event>> {
+    read_with_zone(tx, " WHERE status='active' ORDER BY world_events.started_at DESC", &[])
+}
+
+/// worldEventService.ts:346
+pub fn by_id(tx: &mut Tx<'_>, id: &str) -> Work<Option<Event>> {
+    let mut list = read_with_zone(tx, " WHERE id=$1::text", &[&id])?;
+    Ok(list.pop())
+}
+
+/// worldEventService.ts:190
+pub fn spawn_rate_modifiers(zone: &[Event], world: &[Event]) -> Work<SpawnRates> {
+    let mut by_family = BTreeMap::new();
+    let mut global = 1.0;
+    for event in zone.iter().chain(world.iter()) {
+        let multiplier = match event.row.effect_type.as_str() {
+            "spawn_rate_up" => 1.0 + event.row.effect_value,
+            "spawn_rate_down" => (1.0 - event.row.effect_value).max(0.1),
+            _ => continue,
+        };
+        if !multiplier.is_finite() { return Err(Fault::BadRow); }
+        if let Some(family) = event.row.target_family.as_deref().filter(|s| !s.is_empty()) {
+            let current = by_family.get(family).copied().unwrap_or(1.0);
+            let next = current * multiplier;
+            if !next.is_finite() { return Err(Fault::BadRow); }
+            by_family.insert(family.to_string(), next);
+        } else {
+            global *= multiplier;
+            if !global.is_finite() { return Err(Fault::BadRow); }
+        }
+    }
+    Ok(SpawnRates { by_family, global })
+}
+
+/// worldEventService.ts:329
+pub fn summaries(zone: &[Event], world: &[Event]) -> Vec<Json> {
+    zone.iter().chain(world.iter()).map(|e| object! {
+        "title": e.row.title.as_str(),
+        "effectType": e.row.effect_type.as_str(),
+        "effectValue": e.row.effect_value
+    }).collect()
+}
+
+/// worldEventService.ts:223. Enforces per-zone cap, global ambient cap and per-zone effect uniqueness.
+pub fn spawn(tx: &mut Tx<'_>, params: &SpawnParams) -> Work<Option<Event>> {
+    if !params.effect_value.is_finite() { return Err(Fault::BadRow); }
+    let limits = tx.ask("SELECT count(*) FILTER (WHERE zone_id=$1::text),
+        count(*) FILTER (WHERE type <> 'boss'), count(*) FILTER (WHERE zone_id=$1::text AND effect_type=$2::text),
+        (SELECT name FROM zones WHERE id=$1::text)
+        FROM world_events WHERE status='active'", &[&params.zone_id, &params.effect_type])?;
+    let row = limits.get(0).ok_or(Fault::BadRow)?;
+    let count = |i| rowbase::big(row, i)?.ok_or(Fault::BadRow);
+    if count(0)? >= MAX_ZONE_EVENTS || (params.kind != "boss" && count(1)? >= MAX_ACTIVE_EVENTS) || count(2)? > 0 {
+        return Ok(None);
+    }
+    let zone_name = rowbase::text(row, 3)?;
+    let expires_at = match params.duration_hours {
+        Some(hours) => {
+            if !hours.is_finite() || hours < 0.0 { return Err(Fault::BadRow); }
+            let delta = (hours * 3_600_000.0).round() as u64;
+            Some(time_ms(tx.now.saturating_add(delta))?)
+        }
+        None => None,
+    };
+    let created = WorldEvent {
+        kind: params.kind.clone(),
+        zone_id: params.zone_id.clone(),
+        title: params.title.clone(),
+        description: params.description.clone(),
+        effect_type: params.effect_type.clone(),
+        effect_value: params.effect_value,
+        target_mob_id: params.target_mob_id.clone(),
+        target_family: params.target_family.clone(),
+        target_resource: params.target_resource.clone(),
+        expires_at,
+        created_by: params.created_by.clone(),
+        ..Default::default()
+    }.create(tx, &["created_by"])?;
+    Ok(Some(Event { row: created, zone_name }))
+}
+
+/// systemMessageService.ts:9 and chatService.ts:19.
+pub fn system_message(
+    tx: &mut Tx<'_>,
+    channel_type: &str,
+    channel_id: &str,
+    message: &str,
+    activity: bool,
+    live: &mut Vec<Live>,
+) -> Work<(String, i64)> {
+    let row = onlinenews::system(tx, channel_type, channel_id, message, activity, live)?;
+    Ok((row.id, row.created_at))
+}
+
+/// worldEventService.ts:297 and eventSchedulerService.ts:363.
+pub fn expire_stale(tx: &mut Tx<'_>, live: &mut Vec<Live>) -> Work<Vec<Event>> {
+    let now = time_ms(tx.now)?;
+    let stale = read_with_zone(
+        tx,
+        " WHERE status='active' AND expires_at IS NOT NULL \
+          AND expires_at <= (TIMESTAMP 'epoch' + ($1::bigint / 86400000) * INTERVAL '1 day' \
+          + ($1::bigint % 86400000) * INTERVAL '1 ms')",
+        &[&now],
+    )?;
+    if stale.is_empty() { return Ok(Vec::new()); }
+    let ids: Vec<_> = stale.iter().map(|event| event.row.id.clone()).collect();
+    let updated = tx.ask("WITH locked AS (SELECT id FROM world_events WHERE id=ANY($1::text[]) AND status='active'
+        ORDER BY id COLLATE \"C\" FOR UPDATE)
+        UPDATE world_events e SET status='expired' FROM locked WHERE e.id=locked.id RETURNING e.id", &[&ids])?;
+    let mut changed = BTreeSet::new();
+    for row in &updated { changed.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
+    // RETURNING has no order. Announce exactly the transitions in the original read order.
+    let mut transitioned = Vec::new();
+    let mut stale_boss_events = Vec::new();
+    for mut event in stale {
+        if changed.contains(&event.row.id) {
+            event.row.status = "expired".to_string();
+            if event.row.kind == "boss" {
+                stale_boss_events.push(event.row.id.clone());
+            }
+            transitioned.push(event);
+        }
+    }
+    if !stale_boss_events.is_empty() {
+        tx.ask(
+            "UPDATE boss_encounters SET status='expired', next_round_at=NULL \
+             WHERE event_id = ANY($1::text[]) AND status IN ('waiting', 'in_progress')",
+            &[&stale_boss_events],
+        )?;
+    }
+    for event in &transitioned {
+        let location = event.zone_name.as_deref().unwrap_or("the world");
+        let world_msg = format!("Event ended: {} in {location}", event.row.title);
+        system_message(tx, "world", "world", &world_msg, false, live)?;
+        if let Some(zone_id) = event.row.zone_id.as_deref() {
+            let zone_msg = format!("Event ended: {}", event.row.title);
+            system_message(tx, "zone", &format!("zone:{zone_id}"), &zone_msg, false, live)?;
+        }
+    }
+    Ok(transitioned)
+}
+
+/// eventAdminService.ts:127. Cancels an event and any waiting/in_progress boss encounter for it.
+pub fn cancel(tx: &mut Tx<'_>, event_id: &str) -> Work<Option<Event>> {
+    let Some(mut event) = by_id(tx, event_id)? else { return Ok(None) };
+    let now = time_ms(tx.now)?;
+    tx.ask(
+        "UPDATE world_events SET status='expired', \
+         expires_at=(TIMESTAMP 'epoch' + ($2::bigint / 86400000) * INTERVAL '1 day' \
+         + ($2::bigint % 86400000) * INTERVAL '1 ms') WHERE id=$1::text",
+        &[&event_id, &now],
+    )?;
+    event.row.status = "expired".to_string();
+    event.row.expires_at = Some(now);
+    if event.row.kind == "boss" {
+        tx.ask(
+            "UPDATE boss_encounters SET status='expired', next_round_at=NULL \
+             WHERE event_id=$1::text AND status IN ('waiting', 'in_progress')",
+            &[&event_id],
+        )?;
+    }
+    Ok(Some(event))
+}
+
+/// expeditionLockoutService.ts:24.
+pub fn clear_stale_site(tx: &mut Tx<'_>, player: &str) -> Work<bool> {
+    let data = tx.ask(
+        "SELECT p.active_encounter_site_id, \
+         EXISTS(SELECT 1 FROM encounter_sites s WHERE s.id=p.active_encounter_site_id \
+           AND s.player_id=p.id AND s.zone_id=p.current_zone_id) \
+         FROM players p WHERE p.id=$1::text",
+        &[&player],
+    )?;
+    let Some(row) = data.get(0) else { return Ok(false) };
+    let Some(site) = rowbase::text(row, 0)?.filter(|s| !s.is_empty()) else { return Ok(false) };
+    if rowbase::flag(row, 1)? == Some(true) { return Ok(false); }
+    let cleared = tx.ask(
+        "UPDATE players SET active_encounter_site_id=NULL \
+         WHERE id=$1::text AND active_encounter_site_id=$2::text RETURNING id",
+        &[&player, &site],
+    )?;
+    Ok(cleared.len() > 0)
+}
+
+/// expeditionLockoutService.ts:47.
+pub fn check_expedition(tx: &mut Tx<'_>, player: &str) -> Work<Option<api::Refusal>> {
+    let rows_out = tx.ask(
+        "SELECT 1 FROM guild_expedition_members m JOIN guild_expeditions e ON e.id=m.expedition_id \
+         WHERE m.player_id=$1::text AND e.status='in_progress' LIMIT 1",
+        &[&player],
+    )?;
+    if rows_out.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(api::refusal(400, "EXPEDITION_LOCKED", "Cannot perform this action while on an active expedition")))
+    }
+}

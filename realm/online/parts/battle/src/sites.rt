@@ -1,0 +1,155 @@
+#![dialect(Rust)]
+
+use super::*;
+use onlineground::{Site, Status};
+use rows::encounter_sites::{self, EncounterSite};
+
+pub(super) struct Query {
+    pub zone: Option<String>, pub family: Option<String>, pub danger: bool, pub page: f64, pub size: f64,
+}
+
+pub(super) fn lockout(tx: &mut Tx<'_>, player: &str, site: Option<&str>) -> Work<()> {
+    let id = site.map(String::from);
+    tx.ask("UPDATE players SET active_encounter_site_id=$2::text WHERE id=$1::text", &[&player, &id])?;
+    Ok(())
+}
+
+pub(super) fn abandon(tx: &mut Tx<'_>, player: &str, zone: &Option<String>, site: &Option<String>) -> Work<Done> {
+    if let Some(id) = site {
+        tx.ask("DELETE FROM rattle.room_fights WHERE player_id=$1::text AND site_id=$2::text", &[&player, id])?;
+    }
+    let result = tx.ask("DELETE FROM encounter_sites WHERE player_id=$1::text AND ($2::text IS NULL OR zone_id=$2)
+        AND ($3::text IS NULL OR id=$3)", &[&player, zone, site])?;
+    if site.is_some() { lockout(tx, player, None)?; }
+    let count = result.rows_affected().ok_or(Fault::BadRow)?;
+    Ok(json(200, &object! { "success": true, "abandoned": count as f64 }))
+}
+
+pub(super) fn labels(tx: &mut Tx<'_>, row: &EncounterSite) -> Work<(String, String)> {
+    let labels = tx.ask("SELECT z.name,f.name FROM zones z CROSS JOIN mob_families f WHERE z.id=$1::text AND f.id=$2::text",
+        &[&row.zone_id, &row.mob_family_id])?;
+    let r = labels.get(0).ok_or(Fault::BadRow)?;
+    Ok((rowbase::text(r, 0)?.ok_or(Fault::BadRow)?, rowbase::text(r, 1)?.ok_or(Fault::BadRow)?))
+}
+
+fn options(mut values: Vec<(String, String)>) -> Vec<Json> {
+    let mut seen = std::collections::HashSet::new();
+    values.retain(|(id, _)| seen.insert(id.clone()));
+    values.sort_by(|a, b| a.1.cmp(&b.1));
+    values.into_iter().map(|(id, name)| object! { "id": id, "name": name }).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn filters_keep_the_first_of_each_id_even_when_names_tie() {
+    let values = [("c", "Spiders"), ("b", "Boars"), ("a", "Boars"), ("b", "Boars")];
+    let result = options(values.into_iter().map(|(id, name)| (id.to_string(), name.to_string())).collect());
+    let ids: Vec<_> = result.iter().map(|v| text(v, "id").unwrap()).collect();
+    assert_eq!(ids, ["b", "a", "c"]);
+}
+
+// combat/sites.ts:93. Sites of the same moment come as PostgreSQL finds them, and that depends on the conditions.
+// The table's name makes it sort by the column, which has an index, and not by the number that is read for it.
+fn found(tx: &mut Tx<'_>, player: &str, zone: &Option<String>, family: &Option<String>) -> Work<Vec<EncounterSite>> {
+    let mut sql = format!("{} WHERE player_id=$1::text", encounter_sites::TABLE.select());
+    let mut args: Vec<&dyn rowbase::ToParam> = vec![&player];
+    for (column, id) in [("zone_id", zone), ("mob_family_id", family)] {
+        if let Some(id) = id {
+            args.push(id);
+            sql.push_str(&format!(" AND {column}=${}::text", args.len()));
+        }
+    }
+    sql.push_str(" ORDER BY encounter_sites.discovered_at DESC");
+    tx.ask(&sql, &args)?.iter().map(EncounterSite::read).collect()
+}
+
+pub(super) fn list(tx: &mut Tx<'_>, player: &str, q: &Query) -> Work<Done> {
+    let mut zones = Vec::new();
+    let mut families = Vec::new();
+    for site in found(tx, player, &None, &None)? {
+        let mut mobs = onlineground::parse_mobs(&parse(&site.mobs)?)?;
+        onlineground::decay(&mut mobs, site.discovered_at, tx.now)?;
+        if onlineground::count(&mobs)?.alive == 0 { continue; }
+        let (zone, family) = labels(tx, &site)?;
+        zones.push((site.zone_id, zone));
+        families.push((site.mob_family_id, family));
+    }
+    let mut active = Vec::new();
+    for site in found(tx, player, &q.zone, &q.family)? {
+        let Some(state) = onlineground::persist_decay(tx, &site)? else { continue; };
+        let (zone, family) = labels(tx, &site)?;
+        active.push((site, state, zone, family));
+    }
+    if let Some(id) = &q.zone {
+        if !zones.iter().any(|(k, _)| k == id) {
+            let here = tx.ask("SELECT z.name FROM players p JOIN zones z ON z.id=p.current_zone_id
+                WHERE p.id=$1::text AND z.id=$2::text", &[&player, id])?;
+            if let Some(row) = here.get(0) { zones.push((id.clone(), rowbase::text(row, 0)?.ok_or(Fault::BadRow)?)); }
+        }
+    }
+    if q.danger { active.sort_by(|a, b| b.1.counts.alive.cmp(&a.1.counts.alive)); }
+    let page = history::pagination(q.page, q.size, active.len() as f64);
+    let mut items = Vec::new();
+    let offset = (q.page as usize).saturating_sub(1).saturating_mul(q.size as usize);
+    for (site, state, zone, family) in active.into_iter().skip(offset).take(q.size as usize) {
+        items.push(preview(tx, site, state, zone, family)?);
+    }
+    Ok(json(200, &object! { "encounterSites": items, "pagination": page,
+        "filters": object! { "zones": options(zones), "mobFamilies": options(families) } }))
+}
+
+pub(super) fn prefix(key: Option<&str>) -> u32 {
+    load::PREFIXES.iter().position(|s| Some(*s) == key).unwrap_or(0) as u32
+}
+
+// The preview and the persisted room both apply prefix, zone, then role.
+pub(super) fn vitals(row: &Mob, slot: &onlineground::Mob, multiplier: f64) -> Work<(u32, u32)> {
+    let k = prefix(slot.prefix.as_deref());
+    let base = prefixes::apply(k, row.hp.max(1) as u32, 0, 0, 0, 0, 1, 1, row.xp_reward.max(0) as u32, 0);
+    let modified = (f64::from(base.hp) * multiplier.max(0.1)).round().max(1.0);
+    if !modified.is_finite() || modified > 1_000_000.0 { return Err(Fault::BadRow); }
+    let (hp, xp) = match slot.role.as_str() {
+        "elite" => (160, 140), "mini_boss" => (240, 200), _ => (100, 100),
+    };
+    Ok((wilds::promoted(modified as u32, hp, 1), wilds::promoted(base.xp, xp, 1)))
+}
+
+fn preview(tx: &mut Tx<'_>, row: EncounterSite, state: Site, zone: String, family: String) -> Work<Json> {
+    let (effects, _) = wild::modifiers(tx, &row.zone_id, Some(&row.mob_family_id))?;
+    let mut rooms = std::collections::BTreeMap::<i32, (u32, u32)>::new();
+    let mut current = Vec::new();
+    for mob in &state.mobs {
+        let counts = rooms.entry(mob.room).or_default();
+        counts.1 = counts.1.saturating_add(1);
+        if mob.status != Status::Alive { continue; }
+        counts.0 = counts.0.saturating_add(1);
+        if mob.room != row.current_room { continue; }
+        let (name, hp) = if let Some(template) = wild::find(tx, &mob.template_id)? {
+            let (hp, _) = vitals(&template, mob, effects.multipliers.mob_hp)?;
+            (template.name, hp)
+        } else { ("Unknown".to_string(), 0u32) };
+        current.push(object! { "slot": f64::from(mob.slot), "name": name, "prefix": mob.prefix.clone(),
+            "role": mob.role.clone(), "hp": hp, "maxHp": hp });
+    }
+    let counts: Vec<Json> = rooms.into_iter().map(|(r, (alive, total))| {
+        object! { "room": f64::from(r), "alive": alive, "total": total }
+    }).collect();
+    let next = state.next.as_ref();
+    let name = match next { Some(m) => wild::find(tx, &m.template_id)?.map(|t| t.name), None => None };
+    let display = next.zip(name.as_ref()).map(|(m, n)| {
+        let role = match m.role.as_str() { "elite" => "Elite ", "mini_boss" => "Mini-Boss ", _ => "" };
+        load::display(&format!("{role}{n}"), m.prefix.as_deref())
+    });
+    let n = state.counts;
+    Ok(object! {
+        "encounterSiteId": row.id, "zoneId": row.zone_id, "zoneName": zone, "mobFamilyId": row.mob_family_id,
+        "mobFamilyName": family, "siteName": row.name, "size": row.size, "totalMobs": n.total as f64,
+        "aliveMobs": n.alive as f64, "defeatedMobs": n.defeated as f64, "decayedMobs": n.decayed as f64,
+        "nextMobTemplateId": next.map(|m| m.template_id.clone()), "nextMobName": name,
+        "nextMobPrefix": next.and_then(|m| m.prefix.clone()), "nextMobRole": next.map(|m| m.role.clone()),
+        "nextMobDisplayName": display, "discoveredAt": onlineturns::iso(row.discovered_at.max(0) as u64),
+        "totalRooms": f64::from(row.total_rooms), "currentRoom": f64::from(row.current_room),
+        "roomMobCounts": counts, "currentRoomMobs": current, "eventModifiers": effects.badges,
+        "totalTurnCost": n.alive.saturating_mul(50) as f64
+    })
+}

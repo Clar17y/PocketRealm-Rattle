@@ -1,0 +1,7 @@
+from Prim.Native.Nat use ℕ, ◌-◌
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+
+-- Check the sum without relying on machine addition fitting.
+abbrev pub fits : ℕ → ℕ → ℕ → Bool
+fits used more bound = cond (ltb bound used) false (cond (ltb (bound - used) more) false true)

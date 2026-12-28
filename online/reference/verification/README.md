@@ -23,6 +23,28 @@ here. The other 28 steps are 16 in `versions`, four in `recovery`, three in
 `contention` three simultaneous exchanges of turns for gold took effect in
 another order.
 
+On 27 December 2026 the suite `outside` was recorded for eight addresses that the
+website asks for even when Discord, payments and push messages are switched off.
+`guards` gained 21 steps for the same addresses, its other 799 steps came out the
+same as before apart from generated IDs. The original then matched all 860 steps of
+these two suites in one replay.
+
+On the same day the suite `ranks` was recorded, because no recording had an elite or a
+mini-boss in a room or a wounded enemy that returns in another form. The original
+matched its four steps in one replay too.
+
+On 28 December 2026 the 14 suites `found-*` and `walk-*` with 2,966 steps were recorded. The
+original then matched all of them in two replays, and `walk-guild-26` in two more. Other
+walks do not repeat so well: a second recording with the seed of `walk-guild-26` differed at 16
+steps with 294 fields in one replay and at three steps with 38 fields in the next. The original
+reads the fighters of an expedition and of a boss without asking for an order. The recording
+of `walk-guild-26` is older than the last cuts in its module. They took out what only other
+walks used, so this one would still make the same draws and writes.
+
+The output of these replays is not published here either. What this page says about
+`outside`, `ranks`, `found-*`, `walk-*` and the later steps of `guards` are observations of
+those runs. The [per-suite totals](summary.json) contain none of them.
+
 | Source of variation | Steps | Fields |
 | --- | ---: | ---: |
 | Competing turn-bank writers and their retries | 25 | 382 |
@@ -30,6 +52,19 @@ another order.
 | Later reads of contested state | 3 | 12 |
 | Parallel catalogue lookups | 1 | 1 |
 | **Total** | **36** | **531** |
+
+## In the image for speed tests
+
+On 27 December 2026 the comparison code at `0bc4c712` replayed all 57 suites against the original in
+[`pocketrealm-hosted`](../measurements/README.md#the-system-under-the-servers), so on Ubuntu with glibc instead of
+Alpine with musl. It matched **2,729 of 2,749 steps**, and all steps in 53 suites. The
+[per-suite totals](summary-glibc.json) and [raw differences](original-v-original-glibc.jsonl.gz) come from
+this one run.
+
+Of the other 20 steps, 15 have competing turn-bank writers and four have simultaneous requests. One reads the
+result of such requests. They are in `versions`, `recovery`, `pvp` and `contention`.
+
+The following sections explain the run on Alpine.
 
 ## Turn-bank writers
 
@@ -86,6 +121,8 @@ is empty and the first parallel lookup to fail supplies the name.
 
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm replay > rerun.jsonl
+python -B -m online.reference.lab --game /path/to/PocketRealm \
+  --original-image pocketrealm-hosted:49b2bb4e replay > rerun-glibc.jsonl
 python -B -m online.reference.report --show recovery/resolve-twice
 python -B -m online.reference.report --show rooms/concurrent-round-3
 ```

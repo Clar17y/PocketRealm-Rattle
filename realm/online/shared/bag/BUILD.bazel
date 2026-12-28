@@ -1,0 +1,27 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinebag",
+    deps = [
+        "//inventory:inventory",
+        "//progression:progression",
+        "//realm/api:api",
+        "//realm/json:json",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/rows:rows",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/news:onlinenews",
+        "//realm/online/shared/pools:onlinepools",
+        "//realm/online/shared/progress:onlineprogress",
+        "//realm/online/turns:onlineturns",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinebag_test",
+    size = "small",
+    crate = ":onlinebag",
+)

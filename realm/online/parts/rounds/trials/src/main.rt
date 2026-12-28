@@ -1,0 +1,49 @@
+#![dialect(Rust)]
+
+//! Run a real scheduler action on a separate board so the trial exercises database interleaving.
+use onlinebase::{Limits, Source};
+use onlineworks::Settings;
+use std::sync::{Arc, mpsc};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use storageclient::Address;
+
+fn main() {
+    let address = Address::read(&std::env::var("DATABASE_URL").unwrap()).unwrap();
+    let source = Source::new(&address, Limits::default()).unwrap();
+    let start = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    let time = Arc::new(AtomicU64::new(start));
+    let read = time.clone();
+    let clock = Arc::new(move || read.load(Ordering::SeqCst));
+    let (board, workers) = onlineworks::start(&source, Settings { workers: 1, ..Settings::default() }, clock);
+    let kind = std::env::args().nth(1).unwrap();
+    match kind.as_str() {
+        "boss" | "raid" => {
+            let count = if std::env::args().nth(2).as_deref() == Some("repeat") { 3 } else { 1 };
+            for _ in 0..count {
+                // The last sender drops when all board callbacks, including the scan, have finished.
+                let (send, receive) = mpsc::channel::<()>();
+                onlinerounds::schedule_rounds(&board, kind == "boss", 0, move |_| { let _ = &send; });
+                assert_eq!(receive.recv_timeout(Duration::from_secs(20)), Err(mpsc::RecvTimeoutError::Disconnected));
+            }
+        }
+        "spawn" | "hour" => {
+            for elapsed in [0, 3_599_999, 3_600_000] {
+                time.store(start.saturating_add(elapsed), Ordering::SeqCst);
+                let (send, receive) = mpsc::channel();
+                board.put(onlinerounds::spawn_job(0xdd97afc2), move |result| { let _ = send.send(result); }).unwrap();
+                let done = receive.recv_timeout(Duration::from_secs(20)).unwrap().unwrap();
+                assert_eq!(done.status, 204);
+                if kind == "spawn" { break; }
+                let mut db = source.connect().unwrap();
+                let rows = db.ask("SELECT until_ms FROM rattle.cooldowns WHERE subject='accounts:premium'", &[]).unwrap();
+                let until = rows.get(0).unwrap().get_i64(0).unwrap().unwrap();
+                let next = if elapsed < 3_600_000 { 3_600_000 } else { 7_200_000 };
+                assert_eq!(until as u64, start.saturating_add(next));
+            }
+        }
+        _ => panic!("expected boss, raid, spawn or hour"),
+    }
+    board.close();
+    workers.join();
+}

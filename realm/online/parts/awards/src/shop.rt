@@ -1,0 +1,530 @@
+#![dialect(Rust)]
+
+//! Token shop listing and item purchases (resets, buffs, utilities and prestige titles).
+//! Source: apps/api/src/services/questShopService.ts, routes/shop.ts.
+
+use super::*;
+use json::object;
+use onlineworks::Live;
+use rows::Record;
+use rows::shop_items::{self, ShopItem};
+use std::collections::{HashMap, HashSet};
+
+const XP_WINDOW_MS: i64 = 12 * 60 * 60 * 1000;
+
+use onlinetax::CONTRACT_KEYS;
+
+fn contract_index(key: &str) -> Option<u32> {
+    CONTRACT_KEYS.iter().position(|k| *k == key).map(|i| i as u32)
+}
+
+enum Outcome {
+    Ok(Json, Vec<Live>),
+    Refuse(Done),
+}
+
+impl Awards {
+    pub(super) fn shop_list(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let player = self.player()?;
+        let q = format!("{} WHERE enabled=true ORDER BY sort_order ASC", shop_items::TABLE.select());
+        let item_rows = tx.ask(&q, &[])?;
+
+        let state_rows = tx.ask("SELECT quest_tokens FROM player_quest_state WHERE player_id=$1::text", &[&player])?;
+        let quest_tokens = match state_rows.get(0) {
+            Some(row) => rowbase::int(row, 0)?.ok_or(Fault::BadRow)?,
+            None => 0,
+        };
+
+        let week_start = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
+        let purchases = tx.ask(
+            "SELECT shop_item_id,
+                    LEAST(count(*) FILTER (WHERE (extract(epoch FROM purchased_at)*1000)::bigint >= $2::bigint),2147483647)::int,
+                    LEAST(count(*),2147483647)::int
+             FROM player_shop_purchases WHERE player_id=$1::text GROUP BY shop_item_id",
+            &[&player, &week_start],
+        )?;
+        let mut counts = HashMap::new();
+        for row in &purchases {
+            let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            counts.insert(id, (rowbase::int(row, 1)?.ok_or(Fault::BadRow)?, rowbase::int(row, 2)?.ok_or(Fault::BadRow)?));
+        }
+
+        let buffs = tx.ask("SELECT buff_type FROM player_buffs WHERE player_id=$1::text", &[&player])?;
+        let mut active_buffs = HashSet::new();
+        for row in &buffs {
+            active_buffs.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
+        }
+
+        let mut out = Vec::new();
+        for row in &item_rows {
+            let item = ShopItem::read(row)?;
+            let (this_week, all_time) = counts.get(&item.id).copied().unwrap_or_default();
+            let has_buff = item.buff_type.as_ref().is_some_and(|bt| active_buffs.contains(bt));
+            let within_weekly = item.weekly_limit.is_none_or(|cap| this_week < cap);
+            let within_lifetime = item.lifetime_limit.is_none_or(|cap| all_time < cap);
+            let can_purchase = quest_tokens >= item.cost && within_weekly && within_lifetime && !has_buff;
+
+            out.push(object! {
+                "id": item.id.as_str(),
+                "key": item.key.as_str(),
+                "name": item.name.as_str(),
+                "description": item.description.as_str(),
+                "cost": item.cost as f64,
+                "category": item.category.as_str(),
+                "weeklyLimit": item.weekly_limit.map(f64::from),
+                "lifetimeLimit": item.lifetime_limit.map(f64::from),
+                "buffType": item.buff_type.as_deref(),
+                "buffValue": item.buff_value,
+                "buffUses": item.buff_uses.map(f64::from),
+                "enabled": true,
+                "sortOrder": item.sort_order as f64,
+                "purchasesThisWeek": this_week as f64,
+                "purchasesLifetime": all_time as f64,
+                "canPurchase": can_purchase
+            });
+        }
+
+        Ok(json(200, &object! { "items": out, "questTokens": quest_tokens as f64 }))
+    }
+
+    pub(super) fn shop_purchase(
+        &self,
+        tx: &mut Tx<'_>,
+        item_id: &str,
+        target_zone_id: Option<&str>,
+        target_mob_template_id: Option<&str>,
+        target_contract_id: Option<&str>,
+    ) -> Work<Done> {
+        let player = self.player()?;
+        let q = format!("{} WHERE id=$1::text", shop_items::TABLE.select());
+        let item_rows = tx.ask(&q, &[&item_id])?;
+        let Some(row) = item_rows.get(0) else {
+            return Ok(self.error(404, "SHOP_ITEM_NOT_FOUND", "Shop item not found"));
+        };
+        let item = ShopItem::read(row)?;
+        if !item.enabled {
+            return Ok(self.error(404, "SHOP_ITEM_NOT_FOUND", "Shop item not found"));
+        }
+
+        let state_rows = tx.ask("SELECT quest_tokens FROM player_quest_state WHERE player_id=$1::text", &[&player])?;
+        let balance = match state_rows.get(0) {
+            Some(r) => rowbase::int(r, 0)?.ok_or(Fault::BadRow)?,
+            None => -1,
+        };
+        if balance < item.cost {
+            return Ok(self.error(400, "INSUFFICIENT_TOKENS", "Not enough quest tokens"));
+        }
+
+        let week_start = i64::try_from(::quests::week(tx.now)).map_err(|_| Fault::BadRow)?;
+        if item.weekly_limit.is_some() || item.lifetime_limit.is_some() {
+            let rows = tx.ask(
+                "SELECT count(*) FILTER (WHERE purchased_at>=TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'
+                        +($3::bigint%86400000)*INTERVAL '1 ms'), count(*)
+                 FROM player_shop_purchases WHERE player_id=$1::text AND shop_item_id=$2::text",
+                &[&player, &item.id, &week_start],
+            )?;
+            let row = rows.get(0).ok_or(Fault::BadRow)?;
+            let weekly = rowbase::big(row, 0)?.ok_or(Fault::BadRow)?;
+            let lifetime = rowbase::big(row, 1)?.ok_or(Fault::BadRow)?;
+            if item.weekly_limit.is_some_and(|cap| weekly >= i64::from(cap)) {
+                return Ok(self.error(400, "WEEKLY_LIMIT_REACHED", "Weekly purchase limit reached"));
+            }
+            if item.lifetime_limit.is_some_and(|cap| lifetime >= i64::from(cap)) {
+                return Ok(self.error(400, "LIFETIME_LIMIT_REACHED", "Lifetime purchase limit reached"));
+            }
+        }
+
+        if let Some(ref buff_type) = item.buff_type {
+            let existing = tx.ask(
+                "SELECT 1 FROM player_buffs WHERE player_id=$1::text AND buff_type=$2::text",
+                &[&player, buff_type],
+            )?;
+            if existing.get(0).is_some() {
+                return Ok(self.error(400, "BUFF_ALREADY_ACTIVE", "Buff already active"));
+            }
+        }
+
+        let debited = tx.ask(
+            "UPDATE player_quest_state SET quest_tokens=quest_tokens-$2::integer WHERE player_id=$1::text RETURNING quest_tokens",
+            &[&player, &item.cost],
+        )?;
+        let new_balance = rowbase::int(debited.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+
+        rows::player_shop_purchases::PlayerShopPurchase {
+            player_id: player.to_string(),
+            shop_item_id: item.id.clone(),
+            ..Default::default()
+        }.create(tx, &[])?;
+
+        let (effect, live) = match self.apply_effect(tx, player, &item, target_zone_id, target_mob_template_id, target_contract_id)? {
+            Outcome::Ok(effect, live) => (effect, live),
+            Outcome::Refuse(done) => return Ok(done),
+        };
+
+        let buff = matches!(effect.get("type"), Some(Json::Text(s)) if s == "buff");
+        let mut body = object! {
+            "success": true,
+            "newBalance": new_balance as f64,
+            "itemKey": item.key.as_str(),
+            "effect": effect
+        };
+
+        if buff {
+            append(&mut body, "stateUpdates", onlinebag::updates(tx, player, &[onlinebag::Field::Buffs])?);
+        }
+
+        let mut done = json(200, &body);
+        done.live = live;
+        Ok(done)
+    }
+
+    fn apply_effect(
+        &self,
+        tx: &mut Tx<'_>,
+        player: &str,
+        item: &ShopItem,
+        target_zone_id: Option<&str>,
+        target_mob_template_id: Option<&str>,
+        target_contract_id: Option<&str>,
+    ) -> Work<Outcome> {
+        match item.key.as_str() {
+            "attribute_reset_scroll" => self.apply_attribute_reset(tx, player),
+            "talent_reset_scroll" => self.apply_talent_reset(tx, player),
+            "efficiency_reset_scroll" => self.apply_efficiency_reset(tx, player),
+            "teleport_scroll" => self.apply_teleport(tx, player, target_zone_id),
+            "hearthstone" => self.apply_hearthstone(tx, player),
+            "bestiary_tome" => self.apply_bestiary_tome(tx, player, target_mob_template_id),
+            "recipe_scroll" => self.apply_recipe_scroll(tx, player),
+            "guild_contract_reroll" => self.apply_contract_reroll(tx, player, target_contract_id),
+            "title_questmaster" => self.apply_prestige_title(tx, player, "shop_title_questmaster"),
+            "title_token_hoarder" => self.apply_prestige_title(tx, player, "shop_title_token_hoarder"),
+            _ => {
+                if let (Some(bt), Some(bv), Some(bu)) = (&item.buff_type, item.buff_value, item.buff_uses) {
+                    rows::player_buffs::PlayerBuff {
+                        player_id: player.to_string(),
+                        buff_type: bt.clone(),
+                        remaining_uses: bu,
+                        bonus_value: bv,
+                        shop_item_id: item.id.clone(),
+                        ..Default::default()
+                    }.create(tx, &[])?;
+                    Ok(Outcome::Ok(object! {
+                        "type": "buff",
+                        "buffType": bt.as_str(),
+                        "uses": bu as f64,
+                        "value": bv
+                    }, Vec::new()))
+                } else {
+                    Ok(Outcome::Ok(object! { "type": "unknown" }, Vec::new()))
+                }
+            }
+        }
+    }
+
+    fn apply_attribute_reset(&self, tx: &mut Tx<'_>, player: &str) -> Work<Outcome> {
+        let rows = tx.ask("SELECT attributes::text FROM players WHERE id=$1::text", &[&player])?;
+        let Some(row) = rows.get(0) else {
+            return Ok(Outcome::Refuse(self.error(404, "PLAYER_NOT_FOUND", "Player not found")));
+        };
+        let raw = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let parsed = json::read(raw.as_bytes()).ok_or(Fault::BadRow)?;
+        let Json::Object(fields) = parsed else { return Err(Fault::BadRow) };
+
+        let mut total: i32 = 0;
+        let mut reset_fields = Vec::with_capacity(fields.len());
+        for (k, v) in fields {
+            if let Json::Number(n) = v {
+                if !n.is_finite() || n < 0.0 || n > i32::MAX as f64 {
+                    return Err(Fault::BadRow);
+                }
+                total = total.checked_add(n as i32).ok_or(Fault::BadRow)?;
+            }
+            reset_fields.push((k, Json::Number(0.0)));
+        }
+        let reset_json = encode(&Json::Object(reset_fields));
+        tx.ask(
+            "UPDATE players SET attributes=$2::jsonb,attribute_points=attribute_points+$3::integer WHERE id=$1::text",
+            &[&player, &reset_json, &total],
+        )?;
+        Ok(Outcome::Ok(object! { "type": "attribute_reset", "refundedPoints": total as f64 }, Vec::new()))
+    }
+
+    fn apply_talent_reset(&self, tx: &mut Tx<'_>, player: &str) -> Work<Outcome> {
+        let now = now_ms(tx)?;
+        tx.ask(
+            "INSERT INTO skill_point_allocations(id,player_id,allocations,created_at,updated_at) \
+             VALUES(gen_random_uuid()::text,$1::text,'{}'::jsonb,\
+                (TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms'),\
+                (TIMESTAMP 'epoch'+($2::bigint/86400000)*INTERVAL '1 day'+($2::bigint%86400000)*INTERVAL '1 ms')) \
+             ON CONFLICT (player_id) DO UPDATE SET allocations='{}'::jsonb,updated_at=EXCLUDED.updated_at",
+            &[&player, &now],
+        )?;
+        Ok(Outcome::Ok(object! { "type": "talent_reset" }, Vec::new()))
+    }
+
+    fn apply_efficiency_reset(&self, tx: &mut Tx<'_>, player: &str) -> Work<Outcome> {
+        let rows = tx.ask(
+            "SELECT (extract(epoch FROM last_xp_reset_at)*1000)::bigint \
+             FROM player_skills WHERE player_id=$1::text ORDER BY last_xp_reset_at DESC LIMIT 1",
+            &[&player],
+        )?;
+        if let Some(row) = rows.get(0) {
+            let last_reset = rowbase::ms(row, 0)?.ok_or(Fault::BadRow)?;
+            let now = now_ms(tx)?;
+            let elapsed = now.saturating_sub(last_reset);
+            if now < last_reset || elapsed < XP_WINDOW_MS {
+                return Ok(Outcome::Refuse(self.error(400, "WINDOW_NOT_EXPIRED", "XP efficiency window is still active")));
+            }
+        }
+        tx.ask("UPDATE player_skills SET daily_xp_gained=0 WHERE player_id=$1::text", &[&player])?;
+        Ok(Outcome::Ok(object! { "type": "efficiency_reset" }, Vec::new()))
+    }
+
+    fn check_travel_locks(&self, tx: &mut Tx<'_>, player: &str, recovering_msg: &str)
+        -> Work<Result<(Option<String>, Option<String>), Done>>
+    {
+        let rows = tx.ask(
+            "SELECT is_recovering,current_hp,current_zone_id,home_town_id FROM players WHERE id=$1::text",
+            &[&player],
+        )?;
+        let Some(row) = rows.get(0) else {
+            return Ok(Err(self.error(404, "PLAYER_NOT_FOUND", "Player not found")));
+        };
+        let recovering = rowbase::flag(row, 0)?.ok_or(Fault::BadRow)?;
+        let hp = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+        let current_zone = rowbase::text(row, 2)?;
+        let home_town = rowbase::text(row, 3)?;
+
+        if recovering || hp <= 0 {
+            return Ok(Err(self.error(400, "IS_RECOVERING", recovering_msg)));
+        }
+
+        if let Some(err) = onlineevents::check_expedition(tx, player)? {
+            return Ok(Err(refused(&err, &self.request)));
+        }
+
+        if let Err(err) = onlinebag::assert_not_over_encumbered(tx, player)? {
+            return Ok(Err(refused(&err, &self.request)));
+        }
+
+        Ok(Ok((current_zone, home_town)))
+    }
+
+    fn apply_teleport(&self, tx: &mut Tx<'_>, player: &str, target_zone_id: Option<&str>) -> Work<Outcome> {
+        let Some(zone_id) = target_zone_id else {
+            return Ok(Outcome::Refuse(self.error(400, "MISSING_TARGET_ZONE", "Target zone required")));
+        };
+        let (current_zone, _) = match self.check_travel_locks(tx, player, "Cannot teleport while recovering")? {
+            Ok(v) => v,
+            Err(done) => return Ok(Outcome::Refuse(done)),
+        };
+
+        let zone_rows = tx.ask("SELECT name, EXISTS (
+            SELECT 1 FROM player_zone_discoveries WHERE player_id=$2::text AND zone_id=$1::text)
+            FROM zones WHERE id=$1::text", &[&zone_id, &player])?;
+        let Some(zrow) = zone_rows.get(0) else {
+            return Ok(Outcome::Refuse(self.error(404, "ZONE_NOT_FOUND", "Zone not found")));
+        };
+        let zone_name = rowbase::text(zrow, 0)?.ok_or(Fault::BadRow)?;
+
+        if rowbase::flag(zrow, 1)? != Some(true) {
+            return Ok(Outcome::Refuse(self.error(400, "ZONE_NOT_DISCOVERED", "Zone not discovered")));
+        }
+
+        let prev = current_zone.as_deref().unwrap_or(zone_id);
+        tx.ask(
+            "UPDATE players SET current_zone_id=$2::text,last_travelled_from_zone_id=$3::text WHERE id=$1::text",
+            &[&player, &zone_id, &prev],
+        )?;
+        Ok(Outcome::Ok(object! {
+            "type": "teleport",
+            "zoneId": zone_id,
+            "zoneName": zone_name
+        }, Vec::new()))
+    }
+
+    fn apply_hearthstone(&self, tx: &mut Tx<'_>, player: &str) -> Work<Outcome> {
+        let (current_zone, home_town) = match self.check_travel_locks(tx, player, "Cannot use hearthstone while recovering")? {
+            Ok(v) => v,
+            Err(done) => return Ok(Outcome::Refuse(done)),
+        };
+        let Some(home) = home_town else {
+            return Ok(Outcome::Refuse(self.error(400, "NO_HOME_TOWN", "No home town set")));
+        };
+        let prev = current_zone.as_deref().unwrap_or(&home);
+        tx.ask(
+            "UPDATE players SET current_zone_id=$2::text,last_travelled_from_zone_id=$3::text WHERE id=$1::text",
+            &[&player, &home, &prev],
+        )?;
+        Ok(Outcome::Ok(object! { "type": "hearthstone", "zoneId": home }, Vec::new()))
+    }
+
+    fn apply_bestiary_tome(&self, tx: &mut Tx<'_>, player: &str, target_mob_id: Option<&str>) -> Work<Outcome> {
+        let Some(mob_id) = target_mob_id else {
+            return Ok(Outcome::Refuse(self.error(400, "MISSING_TARGET_MOB", "Target mob template required")));
+        };
+        let mob_rows = tx.ask("SELECT name FROM mob_templates WHERE id=$1::text", &[&mob_id])?;
+        let Some(mrow) = mob_rows.get(0) else {
+            return Ok(Outcome::Refuse(self.error(404, "MOB_NOT_FOUND", "Mob template not found")));
+        };
+        let mob_name = rowbase::text(mrow, 0)?.ok_or(Fault::BadRow)?;
+        let now = now_ms(tx)?;
+
+        tx.ask(
+            "INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at) \
+             VALUES($1::text,$2::text,1,(TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms')) \
+             ON CONFLICT (player_id,mob_template_id) DO UPDATE SET kills=GREATEST(player_bestiary.kills,1)",
+            &[&player, &mob_id, &now],
+        )?;
+
+        let prefixes: Vec<String> = quests::MOB_PREFIX_KEYS.iter().map(|s| s.to_string()).collect();
+        let saved = tx.ask(
+            "INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_seen_at)
+             SELECT $1::text,$2::text,key,10,
+                    TIMESTAMP 'epoch'+($4::bigint/86400000)*INTERVAL '1 day'+($4::bigint%86400000)*INTERVAL '1 ms'
+             FROM unnest($3::text[]) WITH ORDINALITY AS p(key,pos) ORDER BY pos
+             ON CONFLICT (player_id,mob_template_id,prefix) DO UPDATE SET kills=GREATEST(player_bestiary_prefixes.kills,10)",
+            &[&player, &mob_id, &prefixes, &now],
+        )?;
+        if saved.rows_affected() != Some(prefixes.len() as u64) { return Err(Fault::BadRow); }
+
+        Ok(Outcome::Ok(object! {
+            "type": "bestiary_tome",
+            "mobName": mob_name,
+            "prefixCount": quests::MOB_PREFIX_KEYS.len() as f64
+        }, Vec::new()))
+    }
+
+    fn apply_recipe_scroll(&self, tx: &mut Tx<'_>, player: &str) -> Work<Outcome> {
+        let all = tx.ask(
+            "SELECT cr.id,cr.skill_type,cr.required_level,it.name \
+             FROM crafting_recipes cr JOIN item_templates it ON it.id=cr.result_template_id \
+             WHERE cr.soulbound=true",
+            &[],
+        )?;
+        let known_rows = tx.ask("SELECT recipe_id FROM player_recipes WHERE player_id=$1::text", &[&player])?;
+        let mut known = HashSet::new();
+        for row in &known_rows {
+            known.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?);
+        }
+        let skill_rows = tx.ask("SELECT skill_type,level FROM player_skills WHERE player_id=$1::text", &[&player])?;
+        let mut levels = HashMap::new();
+        for row in &skill_rows {
+            levels.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, rowbase::int(row, 1)?.ok_or(Fault::BadRow)?);
+        }
+
+        let mut eligible = Vec::new();
+        for row in &all {
+            let rid = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+            let skill = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+            let req = rowbase::int(row, 2)?.unwrap_or(0);
+            let name = rowbase::text(row, 3)?.ok_or(Fault::BadRow)?;
+            if known.contains(&rid) {
+                continue;
+            }
+            if levels.get(&skill).copied().unwrap_or(0) >= req {
+                eligible.push((rid, name));
+            }
+        }
+
+        if eligible.is_empty() {
+            return Ok(Outcome::Refuse(self.error(400, "NO_ELIGIBLE_RECIPES", "No eligible recipes to learn")));
+        }
+
+        let (recipe_id, recipe_name) = choose(tx, &eligible)?;
+        rows::player_recipes::PlayerRecipe {
+            player_id: player.to_string(),
+            recipe_id: recipe_id.clone(),
+            ..Default::default()
+        }.create(tx, &[])?;
+
+        Ok(Outcome::Ok(object! { "type": "recipe_scroll", "recipeName": recipe_name.as_str() }, Vec::new()))
+    }
+
+    fn apply_contract_reroll(&self, tx: &mut Tx<'_>, player: &str, target_contract_id: Option<&str>) -> Work<Outcome> {
+        let Some(contract_id) = target_contract_id else {
+            return Ok(Outcome::Refuse(self.error(400, "MISSING_TARGET_CONTRACT", "Target contract required")));
+        };
+
+        let member = tx.ask(
+            "SELECT m.guild_id,g.level FROM guild_members m LEFT JOIN guilds g ON g.id=m.guild_id
+             WHERE m.player_id=$1::text AND m.role IN ('leader','officer') LIMIT 1",
+            &[&player],
+        )?;
+        let Some(mrow) = member.get(0) else {
+            return Ok(Outcome::Refuse(self.error(403, "INSUFFICIENT_GUILD_ROLE", "Must be guild leader or officer")));
+        };
+        let guild_id = rowbase::text(mrow, 0)?.ok_or(Fault::BadRow)?;
+        if !tx.guilds.contains(&guild_id) { return Err(Fault::Replan); }
+
+        let guild_level = rowbase::int(mrow, 1)?.unwrap_or(1).max(1) as u32;
+        let active = tx.ask("SELECT id,contract_key,(extract(epoch FROM week_started_at)*1000)::bigint,
+                (extract(epoch FROM expires_at)*1000)::bigint
+             FROM guild_contracts WHERE guild_id=$1::text AND status='active'", &[&guild_id])?;
+        let mut used = Vec::new();
+        let mut target = None;
+        for row in &active {
+            let key = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+            if let Some(idx) = contract_index(&key) { used.push(idx); }
+            if rowbase::text(row, 0)?.as_deref() == Some(contract_id) {
+                target = Some((key, rowbase::ms(row, 2)?.ok_or(Fault::BadRow)?, rowbase::ms(row, 3)?.ok_or(Fault::BadRow)?));
+            }
+        }
+        let Some((old_key, week_started_at, expires_at)) = target else {
+            return Ok(Outcome::Refuse(self.error(400, "INVALID_CONTRACT", "Invalid contract")));
+        };
+
+        let Some((offer, next_seed)) = guildworks::reroll(tx.rng.x, &used, guild_level) else {
+            return Ok(Outcome::Refuse(self.error(400, "NO_CONTRACTS_AVAILABLE", "No alternative contracts available")));
+        };
+        tx.rng.x = next_seed;
+        tx.rng.count = tx.rng.count.saturating_add(3);
+        let new_key = *CONTRACT_KEYS.get(offer.kind as usize).ok_or(Fault::BadRow)?;
+
+        tx.ask("DELETE FROM guild_contracts WHERE id=$1::text", &[&contract_id])?;
+        rows::guild_contracts::GuildContract {
+            guild_id: guild_id.clone(),
+            contract_key: new_key.to_string(),
+            target_value: i32::try_from(offer.target).map_err(|_| Fault::BadRow)?,
+            reward_guild_xp: i32::try_from(offer.xp).map_err(|_| Fault::BadRow)?,
+            reward_treasury_turns: i32::try_from(offer.treasury).map_err(|_| Fault::BadRow)?,
+            reward_renown: 0,
+            week_started_at,
+            expires_at,
+            ..Default::default()
+        }.create(tx, &[
+            rows::guild_contracts::REWARD_GUILD_XP,
+            rows::guild_contracts::REWARD_TREASURY_TURNS,
+        ])?;
+
+        onlinetax::add_log(tx, &guild_id, "contract_rerolled",
+            &format!("Contract rerolled from {old_key} to {new_key}"),
+            Some(&object! { "oldKey": old_key.as_str(), "newKey": new_key, "playerId": player }))?;
+
+        Ok(Outcome::Ok(object! {
+            "type": "contract_reroll",
+            "oldKey": old_key,
+            "newKey": new_key
+        }, Vec::new()))
+    }
+
+    fn apply_prestige_title(&self, tx: &mut Tx<'_>, player: &str, achievement_id: &str) -> Work<Outcome> {
+        let now = now_ms(tx)?;
+        tx.ask(
+            "INSERT INTO player_achievements(player_id,achievement_id,unlocked_at) \
+             VALUES($1::text,$2::text,(TIMESTAMP 'epoch'+($3::bigint/86400000)*INTERVAL '1 day'+($3::bigint%86400000)*INTERVAL '1 ms')) \
+             ON CONFLICT (player_id,achievement_id) DO NOTHING",
+            &[&player, &achievement_id, &now],
+        )?;
+        let mut live = Vec::new();
+        if let Some(def) = achievements::find_badge(achievement_id) {
+            let ach = onlineprogress::Achievement {
+                id: def.id.to_string(),
+                title: def.title.to_string(),
+                category: def.category.to_string(),
+            };
+            onlineprogress::emit(tx, player, &[ach], &mut live)?;
+        }
+        Ok(Outcome::Ok(object! { "type": "prestige", "achievementId": achievement_id }, live))
+    }
+}

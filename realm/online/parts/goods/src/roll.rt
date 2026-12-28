@@ -1,0 +1,72 @@
+#![dialect(Rust)]
+
+//! Feed the same stat pools as smith and forge from live templates, including seasonal equipment.
+use super::*;
+
+const SLOTS: [&str; 13] = [
+    "", "main_hand", "off_hand", "head", "chest", "legs", "boots", "gloves", "neck", "belt", "ring", "charm", "backpack",
+];
+const RANKS: [&str; 5] = ["common", "uncommon", "rare", "epic", "legendary"];
+
+pub(super) fn rank(name: &str) -> Option<u32> {
+    RANKS.iter().position(|&r| r == name).map(|n| n as u32)
+}
+
+pub(super) fn rarity(tier: u32) -> Work<&'static str> {
+    RANKS.get(tier as usize).copied().ok_or(Fault::BadRow)
+}
+
+// Preview the stream. Only the draws reported by the kernel advance the transaction.
+fn tape(mut seed: u32) -> craft::Tape {
+    let mut draw = || {
+        seed = wilds::next(seed);
+        wilds::draw(seed)
+    };
+    (draw(), draw(), draw(), draw(), draw(), draw(), draw(), draw())
+}
+
+pub(super) struct Pool {
+    kind: u32,
+    slot: u32,
+    bases: craft::Bases,
+}
+
+impl Pool {
+    pub(super) fn read(t: &ItemTemplate) -> Work<Self> {
+        let stats = json::read(t.base_stats.as_bytes()).ok_or(Fault::BadRow)?;
+        let base = |key: &str| match stats.get(key) {
+            Some(Json::Number(value)) => *value as u32,
+            _ => 0,
+        };
+        let bases = (base("attack"), base("magicPower"), base("rangedPower"), base("armor"), base("health"),
+            base("dodge"), base("accuracy"), base("luck"), base("magicDefence"), base("inventorySlots"));
+        let kind = match t.item_type.as_str() { "weapon" => 1, "armor" => 2, _ => 0 };
+        let slot = SLOTS.iter().position(|&s| Some(s) == t.slot.as_deref()).unwrap_or(0) as u32;
+        Ok(Self { kind, slot, bases })
+    }
+
+    pub(super) fn critical(&self, tx: &mut Tx<'_>, level: u32, need: u32, luck: u32, champion: bool) -> u32 {
+        let t = tape(tx.rng.x);
+        let result = craft::crit(self.kind, self.slot, rules::bounded(self.bases), level, need, luck.min(1_000_000),
+            1, smith::factor(champion), 0, 0, 0, t, t);
+        for _ in 0..result.used { tx.rng.unit(); }
+        result.tier
+    }
+
+    pub(super) fn bonus(&self, tx: &mut Tx<'_>, tier: u32) -> Option<Json> {
+        let t = tape(tx.rng.x);
+        let b = craft::bonus(self.kind, self.slot, rules::bounded(self.bases), tier.min(4), 0, t, t);
+        for _ in 0..b.used { tx.rng.unit(); }
+        let mut fields = Vec::new();
+        for (key, value) in [
+            ("attack", b.attack), ("magicPower", b.magic_power), ("rangedPower", b.ranged_power), ("armor", b.armor),
+            ("health", b.health), ("dodge", b.dodge), ("accuracy", b.accuracy), ("luck", b.luck),
+            ("magicDefence", b.magic_defence), ("critChance", b.crit_chance), ("critDamage", b.crit_damage),
+            ("inventorySlots", b.inventory_slots),
+        ] {
+            let amount = f64::from_bits(value.to_bits());
+            if amount != 0.0 { fields.push((key.to_string(), Json::Number(amount))); }
+        }
+        if fields.is_empty() { None } else { Some(Json::Object(fields)) }
+    }
+}

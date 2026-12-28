@@ -1,0 +1,98 @@
+//! What a hero fights with. The rules of the game know each worn piece by its number in their catalogue and ask in every
+//! fight for the skill of the weapon. The original server adds up what the database holds and asks for nothing.
+//! So the fights of this server take the sums in place of the twelve numbers. A mask that no catalogue has marks them.
+use core::num::MaybeNan;
+
+#[cfg(test)]
+mod tests;
+
+const MARK: u32 = 16;
+
+/// The weapon is 0, 1 or 2 for melee, ranged or magic, also when it is broken, and 3 for an empty hand. The sums are attack,
+/// ranged and magic power, accuracy, armour, magic defence, health and dodge. The last two add to critical chance and damage.
+#[total]
+pub fn packed(weapon: u32, sums: [u32; 8], critical: [MaybeNan<f64>; 2]) -> (u32, [u32; 12])
+    ensures marked { 16 ≤ result.0 }
+{
+    let [attack, ranged, magic, accuracy, armour, ward, health, dodge] = sums;
+    let [chance, damage] = critical;
+    let ((a, b), (c, d)) = (halves(chance.to_bits()), halves(damage.to_bits()));
+    (MARK + weapon.min(3), [attack, ranged, magic, accuracy, armour, ward, health, dodge, a, b, c, d])
+}
+
+fn unpacked(mask: u32, worn: &[u32; 12]) -> Option<(u32, outfit::Stats)> {
+    if mask < MARK || mask > MARK + 3 { return None; }
+    let [attack, ranged_power, magic_power, accuracy, armour, magic_defence, health, dodge, a, b, c, d] = *worn;
+    Some((mask - MARK, outfit::Stats {
+        attack, ranged_power, magic_power, accuracy, armour, magic_defence, health, dodge, luck: 0, inventory_slots: 0,
+        crit_chance: MaybeNan::new(f64::from_bits(joined(a, b))), crit_damage: MaybeNan::new(f64::from_bits(joined(c, d))),
+    }))
+}
+
+#[total]
+fn halves(n: u64) -> (u32, u32)
+    ensures whole { result.0 * 4294967296 + result.1 ≡ n }
+{
+    ((n / 4_294_967_296) as u32, (n % 4_294_967_296) as u32)
+}
+
+#[total]
+fn joined(high: u32, low: u32) -> u64
+    ensures whole { result ≡ high * 4294967296 + low }
+{
+    (high as u64) * 4_294_967_296 + (low as u64)
+}
+
+/// As [`styles::chosen`].
+pub fn chosen(
+    melee: u32, form: styles::Form, mask: u32, worn: &[u32; 12], room: bool,
+) -> Result<u32, &'static str> {
+    match unpacked(mask, worn) {
+        Some((weapon, _)) => Ok(styles::scaling(weapon, melee, form.ranged, form.magic, room)),
+        None => styles::chosen(melee, form, mask, worn, room),
+    }
+}
+
+/// As [`outfit::awarded`].
+pub fn awarded(mask: u32, worn: &[u32; 12]) -> Result<outfit::Stats, &'static str> {
+    match unpacked(mask, worn) {
+        Some((_, gear)) => Ok(gear),
+        None => outfit::awarded(mask, worn),
+    }
+}
+
+/// As [`outfit::rewarded_maximum`].
+pub fn rewarded_maximum(s: &attributes::Stats, mask: u32, worn: &[u32; 12]) -> u32 {
+    match unpacked(mask, worn) {
+        Some((_, gear)) => s.vitality.saturating_mul(5).saturating_add(100).saturating_add(gear.health),
+        None => outfit::rewarded_maximum(s, mask, worn),
+    }
+}
+
+/// As [`styles::rewarded`]. The sums can be as large as the rule of the damage takes them.
+pub fn rewarded(
+    s: &attributes::Stats, hp: u32, melee: u32, mask: u32, worn: &[u32; 12], form: styles::Form, room: bool,
+) -> Result<damage::Player, &'static str> {
+    let Some((weapon, g)) = unpacked(mask, worn) else {
+        return styles::rewarded(s, hp, melee, mask, worn, form, room);
+    };
+    let cap = rewarded_maximum(s, mask, worn);
+    if !attributes::extended(s, true, 56) || !trained(melee) || !trained(form.ranged) || !trained(form.magic)
+        || hp == 0 || hp > cap { return Err("invalid combat stats"); }
+    let style = styles::scaling(weapon, melee, form.ranged, form.magic, room);
+    Ok(damage::player(style, 3, bounded(melee), bounded(form.ranged), bounded(form.magic),
+        bounded(g.attack), bounded(g.ranged_power), bounded(g.magic_power),
+        bounded(s.strength), bounded(s.dexterity), bounded(s.intelligence), bounded(g.accuracy),
+        bounded(hp), bounded(cap), bounded(g.armour), bounded(g.magic_defence), bounded(g.dodge), bounded(s.evasion),
+        g.crit_chance, g.crit_damage))
+}
+
+#[total]
+fn trained(level: u32) -> bool { level > 0 && level <= 100 }
+
+#[total]
+fn bounded(n: u32) -> u32
+    ensures bound { result ≤ 1000000 }
+{
+    n.min(1_000_000)
+}

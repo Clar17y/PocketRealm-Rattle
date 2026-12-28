@@ -1,0 +1,21 @@
+//! Shared rendering at the HTTP boundary. Transaction workers need no knowledge of JSON or API routes.
+
+use onlineworks::Done;
+
+/// The board key of all ranking work that isn't for a visitor: the weekly job, season end, evaluation and merge.
+pub const RANKING_WORK: &str = "awards/work";
+
+pub fn encode(value: &json::Json) -> String {
+    let mut bytes = Vec::new();
+    json::push_value(&mut bytes, value);
+    String::from_utf8(bytes).unwrap_or_default()
+}
+
+pub fn json(status: u16, value: &json::Json) -> Done {
+    // Written out, because the default comes from a crate that may talk to the system. The prover would assume that it does.
+    Done { status, body: encode(value), headers: Vec::new(), live: Vec::new(), save_refusal: false }
+}
+
+pub fn refused(error: &api::Refusal, id: &str) -> Done {
+    json(error.status, &error.body(id))
+}

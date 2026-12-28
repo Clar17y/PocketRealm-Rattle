@@ -1,0 +1,110 @@
+{
+  "run": "13c861b0-d641-49a8-a744-5a44ce889ec4",
+  "steps": [
+    {
+      "size": 50,
+      "order": [
+        "original",
+        "candidate"
+      ]
+    },
+    {
+      "size": 100,
+      "order": [
+        "candidate",
+        "original"
+      ]
+    },
+    {
+      "size": 200,
+      "order": [
+        "original",
+        "candidate"
+      ]
+    },
+    {
+      "size": 400,
+      "order": [
+        "candidate",
+        "original"
+      ]
+    },
+    {
+      "size": 800,
+      "order": [
+        "original",
+        "candidate"
+      ]
+    },
+    {
+      "size": 1200,
+      "order": [
+        "candidate",
+        "original"
+      ]
+    }
+  ],
+  "people": {
+    "pauseMs": 5000,
+    "warmMs": 10000,
+    "measuredMs": 60000,
+    "timeoutMs": 10000,
+    "live": true,
+    "trials": 1,
+    "warmUpPlayers": 100
+  },
+  "client": {
+    "cpu": "AMD Ryzen 7 5700X3D 8-Core Processor",
+    "logicalCpus": 16,
+    "memoryGiB": 63,
+    "os": "6.18.58.1-microsoft-standard-WSL2",
+    "node": "v24.22.3"
+  },
+  "servers": {
+    "original": {
+      "commit": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
+      "image": {
+        "pocketrealm-hosted:49b2bb4e": "sha256:6510a234788dd52e1cde290a2658d1f50401f2d295e473964e4f7636b69beb90"
+      },
+      "settings": {
+        "NODE_ENV": "production",
+        "LOG_LEVEL": "error",
+        "DATABASE_URL": "postgresql://postgres@127.0.0.1:5432/pocketrealm_parity?connection_limit=20&pool_timeout=15"
+      }
+    },
+    "candidate": {
+      "program": "standstill",
+      "sha256": "d1bae872cd14da6d8aa67cd3dc720d6225a8e8433efb79fac84a3b8049b0d79c",
+      "image": {
+        "swift:6.2-noble@sha256:27e5cc21c07d96c69772d5ac5051c96fbb5c0ea4732ffcc598f173d8a29e4670": "sha256:27e5cc21c07d96c69772d5ac5051c96fbb5c0ea4732ffcc598f173d8a29e4670"
+      },
+      "settings": {
+        "CONNECTIONS": "16384"
+      },
+      "arguments": []
+    }
+  },
+  "storage": {
+    "kind": "disk",
+    "filesystem": "ext4",
+    "fsync": "on",
+    "full_page_writes": "on",
+    "jit": "off",
+    "max_connections": "200",
+    "server_version": "16.16",
+    "shared_buffers": "128MB",
+    "synchronous_commit": "on"
+  },
+  "lab": {
+    "sha256": "26f5bc31cc50374014411884fb25666efb146c8f193698e437205564212fe625",
+    "machine": {
+      "cpus": 0.5,
+      "memoryMiB": 512
+    },
+    "images": {
+      "postgres:16-alpine": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
+      "redis:7-alpine": "sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+      "pocketrealm-reference:49b2bb4e": "sha256:c821a1ee01eb5e29b62260f9baf6d26f40c0793c80c78cdae432405ee9cf35a7"
+    }
+  }
+}

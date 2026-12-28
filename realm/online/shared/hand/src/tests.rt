@@ -1,0 +1,88 @@
+#![dialect(Rust)]
+
+use super::{awarded, chosen, packed, rewarded, rewarded_maximum};
+use core::num::MaybeNan;
+use styles::Form;
+
+const SUMS: [u32; 8] = [10, 50, 120, 4, 300, 20, 138, 7];
+
+fn real(n: MaybeNan<f64>) -> f64 { f64::from_bits(n.to_bits()) }
+
+#[test]
+fn sums_arrive_as_they_were() {
+    for (weapon, critical) in [(0, [0.0, 0.0]), (1, [0.1 + 0.2, 1.0 / 3.0]), (2, [-0.0, f64::MAX]), (3, [0.05, 0.7])] {
+        let (mask, worn) = packed(weapon, SUMS, critical.map(MaybeNan::new));
+        assert!(outfit::working(mask, &worn).is_err());
+        let g = awarded(mask, &worn).unwrap();
+        assert_eq!([g.attack, g.ranged_power, g.magic_power, g.accuracy, g.armour, g.magic_defence, g.health, g.dodge], SUMS);
+        assert_eq!([g.crit_chance, g.crit_damage].map(|n| n.to_bits()), critical.map(f64::to_bits));
+    }
+}
+
+#[test]
+fn the_sums_of_every_piece_fight_like_its_number() {
+    let form = Form { ranged: 100, magic: 100, broken: 0 };
+    for kind in 5..=wardrobe::COUNT {
+        let piece = wardrobe::piece(kind).unwrap();
+        let mut worn = [0; 12];
+        // A crafted piece without bonuses has a code of its own in the forge.
+        let g = [kind, 0xFF00 + kind].into_iter().find_map(|code| {
+            *worn.get_mut(wardrobe::slot(kind) as usize - 1).unwrap() = code;
+            outfit::awarded(0, &worn).ok()
+        }).unwrap();
+        let weapon = match piece.skill { "melee" => 0, "ranged" => 1, "magic" => 2, _ => 3 };
+        let (mask, sums) = packed(weapon, [g.attack, g.ranged_power, g.magic_power, g.accuracy, g.armour, g.magic_defence,
+            g.health, g.dodge], [g.crit_chance, g.crit_damage]);
+        for room in [false, true] {
+            let [rule, ours] = [(0, &worn), (mask, &sums)].map(|(mask, worn)| {
+                let p = rewarded(&attributes::starter(), 50, 100, mask, worn, form, room).unwrap();
+                ([p.skill, p.hp, p.cap, p.attack, p.accuracy, p.defence, p.magic_defence, p.dodge, p.evasion, p.low, p.high,
+                    p.speed, p.magical], [p.crit_chance, p.crit_damage].map(|n| n.to_bits()))
+            });
+            assert_eq!(rule, ours, "{}", piece.name);
+        }
+    }
+}
+
+#[test]
+fn sums_above_every_piece_of_the_catalogue_fight_with_the_real_skill() {
+    let s = attributes::starter();
+    let form = Form { ranged: 40, magic: 50, broken: 0 };
+    for (weapon, style) in [(0, 0), (1, 1), (2, 2)] {
+        let (mask, worn) = packed(weapon, SUMS, [0.3, 0.2].map(MaybeNan::new));
+        let cap = 100 + 5 * s.vitality + 138;
+        assert_eq!(rewarded_maximum(&s, mask, &worn), cap);
+        for room in [false, true] {
+            assert_eq!(chosen(10, form, mask, &worn, room), Ok(style));
+            let p = rewarded(&s, 50, 10, mask, &worn, form, room).unwrap();
+            let attack = [10 + 10 + s.strength, 40 + 50 + s.dexterity, 50 + 120 + s.intelligence][style as usize];
+            assert_eq!((p.skill, p.attack, p.low, p.high), (style, attack, 1 + attack / 5, 5 + attack / 2));
+            assert_eq!((p.hp, p.cap, p.defence, p.magic_defence, p.dodge), (50, cap, 300, 20, 7));
+            assert_eq!((real(p.crit_chance), real(p.crit_damage)), (0.3, 0.2));
+        }
+    }
+}
+
+#[test]
+fn an_empty_hand_takes_the_best_skill_but_melee_in_a_room() {
+    let (mask, worn) = packed(3, [0; 8], [MaybeNan::new(0.0); 2]);
+    let form = Form { ranged: 40, magic: 50, broken: 0 };
+    assert_eq!([false, true].map(|room| chosen(10, form, mask, &worn, room)), [Ok(2), Ok(0)]);
+    assert_eq!([false, true].map(|room| styles::chosen(10, form, 0, &[0; 12], room)), [Ok(2), Ok(0)]);
+}
+
+#[test]
+fn numbers_of_the_catalogue_and_refusals_stay() {
+    let s = attributes::starter();
+    let form = Form { ranged: 1, magic: 1, broken: 0 };
+    let hat = [0, 136, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let (ours, rule) = (rewarded(&s, 50, 10, 0, &hat, form, false).unwrap(), styles::rewarded(&s, 50, 10, 0, &hat, form, false).unwrap());
+    assert_eq!((ours.cap, ours.defence), (rule.cap, rule.defence));
+    assert_eq!(rewarded_maximum(&s, 0, &hat), rule.cap);
+    let (mask, worn) = packed(0, SUMS, [MaybeNan::new(0.0); 2]);
+    let cap = rewarded_maximum(&s, mask, &worn);
+    for (hp, melee) in [(0, 10), (cap + 1, 10), (50, 0), (50, 101)] {
+        assert_eq!(rewarded(&s, hp, melee, mask, &worn, form, false).err(), Some("invalid combat stats"));
+    }
+    assert!(awarded(20, &worn).is_err());
+}

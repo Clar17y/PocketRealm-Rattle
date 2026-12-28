@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinehand",
+    deps = [
+        "//damage:damage",
+        "//realm/attributes:attributes",
+        "//realm/outfit:outfit",
+        "//realm/styles:styles",
+        "//realm/wardrobe:wardrobe",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinehand_test",
+    size = "small",
+    crate = ":onlinehand",
+)

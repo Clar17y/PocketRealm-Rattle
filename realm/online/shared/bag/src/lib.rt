@@ -1,0 +1,813 @@
+#![dialect(Rust)]
+
+//! Items and partial state updates. Json values are the original wire objects.
+//! Source locations below are relative to apps/api/src/services.
+
+mod rules;
+
+use json::{Json, object};
+use onlineparts::encode;
+use onlinepools::Levels;
+use onlineturns::iso_ms as date;
+use onlineworks::{Fault, Tx, Work};
+use rows::Record;
+use rows::item_templates::ItemTemplate;
+use rows::items::Item;
+
+pub struct Inventory { pub used_slots: u32, pub capacity: u32, pub available_slots: u32 }
+pub struct Stack { pub item_id: String, pub quantity: i32, pub created: bool }
+
+#[derive(Default)]
+pub struct Consumed { pub fully_consumed_ids: Vec<String>, pub partially_consumed_ids: Vec<String> }
+
+#[derive(Default)]
+pub struct Granted { pub new_item_ids: Vec<String>, pub updated_item_ids: Vec<String> }
+
+#[derive(Clone)]
+pub struct Pending {
+    pub template_id: String,
+    pub template_name: String,
+    pub rarity: String,
+    pub quantity: i32,
+    pub bonus_stats: Option<Json>,
+    pub current_durability: Option<f64>,
+    pub max_durability: Option<f64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Field { Skills, Hp, Resources, CharacterProgression, Gold, Buffs, InventoryUsedSlots, InventoryCapacity, MaterialTotals }
+
+const PENDING_LOOT_TTL_MS: u64 = 600_000;
+
+pub const JOINED_ITEM_COLS: &str = "\
+    i.id,i.template_id,i.owner_id,i.rarity,i.current_durability,i.max_durability,i.quantity,\
+    i.bonus_stats::text,(extract(epoch from i.created_at)*1000)::bigint,i.in_stash,i.is_soulbound,\
+    t.id,t.name,t.season_id,t.item_type,t.weight_class,t.set_id,t.slot,t.tier,\
+    t.base_stats::text,t.required_skill,t.required_level,t.max_durability,t.stackable,\
+    t.consumable_effect::text,t.sell_price,t.flavor_text";
+
+pub fn read_joined(row: &rowbase::Row, offset: usize) -> Work<(Item, ItemTemplate)> {
+    let item = Item {
+        id: rowbase::text(row, offset)?.ok_or(Fault::BadRow)?,
+        template_id: rowbase::text(row, offset.saturating_add(1))?.ok_or(Fault::BadRow)?,
+        owner_id: rowbase::text(row, offset.saturating_add(2))?.ok_or(Fault::BadRow)?,
+        rarity: rowbase::text(row, offset.saturating_add(3))?.ok_or(Fault::BadRow)?,
+        current_durability: rowbase::real(row, offset.saturating_add(4))?,
+        max_durability: rowbase::int(row, offset.saturating_add(5))?,
+        quantity: rowbase::int(row, offset.saturating_add(6))?.ok_or(Fault::BadRow)?,
+        bonus_stats: rowbase::text(row, offset.saturating_add(7))?,
+        created_at: rowbase::ms(row, offset.saturating_add(8))?.ok_or(Fault::BadRow)?,
+        in_stash: rowbase::flag(row, offset.saturating_add(9))?.ok_or(Fault::BadRow)?,
+        is_soulbound: rowbase::flag(row, offset.saturating_add(10))?.ok_or(Fault::BadRow)?,
+    };
+    Ok((item, read_template(row, offset.saturating_add(11))?))
+}
+
+pub fn read_template(row: &rowbase::Row, offset: usize) -> Work<ItemTemplate> {
+    Ok(ItemTemplate {
+        id: rowbase::text(row, offset)?.ok_or(Fault::BadRow)?,
+        name: rowbase::text(row, offset.saturating_add(1))?.ok_or(Fault::BadRow)?,
+        season_id: rowbase::text(row, offset.saturating_add(2))?,
+        item_type: rowbase::text(row, offset.saturating_add(3))?.ok_or(Fault::BadRow)?,
+        weight_class: rowbase::text(row, offset.saturating_add(4))?,
+        set_id: rowbase::text(row, offset.saturating_add(5))?,
+        slot: rowbase::text(row, offset.saturating_add(6))?,
+        tier: rowbase::int(row, offset.saturating_add(7))?.ok_or(Fault::BadRow)?,
+        base_stats: rowbase::text(row, offset.saturating_add(8))?.ok_or(Fault::BadRow)?,
+        required_skill: rowbase::text(row, offset.saturating_add(9))?,
+        required_level: rowbase::int(row, offset.saturating_add(10))?.ok_or(Fault::BadRow)?,
+        max_durability: rowbase::int(row, offset.saturating_add(11))?.ok_or(Fault::BadRow)?,
+        stackable: rowbase::flag(row, offset.saturating_add(12))?.ok_or(Fault::BadRow)?,
+        consumable_effect: rowbase::text(row, offset.saturating_add(13))?,
+        sell_price: rowbase::int(row, offset.saturating_add(14))?,
+        flavor_text: rowbase::text(row, offset.saturating_add(15))?,
+    })
+}
+
+fn set_field(target: &mut Json, key: &str, value: Json) -> Work<()> {
+    let Json::Object(fields) = target else { return Err(Fault::BadRow) };
+    if let Some((_, slot)) = fields.iter_mut().find(|(k, _)| k == key) {
+        *slot = value;
+    } else {
+        fields.push((key.to_string(), value));
+    }
+    Ok(())
+}
+
+/// inventoryService.ts:194
+pub fn used_slots(tx: &mut Tx<'_>, player: &str) -> Work<u32> {
+    let used_rows = tx.ask(
+        "SELECT COUNT(*) FILTER (WHERE NOT t.stackable) + COUNT(DISTINCT i.template_id) FILTER (WHERE t.stackable)
+         FROM items i JOIN item_templates t ON t.id=i.template_id
+         WHERE i.owner_id=$1::text AND NOT i.in_stash
+           AND NOT EXISTS (SELECT 1 FROM player_equipment e WHERE e.item_id=i.id)",
+        &[&player],
+    )?;
+    let used = rowbase::big(used_rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+    u32::try_from(used).map_err(|_| Fault::BadRow)
+}
+
+pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Inventory> {
+    let used_slots = used_slots(tx, player)?;
+    let is_champion = onlinegrowth::premium(tx, player)?;
+    let eq_rows = tx.ask(
+        "SELECT e.slot, i.rarity, i.bonus_stats::text, t.tier \
+         FROM public.player_equipment e \
+         JOIN public.items i ON i.id = e.item_id \
+         JOIN public.item_templates t ON t.id = i.template_id \
+         WHERE e.player_id = $1::text AND e.slot IN ('backpack', 'belt') AND e.item_id IS NOT NULL",
+        &[&player],
+    )?;
+    let mut backpack_tier: i64 = 0;
+    let mut backpack_rarity = 0u32;
+    let mut belt_slot_bonus: i64 = 0;
+    for row in &eq_rows {
+        let slot = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        if slot == "backpack" {
+            let rarity = rowbase::text(row, 1)?.ok_or(Fault::BadRow)?;
+            let tier = rowbase::int(row, 3)?.ok_or(Fault::BadRow)?;
+            backpack_tier = i64::from(tier);
+            backpack_rarity = onlinenews::rarity_rank(&rarity).unwrap_or(0);
+        } else if slot == "belt" {
+            if let Some(raw) = rowbase::text(row, 2)? {
+                let parsed = json::read(raw.as_bytes()).ok_or(Fault::BadRow)?;
+                if let Some(Json::Number(n)) = parsed.get("inventorySlots") {
+                    if !n.is_finite() { return Err(Fault::BadRow); }
+                    belt_slot_bonus = *n as i64;
+                }
+            }
+        }
+    }
+    // A belt can acquire several slot rolls. Keep any excess outside the kernel's eight-slot input.
+    let tier = u32::try_from(backpack_tier.max(0)).map_err(|_| Fault::BadRow)?;
+    let belt = u32::try_from(belt_slot_bonus).map_err(|_| Fault::BadRow)?;
+    let champion = if is_champion { 1 } else { 0 };
+    let bounded = inventory::capacity(tier.min(65535), backpack_rarity.min(4), belt.min(8), champion, used_slots);
+    let extra = tier.saturating_sub(65535).checked_mul(8).ok_or(Fault::BadRow)?;
+    let capacity = bounded.slots.checked_add(extra).and_then(|n| n.checked_add(belt.saturating_sub(8))).ok_or(Fault::BadRow)?;
+    let available_slots = rules::available(capacity, used_slots);
+    Ok(Inventory { used_slots, capacity, available_slots })
+}
+
+/// inventoryService.ts:203
+pub fn assert_not_over_encumbered(tx: &mut Tx<'_>, player: &str) -> Work<Result<(), api::Refusal>> {
+    let inv = state(tx, player)?;
+    if inv.used_slots > inv.capacity {
+        return Ok(Err(api::refusal(
+            400,
+            "OVER_ENCUMBERED",
+            "Over-encumbered! Drop, sell, stash, or salvage items to make space.",
+        )));
+    }
+    Ok(Ok(()))
+}
+
+/// inventoryService.ts:82
+pub fn add_stackable(tx: &mut Tx<'_>, player: &str, template: &str, quantity: i32, stash: bool)
+    -> Work<Result<Stack, api::Refusal>>
+{
+    if quantity <= 0 {
+        return Ok(Err(api::refusal(400, "INVALID_QUANTITY", "Quantity must be a positive integer")));
+    }
+    let tpl_rows = tx.ask("SELECT stackable FROM public.item_templates WHERE id=$1::text", &[&template])?;
+    let Some(tpl_row) = tpl_rows.get(0) else {
+        return Ok(Err(api::refusal(404, "NOT_FOUND", "Item template not found")));
+    };
+    let stackable = rowbase::flag(tpl_row, 0)?.ok_or(Fault::BadRow)?;
+    if !stackable {
+        return Ok(Err(api::refusal(400, "NOT_STACKABLE", "Template is not stackable")));
+    }
+    let existing = tx.ask(
+        "SELECT id, quantity FROM public.items \
+         WHERE owner_id=$1::text AND template_id=$2::text AND in_stash=$3::boolean LIMIT 1",
+        &[&player, &template, &stash],
+    )?;
+    if let Some(row) = existing.get(0) {
+        let id = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let current = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+        let next = current.checked_add(quantity).ok_or(Fault::BadRow)?;
+        let updated = tx.ask("UPDATE public.items SET quantity=$2::integer WHERE id=$1::text", &[&id, &next])?;
+        if updated.rows_affected() != Some(1) {
+            return Err(Fault::BadRow);
+        }
+        return Ok(Ok(Stack { item_id: id, quantity: next, created: false }));
+    }
+    let created = Item {
+        owner_id: player.to_string(),
+        template_id: template.to_string(),
+        rarity: "common".to_string(),
+        quantity,
+        max_durability: None,
+        current_durability: None,
+        in_stash: stash,
+        ..Default::default()
+    }.create(tx, &[rows::items::RARITY, rows::items::QUANTITY, rows::items::IN_STASH])?;
+    Ok(Ok(Stack { item_id: created.id, quantity: created.quantity, created: true }))
+}
+
+/// inventoryService.ts:184 Include stash in created_at,id order.
+pub fn consume(tx: &mut Tx<'_>, player: &str, template: &str, quantity: i32) -> Work<Result<Consumed, api::Refusal>> {
+    if quantity <= 0 {
+        return Ok(Err(api::refusal(400, "INVALID_QUANTITY", "Quantity must be a positive integer")));
+    }
+    let rows = tx.ask(
+        "SELECT id, quantity FROM public.items \
+         WHERE owner_id=$1::text AND template_id=$2::text \
+         ORDER BY created_at ASC, id COLLATE \"C\" ASC FOR UPDATE",
+        &[&player, &template],
+    )?;
+    let mut result = Consumed::default();
+    if !deduct(tx, rows.iter().collect(), quantity as u32, true, &mut result)? {
+        return Ok(Err(api::refusal(400, "INSUFFICIENT_ITEMS", "Insufficient materials")));
+    }
+    Ok(Ok(result))
+}
+
+// A missing ingredient cancels the whole recipe. Combat deducts the available doses even after a shortfall.
+fn deduct(tx: &mut Tx<'_>, rows: Vec<&rowbase::Row>, quantity: u32, require_all: bool, result: &mut Consumed) -> Work<bool> {
+    let mut sizes = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let qty = rowbase::int(row, 1)?.ok_or(Fault::BadRow)?;
+        sizes.push(u32::try_from(qty).map_err(|_| Fault::BadRow)?);
+    }
+    let plan = inventory::plan(&sizes, quantity, u32::from(require_all));
+    if require_all && plan.missing > 0 { return Ok(false); }
+    for index in 0..plan.committed_deletes {
+        let id = rowbase::text(rows.get(index).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+        if tx.ask("DELETE FROM items WHERE id=$1::text", &[&id])?.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        result.fully_consumed_ids.push(id);
+    }
+    if plan.partial_left > 0 {
+        let id = rowbase::text(rows.get(plan.deleted).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)?;
+        let left = i32::try_from(plan.partial_left).map_err(|_| Fault::BadRow)?;
+        let changed = tx.ask("UPDATE items SET quantity=$2::integer WHERE id=$1::text", &[&id, &left])?;
+        if changed.rows_affected() != Some(1) { return Err(Fault::BadRow); }
+        result.partially_consumed_ids.push(id);
+    }
+    Ok(true)
+}
+
+/// potionService.ts:81 One ID per dose. Exclude stash.
+pub fn deduct_potions(tx: &mut Tx<'_>, player: &str, template_ids: &[String]) -> Work<Consumed> {
+    let mut result = Consumed::default();
+    if template_ids.is_empty() {
+        return Ok(result);
+    }
+    let mut counts: Vec<(&str, i32)> = Vec::new();
+    for tid in template_ids {
+        if let Some((_, c)) = counts.iter_mut().find(|(k, _)| *k == tid.as_str()) {
+            *c = c.checked_add(1).ok_or(Fault::BadRow)?;
+        } else {
+            counts.push((tid.as_str(), 1));
+        }
+    }
+    let ids: Vec<String> = counts.iter().map(|(key, _)| key.to_string()).collect();
+    let rows = tx.ask(
+        "SELECT id,quantity,template_id FROM public.items
+         WHERE owner_id=$1::text AND template_id=ANY($2::text[]) AND NOT in_stash
+         ORDER BY created_at ASC,id COLLATE \"C\" ASC", &[&player, &ids])?;
+    let mut stacks = std::collections::HashMap::new();
+    for row in &rows {
+        let key = rowbase::text(row, 2)?.ok_or(Fault::BadRow)?;
+        stacks.entry(key).or_insert_with(Vec::new).push(row);
+    }
+    for (key, count) in counts {
+        if let Some(group) = stacks.remove(key) {
+            deduct(tx, group, count as u32, false, &mut result)?;
+        }
+    }
+    Ok(result)
+}
+
+fn aggregate_pending(items: &[Pending]) -> Work<Vec<Pending>> {
+    let mut result: Vec<Pending> = Vec::new();
+    let mut stack_index: Vec<(String, String, usize)> = Vec::new();
+    for item in items {
+        let is_stackable = item.bonus_stats.is_none() && item.max_durability.is_none();
+        if is_stackable {
+            if let Some((_, _, idx)) = stack_index.iter().find(|(t, r, _)| t == &item.template_id && r == &item.rarity) {
+                let target = result.get_mut(*idx).ok_or(Fault::BadRow)?;
+                target.quantity = target.quantity.checked_add(item.quantity).ok_or(Fault::BadRow)?;
+                continue;
+            }
+            let idx = result.len();
+            stack_index.push((item.template_id.clone(), item.rarity.clone(), idx));
+            result.push(item.clone());
+        } else {
+            result.push(item.clone());
+        }
+    }
+    Ok(result)
+}
+
+fn pending_to_json(items: &[Pending]) -> Json {
+    Json::List(items.iter().map(|item| {
+        object! {
+            "templateId": item.template_id.clone(),
+            "templateName": item.template_name.clone(),
+            "rarity": item.rarity.clone(),
+            "quantity": f64::from(item.quantity),
+            "bonusStats": item.bonus_stats.clone().unwrap_or(Json::Null),
+            "currentDurability": item.current_durability,
+            "maxDurability": item.max_durability,
+        }
+    }).collect())
+}
+
+fn parse_pending_json(raw: &str) -> Work<Vec<Pending>> {
+    let Some(Json::List(entries)) = json::read(raw.as_bytes()) else {
+        return Err(Fault::BadRow);
+    };
+    let mut out = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some(Json::Text(template_id)) = entry.get("templateId") else { return Err(Fault::BadRow) };
+        let Some(Json::Text(template_name)) = entry.get("templateName") else { return Err(Fault::BadRow) };
+        let Some(Json::Text(rarity)) = entry.get("rarity") else { return Err(Fault::BadRow) };
+        let Some(Json::Number(qty)) = entry.get("quantity") else { return Err(Fault::BadRow) };
+        if !qty.is_finite() || qty.fract() != 0.0 || *qty < 0.0 || *qty > f64::from(i32::MAX) {
+            return Err(Fault::BadRow);
+        }
+        let bonus_stats = match entry.get("bonusStats") {
+            Some(Json::Null) | None => None,
+            Some(other) => Some(other.clone()),
+        };
+        let current_durability = match entry.get("currentDurability") {
+            Some(Json::Number(n)) if n.is_finite() => Some(*n),
+            Some(Json::Null) | None => None,
+            _ => return Err(Fault::BadRow),
+        };
+        let max_durability = match entry.get("maxDurability") {
+            Some(Json::Number(n)) if n.is_finite() => Some(*n),
+            Some(Json::Null) | None => None,
+            _ => return Err(Fault::BadRow),
+        };
+        out.push(Pending {
+            template_id: template_id.clone(),
+            template_name: template_name.clone(),
+            rarity: rarity.clone(),
+            quantity: *qty as i32,
+            bonus_stats,
+            current_durability,
+            max_durability,
+        });
+    }
+    Ok(out)
+}
+
+/// Turn a rolled drop into an item of the player. Sums of fractions are stored as the original's driver writes them.
+pub fn keep(tx: &mut Tx<'_>, player: &str, loot: &Pending) -> Work<String> {
+    let item = Item {
+        owner_id: player.to_string(), template_id: loot.template_id.clone(), rarity: loot.rarity.clone(),
+        quantity: loot.quantity, bonus_stats: loot.bonus_stats.as_ref().map(onlineprogress::stored).transpose()?,
+        current_durability: loot.current_durability, max_durability: loot.max_durability.map(|n| n as i32),
+        ..Default::default()
+    };
+    Ok(item.create(tx, &[rows::items::RARITY, rows::items::QUANTITY])?.id)
+}
+
+/// pendingLootService.ts:47 Aggregate stackable overflow. Return the opaque session ID.
+pub fn store_pending(tx: &mut Tx<'_>, player: &str, items: &[Pending]) -> Work<String> {
+    let aggregated = aggregate_pending(items)?;
+    let payload = encode(&pending_to_json(&aggregated));
+    let session_id = onlinenews::fresh_uuid()?;
+    let expires_at = i64::try_from(tx.now.saturating_add(PENDING_LOOT_TTL_MS)).map_err(|_| Fault::BadRow)?;
+    let res = tx.ask(
+        "INSERT INTO rattle.pending_loot (player_id, session_id, items, expires_at) \
+         VALUES ($1::text, $2::text, $3::jsonb, $4::bigint)",
+        &[&player, &session_id, &payload, &expires_at],
+    )?;
+    if res.rows_affected() != Some(1) {
+        return Err(Fault::BadRow);
+    }
+    Ok(session_id)
+}
+
+/// pendingLootService.ts:55 Read active pending loot without deleting it.
+pub fn get_pending(tx: &mut Tx<'_>, player: &str, session_id: &str) -> Work<Option<Vec<Pending>>> {
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let rows = tx.ask(
+        "SELECT items::text FROM rattle.pending_loot \
+         WHERE player_id=$1::text AND session_id=$2::text AND expires_at > $3::bigint",
+        &[&player, &session_id, &now],
+    )?;
+    let Some(row) = rows.get(0) else {
+        return Ok(None);
+    };
+    let raw = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    Ok(Some(parse_pending_json(&raw)?))
+}
+
+/// pendingLootService.ts:61 Atomically read and remove active pending loot for claim.
+pub fn take_pending(tx: &mut Tx<'_>, player: &str, session_id: &str) -> Work<Option<Vec<Pending>>> {
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    let rows = tx.ask(
+        "DELETE FROM rattle.pending_loot \
+         WHERE player_id=$1::text AND session_id=$2::text AND expires_at > $3::bigint \
+         RETURNING items::text",
+        &[&player, &session_id, &now],
+    )?;
+    let Some(row) = rows.get(0) else {
+        return Ok(None);
+    };
+    let raw = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+    Ok(Some(parse_pending_json(&raw)?))
+}
+
+/// stateUpdateHelpers.ts:43
+pub fn item_dto(item: &Item, template: &ItemTemplate, slot: Option<&str>) -> Work<Json> {
+    let bonus_stats = match &item.bonus_stats {
+        Some(raw) => json::read(raw.as_bytes()).ok_or(Fault::BadRow)?,
+        None => Json::Null,
+    };
+    let base_stats = json::read(template.base_stats.as_bytes()).ok_or(Fault::BadRow)?;
+    Ok(object! {
+        "id": item.id.clone(),
+        "templateId": item.template_id.clone(),
+        "ownerId": item.owner_id.clone(),
+        "rarity": item.rarity.clone(),
+        "currentDurability": item.current_durability,
+        "maxDurability": item.max_durability.map(f64::from),
+        "quantity": f64::from(item.quantity),
+        "bonusStats": bonus_stats,
+        "createdAt": date(item.created_at)?,
+        "template": object! {
+            "id": template.id.clone(),
+            "name": template.name.clone(),
+            "itemType": template.item_type.clone(),
+            "weightClass": template.weight_class.clone(),
+            "slot": template.slot.clone(),
+            "tier": f64::from(template.tier),
+            "baseStats": base_stats,
+            "requiredSkill": template.required_skill.clone(),
+            "requiredLevel": f64::from(template.required_level),
+            "maxDurability": f64::from(template.max_durability),
+            "stackable": template.stackable,
+            "sellPrice": template.sell_price.map(f64::from),
+            "flavorText": template.flavor_text.clone(),
+        },
+        "equippedSlot": slot.map(str::to_string),
+    })
+}
+
+/// stateUpdateHelpers.ts:114 Slot pairs are item ID then slot.
+pub fn items(tx: &mut Tx<'_>, ids: &[String], slots: Option<&[(String, String)]>) -> Work<Vec<Json>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let id_vec = ids.to_vec();
+    // The original reads the items alone, so they come in the order of their own table.
+    let sql = format!("{} WHERE id = ANY($1::text[])", rows::items::TABLE.select());
+    let owned = tx.ask(&sql, &[&id_vec])?.iter().map(Item::read).collect::<Work<Vec<_>>>()?;
+    let keys: Vec<String> = owned.iter().map(|item| item.template_id.clone()).collect();
+    let sql = format!("{} WHERE id = ANY($1::text[])", rows::item_templates::TABLE.select());
+    let templates = tx.ask(&sql, &[&keys])?.iter().map(ItemTemplate::read).collect::<Work<Vec<_>>>()?;
+    let owned_slots: Vec<(String, String)>;
+    let slot_pairs: &[(String, String)] = if let Some(pairs) = slots {
+        pairs
+    } else {
+        let eq_rows = tx.ask(
+            "SELECT item_id, slot FROM public.player_equipment WHERE item_id = ANY($1::text[])",
+            &[&id_vec],
+        )?;
+        let mut pairs = Vec::new();
+        for row in &eq_rows {
+            if let (Some(iid), Some(slot)) = (rowbase::text(row, 0)?, rowbase::text(row, 1)?) {
+                pairs.push((iid, slot));
+            }
+        }
+        owned_slots = pairs;
+        &owned_slots
+    };
+    let mut out = Vec::with_capacity(owned.len());
+    for item in &owned {
+        let template = templates.iter().find(|t| t.id == item.template_id).ok_or(Fault::BadRow)?;
+        let slot = slot_pairs.iter().find(|(iid, _)| iid == &item.id).map(|(_, s)| s.as_str());
+        out.push(item_dto(item, template, slot)?);
+    }
+    Ok(out)
+}
+
+/// stateUpdateHelpers.ts:248
+pub fn inventory_meta(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
+    let inv = state(tx, player)?;
+    Ok(object! {
+        "inventoryCapacity": inv.capacity,
+        "inventoryUsedSlots": inv.used_slots,
+    })
+}
+
+/// stateUpdateHelpers.ts:278
+pub fn equipment_map(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
+    let sql = format!(
+        "SELECT e.slot, {JOINED_ITEM_COLS} \
+         FROM public.player_equipment e \
+         LEFT JOIN public.items i ON i.id = e.item_id \
+         LEFT JOIN public.item_templates t ON t.id = i.template_id \
+         WHERE e.player_id = $1::text ORDER BY e.slot COLLATE \"C\""
+    );
+    let rows = tx.ask(&sql, &[&player])?;
+    let mut map = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let slot = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let val = if rowbase::text(row, 1)?.is_some() {
+            let (item, template) = read_joined(row, 1)?;
+            item_dto(&item, &template, Some(&slot))?
+        } else {
+            Json::Null
+        };
+        map.push((slot, val));
+    }
+    Ok(Json::Object(map))
+}
+
+/// stateUpdateHelpers.ts:325
+pub fn material_totals(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
+    let rows = tx.ask(
+        "SELECT template_id, SUM(quantity)::bigint FROM public.items WHERE owner_id=$1::text GROUP BY template_id",
+        &[&player],
+    )?;
+    let mut totals = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let tid = rowbase::text(row, 0)?.ok_or(Fault::BadRow)?;
+        let sum = rowbase::big(row, 1)?.unwrap_or(0);
+        totals.push((tid, Json::Number(sum as f64)));
+    }
+    Ok(Json::Object(totals))
+}
+
+fn fetch_skills(tx: &mut Tx<'_>, player: &str) -> Work<(Json, Levels)> {
+    let query = format!("{} WHERE player_id=$1::text", rows::player_skills::TABLE.select());
+    let mut skills = Vec::new();
+    let mut levels = Levels { melee: 1, ranged: 1, magic: 1, evasion: 1 };
+    for row in &tx.ask(&query, &[&player])? {
+        let s = rows::player_skills::PlayerSkill::read(row)?;
+        match s.skill_type.as_str() {
+            "melee" => levels.melee = s.level,
+            "ranged" => levels.ranged = s.level,
+            "magic" => levels.magic = s.level,
+            "evasion" => levels.evasion = s.level,
+            _ => {}
+        }
+        let stale = progression::compute_reset(0, onlinegrowth::age(tx.now, s.last_xp_reset_at)) != 0;
+        skills.push(object! {
+            "id": s.id,
+            "skillType": s.skill_type,
+            "level": f64::from(s.level),
+            "xp": s.xp as f64,
+            "dailyXpGained": if stale { 0.0 } else { f64::from(s.daily_xp_gained) },
+        });
+    }
+    Ok((Json::List(skills), levels))
+}
+
+/// stateUpdateHelpers.ts:372 (154,178,204,218,302) Only requested fields.
+pub fn updates(tx: &mut Tx<'_>, player: &str, fields: &[Field]) -> Work<Json> {
+    let has = |f: Field| fields.contains(&f);
+    let mut result = Json::Object(Vec::new());
+    let mut preloaded_levels: Option<Levels> = None;
+
+    if has(Field::Skills) {
+        let (skill_list, levels) = fetch_skills(tx, player)?;
+        preloaded_levels = Some(levels);
+        set_field(&mut result, "skills", skill_list)?;
+    }
+    if has(Field::Hp) || has(Field::Resources) || has(Field::CharacterProgression) || has(Field::Gold) {
+        let p = onlinepools::load(tx, player)?.ok_or(Fault::BadRow)?;
+        if has(Field::Hp) {
+            let h = onlinepools::hp_from(tx, &p)?;
+            set_field(&mut result, "hp", object! {
+                "currentHp": h.current,
+                "maxHp": h.max,
+                "regenPerSecond": h.regen_per_second,
+                "lastHpRegenAt": date(h.last)?,
+                "isRecovering": h.recovering,
+                "recoveryCost": h.recovery_cost.map(f64::from),
+            })?;
+        }
+        if has(Field::Resources) {
+            let r = onlinepools::resources_from(tx, &p, preloaded_levels)?;
+            set_field(&mut result, "resources", object! {
+                "stamina": object! {
+                    "current": r.stamina.current,
+                    "max": r.stamina.max,
+                    "regenPerSecond": r.stamina.regen_per_second,
+                    "lastRegenAt": date(r.stamina.last)?,
+                },
+                "mana": object! {
+                    "current": r.mana.current,
+                    "max": r.mana.max,
+                    "regenPerSecond": r.mana.regen_per_second,
+                    "lastRegenAt": date(r.mana.last)?,
+                },
+            })?;
+        }
+        if has(Field::CharacterProgression) {
+            set_field(&mut result, "characterProgression", object! {
+                "characterXp": p.character_xp as f64,
+                "characterLevel": f64::from(p.character_level),
+                "attributePoints": f64::from(p.attribute_points),
+            })?;
+        }
+        if has(Field::Gold) {
+            set_field(&mut result, "gold", Json::from(f64::from(p.gold)))?;
+        }
+    }
+    if has(Field::Buffs) {
+        let mut buff_list = Vec::new();
+        for b in onlinegrowth::buffs(tx, player)? {
+            buff_list.push(object! {
+                "id": b.id,
+                "buffType": b.kind,
+                "remainingUses": f64::from(b.remaining_uses),
+                "bonusValue": b.bonus_value,
+                "shopItemName": b.shop_item_name,
+                "createdAt": date(b.created_at)?,
+            });
+        }
+        set_field(&mut result, "buffs", Json::List(buff_list))?;
+    }
+    if has(Field::InventoryCapacity) {
+        let inv = state(tx, player)?;
+        set_field(&mut result, "inventoryCapacity", Json::from(inv.capacity))?;
+        if has(Field::InventoryUsedSlots) {
+            set_field(&mut result, "inventoryUsedSlots", Json::from(inv.used_slots))?;
+        }
+    } else if has(Field::InventoryUsedSlots) {
+        set_field(&mut result, "inventoryUsedSlots", Json::from(used_slots(tx, player)?))?;
+    }
+    if has(Field::MaterialTotals) {
+        set_field(&mut result, "materialTotals", material_totals(tx, player)?)?;
+    }
+    Ok(result)
+}
+
+/// stateUpdateHelpers.ts:442 New IDs take precedence over updated IDs.
+pub fn merge_loot(tx: &mut Tx<'_>, player: &str, granted: &Granted, updates: &mut Json) -> Work<()> {
+    let mut unique_new: Vec<String> = Vec::new();
+    for id in &granted.new_item_ids {
+        if !unique_new.iter().any(|x| x == id) {
+            unique_new.push(id.clone());
+        }
+    }
+    let mut unique_updated: Vec<String> = Vec::new();
+    for id in &granted.updated_item_ids {
+        if !unique_new.iter().any(|x| x == id) && !unique_updated.iter().any(|x| x == id) {
+            unique_updated.push(id.clone());
+        }
+    }
+    if unique_new.is_empty() && unique_updated.is_empty() {
+        return Ok(());
+    }
+    let mut all_ids = Vec::with_capacity(unique_new.len().saturating_add(unique_updated.len()));
+    all_ids.extend(unique_new.iter().cloned());
+    all_ids.extend(unique_updated.iter().cloned());
+
+    let all_dtos = items(tx, &all_ids, None)?;
+    let used = used_slots(tx, player)?;
+    let totals = material_totals(tx, player)?;
+
+    let mut new_dtos = Vec::new();
+    let mut updated_dtos = Vec::new();
+    for dto in all_dtos {
+        let is_new = match dto.get("id") {
+            Some(Json::Text(id)) => unique_new.iter().any(|x| x == id),
+            _ => false,
+        };
+        if is_new {
+            new_dtos.push(dto);
+        } else {
+            updated_dtos.push(dto);
+        }
+    }
+    if !new_dtos.is_empty() {
+        set_field(updates, "inventoryAdded", Json::List(new_dtos))?;
+    }
+    if !updated_dtos.is_empty() {
+        set_field(updates, "inventoryUpdated", Json::List(updated_dtos))?;
+    }
+    set_field(updates, "inventoryUsedSlots", Json::from(used))?;
+    set_field(updates, "materialTotals", totals)?;
+    Ok(())
+}
+
+/// stateUpdateHelpers.ts:477
+pub fn inventory_updates(removed: &[String], added: &[Json], updated: &[Json], used: u32, totals: Option<&Json>) -> Work<Json> {
+    let mut result = object! { "inventoryUsedSlots": used };
+    if !removed.is_empty() {
+        set_field(&mut result, "inventoryRemoved", Json::List(removed.iter().cloned().map(Json::Text).collect()))?;
+    }
+    if !added.is_empty() {
+        set_field(&mut result, "inventoryAdded", Json::List(added.to_vec()))?;
+    }
+    if !updated.is_empty() {
+        set_field(&mut result, "inventoryUpdated", Json::List(updated.to_vec()))?;
+    }
+    if let Some(t) = totals {
+        set_field(&mut result, "materialTotals", t.clone())?;
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aggregate_merges_only_stackable_overflow() {
+        let items = vec![
+            Pending {
+                template_id: "iron_ore".to_string(),
+                template_name: "Iron Ore".to_string(),
+                rarity: "common".to_string(),
+                quantity: 3,
+                bonus_stats: None,
+                current_durability: None,
+                max_durability: None,
+            },
+            Pending {
+                template_id: "iron_sword".to_string(),
+                template_name: "Iron Sword".to_string(),
+                rarity: "uncommon".to_string(),
+                quantity: 1,
+                bonus_stats: Some(object! { "attack": 2u32 }),
+                current_durability: Some(100.0),
+                max_durability: Some(100.0),
+            },
+            Pending {
+                template_id: "iron_ore".to_string(),
+                template_name: "Iron Ore".to_string(),
+                rarity: "common".to_string(),
+                quantity: 4,
+                bonus_stats: None,
+                current_durability: None,
+                max_durability: None,
+            },
+        ];
+        let agg = aggregate_pending(&items).unwrap();
+        assert_eq!(agg.len(), 2);
+        assert_eq!(agg[0].template_id, "iron_ore");
+        assert_eq!(agg[0].quantity, 7);
+        assert_eq!(agg[1].template_id, "iron_sword");
+    }
+
+    #[test]
+    fn inventory_updates_omits_empty_arrays() {
+        let empty = inventory_updates(&[], &[], &[], 5, None).unwrap();
+        assert!(empty.get("inventoryUsedSlots") == Some(&Json::Number(5.0)));
+        assert!(empty.get("inventoryRemoved").is_none());
+        assert!(empty.get("inventoryAdded").is_none());
+        assert!(empty.get("inventoryUpdated").is_none());
+        assert!(empty.get("materialTotals").is_none());
+
+        let totals = object! { "iron_ore": 10u32 };
+        let full = inventory_updates(&["id1".to_string()], &[object! { "id": "id2" }], &[], 6, Some(&totals)).unwrap();
+        assert!(full.get("inventoryRemoved").is_some());
+        assert!(full.get("inventoryAdded").is_some());
+        assert!(full.get("inventoryUpdated").is_none());
+        assert!(full.get("materialTotals").is_some());
+    }
+}
+
+/// Preserve drop order and existing names. Missing templates give a null name.
+pub fn names(tx: &mut Tx<'_>, drops: &mut [Json]) -> Work<()> {
+    let mut ids = Vec::new();
+    let mut missing = Vec::new();
+    for drop in drops {
+        if matches!(drop.get("itemName"), Some(Json::Text(s)) if !s.is_empty()) { continue; }
+        let Some(Json::Text(id)) = drop.get("itemTemplateId") else { return Err(Fault::BadRow) };
+        ids.push(id.clone());
+        missing.push(drop);
+    }
+    if ids.is_empty() { return Ok(()); }
+    let names = template_names(tx, &ids)?;
+    for (drop, id) in missing.into_iter().zip(ids) {
+        set_field(drop, "itemName", Json::from(names.get(&id).cloned()))?;
+    }
+    Ok(())
+}
+
+pub fn template_names(tx: &mut Tx<'_>, ids: &Vec<String>) -> Work<std::collections::HashMap<String, String>> {
+    let mut names = std::collections::HashMap::new();
+    if !ids.is_empty() {
+        for row in &tx.ask("SELECT id,name FROM item_templates WHERE id=ANY($1::text[])", &[ids])? {
+            names.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, rowbase::text(row, 1)?.ok_or(Fault::BadRow)?);
+        }
+    }
+    Ok(names)
+}
+
+pub fn learned(tx: &mut Tx<'_>, player: &str) -> Work<Vec<String>> {
+    let rows = tx.ask("SELECT recipe_id FROM player_recipes WHERE player_id=$1::text", &[&player])?;
+    rows.iter().map(|r| rowbase::text(r, 0)?.ok_or(Fault::BadRow)).collect()
+}
+
+pub fn singular_family(name: &str) -> String {
+    let trimmed = name.trim();
+    if let Some(stem) = trimmed.strip_suffix("ies") {
+        format!("{stem}y")
+    } else if trimmed.ends_with('s') && !trimmed.ends_with("ss") {
+        trimmed.strip_suffix('s').unwrap_or(trimmed).to_string()
+    } else {
+        trimmed.to_string()
+    }
+}

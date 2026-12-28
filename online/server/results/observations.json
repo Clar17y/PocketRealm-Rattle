@@ -1,0 +1,372 @@
+{
+  "commit": "d5ff6c61",
+  "differences": "05c8250268a9265d1d363d2176ff823a0ee1e324c97abd903f6ff2778177c0eb",
+  "logs": {
+    "run-0.txt": "ea80bfce4340a41ff3239736aec86f4f03a30d3dbdb52ef6cd6f14354784440d",
+    "run-1.txt": "a8a03ee8d23edc596f70a9a8eaacd21fd164daf420df83879c2167ccd532658a",
+    "run-2.txt": "ea8857e5484722182efec4b7c3d1c4357a94892763a457d70c60d4d9654f1c72",
+    "run-3.txt": "bf6b5e6f2599403ab30797975c9db551351a3148d17db1d9b4e8f8add9ad2ef8",
+    "run-degraded.txt": "6bb55a8290f9cf98926ec6352d9058d8cd2e8aa3b3fed70a76bdbe2f506bdd3c",
+    "run-draining.txt": "cb77dbbc6be21a0e35f2ecb52d70a184f4d7feee404842682688c96e141750a7"
+  },
+  "suites": {
+    "admin": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 59
+    },
+    "auth": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 54
+    },
+    "baglimits": {
+      "changed": 3,
+      "fields": 40,
+      "steps": 21
+    },
+    "boss": {
+      "changed": 1,
+      "fields": 57,
+      "steps": 32
+    },
+    "bossfall": {
+      "changed": 1,
+      "fields": 57,
+      "steps": 11
+    },
+    "brews": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 21
+    },
+    "casino": {
+      "changed": 2,
+      "fields": 31,
+      "steps": 32
+    },
+    "catalog": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 5
+    },
+    "chat": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 37
+    },
+    "closed": {
+      "changed": 7,
+      "fields": 26,
+      "steps": 16
+    },
+    "combat": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 55
+    },
+    "conquest": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 17
+    },
+    "contention": {
+      "changed": 1,
+      "fields": 4,
+      "steps": 4
+    },
+    "contracts": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 10
+    },
+    "crafting": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 54
+    },
+    "craftlimits": {
+      "changed": 4,
+      "fields": 38,
+      "steps": 28
+    },
+    "degraded": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 3
+    },
+    "draining": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 3
+    },
+    "escapes": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 5
+    },
+    "expedition": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 84
+    },
+    "finale": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 17
+    },
+    "forage": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 45
+    },
+    "found-fights": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 4
+    },
+    "found-odd": {
+      "changed": 2,
+      "fields": 6,
+      "steps": 16
+    },
+    "found-roads": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 3
+    },
+    "found-trade": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 3
+    },
+    "friends": {
+      "changed": 2,
+      "fields": 5,
+      "steps": 63
+    },
+    "gifts": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 9
+    },
+    "guards": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 820
+    },
+    "guild": {
+      "changed": 4,
+      "fields": 55,
+      "steps": 108
+    },
+    "interruptions": {
+      "changed": 3,
+      "fields": 28,
+      "steps": 8
+    },
+    "inventory": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 83
+    },
+    "journey": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 15
+    },
+    "limits": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 273
+    },
+    "loot": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 7
+    },
+    "membership": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 76
+    },
+    "missing": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 8
+    },
+    "outside": {
+      "changed": 2,
+      "fields": 6,
+      "steps": 40
+    },
+    "overview": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 22
+    },
+    "player": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 64
+    },
+    "protocol": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 9
+    },
+    "pvp": {
+      "changed": 3,
+      "fields": 35,
+      "steps": 49
+    },
+    "questing": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 22
+    },
+    "quests": {
+      "changed": 4,
+      "fields": 16,
+      "steps": 38
+    },
+    "ranks": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 4
+    },
+    "rechecks": {
+      "changed": 1,
+      "fields": 17,
+      "steps": 4
+    },
+    "recovery": {
+      "changed": 4,
+      "fields": 77,
+      "steps": 7
+    },
+    "rooms": {
+      "changed": 2,
+      "fields": 24,
+      "steps": 17
+    },
+    "seasons": {
+      "changed": 2,
+      "fields": 51,
+      "other_order": [
+        "season tie"
+      ],
+      "steps": 39
+    },
+    "shop": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 51
+    },
+    "spar": {
+      "changed": 2,
+      "fields": 17,
+      "steps": 5
+    },
+    "stale": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 41
+    },
+    "support": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 32
+    },
+    "tavern": {
+      "changed": 1,
+      "fields": 24,
+      "steps": 10
+    },
+    "tax": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 6
+    },
+    "templates": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 35
+    },
+    "travel": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 28
+    },
+    "unseeded": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 4
+    },
+    "validation": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 72
+    },
+    "versions": {
+      "changed": 27,
+      "fields": 402,
+      "steps": 41
+    },
+    "versions-missing": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 26
+    },
+    "walk-crowd-5": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 302
+    },
+    "walk-crowd-9": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 301
+    },
+    "walk-fights-1": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 300
+    },
+    "walk-fights-5": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 301
+    },
+    "walk-guild-26": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 150
+    },
+    "walk-odd-6": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 400
+    },
+    "walk-odd-limits": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 285
+    },
+    "walk-office-1": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 300
+    },
+    "walk-roads-8": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 300
+    },
+    "walk-trade-2": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 301
+    }
+  }
+}

@@ -1,0 +1,106 @@
+//! The address of a database in the form that hosting services hand out:
+//! `postgres://USER:PASSWORD@HOST:PORT/DATABASE?sslmode=require&sslrootcert=FILE`
+
+/// It has no `Debug`, so the password can't get into a log by accident.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Address {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub password: String,
+    pub database: String,
+    /// The connection has to be encrypted, and the server has to prove its name.
+    pub secure: bool,
+    /// The file with the certificates of those who may vouch for the server.
+    pub authorities: String,
+    /// The sign-in has to be tied to the certificate, so that nobody can stand in between.
+    pub bound: bool,
+}
+
+// Where most systems keep the ones that they trust.
+const SYSTEM: &str = "/etc/ssl/certs/ca-certificates.crt";
+
+fn plain(text: &str) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut rest = text.bytes();
+    while let Some(c) = rest.next() {
+        if c != b'%' { bytes.push(c); continue; }
+        let mut digit = || (rest.next()? as char).to_digit(16);
+        bytes.push((digit()? * 16 + digit()?) as u8);
+    }
+    String::from_utf8(bytes).ok().filter(|text| !text.contains('\0'))
+}
+
+impl Address {
+    /// `None` for everything that this program would have to guess.
+    pub fn read(text: &str) -> Option<Self> {
+        let rest = text.strip_prefix("postgres://").or_else(|| text.strip_prefix("postgresql://"))?;
+        let (rest, options) = rest.split_once('?').unwrap_or((rest, ""));
+        let (login, place) = rest.rsplit_once('@')?;
+        let (server, database) = place.split_once('/').unwrap_or((place, ""));
+        let (user, password) = login.split_once(':').unwrap_or((login, ""));
+        let (host, port) = server.split_once(':').unwrap_or((server, "5432"));
+        if host.is_empty() || !host.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-') { return None; }
+        let user = plain(user).filter(|user| !user.is_empty())?;
+        let database = if database.is_empty() { user.clone() } else { plain(database)? };
+        // A name without a dot belongs to this computer or to a private network.
+        let mut secure = host.contains('.') && host != "127.0.0.1";
+        let (mut authorities, mut bound) = (SYSTEM.to_string(), false);
+        for option in options.split('&').filter(|option| !option.is_empty()) {
+            match option.split_once('=')? {
+                ("sslmode", "disable") => secure = false,
+                ("sslmode", "require" | "verify-ca" | "verify-full") => secure = true,
+                ("sslrootcert", "system") => {}
+                ("sslrootcert", file) if !file.is_empty() => authorities = plain(file)?,
+                ("channel_binding", "prefer") => {}
+                ("channel_binding", "require") => bound = true,
+                _ => return None,
+            }
+        }
+        if bound && !secure { return None; }
+        Some(Self { host: host.to_string(), port: port.parse().ok()?, user, password: plain(password)?, database, secure, authorities, bound })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parts(text: &str) -> Option<(String, u16, String, String, String, bool)> {
+        Address::read(text).map(|a| (a.host, a.port, a.user, a.password, a.database, a.secure))
+    }
+
+    fn found(host: &str, port: u16, user: &str, password: &str, database: &str, secure: bool) -> Option<(String, u16, String, String, String, bool)> {
+        Some((host.to_string(), port, user.to_string(), password.to_string(), database.to_string(), secure))
+    }
+
+    #[test]
+    fn addresses_of_hosting_services_are_understood() {
+        assert!(parts("postgres://game:pw@db-1a:5433/realm") == found("db-1a", 5433, "game", "pw", "realm", false));
+        assert!(parts("postgresql://game@localhost") == found("localhost", 5432, "game", "", "game", false));
+        assert!(parts("postgres://game:a%40b%3A%2f%C3%A9@127.0.0.1/r") == found("127.0.0.1", 5432, "game", "a@b:/\u{e9}", "r", false));
+        // Whatever leaves the private network is encrypted, also without a word about it.
+        for options in ["", "?sslmode=require", "?sslmode=verify-full&channel_binding=require"] {
+            assert!(parts(&format!("postgres://g:p@db.example.org/r{options}")) == found("db.example.org", 5432, "g", "p", "r", true));
+        }
+        assert!(parts("postgres://g:p@db.example.org/r?sslmode=disable") == found("db.example.org", 5432, "g", "p", "r", false));
+        assert!(parts("postgres://g:p@db/r?sslmode=require") == found("db", 5432, "g", "p", "r", true));
+        for (option, bound) in [("", false), ("&channel_binding=prefer", false), ("&channel_binding=require", true)] {
+            assert!(Address::read(&format!("postgres://g:p@db/r?sslmode=require{option}")).is_some_and(|a| a.bound == bound));
+        }
+        for (option, file) in [("", SYSTEM), ("&sslrootcert=system", SYSTEM), ("&sslrootcert=/run/my%20root.crt", "/run/my root.crt")] {
+            assert!(Address::read(&format!("postgres://g:p@db/r?sslmode=require{option}")).is_some_and(|a| a.authorities == file));
+        }
+    }
+
+    #[test]
+    fn nothing_is_guessed() {
+        for text in ["", "db", "mysql://g:p@db/r", "postgres://db/r", "postgres://:p@db/r", "postgres://g:p@/r", "postgres://g:p@db:/r",
+                     "postgres://g:p@db:65536/r", "postgres://g:p@[::1]/r", "postgres://g:%4@db/r", "postgres://g:%zz@db/r",
+                     "postgres://g:%ff@db/r", "postgres://g:%00@db/r", "postgres://g:p@db/r?sslmode=prefer", "postgres://g:p@db/r?host=other",
+                     "postgres://g:p@db/r?sslrootcert=",
+                     "postgres://g:p@db/r?channel_binding=require", "postgres://g:p@d b/r"] {
+            assert!(Address::read(text).is_none(), "{text}");
+        }
+    }
+}

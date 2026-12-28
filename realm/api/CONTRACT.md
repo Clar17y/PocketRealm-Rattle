@@ -1,6 +1,6 @@
 # Checking a request
 
-The source is the API and shared constants at 49b2bb4e. [ROUTES.md](ROUTES.md) lists the 238 operations.
+The source is the API and shared constants at 49b2bb4e. [ROUTES.md](ROUTES.md) lists the 246 operations.
 The caller supplies a matched route, its decoded address, the parsed query and the JSON body.
 An absent or ignored body is an empty object. The HTTP reader handles malformed JSON, scalar bodies and byte limits.
 For repeated query keys supply one list of strings. Headers, token verification, seasons and counters belong to the caller.
@@ -53,8 +53,8 @@ It handles the declaration forms at that pin without executing application code 
 refinements and catalog cases are explicit. A new pin requires checking those mappings again.
 
 The [generated requests](../checks/api_boundaries.mjs) compare typed values after conversion and rejection
-status and code. The 1,573 cases cover 238 routes, 287 field omissions, 29 field defaults, two object defaults
-and 187 bounds, including repeated uses of shared schemas. Logout uses the refresh schema with
+status and code. The 1,602 cases cover 246 routes, 294 field omissions, 29 field defaults, two object defaults
+and 190 bounds, including repeated uses of shared schemas. Logout uses the refresh schema with
 safeParse, so a missing or invalid token disappears from its typed arguments.
 Probe the inclusive endpoint and the next disallowed value, using a
 step for multiples and adjacent binary64 values for decimal limits. For a zero-length array minimum no shorter
@@ -70,3 +70,10 @@ See the [report](../../online/base/REPORT.md) for the recording counts and exclu
 Registration, password changes and resets check length before looking up the lowercase value in the
 [generated list](src/common.rt). Keep it in sync with the [accounts list](../accounts/src/common.rt).
 The two files were byte-identical at verification. A test checks that accounts rejects all 838 entries as common.
+
+Eight of the routes belong to push messages, payments and the Discord bot, which this port leaves out. The website
+asks for them, so they are checked like the others. The schema comparison reads the
+inline unsubscribe expression and the Discord service schema at the pin. Push keys are checked
+after the endpoint, in p256dh then auth order, and passed as two separate strings. The strict
+Discord schema trims and uppercases its code before checking ASCII letters and digits. The proved
+length guard requires eight bytes for acceptance. URL checks use the same subset as attachments.
