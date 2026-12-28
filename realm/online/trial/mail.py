@@ -245,7 +245,7 @@ def leftovers():
 def letter(data, email, name, kind):
     verify = kind == 'verify'
     assert data['from'] == FROM and data['to'] == email
-    assert data['subject'] == ('Verify your email' if verify else 'Reset your password') + ' â€” Pocketrealm'
+    assert data['subject'] == ('Verify your email' if verify else 'Reset your password') + ' — Pocketrealm'
     assert name in data['html']
     prefix = APP + ('/verify-email' if verify else '/reset-password') + '?token='
     raw = data['html'].split('href="' + prefix)[1].split('"')[0]

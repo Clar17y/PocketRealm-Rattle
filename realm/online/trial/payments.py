@@ -1,0 +1,167 @@
+"""Payment checks in the disposable database with local TLS and a separate database proxy."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory, TemporaryFile
+import hashlib
+import hmac
+import json
+import sys
+import time
+
+from check import Proxy, player, server, sql, token
+from outside import authorities, service
+
+PROGRAM = sys.argv[1]
+KEY = 'fixture-api-token'
+SECRET = 'fixture-signature-key'
+WEBHOOK = '/api/v1/premium/webhook/stripe'
+CHECKOUT = '/api/v1/premium/checkout'
+SETTINGS = dict(STRIPE_SECRET_KEY=KEY, STRIPE_WEBHOOK_SECRET=SECRET, STRIPE_URL='https://localhost:1')
+
+
+def signed(who, reference):
+    session = dict(id=reference, object='checkout.session', payment_status='paid', payment_intent='intent-' + reference,
+                   amount_total=499, currency='gbp', metadata=dict(productType='support_pocketrealm', playerId=who))
+    body = dict(id='event-' + reference, type='checkout.session.completed', data=dict(object=session))
+    stamp = str(int(time.time()))
+    tag = hmac.new(SECRET.encode(), (stamp + '.' + json.dumps(body)).encode(), hashlib.sha256).hexdigest()
+    return 'POST', WEBHOOK, None, body, 30, {'Stripe-Signature': 't=' + stamp + ',v1=' + tag}
+
+
+def count(reference):
+    return int(sql(f"SELECT count(*) FROM premium_purchases WHERE provider_session_id='{reference}'")[0][0])
+
+
+def guards():
+    bot = '/api/v1/discord/link-codes'
+    name = 'x-pocketrealm-bot-key'
+    key = 'a' * 32
+    with server(PROGRAM) as app:
+        for method, path in [('POST', bot), ('DELETE', '/api/v1/discord/link'), ('POST', WEBHOOK),
+                             ('GET', '/api/v1/admin/premium/purchases/test')]:
+            assert app.ask(method, path)[0] == 404
+    with server(PROGRAM, DISCORD_INTERNAL_API_KEY=key, STRIPE_WEBHOOK_SECRET=SECRET) as app:
+        for supplied in ({}, {name: 'b' * 32}, {name: key + 'x'}):
+            status, body, _ = app.ask('POST', bot, player(1), {}, headers=supplied)
+            assert status == 401 and body['error']['code'] == 'BOT_UNAUTHORIZED'
+        assert app.ask('POST', bot, body={}, headers={name: ' ' + key + ' '})[0] == 400
+        assert app.ask('POST', WEBHOOK, body={})[0] == 400
+        assert app.ask(*signed(player(1), 'disabled'))[1]['error']['code'] == 'STRIPE_NOT_CONFIGURED'
+    with server(PROGRAM, STRIPE_SECRET_KEY=KEY, STRIPE_URL='https://localhost:1', SSL_CERT_FILE=SETTINGS['SSL_CERT_FILE']) as app:
+        assert app.ask(*signed(player(1), 'disabled'))[1]['error']['code'] == 'STRIPE_WEBHOOK_NOT_CONFIGURED'
+    print('disabled routes, bot before fields and webhook configuration passed', flush=True)
+
+
+def recovery():
+    # A receipt lookup may itself retry. Check the saved extension, not the number of SQL attempts.
+    for cut in ('before', 'after'):
+        proxy = Proxy()
+        with server(PROGRAM, proxy.url, **SETTINGS) as app:
+            reference = 'lost-' + cut
+            proxy.plan = cut
+            assert app.ask(*signed(player(1), reference))[0] == 200
+            assert proxy.plan is None and count(reference) == 1
+            assert app.ask(*signed(player(1), reference))[0] == 200 and count(reference) == 1
+            assert proxy.probes > 0, cut
+            assert sql(f"""SELECT a.premium_expires_at = p.granted_until,
+                                  p.granted_until - p.granted_from = interval '30 days'
+                           FROM premium_purchases p JOIN players u ON p.player_id=u.id
+                           JOIN accounts a ON a.id=u.account_id WHERE p.provider_session_id='{reference}'""") == [['t', 't']]
+    with server(PROGRAM, **SETTINGS) as app:
+        entitlement = "SELECT is_premium, premium_expires_at FROM accounts WHERE id='account-2'"
+        before = sql(entitlement)
+        assert len(before) == 1
+        sql("""CREATE FUNCTION reject_title() RETURNS trigger LANGUAGE plpgsql AS $$
+               BEGIN RAISE EXCEPTION 'trial'; END $$;
+               CREATE TRIGGER reject_title BEFORE INSERT ON player_achievements
+               FOR EACH ROW EXECUTE FUNCTION reject_title();""")
+        try:
+            assert app.ask(*signed(player(2), 'rollback'))[0] == 500
+            assert count('rollback') == 0
+            assert sql(entitlement) == before
+        finally:
+            sql("DROP TRIGGER reject_title ON player_achievements; DROP FUNCTION reject_title()")
+        assert app.ask(*signed(player(2), 'rollback'))[0] == 200 and count('rollback') == 1
+    print('title rollback, retry and lost grant replies passed', flush=True)
+
+
+def concurrent():
+    # Both accounts get past the first lookup before the competing unique inserts.
+    sql("""CREATE SEQUENCE contenders;
+           CREATE FUNCTION pause_payment() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN
+             IF NEW.provider_session_id = 'rival' THEN
+               PERFORM nextval('contenders');
+               FOR i IN 1..300 LOOP
+                 EXIT WHEN (SELECT last_value FROM contenders) >= 2;
+                 PERFORM pg_sleep(0.01);
+               END LOOP;
+               IF (SELECT last_value FROM contenders) < 2 THEN RAISE EXCEPTION 'no second insert'; END IF;
+             END IF;
+             RETURN NEW;
+           END $$;
+           CREATE TRIGGER pause_payment BEFORE INSERT ON premium_purchases
+           FOR EACH ROW EXECUTE FUNCTION pause_payment();""")
+    try:
+        with server(PROGRAM, **SETTINGS) as a, server(PROGRAM, **SETTINGS) as b, ThreadPoolExecutor(2) as pool:
+            for name, other, expected in [('same', 3, [200, 200]), ('rival', 5, [200, 409])]:
+                first = 3 if name == 'same' else 7
+                jobs = [pool.submit(app.ask, *signed(player(i), name)) for app, i in ((a, first), (b, other))]
+                assert sorted(job.result()[0] for job in jobs) == expected and count(name) == 1
+            assert sql("SELECT last_value FROM contenders") == [['2']]
+            assert sql("""SELECT a.premium_expires_at = p.granted_until
+                          FROM accounts a JOIN players u ON u.account_id=a.id
+                          LEFT JOIN premium_purchases p ON p.player_id=u.id AND p.provider_session_id='rival'
+                          WHERE a.id IN ('account-7','account-5') AND a.is_premium""") == [['t']]
+    finally:
+        sql("DROP TRIGGER pause_payment ON premium_purchases; DROP FUNCTION pause_payment(); DROP SEQUENCE contenders")
+    print('concurrent same and different account deliveries passed', flush=True)
+
+
+def transport(path):
+    success = 200, dict(id='cs_fixture', url='https://fixture.invalid/private-marker')
+    with service(path, 503, 'break', success, 'hold', success) as (box, tls), TemporaryFile() as log:
+        options = dict(SETTINGS, **tls, APP_URL='https://app.invalid', WORKERS=1)
+        options['STRIPE_URL'] = box.url
+        with server(PROGRAM, log=log, **options) as app, ThreadPoolExecutor(2) as pool:
+            who = player(6)
+            app.tokens[who] = token(who, accountId='account-6')
+            status, body, _ = app.ask('POST', CHECKOUT, who, {})
+            assert status == 200 and body == success[1], status
+            assert len(box.received) == 3
+            headers = [request[2] for request in box.received]
+            assert all(h['Authorization'] == 'Bearer ' + KEY for h in headers)
+            assert len({h['Idempotency-Key'] for h in headers}) == 1 and headers[0]['Idempotency-Key']
+            assert len({request[3] for request in box.received}) == 1
+            first = pool.submit(app.ask, 'POST', CHECKOUT, who, {})
+            end = time.monotonic() + 4
+            while len(box.received) < 4:
+                assert time.monotonic() < end
+                time.sleep(.01)
+            second = pool.submit(app.ask, 'POST', CHECKOUT, who, {})
+            time.sleep(.15)
+            assert len(box.received) == 4 and not second.done()
+            assert app.ask('GET', '/api/v1/premium/status', who, timeout=2)[0] == 200
+            assert first.result(timeout=12)[0] == 500
+            box.release.set()
+            assert second.result(timeout=4)[0] == 503
+            assert len(box.received) == 4
+            assert app.ask('POST', CHECKOUT, who, {})[0] == 200
+            assert len(box.received) == 5
+            assert box.received[4][2]['Idempotency-Key'] != headers[0]['Idempotency-Key']
+        log.seek(0)
+        text = log.read()
+        for word in (KEY, SECRET, 'private-marker', 'cs_fixture', '@example.invalid'):
+            assert word.encode() not in text
+    print('TLS retry identity, per-player limit, database availability, timeout and log privacy passed', flush=True)
+
+
+if __name__ == '__main__':
+    with TemporaryDirectory() as folder:
+        path = Path(folder)
+        authorities(path)
+        SETTINGS['SSL_CERT_FILE'] = path / 'issuer.crt'
+        guards()
+        recovery()
+        concurrent()
+        transport(path)

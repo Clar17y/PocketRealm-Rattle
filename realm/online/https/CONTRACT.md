@@ -9,7 +9,7 @@ Content length, chunks and connection close share a 65,536 byte wire budget incl
 A close-delimited response needs room to detect the end. Incomplete answers give None.
 
 Queue::start takes a worker count, a waiting capacity and a shared function. put returns false
-on full or stopped. stop discards waiting work and interrupts retry delays. Active calls finish
+on full or stopped. try_put reports which happened under the queue lock. stop discards waiting work and interrupts retry delays. Active calls finish
 under their own deadlines. dropped counts rejected and discarded items once. unfinished counts
 shutdown drops and still running work for the separate mail report.
 

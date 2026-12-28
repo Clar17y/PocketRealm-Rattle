@@ -8,6 +8,7 @@ mod link;
 mod messages;
 mod chat;
 mod passwords;
+mod payments;
 mod schedule;
 mod settings;
 mod check;
@@ -169,7 +170,12 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let told = stop.clone();
     thread::spawn(move || if signals.wait().is_ok() { told.store(true, Ordering::SeqCst); waker.ring(); });
 
+    let mut payments = match payments::start(&outside, &source, &bell) {
+        Ok(pool) => pool,
+        Err(message) => return complain(message),
+    };
     let mut game = Game {
+        checkout: payments.is_some(), webhook: outside.webhook,
         mail: mail.as_ref().map(onlinemail::Sender::mailbox),
         board: board.clone(), secret: secret.into_bytes(), seed, trial, bot, stripe,
         ttl,
@@ -185,6 +191,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         }))
     } else { None };
     let (resume, ready) = mpsc::channel::<(Ticket, Admission, Result<u16, Failure>)>();
+    let (after_grant, granted) = mpsc::channel();
     let mut passwords = passwords::Pool::new(&source, &bell, hashes);
     let mut swept = Instant::now();
     let mut end: Option<Instant> = None;
@@ -206,6 +213,10 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             messages.drain(&mut live, &mut door, &mut requests, &board, &publish, &clock);
             // A database guard resumes at the next guard on this thread. Workers never wait for workers.
             let (ticket, since, trace, route) = if let Some(item) = passwords.next() {
+                item
+            } else if let Some(item) = payments.as_mut().and_then(|pool| pool.next()) {
+                item
+            } else if let Ok(item) = granted.try_recv() {
                 item
             } else if let Ok((ticket, admission, result)) = ready.try_recv() {
                 (ticket, admission.since, admission.trace.clone(), game.resume(admission, result, clock(), &mut door, ticket))
@@ -239,6 +250,25 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                 Dispatch::Say(done) => answer(done, id, None),
                 Dispatch::Busy(why) => {
                     failure = Some(why);
+                    busy(id)
+                }
+                Dispatch::Payment(payment) => {
+                    if payments.as_mut().is_some_and(|pool| pool.pay(ticket, since, own, payment)) { continue; }
+                    failure = Some(full());
+                    busy(id)
+                }
+                Dispatch::Confirm(delivery, status) => {
+                    let (after, publish) = (after_grant.clone(), publish.clone());
+                    if board.put_since(since, Box::new(delivery), move |result| {
+                        if result.as_ref().is_ok_and(|done| done.status == 200) {
+                            // Confirmation reads the account again after the grant commits.
+                            let _ = after.send((ticket, since, own, Ok(Dispatch::Do(Box::new(status), None))));
+                            bell.ring();
+                        } else {
+                            tell(&bell, ticket, result, own, &publish);
+                        }
+                    }).is_ok() { continue; }
+                    failure = Some(full());
                     busy(id)
                 }
                 Dispatch::Password(request) => {

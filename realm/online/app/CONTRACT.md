@@ -174,6 +174,15 @@ Stripe uses STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and the optional HTTPS base
 Without either Stripe setting, the two additional routes stay absent. Without a bot key the bot
 routes and DELETE link stay absent. The prior website routes remain available in both cases.
 
+Four payment workers handle checkout and retrieval, one call per player at a time.
+The pool admits 32 jobs in total, including at most two per player in arrival order.
+The checkout email read ends before HTTPS starts. A single create keeps the same random
+idempotency key through retries. Retrieval has none. Broken connections, 409 and server
+errors get up to two retries. The delays are fixed at half a second and one second.
+The original library can wait beyond the server deadline. Here all attempts together have
+nine seconds from admission, leaving six seconds in the board budget for a grant and status.
+A client disconnect does not cancel a verified grant.
+
 ## Operator commands
 
 The [account commands](../parts/entry/CONTRACT.md#email-links) `online link verify NAME` and
