@@ -308,8 +308,8 @@ and which of their things they use. Most walks have about 300 steps.
 | `walk-office-1` | An administrator grants, spawns and cancels, and the players look at the result. |
 
 The number counts our walks of that area, and the case file has the seed. A new recording with the same seed can still
-take another way: the database draws new IDs each time, and a pick from a list depends on them. We recorded more than
-100 walks and publish these. They were chosen because the original repeats them and the Rattle server answers them
+take another way: the database draws new IDs each time, and a pick from a list depends on them. We recorded about
+200 walks and publish these. They were chosen because the original repeats them and the Rattle server answers them
 without a difference, so they cannot show how often a walk differs. The
 [report of that server](../server/REPORT.md#random-steps) says how many did and why. Some moves avoid input on which
 the servers are known to differ or where chance decides the original's answer. Comments in the modules name these places.
