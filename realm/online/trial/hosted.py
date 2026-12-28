@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 
 import rows
-from check import DATABASE, SECRET, Proxy, Session, newcomer, port, server, sql, waits
+from check import DATABASE, SECRET, Proxy, Session, logs, newcomer, port, server, sql, waits
 
 PROGRAM = sys.argv[1]
 DB = urlsplit(DATABASE)
@@ -422,7 +422,7 @@ def prebuilt():
             # Every timer of a second runs at least twice.
             time.sleep(2.5)
             sql("DELETE FROM roulette_bets; DELETE FROM roulette_rounds;")
-        text = os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0).decode()
+        text = logs(log)
         assert " 42501 " not in text and "private-marker" not in text, text
     print("a role that owns none of the game's tables started twice, registered a player and spun the wheel")
 

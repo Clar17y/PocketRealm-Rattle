@@ -103,14 +103,11 @@ impl Act for Delivery {
 }
 
 fn delivery(session: &Json, player: &str, event: Option<&Json>, request: &str, seed: u32) -> Delivery {
-    let mut metadata = match event {
-        Some(_) => object! { "source": "stripe_checkout" },
-        None => object! { "source": "stripe_checkout_confirm" },
+    let (source, key, value) = match event {
+        Some(event) => ("stripe_checkout", "eventId", event.get("id")),
+        None => ("stripe_checkout_confirm", "sessionId", session.get("id")),
     };
-    let (key, value) = match event {
-        Some(event) => ("eventId", event.get("id")),
-        None => ("sessionId", session.get("id")),
-    };
+    let mut metadata = object! { "source": source };
     if let (Json::Object(items), Some(value)) = (&mut metadata, value) {
         items.push((key.to_string(), value.clone()));
     }

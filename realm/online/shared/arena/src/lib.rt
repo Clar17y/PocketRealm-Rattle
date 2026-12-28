@@ -6,7 +6,7 @@ use onlinefighters as fighters;
 use onlineworks::{Fault, Tx, Work};
 
 mod journal;
-pub use journal::line;
+use journal::line;
 
 /// A missing allocation is empty. Never create one or consult the player's current pools.
 pub fn ghost_fighter(tx: &mut Tx<'_>, player: &str) -> Work<pvp::Fighter> {

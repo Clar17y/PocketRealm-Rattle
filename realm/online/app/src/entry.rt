@@ -278,8 +278,9 @@ impl Game {
     pub fn find(&self, request: &Request) -> Option<(&'static Route, Json)> {
         if self.spends(request) { return routes::find(routes::Method::Get, "/api/v1/turns"); }
         let path = request.path.strip_suffix('/').unwrap_or(&request.path);
-        if !self.stripe && matches!(path, "/api/v1/premium/webhook/stripe") { return None; }
-        if !self.stripe && path.starts_with("/api/v1/admin/premium/purchases/") { return None; }
+        if !self.stripe && (path == "/api/v1/premium/webhook/stripe" || path.starts_with("/api/v1/admin/premium/purchases/")) {
+            return None;
+        }
         if self.bot.is_none() && path.starts_with("/api/v1/discord/") &&
             (path != "/api/v1/discord/link" || request.method == Method::Delete) { return None; }
         method(request.method).and_then(|m| routes::find(m, path))
@@ -318,7 +319,6 @@ impl Game {
         let address = address(params).unwrap_or(Json::Null);
         let seed = (self.seed)(&trace.id).ok_or_else(internal)?;
         let bot = route.guards.iter().any(|g| matches!(g, Guard::Bot));
-        let claims = request.token.as_ref().and_then(|raw| jwt::check(raw.as_bytes(), now / 1000, &self.secret));
         let (claims, sender) = if bot {
             let expected = self.bot.as_ref().ok_or_else(|| refusal(500, "BOT_AUTH_NOT_CONFIGURED", "Discord bot API key is not configured"))?;
             let provided = request.bot_key.as_deref().unwrap_or_default().trim();
@@ -327,6 +327,7 @@ impl Game {
             }
             (None, Sender::Bot)
         } else {
+            let claims = request.token.as_ref().and_then(|raw| jwt::check(raw.as_bytes(), now / 1000, &self.secret));
             let sender = match &claims {
                 Some(_) => Sender::Player,
                 None if request.token.is_some() => Sender::Unknown,

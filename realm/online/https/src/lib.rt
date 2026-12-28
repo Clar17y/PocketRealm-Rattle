@@ -51,7 +51,7 @@ pub struct Host {
     resolving: Option<mpsc::Receiver<Vec<SocketAddr>>>,
 }
 
-fn setting(key: &str, default: &str) -> Option<String> {
+pub fn setting(key: &str, default: &str) -> Option<String> {
     match env::var(key) {
         Ok(value) => Some(value),
         Err(env::VarError::NotPresent) => Some(default.to_string()),

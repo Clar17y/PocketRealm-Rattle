@@ -161,9 +161,8 @@ impl Worker {
     fn run(&self, job: Job) {
         let (kind, status) = match job {
             Job::Select(note, audience) => {
-                let kind = note.kind;
-                if self.select(note, audience).is_some() { return; }
-                (kind, 0)
+                if self.select(&note, audience).is_some() { return; }
+                (note.kind, 0)
             }
             Job::Post(note, device) => {
                 let status = self.post(&note, &device).unwrap_or(0);
@@ -180,7 +179,7 @@ impl Worker {
         if self.log { let _ = writeln!(io::stderr(), "Push {} {status}", kind.name()); }
     }
 
-    fn select(&self, note: Arc<Note>, audience: Audience) -> Option<()> {
+    fn select(&self, note: &Arc<Note>, audience: Audience) -> Option<()> {
         let (all, players, guild) = match audience {
             Audience::Players(ids) => (false, ids, None),
             Audience::Guild(id) => (false, Vec::new(), Some(id)),

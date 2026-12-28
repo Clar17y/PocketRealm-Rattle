@@ -22,18 +22,10 @@ pub(super) fn job(id: &str, seed: u32, mode: Mode,
     Box::new(Action { request: id.into(), seed, mode, run })
 }
 
-pub(super) fn error(req: &str, status: u16, code: &'static str, message: &'static str) -> Done {
-    onlineparts::refused(&refusal(status, code, message), req)
-}
-
 pub(super) fn internal(req: &str) -> Done {
     let mut done = error(req, 500, "INTERNAL_ERROR", "Internal server error");
     done.save_refusal = true;
     done
 }
 
-pub(super) use discordmember::required as text;
-
-pub(super) fn unlinked(req: &str) -> Done {
-    error(req, 404, "DISCORD_LINK_REQUIRED", "Discord account is not linked to a PocketRealm account")
-}
+pub(super) use discordmember::{date, error, required as text, unlinked};

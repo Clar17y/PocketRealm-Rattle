@@ -7,6 +7,7 @@ import time
 
 from check import player, run_tests, server, sql, token
 from outside import BOT_KEY as KEY, DISCORD as ROOT, bot_request as bot
+from rounds import refuse_insert
 
 SECRET = "test-only-dedicated-" + "b" * 32
 GUILD, USER, OTHER = ("1" * 17, "2" * 18, "3" * 20)
@@ -199,14 +200,8 @@ def failures(program):
             assert sql("SELECT last_value FROM attempts") == [["5"]]
         finally:
             sql("DROP TRIGGER collide ON discord_link_codes; DROP FUNCTION collide(); DROP SEQUENCE attempts;")
-        sql("""CREATE FUNCTION no_log() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN RAISE EXCEPTION 'trial'; END $$;
-            CREATE TRIGGER no_log BEFORE INSERT ON activity_logs FOR EACH ROW
-            WHEN (NEW.activity_type='achievement') EXECUTE FUNCTION no_log();""")
-        try:
+        with refuse_insert("activity_logs", "NEW.activity_type='achievement'"):
             assert claim(app, 1, code)[0] == 500
-        finally:
-            sql("DROP TRIGGER no_log ON activity_logs; DROP FUNCTION no_log();")
         assert app.ask("GET", ROOT + "link", player(1))[1]["linked"]
         assert claim(app, 1, code)[0] == 400
         assert sql(f"""SELECT count(*) FROM player_achievements WHERE player_id='{player(1)}'

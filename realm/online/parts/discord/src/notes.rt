@@ -58,7 +58,7 @@ fn pending(tx: &mut Tx<'_>, limit: i32) -> Work<Done> {
         Ok(object! {
             "id": text(row, 0)?, "discordGuildId": text(row, 1)?, "discordUserId": rowbase::text(row, 2)?,
             "type": text(row, 3)?, "payload": json::read(text(row, 4)?.as_bytes()).ok_or(Fault::BadRow)?,
-            "createdAt": onlineturns::iso_ms(rowbase::ms(row, 5)?.ok_or(Fault::BadRow)?)?
+            "createdAt": date(row, 5)?
         })
     })?;
     Ok(json(200, &object! { "events": Json::List(list) }))

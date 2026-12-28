@@ -48,8 +48,12 @@ fn show(tx: &mut Tx<'_>, request: &str, id: &str, page: Option<u32>) -> Work<Don
     let a = required(row, 1)?;
     let b = required(row, 2)?;
     let summary = value(row, 3)?;
-    let replay = linkrules::replay(id, &status, page.unwrap_or(1), summary.clone(), value(row, 4)?, &a, &b);
-    if page.is_some() { return Ok(json(200, &object! { "replay": replay })); }
+    let log = value(row, 4)?;
+    if let Some(page) = page {
+        let replay = linkrules::replay(id, &status, page, summary, log, &a, &b);
+        return Ok(json(200, &object! { "replay": replay }));
+    }
+    let replay = linkrules::replay(id, &status, 1, summary.clone(), log, &a, &b);
     Ok(json(200, &object! { "duel": object! { "id": id, "status": status, "challengerUsername": a, "targetUsername": b,
         "winnerUsername": text(row, 7)?, "isDraw": rowbase::flag(row, 6)?.ok_or(Fault::BadRow)?, "expiresAt": date(row, 5)?,
         "summary": summary, "replay": replay } }))

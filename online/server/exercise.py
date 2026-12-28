@@ -4,7 +4,6 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
-import tempfile
 import time
 from unittest.mock import patch
 
@@ -80,13 +79,12 @@ def settlement(fault):
 def letter():
     # A deferred constraint fails only at COMMIT. No link for that write may leave the process.
     import mail
+    from outside import certified
     mail.sql("""CREATE FUNCTION rattle.reject_mail() RETURNS trigger LANGUAGE plpgsql AS $$
                   BEGIN RAISE EXCEPTION 'refuse'; END $$;
                 CREATE CONSTRAINT TRIGGER reject_mail AFTER INSERT ON email_verification_tokens
                   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION rattle.reject_mail()""")
-    with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder)
-        mail.authorities(path)
+    with certified() as path:
         for fault in ("", "letter"):
             os.environ["TRIAL_FAULT"] = fault
             with mail.service(path) as (box, settings), mail.server("./bin/faulty", **settings) as server:
