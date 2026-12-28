@@ -323,8 +323,13 @@ def releases() -> list[dict]:
     return sorted(rows, key=lambda r: (r["native_tests"], r["binary_bytes"]))
 
 
-def stated(text: str, pattern: str) -> list[int]:
-    return [int(n.replace(",", "")) for n in re.findall(pattern, text)]
+def number(text: str) -> int | float:
+    value = float(text.replace(",", ""))
+    return int(value) if value.is_integer() else value
+
+
+def stated(text: str, pattern: str) -> list[int | float]:
+    return [number(n) for n in re.findall(pattern, text)]
 
 
 def report_disagreements() -> list[str]:
@@ -343,16 +348,11 @@ def report_disagreements() -> list[str]:
     return bad
 
 
-def number(text: str) -> int | float:
-    value = float(text.replace(",", ""))
-    return int(value) if value.is_integer() else value
-
-
 def cited() -> dict:
     """The numbers of CITED, read again from their pages."""
     found = {}
     for name, (page, pattern) in CITED.items():
-        values = {number(n) for n in re.findall(pattern, (ROOT / page).read_text(encoding="utf-8"))}
+        values = set(stated((ROOT / page).read_text(encoding="utf-8"), pattern))
         if len(values) != 1:
             raise ValueError(f"{page} no longer gives one number for {name}: {sorted(values)}")
         found[name] = values.pop()
@@ -412,15 +412,15 @@ def original() -> dict:
     """What findings/effects.mjs measured and counted in the original game."""
     record = json.loads((HERE / "effects.json").read_text(encoding="utf-8"))
     rows, bonuses = list(record["effects"].values()), record["bonuses"]
-    bosses = [r["boss"] for r in rows if "boss" in r]
+    in_boss = [r["boss"] for r in rows if "boss" in r]
     idle = [r["single"] for r in rows if not r["group"]]
     lost = record["missing_potion"]["health_lost_in_one_group_round"]
     return {
         "effect_fights": record["fights"],
         "effects_in_group": len(rows),
         "effects_idle_group": len(idle),
-        "effects_in_boss": len(bosses),
-        "effects_idle_boss": bosses.count(0),
+        "effects_in_boss": len(in_boss),
+        "effects_idle_boss": in_boss.count(0),
         "idle_single_low": min(idle),
         "idle_single_high": max(idle),
         "lost_defend": lost["defend"],
@@ -546,12 +546,16 @@ def compute() -> dict:
     with_faults = [r for r in rows if r["faults"] is not None and r["area"] not in COUNTED_WITH_THE_WIKI]
     checked = [r for r in rows if r["check_wall_s"]]
     unsplit = max((r for r in checked if not r["check_summed_s"]), key=lambda r: r["check_wall_s"])
-    slow = [r["slowest_ms"] for r in rows if "slowest_ms" in r]
+    timed = [r for r in rows if "slowest_ms" in r]
     fast = [r["fastest_ms"] for r in rows if "fastest_ms" in r]
     measured_peaks = [r for r in rows if r.get("server_peak_kib")]
+
+    def programs(rows):
+        """Areas released together share one executable."""
+        return len({(r["native_tests"], r["binary_bytes"]) for r in rows})
+
     return {
-        # Areas released together share one executable.
-        "releases": len({(r["native_tests"], r["binary_bytes"]) for r in rows}),
+        "releases": programs(rows),
         "native_tests_first": first["native_tests"],
         "native_tests_last": last["native_tests"],
         "app_tests_last": last["app_tests"],
@@ -559,7 +563,7 @@ def compute() -> dict:
         "binary_kib_last": round(last["binary_bytes"] / 1024),
         "binary_growth": round(last["binary_bytes"] / first["binary_bytes"], 1),
         "sources_last": last["sources"],
-        "releases_with_fault_counts": len({(r["native_tests"], r["binary_bytes"]) for r in with_faults}),
+        "releases_with_fault_counts": programs(with_faults),
         "faults_added": sum(r["faults"] for r in with_faults),
         "witnesses_added": sum(r["witnesses"] or 0 for r in with_faults),
         "faults_refused_last": last["check_faults_refused"],
@@ -574,9 +578,9 @@ def compute() -> dict:
         "sources_first": first["sources"],
         "build_peak_gib_first": round(first["build_peak_kib"] / 2**20, 1),
         "build_peak_gib_last": round(last["build_peak_kib"] / 2**20, 1),
-        "slowest_request_ms_high": round(max(slow), 1),
-        "slowest_request_release": max((r for r in rows if "slowest_ms" in r), key=lambda r: r["slowest_ms"])["area"],
-        "slowest_request_ms_median": round(statistics.median(slow), 1),
+        "slowest_request_ms_high": round(max(r["slowest_ms"] for r in timed), 1),
+        "slowest_request_release": max(timed, key=lambda r: r["slowest_ms"])["area"],
+        "slowest_request_ms_median": round(statistics.median(r["slowest_ms"] for r in timed), 1),
         "fastest_request_ms_low": round(min(fast), 2),
         "server_peak_kib_first": first.get("server_peak_kib"),
         "server_peak_kib_last": measured_peaks[-1]["server_peak_kib"],
@@ -678,13 +682,11 @@ def areas_page(data: dict) -> str:
         "engine": "Engine studies at the repository root",
     }
     for key, title in titles.items():
+        out += ["", f"## {title}", ""]
+        if key == "game":
+            out += ["In all of these tables a clause is one `ensures` statement outside of tests. Lines are physical lines. "
+                    "Tests inside a source file count as test lines.", ""]
         out += [
-            "",
-            f"## {title}",
-            "",
-            "A clause is one `ensures` statement outside of tests. Lines are physical lines. "
-            "Tests inside a source file count as test lines.",
-            "",
             "| Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |",
             "|---|---:|---:|---:|---:|---:|---:|",
         ]

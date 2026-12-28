@@ -54,7 +54,7 @@ These areas came with the last release of the table. They have a report and no b
 
 ## Game packages under `realm/`
 
-A clause is one `ensures` statement outside of tests. Lines are physical lines. Tests inside a source file count as test lines.
+In all of these tables a clause is one `ensures` statement outside of tests. Lines are physical lines. Tests inside a source file count as test lines.
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
@@ -136,15 +136,11 @@ A clause is one `ensures` statement outside of tests. Lines are physical lines. 
 
 ## The application
 
-A clause is one `ensures` statement outside of tests. Lines are physical lines. Tests inside a source file count as test lines.
-
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
 | `realm/app` | 0 | 0 | 40,350 | 0 | 12 | 26,500 |
 
 ## Libraries of the online server under `realm/`, not used by the local game
-
-A clause is one `ensures` statement outside of tests. Lines are physical lines. Tests inside a source file count as test lines.
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
@@ -159,8 +155,6 @@ A clause is one `ensures` statement outside of tests. Lines are physical lines. 
 | `realm/storage/client` | 0 | 0 | 69 | 0 | 0 | 42 |
 
 ## The online server under `realm/online`
-
-A clause is one `ensures` statement outside of tests. Lines are physical lines. Tests inside a source file count as test lines.
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
@@ -225,8 +219,6 @@ A clause is one `ensures` statement outside of tests. Lines are physical lines. 
 | `realm/online/works/trials` | 0 | 0 | 154 | 0 | 0 | 0 |
 
 ## Engine studies at the repository root
-
-A clause is one `ensures` statement outside of tests. Lines are physical lines. Tests inside a source file count as test lines.
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
