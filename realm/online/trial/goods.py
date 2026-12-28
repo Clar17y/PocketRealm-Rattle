@@ -361,6 +361,27 @@ def accounts_and_loot(program, owner, guest):
     print("ok ownership, pending loot claimed once, administrator guard, audited gear and stack grants")
 
 
+def returning_crafters():
+    """The War Room gives 5% XP. Equipment reads it before the tax, a stack after the credit."""
+    with server("./standstill") as s:
+        for number, output, room, xp in ((621, "trial-tpl-sword", 20, 100), (622, BAR, 1, 105), (623, BAR, 0, 100)):
+            who = player(number)
+            sql(f"""
+                UPDATE players SET current_zone_id='goods-town' WHERE id='{who}';
+                UPDATE guilds SET level=1, treasury_turns=215000-{room} WHERE id='goods-guild';
+                INSERT INTO guild_members(guild_id,player_id,last_active_at)
+                VALUES ('goods-guild','{who}',{NOW}-interval '3 days');
+                INSERT INTO player_skills(id,player_id,skill_type,last_xp_reset_at) VALUES ('skill-{who}','{who}','refining',{NOW});
+                INSERT INTO items(id,template_id,owner_id,quantity) VALUES ('ore-{who}','{ORE}','{who}',6);
+                UPDATE crafting_recipes SET result_template_id='{output}' WHERE id='{RECIPE}';
+            """)
+            status, reply, _ = s.ask("POST", CRAFT, who, {"recipeId": RECIPE, "quantity": 2})
+            assert status == 200 and reply["tax"]["amount"] == 20 and reply["xp"]["xpAfterEfficiency"] == xp, (status, reply)
+            assert sql(f"""SELECT total_turns_contributed,last_active_at={NOW},xp FROM guild_members JOIN player_skills USING(player_id)
+                           WHERE player_id='{who}' AND skill_type='refining'""") == [[str(room), "t" if room else "f", str(xp)]]
+    print("ok returning crafters, equipment and stacks with a full or partial tax credit or none")
+
+
 if __name__ == "__main__":
     equipment_view(sys.argv[1])
     test_bag_gear(sys.argv[1])
@@ -374,3 +395,4 @@ if __name__ == "__main__":
     accounts_and_loot(sys.argv[1], player(606), player(607))
     lost_purchases(sys.argv[1])
     sale_and_stash(sys.argv[1])
+    returning_crafters()
