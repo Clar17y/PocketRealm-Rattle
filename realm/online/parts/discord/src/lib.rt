@@ -1,6 +1,7 @@
 #![dialect(Rust)]
 
 mod links;
+pub use links::configure;
 mod reads;
 mod search;
 mod duels;

@@ -13,7 +13,11 @@ fn warning() {
     let _ = writeln!(io::stderr(), "warning support triage delivery failed");
 }
 
-fn start(url: String) -> Option<Queue<Vec<u8>>> {
+static URL: OnceLock<String> = OnceLock::new();
+
+pub fn configure(url: String) { let _ = URL.set(url); }
+
+fn start(url: &str) -> Option<Queue<Vec<u8>>> {
     let (host, path) = Host::new(&Trust::load()?, url.trim(), Reach::Any)?;
     let host = Mutex::new(host);
     Queue::start(1, 256, move |body: Vec<u8>| {
@@ -24,8 +28,7 @@ fn start(url: String) -> Option<Queue<Vec<u8>>> {
 }
 
 pub fn created(tx: &mut Tx<'_>, ticket: &SupportTicket) -> Work<()> {
-    let Ok(url) = std::env::var("DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL") else { return Ok(()) };
-    if url.trim().is_empty() { return Ok(()); }
+    let Some(url) = URL.get() else { return Ok(()) };
     let body = webhook(&Card {
         public_id: &ticket.public_id, title: &ticket.title, privacy: &ticket.privacy, category: &ticket.category,
         area: &ticket.area, name: &ticket.reporter_display_name, realm: &ticket.realm_label, screen: ticket.screen.as_deref(),

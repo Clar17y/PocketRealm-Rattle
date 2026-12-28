@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 
-from check import DATABASE, SECRET, Proxy, player, server, sql, standstill, token
+from check import DATABASE, SECRET, Proxy, player, run_tests, server, sql, standstill, token
 
 PROGRAM = sys.argv[1]
 TARGET = player(17)
@@ -108,8 +108,8 @@ def local():
             assert s.ask('GET', STATUS, TARGET)[1] == dict(subscribed=True, vapidPublicKey=PUBLIC if enabled else None)
             assert scout(s) == 200
             if enabled:
-                eventually(lambda: 'Push pvpScout 0' in logs(log))
-        assert not box.attempts
+                eventually(lambda: box.attempts or 'Push pvpScout 0' in logs(log))
+        assert not box.attempts, 'private address reached'
 
 
 def outcomes():
@@ -119,7 +119,10 @@ def outcomes():
             assert scout(s) == 200
             eventually(lambda: box.received)
             if answer in (404, 410):
-                eventually(lambda: not s.ask('GET', STATUS, TARGET)[1]['subscribed'])
+                try:
+                    eventually(lambda: not s.ask('GET', STATUS, TARGET)[1]['subscribed'])
+                except AssertionError:
+                    raise AssertionError(f'subscription kept after {answer}') from None
             elif answer != 201:
                 status = 0 if answer == 'break' else answer
                 eventually(lambda: f'Push pvpScout {status}' in logs(log))
@@ -154,7 +157,7 @@ def commits():
             assert list(pool.map(lambda i: scout(s, i), (15, 16))) == [200, 200]
         eventually(lambda: len(box.received) >= 4)
         assert sql(f"SELECT count(*) FROM pvp_scout_logs WHERE target_id='{TARGET}'") == [['4']]
-    assert len(box.received) == 4
+    assert len(box.received) == 4, 'uncommitted push'
 
 
 def wins():
@@ -191,6 +194,4 @@ def bound():
 
 if __name__ == '__main__':
     cases = {test.__name__: test for test in (settings, local, outcomes, commits, bound, wins)}
-    for name in sys.argv[2:] or cases:
-        cases[name]()
-        print('passed', name, flush=True)
+    run_tests({name: lambda _, test=test: test() for name, test in cases.items()})

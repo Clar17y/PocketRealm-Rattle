@@ -73,7 +73,7 @@ A second server with a different key rejects them.
 
 ## Outside services without keys
 
-Push status checks whether the signed-in player has any subscription. The VAPID key is always null.
+Push status checks whether the signed-in player has any subscription. It returns the public VAPID key, or null when sending is disabled.
 Upsert and removal also use the endpoint. Purchases appear newest first for that player.
 Without a Stripe key, checkout looks up the player and confirm validates the session ID before the configuration error.
 With a key the [application](../../app/CONTRACT.md) handles both provider calls.

@@ -16,7 +16,7 @@ fn error(request: &str, status: u16, code: &'static str, message: &str) -> Done 
     refused(&api::refusal(status, code, message), request)
 }
 
-fn required(row: &Row, index: usize) -> Work<String> {
+pub fn required(row: &Row, index: usize) -> Work<String> {
     text(row, index)?.ok_or(Fault::BadRow)
 }
 

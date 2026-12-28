@@ -20,6 +20,12 @@ impl Session for Tx<'_> {
 
 pub type Arg = Option<String>;
 
+pub fn map_rows<T>(rows: &Rows, item: impl Fn(&Row) -> Work<T>) -> Work<Vec<T>> {
+    let mut values = Vec::with_capacity(rows.len());
+    for row in rows { values.push(item(row)?); }
+    Ok(values)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Fill { Required, Uuid, Cuid, Now, Updated, Database }
 

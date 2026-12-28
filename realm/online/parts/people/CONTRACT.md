@@ -91,6 +91,7 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
   initializes the skills and spends 200 turns. The subsequent `fight` starts with those
   skills and 200 fewer turns.
 - In `challenge-revenge-b-vs-a` a saved victory returns 200. The original returned 500.
+  A saved human victory in `push-matches` also returns 200 where the original returned 500.
   In `race-challenge-c` both wins count toward rating and streak. The second match starts
   at the updated rating, which also appears when `notif-read-all-c` acknowledges the match.
   The bridge checks current zone membership. Three former listeners received the Gladiator

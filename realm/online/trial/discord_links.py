@@ -3,15 +3,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hmac
 import re
-import sys
 import time
 
-from check import player, server, sql, token
+from check import player, run_tests, server, sql, token
+from outside import BOT_KEY as KEY, DISCORD as ROOT, bot_request as bot
 
-KEY = "test-only-internal-" + "a" * 32
 SECRET = "test-only-dedicated-" + "b" * 32
 GUILD, USER, OTHER = ("1" * 17, "2" * 18, "3" * 20)
-ROOT = "/api/v1/discord/"
 
 
 def pair(first, second):
@@ -19,10 +17,6 @@ def pair(first, second):
         a = pool.submit(first)
         b = pool.submit(second)
         return a.result(), b.result()
-
-
-def bot(app, path, body=None):
-    return app.ask("GET" if body is None else "POST", ROOT + path, None, body, headers={"x-pocketrealm-bot-key": KEY})[:2]
 
 
 def issue(app, user, secret=SECRET):
@@ -83,6 +77,17 @@ def links(program):
                        AND result->>'achievementId'='discord_linked'""") == [["1"]]
 
 
+def code_lifetime(program):
+    with prepared(program) as app:
+        code = issue(app, USER)
+        assert claim(app, 1, code)[0] == 201
+        unlink(app, 1)
+        assert claim(app, 2, code)[0] == 400, "used code accepted"
+        expired = issue(app, OTHER)
+        sql(f"UPDATE discord_link_codes SET expires_at=created_at-interval '1 second' WHERE discord_user_id='{OTHER}'")
+        assert claim(app, 2, expired)[0] == 400, "expired code accepted"
+
+
 def conflicts(program):
     with prepared(program) as app:
         one, two = issue(app, USER), issue(app, USER)
@@ -140,7 +145,7 @@ def duels(program):
         finally:
             sql("DROP TRIGGER refuse_duel ON discord_duels; DROP FUNCTION refuse_duel();")
         results = pair(resolve, resolve)
-        assert sorted(status for status, _ in results) == [200, 409]
+        assert sorted(status for status, _ in results) == [200, 409], "duel resolved twice"
         assert sql(f"""SELECT status,completed_at=accepted_at,expires_at-created_at=INTERVAL '2 minutes'
                        FROM discord_duels WHERE id='{duel}'""") == [["completed", "t", "t"]]
         assert players() == before
@@ -233,7 +238,4 @@ def ranking(program):
 
 
 if __name__ == "__main__":
-    checks = {test.__name__: test for test in (links, conflicts, duels, final_read, failures, ranking)}
-    for name in sys.argv[2:] or checks:
-        checks[name](sys.argv[1])
-        print(name, "passed", flush=True)
+    run_tests([links, code_lifetime, conflicts, duels, final_read, failures, ranking])

@@ -8,6 +8,14 @@ import ssl
 import subprocess
 
 
+BOT_KEY = "test-only-internal-" + "a" * 32
+DISCORD = "/api/v1/discord/"
+
+
+def bot_request(app, path, body=None):
+    return app.ask("GET" if body is None else "POST", DISCORD + path, body=body, headers={"x-pocketrealm-bot-key": BOT_KEY})[:2]
+
+
 def authorities(path):
     # Same P-256 issuer and extensions as the hosted database trial.
     (path / "req").write_text("[req]\ndistinguished_name=name\n[name]\n")
@@ -101,3 +109,37 @@ def service(path, *plan, certificate='valid', old=False, stranger=False, handler
             box.release.set()
             box.shutdown()
             thread.join()
+
+
+def scheduled(program):
+    """A scheduled boss reaches both channels once, even when the page is read twice."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import discord_desk as desk
+    import push
+    import rounds
+    import rows
+    from check import server, sql, standstill
+
+    rows.load(rows.tables())
+    desk.link(kinds=["boss_appeared"])
+    sql("""UPDATE zones SET zone_type='town' WHERE zone_type='wild' AND name<>'Deep Forest';
+           UPDATE players SET notify_boss_appeared=true;""")
+    with TemporaryDirectory() as directory:
+        path = Path(directory)
+        authorities(path)
+        with service(path, 201) as (box, certificates):
+            with server(standstill(program), **push.SETTINGS, **desk.ON, **certificates) as app:
+                actor, watcher, *_ = rounds.login(app)
+                push.subscribe(app, box.url + '/watcher', watcher)
+                for _ in range(2):
+                    assert app.ask("GET", "/api/v1/events", actor)[0] == 200
+                push.eventually(lambda: box.received)
+                assert sql("SELECT count(*) FROM boss_encounters") == [["1"]]
+                assert desk.events("boss_appeared") == [(desk.USER, dict(bossName="Alpha Wolf", zoneName="Deep Forest"))]
+            assert [request[1] for request in box.received] == ["/watcher"]
+
+
+if __name__ == "__main__":
+    from check import run_tests
+    run_tests([scheduled])

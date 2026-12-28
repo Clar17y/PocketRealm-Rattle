@@ -231,6 +231,7 @@ impl Office {
             ..Default::default()
         };
         event.create(tx, &[])?;
+        onlinetriage::created(tx, &created)?;
         Ok(json(201, &object! {
             "ticket": object! {
                 "publicId": created.public_id,

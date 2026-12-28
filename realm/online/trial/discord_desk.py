@@ -11,8 +11,7 @@ import rounds
 import rows
 from check import Proxy, recording, run_tests, server, soon, sql, standstill
 
-KEY = "local-discord-trial-only-" + "x" * 16
-ON = dict(DISCORD_INTERNAL_API_KEY=KEY)
+ON = dict(DISCORD_INTERNAL_API_KEY=outside.BOT_KEY)
 GUILD, USER, OTHER = ("12345678901234567" + str(i) for i in range(3))
 MEMBER = dict(discordGuildId=GUILD, discordUserId=USER)
 EVENTS = "discord_notification_events"
@@ -22,8 +21,7 @@ TICKETS = "support/tickets/"
 
 
 def bot(s, path, body=None, expected=200):
-    status, reply, _ = s.ask("GET" if body is None else "POST", "/api/v1/discord/" + path,
-                             body=body, headers={"x-pocketrealm-bot-key": KEY})
+    status, reply = outside.bot_request(s, path, body)
     assert status == expected, (path, status)
     return reply
 
@@ -58,7 +56,7 @@ def messages(program):
         assert send(messageId=OTHER)["reason"] == "duplicate_fingerprint"
         sql("UPDATE discord_xp_events SET created_at=created_at-interval '1 millisecond'")
         last = send(messageId=OTHER)
-        assert (last["previousLevel"], last["newLevel"], last["xpGranted"]) == (1, 2, 1)
+        assert (last["previousLevel"], last["newLevel"], last["xpGranted"]) == (1, 2, 1), "daily limit"
         change = dict(messageId=GUILD, messageFingerprint="b" * 64)
         assert send(**change)["reason"] == "daily_cap"
         sql(f"UPDATE {PROFILES} SET daily_xp_date=daily_xp_date-1")
@@ -120,9 +118,8 @@ def tickets(program):
         assert view["title"] == "Note to [redacted-email]" and view["summary"].startswith("Private report body withheld.")
         bot(s, path + "action-context", expected=404)
         def claim(message):
-            return s.ask("POST", "/api/v1/discord/" + path + "triage-message",
-                         body=dict(guildId=GUILD, triageChannelId=OTHER, triageMessageId=message),
-                         headers={"x-pocketrealm-bot-key": KEY})[0]
+            return outside.bot_request(s, path + "triage-message",
+                                       dict(guildId=GUILD, triageChannelId=OTHER, triageMessageId=message))[0]
         with ThreadPoolExecutor(2) as pool:
             assert sorted(pool.map(claim, [USER, OTHER])) == [200, 409]
         context = bot(s, path + "action-context")["ticket"]
@@ -147,7 +144,7 @@ def notices(program):
     with server(program, **ON) as s:
         path = "notifications/preferences"
         read = path + "?guildId=" + GUILD + "&discordUserId=" + USER
-        bot(s, read, expected=404)
+        assert outside.bot_request(s, read)[0] == 404, "unlinked preferences"
         link()
         prefs = bot(s, read)["preferences"]
         assert len(prefs) == 7 and all(not item["enabled"] for item in prefs)
@@ -205,6 +202,32 @@ def webhook(program):
         lines = log.read()
         assert "private failure" not in lines and "/trial/secret" not in lines and REPORT["title"] not in lines
         assert lines.count("warning support triage delivery failed") == 4
+
+
+def delivery(program):
+    rows.load(rows.tables())
+    link()
+    proxy = Proxy()
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory)
+        outside.authorities(path)
+        with outside.service(path, 204, 204) as (box, settings):
+            settings["DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL"] = box.url + "/reports"
+            with server(program, proxy.url, **settings, **ON) as s:
+                proxy.plan = "after"
+                first = bot(s, "reports", REPORT, 201)["ticket"]["publicId"]
+                assert proxy.plan is None and proxy.probes > 0
+                second = bot(s, "reports", REPORT, 201)["ticket"]["publicId"]
+                # A single worker processes these posts in order. The second is a barrier for the first.
+                deadline = time.monotonic() + 8
+                while True:
+                    posted = [json.loads(r[3])["embeds"][0]["title"].split(":")[0] for r in box.received]
+                    if second in posted:
+                        break
+                    assert time.monotonic() < deadline, "second ticket missing"
+                    time.sleep(.02)
+                assert first in posted, "lost notice after commit"
+                assert posted.count(first) == 1, "ticket posted twice"
 
 
 def clocks(program):
@@ -290,7 +313,7 @@ def scout(program):
             def visit():
                 assert s.ask("POST", "/api/v1/pvp/scout", a, {"targetId": b})[0] == 200
             visit()
-            assert events("pvp_scout") == ([(USER, {"scouterName": "Trial"})] if settings else [])
+            assert events("pvp_scout") == ([(USER, {"scouterName": "Trial"})] if settings else []), "scout notice count"
             if settings:
                 with rounds.refuse_insert(EVENTS):
                     visit()
@@ -347,6 +370,6 @@ def kill(program):
 
 
 if __name__ == "__main__":
-    cases = [messages, adjustments, race, tickets, webhook, notices, concurrent_receipts,
+    cases = [messages, adjustments, race, tickets, webhook, delivery, notices, concurrent_receipts,
              clocks, episodes, scout, launch, finish, appearance, kill]
     run_tests({t.__name__: t for t in cases} | {"wipe": lambda p: finish(p, True)})

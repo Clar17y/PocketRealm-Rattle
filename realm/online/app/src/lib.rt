@@ -119,7 +119,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     if only.is_some() && log::enabled(log::WARN) { say("The clock stands still. This program is only for comparisons."); }
     // This has to come before the first thread.
     let Ok(signals) = Signals::new(&[Signal::Interrupt, Signal::Terminate]) else { return complain("The signals to stop can't be caught.") };
-    let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial, outside } =
+    let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial, mut outside } =
         match settings::load(only) {
             Ok(config) => config,
             Err(message) => return complain(&message),
@@ -148,7 +148,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         let Some(source) = offline.and_then(|a| Source::new(&a, options)) else { return complain("Invalid outage fixture.") };
         source
     } else { source };
-    if let Some((public, private, contact)) = outside.vapid {
+    if let Some((public, private, contact)) = outside.vapid.take() {
         if let Err(message) = onlinepush::start(&source, clock.clone(), outside.push_reach, log::enabled(log::ERROR),
             public, &private, contact) {
             return complain(message);
@@ -180,6 +180,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         Ok(pool) => pool,
         Err(message) => return complain(message),
     };
+    onlinediscord::configure(outside.link_secret, outside.web, rankings as u64, bot.is_some(), outside.triage);
     let mut game = Game {
         checkout: payments.is_some(), webhook: outside.webhook,
         mail: mail.as_ref().map(onlinemail::Sender::mailbox),

@@ -9,16 +9,16 @@ struct Settings {
     rankings: u64,
 }
 
+static SETTINGS: OnceLock<Settings> = OnceLock::new();
+
+pub fn configure(secret: Option<String>, web: String, rankings: u64, bot: bool, triage: Option<String>) {
+    let _ = SETTINGS.set(Settings { secret: secret.unwrap_or_default(), web, rankings });
+    if bot { onlinenews::enable_discord(); }
+    if let Some(url) = triage { onlinetriage::configure(url); }
+}
+
 fn settings() -> &'static Settings {
-    static SETTINGS: OnceLock<Settings> = OnceLock::new();
-    SETTINGS.get_or_init(|| {
-        let get = |key: &str| std::env::var(key).ok().filter(|value| !value.trim().is_empty());
-        let secret = get("DISCORD_LINK_CODE_SECRET").or_else(|| get("DISCORD_INTERNAL_API_KEY")).unwrap_or_default();
-        let web = get("POCKETREALM_WEB_BASE_URL").or_else(|| get("PUBLIC_WEB_URL"))
-            .unwrap_or_else(|| "http://localhost:3002".into());
-        let rankings = get("RANKING_SECONDS").and_then(|s| s.parse::<u64>().ok()).unwrap_or(60);
-        Settings { secret: secret.trim().to_string(), web, rankings }
-    })
+    SETTINGS.get_or_init(|| Settings { secret: String::new(), web: String::new(), rankings: 0 })
 }
 
 pub(super) enum Action {
@@ -63,7 +63,7 @@ impl Act for Request {
 
     fn shared_keys(&self) -> Vec<String> {
         if self.player.is_some() { vec![format!("account/{}", self.account)] }
-        else if matches!(self.action, Action::Rank(..)) { vec!["awards/rankings".into()] }
+        else if matches!(self.action, Action::Rank(..)) { vec![onlineparts::RANKING_READ.into()] }
         else { Vec::new() }
     }
 

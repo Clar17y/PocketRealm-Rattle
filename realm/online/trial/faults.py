@@ -35,6 +35,29 @@ CASES = {
         "expired": ("fallback", r"AssertionError\(\('character_level', 500, .*'INTERNAL_ERROR'.*\)\)"),
         "link": ("registration", r"AssertionError\(500\)"),
     },
+    "payments.py": {
+        "double_grant": ("ownership", r"AssertionError\('second grant'\)"),
+        "wrong_owner": ("ownership", r"AssertionError\('wrong owner'\)"),
+        "changed_bytes": ("ownership", r"AssertionError\('valid signature rejected'\)"),
+        "bot_key": ("guards", r"AssertionError\('bot key ignored'\)"),
+    },
+    "discord_links.py": {
+        "reuse_code": ("code_lifetime", r"AssertionError\('used code accepted'\)"),
+        "late_code": ("code_lifetime", r"AssertionError\('expired code accepted'\)"),
+        "repeat_duel": ("duels", r"AssertionError\('duel resolved twice'\)"),
+    },
+    "push.py": {
+        "push_early": ("commits", r"AssertionError\('uncommitted push'\)"),
+        "private_push": ("local", r"AssertionError\('private address reached'\)"),
+        "gone_push": ("outcomes", r"AssertionError\('subscription kept after 410'\)"),
+    },
+    "discord_desk.py": {
+        "twice_scout": ("scout", r"AssertionError\('scout notice count'\)"),
+        "lost_notice": ("delivery", r"AssertionError\('lost notice after commit'\)"),
+        "twice_ticket": ("delivery", r"AssertionError\('ticket posted twice'\)"),
+        "over_cap": ("messages", r"AssertionError\('daily limit'\)"),
+        "unlinked": ("notices", r"AssertionError\('unlinked preferences'\)"),
+    },
     "rounds.py": {
         "warning": ("boss_columns", r"AssertionError\('boss warning at error'\)"),
         "optional": ("refused_event", r"AssertionError\('silent'\)"),
@@ -109,29 +132,34 @@ def change(path, text):
         failed = "if !result.is_ok_and(|done| done.status == 204) {"
         return replace(text, failed, "if !(" + switch("visit") + ") && !result.is_ok_and(|done| done.status == 204) {")
     if path == "app/src/lib.rt":
-        return replace(text, "if (sent && workers.finished()", "if " + switch("stop") + " || (sent && workers.finished()")
+        return replace(text, "if (sent && onlinepush::finished() && workers.finished()", "if " + switch("stop") + " || (sent && workers.finished()")
     return text
+
+
+def fresh_players():
+    from pathlib import Path
+    import rows
+    from check import sql
+    if sql("SELECT current_database()") != [["pocketrealm_parity"]]:
+        raise ValueError("expected the disposable database")
+    tables = ",".join('public."' + t + '"' for t in rows.tables())
+    sql("BEGIN; TRUNCATE " + tables + "; " + Path("players.sql").read_text() + " COMMIT;")
 
 
 def repairs():
     """Give each selected trial the same disposable players as a fresh trial."""
-    from pathlib import Path
     import awards_kept
     import battle
     import entry
     import hero
     import people
     import rounds
-    import rows
     import world
-    from check import run_tests, server, sql, standstill
+    from check import run_tests, server, standstill
 
     def fresh(test):
         def run(program):
-            if sql("SELECT current_database()") != [["pocketrealm_parity"]]:
-                raise ValueError("expected the disposable database")
-            tables = ",".join('public."' + t + '"' for t in rows.tables())
-            sql("BEGIN; TRUNCATE " + tables + "; " + Path("players.sql").read_text() + " COMMIT;")
+            fresh_players()
             test(program)
         return run
 
@@ -159,6 +187,8 @@ def repairs():
 
 def check():
     def run(script, which, *cases):
+        if script in ("payments.py", "discord_links.py", "push.py"):
+            fresh_players()
         return subprocess.run([sys.executable, "-B", script, "./bin/faulty", *cases],
                               env=dict(os.environ, TRIAL_FAULT=which), text=True, capture_output=True, timeout=160)
 

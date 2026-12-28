@@ -54,14 +54,13 @@ fn pending(tx: &mut Tx<'_>, limit: i32) -> Work<Done> {
     let rows = tx.ask("SELECT id,discord_guild_id,discord_user_id,type,payload::text,(extract(epoch FROM created_at)*1000)::bigint
         FROM discord_notification_events WHERE delivered_at IS NULL AND failed_at IS NULL ORDER BY created_at LIMIT $1::integer",
         &[&limit])?;
-    let mut list = Vec::with_capacity(rows.len());
-    for row in &rows {
-        list.push(object! {
+    let list = rowbase::map_rows(&rows, |row| {
+        Ok(object! {
             "id": text(row, 0)?, "discordGuildId": text(row, 1)?, "discordUserId": rowbase::text(row, 2)?,
             "type": text(row, 3)?, "payload": json::read(text(row, 4)?.as_bytes()).ok_or(Fault::BadRow)?,
             "createdAt": onlineturns::iso_ms(rowbase::ms(row, 5)?.ok_or(Fault::BadRow)?)?
-        });
-    }
+        })
+    })?;
     Ok(json(200, &object! { "events": Json::List(list) }))
 }
 

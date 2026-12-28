@@ -3,10 +3,10 @@ use super::{Notice, appearance, encode, notice};
 use onlineworks::{Tx, Work};
 use std::sync::OnceLock;
 
-pub fn discord_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("DISCORD_INTERNAL_API_KEY").is_ok_and(|key| !key.trim().is_empty()))
-}
+static ENABLED: OnceLock<()> = OnceLock::new();
+
+pub fn enable_discord() { let _ = ENABLED.set(()); }
+pub fn discord_enabled() -> bool { ENABLED.get().is_some() }
 
 pub fn notify_player(tx: &mut Tx<'_>, player: &str, item: Notice<'_>) -> Work<()> {
     if !discord_enabled() { return Ok(()); }

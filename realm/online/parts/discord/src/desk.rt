@@ -32,9 +32,7 @@ pub(super) fn internal(req: &str) -> Done {
     done
 }
 
-pub(super) fn text(row: &rowbase::Row, column: usize) -> Work<String> {
-    rowbase::text(row, column)?.ok_or(Fault::BadRow)
-}
+pub(super) use discordmember::required as text;
 
 pub(super) fn unlinked(req: &str) -> Done {
     error(req, 404, "DISCORD_LINK_REQUIRED", "Discord account is not linked to a PocketRealm account")

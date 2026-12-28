@@ -49,9 +49,7 @@ pub fn status(tx: &mut Tx<'_>, account: &str, unlink: bool) -> Work<Done> {
 pub fn waiting(tx: &mut Tx<'_>, guild: &str) -> Work<Done> {
     let rows = tx.ask(&format!("SELECT {FIELDS} FROM discord_account_links WHERE discord_guild_id=$1
         AND unlinked_at IS NULL AND role_synced_at IS NULL ORDER BY linked_at"), &[&guild])?;
-    let mut links = Vec::new();
-    for row in &rows { links.push(link(row)?); }
-    Ok(json(200, &object! { "links": links }))
+    Ok(json(200, &object! { "links": rowbase::map_rows(&rows, link)? }))
 }
 
 pub fn sync(tx: &mut Tx<'_>, request: &str, id: &str) -> Work<Done> {

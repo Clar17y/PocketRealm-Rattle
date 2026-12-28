@@ -82,6 +82,8 @@ the bridge supplies the distinct player IDs for friends lists and profiles in th
 This update is independent of the one-second delay on chat presence broadcasts.
 
 One production thread schedules boss and expedition rounds and roulette every second.
+With the bot key set, the production scheduler checks full turn banks and removes old delivered notices at startup and every five minutes.
+Each preference has its own transaction. The next scan picks up missed work.
 It schedules spawns, latency writes and weekly jobs every minute, private cleanup hourly and latency retention daily.
 After a gap it scans each due slot once.
 Each cleanup pass removes up to 10,000 unlocked receipts older than an hour. It needs the index on `made`.
