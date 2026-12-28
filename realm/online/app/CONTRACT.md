@@ -5,13 +5,24 @@ checks its guards in order and validates fields last. Season and administrator r
 Unknown paths under /admin return 404 for everyone. The original checks access first and can return 401 or 403.
 Administrator routes check the account role on every request. A missing account or a revoked
 role returns 403. A failed role lookup returns 500. A token alone cannot grant this access.
+The desk writes its note about an action in the transaction of the action. For an administrator whose character is gone the
+note fails and the answer is 500, as in the original. Here nothing has happened then. The original keeps the event, the boss
+or the season.
 For the nine routes marked in the route table the part sees a refusal of the fields as `Input::Refused`
 and answers after it has looked at the state. If no part takes such a request, the refusal is the answer.
 Only an ended season is refused with 403. Every other state than active is 503, like a missing season.
-A query that nobody can decode keeps its raw text. A path segment like that is a 500.
+A query that nobody can decode keeps its raw text. A path segment like that is a 500, but only for somebody who passes
+the sign-in and the role. The PvP limiter and the season of the quests count before it too, because the original asks
+for them at the whole router. Every other limiter and season check comes behind it.
 Exactly one registration owns each route. The app handles health and dispatches the other
 twenty-four entry routes to the accounts crate. Each remaining route goes to one part. A registered
 part that returns no action still gives a 404 or the deferred refusal.
+
+The website locks a button only while its request runs, and these answers come sooner. When double clicks were tried, half of
+them came within 13 ms, in the original within 46 ms. So the second click more often counts as an order of its own.
+Where rows carry the same time, or a list has no order at all, PostgreSQL decides, and the two servers ask in different ways.
+The start page's bag, buffs, sites, members of a guild, skills and worn pieces can come in another order. A real clock seldom
+gives two rows the same time.
 
 A visit writes the time of the last activity at most once a minute per player, for each route with a
 sign-in and for the rankings if somebody has signed in. It comes behind the request itself, and because
@@ -49,7 +60,9 @@ and it is asked again after 250 ms. It leaves after 30 seconds, and beyond 256 i
 does. Delivery is best effort.
 The send cooldown is two seconds for world and one second for each other channel type. Whoever is
 too fast hears so without the database. Pins read the role and nothing else, without a lock or a receipt.
-The people part saves admitted sends and reads the current title. After a sign-in or detach,
+The people part saves admitted sends and reads the current title. The end of a season can remove a hero whose page is
+still open. The page then belongs to no zone and no guild, and the hero still speaks in the world room, without a title.
+After a sign-in or detach,
 the bridge supplies the distinct player IDs for friends lists and profiles in this process.
 This update is independent of the one-second delay on chat presence broadcasts.
 

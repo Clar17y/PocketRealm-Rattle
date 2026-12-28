@@ -228,7 +228,7 @@ def returning(s):
 
 
 def giant(s):
-    """Wounds of a stronger creature than any here, as another server can have left them."""
+    """Wounds of a creature with more health than the kernel takes for a wounded one."""
     who, _ = site(545)
     for hp, outcome in ((900, "defeat"), (5, "victory")):
         for seed in range(2200, 2219):
@@ -247,7 +247,7 @@ def giant(s):
         health = [entry["combatantBHpAfter"] for entry in fight["log"]]
         assert (fight["outcome"], fight["mobMaxHp"]) == (outcome, 787) and max(health) <= 787, (fight["outcome"], fight["mobMaxHp"], health)
         assert sql(f"SELECT count(*) FROM persisted_mobs WHERE player_id='{who}'") == [["0"]]
-    print("Wounds with 900 and 5 of 1000 HP fight with a maximum of 787, the most of any creature")
+    print("Wounds with 900 and 5 of 1000 HP fight with a maximum of 787")
 
 
 def exhausted(s):
@@ -349,6 +349,38 @@ def spawned(s):
     print("sites of the desk with monsters of two zones are fought by hand and at once")
 
 
+def spiderling(s):
+    """The table keeps the enemies of the expeditions in one zone. Whoever knows the ID of one can fight it there."""
+    who, _ = site(546)
+    key = ZONE[:-1] + "4"
+    sql(f"""INSERT INTO mob_templates(id,name,zone_id,level,hp,accuracy,defence,magic_defence,evasion,damage_min,damage_max,xp_reward,
+               encounter_weight,is_expedition_mob) VALUES ('{key}','Spiderling','{ZONE}',10,100,14,8,4,4,6,10,0,0,true)""")
+    enemy = {"zoneId": ZONE, "mobTemplateId": key}
+    status, body, _ = s.ask("POST", "/api/v1/combat/start", who, enemy)
+    assert status == 200 and any("Spiderling" in entry["actorName"] for entry in body["combat"]["log"]), (status, body)
+    assert sql(f"SELECT count(*) FROM player_bestiary WHERE player_id='{who}' AND mob_template_id='{key}'") == [["1"]]
+    assert turns(who) == 950
+    sql(f"UPDATE players SET current_zone_id='town',current_hp=100,is_recovering=false WHERE id='{who}'")
+    status, body, _ = s.ask("POST", "/api/v1/training/fight", who, {"mobTemplateId": key})
+    assert status == 200 and body["combat"]["combatantBMaxHp"] == 100, (status, body)
+    put(who, 0, 0, NOW)
+    sql(f"UPDATE players SET current_zone_id='{ZONE}' WHERE id='{who}'")
+    status, body, _ = s.ask("POST", "/api/v1/combat/start", who, enemy)
+    assert (status, body["error"]["code"]) == (400, "INSUFFICIENT_TURNS"), (status, body)
+    print("an enemy of the expeditions fights in its zone and in practice")
+
+
+def gone(s):
+    """A session can outlive its player."""
+    who = "49b2bb4e-dead-4000-8000-000000000000"
+    s.tokens[who] = token(who)
+    for path, body in (("combat/start", {"zoneId": ZONE}), ("exploration/start", {"zoneId": ZONE, "turns": 100}),
+                       ("gathering/mine", {"playerNodeId": ZONE, "turns": 30})):
+        status, answer, _ = s.ask("POST", "/api/v1/" + path, who, body)
+        assert (status, answer["error"]["code"], answer["error"]["message"]) == (404, "NOT_FOUND", "Player not found"), (path, answer)
+    print("a fight, an exploration and mining of a missing player are 404")
+
+
 def views(s):
     """The list of sites writes only when a monster has left meanwhile."""
     who, _ = site(531, 2)
@@ -445,8 +477,8 @@ def routes(names):
     prepare()
     proxy = Proxy()
     with server("./standstill", proxy.url, WORKERS=4) as s:
-        for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, views, wounded, returning, giant, exhausted,
-                     order, ranks, expired_room, wilds):
+        for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, spiderling, gone, views, wounded, returning, giant,
+                     exhausted, order, ranks, expired_room, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
 
