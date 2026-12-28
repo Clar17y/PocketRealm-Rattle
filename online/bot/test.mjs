@@ -18,7 +18,7 @@ async function rest() {
     discord(lab,100)
     lab.interactions.set('token',{id:id(3),channel_id:id(4)})
     const req = Object.assign(Readable.from(body?[Buffer.from(body)]:[]),{
-      method,url:'/api/v10/'+path,headers:{host:'discord.com',...headers}
+      method,url:'/api/v10/'+path,headers:{host:'discord.com','user-agent':'DiscordBot (https://example.org, 1.0)',...headers}
     })
     let status
     await http(lab,req,{writeHead(code){status=code},end(){},destroy(){status='refused'}})
@@ -33,13 +33,16 @@ async function rest() {
   await check('GET','gateway/bot',auth)
   for (const authorization of [undefined,'Bot wrong','Bearer '+env.DISCORD_BOT_TOKEN])
     await check('GET','gateway/bot',{authorization},null,/Authorization/)
+  for (const agent of [undefined,'','node','DiscordBot','DiscordBot (https://example.org)'])
+    await check('GET','gateway/bot',{...auth,'user-agent':agent},null,/User-Agent/)
   const callback = 'interactions/'+id(3)+'/token/callback'
   await check('POST',callback,json,'{"type":5}')
   await check('POST','webhooks/'+id(1)+'/token',json,'{}')
   await check('POST',callback,{},'{}',/Content-Type/)
   await check('POST',callback,{'content-type':'application/jsonp'},'{}',/Content-Type/)
   await check('POST',callback,json,'bad',/valid JSON/)
-  console.log('Checked Discord REST authorization, exceptions and JSON bodies')
+  await check('POST',callback,{...json,'user-agent':'node'},'{}',/User-Agent/)
+  console.log('Checked Discord REST authorization, program name, exceptions and JSON bodies')
 }
 
 function gateway() {
@@ -53,6 +56,28 @@ function gateway() {
   for (const query of ['encoding=json','v=9&encoding=json','v=10','v=10&encoding=etf'])
     assert.throws(()=>connect(query),/v=10 and encoding=json/)
   console.log('Checked gateway version and encoding')
+}
+
+function heartbeats() {
+  // The bot is told three events after its first heartbeat, then it sends these numbers.
+  function beats(...numbers) {
+    const lab = {seq:0}
+    let receive
+    const req = {url:'/?encoding=json&v=10',headers:{host:'gateway.discord.gg','sec-websocket-key':'test'}}
+    upgrade(lab,req,{write(){},setNoDelay(){},destroy(){},on(name,read){ if (name==='data') receive = read }})
+    for (const d of [null,...numbers]) {
+      const body = Buffer.from(JSON.stringify({op:1,d}))
+      receive(Buffer.concat([Buffer.from([0x81,0x80|body.length,0,0,0,0]),body]))
+      lab.seq = 3
+    }
+    return lab.error?.message
+  }
+  // The events can still be on their way at the second heartbeat, but not at the third.
+  assert.equal(beats(null,3,3),undefined)
+  assert.equal(beats(2,3),undefined)
+  for (const d of [null,2,4,'3']) assert.match(beats(null,d),/wrong sequence/)
+  assert.match(beats(4),/wrong sequence/)
+  console.log('Checked the sequence of heartbeats')
 }
 
 function exits(cwd) {
@@ -86,6 +111,7 @@ function exits(cwd) {
 export async function testLab() {
   await rest()
   gateway()
+  heartbeats()
   const cwd = mkdtempSync(join(tmpdir(),'bot-test-'))
   try { exits(cwd) }
   finally { rmSync(cwd,{recursive:true,force:true}) }

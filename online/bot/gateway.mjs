@@ -54,8 +54,12 @@ export function upgrade(lab,req,socket) {
     if (op!==1 && op!==2) throw Error('Unexpected gateway frame '+op)
     const {op:code,d} = JSON.parse(bytes)
     if (code===1) {
-      if (!lab.noAck) send({op:11,d:null})
-      else lab.missed = true
+      // What was sent before the last acknowledgement has arrived by now. Later events may still be on their way.
+      const told = lab.told ?? 0
+      if (d===null ? told>0 : !Number.isInteger(d) || d<told || d>lab.seq) throw Error('Heartbeat with a wrong sequence')
+      if (lab.noAck) { lab.missed = true; return }
+      send({op:11,d:null})
+      lab.told = lab.seq
       return
     }
     if (![2,6].includes(code)) throw Error('Unexpected gateway opcode '+code)
@@ -65,7 +69,7 @@ export function upgrade(lab,req,socket) {
     lab.noAck = false
     if (code===6) lab.event('RESUMED',{})
     else {
-      lab.seq = 0
+      lab.seq = lab.told = 0
       lab.event('READY',{v:10,user:lab.bot,application:{id:id(1),flags:0},
         session_id:'local-session',resume_gateway_url:address,guilds:[{id:id(2),unavailable:true}]})
       lab.event('GUILD_CREATE',lab.guild())
