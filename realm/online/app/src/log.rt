@@ -7,25 +7,14 @@ use json::Json;
 use onlinedoor::Method;
 use onlineworks::{Failure, Why};
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
+pub use onlineworks::log::{enabled, ERROR, INFO, WARN};
 use std::time::{Instant, SystemTime};
-
-pub const INFO: usize = 2;
-pub const WARN: usize = 3;
-pub const ERROR: usize = 4;
-static LEVEL: AtomicUsize = AtomicUsize::new(INFO);
 
 pub fn configure() -> Result<(), &'static str> {
     let default = if std::env::var("NODE_ENV").as_deref() == Ok("production") { "info" } else { "debug" };
     let name = crate::settings::read("LOG_LEVEL", default)?;
-    let names = ["trace", "debug", "info", "warn", "error", "fatal", "silent"];
-    let level = names.iter().position(|&level| level == name).ok_or(
-        "LOG_LEVEL needs trace, debug, info, warn, error, fatal or silent.")?;
-    LEVEL.store(level, Ordering::Relaxed);
-    Ok(())
+    onlineworks::log::configure(&name)
 }
-
-pub fn enabled(level: usize) -> bool { LEVEL.load(Ordering::Relaxed) <= level }
 
 /// What the server is working on.
 #[derive(Clone)]

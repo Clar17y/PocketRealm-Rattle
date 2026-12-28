@@ -182,7 +182,7 @@ with half of these numbers and watch the load.
 | `PLACES` / `KEPT_STATEMENTS` | 2048 / 512 | 1024 queued actions / 0 disables statement caching |
 | `CONNECTIONS` | 4096 | 8192 connections (8 to 1,000,000). One eighth, rounded down, stays free for ordinary requests |
 | `PER_ADDRESS` / `LIVE_OPENINGS` | 256 / 10 | 128 connections / 5 new live sessions per second per address |
-| `RANKING_SECONDS` | 60 | 300 keeps rankings for five minutes (0 to 900). 0 calculates each one, for the comparison with the original |
+| `RANKING_SECONDS` | 60 | Seconds before refresh (0 to 900). If a read fails an older page can still appear with its original time. 0 disables storage |
 | `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | 15 / 30 | 10 minutes / 7 days |
 | `RESEND_API_KEY` | unset, no mail | Set the sending key as a runtime secret to enable Resend |
 | `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain |
@@ -279,6 +279,11 @@ The log includes the selected level and higher levels. A failed start and comman
 At `info` the first line reads `PocketRealm 0.1.0` or gives the nonblank `APP_VERSION` in its place.
 The server also announces the listener, disabled mail and shutdown at this level.
 `Guild disbanded guild=ID leader=ID` appears at `info` once the database confirms the deletion. A reduced connection limit is a warning.
+At `warn`, `warning invalid boss JSON COLUMN` names a discarded column without its contents.
+At `error`, `optional step refused SQLSTATE FIXED_SQL` reports a rejected step that the transaction can skip.
+It includes at most 120 characters of the fixed statement, without parameter values.
+A failed round reports `background KIND/ID STATUS retry=Ns`. An older weekly job closed without a payout
+reports `background weekly-piece/JOB 500 closed`. Both use `error`.
 At `error` it reports answers from 500 on, failed background actions, mail failures and the final mail drop count.
 This includes `RESULT_UNKNOWN` when a change may have been saved without an answer from the database.
 A line such as `TIME REQUEST-ID GET /api/v1/turns 499 CLIENT_LEFT - -` means the peer closed its sending side
@@ -337,7 +342,8 @@ starting the other. Check saved state before retrying a lost reply.
 
 When taking over a database, run `./online check` on a copy first. It also names bosses other than Alpha Wolf or
 Ancient Spirit, more than 64 signups in a boss round and missing or unknown expedition themes.
-These can stall a fight and an open boss can block the next one. Ask an administrator to cancel affected events.
+An unsupported boss or too many signups can stall a fight and block the next boss. Ask an administrator to cancel affected events.
+An expedition with a missing room or an unknown theme ends as failed when the next step is due.
 Ask a leader or officer of the guild to abandon affected expeditions still recruiting or in progress.
 Correct the reported rows and rerun the check.
 

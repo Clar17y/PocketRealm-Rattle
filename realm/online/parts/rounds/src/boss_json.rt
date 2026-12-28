@@ -11,7 +11,9 @@ fn column(raw: Option<&str>, name: &str, read: Reader, empty: Json) -> Json {
         Some(value) => if let Some(valid) = read(&value) { return valid; },
         None => {}
     }
-    let _ = writeln!(io::stderr(), "warning invalid boss JSON {name}");
+    if onlineworks::log::enabled(onlineworks::log::WARN) {
+        let _ = writeln!(io::stderr(), "warning invalid boss JSON {name}");
+    }
     empty
 }
 

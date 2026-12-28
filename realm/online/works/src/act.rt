@@ -96,7 +96,9 @@ impl Tx<'_> {
         let result = match step(self) {
             Ok(value) => Some(value),
             Err(Fault::Db(error)) if local_refusal(&error) => {
-                let _ = writeln!(io::stderr(), "optional step refused {} {}", state(&error), self.base.last());
+                if crate::log::enabled(crate::log::ERROR) {
+                    let _ = writeln!(io::stderr(), "optional step refused {} {}", state(&error), self.base.last());
+                }
                 self.ask("ROLLBACK TO SAVEPOINT optional_step", &[])?;
                 if !delivery { self.ends.delivery = None; }
                 if !undone { self.ends.tell_undone(); }

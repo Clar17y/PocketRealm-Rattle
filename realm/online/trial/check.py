@@ -193,7 +193,14 @@ class Server:
         if program == "./bin/faulty":
             env["TRIAL_FAULT"] = os.environ["TRIAL_FAULT"]
         self.process = subprocess.Popen([program], env=env, stdout=subprocess.PIPE, stderr=log, text=True)
-        self.port = int(self.process.stdout.readline().rsplit(":", 1)[1].rstrip(".\n"))
+        # Quiet levels omit the listener line. The caller supplies a port in that case.
+        self.port = int(env["PORT"])
+        if not self.port:
+            if not select.select([self.process.stdout], [], [], 30)[0]:
+                self.process.kill()
+                self.process.wait(10)
+                raise AssertionError("missing listener line")
+            self.port = int(self.process.stdout.readline().rsplit(":", 1)[1].rstrip(".\n"))
         self.tokens = {}
 
     def send(self, method: str, path: str, who: str | None = None, body=None, timeout: float = 60, headers=()):
@@ -232,8 +239,12 @@ class Server:
     def ready(self, wanted: int = 200, seconds: float = 15) -> float:
         start = time.monotonic()
         while time.monotonic() < start + seconds:
-            if self.ask("GET", "/health/ready")[0] == wanted:
-                return time.monotonic() - start
+            try:
+                if self.ask("GET", "/health/ready")[0] == wanted:
+                    return time.monotonic() - start
+            except ConnectionRefusedError:
+                if self.process.poll() is not None:
+                    raise
             time.sleep(0.02)
         raise AssertionError(f"/health/ready is not {wanted}")
 

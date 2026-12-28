@@ -5,6 +5,7 @@ import time
 
 import check
 import rounds
+from hosted import PLAIN, hosting
 from check import player, server, soon, sql, this_monday
 
 
@@ -62,17 +63,22 @@ def weekly(program):
 
 
 def failed_round(program):
+    for level in ("error", "fatal"):
+        round_log(program, level)
+
+
+def round_log(program, level):
     (bad, _), (good, _) = rounds.broken_pair(False)
     with tempfile.TemporaryFile("w+") as log:
-        with server(program, log=log, ONLINE_TRIAL=0):
+        with server(program, PLAIN, log=log, **hosting(LOG_LEVEL=level)):
             # At least one more scan, and both within the five seconds before the next try.
             soon(f"SELECT round_number FROM guild_expeditions WHERE id='{good}'", [["1"]], 3)
             time.sleep(1.2)
         log.seek(0)
         lines = [line.strip() for line in log if line.startswith("background run/")]
-    assert lines == [f"background run/{bad} 500 retry=5s"], lines
+    assert lines == ([f"background run/{bad} 500 retry=5s"] if level == "error" else []), (level, lines)
     assert sql(f"SELECT round_number FROM guild_expeditions WHERE id='{bad}'") == [["-1"]]
-    print("ok one logged expedition failure, healthy peer advanced independently", flush=True)
+    print("ok expedition failure at", level, "and healthy peer advanced independently", flush=True)
 
 
 if __name__ == "__main__":
