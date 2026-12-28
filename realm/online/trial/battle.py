@@ -14,9 +14,10 @@ ZONE = "49b2bb4e-feef-4000-8000-000000000101"
 
 
 def prepare():
-    # Exercise the server's first-write installation on a fresh database.
+    # Exercise the server's first-write installation on a fresh database. Whoever loses a fight wakes up in the starter town.
     sql(f"""
-        INSERT INTO zones(id,name,travel_cost,zone_type) VALUES ('{ZONE}','Forest Edge',1,'wilderness'),('town','Millbrook',1,'town');
+        INSERT INTO zones(id,name,travel_cost,zone_type,is_starter)
+            VALUES ('{ZONE}','Forest Edge',1,'wilderness',false),('town','Millbrook',1,'town',true);
         INSERT INTO mob_families(id,name,site_noun_small,site_noun_medium,site_noun_large)
             VALUES ('rodents','Rodents','Nest','Nest','Nest');
         INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
@@ -266,36 +267,42 @@ def exhausted(s):
 
 
 def wilds(s):
-    """A guild member wins one fight. Then the mouse grows until it knocks him out, and keeps its wounds."""
+    """A guild member wins one fight. Then the mouse grows until it knocks him out, and keeps its wounds. With these seeds it returns."""
     who, _ = site(529)
     key = guild("wilds", who, contracts=[("kill_count", 0, 1000), ("kill_family", 4, 5)])
     sql(f"UPDATE players SET home_town_id='town',gold=1000 WHERE id='{who}'")
-    def fight():
-        return s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE, "mobTemplateId": MOUSE})[:2]
-    status, body = fight()
+    def fight(seed):
+        return s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE, "mobTemplateId": MOUSE},
+                     headers={"x-request-id": player(2300 + seed)})[:2]
+    status, body = fight(1)
     assert status == 200 and body["combat"]["outcome"] == "victory", (status, body)
     paid = {"kill_count": (1, "active"), "kill_family": (5, "completed")}, [1, 51, 125, 7]
     assert (contracts(key), numbers(key)) == paid, (contracts(key), numbers(key))
     sql(f"UPDATE mob_templates SET level=100,hp=100000,accuracy=1000,damage_min=10,damage_max=10 WHERE id='{MOUSE}'")
-    gold, wounds = 1000, 0
+    gold, wounds, back = 1000, 0, 0
     for fights in range(2, 20):
-        status, body = fight()
+        status, body = fight(fights)
         assert status == 200 and body["combat"]["outcome"] == "defeat", (status, body)
         end, full = body["combat"]["fleeResult"], body["combat"]["mobMaxHp"]
         gold -= end["goldLost"]
         left = body["combat"]["log"][-1]["combatantBHpAfter"]
         wounds += left < full
-        assert sql(f"SELECT current_hp,max_hp,damaged_at={NOW} FROM persisted_mobs WHERE player_id='{who}'") == (
-            [[str(left), str(full), "t"]] if left < full else []), (left, full)
+        saved = sql(f"SELECT current_hp,max_hp,damaged_at={NOW} FROM persisted_mobs WHERE player_id='{who}'")
+        # A mouse that returns shows its old maximum, at most 787. Its row gets the maximum of its new form.
+        if full == 787:
+            back += 1
+            assert saved[0][::2] == [str(left), "t"] and int(saved[0][1]) > full, (left, saved)
+        else:
+            assert saved == ([[str(left), str(full), "t"]] if left < full else []), (left, full, saved)
         if end["outcome"] == "knockout":
             break
     assert end["isRecovering"] and end["recoveryCost"] == body["combat"]["playerMaxHp"] and end["remainingHp"] == 0, end
     assert body["combat"]["respawnedTo"] == {"townId": "town", "townName": "Millbrook"}, body
     assert sql(f"SELECT gold,current_zone_id,is_recovering FROM players WHERE id='{who}'") == [[str(gold), "town", "t"]]
     assert sql(f"SELECT total_turns_spent,total_deaths FROM player_stats WHERE player_id='{who}'") == [[str(50 * fights), "1"]]
-    assert wounds, "nobody hurt the mouse"
+    assert wounds and back, "nobody hurt the mouse, or it never returned"
     assert (contracts(key), numbers(key)) == paid, "a lost fight owes nothing"
-    status, body = fight()
+    status, body = fight(20)
     assert status == 400 and body["error"]["code"] == "IS_RECOVERING", (status, body)
     print("a victory pays guild and contracts once, a knockout costs gold and ends at home")
 
@@ -354,8 +361,7 @@ def spiderling(s):
     who, _ = site(546)
     key = ZONE[:-1] + "4"
     sql(f"""INSERT INTO mob_templates(id,name,zone_id,level,hp,accuracy,defence,magic_defence,evasion,damage_min,damage_max,xp_reward,
-               encounter_weight,is_expedition_mob) VALUES ('{key}','Spiderling','{ZONE}',10,100,14,8,4,4,6,10,0,0,true);
-            UPDATE players SET home_town_id='town' WHERE id='{who}';""")
+               encounter_weight,is_expedition_mob) VALUES ('{key}','Spiderling','{ZONE}',10,100,14,8,4,4,6,10,0,0,true)""")
     enemy = {"zoneId": ZONE, "mobTemplateId": key}
     status, body, _ = s.ask("POST", "/api/v1/combat/start", who, enemy)
     assert status == 200 and any("Spiderling" in entry["actorName"] for entry in body["combat"]["log"]), (status, body)
@@ -482,6 +488,10 @@ def routes(names):
     prepare()
     proxy = Proxy()
     with server("./standstill", proxy.url, WORKERS=4) as s:
+        # One address per player, as in the storm trial. One address alone may send 120 requests and begin 30 fights in a minute.
+        send = s.send
+        s.send = lambda method, path, who=None, *more, headers=(), **options: send(method, path, who, *more, **options,
+            headers={"x-forwarded-for": f"192.0.2.{int((who or '0')[-12:], 16) % 250 + 1}", **dict(headers)})
         for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, spiderling, gone, views, wounded, returning, giant,
                      exhausted, order, ranks, expired_room, wilds):
             if not names or test.__name__ in names:
