@@ -8,11 +8,22 @@ pub(super) const PREFIXES: [&str; 11] = [
     "", "weak", "frail", "tough", "gigantic", "swift", "ferocious", "shaman", "venomous", "ancient", "spectral",
 ];
 
+// Combatants carry the name of the applied variant. Site labels can also show an unknown stored prefix.
+pub(super) fn variant(name: &str, modifier: u32) -> String {
+    display(name, PREFIXES.get(modifier as usize).copied())
+}
+
 pub(super) fn display(name: &str, prefix: Option<&str>) -> String {
     match prefix.and_then(|s| s.chars().next().map(|first| (first, s))) {
         Some((first, s)) => format!("{}{} {name}", first.to_ascii_uppercase(), s.get(1..).unwrap_or("")),
         None => name.to_string(),
     }
+}
+
+pub(super) fn scaled(value: impl Into<f64>, multiplier: f64) -> Work<u32> {
+    let v = (value.into() * multiplier.max(0.1)).round().max(1.0);
+    if !v.is_finite() || v > 1_000_000.0 { return Err(Fault::BadRow); }
+    Ok(v as u32)
 }
 
 pub(super) fn mob(row: &Mob, zone: &str, hp: f64, damage: f64) -> Work<roster::Mob> {
@@ -23,11 +34,6 @@ pub(super) fn mob(row: &Mob, zone: &str, hp: f64, damage: f64) -> Work<roster::M
             .find(|m| m.name == row.name && atlas::name(m.zone) == zone && m.boss == row.is_boss)
     };
     let mut m = known.ok_or(Fault::BadRow)?;
-    let scaled = |value: i32, multiplier: f64| -> Work<u32> {
-        let v = (f64::from(value) * multiplier.max(0.1)).round().max(1.0);
-        if !v.is_finite() || v > 1_000_000.0 { return Err(Fault::BadRow); }
-        Ok(v as u32)
-    };
     m.hp = scaled(row.hp, hp)?;
     m.low = scaled(row.damage_min, damage)?;
     m.high = scaled(row.damage_max, damage)?;
@@ -37,7 +43,7 @@ pub(super) fn mob(row: &Mob, zone: &str, hp: f64, damage: f64) -> Work<roster::M
     m.evasion = positive(row.evasion)?;
     m.level = positive(row.level)?;
     m.magic = row.damage_type == "magic";
-    m.xp = positive(row.xp_reward)?;
+    m.xp = row.xp_reward.max(0) as u32;
     if m.low > m.high { return Err(Fault::BadRow); }
     Ok(m)
 }

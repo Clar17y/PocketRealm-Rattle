@@ -70,11 +70,12 @@ pub(super) fn encounter(tx: &mut Tx<'_>, player: &str, mob: &Mob) -> Work<Option
 }
 
 pub(super) fn save(tx: &mut Tx<'_>, player: &str, mob: &Mob, hp: u32, max: u32) -> Work<()> {
-    let old = injury(tx, player, mob)?;
     if hp >= max {
-        if let Some(record) = old { record.delete(tx)?; }
+        tx.ask("DELETE FROM persisted_mobs WHERE player_id=$1::text AND mob_template_id=$2::text AND zone_id=$3::text",
+            &[&player, &mob.id, &mob.zone_id])?;
         return Ok(());
     }
+    let old = injury(tx, player, mob)?;
     let row = PersistedMob {
         id: old.as_ref().map(|r| r.id.clone()).unwrap_or_default(),
         player_id: player.to_string(), zone_id: mob.zone_id.clone(), mob_template_id: mob.id.clone(),

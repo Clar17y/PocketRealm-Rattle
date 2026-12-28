@@ -111,7 +111,9 @@ impl Battle {
         };
         let mut history = combat.clone();
         let mut recorded = rewards.clone();
-        put(&mut recorded, "baseXp", amount);
+        // Without a prefix the original keeps the signed template value alongside the award.
+        let base_xp = if win && prefix == 0 { f64::from(mob.xp_reward) } else { f64::from(amount) };
+        put(&mut recorded, "baseXp", base_xp);
         put(&mut history, "zoneName", zone.name);
         put(&mut history, "source", "zone_combat");
         put(&mut history, "rewards", recorded);

@@ -158,7 +158,10 @@ impl Act for Battle {
         let mut done = match &self.action {
             Action::Template(cmd) => self.template(tx, cmd),
             Action::Cooldown => self.cooldown(tx),
-            Action::Train(mob, prefix) => self.guarded(tx, |tx| self.train(tx, mob, prefix.as_deref())),
+            Action::Train(mob, prefix) => {
+                let since = std::time::Instant::now();
+                self.guarded(tx, |tx| self.train(tx, mob, prefix.as_deref(), since))
+            }
             Action::Enter(id, manual) => self.enter(tx, id, *manual, &mut dues),
             Action::Round(id, target) => self.advance(tx, id, *target, &mut dues),
             Action::Sites(q) => sites::list(tx, &self.player, q),

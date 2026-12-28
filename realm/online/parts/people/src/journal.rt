@@ -128,7 +128,7 @@ fn line(e: &Event, attacker: &str, defender: &str) -> Work<Json> {
 }
 
 /// What the attacker's actions dealt or cost, by skill. A wound that goes on counts for the skill that dealt it last.
-fn totals(f: &Fight, style: &str, cost: bool) -> Json {
+fn totals(f: &Fight, weapon_skill: &str, cost: bool) -> Json {
     let mut sums = [0u32; 3];
     let mut wounds = Vec::new();
     for e in &f.log {
@@ -139,7 +139,7 @@ fn totals(f: &Fight, style: &str, cost: bool) -> Json {
             (index, if cost { 0 } else { e.damage })
         } else {
             let Some(action) = rotations::action(e.action) else { continue; };
-            let skill = if action.scaling == "weapon" { style } else { action.scaling };
+            let skill = if action.scaling == "weapon" { weapon_skill } else { action.scaling };
             let index = match skill { "melee" => 0, "ranged" => 1, "magic" => 2, _ => continue };
             if let Some(name) = wound { wounds.push((name, index)); }
             (index, if cost { action.stamina.saturating_add(action.mana) } else { e.damage })
@@ -152,7 +152,7 @@ fn totals(f: &Fight, style: &str, cost: bool) -> Json {
 
 pub use onlineprogress::stored;
 
-pub fn render(f: &Fight, a: &Fighter, b: &Fighter, who: &str, target: &str, style: &str, spar: Option<[u32; 3]>) -> Work<Json> {
+pub fn render(f: &Fight, a: &Fighter, b: &Fighter, who: &str, target: &str, weapon_skill: &str, spar: Option<[u32; 3]>) -> Work<Json> {
     let entries = f.log.iter().map(|e| line(e, who, target)).collect::<Work<Vec<_>>>()?;
     let log = onlinefighters::map_log(&entries)?;
     let outcome = match f.outcome { pvp::WIN => "victory", pvp::LOSS => "defeat", _ => "draw" };
@@ -175,6 +175,6 @@ pub fn render(f: &Fight, a: &Fighter, b: &Fighter, who: &str, target: &str, styl
         "combatantAMaxMana": a.mana, "combatantBMaxMana": b.mana,
         "combatantAManaRemaining": f64::from_bits(mana.to_bits()), "combatantBManaRemaining": f64::from_bits(magic.to_bits()),
         "potionsConsumed": Json::List(Vec::new()), "totalRounds": f.rounds,
-        "damageByScalingStat": totals(f, style, false), "resourceCostByScalingStat": totals(f, style, true)
+        "damageByScalingStat": totals(f, weapon_skill, false), "resourceCostByScalingStat": totals(f, weapon_skill, true)
     })
 }

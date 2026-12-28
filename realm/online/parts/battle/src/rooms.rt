@@ -64,11 +64,10 @@ fn discard(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<()> {
 
 fn plan(slots: &[fighters::Slot]) -> Work<Vec<rotations::Slot>> { slots.iter().map(fighters::slot).collect() }
 
-fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, site: &EncounterSite, zone: &str, multiplier: f64)
-    -> Work<(Vec<Json>, u32)>
+fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, site: &EncounterSite, zone: &str, modifiers: &onlineevents::Modifiers)
+    -> Work<Vec<Json>>
 {
     let mut result = Vec::new();
-    let mut family = 0;
     // Combat uses role order. Decay still consumes the stored slots in order.
     let mut living = Vec::new();
     for m in mobs.iter().filter(|m| m.room == room && m.status == Status::Alive) {
@@ -85,26 +84,17 @@ fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, site: &EncounterSite, zo
             onlineground::zone(tx, onlineground::ZoneKey::Id(&row.zone_id))?
         };
         let mob = load::mob(&row, home.as_ref().map_or(zone, |z| z.name.as_str()), 1.0, 1.0)?;
-        let (cap, xp) = sites::vitals(&row, m, multiplier)?;
-        family = mob.family;
+        let (cap, xp) = sites::vitals(&row, m, modifiers.mob_hp)?;
+        let modifier = sites::prefix(m.prefix.as_deref());
+        let s = frontier::stats(mob, modifier, 0);
+        let low = load::scaled(s.low, modifiers.mob_damage)?;
+        let high = load::scaled(s.high, modifiers.mob_damage)?;
+        let stats = vec![s.accuracy, s.defence, s.magic_defence, s.evasion, low, high, s.magic];
         result.push(object! { "slot": f64::from(m.slot), "mobId": format!("encounter-mob-{}", m.slot), "mob": mob.id,
             "name": row.name.clone(), "role": m.role.clone(), "rank": rank, "prefix": m.prefix.clone(), "cap": cap, "xp": xp,
-            "display": load::display(&format!("{label}{}", row.name), m.prefix.as_deref()), "modifier": sites::prefix(m.prefix.as_deref()) });
+            "display": load::display(&format!("{label}{}", row.name), m.prefix.as_deref()), "modifier": modifier, "stats": stats });
     }
-    Ok((result, family))
-}
-
-fn marks(events: &[onlineevents::Event], site: &EncounterSite, family: u32) -> Vec<Json> {
-    let mut result = Vec::new();
-    for event in events {
-        let row = &event.row;
-        if row.target_family.as_ref().is_some_and(|s| s != &site.mob_family_id) { continue; }
-        if let Some(kind) = (0..worldevents::COUNT).find(|i| worldevents::text(*i).0 == row.title) {
-            let target = if row.target_family.is_some() { family } else { 0 };
-            result.push(object! { "kind": kind, "target": target });
-        }
-    }
-    result
+    Ok(result)
 }
 
 impl Battle {
@@ -142,13 +132,11 @@ impl Battle {
             tx.ask("UPDATE encounter_sites SET current_room=$2::integer WHERE id=$1::text", &[&id, &current])?;
         }
         let (zone, family) = sites::labels(tx, &site)?;
-        let mut local = onlineevents::active(tx, Some(&site.zone_id))?;
+        let local = onlineevents::active(tx, Some(&site.zone_id))?;
         let global = onlineevents::active(tx, None)?;
         let modifiers = onlineevents::effects(&local, &global, Some(&site.mob_family_id), None)?.multipliers;
-        let (members, group) = party(tx, &state.mobs, current, &site, &zone, modifiers.mob_hp)?;
+        let members = party(tx, &state.mobs, current, &site, &zone, &modifiers)?;
         if members.is_empty() { return Ok(self.error(410, "SITE_DECAYED", "No valid mobs in encounter room")); }
-        local.extend(global);
-        let events = marks(&local, &site, group);
         let prep = fighters::prepare(tx, player, None, hp.max)?;
         let levels = prep.scaling.levels;
         let (mask, worn) = fighters::gear(&prep);
@@ -157,7 +145,7 @@ impl Battle {
         let base = object! {
             "playerId": player, "username": self.username.clone(), "siteId": id, "siteName": site.name,
             "mobFamilyId": site.mob_family_id, "mobFamilyName": family, "zoneId": site.zone_id, "zoneName": zone,
-            "room": f64::from(current), "totalRooms": f64::from(site.total_rooms), "marks": events, "party": members,
+            "room": f64::from(current), "totalRooms": f64::from(site.total_rooms), "marks": Json::List(Vec::new()), "party": members,
             "attributes": vec![s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion],
             "skills": vec![levels.melee as u32, levels.ranged as u32, levels.magic as u32, 0], "mask": mask, "worn": worn.to_vec(),
             "attackSkill": prep.attack_skill, "boost": prep.guild.xp_boost, "stock": stock.to_vec(),

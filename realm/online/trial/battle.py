@@ -174,6 +174,254 @@ def plans(s):
     print("templates and practice including cooldown, no payment or persistent damage")
 
 
+def slow_training(s):
+    """Hold the bestiary read after the worker samples the clock."""
+    who = player(551)
+    sql(f"""UPDATE players SET current_zone_id='town',current_hp=100 WHERE id='{who}';
+        INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at) VALUES ('{who}','{MOUSE}',1,{NOW});""")
+    warm_visit(s, who)
+    holder = Session()
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            holder.ask("BEGIN; LOCK TABLE player_bestiary IN ACCESS EXCLUSIVE MODE;")
+            fight = pool.submit(s.ask, "POST", "/api/v1/training/fight", who, {"mobTemplateId": MOUSE})
+            waits()
+            time.sleep(0.15)
+            assert not fight.done()
+        finally:
+            holder.close()
+        status, body, _ = fight.result()
+    assert status == 200 and body["cooldownSeconds"] == 60, status
+    # The comparison clock is fixed. The stored deadline must also include the preparation delay.
+    wait = sql(f"""SELECT until_ms-(extract(epoch FROM {NOW})*1000)::bigint FROM rattle.cooldowns
+        WHERE subject='training:cooldown:{who}'""")
+    assert int(wait[0][0]) >= 60150, wait
+    assert s.ask("POST", "/api/v1/training/fight", who, {"mobTemplateId": MOUSE})[0] == 429
+
+
+def training_prefix(s):
+    for i, (prefix, name, hp) in enumerate((("Fierce", "Field Mouse", 8), ("tough", "Tough Field Mouse", 12)), 552):
+        who = player(i)
+        sql(f"""UPDATE players SET current_zone_id='town',current_hp=100 WHERE id='{who}';
+            INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at) VALUES ('{who}','{MOUSE}',1,{NOW});
+            INSERT INTO player_bestiary_prefixes(player_id,mob_template_id,prefix,kills,first_seen_at)
+                VALUES ('{who}','{MOUSE}','{prefix}',1,{NOW});""")
+        path = "/api/v1/training/fight"
+        status, error, _ = s.ask("POST", path, who, {"mobTemplateId": MOUSE, "prefix": "swift"})
+        assert status == 400 and error["error"]["code"] == "PREFIX_NOT_IN_BESTIARY"
+        status, body, _ = s.ask("POST", path, who, {"mobTemplateId": MOUSE, "prefix": prefix})
+        assert status == 200 and body["combat"]["combatantBMaxHp"] == hp, status
+        enemies = [e["actorName"] for e in body["combat"]["log"] if e["actor"] == "combatantB"]
+        assert set(enemies) == {name}, (prefix, enemies)
+
+
+def active_plan(who, *actions):
+    sql(f"INSERT INTO combat_templates(id,player_id,name,is_active,updated_at) VALUES ('{who}','{who}','Plan',true,{NOW})")
+    for order, action in enumerate(actions):
+        sql(f"""INSERT INTO combat_template_slots(id,template_id,sort_order,action_id)
+            VALUES ('{who}-{order}','{who}',{order},'{action}')""")
+
+
+def room_stats(s):
+    """The saved party keeps its stats. Only the player's plan changes between rounds."""
+    who, manual = site(554)
+    other, auto = site(555)
+    headers = {"x-request-id": player(1200)}
+    sql(f"""
+        UPDATE encounter_sites SET mobs=jsonb_set(jsonb_set(mobs,'{{mobs,0,role}}','"mini_boss"'),
+            '{{mobs,0,prefix}}','"tough"') WHERE player_id IN ('{who}','{other}');
+        UPDATE mob_templates SET hp=100,damage_min=10,damage_max=10,accuracy=100,evasion=20,
+            defence=5000,magic_defence=5000,damage_type='magic' WHERE id='{MOUSE}';
+        INSERT INTO world_events(id,type,zone_id,title,description,effect_type,effect_value,started_at,status,created_by)
+            VALUES ('room-damage','mob','{ZONE}','Extra damage','Trial','damage_up',0.5,{NOW},'active','system');
+    """)
+    try:
+        assert s.ask("POST", manual + "start-room", who, {})[0] == 200
+        status, result, _ = s.ask("POST", auto + "auto-resolve", other, {}, headers=headers)
+        assert status == 200, (status, result.get("error"))
+    finally:
+        sql(f"""DELETE FROM world_events WHERE id='room-damage';
+            UPDATE mob_templates SET hp=8,damage_min=1,damage_max=3,accuracy=8,evasion=2,
+                defence=1,magic_defence=0,damage_type='physical' WHERE id='{MOUSE}';""")
+    active_plan(who, "fire_bolt")
+    resumed = s.ask("POST", manual + "start-room", who, {})[1]
+    assert resumed["mobs"][0]["maxHp"] == 360
+    status, reply, _ = s.ask("POST", manual + "round", who, {}, headers=headers)
+    assert status == 200 and reply["outcome"] == "ongoing", status
+    for log, action in ((reply["roundLog"], "fire_bolt"), (result["rounds"][0]["log"], "light_attack")):
+        phases = log["phases"]
+        attack, move = phases["playerAttacks"][0], phases["mobActions"][0]
+        assert (attack["actionId"], attack["defenderAvoidScore"], attack.get("totalDamage")) == (action, 21, 1), attack
+        assert move["actionId"] == "boss_magic_attack", move
+        target = move["targets"][0]
+        # Tough raises 10 to 11, the event rounds 16.5 to 17, the role rounds 22.1 to 22.
+        assert (target["mobHitScore"], target["damageRoll"]) == (112, 22), target
+
+
+def negative_xp(s):
+    who, _ = site(556)
+    sql(f"UPDATE mob_templates SET xp_reward=-10 WHERE id='{MOUSE}'")
+    try:
+        status, data, _ = s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE, "mobTemplateId": MOUSE},
+                                headers={"x-request-id": player(2001)})
+        assert status == 200 and data["combat"]["outcome"] == "victory", (status, data.get("error"))
+        assert data["combat"]["mobPrefix"] is None and data["rewards"]["xp"] == 0
+        assert turns(who) == 950 and sql(f"SELECT sum(xp) FROM player_skills WHERE player_id='{who}'") == [["0"]]
+        assert sql(f"""SELECT result->'rewards'->>'baseXp',result->'rewards'->>'xp' FROM activity_logs
+            WHERE id='{data["logId"]}'""") == [["-10", "0"]]
+    finally:
+        sql(f"UPDATE mob_templates SET xp_reward=4 WHERE id='{MOUSE}'")
+
+
+def long_room(s):
+    """Resume an old session with a two-tick burn and a three-slot plan just before round 1,000."""
+    who, path = site(557)
+    active_plan(who, "defend", "counter", "defend")
+    sql(f"""UPDATE encounter_sites SET mobs=jsonb_set(mobs,'{{mobs,0,role}}','"mini_boss"') WHERE player_id='{who}'""")
+
+    def post(action):
+        status, body, _ = s.ask("POST", path + action, who, {}, headers={"x-request-id": player(1200)})
+        assert status == 200, (status, body.get("error"))
+        return body
+
+    assert post("start-room")["roundNumber"] == 0
+    burn = dict(name="Burn", stat="attack", gain=0, loss=0, left=2, damage=1, physical=False, skill=0)
+    sql(f"""UPDATE rattle.room_fights SET state=jsonb_set(state #- '{{base,party,0,stats}}',
+            '{{foes,0,effects}}','{json.dumps([burn])}') || jsonb_build_object('round',999,'logs',
+            (SELECT jsonb_agg(jsonb_build_object('round',n) ORDER BY n) FROM generate_series(1,999) n))
+        WHERE player_id='{who}';""")
+    for n in range(1000, 1005):
+        reply = post("round")
+        log = reply["roundLog"]
+        assert (reply["outcome"], reply["roundNumber"], log["round"]) == ("ongoing", n, n), (n, reply["outcome"])
+        assert log["phases"]["defences"][0]["actionId"] == ("counter" if n % 3 == 2 else "defend")
+        assert len(log["phases"]["effectTicks"]) == int(n <= 1001)
+        assert turns(who) == (1000 if n == 1000 else 0)
+        if n == 1000:
+            assert log["phases"]["mobActions"][0]["actionId"] == "mini_boss_execution_strike"
+            resumed = post("start-room")
+            assert resumed["roundNumber"] == len(resumed["roundLogs"]) == n and resumed["roundLogs"][-1] == log
+            put(who, 0, 0, NOW)
+    assert log["telegraphs"][0]["actionId"] == "mini_boss_execution_strike"
+    put(who, 1000, 0, NOW)
+    sql(f"""UPDATE combat_template_slots SET action_id='light_attack' WHERE template_id='{who}';
+        UPDATE rattle.room_fights SET state=jsonb_set(state,'{{foes,0,hp}}','1') WHERE player_id='{who}';""")
+    last = post("round")
+    assert last["siteCleared"] and last["roundNumber"] == 1005 and turns(who) == 950
+    assert sql(f"""SELECT result->>'roundsResolved',jsonb_array_length(result->'rounds') FROM activity_logs
+        WHERE player_id='{who}' AND activity_type='combat'""") == [["1005", "1005"]]
+    assert s.ask("POST", path + "round", who, {})[0] == 400 and turns(who) == 950
+
+    # The round limit must never hide an actual knockout, even when the final tick also clears the room.
+    who, path = site(564)
+    active_plan(who, "defend")
+    post("start-room")
+    sql(f"""UPDATE rattle.room_fights SET state=jsonb_set(jsonb_set(state,'{{foes,0,effects}}',
+            '{json.dumps([burn])}'),'{{foes,0,hp}}','1') || jsonb_build_object('round',1000,'hp',1,'logs',
+            (SELECT jsonb_agg(n) FROM generate_series(1,1000) n)) WHERE player_id='{who}';""")
+    last = post("round")
+    outcome = last["roundLog"]["phases"]["outcome"]
+    assert outcome["wipe"] and outcome["roomCleared"] and last["siteCleared"]
+    assert turns(who) == 950 and last["roundNumber"] == 1001
+    assert sql(f"SELECT count(*) FROM rattle.room_fights WHERE player_id='{who}'") == [["0"]]
+
+    # Automatic resolution still stops at 100 with both sides alive.
+    other, auto = site(563)
+    active_plan(other, "defend")
+    sql(f"UPDATE mob_templates SET damage_max=1 WHERE id='{MOUSE}'")
+    try:
+        status, result, _ = s.ask("POST", auto + "auto-resolve", other, {}, headers={"x-request-id": player(3004)})
+        assert status == 200 and result["outcome"] == "defeated" and len(result["rounds"]) == 100
+        assert result["rounds"][-1]["playerState"]["hp"] > 0 and turns(other) == 950
+    finally:
+        sql(f"UPDATE mob_templates SET damage_max=3 WHERE id='{MOUSE}'")
+
+
+def tick_sources(s):
+    """Two burns of different skills overlap. The last blow is a tick."""
+    who, path = site(558, power=1)
+    other, auto = site(559, power=1)
+    headers = {"x-request-id": player(1200)}
+    for pid in (who, other):
+        active_plan(pid, "flame_sword", "flame_arrow", "defend")
+        sql(f"INSERT INTO player_skills(id,player_id,skill_type) VALUES ('ranged-{pid}','{pid}','ranged')")
+    sql(f"UPDATE mob_templates SET hp=100 WHERE id='{MOUSE}'")
+    try:
+        assert s.ask("POST", path + "start-room", who, {})[0] == 200
+        status, result, _ = s.ask("POST", auto + "auto-resolve", other, {}, headers=headers)
+        assert status == 200, (status, result.get("error"))
+    finally:
+        sql(f"UPDATE mob_templates SET hp=8 WHERE id='{MOUSE}'")
+
+    def ticks(log):
+        return log["phases"]["effectTicks"]
+
+    def play():
+        status, body, _ = s.ask("POST", path + "round", who, {}, headers=headers)
+        assert status == 200, (status, body.get("error"))
+        return ticks(body["roundLog"])
+
+    first, second = play(), play()
+    poison = dict(name="Venom-Touched", stat="poison", gain=0, loss=0, left=1, damage=2, physical=False, skill=3)
+    sql(f"""UPDATE rattle.room_fights SET state=jsonb_set(jsonb_set(state,'{{foes,0,hp}}','1'),
+        '{{effects}}','{json.dumps([poison])}') WHERE player_id='{who}'""")
+    last = play()
+    assert [t.get("sourceScalingStat") for t in first] == ["melee"], first
+    assert [t.get("sourceScalingStat") for t in second] == ["melee", "ranged"], second
+    assert last[0]["hpAfter"] == 0 and last[0]["sourceScalingStat"] == "melee"
+    assert last[1]["targetType"] == "player" and "sourceScalingStat" not in last[1]
+    assert ticks(result["rounds"][0]["log"])[0]["sourceScalingStat"] == "melee"
+    for pid, expected in ((who, last), (other, first)):
+        rounds = sql(f"SELECT (result->'rounds')::text FROM activity_logs WHERE player_id='{pid}' AND activity_type='combat'")
+        saved = json.loads(rounds[0][0])
+        assert ticks(saved[-1] if pid == who else saved[0]["log"]) == expected
+
+
+def duplicate_wounds(s):
+    """Miss the re-encounter and defend until defeat. Only wounds of this player, template and zone disappear."""
+    who, _ = site(560)
+    active_plan(who, "defend")
+    sql(f"""
+        INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+            VALUES ('spare-mob','Spare','{ZONE}',8,8,1,2,1,3,4);
+        INSERT INTO persisted_mobs(id,player_id,mob_template_id,zone_id,current_hp,max_hp,damaged_at) VALUES
+            ('scar-1','{who}','{MOUSE}','{ZONE}',4,8,{NOW}),('scar-2','{who}','{MOUSE}','{ZONE}',5,8,{NOW}),
+            ('scar-3','{player(561)}','{MOUSE}','{ZONE}',4,8,{NOW}),('scar-4','{who}','{MOUSE}','town',4,8,{NOW}),
+            ('scar-5','{who}','spare-mob','{ZONE}',4,8,{NOW});
+        UPDATE mob_templates SET damage_min=40,damage_max=40 WHERE id='{MOUSE}';
+    """)
+    try:
+        status, data, _ = s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE, "mobTemplateId": MOUSE},
+                                headers={"x-request-id": player(2001)})
+        assert status == 200 and data["combat"]["outcome"] == "defeat", (status, data.get("error"))
+        assert data["combat"]["log"][-1]["combatantBHpAfter"] == data["combat"]["mobMaxHp"] == 8
+        left = sql("SELECT id FROM persisted_mobs WHERE id LIKE 'scar-%' ORDER BY id")
+        assert left == [["scar-3"], ["scar-4"], ["scar-5"]], left
+    finally:
+        sql(f"UPDATE mob_templates SET damage_min=1,damage_max=3 WHERE id='{MOUSE}'")
+
+
+def empty_targets(s):
+    """The first enemy knocks the player out before a magic attack and two finishers."""
+    who, path = site(562, size=4)
+    active_plan(who, "defend")
+    sql(f"""
+        UPDATE encounter_sites SET mobs=jsonb_set(jsonb_set(jsonb_set(jsonb_set(mobs,
+            '{{mobs,1,prefix}}','"shaman"'),'{{mobs,2,prefix}}','"shaman"'),
+            '{{mobs,2,role}}','"mini_boss"'),'{{mobs,3,role}}','"mini_boss"') WHERE player_id='{who}';
+    """)
+    assert s.ask("POST", path + "start-room", who, {})[0] == 200
+    sql(f"""UPDATE rattle.room_fights SET state=state || jsonb_build_object('round',4,'hp',1,'logs','[1,2,3,4]'::jsonb)
+        WHERE player_id='{who}'""")
+    status, body, _ = s.ask("POST", path + "round", who, {}, headers={"x-request-id": player(1200)})
+    assert status == 200 and body["defeated"], (status, body.get("error"))
+    moves = body["roundLog"]["phases"]["mobActions"]
+    assert moves[0]["targets"][0]["knockedOut"]
+    assert [(m["actionId"], m["actionLabel"], m["targets"]) for m in moves[1:]] == [
+        ("boss_magic_attack", "Magic Attack", []), ("mini_boss_arcane_spike", "Arcane Spike", []),
+        ("mini_boss_execution_strike", "Execution Strike", [])], moves
+
+
 def wounded(s):
     """A returning mouse has regenerated two HP. Only a win against that mouse removes the wound."""
     who, _ = site(533)
@@ -493,9 +741,11 @@ def routes(names):
         s.send = lambda method, path, who=None, *more, headers=(), **options: send(method, path, who, *more, **options,
             headers={"x-forwarded-for": f"192.0.2.{int((who or '0')[-12:], 16) % 250 + 1}", **dict(headers)})
         for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, spiderling, gone, views, wounded, returning, giant,
-                     exhausted, order, ranks, expired_room, wilds):
+                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, negative_xp, long_room,
+                     tick_sources, duplicate_wounds, empty_targets, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)
+                print("ok", test.__name__, flush=True)
 
 
 def fighters(settle):
