@@ -109,10 +109,11 @@ class LabTests(unittest.TestCase):
                 self.steps += data.decode().splitlines()
             if "df" in cmd:
                 return f"Filesystem Type Size Used Free Use% Mounted\n/dev/disk {filesystem} 9 1 8 1% /data"
-            if "sha256sum" in cmd:
+            if "sha256sum" in cmd[-1]:
                 self.sums = data.decode()
-                if sources:
-                    raise sandbox.CommandError(sources)
+                if isinstance(sources, Exception):
+                    raise sources
+                return f"packages/b.ts: OK\n{sources}\nother" if sources else "packages/a.ts: OK\nsame"
             if "{{.Id}}" in cmd:
                 return cmd[-1]
             if "{{json .RootFS.Layers}}" in cmd:
@@ -166,7 +167,15 @@ class LabTests(unittest.TestCase):
                 # Like the build, the check leaves out hidden files.
                 self.assertEqual(self.sums, hashlib.sha256(b"a").hexdigest() + "  packages/a.ts\n")
                 self.assertEqual(self.planned()["servers"]["original"].get("commit"), None if sources else lab.schema.PINNED_COMMIT)
-                self.assertIn(sources, self.stderr.getvalue())
+                self.assertIn(f"local has other files than the pinned commit:\n{sources}\n" if sources else "", self.stderr.getvalue())
+        # The image that the lab builds itself has to hold them, and a failed check says nothing about an image.
+        late = sandbox.CommandError("docker exceeded its 300s deadline")
+        for args, sources, message in [((), "packages/a.ts: FAILED", f"{lab.HOSTED} doesn't hold the pinned commit, repeat build"),
+                                       ((), late, str(late)), (("--original-image", "local"), late, str(late))]:
+            with self.subTest(args=args, sources=sources):
+                self.assertEqual(self.bench(*args, sources=sources), 2)
+                self.assertIn(message, self.stderr.getvalue())
+                self.assertFalse([step for step in self.steps if isinstance(step, dict)])
 
     def test_both_servers_share_a_base_image(self):
         """The launcher reads its name from the recipe of the original's image, so only the README repeats it."""
@@ -183,22 +192,25 @@ class LabTests(unittest.TestCase):
 
     def test_the_digest_covers_all_that_bench_uses(self):
         """Follow the imports. A change of any other file leaves the earlier results comparable."""
-        online = lab.HERE.parent
-        names = {".mjs": [("reference/", r"'(?:\./|reference/)([\w/-]+\.[cm]js)'"), ("reference/recordings/", r"\bload\('([\w.]+)'\)")],
-                 ".py": [("reference/", r'\bHERE / "(\w+\.\w+)"'), ("reference/", r'"(Dockerfile)"'), ("postgres/", r'"(\w+\.sql)"')]}
+        root, here = lab.HERE.parents[1], "online/reference/"
+        names = {".mjs": [(here, r"'(?:\./|reference/)([\w/-]+\.[cm]js)'"), (here + "recordings/", r"\bload\('([\w.]+)'\)")],
+                 ".py": [(here, r'\bHERE / "(\w+\.\w+)"'), (here, r'"(Dockerfile)"'), ("online/postgres/", r'"(\w+\.sql)"')]}
         # run.mjs and session.mjs load these only for the other actions.
-        others = {"reference/" + name for name in ("fixtures.mjs", "record.mjs", "replay.mjs", "test.mjs", "server.cjs",
-                                                   "inventory.cjs", "recordings/routes.json")}
-        used, todo, left = set(), {"reference/lab.py", "reference/run.mjs"}, set()
+        others = {here + name for name in ("fixtures.mjs", "record.mjs", "replay.mjs", "test.mjs", "server.cjs",
+                                           "inventory.cjs", "recordings/routes.json")}
+        used, todo, left = set(), {here + "lab.py", here + "run.mjs"}, set()
         while todo:
             used.add(file := todo.pop())
             suffix = Path(file).suffix
-            text = (online / file).read_text(encoding="utf-8") if suffix in names else ""
+            text = (root / file).read_text(encoding="utf-8") if suffix in names else ""
             loaded = {folder + name for folder, pattern in names.get(suffix, ()) for name in re.findall(pattern, text)}
-            for module, name in re.findall(r"^from (?:online)?\.([\w.]+) import (\w+)", text, re.M):
-                module = module.replace(".", "/")
-                loaded.add(module + f"/{name}" * (online / module).is_dir() + ".py")
-            if file in ("reference/run.mjs", "reference/session.mjs"):
+            for dots, module, name in re.findall(r"^from (\.*)([\w.]+) import (\w+)", text, re.M):
+                module = (Path(file).parents[len(dots) - 1] if dots else Path()) / module.replace(".", "/")
+                module = (module / name if (root / module).is_dir() else module).with_suffix(".py")
+                # The others belong to Python.
+                if (root / module).is_file():
+                    loaded.add(module.as_posix())
+            if file in (here + "run.mjs", here + "session.mjs"):
                 left |= loaded & others
                 loaded -= others
             todo |= loaded - used
@@ -208,14 +220,14 @@ class LabTests(unittest.TestCase):
         copy, real = Path(self.enterContext(tempfile.TemporaryDirectory())), lab.digest()
         for name in lab.SOURCES:
             (copy / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(online / name, copy / name)
-        self.enterContext(mock.patch.object(lab, "HERE", copy / "reference"))
+            shutil.copy(root / name, copy / name)
+        self.enterContext(mock.patch.object(lab, "HERE", copy / here))
         self.assertEqual(lab.digest(), real)
         for name in lab.SOURCES:
             with self.subTest(name=name):
-                (copy / name).write_bytes((online / name).read_bytes() + b" ")
+                (copy / name).write_bytes((root / name).read_bytes() + b" ")
                 self.assertNotEqual(lab.digest(), real)
-                shutil.copy(online / name, copy / name)
+                shutil.copy(root / name, copy / name)
 
     def test_a_lab_that_somebody_edits_while_it_starts(self):
         with mock.patch.object(lab, "digest", side_effect=["before", "after"]):
@@ -489,7 +501,7 @@ class PeopleTests(unittest.TestCase):
         plan = json.loads(file.read_text()) if file.exists() else {
             "run": f"number of {run}", "steps": [],
             "people": {"pauseMs": 5000, "warmMs": 10_000, "measuredMs": 50_000, "timeoutMs": 10_000, "live": True, "trials": 1},
-            "client": {"cpu": "Processor", "logicalCpus": 16},
+            "client": {"cpu": "Processor", "logicalCpus": 16, "memoryGiB": 32},
             "servers": {name: {"image": {"image": "sha256:1"}, "settings": {}} for name in self.servers},
             "storage": {"kind": "disk"}, "lab": {"sha256": "3", "machine": {"cpus": 0.5, "memoryMiB": 2048}}}
         plan |= {part: plan[part] | change for part, change in changes.items()}
@@ -892,10 +904,10 @@ class ComparisonTests(unittest.TestCase):
         shutil.rmtree(self.run, ignore_errors=True)
         servers = [*timings.SERVERS]
         plan = {"run": self.run.name, "steps": [{"size": n, "order": servers[::i % 2 * -2 + 1]} for i, n in enumerate(sizes or (1,))],
-                "players": {"timeoutMs": 180_000, "live": False, "trials": 3}, "client": {"cpu": "Processor", "logicalCpus": 16},
+                "players": {"timeoutMs": 180_000, "live": False, "trials": 3}, "client": {"cpu": "Processor", "logicalCpus": 16, "memoryGiB": 32},
                 "servers": {name: {"image": {}, "settings": {}} for name in servers},
                 "storage": {"kind": self.run.name}, "lab": {"machine": {}}}
-        plan |= {part: plan[part] | change for part, change in changes.items()}
+        plan |= {part: change if part == "steps" else plan[part] | change for part, change in changes.items()}
         for name in servers:
             (self.run / name).mkdir(parents=True)
             for step in plan["steps"]:
@@ -950,7 +962,7 @@ class ComparisonTests(unittest.TestCase):
     def test_trials_that_do_not_fit_the_plan(self):
         for trial, fields, message in [
             (1, {"turn": 4}, "original.1.json: the original didn't take its turns$"),
-            (0, {"sockets": {"connected": 1, "disconnected": 0}}, "^$"),
+            (0, {"sockets": {"connected": 1, "disconnected": 0}}, "the live connections don't fit the plan"),
             (0, {"use": {"redis": None}}, "only some trials used Redis"),
         ]:
             with self.subTest(fields=fields):
@@ -982,7 +994,8 @@ class ComparisonTests(unittest.TestCase):
         self.assertIn(timings.work(self.run), timings.published()[0])
         for sizes, changes, message in [
             ((1,), {"players": {"live": True}}, "memory differs from the other runs in players.live$"),
-            ((1, 10), {}, "memory differs from the other runs in steps$"),
+            ((1, 10), {}, "memory differs from the other runs in steps, turns$"),
+            ((1,), {"steps": [{"size": 1, "order": ["candidate", "original"]}]}, "memory differs from the other runs in turns$"),
             ((1,), {"storage": {"kind": "disk"}}, "memory belongs below the heading 'on disk', not below 'In memory'"),
         ]:
             with self.subTest(changes=changes):

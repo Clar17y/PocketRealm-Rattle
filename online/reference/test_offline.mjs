@@ -380,7 +380,7 @@ test('a benchmark writes down its plan before the first trial', async t => {
   }
   const { run: number, client, ...plan } = await planned({ selected: ['1', '10', '100'], live: true, timeout: '9' })
   assert.match(number, /^[0-9a-f-]{36}$/)
-  assert.deepEqual(Object.keys(client), ['cpu', 'logicalCpus', 'os', 'node'])
+  assert.deepEqual(Object.keys(client), ['cpu', 'logicalCpus', 'memoryGiB', 'os', 'node'])
   const [first, second] = [['original', 'candidate'], ['candidate', 'original']]
   assert.deepEqual(plan, {
     steps: [{ size: 1, order: first }, { size: 10, order: second }, { size: 100, order: first }],

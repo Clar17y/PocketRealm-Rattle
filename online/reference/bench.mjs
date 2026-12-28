@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
-import { availableParallelism, cpus, release } from 'node:os'
+import { availableParallelism, cpus, release, totalmem } from 'node:os'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { gzipSync } from 'node:zlib'
@@ -124,10 +124,10 @@ async function measure(base, actors, timeoutMs, live, lab) {
   const begin = performance.now()
   const groups = await Promise.all(actors.map((actor, index) => play(base, actor, index, timeoutMs)))
   const elapsed = performance.now() - begin
-  const known = { busiestThread: share(), ...(live && { sockets: live.end() }) }
+  const client = { busiestThread: share(), ...(live && { sockets: live.end() }) }
   const use = spent(before, await lab.use())
   const samples = groups.flat()
-  return { summary: { ...stats(samples, elapsed), byRoute: byRoute(samples), ...known, ...(use && { use }) }, samples }
+  return { summary: { ...stats(samples, elapsed), byRoute: byRoute(samples), ...client, ...(use && { use }) }, samples }
 }
 
 // Columns take half the space of rows.
@@ -163,7 +163,10 @@ export async function benchmark({
     // Another server goes first in every step, so neither of them always finds the machine as the other left it.
     steps: sizes.map((size, place) => ({ size, order: (place % 2 === 1) === reverse ? names : names.toReversed() })),
     [kind]: { ...settings, live: pausing || withSockets, trials: rounds, warmUpPlayers: early },
-    client: { cpu: cpus()[0].model, logicalCpus: availableParallelism(), os: release(), node: process.version },
+    client: {
+      cpu: cpus()[0].model, logicalCpus: availableParallelism(), memoryGiB: Math.round(totalmem() / 2 ** 30),
+      os: release(), node: process.version,
+    },
     ...about,
   }
 
@@ -171,7 +174,7 @@ export async function benchmark({
   async function attempt(name, players, size) {
     const actors = players.slice(0, size)
     if (redis) await redis.flushdb()
-    const known = !external && await connections(redis)
+    const connectedBefore = !external && await connections(redis)
     const { broken: absent } = await lab.start(name)
     let live, measured, seen, stopped
     try {
@@ -180,7 +183,7 @@ export async function benchmark({
         await warmUp(base, players.slice(size), timeoutMs)
         measured = pausing ? await crowd(base, actors, settings, lab, open) : await measure(base, actors, timeoutMs, live, lab)
         const { requests, successes, use } = measured.summary
-        if (use && await connections(redis) === known) use.redis = null
+        if (use && await connections(redis) === connectedBefore) use.redis = null
         if (requests && !successes) throw new Breakdown('it answered none of ' + requests + ' requests with 200')
       }
     } catch (err) {

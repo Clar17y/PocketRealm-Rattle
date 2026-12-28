@@ -202,8 +202,8 @@ The recordings of the original come from another image, Alpine with the C librar
 [replay of all recordings](../verification/README.md#in-the-image-for-speed-tests) on Ubuntu the original answered the
 same, except where requests compete at the same moment and right after that. Those answers vary on Alpine too.
 
-This table shows how quick it is in both with 500 people, while everything else is the same.
-`pocketrealm-reference` is the image on Alpine:
+This table shows how quick it is in both with 500 people. On Alpine (`pocketrealm-reference`) it ran alone and only with
+so many. Everything else was the same:
 
 <!-- timings images people/whole-1 people/whole-2 people/alpine-1 people/alpine-2 -->
 **Not measured yet.**
@@ -431,7 +431,7 @@ to do:
 | `servers` | The program's SHA-256 or commit, the image and the settings of each server. The commit stands there only if the image holds the files of that commit. |
 | `storage` | The file system and PostgreSQL's settings |
 | `lab` | One SHA-256 over all files of the lab that a benchmark uses, the limits of the servers' machine, and the IDs of the other images |
-| `client` | The processor, the kernel and Node |
+| `client` | The processors, the memory, the kernel and Node |
 
 The results lie in `original` and `candidate`, and those of an external server in `external`. `N.json` holds for each
 trial with N players its turn, status counts, times for all requests and for each route, and the
@@ -452,6 +452,7 @@ the plan what a run has to hold, and refuses
 * the same run twice
 * runs of different servers, surroundings, settings or labs. That holds for all tables of this page together. Only the
   size of the machine, the numbers of people, the storage and the original's image change from table to table.
+  The plan of an external server names neither its program nor the lab, so nobody can compare those.
 * a sequence with gaps
 
 The [earlier results](#earlier-results-of-the-original) have no plan, so only their numbers are checked.

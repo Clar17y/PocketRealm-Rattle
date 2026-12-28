@@ -28,9 +28,10 @@ DATABASE = "postgresql://postgres@127.0.0.1:5432/" + schema.TARGET_DATABASE
 SECONDS = "1781697600"
 # The candidate runs in the image that the original for speed tests is built on. Its Clang compiles the clock.
 COMPILER = re.search("^FROM (swift:.+)$", (HERE / "Dockerfile.hosted").read_text(encoding="utf-8"), re.M)[1]
-# Everything in `online` that `bench` uses. A test follows its imports, so nothing is missing.
-SOURCES = ("sandbox.py", "postgres/schema.py", "postgres/bootstrap_guard.sql", "postgres/validate.sql",
-           *("reference/" + name for name in (
+# Everything that `bench` uses. A test follows its imports, so nothing is missing.
+SOURCES = ("evidence/sources.py", "online/sandbox.py",
+           *("online/postgres/" + name for name in ("schema.py", "bootstrap_guard.sql", "validate.sql")),
+           *("online/reference/" + name for name in (
                "lab.py", "Dockerfile", "Dockerfile.hosted", "clock.c", "determinism.cjs",
                "run.mjs", "target.mjs", "storage.mjs", "session.mjs", "bench.mjs", "people.mjs", "traffic.mjs",
                "recordings/world.json.gz", "recordings/players.json.gz")))
@@ -111,12 +112,13 @@ def has_original(docker, game, image):
     with original_files(game) as (archive, files):
         sums = checksums((m.name, archive.extractfile(m).read()) for m in files)
     with container(docker, image, ["--entrypoint", "sleep"], ["infinity"]) as cid:
-        try:
-            _run(*docker, "exec", "-i", "-w", "/game", cid, "sha256sum", "-c", data=sums.encode(), timeout=60)
-        except CommandError as error:
-            print(f"The results won't name a commit, because the original's image has other files:\n{error}", file=sys.stderr)
-            return False
-    return True
+        # A fault of Docker or a slow disk says nothing about the files, so it stops the lab.
+        *lines, verdict = _run(*docker, "exec", "-i", "-w", "/game", cid, "sh", "-c", "sha256sum -c 2>&1 && echo same || echo other",
+                               data=sums.encode(), timeout=300).splitlines()
+    if verdict != "same":
+        print(f"{image} has other files than the pinned commit:", *(line for line in lines if not line.endswith(": OK")),
+              sep="\n", file=sys.stderr)
+    return verdict == "same"
 
 
 def compile_clock(docker):
@@ -209,6 +211,8 @@ def original(docker, opt):
     name = opt.original_image or HOSTED
     image = image_id(docker, name)
     commit = {"commit": schema.PINNED_COMMIT} if has_original(docker, opt.game, image) else {}
+    if not commit and not opt.original_image:
+        raise ValueError(f"{HOSTED} doesn't hold the pinned commit, repeat build")
     return Server("original", image, [*limits(opt), "--entrypoint", "node"],
                   ["--require", "/tmp/determinism.cjs", "apps/api/dist/index.js"],
                   {"determinism.cjs": (HERE / "determinism.cjs").read_bytes()}, {**ORIGINAL_ENV, **env},
@@ -276,7 +280,7 @@ def wait_for_server(docker, node, server, path):
 
 def digest():
     """One SHA-256 over the lab's own code and data, so that nobody compares the results of different labs."""
-    return hashlib.sha256(checksums((name, (HERE.parent / name).read_bytes()) for name in SOURCES).encode()).hexdigest()
+    return hashlib.sha256(checksums((name, (HERE.parents[1] / name).read_bytes()) for name in SOURCES).encode()).hexdigest()
 
 
 def used_images(service, node):
@@ -523,8 +527,8 @@ def launch(argv):
         parser.error("unexpected arguments")
     docker = local_docker()
     servers = {}
-    trials = opt.action == "bench" and not external
-    if trials:
+    private_bench = opt.action == "bench" and not external
+    if private_bench:
         lab = digest()
         servers["original"] = original(docker, opt)
     if opt.server:
@@ -556,14 +560,14 @@ def launch(argv):
         node, service, clock = (active, None, None) if external else active
         copy_code(docker, node, recordings=True)
         # From here on nothing reads the lab's files again.
-        if trials and digest() != lab:
+        if private_bench and digest() != lab:
             raise ValueError("the lab's files changed while it started")
         env = ["env", "REFERENCE_LAUNCHER=1"]
         if not external:
             env.append("LD_PRELOAD=/tmp/time.so")
         if opt.server:
             env.append("REFERENCE_NATIVE=1")
-        if trials:
+        if private_bench:
             env.append(f"DATABASE_URL={DATABASE}_fixture")
         run = [*docker, "exec", "-i", node, *env, "node", "reference/run.mjs", opt.action, *args]
         folder = "recordings" if opt.action == "record" else "measurements"
@@ -575,7 +579,7 @@ def launch(argv):
             dest.mkdir(parents=True, exist_ok=True)
             subprocess.run([*docker, "cp", node + f":/game/reference/{folder}/{name}", dest], check=check)
 
-        if trials:
+        if private_bench:
             surroundings = {"storage": storage(service, opt.storage or "memory"),
                             "lab": {"sha256": lab, "machine": machine(opt), "images": used_images(service, node)}}
             code = run_trials(service, node, clock, run, servers, surroundings, save=lambda: copy(".", check=False))
