@@ -110,7 +110,7 @@ fn floor_bucket(ms: i64, bucket_secs: i64) -> i64 {
 
 #[derive(Default)]
 struct SampleBucket {
-    durations_ms: Vec<u32>,
+    durations_ms: Vec<f64>,
     success: i32,
     client_err: i32,
     server_err: i32,
@@ -119,12 +119,18 @@ struct SampleBucket {
 static LATENCY_SAMPLES: Mutex<Option<BTreeMap<(String, String, String), SampleBucket>>> = Mutex::new(None);
 
 /// Record one timed HTTP request into the current minute's in-memory latency bucket.
-pub fn record_latency(method: &str, route: &str, status: u16, duration_ms: u32) {
+pub fn record_latency(method: &str, route: &str, status: u16, elapsed: std::time::Duration) {
+    let route = match route {
+        "/api/v1/inventory/loot/:sessionId" => "/api/v1/inventory/loot/:id",
+        "/api/v1/pvp/history/:matchId" => "/api/v1/pvp/history/:id",
+        other => other,
+    };
     let Some(action) = pure::classify_latency_action(method, route) else { return };
     let Ok(mut guard) = LATENCY_SAMPLES.lock() else { return };
     let map = guard.get_or_insert_with(BTreeMap::new);
     let entry = map.entry((action.to_string(), method.to_string(), route.to_string())).or_default();
-    entry.durations_ms.push(duration_ms.min(i32::MAX as u32));
+    let ms = elapsed.as_nanos() as f64 / 1_000_000.0;
+    entry.durations_ms.push(ms.min(f64::from(i32::MAX)));
     if status >= 500 {
         entry.server_err = entry.server_err.saturating_add(1);
     } else if status >= 400 {
@@ -201,23 +207,19 @@ impl Act for FlushLatency {
             let count = bucket.success.saturating_add(bucket.client_err).saturating_add(bucket.server_err);
             if count <= 0 || bucket.durations_ms.is_empty() { continue; }
             let mut sorted = bucket.durations_ms.clone();
-            sorted.sort_unstable();
+            sorted.sort_unstable_by(f64::total_cmp);
             let mut hist = [0u64; 11];
-            let mut sum = 0u64;
+            let avg_ms = round_to(sorted.iter().copied().sum::<f64>() / sorted.len() as f64, 2);
             for &d in &sorted {
-                sum = sum.saturating_add(u64::from(d));
-                let idx = pure::histogram_bucket(d);
+                let idx = pure::histogram_bucket(d.round() as u32);
                 if let Some(slot) = hist.get_mut(idx) {
                     *slot = slot.saturating_add(1);
                 }
             }
-            let min_ms = i32::try_from(sorted.first().copied().unwrap_or(0)).unwrap_or(0);
-            let max_ms = i32::try_from(sorted.last().copied().unwrap_or(0)).unwrap_or(0);
-            let avg_ms = round_to(sum as f64 / sorted.len() as f64, 2);
             let pct = |p: u32| -> i32 {
                 let rank = (u128::from(p).saturating_mul(sorted.len() as u128).saturating_add(99) / 100) as usize;
                 let idx = rank.saturating_sub(1).min(sorted.len().saturating_sub(1));
-                i32::try_from(sorted.get(idx).copied().unwrap_or(0)).unwrap_or(0)
+                sorted.get(idx).copied().unwrap_or(0.0).round() as i32
             };
             let row = ApiLatencySnapshot {
                 bucket_start,
@@ -230,8 +232,8 @@ impl Act for FlushLatency {
                 client_error_count: bucket.client_err,
                 server_error_count: bucket.server_err,
                 avg_ms,
-                min_ms,
-                max_ms,
+                min_ms: pct(0),
+                max_ms: pct(100),
                 p50_ms: pct(50),
                 p75_ms: pct(75),
                 p90_ms: pct(90),

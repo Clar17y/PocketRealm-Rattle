@@ -138,7 +138,9 @@ gauges and histogram buckets in SQL by action and by time step. Large scans stil
 deadline, and the result must fit the driver limit of 100,000 grouped rows.
 
 `record_latency` takes a method, route pattern,
-status and elapsed milliseconds for an eligible request. `flush_latency(now, sessions, players, memory_mb)` returns a worker action
+status and elapsed time for an eligible request. Loot sessions and PvP matches use `:id` in the saved path.
+The mean keeps fractional samples. The histogram, extrema and percentiles use the nearest millisecond.
+An empty action filter includes every action. `flush_latency(now, sessions, players, memory_mb)` returns a worker action
 for a nonempty minute. A shared slot serializes flushes. The first snapshot stores exact sample
 percentiles. Further batches for the same minute, action, method and route add to that snapshot.
 Both merged snapshots and reports estimate percentiles from the combined histogram and weight

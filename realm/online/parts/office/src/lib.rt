@@ -163,7 +163,7 @@ pub fn route_since(route: &Route, input: &Input, claims: Option<&Claims>, id: &s
         (Method::Get, "/api/v1/admin/analytics/latency", Input::Latency { period, action }) => {
             Action::AnalyticsLatency(admin::LatencyQuery {
                 period: period.clone(),
-                action: action.clone(),
+                action: action.clone().filter(|name| !name.is_empty()),
             })
         }
         (Method::Get, "/api/v1/admin/analytics/latency/actions", Input::Period { period }) => {

@@ -63,8 +63,7 @@ impl Trace {
 
     pub fn answered(&self, status: u16, body: &str, failure: Option<&Failure>) {
         if let Some(since) = self.since {
-            let ms = u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX);
-            onlineoffice::record_latency(self.method, self.path, status, ms);
+            onlineoffice::record_latency(self.method, self.path, status, since.elapsed());
         }
         if status >= 500 { self.write(status, &code(body), failure); }
     }

@@ -60,10 +60,21 @@ def wagers(s, other, pool):
     sql("UPDATE roulette_rounds SET started_at=now() AT TIME ZONE 'UTC' - interval '61 seconds'")
     subprocess.run(["./bin/office_clock", str(time.time_ns() // 1_000_000)], check=True, timeout=30)
     assert sql("SELECT result IS NOT NULL FROM roulette_rounds") == [["t"]]
-    assert sql("""SELECT action,request_count,success_count,client_error_count,server_error_count,avg_ms,min_ms,max_ms,p95_ms
-                  FROM api_latency_snapshots ORDER BY action""") == [
-        ["combat.site", "1", "1", "0", "0", "44", "44", "44", "44"],
-        ["combat.start", "4", "2", "1", "1", "40", "10", "100", "100"]]
+    samples = sql("""SELECT action,route,request_count,success_count,client_error_count,server_error_count,avg_ms,
+                            min_ms,max_ms,p95_ms,duration_histogram->'counts'->>1
+                     FROM api_latency_snapshots ORDER BY action""")
+    all_actions = "/api/v1/admin/analytics/latency?period=24h"
+    status, full, _ = s.ask("GET", all_actions, ADMIN)
+    blank_status, blank, _ = s.ask("GET", all_actions + "&action=", ADMIN)
+    assert status == blank_status == 200, (full, blank)
+    expected_samples = [
+        ["combat.site", "/api/v1/combat/sites", "1", "1", "0", "0", "25.6", "26", "26", "26", "1"],
+        ["combat.start", "/api/v1/combat/start", "4", "2", "1", "1", "40", "10", "100", "100", "1"],
+        ["inventory.action", "/api/v1/inventory/loot/:id", "1", "0", "1", "0", "12", "12", "12", "12", "0"],
+        ["pvp.action", "/api/v1/pvp/history/:id", "1", "0", "1", "0", "12", "12", "12", "12", "0"],
+    ]
+    assert (samples, blank["actions"], blank["series"]) == (expected_samples, full["actions"], full["series"]), (
+        samples, full["actions"], blank["actions"])
     status, report, _ = s.ask("GET", "/api/v1/admin/analytics/latency?period=24h&action=combat.start", ADMIN)
     assert status == 200 and len(report["actions"]) == len(report["series"]) == 1, report
     assert next(iter(report["series"][0])) == "bucketStart", report
@@ -92,7 +103,7 @@ def wagers(s, other, pool):
     expected = [[10000 - count * 10 + paid, count, count * 10, paid] for count, paid in zip((12, 6, 1), totals)]
     assert [list(map(int, row)) for row in actual] == expected, (actual, expected)
     print("19 bets paid once across three accounts, one excess bet refused, eight readers agree",
-          "two clock submissions, one result event, five samples in two competing flushes")
+          "two clock submissions, one result event, seven samples in two competing flushes")
 
 
 def late_bet(s, other, proxy):
