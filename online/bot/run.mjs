@@ -15,7 +15,9 @@ if (action==='test') {
 if (!['record','replay'].includes(action)) throw Error('Expected record, replay or test')
 const dir = 'bot/recordings'
 mkdirSync(dir,{recursive:true})
-if (!names.length) names.push(...readdirSync('bot/cases').filter(f=>f.endsWith('.mjs')).map(f=>f.slice(0,-4)))
+// Another program keeps its claims in memory, so nothing can fail there.
+const own = name=>process.env.BOT_PROGRAM && name.startsWith('redis-')
+if (!names.length) names.push(...readdirSync('bot/cases').filter(f=>f.endsWith('.mjs')).map(f=>f.slice(0,-4)).filter(n=>!own(n)))
 
 async function pure(suite) {
   const steps = []
@@ -63,6 +65,7 @@ async function answers(name,steps) {
 
 for (const name of names) {
   if (!/^[a-z-]+$/.test(name)) throw Error('Invalid suite name')
+  if (own(name)) throw Error('Only the original has Redis: '+name)
   const file = dir+'/'+name+'.json.gz'
   if (process.env.BOT_PROGRAM && name.startsWith('pure-')) {
     if (action === 'record') throw Error('Only the original can be recorded')

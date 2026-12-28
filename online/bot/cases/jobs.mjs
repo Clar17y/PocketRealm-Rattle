@@ -1,18 +1,18 @@
 import {id,ticket,date,notices} from '../fixtures.mjs'
 import {down} from '../game.mjs'
 const roles = 'GET links/unsynced'
-const triage = 'GET support/tickets/unposted'
-const noticesDue = 'GET notifications/pending'
-const ack = 'POST notifications/ack'
-const registration = key=>'POST support/tickets/SUP-'+key+'/triage-message'
-const tickets = (...keys)=>({tickets:keys.map(key=>({...ticket,publicId:'SUP-'+key}))})
-const events = (...keys)=>({events:keys.map(key=>({
+export const triage = 'GET support/tickets/unposted'
+export const noticesDue = 'GET notifications/pending'
+export const ack = 'POST notifications/ack'
+export const registration = key=>'POST support/tickets/SUP-'+key+'/triage-message'
+export const tickets = (...keys)=>({tickets:keys.map(key=>({...ticket,publicId:'SUP-'+key}))})
+export const events = (...keys)=>({events:keys.map(key=>({
   id:'event-'+key,discordGuildId:id(2),discordUserId:key===0?null:id(40+key),createdAt:date,
   type:'boss_appeared',payload:notices.boss_appeared
 }))})
 const links = (...keys)=>({links:keys.map(key=>({id:'link'+key,discordUserId:id(key),discordGuildId:id(2),linkedAt:date,roleSyncedAt:null}))})
-const step = (name,game,extra={})=>({name,jobs:true,game,...extra})
-const send = /^POST channels\/\d+\/messages/
+export const step = (name,game,extra={})=>({name,jobs:true,game,...extra})
+export const send = /^POST channels\/\d+\/messages/
 const del = /^DELETE channels/
 const one = tickets('A')
 export default [
@@ -29,14 +29,9 @@ export default [
   step('both suppressed',{[noticesDue]:events(1,2)}),
   step('dm blocked',{[noticesDue]:events(3),[ack]:{}},{faults:[[send,403]]}),
   step('dm retry',{[noticesDue]:events(3),[ack]:{}}),
-  step('dm claim failed',{[noticesDue]:events(4),[ack]:{}},{redis:{set:true}}),
-  step('dm release failed',{[noticesDue]:events(5),[ack]:{}},{redis:{del:true},faults:[[send,403]]}),
   step('card send failed',{[triage]:one},{faults:[[send,403]]}),
   step('card registration failed',{[triage]:one,[registration('A')]:down}),
   step('card retry',{[triage]:one,[registration('A')]:{}}),
-  step('card claim failed',{[triage]:one,[registration('A')]:{}},{redis:{set:true}}),
-  step('card release failed',{[triage]:tickets('B'),[registration('B')]:{}},{redis:{del:true}}),
   step('card stranded',{[triage]:one,[registration('A')]:down},{faults:[[del,403]]}),
-  step('both cards suppressed',{[triage]:tickets('A','B')}),
-  step('confirmed suppression',{[noticesDue]:events(5)})
+  step('card suppressed',{[triage]:one})
 ]
