@@ -29,9 +29,9 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
         let modal = botcards::components::announcement_form(everyone);
         return bot.discord.answer(i, 9, modal).map(|_| ());
     }
-    let args = [object!{"message": message, "everyone": everyone}, object!{"emojiMap": emojis(bot)}];
-    let Ok(post) = card("discord/announcementCard", "buildAnnouncementCard", &args) else {
-        return refuse(bot, i, "Announcement message is too long. Shorten it and try again.");
+    let post = match botcards::announcement(message, everyone, get(&bot.settings, "emojiMap")) {
+        Ok(card) => wire(card),
+        Err(message) => return refuse(bot, i, message),
     };
     defer(bot, i, true)?;
     let id = field(&bot.settings, "announcementChannelId");
