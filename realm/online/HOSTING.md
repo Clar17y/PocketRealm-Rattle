@@ -172,6 +172,8 @@ with half of these numbers and watch the load.
 | `ALLOW_INSECURE_DATABASE` | 0 | 1 permits plaintext. Use only on a private network with `sslmode=disable` |
 | `JWT_SECRET` | required | Generate once with `openssl rand -hex 32`. Minimum 32 characters |
 | `NODE_ENV` | required | `production` |
+| `APP_VERSION` | program version (`0.1.0`) | Release label for the first log line. Surrounding spaces are removed. |
+| `LOG_LEVEL` | `info` in production, otherwise `debug` | `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `silent` |
 | `CORS_ORIGINS` | required, falls back to `CORS_ORIGIN` | `https://play.example.org` or comma-separated origins, each as the browser sends it: small letters, no path, no `:443` |
 | `TRUST_PROXY` | required | 1, or the number of proxies in a row (up to 8). It confirms the isolation below |
 | `HOST` | 127.0.0.1 | `0.0.0.0` on Render or inside a protected container. With the default nobody outside it can connect, and its health check can't notice |
@@ -273,8 +275,16 @@ the program unprivileged from `realm/online/hosting`.
    `vercel.json` sets Git `deploymentEnabled` to false.
    On Linux run `npm run build:web` then `PORT=3002 npm run start -w apps/web` from the original root.
 
-The server logs one line for each answer from 500 on and for each failed background action, without values of a player.
-See them with `docker logs realm`. If the website says `Network error` although `/health/ready` answers 200, look for
+The log includes the selected level and higher levels. A failed start and command diagnostics always give a reason.
+At `info` the first line reads `PocketRealm 0.1.0` or gives the nonblank `APP_VERSION` in its place.
+The server also announces the listener, disabled mail and shutdown at this level.
+`Guild disbanded guild=ID leader=ID` appears at `info` once the database confirms the deletion. A reduced connection limit is a warning.
+At `error` it reports answers from 500 on, failed background actions, mail failures and the final mail drop count.
+This includes `RESULT_UNKNOWN` when a change may have been saved without an answer from the database.
+A line such as `TIME REQUEST-ID GET /api/v1/turns 499 CLIENT_LEFT - -` means the peer closed its sending side
+before the server had a reply. This is an error in the log only. The action can still be saved.
+The server omits player names, messages and addresses.
+Read the log with `docker logs realm`. If the website says `Network error` although `/health/ready` answers 200, look for
 `door origin` there: the origin of the website is missing in `CORS_ORIGINS`. Without such lines check the API address
 that was built into the website and whether the browser can reach it. The website says `Too many requests` for every
 answer 429. If many players get it at the same time, the proxy doesn't add their addresses or `TRUST_PROXY` is too low,

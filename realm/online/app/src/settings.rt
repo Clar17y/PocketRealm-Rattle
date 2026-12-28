@@ -21,12 +21,20 @@ pub struct Config {
 }
 
 pub const FEWEST_CONNECTIONS: usize = 8;
+const VERSION: &str = "0.1.0";
+
+pub fn version() -> Result<String, &'static str> {
+    let text = read("APP_VERSION", "")?;
+    let label = text.trim();
+    if label.is_empty() { return Ok(VERSION.to_string()); }
+    Ok(label.chars().map(|c| if c.is_control() { ' ' } else { c }).collect())
+}
 
 const KEYS: &[&str] = &[
     "RESEND_API_KEY", "EMAIL_FROM", "APP_URL", "RESEND_URL", "SSL_CERT_FILE",
     "HOST", "PORT", "NODE_ENV", "TRUST_PROXY", "CORS_ORIGINS", "CORS_ORIGIN", "DATABASE_URL", "ALLOW_INSECURE_DATABASE",
     "JWT_SECRET", "WORKERS", "PASSWORD_THREADS", "CONNECTIONS", "PER_ADDRESS", "PLACES", "LIVE_OPENINGS",
-    "KEPT_STATEMENTS", "RANKING_SECONDS",
+    "KEPT_STATEMENTS", "RANKING_SECONDS", "LOG_LEVEL", "APP_VERSION",
     "ACCESS_TOKEN_TTL_MINUTES", "REFRESH_TOKEN_TTL_DAYS", "ONLINE_TRIAL", "REFERENCE_DEGRADED", "REFERENCE_DRAINING",
 ];
 
@@ -54,7 +62,7 @@ fn names() -> Result<(), &'static str> {
     Ok(())
 }
 
-fn read(key: &'static str, default: &str) -> Result<String, &'static str> {
+pub(super) fn read(key: &'static str, default: &str) -> Result<String, &'static str> {
     match env::var(key) {
         Ok(value) => Ok(value),
         Err(env::VarError::NotPresent) => Ok(default.into()),

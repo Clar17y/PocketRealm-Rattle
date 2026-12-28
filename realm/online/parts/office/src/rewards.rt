@@ -127,7 +127,8 @@ pub(super) fn evaluate(tx: &mut Tx<'_>, id: &str) -> Work<f64> {
                 ON CONFLICT (season_id,category,rank) DO UPDATE SET account_id=excluded.account_id,
                     username=excluded.username,value=excluded.value",
             &[&id, &category, &rank, &account, &username, &score, &now])?;
-        tx.ask("UPDATE season_archives SET rewards_earned=rewards_earned || jsonb_build_object($3::text,
+        tx.ask("UPDATE season_archives SET rewards_earned=coalesce(nullif(rewards_earned,'null'::jsonb),'{}'::jsonb)
+                || jsonb_build_object($3::text,
                 jsonb_build_object('rank',$4::integer,'value',$5::bigint,'rewards',$6::text::jsonb))
                 WHERE season_id=$1::text AND account_id=$2::text", &[&id, &account, &category, &rank, &score, &raw])?;
         if let Some(player) = rowbase::text(row, 6)? {

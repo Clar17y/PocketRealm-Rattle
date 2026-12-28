@@ -21,6 +21,7 @@ struct State {
 struct Queue {
     state: Mutex<State>,
     changed: Condvar,
+    log_errors: bool,
 }
 
 #[derive(Clone)]
@@ -32,18 +33,15 @@ pub struct Sender {
 }
 
 impl Sender {
-    pub fn start(comparison: bool) -> Result<Option<Self>, &'static str> {
+    pub fn start(comparison: bool, log_errors: bool) -> Result<Option<Self>, &'static str> {
         let key = match env::var("RESEND_API_KEY") {
             Ok(key) => key,
             Err(env::VarError::NotPresent) => String::new(),
             Err(_) => return Err("Invalid RESEND_API_KEY."),
         };
-        if key.is_empty() {
-            let _ = writeln!(io::stderr(), "This server sends no mail.");
-            return Ok(None);
-        }
+        if key.is_empty() { return Ok(None); }
         let service = Service::load(key, comparison).ok_or("Invalid mail settings or certificate file.")?;
-        let queue = Mailbox(Arc::new(Queue::default()));
+        let queue = Mailbox(Arc::new(Queue { log_errors, ..Queue::default() }));
         let work = queue.clone();
         let worker = thread::Builder::new().spawn(move || work.run(service)).map_err(|_| "Cannot start mail sender.")?;
         Ok(Some(Self { queue, worker }))
@@ -64,7 +62,7 @@ impl Sender {
     pub fn report(&self) {
         let state = self.queue.lock();
         let count = state.dropped.saturating_add(usize::from(state.running));
-        let _ = writeln!(io::stderr(), "Mail dropped: {count}");
+        if self.queue.0.log_errors { let _ = writeln!(io::stderr(), "Mail dropped: {count}"); }
     }
 }
 
@@ -82,7 +80,7 @@ impl Mailbox {
             if wake { self.0.changed.notify_one(); }
         } else {
             drop(state);
-            let _ = writeln!(io::stderr(), "Mail: full");
+            if self.0.log_errors { let _ = writeln!(io::stderr(), "Mail: full"); }
         }
     }
 
@@ -118,7 +116,7 @@ impl Mailbox {
                 if (200..300).contains(&status) { break; }
                 let wait = delay(status, tries);
                 if wait == 0 || !self.retry(wait) {
-                    let _ = writeln!(io::stderr(), "Mail: {status}");
+                    if self.0.log_errors { let _ = writeln!(io::stderr(), "Mail: {status}"); }
                     break;
                 }
             }

@@ -7,7 +7,25 @@ use json::Json;
 use onlinedoor::Method;
 use onlineworks::{Failure, Why};
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Instant, SystemTime};
+
+pub const INFO: usize = 2;
+pub const WARN: usize = 3;
+pub const ERROR: usize = 4;
+static LEVEL: AtomicUsize = AtomicUsize::new(INFO);
+
+pub fn configure() -> Result<(), &'static str> {
+    let default = if std::env::var("NODE_ENV").as_deref() == Ok("production") { "info" } else { "debug" };
+    let name = crate::settings::read("LOG_LEVEL", default)?;
+    let names = ["trace", "debug", "info", "warn", "error", "fatal", "silent"];
+    let level = names.iter().position(|&level| level == name).ok_or(
+        "LOG_LEVEL needs trace, debug, info, warn, error, fatal or silent.")?;
+    LEVEL.store(level, Ordering::Relaxed);
+    Ok(())
+}
+
+pub fn enabled(level: usize) -> bool { LEVEL.load(Ordering::Relaxed) <= level }
 
 /// What the server is working on.
 #[derive(Clone)]
@@ -56,15 +74,17 @@ impl Trace {
     }
 
     fn write(&self, status: u16, code: &str, failure: Option<&Failure>) {
+        if !enabled(ERROR) { return; }
         // The time of the game stands still in comparisons.
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
         say(self.line(now, status, code, failure).trim_end());
     }
 
+    pub fn left(&self) { self.write(499, "CLIENT_LEFT", None); }
+
     pub fn answered(&self, status: u16, body: &str, failure: Option<&Failure>) {
         if let Some(since) = self.since {
-            let ms = u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX);
-            onlineoffice::record_latency(self.method, self.path, status, ms);
+            onlineoffice::record_latency(self.method, self.path, status, since.elapsed());
         }
         if status >= 500 { self.write(status, &code(body), failure); }
     }

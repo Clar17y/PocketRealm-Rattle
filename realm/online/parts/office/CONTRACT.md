@@ -43,6 +43,9 @@ in their transaction. A rollback leaves the phase available to the retry. Delive
 still depends on the host. Exchange and betting require a town. A missing player or absent zone
 returns 400 NO_ZONE.
 
+An empty or unknown bet type in a stored row counts as `straight` for the public list, payment and result event.
+The stored type stays unchanged. A new wager still needs a known type.
+
 The phase decision in `specs/Lib.antt` uses milliseconds from the start and from actual payment.
 Betting ends at 50,000. An unpaid round at or beyond 60,000 still needs its draw. A paid round
 stays visible for 5,000 after resolution. History imported with no elapsed betting interval
@@ -85,7 +88,8 @@ It still reserves the active slot. An already admitted action can finish. A join
 as in the original, so a very slow one can still arrive after the season is archived. Legacy ended seasons
 also build missing boards in portions on evaluation or merge. Neither operation consumes a partial board.
 Evaluation upserts hall entries for surviving winners, adds missing achievements and soulbound items
-to permanent recipients and updates only existing archives. Removing a winner promotes nobody.
+to permanent recipients and updates only existing archives. JSON null for earned rewards counts as an empty object.
+Repeating evaluation replaces the reward for that category. Removing a winner promotes nobody.
 Any existing hall entry for that winner remains.
 
 Merge takes the season lock followed by all its expeditions in one ordered statement for planning.
@@ -138,7 +142,9 @@ gauges and histogram buckets in SQL by action and by time step. Large scans stil
 deadline, and the result must fit the driver limit of 100,000 grouped rows.
 
 `record_latency` takes a method, route pattern,
-status and elapsed milliseconds for an eligible request. `flush_latency(now, sessions, players, memory_mb)` returns a worker action
+status and elapsed time for an eligible request. Loot sessions and PvP matches use `:id` in the saved path.
+The mean keeps fractional samples. The histogram, extrema and percentiles use the nearest millisecond.
+An empty action filter includes every action. `flush_latency(now, sessions, players, memory_mb)` returns a worker action
 for a nonempty minute. A shared slot serializes flushes. The first snapshot stores exact sample
 percentiles. Further batches for the same minute, action, method and route add to that snapshot.
 Both merged snapshots and reports estimate percentiles from the combined histogram and weight
