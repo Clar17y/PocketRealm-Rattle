@@ -93,6 +93,11 @@ fn potion(index: u32, lines: &mut Peekable<Iter<'_, Line>>) -> Work<String> {
     }
 }
 
+/// What the wound of an action grows with. Nothing is stored if that is the weapon.
+pub fn source(origin: u32) -> Option<Json> {
+    rotations::action(origin).filter(|a| a.scaling != "weapon" && !a.scaling.is_empty()).map(|a| Json::Text(a.scaling.into()))
+}
+
 fn wound(l: &Line, theme: u32, room: u32, party: &[(String, String)]) -> Work<Json> {
     let (kind, id, name) = if l.kind == raid::ENEMY_WOUND {
         ("mob", mob_id(room, l.who), raid::enemy(theme, l.who).ok_or(Fault::BadRow)?.name)
@@ -105,11 +110,7 @@ fn wound(l: &Line, theme: u32, room: u32, party: &[(String, String)]) -> Work<Js
         "targetType": kind, "targetId": id, "targetName": name, "effectName": effect.name,
         "damage": l.amount, "damageType": if effect.physical { "physical" } else { "magic" }, "hpAfter": l.rolled
     }) else { return Err(Fault::BadRow) };
-    if let Some(a) = rotations::action(l.what) {
-        if a.scaling != "weapon" && !a.scaling.is_empty() {
-            fields.push(("sourceScalingStat".into(), Json::Text(a.scaling.into())));
-        }
-    }
+    if let Some(stat) = source(l.what) { fields.push(("sourceScalingStat".into(), stat)); }
     Ok(Json::Object(fields))
 }
 

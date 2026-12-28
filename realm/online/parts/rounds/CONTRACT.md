@@ -87,6 +87,8 @@ entire change, including rewards, and the board delivers messages after commit.
   world chat can reach the client before earlier zone messages. This changes delivery order and the
   comparison's mapping of chat IDs in messages and activity rows. The part queues each achievement and
   its zone message before the world and zone defeat announcements.
+* An enemy that dies from its own wound keeps the former number of rounds of that wound in the saved room. The original
+  saves one round less. Nobody reads the effects of a dead enemy.
 * The combat-site interruption and abandonment cases in the mixed suites belong to battle.
 
 ## Evidence
