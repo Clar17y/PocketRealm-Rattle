@@ -53,7 +53,7 @@ Some packages state their own gaps. In Rankings the score, the order of two play
 
 ## 2. Which method found which mistakes
 
-Seven methods were used for the local game. [Appendix C](METHODS.md) lists the cases with links. The online server also went through [storms of many players](SERVER.md#what-did-each-check-find), three evenings in real browsers and random players. The last two found faults that [proofs and recordings had missed](SERVER.md#what-the-proofs-and-the-recordings-missed).
+Seven methods were used for the local game. [Appendix C](METHODS.md) lists the cases with links. The online server also went through [storms of many players](SERVER.md#what-did-each-check-find), three long sessions in real browsers and random players. The last two found faults that [proofs and recordings had missed](SERVER.md#what-the-proofs-and-the-recordings-missed).
 
 | Method | What it is | Typical catch that the others missed |
 |---|---|---|
