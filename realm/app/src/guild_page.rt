@@ -885,7 +885,8 @@ impl Screen<'_> {
                 confirm(out, "Respec", &format!("Respec to {}? This costs {} treasury turns.", words::path(path), amount(guildworks::RESPEC as u64)),
                     self.v.revision, "respec", "path", path, "Respec");
             } else if leader && own.level >= GATES[0] {
-                confirm(out, "Select", &format!("Select {} specialization? This choice can be changed later via respec.", words::path(path)),
+                confirm(out, "Select", &format!("Select {} specialization? Changing it later costs {} treasury turns. Tax alone can fill the treasury that far from guild level 20.",
+                    words::path(path), amount(guildworks::RESPEC as u64)),
                     self.v.revision, "choose", "path", path, "Select");
             }
             out.push_str("</section>");
@@ -1238,6 +1239,17 @@ mod tests {
         }
         for row in &REASONS { assert!(seen.contains(&row.0), "{}", row.0); }
         for code in [0, 28, 40, 53, 73, 80, 82] { assert_eq!(refusal(code, &found), "INVALID_STATE"); }
+    }
+
+    #[test]
+    fn choosing_a_specialization_explains_the_cost_of_changing_it() {
+        let camp = crate::guild::tests::officers("respec-cost", 11);
+        let text = show(&camp, 1, "/guild/specialization").unwrap();
+        assert_eq!(text.matches("Changing it later costs 500,000 treasury turns").count(), 3);
+        assert!(text.contains("from guild level 20"));
+        assert!(guildworks::vault(19) < guildworks::RESPEC as u64);
+        assert_eq!(guildworks::vault(20), guildworks::RESPEC as u64);
+        camp.close();
     }
 
     #[test]
