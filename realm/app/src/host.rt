@@ -1065,6 +1065,32 @@ mod tests {
     }
 
     #[test]
+    fn players_champion_deadline() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("deadline", &group, &members);
+        let mut p = opened(&camp, at);
+        post(&mut p, &camp, "champion", "days=1&player=Briar&reason=", at).unwrap();
+        let g = Game::decode(&p.home.admitted[1], at).unwrap();
+        let end = g.hero.champion_until;
+        let due = format!("Champion until {}", crate::post_page::timestamp(end));
+        for now in [end - 9_000, end] {
+            for path in ["", "/member/Briar"] {
+                let desk = p.look(&camp.store, path, now, 0).unwrap();
+                assert_eq!(desk.contains(&due), now < end);
+                if now == end { assert!(desk.contains("Ended ")); }
+            }
+            let home = crate::page::render(&g, "/", now, None).unwrap();
+            if now < end {
+                assert!(home.contains(&format!("{}. Your limit then returns to 64,800 turns.", due)));
+                assert!(home.contains("Turns · Champion") && home.contains("/ 95,040"));
+            } else {
+                assert!(home.contains("Turns · Free") && home.contains("/ 64,800") && !home.contains("Champion until"));
+            }
+        }
+        camp.close();
+    }
+
+    #[test]
     fn every_form_of_the_desk_does_what_it_says() {
         let (group, members, at) = hunters();
         let camp = Camp::new("forms", &group, &members);

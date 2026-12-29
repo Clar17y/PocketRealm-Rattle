@@ -17,7 +17,6 @@ use std::fmt::Write as _;
 use worldevents::{Event, NONE, World};
 
 const ROWS: usize = 25;
-const DAY: u64 = 86_400_000;
 
 pub struct View<'a> {
     pub group: &'a Circle,
@@ -301,7 +300,7 @@ impl View<'_> {
         match self.state.seats[actor].champion {
             0 => "Never".to_string(),
             end if end <= self.now => format!("Ended {}", age(self.now, end)),
-            end => { let days = (end - self.now).div_ceil(DAY); format!("{} day{} left", amount(days), if days == 1 { "" } else { "s" }) }
+            end => format!("Champion until {}", timestamp(end)),
         }
     }
 }
@@ -430,7 +429,7 @@ pub fn member(v: &View, actor: u32, g: Option<&Game>, unchanged: bool, search: O
     }
     if let Some(g) = g {
         facts(&mut out, g, v.now)?;
-        let _ = write!(out, "<p>Champion time: {}.</p>", v.champion(i).to_lowercase());
+        let _ = write!(out, "<p>Champion time: {}.</p>", v.champion(i));
         let last = v.state.last.as_ref().filter(|(_, d)| d.entry.target == actor);
         out.push_str("<p>Only the latest character change across the group can be undone. Even a grant that adds zero turns replaces it.</p>");
         if last.is_some() && g.version == u32::MAX {

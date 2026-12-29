@@ -111,7 +111,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
     let _ = write!(out, r##"<section class="storage salvage"><small>{}</small><h1>Salvage</h1>
 <div class="row tools"><a href="/equipment">‹ Equipment</a><a href="/storage">Storage</a><a href="/forge">Forge ›</a></div>
 <p>Take spare weapons and armor apart to get part of their materials back. You receive 60% of each material in the recipe, rounded down, and at least one unit. Rarity, bonus stats and wear make no difference. The materials go to where the item was.</p>
-<p>One item costs 50 turns. Each level above the recipe saves 10, once you know the recipe. <b>{} turns available</b></p>"##,
+<p>Base cost is 50 turns per item, less 10 per skill level above a known recipe. With guild tax, round up once for the batch. <b>{} turns available</b></p>"##,
         page::here(g), amount(v.turns));
     let lock = page::action_lock(g, time);
     let open = lock.is_none() && scrap::facility(g) && g.version < u32::MAX;
@@ -251,6 +251,22 @@ mod tests {
             assert_eq!(page.matches(r#"action="/play/salvage-batch""#).count(), 1);
             assert_eq!((page.matches("<button>Confirm salvage</button>").count(), page.matches("<button>Salvage selected</button>").count()),
                 (asked(5) as usize, 1 - asked(5) as usize));
+        }
+    }
+
+    #[test]
+    fn players_tax_rounds_once() {
+        let (mut g, at) = supplied(&[(29, 1, 2, 0)]);
+        for (tax, single, both) in [(20, 63, 125), (17, 61, 121)] {
+            let mut camp = crate::guild::tests::Camp::new("salvage-tax");
+            camp.guild(tax);
+            g.guild.tie = camp.game(2).guild.tie;
+            camp.close();
+            let html = render(&g, "/salvage/all", at, None).unwrap();
+            assert!(html.contains("Base cost is 50 turns per item, less 10 per skill level above a known recipe. With guild tax, round up once for the batch."));
+            assert!(html.contains(&format!("{} turns each", single)));
+            assert!(html.contains(&format!("All 2 together · {} turns", both)));
+            assert_eq!(super::price(g.guild.boon().price(0) as u64), "Free");
         }
     }
 
