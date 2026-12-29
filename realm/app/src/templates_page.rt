@@ -403,7 +403,7 @@ fn selected(out: &mut String, g: &Game, v: &View, time: u64, item: &Template, mo
     let locks = Locks::inspect(g, &item.slots);
     if locks != Locks::None {
         out.push_str(r#"<div class="panel"><b class="rotation-alert">Locked actions</b>
-<p>Every step must be unlocked to save a rotation edit. <a href="/talents">Relearn talents</a>"#);
+<p>Locked actions use Defend in hunts. Every step must be unlocked to save a rotation edit. <a href="/talents">Relearn talents</a>"#);
         if editable {
             if let Locks::One(i) = locks {
                 let _ = write!(out, r#", <a href="/templates/{}/{}">edit step {}</a>"#, item.id, i, i+1);
@@ -485,7 +485,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
     }
     out.push_str(r#"</div><p>Each step uses these same pools, with no active effects or inventory checks.</p>
 <details><summary>How choices work</summary>
-<p>Steps repeat in order. A matching condition switches the action. Locked actions use Defend in hunts. This preview follows the same rule. A pin or a cost you cannot pay also forces Defend. You can use a stamina potion even at zero stamina.</p>
+<p>Steps repeat in order. A matching condition switches the action. In hunts and this preview, a pin forces Defend, as does a locked action or a cost you cannot pay. You can use a stamina potion even at zero stamina.</p>
 <p>The preview spends nothing. It shows the other action when both are affordable. If a potion is unavailable, your hunter tries that alternative or defends. Only carried potions count.</p>
 <p>Site rooms use saved actions even after a talent reset. An unavailable potion without an alternative still costs its action price and leaves you channeling.</p></details>"#);
     effect_choices(out);
