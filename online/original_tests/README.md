@@ -1,6 +1,6 @@
 # The original's own tests, read against the server
 
-The counts and verdicts describe the first version at `0372c6b1`. See [the repairs](#repaired-since-the-first-version) for what changed.
+The counts and verdicts describe the first version at `0372c6b1`. See [the repairs](#repaired-since-the-first-version) for what changed. Only [the last chapter](#payments-push-messages-discord-and-the-bot) is about a later version.
 
 The backend of PocketRealm has 182 files with 2,656 unit tests. They call its TypeScript functions directly, often with a stand-in for the database, so they can't run against another server. The first comparison excluded 254 tests, including Discord, payments and push messages.
 
@@ -225,6 +225,6 @@ The current server and the [Discord bot](../bot/README.md) cover the 254 tests t
 | Discord on the server | 220 | 198 | 6 | 1 | 2 | 13 |
 | Discord bot | 321 | 291 | 1 | 8 | 21 | 0 |
 
-An inner detail is, for example, which function a mock received or whether a source file imports Prisma. All 13 tests of the last column belong to the host's tool that sets up a new Discord server. We have not built it. [`additions.jsonl`](additions.jsonl) has one line for each test, where known with the recording that shows the same behaviour (`shown_by`).
+An inner detail is, for example, which function a mock received or whether a source file imports Prisma. All 13 tests of the last column belong to the host's tool that sets up a new Discord server. We have not built it. [`additions.jsonl`](additions.jsonl) has one line for each test. Where known, `shown_by` names the recording, trial or unit test that shows the behaviour. A recording holds what the original did. The trials and unit tests ran only our programs.
 
-Eight of the ten new differences are repaired: the bot now writes seven log lines that were missing, and its requests without a body carry no `content-type`. The other two tests give an inner function a value that neither a request nor the database can give it.
+Eight of the ten new differences are repaired: the bot now logs what seven of these tests expect, and its requests without a body carry no `content-type`. The other two tests give an inner function a value that neither a request nor the database can give it.

@@ -124,7 +124,7 @@ fn item(row: &Row) -> Work<Option<&'static str>> {
 }
 
 // Nobody can drink an unknown kind of effect. A potion with an unknown amount would stop the fights of every plan that
-// drinks potions, as long as it is in the bag. A buff of another strength or length would give that of the rules.
+// drinks potions, as long as it is in the bag. A buff or a cleansing potion with other values would work like today's.
 // A share of HP differs from hero to hero. Here it is a share of 0 HP, which no known potion heals.
 fn bottle(row: &Row) -> Work<Option<&'static str>> {
     let Some(potion) = json::read(text(row, 1)?.as_bytes())

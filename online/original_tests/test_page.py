@@ -1,5 +1,7 @@
 """The page must agree with the list of verdicts."""
 from collections import Counter
+from functools import cache
+import gzip
 import json
 from pathlib import Path
 import re
@@ -7,6 +9,12 @@ import unittest
 
 HERE = Path(__file__).parent
 ORIGINAL = r"https://github\.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/([\w./]+)#L(\d+)"
+
+
+@cache
+def steps(path):
+    recording = json.loads(gzip.decompress((HERE.parents[1] / path).read_bytes()))
+    return [step["name"] for step in (recording if isinstance(recording, list) else recording["steps"])]
 
 
 def lines(name):
@@ -34,10 +42,18 @@ class Page(unittest.TestCase):
             self.assertIn(text, self.additions)
         outside = {test["file"] for test in tests if test["verdict"] == "outside"}
         self.assertEqual(outside, {"apps/api/src/services/discordServerSetup.test.ts"})
-        # A recording is a file of the comparison, named after its folder.
         for test in tests:
-            for path in re.findall(r"online/(?:reference|bot)/recordings/[\w-]+\.json\.gz", test.get("shown_by", "")):
+            shown = test.get("shown_by", "")
+            for path in re.findall(r"\b(?:online|realm)/[\w./-]+\.(?:json\.gz|mjs|py|rt)\b", shown):
                 self.assertTrue((HERE.parents[1] / path).is_file(), path)
+            # A step of a recording follows with its number, its name or both.
+            for path, number, name in re.findall(
+                    r"(online/\S+?\.json\.gz)\W+(?:step |call )?(?:(\d+)(?![\d-]))?\W*([\w ./-]*)", shown):
+                with self.subTest(shown=shown):
+                    if number:
+                        self.assertTrue(name.startswith(steps(path)[int(number) - 1]))
+                    else:
+                        self.assertIn(name.strip(" ."), steps(path))
 
     def check_table(self, page, tests, counts, verdicts):
         self.assertEqual({test["verdict"] for test in tests}, set(verdicts))
