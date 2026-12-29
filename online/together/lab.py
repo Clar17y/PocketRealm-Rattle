@@ -1,7 +1,7 @@
 """Two servers of the game on one database and one Redis, with the real clock and without a way out.
 
     python -B -m online.together.lab --game REPO original original wheel        two copies of the original, the yardstick
-    python -B -m online.together.lab --game REPO --server PROGRAM --server-env SHARED_WORLD=1 original rattle wheel words
+    python -B -m online.together.lab --game REPO --server PROGRAM original rattle wheel words
 
 The first server listens on port 4000 and the second one on port 4001 of the closed network. A scenario (scenarios/NAME.mjs)
 plays on both and prints one JSON line for every check. Without a name all scenarios run, one after the other.
@@ -36,7 +36,7 @@ def server(docker, kind, port, network, opt):
         env |= lab.ORIGINAL_ENV | lab.ORIGINAL_SETTINGS | {"DATABASE_URL": lab.DATABASE + lab.POOL}
         entry, command = "node", ["/game/apps/api/dist/index.js"]
     else:
-        env |= ADDRESS | lab.settings(opt.server_env)
+        env |= ADDRESS | {"SHARED_WORLD": "1"} | lab.settings(opt.server_env)
         if env.get("SHARED_WORLD") == "1":
             env["ALLOW_INSECURE_REDIS"] = "1"
         entry, command, files = "/tmp/server", [], lab.tar({"server": opt.server.read_bytes()})
@@ -97,7 +97,7 @@ def main(argv=None):
             if opt.logs:
                 (opt.logs / f"{'-'.join(kinds.values())}-{'-'.join(names)}-{name}.log").write_bytes(said.stdout + said.stderr)
             running = _run(*docker, "inspect", "--format", "{{.State.Running}}", cid)
-            if running != "true" and "faults" not in names:
+            if running != "true":
                 print(f"Server {name} has ended by itself.", said.stderr.decode("utf-8", "replace")[-2000:], file=sys.stderr)
                 code = code or 1
         return code

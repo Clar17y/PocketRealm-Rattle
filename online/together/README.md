@@ -13,8 +13,8 @@ Then, from the root of this repository, with `GAME` as a repository that contain
 
 ```
 python -B -m online.together.lab --game GAME original original
-python -B -m online.together.lab --game GAME --server PROGRAM --server-env SHARED_WORLD=1 original rattle
-python -B -m online.together.lab --game GAME --server PROGRAM --server-env SHARED_WORLD=1 rattle original wheel boss
+python -B -m online.together.lab --game GAME --server PROGRAM original rattle
+python -B -m online.together.lab --game GAME --server PROGRAM rattle original wheel boss
 ```
 
 The first server is site `a` on port 4000, the second one is site `b` on port 4001. Without names all scenarios are played.
