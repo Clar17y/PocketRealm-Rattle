@@ -74,7 +74,7 @@ pub fn all(book: &Book, home: &Circle, actor: u32, levels: &[u32], now: u64, mes
     let playing = book.playing(actor);
     let mut out = page::start("Seasons", "/seasons");
     out.push_str(r#"<div class="rank-page"><h1>Seasons</h1>
-<p>A season is a realm of its own with fresh characters and rankings. The host starts and ends it.</p>"#);
+<p>A season is a realm of its own with fresh characters and rankings. To start or end a season, the host stops the game and uses --season. Join here when a season opens.</p>"#);
     if !message.is_empty() { let _ = write!(out, r#"<p class="notice" role="alert">{}</p>"#, escape_html(message)); }
     if let Some((number, s)) = book.running() {
         if s.seat(actor).is_none() { banner(&mut out, number, s, typed.unwrap_or(own), now); }
@@ -113,7 +113,7 @@ pub fn one(book: &Book, number: u32) -> Outcome<String> {
     let s = book.season(number)?;
     let mut out = page::start("Season", "/seasons");
     let _ = write!(out, r#"<div class="rank-page"><p><a href="/seasons">All seasons</a></p><h1>{}</h1>
-<section class="panel" data-status="{}"><h2>{}</h2><p>Planned from {} to {}. The dates are only shown. The host starts and ends every season."#,
+<section class="panel" data-status="{}"><h2>{}</h2><p>Planned from {} to {}. The dates are only shown. To start or end a season, the host stops the game and uses --season."#,
         escape_html(&s.name), s.status, state(s), day(s.starts), day(s.ends));
     if s.activated != 0 { let _ = write!(out, " It began on {}.", day(s.activated)); }
     if s.ended != 0 { let _ = write!(out, " It ended on {}.", day(s.ended)); }

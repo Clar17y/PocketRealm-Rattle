@@ -630,7 +630,7 @@ impl Party {
         };
         let body = characters::submitted(Some(name), body)?;
         if path == guild_page::SEARCH { return Ok(characters::scoped(guild_page::search(&view, g, body)?, Some(name))); }
-        let order = guild_page::submitted(g, actor, path, body)?;
+        let order = guild_page::submitted(g, actor, path, body, time)?;
         if let Some(html) = order.confirmation { return Ok(characters::scoped(html, Some(name))); }
         let key = member_key(actor);
         if order.act.paid() {

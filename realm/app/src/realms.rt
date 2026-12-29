@@ -1340,6 +1340,15 @@ mod tests {
     }
 
     #[test]
+    fn players_season_directions() {
+        let mut f = Folder::new("directions");
+        let html = f.see(1, "/seasons", BORN);
+        assert!(html.contains("To start or end a season, the host stops the game and uses --season. Join here when a season opens.") && !html.contains("/play/season-join"));
+        f.season("Winter", BORN);
+        assert!(f.see(1, "/seasons", BORN).contains("/play/season-join"));
+    }
+
+    #[test]
     fn a_season_from_its_plan_to_the_archive() {
         let mut f = Folder::new("life");
         assert_eq!(f.join(1, 1, "Moss", BORN).err(), Some("NO_ACTIVE_SEASON"));

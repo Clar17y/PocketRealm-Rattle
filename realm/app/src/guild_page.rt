@@ -194,7 +194,7 @@ fn positive(form: &mut Form, key: &str) -> Outcome<u32> {
 }
 
 /// The act that a form asks for. The rules decide about it later.
-pub fn submitted(g: &Game, actor: u32, path: &str, body: &str) -> Outcome<Order> {
+pub fn submitted(g: &Game, actor: u32, path: &str, body: &str, now: u64) -> Outcome<Order> {
     let action = path.strip_prefix("/play/guild-").ok_or("NOT_FOUND")?;
     let edit = if matches!(action, "turns" | "materials") { body.strip_suffix("&edit=1") } else { None };
     let mut form = Form::new(edit.unwrap_or(body));
@@ -280,7 +280,8 @@ pub fn submitted(g: &Game, actor: u32, path: &str, body: &str) -> Outcome<Order>
     form.end()?;
     let confirmation = if edit.is_some() {
         if revision != g.version { return Err("STALE_FORM"); }
-        hall.own(actor).and_then(|guild| reduced_gift(g, guild, actor, &act, item))
+        let balance = if matches!(act, Act::Turns { .. }) { g.view(now)?.turns } else { 0 };
+        hall.own(actor).and_then(|guild| reduced_gift(g, guild, actor, &act, item, balance))
     } else { None };
     Ok(Order { revision, act, item, page, confirmation })
 }
@@ -418,7 +419,7 @@ fn material_limit(p: &guildhall::Project, mine: Option<&guildhall::Share>, m: u3
 
 // Only the editable page reduces gifts. Raw orders retain the service's refusals.
 // The confirmation goes through the same check in case another member gave more.
-fn reduced_gift(g: &Game, guild: &Guild, actor: u32, act: &Act, item: u32) -> Option<String> {
+fn reduced_gift(g: &Game, guild: &Guild, actor: u32, act: &Act, item: u32, balance: u64) -> Option<String> {
     let p = guild.project.as_ref()?;
     let mine = p.share(actor);
     let (action, asked, limit, label) = match *act {
@@ -433,6 +434,12 @@ fn reduced_gift(g: &Game, guild: &Guild, actor: u32, act: &Act, item: u32) -> Op
     };
     if limit == 0 || asked <= limit { return None; }
     let mut out = page::start("Confirm contribution", "/guild");
+    if matches!(act, Act::Turns { .. }) && balance < limit as u64 {
+        let _ = write!(out, r#"<section class="panel content"><p role="status">Your remaining allowance is {} turns. You have {}.</p>
+<a href="/guild/projects">Back to Projects</a></section>"#, amount(limit as u64), amount(balance));
+        page::finish(&mut out);
+        return Some(out);
+    }
     let _ = write!(out, r#"<section class="panel content"><h1>{}</h1>
 <p role="status">You entered {}. You can contribute {} {}.</p>"#,
         escape_html(words::project(p.key)), amount(asked as u64), amount(limit as u64), escape_html(label));
@@ -511,7 +518,7 @@ impl Screen<'_> {
 <details><summary>How guilds work</summary>
 <p>Guilds are player-run groups. Join one to access shared upgrades, weekly contracts, and collaborative projects.</p>
 <p><b>Roles:</b> Leaders manage settings and promotions. Officers can accept join requests and kick members. Members contribute to projects and contracts.</p>
-<p><b>Tax:</b> A percentage of the turns you spend goes to the guild treasury, funding upgrades and projects.</p>
+<p><b>Tax:</b> Guild tax applies to exploration, gathering, crafting, gear upgrades and rerolls, salvage, travel and rest. Project gifts go straight to the project.</p>
 <p><b>Tip:</b> Check the Contracts tab for weekly bounties that reward the whole guild when completed.</p></details>"#);
         if self.level < 20 {
             let _ = write!(out, "<h2>Create Guild</h2><p>Requires level 20 (you are level {})</p>", self.level);
@@ -555,15 +562,16 @@ impl Screen<'_> {
         let _ = write!(out, r#"<div class="friend-row"><h3>[{}] {} <span>Level {}</span></h3><p>{}/{} members"#,
             escape_html(&g.tag), escape_html(&g.name), g.level, self.hall.members(g.id), guilds::room(g.level));
         if g.tax > 0 { let _ = write!(out, " · {}% tax", g.tax); }
-        if g.minimum > 0 { let _ = write!(out, " · Min Level {}", g.minimum); }
+        let minimum = g.minimum.max(10);
+        let _ = write!(out, " · Min Level {}", minimum);
         out.push_str("</p>");
         if !g.text.is_empty() { let _ = write!(out, "<p>{}</p>", escape_html(&g.text)); }
-        let old_enough = self.level >= if g.minimum == 0 { 10 } else { g.minimum };
+        let old_enough = self.level >= minimum;
         let asked = self.hall.requests.iter().any(|r| (r.guild, r.player, r.state) == (g.id, self.v.actor, PENDING));
+        if asked { out.push_str("<p>Request Sent</p>"); }
         match g.mode {
             OPEN if old_enough => gear_form(out, self.v.revision, "/play/guild-join", "guild", g.id, "Join"),
-            REQUEST if asked => out.push_str("<p>Request Sent</p>"),
-            REQUEST if old_enough => gear_form(out, self.v.revision, "/play/guild-request", "guild", g.id, "Request"),
+            REQUEST if old_enough && !asked => gear_form(out, self.v.revision, "/play/guild-request", "guild", g.id, "Request"),
             CLOSED => out.push_str("<p>Closed</p>"),
             _ => {}
         }
@@ -626,7 +634,7 @@ impl Screen<'_> {
         if own.treasury >= guildworks::vault(own.level) {
             out.push_str("<p>The treasury is full. Any tax you pay is lost until the guild spends enough or raises its limit.</p>");
         }
-        if own.mode == REQUEST && self.seat.role >= OFFICER {
+        if self.seat.role >= OFFICER {
             let count = self.pending(own.id).count();
             if count > 0 {
                 let _ = write!(out, r#"<p><a href="/guild/settings">{} pending join request{}</a></p>"#,
@@ -892,8 +900,9 @@ impl Screen<'_> {
                 out.push_str("<p>Choose a specialization path for your guild. All active members receive passive bonuses.</p>");
             }
         } else {
-            let _ = write!(out, r#"<div class="row"><h3>{}</h3><strong>Tier {}</strong></div><p>{}</p><h4>Active Bonuses</h4>"#,
-                words::path(own.path), rung, purpose(own.path));
+            let _ = write!(out, r#"<div class="row"><h3>{}</h3><strong>Tier {}</strong></div><p>{}</p><h4>{}</h4>"#,
+                words::path(own.path), rung, purpose(own.path),
+                if guildworks::active(self.seat.active, self.v.now) { "Active Bonuses" } else { "Bonuses inactive. Add at least one turn of tax to the treasury to restore them for 48 hours." });
             perks(out, &|effect| guildworks::gift(own.path, rung.min(3), effect));
             if rung < 3 {
                 let gate = GATES[rung as usize];
@@ -946,9 +955,9 @@ impl Screen<'_> {
 
     fn settings(&self, out: &mut String, own: &Guild) -> Outcome<()> {
         let rev = self.v.revision;
-        if own.mode == REQUEST {
+        let mut requests = self.pending(own.id).peekable();
+        if own.mode == REQUEST || requests.peek().is_some() {
             out.push_str(r#"<section class="panel content"><h2>Join Requests</h2>"#);
-            let mut requests = self.pending(own.id).peekable();
             if requests.peek().is_none() { out.push_str("<p>No pending join requests.</p>"); }
             for r in requests {
                 let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>Level {}</span></h3>"#, self.name(r.player)?,
@@ -1104,11 +1113,11 @@ mod tests {
             let path = format!("/play/guild-{action}");
             let (_, body) = forms(&html, &[("amount", asked)]).into_iter().find(|(name, body)|
                 name == &path && (item == 0 || body.contains(&format!("&item={item}&")))).unwrap();
-            let preview = submitted(&g, 2, &path, &body).unwrap().confirmation.unwrap();
+            let preview = submitted(&g, 2, &path, &body, camp.now).unwrap().confirmation.unwrap();
             let (confirm, reduced) = forms(&preview, &[]).pop().unwrap();
             assert_eq!(confirm, path);
             assert!(reduced.contains(&format!("&amount={expected}&")));
-            assert!(submitted(&g, 2, &path, &reduced).unwrap().confirmation.is_none());
+            assert!(submitted(&g, 2, &path, &reduced, camp.now).unwrap().confirmation.is_none());
         }
         camp.close();
     }
@@ -1133,8 +1142,8 @@ mod tests {
         assert_eq!(camp.decide(3, Act::Start { project:0 }), 0);
         assert_eq!(camp.decide(2, Act::Join { guild:2 }), 0);
         for (path, body) in gifts {
-            assert_eq!(submitted(&camp.game(2), 2, &path, &body).err(), Some("STALE_FORM"));
-            assert_eq!(submitted(&away, 2, &path, &body).err(), Some("NOT_IN_GUILD"));
+            assert_eq!(submitted(&camp.game(2), 2, &path, &body, camp.now).err(), Some("STALE_FORM"));
+            assert_eq!(submitted(&away, 2, &path, &body, camp.now).err(), Some("NOT_IN_GUILD"));
         }
         assert!(before == camp.members[1]);
         camp.close();
@@ -1148,7 +1157,7 @@ mod tests {
 
     fn replace(camp: &mut Camp, actor: u32, body: &str) -> Outcome<()> {
         let g = camp.game(actor);
-        let order = submitted(&g, actor, "/play/guild-reroll", body)?;
+        let order = submitted(&g, actor, "/play/guild-reroll", body, camp.now)?;
         assert_eq!(order.revision, g.version);
         camp.act(actor, Action::Guild(order.act, order.item)).map(|_| ())
     }
@@ -1430,7 +1439,90 @@ mod tests {
     }
 
     #[test]
-    fn pending_requests_reach_the_people_who_can_answer() {
+    fn players_join_level() {
+        let mut camp = Camp::new("levels");
+        camp.guild(0);
+        assert_eq!(camp.decide(3, Act::Leave), 0);
+        for (mode, action) in [(OPEN, "/play/guild-join"), (REQUEST, "/play/guild-request")] {
+            for (minimum, need) in [(1, 10u32), (15, 15)] {
+                camp.supply(|h| { h.guilds[0].mode = mode; h.guilds[0].minimum = minimum; });
+                let v = View { group:&camp.group, levels:&[20,20,9], actor:3, revision:camp.guilds.revision(), now:camp.now };
+                let mut g = camp.game(3);
+                for level in [need - 1, need] {
+                    g.field.character_xp = progression::threshold(level.min(100));
+                    let html = render(&v, &g, "/guild", None).unwrap();
+                    assert!(html.contains(&format!("Min Level {need}")));
+                    assert_eq!(html.contains(action), level == need);
+                }
+            }
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn players_gift_cost() {
+        let mut camp = Camp::new("allowance");
+        camp.guild(0);
+        assert_eq!(camp.decide(1, Act::Start { project:0 }), 0);
+        camp.supply(|h| {
+            let p = h.guilds[0].project.as_mut().unwrap();
+            p.turns = 2800;
+            p.shares.push(guildhall::Share { player:2, turns:2800, goods:p.goods });
+        });
+        let mut g = camp.game(2);
+        let body = format!("rev={}&guild=1&project=0&amount=50001&edit=1", g.version);
+        for turns in [12, 47_200] {
+            g.hero.turns = turns;
+            g.hero.turn_at = camp.now;
+            let html = submitted(&g, 2, "/play/guild-turns", &body, camp.now).unwrap().confirmation.unwrap();
+            assert_eq!(html.contains("/play/guild-turns"), turns == 47_200);
+            if turns == 12 {
+                assert!(html.contains("Your remaining allowance is 47,200 turns. You have 12.") && html.contains("Back to Projects"));
+            } else { assert!(html.contains("Contribute 47,200 turns")); }
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn players_guild_activity() {
+        let mut camp = Camp::new("active-tax");
+        camp.guild(20);
+        camp.supply(|h| { h.guilds[0].level = 10; h.guilds[0].path = 1; });
+        let active = |c: &Camp, yes| {
+            let html = show(c, 2, "/guild/specialization").unwrap();
+            assert_eq!(html.contains("Active Bonuses"), yes);
+            assert_eq!(html.contains("Bonuses inactive. Add at least one turn of tax to the treasury to restore them for 48 hours."), !yes);
+        };
+        camp.now += 172_799_999;
+        active(&camp, true);
+        camp.now += 1;
+        active(&camp, false);
+        let at = camp.now;
+        for taxed in [4, 5] {
+            camp.supply(|h| h.apply(2, at, &Act::Work(guildhall::Work { taxed, ..guildhall::Work::default() })));
+            active(&camp, taxed == 5);
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn players_guild_tax() {
+        let mut camp = Camp::new("tax-explanation");
+        assert!(show(&camp, 1, "/guild").unwrap().contains("Guild tax applies to exploration, gathering, crafting, gear upgrades and rerolls, salvage, travel and rest. Project gifts go straight to the project."));
+        camp.guild(20);
+        let bank = |c: &Camp| c.guilds.present.hall.guilds[0].treasury;
+        let before = bank(&camp);
+        camp.act(2, Action::Explore(300, 1)).unwrap();
+        assert_eq!(bank(&camp), before + 60);
+        camp.act(3, Action::Fight(0)).unwrap();
+        assert_eq!(camp.decide(1, Act::Start { project:0 }), 0);
+        camp.act(3, Action::Guild(Act::Turns { project:0, amount:1 }, 0)).unwrap();
+        assert_eq!(bank(&camp), before + 60);
+        camp.close();
+    }
+
+    #[test]
+    fn players_pending_requests_reach_the_people_who_can_answer() {
         let mut camp = Camp::new("requests");
         camp.guild(5);
         let at = camp.now;
@@ -1443,7 +1535,22 @@ mod tests {
         assert_eq!(camp.decide(3, Act::Ask { guild:1 }), 0);
         assert!(pending(&camp, 1) && !pending(&camp, 2));
         assert_eq!(camp.decide(1, Act::Promote { player:2 }), 0);
-        assert!(pending(&camp, 2));
+        for mode in [REQUEST, CLOSED, OPEN, REQUEST, CLOSED] {
+            camp.supply(|h| h.guilds[0].mode = mode);
+            let page = show(&camp, 3, "/guild").unwrap();
+            assert_eq!(page.matches("Request Sent").count(), 1);
+            assert_eq!(page.contains("<p>Closed</p>"), mode == CLOSED);
+            assert!(!page.contains("/play/guild-request"));
+            assert_eq!(page.contains("/play/guild-join"), mode == OPEN);
+            for actor in [1, 2] {
+                assert!(pending(&camp, actor));
+                let settings = show(&camp, actor, "/guild/settings").unwrap();
+                assert!(settings.contains("Join Requests") && settings.contains("/play/guild-accept") && settings.contains("/play/guild-reject"));
+            }
+        }
+        assert_eq!(camp.decide(2, Act::Answer { player:3, accept:false }), 0);
+        assert!(!pending(&camp, 1) && !pending(&camp, 2));
+        assert!(!show(&camp, 3, "/guild").unwrap().contains("Request Sent"));
         camp.close();
     }
 
@@ -1460,7 +1567,7 @@ mod tests {
         let search = format!("player={}&query=&page=1", camp.group.name(1).unwrap());
         assert_eq!((sent.len(), sent[1].0.as_str(), &sent[1].1), (2, SEARCH, &search));
         let g = camp.game(1);
-        let order = submitted(&g, 1, &sent[0].0, &sent[0].1).unwrap();
+        let order = submitted(&g, 1, &sent[0].0, &sent[0].1, camp.now).unwrap();
         assert_eq!((order.revision, order.page), (g.version, "/guild"));
         let expected = Act::Found { name:"Dawn <b> Guard".to_string(), tag:"DW&".to_string(), text:"One two \"".to_string() };
         assert!(order.act == expected);
@@ -1527,7 +1634,7 @@ mod tests {
     fn the_raw_tag_must_have_two_units_before_capitals() {
         let camp = Camp::new("tag");
         let g = camp.game(1);
-        let create = |tag: &str| submitted(&g, 1, "/play/guild-create", &format!("rev=2&name=Dawn&tag={tag}&text="));
+        let create = |tag: &str| submitted(&g, 1, "/play/guild-create", &format!("rev=2&name=Dawn&tag={tag}&text="), camp.now);
         assert_eq!(create("%C3%9F").err(), Some("INVALID_TAG"));
         assert!(create("+%C3%9F").is_ok());
         camp.close();
@@ -1539,7 +1646,7 @@ mod tests {
         let g = camp.game(1);
         let long = "x".repeat(201);
         let create = |name: &str, tag: &str, text: &str|
-            submitted(&g, 1, "/play/guild-create", &format!("rev=2&name={name}&tag={tag}&text={text}")).err();
+            submitted(&g, 1, "/play/guild-create", &format!("rev=2&name={name}&tag={tag}&text={text}"), camp.now).err();
         for name in ["ab", "+a+", &long] {
             for tag in ["DW", "x", "+x", "xxxxx"] {
                 for text in ["", &long] { assert_eq!(create(name, tag, text), Some("INVALID_GUILD_NAME"), "{name} {tag}"); }
@@ -1564,7 +1671,7 @@ mod tests {
         for (item, reason) in [("2", "INVALID_MATERIAL"), ("4294967295", "NOT_FOUND")] {
             let (path, body) = forms(&page, &[("item", item), ("amount", "1")]).into_iter()
                 .find(|(path, _)| path == "/play/guild-materials").unwrap();
-            let result = submitted(&camp.game(2), 2, &path, &body)
+            let result = submitted(&camp.game(2), 2, &path, &body, camp.now)
                 .and_then(|order| camp.act(2, Action::Guild(order.act, order.item)));
             assert_eq!(result.err(), Some(reason));
         }
@@ -1577,7 +1684,7 @@ mod tests {
         camp.guild(5);
         let g = camp.game(1);
         let bad = |path: &str, body: &str, code: &str| {
-            assert!(matches!(submitted(&g, 1, path, body), Err(e) if e == code), "{} {}", path, body);
+            assert!(matches!(submitted(&g, 1, path, body, camp.now), Err(e) if e == code), "{} {}", path, body);
         };
         for body in ["", "guild=1", "rev=1", "rev=1&guild=", "rev=1&guild=1&more=1", "rev=01&guild=1", "rev=1&guild=-1", "guild=1&rev=1"] {
             bad("/play/guild-join", body, "INVALID_FORM");
@@ -1589,17 +1696,17 @@ mod tests {
             bad("/play/guild-turns", &format!("rev=1&guild=1&project=0&amount={}", amount), "INVALID_AMOUNT");
         }
         let settings = |mode: &str, tax: &str, minimum: &str, text: &str| format!("rev=1&guild=1&mode={}&tax={}&minimum={}&text={}", mode, tax, minimum, text);
-        assert!(submitted(&g, 1, "/play/guild-settings", &settings("2", "20", "100", "")).is_ok());
+        assert!(submitted(&g, 1, "/play/guild-settings", &settings("2", "20", "100", ""), camp.now).is_ok());
         bad("/play/guild-settings", &settings("3", "5", "0", ""), "INVALID_FORM");
         bad("/play/guild-settings", &settings("0", "5", "101", ""), "INVALID_FORM");
         bad("/play/guild-settings", &settings("0", "5", "0", &"x".repeat(201)), "INVALID_DESCRIPTION");
         bad("/play/guild-settings", &settings("0", "5", "0", "%zz"), "INVALID_FORM");
         bad("/play/guild-settings", &settings("0", "5", "0", "%ff"), "INVALID_FORM");
-        let clean = submitted(&g, 1, "/play/guild-settings", &settings("0", "5", "0", "+a%00b%0Ac%7F%EF%BB%BF")).unwrap();
+        let clean = submitted(&g, 1, "/play/guild-settings", &settings("0", "5", "0", "+a%00b%0Ac%7F%EF%BB%BF"), camp.now).unwrap();
         assert!(matches!(clean.act, Act::Settle { text, .. } if text == "ab c"));
         // Two units for one sign outside the basic plane, as in the original.
         let signs = "%F0%9F%90%BA";
-        assert!(submitted(&g, 1, "/play/guild-create", &format!("rev=1&name=Wolves&tag={}&text=", signs.repeat(2))).is_ok());
+        assert!(submitted(&g, 1, "/play/guild-create", &format!("rev=1&name=Wolves&tag={}&text=", signs.repeat(2)), camp.now).is_ok());
         bad("/play/guild-create", &format!("rev=1&name=Wolves&tag={}&text=", signs.repeat(3)), "INVALID_TAG");
         bad("/play/guild-create", &format!("rev=1&name={}&tag=AB&text=", "x".repeat(33)), "INVALID_GUILD_NAME");
         camp.close();
@@ -1648,7 +1755,7 @@ mod tests {
                     // Without its guild nobody can press the rest.
                     if ["/play/guild-disband", "/play/guild-create", SEARCH].contains(&action.as_str()) { continue; }
                     let g = camp.game(actor);
-                    let Ok(order) = submitted(&g, actor, action, body) else { panic!("{} {}", action, body) };
+                    let Ok(order) = submitted(&g, actor, action, body, camp.now) else { panic!("{} {}", action, body) };
                     let paid = order.act.paid();
                     assert_eq!(order.revision, if paid { g.version } else { camp.guilds.revision() });
                     let result = if paid {

@@ -6,7 +6,7 @@ A season is a second realm inside your private party. Everybody who joins starts
 
 ## Join and switch
 
-1. The host starts a season. Your first page then says that it is live. Open **Seasons**.
+1. The host stops the game and uses `--season` to start or end a season. When the season opens, your first page says it is live. Open **Seasons**.
 2. Enter a name for your seasonal character and choose **Join season**. It may be a new name or your old one, but nobody else in this season can have it. You play the new character at once.
 3. To go back, open **Seasons** and choose **Switch** beside the other character. Each keeps its own bank, travel, fights and level. Joining and switching sign you out in every other browser.
 4. You still sign in with your first name. The game continues with the character that you played last.
