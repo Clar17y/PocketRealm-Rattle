@@ -14,7 +14,7 @@ mod tests;
 
 pub use journal::render;
 
-/// Equal potions that come next to each other in the bag. A season has its own copy of each potion under another ID.
+/// Equal potions with no other of their kind between them in the bag. A season has its own copy of each potion under another ID.
 #[derive(Clone)]
 pub struct Bottle { pub index: u32, pub id: String, pub name: String, pub count: u32 }
 
@@ -95,19 +95,22 @@ pub fn dose(bottles: &[Bottle], kind: u32, drunk: u32) -> Work<&Bottle> {
     Err(Fault::BadRow)
 }
 
+/// The next potion of this kind. `before` counts what was drunk of each kind.
+pub fn take<'a>(bottles: &'a [Bottle], kind: u32, before: &mut [u32; 17]) -> Work<&'a Bottle> {
+    let count = before.get_mut(kind as usize).ok_or(Fault::BadRow)?;
+    let bottle = dose(bottles, kind, *count)?;
+    *count = count.saturating_add(1);
+    Ok(bottle)
+}
+
 /// What each step of a fight drinks.
 pub fn drunk<'a>(steps: &[tactics::Step], bottles: &'a [Bottle]) -> Work<Vec<Option<&'a Bottle>>> {
     let mut before = [0u32; 17];
-    steps.iter().map(|s| {
-        if s.potion == tactics::NO_POTION { return Ok(None); }
-        let count = before.get_mut(s.potion as usize).ok_or(Fault::BadRow)?;
-        let bottle = dose(bottles, s.potion, *count)?;
-        *count = count.saturating_add(1);
-        Ok(Some(bottle))
-    }).collect()
+    steps.iter().map(|s| if s.potion == tactics::NO_POTION { Ok(None) } else { take(bottles, s.potion, &mut before).map(Some) })
+        .collect()
 }
 
-/// Does a fight give what this potion stores? Only the health, stamina and mana potions of a kind differ in their amount.
+/// Does a fight give what this potion stores? `kind` looks at the amount. A buff also has a strength and a length.
 pub fn known(potion: &Json) -> Work<bool> {
     let Some(kind) = kind(potion)? else { return Ok(false) };
     let (action, amount, rounds) = tactics::draught(kind);

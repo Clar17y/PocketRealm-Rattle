@@ -147,10 +147,8 @@ pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(
                 let (id, name) = player(party, l.who)?;
                 let (target, other, label) = if l.kind == raid::POTION {
                     let who = l.who as usize;
-                    let count = drunk.get_mut(who).and_then(|kinds| kinds.get_mut(l.what as usize)).ok_or(Fault::BadRow)?;
-                    let bottle = onlinefoes::dose(bags.get(who).ok_or(Fault::BadRow)?, l.what, *count)?;
-                    *count = count.saturating_add(1);
-                    (id, name, potion(l.what, &bottle.name, &mut lines)?)
+                    let (Some(bag), Some(before)) = (bags.get(who), drunk.get_mut(who)) else { return Err(Fault::BadRow) };
+                    (id, name, potion(l.what, &onlinefoes::take(bag, l.what, before)?.name, &mut lines)?)
                 } else {
                     let (target, other) = player(party, l.whom)?;
                     (target, other, action(l.what)?.name.into())
