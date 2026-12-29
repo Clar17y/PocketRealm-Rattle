@@ -648,12 +648,15 @@ def rerolls(app):
                 form = fields(a, before, "reroll", contract=0)
                 with guard(save):
                     require(not offered(b, look(b, "/guild/contracts"), "reroll"), "for officers")
-                    deny(b, "reroll", [("csrf", b.csrf), ("player", B), ("rev", 2), *form[3:]], 400, "INSUFFICIENT_TOKENS")
+                    empty = [("csrf", b.csrf), ("player", B), ("rev", b.rev), *form[3:]]
+                    deny(b, "reroll", empty, 400, "INSUFFICIENT_TOKENS")
                     for field in ("guild", "week", "kind", "target", "xp", "treasury", "renown"):
                         other = [(k, int(v)+1 if k == field else v) for k, v in form]
                         deny(a, "reroll", other, 400, "INVALID_CONTRACT")
                 press(a, "/guild/members", "promote", "Briar promoted to officer", target=2)
-                empty = fields(b, look(b, "/guild/contracts"), "reroll", contract=0)
+                short = look(b, "/guild/contracts")
+                require(not offered(b, short, "reroll") and short.html.count("20 quest tokens") == 1,
+                        "an officer without tokens sees the price once")
                 press(a, "/guild/members", "kick", "Briar was kicked", target=2)
                 with guard(save):
                     after_leaving(b, "reroll", empty, 400, "INSUFFICIENT_TOKENS")
