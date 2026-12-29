@@ -1026,7 +1026,7 @@ WORK = ("Mining", "Woodcutting", "Foraging", "Refining", "Alchemy")
 COMBAT = ("Melee", "Ranged", "Magic")
 # The first of four base fields. Ranged and Magic have their own record.
 FIELDS = dict(Mining=30, Woodcutting=34, Foraging=38, Refining=55, Alchemy=59, Melee=63)
-ROW = re.compile(r"<h2>(\w+) · Level (\d+)</h2>\s*<p>([\d,]+) XP · \d+ skill points?( · Maximum level reached)?</p>"
+ROW = re.compile(r"<h2>(\w+) · Level (\d+)</h2>\s*<p>([\d,]+) XP · \d+ talent points? earned( · Maximum level reached)?</p>"
                  r'<p>([\d,]+) XP this window · (?:Level (\d+) at ([\d,]+) XP · ([\d,]+) XP to go · )?<b class="(\w+)">XP rate (\d+)%</b></p>')
 
 

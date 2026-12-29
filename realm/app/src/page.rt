@@ -1987,7 +1987,7 @@ fn character(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
 "##);
     out.push_str(if g.origin.is_some() { "<p>You start with 5 attribute points to spend as you choose." }
         else { "<p>Your 5 starting points went into Vitality." });
-    out.push_str(" Each character level gained earns one more point. Skill points are separate.</p>");
+    out.push_str(" Each character level gained earns one more point. Talent points are separate.</p>");
     if g.hero.earned != 0 {
         let _ = write!(out, "<p>From achievements · {} point{} earned in total.</p>",
             g.hero.earned, if g.hero.earned == 1 { "" } else { "s" });
@@ -2081,7 +2081,7 @@ fn skills(out: &mut String, g: &Game, time: u64) {
 fn skill_row(out: &mut String, icon: &str, name: &str, level: u32, s: field::Skill, rate: u64) {
     let xp = s.xp as u64;
     let _ = write!(out, r#"<div class="entry skill"><img alt="" src="/{}.webp"><div><h2>{} · Level {}</h2>
-<p>{} XP · {} skill point{}{}</p>"#, icon, name, level, amount(xp), amount(s.points as u64),
+<p>{} XP · {} talent point{} earned{}</p>"#, icon, name, level, amount(xp), amount(s.points as u64),
         if s.points == 1 { "" } else { "s" }, if level == 100 { " · Maximum level reached" } else { "" });
     let _ = write!(out, "<p>{} XP this window · ", amount(s.window as u64));
     if level < 100 {
@@ -4390,13 +4390,14 @@ mod tests {
     fn starting_points_are_unspent_and_distinct_from_skills() {
         let g = Game::create(NOW, "Rowan_01").unwrap();
         let sheet = render(&g, "/character", NOW, None).unwrap();
+        assert!(sheet.contains("Talent points are separate."));
         assert!(sheet.contains("5 attribute points unspent") && !sheet.contains("went into Vitality"));
         assert!(sheet.contains("100 / 104 HP") && sheet.contains("0 from Vitality + 4 from gear"));
         assert!(sheet.contains("100 / 103 stamina") && sheet.contains("50 / 53 mana"));
         assert_eq!(sheet.matches("</h3><strong>0</strong>").count(), 6);
         assert_eq!(sheet.matches(r#"<option value="5">"#).count(), 6);
         let skills = render(&g, "/skills", NOW, None).unwrap();
-        assert_eq!(skills.matches("Level 1</h2>\n<p>0 XP · 0 skill points").count(), 15);
+        assert_eq!(skills.matches("Level 1</h2>\n<p>0 XP · 0 talent points earned").count(), 15);
         assert!(skills.contains("5 starting talent points") && skills.contains("Jewelcrafting"));
         let (spent, receipt) = g.change(g.version, Action::Allocate(1, 5), NOW).unwrap();
         let after = render(&spent, "/character", NOW, Some(receipt)).unwrap();
@@ -4953,7 +4954,7 @@ mod tests {
         assert!(page.contains("Crafted 10 × Rat Leather · +80 Tanning XP · +24 character XP · Spent 50 turns"));
         assert!(!page.contains("/play/craft") && made.world.is_none());
         let skills = render(&made, "/skills", NOW, None).unwrap();
-        assert!(skills.contains("Tanning · Level 2</h2>\n<p>80 XP · 1 skill point"));
+        assert!(skills.contains("Tanning · Level 2</h2>\n<p>80 XP · 1 talent point earned"));
         assert!(skills.contains("6 points available · 0 used"));
         let key = 100_000_261;
         let (split, receipt) = made.change(made.version, Action::Move(true, key, 3), NOW).unwrap();
@@ -5912,7 +5913,7 @@ mod tests {
         ] {
             assert!(offer.contains(format!(r#"name="style" value="{}""#, style).as_str()));
             assert!(offer.contains(format!("/{}.webp", icon).as_str()));
-            assert!(old.contains(format!("{} · Level 1</h2>\n<p>0 XP · 0 skill points", skill).as_str()));
+            assert!(old.contains(format!("{} · Level 1</h2>\n<p>0 XP · 0 talent points earned", skill).as_str()));
             let body = format!("rev=7&style={}", style);
             let (rev, action) = crate::api::form("/play/starter-weapon", &body).unwrap();
             let (claimed, receipt) = g.change(rev, action, NOW).unwrap();
@@ -5929,7 +5930,7 @@ mod tests {
             assert!(page.contains(format!("Equip #{}", id).as_str()) && !page.contains("/play/sell-gear"));
             assert!(!page.contains("/play/unequip") && !page.contains(r#"href="/weapons""#));
             let skills = render(&claimed, "/skills", NOW, None).unwrap();
-            assert!(skills.contains(format!("{} · Level 1</h2>\n<p>0 XP · 0 skill points", skill).as_str()));
+            assert!(skills.contains(format!("{} · Level 1</h2>\n<p>0 XP · 0 talent points earned", skill).as_str()));
             let (armed, _) = claimed.change(claimed.version, Action::Equip(id), NOW).unwrap();
             let sheet = render(&armed, "/character", NOW, None).unwrap();
             assert!(sheet.contains(format!("Light Attack · {} level 1 · 10 stamina", skill).as_str()));
@@ -5975,8 +5976,8 @@ mod tests {
         g.stats.dexterity = 2;
         g.stats.intelligence = 3;
         let skills = render(&g, "/skills", NOW, None).unwrap();
-        assert!(skills.contains("Ranged · Level 4</h2>\n<p>640 XP · 3 skill points"));
-        assert!(skills.contains("Magic · Level 3</h2>\n<p>270 XP · 2 skill points"));
+        assert!(skills.contains("Ranged · Level 4</h2>\n<p>640 XP · 3 talent points earned"));
+        assert!(skills.contains("Magic · Level 3</h2>\n<p>270 XP · 2 talent points earned"));
         assert!(skills.contains("Hunts and ambushes · <b>Ranged level 4") && skills.contains("Automatic rooms · <b>Melee level 1"));
         let sheet = render(&g, "/character", NOW, None).unwrap();
         assert!(sheet.contains("Attack combines Ranged 4 + Dexterity 2 + gear 0."));
@@ -6287,7 +6288,7 @@ mod tests {
         assert!(page.contains("0.60 HP per second · 3.0 HP per rest turn"));
         assert!(page.contains("Attack <b>1</b>") && page.contains("Accuracy <b>0</b>"));
         let skills = render(&g, "/skills", NOW, None).unwrap();
-        assert!(skills.contains("3 skill points") && skills.contains("Character attributes"));
+        assert!(skills.contains("3 talent points earned") && skills.contains("Character attributes"));
         assert!(skills.contains("Level 2 at 80 XP") && skills.contains(r#"href="/character""#));
         assert!(render(&g, "/", NOW, None).unwrap().contains("Character · Level 1"));
         assert!(render(&g, "/equipment", NOW, None).unwrap().contains(r#"href="/character">Character</a>"#));
