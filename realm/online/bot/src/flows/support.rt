@@ -6,7 +6,7 @@ fn path(public_id: &str, action: &str) -> String {
 
 fn ticket<'a>(data: &'a Json, public_id: &str) -> Option<&'a Json> {
     let ticket = data.get("ticket")?;
-    (field(ticket, "publicId") == public_id).then_some(ticket)
+    (field(ticket, "publicId") == trimmed(public_id)).then_some(ticket)
 }
 
 fn context(bot: &Bot, public_id: &str) -> Result<Option<Json>, PocketRealmApiError> {
@@ -265,4 +265,11 @@ fn malformed_context() {
         assert!(ticket(&data, "SUP-A").is_none());
     }
     assert!(ticket(&object!{"ticket":object!{"publicId":"SUP-A"}}, "SUP-A").is_some());
+}
+
+#[test]
+fn canonical_ticket_only() {
+    let result = object!{"ticket":object!{"publicId":"SUP-A"}};
+    assert!(ticket(&result, "\u{feff}SUP-A ").is_some());
+    assert!(ticket(&result, "SUP-B").is_none());
 }

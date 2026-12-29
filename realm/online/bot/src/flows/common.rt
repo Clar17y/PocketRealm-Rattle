@@ -2,7 +2,7 @@
 pub(super) use crate::{Bot, Done, Interaction};
 pub(super) use crate::bot::{PocketRealmApiError, Refusal};
 pub(super) use json::{Json, object};
-pub(super) use botrules::{get, text, field, list, yes};
+pub(super) use botrules::{get, text, field, list, yes, trimmed, space};
 
 pub(super) const API: &str = "/api/v1/discord";
 
@@ -35,6 +35,10 @@ pub(crate) fn encoded(input: &str) -> String {
     }
     out
 }
+
+pub(super) fn query_text(options: &Json) -> &str { trimmed(text(option(options, "query"))) }
+
+pub(super) fn query_value(query: &str) -> String { encoded(query).replace('\'', "%27") }
 
 pub(super) fn emojis(bot: &Bot) -> Json {
     get(&bot.settings, "emojiMap").clone()
@@ -140,6 +144,10 @@ pub(super) fn is_staff(bot: &Bot, i: &Interaction) -> bool {
 
 #[test]
 fn escape_query_and_path_parts() {
+    let options = |q: &str| Json::List(vec![object!{"name":"query","value":q}]);
+    assert!(query_text(&options("\u{feff}")).is_empty());
+    assert_eq!(query_value(query_text(&options("\u{85}Miner's "))), "%C2%85Miner%27s");
+    assert_eq!(encoded("a'b"), "a'b");
     assert_eq!(encoded("x @#? à/%!"), "x%20%40%23%3F%20%C3%A0%2F%25!");
 }
 

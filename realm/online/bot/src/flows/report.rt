@@ -5,8 +5,8 @@ const NEED_LINK: &str = "Link your PocketRealm account first, or use the in-game
 fn normalized(value: &str) -> String {
     let mut out = String::new();
     let mut gap = false;
-    for c in value.trim().chars() {
-        if c == '-' || c.is_whitespace() {
+    for c in trimmed(value).chars() {
+        if c == '-' || space(c) {
             if !gap { out.push('_'); }
             gap = true;
         } else {
@@ -31,9 +31,9 @@ fn report(fields: &Json, guild: &str, user: &str) -> Json {
     };
     let mut data = object!{
         "discordGuildId": guild, "discordUserId": user, "category": "bug", "area": area, "privacy": privacy,
-        "title": field(fields, "title").trim(), "description": field(fields, "description").trim()
+        "title": trimmed(field(fields, "title")), "description": trimmed(field(fields, "description"))
     };
-    let steps = field(fields, "steps").trim();
+    let steps = trimmed(field(fields, "steps"));
     if !steps.is_empty() {
         set(&mut data, "reproductionSteps", steps.into());
     }
@@ -86,4 +86,17 @@ fn report_fields_use_the_actor_and_skip_empty_steps() {
 fn malformed_report() {
     assert!(!created(&object!{"ticket":Json::Null}));
     assert!(!created(&object!{"ticket":object!{}}));
+}
+
+#[test]
+fn uncertain_privacy_stays_withheld() {
+    let fields = object!{"area":"\u{feff}combat","privacy":"public\u{85}candidate",
+        "title":"test\u{85}","description":"123456789\u{85}","steps":"\u{feff}"};
+    let data = report(&fields, "guild", "actor");
+    assert_eq!(field(&data, "privacy"), "not_sure");
+    assert_eq!(field(&data, "area"), "combat");
+    assert_eq!(field(&data, "title"), "test\u{85}");
+    assert_eq!(field(&data, "description"), "123456789\u{85}");
+    assert!(data.get("reproductionSteps").is_none());
+    assert_eq!(normalized("public\u{feff}candidate"), "public_candidate");
 }

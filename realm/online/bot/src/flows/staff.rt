@@ -47,7 +47,7 @@ fn sync_level(bot: &Bot, guild: &str, adjustment: &Json) {
 }
 
 fn reason(raw: &str) -> String {
-    let trimmed = raw.trim();
+    let trimmed = trimmed(raw);
     if trimmed.is_empty() { return "staff adjustment".to_string(); }
     String::from_utf16_lossy(&trimmed.encode_utf16().take(500).collect::<Vec<_>>())
 }
@@ -92,7 +92,7 @@ fn embedded(text: &str) -> Option<String> {
 
 fn card_id(content: &str) -> Option<String> {
     let upper = content.to_ascii_uppercase();
-    headline(&upper).or_else(|| embedded(upper.split_once("SUPPORT TICKET")?.1))
+    headline(&upper).or_else(|| embedded(upper.get(upper.find("SUPPORT TICKET")?..)?))
 }
 
 fn headline(upper: &str) -> Option<String> {
@@ -112,10 +112,10 @@ fn component_id(node: &Json) -> Option<String> {
 }
 
 fn ticket(message: &Json) -> Option<String> {
-    let content = field(message, "content").trim_start().to_ascii_uppercase();
+    let content = field(message, "content").trim_start_matches(space).to_ascii_uppercase();
     if let Some(rest) = content.strip_prefix("NEW SUPPORT TICKET") {
-        if rest.starts_with(char::is_whitespace) {
-            let start = rest.trim_start();
+        if rest.starts_with(space) {
+            let start = rest.trim_start_matches(space);
             if let Some(id) = id_at(start.strip_prefix('`').unwrap_or(start), false) { return Some(id); }
         }
     }
@@ -129,8 +129,7 @@ fn duplicates<'a>(messages: &'a [Json], author: &str, target: &str) -> Vec<Vec<&
     let mut groups: Vec<(String, Vec<&Json>)> = Vec::new();
     for message in messages {
         let owner = get(message, "author");
-        let mine = if author.is_empty() { yes(get(owner, "bot")) } else { field(owner, "id") == author };
-        if !mine { continue; }
+        if author.is_empty() || field(owner, "id") != author { continue; }
         let Some(id) = ticket(message) else { continue; };
         if !target.is_empty() && target != id { continue; }
         if let Some((_, group)) = groups.iter_mut().find(|(key, _)| *key == id) {
@@ -156,12 +155,23 @@ fn plural(count: usize, word: &str) -> String {
     if count == 1 { word.to_string() } else { format!("{word}s") }
 }
 
+fn filter_id(raw: &str) -> String {
+    let id = trimmed(raw);
+    // Do not widen a formerly nonempty filter into a channel-wide deletion.
+    if id.is_empty() && !raw.trim().is_empty() { return raw.to_string(); }
+    id.to_uppercase()
+}
+
 fn cleanup(bot: &Bot, options: &Json) -> Json {
     let channel = field(&bot.settings, "supportTriageChannelId");
     if !bot.discord.channel(channel).is_ok_and(|ch| sendable(&ch)) {
         return status(bot, "error", "Triage unavailable", "Could not clean up support triage because the channel is unavailable.");
     }
-    let target = text(option(options, "public_id")).trim().to_uppercase();
+    let author = bot.discord.user_id();
+    if author.is_empty() {
+        return status(bot, "error", "Cleanup failed", "Cannot verify the bot identity.");
+    }
+    let target = filter_id(text(option(options, "public_id")));
     let limit = match option(options, "scan_limit") {
         Json::Number(n) if n.is_finite() => (*n as u32).clamp(1, 100),
         _ => 100,
@@ -170,7 +180,7 @@ fn cleanup(bot: &Bot, options: &Json) -> Json {
     let Ok(Json::List(messages)) = bot.discord.messages(channel, limit) else {
         return status(bot, "error", "Cleanup failed", "Could not clean up support triage right now. Try again or check bot logs.");
     };
-    let groups = duplicates(&messages, &bot.discord.user_id(), &target);
+    let groups = duplicates(&messages, &author, &target);
     let count = groups.iter().fold(0usize, |sum, group| sum.saturating_add(group.len()));
     let scope = if target.is_empty() { String::new() } else { format!(" for `{target}`") };
     let tickets = format!("{} {}", groups.len(), plural(groups.len(), "ticket"));
@@ -213,6 +223,8 @@ fn cleanup_protects_newest_and_other_authors() {
 #[test]
 fn adjustment_reason_uses_utf16_limit() {
     assert_eq!(reason("  "), "staff adjustment");
+    assert_eq!(reason("\u{feff}"), "staff adjustment");
+    assert_eq!(reason("\u{85}"), "\u{85}");
     let value = "abc".repeat(170);
     assert_eq!(reason(&value).len(), 500);
 }
@@ -227,4 +239,31 @@ fn headline_precedes_ticket_hint() {
     assert!(duplicates(&rows, "bot", "").is_empty());
     assert_eq!(ticket(&rows[1]).as_deref(), Some("SUP-BBBBBBBB"));
     assert_eq!(card_id("Support ticket here SUP-A").as_deref(), Some("SUP-A"));
+}
+
+#[test]
+fn explicit_scope_and_ticket_boundaries() {
+    let row = |s: &str| object!{"author":object!{"id":"a","bot":true},"content":s};
+    let a = row("\u{feff}New support ticket\u{feff}SUP-A");
+    let b = row("New support ticket SUP-B");
+    let rows = [a.clone(), a, b.clone(), b];
+    for (raw, count) in [("", 2), ("\u{85}", 0), ("\u{feff}", 0), ("\u{feff}sup-a", 1)] {
+        assert_eq!(duplicates(&rows, "a", &filter_id(raw)).len(), count);
+    }
+    assert!(duplicates(&rows, "", "").is_empty());
+    assert!(ticket(&row("New support ticket\u{85}SUP-A")).is_none());
+    assert!(ticket(&row("\u{85}New support ticket SUP-A")).is_none());
+    assert!(card_id("News about support ticketSUP-A").is_none());
+    assert_eq!(card_id("support ticketSUP-A or SUP-B").as_deref(), Some("SUP-B"));
+}
+
+#[test]
+fn exact_cleanup_id() {
+    let row = |id: &str, code: &str| object!{"id":id,"author":object!{"id":"bot"},"content":format!("New support ticket SUP-{code}")};
+    let rows = [row("9","ABCD1234"), row("12","ABCD1234"), row("10","ABCD5678"), row("13","ABCD5678")];
+    let candidates = |target: &str| duplicates(&rows, "bot", target).into_iter().flatten()
+        .map(|v| field(v, "id")).collect::<Vec<_>>();
+    assert!(candidates("SUP-ABCD").is_empty());
+    assert_eq!(candidates("SUP-ABCD1234"), vec!["9"]);
+    assert_eq!(candidates(""), vec!["9", "10"]);
 }

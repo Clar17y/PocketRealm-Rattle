@@ -18,9 +18,9 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
         return refuse(bot, i, "Only support staff can send announcements.");
     }
     let (message, everyone) = if i.kind == 5 {
-        (field(&i.fields, "message").trim(), i.name == "announcement:1")
+        (trimmed(field(&i.fields, "message")), i.name == "announcement:1")
     } else {
-        (text(option(&i.options, "message")).trim(), yes(option(&i.options, "everyone")))
+        (trimmed(text(option(&i.options, "message"))), yes(option(&i.options, "everyone")))
     };
     if message.is_empty() {
         if i.kind == 5 {

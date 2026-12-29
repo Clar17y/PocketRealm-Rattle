@@ -6,6 +6,12 @@ use super::*;
 fn settings_and_rank()
     panics_only_if { ⊤ }
 {
+    for (sep, matched) in [("\u{feff}", true), ("\u{85}", false)] {
+        let name = format!("boss{sep}damage");
+        assert_eq!(rank::call("resolveRankCategory", &name) == Some("boss_damage".into()), matched);
+        let choices = rank::call("getRankCategoryAutocompleteChoices", &name).expect("choices");
+        assert_eq!(!list(&choices).is_empty(), matched);
+    }
     assert!(config(&Json::Null).is_none());
     assert!(url::is_url("https://[::1]:4443/a"));
     assert!(url::is_url("redis://local:6379"));
@@ -61,4 +67,38 @@ fn fingerprint_input()
 {
     assert_eq!(normalize("  Å ﬁ Ⅲ <@!3><#1><@&4> HTTP://x é e\u{301}"), "å fi iii <user><channel><role> <url> é é");
     assert_eq!(normalize("🎶_!"), "");
+}
+
+#[test]
+fn pure_inputs()
+    panics_only_if { ⊤ }
+{
+    for (key, expected) in [("duel", true), ("Duel", false)] {
+        assert!(call("discord/emojis", "isDiscordEmojiKey", &[key.into()]) == Some(Json::Flag(expected)));
+    }
+    let xp = |args: &[Json]| call("xp/messageXp", "evaluateXpMessage", args);
+    assert!(xp(&[]).is_none() && xp(&[Json::Null]).is_none() && xp(&[object!{"content":3u32}]).is_none());
+    assert_eq!(field(&xp(&[object!{"content":Json::Null}]).expect("skip"), "reason"), "too_short");
+    let bot = object!{"author":object!{"bot":true},"content":3u32};
+    assert_eq!(field(&xp(&[bot]).expect("skip"), "reason"), "bot_user");
+}
+
+#[test]
+fn eligible_rooms_still_have_exclusions()
+    panics_only_if { ⊤ }
+{
+    let check = |kind: u32, name: &str, parent: &str, included: Vec<&str>, ignored: Vec<&str>, expected: bool| {
+        let config = object!{"xpEligibleChannelIds":included,"supportCategoryId":"6","xpIgnoredChannelIds":ignored};
+        let message = object!{"id":"30","author":object!{"id":"20"},"guildId":"2","channelId":"3",
+            "channel":object!{"type":kind,"name":name,"parentId":parent},"content":"The first message is long enough"};
+        let result = evaluate(&message, &config);
+        assert_eq!(yes(get(&result, "eligible")), expected);
+        if !expected { assert_eq!(field(&result, "reason"), "ignored_channel"); }
+    };
+    for (kind, name, parent, expected) in [(0,"chat","7",true),(12,"chat","7",false),
+        (0,"chat","6",false),(0,"guild-support","7",false)] {
+        check(kind, name, parent, vec!["3","4"], vec!["8","9"], expected);
+    }
+    check(0, "chat", "7", vec!["3","4"], vec!["8","3"], false);
+    check(0, "guild-support", "7", vec![], vec![], false);
 }
