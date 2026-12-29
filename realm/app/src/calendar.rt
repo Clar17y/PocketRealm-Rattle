@@ -237,6 +237,37 @@ pub mod tests {
     }
 
     #[test]
+    fn last_repair_old_season_find_before_the_first_character_write() {
+        let (mut group, mut members, at) = hunters();
+        group.old_season(&mut members[0], at);
+        let mut g = Game::decode(&members[0], at).unwrap();
+        // A Champion finds a cache on turn 1. Its draw turns the event on turn 18 into a boss.
+        g.field.seed = 464_863_876;
+        members[0] = g.encode();
+        let d = Decision { actor:1, turns:101, tier:1, at, before:members[0].clone() };
+        let w = land(&[], 2, at);
+        let mut original = Camp::new("old-find", &group, &members);
+        let ledger = original.start(at).unwrap();
+        let (after, c) = settle(&w, &group, &ledger, &original.guilds, &d).unwrap();
+        group.champions = vec![at + MINUTE];
+        assert!(matches!(settle(&w, &group, &ledger, &original.guilds, &d), Err("INVALID_STATE")));
+        original.close();
+
+        let pending = encode(&group, &w, Some(&d));
+        let mut done = members.clone();
+        done[0] = c.bytes;
+        for disk in [&members, &done] {
+            let mut stopped = camp("old-find-stopped", &group, disk, &pending);
+            for _ in 0..2 {
+                start(&mut stopped, at + 1).unwrap();
+                assert_eq!(stopped.members, done);
+                assert_eq!(stopped.store.read_shared(Shared::Events).unwrap(), Some(encode(&group, &after, None)));
+            }
+            stopped.close();
+        }
+    }
+
+    #[test]
     fn review_old_season_journey() {
         let (mut group, mut members, at) = hunters();
         group.old_season(&mut members[0], at);

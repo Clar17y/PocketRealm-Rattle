@@ -72,13 +72,16 @@ pub fn recover<'a, T>(group: &Circle, members: &[Vec<u8>], before: impl Iterator
     let matches = |result: &T| written.iter().all(|&(actor, now)| {
         changes(result).iter().any(|c| c.actor == actor && c.bytes == now)
     });
-    if written.is_empty() || current.as_ref().is_ok_and(matches) { return current; }
+    // Before the first write the decision itself can still rule out this replay.
+    if current.as_ref().is_ok_and(matches) { return current; }
     if group.season == 0 || !borrowed {
         return Err(current.err().unwrap_or("SAVE_CONFLICT"));
     }
     let mut old = group.clone();
     old.champions.clear();
-    let result = settle(&old).map_err(|_| "SAVE_CONFLICT")?;
+    let result = settle(&old).map_err(|_| {
+        if written.is_empty() { current.err().unwrap_or("SAVE_CONFLICT") } else { "SAVE_CONFLICT" }
+    })?;
     if matches(&result) { Ok(result) } else { Err("SAVE_CONFLICT") }
 }
 
@@ -820,6 +823,32 @@ pub mod tests {
                 assert_eq!(camp.store.read_character(&member_key(i as u32 + 1)).unwrap().as_ref(), Some(bytes));
             }
             camp.close();
+        }
+    }
+
+    #[test]
+    fn last_repair_rejects_two_valid_payments_from_different_rules() {
+        let (mut group, mut members, at) = hunters();
+        for bytes in &mut members[..2] { group.old_season(bytes, at); }
+        let payments = |rules: &Circle| -> Outcome<Vec<Change>> {
+            let mut changes = Vec::new();
+            for actor in [1, 2] {
+                let g = rules.participant(actor, &members[actor as usize - 1], at)?;
+                let (game, _) = g.change(g.version, Action::Boss(2, Effect::Join), at)?;
+                changes.push(Change { actor, bytes:game.encode(), game });
+            }
+            Ok(changes)
+        };
+        let old = payments(&group).unwrap();
+        group.champions = vec![at + MINUTE; 2];
+        let current = payments(&group).unwrap();
+        for i in 0..2 { assert!(old[i].bytes != current[i].bytes); }
+        for (first, second) in [(&old, &current), (&current, &old)] {
+            let mut disk = members.clone();
+            disk[0] = first[0].bytes.clone();
+            disk[1] = second[1].bytes.clone();
+            let before = [(1, members[0].as_slice()), (2, members[1].as_slice())];
+            assert!(matches!(recover(&group, &disk, before.into_iter(), payments, Vec::as_slice), Err("SAVE_CONFLICT")));
         }
     }
 
