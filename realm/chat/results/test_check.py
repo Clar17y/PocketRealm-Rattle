@@ -42,7 +42,7 @@ class Chat(unittest.TestCase):
             ("worldevents", "event_restart", {"kills": 1}),
             ("vex", "vex_restart", {"saves_sha256": None}),
             # The first home page has new guide and gathering instructions.
-            ("wiki", "arrival_compare", {"replay_sha256": None}),
+            ("wiki", "arrival_compare", {"replay_sha256": "133bdf9c31cbacc74424e9059554401cc80b46e1f52c08b6e709ffda4b59ab43"}),
         ):
             with self.subTest(campaign=name):
                 before = read(name, realm / area / "results")
@@ -50,7 +50,9 @@ class Chat(unittest.TestCase):
                 self.assertEqual(before.keys(), after.keys())
                 self.assertEqual({k for k in before if before[k] != after[k]}, set(changes))
                 for key, extra in changes.items():
-                    if extra is None:
+                    if isinstance(extra, str):
+                        self.assertEqual(after[key], extra)
+                    elif extra is None:
                         self.assertRegex(after[key], r"^[0-9a-f]{64}$")
                     else:
                         self.assertEqual(after[key], before[key] + extra)
