@@ -129,7 +129,8 @@ pub fn boss(out: &mut String, g: &Game) {
 
 fn card(out: &mut String, e: &Event, now: u64) {
     let m = (e.template, e.target);
-    let time = remaining(worldevents::left(*e, now));
+    let time = if worldevents::over(*e, now) { "Expired · clears at the next event check".to_string() }
+        else { remaining(worldevents::left(*e, now)) };
     let place = if e.zone == 0 { String::new() } else { format!("<p>{}</p>", atlas::name(e.zone)) };
     let _ = write!(out, r#"<article class="panel"><div class="row"><h3>{}</h3><small>{}{}</small></div>{}<p>{}</p>
 <div class="row"><b>{} {}</b><span>{}</span></div></article>"#, title(m), if e.zone == 0 { "Global · " } else { "" },

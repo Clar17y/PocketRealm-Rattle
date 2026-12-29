@@ -142,23 +142,37 @@ fn realm(v: &View, out: &mut String) {
         out.push_str("<p>The events of this land have not begun yet.</p>");
         return;
     };
-    let active: Vec<Event> = worldevents::active(land, v.now).events.into_iter().filter(|&e| e != NONE).collect();
+    let paused = v.state.paused.is_some();
+    let shown = if paused { land } else { worldevents::active(land, v.now) };
+    let active: Vec<Event> = shown.events.into_iter().filter(|&e| e != NONE).collect();
     if active.is_empty() { out.push_str("<p>No active events.</p>"); }
     for e in &active {
         let minutes = worldevents::left(*e, v.now).div_ceil(60_000);
+        if paused {
+            let time = if minutes == 0 { "Expired · clears when play resumes".to_string() }
+                else { crate::event_page::remaining(worldevents::left(*e, v.now)) };
+            let _ = write!(out, "<p>{} ({}) · {}</p>", what(e), area(e.zone), time);
+            continue;
+        }
         let _ = write!(out, "<details><summary>{} ({}), {} h {} min left</summary>", what(e), area(e.zone), minutes / 60, minutes % 60);
         v.form(out, "end", None, &format!(r#"<input type="hidden" name="event" value="{}"><input type="hidden" name="start" value="{}">"#, code(e), e.start), "End this event now");
         out.push_str("</details>");
     }
-    out.push_str("<p>Start an event:");
-    for zone in 0..atlas::ZONE_COUNT {
-        if zone == 0 || places::boss(zone).is_some() { let _ = write!(out, r#" <a href="/host/events/{}">{}</a>"#, zone, area(zone)); }
+    if paused {
+        out.push_str("<p>Resume play to start an event.</p>");
+    } else {
+        out.push_str("<p>Start an event:");
+        for zone in 0..atlas::ZONE_COUNT {
+            if zone == 0 || places::boss(zone).is_some() { let _ = write!(out, r#" <a href="/host/events/{}">{}</a>"#, zone, area(zone)); }
+        }
+        out.push_str("</p>");
     }
-    out.push_str("</p><h2>World boss</h2>");
+    out.push_str("<h2>World boss</h2>");
     if let Some(f) = v.boss {
         let _ = write!(out, "<p>{} is in {}. Another boss can come when this one is beaten.</p>", boss(f.zone), atlas::name(f.zone));
         return;
     }
+    if paused { out.push_str("<p>No boss is here. Resume play to call one.</p>"); return; }
     let mut fields = String::from(r#"<label>Boss<select name="zone">"#);
     for zone in 0..atlas::ZONE_COUNT {
         if places::boss(zone).is_some() { let _ = write!(fields, r#"<option value="{}">{} in {}</option>"#, zone, boss(zone), atlas::name(zone)); }
@@ -207,7 +221,9 @@ pub fn events(v: &View, path: &str) -> Outcome<String> {
     if exist == 0 { return Err("NOT_FOUND"); }
     let mut out = v.open(&format!("Start an event ({})", area(zone)), "");
     out.push_str("<p>This event will run in Preseason, the permanent realm.</p>");
-    if free == 0 {
+    if v.state.paused.is_some() {
+        out.push_str("<p>Resume play to start an event.</p>");
+    } else if free == 0 {
         out.push_str("<p>No event can start here now. ");
         let due = if resting {
             out.push_str("The last event started too recently. ");
@@ -292,7 +308,7 @@ pub fn overview(v: &View, jobs: &[(&str, u64, Option<u64>)], notice: &str) -> St
     out.push_str("<p>Boss and event controls and the casino payment schedule apply to Preseason, the permanent realm.</p>");
     match v.state.paused {
         None => {
-            out.push_str("<p>The game is running.</p><details><summary>Pause the game</summary><p>Every page stays readable. Nobody can act, and shared fights, new bosses and events wait until you continue. Turns and health follow the clock as always.</p>");
+            out.push_str("<p>The game is running.</p><details><summary>Pause the game</summary><p>Players can read but can’t act or send reports. Host grants and report decisions still work. Shared fights, bosses and events wait until you continue. Turns and health follow the clock as always.</p>");
             v.form(&mut out, "pause", None, "", "Pause the game");
             out.push_str("</details>");
         }

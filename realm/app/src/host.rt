@@ -1035,16 +1035,15 @@ mod tests {
 
     #[test]
     fn desk_undo_tracks_the_latest_grant_and_subsequent_play() {
-        let group = Circle::fixture(&["Hazel", "Briar"], 0, Vec::new());
-        let at = group.created;
-        let members = [Game::create(at, "Hazel").unwrap().encode(), Game::create(at, "Briar").unwrap().encode()];
+        let (group, members, at) = hunters();
         let camp = Camp::new("desk-undo", &group, &members);
         let mut p = opened(&camp, at);
+        post(&mut p, &camp, "turns", "amount=1000000&player=Briar&reason=", at).unwrap();
         let undo = "/host/do/undo";
         let page = post(&mut p, &camp, "item", "item=19&rarity=1&quantity=1&player=Hazel&reason=", at).unwrap();
         assert!(page.contains(undo) && page.contains("adds zero turns"));
         let g = Game::decode(&p.home.admitted[0], at).unwrap();
-        let form = format!("player=Hazel&rev={}&item={}", g.version, crate::gear::list(&g)[0].id);
+        let form = format!("player=Hazel&rev={}&item={}", g.version, crate::gear::list(&g).iter().find(|item| item.kind == 1 && item.rarity == 1 && !item.worn).unwrap().id);
         p.member(&camp.store, 1, "/play/equip", Some(&form), at, 0, &mut 0).unwrap();
         let page = p.look(&camp.store, "/member/Hazel", at, 0).unwrap();
         assert!(!page.contains(undo) && page.contains(host_page::why("PLAYED_SINCE")));
@@ -1155,6 +1154,29 @@ mod tests {
         view.land = Some(crate::event_log::tests::land(&[(15, 0)], 2, view.now));
         let text = host_page::events(&view, "0").unwrap();
         assert!(text.contains("no free event slot") && text.contains("in 180 minutes"));
+        camp.close();
+    }
+
+    #[test]
+    fn paused_events_stay_visible_until_the_game_continues() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("paused-events", &group, &members);
+        let mut p = opened(&camp, at);
+        let at = at + 300_000;
+        p.jobs(&camp.store, at).unwrap();
+        assert!(p.look(&camp.store, "", at, 0).unwrap().contains("Host grants and report decisions still work"));
+        post(&mut p, &camp, "event", "event=60100&reason=", at).unwrap();
+        post(&mut p, &camp, "pause", "reason=", at).unwrap();
+        let later = at + 21_600_000;
+        let desk = p.look(&camp.store, "", later, 0).unwrap();
+        assert!(desk.contains("Frenzy") && desk.contains("Expired · clears when play resumes"));
+        assert!(!desk.contains("/host/events/") && !desk.contains("/host/do/end"));
+        let start = p.look(&camp.store, "/events/1", later, 0).unwrap();
+        assert!(start.contains("Resume play to start") && !start.contains("/host/do/event"));
+        let page = p.member(&camp.store, 1, "/events", None, later, 0, &mut 0).unwrap();
+        assert!(page.contains("Frenzy") && page.contains("Expired"));
+        post(&mut p, &camp, "continue", "reason=", later).unwrap();
+        assert!(!p.home.calendar.land.unwrap().events.iter().any(|e| e.template == 6 && e.start == at));
         camp.close();
     }
 
