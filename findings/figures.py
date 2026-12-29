@@ -120,6 +120,7 @@ CITED = {
     "evening_three_requests": ("online/server/REPORT.md", r"broken connections they sent ([\d,]+) requests"),
     "evening_four_minutes": ("online/server/REPORT.md", r"On 29 December they played for (\d+) minutes"),
     "evening_four_requests": ("online/server/REPORT.md", r"The browsers sent ([\d,]+)\s+requests"),
+    "evening_four_errors": ("online/server/REPORT.md", r"Another (\d+) requests got 500\. For twelve tickets"),
     "agents_minutes": ("online/server/REPORT.md", r"ten AI agents shared one world for up to (\d+) minutes"),
     "agents_remarks": ("online/server/REPORT.md", r"They wrote down (\d+) remarks"),
     "unit_tests_read": ("online/server/REPORT.md", r"with ([\d,]+) unit tests of the original"),
