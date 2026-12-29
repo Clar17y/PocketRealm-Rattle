@@ -9,6 +9,7 @@ window and the same address grouping.
 The first request opens a window per group and IPv4 address or IPv6 /56. Mapped IPv4 shares its IPv4 window.
 Refusals count without extending it. Remaining saturates at zero and reset rounds up.
 The first request exactly at expiry opens a new window. There is no external store.
+What counts on every website of a shared world is in [waits](waits/CONTRACT.md).
 
 The caller sets the address capacity per group. The limit of 16 groups includes `live-open`.
 At capacity a new address takes the place of the one whose window began first, which then begins

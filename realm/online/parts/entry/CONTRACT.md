@@ -52,8 +52,9 @@ and mail link. Only digests of links and refresh tokens are persisted. The compa
 
 With `SHARED_WORLD=1` failed sign-ins and reset letters count on all servers together, in the keys of the original
 `login:lockout:ACCOUNT` (15 minutes) and `password-reset:email:ADDRESS` (one hour, only for confirmed addresses).
-They are asked before the transaction. A wrong password then needs no transaction at all. A successful sign-in removes an existing count after its commit.
-If Redis does not answer, the own table counts as before.
+They are asked before the transaction. A wrong password then needs no transaction at all. A successful sign-in removes an
+existing count after its commit.
+If Redis does not answer, the own table counts as before. `trial/shared_world.py signing` checks both with two servers.
 
 ## Checks
 

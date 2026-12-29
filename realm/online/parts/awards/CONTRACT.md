@@ -91,16 +91,18 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
 
 With `SHARED_WORLD=1` a tick first decides whose crowns they are. It asks Redis only until the pieces of the week exist.
 
-1. **The pieces exist.** Any of our servers goes on with them, as above. A row `awards:crowns` in `rattle.cooldowns` tells whether they give crowns.
+1. **The pieces exist.** Any of our servers goes on with them, as above. A row `awards:crowns` in `rattle.cooldowns` tells whether
+   they give crowns.
 2. **No start scores of the last Monday.** This server can't give crowns. It saves new start scores at once.
 3. **Before 00:15 UTC on Monday** it waits for the original. Until the new start scores are saved, the weekly boards are empty.
 4. **`leaderboard:weekly_job_ran:MONDAY` exists.** It only saves new start scores.
 5. **Otherwise** it takes `leaderboard:weekly_job_lock:MONDAY` for 600 seconds, looks again whether the job has run, deletes
-   `leaderboard:weekly_snapshot:REALM` of all realms, and saves the pieces together with the row. Then it gives the lock back, and the pieces give the crowns.
-   Without these marks an original gives no crowns for this week. They go before the first crown, so a server that stops in the middle
-   can't lead to a second winner.
+   `leaderboard:weekly_snapshot:REALM` of all realms, and saves the pieces together with the row. Then it gives the lock back,
+   and the pieces give the crowns. Without these marks an original gives no crowns for this week. They go before the first crown,
+   so a server that stops in the middle can't lead to a second winner.
 
-A piece gives no crowns if its category already has some for this week and realm. They can only come from another server, even if Redis has forgotten it.
+A piece gives no crowns if its category already has some for this week and realm. They can only come from another server,
+even if Redis has forgotten it.
 Without Redis the decision waits for the next tick. If nobody knows whether the pieces were saved, the lock runs out by itself.
 
 ## Kept rankings
@@ -169,6 +171,8 @@ the minimum and maximum rewards generated at each level bracket.
   a lost COMMIT reply, two processes, a piece that still fails on the next Monday and multi-batch cleanup.
 - `trial/awards_kept.py` checks locked tables, invented seasons, privacy, expiry, refused reads, recovery, shared calculations,
   the limit per player, season steps and a payout.
+- `trial/shared_world.py crowns` checks that nobody decides about a week without Redis, and that a category with crowns from
+  another server gets no more.
 - `trial/awards_flood.py` runs the weekly job and ends a season while one address requests the summary
   and category boards.
 - `trial/awards_scale.py` checks 28 scores, private and centered ranks, summary and weekly jobs
