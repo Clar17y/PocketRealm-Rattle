@@ -2664,7 +2664,7 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool, draft
         tax_note(out, g, "The guild receives its share without shortening this exploration");
     } else {
         let boon = g.guild.boon();
-        tax_note(out, g, &format!("An offer of 100 turns explores for {}. The guild keeps its part when a journey ends early", boon.left(100)));
+        tax_note(out, g, &format!("An offer of 100 turns explores for {}, and the guild keeps its part when a journey ends early", boon.left(100)));
     }
     ambush_preview(out, g, "Ambushes");
     event_page::active(out, &event_page::around(g), false);
