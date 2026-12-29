@@ -1,5 +1,6 @@
 // Redis stands still, Redis loses everything, a server dies. The laboratory does what `order` says.
-import { KINDS, SITES, boss, check, heard, leave, live, one, order, player, redis, sql, until, wait } from '../world.mjs'
+import { KINDS, PASSWORD, SITES, boss, check, heard, http, leave, live, one, order, player, redis, sql, until, wait } from '../world.mjs'
+import { pays } from './wheel.mjs'
 
 const said = (me, site) => heard(me, site, 'chat:message').map(m => m.message)
 const alive = site => fetch(SITES[site] + '/health/ready').then(r => r.ok, () => false)
@@ -21,28 +22,48 @@ export default async function () {
     }, 30)
     check(what, Boolean(good), [said(anna, 'a').at(-1), said(bert, 'b').at(-1)])
   }
-  // Everybody bets on both colours, so all of them get the stake back unless the number is 0.
+  // An original that stops between its two commands leaves a count without an end. Our server gives it one.
+  for (const site of Object.keys(KINDS).filter(site => KINDS[site] === 'rattle')) {
+    const key = 'login:lockout:' + anna.account, seen = []
+    for (const password of [PASSWORD, 'Wrong-Only-4567']) {
+      await redis.set(key, 5)
+      const { status } = await http(site, 'POST', '/auth/login', { email: anna.email, password })
+      seen.push(status, await redis.ttl(key))
+    }
+    await redis.del(key)
+    check(`a count of failed sign-ins without an end gets one at site ${site}`,
+      seen[0] === 423 && seen[2] === 401 && [seen[1], seen[3]].every(ttl => ttl > 890 && ttl <= 900), seen)
+  }
+
+  const gold = async () => (await one('SELECT sum(gold)::int gold FROM players WHERE id = ANY($1)', gamblers.map(me => me.id))).gold
+  const atFirst = await gold()
+  let accepted = 0
   const bets = async () => {
     await until(async () => (await gamblers[0].ask('a', 'GET', '/casino/roulette/round')).json?.phase === 'betting', 30)
     const placed = []
     for (const me of gamblers) for (const color of ['red', 'black']) {
       placed.push(await me.ask(me.home, 'POST', '/casino/roulette/bet', { betType: color, betValue: color, amount: 100 }))
     }
-    return placed.filter(reply => reply.status === 200).map(reply => reply.json.roundId)
+    accepted += placed.filter(reply => reply.status === 200).length
   }
-  const paid = async (what, rounds, seconds) => {
-    const open = () => one('SELECT count(*)::int n, count(payout)::int done, coalesce(sum(payout),0)::int payout FROM roulette_bets WHERE round_id = ANY($1)', [...new Set(rounds)])
+  // The gold decides. A second draw would write over the payouts of the first one, but its gold would come on top.
+  // Each check counts all bets since the beginning, so it also sees a round before that somebody has paid again.
+  const paid = async (what, seconds) => {
+    const known = accepted
+    const all = () => sql(`SELECT b.bet_type kind, b.bet_value value, b.amount, b.payout, r.result FROM roulette_bets b JOIN roulette_rounds r ON r.id=b.round_id
+      WHERE b.player_id = ANY($1)`, gamblers.map(me => me.id))
     await until(async () => {
       await gamblers[0].ask('a', 'GET', '/casino/roulette/round').catch(() => {})
-      const row = await open()
-      return row.n === row.done
+      return (await all()).every(bet => bet.payout !== null)
     }, seconds)
-    const row = await open(), { zero } = await one('SELECT bool_or(result=0) zero FROM roulette_rounds WHERE id = ANY($1)', [...new Set(rounds)])
-    check(what, rounds.length > 0 && row.n === row.done && (zero || row.payout === 100 * row.n), { rounds: new Set(rounds).size, ...row, zero })
+    const rows = await all(), owed = bet => bet.amount * pays([bet.kind, bet.value], bet.result)
+    const due = rows.reduce((sum, bet) => sum + owed(bet) - bet.amount, 0), gained = await gold() - atFirst
+    check(what, known > 0 && rows.length === known && rows.every(bet => bet.result !== null && bet.payout === owed(bet)) && gained === due,
+      { bets: rows.length, results: [...new Set(rows.map(bet => bet.result))], due, gained })
   }
   await meet('both sites hear each other before the faults')
 
-  let rounds = await bets()
+  await bets()
   await order('redis pause')
   const started = Date.now()
   const swap = await bert.ask('b', 'POST', '/casino/exchange', { turns: 50 }).catch(error => ({ status: String(error) }))
@@ -50,12 +71,12 @@ export default async function () {
   await wait(15000)
   await order('redis unpause')
   await meet('both sites hear each other after Redis stood still')
-  await paid('bets from before the standstill are paid once', rounds, 90)
+  await paid('bets from before the standstill are paid once', 90)
 
-  rounds = await bets()
+  await bets()
   await order('redis restart')
   await meet('both sites hear each other after Redis lost everything')
-  await paid('bets from before the loss are paid once', rounds, 100)
+  await paid('bets from before the loss are paid once', 100)
 
   // A server that died keeps its lock. The others wait until it runs out.
   const host = await player('a', { name: 'Host', role: 'admin' }), fighter = await player('b', { name: 'Fighter', zone: 'Forest Edge' })
@@ -70,13 +91,14 @@ export default async function () {
   }, 60)
   check('the round of a dead server is played when its lock has run out', played > 24000 && played < 45000, played)
 
-  rounds = await bets()
+  await bets()
   await order('b kill')
   const alone = await anna.ask('a', 'POST', '/casino/exchange', { turns: 50 })
   check('the other site goes on when a server dies', alone.status === 200, alone.status)
-  await paid('bets at a dead server are paid once', rounds, 100)
+  await paid('bets at a dead server are paid once', 100)
   await order('b start')
   check('the dead server comes back', await until(() => alive('b'), 60), null)
   await meet('and hears the other site again')
+  await paid('nobody has paid a round again until the end', 1)
   ;[anna, bert].forEach(leave)
 }

@@ -1,51 +1,131 @@
-// The weekly crowns in every order of the servers. A week passes by moving what they have saved to the Monday before.
+// The weekly crowns on several Mondays in a row. A week passes by moving what the servers have saved into the past.
+// The original does its job only in the first two minutes of a real Monday, so the scene runs that job of the original itself.
 import { createRequire } from 'node:module'
-import { KINDS, check, one, player, redis, sql, until } from '../world.mjs'
+import { KINDS, check, one, order, player, ready, redis, sql, until } from '../world.mjs'
 
-const WEEK = 604800000
+const WEEK = 604800000, DAY = 86400000
 process.env.LOG_LEVEL = 'silent'
 const { runWeeklyLeaderboardJob: job } = createRequire('/game/apps/api/')('./dist/jobs/weeklyLeaderboardJob.js')
 
 export default async function () {
-  const ours = Object.values(KINDS).includes('rattle')
+  const ours = Object.keys(KINDS).filter(site => KINDS[site] === 'rattle'), us = ours.length > 1 ? 'our two servers' : 'our server'
   // 1 January 1970 was a Thursday.
-  const monday = Math.floor((Date.now() - 4 * 86400000) / WEEK) * WEEK + 4 * 86400000
+  const monday = Math.floor((Date.now() - 4 * DAY) / WEEK) * WEEK + 4 * DAY, name = new Date(monday).toISOString().slice(0, 10)
+  const RAN = 'leaderboard:weekly_job_ran:' + name, LOCK = 'leaderboard:weekly_job_lock:' + name, MARK = 'leaderboard:weekly_snapshot:permanent'
   const original = () => job(new Date(monday + 60000))
   const people = []
   for (let i = 0; i < 5; i++) people.push(await player('a', { name: 'Climber' }))
-  const crowns = async () => (await sql(`SELECT p.username name, c.category, c.rank FROM player_crowns c JOIN players p ON p.id=c.player_id
-    WHERE p.id = ANY($1) ORDER BY c.category, c.rank, 1`, people.map(me => me.id))).map(c => `${c.category} ${c.rank} ${c.name}`)
   const gain = (me, xp) => sql('UPDATE players SET character_xp=character_xp+$2 WHERE id=$1', me.id, xp)
-  // Our server works once a minute. Its scores of this Monday become those of the last one, and this Monday comes again.
-  const turned = () => sql(`WITH gone AS (DELETE FROM rattle.week_jobs), old AS (DELETE FROM rattle.week_scores WHERE monday < $1::bigint)
-    UPDATE rattle.week_scores SET monday = monday - ${WEEK} WHERE monday = $1::bigint`, monday)
-  const finished = () => until(async () => (await one('SELECT count(*)::int n, count(earned)::int done FROM rattle.week_jobs WHERE monday=$1::bigint', monday)), 90,
-    row => row.n > 0 && row.n === row.done)
 
-  const orders = ours ? ['the original first', 'our server first', 'both in the same moment'] : ['two originals in the same moment']
-  for (const order of orders) {
-    await redis.del(...await redis.keys('leaderboard:weekly_*'), 'none')
-    await sql('DELETE FROM player_crowns')
-    if (ours) {
-      await sql('DELETE FROM rattle.week_jobs')
-      await sql('DELETE FROM rattle.week_scores')
-      await redis.set('leaderboard:weekly_job_ran:' + new Date(monday).toISOString().slice(0, 10), '1', 'EX', 600)
-      if (!await finished()) throw Error('our server saved no start scores')
-    }
-    await redis.del(...await redis.keys('leaderboard:weekly_*'), 'none')
-    await job(new Date(monday - WEEK + 60000))
-    for (const [i, me] of people.entries()) if (i) await gain(me, 1000 * i)
-    if (order === 'the original first' || !ours) await Promise.all([original(), original()])
-    if (ours) {
-      await turned()
-      if (order === 'both in the same moment') await until(async () => (await one('SELECT count(*)::int n FROM rattle.week_jobs')).n, 90).then(original)
-      if (!await finished()) throw Error('our server did not do the job of the week')
-    }
-    // Whoever comes later finds other winners, but no crown is left.
-    await gain(people[0], 9000)
-    await original()
-    const got = await crowns()
-    const want = ['character_level', 'character_xp'].flatMap(category => [4, 3, 2].map((i, rank) => `${category} ${rank + 1} ${people[i].username}`))
-    check('the crowns of a week are given once: ' + order, got.join() === want.join(), got)
+  // The crowns of every week, the last one first, and what they have to be.
+  const crowns = async () => {
+    const weeks = {}
+    for (const c of await sql(`SELECT c.week_start::text week, p.username name, c.category, c.rank FROM player_crowns c JOIN players p ON p.id=c.player_id
+      WHERE p.id = ANY($1) ORDER BY c.week_start DESC, c.category, c.rank, 2`, people.map(me => me.id))) (weeks[c.week] ??= []).push(`${c.category} ${c.rank} ${c.name}`)
+    return Object.values(weeks).map(String)
   }
+  const want = []
+  const right = seen => seen.join(';') === want.join(';')
+
+  // A week ends. Four people have gained something, each week in another order. Older crowns move out of the way of the new ones.
+  let week = 0
+  const passes = async () => {
+    week++
+    await redis.del(RAN)
+    await sql(`UPDATE player_crowns SET week_start = week_start - ${70 * (20 - week)} * INTERVAL '1 day'
+      WHERE week_start >= TIMESTAMP 'epoch' + ${(monday - WEEK) / DAY} * INTERVAL '1 day'`)
+    const gains = [1, 2, 3, 4].map(i => [1000 * ((i + week) % 4 + 1), people[i]])
+    for (const [xp, me] of gains) await gain(me, xp)
+    const best = gains.sort(([a], [b]) => b - a).slice(0, 3)
+    want.unshift(['character_level', 'character_xp'].flatMap(category => best.map(([, me], rank) => `${category} ${rank + 1} ${me.username}`)).join())
+  }
+  // The scores that our servers have saved on this Monday become those of the last one, and this Monday comes again.
+  const turned = async () => {
+    await sql('DELETE FROM rattle.week_scores WHERE monday < $1::bigint', monday)
+    await sql(`WITH gone AS (DELETE FROM rattle.week_jobs), crowns AS (DELETE FROM rattle.cooldowns WHERE subject='awards:crowns')
+      UPDATE rattle.week_scores SET monday = monday - ${WEEK} WHERE monday = $1::bigint`, monday)
+  }
+  // Our server looks at the week as soon as it starts, and then once a minute.
+  const restart = async site => {
+    await order(site + ' restart')
+    await ready()
+  }
+  const work = async () => {
+    for (const site of ours) await restart(site)
+    const done = await until(() => one('SELECT count(*)::int n, count(earned)::int done FROM rattle.week_jobs WHERE monday=$1::bigint', monday), 90,
+      row => row.n > 0 && row.n === row.done)
+    if (!done) throw Error(us + ' did not do the job of the week')
+  }
+
+  await redis.del(...await redis.keys('leaderboard:weekly_*'), 'none')
+  await sql('DELETE FROM player_crowns')
+  if (ours.length) {
+    await redis.set(RAN, '1', 'EX', 600)
+    await sql('DELETE FROM rattle.week_jobs')
+    await sql('DELETE FROM rattle.week_scores')
+    await work()
+  }
+  await job(new Date(monday - WEEK + 60000))
+
+  await passes()
+  await Promise.all([original(), original()])
+  const first = await crowns()
+  // Whoever comes later finds another winner, but no crown is left.
+  await gain(people[0], 9000)
+  if (!ours.length) {
+    await original()
+    check('crowns once: two jobs of the original in the same moment', right(first) && right(await crowns()), await crowns())
+    return
+  }
+  await turned()
+  await work()
+  check(`crowns once: the job of the original first, then ${us}`, right(first) && right(await crowns()), await crowns())
+  await gain(people[0], -9000)
+
+  // Somebody else holds the lock. The scene hears how each of our servers asks for it.
+  await redis.set(LOCK, '1', 'EX', 600)
+  await passes()
+  const before = await crowns(), ear = await redis.monitor()
+  let asked = 0
+  ear.on('monitor', (time, [verb, key]) => { if (verb.toUpperCase() === 'SET' && key === LOCK) asked++ })
+  await turned()
+  const tries = []
+  for (const site of ours) {
+    const known = asked
+    await restart(site)
+    tries.push(await until(() => asked > known, 90))
+  }
+  ear.disconnect()
+  await original()
+  const { n: pieces } = await one('SELECT count(*)::int n FROM rattle.week_jobs')
+  const during = await crowns()
+  check(`no crowns from ${us} or the job of the original while somebody else holds the lock of the week`,
+    tries.every(Boolean) && !pieces && during.join(';') === before.join(';') && await redis.exists(MARK), { tries, pieces, crowns: during.length })
+  await redis.del(LOCK)
+  await work()
+  await gain(people[0], 9000)
+  await original()
+  check(`crowns once: ${us} first, then the job of the original`, right(await crowns()), await crowns())
+  await gain(people[0], -9000)
+
+  await passes()
+  await turned()
+  await work()
+  check(`crowns once: ${us} alone, and the marks of the original are gone`, right(await crowns()) && !await redis.exists(MARK), await crowns())
+
+  // The original has missed that Monday. Now it is the first one again, but without marks it gives no crowns.
+  await passes()
+  await original()
+  const without = await crowns()
+  await turned()
+  await work()
+  check(`crowns once on the next Monday: the job of the original first, but without marks, then ${us}`,
+    without.length === want.length - 1 && right(await crowns()) && await redis.exists(MARK), { original: want.length - without.length ? 'none' : 'some', crowns: await crowns() })
+
+  await passes()
+  await original()
+  const again = await crowns()
+  await turned()
+  await work()
+  check('crowns once on the Monday after that: the job of the original has its marks again', right(again) && right(await crowns()), await crowns())
 }
