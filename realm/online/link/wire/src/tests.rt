@@ -108,7 +108,8 @@ fn answers_tell_who_is_there_and_no_secret()
     let rooms = list(&["SOCKET-ID-OF-SOMEBODY", "chat:zone:Z"]);
     let anna = Person { id: "SOCKET-ID-OF-SOMEBODY".to_string(), player: "P".to_string(), rooms };
     assert!(id == "g3Xy_J" && there == vec![anna.clone()]);
-    let own = people("g3Xy_J", vec![anna]);
+    let (own, whole) = people("g3Xy_J", vec![anna]);
+    assert!(whole);
     assert_eq!(String::from_utf8(own.clone()).unwrap(), concat!(
         r#"{"requestId":"g3Xy_J","sockets":[{"id":"SOCKET-ID-OF-SOMEBODY","handshake":{"headers":{},"auth":{}},"#,
         r#""rooms":["SOCKET-ID-OF-SOMEBODY","chat:zone:Z"],"data":{"playerId":"P"}}]}"#));
@@ -244,10 +245,45 @@ fn depth_number_and_length_have_an_end()
     assert!(many.len() > 7 * LONGEST && read_people(&many).is_some_and(|it| it.1.len() == 6_000));
     let rest = LONGEST_ANSWER - answer(1, 0).len();
     assert!(read_people(&answer(1, rest)).is_some() && read_people(&answer(1, rest + 1)).is_none());
-    let crowd = |count: usize| panics_only_if { ⊤ } {
-        people("q", vec![Person { id: "a".to_string(), player: String::new(), rooms: Vec::new() }; count])
+    assert!(read_people(&answer(CROWD, 0)).is_some() && read_people(&answer(CROWD + 1, 0)).is_none());
+}
+
+#[test]
+fn an_own_answer_ends_before_nobody_reads_it()
+    panics_only_if { ⊤ }
+{
+    let crowd = |count: usize, size: usize| panics_only_if { ⊤ } {
+        let person = Person { id: "a".to_string(), player: "p".to_string(), rooms: vec!["r".repeat(size)] };
+        let (body, whole) = people("q", vec![person; count]);
+        (read_people(&body).unwrap().1.len(), whole)
     };
-    assert!(read_people(&crowd(CROWD)).is_some() && read_people(&crowd(CROWD + 1)).is_none());
+    assert_eq!((crowd(0, 0), crowd(CROWD, 500), crowd(CROWD + 1, 0)), ((0, true), (CROWD, true), (CROWD, false)));
+    // Together they would take over 9 MB. Whoever fits is told.
+    let (count, whole) = crowd(CROWD, 900);
+    assert!(!whole && count > 7_000 && count < CROWD, "{count}");
+    assert_eq!(crowd(2, LONGEST_ANSWER), (0, false));
+}
+
+/// The original's library leaves out a field that is `undefined`, and every phase of the wheel has at least one.
+#[test]
+fn a_phase_of_the_wheel_has_only_the_fields_that_count()
+    panics_only_if { ⊤ }
+{
+    let head = b"\x93\xa6aaaaaa\x83\xa4type\x02\xa4data\x92\xaccasino:phase";
+    let tail = b"\xa3nsp\xa1/\x83\xa5rooms\x91\xabchat:casino\xa6except\x90\xa5flags\x80";
+    for (phase, value) in [
+        (&b"\x83\xa5phase\xa8spinning\xa7roundId\xa7round-1\xaftimeRemainingMs\xcd\x27\x10"[..],
+            object! { "phase": "spinning", "roundId": "round-1", "timeRemainingMs": 10_000u32 }),
+        (&b"\x84\xa5phase\xa7betting\xa7roundId\xa7round-2\xaftimeRemainingMs\xcd\xc3\x50\xa4bets\x90"[..],
+            object! { "phase": "betting", "roundId": "round-2", "timeRemainingMs": 50_000u32, "bets": list(&[]) }),
+        (&b"\x84\xa5phase\xa6result\xa7roundId\xa7round-3\xaftimeRemainingMs\x00\xa6result\x11"[..],
+            object! { "phase": "result", "roundId": "round-3", "timeRemainingMs": 0u32, "result": 17u32 }),
+    ] {
+        let body = [&head[..], phase, &tail[..]].concat();
+        let read = read_message(&body).unwrap();
+        assert!(read.event == "casino:phase" && read.rooms == list(&["chat:casino"]) && read.values == vec![value]);
+        assert_eq!(message(read), ("socket.io#/#chat:casino#".to_string(), body));
+    }
 }
 
 #[test]

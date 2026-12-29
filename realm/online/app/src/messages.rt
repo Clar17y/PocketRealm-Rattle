@@ -116,6 +116,9 @@ enum Answer {
     Heard(usize, Heard),
 }
 
+/// Something is so now and was not a moment ago. Only then is it worth a line in the log.
+fn begins(state: &mut bool, now: bool) -> bool { !std::mem::replace(state, now) && now }
+
 /// The ear of the listening thread. It never waits. If too much waits already, a message is lost, as in a break of the connection.
 struct Ear<R: Fn()> { name: String, answers: mpsc::Sender<Answer>, held: Arc<AtomicUsize>, lost: bool, ring: R }
 
@@ -129,14 +132,12 @@ impl<R: Fn() + Send> Listener for Ear<R> {
         let Some(heard) = onlinelive::heard(&self.name, channel, &body) else { return };
         let size = body.len().max(LEAST);
         let is_full = self.held.load(Ordering::Relaxed) + size > MOST;
-        if is_full {
-            if !self.lost { Trace::background("-", "others").crowded(); }
-        } else {
+        if begins(&mut self.lost, is_full) { Trace::background("-", "others").crowded(); }
+        if !is_full {
             self.held.fetch_add(size, Ordering::Relaxed);
             let _ = self.answers.send(Answer::Heard(size, heard));
             (self.ring)();
         }
-        self.lost = is_full;
     }
 }
 
@@ -176,6 +177,8 @@ pub struct Messages {
     shared: Option<Shared>,
     /// How much of what others have said waits in `ready`.
     held: Arc<AtomicUsize>,
+    /// The last answer for another server was too long, so people are missing in it.
+    cut: bool,
 }
 
 // Nobody is an administrator as long as the database doesn't say so.
@@ -194,7 +197,7 @@ impl Messages {
         let (answers, ready) = mpsc::channel();
         Self {
             events, others: Others::new(None), start: Instant::now(), answers, ready, rates: Default::default(), shared: None,
-            held: Arc::default(),
+            held: Arc::default(), cut: false,
         }
     }
 
@@ -319,7 +322,10 @@ impl Messages {
                     Next::Late => Trace::background("-", "delivery").failed(&late()),
                     Next::Say(channel, body) => self.publish(channel, body),
                     Next::Answer(request) => {
-                        if let Some((channel, body)) = onlinelive::answer(live.hub(), request) { self.publish(channel, body); }
+                        if let Some((channel, body, whole)) = onlinelive::answer(live.hub(), request) {
+                            if begins(&mut self.cut, !whole) { Trace::background("-", "answer").crowded(); }
+                            self.publish(channel, body);
+                        }
                     }
                     Next::Ask { id, channel, body, until } => {
                         let until = Instant::now() + Duration::from_millis(until.saturating_sub(now));
@@ -422,6 +428,12 @@ mod tests {
         assert_eq!(long.len(), 8 << 20);
         ear.heard("socket.io-response#/#one#", long);
         assert_eq!(rounds(&messages).iter().sum::<usize>(), 1_001);
+    }
+
+    #[test]
+    fn a_trouble_that_lasts_has_one_line_in_the_log() {
+        let mut state = false;
+        assert_eq!([false, true, true, false, true].map(|now| begins(&mut state, now)), [false, true, false, false, true]);
     }
 
     #[test]

@@ -76,14 +76,16 @@ An empty list of rooms means everybody. Whatever comes to one here is not sent a
 Which servers are there: every server listens on a channel of its own for answers, and Redis lists them. `Others` looks after
 each new connection, and every 30 seconds while somebody is online anywhere. If the list has changed, it asks everybody for
 their people (number 5 for `chat:world`) and counts them again. So a server that has just started knows the people of an original
-that is quiet, and one that was killed is forgotten. These answers have no name in them. The first time that a server tells its
+that is quiet, and one that was killed is forgotten. If an answer is missing or Redis is too slow, the old numbers stay and the
+next look asks again. Without old numbers the answers that came count until then. These answers have no name in them. The first time that a server tells its
 numbers, they replace the nearest part without a name. With several quiet originals this can be wrong until each has told once.
 An answer that is too long for the link ends the connection that listens, so the same count waits for five minutes after the last one.
 
 Limits: 256 messages in one room, for 30 seconds while the database gives no answer. After a failure 250 ms until the next try.
-64 other servers, 1,000 zones and a million people in the numbers of one server. One answer of ours names 1,500 people at most,
-because a longer one could end the connection of the server that asked. The caller keeps 16 MiB of what others have said,
-and takes 256 messages of it before it looks at its own people again.
+64 other servers, 1,000 zones and a million people in the numbers of one server. One answer of ours names 10,000 connections and has
+7 MiB at most, because a server like this one reads no more than 10,000 and 8 MiB. Whoever is missing in it misses the messages of
+that place or guild from other websites, and is missing in a new count. The log gets one line when answers begin to be cut.
+The caller keeps 16 MiB of what others have said, and takes 256 messages of it before it looks at its own people again.
 
 Resource limits beyond the original are explicit. The caller bounds sessions.
 At most 256 sessions can be without a player. One that was refused three times belongs to them until its last
