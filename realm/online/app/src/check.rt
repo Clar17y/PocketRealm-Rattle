@@ -16,7 +16,7 @@ pub fn run() -> ExitCode {
         Err(reason) => return complain(reason),
     };
     // A Redis that does not answer must not hide what is wrong in the database.
-    let redis = shared.map_or(true, |address| match onlinelink::check(&address) {
+    let redis = shared.is_none_or(|address| match onlinelink::check(&address) {
         Ok(version) => { println!("Redis {version} answers."); true }
         Err(why) => { say(&why); false }
     });

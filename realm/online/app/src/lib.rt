@@ -364,7 +364,8 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             if (sent && onlinepush::finished() && workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
         }
     }
-    // After the workers, so that the others also hear of what was saved last.
+    // The last worker may have saved something after the last look, for example a new password that ends sessions elsewhere.
+    if shared.is_some() { messages.drain(&mut live, &mut door, &mut VecDeque::new(), &board, &publish, &clock); }
     onlinelink::stop();
     if let Some(mail) = &mail { mail.report(); }
     if onlinepush::dropped() > 0 && log::enabled(log::WARN) { say(&format!("Push dropped {}", onlinepush::dropped())); }

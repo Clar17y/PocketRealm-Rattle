@@ -2,6 +2,7 @@
 
 Use **one API process per world**. It runs timers, queues, limits, presence and Socket.IO locally. A second
 one may only overlap for the seconds of [an update](#update-move-or-return). No Redis is needed.
+Only servers that [share the world through Redis](#several-servers-for-one-world) may run side by side.
 Start with the game alone. Add [payments](#payments), [browser push](#browser-push), the
 [Discord interface](#discord-interface) and the [Discord bot](#discord-bot) separately.
 Verification and password resets need a mail service or a private handoff.
@@ -51,6 +52,7 @@ Use PostgreSQL 16 with PL/pgSQL, TLS 1.3 and SCRAM-SHA-256 password login. Choos
 without `-pooler` for long-lived sessions. The server keeps one connection per worker and one for its health check.
 Each password thread opens one more while it reads. That is up to 11 with the defaults.
 Allow four more for checkout and eight for push, up to **23 per process** or 46 during an overlapping update.
+Each server of a shared world needs its own.
 Reserve separate capacity for backups and administration. Timers query even an idle world.
 Transaction pooling is unsupported, even with `KEPT_STATEMENTS=0`.
 That setting disables statement caching. Each connection sets timeouts and the UTC time zone once per session.
@@ -214,7 +216,7 @@ Include a boss announcement with many subscribed players. Use `docker stats real
 | `EMAIL_FROM` | `noreply@pocketrealm.gg` | `game@example.org` on a verified domain |
 | `APP_URL` | required for mail, hosted Stripe checkout and `./online link` | `https://play.example.org`, the website's origin without a slash at the end |
 | `RESEND_URL` | `https://api.resend.com/emails` | Keep this endpoint. It receives the key |
-| `SSL_CERT_FILE` | `/etc/ssl/certs/ca-certificates.crt` | Trusted PEM roots for mail, Stripe, browser push and triage. PostgreSQL uses `sslrootcert` separately |
+| `SSL_CERT_FILE` | `/etc/ssl/certs/ca-certificates.crt` | Trusted PEM roots for mail, Stripe, browser push, triage and Redis. PostgreSQL uses `sslrootcert` separately |
 | `STRIPE_SECRET_KEY` | unset, no checkout or confirmation | Secret API key for the selected Stripe environment |
 | `STRIPE_WEBHOOK_SECRET` | unset, no signed deliveries | Signing secret of this API's Stripe destination |
 | `STRIPE_URL` | `https://api.stripe.com` | Keep the default. This HTTPS base receives the secret key |
@@ -225,6 +227,9 @@ Include a boss announcement with many subscribed players. Use `docker stats real
 | `POCKETREALM_WEB_BASE_URL` | `PUBLIC_WEB_URL` | `https://play.example.org` for wiki links |
 | `PUBLIC_WEB_URL` | `http://localhost:3002` | Fallback website for the API |
 | `DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL` | unset, no webhook | Private HTTPS webhook URL for a staff channel |
+| `SHARED_WORLD` | 0 | 1 if [other servers](#several-servers-for-one-world) play in the same world |
+| `REDIS_URL` | required in a shared world, otherwise ignored | `rediss://:REDIS_PASS@redis.example.org:6379`, the same Redis as the others |
+| `ALLOW_INSECURE_REDIS` | 0 | 1 permits `redis://` without encryption. Use only on a private network |
 | `ONLINE_TRIAL` | 0 | Leave off. The disposable database trials use 1 |
 | `REFERENCE_DEGRADED` / `REFERENCE_DRAINING` | unset | Replay only. A value of 1 simulates the corresponding health condition |
 
@@ -247,8 +252,8 @@ The log of PostgreSQL can say more.
 A signed-in game tab normally holds one live session. The defaults allow up to 3,584 across players and eight per player.
 Each connection takes an open file. A low limit reduces the connection cap and, at `warn` or more verbose levels,
 logs `The system allows too few open files.` With fewer than eight places the server reports the shortage and stops.
-Allow at least `CONNECTIONS + WORKERS + PASSWORD_THREADS + 32` files. For the defaults leave extra room with
-`LimitNOFILE=8192` in a systemd unit, `ulimit -n 8192` in a shell whose hard limit allows it, or
+Allow at least `CONNECTIONS + WORKERS + PASSWORD_THREADS + 32` files, and `WORKERS + PASSWORD_THREADS + 8` more in a
+shared world. For the defaults leave extra room with `LimitNOFILE=8192` in a systemd unit, `ulimit -n 8192` in a shell whose hard limit allows it, or
 `--ulimit nofile=8192:8192` for Docker where its default is lower. With fewer `CONNECTIONS` lower `PER_ADDRESS` too, or
 one address can take most of them.
 
@@ -271,6 +276,7 @@ the program unprivileged from `realm/online/hosting`.
 
 1. Run `./online check` with the database settings. It reads one snapshot without installing anything.
    Exit 0 means the stored checks passed, 1 means incompatible rows or schema, 2 means incomplete.
+   In a shared world the first line says whether Redis answers. If it does not, the exit is 2 even if the rows are fine.
    Fix reported rows on a copy first. The check covers stored limits and catalogues.
    The check counts all worn items. Broken items add no duel or health bonuses, but a broken main-hand weapon
    can still select the attack skill. For `player_equipment.attack` a duel returns 500 if the bonus from working gear
@@ -599,6 +605,36 @@ Stop with SIGTERM or SIGINT. The bot exits immediately, losing queued work, cach
 cooldown and delivery claims. A send can succeed before its receipt is stored, so check for duplicate
 cards and notices after restarting. Keep the bot stopped on a restored test copy.
 
+## Several servers for one world
+
+Several servers can play in one world at the same time. They have one database and one Redis, and each has its own
+website. Each can be this server or the original. [One world, several servers](SHARED.md) has the rules that all
+of them follow, and says what stays on one website.
+
+1. Run one Redis, version 6.2 or newer, near the servers. It needs TLS 1.3 and a password. Whoever has the password can
+   speak for every server, so let nobody else reach it. For a private CA add its certificate to the file of `SSL_CERT_FILE`.
+2. Give each of these servers the same database, the same `REDIS_URL` and `SHARED_WORLD=1`. The port is 6379 if the
+   address has none. The user name can be `default` or missing, and the database can be `/0` or missing. Write special
+   characters of the password as `%XX`. The original knows no `SHARED_WORLD`, it always shares.
+3. Run `./online check` for each. The first line should be `Redis 7.2 answers.` with your version.
+   At the start a server waits up to 10 seconds for Redis. Then it stops with exit 2 and the reason.
+4. Keep the clocks of all servers within a second of each other.
+
+A server **without** `SHARED_WORLD=1` ignores `REDIS_URL` and knows nothing of the others. Never run one beside them.
+Give a test copy of the world an empty Redis of its own, or `SHARED_WORLD=0`. Otherwise it speaks to the players of the real one.
+
+If Redis goes away later, the game goes on. An action waits half a second at most for each answer, and in the second
+after a failure not at all. `/health/ready` only says how the database is. Watch these lines, which appear at `warn`:
+
+| Line | What it means |
+| --- | --- |
+| `Redis is away. …` and `Redis is back.` | The reason follows. The second line comes with the first command that works again. |
+| `No messages come from Redis. …` and `Messages come from Redis again.` | The same for what the other servers say. |
+| `A command to Redis failed. It refuses with the code CODE.` | Redis is there but refuses, for example `OOM` without free memory or `READONLY` on a copy. At most once a minute. |
+| `COUNT live messages may be missing on the other servers.` | Redis was away for more than five seconds, or a connection broke while they went out. Chat messages are still in the history. |
+
+These lines never show the address, the password, a key or a value.
+
 ## Update, move or return
 
 `online` drains for up to 20 seconds after SIGTERM. Exit 0 means the main database pool finished. Exit 1 means
@@ -622,8 +658,9 @@ drain the old process before routing traffic to the new one. Two processes can a
 order and spend turns in two rooms. Presence, live messages and address limits also split between processes.
 Never overlap two bots. Stop the bot first and restart it only after the updated API is ready.
 
-When you change between this server and the original, **never** let the two overlap. Finish fights and collect
-pending loot first. Redis sessions and private tables do not transfer between implementations.
+When you change between this server and the original, **never** let the two overlap unless both
+[share the world](#several-servers-for-one-world). Finish fights and collect pending loot first. Redis sessions and
+private tables do not transfer between implementations.
 On a world already hosted by Rattle the following query counts unexpired private records. Check Redis separately when
 leaving the original. Pending loot lasts 10 minutes, cached expedition fighter stats 2 hours and manual room fights
 84 hours from the last save. Check `boss_encounters` and `guild_expeditions` separately for open fights.
@@ -667,8 +704,8 @@ Correct the reported rows and rerun the check.
    tables, including the nine Discord tables and `push_subscriptions`. Keep account expiry, achievements,
    `premium_purchases` with provider identifiers, ticket history and Discord message and thread IDs together.
    A passing `online check` cannot confirm external settings or reconcile a provider account.
-2. On a test copy block outgoing traffic, leave the optional keys and webhook unset and keep both bots off.
-   A restored subscription or pending notice can still point to a real player. Test delivery in a clean world
+2. On a test copy block outgoing traffic, leave the optional keys, the webhook and `SHARED_WORLD` unset and keep both
+   bots off. A restored subscription or pending notice can still point to a real player. Test delivery in a clean world
    with only test accounts, test tickets and a private guild.
 3. Before the switch pause checkout, finish or reconcile outstanding sessions and record any undelivered events.
    Stop the old bot and API. Back up the final database and the runtime secrets separately.
