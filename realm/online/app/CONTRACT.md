@@ -206,7 +206,10 @@ idempotency key through retries. Retrieval has none. Broken connections, 409 and
 errors get up to two retries. The delays are fixed at half a second and one second.
 The original leaves the timeout to Stripe's library. Here all attempts share nine seconds from admission.
 By default the grant and status read share eight seconds of queue time starting when the main thread collects Stripe's answer.
-Both still have to fit within the original 15 seconds from admission.
+Both still have to fit within the original 15 seconds from admission. Each database call reserves
+5.5 seconds of them, so the last one must start within about 9.5 seconds. A buyer can therefore get
+503 before anything is saved, or after the grant is saved when only the status read comes too late.
+Confirming the same session again or the webhook settles both cases without a second grant.
 A client disconnect does not cancel a verified grant.
 
 ## Operator commands

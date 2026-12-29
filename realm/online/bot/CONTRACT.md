@@ -89,6 +89,8 @@ A report receipt needs a nonempty ID and status. An incomplete receipt can show 
 even if the ticket was saved. A missing XP total or level suppresses role work and the balance.
 
 A failed test DM, including a terminal rate limit, prompts one attempt to turn the preference off.
+If Discord then also refuses the private warning, the bot stops and the old menu stays. The original sends one more
+reply, which wrongly says that the setting could not be changed.
 Scheduled delivery releases a rate-limited event without counting it as failed.
 Each poll skips null tickets and events and those without nonempty string IDs. It tries each ID
 once per batch, even if an earlier attempt released its claim. Other entries can still proceed.
@@ -101,8 +103,10 @@ to the original. A registered ticket is released after the game acknowledges it.
 A repeated ticket in a later batch can then be posted again. An ambiguous send
 holds the claim until expiry. The private confirmation of a duel can fail independently of
 registration of its public message. A lost ticket registration response can mean the game
-already saved the message. Leave the card in place and hold its claim. A definite refusal
-permits rollback. A failed rollback or an unconfirmed thread mapping may need manual repair.
+already saved the message. Leave the card in place and hold its claim. Any HTTP answer other than success counts as a
+refusal and permits rollback, as in the original. That includes a proxy's 502 or 504 after the game has saved the message.
+The card is then deleted and does not come back, while the ticket stays in the game.
+A failed rollback or an unconfirmed thread mapping may need manual repair.
 In the paired trouble recording the original deletes the card after either lost registration reply.
 It can then leave a saved mapping pointing to a deleted message. This bot also skips the next poll
 for that ticket while the claim is live, even if the request never reached the server.

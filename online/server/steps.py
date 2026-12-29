@@ -284,13 +284,13 @@ def trial_cases():
                           "memory", "outage", "batches", "prebuilt", "unbuilt", "beside", "lifecycle", "preflight",
                           "notice_backlog", "triage_queue"]
     cases["jobs.py"] = ["retention"]
-    cases["payments.py"] = ["guards", "ownership", "recovery", "concurrent", "causes", "transport"]
+    cases["payments.py"] = ["guards", "ownership", "recovery", "concurrent", "causes", "transport", "farewell"]
     cases["push.py"] = ["settings", "local", "legacy_tls", "outcomes", "commits", "limits", "bound", "services", "rest",
                         "page_retry", "wins", "pages", "broadcast", "periodic", "disabled", "refresh", "explore"]
     cases["discord_links.py"] = ["links", "code_lifetime", "conflicts", "duels", "final_read", "failures", "ranking",
                                  "catalogue", "ingredients"]
     cases["discord_desk.py"] = ["messages", "adjustments", "race", "tickets", "webhook", "delivery", "notices", "concurrent_receipts",
-                                "clocks", "episodes", "scout", "launch", "finish", "appearance", "kill", "wipe"]
+                                "clocks", "overlapping_scans", "episodes", "scout", "launch", "finish", "appearance", "kill", "wipe"]
     cases["statements.py"] = [label for label, _, _ in ast.literal_eval(assignment("statements.py", "CASES"))]
     if any(not names or len(set(names)) != len(names) for names in cases.values()):
         raise ValueError("missing or repeated trial case")

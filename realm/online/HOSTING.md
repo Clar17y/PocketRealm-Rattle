@@ -403,7 +403,8 @@ returns 400 for a missing signature before checking configuration.
 The pool admits 32 jobs including running ones, two per player with one running. Four workers can each open
 one temporary database connection for email, close it and then make an HTTPS call. Each response has a
 64 KiB wire budget. All attempts share nine seconds from admission. After Stripe replies, the grant and status read share
-eight seconds in the queue. Both must finish within 15 seconds of admission.
+eight seconds in the queue. Both must finish within 15 seconds of admission, and as above the last database
+call must start within about 9.5 seconds. So a buyer can see 503 although the purchase is saved.
 A restart loses queued work and the in-memory retry key.
 If a reply is lost, check the provider session and saved purchase before starting a new checkout.
 Confirm the same session or redeliver its signed event. A new checkout opens a new session. Paying both can cost twice.

@@ -90,7 +90,7 @@ CITED = {
     "excluded_routes": ("online/README.md", r"and (\d+) under `excluded`"),
     "champion_days": ("realm/online/HOSTING.md", r"sells (\d+) days of Champion access"),
     "service_suites": ("online/README.md", r"Another (\d+) suites record all of them"),
-    "service_steps": ("online/reference/README.md", r"matched all ([\d,]+) steps in those"),
+    "service_steps": ("online/reference/README.md", r"Discord \(\d+\), ([\d,]+) steps in all"),
     "bot_steps": ("online/server/REPORT.md", r"expectations for ([\d,]+) standalone steps"),
     "bot_calls": ("online/server/REPORT.md", r"standalone steps, ([\d,]+) pure calls"),
     "pair_steps": ("online/server/REPORT.md", r"pure calls and ([\d,]+) paired steps"),

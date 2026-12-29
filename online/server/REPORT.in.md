@@ -42,7 +42,7 @@ and generated cases. Other probes run the original's code for emails, game mail,
 A complete match covers the selected values after mapping IDs, sorting two inventory lists and comparing
 ETags by kind. In the replay @@EQUAL@@ steps match completely.
 The API probe checks @@API@@ early refusals, @@ROUTED@@ routing decisions and @@GENERATED@@ generated cases.
-Of @@STATE@@ requests needing state, the probe checks four for deferred field errors and skips the rest. It also
+Of @@STATE@@ requests needing state, the probe checks @@DEFERRED@@ for deferred field errors and skips the rest. It also
 skips @@UNREADABLE@@ handled before field validation. A complete comparison requires @@LIVE@@ live cases,
 @@LETTERS@@ email bodies, @@MAIL@@ game mail cases, @@FRIENDS@@ friendship cases and @@PVP@@ player combat cases.
 
@@ -212,7 +212,7 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 The [checks](controls.py) in the [saved plan](results/baseline.json) require @@PROOFS@@ edits to fail at the intended proof clause,
 @@GOOD@@ harmless edits to build and @@FAULTS@@ runtime faults to be seen (@@CONTROLS@@).
 The runtime faults change locks, receipt recovery, read order, queue
-behaviour, visit times, letter delivery and payments.
+behaviour, visit times, letter delivery, payments, push messages and Discord notices.
 They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback
 and the handling of broken expeditions.
 The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
@@ -483,5 +483,5 @@ Logging starts after preparation, so a failed download before the build leaves n
 After the baseline and historical checks pass it writes the step records, [baseline](results/baseline.json),
 this report and the README label. It has no numbered log of its own.
 Use `python3 -B online/server/check.py` to check a published release. For a draft add `--draft`. The same
-baseline and historical checks apply. Changing a quoted sentence changes the digest of the difference list.
-The check refuses a historical record with a different digest.
+baseline and historical checks apply. Changing a quoted sentence changes the digest of the difference list in the baseline.
+The historical record keeps the digest of its own run, and the check refuses any change to that record.

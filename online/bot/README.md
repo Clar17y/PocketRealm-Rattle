@@ -74,6 +74,8 @@ Replay binds issued Discord IDs, generated row IDs, public ticket numbers, link 
 
 In `pair-duel` the second press starts when the first reaches the relay. Each press has its own lane.
 Its callback, game reply and final edit or private refusal must stay in order. Only the order between lanes is free.
+The relay hands the second press to the server after the first reply. So this suite tests two overlapping presses in
+the bot, not in the server. A [trial of the server](../../realm/online/trial/discord_links.py) resolves one duel twice at the same moment.
 
 With a replacement bot, `pair-trouble` checks the [named changes](../server/bot-differences.json) on a copy
 of the recording. A lost registration reply leaves the card visible and its claim held. The original

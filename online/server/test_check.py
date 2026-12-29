@@ -1,4 +1,5 @@
 """Regression tests use short invented logs and the real exception inventory."""
+import ast
 from contextlib import redirect_stdout
 import gzip
 import io
@@ -442,6 +443,7 @@ class Records(unittest.TestCase):
         faults.fresh_players = Mock()
         failures = {
             "release": "AssertionError('wrong release')",
+            "lost_grant": "AssertionError('lost grant during shutdown')",
             "disband": "AssertionError(('disband count', []))",
             "unarmed": "AssertionError(('ranged', 'damageByScalingStat', {}, {}))",
             "tick": "AssertionError(('first tick skill', []))",
@@ -610,6 +612,17 @@ class Records(unittest.TestCase):
         for changed in (start, finish, start + "\n" + start, finish + "\n" + start, "trial bad_boss\n" + finish):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 record.trial_results(good.replace(start + "\n" + finish, changed))
+
+    def test_the_listed_trial_cases_are_those_that_the_scripts_run(self):
+        for script in ("payments.py", "push.py", "discord_links.py", "hosted.py", "discord_desk.py", "outside.py"):
+            start = ast.parse((REALM / "online/trial" / script).read_text(encoding="utf8")).body[-1]
+            run = []
+            for node in ast.walk(start):
+                if isinstance(node, (ast.List, ast.Tuple)):
+                    run += [item.id for item in node.elts if isinstance(item, ast.Name)]
+                elif isinstance(node, ast.Dict):
+                    run += [key.value for key in node.keys]
+            self.assertEqual(trial_cases()[script], run, script)
 
     def test_service_cases_must_pass_in_their_own_trials(self):
         good = trial_log()

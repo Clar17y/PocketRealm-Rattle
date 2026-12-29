@@ -1,7 +1,8 @@
 # Turn projection
 
 Read the bank and premium expiry in one statement. Only a premium account expiring strictly after
-the projection time uses champion rules. Discord projects every bank at the start time of its scan.
+the projection time uses champion rules. Discord projects each bank at the time its preference row is
+locked, never earlier than the start of the scan.
 A future regeneration time adds no turns and takes none away. Negative balances or regeneration times
 before 1970 fail the read, even for a full bank, leaving any Discord alert unchanged.
 For a missing bank, `state` returns `None`, a positive `change`
