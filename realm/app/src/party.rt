@@ -355,6 +355,11 @@ impl Party {
         time: u64, crowd: &Crowd, hints: &mut u32) -> Outcome<String> {
         if fields.is_some() != path.starts_with("/play/mail-") { return Err("NOT_FOUND"); }
         let (mut g, raw) = self.character(save, actor, time)?;
+        // Mail checks its debit against the saved balance. If the payment job
+        // could not write a finished round, leave both changes for a retry.
+        if path == "/play/mail-send" && casino_log::settled(&g, time).is_some() {
+            return Err("SAVE_UNCHANGED");
+        }
         let before = g.version;
         let view = self.group.shown(&crowd.seats);
         if fields.is_some() && view.seat(actor).is_none() { guide_page::begin(&g, hints); }
@@ -1258,6 +1263,9 @@ mod tests {
         let zone = world::zone(&camp.game(3, at));
         p.bosses.state.begin(bossfight::ALPHA_WOLF, zone, 0, at);
         assert!(p.visit(&camp.store, 3, "/", None, at, &mut 0).unwrap().contains(hint));
+        p.pace = Pace::Quiet;
+        assert!(!p.visit(&camp.store, 3, "/", None, at, &mut 0).unwrap().contains(hint));
+        p.pace = Pace::Live;
         p.bosses.state.fights.last_mut().unwrap().zone = zone + 1;
         assert!(!p.visit(&camp.store, 3, "/", None, at, &mut 0).unwrap().contains(hint));
         camp.close();
@@ -1642,7 +1650,7 @@ mod casino_tests {
         // Occupy every temporary name the next write can try.
         let block = |f: &Folder| {
             use std::os::unix::fs::OpenOptionsExt;
-            for n in 0..2048 {
+            for n in 0..3072 {
                 let path = format!("{}/.realm.save.tmp.{}.{}", f.dir, std::process::id(), n);
                 fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).unwrap();
             }
@@ -1667,12 +1675,21 @@ mod casino_tests {
         f.play(1, path, "node=0&turns=60", NOW).unwrap();
 
         let mut f = Folder::new("temporary-payment");
+        f.form(1, "/play/friend-send", 0, "target=2", NOW).unwrap();
+        f.form(2, "/play/friend-accept", 1, "target=1", NOW).unwrap();
         for place in [37, 38, 0] { f.bet(1, place, NOW).unwrap(); }
         let due = NOW + 62_000;
         let before = f.game(1).encode();
-        let (_, paid) = casino_log::settled(&f.game(1), due).unwrap();
+        let (winner, paid) = casino_log::settled(&f.game(1), due).unwrap();
+        assert!(winner.field.gold > f.game(1).field.gold);
+        let send = |f: &mut Folder| f.form(1, "/play/mail-send", 0, "to=2&subject=Hi&body=Hi", due);
         block(&f);
         f.party.jobs(&f.store, due).unwrap();
+        assert_eq!(send(&mut f).err(), Some("SAVE_UNCHANGED"));
+        let form = format!("player={}&rev=0&to=2&subject=Hi&body=Hi", NAMES[0]);
+        let draft = f.party.unsent(&f.store, 1, &form, "SAVE_UNCHANGED", due, due).unwrap();
+        assert!(draft.contains(">Hi</textarea>"));
+        assert_eq!(f.party.home.mailbox.post.unread(2), 0);
         unchanged(&f, &before);
         assert!(f.party.home.standings[0].chips.due(due));
         f.store.tidy();
@@ -1680,6 +1697,9 @@ mod casino_tests {
         unchanged(&f, &paid);
         f.restart(due);
         unchanged(&f, &paid);
+        send(&mut f).unwrap();
+        assert_eq!(f.game(1).field.gold, winner.field.gold - mail::PRICE);
+        assert_eq!(f.party.home.mailbox.post.unread(2), 1);
         for error in ["failed to replace save file", "indeterminate commit: save file replaced but directory sync failed"] {
             assert!(fatal(characters::independent(Err(error)).unwrap_err()));
         }
