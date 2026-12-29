@@ -19,25 +19,29 @@ pub(super) fn skills(tx: &mut Tx<'_>, player: &str) -> Work<Json> {
 
 use onlinegrowth::{parents, tree, trees};
 
-fn book(allocations: &Json) -> Work<talents::Book> {
+/// Any price but zero means learned. The original changed prices on 6 March and names and prices on
+/// 13 March 2026, but no stored row.
+fn learned(allocations: &Json, id: &str) -> bool {
+    matches!(allocations.get(id), Some(Json::Number(n)) if *n != 0.0)
+}
+
+fn book(allocations: &Json) -> talents::Book {
     let mut result = talents::EMPTY;
-    if let Json::Object(values) = allocations {
-        for (key, value) in values {
-            let Some((index, node)) = growth::talent(key) else { return Err(Fault::BadRow) };
-            if !matches!(value, Json::Number(n) if *n == f64::from(node.cost)) { return Err(Fault::BadRow); }
-            let mask = result.get_mut(node.tree as usize).ok_or(Fault::BadRow)?;
-            *mask |= 1u32 << (index % 18);
+    for index in 0..talents::COUNT {
+        if let Some(node) = talents::node(index) {
+            if learned(allocations, node.id) { result[(index / 18) as usize] |= 1u32 << (index % 18); }
         }
     }
-    Ok(result)
+    result
 }
 
 // skillPointService.ts:90-119 checks only the requested node. A host edit or XP recomputation
-// can lower a skill after a purchase, so old gates and the current budget may no longer agree.
+// can lower a skill after a purchase, and old rows hold other prices, so old gates and the rule's own
+// budget may no longer agree. The caller has checked the stored budget.
 fn purchase(book: &talents::Book, levels: &[u32; 15], index: u32, node: &talents::Node) -> Result<(), &'static str> {
     match talents::buy(book, levels, index) {
         Ok(_) => return Ok(()),
-        Err("INVALID_STATE") => {}
+        Err("INVALID_STATE" | "INSUFFICIENT_POINTS") => {}
         Err(code) => return Err(code),
     }
     for parent in [node.first, node.second] {
@@ -58,12 +62,12 @@ impl Hero {
         let mut points = growth::skill_points(tx, &self.player)?;
         let new = if let Some((index, node)) = choice {
             // Even a talent missing from today's catalogue counts against the saved balance.
-            let check = if matches!(points.allocations.get(node.id), Some(Json::Number(n)) if *n != 0.0) {
+            let check = if learned(&points.allocations, node.id) {
                 Err("ALREADY_ALLOCATED")
             } else if points.available < i64::from(node.cost) {
                 Err("INSUFFICIENT_POINTS")
             } else {
-                purchase(&book(&points.allocations)?, &points.levels, index, &node)
+                purchase(&book(&points.allocations), &points.levels, index, &node)
             };
             if let Err(code) = check {
                 let id = node.id;
@@ -71,7 +75,7 @@ impl Hero {
                     "ALREADY_ALLOCATED" => format!("Node '{id}' is already unlocked"),
                     "INSUFFICIENT_POINTS" => format!("Not enough skill points (need {}, have {})", node.cost, points.available),
                     "PREREQUISITE_NOT_MET" => {
-                        let parent = parents(&node).into_iter().find(|key| points.allocations.get(key).is_none()).ok_or(Fault::BadRow)?;
+                        let parent = parents(&node).into_iter().find(|key| !learned(&points.allocations, key)).ok_or(Fault::BadRow)?;
                         format!("Prerequisite '{parent}' not unlocked")
                     }
                     "SKILL_GATE_NOT_MET" => {
@@ -114,9 +118,27 @@ impl Hero {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn all_branches_have_wire_data() {
-        let tree = super::trees().unwrap();
+        let tree = trees().unwrap();
         assert!(tree.get("survival").is_some());
+    }
+
+    #[test]
+    fn talents_with_old_names_and_prices_stay_learned() {
+        let saved = object! { "general_first_aid": 5.0, "melee_power_strike": 5.0, "melee_rending_slash": 3.0,
+            "melee_venomous_strike": 2.0, "melee_iron_skin": 0.0 };
+        let book = book(&saved);
+        assert_eq!(book, [0b100011, 0, 0, 0]);
+        // At today's prices these three cost 20 of the 23 points that melee level 19 gives.
+        for (id, melee, answer) in [("melee_iron_skin", 19, Ok(())), ("melee_stamina_surge", 19, Err("PREREQUISITE_NOT_MET")),
+            ("melee_cleave", 14, Err("SKILL_GATE_NOT_MET"))] {
+            let (index, node) = growth::talent(id).unwrap();
+            let mut levels = [1; 15];
+            levels[0] = melee;
+            assert_eq!(purchase(&book, &levels, index, &node), answer, "{id}");
+        }
     }
 }
