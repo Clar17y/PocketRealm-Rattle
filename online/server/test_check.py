@@ -104,7 +104,7 @@ def trial_log():
             log.extend(storm_log(40, 51) if "players=40" in cmd else storm_log(200, 202))
         elif script == "measure.py":
             kind = "read" if " read " in cmd else "write"
-            log.append(json.dumps(dict(workers=8, clients=10, kind=kind, p95=3, requests=7, statuses={"200": 7})))
+            log.append(json.dumps(dict(workers=8, clients=10, kind=kind, seconds=2, p50=1, p95=3, p99=4, max=5, requests=7, statuses={"200": 7})))
         log.append("PASS " + cmd)
     return "\n".join(log)
 
@@ -408,7 +408,8 @@ class Records(unittest.TestCase):
         self.assertNotIn("private-marker", shown)
 
     def test_shared_read_quota_and_trial_writes(self):
-        samples = [dict(kind=kind, clients=10, workers=8, requests=20, statuses={"200": 20}) for kind in ("read", "write")]
+        samples = [dict(kind=kind, clients=10, workers=8, requests=20, statuses={"200": 20},
+                        seconds=2, p50=1, p95=3, p99=4, max=5) for kind in ("read", "write")]
         for counts in ({"429": 20}, {"200": 5, "429": 15}, {"200": 20}):
             samples[0]["statuses"] = counts
             check.check_load(samples)
@@ -825,6 +826,14 @@ class Records(unittest.TestCase):
         for invalid in ("", "sha256:", "sha256:" + "x"*64, "a"*64):
             shared = {k: record.seal(entries[k], image=invalid) for k in WITH_POSTGRES}
             with self.subTest(image=invalid), patch.dict(entries, shared), self.assertRaisesRegex(ValueError, "image"):
+                check.validate(entries, self.base, "test")
+        trial = fake["trials"]
+        pages, *_, weekly, end = trial["scale"]
+        for row, change in ((trial["load"][1], dict(p95=-1)), (trial["load"][0], dict(p50=True)),
+                            (pages, dict(summary_ms=[-50, 1])), (pages, dict(summary_ms=[1])),
+                            (weekly, dict(weekly_seconds=[-1, 0])), (end, dict(seconds=[0, -1]))):
+            with self.subTest(change=change), patch.dict(row, change), self.assertRaises(ValueError):
+                seal("trials")
                 check.validate(entries, self.base, "test")
         seal("trials")
         self.assertIn(f"`{IMAGE}`", report)

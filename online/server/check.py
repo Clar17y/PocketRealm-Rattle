@@ -1,6 +1,7 @@
 """Compare the release records with the sources and regenerate every reported number in memory."""
 from collections import Counter, defaultdict
 import hashlib
+import math
 import re
 import sys
 
@@ -64,14 +65,14 @@ def validate(records, base, current):
             "inconsistent core trial")
     require(trial["recovery"] == RECOVERY, "incomplete recovery checks")
     require([(r["players"], r["seed"]) for r in trial["storm"]] == [(40, 51), (200, 202)]
-            and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5
+            and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5 and elapsed(r["maximum"])
                     for r in trial["storm"]), "incomplete storm")
     check_load(trial["load"])
     scales = [(int(size), mode) for cmd in trial["runs"] if cmd.startswith("awards_scale.py ")
               for size, mode in [cmd.split()[2:]]]
     require([(row["characters"], row["mode"]) for row in trial["scale"]] == scales
             and scales[-2:] == [(base["world"], "weekly"), (base["world"], "end")]
-            and len(trial["scale"][-2]["weekly_seconds"]) == 2, "missing scale trials")
+            and all(valid_scale(row) for row in trial["scale"]), "missing or invalid scale trials")
     end = trial["scale"][-1]
     require(len(end["seconds"]) == len(end["remaining"]) > 1 and end["remaining"][-1] == 0,
             "missing season-end restart")
@@ -100,12 +101,31 @@ def check_portions(portions, left):
     require(left == 0, "missing season merge portion")
 
 
+def elapsed(value):
+    return (type(value) is int or (type(value) is float and math.isfinite(value))) and value >= 0
+
+
+def valid_scale(row):
+    def samples(name, count):
+        values = row.get(name)
+        return isinstance(values, list) and len(values) == count and all(map(elapsed, values))
+
+    if row["mode"] == "end":
+        return samples("seconds", len(row["remaining"]))
+    small = row["characters"] == 1000
+    return (samples("summary_ms", 2 if small else 1)
+            and samples("weekly_seconds", 2 if row["mode"] == "weekly" else 0)
+            and (not small or (elapsed(row.get("alone_ms")) and elapsed(row.get("busy_ms")))))
+
+
 def check_load(samples):
     require([r["kind"] for r in samples] == ["read", "write"], "missing load sample")
     for row in samples:
         allowed = {"200", "429"} if row["kind"] == "read" else {"200"}
         counts = row["statuses"]
         require(row["clients"] == 10 and row["workers"] == 8 and row["requests"] > 0
+                and all(elapsed(row.get(k)) for k in ("seconds", "p50", "p95", "p99", "max"))
+                and row["p50"] <= row["p95"] <= row["p99"] <= row["max"]
                 and counts.keys() <= allowed and all(type(n) is int and n > 0 for n in counts.values())
                 and sum(counts.values()) == row["requests"], "load errors")
 
