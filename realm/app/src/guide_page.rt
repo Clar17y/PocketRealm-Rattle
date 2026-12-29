@@ -104,6 +104,7 @@ fn lesson(step: u32) -> Option<tutorial::Lesson> {
     let mut text = tutorial::lesson(step)?;
     match step {
         0 => text.banner = "Welcome! Let’s learn the basics.",
+        3 => text.banner = "Learn a talent. Spend talent points in Talents and attribute points on Character.",
         5 => text.banner = "Spend your remaining attribute points on Character.",
         7 => text.banner = "Clear an encounter site.",
         8 => text.banner = "Gather materials for two crafting orders.",
@@ -282,8 +283,8 @@ const HINTS: [(&str, &str); 14] = [
 <p>You can deposit and withdraw items from any town. Use it to keep valuable gear, materials, and potions safe.</p>"),
     ("Loot Overflow", "<p>Unclaimed loot expires after 10 minutes. Free space here and claim it before leaving.</p>
 <p>Walking discards pending loot. A Hearthstone or Teleport Scroll keeps it until expiry.</p>"),
-    ("Skill Tree", "<p>You earn <b>skill points</b> every time one of your skills levels up. Spend them here to unlock powerful combat abilities.</p>
-<p>Each tree has 5 tiers of nodes: <b>Melee</b>, <b>Ranged</b>, <b>Magic</b>, and <b>General</b>. Higher tiers require investing points in earlier tiers first.</p>
+    ("Skill Tree", "<p>Spend talent points here to unlock combat abilities.</p>
+<p>Choose Melee, Ranged, Magic or Survival. Each tree has five tiers. Spend points in earlier tiers to unlock higher ones.</p>
 <p>Nodes that <b>unlock an action</b> let you add that ability to your combat template.</p>
 <p><b>Respec</b> resets all allocations for 50,000 turns. Choose wisely!</p>"),
     ("Combat Templates", "<p>Templates define your <b>action rotation</b>, the sequence of abilities your character uses each combat round, repeating when it reaches the end.</p>
@@ -646,6 +647,18 @@ mod tests {
         assert!(page.contains(r#"<a class="guide-next" href="/c/Rowan_01/inventory">Inventory<span"#));
         assert!(frame(page.clone(), bar(&two), "/mail", Some("Rowan_01")) == page);
         assert!(frame(plain.clone(), None, "/mail", Some("Rowan_01")) == plain);
+    }
+
+    #[test]
+    fn the_talent_guide_names_both_places_to_spend_points() {
+        let mut g = Game::create(NOW, "Hazel").unwrap();
+        g.origin.as_mut().unwrap().tutorial = 3;
+        let page = shown(&g, "/", NOW);
+        assert!(page.contains("<h2>Learn a talent</h2>") && !page.contains("Spend skill points"));
+        assert!(page.contains("talent points in Talents and attribute points on Character"));
+        let done = act(&g, Action::Tutorial(14), NOW);
+        let hint = hints(shown(&done, "/talents", NOW), &done, "/talents", NOW, 0);
+        assert!(hint.contains("Melee, Ranged, Magic or Survival") && !hint.contains("General"));
     }
 
     #[test]

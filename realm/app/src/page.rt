@@ -777,9 +777,9 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
             if advance {
                 out.push_str(r#"<h2>Talent learned</h2><p>Review your <a href="/talents">talents</a> or continue to build a combat template.</p>"#);
             } else {
-                out.push_str("<h2>Spend skill points</h2>");
+                out.push_str("<h2>Learn a talent</h2>");
                 if path == "/" {
-                    out.push_str(r#"<p>Open <a href="/talents">Talents</a> and learn a talent from any tree.</p>"#);
+                    out.push_str(r#"<p>Spend talent points in <a href="/talents">Talents</a> and attribute points on <a href="/character">Character</a>.</p>"#);
                 } else {
                     out.push_str("<p>Learn a talent from any tree to continue.</p>");
                 }
