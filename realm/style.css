@@ -1219,7 +1219,7 @@ nav.tabs a {padding:10px 0}
 .host-page .scroll {overflow-x:auto}
 @media (max-width:40rem) {
   .host-page .scroll:has(th:nth-child(3))::before {
-    content:"Scroll right for more columns →";
+    content:"If columns are hidden, scroll right →";
     display:block; position:sticky; left:0; color:var(--accent); font-size:.88rem
   }
 }

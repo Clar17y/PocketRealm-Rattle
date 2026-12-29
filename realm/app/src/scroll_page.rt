@@ -165,6 +165,7 @@ pub fn active(out: &mut String, g: &Game) {
     for (id, uses) in rows {
         let Some(p) = tokens::product(id) else { continue };
         let bonus = match p.amount {
+            _ if id == POWER => "no extra damage".to_string(),
             100 => "Active".to_string(),
             n if n >= 200 => format!("{}x chance", n / 100),
             n => format!("+{}%", n),
@@ -357,6 +358,8 @@ mod tests {
     #[test]
     fn confirmations_and_receipts_follow_the_character_and_surviving_charges() {
         let g = funded(true, 185);
+        let (power, _) = g.change(g.version, Action::BuyScroll(shop::POWER, None), NOW).unwrap();
+        assert!(view(&power, NOW, None).contains("Combat Power Scroll</b> <span>50 uses left (no extra damage)"));
         let html = view(&g, NOW, None);
         // Only the tome has no target. The first recipes require level one.
         assert_eq!(html.matches("<details>").count(), 14);
