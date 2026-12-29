@@ -1,0 +1,252 @@
+//! Exercise the real handlers against ordered replies. An unexpected call fails the test.
+#![dialect(Rust)]
+
+mod router;
+mod log;
+mod roles;
+mod xp;
+mod flows {
+    pub mod common;
+    pub mod lookup;
+    pub mod wiki;
+    pub mod link;
+    pub mod player;
+    pub mod report;
+    pub mod notify;
+    pub mod duel;
+    pub mod announce;
+    pub mod triage;
+    pub mod notices;
+    pub mod support;
+    pub mod staff;
+}
+mod bot { pub use botgate::{PocketRealmApiError, Refusal}; }
+use botgate::{Claims, Discord, Game, Interaction};
+use json::Json;
+
+type Done = Result<(), botgate::Refusal>;
+pub struct Bot {
+    discord: Client<Discord>,
+    game: Client<Game>,
+    claims: Claims,
+    syncing: std::sync::atomic::AtomicBool,
+    settings: Json,
+    now: fn() -> u64,
+}
+
+use botgate::{Reply, Refusal, PocketRealmApiError};
+use botrules::{field, get, yes};
+use json::object;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+type Step = (&'static str, u16, Json);
+#[derive(Default)]
+struct Script {
+    steps: VecDeque<Step>,
+    sent: Vec<(String, Json)>,
+}
+
+pub struct Client<T> {
+    kind: std::marker::PhantomData<T>,
+    script: Arc<Mutex<Script>>,
+}
+
+impl<T> Client<T> {
+    fn request(&self, path: &str, body: Json) -> Reply {
+        let mut script = self.script.lock().unwrap();
+        let (expected, status, reply) = script.steps.pop_front().expect("unexpected call");
+        assert_eq!(path, expected);
+        script.sent.push((path.into(), body));
+        if status == 200 { Ok(reply) } else { Err(Refusal { status:(status != 0).then_some(status), code:None }) }
+    }
+}
+
+impl<T> std::ops::Deref for Client<T> {
+    type Target = T;
+    fn deref(&self) -> &T { panic!("unscripted operation") }
+}
+
+impl Client<Game> {
+    pub fn post(&self, path: &str, body: Json) -> Result<Json, PocketRealmApiError> {
+        self.request(path, body).map_err(|e| PocketRealmApiError {
+            status:e.status.unwrap_or(0), code:String::new(), message:String::new(), body:Json::Null,
+        })
+    }
+    pub fn get(&self, path: &str) -> Result<Json, PocketRealmApiError> { self.post(path, Json::Null) }
+}
+
+impl Client<Discord> {
+    pub fn answer(&self, _: &Interaction, kind: u32, _: Json) -> Reply { self.request("answer", kind.into()) }
+    pub fn edit_answer(&self, _: &Interaction, data: Json) -> Reply { self.request("edit", data) }
+    pub fn follow_up(&self, _: &Interaction, data: Json) -> Reply { self.request("follow", data) }
+    pub fn channel(&self, id: &str) -> Reply { self.request("channel", id.into()) }
+    pub fn messages(&self, _: &str, _: u32) -> Reply { self.request("messages", Json::Null) }
+    pub fn delete(&self, _: &str, id: &str) -> Reply { self.request("delete", id.into()) }
+    pub fn send(&self, _: &str, data: Json) -> Reply { self.request("send", data) }
+    pub fn private(&self, user: &str) -> Reply { self.request("private", user.into()) }
+    pub fn open_thread(&self, _: &str, body: Json, _: &str) -> Reply { self.request("open", body) }
+    pub fn add_thread_member(&self, _: &str, id: &str) -> Reply { self.request("invite", id.into()) }
+    pub fn user_id(&self) -> String { "42".into() }
+}
+
+fn fixture(steps: Vec<Step>, kind: u32, name: &str) -> (Bot, Interaction) {
+    let script = Arc::new(Mutex::new(Script { steps:steps.into(), sent:vec![] }));
+    let settings = object!{"guildId":"2","supportStaffRoleIds":vec!["11"],"supportTriageChannelId":"5","duelsChannelId":"5"};
+    let bot = Bot {
+        game:Client { kind:Default::default(), script:script.clone() }, discord:Client { kind:Default::default(), script },
+        claims:Claims::new(1), syncing:Default::default(), settings, now:|| 10,
+    };
+    let event = Interaction {
+        received:std::time::Instant::now(), kind, id:"1".into(), name:name.into(), token:String::new(), guild:"2".into(),
+        channel:"5".into(), user:"20".into(), roles:vec!["11".into()], options:Json::Null, fields:Json::Null,
+        focus:String::new(), message:Json::Null, raw:Json::Null, answered:Default::default(),
+    };
+    (bot, event)
+}
+
+fn finish(bot: &Bot) -> Vec<Json> {
+    let mut script = bot.game.script.lock().unwrap();
+    assert!(script.steps.is_empty());
+    script.sent.drain(..).map(|(_, v)| v).collect()
+}
+
+fn ok(path: &'static str) -> Step { (path, 200, Json::Null) }
+fn refused(path: &'static str, status: u16) -> Step { (path, status, Json::Null) }
+
+#[test]
+fn report_is_sent_once() {
+    let report = "/api/v1/discord/reports";
+    for (save, edit, fallback) in [(200,400,true),(200,0,false),(503,400,false),(200,200,false)] {
+        let ticket = object!{"ticket":object!{"publicId":"SUP-123","status":"new"}};
+        let mut steps = vec![ok("answer"),(report,save,ticket),refused("edit",edit)];
+        if fallback { steps.push(ok("edit")); }
+        let (bot, mut event) = fixture(steps, 5, "report:20");
+        event.fields = object!{"area":"\u{feff}combat","privacy":"public\u{85}candidate","steps":"\u{feff}"};
+        assert_eq!(router::run(&bot, &event).is_ok(), fallback || edit == 200);
+        let sent = finish(&bot);
+        assert_eq!(field(&sent[1], "privacy"), "not_sure");
+        assert_eq!(field(&sent[1], "area"), "combat");
+        assert!(sent[1].get("reproductionSteps").is_none());
+        if fallback { assert!(field(&sent[3], "content").contains("SUP-123")); }
+    }
+}
+
+#[test]
+fn adjustments_and_deletions_survive_a_rejected_edit() {
+    let adjust = "/api/v1/discord/xp/adjustments";
+    for (adjustment, expected) in [(object!{"newXp":-5.0f64,"newLevel":1u32}, "-5 XP"), (object!{}, "balance is unavailable")] {
+        let steps = vec![ok("answer"), (adjust,200,object!{"adjustment":adjustment}), refused("edit",400), ok("edit")];
+        let (bot, mut event) = fixture(steps, 2, "staff");
+        let options = vec![object!{"name":"amount","value":-5.0f64},object!{"name":"reason","value":"\u{feff}"}];
+        event.options = Json::List(vec![object!{"name":"xp-adjust","options":options}]);
+        router::run(&bot, &event).unwrap();
+        let sent = finish(&bot);
+        assert_eq!(field(&sent[1], "reason"), "staff adjustment");
+        assert!(field(&sent[3], "content").contains(expected));
+    }
+    let row = |id: &str, author: &str| object!{"id":id,"author":object!{"id":author},"content":"New support ticket SUP-A"};
+    for confirm in [true,false] {
+        for (filter, matching) in [("\u{85}",false),("\u{feff}",false),("\u{feff}sup-a",true),("",true)] {
+            let rows = vec![row("9","42"),row("12","42"),row("11","41"),row("13","41")];
+            let mut steps = vec![ok("answer"),("channel",200,object!{"type":0u32}),("messages",200,Json::List(rows))];
+            if confirm && matching { steps.push(ok("delete")); }
+            if confirm { steps.push(refused("edit",400)); }
+            steps.push(ok("edit"));
+            let (bot, mut event) = fixture(steps, 2, "staff");
+            let options = vec![object!{"name":"confirm","value":confirm},object!{"name":"public_id","value":filter}];
+            event.options = Json::List(vec![object!{"name":"cleanup-triage","options":options}]);
+            router::run(&bot, &event).unwrap();
+            let sent = finish(&bot);
+            if confirm && matching {
+                assert!(sent[3] == Json::from("9"));
+                assert!(field(&sent[5], "content").contains("deleted 1 duplicate"));
+            }
+        }
+    }
+}
+
+#[test]
+fn limited_test_message_rolls_back_then_refreshes() {
+    let write = "/api/v1/discord/notifications/preferences";
+    let read = "/api/v1/discord/notifications/preferences?guildId=2&discordUserId=20";
+    for setup in [true,false] {
+        for reverted in [true,false] {
+            let mut steps = vec![ok("answer"),ok(write)];
+            if setup { steps.push(refused("private",429)); } else {
+                steps.push(("private",200,object!{"id":"123"}));
+                steps.push(refused("send",429));
+            }
+            steps.push(if reverted { ok(write) } else { refused(write,503) });
+            steps.push(ok("follow"));
+            let prefs = vec![object!{"type":"pvp_attack","enabled":!reverted}];
+            steps.push((read,200,object!{"preferences":prefs}));
+            steps.push(ok("edit"));
+            let (bot, event) = fixture(steps, 3, "notify:toggle:pvp_attack:1");
+            router::run(&bot, &event).unwrap();
+            let sent = finish(&bot);
+            let index = if setup { 3 } else { 4 };
+            assert!(yes(get(&sent[1], "enabled")) && get(&sent[index], "enabled") == &Json::Flag(false));
+            let warning = &sent[index+1];
+            assert_eq!(botgate::number(warning, "flags").unwrap() & 64, 64);
+            assert!(botcards::show(warning).contains(if reverted { "Temporary limit" } else { "Update failed" }));
+            assert!(botcards::show(sent.last().unwrap()).contains(if reverted { ": OFF" } else { ": ON" }));
+        }
+    }
+}
+
+#[test]
+fn lost_registration_keeps_the_card_and_only_its_claim() {
+    let poll = "/api/v1/discord/support/tickets/unposted";
+    let channel = || ("channel",200,object!{"type":0u32});
+    let ticket = |id: &str| object!{"publicId":id,"sensitivityFlags":Json::List(vec![])};
+    let missing = object!{"publicId":"SUP-B"};
+    let first = object!{"tickets":vec![ticket("SUP-A"),missing]};
+    let next = object!{"tickets":vec![ticket("SUP-A"),ticket("SUP-B")]};
+    let steps = vec![channel(),(poll,200,first),("send",200,object!{"id":"101"}),
+        refused("/api/v1/discord/support/tickets/SUP-A/triage-message",0),channel(),(poll,200,next),
+        ("send",200,object!{"id":"102"}),ok("/api/v1/discord/support/tickets/SUP-B/triage-message")];
+    let (bot, _) = fixture(steps, 0, "");
+    flows::triage::run(&bot).unwrap();
+    flows::triage::run(&bot).unwrap();
+    let sent = finish(&bot);
+    assert_eq!(field(&sent[3], "triageMessageId"), "101");
+    assert_eq!(field(&sent[7], "triageMessageId"), "102");
+}
+
+#[test]
+fn thread_intro_warning_precedes_the_rejected_receipt_fallback() {
+    let info = object!{"ticket":object!{"publicId":"SUP-A","reporterDiscordUserId":"21"}};
+    let steps = vec![ok("answer"),("/api/v1/discord/support/tickets/SUP-A/action-context",200,info),
+        ("open",200,object!{"id":"90"}),ok("invite"),ok("invite"),
+        ok("/api/v1/discord/support/tickets/SUP-A/thread"), refused("send",403),refused("edit",403),ok("edit")];
+    let (bot, mut event) = fixture(steps, 3, "support:ask_reporter:SUP-A");
+    event.raw = object!{"channel":object!{"type":0u32}};
+    router::run(&bot, &event).unwrap();
+    let sent = finish(&bot);
+    let warning = botcards::show(&sent[7]);
+    assert!(warning.contains("<#90>") && warning.contains("introduction message could not be posted"));
+    assert!(warning.contains("manually") && !warning.contains("could not be added"));
+    assert!(botcards::show(&sent[8]).contains("Action failed"));
+}
+
+#[test]
+fn duel_mapping_and_replay_rejection() {
+    let duel = object!{"duel":object!{"id":"d1"}};
+    let steps = vec![ok("answer"),("/api/v1/discord/duels",200,duel),("send",200,object!{"id":"76"}),
+        refused("edit",403),ok("/api/v1/discord/duels/d1/message")];
+    let (bot, mut event) = fixture(steps, 2, "duel");
+    event.options = Json::List(vec![object!{"name":"opponent","value":"21"}]);
+    event.raw = object!{"channel":object!{"type":0u32},"app_permissions":"2048"};
+    assert!(router::run(&bot, &event).is_err());
+    assert_eq!(field(&finish(&bot)[4], "messageId"), "76");
+
+    let replay = object!{"id":"d1","entries":Json::List(vec![]),"page":1u32,"pageSize":10u32,"hasMore":false};
+    let steps = vec![ok("answer"),("/api/v1/discord/duels/d1/replay?page=1",200,object!{"replay":replay}),
+        refused("edit",403),ok("follow")];
+    let (bot, event) = fixture(steps, 3, "duel:replay:d1:1");
+    router::run(&bot, &event).unwrap();
+    let sent = finish(&bot);
+    assert!(botcards::show(&sent[3]).contains("Replay unavailable"));
+    assert_eq!(botgate::number(&sent[3], "flags").unwrap() & 64, 64);
+}

@@ -17,11 +17,7 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     if !is_staff(bot, i) {
         return refuse(bot, i, "Only support staff can send announcements.");
     }
-    let (message, everyone) = if i.kind == 5 {
-        (field(&i.fields, "message").trim(), i.name == "announcement:1")
-    } else {
-        (text(option(&i.options, "message")).trim(), yes(option(&i.options, "everyone")))
-    };
+    let (message, everyone) = input(i.kind == 5, &i.name, &i.fields, &i.options);
     if message.is_empty() {
         if i.kind == 5 {
             return refuse(bot, i, "Announcement message cannot be empty.");
@@ -43,4 +39,21 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
         format!("Announcement posted to <#{id}>.")
     };
     edit(bot, i, object!{"content": result})
+}
+
+fn input<'a>(modal: bool, name: &str, fields: &'a Json, options: &'a Json) -> (&'a str, bool) {
+    if modal {
+        (trimmed(field(fields, "message")), name == "announcement:1")
+    } else {
+        (trimmed(text(option(options, "message"))), yes(option(options, "everyone")))
+    }
+}
+
+#[test]
+fn blank_ping_never_reaches_post() {
+    for (raw, expected) in [("\u{feff}", ""), (" \u{85} ", "\u{85}"), (" announcement ", "announcement")] {
+        let options = Json::List(vec![object!{"name":"everyone","value":true},object!{"name":"message","value":raw}]);
+        assert_eq!(input(false, "announcement", &Json::Null, &options), (expected, true));
+        assert_eq!(input(true, "announcement:1", &object!{"message":raw}, &Json::Null), (expected, true));
+    }
 }

@@ -529,7 +529,8 @@ bazel build //realm/online/bot:discordbot &&
 | `DISCORD_LEVEL_ROLE_MAP` | Comma-separated level and role pairs such as `2:123456789012345678`. Use positive whole levels |
 | `DISCORD_EMOJI_MAP` | Comma-separated overrides such as `welcome=<:wave:123456789012345678>`. Otherwise use built-in emoji |
 | `SSL_CERT_FILE` | Public PEM roots, default `/etc/ssl/certs/ca-certificates.crt` |
-| `LOG_LEVEL` | Only `silent` suppresses the bot's error messages |
+| `NODE_ENV` | Use `production`. With `test` the bot exits without connecting on a normal start |
+| `LOG_LEVEL` | Defaults to `info` in production and `debug` otherwise. Only `silent` hides startup and fatal errors |
 
 Allow outbound HTTPS to Discord and your game API, and a secure WebSocket to the Discord gateway.
 Write one unquoted `NAME=value` per line in `/etc/realm-bot.env`, readable only by the bot account.

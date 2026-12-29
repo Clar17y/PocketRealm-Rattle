@@ -58,3 +58,19 @@ fn concurrent_delivery() {
     let thread = std::thread::spawn(move || other.claim("same", 3600));
     assert_ne!(claims.claim("same", 3600), thread.join().unwrap());
 }
+
+#[test]
+fn expired_at_capacity() {
+    let mut claims = Claims::new(1);
+    claims.limit = 2;
+    let live = claims.acquire("live", 600).unwrap();
+    claims.entries.lock().unwrap().insert("stale".into(), Instant::now());
+    let fresh = claims.acquire("fresh", 600).unwrap();
+    {
+        let entries = claims.entries.lock().unwrap();
+        assert_eq!(entries.get("live"), Some(&live));
+        assert_eq!(entries.get("fresh"), Some(&fresh));
+        assert!(!entries.contains_key("stale"));
+    }
+    assert!(!claims.claim("fourth", 600));
+}

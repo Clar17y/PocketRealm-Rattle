@@ -15,6 +15,7 @@ pub struct Cache {
     pub users: Map,
     roles: BTreeSet<String>,
     pub present: bool,
+    pub identity: String,
 }
 
 fn put(map: &mut Map, key: &str, value: &Json) {
@@ -26,7 +27,7 @@ fn put(map: &mut Map, key: &str, value: &Json) {
 impl Cache {
     pub fn new(id: &str) -> Self {
         Self { id: id.to_string(), channels: Map::new(), members: Map::new(), roles: BTreeSet::new(),
-            users: Map::new(), present: false }
+            users: Map::new(), present: false, identity: String::new() }
     }
 
     fn role(&mut self, role: &Json) {
@@ -46,7 +47,9 @@ impl Cache {
     pub fn apply(&mut self, event: &str, data: &Json) -> bool {
         let id = text(data, "id");
         if event == "READY" || (matches!(event, "GUILD_CREATE" | "GUILD_DELETE") && id == self.id) {
-            *self = Self::new(&self.id);
+            let identity = if event == "READY" { text(get(data, "user"), "id").to_string() }
+                else { std::mem::take(&mut self.identity) };
+            *self = Self { identity, ..Self::new(&self.id) };
             if event == "GUILD_CREATE" {
                 self.present = true;
                 for role in list(data, "roles") { self.role(role); }
@@ -87,6 +90,7 @@ impl Cache {
         let kind = number(&raw, "type")?;
         let data = get(&raw, "data");
         if kind == 2 && number(data, "type") != Some(1) { return None; }
+        if kind == 3 && number(data, "component_type") != Some(2) { return None; }
         let member = get(&raw, "member");
         let user = raw.get("user").unwrap_or_else(|| get(member, "user"));
         let guild = text(&raw, "guild_id");
@@ -134,7 +138,7 @@ fn screening() {
 fn roles_and_channels() {
     let mut cache = Cache::new("g");
     let role = object!{"id":"r"};
-    let event = object!{"guild_id":"g","type":3u32,"member":object!{"roles":vec!["r"]}};
+    let event = object!{"guild_id":"g","type":3u32,"data":object!{"component_type":2u32},"member":object!{"roles":vec!["r"]}};
     cache.apply("GUILD_CREATE", &object!{"id":"g","roles":vec![role.clone()]});
     assert_eq!(cache.interaction(event.clone()).unwrap().roles, vec![String::from("r")]);
     cache.apply("GUILD_ROLE_DELETE", &object!{"guild_id":"g","role_id":"r"});
@@ -188,4 +192,42 @@ fn visible_threads() {
     assert!(cache.channels.contains_key("a") && cache.channels.contains_key("b"));
     cache.apply("THREAD_DELETE", &object!{"guild_id":"g","id":"a"});
     assert!(!cache.channels.contains_key("a"));
+}
+
+#[test]
+fn connected_identity_and_buttons() {
+    let mut cache = Cache::new("g");
+    cache.apply("READY", &object!{"user":object!{"id":"a"}});
+    cache.apply("GUILD_CREATE", &object!{"id":"g"});
+    assert_eq!(cache.identity, "a");
+    cache.apply("READY", &Json::Null);
+    assert!(cache.identity.is_empty());
+    for kind in [2u32, 3] {
+        let data = object!{"custom_id":"support:closed:SUP-A","component_type":kind};
+        assert_eq!(cache.interaction(object!{"type":3u32,"data":data}).is_some(), kind == 2);
+    }
+}
+
+#[test]
+fn update_full_cache_and_leave() {
+    let mut cache = Cache::new("g");
+    let user = object!{"id":"u"};
+    let member = object!{"user":user.clone(),"pending":true};
+    let thread = object!{"id":"t","type":11u32,"name":"chat"};
+    cache.apply("GUILD_CREATE", &object!{"id":"g","members":vec![member],"threads":vec![thread]});
+    for i in 1..LIMIT {
+        cache.members.insert(i.to_string(), Json::Null);
+        cache.channels.insert(i.to_string(), Json::Null);
+    }
+    let approved = object!{"guild_id":"g","user":user,"pending":false};
+    assert!(cache.apply("GUILD_MEMBER_UPDATE", &approved));
+    assert!(!cache.apply("GUILD_MEMBER_UPDATE", &approved));
+    cache.apply("THREAD_UPDATE", &object!{"guild_id":"g","id":"t","type":11u32,"name":"guild-support"});
+    assert_eq!(cache.members.len(), LIMIT);
+    assert_eq!(cache.channels.len(), LIMIT);
+    cache.apply("GUILD_DELETE", &object!{"id":"other"});
+    assert!(cache.present);
+    assert_eq!(text(cache.channels.get("t").unwrap(), "name"), "guild-support");
+    cache.apply("GUILD_DELETE", &object!{"id":"g"});
+    assert!(!cache.present && cache.members.is_empty() && cache.users.is_empty() && cache.channels.is_empty());
 }

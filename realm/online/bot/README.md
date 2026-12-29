@@ -2,7 +2,8 @@
 
 Run one copy beside the game server. The server can run on its own. The bot needs no database access.
 
-Build `//realm/online/bot:discordbot`. Give the process the following environment variables.
+Build `//realm/online/bot:discordbot`. Export the settings below before starting. The bot ignores local `.env` files.
+With `NODE_ENV=test`, a normal launch exits without connecting.
 Keep credentials out of command lines and logs.
 
 | Name | Value |
@@ -23,7 +24,7 @@ Keep credentials out of command lines and logs.
 | DISCORD_LEVEL_ROLE_MAP | Optional comma-separated pairs of level and role ID, e.g. `2:123456789012345678` |
 | DISCORD_EMOJI_MAP | Optional comma-separated emoji overrides, e.g. `welcome=<:wave:123456789012345678>` |
 | SSL_CERT_FILE | Optional path to trusted roots in PEM format. Defaults to `/etc/ssl/certs/ca-certificates.crt`. |
-| LOG_LEVEL | Set `silent` to suppress startup and fatal diagnostics. Other values keep them enabled. |
+| LOG_LEVEL | Use trace, debug, info, warn, error, fatal or silent. The default is info in production and debug elsewhere. Only silent hides startup and fatal errors. |
 
 Enable the server members and message content intents. Allow the bot to view channels, read history,
 send messages, embed links, create and manage private threads and post in them. Allow it to manage roles and

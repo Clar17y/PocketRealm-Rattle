@@ -1,11 +1,17 @@
 use super::common::*;
 
-pub fn run(bot: &Bot) -> Done {
-    let batch = bot.game.get(&format!("{API}/notifications/pending?limit=50")).map_err(unavailable)?;
+fn complete(event: &Json) -> bool {
+    let payload = get(event, "payload");
+    field(event, "type") != "turns_capped" ||
+        ["currentTurns", "bankCap"].iter().all(|key| !matches!(get(payload, key), Json::Null))
+}
+
+fn deliver<'a>(claims: &botgate::Claims, batch: &'a Json,
+    mut send: impl FnMut(&str, &Json) -> Result<(), DeliveryFailure>) -> (Vec<&'a str>, Vec<&'a str>) {
     let mut delivered = Vec::new();
     let mut failed = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    for event in list(get(&batch, "events")) {
+    for event in list(get(batch, "events")) {
         let id = field(event, "id");
         if id.is_empty() || !seen.insert(id) { continue; }
         let user = field(event, "discordUserId");
@@ -14,22 +20,62 @@ pub fn run(bot: &Bot) -> Done {
             continue;
         }
         let key = format!("discord:notifications:delivery:{id}");
-        let Some(receipt) = bot.claims.acquire(&key, 3600) else { continue; };
-        let card = botcards::notification(event, field(&bot.settings, "webBaseUrl"), get(&bot.settings, "emojiMap"));
-        match dm(bot, user, wire(card)) {
+        let Some(receipt) = claims.acquire(&key, 3600) else { continue; };
+        let result = if complete(event) { send(user, event) } else { Err(DeliveryFailure::Retry) };
+        if result.is_err() { crate::log::warn("Notification delivery failed"); }
+        match result {
             Ok(()) => delivered.push(id),
-            Err(DeliveryFailure::Limited) => bot.claims.give_back(&key, receipt),
+            Err(DeliveryFailure::Limited) => claims.give_back(&key, receipt),
             Err(DeliveryFailure::Retry) => {
                 failed.push(id);
-                bot.claims.give_back(&key, receipt);
+                claims.give_back(&key, receipt);
             }
             Err(DeliveryFailure::Uncertain) => failed.push(id),
         }
     }
+    (delivered, failed)
+}
+
+pub fn run(bot: &Bot) -> Done {
+    let batch = bot.game.get(&format!("{API}/notifications/pending?limit=50")).map_err(unavailable)?;
+    let (delivered, failed) = deliver(&bot.claims, &batch, |user, event| {
+        let card = botcards::notification(event, field(&bot.settings, "webBaseUrl"), get(&bot.settings, "emojiMap"));
+        dm(bot, user, wire(card))
+    });
     // Successful sends stay claimed even if the acknowledgement is lost.
     if !delivered.is_empty() || !failed.is_empty() {
         let body = object!{"deliveredIds": delivered, "failedIds": failed};
         bot.game.post(&format!("{API}/notifications/ack"), body).map_err(unavailable)?;
     }
     Ok(())
+}
+
+#[test]
+fn only_limited_delivery_retries_in_the_next_poll() {
+    let claims = botgate::Claims::new(1);
+    let event = |id: &str, user: &str| object!{"id":id,"discordUserId":user};
+    let batch = object!{"events":vec![event("71","a"),event("72","a"),event("73","b")]};
+    let mut calls = Vec::new();
+    let result = deliver(&claims, &batch, |_, event| {
+        let id = field(event, "id");
+        calls.push(id.to_string());
+        match id { "71" => Ok(()), "72" => Err(DeliveryFailure::Uncertain), _ => Err(DeliveryFailure::Limited) }
+    });
+    assert_eq!(result, (vec!["71"], vec!["72"]));
+    assert_eq!(deliver(&claims, &batch, |_, event| {
+        calls.push(field(event, "id").to_string());
+        Ok(())
+    }), (vec!["73"], vec![]));
+    assert_eq!(calls, vec!["71", "72", "73", "73"]);
+}
+
+#[test]
+fn incomplete_turns_release_without_sending() {
+    let claims = botgate::Claims::new(1);
+    let batch = |payload: Json| object!{"events":vec![object!{
+        "id":"a","discordUserId":"u","type":"turns_capped","payload":payload}]};
+    for payload in [object!{"bankCap":10u32}, object!{"currentTurns":0u32}, object!{"bankCap":Json::Null,"currentTurns":0u32}] {
+        assert_eq!(deliver(&claims, &batch(payload), |_, _| panic!("incomplete")), (vec![], vec!["a"]));
+    }
+    assert_eq!(deliver(&claims, &batch(object!{"currentTurns":0u32,"bankCap":10u32}), |_, _| Ok(())), (vec!["a"], vec![]));
 }

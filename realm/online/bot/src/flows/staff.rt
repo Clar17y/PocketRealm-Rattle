@@ -14,45 +14,55 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     defer(bot, i, true)?;
     let sub = list(&i.options).first().unwrap_or(&Json::Null);
     let options = get(sub, "options");
-    let data = match field(sub, "name") {
-        "sync-roles" => sync(bot, &i.guild),
+    let (data, receipt) = match field(sub, "name") {
+        "sync-roles" => (sync(bot, &i.guild), None),
         "xp-adjust" => adjust(bot, i, options),
         "cleanup-triage" => cleanup(bot, options),
-        name => status(bot, "warning", "Command unavailable", &format!("The /staff {name} command is not available yet.")),
+        name => (status(bot, "warning", "Command unavailable", &format!("The /staff {name} command is not available yet.")), None),
     };
-    edit(bot, i, data)
+    confirm(data, receipt, |value| edit(bot, i, value))
 }
 
 fn sync(bot: &Bot, guild: &str) -> Json {
     if !bot.discord.has_guild(guild) {
         return status(bot, "error", "Guild unavailable", "Could not sync roles because the guild is unavailable.");
     }
-    let Some(crate::roles::Summary { total, synced, missing, failed }) = crate::roles::sync(bot, guild) else {
+    let Some(summary) = crate::roles::sync(bot, guild) else {
         return status(bot, "error", "Role sync failed", "Could not sync roles right now. Try again or check bot logs.");
     };
-    status(bot, "success", "Role sync complete",
-        &format!("Role sync complete: {synced} synced, {missing} missing, {failed} failed out of {total} linked players."))
+    status(bot, "success", "Role sync complete", &summary.detail())
 }
 
-fn sync_level(bot: &Bot, guild: &str, adjustment: &Json) {
-    let level = number(get(adjustment, "newLevel"));
+fn sync_level(bot: &Bot, guild: &str, adjustment: &Json, level: u32) {
     let Some(role) = botrules::highest_role(get(&bot.settings, "levelRoleMap"), level as f64) else { return; };
     let user = field(adjustment, "targetDiscordUserId");
-    if user.is_empty() || !bot.discord.has_guild(guild) || bot.discord.member(guild, user).is_err() { return; }
-    if bot.discord.add_role(guild, user, role, "").is_err() { return; }
     let profile = field(adjustment, "profileId");
-    if !profile.is_empty() {
-        crate::xp::record_role(bot, profile, guild, user, role, level, (bot.now)());
-    }
+    dated_grant(bot.now, || {
+        !user.is_empty() && bot.discord.has_guild(guild) && bot.discord.member(guild, user).is_ok()
+            && bot.discord.add_role(guild, user, role, "").is_ok()
+    }, |now| {
+        if !profile.is_empty() { crate::xp::record_role(bot, profile, guild, user, role, level, now); }
+    });
+}
+
+fn dated_grant(clock: impl FnOnce() -> u64, grant: impl FnOnce() -> bool, record: impl FnOnce(u64)) {
+    let now = clock();
+    if grant() { record(now); }
 }
 
 fn reason(raw: &str) -> String {
-    let trimmed = raw.trim();
+    let trimmed = trimmed(raw);
     if trimmed.is_empty() { return "staff adjustment".to_string(); }
     String::from_utf16_lossy(&trimmed.encode_utf16().take(500).collect::<Vec<_>>())
 }
 
-fn adjust(bot: &Bot, i: &Interaction, options: &Json) -> Json {
+fn balance(adjustment: &Json) -> Option<(String, u32)> {
+    let total = adjustment.get("newXp")?;
+    if !matches!(total, Json::Number(n) if n.is_finite() && n.fract() == 0.0) { return None; }
+    Some((botcards::show(total), botgate::number(adjustment, "newLevel")?))
+}
+
+fn adjust(bot: &Bot, i: &Interaction, options: &Json) -> (Json, Option<String>) {
     let target = text(option(options, "user"));
     let amount = option(options, "amount");
     let body = object!{"discordGuildId": i.guild.clone(), "actorDiscordUserId": i.user.clone(),
@@ -60,15 +70,15 @@ fn adjust(bot: &Bot, i: &Interaction, options: &Json) -> Json {
     let result = bot.game.post(&format!("{API}/xp/adjustments"), body);
     if let Ok(reply) = result {
         if let Some(adjustment @ Json::Object(_)) = reply.get("adjustment") {
-            sync_level(bot, &i.guild, adjustment);
-            let amount = if let Json::Number(n) = amount { *n } else { 0.0 };
-            let total = number(get(adjustment, "newXp"));
-            let level = number(get(adjustment, "newLevel"));
-            return status(bot, "success", "XP adjusted",
-                &format!("Adjusted <@{target}> by {amount} XP. New total: {total} XP (level {level})."));
+            let detail = if let Some((total, level)) = balance(adjustment) {
+                sync_level(bot, &i.guild, adjustment, level);
+                let amount = if let Json::Number(n) = amount { *n } else { 0.0 };
+                format!("Adjusted <@{target}> by {amount} XP. New total: {total} XP (level {level}).")
+            } else { "Discord XP adjusted. The updated balance is unavailable.".to_string() };
+            return (status(bot, "success", "XP adjusted", &detail), Some(detail));
         }
     }
-    status(bot, "error", "XP adjustment failed", "Could not adjust Discord XP right now. Try again or check bot logs.")
+    (status(bot, "error", "XP adjustment failed", "Could not adjust Discord XP right now. Try again or check bot logs."), None)
 }
 
 // Extract only an ID at an expected location. A random mention in a message must never cause deletion.
@@ -92,7 +102,7 @@ fn embedded(text: &str) -> Option<String> {
 
 fn card_id(content: &str) -> Option<String> {
     let upper = content.to_ascii_uppercase();
-    headline(&upper).or_else(|| embedded(upper.split_once("SUPPORT TICKET")?.1))
+    headline(&upper).or_else(|| embedded(upper.get(upper.find("SUPPORT TICKET")?..)?))
 }
 
 fn headline(upper: &str) -> Option<String> {
@@ -112,10 +122,10 @@ fn component_id(node: &Json) -> Option<String> {
 }
 
 fn ticket(message: &Json) -> Option<String> {
-    let content = field(message, "content").trim_start().to_ascii_uppercase();
+    let content = field(message, "content").trim_start_matches(space).to_ascii_uppercase();
     if let Some(rest) = content.strip_prefix("NEW SUPPORT TICKET") {
-        if rest.starts_with(char::is_whitespace) {
-            let start = rest.trim_start();
+        if rest.starts_with(space) {
+            let start = rest.trim_start_matches(space);
             if let Some(id) = id_at(start.strip_prefix('`').unwrap_or(start), false) { return Some(id); }
         }
     }
@@ -129,8 +139,7 @@ fn duplicates<'a>(messages: &'a [Json], author: &str, target: &str) -> Vec<Vec<&
     let mut groups: Vec<(String, Vec<&Json>)> = Vec::new();
     for message in messages {
         let owner = get(message, "author");
-        let mine = if author.is_empty() { yes(get(owner, "bot")) } else { field(owner, "id") == author };
-        if !mine { continue; }
+        if author.is_empty() || field(owner, "id") != author { continue; }
         let Some(id) = ticket(message) else { continue; };
         if !target.is_empty() && target != id { continue; }
         if let Some((_, group)) = groups.iter_mut().find(|(key, _)| *key == id) {
@@ -156,21 +165,32 @@ fn plural(count: usize, word: &str) -> String {
     if count == 1 { word.to_string() } else { format!("{word}s") }
 }
 
-fn cleanup(bot: &Bot, options: &Json) -> Json {
+fn filter_id(raw: &str) -> String {
+    let id = trimmed(raw);
+    // Do not widen a formerly nonempty filter into a channel-wide deletion.
+    if id.is_empty() && !raw.trim().is_empty() { return raw.to_string(); }
+    id.to_uppercase()
+}
+
+fn cleanup(bot: &Bot, options: &Json) -> (Json, Option<String>) {
     let channel = field(&bot.settings, "supportTriageChannelId");
     if !bot.discord.channel(channel).is_ok_and(|ch| sendable(&ch)) {
-        return status(bot, "error", "Triage unavailable", "Could not clean up support triage because the channel is unavailable.");
+        return (status(bot, "error", "Triage unavailable", "Could not clean up support triage because the channel is unavailable."), None);
     }
-    let target = text(option(options, "public_id")).trim().to_uppercase();
+    let author = bot.discord.user_id();
+    if author.is_empty() {
+        return (status(bot, "error", "Cleanup failed", "Cannot verify the bot identity."), None);
+    }
+    let target = filter_id(text(option(options, "public_id")));
     let limit = match option(options, "scan_limit") {
         Json::Number(n) if n.is_finite() => (*n as u32).clamp(1, 100),
         _ => 100,
     };
     let confirm = yes(option(options, "confirm"));
     let Ok(Json::List(messages)) = bot.discord.messages(channel, limit) else {
-        return status(bot, "error", "Cleanup failed", "Could not clean up support triage right now. Try again or check bot logs.");
+        return (status(bot, "error", "Cleanup failed", "Could not clean up support triage right now. Try again or check bot logs."), None);
     };
-    let groups = duplicates(&messages, &bot.discord.user_id(), &target);
+    let groups = duplicates(&messages, &author, &target);
     let count = groups.iter().fold(0usize, |sum, group| sum.saturating_add(group.len()));
     let scope = if target.is_empty() { String::new() } else { format!(" for `{target}`") };
     let tickets = format!("{} {}", groups.len(), plural(groups.len(), "ticket"));
@@ -194,7 +214,7 @@ fn cleanup(bot: &Bot, options: &Json) -> Json {
         let cards = plural(deleted, "card");
         format!("Triage cleanup complete{scope}: deleted {deleted} duplicate {cards} across {tickets}. {skipped} skipped, {failed} failed.")
     };
-    status(bot, if confirm { "success" } else { "info" }, "Triage cleanup", &detail)
+    (status(bot, if confirm { "success" } else { "info" }, "Triage cleanup", &detail), confirm.then_some(detail))
 }
 
 #[test]
@@ -213,8 +233,16 @@ fn cleanup_protects_newest_and_other_authors() {
 #[test]
 fn adjustment_reason_uses_utf16_limit() {
     assert_eq!(reason("  "), "staff adjustment");
+    assert_eq!(reason("\u{feff}"), "staff adjustment");
+    assert_eq!(reason("\u{85}"), "\u{85}");
     let value = "abc".repeat(170);
     assert_eq!(reason(&value).len(), 500);
+    for (count, end) in [(498, "\u{1f3b5}"), (499, "\u{fffd}")] {
+        let prefix = "a".repeat(count);
+        let result = reason(&format!("  {prefix}\u{1f3b5}z  "));
+        assert_eq!(result, format!("{prefix}{end}"));
+        assert_eq!(result.encode_utf16().count(), 500);
+    }
 }
 
 #[test]
@@ -227,4 +255,51 @@ fn headline_precedes_ticket_hint() {
     assert!(duplicates(&rows, "bot", "").is_empty());
     assert_eq!(ticket(&rows[1]).as_deref(), Some("SUP-BBBBBBBB"));
     assert_eq!(card_id("Support ticket here SUP-A").as_deref(), Some("SUP-A"));
+}
+
+#[test]
+fn explicit_scope_and_ticket_boundaries() {
+    let row = |s: &str| object!{"author":object!{"id":"a","bot":true},"content":s};
+    let a = row("\u{feff}New support ticket\u{feff}SUP-A");
+    let b = row("New support ticket SUP-B");
+    let rows = [a.clone(), a, b.clone(), b];
+    for (raw, count) in [("", 2), ("\u{85}", 0), ("\u{feff}", 0), ("\u{feff}sup-a", 1)] {
+        assert_eq!(duplicates(&rows, "a", &filter_id(raw)).len(), count);
+    }
+    assert!(duplicates(&rows, "", "").is_empty());
+    assert!(ticket(&row("New support ticket\u{85}SUP-A")).is_none());
+    assert!(ticket(&row("\u{85}New support ticket SUP-A")).is_none());
+    assert!(card_id("News about support ticketSUP-A").is_none());
+    assert_eq!(card_id("support ticketSUP-A or SUP-B").as_deref(), Some("SUP-B"));
+}
+
+#[test]
+fn exact_cleanup_id() {
+    let row = |id: &str, code: &str| object!{"id":id,"author":object!{"id":"bot"},"content":format!("New support ticket SUP-{code}")};
+    let rows = [row("9","ABCD1234"), row("12","ABCD1234"), row("10","ABCD5678"), row("13","ABCD5678")];
+    let candidates = |target: &str| duplicates(&rows, "bot", target).into_iter().flatten()
+        .map(|v| field(v, "id")).collect::<Vec<_>>();
+    assert!(candidates("SUP-ABCD").is_empty());
+    assert_eq!(candidates("SUP-ABCD1234"), vec!["9"]);
+    assert_eq!(candidates(""), vec!["9", "10"]);
+}
+
+#[test]
+fn signed_balance_requires_both_numbers() {
+    for (xp, total) in [(-5.0, "-5"), (0.0, "0")] {
+        assert_eq!(balance(&object!{"newXp":xp,"newLevel":1u32}), Some((total.to_string(), 1)));
+    }
+    for bad in [object!{}, object!{"newLevel":1u32}, object!{"newXp":4u32}, object!{"newXp":true,"newLevel":1u32}] {
+        assert!(balance(&bad).is_none());
+    }
+}
+
+#[test]
+fn role_receipt_precedes_grant_latency() {
+    let clock = std::cell::Cell::new(10);
+    let mut sent = Vec::new();
+    for success in [true, false] {
+        dated_grant(|| clock.get(), || { clock.set(20); success }, |now| sent.push(now));
+    }
+    assert_eq!(sent, vec![10]);
 }

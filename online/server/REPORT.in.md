@@ -128,7 +128,7 @@ The bot keeps claims in memory. A restart loses them, and the `redis-*` failure 
 In `fatal` a permanent refusal ends the native bot. The comparison stops at that event and expects exit 1,
 although the original continued polling. The gateway proofs cover selected reconnect decisions and retry bounds.
 Message order, timing and recovery depend on the runtime comparisons.
-The [29 deliberate runtime faults for the bot](../../realm/online/bot/trial/faults.json)
+The [deliberate faults for the bot](../../realm/online/bot/trial/faults.json)
 run separately from the release check. The `faults` step checks the server faults.
 
 The build produced `discordbot` with @@DISCORDBOT@@ bytes and `botstandstill` with @@BOTSTANDSTILL@@ bytes.

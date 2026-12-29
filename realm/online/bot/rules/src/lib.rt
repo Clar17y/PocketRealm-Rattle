@@ -9,6 +9,7 @@ mod xp;
 mod tables;
 mod unicode;
 pub use settings::{config, emoji, highest_role};
+pub use url::{space, trimmed};
 pub use xp::{evaluate, normalize};
 
 pub fn get<'a>(v: &'a Json, key: &str) -> &'a Json { v.get(key).unwrap_or(&Json::Null) }
@@ -26,6 +27,7 @@ pub fn call(path: &str, name: &str, args: &[Json]) -> Option<Json> {
         ("config", "parseBotConfig") => config(a),
         ("config", "parseLevelRoleMap") => settings::levels(text(a)),
         ("config", "parseSnowflakeList") => settings::ids(text(a)),
+        ("discord/emojis", "isDiscordEmojiKey") => Some(Json::Flag(settings::defaults().get(text(a)).is_some())),
         ("discord/emojis", "DISCORD_EMOJI_KEYS") => Some(settings::keys()),
         ("discord/emojis", "DEFAULT_DISCORD_EMOJIS") => Some(settings::defaults()),
         ("discord/emojis", "parseDiscordEmojiMap") => settings::emojis(text(a)),
@@ -37,7 +39,11 @@ pub fn call(path: &str, name: &str, args: &[Json]) -> Option<Json> {
                 else { get(&settings::defaults(), key).clone() })
         }
         ("rankCategories", _) => rank::call(name, text(a)),
-        ("xp/messageXp", "evaluateXpMessage") => Some(evaluate(a, get(b, "config"))),
+        ("xp/messageXp", "evaluateXpMessage") => {
+            if matches!(a, Json::Null) || (!yes(get(get(a, "author"), "bot"))
+                && !matches!(get(a, "content"), Json::Null | Json::Text(_))) { return None; }
+            Some(evaluate(a, get(b, "config")))
+        }
         _ => None,
     }
 }

@@ -67,7 +67,8 @@ def run(helper, case):
     if "suite" in case:
         target = "//realm/online/bot/..."
     elif "test" in case:
-        target = f"//realm/online/{package}:" + ("botgate_test" if package == "bot/gate" else "onlinebot_test")
+        crate = {"bot": "onlinebot", "bot/gate": "botgate", "bot/cards": "botcards", "bot/rules": "botrules"}[package]
+        target = f"//realm/online/{package}:{crate}_test"
     try:
         path.write_bytes(changed)
         build, ok, log = request(helper, "proved" if proof else "quick", target)
