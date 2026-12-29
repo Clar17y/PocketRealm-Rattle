@@ -5118,7 +5118,7 @@ mod tests {
         for (g, fights) in [(&g, false), (&busy, true)] {
             let html = render(g, "/sites", at + 5 * DAY, None).unwrap();
             for part in [&format!(r#"id="site-{}""#, id), "<p>All other opponents have left.</p>",
-                r#"<a href="/site-fight">Return to it</a>"#] { assert_eq!(html.contains(part), fights, "{part}"); }
+                r#"<a href="/site-fight">Return to the fight</a>"#] { assert_eq!(html.contains(part), fights, "{part}"); }
         }
     }
 
