@@ -110,17 +110,18 @@ boards after 15 minutes but can serve older scores. We use 0 for replay to calcu
 3. **Bound.** At most 256 pages of at most 25 entries. After that a new page takes the place of the oldest.
    Each calculation checks once for players or guilds in the requested season. A signed-in request can
    check twice. A zero byte in the ID skips the query. Empty seasons cannot evict pages because we never cache them.
-4. **Two workers at most.** A fresh public hit asks no statement and has no board key. It needs a free worker
-   for a moment only. The category list also has no key. Other ranking requests share
+4. **One worker for each key.** A fresh public hit asks no statement and has no board key. It needs a free worker
+   for a moment only, and several can run at once. The category list also has no key. Other ranking requests share
    `awards/rankings` and run one at a time per process.
    The weekly job and the end, evaluation and merge of a season share `awards/work`.
    Visitors can fill the shared queue and delay weekly work until a later tick.
-   With fewer than three `WORKERS` these two can still keep everybody else waiting.
+   With fewer than three `WORKERS`, one job on each of these two keys can keep everybody else waiting.
 5. **No lock during a calculation.** Waiting requests for the same top page check the cache again.
    They skip the calculation only while the page remains available and fresh.
 
 A signed-in request for a top page can fill the public cache. It calculates the viewer's rank separately.
-Each process allows four rank requests per player, including any running request.
+Each process allows four requests per player for their own crowns and for the ranking of a category, including a running one.
+The public summary and the list of categories take none of these places.
 The next gets HTTP 503 with `BUSY` immediately. A queue timeout also gives 503 `BUSY` and adds `Retry-After: 1`.
 
 ## Measured ranking cost

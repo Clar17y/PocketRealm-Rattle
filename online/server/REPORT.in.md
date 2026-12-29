@@ -111,7 +111,7 @@ The [named differences](#named-replay-differences) below apply to server replay 
 ### Discord bot
 
 The `bot` step requires @@BOT_SUITES@@ suites. First `botstandstill` answers recorded calls and handles gateway events
-with a simulated game server. Then it calls `standstill` through the lab's HTTP relay. The lab reads
+with a simulated game server. Then it calls the lab's relay over HTTPS, which passes the requests on to `standstill`. The lab reads
 PostgreSQL snapshots. The paired comparison includes
 Discord traffic, game requests and replies, website actions, changed rows and outside deliveries.
 It exercises competing button presses, lost replies and restarts. A pure call expected to throw must report an error.
@@ -120,9 +120,9 @@ For [malformed replies](../../realm/online/bot/CONTRACT.md#malformed-game-replie
 [named error messages](bot-differences.json) in place of unusable link codes or an unanswered request.
 In `support-status` step 7, repeating the current status keeps the public card intact.
 The game update, thread notice and private confirmation still have to match.
-In `pair-trouble` the bot keeps both cards after losing the replies to their registrations.
-Only the registration saved before the disconnect exists. Two further polls must leave the other
-card alone and the final inspection must see both.
+In `pair-trouble` two registrations fail and the bot keeps both cards. The first one reaches the game and only its
+reply is lost. The second one never arrives. Two further polls must leave the second card alone, and the final
+inspection must see both.
 
 The lab edits temporary copies of the expected traffic and records the digests of the changed expectations.
 After mapping generated IDs, requests and replies must match in order within each lane. Each competing
