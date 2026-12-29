@@ -706,6 +706,10 @@ impl Screen<'_> {
             return;
         }
         let ends = own.week + 604_800_000;
+        let used = self.g.purchases.week == own.week && crate::wares::counts(self.g, tokens::REROLL).0 > 0;
+        if staff && used {
+            out.push_str("<p>You’ve used your weekly reroll across all guilds. Next reroll Monday at 00:00 UTC.</p>");
+        }
         // As in the original, by the words for state and kind.
         let mut list: Vec<(u32, &guildhall::Contract)> = (0..).zip(&own.contracts).collect();
         list.sort_by_key(|(_, c)| (c.done, words::contract_key(c.offer.kind)));
@@ -716,7 +720,7 @@ impl Screen<'_> {
             let _ = write!(out, "<p>{}</p>", contract_goal(o.kind));
             meter(out, "Progress", c.count as u64, o.target as u64);
             let _ = write!(out, "<p>+{} Guild XP · +{} Treasury · +{} Renown</p>", amount(o.xp as u64), amount(o.treasury as u64), o.renown);
-            if staff && !c.done && self.g.version < u32::MAX {
+            if staff && !used && !c.done && self.g.version < u32::MAX {
                 if let Some(p) = tokens::product(tokens::REROLL) {
                     let _ = write!(out, r#"<details class="abandon"><summary aria-label="Reroll {}">Reroll</summary>
 <p>Replace this contract for {} of your quest tokens? Its progress is lost, and the new one brings no renown. You can do this once a week.</p>"#,
@@ -1158,6 +1162,22 @@ mod tests {
         camp.supply(|h| h.guilds[0].log.last_mut().unwrap().who = 0);
         camp.guilds = camp.reopen().unwrap();
         assert!(show(&camp, 3, "/guild/log").unwrap().contains(&format!("{text}</p>")));
+        camp.close();
+    }
+
+    #[test]
+    fn reroll_controls_follow_the_officers_own_week() {
+        let mut camp = crate::guild::tests::officers("weekly-controls", 11);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let form = reroll_form(&camp, 2, 0);
+        replace(&mut camp, 2, &form).unwrap();
+        let page = show(&camp, 2, "/guild/contracts").unwrap();
+        assert_eq!(page.matches("Next reroll Monday at 00:00 UTC").count(), 1);
+        assert!(!page.contains("/play/guild-reroll"));
+        assert!(show(&camp, 1, "/guild/contracts").unwrap().contains("/play/guild-reroll"));
+        camp.now = quests::week(camp.now) + 604_800_000;
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        assert!(show(&camp, 2, "/guild/contracts").unwrap().contains("/play/guild-reroll"));
         camp.close();
     }
 
