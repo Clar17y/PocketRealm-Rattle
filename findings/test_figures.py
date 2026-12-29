@@ -169,7 +169,8 @@ class Report(unittest.TestCase):
         self.assertEqual({c["path"] for c in self.data["crates"]["server"]} - needed, set())
         # These build packages of the local game once more. Only `siteplay` adds a few lines of its own, which are not counted.
         self.assertEqual({p for p in needed if p.startswith("realm/online/")} - {c["path"] for c in self.data["crates"]["server"]},
-                         {"realm/online/shared/hand/pvp", "realm/online/shared/hand/tactics", "realm/online/parts/battle/siteplay"})
+                         {"realm/online/shared/hand/pvp", "realm/online/shared/hand/raidfight", "realm/online/shared/hand/tactics",
+                          "realm/online/parts/battle/siteplay"})
 
     def test_the_text_about_the_server_is_current(self):
         text = (HERE / "SERVER.md").read_text(encoding="utf-8")
