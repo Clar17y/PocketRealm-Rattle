@@ -10,7 +10,7 @@ from contextlib import ExitStack, closing, contextmanager
 import json
 import time
 
-from check import DATABASE, Proxy, Session, eventually, ids, player, run_tests, server, sql, token, waits
+from check import DATABASE, Proxy, Session, eventually, ids, listen, player, polling, run_tests, said, server, signed_in, sql, token, waits
 from link import Redis, bulk
 
 WHEEL = "/api/v1/casino/roulette/"
@@ -48,7 +48,7 @@ class Table(Redis):
             old = self.keys.get(key)
             if "NX" in how and old is not None:
                 return bulk(None)
-            self.put(key, value, int(how[how.index("EX") + 1]))
+            self.put(key, value, int(how[1]) / (1000 if how[0] == "PX" else 1))
             return bulk(old) if "GET" in how else b"+OK\r\n"
         if name == "EVAL" and "INCR" in rest[0]:
             _, _, key, life = rest
@@ -81,6 +81,7 @@ def world(program, people=PEOPLE):
     """An empty table with its Redis, and a function that starts one more server."""
     sql(f"""DELETE FROM roulette_bets; DELETE FROM roulette_rounds; DELETE FROM rattle.attempts;
             INSERT INTO zones (id,name,zone_type,travel_cost,is_starter) VALUES ('town','Shared Town','town',1,true) ON CONFLICT DO NOTHING;
+            DELETE FROM chat_messages;
             INSERT INTO item_templates(id,name,item_type,max_durability)
                 VALUES ('starter_wayfinder_buckler','Shared buckler','armor',40) ON CONFLICT DO NOTHING;
             UPDATE players SET current_zone_id='town',gold=10000 WHERE id IN ({ids(map(player, people))})""")
@@ -314,6 +315,26 @@ def signing(program):
             box.close()
 
 
+def chatting(program):
+    """Whoever has just spoken on one website waits on every other one too."""
+    with world(program) as (box, start):
+        one = start()
+        seat, key = signed_in(one, player(1)), f"chat:rl:{player(1)}:world"
+
+        def say(text, answer):
+            assert polling(one, seat, said("chat:send", channelType="world", channelId="world", message=text)) == "ok"
+            listen(one, seat, lambda heard: answer in heard)
+        # The wait of an original. The memory of this server counts too, so the next words come later.
+        box.put(key, "1", 2)
+        say("Too early", "RATE_LIMITED")
+        time.sleep(2.1)
+        say("In time", "In time")
+        assert 1 < box.ends[key] - time.time() <= 2 and sql("SELECT count(*) FROM chat_messages") == [["1"]]
+        time.sleep(2.1)
+        box.close()
+        say("Without Redis", "Without Redis")
+
+
 def crowns(program):
     """Nobody decides about the week without Redis, and no category gets crowns twice, even if Redis has forgotten the first ones."""
     # 1 January 1970 was a Thursday.
@@ -350,7 +371,7 @@ def crowns(program):
         eventually(lambda: not box.keys)
 
 
-TESTS = openers, draw, lost, stranger, late, stuck, unheard, forgotten, away, signing, crowns
+TESTS = openers, draw, lost, stranger, late, stuck, unheard, forgotten, away, signing, chatting, crowns
 
 
 if __name__ == "__main__":
