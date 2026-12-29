@@ -335,6 +335,7 @@ pub fn written(form: &mut Form, reporter: u32, at: u64) -> Outcome<Report> {
     }
     form.end()?;
     if r.texts[DESCRIPTION].encode_utf16().count() < 10 { return Err("SHORT_DESCRIPTION"); }
+    if r.texts[TITLE].encode_utf16().count() < 5 { return Err("SHORT_SUMMARY"); }
     if r.privacy >= PRIVACY.len() as u32 || r.category >= operations::CATEGORIES || r.area >= operations::AREAS || !r.fits() { return Err("INVALID_FORM"); }
     Ok(r)
 }
@@ -567,11 +568,17 @@ pub mod tests {
         let description = |value: &str| form(&good.replace("First%0D%0Asecond%00+line", value));
         assert_eq!(description("+123456789+"), Err("SHORT_DESCRIPTION"));
         assert!(description("1234567890").is_ok());
+        let short = good.replace("+Lost+my+sword+", "Test+");
+        assert_eq!(form(&short), Err("SHORT_SUMMARY"));
+        assert_eq!(form(&short.replace("First%0D%0Asecond%00+line", "Short")), Err("SHORT_DESCRIPTION"));
+        assert!(form(&good.replace("+Lost+my+sword+", "Tests")).is_ok());
+        assert_eq!(crate::Server::status("SHORT_SUMMARY"), 400);
+        assert!(crate::page::error("SHORT_SUMMARY", "/play/report-send").contains("Summary needs at least 5 characters after trimming spaces."));
         assert_eq!(crate::Server::status("SHORT_DESCRIPTION"), 400);
         assert!(crate::page::error("SHORT_DESCRIPTION", "/play/report-send").contains("Description needs at least 10 characters."));
         let r = form(good).unwrap();
         assert_eq!((r.texts[TITLE].as_str(), r.texts[DESCRIPTION].as_str(), r.texts[5].as_str()), ("Lost my sword", "First\nsecond line", "/hunt"));
-        for (old, new) in [("privacy=2", "privacy=3"), ("category=0", "category=7"), ("area=11", "area=12"), ("title=+Lost+my+sword+", "title=Lost"),
+        for (old, new) in [("privacy=2", "privacy=3"), ("category=0", "category=7"), ("area=11", "area=12"),
             ("&screen=%2Fhunt", ""), ("&steps=", ""), ("%2Fhunt", &"a".repeat(81)), ("%2Fhunt", "x&note=1")] {
             assert_eq!(form(&good.replace(old, new)), Err("INVALID_FORM"), "{} {}", old, new);
         }

@@ -1342,7 +1342,8 @@ mod tests {
             assert!(html.contains("Report SUP-00000001 is with your host now.") && html.contains("Lost sword"));
         }
         assert_eq!((p.office.state.reports.written, p.office.state.written), (1, 0));
-        for wrong in ["Bad", "Another+one&player=Hazel"] { assert_eq!(send(&mut p, 2, wrong).err(), Some("INVALID_FORM")); }
+        assert_eq!(send(&mut p, 2, "Test+").err(), Some("SHORT_SUMMARY"));
+        assert_eq!(send(&mut p, 2, "Another+one&player=Hazel").err(), Some("INVALID_FORM"));
         assert!(send(&mut p, 1, "No+boss").is_ok());
         let other = p.member(&camp.store, 1, "/reports", None, at, 0, &mut 0).unwrap();
         assert!(other.contains("SUP-00000002") && !other.contains("SUP-00000001") && !other.contains("Lost sword"));

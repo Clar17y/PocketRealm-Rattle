@@ -37,7 +37,7 @@ pub fn mine(reports: &Reports, actor: u32, now: u64, notice: &str) -> String {
     choice(&mut out, "Can this be discussed in public?", "privacy", &PRIVACY_WORDS, 2);
     choice(&mut out, "What is it about?", "category", &CATEGORY_WORDS, 0);
     choice(&mut out, "Part of the game", "area", &AREA_WORDS, 11);
-    out.push_str(r#"<label>Summary (at least 5 characters)<input name="title" required minlength="5" maxlength="120" autocomplete="off" dir="auto"></label>"#);
+    out.push_str(r#"<label>Summary (at least 5 characters after trimming spaces)<input name="title" required minlength="5" maxlength="120" autocomplete="off" dir="auto"></label>"#);
     area(&mut out, "What happened? (at least 10 characters)", "description", 10, 4000);
     area(&mut out, "What did you expect? (optional)", "expected", 0, 2000);
     area(&mut out, "What came instead? (optional)", "actual", 0, 2000);

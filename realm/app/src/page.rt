@@ -3960,6 +3960,7 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "INVALID_TRACKING_FAMILY" => "That mob family is not unlocked for tracking in this zone.",
         "INVALID_PROSPECTING_RESOURCE" => "That resource cannot be prospected in this zone.",
         "INVALID_NAME" => r#"Use 3–32 letters (A–Z, a–z), numbers or underscores. <a href="/characters">Choose a name</a>."#,
+        "SHORT_SUMMARY" => "Summary needs at least 5 characters after trimming spaces.",
         "SHORT_DESCRIPTION" => "Description needs at least 10 characters.",
         "REPORT_LIMIT" => "Twenty of your reports still wait for the host. Send another one when some of them are answered.",
         "REPORTS_FULL" => "There is no room for another report. Tell the host in another way.",
