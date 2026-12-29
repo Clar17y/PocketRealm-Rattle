@@ -134,6 +134,15 @@ class Records(unittest.TestCase):
         self.assertIn(f"\n\n{check.PENDING}\n\nThe logs must contain", draft)
         self.assertNotIn("writes succeeded", draft)
 
+    def test_draft_checks_links_in_pending_paragraphs(self):
+        with TemporaryDirectory() as folder, patch.object(check, "HERE", Path(folder)):
+            template = check.HERE / "REPORT.in.md"
+            template.write_text("See [results](missing.md) for @@WRITES@@ writes.", encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "missing link missing[.]md"):
+                check.check_report(check.PENDING, self.base, {})
+            (check.HERE / "missing.md").touch()
+            check.check_report(check.PENDING, self.base, {})
+
     def test_the_link_says_whether_the_report_is_a_draft(self):
         text = f"# Name\n\n{check.LINK} replaces it.\n"
         draft = check.labelled(text, True)

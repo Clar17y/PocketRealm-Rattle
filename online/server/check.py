@@ -253,6 +253,9 @@ def render(base, records):
     values["CALLERS"] = "\n".join(callers()).replace("](../../online/", "](../../realm/online/")
     for name, value in values.items():
         text = text.replace(f"@@{name}@@", str(value))
+    # A draft hides whole paragraphs, including their links.
+    for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
+        require((HERE / link).is_file(), f"missing link {link}")
     if not records:
         text = pending(text)
     require("@@" not in text, "unfilled measurement")
@@ -261,8 +264,6 @@ def render(base, records):
 
 def check_report(text, base, records):
     require(text == render(base, records), "report differs from its records")
-    for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
-        require((HERE / link).is_file(), f"missing link {link}")
 
 
 def check_observations(observed, base):

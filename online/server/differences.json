@@ -11047,5 +11047,31 @@
         }
       }
     ]
+  },
+  {
+    "suite": "discord-report-fields",
+    "step": "min",
+    "reason": "The reported screen contains only a space. After trimming it, the webhook uses `unknown` to keep the Screen field nonempty.",
+    "reference": "triage/pure/CONTRACT.md, It caps the whole title including the number at 256 UTF-16 units after redaction and replaces an empty screen with `unknown`.",
+    "fields": [
+      {
+        "path": "/messages/outside:discord/0/1/body/embeds/0/fields/5/value",
+        "expected": "",
+        "actual": "unknown"
+      }
+    ]
+  },
+  {
+    "suite": "discord-report-fields",
+    "step": "repeat",
+    "reason": "The reported screen contains only a space. After trimming it, the webhook uses `unknown` to keep the Screen field nonempty.",
+    "reference": "triage/pure/CONTRACT.md, It caps the whole title including the number at 256 UTF-16 units after redaction and replaces an empty screen with `unknown`.",
+    "fields": [
+      {
+        "path": "/messages/outside:discord/0/1/body/embeds/0/fields/5/value",
+        "expected": "",
+        "actual": "unknown"
+      }
+    ]
   }
 ]
