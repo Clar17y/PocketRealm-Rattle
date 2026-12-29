@@ -115,6 +115,17 @@ disposable contention mode runs only receipt cleanup.
 | Fight sessions and pending loot | Redis expiry, 84 hours, two hours and 600 seconds, `services/encounterSiteManualCombat.ts:99,151`, `services/expeditionCombatCache.ts:27,40`, `services/pendingLootService.ts:51`, **game** 362 | Hourly `Slot::Cleanup` calls `Cleanup::Sessions` | Reads check expiry immediately. Locked rows wait for a later sweep. Full or failed batches retry next second. |
 | Cooldowns and attempts | Redis expiry, chat and training 60 seconds, login 15 minutes, reset one hour, `services/chatActivityService.ts:156-162`, `services/trainingService.ts:122`, **game** 1551, 1705, 1771, 1794 | Same hourly session sweep | Deadlines still apply while cleanup waits. Renewals and live keys survive. |
 
+Hosts can [export support tickets](HOSTING.md#export-support-tickets), [set up a Discord server](bot/README.md#set-up-a-discord-server)
+and [upload duel images](bot/README.md#upload-duel-images).
+
+Run the ticket comparison on its own with `python -m online.reference.lab --game game record tickets`.
+Use `replay tickets` for the original and `--server ./online replay tickets` for the native command.
+The original script tries to iterate the whole page returned by the service and fails even for a valid request.
+The laboratory keeps that failure in `tickets.cli.gz` and also records the JSONL of the page's tickets
+from the original service. Those bytes are the target for successful exports. An export that stops
+at the first 128 rows differs. Argument and connection errors use the script's exit and stdout.
+The native date option accepts ISO dates and times. Informal date strings are outside this comparison.
+
 The separate bot polls links every minute and tickets and notices every 30 seconds after the guild is ready.
 It starts with all three jobs and skips ticks of a job already queued or running.
 

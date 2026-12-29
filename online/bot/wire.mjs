@@ -29,7 +29,7 @@ export async function http(lab,req,res) {
     if (service==='discord' && !/^\/api\/v10\/(interactions|webhooks)\//.test(r.path) &&
         req.headers.authorization!=='Bot '+lab.env.DISCORD_BOT_TOKEN)
       throw Error('Discord REST requires Authorization with the correct Bot token')
-    if (service==='discord' && !/^DiscordBot \(\S+, [^)\s]+\)/.test(req.headers['user-agent'] ?? ''))
+    if (service==='discord' && !lab.setupFetch && !/^DiscordBot \(\S+, [^)\s]+\)/.test(req.headers['user-agent'] ?? ''))
       throw Error('Discord REST requires User-Agent DiscordBot (address, version)')
     if (chunks.length) {
       if (service==='discord' && req.headers['content-type']?.split(';',1)[0].trim().toLowerCase()!=='application/json')
@@ -40,7 +40,7 @@ export async function http(lab,req,res) {
     if (req.headers['x-audit-log-reason']) r.reason = decodeURIComponent(req.headers['x-audit-log-reason'])
     if (service==='game' && req.headers['x-pocketrealm-bot-key']!==lab.env.DISCORD_INTERNAL_API_KEY)
       throw Error('Missing game identity')
-    const reply = service==='game' ? lab.forward
+    const reply = lab.hostRequest ? lab.hostRequest(r) : service==='game' ? lab.forward
       ? await lab.forward(lab,r,req,Buffer.concat(chunks)) : game(lab,r) : rest(lab,r)
     idle = reply.idle
     if (reply.status===429) lab.retry = {path:r.path,after:performance.now()+Number(reply.headers['retry-after'])*1000}
