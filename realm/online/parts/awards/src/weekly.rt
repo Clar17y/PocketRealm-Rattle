@@ -73,6 +73,8 @@ enum Turn {
     Continue,
     /// Only new start scores. The crowns are given, or this server has no scores to give them from.
     Scores,
+    /// The original has done its job. Only the crowns tell whether it had start scores to give them from.
+    Ran,
     /// The crowns too. This server holds the lock of the week.
     Crowns,
 }
@@ -104,6 +106,13 @@ fn has_run(store: &dyn Store, monday: i64) -> Result<bool, Away> {
     Ok(store.ask(&[b"GET", key.as_bytes()], PATIENCE)? != Answer::Nothing)
 }
 
+// The original saves its crowns before it writes that it has run. So this is asked after that.
+fn given(desk: &mut Desk<'_>, monday: i64) -> Work<bool> {
+    let rows = desk.ask("SELECT EXISTS (SELECT 1 FROM player_crowns
+        WHERE week_start=TIMESTAMP 'epoch'+($1::bigint/86400000)*INTERVAL '1 day')", &[&monday.saturating_sub(WEEK)])?;
+    rowbase::flag(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)
+}
+
 /// Gives the lock back. A transaction ends long before the life of this lock, so it is still ours.
 fn release(store: &dyn Store, monday: i64) {
     let _ = store.ask(&[b"DEL", lock_key(monday).as_bytes()], PATIENCE);
@@ -115,12 +124,12 @@ fn turn(store: &dyn Store, monday: i64, now: i64, known: &Known) -> Result<Optio
     if known.admitted { return Ok(Some(Turn::Continue)); }
     if !known.scores { return Ok(Some(Turn::Scores)); }
     if now.saturating_sub(monday) < PATIENT_MS { return Ok(None); }
-    if has_run(store, monday)? { return Ok(Some(Turn::Scores)); }
+    if has_run(store, monday)? { return Ok(Some(Turn::Ran)); }
     if !onlinewaits::claim(store, lock_key(monday).as_bytes(), b"1", JOB_SECONDS)? { return Ok(None); }
     // The original writes that it has finished before it gives the lock back, perhaps since the last question.
     if has_run(store, monday)? {
         release(store, monday);
-        return Ok(Some(Turn::Scores));
+        return Ok(Some(Turn::Ran));
     }
     // Without these marks an original gives no crowns for this week, whenever it starts. So they go before the first
     // crown: if this server stops now, no crown can be given twice.
@@ -129,6 +138,13 @@ fn turn(store: &dyn Store, monday: i64, now: i64, known: &Known) -> Result<Optio
     words.extend(marks.iter().map(|mark| mark.as_bytes()));
     store.ask(&words, PATIENCE)?;
     Ok(Some(Turn::Crowns))
+}
+
+/// After the job of the original. If there is no crown at all, it had lost its marks, and the crowns are ours to give.
+/// Its marks stay: it has just written them for the next Monday, and then it gives the crowns itself again.
+fn after(store: &dyn Store, monday: i64, given: bool) -> Result<Option<Turn>, Away> {
+    if given { return Ok(Some(Turn::Scores)); }
+    Ok(onlinewaits::claim(store, lock_key(monday).as_bytes(), b"1", JOB_SECONDS)?.then_some(Turn::Crowns))
 }
 
 /// The first available tick of a week may admit it, even after a missed Monday.
@@ -166,7 +182,12 @@ impl Act for Monday {
         let mut desk = Desk::new(base, source, clock, end);
         let known = known(&mut desk, self.start);
         let known = desk.said(known)?;
-        match turn(store, self.start, desk.time(), &known) {
+        let mut turn = turn(store, self.start, desk.time(), &known);
+        if turn == Ok(Some(Turn::Ran)) {
+            let given = given(&mut desk, self.start);
+            turn = after(store, self.start, desk.said(given)?);
+        }
+        match turn {
             Ok(Some(turn)) => { let _ = self.turn.set(turn); Ok(None) }
             _ => Ok(Some(empty())),
         }
@@ -218,7 +239,7 @@ impl Monday {
                     ON CONFLICT(subject) DO UPDATE SET until_ms=excluded.until_ms", &[&self.start.saturating_add(WEEK)])?;
             }
             Some(Turn::Scores) => { tx.ask("DELETE FROM rattle.cooldowns WHERE subject='awards:crowns'", &[])?; }
-            Some(Turn::Continue) | None => {}
+            Some(Turn::Continue | Turn::Ran) | None => {}
         }
         Ok(())
     }
@@ -425,8 +446,10 @@ mod tests {
     #[test]
     fn after_the_original_only_scores_are_left() {
         let world = World::with(&[RAN]);
-        assert_eq!(turn(&world, MONDAY, LATE, &week(false, true)), Ok(Some(Turn::Scores)));
+        assert_eq!(turn(&world, MONDAY, LATE, &week(false, true)), Ok(Some(Turn::Ran)));
         assert_eq!(world.steps(), [format!("GET {RAN}")]);
+        assert_eq!(after(&world, MONDAY, true), Ok(Some(Turn::Scores)));
+        assert!(world.steps().is_empty());
         // It works right now.
         let world = World::with(&[LOCK]);
         assert_eq!(turn(&world, MONDAY, LATE, &week(false, true)), Ok(None));
@@ -435,9 +458,21 @@ mod tests {
     }
 
     #[test]
+    fn an_original_that_had_no_marks_leaves_the_crowns_and_keeps_its_new_ones() {
+        let mark = "leaderboard:weekly_snapshot:permanent";
+        let world = World::with(&[RAN, mark]);
+        assert_eq!(after(&world, MONDAY, false), Ok(Some(Turn::Crowns)));
+        assert_eq!(world.steps(), [format!("SET {LOCK} 1 EX 600 NX")]);
+        assert!(world.has(mark));
+        // A second server waits for the lock, and without Redis everybody waits.
+        assert_eq!(after(&world, MONDAY, false), Ok(None));
+        assert_eq!(after(&World { answers: Some(0), ..World::default() }, MONDAY, false), Err(Away));
+    }
+
+    #[test]
     fn an_original_that_finishes_in_between_is_noticed() {
         let world = World { overtaken: true, ..World::with(&["leaderboard:weekly_snapshot:permanent"]) };
-        assert_eq!(turn(&world, MONDAY, LATE, &week(false, true)), Ok(Some(Turn::Scores)));
+        assert_eq!(turn(&world, MONDAY, LATE, &week(false, true)), Ok(Some(Turn::Ran)));
         assert!(!world.has(LOCK) && world.has("leaderboard:weekly_snapshot:permanent"));
     }
 

@@ -95,8 +95,11 @@ With `SHARED_WORLD=1` a tick first decides whose crowns they are. It asks Redis 
    they give crowns.
 2. **No start scores of the last Monday.** This server can't give crowns. It saves new start scores at once.
 3. **Before 00:15 UTC on Monday** it waits for the original. Until the new start scores are saved, the weekly boards are empty.
-4. **`leaderboard:weekly_job_ran:MONDAY` exists.** It only saves new start scores.
-5. **Otherwise** it takes `leaderboard:weekly_job_lock:MONDAY` for 600 seconds, looks again whether the job has run, deletes
+4. **`leaderboard:weekly_job_ran:MONDAY` exists and `player_crowns` has a row for the past week.** It only saves new start scores.
+5. **The job has run, but there is no crown at all.** Then the original had lost its marks, for example because this server gave the
+   crowns of the week before. This server takes the lock and gives the crowns, as in 6. The marks stay, because the original has
+   just written them for the next Monday. That week it gives the crowns itself again.
+6. **Otherwise** it takes `leaderboard:weekly_job_lock:MONDAY` for 600 seconds, looks again whether the job has run, deletes
    `leaderboard:weekly_snapshot:REALM` of all realms, and saves the pieces together with the row. Then it gives the lock back,
    and the pieces give the crowns. Without these marks an original gives no crowns for this week. They go before the first crown,
    so a server that stops in the middle can't lead to a second winner.
@@ -172,7 +175,8 @@ the minimum and maximum rewards generated at each level bracket.
 - `trial/awards_kept.py` checks locked tables, invented seasons, privacy, expiry, refused reads, recovery, shared calculations,
   the limit per player, season steps and a payout.
 - `trial/shared_world.py crowns` checks that nobody decides about a week without Redis, and that a category with crowns from
-  another server gets no more.
+  another server gets no more. `mondays` plays three Mondays: this server alone, the original first without marks, and the
+  original with its new marks.
 - `trial/awards_flood.py` runs the weekly job and ends a season while one address requests the summary
   and category boards.
 - `trial/awards_scale.py` checks 28 scores, private and centered ranks, summary and weekly jobs

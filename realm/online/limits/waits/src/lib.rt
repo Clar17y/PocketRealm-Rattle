@@ -58,7 +58,12 @@ impl Session for Desk<'_> {
     }
 }
 
-const COUNT: &[u8] = b"local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n";
+// An original sets the life with a second command. If it stops before that, its count has no end and would refuse
+// everybody for good. So whoever looks at such a count gives it one.
+const COUNT: &[u8] = b"local n=redis.call('INCR',KEYS[1]); \
+if n==1 or redis.call('TTL',KEYS[1])<0 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n";
+const COUNTED: &[u8] = b"local n=redis.call('GET',KEYS[1]); \
+if n and redis.call('TTL',KEYS[1])<0 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n";
 
 /// Sets a key that only one server may set. False if somebody was faster. The original locks with the value 1, which
 /// names nobody. So only the end of its life or its certain owner may remove such a lock.
@@ -85,14 +90,16 @@ pub fn left(store: &dyn Store, key: &str) -> Result<u64, Away> {
     number(store.ask(&[b"TTL", key.as_bytes()], PATIENCE)?).map(|seconds| seconds.max(0).unsigned_abs())
 }
 
-/// Counts one more try. Only the first one sets the life of the count.
-pub fn count(store: &dyn Store, key: &str, seconds: u32) -> Result<i64, Away> {
-    let life = seconds.to_string();
-    number(store.ask(&[b"EVAL", COUNT, b"1", key.as_bytes(), life.as_bytes()], PATIENCE)?)
-}
+/// Counts one more try. The life of the count begins with the first one.
+pub fn count(store: &dyn Store, key: &str, seconds: u32) -> Result<i64, Away> { tries(store, COUNT, key, seconds) }
 
 /// The tries so far.
-pub fn counted(store: &dyn Store, key: &str) -> Result<i64, Away> { number(store.ask(&[b"GET", key.as_bytes()], PATIENCE)?) }
+pub fn counted(store: &dyn Store, key: &str, seconds: u32) -> Result<i64, Away> { tries(store, COUNTED, key, seconds) }
+
+fn tries(store: &dyn Store, script: &[u8], key: &str, seconds: u32) -> Result<i64, Away> {
+    let life = seconds.to_string();
+    number(store.ask(&[b"EVAL", script, b"1", key.as_bytes(), life.as_bytes()], PATIENCE)?)
+}
 
 fn number(answer: Answer) -> Result<i64, Away> {
     match answer {
@@ -138,17 +145,19 @@ mod tests {
         let third = says(Answer::Number(3));
         assert_eq!(count(&third, "login:lockout:a", 900), Ok(3));
         assert_eq!(asked(&third), format!("EVAL {} 1 login:lockout:a 900", String::from_utf8_lossy(COUNT)));
+        assert_eq!(counted(&third, "login:lockout:a", 900), Ok(3));
+        assert_eq!(asked(&third), format!("EVAL {} 1 login:lockout:a 900", String::from_utf8_lossy(COUNTED)));
     }
 
     #[test]
     fn every_kind_of_answer_has_a_meaning() {
         let nothing = says(Answer::Nothing);
-        assert_eq!((admits(&nothing, "k", 1), claim(&nothing, b"k", b"1", 1), counted(&nothing, "k")), (Ok(false), Ok(false), Ok(0)));
-        assert_eq!(counted(&says(Answer::Text(b"5".to_vec())), "k"), Ok(5));
+        assert_eq!((admits(&nothing, "k", 1), claim(&nothing, b"k", b"1", 1), counted(&nothing, "k", 1)), (Ok(false), Ok(false), Ok(0)));
+        assert_eq!(counted(&says(Answer::Text(b"5".to_vec())), "k", 1), Ok(5));
         // A wait without a key, one without an end and one that runs.
         assert_eq!([-2, -1, 0, 41].map(|ttl| left(&says(Answer::Number(ttl)), "k")), [Ok(0), Ok(0), Ok(0), Ok(41)]);
         for odd in [Answer::Text(b"many".to_vec()), Answer::Text(b"\xff".to_vec()), Answer::List(Vec::new())] {
-            assert_eq!((counted(&says(odd.clone()), "k"), left(&says(odd.clone()), "k")), (Err(Away), Err(Away)));
+            assert_eq!((counted(&says(odd.clone()), "k", 1), left(&says(odd.clone()), "k")), (Err(Away), Err(Away)));
             assert_eq!((claim(&says(odd.clone()), b"k", b"1", 1), admits(&says(odd), "k", 1)), (Err(Away), Err(Away)));
         }
         let gone = Echo { answer: Err(Away), asked: Mutex::default() };

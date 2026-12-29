@@ -34,6 +34,8 @@ const PAUSES: [u64; 9] = [50, 100, 150, 300, 480, 480, 480, 480, 480];
 const SHORT: usize = 3;
 const CHAIRS: usize = 2;
 static SEATED: AtomicUsize = AtomicUsize::new(0);
+/// How long the bets of a forgotten round are looked for, for example after Redis or all servers were away.
+const DAY_MS: i64 = 86_400_000;
 
 struct Chair;
 
@@ -88,7 +90,8 @@ pub(super) struct Draw {
     /// The exact text of `current_round`, if the round is on the table. Only then may others hear the result,
     /// because a website settles the bets that it shows with every result it hears.
     table: Option<Vec<u8>>,
-    /// Whether somebody still has to announce the result phase.
+    /// Whether somebody still has to announce the result phase. A visitor of another server who finds the number in the
+    /// row first can announce it too. That is the same phase twice, but nobody hears it later than the result.
     pub news: bool,
     /// The number, once the transaction has it. Gone again if the transaction is.
     drawn: Arc<Mutex<Option<i32>>>,
@@ -237,8 +240,9 @@ fn due(desk: &mut Desk<'_>) -> Work<Vec<Round>> {
     let rows = desk.ask("SELECT r.id, (extract(epoch from r.started_at)*1000)::bigint FROM roulette_rounds r
         WHERE r.resolved_at IS NULL AND r.result IS NULL
         AND r.started_at <= timestamp 'epoch' + ($1::bigint - 60000) * interval '1 ms'
-        AND r.started_at > timestamp 'epoch' + ($1::bigint - 600000) * interval '1 ms'
-        AND EXISTS (SELECT 1 FROM roulette_bets b WHERE b.round_id=r.id) ORDER BY r.started_at LIMIT 5", &[&now])?;
+        AND r.started_at > timestamp 'epoch' + $2::bigint * interval '1 ms'
+        AND EXISTS (SELECT 1 FROM roulette_bets b WHERE b.round_id=r.id) ORDER BY r.started_at LIMIT 5",
+        &[&now, &now.saturating_sub(DAY_MS)])?;
     rowbase::map_rows(&rows, |row| Ok(Round {
         id: rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, started: rowbase::big(row, 1)?.ok_or(Fault::BadRow)?,
     }))
@@ -303,7 +307,8 @@ impl Office {
         desk.said(page).map(Some)
     }
 
-    /// Everything that a bet needs to know before it locks the player. A refused one neither begins a round nor draws.
+    /// Everything that a bet needs to know before it locks the player. The place and the form come first. The gold
+    /// is compared later, so a bet without enough of it can begin a round, as in the original.
     pub(super) fn find_bet(&self, store: &dyn Store, desk: &mut Desk<'_>, input: &casino::PlaceBet) -> Result<Option<Done>, Failure> {
         let checked = self.check_bet(desk, input);
         if let Err(refusal) = desk.said(checked)? { return Ok(Some(refusal)); }
