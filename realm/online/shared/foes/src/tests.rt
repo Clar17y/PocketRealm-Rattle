@@ -11,7 +11,7 @@ fn journey_journal() {
     let stats = onlinegrowth::normalize(&object! {}).unwrap();
     let mouse = roster::mob(1).unwrap();
     let battle = tactics::hunt_detail(&stats, 84, 91, 53, 1, 0, &worn, styles::PLAIN, mouse, prefix,
-        0, 0, seed, &[rotations::plain(0)], &talents::EMPTY, &[0; 14], tactics::alone(), true).unwrap();
+        0, 0, seed, &[rotations::plain(0)], &talents::EMPTY, &[0; 17], tactics::alone(), true).unwrap();
     assert_eq!(prefix, 6);
     assert_eq!((battle.hp_cap, battle.fight.hp, battle.fight.maximum), (104, 68, 9));
     let log = render(&battle, "FirstTraveller", "Ferocious Field Mouse", &[]).unwrap();
@@ -22,4 +22,30 @@ fn journey_journal() {
     assert!(matches!(first.get("manaAfter"), Some(Json::Null)));
     assert!(log.get(2).unwrap().get("actionName").is_none());
     assert_eq!(text(log.last().unwrap(), "message").unwrap(), "Ferocious Field Mouse falls defeated!");
+}
+
+#[test]
+fn a_stored_amount_gives_the_kind_of_a_potion() {
+    let bottle = |name: &str, kind: &str, amount: f64| object! {
+        "templateId": name.to_ascii_lowercase(), "name": name, "healAmount": amount, "potionType": kind
+    };
+    // The bag of a world seeded before 21 June 2026, then the potions of today.
+    let old = [("Minor Stamina Potion", 30.0, 15), ("Stamina Potion", 60.0, 16), ("Greater Stamina Potion", 100.0, 10)];
+    let new = [("Minor Stamina Potion", 75.0, 1), ("Stamina Potion", 100.0, 10), ("Greater Stamina Potion", 150.0, 11)];
+    for bag in [old, new] {
+        let mut items = bag.iter().map(|(name, amount, _)| bottle(name, "stamina", *amount)).collect::<Vec<_>>();
+        items.push(bottle("Stamina Potion", "stamina", bag[1].1));
+        let (stock, bottles) = stock(&items).unwrap();
+        assert_eq!(stock.iter().sum::<u32>(), 4);
+        for (i, (name, amount, index)) in bag.into_iter().enumerate() {
+            assert_eq!(stock[index as usize], if i == 1 { 2 } else { 1 });
+            assert_eq!(tactics::draught(index), (7, amount as u32, 0));
+            let kept = bottles.iter().find(|b| b.index == index).unwrap();
+            assert!(kept.name == name && kept.id == name.to_ascii_lowercase());
+        }
+    }
+    let odd = bottle("Stamina Potion", "stamina", 61.0);
+    assert!(kind(&odd).unwrap().is_none() && stock(&[odd]).is_err());
+    // The sums of these depend on no stored amount.
+    assert!(kind(&bottle("Cleansing Potion", "cleanse", 0.0)).unwrap() == Some(9));
 }

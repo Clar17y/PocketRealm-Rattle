@@ -148,7 +148,7 @@ impl Battle {
             "room": f64::from(current), "totalRooms": f64::from(site.total_rooms), "marks": Json::List(Vec::new()), "party": members,
             "attributes": vec![s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion],
             "skills": vec![levels.melee as u32, levels.ranged as u32, levels.magic as u32, 0], "mask": mask, "worn": worn.to_vec(),
-            "attackSkill": prep.attack_skill, "boost": prep.guild.xp_boost, "stock": stock.to_vec(),
+            "attackSkill": prep.attack_skill, "boost": prep.guild.xp_boost, "stock": session::potions(&stock),
             "guildDamage": prep.guild.combat_damage, "guildDefence": prep.guild.defense_boost,
             "bottles": bottles.into_iter().map(|b| object! { "index": b.index, "id": b.id, "name": b.name }).collect::<Vec<_>>(),
             "hp": hp.current, "stamina": prep.resources.stamina.current, "mana": prep.resources.mana.current

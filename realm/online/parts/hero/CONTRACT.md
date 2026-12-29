@@ -24,8 +24,9 @@ No route of this part sets a header of its own or looks at the state before its 
   Skill points use the 15 stored levels and the talent catalogue.
   A purchase checks the requested node, duplicate ownership and the saved balance before the
   prerequisites and gate of the new talent. The balance uses the stored prices, also of talents that
-  the catalogue no longer names. The original renamed and repriced talents in March 2026 without
-  changing stored rows. A talent bought at another price stays learned.
+  the catalogue no longer names. A talent bought at another price stays learned, as in the original.
+  It renamed and repriced talents in March 2026 without changing stored rows and began with an empty
+  database in April, so only rows written by hand should need this.
   After a level decrease, keep old purchases and check the budget and gates for the new choice only.
   An empty reset retains the empty allocation. A paid reset clears it in the same transaction as its debit.
 - Turn reads project the bank without saving regeneration. An administrator can grant their own

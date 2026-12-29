@@ -13,7 +13,8 @@ It retries as a write to save decay or delete a matching site with no living ene
 ## Fights
 
 Open combat checks activity, recovery, encumbrance, HP, location and opponent before play.
-Read the zone, family, mob, events, equipment and plan in the transaction. Resolve through
+Read the zone, family, mob, events, equipment and plan in the transaction. A zone whose exploration
+tiers hold the JSON value null, as a town of a season does, has the ordinary tiers. Resolve through
 tactics and render its journal without drawing more words. Charge 50 turns before settlement.
 Settle potion use, wear, resources, loot, XP, sightings, quest progress, achievements and history.
 After defeat use the escape result for remaining health, gold and recovery. The original takes

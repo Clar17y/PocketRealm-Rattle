@@ -186,7 +186,7 @@ python -B -m online.reference.lab --network parity replay journey \
   --redis redis://cache:6379/0
 ```
 
-List several suites or omit `journey` for all 71 ordinary suites. External replay excludes service
+List several suites or omit `journey` for all 72 ordinary suites. External replay excludes service
 suites and cannot change server settings for `degraded` or `draining`. Set `--network` before
 the command. Docker's default bridge can reach the internet. Use `host.docker.internal` for a host listener.
 The client image contains its dependencies, so an external replay does not need `--game`.
@@ -369,7 +369,8 @@ the servers are known to differ or where chance decides the original's answer. C
 `walk-odd-limits` has no dice. Its 285 steps are a list that asks which checks come before a request limit, what counts
 for it and which answer wins when it is used up.
 
-The `found-*` suites reproduce problems that walks uncovered. Each guards repairs of the Rattle server.
+The `found-*` suites reproduce problems that walks uncovered, and `found-old` one that a reading of the original's
+history uncovered. Each guards repairs of the Rattle server.
 
 | Suite | What it keeps |
 | --- | --- |
@@ -377,6 +378,7 @@ The `found-*` suites reproduce problems that walks uncovered. Each guards repair
 | `found-fights` | The same for a hunted family and a fight plan. Then a spar of two players whose IDs are also those of accounts. |
 | `found-odd` | What is checked before an address that cannot be decoded, and before a place in a fight plan above 2,147,483,647. |
 | `found-trade` | The order of nodes that were found at the same moment. |
+| `found-old` | A world that was seeded in April 2026. Fights, a room and expeditions with stamina potions of 30, 60 and 100, families led by a `boss`, and talents from before the prices of March. It also has players with equal crowns whose names differ only in case or an underscore. |
 
 ## Clock and randomness contract
 

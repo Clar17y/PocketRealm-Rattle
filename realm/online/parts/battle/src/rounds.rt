@@ -108,7 +108,7 @@ impl Room {
         }
         if tx.rng.x != f.seed { return Err(Fault::BadRow); }
         let row = f.log.last().ok_or(Fault::BadRow)?;
-        if row.potion < data::NO_POTION {
+        if row.potion != data::NO_POTION {
             let bottle = list(&self.base, "bottles")?.iter().find(|b| uint(b, "index").ok() == Some(row.potion))
                 .ok_or(Fault::BadRow)?;
             self.consumed.push(text(bottle, "id")?.to_string());

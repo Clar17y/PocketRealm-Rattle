@@ -611,8 +611,21 @@ FROM clock;
 Pause new requests at the proxy, wait for outstanding replies, stop the old server and wait for its exit before
 starting the other. Check saved state before retrying a lost reply.
 
+Other records exist only in the original's Redis, and this server starts without them:
+
+- **The scores at the start of the week.** This server saves the scores of its first minutes instead. The crowns of
+  that week count only what players gain after the switch. Nothing is lost on a Monday, soon after the original
+  has paid the crowns of the week before. It begins to pay them at 00:00 UTC.
+- **The standings of an ended season** whose rewards are not evaluated yet or that is not merged yet. This server
+  ranks its characters again.
+- **The last roulette round.** The original never pays a round that nobody visits between 60 and 70 seconds after its
+  start. This server pays the newest round, however old it is.
+- Sign-in lockouts and the short waits for training, chat and mail.
+
 When taking over a database, run `./online check` on a copy first. It also names bosses other than Alpha Wolf or
-Ancient Spirit, more than 64 signups in a boss round and missing or unknown expedition themes.
+Ancient Spirit, more than 64 signups in a boss round, missing or unknown expedition themes and potions with an
+amount that the fight rules don't know. With such a potion in the bag, a hero whose fight plan drinks potions
+cannot fight.
 An unsupported boss or too many signups can stall a fight and block the next boss. Ask an administrator to cancel affected events.
 When a round falls due in an active expedition, the run fails if the room or its monster list is missing, or the theme is missing or unknown.
 The original can finish with an unknown theme. If a defeat would reopen recruitment, it gives `NO_THEMES` instead.

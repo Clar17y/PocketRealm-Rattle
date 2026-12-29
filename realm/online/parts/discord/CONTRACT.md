@@ -65,6 +65,8 @@ bank without writing it. Regeneration and Champion status use the time the prefe
 never earlier than the scan time. A new notice and disarming commit together. A
 duplicate episode still disarms the preference and updates the firing time. Below cap the
 preference arms again. A full board defers remaining work to the next scan.
+Without a bot key these scans rest. The original scans without one too (`apps/api/src/index.ts:89-92`), so there an
+alert can arm again and old delivered events disappear while the bot is switched off.
 The menu reads the link and choices together. Each job checks the current preference under lock,
 so disabling an alert after selection can still suppress it.
 

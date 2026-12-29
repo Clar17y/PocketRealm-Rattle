@@ -42,8 +42,9 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
 
 - All 28 categories share their score definitions between display and snapshots. Category ranks
   sort by score then bytewise ID, both descending. Collectors exclude bots and sort by total,
-  gold, silver and bronze descending, then username and player ID in ascending byte order.
-  Byte order can differ from locale order for mixed case or accents.
+  gold, silver and bronze descending, then username and player ID in ascending order.
+  Names follow the original's `localeCompare`: underscore, digits, then letters, where small and capital
+  letters only decide between names that are otherwise equal, small first. Player names hold no other characters.
 - SQL ranks the requested board, counts it and selects at most 25 entries plus the viewer if
   outside that page. Centered pages use the same bounds as the pure rule. Only the viewer's
   own category rank contains the private ID and administrator flag. The public summary shows

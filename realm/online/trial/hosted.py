@@ -333,6 +333,15 @@ def preflight():
                UPDATE item_templates SET base_stats='{"magicPower":1001}' WHERE id='gloves';""")
         only("item_templates.base_stats")
         sql("DELETE FROM items WHERE id IN ('gloves','blade'); DELETE FROM item_templates WHERE id IN ('gloves','blade');")
+        # A world keeps the amounts of its seed. The fights know those of both seeds, and an effect that nobody can drink is none.
+        sql("INSERT INTO item_templates(id,name,item_type,required_level,stackable) VALUES('bottle','Stamina Potion','consumable',1,true);")
+        for effect, *wrong in (('{"type":"restore_stamina","value":60}',), ('{"type":"restore_stamina","value":100}',),
+                               ('{"type":"unknown","value":61}',),
+                               ('{"type":"restore_stamina","value":61}', "item_templates.consumable_effect"),
+                               ('{"type":"heal_percent","value":0.5}', "item_templates.consumable_effect")):
+            sql(f"UPDATE item_templates SET consumable_effect='{effect}' WHERE id='bottle';")
+            only(*wrong)
+        sql("DELETE FROM item_templates WHERE id='bottle';")
         # Unspent points count too, because nobody can spend them any more.
         sql("""UPDATE players SET attributes='{"vitality":100}',attribute_points=61;""")
         only("players.attribute budget")

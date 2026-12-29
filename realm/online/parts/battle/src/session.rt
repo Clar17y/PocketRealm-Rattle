@@ -21,8 +21,13 @@ pub(super) fn uint(v: &Json, k: &str) -> Work<u32> {
 }
 
 fn array<const N: usize>(v: &Json, key: &str) -> Work<[u32; N]> {
+    if list(v, key)?.len() != N { return Err(Fault::BadRow); }
+    padded(v, key)
+}
+
+fn padded<const N: usize>(v: &Json, key: &str) -> Work<[u32; N]> {
     let values = list(v, key)?;
-    if values.len() != N { return Err(Fault::BadRow); }
+    if values.len() > N { return Err(Fault::BadRow); }
     let mut result = [0u32; N];
     for (out, value) in result.iter_mut().zip(values) {
         let Json::Number(n) = value else { return Err(Fault::BadRow); };
@@ -54,6 +59,12 @@ fn restore(v: &Json) -> Work<Vec<Active>> {
             damage: uint(a, "damage")?, physical: matches!(a.get("physical"), Some(Json::Flag(true))), skill: uint(a, "skill")? });
     }
     Ok(result)
+}
+
+// Only an older world has potions of the kinds 15 and 16. Without them a room is saved as it was before they were known,
+// so that the version before this one can continue it.
+pub(super) fn potions(all: &[u32; 17]) -> Vec<u32> {
+    all.iter().take(if all[15] == 0 && all[16] == 0 { 14 } else { 17 }).copied().collect()
 }
 
 pub(super) struct Room {
@@ -90,7 +101,7 @@ impl Room {
         }
         let mut marks = Vec::new();
         for mark in list(&base, "marks")? { marks.push((uint(mark, "kind")?, uint(mark, "target")?)); }
-        let (stamina, mana, stock) = (uint(&base, "stamina")?, uint(&base, "mana")?, array(&base, "stock")?);
+        let (stamina, mana, stock) = (uint(&base, "stamina")?, uint(&base, "mana")?, padded(&base, "stock")?);
         let enter = |hero: siteplay::Hero, place: dens::Slot| {
             siteplay::open(hero, &marks, &[place], stamina, mana, &stock, seed, manual).map_err(|_| Fault::BadRow)
         };
@@ -118,7 +129,7 @@ impl Room {
         object! {
             "base": self.base.clone(), "logs": self.logs.clone(), "round": f.rounds, "hp": f.hp, "stamina": real(f.stamina),
             "mana": real(f.mana), "effects": effects(&f.effects), "foes": foes, "damage": f.damage.to_vec(),
-            "cost": f.cost.to_vec(), "stock": f.stock.to_vec(), "used": f.consumed.to_vec(), "bottles": self.consumed.clone(),
+            "cost": f.cost.to_vec(), "stock": potions(&f.stock), "used": potions(&f.consumed), "bottles": self.consumed.clone(),
             "playerHits": f.player_hits, "mobHits": f.mob_hits
         }
     }
@@ -135,8 +146,8 @@ impl Room {
         f.hp = uint(state, "hp")?;
         f.stamina = MaybeNan::new(number(state, "stamina")?);
         f.mana = MaybeNan::new(number(state, "mana")?);
-        f.stock = array(state, "stock")?;
-        f.consumed = array(state, "used")?;
+        f.stock = padded(state, "stock")?;
+        f.consumed = padded(state, "used")?;
         f.damage = array(state, "damage")?;
         f.cost = array(state, "cost")?;
         f.player_hits = uint(state, "playerHits")?;

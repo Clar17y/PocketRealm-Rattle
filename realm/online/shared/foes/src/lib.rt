@@ -53,21 +53,26 @@ fn positive(value: i32) -> Work<u32> {
     u32::try_from(value).map_err(|_| Fault::BadRow)
 }
 
-pub fn stock(items: &[Json]) -> Work<([u32; 14], Vec<Bottle>)> {
-    let mut quantities = [0u32; 14];
+/// The kind of a potion in the bag. Its stored amount decides, because a world keeps the amounts it was seeded with.
+pub fn kind(potion: &Json) -> Work<Option<u32>> {
+    let Some(Json::Number(heal)) = potion.get("healAmount") else { return Err(Fault::BadRow); };
+    let action = match text(potion, "potionType")? {
+        "hp" => 6, "stamina" => 7, "mana" => 8, "cleanse" => 9, "buff_defence" => 10, "buff_attack" => 11,
+        _ => return Err(Fault::BadRow),
+    };
+    Ok((0..17).find(|i| {
+        let (a, n, _) = tactics::draught(*i);
+        a == action && (a >= 9 || f64::from(n) == *heal)
+    }))
+}
+
+pub fn stock(items: &[Json]) -> Work<([u32; 17], Vec<Bottle>)> {
+    let mut quantities = [0u32; 17];
     let mut bottles = Vec::new();
     for item in items {
         let name = text(item, "name")?;
         let id = text(item, "templateId")?;
-        let Some(Json::Number(heal)) = item.get("healAmount") else { return Err(Fault::BadRow); };
-        let action = match text(item, "potionType")? {
-            "hp" => 6, "stamina" => 7, "mana" => 8, "cleanse" => 9, "buff_defence" => 10, "buff_attack" => 11,
-            _ => return Err(Fault::BadRow),
-        };
-        let index = (0..14).find(|i| {
-            let (a, n, _) = tactics::draught(*i);
-            a == action && (a >= 9 || f64::from(n) == *heal)
-        }).ok_or(Fault::BadRow)?;
+        let index = kind(item)?.ok_or(Fault::BadRow)?;
         let count = quantities.get_mut(index as usize).ok_or(Fault::BadRow)?;
         *count = count.checked_add(1).ok_or(Fault::BadRow)?;
         if *count == 1 { bottles.push(Bottle { index, name: name.to_string(), id: id.to_string() }); }

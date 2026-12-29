@@ -98,6 +98,7 @@ entire change, including rewards, and the board delivers messages after commit.
   Bot fill locks recruiting expeditions and their parties.
 * Each room caches stats for up to two hours. Timed and forced rounds reload plans and potions.
   `auto-resolve` uses one plan and one supply of potions per fighter for the whole room.
+  A potion restores its stored amount. One with an amount that the rules don't know stays in the bag.
   The cache uses `rattle.expedition_fights`. A miss reloads stats from player rows.
   When the party has a survivor and the last room starts with no living enemies, the server awards completion immediately.
   Only the original's automatic play counts a round, saves an empty log and creates missing skill allocations.

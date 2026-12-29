@@ -1,5 +1,7 @@
 # What a hero fights with
 
+## Worn gear
+
 The original server sums the stats of working gear. Combat can reuse cached or preloaded sums.
 The server checks a weapon's minimum skill level on equip (`equipmentService.ts:186`). Combat still uses
 the player's level in that skill. The local rules check the minimum in each fight by catalogue number.
@@ -22,6 +24,17 @@ The catalogue cannot represent a family reward with forge bonuses or a new templ
   Rooms, bosses and expeditions cap these values at 1,000,000.
 - Luck and the slots of a bag do not count in a fight and are not sent. Boss fights read
   gear sums directly. Expeditions reuse saved stats or load them through `onlinefighters`.
+
+## Potions
+
+A fight takes the stored amount of a potion (`potionService.ts:51`). The rules know the 14 potions of today's seed by number.
+On 21 June 2026 the seed raised the stamina potions from 30, 60 and 100 to 75, 100 and 150, and no migration changed
+the rows of a running world. `bottles.sed` therefore adds two kinds to the rules as this server builds them, for 30 and 60.
+The build applies it to `tactics`, to the rooms in `../../parts/battle/siteplay` and to `raidfight`, with their proofs and tests.
+`../foes` finds the kind by type and amount. The names in a log and the bottles to pay come from the bag.
+An unknown amount refuses a fight and is left in the bag in an expedition. `online check` reports it.
+
+## Tests
 
 Unit tests cover packing, skill selection, an empty hand and invalid inputs. At skill level 100 the tests compare
 fighters built from sums and catalogue IDs 5 through 162, including family rewards. The gear trial fights

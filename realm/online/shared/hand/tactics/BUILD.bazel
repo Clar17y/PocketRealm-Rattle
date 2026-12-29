@@ -1,9 +1,13 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
-# The fights with monsters of //realm/tactics, built once more for the sums that this server takes for the worn gear.
+# The fights with monsters of //realm/tactics, built once more for the sums that this server takes for the worn gear
+# and for the potions that an older world keeps.
 genrule(
     name = "sources",
-    srcs = ["//realm/tactics:tactics_files"],
+    srcs = [
+        "//realm/online/shared/hand:bottles.sed",
+        "//realm/tactics:tactics_files",
+    ],
     outs = [
         "proofs/Lib.antt",
         "specs/Lib.antt",
@@ -14,11 +18,14 @@ genrule(
     ],
     cmd = """
         for file in $(OUTS); do
-            sed 's/styles::rewarded(/onlinehand::rewarded(/;s/outfit::awarded(/onlinehand::awarded(/' \\
+            sed -f $(location //realm/online/shared/hand:bottles.sed) \\
+                -e 's/styles::rewarded(/onlinehand::rewarded(/;s/outfit::awarded(/onlinehand::awarded(/' \\
                 "realm/tactics/$${file#$(RULEDIR)/}" > "$$file"
         done
         grep -q 'onlinehand::rewarded(' $(location src/lib.rt)
         grep -q 'onlinehand::awarded(' $(location src/lib.rt)
+        grep -Fq 'index == NO_POTION || index > 16 {' $(location src/lib.rt)
+        grep -Fq '16 => (7, 60, 0)' $(location src/data.rt)
     """,
 )
 

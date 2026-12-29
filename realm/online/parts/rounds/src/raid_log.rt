@@ -7,12 +7,6 @@ use raidfight::{self as raid, Line};
 use std::iter::Peekable;
 use std::slice::Iter;
 
-pub const POTIONS: [&str; 14] = [
-    "Minor Health Potion", "Minor Stamina Potion", "Health Potion", "Greater Health Potion",
-    "Resist Potion", "Elixir of Power", "Mana Potion", "Focused Mana Potion", "Greater Mana Potion",
-    "Cleansing Potion", "Stamina Potion", "Greater Stamina Potion", "Minor Mana Potion", "Supreme Mana Potion",
-];
-
 pub fn mob_id(room: u32, id: u32) -> String {
     if id < raid::SUMMONED { format!("mob-{room}-{}", id / 8) }
     else { format!("mob-summon-{}-{}", id / raid::SUMMONED, id / 8 % 8) }
@@ -77,14 +71,14 @@ fn target(l: &Line, party: &[(String, String)]) -> Work<Json> {
     Ok(Json::Object(fields))
 }
 
-fn potion(index: u32, lines: &mut Peekable<Iter<'_, Line>>) -> Work<String> {
-    let label = POTIONS.get(index as usize).ok_or(Fault::BadRow)?;
+fn potion(kind: u32, bottles: &[(u32, String)], lines: &mut Peekable<Iter<'_, Line>>) -> Work<String> {
+    let (_, name) = bottles.iter().find(|b| b.0 == kind).ok_or(Fault::BadRow)?;
     let mut cures = Vec::new();
     while let Some(c) = lines.next_if(|c| c.kind == raid::CURED) {
         let effect = raid::nature(c.what).ok_or(Fault::BadRow)?;
         cures.push(format!("{}x {}", c.amount, effect.name));
     }
-    Ok(onlinefighters::potion_label(label, tactics::draught(index), &cures.join(", ")).unwrap_or_else(|| (*label).into()))
+    Ok(onlinefighters::potion_label(name, onlinetactics::draught(kind), &cures.join(", ")).unwrap_or_else(|| name.clone()))
 }
 
 /// What the wound of an action grows with. Nothing is stored if that is the weapon.
@@ -132,7 +126,9 @@ impl Phases {
     }
 }
 
-pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(String, String)]) -> Work<Vec<Json>> {
+pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(String, String)], bottles: &[(u32, String)])
+    -> Work<Vec<Json>>
+{
     let mut logs = Vec::new();
     let mut phases = Phases::default();
     let mut lines = report.log.iter().peekable();
@@ -149,7 +145,7 @@ pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(
             raid::HELP | raid::POTION => {
                 let (id, name) = player(party, l.who)?;
                 let (target, other, label) = if l.kind == raid::POTION {
-                    (id, name, potion(l.what, &mut lines)?)
+                    (id, name, potion(l.what, bottles, &mut lines)?)
                 } else {
                     let (target, other) = player(party, l.whom)?;
                     (target, other, action(l.what)?.name.into())
@@ -195,12 +191,16 @@ pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(
 fn a_potion_tells_what_it_did() {
     let line = |kind, what, amount| Line { kind, who: 0, what, whom: 0, amount, rolled: 0, word: 0, score: 0, avoid: 0, mark: 0 };
     let cured = [line(raid::CURED, 25, 2), line(raid::CURED, 15, 1), line(raid::ATTACK, 3, 0)];
-    for (index, after, label) in [(4, 2.., "Resist Potion (defence +15 (5 rds), magicDefence +15 (5 rds))"),
+    // The world gives the names. In an older one the greater stamina potion restores 100.
+    let bottles = [(2, "Health Potion"), (4, "Resist Potion"), (5, "Elixir of Power"), (9, "Cleansing Potion"),
+        (10, "Greater Stamina Potion"), (15, "Minor Stamina Potion")].map(|(kind, name)| (kind, name.to_string()));
+    for (kind, after, label) in [(4, 2.., "Resist Potion (defence +15 (5 rds), magicDefence +15 (5 rds))"),
         (5, 2.., "Elixir of Power (attackPercent +0.25 (5 rds))"), (2, 2.., "Health Potion"),
-        (9, 0.., "Cleansing Potion (cleanse 2x Suppressed, 1x Poison)")]
+        (9, 0.., "Cleansing Potion (cleanse 2x Suppressed, 1x Poison)"),
+        (10, 2.., "Greater Stamina Potion"), (15, 2.., "Minor Stamina Potion")]
     {
         let mut lines = cured[after].iter().peekable();
-        assert_eq!(potion(index, &mut lines).unwrap(), label);
+        assert_eq!(potion(kind, &bottles, &mut lines).unwrap(), label);
         assert_eq!(lines.next().unwrap().kind, raid::ATTACK);
     }
 }

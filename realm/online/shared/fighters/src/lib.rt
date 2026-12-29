@@ -14,7 +14,7 @@ mod loot;
 mod wire;
 mod rules;
 pub use loot::{Loot, loot};
-pub use wire::{active_effect, available, apply_guild, combatant, map_log, potion_label, slot_json};
+pub use wire::{active_effect, available, apply_guild, combatant, map_log, potion, potion_label, slot_json};
 
 #[cfg(test)]
 mod tests;
