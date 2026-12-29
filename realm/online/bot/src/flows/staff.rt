@@ -27,23 +27,27 @@ fn sync(bot: &Bot, guild: &str) -> Json {
     if !bot.discord.has_guild(guild) {
         return status(bot, "error", "Guild unavailable", "Could not sync roles because the guild is unavailable.");
     }
-    let Some(crate::roles::Summary { total, synced, missing, failed }) = crate::roles::sync(bot, guild) else {
+    let Some(summary) = crate::roles::sync(bot, guild) else {
         return status(bot, "error", "Role sync failed", "Could not sync roles right now. Try again or check bot logs.");
     };
-    status(bot, "success", "Role sync complete",
-        &format!("Role sync complete: {synced} synced, {missing} missing, {failed} failed out of {total} linked players."))
+    status(bot, "success", "Role sync complete", &summary.detail())
 }
 
 fn sync_level(bot: &Bot, guild: &str, adjustment: &Json, level: u32) {
-    let now = (bot.now)();
     let Some(role) = botrules::highest_role(get(&bot.settings, "levelRoleMap"), level as f64) else { return; };
     let user = field(adjustment, "targetDiscordUserId");
-    if user.is_empty() || !bot.discord.has_guild(guild) || bot.discord.member(guild, user).is_err() { return; }
-    if bot.discord.add_role(guild, user, role, "").is_err() { return; }
     let profile = field(adjustment, "profileId");
-    if !profile.is_empty() {
-        crate::xp::record_role(bot, profile, guild, user, role, level, now);
-    }
+    dated_grant(bot.now, || {
+        !user.is_empty() && bot.discord.has_guild(guild) && bot.discord.member(guild, user).is_ok()
+            && bot.discord.add_role(guild, user, role, "").is_ok()
+    }, |now| {
+        if !profile.is_empty() { crate::xp::record_role(bot, profile, guild, user, role, level, now); }
+    });
+}
+
+fn dated_grant(clock: impl FnOnce() -> u64, grant: impl FnOnce() -> bool, record: impl FnOnce(u64)) {
+    let now = clock();
+    if grant() { record(now); }
 }
 
 fn reason(raw: &str) -> String {
@@ -233,6 +237,12 @@ fn adjustment_reason_uses_utf16_limit() {
     assert_eq!(reason("\u{85}"), "\u{85}");
     let value = "abc".repeat(170);
     assert_eq!(reason(&value).len(), 500);
+    for (count, end) in [(498, "\u{1f3b5}"), (499, "\u{fffd}")] {
+        let prefix = "a".repeat(count);
+        let result = reason(&format!("  {prefix}\u{1f3b5}z  "));
+        assert_eq!(result, format!("{prefix}{end}"));
+        assert_eq!(result.encode_utf16().count(), 500);
+    }
 }
 
 #[test]
@@ -282,4 +292,14 @@ fn signed_balance_requires_both_numbers() {
     for bad in [object!{}, object!{"newLevel":1u32}, object!{"newXp":4u32}, object!{"newXp":true,"newLevel":1u32}] {
         assert!(balance(&bad).is_none());
     }
+}
+
+#[test]
+fn role_receipt_precedes_grant_latency() {
+    let clock = std::cell::Cell::new(10);
+    let mut sent = Vec::new();
+    for success in [true, false] {
+        dated_grant(|| clock.get(), || { clock.set(20); success }, |now| sent.push(now));
+    }
+    assert_eq!(sent, vec![10]);
 }
