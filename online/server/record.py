@@ -11,7 +11,7 @@ import sys
 
 import bot_replay
 import controls
-from steps import (ARCHIVES, COMPARE, CUTS, HERE, PROGRAMS, REALM, RECOVERY, RESULTS, ROOT, STEPS, WITH_POSTGRES,
+from steps import (ARCHIVES, COMPARE, CUTS, HERE, PROGRAMS, REALM, RECOVERY, RESULTS, ROOT, SERVER_TREES, STEPS, WITH_POSTGRES,
                    bot_catalogue, catalogue, digest, expected, inputs, named, read, sources, stated, statement_counts,
                    trial_cases, trials)
 
@@ -26,7 +26,7 @@ def save(path, data):
 
 def test_labels():
     targets = []
-    for tree in ("online", "storage", "foreign"):
+    for tree in SERVER_TREES:
         for rule in (REALM / tree).rglob("BUILD.bazel"):
             body = rule.read_text(encoding="utf8")
             if re.search(r"(?m)^\s*proved\s*=\s*False", body) or (

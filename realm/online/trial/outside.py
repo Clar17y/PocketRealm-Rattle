@@ -1,4 +1,7 @@
-"""An isolated HTTPS service for database trials. A plan entry is a status, a (status, body) pair, hold or break."""
+"""An isolated HTTPS service for database trials.
+
+Each plan entry supplies a status, a (status, body) pair, 'hold' or 'break',
+either directly or through a zero-argument callback."""
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path

@@ -202,9 +202,8 @@ def check():
     for script, faults in CASES.items():
         # First require the same binary, with all faults off, to pass the selected trials.
         # The push page trial replaces the disposable players with the recorded world.
-        cases = sorted({case for case, _ in faults.values()})
-        if script == "push.py":
-            cases.sort(key=lambda case: case == "pages")
+        cases = sorted({case for case, _ in faults.values()},
+                       key=lambda case: (script == "push.py" and case == "pages", case))
         healthy = run(script, "", *cases)
         if healthy.returncode:
             raise SystemExit(healthy.stdout + healthy.stderr)

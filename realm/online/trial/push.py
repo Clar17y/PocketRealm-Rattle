@@ -67,7 +67,8 @@ def fixture(*plan, program=None, url=DATABASE, enabled=True, old=False):
                 for i in (15, 16, 17):
                     s.tokens[player(i)] = token(player(i), accountId=f'account-{i}', username='BrowserTrial')
                 yield s, box, log
-            assert not any(word in logs(log) for word in (
+            text = logs(log)
+            assert not any(word in text for word in (
                 PRIVATE, CONTACT, AUTH, BROWSER, 'BrowserTrial', '/device', 'vapid t=', box.url))
 
 

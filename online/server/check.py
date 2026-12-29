@@ -207,6 +207,7 @@ def render(base, records):
     chapters = website["chapters"].values()
     plan = base["plan"]
     cases = trial_cases()
+    runs = trials()
     values = {"FILES": base["client"]["files"], "COMMIT": base["client"]["commit"],
               "BROWSER_STEPS": sum(c["steps"] for c in chapters), "BALANCES": sum(c["checks"] for c in chapters),
               "UNKNOWN_ROUTE": website["unknown"][0], "DENIED": website["unknown"][1], "CLOSE": website["close"],
@@ -216,7 +217,7 @@ def render(base, records):
               "OBSERVED_SUITES": len(observed["suites"]),
               "SERIES": observed["commit"], "SEEN": seen(observed["suites"]), "SAMPLE_COMMIT": failed["commit"],
               "TESTS": len(record.test_labels()), "RECOVERY": sum(map(len, RECOVERY.values())),
-              "RUNS": len(trials()), "SCRIPTS": len({run.split()[0] for run in trials()}),
+              "RUNS": len(runs), "SCRIPTS": len({run.split()[0] for run in runs}),
               "CHECKS": len(cases["check.py"]), "STATEMENTS": len(cases["statements.py"]),
               "TABLES": base["bootstrap"]["tables"], "ITEMS": base["bootstrap"]["visible"], "ZONES": base["bootstrap"]["zones"],
               "PROOFS": len(plan["proof"]), "GOOD": len(plan["harmless"]),

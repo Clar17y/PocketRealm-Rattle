@@ -171,10 +171,13 @@ def concurrent():
     print('concurrent same and different account deliveries passed', flush=True)
 
 
+def checkout_settings(url, tls, **options):
+    return dict(SETTINGS, **tls, APP_URL='https://app.invalid', STRIPE_URL=url, **options)
+
+
 def causes(path):
     with service(path, 'break', 'break', 'break') as (box, tls), TemporaryFile() as log:
-        options = dict(SETTINGS, **tls, APP_URL='https://app.invalid')
-        options['STRIPE_URL'] = box.url
+        options = checkout_settings(box.url, tls)
         with server(PROGRAM, log=log, **options) as app:
             who = player(6)
             app.tokens[who] = token(who, accountId='account-6')
@@ -189,15 +192,15 @@ def causes(path):
             assert len(box.received) == 3
             assert logs(log).count('500 INTERNAL_ERROR answer') == 1, 'missing connection cause'
             assert logs(log).count('500 INTERNAL_ERROR database') == 1
-        assert not any(word in logs(log) for word in (KEY, SECRET, 'hidden_email', '@example.invalid'))
+        text = logs(log)
+        assert not any(word in text for word in (KEY, SECRET, 'hidden_email', '@example.invalid'))
 
 
 def separate_checkouts(path):
     buyer = 'buyer+club@example.invalid'
     reply = dict(id='cs_B', url='https://fixture.invalid/B')
     with service(path, 'hold', 504, (200, dict(reply, error=None))) as (box, tls):
-        options = dict(SETTINGS, **tls, APP_URL='https://app.invalid', WORKERS=1)
-        options['STRIPE_URL'] = box.url + '/proxy/'
+        options = checkout_settings(box.url + '/proxy/', tls, WORKERS=1)
         with server(PROGRAM, **options) as app, ThreadPoolExecutor(2) as pool:
             for n in (6, 8):
                 app.tokens[player(n)] = token(player(n), accountId=f'account-{n}')
@@ -229,8 +232,7 @@ def checkout_deadline(path):
         return 503 if len(arrivals) < 3 else 'hold'
 
     with service(path, unavailable, unavailable, unavailable) as (box, tls), TemporaryFile() as log:
-        options = dict(SETTINGS, **tls, APP_URL='https://app.invalid', WORKERS=1)
-        options['STRIPE_URL'] = box.url
+        options = checkout_settings(box.url, tls, WORKERS=1)
         with server(PROGRAM, log=log, **options) as app:
             app.tokens[player(6)] = token(player(6), accountId='account-6')
             try:
@@ -257,8 +259,7 @@ def transport(path):
     success = 200, dict(id='cs_fixture', url='https://fixture.invalid/private-marker')
     plan = [503, 'break', success, 'hold', success, (401, b'private-marker'), (200, b'private-marker'), slow_paid]
     with service(path, *plan) as (box, tls), TemporaryFile() as log:
-        options = dict(SETTINGS, **tls, APP_URL='https://app.invalid', WORKERS=1)
-        options['STRIPE_URL'] = box.url
+        options = checkout_settings(box.url, tls, WORKERS=1)
         with server(PROGRAM, log=log, **options) as app, ThreadPoolExecutor(2) as pool:
             who = player(6)
             app.tokens[who] = token(who, accountId='account-6')
