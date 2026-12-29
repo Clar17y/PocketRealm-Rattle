@@ -17,7 +17,7 @@ pub fn create(tx: &mut Tx<'_>, request: &str, guild: &str, channel: &str, challe
         Ok(player) => player, Err(done) => return Ok(done),
     };
     let now = tx.now;
-    let expires = linkrules::expiry(now, true);
+    let expires = linkrules::expiry(tx.fresh_time(), true);
     let rows = tx.ask("INSERT INTO discord_duels(id,guild_id,channel_id,challenger_discord_user_id,target_discord_user_id,
         challenger_player_id,target_player_id,created_at,expires_at) VALUES(gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,
         TIMESTAMP 'epoch'+$7::bigint*INTERVAL '1 ms',TIMESTAMP 'epoch'+$8::bigint*INTERVAL '1 ms') RETURNING id",

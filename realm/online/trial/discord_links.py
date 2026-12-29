@@ -1,10 +1,11 @@
 """Discord account and duel transactions against the disposable server."""
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 import hmac
 import re
 import time
 
-from check import contend, player, run_tests, server, sql, token
+from check import Session, contend, player, run_tests, server, sql, token, waits
 from outside import BOT_KEY as KEY, DISCORD as ROOT, bot_request as bot
 from rounds import refuse_insert
 
@@ -113,14 +114,25 @@ def challenge(app):
     status, body = bot(app, "duels", {"guildId": GUILD, "channelId": GUILD,
                            "challengerDiscordUserId": USER, "targetDiscordUserId": OTHER})
     assert status == 201
-    return body["duel"]["id"]
+    duel = body["duel"]
+    assert sql(f"""SELECT to_char(expires_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+                    FROM discord_duels WHERE id='{duel["id"]}'""") == [[duel["expiresAt"]]]
+    return duel["id"]
 
 
 def duels(program):
     with prepared(program) as app:
         for n, user in [(1, USER), (2, OTHER)]:
             assert claim(app, n, issue(app, user))[0] == 201
-        duel = challenge(app)
+        with ThreadPoolExecutor(1) as pool, closing(Session()) as holder:
+            holder.ask("BEGIN; LOCK TABLE discord_account_links IN ACCESS EXCLUSIVE MODE;")
+            pending = pool.submit(challenge, app)
+            waits()
+            time.sleep(.3)
+            holder.ask("ROLLBACK;")
+            duel = pending.result()
+        assert sql(f"""SELECT expires_at-created_at >= interval '120.25 seconds'
+                       FROM discord_duels WHERE id='{duel}'""") == [["t"]], "duel lost lookup time"
         path = f"duels/{duel}/"
         lock = f"SELECT 1 FROM discord_duels WHERE id='{duel}' FOR UPDATE"
         results = contend(lock, lambda: bot(app, path + "message", {"messageId": USER}),
@@ -144,8 +156,8 @@ def duels(program):
             sql("DROP TRIGGER refuse_duel ON discord_duels; DROP FUNCTION refuse_duel();")
         results = contend(lock, resolve, resolve)
         assert sorted(status for status, _ in results) == [200, 409], "duel resolved twice"
-        assert sql(f"""SELECT status,completed_at=accepted_at,expires_at-created_at=INTERVAL '2 minutes'
-                       FROM discord_duels WHERE id='{duel}'""") == [["completed", "t", "t"]]
+        assert sql(f"""SELECT status,completed_at=accepted_at
+                       FROM discord_duels WHERE id='{duel}'""") == [["completed", "t"]]
         assert players() == before
         first = next(data["duel"]["replay"] for status, data in results if status == 200)
         assert first == bot(app, path + "replay")[1]["replay"]
@@ -179,22 +191,48 @@ def final_read(program):
         assert saved == [[unreadable, "completed", "t"]], "a failed reply undid the completed duel"
         assert bot(app, f"duels/{unreadable}/resolve", accept)[0] == 409
         assert bot(app, f"duels/{unreadable}/replay")[1]["replay"]["entries"]
+        potion_log(app)
+
+
+def potion_log(app):
+    sql(f"""INSERT INTO combat_templates(id,player_id,name,is_active,updated_at)
+            VALUES ('duel-plan','{player(1)}','Potion',true,now());
+        INSERT INTO combat_template_slots(id,template_id,sort_order,action_id,condition_type,resource,threshold,then_action_id)
+            VALUES ('duel-slot','duel-plan',0,'use_hp_potion','resource_below','hp',50,'use_mana_potion')""")
+    try:
+        for action, kind in (("use_mana_potion", "potion"), ("use_cleanse_potion", "cleanse potion"),
+                             ("use_resist_potion", "buff potion"), ("use_elixir_of_power", "buff potion")):
+            sql(f"UPDATE combat_template_slots SET then_action_id='{action}' WHERE id='duel-slot'")
+            duel = challenge(app)
+            status, body = bot(app, f"duels/{duel}/resolve", {"acceptedByDiscordUserId": OTHER})
+            assert status == 200, status
+            entries = body["duel"]["replay"]["entries"]
+            assert any(e["message"].endswith(f"tries to drink a {kind} but has none left!") for e in entries), entries[:2]
+            assert bot(app, f"duels/{duel}/replay")[1]["replay"]["entries"] == entries
+    finally:
+        sql("DELETE FROM combat_templates WHERE id='duel-plan'")
 
 
 def failures(program):
     with prepared(program) as app:
-        # Force the unique index to reject every draw. Sequence advances survive rollback.
+        # Reject five draws, then delay the next collision. Sequence advances survive rollback.
         code = issue(app, USER)
         sql("""CREATE SEQUENCE attempts;
             CREATE FUNCTION collide() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN PERFORM nextval('attempts');
-            NEW.code_hash := (SELECT code_hash FROM discord_link_codes LIMIT 1);
+            BEGIN IF nextval('attempts') <= 6 THEN
+                IF currval('attempts') = 6 THEN PERFORM pg_sleep(.3); END IF;
+                NEW.code_hash := (SELECT code_hash FROM discord_link_codes LIMIT 1);
+            ELSIF NEW.created_at < now() AT TIME ZONE 'UTC' + interval '250 milliseconds' THEN
+                RAISE EXCEPTION 'code lifetime includes the failed draw';
+            END IF;
             RETURN NEW; END $$;
             CREATE TRIGGER collide BEFORE INSERT ON discord_link_codes FOR EACH ROW EXECUTE FUNCTION collide();""")
         try:
             status, body = bot(app, "link-codes", {"discordUserId": OTHER, "discordGuildId": GUILD})
             assert status == 500 and body["error"]["code"] == "DISCORD_LINK_CODE_GENERATION_FAILED"
             assert sql("SELECT last_value FROM attempts") == [["5"]]
+            issue(app, OTHER)
+            assert sql("SELECT last_value FROM attempts") == [["7"]]
         finally:
             sql("DROP TRIGGER collide ON discord_link_codes; DROP FUNCTION collide(); DROP SEQUENCE attempts;")
         with refuse_insert("activity_logs", "NEW.activity_type='achievement'"):
