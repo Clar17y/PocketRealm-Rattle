@@ -1,0 +1,86 @@
+use crate::tools::*;
+use botgate::{get, text};
+use json::{Json, object};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
+type Map = BTreeMap<String, String>;
+
+fn entry(row: &Json) -> ResultOf<(String, String)> {
+    let name = text(row, "name");
+    if !botrules::emoji_name(name) { return Err(INVALID); }
+    Ok((name.to_string(), id(row)?.to_string()))
+}
+
+fn existing(response: &Json) -> ResultOf<Map> {
+    let Json::List(rows) = get(response, "items") else { return Err(INVALID) };
+    rows.iter().map(entry).collect()
+}
+
+fn image(bytes: &[u8]) -> ResultOf<String> {
+    let mut data = Vec::new();
+    base64::push_base64(&mut data, bytes, &base64::STANDARD);
+    while data.len() % 4 != 0 { data.push(b'='); }
+    Ok(format!("data:image/png;base64,{}", std::str::from_utf8(&data).map_err(|_| INVALID)?))
+}
+
+fn line(map: Map) -> String {
+    let entries = map.into_iter().map(|(name, code)| format!("{name}=<:{name}:{code}>")).collect::<Vec<_>>();
+    format!("DISCORD_EMOJI_MAP={}\n", entries.join(","))
+}
+
+pub fn run(speed: u32) -> ResultOf<String> {
+    if let Ok(level) = std::env::var("LOG_LEVEL") {
+        if !matches!(level.as_str(), "fatal" | "error" | "warn" | "info" | "debug" | "trace" | "silent") {
+            return Err("Check LOG_LEVEL.");
+        }
+    }
+    let settings = crate::settings()?;
+    let root = std::env::args_os().nth(2).or_else(|| std::env::var_os("DUEL_EMOJI_ASSET_DIR"))
+        .map_or_else(|| PathBuf::from("docs/assets/discord-duel-emojis"), PathBuf::from);
+    let mut files = Vec::new();
+    for dir in [root.clone(), root.join("icons")] {
+        let unreadable = "Cannot read the image folder.";
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(unreadable),
+        };
+        let mut paths = Vec::new();
+        for entry in entries { paths.push(entry.map_err(|_| unreadable)?.path()); }
+        paths.sort();
+        for path in paths {
+            if !path.extension().and_then(|s| s.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("png")) { continue; }
+            let name = path.file_stem().and_then(|s| s.to_str()).ok_or("Check the PNG names.")?;
+            files.push((name.to_string(), path));
+        }
+    }
+    if files.is_empty() { return Err("No PNG assets found. Run discordbot emojis FOLDER."); }
+    let client = discord(speed, text(&settings, "token"), text(&settings, "clientId"), text(&settings, "guildId"))?;
+    let known = existing(&client.emojis(None).map_err(refused)?)?;
+    let mut map = known.clone();
+    for (name, path) in files {
+        if known.contains_key(&name) { continue; }
+        let data = fs::read(path).map_err(|_| "Cannot read a PNG file.")?;
+        let body = object!{"name":name, "image":image(&data)?};
+        let (name, code) = entry(&client.emojis(Some(body)).map_err(refused)?)?;
+        map.insert(name, code);
+    }
+    Ok(line(map))
+}
+
+#[test]
+fn upload_and_map() {
+    assert_eq!(image(&[255]).unwrap(), "data:image/png;base64,/w==");
+    assert_eq!(image(&[255, 255]).unwrap(), "data:image/png;base64,//8=");
+    for bad in [Json::Null, object!{}, object!{"items":1u32}, object!{"items":vec![Json::Null]}] {
+        assert!(existing(&bad).is_err());
+    }
+    let code = "1500000000000000001";
+    assert!(entry(&object!{"name":"bad,key", "id":code}).is_err());
+    assert!(entry(&object!{"name":"ko","id":false}).is_err());
+    let rows = vec![object!{"name":"ko","id":code}, object!{"name":"hp_full","id":code}];
+    assert_eq!(line(existing(&object!{"items":rows}).unwrap()), format!("DISCORD_EMOJI_MAP=hp_full=<:hp_full:{code}>,ko=<:ko:{code}>\n"));
+}

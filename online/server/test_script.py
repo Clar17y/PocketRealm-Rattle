@@ -1,14 +1,16 @@
 """Run functions of scripts/verify-server.sh with stand-ins for the programs that they call."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from steps import ROOT, digest
+from steps import ROOT, STEPS, WITH_POSTGRES, digest
 
 BASH = shutil.which("bash")
+PROGRAMS = ("online", "standstill", "discordbot", "botstandstill")
 # The caller's own folder is never used. scripts/common.sh has fail, and Git Bash lacks flock.
 START = """unset SERVER_WORK
 source scripts/verify-server.sh
@@ -24,6 +26,15 @@ def names(folder):
 
 # A program of this name in the Windows folder starts a virtual machine.
 NEEDS_BASH = unittest.skipUnless(BASH and "windows" not in BASH.lower(), "needs Bash")
+
+
+class Sequence(unittest.TestCase):
+    def test_default_run_and_database_steps_match_the_records(self):
+        script = (ROOT / "scripts/verify-server.sh").read_text(encoding="utf8")
+        defaults, = re.findall(r"then set -- (.+); fi", script)
+        self.assertEqual(defaults.split(), [*STEPS, "records"])
+        database, = re.findall(r"uses_postgres\(\).*?@\((.*?)\)", script)
+        self.assertEqual(database.split("|"), list(WITH_POSTGRES))
 
 
 @NEEDS_BASH
@@ -121,21 +132,54 @@ class Script(unittest.TestCase):
     def test_only_the_proved_programs_run(self):
         run = self.box / "run"
         run.mkdir()
-        for name in ("online", "standstill"):
+        for name in PROGRAMS:
             (run / name).write_text(name)
-        proved = "\n".join(f"{digest(run / name)}  {name}" for name in ("online", "standstill"))
-        for command in ("trial check.py", "replay admin"):
-            text = f"programs='{proved}'\npython3() {{ echo ran >> $box/ran; }}\n{command}"
+        proved = "\n".join(f"{digest(run / name)}  {name}" for name in PROGRAMS)
+        for command in ("trial check.py", "replay admin", "step_bot"):
+            text = f"""programs='{proved}'
+                       docker() {{ :; }}
+                       python3() {{ echo ran >> "$box/ran"; }}
+                       {command}"""
             with self.subTest(command=command):
                 self.run_script(text)
                 (self.box / "ran").unlink()
-                for name in ("online", "standstill"):
+                for name in PROGRAMS:
                     (run / name).write_text("of another build")
                     self.assertIn("were proved", self.run_script(text, code=1).stderr)
                     (run / name).unlink()
                     self.assertIn("were proved", self.run_script(text, code=1).stderr)
                     (run / name).write_text(name)
                 self.assertFalse((self.box / "ran").exists())
+
+    def test_build_compares_and_copies_every_program(self):
+        build = '''inside() { :; }
+                   record() { :; }
+                   build'''
+        (self.box / "run").mkdir()
+        for name in PROGRAMS:
+            source = self.box / "bazel-bin/realm/online" / ("app" if name in PROGRAMS[:2] else "bot") / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            if name == "discordbot":
+                self.assertIn("discordbot", self.run_script(build, code=1).stderr)
+            source.write_bytes(f"#!/bin/sh\n# {name}\n".encode())
+            source.chmod(0o700)
+            verdict = source.with_suffix(".verdict")
+            verdict.write_text("different")
+            self.run_script(build, code=1)
+            verdict.write_bytes(source.read_bytes())
+        self.run_script(build)
+        self.assertEqual({p.name: p.read_text() for p in (self.box / "run").iterdir()},
+                         {name: f"#!/bin/sh\n# {name}\n" for name in PROGRAMS})
+
+    def test_missing_bot_is_reported_before_preparation(self):
+        script = self.box / "scripts/verify-server.sh"
+        script.parent.mkdir()
+        shutil.copyfile(ROOT / "scripts/verify-server.sh", script)
+        done = subprocess.run([BASH, script.as_posix(), "bot"], cwd=self.box, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=10)
+        self.assertEqual(done.returncode, 2)
+        for name in ("discordbot", "botstandstill"):
+            self.assertIn(name, done.stderr)
 
     # Like docker exec -i, the stand-in for the lab reads all the input that it can get.
     LAB = '''check_programs() { :; }
@@ -169,6 +213,47 @@ class Script(unittest.TestCase):
         self.assertEqual(["REFERENCE_DRAINING=1" in call for call in calls], [False, True])
         for call in calls:
             self.assertIn("--server-env RANKING_SECONDS=0 ", call)
+
+    def test_services_are_scoped_to_their_suites(self):
+        suites = ["pay-access", "outside", "push-races", "degraded", "discord-link", "walk-office-1"]
+        self.run_script(self.LAB + "record() { printf '%s\\n' " + " ".join(suites) + "; }\nanswer=0 step_replay")
+        calls = self.lab_calls()
+        self.assertEqual([call.split(" replay ")[1] for call in calls], suites)
+        for suite, call in zip(suites, calls):
+            services = suite in {"pay-access", "push-races", "discord-link"}
+            self.assertEqual("--services" in call, services)
+            self.assertEqual("--server-env APP_URL=http://127.0.0.1:3002" in call, services)
+            self.assertEqual("APP_URL=" in call, services)
+            self.assertEqual("REFERENCE_DEGRADED=1" in call, suite == "degraded")
+
+    def test_standalone_then_paired_bot(self):
+        self.run_script(self.LAB + "uses_postgres bot\nanswer=0 step_bot")
+        single, pair, tickets = self.lab_calls()
+        bot = f"--bot {self.box.as_posix()}/run/botstandstill"
+        self.assertIn(f"-m online.server.bot_replay --game game {bot} replay", single)
+        self.assertNotIn("--server", single)
+        self.assertIn("-m online.bot.pair", pair)
+        self.assertIn(bot, pair)
+        self.assertIn(f"--server {self.box.as_posix()}/run/standstill", pair)
+        self.assertIn("--server-env APP_URL=http://127.0.0.1:3002", pair)
+        self.assertIn("--server-env RANKING_SECONDS=0", pair)
+        self.assertTrue(single.endswith(" replay") and pair.endswith(" replay"))
+        self.assertTrue(tickets.endswith(f"-m online.reference.lab --game game --server {self.box.as_posix()}/run/online replay tickets"))
+        self.assertEqual((self.box / "log").read_text().count('{"row": 1}'), 3)
+
+    def test_failed_bot_comparison_stops_the_run(self):
+        self.run_script(self.LAB + "answer=1 step_bot", code=1)
+        self.assertEqual(len(self.lab_calls()), 1)
+        self.assertIn("1 differences", (self.box / "log").read_text())
+        (self.box / "calls").unlink()
+        self.run_script(self.LAB + "answer=0 tag=changed step_bot", code=1)
+        self.assertEqual(len(self.lab_calls()), 3)
+
+    def test_bot_rechecks_the_pair(self):
+        self.run_script(self.LAB + '''
+            check_programs() { [[ ! -e "$box/calls" ]] || ! grep -q 'online.server.bot_replay' "$box/calls"; }
+            answer=0 step_bot''', code=1)
+        self.assertEqual(len(self.lab_calls()), 1)
 
     def test_no_suite_is_replayed_without_docker(self):
         self.run_script(self.LAB + "answer=0 asleep=125 step_replay", code=125)

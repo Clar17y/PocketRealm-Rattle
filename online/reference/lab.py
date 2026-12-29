@@ -5,7 +5,7 @@ import argparse
 import base64
 from collections import Counter
 from contextlib import contextmanager, ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import io
 import json
@@ -33,13 +33,27 @@ SOURCES = ("evidence/sources.py", "online/sandbox.py",
            *("online/postgres/" + name for name in ("schema.py", "bootstrap_guard.sql", "validate.sql")),
            *("online/reference/" + name for name in (
                "lab.py", "Dockerfile", "Dockerfile.hosted", "clock.c", "determinism.cjs",
-               "run.mjs", "target.mjs", "storage.mjs", "session.mjs", "bench.mjs", "people.mjs", "traffic.mjs",
+               "run.mjs", "target.mjs", "storage.mjs", "session.mjs", "services.mjs", "bench.mjs", "people.mjs", "traffic.mjs",
                "recordings/world.json.gz", "recordings/players.json.gz")))
 SERVER_ENV = {"DATABASE_URL": DATABASE, "REDIS_URL": "redis://127.0.0.1:6379/0",
               "TZ": "UTC", "PORT": "4000", "JWT_SECRET": "reference-fixture-only-do-not-use-outside-lab"}
 ORIGINAL_ENV = {"DIRECT_DATABASE_URL": DATABASE, "RESEND_API_KEY": "re_local_fixture",
                 "EMAIL_FROM": "no-reply@example.invalid", "APP_URL": "http://127.0.0.1:3002"}
 ORIGINAL_SETTINGS = {"NODE_ENV": "production", "LOG_LEVEL": "error"}
+# With --services the payment service, browser push and Discord are switched on. Their names lead to stand-ins in the
+# client's container (services.mjs), so nothing leaves the lab. No value here is a secret: the private VAPID number is
+# the SHA-256 of "pocketrealm reference fixture, not a secret".
+SERVICE_HOSTS = ("api.stripe.com", "push.example.invalid", "discord.example.invalid")
+SERVICE_SUITE = re.compile("(pay|push|discord)-")
+BESIDE = "127.0.0.2"  # for a second stand-in on port 443
+SERVICE_ENV = {
+    "STRIPE_SECRET_KEY": "sk_test_local_fixture", "STRIPE_WEBHOOK_SECRET": "whsec_local_fixture",
+    "VAPID_PUBLIC_KEY": "BJwYrYTna9FPTRDEY9mQG3Q2PhWew6WkwWuUZW1bnOVvyRbhGe9mJZahoN3Zk2ZZM7qSpl8dijtqTjAFgA_TjFc",
+    "VAPID_PRIVATE_KEY": "gLowVhzoLHkoIs9i-y9cn70PHgXAIl7sOAaEMrPg3Xo", "VAPID_SUBJECT": "mailto:host@example.invalid",
+    "DISCORD_INTERNAL_API_KEY": "local-fixture-key-between-bot-and-server",
+    "DISCORD_LINK_CODE_SECRET": "local-fixture-secret-of-the-link-codes",
+    "DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL": "https://discord.example.invalid/api/webhooks/1/local-fixture",
+    "POCKETREALM_WEB_BASE_URL": "https://pocketrealm.example.invalid"}
 # The connections that the original's deployment guide asks for. Prisma would derive them from the processors.
 POOL = "?connection_limit=20&pool_timeout=15"
 PG_DATA = "/var/lib/postgresql/data"
@@ -131,6 +145,26 @@ def compile_clock(docker):
     if not output.startswith(b"\x7fELF"):
         raise ValueError("clock compilation failed")
     return base64.b64encode(output).decode("ascii")
+
+
+def certificates(docker, clock, hosts=SERVICE_HOSTS):
+    """An authority for one run and the certificate that it gives to the stand-ins. Nobody keeps their keys."""
+    names = ",".join("DNS:" + host for host in hosts)
+    key = "-newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes"
+    script = f"""cd /tmp
+printf '[req]\ndistinguished_name=name\n[name]\n' > plain
+printf 'basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n' > top
+printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName={names}\n' > leaf
+export OPENSSL_CONF=/dev/null LD_PRELOAD=/tmp/time.so
+for name in authority service; do openssl req -config plain {key} -keyout $name.key -out $name.csr -subj /CN=$name; done
+openssl x509 -req -in authority.csr -signkey authority.key -days 30 -extfile top -out authority.pem
+openssl x509 -req -in service.csr -CA authority.pem -CAkey authority.key -CAcreateserial -days 30 -extfile leaf -out service.pem
+chmod 600 service.key"""
+    files = ("authority.pem", "service.pem", "service.key")
+    with container(docker, COMPILER, ["--entrypoint", "sleep", "-e", "REFERENCE_SECONDS=" + SECONDS], ["infinity"],
+                   archive=tar({"time.so": base64.b64decode(clock)})) as cid:
+        _run(*docker, "exec", cid, "sh", "-ec", script, timeout=60)
+        return {name: _run(*docker, "exec", cid, "cat", "/tmp/" + name).encode() + b"\n" for name in files}
 
 
 def copy_code(docker, node, recordings=False):
@@ -298,15 +332,19 @@ def environment(service, node):
 
 
 @contextmanager
-def sandbox(docker, game, opt):
+def sandbox(docker, game, opt, more=()):
+    """With --services the names of `more` lead to the stand-in at BESIDE."""
     clock = compile_clock(docker)
+    names = {**dict.fromkeys(SERVICE_HOSTS, "127.0.0.1"), **dict.fromkeys(more, BESIDE)} if opt.services else {}
+    services = certificates(docker, clock, names) if names else {}
+    hosts = [arg for host, address in names.items() for arg in ("--add-host", f"{host}:{address}")]
     clock_env = ["-e", "REFERENCE_SECONDS=" + SECONDS, "-e", "CLOCK_BASE64=" + clock]
     unpack = 'echo "$CLOCK_BASE64" | base64 -d > /tmp/time.so; unset CLOCK_BASE64; '
     with ExitStack() as stack:
         # Without tmpfs the image keeps its data in an unnamed volume on Docker's disk.
         memory = [] if opt.storage == "disk" else ["--tmpfs", PG_DATA + ":rw,nosuid,nodev,size=2g"]
         pg = stack.enter_context(container(docker, PG_IMAGE, [
-            *clock_env, *memory,
+            *clock_env, *memory, *hosts,  # Every other container shares the network and the names of this one.
             "-e", f"POSTGRES_DB={schema.TARGET_DATABASE}", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
             "--entrypoint", "sh",
         ], ["-ec", unpack + "export LD_PRELOAD=/tmp/time.so; exec docker-entrypoint.sh postgres "
@@ -337,16 +375,23 @@ def sandbox(docker, game, opt):
         # In a replay the client starts the original in its own container.
         image = opt.original_image if opt.action == "replay" else None
         node = stack.enter_context(container(docker, image or IMAGE, [
-            *clock_env, *env_args(SERVER_ENV | ORIGINAL_ENV | ORIGINAL_SETTINGS),
+            *clock_env, *env_args(SERVER_ENV | ORIGINAL_ENV | ORIGINAL_SETTINGS | (SERVICE_ENV | {
+                "NODE_EXTRA_CA_CERTS": "/tmp/authority.pem", "REFERENCE_SERVICES": "1"} if services else {})),
             # A worker thread draws from no request's random stream, so a recording does without.
             "-e", "ACTIVITY_WORKER_MODE=off", "--entrypoint", "sh",
-        ], ["-ec", unpack + "exec sleep infinity"], network=loopback))
+        ], ["-ec", unpack + "exec sleep infinity"], network=loopback, archive=tar(services) if services else None))
         if opt.action == "record":
             info = json.dumps(environment(service, node), indent=2) + "\n"
             _run(*docker, "exec", "-i", node, "sh", "-ec",
                  "mkdir -p reference/recordings && cat > reference/recordings/environment.json",
                  data=info.encode())
-        yield node, service, clock
+        yield node, service, clock, services
+
+
+def with_services(server, services):
+    """The settings of the services outside for a program in the original's place."""
+    return replace(server, files={**server.files, "authority.pem": services["authority.pem"]},
+                   env={**SERVICE_ENV, "SSL_CERT_FILE": "/tmp/authority.pem", **server.env})
 
 
 def run_client(docker, run, server):
@@ -448,7 +493,7 @@ def run_trials(service, node, clock, run, servers, surroundings, save):
                 client.kill()
 
 
-def recording_files(docker, node, args, output, partial):
+def recording_files(docker, node, args, output, partial, services=False):
     fresh = "--fresh" in args
     if not partial and (fresh or not args or output):
         return ["."], None
@@ -462,7 +507,7 @@ def recording_files(docker, node, args, output, partial):
         except CommandError as cause:
             raise CommandError("record failed (client exit 2), copied nothing: "
                                f"no list of completed suites ({cause})") from cause
-        allowed = {p.stem for p in (HERE / "cases").glob("*.mjs")}
+        allowed = {p.stem for p in (HERE / "cases").glob("*.mjs") if bool(SERVICE_SUITE.match(p.stem)) == services}
         requested = allowed if fresh or not args else args
         if not set(completed) <= allowed & set(requested):
             raise CommandError("invalid list of completed recordings")
@@ -493,6 +538,8 @@ def launch(argv):
                         help="setting of the original in bench")
     parser.add_argument("--storage", choices=["memory", "disk"],
                         help="where PostgreSQL keeps its data in bench (default memory)")
+    parser.add_argument("--services", action="store_true",
+                        help="switch on payments, push and Discord with stand-ins, for the suites pay-*, push-* and discord-*")
     parser.add_argument("--original-image", metavar="IMAGE",
                         help=f"image with the original's files in /game (default {HOSTED} in bench, {IMAGE} in replay)")
     parser.add_argument("--cpus", type=float, metavar="N",
@@ -517,6 +564,10 @@ def launch(argv):
         parser.error("--storage, --cpus, --memory and --original-env require private bench")
     if opt.original_image is not None and (external or opt.action != "bench" and (opt.server or opt.action != "replay")):
         parser.error("--original-image requires private bench or a replay of the original")
+    if opt.services and (external or opt.action not in {"record", "replay", "test"} or "--fresh" in flags):
+        parser.error("--services requires a private record, replay or test, without --fresh")
+    if opt.action in {"record", "replay"} and any(bool(SERVICE_SUITE.match(arg)) != opt.services for arg in args if arg[0] != "-"):
+        parser.error("the suites pay-*, push-* and discord-* need --services, and all others run without it")
     if bad_image(opt.original_image):
         parser.error("invalid --original-image")
     if opt.cpus is not None and not 0.01 <= opt.cpus <= 1000 or opt.memory is not None and opt.memory < 64:
@@ -525,6 +576,9 @@ def launch(argv):
         parser.error("bench requires --output DIR, a new or empty directory for the results of one run")
     if args and opt.action in {"audit", "build"}:
         parser.error("unexpected arguments")
+    tickets = opt.action in ("record", "replay") and args == ["tickets"]
+    if tickets and external:
+        parser.error("tickets needs the private laboratory")
     docker = local_docker()
     servers = {}
     private_bench = opt.action == "bench" and not external
@@ -557,7 +611,7 @@ def launch(argv):
             parser.error("--network requires an explicit target")
         context = sandbox(docker, opt.game, opt)
     with context as active:
-        node, service, clock = (active, None, None) if external else active
+        node, service, clock, services = (active, None, None, {}) if external else active
         copy_code(docker, node, recordings=True)
         # From here on nothing reads the lab's files again.
         if private_bench and digest() != lab:
@@ -570,6 +624,14 @@ def launch(argv):
         if private_bench:
             env.append(f"DATABASE_URL={DATABASE}_fixture")
         run = [*docker, "exec", "-i", node, *env, "node", "reference/run.mjs", opt.action, *args]
+        if tickets:
+            # Run the CLI beside the observer, as in the bot laboratory. No HTTP server.
+            script = "apps/api/scripts/export-support-tickets.ts"
+            files = {script: subprocess.check_output(["git", "-C", opt.game, "show", schema.PINNED_COMMIT + ":" + script])}
+            if opt.server:
+                files["reference/online"] = opt.server.read_bytes()
+            _run(*docker, "exec", "-i", node, "tar", "-xf", "-", "-C", "/game", data=tar(files), timeout=60)
+            run = [*docker, "exec", "-i", node, *env, "node", "reference/tickets.mjs", opt.action]
         folder = "recordings" if opt.action == "record" else "measurements"
         if opt.action == "bench":
             folder += "/people" if "--people" in flags else "/live" if "--live" in flags else ""
@@ -583,21 +645,27 @@ def launch(argv):
             surroundings = {"storage": storage(service, opt.storage or "memory"),
                             "lab": {"sha256": lab, "machine": machine(opt), "images": used_images(service, node)}}
             code = run_trials(service, node, clock, run, servers, surroundings, save=lambda: copy(".", check=False))
-        elif opt.server:
-            with started(service, node, clock, servers["candidate"]) as server:
+        elif opt.server and not tickets:
+            native = servers["candidate"]
+            if services:
+                native = with_services(native, services)
+            with started(service, node, clock, native) as server:
                 code = run_client(docker, run, server)
         else:
             code = subprocess.run(run).returncode
         if opt.action == "bench":
             copy(".", check=not code)
-        partial = code == 2 and opt.action == "record"
+        if tickets and opt.action == "record" and not code:
+            copy("tickets.cli.gz")
+            return
+        partial = code == 2 and opt.action == "record" and not tickets
         if code and not partial:
             if code == 1 and opt.action == "replay":
                 _run(*docker, "exec", node, "test", "-f", "/tmp/replay-differences")
                 return 1
             raise CommandError(f"{opt.action} failed (client exit {code})")
         if opt.action == "record":
-            names, failure = recording_files(docker, node, args, opt.output, partial)
+            names, failure = recording_files(docker, node, args, opt.output, partial, opt.services)
             for name in names:
                 copy(name)
             if partial:

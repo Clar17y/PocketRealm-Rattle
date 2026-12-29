@@ -1,0 +1,31 @@
+//! Own just the fields of the checked request for the lifetime of the board job.
+use super::*;
+
+pub(super) type Job = Box<dyn Act + Send>;
+
+struct Action<F> {
+    request: String,
+    seed: u32,
+    mode: Mode,
+    run: F,
+}
+
+impl<F: Fn(&mut Tx<'_>, &str) -> Work<Done>> Act for Action<F> {
+    fn players(&self) -> &[String] { &[] }
+    fn mode(&self) -> Mode { self.mode }
+    fn seed(&self) -> u32 { self.seed }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> { (self.run)(tx, &self.request) }
+}
+
+pub(super) fn job(id: &str, seed: u32, mode: Mode,
+    run: impl Fn(&mut Tx<'_>, &str) -> Work<Done> + Send + 'static) -> Job {
+    Box::new(Action { request: id.into(), seed, mode, run })
+}
+
+pub(super) fn internal(req: &str) -> Done {
+    let mut done = error(req, 500, "INTERNAL_ERROR", "Internal server error");
+    done.save_refusal = true;
+    done
+}
+
+pub(super) use discordmember::{date, error, required as text, unlinked};

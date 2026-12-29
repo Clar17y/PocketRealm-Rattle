@@ -1,12 +1,14 @@
 {
-  "checksum": "fb2af1fce1e74ef2f0673a7f58e9525195ce1fc418bf99fa4b280a14d40d15c3",
+  "checksum": "ca90ed0ea56d012b076c88c5cab2d6950e8d7b83549aebfd7fc6834c113d538d",
   "failed": [],
   "image": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
-  "input": "2ac67c43c050f9e9dc4cb3956e2c9b7c7d23ed9886e485595780c7f0ee505e22",
-  "log": "6367e84884b90d0484d38078d7c7ce87853e2ed28b96a0f3a4770ab3f09ad73e",
+  "input": "7960d5c62603bfc281ff012dd2a16c524093e3fdfccbb718d2d7e9215a7ec41e",
+  "log": "571ca0c82c96a210eb10512dc1ed704b40108afcb1f847cdb631228ce1d4b1af",
   "programs": {
-    "online": "fe3830157e76a32453b4d9449cf0d17431187b47ff16739d982b12c4bb3bdfa6",
-    "standstill": "1daa2c45f6b52e068fc88b51709080c5939fe35f0e4100b824d62e233088361d"
+    "botstandstill": "44c282efed2e6e1c37e73aad04be1987a93d16bde9c9062e15a76f0540c3c039",
+    "discordbot": "32a2182c483f2d3969581f8b23e356b04876635a500dae3b0bee6a81be25fadd",
+    "online": "895d048ef03432564e8c39a2fcd1fdc902466ea18f1331191bb702de6b3057ad",
+    "standstill": "431c8e357964b2024496347ff7024450151edb8c52f57c025770d586fd7d6c00"
   },
   "result": {
     "backlog": {
@@ -19,7 +21,7 @@
         {
           "left": 0,
           "merged": 50,
-          "seconds": 0.6474253290216438
+          "seconds": 0.6077182450098917
         }
       ],
       "sites": 10000
@@ -89,6 +91,36 @@
         "periodic",
         "latency"
       ],
+      "discord_desk.py": [
+        "messages",
+        "adjustments",
+        "race",
+        "tickets",
+        "webhook",
+        "delivery",
+        "notices",
+        "concurrent_receipts",
+        "clocks",
+        "overlapping_scans",
+        "episodes",
+        "scout",
+        "launch",
+        "finish",
+        "appearance",
+        "kill",
+        "wipe"
+      ],
+      "discord_links.py": [
+        "links",
+        "code_lifetime",
+        "conflicts",
+        "duels",
+        "final_read",
+        "failures",
+        "ranking",
+        "catalogue",
+        "ingredients"
+      ],
       "hall.py": [
         "test_tax_service",
         "test_one_player_simultaneous",
@@ -99,6 +131,42 @@
         "test_member_races",
         "test_last_materials",
         "test_disband_races"
+      ],
+      "hosted.py": [
+        "settings",
+        "outside_settings",
+        "stripe_settings",
+        "unreachable",
+        "log_levels",
+        "origins",
+        "letters",
+        "health",
+        "tls",
+        "memory",
+        "outage",
+        "batches",
+        "prebuilt",
+        "unbuilt",
+        "beside",
+        "lifecycle",
+        "preflight",
+        "notice_backlog",
+        "triage_queue"
+      ],
+      "jobs.py": [
+        "retention"
+      ],
+      "outside.py": [
+        "scheduled"
+      ],
+      "payments.py": [
+        "guards",
+        "ownership",
+        "recovery",
+        "concurrent",
+        "causes",
+        "transport",
+        "farewell"
       ],
       "people.py": [
         "mutual_requests",
@@ -115,6 +183,25 @@
         "live_actions",
         "guild_credit",
         "unarmed"
+      ],
+      "push.py": [
+        "settings",
+        "local",
+        "legacy_tls",
+        "outcomes",
+        "commits",
+        "limits",
+        "bound",
+        "services",
+        "rest",
+        "page_retry",
+        "wins",
+        "pages",
+        "broadcast",
+        "periodic",
+        "disabled",
+        "refresh",
+        "explore"
       ],
       "rounds.py": [
         "aside",
@@ -196,21 +283,21 @@
       ]
     },
     "core": {
-      "asked": 1078,
+      "asked": 1215,
       "cut_ms": {
         "after": 14,
-        "before": 40,
+        "before": 35,
         "late": 1511
       },
-      "deadlock_ms": 1033,
+      "deadlock_ms": 1032,
       "ended": 22,
-      "killed_ms": 1562,
+      "killed_ms": 1571,
       "other_actions": 50,
       "read_ms": 1,
-      "ready_ms": 63,
-      "receipt_ms": 2287,
-      "saved": 1078,
-      "slowest_ms": 13,
+      "ready_ms": 62,
+      "receipt_ms": 2286,
+      "saved": 1215,
+      "slowest_ms": 10,
       "unknown_seconds": 15
     },
     "delayed_merge": {
@@ -218,52 +305,53 @@
         "1 characters remaining"
       ],
       "merged": 0,
-      "seconds": 7.026962513977196
+      "seconds": 7.030207840027288
     },
+    "discord_refusals": 106,
     "load": [
       {
         "clients": 10,
         "kind": "read",
-        "load": 0.4169921875,
-        "max": 3.6,
-        "p50": 0.53,
-        "p95": 0.86,
-        "p99": 1.15,
-        "perSecond": 17296,
-        "requests": 34593,
+        "load": 0.48779296875,
+        "max": 1.53,
+        "p50": 0.48,
+        "p95": 0.78,
+        "p99": 0.98,
+        "perSecond": 18982,
+        "requests": 37965,
         "seconds": 2.0,
         "statuses": {
-          "429": 34593
+          "429": 37965
         },
         "workers": 8
       },
       {
         "clients": 10,
         "kind": "write",
-        "load": 0.4638671875,
-        "max": 19.03,
-        "p50": 2.78,
-        "p95": 4.99,
-        "p99": 7.96,
-        "perSecond": 3231,
-        "requests": 6463,
+        "load": 0.529296875,
+        "max": 10.29,
+        "p50": 2.34,
+        "p95": 2.88,
+        "p99": 3.28,
+        "perSecond": 4189,
+        "requests": 8379,
         "seconds": 2.0,
         "statuses": {
-          "200": 6463
+          "200": 8379
         },
         "workers": 8
       }
     ],
     "merge": [
       {
-        "left": 351,
-        "merged": 649,
-        "seconds": 6.01
+        "left": 314,
+        "merged": 686,
+        "seconds": 6.0
       },
       {
         "left": 0,
-        "merged": 351,
-        "seconds": 3.12
+        "merged": 314,
+        "seconds": 2.67
       }
     ],
     "recovery": {
@@ -295,7 +383,7 @@
       ]
     },
     "roulette": {
-      "seconds": 0.4235159999807365,
+      "seconds": 0.38362651999341324,
       "statements": 26,
       "winners": 3000
     },
@@ -315,6 +403,9 @@
       "bootstrap.py",
       "check.py ./online",
       "crowd.py ./online",
+      "discord_desk.py ./online",
+      "discord_links.py ./online",
+      "discord_tools.py ./botstandstill",
       "door.py ./online",
       "entry.py ./online",
       "faults.py check",
@@ -332,13 +423,18 @@
       "office.py ./online winners",
       "office.py ./online integration",
       "order.py ./online",
+      "outside.py ./online",
+      "outside_fields.py ./online",
+      "payments.py ./online",
       "people.py ./online",
+      "push.py ./online",
       "rounds.py ./online",
       "rows.py",
       "settle.py",
       "statements.py",
       "storm.py ./online players=40 seconds=2 seed=51",
       "storm.py ./online players=200 seconds=2 seed=202",
+      "tickets.py ./online",
       "world.py ground",
       "world.py nodes",
       "world.py mining",
@@ -361,13 +457,13 @@
     ],
     "scale": [
       {
-        "alone_ms": 3.112932958174497,
-        "busy_ms": 2.8156289481557906,
+        "alone_ms": 2.66426894813776,
+        "busy_ms": 2.7529430226422846,
         "characters": 1000,
         "mode": "pages",
         "summary_ms": [
-          19.1,
-          18.4
+          18.3,
+          18.6
         ],
         "weekly_seconds": []
       },
@@ -375,7 +471,7 @@
         "characters": 5000,
         "mode": "pages",
         "summary_ms": [
-          62.8
+          67.2
         ],
         "weekly_seconds": []
       },
@@ -383,7 +479,7 @@
         "characters": 20000,
         "mode": "pages",
         "summary_ms": [
-          245.3
+          272.4
         ],
         "weekly_seconds": []
       },
@@ -391,23 +487,23 @@
         "characters": 20000,
         "mode": "weekly",
         "summary_ms": [
-          240.0
+          292.6
         ],
         "weekly_seconds": [
-          3.523,
-          5.479
+          3.242,
+          4.964
         ]
       },
       {
         "characters": 20000,
         "mode": "end",
         "remaining": [
-          11,
+          10,
           0
         ],
         "seconds": [
-          6.400072797026951,
-          2.2059520140173845
+          6.566069703025278,
+          1.8175022510113195
         ]
       }
     ],
@@ -563,20 +659,20 @@
         "abandoned": 20,
         "audits": 5,
         "kills": 2,
-        "maximum": 1.474,
+        "maximum": 1.294,
         "players": 40,
         "probes": 2,
-        "requests": 2860,
+        "requests": 3020,
         "seed": 51
       },
       {
         "abandoned": 100,
         "audits": 5,
         "kills": 2,
-        "maximum": 2.038,
+        "maximum": 1.925,
         "players": 200,
         "probes": 2,
-        "requests": 9648,
+        "requests": 9848,
         "seed": 202
       }
     ]

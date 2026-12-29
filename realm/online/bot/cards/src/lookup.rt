@@ -1,0 +1,110 @@
+use super::*;
+
+fn escaped(v: &Json, key: &str) -> String { escape(field(v, key)) }
+
+fn season(out: &mut Vec<String>, v: &Json) {
+    if let Some(season @ Json::Object(_)) = v.get("season") {
+        out.push(format!("🗓️ Seasonal — {}", escaped(season, "name")));
+    }
+}
+
+fn flavor(out: &mut Vec<String>, s: &str) {
+    if !s.is_empty() { out.push(format!("_{}_", escape(&truncate(s, 300)))); }
+}
+
+fn more(out: &mut Vec<String>, total: usize, limit: usize, suffix: &str) {
+    if total > limit { out.push(format!("…and {} more{suffix}", total.saturating_sub(limit))); }
+}
+
+fn item(v: &Json, map: &Json) -> Json {
+    let mut meta = vec![format!("Type: {}", escaped(v, "itemType")), format!("Tier {}", value(v, "tier"))];
+    if !field(v, "slot").is_empty() { meta.push(format!("Slot: {}", escaped(v, "slot"))); }
+    if !field(v, "weightClass").is_empty() { meta.push(escaped(v, "weightClass")); }
+    let mut out = vec![meta.join(" • ")];
+    season(&mut out, v);
+    let level = value(v, "requiredLevel");
+    if !field(v, "requiredSkill").is_empty() {
+        out.push(format!("**Requires:** {} Lv. {level}", escaped(v, "requiredSkill")));
+    } else if number(get(v, "requiredLevel")) > 1.0 { out.push(format!("**Requires:** Level {level}")); }
+    let stats = list(get(v, "stats"));
+    if !stats.is_empty() { out.push("**Stats**".to_string()); }
+    for stat in stats { out.push(format!("• {}: {}", escaped(stat, "key"), value(stat, "value"))); }
+    let sources = get(v, "sources");
+    let drops = list(get(sources, "drops"));
+    if !drops.is_empty() { out.push("**Dropped by**".to_string()); }
+    for drop in drops.iter().take(15) {
+        out.push(format!("• {} ({}) — {}%", escaped(drop, "mobName"), escaped(drop, "zoneName"), value(drop, "dropRatePct")));
+    }
+    more(&mut out, drops.len(), 15, "");
+    if let Some(craft @ Json::Object(_)) = sources.get("craft") {
+        out.push(format!("**Crafted** ({} Lv. {}, {} turns)", escaped(craft, "skillType"),
+            value(craft, "requiredLevel"), value(craft, "turnCost")));
+        let mats = list(get(craft, "materials"));
+        for mat in mats.iter().take(15) { out.push(format!("• {} ×{}", escaped(mat, "name"), value(mat, "quantity"))); }
+        more(&mut out, mats.len(), 15, "");
+    } else if drops.is_empty() { out.push("_No known drop or craft source._".to_string()); }
+    if matches!(get(v, "sellPrice"), Json::Number(_)) { out.push(format!("Sell: {}g", value(v, "sellPrice"))); }
+    flavor(&mut out, field(v, "flavorText"));
+    lines("item", &escaped(v, "name"), &out, map, &Json::Null)
+}
+
+fn mob(v: &Json, map: &Json) -> Json {
+    let mut out = Vec::new();
+    if yes(get(v, "isBoss")) { out.push("**Boss**".to_string()); }
+    season(&mut out, v);
+    let zones: Vec<String> = list(get(v, "zones")).iter().map(|zone| escape(text(zone))).collect();
+    let location = if yes(get(v, "isExpeditionMob")) { "Expeditions (expedition only)".to_string() }
+        else if zones.is_empty() { "_Unknown_".to_string() } else { zones.join(", ") };
+    out.push(format!("**Found in:** {location}"));
+    let drops = list(get(v, "drops"));
+    out.push(if drops.is_empty() { "_No known drops._" } else { "**Drops**" }.to_string());
+    for drop in drops.iter().take(15) {
+        let min = value(drop, "minQty");
+        let max = value(drop, "maxQty");
+        let quantity = if min == max { min } else { format!("{min}-{max}") };
+        out.push(format!("• {} — {}% (×{quantity})", escaped(drop, "itemName"), value(drop, "dropRatePct")));
+    }
+    more(&mut out, drops.len(), 15, "");
+    flavor(&mut out, field(v, "flavorAppearance"));
+    lines("mob", &escaped(v, "name"), &out, map, &Json::Null)
+}
+
+fn resources(v: &Json, map: &Json) -> Json {
+    let mut out = Vec::new();
+    let resources = list(get(v, "resources"));
+    for resource in resources.iter().take(15) {
+        let mut title = escaped(resource, "name");
+        if matches!(get(resource, "tier"), Json::Number(_)) {
+            title.push_str(&format!(" (Tier {})", value(resource, "tier")));
+        }
+        out.push(format!("**{title}**"));
+        let zones = list(get(resource, "zones"));
+        for zone in zones.iter().take(8) {
+            out.push(format!("• {} — {} Lv. {}, {}% discovery, capacity {}-{}",
+                escaped(zone, "name"), escaped(zone, "skillRequired"), value(zone, "levelRequired"),
+                value(zone, "discoveryChancePct"), value(zone, "minCapacity"), value(zone, "maxCapacity")));
+        }
+        more(&mut out, zones.len(), 8, " zones");
+    }
+    more(&mut out, resources.len(), 15, " resources");
+    lines("resource", &format!("Resources matching \"{}\"", escaped(v, "query")), &out, map, &Json::Null)
+}
+
+pub(super) fn build(name: &str, a: &Json, b: &Json, c: &Json, d: &Json) -> Option<Json> {
+    Some(match name {
+        "buildItemCard" => item(a, b),
+        "buildMobCard" => mob(a, b),
+        "buildResourceCard" => resources(a, b),
+        "buildSuggestionCard" => {
+            let kind = text(c);
+            let mut body = vec!["Did you mean:".to_string()];
+            for entry in list(b) { body.push(format!("• {}", escape(text(entry)))); }
+            lines(kind, &format!("No exact {kind} match for \"{}\"", escape(text(a))), &body, d, &Json::Null)
+        }
+        "buildNotFoundCard" => {
+            let kind = text(b);
+            status("info", &format!("No {kind} found"), &format!("No {kind} found for \"{}\".", escape(text(a))), c)
+        }
+        _ => return None,
+    })
+}

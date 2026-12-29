@@ -5,6 +5,9 @@ use onlineworks::Done;
 /// The board key of all ranking work that isn't for a visitor: the weekly job, season end, evaluation and merge.
 pub const RANKING_WORK: &str = "awards/work";
 
+/// Serialize visitor requests that refresh the same rankings.
+pub const RANKING_READ: &str = "awards/rankings";
+
 pub fn encode(value: &json::Json) -> String {
     let mut bytes = Vec::new();
     json::push_value(&mut bytes, value);

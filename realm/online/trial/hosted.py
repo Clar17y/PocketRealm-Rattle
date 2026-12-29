@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit, urlunsplit
 
 import rows
-from check import DATABASE, SECRET, Proxy, Session, newcomer, port, server, sql, waits
+from check import DATABASE, SECRET, Proxy, Session, logs, newcomer, port, server, sql, waits
 
 PROGRAM = sys.argv[1]
 DB = urlsplit(DATABASE)
@@ -47,6 +47,98 @@ def refused(expected, **changes):
     for value in (DB.password, SECRET, "private-marker"):
         assert value not in err
     return err
+
+
+def notice_backlog():
+    import discord_desk as desk
+    from check import soon
+    rows.load(rows.tables())
+    desk.link(kinds=["turns_capped"])
+    sql(f"""UPDATE accounts SET is_premium=false;
+            UPDATE turn_banks SET current_turns=64800,last_regen_at=now();
+            INSERT INTO {desk.EVENTS}(id,discord_guild_id,type,payload,delivered_at)
+            SELECT 'old-'||i,'{desk.GUILD}','other','{{}}',now()-interval '31 days' FROM generate_series(1,10005) i""")
+    old = f"SELECT count(*) FROM {desk.EVENTS} WHERE delivered_at IS NOT NULL"
+    with hosted(**desk.ON):
+        soon(f"SELECT count(*) FROM {desk.EVENTS} WHERE type='turns_capped'", [["1"]])
+        assert sql(old) == [["5"]], "unbounded notice cleanup"
+    with hosted(**desk.ON):
+        soon(old, [["0"]])
+    assert len(desk.events("turns_capped")) == 1
+
+
+def triage_queue():
+    import discord_desk as desk
+    import outside
+    from check import eventually
+    rows.load(rows.tables())
+    desk.link()
+    warning = "warning support triage delivery failed"
+    with outside.certified() as path, tempfile.TemporaryFile() as log:
+        # A missing trust file at the first ticket prevents initialization. The ticket still commits.
+        url = "https://localhost:1/private-marker"
+        with hosted(log=log, SSL_CERT_FILE=path / "missing", DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL=url, **desk.ON) as app:
+            for _ in range(2):
+                desk.bot(app, "reports", desk.REPORT, 201)
+        assert logs(log).count(warning) == 2
+        with hosted(log=log, SSL_CERT_FILE=path / "issuer.crt", DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL=url, **desk.ON) as app:
+            desk.bot(app, "reports", desk.REPORT, 201)
+            eventually(lambda: logs(log).count(warning) == 3)
+        with outside.service(path, "hold") as (box, tls):
+            with hosted(log=log, DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL=box.url, **desk.ON, **tls) as app:
+                desk.bot(app, "reports", desk.REPORT, 201)
+                eventually(lambda: box.received)
+                def create(i):
+                    headers = {"x-pocketrealm-bot-key": outside.BOT_KEY, "X-Forwarded-For": f"192.0.2.{1+i//100}"}
+                    assert app.ask("POST", outside.DISCORD + "reports", body=desk.REPORT, headers=headers)[0] == 201
+                with ThreadPoolExecutor(8) as pool:
+                    list(pool.map(create, range(256)))
+                assert len(box.received) == 1 and logs(log).count(warning) == 3
+                create(256)
+                eventually(lambda: logs(log).count(warning) == 4)
+                assert len(box.received) == 1, "first card timed out before saturation"
+                box.release.set()
+                eventually(lambda: len(box.received) == 257, seconds=30)
+        assert logs(log).count(warning) == 4 and "private-marker" not in logs(log)
+        assert sql("SELECT count(*) FROM support_tickets WHERE discord_message_id IS NULL") == [["261"]]
+
+
+def stripe_settings():
+    from outside import certified
+    with certified() as path:
+        tls = dict(SSL_CERT_FILE=path / "issuer.crt")
+        key = dict(STRIPE_SECRET_KEY="private-marker", **tls)
+        for name in ("STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"):
+            for suffix in (" ", "\n"):
+                refused(name + " needs", APP_URL="https://game.invalid", **tls, **{name: "private-marker" + suffix})
+        for url in (None, "", "https://game.invalid/", "https://game.invalid/path"):
+            refused("APP_URL needs", APP_URL=url, **key)
+        with hosted(APP_URL="https://game.invalid", **key) as app:
+            app.ready()
+    print("Stripe secrets and checkout return origin passed")
+
+
+def outside_settings():
+    refused("STRIPE_URL needs a base URL without a query", STRIPE_URL="https://localhost:8443/proxy?region=uk")
+    with hosted(PORT=port(), STRIPE_URL="https://localhost:8443/proxy/", STRIPE_WEBHOOK_SECRET="   ") as app:
+        app.ready()
+        assert app.ask("POST", "/api/v1/premium/webhook/stripe", body={})[0] == 404
+    for name in ("DISCORD_INTERNAL_API_KEY", "DISCORD_LINK_CODE_SECRET"):
+        refused(name + " needs", **{name: "x" * 31})
+    for name in ("STRIPE_URL", "DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL", "POCKETREALM_WEB_BASE_URL", "PUBLIC_WEB_URL"):
+        refused(name + " needs", **{name: "http://private-marker.invalid/"})
+    for key in ("VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"):
+        refused("Set VAPID_PUBLIC_KEY", **{key: "private-marker"})
+    refused("Set VAPID_PUBLIC_KEY", VAPID_PUBLIC_KEY="key", VAPID_PRIVATE_KEY="key", VAPID_SUBJECT="")
+    for options in [
+        dict(STRIPE_SECRET_KEY="", VAPID_SUBJECT="", DISCORD_INTERNAL_API_KEY="", STRIPE_URL="",
+             DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL=" \ufeff "),
+        dict(DISCORD_INTERNAL_API_KEY="x" * 32, DISCORD_LINK_CODE_SECRET="y" * 32, PUBLIC_WEB_URL="https://example.invalid",
+             STRIPE_URL="https://localhost:8443", DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL=" \thttps://example.invalid/notify \ufeff"),
+    ]:
+        with hosted(PORT=port(), **options) as app:
+            app.ready()
+    print("outside settings passed")
 
 
 def settings():
@@ -241,6 +333,20 @@ def preflight():
                UPDATE item_templates SET base_stats='{"magicPower":1001}' WHERE id='gloves';""")
         only("item_templates.base_stats")
         sql("DELETE FROM items WHERE id IN ('gloves','blade'); DELETE FROM item_templates WHERE id IN ('gloves','blade');")
+        # A world keeps the amounts of its seed. The fights know those of both seeds, and an effect that nobody can drink is none.
+        sql("INSERT INTO item_templates(id,name,item_type,required_level,stackable) VALUES('bottle','Stamina Potion','consumable',1,true);")
+        for effect, *wrong in (('{"type":"restore_stamina","value":60}',), ('{"type":"restore_stamina","value":100}',),
+                               ('{"type":"unknown","value":61}',),
+                               ('{"type":"restore_stamina","value":61}', "item_templates.consumable_effect"),
+                               ('{"type":"heal_flat","value":50}',), ('{"type":"cleanse_magic_dot"}',),
+                               ('{"type":"cleanse_magic_dot","value":0}', "item_templates.consumable_effect"),
+                               ('{"type":"buff_defence","value":15}',),
+                               ('{"type":"buff_attack","value":0.25,"duration":5}',),
+                               ('{"type":"buff_defence","value":20,"duration":5}', "item_templates.consumable_effect"),
+                               ('{"type":"heal_percent","value":0.05}', "item_templates.consumable_effect")):
+            sql(f"UPDATE item_templates SET consumable_effect='{effect}' WHERE id='bottle';")
+            only(*wrong)
+        sql("DELETE FROM item_templates WHERE id='bottle';")
         # Unspent points count too, because nobody can spend them any more.
         sql("""UPDATE players SET attributes='{"vitality":100}',attribute_points=61;""")
         only("players.attribute budget")
@@ -404,7 +510,7 @@ def prebuilt():
             # Every timer of a second runs at least twice.
             time.sleep(2.5)
             sql("DELETE FROM roulette_bets; DELETE FROM roulette_rounds;")
-        text = os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0).decode()
+        text = logs(log)
         assert " 42501 " not in text and "private-marker" not in text, text
     print("a role that owns none of the game's tables started twice, registered a player and spun the wheel")
 
@@ -577,7 +683,9 @@ def memory():
 
 
 if __name__ == "__main__":
-    for case in (settings, unreachable, log_levels, origins, letters, health, tls, memory, outage, batches, prebuilt, unbuilt,
-                 beside, lifecycle, preflight):
+    for case in (settings, outside_settings, stripe_settings, unreachable, log_levels, origins, letters, health, tls, memory, outage, batches,
+                 prebuilt, unbuilt, beside, lifecycle, preflight, notice_backlog, triage_queue):
         if len(sys.argv) < 3 or case.__name__ in sys.argv[2:]:
+            start = time.monotonic()
             case()
+            print(f"ok {case.__name__} ({time.monotonic() - start:.1f} s)", flush=True)

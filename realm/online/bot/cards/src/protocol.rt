@@ -1,0 +1,23 @@
+use super::*;
+
+fn response(line: &[u8]) -> Option<Vec<u8>> {
+    let request = json::read(line)?;
+    let path = field(&request, "path");
+    let name = field(&request, "name");
+    let Json::List(args) = request.get("args")? else { return None; };
+    let mut out = b"{\"value\":".to_vec();
+    if path == "utils" && name == "truncateText" {
+        let (prefix, high) = format::cut(text(arg(args, 0)), count(number(arg(args, 1))));
+        json::push_text(&mut out, &prefix);
+        if let Some(code) = high {
+            out.pop();
+            out.extend_from_slice(format!("\\u{code:04x}...\"").as_bytes());
+        }
+    } else { json::push_value(&mut out, &call(path, name, args)?); }
+    out.push(b'}');
+    Some(out)
+}
+
+pub fn answer(line: &[u8]) -> Vec<u8> {
+    response(line).unwrap_or_else(|| b"{\"error\":true}".to_vec())
+}

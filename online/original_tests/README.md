@@ -1,8 +1,11 @@
 # The original's own tests, read against the server
 
-The counts and verdicts describe the first version at `0372c6b1`. See [the repairs](#repaired-since-the-first-version) for what changed.
+The counts and verdicts describe the first version at `0372c6b1`. See [the repairs](#repaired-since-the-first-version) for what changed. Only [the last chapter](#payments-push-messages-discord-and-the-bot) is about a later version.
 
-The backend of PocketRealm has 182 files with 2,656 unit tests. They call its TypeScript functions directly, often with a stand-in for the database, so they can't run against another server. 254 of them belong to parts that this server leaves out, such as Discord, payments and push messages.
+The backend of PocketRealm has 182 files with 2,656 unit tests. They call its TypeScript functions directly, often with a stand-in for the database, so they can't run against another server. The first comparison excluded 254 tests, including Discord, payments and push messages.
+
+The [current server](../../realm/online/README.md#where-the-outside-services-live) includes those services.
+Their recorded requests and replies are separate evidence. The historical totals below still exclude all 254 tests.
 
 In December 2026 we asked for each of the other 2,402: would the Rattle server do what this test expects? 24 automated readers answered by reading both sources. **Nobody ran these tests against the Rattle server, and no person checked the answers.**
 
@@ -211,3 +214,17 @@ The last column names the [trial](../../realm/online/trial) and the case that ch
 | 47 | world 2 | Travel saves all ambushes in one statement without returning the rows. | `world.py laden` |
 | 53 | accounts 8 | A blank action filter includes all actions. | `office.py boundaries` |
 | 54 | world 1 | An event deadline drops fractions of a millisecond after adding its duration. | `rounds.py events` |
+
+## Payments, push messages, Discord and the bot
+
+The current server and the [Discord bot](../bot/README.md) cover the 254 tests that the first comparison left out, and the 321 tests of the original's bot. On 28 December 2026, 16 more automated readers asked the same question for these 575 tests. They read the sources at [`afe51ef3`](https://github.com/Clar17y/PocketRealm-Rattle/tree/afe51ef38727ce51bf9bad66328360d1fc6a2a40). Again nobody ran the tests against our programs, and no second reader checked the answers "same".
+
+| Area | Tests | Same | Known difference | New difference | Inner detail |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Payments and push messages | 34 | 31 | 1 | 1 | 1 |
+| Discord on the server | 220 | 211 | 6 | 1 | 2 |
+| Discord bot | 321 | 291 | 1 | 8 | 21 |
+
+An inner detail is, for example, which function a mock received or whether a source file imports Prisma. The command that sets up a Discord server came a day later, and its 13 tests were read again then. [`additions.jsonl`](additions.jsonl) has one line for each test. Where known, `shown_by` names the recording, trial or unit test that shows the behaviour. A recording holds what the original did. The trials and unit tests ran only our programs.
+
+Eight of the ten new differences are repaired: the bot now logs what seven of these tests expect, and its requests without a body carry no `content-type`. The other two tests give an inner function a value that neither a request nor the database can give it.

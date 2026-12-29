@@ -169,15 +169,16 @@ class Report(unittest.TestCase):
         self.assertEqual({c["path"] for c in self.data["crates"]["server"]} - needed, set())
         # These build packages of the local game once more. Only `siteplay` adds a few lines of its own, which are not counted.
         self.assertEqual({p for p in needed if p.startswith("realm/online/")} - {c["path"] for c in self.data["crates"]["server"]},
-                         {"realm/online/shared/hand/pvp", "realm/online/shared/hand/tactics", "realm/online/parts/battle/siteplay"})
+                         {"realm/online/shared/hand/pvp", "realm/online/shared/hand/raidfight", "realm/online/shared/hand/tactics",
+                          "realm/online/parts/battle/siteplay"})
 
     def test_the_text_about_the_server_is_current(self):
         text = (HERE / "SERVER.md").read_text(encoding="utf-8")
         self.assertNotIn("@@", text, "a result of the last run is missing")
         self.assertGreater(2 * self.data["server_rule_clauses"], self.data["game_clauses"],
                            "the text says that the server calls most rules of the local game")
-        self.assertTrue(0.9 < self.data["server_code_lines"] / self.data["app_code_lines"] < 1,
-                        "the text says that the server is nearly as large as the application")
+        self.assertIn("The server is slightly larger than the application of the local game", text)
+        self.assertTrue(1 < self.data["server_code_lines"] / self.data["app_code_lines"] < 1.1)
         for size in ("half", "one", "whole"):
             self.assertGreater(self.data[f"people_server_{size}"], self.data[f"people_failed_{size}"],
                                "the text says that the Rattle server bore more people on every size of machine")

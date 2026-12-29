@@ -42,6 +42,17 @@ def standstill(program: str) -> str:
     return str(Path(program).absolute().with_name("standstill"))
 
 
+def logs(log):
+    return os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0).decode()
+
+
+def eventually(test, seconds=6, *, interval=.02, message='condition timed out'):
+    end = time.monotonic() + seconds
+    while not test():
+        assert time.monotonic() < end, message
+        time.sleep(interval)
+
+
 def port():
     with socket.create_server(("127.0.0.1", 0)) as reserve:
         return reserve.getsockname()[1]
@@ -328,6 +339,23 @@ def held(rows_of):
         holder.close()
 
 
+def contend(lock, first, second):
+    """Hold the resource until both requests are waiting, directly or behind each other."""
+    with ThreadPoolExecutor(2) as pool:
+        with closing(Session()) as holder:
+            holder.ask(f"BEGIN; {lock};")
+            pid, = holder.ask("SELECT pg_backend_pid();")
+            jobs = pool.submit(first), pool.submit(second)
+            soon(f"""WITH RECURSIVE blocked(pid) AS (
+                        SELECT {int(pid)} UNION
+                        SELECT a.pid FROM pg_stat_activity a JOIN blocked b ON b.pid = ANY(pg_blocking_pids(a.pid))
+                        WHERE a.datname=current_database() AND a.wait_event_type='Lock'
+                     ) SELECT count(*)-1 FROM blocked""", [["2"]], seconds=5)
+            assert not any(job.done() for job in jobs)
+            holder.ask("ROLLBACK;")
+        return tuple(job.result() for job in jobs)
+
+
 # The original's rule, written again from its TypeScript.
 def snapshot(stored, progress, elapsed_ms, rate, cap):
     if stored >= cap:
@@ -357,7 +385,7 @@ def health(program):
         assert s.spend("nobody", 1)[1]["error"]["code"] == "NOT_FOUND"
         for bad in ({}, {"amount": 1.5}, {"amount": "1"}, {"amount": -1}, []):
             assert s.ask("POST", "/api/v1/turns/spend", player(1), bad)[1]["error"]["code"] == "VALIDATION_ERROR"
-        # The report says that this server does not have these addresses.
+        # Without the payment and Discord settings the server hides these routes.
         for route in json.loads((RECORDINGS / "routes.json").read_text())["excluded"]:
             method, path = route.split(" ")
             assert s.ask(method, path, player(1))[:2] == (404, page.replace("GET /nothing", route)), route
@@ -1482,12 +1510,11 @@ def hashes(program):
 @contextmanager
 def reset_owner(program, name):
     """Use the mail trial's trust root and a closed loopback port for the reset link."""
-    from mail import authorities
+    from outside import certified
 
-    with tempfile.TemporaryDirectory() as folder:
-        authorities(Path(folder))
+    with certified() as path:
         with newcomer(program, name, RESEND_API_KEY="re_local_fixture", RESEND_URL="https://127.0.0.1:1/emails",
-                      SSL_CERT_FILE=Path(folder) / "issuer.crt") as owner:
+                      SSL_CERT_FILE=path / "issuer.crt") as owner:
             yield owner
 
 

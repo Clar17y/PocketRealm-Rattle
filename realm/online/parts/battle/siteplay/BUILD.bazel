@@ -1,9 +1,14 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
-# Keep the room rules, tests and proofs together. Only this build accepts a saved enemy from the server.
+# Keep the room rules, tests and proofs together. Only this build accepts a saved enemy from the server and the
+# potions that an older world keeps.
 genrule(
     name = "sources",
-    srcs = ["//realm/siteplay:siteplay_files", "configure.rt"],
+    srcs = [
+        "configure.rt",
+        "//realm/online/shared/hand:bottles.sed",
+        "//realm/siteplay:siteplay_files",
+    ],
     outs = [
         "proofs/Invariants.antt",
         "proofs/Lib.antt",
@@ -15,16 +20,14 @@ genrule(
     ],
     cmd = """
         for file in $(OUTS); do
-            source="realm/siteplay/$${file#$(RULEDIR)/}"
-            if [ "$$file" = "$(location src/round.rt)" ]; then
-                sed 's/pub struct Tick {/pub struct Tick { pub skill: u32,/;s/Tick { foe, name:/Tick { foe, skill: a.skill, name:/' \\
-                    "$$source" > "$$file"
-                grep -Fq 'Tick { foe, skill: a.skill, name:' "$$file"
-                cat $(location configure.rt) >> "$$file"
-            else
-                cat "$$source" > "$$file"
-            fi
+            sed -f $(location //realm/online/shared/hand:bottles.sed) \\
+                -e 's/tactics::/onlinetactics::/g' \\
+                -e 's/pub struct Tick {/pub struct Tick { pub skill: u32,/;s/Tick { foe, name:/Tick { foe, skill: a.skill, name:/' \\
+                "realm/siteplay/$${file#$(RULEDIR)/}" > "$$file"
         done
+        grep -Fq 'Tick { foe, skill: a.skill, name:' $(location src/round.rt)
+        grep -Fq 'index != data::NO_POTION {' $(location src/round.rt)
+        cat $(location configure.rt) >> $(location src/round.rt)
     """,
 )
 
@@ -43,11 +46,11 @@ rattle_library(
         "//realm/arena:arena",
         "//realm/attributes:attributes",
         "//realm/dens:dens",
+        "//realm/online/shared/hand/tactics:onlinetactics",
         "//realm/outfit:outfit",
         "//realm/roster:roster",
         "//realm/rotations:rotations",
         "//realm/styles:styles",
-        "//realm/tactics:tactics",
         "//realm/talents:talents",
         "//realm/wilds:wilds",
         "//realm/worldevents:worldevents",

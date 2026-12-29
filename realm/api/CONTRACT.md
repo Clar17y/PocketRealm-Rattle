@@ -1,6 +1,6 @@
 # Checking a request
 
-The source is the API and shared constants at 49b2bb4e. [ROUTES.md](ROUTES.md) lists the 246 operations.
+The source is the API and shared constants at 49b2bb4e. [ROUTES.md](ROUTES.md) lists 278 operations, including the original 246.
 The caller supplies a matched route, its decoded address, the parsed query and the JSON body.
 An absent or ignored body is an empty object. The HTTP reader handles malformed JSON, scalar bodies and byte limits.
 For repeated query keys supply one list of strings. Headers, token verification, seasons and counters belong to the caller.
@@ -22,7 +22,7 @@ Never log a checked request. It can contain credentials.
 Each parse collects issues in schema order. A wrong type or invalid enum stops the current field and suppresses
 object refinements. A failed limit still allows the remaining limits and refinements. Nested objects track this separately.
 Complete one parse before starting the next. For example an invalid shop item ID takes precedence over all body errors.
-The support schemas are strict. Other schemas ignore unknown fields.
+The support and Discord schemas reject unknown fields. Other schemas ignore them.
 Refusal::body writes message and code in that order and adds the request ID for middleware errors.
 Chat and an out-of-range admin event template answer directly. Boss sign-up maps schema errors to its own 500.
 Logout ignores invalid bodies. A successful check says nothing about permissions that depend on rows or game state.
@@ -53,8 +53,8 @@ It handles the declaration forms at that pin without executing application code 
 refinements and catalog cases are explicit. A new pin requires checking those mappings again.
 
 The [generated requests](../checks/api_boundaries.mjs) compare typed values after conversion and rejection
-status and code. The 1,602 cases cover 246 routes, 294 field omissions, 29 field defaults, two object defaults
-and 190 bounds, including repeated uses of shared schemas. Logout uses the refresh schema with
+status and code. The 2,265 cases cover 278 routes, 383 field omissions, 30 field defaults, two object defaults
+and 313 bounds, including repeated uses of shared schemas. Logout uses the refresh schema with
 safeParse, so a missing or invalid token disappears from its typed arguments.
 Probe the inclusive endpoint and the next disallowed value, using a
 step for multiples and adjacent binary64 values for decimal limits. For a zero-length array minimum no shorter
@@ -71,7 +71,14 @@ Registration, password changes and resets check length before looking up the low
 [generated list](src/common.rt). Keep it in sync with the [accounts list](../accounts/src/common.rt).
 The two files were byte-identical at verification. A test checks that accounts rejects all 838 entries as common.
 
-Eight of the routes belong to push messages, payments and the Discord bot, which this port leaves out. The website
+The table also includes 32 additions for Discord and payments. The 29 bot routes require Sender::Bot,
+set only after checking the bot header. An administrator session alone fails that guard.
+The probe models the fixture's current account role, including promotions and revocations.
+It matches before decoding path parameters. Malformed parameters cannot hide an earlier guard failure.
+It distinguishes deferred validation when player locks take precedence over an invalid Arena target.
+The webhook body stays outside the field reader, even if the bytes are malformed JSON.
+Signature verification belongs to the server.
+Eight of the original routes belong to push messages, payments and Discord. The website
 asks for them, so they are checked like the others. The schema comparison reads the
 inline unsubscribe expression and the Discord service schema at the pin. Push keys are checked
 after the endpoint, in p256dh then auth order, and passed as two separate strings. The strict

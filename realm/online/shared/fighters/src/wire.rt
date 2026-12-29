@@ -30,7 +30,8 @@ pub fn slot_json(slot: &Slot) -> Json {
     value
 }
 
-pub(super) fn potion(id: String, name: String, effect: &Json, hp: u32) -> Option<Json> {
+/// A stored effect as fights take it. Other effects are no potions.
+pub fn potion(id: String, name: String, effect: &Json, hp: u32) -> Option<Json> {
     let kind = text(effect, "type")?;
     let resource = match kind {
         "heal_flat" | "heal_percent" => "hp",

@@ -87,8 +87,14 @@ CITED = {
     "wiki_drawn": ("realm/wiki/results/REPORT.md", r"we drew (\d+) statements at random"),
     "play_test_requests": ("realm/connections/results/REPORT.md", r"play test sent about ([\d,]+) requests"),
     "online_routes": ("online/README.md", r"row changes for (\d+) routes"),
-    "excluded_routes": ("online/README.md", r"excludes (\d+) of the original's"),
-    "unserved_discord": ("online/server/REPORT.md", r"(\d+) for Discord, the callback"),
+    "excluded_routes": ("online/README.md", r"and (\d+) under `excluded`"),
+    "champion_days": ("realm/online/HOSTING.md", r"sells (\d+) days of Champion access"),
+    "service_suites": ("online/README.md", r"Another (\d+) suites record all of them"),
+    "service_steps": ("online/reference/README.md", r"Discord \(\d+\), ([\d,]+) steps in all"),
+    "bot_steps": ("online/server/REPORT.md", r"expectations for ([\d,]+) standalone steps"),
+    "bot_calls": ("online/server/REPORT.md", r"standalone steps, ([\d,]+) pure calls"),
+    "pair_steps": ("online/server/REPORT.md", r"pure calls and ([\d,]+) paired steps"),
+    "discord_routes": ("online/README.md", r"(\d+) for Discord, the callback"),
     "original_tables": ("online/reference/README.md", r"changes across (\d+) PostgreSQL tables"),
     "stored_digits": ("realm/online/parts/battle/CONTRACT.md", r"keeps (\d+) significant digits"),
     "server_test_targets": ("online/server/REPORT.md", r"requires (\d+) passing test targets"),
@@ -108,10 +114,15 @@ CITED = {
     "evening_requests": ("online/server/REPORT.md", r"sent ([\d,]+) requests to the Rattle server"),
     "evening_changes": ("online/server/REPORT.md", r"requests to the Rattle server, and ([\d,]+) of them changed something"),
     "evening_two_minutes": ("online/server/REPORT.md", r"the same twelve players spent (\d+) minutes"),
-    "evening_two_errors": ("online/server/REPORT.md", r"Another (\d+) requests got 500"),
+    "evening_two_errors": ("online/server/REPORT.md", r"Another (\d+) requests got 500 when two heroes"),
     "evening_two_requests": ("online/server/REPORT.md", r"They sent ([\d,]+) requests, and [\d,]+ of them changed something\."),
-    "evening_three_minutes": ("online/server/REPORT.md", r"they also spent (\d+) minutes on the present version"),
+    "evening_three_minutes": ("online/server/REPORT.md", r"they also spent (\d+) minutes on `online` of `[0-9a-f]{8}`"),
     "evening_three_requests": ("online/server/REPORT.md", r"broken connections they sent ([\d,]+) requests"),
+    "evening_four_minutes": ("online/server/REPORT.md", r"On 29 December they played for (\d+) minutes"),
+    "evening_four_requests": ("online/server/REPORT.md", r"The browsers sent ([\d,]+)\s+requests"),
+    "evening_four_errors": ("online/server/REPORT.md", r"Another (\d+) requests got 500\. For twelve tickets"),
+    "agents_minutes": ("online/server/REPORT.md", r"ten AI agents shared one world for up to (\d+) minutes"),
+    "agents_remarks": ("online/server/REPORT.md", r"They wrote down (\d+) remarks"),
     "unit_tests_read": ("online/server/REPORT.md", r"with ([\d,]+) unit tests of the original"),
     "unit_tests_same": ("online/original_tests/README.md", r"\| \*\*Total\*\* \| \*\*[\d,]+\*\* \| \*\*([\d,]+)\*\*"),
     "unit_differences": ("online/server/REPORT.md", r"\[(\d+) more differences\]"),
@@ -215,8 +226,8 @@ def needed_by(program: Path) -> set[Path]:
 
 
 def crates() -> dict[str, list[dict]]:
-    """Packages by group: the application, what it uses, the online server and its libraries, and older studies."""
-    groups: dict[str, list[dict]] = {"application": [], "game": [], "online": [], "server": [], "engine": []}
+    """Packages by group: the application, what it uses, the online server, its bot and its libraries, and older studies."""
+    groups: dict[str, list[dict]] = {"application": [], "game": [], "online": [], "server": [], "bot": [], "engine": []}
     game = ROOT / "realm" / "app"
     used = needed_by(game)
     for lib in sorted([*ROOT.glob("realm/*/src"), *ROOT.glob("realm/*/*/src")]):
@@ -227,7 +238,7 @@ def crates() -> dict[str, list[dict]]:
             groups["application" if folder == game else "game" if folder in used else "online"].append(crate(folder))
     for lib in sorted(SERVER.glob("**/src")):  # Programs for trials are no part of the server.
         if any(lib.glob("*.rt")) and not {"probe", "trials"} & set(lib.relative_to(SERVER).parts):
-            groups["server"].append(crate(lib.parent))
+            groups["bot" if SERVER / "bot" in lib.parents else "server"].append(crate(lib.parent))
     for lib in sorted(ROOT.glob("*/src/lib.rt")):
         groups["engine"].append(crate(lib.parent.parent))
     if (ROOT / "src" / "lib.rt").exists():
@@ -545,7 +556,7 @@ def compute() -> dict:
     groups, rows = crates(), releases()
     first, last = rows[0], rows[-1]
     game, app, online, engine = (groups[key] for key in ("game", "application", "online", "engine"))
-    own = groups["server"]
+    own, bot = groups["server"], groups["bot"]
     bare = [c for c in game if not c["clauses"]]
     by_hand = [c for c in game if c["clauses"] and c["hand_proofs"]]
     loops = [c for c in game if c["clauses"] and c["loop_facts"] and not c["hand_proofs"]]
@@ -619,13 +630,19 @@ def compute() -> dict:
         "online_spec_lines": total(online, "spec_lines"),
         "online_proof_lines": total(online, "proof_lines"),
         "online_test_lines": total(online, "test_lines"),
+        "bot_crates": len(bot),
+        "bot_clauses": total(bot, "clauses"),
+        "bot_code_lines": total(bot, "code_lines"),
+        "bot_spec_lines": total(bot, "spec_lines"),
+        "bot_proof_lines": total(bot, "proof_lines"),
+        "bot_test_lines": total(bot, "test_lines"),
         "engine_crates": len(engine),
         "engine_clauses": total(engine, "clauses"),
         "engine_code_lines": total(engine, "code_lines"),
         "engine_spec_lines": total(engine, "spec_lines"),
         "engine_proof_lines": total(engine, "proof_lines"),
         "engine_test_lines": total(engine, "test_lines"),
-        "all_clauses": total(game + app + online + own + engine, "clauses"),
+        "all_clauses": total(game + app + online + own + bot + engine, "clauses"),
         "driver_lines": tree_lines(ROOT / "realm" / "checks", "*.py")
         + tree_lines(ROOT / "realm" / "checks", "*.mjs"),
         **server(game, own),
@@ -688,6 +705,7 @@ def areas_page(data: dict) -> str:
         "application": "The application",
         "online": "Libraries of the online server under `realm/`, not used by the local game",
         "server": "The online server under `realm/online`",
+        "bot": "The Discord bot under `realm/online/bot`",
         "engine": "Engine studies at the repository root",
     }
     for key, title in titles.items():

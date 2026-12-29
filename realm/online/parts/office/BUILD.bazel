@@ -6,6 +6,7 @@ rattle_library(
     deps = [
         "//progression:progression",
         "//realm/api:api",
+        "//realm/online/shared/champion:onlinechampion",
         "//realm/badges:badges",
         "//realm/casino:casino",
         "//realm/foreign/openrattle/crypto",
@@ -16,6 +17,8 @@ rattle_library(
         "//realm/online/rows:rows",
         "//realm/online/rows/common:rowbase",
         "//realm/online/shared/progress:onlineprogress",
+        "//realm/online/triage:onlinetriage",
+        "//realm/online/triage/pure:triagepure",
         "//realm/online/turns:onlineturns",
         "//realm/online/works:onlineworks",
         "//realm/seasons:seasons",

@@ -1,0 +1,74 @@
+use crate::tools::{ResultOf, INVALID};
+use std::fs;
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
+
+const FILE: &str = ".discord-setup.env";
+const KEY: &str = "DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL=";
+const ERROR: &str = "Cannot read or update .discord-setup.env. Check the working folder and permissions.";
+
+fn read(path: &str) -> ResultOf<String> {
+    match fs::read_to_string(path) {
+        Ok(contents) => Ok(contents),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(_) => Err(ERROR),
+    }
+}
+
+fn setting(contents: &str, key: &str) -> Option<String> {
+    contents.lines().rev().find_map(|line| {
+        let (name, value) = line.trim().split_once('=')?;
+        if name.trim() != key { return None; }
+        let value = value.trim();
+        let value = value.strip_prefix(['"', '\'']).unwrap_or(value);
+        Some(value.strip_suffix(['"', '\'']).unwrap_or(value).trim().to_string())
+    })
+}
+
+pub fn options() -> ResultOf<(String, String, String)> {
+    let root = read("../../.discord-setup.env")?;
+    let here = read(FILE)?;
+    let get = |key| setting(&here, key).or_else(|| setting(&root, key))
+        .or_else(|| std::env::var(key).ok().map(|s| s.trim().to_string())).unwrap_or_default();
+    Ok((get("DISCORD_BOT_TOKEN"), get("DISCORD_GUILD_ID"), get("DISCORD_AUTOMOD_EXTRA_KEYWORDS")))
+}
+
+fn update(old: &str, url: &str) -> String {
+    let mut lines: Vec<&str> = old.lines().collect();
+    while lines.last().is_some_and(|s| s.trim().is_empty()) { lines.pop(); }
+    let entry = format!("{KEY}{url}");
+    match lines.iter_mut().find(|s| s.trim().starts_with(KEY)) {
+        Some(line) => *line = &entry,
+        None => lines.push(&entry),
+    }
+    format!("{}\n", lines.join("\n"))
+}
+
+pub fn save(url: &str) -> ResultOf<String> {
+    if !url.starts_with("https://discord.com/api/webhooks/") || !url.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(INVALID);
+    }
+    let tail = url.rsplit('/').next().filter(|s| s.len() > 4).ok_or(INVALID)?;
+    let masked = tail.get(tail.len().saturating_sub(4)..).ok_or(INVALID)?;
+    let path = std::env::current_dir().map_err(|_| ERROR)?.join(FILE);
+    let contents = update(&read(FILE)?, url);
+    // Never truncate the old file or follow a link when writing. The new inode is private from creation.
+    let temp = format!("{FILE}.{}.tmp", std::process::id());
+    // An earlier run with this process ID may have been killed here.
+    let _ = fs::remove_file(&temp);
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp).map_err(|_| ERROR)?;
+    if file.write_all(contents.as_bytes()).and_then(|_| file.sync_all()).and_then(|_| fs::rename(&temp, FILE)).is_err() {
+        let _ = fs::remove_file(&temp);
+        return Err(ERROR);
+    }
+    Ok(format!("{KEY}...{masked} (full value written to {})", path.display()))
+}
+
+#[test]
+fn preserve_settings() {
+    let old = "# token=x\r\ntoken=a\r\n token = 'b=c' \r\n DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL=old\r\n \r\n";
+    assert_eq!(setting(old, "token").as_deref(), Some("b=c"));
+    assert_eq!(update(old, "test"), format!("# token=x\ntoken=a\n token = 'b=c' \n{KEY}test\n"));
+    assert_eq!(update("", "test"), format!("{KEY}test\n"));
+    assert!(save("https://discord.com/api/webhooks/1/token\nOTHER=value").is_err());
+}

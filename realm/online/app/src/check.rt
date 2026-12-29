@@ -78,6 +78,8 @@ fn inspect(base: &mut Base) -> Work<bool> {
         Ok((!(0..tokens::COUNT).filter_map(tokens::product).any(|p| p.key==key)).then_some("shop_items.key"))
     })?;
     clean &= scan(base, "SELECT id,name,required_level,slot,stackable FROM item_templates", item)?;
+    clean &= scan(base, "SELECT id,consumable_effect::text FROM item_templates
+        WHERE item_type='consumable' AND consumable_effect IS NOT NULL", bottle)?;
     clean &= scan(base, "SELECT r.id,r.skill_type,t.name FROM crafting_recipes r JOIN item_templates t ON t.id=r.result_template_id",
         recipe)?;
     clean &= scan(base, &rows::combat_template_slots::TABLE.select(), |row| {
@@ -119,6 +121,15 @@ fn item(row: &Row) -> Work<Option<&'static str>> {
             .any(|p| p.name == name && Some(p.required) == required && slot.as_deref() == Some(p.slot))
     };
     Ok((!known).then_some("item_templates.name/level/slot"))
+}
+
+// Nobody can drink an unknown kind of effect. A potion with an unknown amount would stop the fights of every plan that
+// drinks potions, as long as it is in the bag. A buff or a cleansing potion with other values would work like today's.
+// A share of HP differs from hero to hero. Here it is a share of 0 HP, which no known potion heals.
+fn bottle(row: &Row) -> Work<Option<&'static str>> {
+    let Some(potion) = json::read(text(row, 1)?.as_bytes())
+        .and_then(|effect| onlinefighters::potion(String::new(), String::new(), &effect, 0)) else { return Ok(None) };
+    Ok((!onlinefoes::known(&potion)?).then_some("item_templates.consumable_effect"))
 }
 
 fn recipe(row: &Row) -> Work<Option<&'static str>> {

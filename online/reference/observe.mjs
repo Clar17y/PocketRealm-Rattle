@@ -1,4 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises'
+import { arrange, enabled } from './services.mjs'
 import { delta } from './storage.mjs'
 
 export async function applyCache(redis, changes) {
@@ -96,10 +97,10 @@ async function interleave(db, change, send) {
 
 // Socket callbacks always append to the current inbox. Hand off each inbox
 // exactly once, including messages received while the caller compares results.
-export function takeMessages(clients) {
+export function takeMessages(clients, concurrent = false) {
   const delivered = clients.messages
   clients.messages = {}
-  return delivered
+  return arrange(delivered, concurrent)
 }
 
 export async function boundary(store, clients, previous) {
@@ -134,14 +135,15 @@ export async function observe(clients, store, requests, before) {
     /\/auth\/(logout|switch-player|join-season|change-password|reset-password)$/.test(r.url))
   const scheduler = requests.some(r =>
     /\/auth\/(login|register|forgot-password|change-email|refresh|resend-verification)$/.test(r.url))
-  await wait(presence ? 1250 : scheduler ? 650 : requests.some(r => r.event) ? 180 : 65)
+  // A push leaves only after the answer and needs a new connection.
+  await wait(presence ? 1250 : scheduler ? 650 : enabled ? 300 : requests.some(r => r.event) ? 180 : 65)
   let current = await store.snapshot()
   for (let i = 0; i < 20; ++i) {
     const count = JSON.stringify(clients.messages)
     await wait(30)
     const after = await store.snapshot()
     if (!delta(current, after).length && count === JSON.stringify(clients.messages)) {
-      const result = { responses, messages: takeMessages(clients), rows: delta(before, after) }
+      const result = { responses, messages: takeMessages(clients, requests.length > 1), rows: delta(before, after) }
       return { result, after }
     }
     current = after

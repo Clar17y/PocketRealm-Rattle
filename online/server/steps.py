@@ -8,15 +8,22 @@ import re
 from pathlib import Path
 import sys
 
+if __package__:
+    from . import bot_replay
+else:
+    import bot_replay
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 REALM = ROOT / "realm"
 REFERENCE = Path(os.environ.get("SERVER_REFERENCE", ROOT / "online/reference")).resolve()
 ARCHIVES = REFERENCE / "recordings"
 RESULTS = HERE / "results"
-STEPS = ("sources", "prove", "compare", "trials", "replay", "faults")
-# The logs of these begin with the image of PostgreSQL and the digests of both programs.
-WITH_POSTGRES = ("trials", "replay", "faults")
+STEPS = ("sources", "prove", "compare", "trials", "replay", "bot", "faults")
+# The logs of these begin with the image of PostgreSQL and the program digests in this order.
+WITH_POSTGRES = ("trials", "replay", "bot", "faults")
+PROGRAMS = {"online": "app", "standstill": "app", "discordbot": "bot", "botstandstill": "bot"}
+SERVICES = ("pay-", "push-", "discord-")
 sys.path.insert(0, str(REALM / "online/compare"))
 sys.path.append(str(REALM / "checks"))
 import named
@@ -38,26 +45,74 @@ def fingerprint(files):
     return total.hexdigest()
 
 
+SERVER_TREES = ("online", "storage", "foreign")
+PROBES = ("api", "friends", "mail", "pvp")
+CHECK_FILES = (
+    "foreign.py", "api_routes.txt", "api_boundaries.mjs", "api_schemas.mjs", "live_compare.mjs",
+    "friend-reference.mjs", "pvp-reference.mjs", "tactics-reference.mjs", "vex-reference.mjs",
+    "smith-reference.mjs", "outfit-reference.mjs", "styles-gear.mjs", "working-gear.mjs", "relics-reference.mjs",
+)
+
+
+def packages():
+    """Follow all local labels in the packages built by verify-server.sh, including tests."""
+    pending = [p.parent for tree in SERVER_TREES for p in (REALM / tree).rglob("BUILD.bazel")]
+    pending.extend(REALM / name / "probe" for name in PROBES)
+    seen = set()
+    while pending:
+        folder = pending.pop()
+        build = folder / "BUILD.bazel"
+        if folder in seen or not build.is_file():
+            continue
+        seen.add(folder)
+        for name in re.findall(r"""['"]//([\w./-]*)(?::[^'"]*)?['"]""", build.read_text(encoding="utf8")):
+            if name.startswith("/") or ".." in name.split("/"):
+                raise ValueError(f"invalid package in {build}")
+            pending.append(ROOT / name)
+    return seen
+
+
+def rule_files():
+    trees = {("realm", name) for name in SERVER_TREES}
+    for folder in packages():
+        if folder == ROOT:
+            for pattern in ("src/*.rt", "specs/*.antt", "proofs/*.antt"):
+                yield from ROOT.glob(pattern)
+        elif folder.relative_to(ROOT).parts[:2] not in trees:
+            # A child package is reached only through its own label.
+            for directory, children, names in os.walk(folder):
+                here = Path(directory)
+                children[:] = [child for child in children if not (here / child / "BUILD.bazel").is_file()]
+                for name in names:
+                    if name.endswith((".rt", ".antt", ".bazel", ".bzl", ".rs")):
+                        yield here / name
+
+
 def inputs():
     # The hosting guide puts the finished program and the CA bundle of the machine into the checkout.
     made = {HERE / "REPORT.md", *(REALM / "online/hosting" / name for name in ("online", "ca-certificates.crt"))}
     # No step reads the measured speed. What check.py and the tests need from a text they read again for each change.
     apart = {RESULTS, REFERENCE / "measurements"}
     files = []
-    # Include game kernels and the build rules as well as trial and lab inputs.
-    for path in ROOT.glob("*/BUILD.bazel"):
-        if not path.parent.name.startswith(("bazel-", ".")) and path.parent not in (REALM, ROOT / "game", ROOT / "deps"):
-            for item in path.parent.rglob("*"):
-                if item.is_file() and item.suffix in {".rt", ".antt", ".bazel", ".bzl", ".rs"}:
-                    files.append((item.relative_to(ROOT).as_posix(), item))
-    for tree in (REALM, REFERENCE, ROOT / "online/postgres", HERE):
+    for tree in (*(REALM / name for name in SERVER_TREES), REFERENCE, ROOT / "online/bot",
+                 ROOT / "online/postgres", ROOT / "online/original_tests", HERE):
+        prefix = tree.relative_to(ROOT).as_posix() if tree.parent == REALM else tree.name
         for path in tree.rglob("*"):
             if path.is_file() and path.suffix not in {".pyc", ".md"} and path not in made and not apart.intersection(path.parents):
-                files.append((tree.name + "/" + path.relative_to(tree).as_posix(), path))
-    for path in (ROOT / "scripts/verify-server.sh", ROOT / "scripts/common.sh", ROOT / "MODULE.bazel",
-                 ROOT / "BUILD.bazel", ROOT / ".bazelversion", ROOT / "online/sandbox.py",
-                 ROOT / "inventory/pinned.mjs", ROOT / "evidence/sources.py", *ROOT.glob("src/*.rt"),
-                 *ROOT.glob("specs/*.antt"), *ROOT.glob("proofs/*.antt")):
+                files.append((prefix + "/" + path.relative_to(tree).as_posix(), path))
+    for name in (*CHECK_FILES, *(f"{file}.mjs" for file in COMPARE)):
+        path = REALM / "checks" / name
+        if path.is_file():
+            files.append((path.relative_to(ROOT).as_posix(), path))
+    for file, (area, *_) in COMPARE.items():
+        if area in {"mail", "pvp", "friends"}:
+            path = REALM / area / "results" / f"{file}.json"
+            if path.is_file():
+                files.append((path.relative_to(ROOT).as_posix(), path))
+    for path in (*rule_files(), ROOT / "scripts/verify-server.sh", ROOT / "scripts/common.sh", ROOT / "MODULE.bazel",
+                 ROOT / "BUILD.bazel", ROOT / ".bazelversion", ROOT / ".bazelignore",
+                 ROOT / "online/__init__.py", ROOT / "online/sandbox.py",
+                 ROOT / "inventory/pinned.mjs", ROOT / "evidence/sources.py"):
         files.append((path.relative_to(ROOT).as_posix(), path))
     return fingerprint(files)
 
@@ -120,20 +175,70 @@ def catalogue(groups):
             raise ValueError(f"empty or duplicate steps in {suite}")
         # Like api_replay.mjs, count HTTP requests with a response, including
         # each member of a concurrent batch. Socket events have no method.
-        requests = sum(1 for step in data["steps"]
-                       for req, reply in zip(step["requests"], step["responses"])
-                       if req.get("method") and reply is not None)
-        result[suite] = {"steps": len(steps), "requests": requests, "sha256": digest(path)}
+        answered = [(req, reply) for step in data["steps"]
+                    for req, reply in zip(step["requests"], step["responses"])
+                    if req.get("method") and reply is not None]
+        # The locked player sees a state refusal before the missing target is checked.
+        deferred = sum(1 for req, reply in answered
+                       if req["url"].split("?")[0] in ("/api/v1/pvp/scout", "/api/v1/pvp/challenge")
+                       and isinstance(error := (reply.get("json") or {}).get("error"), dict)
+                       and error.get("code") in ("ENCOUNTER_SITE_LOCKED", "EXPEDITION_LOCKED")
+                       and "targetId" not in (req.get("body") or {}))
+        result[suite] = {"steps": len(steps), "requests": len(answered), "sha256": digest(path)}
+        if deferred:
+            result[suite]["deferred"] = deferred
         for item in groups:
             if item["suite"] == suite and item["step"] not in steps:
                 raise ValueError(f"unknown step {suite}/{item['step']}")
     cases = {path.stem for path in (REFERENCE / "cases").glob("*.mjs")}
-    missing = {"outside", "draining", "degraded", "guards", "ranks"} - result.keys()
+    # SERVER_REFERENCE can name a lab from before the outside services were recorded.
+    required = {"outside", "draining", "degraded", "guards", "ranks"}
+    required.update(p.stem for p in (ROOT / "online/reference/cases").glob("*.mjs") if p.stem.startswith(SERVICES))
+    missing = required - result.keys()
     if missing or cases != result.keys():
         raise ValueError(f"check reference suites {sorted(missing | (cases ^ result.keys()))}")
     if {g["suite"] for g in groups} - result.keys():
         raise ValueError("named suite missing from recordings")
     return result
+
+
+def bot_catalogue():
+    """What the native bot must replay, including its exchanges with the native server."""
+    bot = ROOT / "online/bot"
+    result = {}
+    for folder in (bot, bot / "pairs"):
+        cases = {path.stem for path in (folder / "cases").glob("*.mjs") if not path.name.startswith("redis-")}
+        recordings = folder / "recordings"
+        archives = {path.name.removesuffix(".json.gz") for path in recordings.glob("*.json.gz") if not path.name.startswith("redis-")}
+        if not cases or cases != archives:
+            raise ValueError(f"check bot suites in {folder.name}: {sorted(cases ^ archives)}")
+        for name in sorted(cases):
+            if name.startswith("pair-") != (folder != bot):
+                raise ValueError(f"misplaced bot suite {name}")
+            with gzip.open(recordings / (name + ".json.gz")) as stream:
+                rows = json.load(stream)
+            if not isinstance(rows, list) or not rows:
+                raise ValueError(f"empty or invalid bot recording {name}")
+            if name == "fatal":
+                # run.mjs ends the native case at the permanent refusal. Only the original keeps polling.
+                end, = [i for i, row in enumerate(rows) if row["name"] == "refused"]
+                rows = rows[:end + 1]
+            result[name] = {"calls" if name.startswith("pure-") else "steps": len(rows)}
+            if name == "pair-trouble":
+                projected = bot_replay.paired(bot)[name]
+                changed = {str(i): row["name"] for i, (row, new) in enumerate(zip(rows, projected, strict=True), 1) if row != new}
+                if changed != bot_replay.TROUBLE["steps"]:
+                    raise ValueError("wrong paired bot changes")
+                result[name]["named"] = len(changed)
+    if "pair-trouble" not in result:
+        raise ValueError("missing paired ticket recovery suite")
+    return result
+
+
+def ticket_steps():
+    """The server's own export command has no HTTP requests, so its recording stands apart from the suites."""
+    with gzip.open(ARCHIVES / "tickets.cli.gz") as stream:
+        return len(json.load(stream))
 
 
 def expected():
@@ -178,6 +283,20 @@ LISTED = ("check.py", "people.py", "hall.py")
 def trial_cases():
     cases = {file: [test.id for test in assignment(file, "TESTS").elts] for file in LISTED}
     cases["rounds.py"] = [key.value for key in assignment("rounds.py", "TESTS").keys]
+    # These trials register cases in several ways, including aliases and closures.
+    # Require each result even if the trial stops selecting it by default.
+    cases["outside.py"] = ["scheduled"]
+    cases["hosted.py"] = ["settings", "outside_settings", "stripe_settings", "unreachable", "log_levels", "origins", "letters", "health", "tls",
+                          "memory", "outage", "batches", "prebuilt", "unbuilt", "beside", "lifecycle", "preflight",
+                          "notice_backlog", "triage_queue"]
+    cases["jobs.py"] = ["retention"]
+    cases["payments.py"] = ["guards", "ownership", "recovery", "concurrent", "causes", "transport", "farewell"]
+    cases["push.py"] = ["settings", "local", "legacy_tls", "outcomes", "commits", "limits", "bound", "services", "rest",
+                        "page_retry", "wins", "pages", "broadcast", "periodic", "disabled", "refresh", "explore"]
+    cases["discord_links.py"] = ["links", "code_lifetime", "conflicts", "duels", "final_read", "failures", "ranking",
+                                 "catalogue", "ingredients"]
+    cases["discord_desk.py"] = ["messages", "adjustments", "race", "tickets", "webhook", "delivery", "notices", "concurrent_receipts",
+                                "clocks", "overlapping_scans", "episodes", "scout", "launch", "finish", "appearance", "kill", "wipe"]
     cases["statements.py"] = [label for label, _, _ in ast.literal_eval(assignment("statements.py", "CASES"))]
     if any(not names or len(set(names)) != len(names) for names in cases.values()):
         raise ValueError("missing or repeated trial case")
@@ -192,7 +311,7 @@ def trials():
                "storm": ["./online players=40 seconds=2 seed=51", "./online players=200 seconds=2 seed=202"],
                "measure": ["./online ./load 10 8 read 2 1", "./online ./load 10 8 write 2 1"],
                "settle": [""], "statements": [""], "bootstrap": [""], "gear": [""], "rows": [""],
-               "faults": ["check"]}
+               "faults": ["check"], "discord_tools": ["./botstandstill"]}
     special["awards_scale"] = ["./online 1000 pages", "./online 5000 pages", "./online 20000 pages",
                                "./online 20000 weekly", "./online 20000 end"]
     special["office"] = ["./online", "./online repairs", "./online winners", "./online integration"]

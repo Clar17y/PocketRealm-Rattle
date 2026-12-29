@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "pushpure",
+    deps = [
+        "//realm/base64:base64",
+        "//realm/json:json",
+        "//realm/online/https/pure:httpspure",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "pushpure_test",
+    size = "small",
+    crate = ":pushpure",
+)

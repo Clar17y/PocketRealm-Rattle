@@ -1,0 +1,493 @@
+[
+  {
+    "name": "backoff.bounded",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "if previous == 0 { 1 }",
+    "new": "if previous == 0 { 0 }",
+    "proof": true
+  },
+  {
+    "name": "backoff.double",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "else { previous * 2 }",
+    "new": "else { previous }",
+    "proof": true
+  },
+  {
+    "name": "identify_delay.budget",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "remaining == 0 && reset > gap",
+    "new": "remaining != 0 && reset > gap",
+    "proof": true
+  },
+  {
+    "name": "identify_delay.spacing",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "5000u64.saturating_sub(elapsed)",
+    "new": "4999u64.saturating_sub(elapsed)",
+    "proof": true
+  },
+  {
+    "name": "resume.abandoned",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "failures < 3 || offline_secs < 120",
+    "new": "failures <= 3 || offline_secs < 120",
+    "proof": true
+  },
+  {
+    "name": "resume.brief",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "failures < 3 || offline_secs < 120",
+    "new": "failures < 3",
+    "proof": true
+  },
+  {
+    "name": "again.bounded",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "status >= 500 && status < 600 && attempts < 3",
+    "new": "status >= 500 && status < 600 && attempts <= 3",
+    "proof": true
+  },
+  {
+    "name": "again.server",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "status >= 500 && status < 600 && attempts < 3",
+    "new": "status >= 499 && status < 600 && attempts < 3",
+    "proof": true
+  },
+  {
+    "name": "fatal.lost",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "code == 4004 || (code >= 4010 && code <= 4014)",
+    "new": "code == 1006 || code == 4004 || (code >= 4010 && code <= 4014)",
+    "proof": true
+  },
+  {
+    "name": "fatal.intents",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "code == 4004 || (code >= 4010 && code <= 4014)",
+    "new": "code == 4004 || (code >= 4010 && code < 4014)",
+    "proof": true
+  },
+  {
+    "name": "fatal.credentials",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "code == 4004 || (code >= 4010 && code <= 4014)",
+    "new": "code >= 4010 && code <= 4014",
+    "proof": true
+  },
+  {
+    "name": "resume.expired",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "1000 | 4007 | 4009",
+    "new": "1000 | 4007",
+    "proof": true
+  },
+  {
+    "name": "resume.invalid",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "1000 | 4007 | 4009",
+    "new": "1000 | 4009",
+    "proof": true
+  },
+  {
+    "name": "step.reconnect",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "7 => 4200",
+    "new": "7 => 1000",
+    "proof": true
+  },
+  {
+    "name": "step.identify",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "9 => 1000",
+    "new": "9 => 4200",
+    "proof": true
+  },
+  {
+    "name": "step.same",
+    "file": "bot/gate/pure/src/lib.rt",
+    "old": "9 if resumable => 6",
+    "new": "9 if resumable => 1000",
+    "proof": true
+  },
+  {
+    "name": "fits.limit",
+    "file": "bot/cards/src/announcement.rt",
+    "old": "length <= 3900",
+    "new": "length <= 3901",
+    "proof": true
+  },
+  {
+    "name": "fits.excess",
+    "file": "bot/cards/src/announcement.rt",
+    "old": "length <= 3900",
+    "new": "length < 3900",
+    "proof": true
+  },
+  {
+    "name": "remaining.bound",
+    "file": "bot/cards/src/duel.rt",
+    "old": "3800usize.saturating_sub(used)",
+    "new": "3801usize.saturating_sub(used)",
+    "proof": true
+  },
+  {
+    "name": "remaining.exact",
+    "file": "bot/cards/src/duel.rt",
+    "old": "3800usize.saturating_sub(used)",
+    "new": "3799usize.saturating_sub(used)",
+    "proof": true
+  },
+  {
+    "name": "width.lower",
+    "file": "bot/rules/src/settings.rt",
+    "old": "n >= 17 && n <= 20",
+    "new": "n >= 16 && n <= 20",
+    "proof": true
+  },
+  {
+    "name": "width.upper",
+    "file": "bot/rules/src/settings.rt",
+    "old": "n >= 17 && n <= 20",
+    "new": "n >= 17 && n <= 21",
+    "proof": true
+  },
+  {
+    "name": "enough.eligible",
+    "file": "bot/rules/src/xp.rt",
+    "old": "length >= 20",
+    "new": "length >= 19",
+    "proof": true
+  },
+  {
+    "name": "enough.short",
+    "file": "bot/rules/src/xp.rt",
+    "old": "length >= 20",
+    "new": "length > 20",
+    "proof": true
+  },
+  {
+    "name": "room.limit",
+    "file": "https/pure/src/lib.rt",
+    "old": "waiting < places",
+    "new": "waiting <= places",
+    "proof": true
+  },
+  {
+    "name": "remaining.limit",
+    "file": "https/pure/src/lib.rt",
+    "old": "budget.saturating_sub(read)",
+    "new": "read.saturating_sub(budget)",
+    "proof": true
+  },
+  {
+    "name": "remaining.room",
+    "file": "https/pure/src/lib.rt",
+    "old": "budget.saturating_sub(read)",
+    "new": "budget.saturating_sub(budget)",
+    "proof": true
+  },
+  {
+    "name": "visible.single",
+    "file": "https/pure/src/lib.rt",
+    "old": "byte >= 33",
+    "new": "byte >= 10",
+    "proof": true
+  },
+  {
+    "name": "missing-sign-in-deadline",
+    "file": "bot/gate/src/gateway.rt",
+    "old": "if confirm.is_some_and(|end| now >= end) {",
+    "new": "if false {",
+    "test": "sign_in_deadline"
+  },
+  {
+    "name": "uncounted-identify",
+    "file": "bot/gate/src/gateway.rt",
+    "old": "self.remaining = self.remaining.saturating_sub(1);",
+    "new": "",
+    "test": "identify_budget"
+  },
+  {
+    "name": "skip-identify-wait",
+    "file": "bot/gate/src/gateway.rt",
+    "old": "if !delay.is_zero() { sleep(delay); }",
+    "new": "",
+    "test": "identify_budget"
+  },
+  {
+    "name": "resume-sequence",
+    "file": "bot/gate/src/gateway.rt",
+    "old": "\"seq\":self.sequence",
+    "new": "\"seq\":0u32",
+    "test": "reconnect_identity"
+  },
+  {
+    "name": "upgrade",
+    "file": "bot/gate/src/socket.rt",
+    "old": "protocol && connection && accepted",
+    "new": "protocol && connection && !accepted",
+    "test": "handshake"
+  },
+  {
+    "name": "error-code",
+    "file": "bot/gate/src/http.rt",
+    "old": "code: number(&value, \"code\")",
+    "new": "code: None",
+    "test": "failure_details"
+  },
+  {
+    "name": "role-removed",
+    "file": "bot/gate/src/cache.rt",
+    "old": "self.roles.remove(text(data, \"role_id\"));",
+    "new": "self.roles.remove(text(data, \"id\"));",
+    "test": "roles_and_channels"
+  },
+  {
+    "name": "old-claim",
+    "file": "bot/gate/src/claims.rt",
+    "old": "entries.get(key) == Some(&receipt)",
+    "new": "entries.contains_key(key)",
+    "test": "renewal_and_capacity"
+  },
+  {
+    "name": "second-answer",
+    "file": "bot/gate/src/lib.rt",
+    "old": "!flag.swap(true",
+    "new": "!flag.swap(false",
+    "test": "one_answer"
+  },
+  {
+    "name": "busy-job",
+    "file": "bot/src/jobs.rt",
+    "old": "self.busy |= bit",
+    "new": "self.busy &= bit",
+    "test": "polling"
+  },
+  {
+    "name": "xp-level",
+    "file": "bot/src/xp.rt",
+    "old": "level <= old",
+    "new": "level < old",
+    "test": "level_receipts"
+  },
+  {
+    "name": "welcome",
+    "file": "bot/src/welcome.rt",
+    "old": "botcards::welcome(id, &bot.settings)",
+    "new": "botcards::welcome(text(member, \"guild_id\"), &bot.settings)",
+    "suite": "welcome"
+  },
+  {
+    "name": "lookup",
+    "file": "bot/src/flows/lookup.rt",
+    "old": "defer(bot, i, false)?",
+    "new": "defer(bot, i, true)?",
+    "suite": "lookup"
+  },
+  {
+    "name": "wiki",
+    "file": "bot/src/flows/wiki.rt",
+    "old": "if other != site",
+    "new": "if other == site",
+    "test": "only_links_under_the_configured_wiki"
+  },
+  {
+    "name": "link",
+    "file": "bot/src/flows/link.rt",
+    "old": "\"Link PocketRealm\"",
+    "new": "\"Link\"",
+    "suite": "link-report"
+  },
+  {
+    "name": "report",
+    "file": "bot/src/flows/report.rt",
+    "old": "\"discordUserId\": user",
+    "new": "\"discordUserId\": guild",
+    "test": "report_fields_use_the_actor_and_skip_empty_steps"
+  },
+  {
+    "name": "player",
+    "file": "bot/src/flows/player.rt",
+    "old": "defer(bot, i, true)?",
+    "new": "defer(bot, i, false)?",
+    "suite": "player"
+  },
+  {
+    "name": "announce",
+    "file": "bot/src/flows/announce.rt",
+    "old": "announcement_form(everyone)",
+    "new": "announcement_form(!everyone)",
+    "suite": "announce"
+  },
+  {
+    "name": "staff",
+    "file": "bot/src/flows/staff.rt",
+    "old": "group.into_iter().skip(1)",
+    "new": "group.into_iter().skip(0)",
+    "test": "cleanup_protects_newest_and_other_authors"
+  },
+  {
+    "name": "notify",
+    "file": "bot/src/flows/notify.rt",
+    "old": "\"Notification enabled\"",
+    "new": "\"Disabled\"",
+    "suite": "notify"
+  },
+  {
+    "name": "support",
+    "file": "bot/src/flows/support.rt",
+    "old": "if *line == replacement",
+    "new": "if *line != replacement",
+    "test": "change_metadata_without_overwriting_summary"
+  },
+  {
+    "name": "duel",
+    "file": "bot/src/flows/duel.rt",
+    "old": "    register();",
+    "new": "    if receipt.is_ok() { register(); }",
+    "test": "register_public_card_even_if_private_edit_fails"
+  },
+  {
+    "name": "triage",
+    "file": "bot/src/flows/triage.rt",
+    "old": "status != 0",
+    "new": "status == 0",
+    "test": "lost_registration_may_have_committed"
+  },
+  {
+    "name": "notices",
+    "file": "bot/src/flows/notices.rt",
+    "old": "\"deliveredIds\": delivered, \"failedIds\": failed",
+    "new": "\"deliveredIds\": failed, \"failedIds\": delivered",
+    "suite": "jobs"
+  },
+  {
+    "name": "announce-rights",
+    "file": "bot/src/flows/announce.rt",
+    "old": "!is_staff(bot, i)",
+    "new": "false",
+    "suite": "announce"
+  },
+  {
+    "name": "staff-rights",
+    "file": "bot/src/flows/staff.rt",
+    "old": "!is_staff(bot, i)",
+    "new": "false",
+    "suite": "staff"
+  },
+  {
+    "name": "support-rights",
+    "file": "bot/src/flows/support.rt",
+    "old": "!is_staff(bot, i)",
+    "new": "false",
+    "suite": "support",
+    "step": "denied",
+    "unexpected": "GET support/tickets/SUP-ABCD1234/action-context"
+  },
+  {
+    "name": "duel-rights",
+    "file": "bot/src/flows/duel.rt",
+    "old": "field(&parsed, \"targetDiscordUserId\") != i.user",
+    "new": "false",
+    "suite": "duel",
+    "step": "wrong player",
+    "unexpected": "POST duels/d1/resolve"
+  },
+  {
+    "name": "global-retry",
+    "file": "bot/gate/src/http.rt",
+    "old": "if authorized { routes.wait_global(end)?; }",
+    "new": "if authorized && tries == 0 { routes.wait_global(end)?; }",
+    "test": "global_limits_across_calls"
+  },
+  {
+    "name": "uncertain-privacy",
+    "file": "bot/cards/src/notices.rt",
+    "old": "field(ticket, \"privacy\")",
+    "new": "if field(ticket, \"privacy\") == \"private\" { \"private\" } else { \"public_candidate\" }",
+    "test": "triage_privacy_flags_and_date"
+  },
+  {
+    "name": "partial-ticket",
+    "file": "bot/src/flows/staff.rt",
+    "old": "target != id",
+    "new": "!id.starts_with(target)",
+    "test": "exact_cleanup_id"
+  },
+  {
+    "name": "expired-claim",
+    "file": "bot/gate/src/claims.rt",
+    "old": "if entries.len() >= self.limit { entries.retain",
+    "new": "if entries.len() > self.limit { entries.retain",
+    "test": "expired_at_capacity"
+  },
+  {
+    "name": "eligible-support",
+    "file": "bot/rules/src/xp.rt",
+    "old": "let parent = field(channel, \"parentId\");",
+    "new": "if !included.is_empty() { return false; }\n    let parent = field(channel, \"parentId\");",
+    "test": "eligible_rooms_still_have_exclusions"
+  },
+  {
+    "name": "lost-notice",
+    "file": "bot/src/flows/notices.rt",
+    "old": "Err(DeliveryFailure::Uncertain) => failed.push(id),",
+    "new": "Err(DeliveryFailure::Uncertain) => { failed.push(id); claims.give_back(&key, receipt); }",
+    "test": "only_limited_delivery_retries_in_the_next_poll"
+  },
+  {
+    "name": "wrong-recipient",
+    "file": "bot/src/flows/notices.rt",
+    "old": "dm(bot, user, wire(card))",
+    "new": "dm(bot, \"20\", wire(card))",
+    "test": "mixed_deliveries_only_retry_the_limited_notice",
+    "scenario": true
+  },
+  {
+    "name": "public-report",
+    "file": "bot/src/flows/report.rt",
+    "old": "defer(bot, i, true)?",
+    "new": "defer(bot, i, false)?",
+    "test": "report_is_sent_once",
+    "scenario": true
+  },
+  {
+    "name": "staff-twice",
+    "file": "bot/src/flows/support.rt",
+    "old": "add_thread_member(thread, reporter)",
+    "new": "add_thread_member(thread, &i.user)",
+    "test": "thread_intro_warning_precedes_the_rejected_receipt_fallback",
+    "scenario": true
+  },
+  {
+    "name": "stuck-delivery",
+    "file": "bot/src/flows/notices.rt",
+    "old": "failed.push(id);\n                claims.give_back(&key, receipt);",
+    "new": "failed.push(id);",
+    "test": "scheduled_failures_preserve_the_receipt_and_respect_the_log_level",
+    "scenario": true
+  },
+  {
+    "name": "second-webhook",
+    "file": "bot/src/setup.rt",
+    "old": "if let Some(url) = found { return Ok(url); }",
+    "new": "if let Some(url) = found.filter(|s| s.is_empty()) { return Ok(url); }",
+    "suite": "setup"
+  },
+  {
+    "name": "open-triage",
+    "file": "bot/src/setup/plan.rt",
+    "old": "(\"Support\", \"support-triage\", Private,",
+    "new": "(\"Support\", \"support-triage\", Moderators,",
+    "suite": "setup"
+  },
+  {
+    "name": "repeated-emoji",
+    "file": "bot/src/emojis.rt",
+    "old": "if known.contains_key(&name) { continue; }",
+    "new": "if name.is_empty() { continue; }",
+    "suite": "emojis"
+  }
+]

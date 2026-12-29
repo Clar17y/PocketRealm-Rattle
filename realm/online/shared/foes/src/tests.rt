@@ -11,7 +11,7 @@ fn journey_journal() {
     let stats = onlinegrowth::normalize(&object! {}).unwrap();
     let mouse = roster::mob(1).unwrap();
     let battle = tactics::hunt_detail(&stats, 84, 91, 53, 1, 0, &worn, styles::PLAIN, mouse, prefix,
-        0, 0, seed, &[rotations::plain(0)], &talents::EMPTY, &[0; 14], tactics::alone(), true).unwrap();
+        0, 0, seed, &[rotations::plain(0)], &talents::EMPTY, &[0; 17], tactics::alone(), true).unwrap();
     assert_eq!(prefix, 6);
     assert_eq!((battle.hp_cap, battle.fight.hp, battle.fight.maximum), (104, 68, 9));
     let log = render(&battle, "FirstTraveller", "Ferocious Field Mouse", &[]).unwrap();
@@ -22,4 +22,60 @@ fn journey_journal() {
     assert!(matches!(first.get("manaAfter"), Some(Json::Null)));
     assert!(log.get(2).unwrap().get("actionName").is_none());
     assert_eq!(text(log.last().unwrap(), "message").unwrap(), "Ferocious Field Mouse falls defeated!");
+}
+
+#[test]
+fn a_stored_amount_gives_the_kind_of_a_potion() {
+    let bottle = |name: &str, kind: &str, amount: f64| object! {
+        "templateId": name.to_ascii_lowercase(), "name": name, "healAmount": amount, "potionType": kind
+    };
+    // The bag of a world seeded before 21 June 2026, then the potions of today.
+    let old = [("Minor Stamina Potion", 30.0, 15), ("Stamina Potion", 60.0, 16), ("Greater Stamina Potion", 100.0, 10)];
+    let new = [("Minor Stamina Potion", 75.0, 1), ("Stamina Potion", 100.0, 10), ("Greater Stamina Potion", 150.0, 11)];
+    for bag in [old, new] {
+        let mut items = bag.iter().map(|(name, amount, _)| bottle(name, "stamina", *amount)).collect::<Vec<_>>();
+        items.push(bottle("Stamina Potion", "stamina", bag[1].1));
+        let (stock, bottles) = stock(&items).unwrap();
+        assert_eq!(stock.iter().sum::<u32>(), 4);
+        for (i, (name, amount, index)) in bag.into_iter().enumerate() {
+            assert_eq!(stock[index as usize], if i == 1 { 2 } else { 1 });
+            assert_eq!(tactics::draught(index), (7, amount as u32, 0));
+            let kept = bottles.iter().find(|b| b.index == index).unwrap();
+            assert!(kept.name == name && kept.id == name.to_ascii_lowercase());
+        }
+    }
+    let odd = bottle("Stamina Potion", "stamina", 61.0);
+    assert!(kind(&odd).unwrap().is_none() && stock(&[odd]).is_err());
+    // The sums of these depend on no stored amount.
+    assert!(kind(&bottle("Cleansing Potion", "cleanse", 0.0)).unwrap() == Some(9));
+}
+
+#[test]
+fn only_a_potion_as_the_rules_have_it_is_known() {
+    let buff = |kind: &str, value: f64, rounds: f64| object! {
+        "healAmount": 0.0, "potionType": kind, "buffValue": value, "buffDuration": rounds
+    };
+    let plain = |kind: &str, amount: f64| object! { "healAmount": amount, "potionType": kind };
+    let brief = |kind: &str, value: f64| object! { "healAmount": 0.0, "potionType": kind, "buffValue": value };
+    for (potion, expected) in [(plain("hp", 50.0), true), (plain("hp", 0.0), false), (plain("stamina", 61.0), false),
+        (plain("cleanse", 0.0), true), (brief("cleanse", 1.0), true), (brief("cleanse", 0.0), false), (brief("cleanse", 2.0), false),
+        (buff("buff_defence", 15.0, 5.0), true), (buff("buff_defence", 20.0, 5.0), false), (brief("buff_defence", 15.0), true),
+        (buff("buff_attack", 0.25, 5.0), true), (buff("buff_attack", 0.25, 4.0), false), (plain("buff_attack", 0.0), false)]
+    {
+        assert_eq!(known(&potion).unwrap(), expected);
+    }
+}
+
+#[test]
+fn equal_potions_go_in_the_order_of_the_bag() {
+    let bottle = |id: &str, amount: f64| object! {
+        "templateId": id, "name": format!("Potion {id}"), "healAmount": amount, "potionType": "stamina"
+    };
+    // A season's copy lies between two stacks of the ordinary one.
+    let bag = ["own", "season", "season", "own"].map(|id| bottle(id, 75.0));
+    let (stock, bottles) = stock(&[&bag[..], &[bottle("strong", 150.0)]].concat()).unwrap();
+    assert_eq!((stock[1], stock[11]), (4, 1));
+    let order = (0..5).map(|n| dose(&bottles, 1, n).ok().map(|b| b.name.as_str())).collect::<Vec<_>>();
+    assert_eq!(order, [Some("Potion own"), Some("Potion season"), Some("Potion season"), Some("Potion own"), None]);
+    assert!(dose(&bottles, 11, 0).unwrap().id == "strong" && dose(&bottles, 10, 0).is_err());
 }

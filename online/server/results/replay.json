@@ -1,12 +1,14 @@
 {
-  "checksum": "b42c2df57cd6af203b8175dbfb22f0819c440ed0388166c8434dccf5d67d3301",
+  "checksum": "f08c01ecea201bdf77179f2461bebbae01d5a2526011b3d866345a28085eb34c",
   "failed": [],
   "image": "sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
-  "input": "2ac67c43c050f9e9dc4cb3956e2c9b7c7d23ed9886e485595780c7f0ee505e22",
-  "log": "e1fc017053e44de093c93a98dd121682c1d6c655d17debe673c8a7e0b45eaba3",
+  "input": "7960d5c62603bfc281ff012dd2a16c524093e3fdfccbb718d2d7e9215a7ec41e",
+  "log": "c2d6d8be3a16b14730f6048bd7e2742d84be8a1ba6367b3d3eba494a44ab4950",
   "programs": {
-    "online": "fe3830157e76a32453b4d9449cf0d17431187b47ff16739d982b12c4bb3bdfa6",
-    "standstill": "1daa2c45f6b52e068fc88b51709080c5939fe35f0e4100b824d62e233088361d"
+    "botstandstill": "44c282efed2e6e1c37e73aad04be1987a93d16bde9c9062e15a76f0540c3c039",
+    "discordbot": "32a2182c483f2d3969581f8b23e356b04876635a500dae3b0bee6a81be25fadd",
+    "online": "895d048ef03432564e8c39a2fcd1fdc902466ea18f1331191bb702de6b3057ad",
+    "standstill": "431c8e357964b2024496347ff7024450151edb8c52f57c025770d586fd7d6c00"
   },
   "result": {
     "admin": {
@@ -41,10 +43,7 @@
     },
     "casino": {
       "changed": 2,
-      "fields": 22,
-      "other_order": [
-        "simultaneous bets"
-      ],
+      "fields": 31,
       "steps": 32
     },
     "catalog": {
@@ -97,6 +96,131 @@
       "fields": 0,
       "steps": 3
     },
+    "discord-awards": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 5
+    },
+    "discord-catalog": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 11
+    },
+    "discord-characters": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 11
+    },
+    "discord-claims": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 27
+    },
+    "discord-duel-errors": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 29
+    },
+    "discord-duels": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 11
+    },
+    "discord-entry": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 11
+    },
+    "discord-guards": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 41
+    },
+    "discord-inbox": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 5
+    },
+    "discord-keys": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 29
+    },
+    "discord-link": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 19
+    },
+    "discord-notice-limits": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 25
+    },
+    "discord-notices": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 30
+    },
+    "discord-outbox": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 5
+    },
+    "discord-outcomes": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 6
+    },
+    "discord-races": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 36
+    },
+    "discord-read-errors": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 27
+    },
+    "discord-report-fields": {
+      "changed": 2,
+      "fields": 2,
+      "steps": 11
+    },
+    "discord-search": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 34
+    },
+    "discord-search-fields": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 28
+    },
+    "discord-support": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 26
+    },
+    "discord-ticket-errors": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 38
+    },
+    "discord-webhook": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 14
+    },
+    "discord-xp": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 16
+    },
+    "discord-xp-limits": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 30
+    },
     "draining": {
       "changed": 0,
       "fields": 0,
@@ -132,6 +256,11 @@
       "fields": 6,
       "steps": 16
     },
+    "found-old": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 27
+    },
     "found-roads": {
       "changed": 0,
       "fields": 0,
@@ -141,6 +270,11 @@
       "changed": 0,
       "fields": 0,
       "steps": 3
+    },
+    "found-twins": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 12
     },
     "friends": {
       "changed": 2,
@@ -207,6 +341,66 @@
       "fields": 0,
       "steps": 22
     },
+    "pay-access": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 38
+    },
+    "pay-admin": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 27
+    },
+    "pay-checkout": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 20
+    },
+    "pay-confirm": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 30
+    },
+    "pay-events": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 32
+    },
+    "pay-failures": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 25
+    },
+    "pay-global": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 37
+    },
+    "pay-keys": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 23
+    },
+    "pay-limits": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 36
+    },
+    "pay-races": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 28
+    },
+    "pay-season": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 22
+    },
+    "pay-signatures": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 24
+    },
     "player": {
       "changed": 0,
       "fields": 0,
@@ -216,6 +410,181 @@
       "changed": 0,
       "fields": 0,
       "steps": 9
+    },
+    "push-aged": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 3
+    },
+    "push-arena": {
+      "changed": 1,
+      "fields": 2,
+      "steps": 15
+    },
+    "push-boss": {
+      "changed": 1,
+      "fields": 84,
+      "steps": 13
+    },
+    "push-catchup": {
+      "changed": 1,
+      "fields": 57,
+      "steps": 19
+    },
+    "push-cooldown": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 2
+    },
+    "push-delivery": {
+      "changed": 2,
+      "fields": 32,
+      "steps": 24
+    },
+    "push-devices": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 17
+    },
+    "push-discovery": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 5
+    },
+    "push-expedition": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 13
+    },
+    "push-expired": {
+      "changed": 2,
+      "fields": 32,
+      "steps": 15
+    },
+    "push-explore": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 3
+    },
+    "push-guards": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 38
+    },
+    "push-inputs": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 36
+    },
+    "push-keys": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 13
+    },
+    "push-launch": {
+      "changed": 1,
+      "fields": 1,
+      "steps": 34
+    },
+    "push-limits": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 13
+    },
+    "push-login": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 3
+    },
+    "push-matches": {
+      "changed": 1,
+      "fields": 25,
+      "steps": 10
+    },
+    "push-noboss": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 2
+    },
+    "push-nowild": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 2
+    },
+    "push-occupied": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 2
+    },
+    "push-overlap": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 15
+    },
+    "push-parser": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 9
+    },
+    "push-party": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 4
+    },
+    "push-preferences": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 22
+    },
+    "push-pvp": {
+      "changed": 1,
+      "fields": 1,
+      "steps": 31
+    },
+    "push-races": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 17
+    },
+    "push-refresh": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 4
+    },
+    "push-rounds": {
+      "changed": 1,
+      "fields": 4,
+      "steps": 14
+    },
+    "push-schedule": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 8
+    },
+    "push-season": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 23
+    },
+    "push-settings": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 25
+    },
+    "push-spawn": {
+      "changed": 1,
+      "fields": 9,
+      "steps": 27
+    },
+    "push-triggers": {
+      "changed": 0,
+      "fields": 0,
+      "steps": 8
+    },
+    "push-wipe": {
+      "changed": 1,
+      "fields": 41,
+      "steps": 8
     },
     "pvp": {
       "changed": 3,
@@ -255,6 +624,9 @@
     "seasons": {
       "changed": 2,
       "fields": 51,
+      "other_order": [
+        "season tie"
+      ],
       "steps": 39
     },
     "shop": {

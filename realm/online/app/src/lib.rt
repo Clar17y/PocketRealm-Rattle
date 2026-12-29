@@ -8,9 +8,11 @@ mod link;
 mod messages;
 mod chat;
 mod passwords;
+mod payments;
 mod schedule;
 mod settings;
 mod check;
+mod tickets;
 #[cfg(test)]
 mod tests;
 
@@ -118,11 +120,13 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     if only.is_some() && log::enabled(log::WARN) { say("The clock stands still. This program is only for comparisons."); }
     // This has to come before the first thread.
     let Ok(signals) = Signals::new(&[Signal::Interrupt, Signal::Terminate]) else { return complain("The signals to stop can't be caught.") };
-    let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial } =
+    let settings::Config { address, secret, host, port, workers, hashes, places, kept, rankings, connections, each, ttl, trial, mut outside } =
         match settings::load(only) {
             Ok(config) => config,
             Err(message) => return complain(&message),
         };
+    let bot = outside.bot;
+    let stripe = outside.key.is_some() || outside.webhook.is_some();
     onlineawards::keep(rankings as u64);
     // At its limit of open files the server could not reach the database again. So the door takes fewer connections.
     let own = workers.saturating_add(hashes).saturating_add(32);
@@ -145,6 +149,12 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         let Some(source) = offline.and_then(|a| Source::new(&a, options)) else { return complain("Invalid outage fixture.") };
         source
     } else { source };
+    if let Some((public, private, contact)) = outside.vapid.take() {
+        if let Err(message) = onlinepush::start(&source, clock.clone(), outside.push_reach, log::enabled(log::ERROR),
+            public, &private, contact) {
+            return complain(message);
+        }
+    }
     let mail = match onlinemail::Sender::start(only.is_some(), log::enabled(log::ERROR)) {
         Ok(mail) => mail,
         Err(message) => return complain(message),
@@ -152,6 +162,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     if mail.is_none() && log::enabled(log::INFO) { say("This server sends no mail."); }
     let Ok(listener) = TcpListener::bind((host, port)) else { return complain("Cannot listen on HOST and PORT.") };
     let Ok(mut door) = Door::open(listener, limits) else { return complain("The door doesn't open.") };
+    if stripe { door.enable_stripe(); }
     if only.is_some() { door.set_clock(clock.clone()); }
     let mut live = livebridge::Bridge::new(limits.streams(), secret.as_bytes().to_vec());
     let (publish, events) = mpsc::channel::<Vec<onlineworks::Live>>();
@@ -166,9 +177,18 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
     let told = stop.clone();
     thread::spawn(move || if signals.wait().is_ok() { told.store(true, Ordering::SeqCst); waker.ring(); });
 
+    let mut payments = match payments::start(&outside, &source, &bell) {
+        Ok(pool) => pool,
+        Err(message) => return complain(message),
+    };
+    if payments.is_some() && outside.webhook.is_none() && log::enabled(log::WARN) {
+        say("Warning: without STRIPE_WEBHOOK_SECRET a customer who never returns is not credited until someone confirms the session.");
+    }
+    onlinediscord::configure(outside.link_secret, outside.web, rankings as u64, bot.is_some(), outside.triage);
     let mut game = Game {
+        checkout: payments.is_some(), webhook: outside.webhook,
         mail: mail.as_ref().map(onlinemail::Sender::mailbox),
-        board: board.clone(), secret: secret.into_bytes(), seed, trial,
+        board: board.clone(), secret: secret.into_bytes(), seed, trial, bot, stripe,
         ttl,
         stopping: only.is_some() && env::var("REFERENCE_DRAINING").as_deref() == Ok("1"),
         visits: Default::default(), visitor: None,
@@ -182,6 +202,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         }))
     } else { None };
     let (resume, ready) = mpsc::channel::<(Ticket, Admission, Result<u16, Failure>)>();
+    let (follow_up, pending) = mpsc::channel::<(Ticket, Instant, Trace, Dispatch)>();
     let mut passwords = passwords::Pool::new(&source, &bell, hashes);
     let mut swept = Instant::now();
     let mut end: Option<Instant> = None;
@@ -191,6 +212,7 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         if end.is_none() && stop.load(Ordering::SeqCst) {
             if log::enabled(log::INFO) { say("Stopping."); }
             game.stopping = true;
+            onlinepush::stop();
             if let Some(mail) = &mail { mail.stop(); }
             door.shut();
             // Whoever only listens goes first. Everybody else still gets an answer.
@@ -204,8 +226,12 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
             // A database guard resumes at the next guard on this thread. Workers never wait for workers.
             let (ticket, since, trace, route) = if let Some(item) = passwords.next() {
                 item
+            } else if let Some(item) = payments.as_mut().and_then(|pool| pool.next()) {
+                item
             } else if let Ok((ticket, admission, result)) = ready.try_recv() {
                 (ticket, admission.since, admission.trace.clone(), game.resume(admission, result, clock(), &mut door, ticket))
+            } else if let Ok((ticket, since, trace, dispatch)) = pending.try_recv() {
+                (ticket, since, trace, Ok(dispatch))
             } else if let Some((ticket, request)) = requests.pop_front() {
                 if request.path == "/socket.io/" {
                     live.request(&mut door, &mut requests, clock(), ticket, request);
@@ -238,6 +264,28 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     failure = Some(why);
                     busy(id)
                 }
+                Dispatch::Payment(payment) => {
+                    if payments.as_mut().is_some_and(|pool| pool.pay(ticket, since, own, payment)) { continue; }
+                    failure = Some(full());
+                    busy(id)
+                }
+                Dispatch::Confirm(delivery, status) => {
+                    let (after, publish) = (board.clone(), publish.clone());
+                    let ready = Instant::now();
+                    if board.put_after(since, ready, Box::new(delivery), move |result| {
+                        if result.as_ref().is_ok_and(|done| done.status == 200) {
+                            // Both steps share the wait from Stripe's answer and the original request deadline.
+                            let (reply, trace, events) = (bell.clone(), own.clone(), publish.clone());
+                            if after.put_after(since, ready, Box::new(status), move |result| {
+                                tell(&reply, ticket, result, trace, &events);
+                            }).is_err() { tell(&bell, ticket, Err(full()), own, &publish); }
+                        } else {
+                            tell(&bell, ticket, result, own, &publish);
+                        }
+                    }).is_ok() { continue; }
+                    failure = Some(full());
+                    busy(id)
+                }
                 Dispatch::Password(request) => {
                     if passwords.submit(ticket, since, own, request) { continue; }
                     failure = Some(full());
@@ -251,6 +299,25 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                         Err(failure) => own.failed(&failure),
                     }).is_err() { trace.crowded(); }
                     answer(done, id, None)
+                }
+                Dispatch::Rounds(mut scan, act) => {
+                    // Keep the original admission time. No worker waits for another worker.
+                    if let Some(next) = scan.next() {
+                        let (resume, publish) = (follow_up.clone(), publish.clone());
+                        if board.put_since(since, next, move |result| {
+                            match result {
+                                Ok(done) => messages::send(&publish, &bell, done.live),
+                                Err(error) => Trace::background(&own.id, "rounds").failed(&error),
+                            }
+                            let _ = resume.send((ticket, since, own, Dispatch::Rounds(scan, act)));
+                            bell.ring();
+                        }).is_ok() { continue; }
+                        failure = Some(full());
+                        busy(id)
+                    } else {
+                        let _ = follow_up.send((ticket, since, own, Dispatch::Do(act, None)));
+                        continue;
+                    }
                 }
                 Dispatch::Do(act, catch_up) => {
                     let (publish, jobs) = (publish.clone(), board.clone());
@@ -283,14 +350,15 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
         }
         if swept.elapsed() >= Duration::from_millis(250) { swept = Instant::now(); board.sweep(); }
         if let Some(since) = end {
-            // No request can come to the board any more, from its first byte to its last check.
-            if !door.under_way() { board.close(); }
+            // A disconnected buyer can still have a grant on its way to the board.
+            if !door.under_way() && payments.as_ref().is_none_or(|pool| pool.idle()) { board.close(); }
             // The workers are done, and everybody has the answer.
             let sent = mail.as_ref().map_or(true, onlinemail::Sender::finished);
-            if (sent && workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
+            if (sent && onlinepush::finished() && workers.finished() && door.clients() == 0) || since.elapsed() >= Duration::from_secs(FAREWELL) { break; }
         }
     }
     if let Some(mail) = &mail { mail.report(); }
+    if onlinepush::dropped() > 0 && log::enabled(log::WARN) { say(&format!("Push dropped {}", onlinepush::dropped())); }
     if workers.finished() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
@@ -351,6 +419,30 @@ fn health() -> std::io::Result<bool> {
     Ok(&status == b"HTTP/1.1 200 ")
 }
 
+fn manual(request: Box<dyn onlineworks::Act + Send>, failed: &'static str) -> Result<Done, &'static str> {
+    use std::time::SystemTime;
+    let address = settings::database(None, false)?;
+    let source = Source::new(&address, Limits::default()).ok_or(failed)?;
+    let clock = || SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let (board, workers) = start(&source, Settings { workers: 1, ..Settings::default() }, Arc::new(clock));
+    let (send, result) = mpsc::channel();
+    board.put(request, move |answer| { let _ = send.send(answer); }).map_err(|_| failed)?;
+    let answer = result.recv_timeout(Duration::from_secs(16));
+    board.close();
+    let done = answer.map_err(|_| failed)?.map_err(|_| failed)?;
+    workers.join();
+    Ok(done)
+}
+
+/// The comparison launcher supplies standstill even for a command without a server.
+pub fn trial_tickets() -> ExitCode {
+    if let Err(reason) = settings::database(Some("pocketrealm_parity"), false) {
+        say(reason);
+        return ExitCode::FAILURE;
+    }
+    tickets::run(env::args().skip(2).collect())
+}
+
 pub fn command() -> Option<ExitCode> {
     let mut args = env::args().skip(1);
     let mode = args.next()?;
@@ -359,9 +451,10 @@ pub fn command() -> Option<ExitCode> {
             (Some(name), None) => link::run(&kind, name),
             _ => complain("Use online link verify NAME or online link reset NAME."),
         },
+        ("tickets", first) => tickets::run(first.into_iter().chain(args).collect()),
         ("check", None) => check::run(),
         ("health", None) if health().unwrap_or(false) => ExitCode::SUCCESS,
         ("health", None) => ExitCode::from(1),
-        _ => complain("Usage: online [check|health|link verify NAME|link reset NAME]"),
+        _ => complain("Usage: online [check|health|tickets|link verify NAME|link reset NAME]"),
     })
 }

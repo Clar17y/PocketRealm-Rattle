@@ -1,0 +1,70 @@
+#![never_panics]
+
+mod redact;
+#[cfg(test)]
+mod tests;
+
+use json::{Json, object};
+use newspure::{utf16_len, truncate_utf16};
+pub use redact::redact_support_text;
+
+pub const DEADLINE_MS: u64 = 5_000;
+const PRIVATE: &str = "Private report body withheld. Review in staff support tools.";
+
+pub fn restricted(privacy: &str) -> bool { matches!(privacy, "private" | "not_sure") }
+
+fn safe(text: &str, limit: usize) -> String {
+    let clean = redact_support_text(text);
+    if utf16_len(&clean) <= limit { return clean; }
+    let short = truncate_utf16(&clean, limit.saturating_sub(3));
+    let mut value = short.trim_end_matches(redact::js_space).to_string();
+    value.push_str("...");
+    value
+}
+
+pub fn title(text: &str) -> String { safe(text, 80) }
+
+pub fn summary(privacy: &str, description: &str) -> String {
+    if restricted(privacy) { PRIVATE.to_string() } else { safe(description, 240) }
+}
+
+pub fn public_id(bytes: [u8; 4]) -> String {
+    let mut text = String::from("SUP-");
+    for byte in bytes { text.push_str(&format!("{byte:02X}")); }
+    text
+}
+
+#[derive(Clone, Copy)]
+pub struct Card<'a> {
+    pub public_id: &'a str,
+    pub title: &'a str,
+    pub privacy: &'a str,
+    pub category: &'a str,
+    pub area: &'a str,
+    pub name: &'a str,
+    pub realm: &'a str,
+    pub screen: Option<&'a str>,
+}
+
+fn field(name: &str, value: &str) -> Json {
+    object! { "name": name, "value": value, "inline": true }
+}
+
+pub fn webhook(card: &Card<'_>, stamp: &str) -> Vec<u8> {
+    let id = card.public_id;
+    let reporter = if restricted(card.privacy) { format!("Reporter {id}") } else { card.name.to_string() };
+    let title = if card.title.is_empty() { id.to_string() } else { redact_support_text(card.title) };
+    let title = truncate_utf16(&format!("{id}: {title}"), 256);
+    let screen = match card.screen { Some(value) if !value.is_empty() => value, _ => "unknown" };
+    let fields = vec![
+        field("Privacy", card.privacy), field("Category", card.category), field("Area", card.area),
+        field("Reporter", &reporter), field("Realm", card.realm), field("Screen", screen),
+    ];
+    let embed = object! {
+        "title": title, "description": "New support ticket created in PocketRealm.",
+        "color": 0xd4a84bu32, "fields": Json::List(fields), "timestamp": stamp
+    };
+    let mut bytes = Vec::new();
+    json::push_value(&mut bytes, &object! { "username": "PocketRealm Support", "embeds": Json::List(vec![embed]) });
+    bytes
+}

@@ -45,7 +45,7 @@ fn raider(a: &Stats, hp: u32, stamina: f64, turn: u32) -> raidfight::Member {
     let mut fighter = raidfight::fighter(a, 20, 0, &[0; 12], form, zero, zero).unwrap();
     fighter.stats = combat::stats(hp, "melee", 20, a, &gear());
     raidfight::Member {
-        fighter, slots: combat::slots(&[]), stock: [0; 14], target: raidfight::NOBODY, ally: raidfight::NOBODY,
+        fighter, slots: combat::slots(&[]), stock: [0; 17], target: raidfight::NOBODY, ally: raidfight::NOBODY,
         hp, stamina: MaybeNan::new(stamina), mana: MaybeNan::new(110.0),
         threat: 0, taunt: 0, turn, active: Vec::new(), dealt: 0, healed: 0,
     }
@@ -79,7 +79,7 @@ fn bandit_camp_rooms_in_party_order() {
         for (m, expected) in team.iter().zip(damage) {
             assert_eq!((m.turn, m.dealt, m.healed), (turn, expected, 0));
         }
-        let logs = raid_log::logs(&report, 2, index as u32, 1, &names).unwrap();
+        let logs = raid_log::logs(&report, 2, index as u32, 1, &names, &[]).unwrap();
         assert_eq!(logs.len(), rounds as usize);
         for log in logs {
             assert!(log.get("phases").and_then(|p| p.get("outcome")).is_some());
@@ -106,7 +106,7 @@ fn forced_round_keeps_the_room() {
     for (m, expected) in team.iter().zip([(31, 0), (42, 3), (104, 3)]) {
         assert_eq!((m.hp, m.dealt), expected);
     }
-    let logs = raid_log::logs(&report, 2, 0, 1, &names).unwrap();
+    let logs = raid_log::logs(&report, 2, 0, 1, &names, &[]).unwrap();
     assert_eq!(logs.len(), 1);
     let phases = logs[0].get("phases").unwrap();
     let Some(json::Json::List(moves)) = phases.get("mobActions") else { panic!() };
@@ -132,7 +132,7 @@ fn wipe_stops_the_sweep() {
     for (m, expected) in team.iter().zip([18, 16, 26]) {
         assert_eq!((m.hp, m.dealt), (0, expected));
     }
-    let logs = raid_log::logs(&report, 3, 0, 1, &names).unwrap();
+    let logs = raid_log::logs(&report, 3, 0, 1, &names, &[]).unwrap();
     assert_eq!(logs.len(), 5);
     for (log, alive) in logs.iter().zip([3, 3, 2, 2, 0]) {
         let outcome = log.get("phases").unwrap().get("outcome").unwrap();

@@ -30,8 +30,8 @@ cleanup() {
 record() { python3 -B "$server/record.py" "$@"; }
 closed() { python3 -B "$server/closed.py" "$@"; }
 
-# These steps run both programs with PostgreSQL. Its tag can move, so their logs begin with the ID of the image.
-uses_postgres() { [[ $1 == @(trials|replay|faults) ]]; }
+# The PostgreSQL tag can move, so logs of these steps begin with the ID of the image.
+uses_postgres() { [[ $1 == @(trials|replay|bot|faults) ]]; }
 postgres_image() {
     python3 -B -c 'from online.sandbox import PG_IMAGE, _run, local_docker
 print(_run(*local_docker(), "image", "inspect", "--format", "{{.Id}}", PG_IMAGE))'
@@ -118,10 +118,10 @@ build() {
         --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/online/... //realm/storage/... //realm/foreign/... \
         //realm/{api,friends,mail,pvp}/probe:probe 2>&1 | tee "$log"
     bin=$tree/bazel-bin/realm
-    for program in online standstill; do
-        test -x "$bin/online/app/$program"
-        cmp "$bin/online/app/$program" "$bin/online/app/$program.verdict"
-        cp -L "$bin/online/app/$program" "$box/run/"
+    for program in app/online app/standstill bot/discordbot bot/botstandstill; do
+        test -x "$bin/online/$program" || fail "Missing program //realm/online/$program."
+        cmp "$bin/online/$program" "$bin/online/$program.verdict"
+        cp -L "$bin/online/$program" "$box/run/"
     done
     record prove "$box/tests.json" "$tree/bazel-bin" "$((SECONDS - begun))" "$earlier" > "$box/prove.json"
     programs=$(record programs "$box/prove.json")
@@ -184,7 +184,10 @@ runtime_faults() {
 replay() {
     local code=0 mode=()
     check_programs
-    if [[ $1 == draining || $1 == degraded ]]; then mode=(--server-env "REFERENCE_${1^^}=1"); fi
+    case $1 in
+        draining|degraded) mode=(--server-env "REFERENCE_${1^^}=1") ;;
+        pay-*|push-*|discord-*) mode=(--services --server-env APP_URL=http://127.0.0.1:3002) ;;
+    esac
     # The lab hands its input on to a container, which would empty the caller's list of suites.
     # A summary on stderr must never split a large JSON row on stdout.
     # With RANKING_SECONDS=0 no ranking is answered from the result of an earlier request.
@@ -238,13 +241,34 @@ step_trials() {
     done < "$box/commands"
 }
 
-step_replay() {
-    local suites
-    record suites > "$box/suites"
+wake_postgres() {
     # Docker Desktop stops its engine after five minutes without a container. Until the next one starts,
     # it finds no image by a digest.
     "${client[@]}" run --rm --pull=never --network none "$image" true
+}
+
+step_replay() {
+    local suites
+    record suites > "$box/suites"
+    wake_postgres
     while read -ra suites; do replay "${suites[@]}"; done < "$box/suites"
+}
+
+step_bot() {
+    local bot=$box/run/botstandstill
+    wake_postgres
+    # Without an explicit list the lab runs every case applicable to a native bot (all except redis-*).
+    check_programs
+    # A wire difference goes to stderr even when the summary on stdout reports zero exceptions.
+    (cd "$tree" && python3 -B -m online.server.bot_replay --game game --bot "$bot" replay) < /dev/null 2>&1 | tee -a "$log"
+    check_programs
+    (cd "$tree" && python3 -B -m online.bot.pair --game game --bot "$bot" --server "$box/run/standstill" \
+        --server-env HOME=/nonexistent --server-env RESEND_API_KEY=re_local_fixture --server-env RANKING_SECONDS=0 \
+        --server-env APP_URL=http://127.0.0.1:3002 replay) < /dev/null 2>&1 | tee -a "$log"
+    check_programs
+    # The export of support tickets is a command of the server program. This suite starts no HTTP server.
+    (cd "$tree" && python3 -B -m online.reference.lab --game game --server "$box/run/online" replay tickets) < /dev/null 2>&1 | tee -a "$log"
+    [[ $(postgres_image) == "$image" ]] || fail "PostgreSQL no longer has the image $image."
 }
 
 step_faults() {
@@ -288,9 +312,13 @@ run() {
 # test_script.py reads the functions above without starting a step.
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 trap cleanup EXIT
-if (( !$# )); then set -- sources prove compare trials replay faults records; fi
+if (( !$# )); then set -- sources prove compare trials replay bot faults records; fi
 for step in "$@"; do
     if ! declare -F "step_$step" > /dev/null; then echo "Unknown step $step" >&2; exit 2; fi
+    if [[ $step == bot && ! -f realm/online/bot/BUILD.bazel ]]; then
+        echo 'The bot step needs discordbot and botstandstill from //realm/online/bot.' >&2
+        exit 2
+    fi
     # Known now, a missing image does not cost hours of proofs.
     if uses_postgres "$step" && ! { image=$(postgres_image) && lab_client; }; then
         echo "The step $step needs Docker with the image of PostgreSQL." >&2

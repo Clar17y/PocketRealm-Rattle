@@ -1,0 +1,282 @@
+use super::common::*;
+
+fn path(public_id: &str, action: &str) -> String {
+    format!("{API}/support/tickets/{}/{action}", encoded(public_id))
+}
+
+fn ticket<'a>(data: &'a Json, public_id: &str) -> Option<&'a Json> {
+    let ticket = data.get("ticket")?;
+    (field(ticket, "publicId") == trimmed(public_id)).then_some(ticket)
+}
+
+fn context(bot: &Bot, public_id: &str) -> Result<Option<Json>, PocketRealmApiError> {
+    let data = bot.game.get(&path(public_id, "action-context"))?;
+    Ok(ticket(&data, public_id).cloned())
+}
+
+pub fn run(bot: &Bot, i: &Interaction) -> Done {
+    let Some(parsed @ Json::Object(_)) = button(i, "parseSupportButtonId") else {
+        return unsupported(bot, i);
+    };
+    if staff_roles(bot).is_empty() {
+        return reply(bot, i, status(bot, "warning", "Support actions unavailable",
+            "Support actions are not configured. Ask an administrator to set support staff roles."));
+    }
+    if !is_staff(bot, i) {
+        return reply(bot, i, status(bot, "warning", "Staff only", "Only support staff can use these ticket actions."));
+    }
+    defer(bot, i, true)?;
+    let id = field(&parsed, "publicId");
+    let response = match field(&parsed, "action") {
+        "ask_reporter" => context(bot, id).ok().flatten().and_then(|ticket| ask(bot, i, &ticket)),
+        "archive_thread" => context(bot, id).ok().flatten().map(|ticket| archive(bot, i, &ticket)),
+        action @ ("needs_info" | "accepted" | "rejected" | "security" | "closed") => change(bot, i, id, action),
+        _ => Some(status(bot, "warning", "Unsupported action", &format!("Unsupported support action for `{id}`."))),
+    };
+    if let Some(data) = response {
+        if edit(bot, i, data).is_ok() { return Ok(()); }
+    }
+    edit(bot, i, status(bot, "error", "Action failed",
+        &format!("Could not complete the support action for `{id}`. Try again or use staff tools.")))
+}
+
+fn channel_type(i: &Interaction) -> u32 {
+    get(&i.raw, "channel").get("type").map_or(u32::MAX, number)
+}
+
+fn ask(bot: &Bot, i: &Interaction, ticket: &Json) -> Option<Json> {
+    let id = field(ticket, "publicId");
+    let existing = field(ticket, "threadId");
+    if !existing.is_empty() {
+        return Some(status(bot, "info", "Thread exists", &format!("Follow-up thread already exists: <#{existing}>.")));
+    }
+    if !matches!(channel_type(i), 0 | 5) {
+        return Some(status(bot, "error", "Thread unavailable",
+            &format!("Cannot create a follow-up thread for `{id}` from this channel.")));
+    }
+    let data = object!{"name": format!("{id} follow-up"), "type": 12u32, "invitable": false};
+    let title = format!("Support follow-up for {id}");
+    let thread = bot.discord.open_thread(&i.channel, data, &title).ok()?;
+    let thread = field(&thread, "id");
+    if thread.is_empty() { return None; }
+    let reporter = field(ticket, "reporterDiscordUserId");
+    let actor_failed = bot.discord.add_thread_member(thread, &i.user).is_err();
+    let reporter_failed = !reporter.is_empty() && reporter != i.user && bot.discord.add_thread_member(thread, reporter).is_err();
+
+    // Post nothing to the new thread until the game accepts the mapping.
+    let body = object!{"threadId": thread, "createdByDiscordUserId": i.user.clone()};
+    if let Err(e) = bot.game.post(&path(id, "thread"), body) {
+        if e.status == 409 && e.code == "SUPPORT_DISCORD_THREAD_CONFLICT" {
+            return Some(conflict(bot, id, thread));
+        }
+        return None;
+    }
+    let note = if reporter.is_empty() {
+        "Reporter Discord account is not linked or available. Use this thread for staff coordination only."
+    } else {
+        "Use this thread for staff questions and reporter follow-up. Keep raw private report details in staff tools."
+    };
+    let intro = status(bot, "support", &title, &format!("{}\n{note}", field(ticket, "title")));
+    let intro_failed = bot.discord.send(thread, intro).is_err();
+    Some(status(bot, "success", "Follow-up thread", &created(thread, actor_failed, reporter_failed, intro_failed)))
+}
+
+fn created(thread: &str, actor: bool, reporter: bool, intro: bool) -> String {
+    let mut problems = Vec::new();
+    match (actor, reporter) {
+        (true, true) => problems.push("the staff member and reporter could not be added"),
+        (true, false) => problems.push("the staff member could not be added"),
+        (false, true) => problems.push("the reporter could not be added"),
+        _ => {}
+    }
+    if intro {
+        problems.push("the introduction message could not be posted; post follow-up questions in the thread manually");
+    }
+    if problems.is_empty() {
+        format!("Created follow-up thread <#{thread}>.")
+    } else {
+        format!("Created follow-up thread <#{thread}>, but {}.", problems.join(" and "))
+    }
+}
+
+fn conflict(bot: &Bot, id: &str, thread: &str) -> Json {
+    let reason = format!("Duplicate support follow-up for {id}");
+    let cleaned = bot.discord.archive_thread(thread, &reason).is_ok() || bot.discord.delete_thread(thread, &reason).is_ok();
+    let cleanup = if cleaned {
+        "Removed the duplicate thread.".to_string()
+    } else {
+        format!("A duplicate thread (<#{thread}>) was created but could not be removed automatically. Remove it manually.")
+    };
+    let ticket = context(bot, id).ok().flatten().unwrap_or(Json::Null);
+    let existing = field(&ticket, "threadId");
+    let location = if existing.is_empty() { format!(" for `{id}`") } else { format!(": <#{existing}>") };
+    status(bot, "warning", "Thread exists", &format!("Follow-up thread already exists{location}. {cleanup}"))
+}
+
+fn mapped(bot: &Bot, i: &Interaction, thread: &str) -> bool {
+    match channel_type(i) {
+        10..=12 => i.channel == thread,
+        0 | 5 => bot.discord.channel(thread).is_ok_and(|ch| matches!(number(get(&ch, "type")), 10..=12)),
+        _ => false,
+    }
+}
+
+fn archive(bot: &Bot, i: &Interaction, ticket: &Json) -> Json {
+    let id = field(ticket, "publicId");
+    let thread = field(ticket, "threadId");
+    if thread.is_empty() {
+        return status(bot, "warning", "No thread", &format!("No follow-up thread exists for `{id}`."));
+    }
+    if !mapped(bot, i, thread) || bot.discord.archive_thread(thread, &format!("Support thread archived for {id}")).is_err() {
+        return status(bot, "error", "Archive failed",
+            &format!("Could not archive the Discord thread for `{id}`. Try again or archive it manually."));
+    }
+    let body = object!{"actorDiscordUserId": i.user.clone()};
+    if bot.game.post(&path(id, "archive-thread"), body).is_err() {
+        let reason = format!("Reverting archive for {id} after the PocketRealm update failed");
+        let detail = if bot.discord.unarchive_thread(thread, &reason).is_ok() {
+            format!("Could not mark `{id}` archived in PocketRealm. The Discord thread was unarchived; try again.")
+        } else {
+            format!("Archived the Discord thread for `{id}`, but PocketRealm still shows it open and the thread could not be unarchived. Repair it with staff tools.")
+        };
+        return status(bot, "error", "Archive sync failed", &detail);
+    }
+    status(bot, "success", "Thread archived", &format!("Archived support thread for `{id}`."))
+}
+
+fn change(bot: &Bot, i: &Interaction, id: &str, state: &str) -> Option<Json> {
+    let body = object!{"status": state, "actorDiscordUserId": i.user.clone()};
+    bot.game.post(&path(id, "status"), body).ok()?;
+    // The status write is authoritative. A failed read skips the thread notice. A reply without this ticket fails the action.
+    let context = context(bot, id);
+    let marked = format!("`{id}` marked `{state}` by <@{}>.", i.user);
+    let update = format!("Last Update: {marked}");
+    let payload = patch(&i.message, state, &update, || {
+        (number(get(&i.message, "flags")) & 32768 != 0).then(|| {
+            status(bot, "support", &format!("{id} status"), &format!("Status: `{state}`\n{update}"))
+        })
+    });
+    if let Some(data) = payload {
+        let _ = bot.discord.edit(&i.channel, field(&i.message, "id"), data);
+    }
+    let ticket = context.unwrap_or(Some(Json::Null))?;
+    let thread = field(&ticket, "threadId");
+    if !thread.is_empty() && mapped(bot, i, thread) {
+        let mut data = status(bot, "support", "Ticket status update", &format!("Ticket {marked}"));
+        set(&mut data, "allowed_mentions", object!{"users": vec![i.user.clone()], "parse": Json::List(Vec::new())});
+        let _ = bot.discord.send(thread, data);
+    }
+    Some(status(bot, "success", "Status updated", &format!("Updated `{id}` status to `{state}`.")))
+}
+
+fn patch(message: &Json, state: &str, update: &str, fallback: impl FnOnce() -> Option<Json>) -> Option<Json> {
+    let mut containers = Vec::new();
+    let mut found = false;
+    for component in list(get(message, "components")) {
+        if number(get(component, "type")) != 17 { continue; }
+        let mut container = component.clone();
+        if !found {
+            if let Some(text) = status_text(&mut container) {
+                let content = field(text, "content");
+                let next = patch_text(content, state, update)?;
+                set(text, "content", next.into());
+                found = true;
+            }
+        }
+        containers.push(container);
+    }
+    if !found { return fallback(); }
+    Some(object!{"flags": 32768u32, "components": containers, "allowed_mentions": object!{"parse": Json::List(Vec::new())}})
+}
+
+fn status_text(component: &mut Json) -> Option<&mut Json> {
+    if number(get(component, "type")) == 10 {
+        return status_line(field(component, "content")).map(|_| component);
+    }
+    let Json::Object(fields) = component else { return None };
+    let (_, Json::List(children)) = fields.iter_mut().find(|(key, _)| key == "components")? else { return None };
+    children.iter_mut().find_map(status_text)
+}
+
+fn last_update(line: &str) -> bool {
+    let Some(tail) = line.strip_prefix("Last Update: `") else { return false; };
+    let Some((id, tail)) = tail.split_once("` marked `") else { return false; };
+    let Some((state, user)) = tail.split_once("` by <@") else { return false; };
+    let Some(digits) = user.strip_suffix(">.") else { return false; };
+    !id.contains('`') && !state.contains('`') && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn status_line(content: &str) -> Option<usize> {
+    // Legacy cards have no privacy label. The summary precedes the real metadata.
+    let mut status = None;
+    let mut before_privacy = None;
+    for (index, line) in content.split('\n').enumerate() {
+        if line.starts_with("Privacy:") { before_privacy = status; }
+        if line.strip_prefix("Status: `").and_then(|s| s.strip_suffix('`')).is_some_and(|s| !s.contains('`')) {
+            status = Some(index);
+        }
+    }
+    before_privacy.or(status)
+}
+
+fn patch_text(content: &str, state: &str, update: &str) -> Option<String> {
+    let index = status_line(content)?;
+    let mut lines: Vec<_> = content.split('\n').collect();
+    let line = lines.get_mut(index)?;
+    let replacement = format!("Status: `{state}`");
+    if *line == replacement { return None; }
+    *line = &replacement;
+    if let Some(old) = lines.iter_mut().skip(index).find(|s| last_update(s)) {
+        *old = update;
+    } else {
+        lines.push(update);
+    }
+    Some(lines.join("\n"))
+}
+
+#[test]
+fn change_metadata_without_overwriting_summary() {
+    let old = "Summary Status: `new`\nLast Update: none\nStatus: `new`\nLast Update: `T` marked `new` by <@42>.\nPrivacy: private";
+    let next = patch_text(old, "closed", "changed").unwrap();
+    assert_eq!(next, "Summary Status: `new`\nLast Update: none\nStatus: `closed`\nchanged\nPrivacy: private");
+    assert!(patch_text(&next, "closed", "again").is_none());
+}
+
+#[test]
+fn repeated_status_keeps_card() {
+    let text = object!{"type":10u32,"content":"Summary\nStatus: `closed`\nPrivacy: private"};
+    let card = object!{"components":vec![object!{"type":17u32,"components":vec![text]}]};
+    assert!(patch(&card, "closed", "again", || Some(Json::Null)).is_none());
+    assert!(patch(&Json::Null, "closed", "again", || Some(Json::Null)).is_some());
+}
+
+#[test]
+fn summary_cannot_set_status() {
+    let summary = "Status: `closed`\nPrivacy: fake\nLast Update: `T` marked `new` by <@42>.";
+    let old = format!("{summary}\nStatus: `new`\nPrivacy: private");
+    let next = patch_text(&old, "closed", "changed").unwrap();
+    assert_eq!(next, format!("{summary}\nStatus: `closed`\nPrivacy: private\nchanged"));
+}
+
+#[test]
+fn malformed_context() {
+    for data in [Json::from("<html>"), object!{}, object!{"ticket":Json::Null}, object!{"ticket":object!{}},
+        object!{"ticket":object!{"publicId":"SUP-B"}}] {
+        assert!(ticket(&data, "SUP-A").is_none());
+    }
+    assert!(ticket(&object!{"ticket":object!{"publicId":"SUP-A"}}, "SUP-A").is_some());
+}
+
+#[test]
+fn canonical_ticket_only() {
+    let result = object!{"ticket":object!{"publicId":"SUP-A"}};
+    assert!(ticket(&result, "\u{feff}SUP-A ").is_some());
+    assert!(ticket(&result, "SUP-B").is_none());
+}
+
+#[test]
+fn introduction_alone_can_fail() {
+    let warning = created("123", false, false, true);
+    assert!(warning.contains("<#123>") && warning.contains("the introduction message could not be posted"));
+    assert!(warning.contains("manually") && !warning.contains("could not be added"));
+}

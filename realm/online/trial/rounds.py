@@ -18,19 +18,21 @@ import rows
 
 def aside(_program):
     """A rolled back step never reports a success, even with an uncertain outer COMMIT."""
+    deliveries = ["saved once", "saved inside", "saved last"]
     for cut in ("before", "after"):
         proxy = Proxy()
         proxy.plan = cut
         lines = example("aside", 1, proxy)
         assert proxy.plan is None and proxy.probes == 1, lines
-        assert lines[-3:] == ["saved once", "answer 200 aside", "live aside kept"], lines
+        assert lines[-5:] == deliveries + ["answer 200 aside", "live aside kept"], lines
         assert lines.count("saved once") == 1 and "wrong delivery" not in lines
         assert lines.count("step undone") == (2 if cut == "before" else 1), lines
         assert lines.count("action undone") == int(cut == "before"), lines
     for name in ("aside-view", "aside-deadlock", "aside-conflict", "aside-lost", "aside-replan"):
         lines = example(name, 1)
         assert sum(line.startswith("run ") for line in lines) == 2, lines
-        assert lines[-3:] == ["saved once", f"answer 200 {name}", f"live {name} kept"], lines
+        assert lines[-5:] == deliveries + [f"answer 200 {name}", f"live {name} kept"], lines
+        assert all(lines.count(item) == 1 for item in deliveries) and "wrong delivery" not in lines, lines
         assert lines.count("action undone") == int(name != "aside-view"), lines
     for name, error in (("one", "Broken row"), ("row", "Broken row"), ("slow", "Busy 57014"), ("lock", "Busy 55P03")):
         lines = example("aside-" + name, 0)

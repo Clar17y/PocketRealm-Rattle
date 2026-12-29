@@ -555,6 +555,44 @@ def wilds(s):
     print("a victory pays guild and contracts once, a knockout costs gold and ends at home")
 
 
+def season_tiers(s):
+    """A season copies a zone without tiers with the JSON value null. It counts like a missing value."""
+    who, _ = site(535)
+    town = player(9002)
+    sql(f"""INSERT INTO zones(id,name,travel_cost,zone_type,is_starter) VALUES ('{town}','Northwatch',1,'town',false);
+        UPDATE zones SET exploration_tiers='null'""")
+    status, body, _ = s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE})
+    assert status == 200 and body["combat"]["mobName"] == "Field Mouse", (status, body)
+    sql(f"UPDATE players SET current_zone_id='{town}' WHERE id='{who}'")
+    status, body, _ = s.ask("POST", "/api/v1/combat/start", who, {"zoneId": town})
+    assert (status, body["error"]["code"]) == (400, "NO_MOBS"), (status, body)
+    sql("UPDATE zones SET exploration_tiers=NULL")
+    print("a fight without a chosen monster in a zone and in a town of a season")
+
+
+def old_bottles(s):
+    """Stamina potions of a world from before 21 June 2026. The fight pays each back in its stored amount."""
+    who, _ = site(536)
+    active_plan(who, "use_stamina_potion", "light_attack")
+    for value in (30, 60, 100):
+        sql(f"""INSERT INTO item_templates(id,name,item_type,stackable,consumable_effect)
+                VALUES ('stamina-{value}','Stamina {value}','consumable',true,'{{"type":"restore_stamina","value":{value}}}');
+            INSERT INTO items(id,template_id,owner_id,quantity) VALUES ('bottle-{value}','stamina-{value}','{who}',1);
+            UPDATE players SET current_stamina=5 WHERE id='{who}'""")
+        status, body, _ = s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE, "mobTemplateId": MOUSE})
+        assert status == 200, (status, body)
+        drunk = [(p["templateId"], p["name"], p["healAmount"]) for p in body["combat"]["potionsConsumed"]]
+        assert drunk == [(f"stamina-{value}", f"Stamina {value}", value)], drunk
+        assert sql(f"SELECT count(*) FROM items WHERE id='bottle-{value}'") == [["0"]]
+    # No rule knows this amount. The preflight check names it.
+    sql(f"""UPDATE item_templates SET consumable_effect='{{"type":"restore_stamina","value":45}}' WHERE id='stamina-30';
+        INSERT INTO items(id,template_id,owner_id,quantity) VALUES ('odd-bottle','stamina-30','{who}',1)""")
+    before = turns(who)
+    assert s.ask("POST", "/api/v1/combat/start", who, {"zoneId": ZONE, "mobTemplateId": MOUSE})[0] == 500
+    assert turns(who) == before and sql("SELECT quantity FROM items WHERE id='odd-bottle'") == [["1"]]
+    print("old stamina potions give 30, 60 and 100, an unknown amount costs nothing")
+
+
 def refusals(s):
     """A site counts before wrong fields. The lock on a site in another zone falls with the refusal."""
     who, path = site(530)
@@ -740,8 +778,8 @@ def routes(names):
         send = s.send
         s.send = lambda method, path, who=None, *more, headers=(), **options: send(method, path, who, *more, **options,
             headers={"x-forwarded-for": f"192.0.2.{int((who or '0')[-12:], 16) % 250 + 1}", **dict(headers)})
-        for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, spawned, spiderling, gone, views, wounded, returning, giant,
-                     exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, negative_xp, long_room,
+        for test in (contest, adjacent, pending_round, manual, lost, plans, refusals, season_tiers, old_bottles, spawned, spiderling, gone, views, wounded,
+                     returning, giant, exhausted, order, ranks, expired_room, slow_training, training_prefix, room_stats, negative_xp, long_room,
                      tick_sources, duplicate_wounds, empty_targets, wilds):
             if not names or test.__name__ in names:
                 test(s, proxy) if test is lost else test(s)

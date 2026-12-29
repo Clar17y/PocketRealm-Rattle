@@ -36,7 +36,8 @@ unspecified row order. An amount of zero does nothing.
   guild gains a level, finishes a contract or receives dues with `joined` set.
 - `announce` writes in this order: first one row in `activity_logs` for each achievement of all players. Then for each
   player and achievement the event `achievement_unlocked` to the player, followed by the line in the zone's chat if the
-  player is in a zone. `onlinenews` keeps the 60 seconds, so of several achievements only the first gets a line.
+  player is in a zone. In `onlinenews` the first saved line starts 60 seconds of silence. A busy
+  lock or prior silence can suppress every line. A refused insert leaves later lines a chance.
 - `emit` is `announce` for one player.
 - `crown_group` uses the same category mapping as the crown counters. Guild categories have no player badge.
 
@@ -57,3 +58,8 @@ Activity logs, admin audit details, duel histories, expedition logs and season o
 fractional JSON numbers to 16 significant digits, including nested lists and objects. Season creation returns
 the rounded overrides. Duel and automatic expedition replies keep the original rolls.
 Use `stored` for a serialized copy and `shorten` only on storage data.
+
+## Ranking sources
+
+`scores` selects the same fixed SQL expressions as the weekly boards. The caller validates the category,
+replaces the category placeholder with a parameter number and binds its value. The text never includes player input.

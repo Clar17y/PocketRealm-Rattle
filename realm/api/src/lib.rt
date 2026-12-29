@@ -59,6 +59,7 @@ fn refinement(broken: bool, failed: bool) -> bool
 /// Who sent the request.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Sender {
+    Bot,
     /// Without `Authorization: Bearer`.
     Nobody,
     /// The token is broken, too old or signed with another key.

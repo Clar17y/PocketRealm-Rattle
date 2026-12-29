@@ -1,0 +1,78 @@
+#![never_panics]
+
+#[total]
+pub fn room(waiting: usize, places: usize) -> bool
+    ensures limit { result ≡ true → waiting + 1 ≤ places }
+{
+    waiting < places
+}
+
+#[total]
+pub fn remaining(budget: usize, read: usize) -> usize
+    ensures limit { result ≤ budget }
+    ensures room { result ≡ budget - read }
+{
+    budget.saturating_sub(read)
+}
+
+#[total]
+fn visible(byte: u8) -> bool
+    ensures single { result ≡ true → (¬ (byte ≡ 10)) × (¬ (byte ≡ 13)) }
+{
+    byte >= 33 && byte <= 126
+}
+
+pub fn line(text: &str) -> bool { !text.is_empty() && text.bytes().all(visible) }
+
+pub fn header(name: &str, value: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') &&
+        !name.eq_ignore_ascii_case("host") && !name.eq_ignore_ascii_case("connection") &&
+        !name.eq_ignore_ascii_case("content-length") && !name.eq_ignore_ascii_case("transfer-encoding") &&
+        value.bytes().all(|b| b == 32 || visible(b))
+}
+
+pub fn endpoint(url: &str) -> Option<(&str, &str, u16, String)> {
+    if !line(url) || url.bytes().any(|b| matches!(b, b'#' | b'\\')) { return None; }
+    let rest = url.strip_prefix("https://")?;
+    let (authority, path) = match rest.split_once('/') {
+        Some((authority, path)) if !authority.contains('?') => (authority, format!("/{path}")),
+        _ => match rest.split_once('?') {
+            Some((authority, query)) => (authority, format!("/?{query}")),
+            None => (rest, String::from("/")),
+        },
+    };
+    if authority.contains('@') { return None; }
+    let (host, digits) = if let Some(ip) = authority.strip_prefix('[') {
+        let (ip, suffix) = ip.split_once(']')?;
+        if !ip.contains(':') { return None; }
+        (ip, if suffix.is_empty() { None } else { Some(suffix.strip_prefix(':')?) })
+    } else if let Some((host, port)) = authority.split_once(':') {
+        (host, Some(port))
+    } else { (authority, None) };
+    let port = if let Some(digits) = digits {
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        digits.parse::<u16>().ok()?
+    } else { 443 };
+    if host.is_empty() || port == 0 { return None; }
+    Some((authority, host, port, path))
+}
+
+pub fn public_v4(bytes: [u8; 4]) -> bool {
+    let [a, b, c, _] = bytes;
+    !matches!(a, 0 | 10 | 127) && a < 224 &&
+        !(a == 100 && b >= 64 && b <= 127) &&
+        !(a == 169 && b == 254) && !(a == 172 && b >= 16 && b <= 31) &&
+        !(a == 192 && (b == 168 || (b == 0 && (c == 0 || c == 2)) || (b == 88 && c == 99))) &&
+        !(a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100))) &&
+        !(a == 203 && b == 0 && c == 113)
+}
+
+// Global unicast, excluding special-use, documentation and tunnel prefixes.
+pub fn public_v6(bytes: [u16; 8]) -> bool {
+    let [a, b, _, _, _, _, _, _] = bytes;
+    a >= 0x2000 && a < 0x4000 && a != 0x2002 &&
+        !(a == 0x2001 && (b < 0x200 || b == 0xdb8)) && !(a >= 0x3fff && b < 0x1000)
+}
+
+#[cfg(test)]
+mod tests;

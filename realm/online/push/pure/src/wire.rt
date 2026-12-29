@@ -1,0 +1,99 @@
+//! The bytes signed for VAPID and the single record sent to a browser.
+
+pub const THREADS: usize = 8;
+pub const PER_SERVICE: usize = 5;
+pub const WAITING: usize = 4096;
+pub const BEHIND: usize = 500;
+pub const SECONDS: u64 = 10;
+
+pub fn encode(bytes: &[u8]) -> Option<String> {
+    let mut out = Vec::new();
+    base64::push_base64(&mut out, bytes, &base64::URL);
+    String::from_utf8(out).ok()
+}
+
+pub fn decode(text: &str) -> Option<Vec<u8>> {
+    base64::read_base64(text.as_bytes(), &base64::URL)
+}
+
+/// Subscription keys can include base64url padding. Signing keys remain unpadded.
+pub fn subscription(text: &str) -> Option<Vec<u8>> {
+    let bare = text.strip_suffix("==").or_else(|| text.strip_suffix('=')).unwrap_or(text);
+    if bare.len() != text.len() && text.len() % 4 != 0 { return None; }
+    decode(bare)
+}
+
+pub fn destination(url: &str) -> &str {
+    url.split_once('#').map_or(url, |(path, _)| path)
+}
+
+pub fn subject(value: &str) -> bool {
+    if value.bytes().any(|b| b <= 32 || b == 127) { return false; }
+    if let Some(address) = value.strip_prefix("mailto:") {
+        return !address.is_empty();
+    }
+    audience(value).is_some()
+}
+
+pub fn audience(url: &str) -> Option<String> {
+    let (authority, _, _, _) = httpspure::endpoint(url)?;
+    Some(format!("https://{}", authority.to_ascii_lowercase()))
+}
+
+pub fn token(origin: &str, contact: &str, now: u64) -> Option<String> {
+    let exp = now.checked_add(43200)?;
+    if exp > 9_007_199_254_740_991 { return None; }
+    let header = encode(br#"{"typ":"JWT","alg":"ES256"}"#)?;
+    let claims = json::object! { "aud": origin, "exp": exp, "sub": contact };
+    let mut bytes = Vec::new();
+    json::push_value(&mut bytes, &claims);
+    let payload = encode(&bytes)?;
+    Some(format!("{header}.{payload}"))
+}
+
+pub fn authorization(token: &str, signature: &[u8; 64], public: &str) -> Option<String> {
+    let signed = encode(signature)?;
+    Some(format!("vapid t={token}.{signed}, k={public}"))
+}
+
+#[total]
+pub fn fits(size: usize) -> bool
+    ensures room { result ≡ true → size + 17 ≤ 4096 }
+    ensures accept { size + 17 ≤ 4096 → result ≡ true }
+{
+    size <= 4079
+}
+
+pub fn info(receiver: &[u8; 65], sender: &[u8; 65]) -> Vec<u8> {
+    let mut bytes = b"WebPush: info\0".to_vec();
+    bytes.extend_from_slice(receiver);
+    bytes.extend_from_slice(sender);
+    bytes
+}
+
+#[total]
+pub fn plaintext(payload: &[u8]) -> Option<Vec<u8>>
+    ensures final_mark { elim result [ Some it ↦ it ≡ payload.now ++ [ 2 ] | None ↦ 4079 < length payload.now ] }
+{
+    if !fits(payload.len()) { return None; }
+    let mut bytes = payload.to_vec();
+    bytes.push(2);
+    Some(bytes)
+}
+
+#[total]
+pub fn record(salt: &[u8; 16], sender: &[u8; 65], sealed: &[u8]) -> Option<Vec<u8>>
+    ensures frame {
+        elim result [
+        | Some it ↦ it ≡ ((salt.now ++ [ 0, 0, 16, 0, 65 ]) ++ sender.now) ++ sealed.now
+        | None ↦ (length sealed.now < 17) ⊎ (4096 < length sealed.now)
+        ]
+    }
+{
+    if sealed.len() < 17 || sealed.len() > 4096 { return None; }
+    let mut bytes = salt.to_vec();
+    bytes.extend_from_slice(&[0, 0, 16, 0, 65]);
+    bytes.extend_from_slice(sender);
+    bytes.extend_from_slice(sealed);
+    Some(bytes)
+}

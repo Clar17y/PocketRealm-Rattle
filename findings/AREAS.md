@@ -144,7 +144,7 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/api` | 1 | 1 | 1,841 | 5 | 1 | 349 |
+| `realm/api` | 1 | 1 | 1,961 | 5 | 1 | 366 |
 | `realm/base64` | 5 | 4 | 91 | 59 | 174 | 45 |
 | `realm/bcrypt` | 14 | 13 | 322 | 140 | 363 | 95 |
 | `realm/frames` | 3 | 3 | 190 | 18 | 4 | 53 |
@@ -158,52 +158,76 @@ In all of these tables a clause is one `ensures` statement outside of tests. Lin
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/online/app` | 2 | 1 | 1,866 | 8 | 1 | 205 |
+| `realm/online/app` | 2 | 1 | 2,412 | 8 | 1 | 246 |
 | `realm/online/base` | 0 | 0 | 199 | 0 | 0 | 0 |
 | `realm/online/desk` | 16 | 6 | 166 | 30 | 153 | 32 |
-| `realm/online/door` | 0 | 0 | 1,122 | 0 | 1 | 521 |
+| `realm/online/door` | 0 | 0 | 1,136 | 0 | 1 | 521 |
+| `realm/online/https/pure` | 4 | 3 | 75 | 4 | 1 | 40 |
+| `realm/online/https` | 0 | 0 | 393 | 0 | 0 | 158 |
 | `realm/online/limits` | 2 | 2 | 86 | 8 | 1 | 44 |
 | `realm/online/live/bridge` | 0 | 0 | 138 | 0 | 1 | 170 |
 | `realm/online/live` | 3 | 2 | 968 | 11 | 1 | 594 |
-| `realm/online/mail/pure` | 6 | 4 | 116 | 7 | 1 | 21 |
-| `realm/online/mail` | 0 | 0 | 284 | 0 | 1 | 36 |
-| `realm/online/parts/awards` | 4 | 2 | 2,273 | 7 | 1 | 159 |
-| `realm/online/parts/battle` | 1 | 1 | 1,862 | 4 | 1 | 245 |
-| `realm/online/parts/entry` | 2 | 1 | 1,223 | 8 | 1 | 45 |
+| `realm/online/mail/pure` | 2 | 1 | 82 | 7 | 1 | 17 |
+| `realm/online/mail` | 0 | 0 | 99 | 0 | 1 | 13 |
+| `realm/online/parts/awards` | 4 | 2 | 2,235 | 7 | 1 | 159 |
+| `realm/online/parts/battle` | 1 | 1 | 1,880 | 4 | 1 | 268 |
+| `realm/online/parts/discord/desk` | 3 | 1 | 57 | 0 | 1 | 24 |
+| `realm/online/parts/discord/member/pure` | 7 | 3 | 210 | 0 | 1 | 61 |
+| `realm/online/parts/discord/member` | 0 | 0 | 572 | 0 | 0 | 8 |
+| `realm/online/parts/discord` | 0 | 0 | 721 | 0 | 0 | 0 |
+| `realm/online/parts/entry` | 2 | 1 | 1,204 | 8 | 1 | 45 |
 | `realm/online/parts/goods` | 7 | 3 | 2,791 | 8 | 1 | 41 |
 | `realm/online/parts/hall` | 0 | 0 | 2,242 | 0 | 0 | 68 |
-| `realm/online/parts/hero` | 0 | 0 | 710 | 0 | 1 | 33 |
-| `realm/online/parts/office` | 3 | 1 | 3,484 | 8 | 1 | 133 |
-| `realm/online/parts/people` | 1 | 1 | 1,859 | 5 | 1 | 136 |
-| `realm/online/parts/rounds` | 2 | 3 | 3,718 | 4 | 1 | 255 |
-| `realm/online/parts` | 0 | 0 | 21 | 0 | 0 | 0 |
-| `realm/online/parts/world` | 2 | 1 | 2,485 | 4 | 1 | 157 |
+| `realm/online/parts/hero` | 0 | 0 | 714 | 0 | 1 | 51 |
+| `realm/online/parts/office` | 3 | 1 | 3,234 | 8 | 1 | 133 |
+| `realm/online/parts/people` | 1 | 1 | 1,738 | 5 | 1 | 136 |
+| `realm/online/parts/rounds` | 2 | 3 | 3,774 | 4 | 1 | 275 |
+| `realm/online/parts` | 0 | 0 | 24 | 0 | 0 | 0 |
+| `realm/online/parts/world` | 2 | 1 | 2,481 | 4 | 1 | 157 |
+| `realm/online/push/pure` | 7 | 4 | 187 | 0 | 1 | 55 |
+| `realm/online/push` | 0 | 0 | 323 | 0 | 0 | 147 |
 | `realm/online/rows/accounts` | 0 | 0 | 262 | 0 | 0 | 0 |
-| `realm/online/rows/common` | 1 | 3 | 378 | 7 | 1 | 0 |
+| `realm/online/rows/common` | 1 | 3 | 384 | 7 | 1 | 0 |
 | `realm/online/rows/events` | 0 | 0 | 285 | 0 | 0 | 0 |
 | `realm/online/rows/guilds` | 0 | 0 | 229 | 0 | 0 | 0 |
 | `realm/online/rows/items` | 0 | 0 | 173 | 0 | 0 | 0 |
+| `realm/online/rows/outside` | 0 | 0 | 230 | 0 | 0 | 0 |
 | `realm/online/rows/quests` | 0 | 0 | 192 | 0 | 0 | 0 |
 | `realm/online/rows` | 0 | 0 | 186 | 0 | 0 | 35 |
 | `realm/online/rows/support` | 0 | 0 | 169 | 0 | 0 | 0 |
 | `realm/online/rows/world` | 0 | 0 | 256 | 0 | 0 | 0 |
+| `realm/online/shared/arena` | 0 | 0 | 162 | 0 | 0 | 0 |
 | `realm/online/shared/bag` | 3 | 1 | 764 | 4 | 1 | 59 |
-| `realm/online/shared/events` | 0 | 0 | 937 | 0 | 0 | 45 |
-| `realm/online/shared/fighters` | 1 | 2 | 881 | 5 | 1 | 61 |
-| `realm/online/shared/foes` | 0 | 0 | 271 | 0 | 1 | 27 |
+| `realm/online/shared/champion/pure` | 6 | 4 | 114 | 4 | 1 | 19 |
+| `realm/online/shared/champion` | 0 | 0 | 182 | 0 | 0 | 24 |
+| `realm/online/shared/events` | 0 | 0 | 948 | 0 | 0 | 45 |
+| `realm/online/shared/fighters` | 1 | 2 | 886 | 5 | 1 | 61 |
+| `realm/online/shared/foes` | 0 | 0 | 319 | 0 | 1 | 83 |
 | `realm/online/shared/gear` | 2 | 1 | 196 | 4 | 1 | 21 |
 | `realm/online/shared/ground` | 1 | 7 | 446 | 4 | 1 | 44 |
 | `realm/online/shared/growth` | 2 | 2 | 465 | 5 | 1 | 21 |
 | `realm/online/shared/hand` | 4 | 5 | 96 | 0 | 1 | 90 |
-| `realm/online/shared/news/pure` | 3 | 7 | 376 | 0 | 1 | 109 |
-| `realm/online/shared/news` | 0 | 0 | 329 | 0 | 0 | 71 |
+| `realm/online/shared/news/pure` | 3 | 7 | 407 | 0 | 1 | 109 |
+| `realm/online/shared/news` | 0 | 0 | 382 | 0 | 0 | 71 |
 | `realm/online/shared/pools` | 2 | 4 | 310 | 5 | 1 | 20 |
-| `realm/online/shared/progress` | 0 | 0 | 528 | 0 | 0 | 50 |
+| `realm/online/shared/progress` | 0 | 0 | 575 | 0 | 0 | 50 |
 | `realm/online/shared/settle` | 0 | 0 | 354 | 0 | 0 | 113 |
 | `realm/online/shared/tax` | 0 | 0 | 313 | 0 | 1 | 58 |
-| `realm/online/turns` | 4 | 1 | 104 | 0 | 1 | 23 |
-| `realm/online/words` | 1 | 1 | 385 | 7 | 1 | 113 |
-| `realm/online/works` | 0 | 0 | 739 | 0 | 0 | 2 |
+| `realm/online/triage/pure` | 0 | 0 | 271 | 0 | 1 | 30 |
+| `realm/online/triage` | 0 | 0 | 41 | 0 | 0 | 0 |
+| `realm/online/turns` | 4 | 1 | 107 | 0 | 1 | 23 |
+| `realm/online/words` | 1 | 1 | 399 | 7 | 1 | 115 |
+| `realm/online/works` | 0 | 0 | 763 | 0 | 0 | 2 |
+
+## The Discord bot under `realm/online/bot`
+
+| Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
+|---|---:|---:|---:|---:|---:|---:|
+| `realm/online/bot/cards` | 4 | 2 | 1,191 | 4 | 1 | 226 |
+| `realm/online/bot/gate/pure` | 16 | 6 | 142 | 0 | 1 | 66 |
+| `realm/online/bot/gate` | 0 | 0 | 1,155 | 0 | 0 | 646 |
+| `realm/online/bot/rules` | 4 | 2 | 2,055 | 4 | 1 | 160 |
+| `realm/online/bot` | 0 | 0 | 1,076 | 0 | 0 | 704 |
 
 ## Engine studies at the repository root
 

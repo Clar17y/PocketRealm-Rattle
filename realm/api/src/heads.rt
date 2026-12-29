@@ -25,6 +25,8 @@ mod hp;
 mod inventory;
 mod leaderboard;
 mod outside;
+mod discord;
+mod payments;
 mod player;
 mod pvp;
 mod resources;
@@ -70,7 +72,33 @@ checks! {
         get_notifications_count, get_notifications_scouts, get_notifications_scouts_count, get_rating,
         get_quests, post_bonus, get_resources, get_seasons_active, get_archives, get_shop, get_skillpoints,
         post_respec, get_templates, get_templates_active, get_cooldown, get_turns, get_exchanges, get_travel,
-        get_health, get_live, get_ready, get_notifications_status, get_purchases, post_checkout, get_link],
+        get_health, get_live, get_ready, get_notifications_status, get_purchases, post_checkout, get_link,
+        delete_link, stripe_hook],
+    payments::get_admin_purchases,
+    discord::duel_replay,
+    discord::lookup => [lookup_item, lookup_mob, lookup_resource],
+    discord::unsynced,
+    discord::limited => [pending_notes, unposted],
+    discord::get_preferences,
+    discord::ticket_context,
+    discord::user => [user_profile, user_skills, user_turns],
+    discord::user_rank,
+    discord::wiki_search,
+    discord::new_duel,
+    discord::duel_message,
+    discord::duel_resolve,
+    discord::link_codes,
+    discord::synced,
+    discord::ack_notes,
+    discord::put_preference,
+    support::report,
+    discord::archive_thread,
+    discord::ticket_status,
+    discord::ticket_thread,
+    discord::triage_message,
+    discord::xp_adjustment,
+    discord::xp_message,
+    discord::xp_role,
     self::raw_id => [post_achievements_id_claim, post_events_id_cancel, post_seasons_id_activate,
         post_seasons_id_bootstrap, post_seasons_id_end, post_seasons_id_evaluate_rewards,
         post_seasons_id_merge, delete_block_id, delete_mail_id, get_mail_id, post_requests_id_accept,

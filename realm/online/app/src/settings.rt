@@ -9,6 +9,7 @@ pub struct Config {
     pub host: IpAddr,
     pub port: u16,
     pub secret: String,
+    pub outside: Outside,
     pub workers: usize,
     pub places: usize,
     pub kept: usize,
@@ -31,6 +32,9 @@ pub fn version() -> Result<String, &'static str> {
 }
 
 const KEYS: &[&str] = &[
+    "DISCORD_INTERNAL_API_KEY", "DISCORD_LINK_CODE_SECRET", "DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL",
+    "POCKETREALM_WEB_BASE_URL", "PUBLIC_WEB_URL", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_URL",
+    "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT",
     "RESEND_API_KEY", "EMAIL_FROM", "APP_URL", "RESEND_URL", "SSL_CERT_FILE",
     "HOST", "PORT", "NODE_ENV", "TRUST_PROXY", "CORS_ORIGINS", "CORS_ORIGIN", "DATABASE_URL", "ALLOW_INSECURE_DATABASE",
     "JWT_SECRET", "WORKERS", "PASSWORD_THREADS", "CONNECTIONS", "PER_ADDRESS", "PLACES", "LIVE_OPENINGS",
@@ -105,7 +109,7 @@ fn origin(text: &str, problem: &'static str) -> Result<(), &'static str> {
     Err(problem)
 }
 
-/// Every letter and every manual link leads to this address. The original falls back to its local website.
+/// Return origin for checkout, mail and manual links.
 pub fn website() -> Result<String, &'static str> {
     let text = read("APP_URL", "")?;
     origin(&text, "APP_URL needs the origin of the website, such as https://play.example.org without a slash at the end.")?;
@@ -170,16 +174,18 @@ pub fn load(only: Option<&str>) -> Result<Config, String> {
         for text in cors.split(',') {
             origin(text.trim(), "CORS_ORIGINS needs HTTPS origins or local loopback origins, as a browser sends them.")?;
         }
-        if !read("RESEND_API_KEY", "")?.is_empty() {
-            website()?;
-            if read("EMAIL_FROM", onlinemail::FROM)?.trim().is_empty() { return Err("EMAIL_FROM needs the sender of the letters.".into()); }
+        let mail = !read("RESEND_API_KEY", "")?.is_empty();
+        if mail || optional("STRIPE_SECRET_KEY")?.is_some() { website()?; }
+        if mail && read("EMAIL_FROM", onlinemail::FROM)?.trim().is_empty() {
+            return Err("EMAIL_FROM needs the sender of the letters.".into());
         }
         number("ACCESS_TOKEN_TTL_MINUTES", "15", 1, 143_999_999_999)?;
         number("REFRESH_TOKEN_TTL_DAYS", "30", 1, 99_999_999)?;
     }
     number("LIVE_OPENINGS", "10", 1, u32::MAX as usize)?;
+    let outside = Outside::load(only.is_some())?;
     Ok(Config {
-        host, port, address, secret, trial,
+        host, port, address, secret, trial, outside,
         workers: number("WORKERS", "8", 1, 256)?,
         hashes: number("PASSWORD_THREADS", "2", 1, 64)?,
         connections: number("CONNECTIONS", "4096", FEWEST_CONNECTIONS, 1_000_000)?,
@@ -189,4 +195,86 @@ pub fn load(only: Option<&str>) -> Result<Config, String> {
         rankings: number("RANKING_SECONDS", "60", 0, 900)?,
         ttl: onlineentry::Lifetimes::new(&minutes, &days),
     })
+}
+
+/// Services use these values only at startup. No secrets in diagnostics.
+pub struct Outside {
+    pub bot: Option<[u8; 32]>,
+    pub link_secret: Option<String>,
+    pub triage: Option<String>,
+    pub web: String,
+    pub vapid: Option<(String, String, String)>,
+    pub push_reach: onlinehttps::Reach,
+    pub key: Option<String>,
+    pub webhook: Option<String>,
+    pub stripe_url: String,
+    pub app: String,
+}
+
+fn optional(name: &'static str) -> Result<Option<String>, &'static str> {
+    let text = read(name, "")?;
+    Ok((!text.trim().is_empty()).then_some(text))
+}
+
+fn stripe_secret(name: &'static str) -> Result<Option<String>, String> {
+    let text = optional(name)?;
+    if text.as_ref().is_some_and(|s| !onlinehttps::line(s)) {
+        return Err(format!("{name} needs a single visible token."));
+    }
+    Ok(text)
+}
+
+fn discord_secret(name: &'static str) -> Result<Option<String>, String> {
+    let text = optional(name)?.map(|text| text.trim().to_string());
+    if text.as_ref().is_some_and(|s| s.chars().count() < 32) {
+        return Err(format!("{name} needs at least 32 characters."));
+    }
+    Ok(text)
+}
+
+fn url(name: &'static str, website: bool) -> Result<Option<String>, String> {
+    let text = if name == "DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL" {
+        let raw = read(name, "")?;
+        let trimmed = api::text::trimmed(&raw);
+        if trimmed.is_empty() { return Ok(None); }
+        trimmed.to_string()
+    } else {
+        let Some(text) = optional(name)? else { return Ok(None); };
+        text
+    };
+    if !onlinehttps::valid_url(&text) && !(website && sent(&text).is_some()) {
+        return Err(format!("{name} needs a valid HTTPS URL."));
+    }
+    Ok(Some(text))
+}
+
+impl Outside {
+    fn load(comparison: bool) -> Result<Self, String> {
+        let discord = discord_secret("DISCORD_INTERNAL_API_KEY")?;
+        let bot = discord.as_ref().map(|key| crypto::sha2::sha256(key.as_bytes()));
+        let link_secret = discord_secret("DISCORD_LINK_CODE_SECRET")?.or(discord);
+        let triage = url("DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL", false)?;
+        let web = url("POCKETREALM_WEB_BASE_URL", true)?.or(url("PUBLIC_WEB_URL", true)?)
+            .unwrap_or_else(|| onlinemail::APP.to_string());
+        let vapid = match (optional("VAPID_PUBLIC_KEY")?, optional("VAPID_PRIVATE_KEY")?, optional("VAPID_SUBJECT")?) {
+            (None, None, None) => None,
+            (Some(public), Some(private), Some(subject)) => {
+                if !onlinehttps::valid_url(&subject) &&
+                    !subject.strip_prefix("mailto:").is_some_and(|s| onlinehttps::line(s) && s.contains('@')) {
+                    return Err("VAPID_SUBJECT needs a mailto or HTTPS URL.".into());
+                }
+                Some((public, private, subject))
+            }
+            _ => return Err("Set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT together.".into()),
+        };
+        let push_reach = if comparison { onlinehttps::Reach::Any } else { onlinehttps::Reach::Public };
+        let key = stripe_secret("STRIPE_SECRET_KEY")?;
+        let webhook = stripe_secret("STRIPE_WEBHOOK_SECRET")?;
+        let stripe_url = url("STRIPE_URL", false)?.unwrap_or_else(|| "https://api.stripe.com".into());
+        if stripe_url.contains('?') { return Err("STRIPE_URL needs a base URL without a query.".into()); }
+        let app = if key.is_some() {
+            url("APP_URL", true)?.unwrap_or_else(|| onlinemail::APP.to_string())
+        } else { onlinemail::APP.to_string() };
+        Ok(Self { bot, link_secret, triage, web, vapid, push_reach, key, webhook, stripe_url, app })
+    }
 }

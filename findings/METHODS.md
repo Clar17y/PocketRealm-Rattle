@@ -34,7 +34,7 @@ The comparisons above run single services of the original on data in memory. For
 - **A treasury below zero.** Two orders at the same moment spent the same turns of a guild. [Concurrency](../online/reference/FINDINGS.md#concurrency).
 - **Answers that depend on timing.** Played again, the original matched the first 55<!--=replay_suites--> suites of its own recordings on 2,648<!--=replay_steps_equal--> of 2,684<!--=replay_steps--> steps. The others came from competing writers, simultaneous requests and what was read after them. A comparison with a new server has to allow for exactly these. [Replay](../online/reference/verification/README.md).
 
-These recordings were then replayed against [the online server](SERVER.md#what-did-each-check-find), and they have grown to 5,715<!--=server_steps--> steps since.
+These recordings were then replayed against [the online server](SERVER.md#what-did-each-check-find), and they have grown to 7,118<!--=server_steps--> steps since.
 
 ## Deliberate faults
 

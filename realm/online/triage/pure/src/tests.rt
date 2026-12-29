@@ -1,0 +1,28 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn protect_cards()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(public_id([0, 0xab, 1, 255]), "SUP-00AB01FF");
+    assert_eq!(title("a@b.co Bearer xyz accessToken=abc"), "[redacted-email] Bearer [redacted-token] accessToken=[redacted]");
+    assert_eq!(summary("private", "body"), PRIVATE);
+    assert_eq!(summary("not_sure", "body"), PRIVATE);
+    assert_eq!(summary("public_candidate", "00000000-0000-4000-8000-000000000000"), "[redacted-id]");
+    assert_eq!(title(&"x".repeat(81)), format!("{}...", "x".repeat(77)));
+    let card = Card { public_id: "SUP-1", title: "mail a@b.co", privacy: "private", category: "bug",
+        area: "guild", name: "Secret", realm: "Preseason", screen: None };
+    let body = String::from_utf8(webhook(&card, "now")).unwrap();
+    assert!(!body.contains("Secret") && !body.contains("a@b.co"));
+    assert!(body.contains("Reporter SUP-1") && body.contains("unknown"));
+
+    let expanded = "a@b.co ".repeat(17);
+    let card = Card { title: &expanded, screen: Some(""), ..card };
+    let body = String::from_utf8(webhook(&card, "now")).unwrap();
+    let title = body.split_once("\"title\":\"").unwrap().1.split('"').next().unwrap();
+    assert_eq!(utf16_len(title), 256);
+    assert!(title.starts_with("SUP-1: [redacted-email]") && !body.contains("a@b.co"));
+    assert!(body.contains("unknown"));
+}

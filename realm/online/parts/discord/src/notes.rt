@@ -1,0 +1,89 @@
+//! Preferences require an active link. Queued notices survive unlinking.
+use super::{desk::*, *};
+use discorddesk::{ATTEMPTS, TYPES};
+use json::{Json, object};
+use onlineparts::json;
+
+pub(super) fn route(route: &Route, input: &Input, id: &str, seed: u32) -> Option<Job> {
+    Some(match (route.path, input) {
+        ("/api/v1/discord/notifications/preferences", Input::DiscordUser { guild_id, discord_user_id }) => {
+            let (guild, user) = (guild_id.clone(), discord_user_id.clone());
+            job(id, seed, Mode::Snapshot, move |tx, req| preferences(tx, req, &guild, &user, None))
+        }
+        (_, Input::DiscordPreference { discord_guild_id, discord_user_id, kind, enabled }) => {
+            let (guild, user, kind, enabled) = (discord_guild_id.clone(), discord_user_id.clone(), kind.clone(), *enabled);
+            job(id, seed, Mode::Write, move |tx, req| preferences(tx, req, &guild, &user, Some((&kind, enabled))))
+        }
+        ("/api/v1/discord/notifications/pending", Input::DiscordLimit { limit }) => {
+            let limit = limit.unwrap_or(50.0) as i32;
+            job(id, seed, Mode::One, move |tx, _| pending(tx, limit))
+        }
+        (_, Input::DiscordAck { delivered_ids, failed_ids }) => {
+            let (sent, failed) = (delivered_ids.clone(), failed_ids.clone());
+            job(id, seed, Mode::Write, move |tx, req| ack(tx, req, &sent, &failed))
+        }
+        _ => return None,
+    })
+}
+
+fn preferences(tx: &mut Tx<'_>, req: &str, guild: &str, user: &str, change: Option<(&str, bool)>) -> Work<Done> {
+    let links = tx.ask("SELECT 1 FROM discord_account_links
+        WHERE discord_guild_id=$1::text AND discord_user_id=$2::text AND unlinked_at IS NULL", &[&guild, &user])?;
+    if links.is_empty() { return Ok(unlinked(req)); }
+    if let Some((kind, enabled)) = change {
+        let now = tx.now;
+        tx.ask("INSERT INTO discord_notification_preferences AS p(id,discord_guild_id,discord_user_id,type,enabled,created_at,updated_at)
+            SELECT gen_random_uuid()::text,$1::text,$2::text,$3::text,$4::boolean,t,t
+            FROM (SELECT TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms' AS t) clock
+            ON CONFLICT(discord_guild_id,discord_user_id,type) DO UPDATE
+            SET enabled=EXCLUDED.enabled,armed=EXCLUDED.enabled OR p.armed,updated_at=EXCLUDED.updated_at",
+            &[&guild, &user, &kind, &enabled, &now])?;
+        return Ok(json(200, &object! { "preference": object! { "type": kind, "enabled": enabled } }));
+    }
+    let rows = tx.ask("SELECT type FROM discord_notification_preferences
+        WHERE discord_guild_id=$1::text AND discord_user_id=$2::text AND enabled", &[&guild, &user])?;
+    let mut enabled = Vec::new();
+    for row in &rows { enabled.push(text(row, 0)?); }
+    let list = TYPES.iter().map(|kind| object! {
+        "type": *kind, "enabled": enabled.iter().any(|item| item == *kind)
+    }).collect();
+    Ok(json(200, &object! { "preferences": Json::List(list) }))
+}
+
+fn pending(tx: &mut Tx<'_>, limit: i32) -> Work<Done> {
+    let rows = tx.ask("SELECT id,discord_guild_id,discord_user_id,type,payload::text,(extract(epoch FROM created_at)*1000)::bigint
+        FROM discord_notification_events WHERE delivered_at IS NULL AND failed_at IS NULL ORDER BY created_at LIMIT $1::integer",
+        &[&limit])?;
+    let list = rowbase::map_rows(&rows, |row| {
+        Ok(object! {
+            "id": text(row, 0)?, "discordGuildId": text(row, 1)?, "discordUserId": rowbase::text(row, 2)?,
+            "type": text(row, 3)?, "payload": json::read(text(row, 4)?.as_bytes()).ok_or(Fault::BadRow)?,
+            "createdAt": date(row, 5)?
+        })
+    })?;
+    Ok(json(200, &object! { "events": Json::List(list) }))
+}
+
+fn ack(tx: &mut Tx<'_>, req: &str, sent: &Vec<String>, failed: &Vec<String>) -> Work<Done> {
+    let now = tx.now;
+    if !sent.is_empty() || !failed.is_empty() {
+        tx.ask("SELECT id FROM discord_notification_events WHERE id=ANY($1::text[]) OR id=ANY($2::text[])
+            ORDER BY id COLLATE \"C\" FOR UPDATE", &[sent, failed])?;
+    }
+    let delivered = if sent.is_empty() { 0 } else {
+        tx.ask("UPDATE discord_notification_events SET delivered_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms'
+            WHERE id=ANY($1::text[]) AND delivered_at IS NULL", &[sent, &now])?.rows_affected().ok_or(Fault::BadRow)?
+    };
+    // The original already saved deliveries if a permanent refusal rolls back the failed group.
+    let count = if failed.is_empty() { Some(0) } else {
+        tx.aside(|tx| {
+            let changed = tx.ask("UPDATE discord_notification_events SET attempts=attempts+1
+                WHERE id=ANY($1::text[]) AND delivered_at IS NULL AND failed_at IS NULL", &[failed])?;
+            tx.ask("UPDATE discord_notification_events SET failed_at=TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms'
+                WHERE id=ANY($1::text[]) AND attempts>=$3::integer AND failed_at IS NULL", &[failed, &now, &ATTEMPTS])?;
+            changed.rows_affected().ok_or(Fault::BadRow)
+        })?
+    };
+    let Some(count) = count else { return Ok(internal(req)) };
+    Ok(json(200, &object! { "result": object! { "delivered": delivered, "failed": count } }))
+}

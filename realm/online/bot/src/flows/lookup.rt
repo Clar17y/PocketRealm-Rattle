@@ -1,0 +1,52 @@
+use super::common::*;
+
+fn valid_lookup(result: &Json, kind: &str) -> bool {
+    let Json::List(suggestions) = get(result, "suggestions") else { return false };
+    if !suggestions.iter().all(|s| !text(s).is_empty()) { return false; }
+    match result.get("match") {
+        Some(Json::Null) => true,
+        Some(found) if kind == "resource" => matches!(get(found, "resources"), Json::List(items)
+            if items.iter().all(|item| !field(item, "name").is_empty())),
+        Some(found) => !field(found, "name").is_empty(),
+        None => false,
+    }
+}
+
+pub fn run(bot: &Bot, i: &Interaction) -> Done {
+    let query = query_text(&i.options);
+    let kind = i.name.as_str();
+    defer(bot, i, false)?;
+    let path = "discord/lookupCard";
+    if !query.is_empty() {
+        let url = format!("{API}/{kind}s/lookup?q={}", query_value(query));
+        let Some(result) = bot.game.get(&url).ok().filter(|v| valid_lookup(v, kind)) else {
+            return edit(bot, i, status(bot, "error", "Lookup unavailable",
+                &format!("Unable to look up that {kind} right now. Please try again later.")));
+        };
+        if let Some(found @ Json::Object(_)) = result.get("match") {
+            let name = match kind {
+                "item" => "buildItemCard",
+                "mob" => "buildMobCard",
+                _ => "buildResourceCard",
+            };
+            return edit(bot, i, card(path, name, &[found.clone(), emojis(bot)])?);
+        }
+        let suggestions = get(&result, "suggestions");
+        if !list(suggestions).is_empty() {
+            return edit(bot, i, card(path, "buildSuggestionCard",
+                &[query.into(), suggestions.clone(), kind.into(), emojis(bot)])?);
+        }
+    }
+    edit(bot, i, card(path, "buildNotFoundCard", &[query.into(), kind.into(), emojis(bot)])?)
+}
+
+#[test]
+fn malformed_lookup() {
+    for kind in ["item", "resource", "mob"] {
+        for data in [Json::from("<html>"), object!{}, object!{"match":Json::Null,"suggestions":Json::Null},
+            object!{"match":object!{},"suggestions":Json::List(vec![])}] {
+            assert!(!valid_lookup(&data, kind));
+        }
+        assert!(valid_lookup(&object!{"match":Json::Null,"suggestions":Json::List(vec![])}, kind));
+    }
+}

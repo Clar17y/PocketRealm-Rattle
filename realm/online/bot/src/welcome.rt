@@ -1,0 +1,54 @@
+use crate::{Bot, log};
+use crate::flows::common::{sendable, wire};
+use botgate::{get, number, text};
+use json::Json;
+
+fn send(channel: &str, fetch: impl FnOnce() -> botgate::Reply, build: impl FnOnce() -> Json,
+        post: impl FnOnce(Json) -> botgate::Reply) {
+    if channel.is_empty() { log::debug("Welcome skipped: not_configured"); return; }
+    let Ok(room) = fetch() else { log::warn("Greeting channel fetch failed"); return; };
+    if number(&room, "type").is_none() || !sendable(&room) {
+        log::debug("Welcome skipped: channel_unavailable");
+        return;
+    }
+    if post(wire(build())).is_err() { log::warn("Greeting delivery failed"); }
+}
+
+pub fn ready(bot: &Bot) {
+    let channel = text(&bot.settings, "botHealthChannelId");
+    send(channel, || bot.discord.channel(channel), || {
+        let detail = format!("PocketRealm bot ready at {}", gatepure::iso((bot.now)()));
+        botcards::status("success", "Bot ready", &detail, get(&bot.settings, "emojiMap"))
+    }, |card| bot.discord.send(channel, card));
+}
+
+fn skip(member: &Json, guild: &str) -> Option<&'static str> {
+    if text(member, "guild_id") != guild { return Some("Welcome skipped: guild_mismatch"); }
+    if get(get(member, "user"), "bot") == &Json::Flag(true) { return Some("Welcome skipped: bot_user"); }
+    if get(member, "pending") == &Json::Flag(true) { return Some("Welcome skipped: membership_screening_pending"); }
+    None
+}
+
+pub fn run(bot: &Bot, member: &Json) {
+    let channel = text(&bot.settings, "welcomeChannelId");
+    if channel.is_empty() { log::debug("Welcome skipped: not_configured"); return; }
+    if let Some(reason) = skip(member, text(&bot.settings, "guildId")) { log::debug(reason); return; }
+    let id = text(get(member, "user"), "id");
+    if id.is_empty() { return; }
+    send(channel, || bot.discord.channel(channel), || botcards::welcome(id, &bot.settings),
+        |card| bot.discord.send(channel, card));
+}
+
+#[test]
+fn greeting_after_channel_fetch() {
+    use json::object;
+    let now = std::cell::Cell::new(1u32);
+    send("c", || { now.set(2); Ok(object!{"type":0u32}) }, || Json::from(now.get()),
+        |value| { assert!(value == Json::from(2u32)); now.set(3); Ok(Json::Null) });
+    assert_eq!(now.get(), 3);
+    let member = |bot: bool, pending: bool| object!{"guild_id":"g","pending":pending,"user":object!{"bot":bot}};
+    assert_eq!(skip(&member(true,true), "foreign"), Some("Welcome skipped: guild_mismatch"));
+    assert_eq!(skip(&member(true,true), "g"), Some("Welcome skipped: bot_user"));
+    assert_eq!(skip(&member(false,true), "g"), Some("Welcome skipped: membership_screening_pending"));
+    assert!(skip(&member(false,false), "g").is_none());
+}

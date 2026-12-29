@@ -1,7 +1,7 @@
 # Accounts and first page
 
-The application answers three health requests. This crate handles fourteen auth routes, premium
-status, game bootstrap and the eight website routes below. It accepts checked fields and claims. It uses the server clock for
+The application answers three health requests. This crate handles fourteen auth routes, game bootstrap,
+premium and notification requests. It accepts checked fields and claims. It uses the server clock for
 lifetimes, a fresh random salt for each password, and independent randomness for each refresh ID
 and mail link. Only digests of links and refresh tokens are persisted. The comparison program routes mail to a closed loopback port.
 
@@ -12,7 +12,8 @@ and mail link. Only digests of links and refresh tokens are persisted. The compa
 - Registration and joining a season share character creation. The turn bank, fifteen skills,
   twelve equipment slots, shield, discoveries, starting nodes and encounter site are created in
   the character transaction when the corresponding templates exist. An unseeded world refuses
-  registration. Changing characters or joining a season invalidates prior refresh tokens.
+  registration. Switching characters or joining a season blocks renewal with old refresh
+  tokens. They still authorize access until signed expiry.
 - A session can outlive its account. If the account lookup fails, joining still checks the season
   and switching still checks the character. Email and password changes return 404 `NOT_FOUND`.
 - A wrong password at login raises the account's private failure count up to six. Five failures
@@ -24,7 +25,8 @@ and mail link. Only digests of links and refresh tokens are persisted. The compa
   Failure to sign either token rolls back the whole action, including rotation.
   The signed refresh and the stored expiry use the same lifetime. Only the
   stored time includes fractional seconds. A refresh deletes a live digest and
-  inserts its successor together. Reuse returns 401 and leaves the successor usable.
+  inserts its successor together. Reuse before signed expiry returns 401 and leaves the
+  successor usable. Expired refresh JWTs give 500.
   Malformed refresh JWTs return the recorded 500. Logout is idempotent. It revokes the player's live
   sessions only if the JWT verifies and logout deletes its row. Password changes and resets remove all refresh
   tokens for the account and revoke its live sessions. Revocation reaches sockets connected
@@ -66,24 +68,27 @@ The proof clauses cover the defaults. Settings, database behavior and HTTP parit
 As in the original, the access path checks the signature and the expiry of a token but not its kind. So
 a refresh token also authorizes requests until its signed expiry, 30 days by default, even after a
 rotation, a logout, a change of the password or a password reset. This is a risk for public deployment.
-It stays because both versions have to give the same answers. The way out is a new `JWT_SECRET`, which ends the
-sessions of all players at once. Restart every server with it. The mail trial
+It stays because both versions have to give the same answers. Changing `JWT_SECRET` invalidates
+old tokens only on processes using the new key. Restart every server with it. The mail trial
 checks `GET /api/v1/turns` with four old refresh tokens. The issuing server accepts all four.
 A second server with a different key rejects them.
 
 ## Outside services without keys
 
-Push status checks whether the signed-in player has any subscription. The VAPID key is always null.
-Upsert and removal also use the endpoint. Purchases appear newest first for that player. Checkout looks up the player
-before the Stripe configuration error, confirm validates the session ID first. Discord status reads the
-account's current link. A valid Discord code returns 400 DISCORD_LINK_CODE_INVALID in place of the
-original's missing-key failure. These routes never contact a provider.
+Push status checks whether the signed-in player has any subscription. It returns the public VAPID key, or null when sending is disabled.
+Players can still add, update and remove subscriptions by endpoint while sending is disabled.
+Purchases appear newest first for that player.
+Without a Stripe key, checkout looks up the player and confirm validates the session ID before the configuration error.
+With a key the [application](../../app/CONTRACT.md) handles both provider calls.
+When payments are enabled an administrator can read the same history for a named character.
+The [Discord part](../discord/CONTRACT.md) handles link status and claims.
 
 ## Email links
 
-With RESEND_API_KEY set, registration, change of address and resend issue a verification link
-valid for 24 hours. `forgot-password` issues up to three reset links per verified email address
-in the hour starting with the first request. It counts addresses in lowercase. Its reply is the same for every address.
+Registration and address changes can create 24-hour verification links even without mail. Delivery
+and resend require `RESEND_API_KEY`. Resend replaces the link only for unverified accounts.
+`forgot-password` issues up to three reset links per address in the hour from the first exact match
+for a verified account. It counts addresses in lowercase. Its reply is the same for every address.
 Each reset link replaces its predecessor and lasts an hour. The database stores only the SHA-256 digest of
 the 32 random bytes encoded as hexadecimal text. The [sender](../../mail/CONTRACT.md) receives
 the matching plaintext only once the transaction is known to have committed.

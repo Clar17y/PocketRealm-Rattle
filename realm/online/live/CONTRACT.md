@@ -53,7 +53,8 @@ last poll or its timeout. At admission, if this pool or the entire hub is full, 
 player among the addresses tied for the largest number of them. Use the address at opening through all polls and
 upgrades. A fully signed-in hub cannot be displaced. The door limits new sessions per address separately. A player
 has at most 8 sessions. The ninth disconnects the oldest with `41`. Focus or input can reconnect the website.
-The limit including final polls is 16 per player. The oldest waiting session goes first.
+The limit including final polls is 16 per player. Among sessions awaiting a final poll,
+the server drops the earliest opened.
 Each player's sessions share 20 events of any kind per ten-second window.
 The first event at least ten seconds after the window starts resets all counts.
 The hub rejects excess events with `chat:error` (`RATE_LIMITED`) before dispatch.

@@ -1,6 +1,7 @@
 // No database, network or package installation. Refuse actual client construction.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createECDH } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { registerHooks } from 'node:module'
@@ -9,6 +10,9 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
+import {
+  arrange, decrypt, deliverTo, prepareReplies, receive, sender, signed, subscription, unusedReplies,
+} from './services.mjs'
 import { checkDatabase, proveTarget } from './target.mjs'
 
 const packages = new Set(['bcrypt', 'jsonwebtoken', 'socket.io', 'socket.io-client', '@prisma/client'])
@@ -26,6 +30,7 @@ const { probeBank } = await import('./cases/versions.mjs')
 const { record, recordCases, recordWithRetries, missedRace } = await import('./record.mjs')
 const { replay, replayOpeningFailure, replaySteps } = await import('./replay.mjs')
 const { applyRows } = await import('./storage.mjs')
+const { observe } = await import('./observe.mjs')
 const { benchmark } = await import('./bench.mjs')
 const { crowd, plan, schedule, visit } = await import('./people.mjs')
 const { connectedPlayers } = await import('./traffic.mjs')
@@ -588,6 +593,96 @@ test('a server breaks down if it has no live connection for somebody or drops on
   const live = await connectedPlayers('', people('1', '2'))
   sockets[2].connected = false
   assert.throws(() => live.begin(), { name: 'Breakdown', message: 'it dropped 1 live connections before the measurement' })
+})
+
+test('the stand-in for push reads the examples of RFC 8291 and RFC 8292', () => {
+  const bytes = text => Buffer.from(text, 'base64url')
+  const pair = createECDH('prime256v1')
+  pair.setPrivateKey(bytes('q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94'))
+  const body = bytes('DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8w' +
+    'EqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN')
+  const keys = { pair, auth: bytes('BTBZMqHH6r4Tts7J_aSIgg') }
+  assert.equal(decrypt(keys, body), 'When I grow up, I want to be a watermelon')
+  body[body.length - 1] ^= 1
+  assert.throws(() => decrypt(keys, body), /authenticate/)
+
+  const token = 'eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE0NTM1MjM3Njgs' +
+    'InN1YiI6Im1haWx0bzpwdXNoQGV4YW1wbGUuY29tIn0'
+  const signature = 'i3CYb7t4xfxCDquptFOepC9GAu_HLGkMlMuCGSK2rpiUfnK9ojFwDXb1JrErtmysazNjjvW2L9OkSSHzvoD1oA'
+  const key = 'BA1Hxzyi1RUM1b5wjxsn7nGxAszw2u61m164i3MrAIxHF6YK5h4SDYic-dRuU_RCPCfA5aq9ojSwk5Y2EmClBPs'
+  assert.deepEqual(sender(`vapid t=${token}.${signature}, k=${key}`), {
+    key, header: { typ: 'JWT', alg: 'ES256' }, valid: true,
+    claims: { aud: 'https://push.example.net', exp: 1453523768, sub: 'mailto:push@example.com' },
+  })
+  assert.equal(sender(`vapid t=${token}.${signature.replace('i3', 'i4')}, k=${key}`).valid, false)
+  assert.deepEqual(sender('Bearer x'), { authorization: 'Bearer x' })
+})
+
+test('a stand-in keeps what it gets and answers as prepared, otherwise as usual', () => {
+  const clients = { messages: {} }
+  deliverTo(clients)
+  const ask = (url, host, method = 'GET', body = '') => receive({ method, url, headers: { host } }, Buffer.from(body))
+  const reply = { to: 'stripe', route: 'GET /v1/checkout/sessions/x', status: 200, body: { id: 'x' } }
+  prepareReplies([reply])
+  assert.equal(ask('/v1/checkout/sessions', 'api.stripe.com', 'POST', 'line_items[0][quantity]=1&mode=payment').status, 404)
+  assert.deepEqual(unusedReplies(), [reply])
+  assert.equal(ask('/v1/checkout/sessions/x', 'api.stripe.com:443'), reply)
+  assert.deepEqual(unusedReplies(), [])
+  assert.equal(ask('/v1/checkout/sessions/x', 'api.stripe.com').status, 404)
+  assert.equal(ask('/api/webhooks/1/x', 'discord.example.invalid', 'POST', '{"content":"x"}').status, 204)
+  assert.throws(() => ask('/', 'example.org'), /unknown service/)
+
+  // The next step has a new inbox. Both messages are unreadable, and their order means nothing.
+  const { messages } = clients
+  clients.messages = {}
+  for (const name of ['b', 'a']) {
+    const { pathname, host } = new URL(subscription(name, 410).endpoint)
+    assert.equal(ask(pathname, host, 'POST', 'no push message, only text').status, 410)
+  }
+  assert.deepEqual(arrange(clients.messages)['outside:push'].map(([route]) => route), ['POST /410/a', 'POST /410/b'])
+  assert.ok(clients.messages['outside:push'].every(([, sent]) => sent.unreadable))
+  assert.deepEqual(messages['outside:stripe'][0], ['POST /v1/checkout/sessions',
+    { form: [['line_items[0][quantity]', '1'], ['mode', 'payment']] }])
+  assert.deepEqual(messages['outside:discord'], [['POST /api/webhooks/1/x', { body: { content: 'x' } }]])
+  assert.deepEqual(arrange({ a: [2, 1] }), { a: [2, 1] })
+
+  const { raw, headers } = signed({ id: 'evt_1' }, { secret: 'whsec_x', at: 1781697600 })
+  assert.equal(raw, '{"id":"evt_1"}')
+  assert.equal(headers['stripe-signature'], 't=1781697600,v1=e939a33561957f962c80633bef552899295f4d60157d0f9ad0b9c5cb616801dd')
+})
+
+test('Stripe numbers keys by first use within each step and keeps duplicate fields in order', () => {
+  const clients = { messages: {} }
+  deliverTo(clients)
+  const type = 'application/x-www-form-urlencoded'
+  function step(...keys) {
+    clients.messages = {}
+    prepareReplies()
+    for (const key of keys) {
+      const headers = { host: 'api.stripe.com', 'content-type': type, 'idempotency-key': key }
+      receive({ method: 'POST', url: '/v1/checkout/sessions', headers }, Buffer.from('z=first&a=two+words&z=last'))
+    }
+    return clients.messages['outside:stripe'].map(([, sent]) => sent)
+  }
+  const first = { type, idempotencyKey: 1, form: [['z', 'first'], ['a', 'two words'], ['z', 'last']] }
+  const second = { ...first, idempotencyKey: 2 }
+  assert.deepEqual(step('one', 'one'), [first, first])
+  assert.deepEqual(step('one', 'two', 'one'), [first, second, first])
+  assert.deepEqual(step('two', 'one'), [first, second])
+})
+
+test('only pushes and outside calls in a batch may arrive in either order', async () => {
+  for (const count of [1, 2]) {
+    const messages = { a: [2, 1], 'outside:stripe': [['z'], ['a']], 'outside:discord': [['z'], ['a']],
+      'outside:push': [['z'], ['a']] }
+    const clients = { messages, play: async () => ({}) }
+    const { result } = await observe(clients, { snapshot: async () => ({}) }, Array(count).fill({}), {})
+    const expected = count === 1 ? [['z'], ['a']] : [['a'], ['z']]
+    assert.deepEqual(result.messages['outside:stripe'], expected)
+    assert.deepEqual(result.messages['outside:discord'], expected)
+    assert.deepEqual(result.messages['outside:push'], [['a'], ['z']])
+    assert.deepEqual(result.messages.a, [2, 1])
+  }
 })
 
 test('reject other database names before opening a client', () => {

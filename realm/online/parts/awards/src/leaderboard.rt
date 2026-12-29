@@ -14,7 +14,7 @@ const CACHE_PUBLIC_LONG: &str = "public, max-age=3600";
 const CACHE_PUBLIC_MEDIUM: &str = "public, max-age=900";
 const CACHE_PRIVATE_SHORT: &str = "private, max-age=60";
 /// All calculations for visitors. One worker does them.
-pub(super) const KEY: &str = "awards/rankings";
+pub(super) const KEY: &str = onlineparts::RANKING_READ;
 const PAGE_SIZE: usize = 25;
 const PUBLIC_SUMMARY_LIMIT: usize = 3;
 /// Questions of one player for the own place that may wait. Each costs as much as a page and helps nobody else.
@@ -97,6 +97,11 @@ fn position(row: &rowbase::Row, index: usize) -> Work<usize> {
     usize::try_from(rowbase::big(row, index)?.ok_or(Fault::BadRow)?).map_err(|_| Fault::BadRow)
 }
 
+// `localeCompare` puts the underscore first, then digits and letters. Only equal names look at the case, small letters first.
+// A name has no other characters.
+const BY_NAME: &str = "lower(translate(p.username,'_',' ')) COLLATE \"C\",
+    translate(p.username,'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ','ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz') COLLATE \"C\"";
+
 fn query_crowns(tx: &mut Tx<'_>, viewer: Option<&str>, around: bool, size: usize) -> Work<Vec<Collector>> {
     let sql = format!("WITH counts AS (
         SELECT player_id, count(*) FILTER (WHERE rank=1) AS gold, count(*) FILTER (WHERE rank=2) AS silver,
@@ -104,8 +109,7 @@ fn query_crowns(tx: &mut Tx<'_>, viewer: Option<&str>, around: bool, size: usize
         FROM player_crowns WHERE rank IN (1,2,3) GROUP BY player_id
     ), ranked AS MATERIALIZED (
         SELECT p.id,p.username,p.character_level,p.active_title,c.gold,c.silver,c.bronze,
-            row_number() OVER (ORDER BY c.medals DESC,c.gold DESC,c.silver DESC,c.bronze DESC,
-                p.username COLLATE \"C\",p.id COLLATE \"C\") AS place
+            row_number() OVER (ORDER BY c.medals DESC,c.gold DESC,c.silver DESC,c.bronze DESC,{BY_NAME},p.id COLLATE \"C\") AS place
         FROM counts c JOIN players p ON p.id=c.player_id WHERE NOT p.is_bot
     ) {PAGE}
     SELECT place,total,id,username,character_level,active_title,gold,silver,bronze {WINDOW}");

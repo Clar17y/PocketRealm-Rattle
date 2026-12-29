@@ -51,14 +51,14 @@ pub(super) fn play(tx: &mut Tx<'_>, username: &str, hp: onlinepools::Hp, prep: &
     if battle.hp_cap != hp.max { return Err(Fault::BadRow); }
     tx.rng.x = battle.fight.seed;
     tx.rng.count = tx.rng.count.saturating_add(u64::from(battle.fight.used));
-    let log = foes::render(&battle, username, name, &bottles)?;
+    let drunk = foes::drunk(&battle.steps, &bottles)?;
+    let log = foes::render(&battle, username, name, &drunk)?;
     let mut used = Vec::new();
     let mut ids = Vec::new();
     for event in &battle.events {
         if event.kind != tactics::Kind::Potion || event.enemy { continue; }
         let index = event.round.checked_sub(1).ok_or(Fault::BadRow)? as usize;
-        let s = battle.steps.get(index).ok_or(Fault::BadRow)?;
-        let bottle = bottles.iter().find(|b| b.index == s.potion).ok_or(Fault::BadRow)?;
+        let bottle = drunk.get(index).copied().flatten().ok_or(Fault::BadRow)?;
         used.push(object! {
             "templateId": bottle.id.clone(), "name": bottle.name.clone(), "healAmount": event.gain, "round": event.round
         });

@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "triagepure",
+    const_eval = True,
+    deps = [
+        "//realm/json:json",
+        "//realm/online/shared/news/pure:newspure",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "triagepure_test",
+    size = "small",
+    crate = ":triagepure",
+)

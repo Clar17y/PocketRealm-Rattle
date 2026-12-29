@@ -1,0 +1,62 @@
+use super::*;
+use std::io::{self, Write};
+
+pub type ResultOf<T> = Result<T, &'static str>;
+pub const INVALID: &str = "Discord sent an invalid response. Check the server and try again.";
+
+pub fn finish(output: ResultOf<String>) -> ExitCode {
+    let error = match output {
+        Ok(s) if io::stdout().write_all(s.as_bytes()).is_ok() => return ExitCode::SUCCESS,
+        Ok(_) => "Cannot write to stdout.",
+        Err(reason) => reason,
+    };
+    // A bad setting comes back as its name. Every other error is a sentence.
+    if error.contains('_') && !error.contains(' ') {
+        let _ = writeln!(io::stderr(), "Check {error}.");
+    } else {
+        let _ = writeln!(io::stderr(), "{error}");
+    }
+    ExitCode::FAILURE
+}
+
+pub fn snowflake(s: &str) -> bool {
+    (17..=20).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub fn id(row: &Json) -> ResultOf<&str> {
+    let value = text(row, "id");
+    if snowflake(value) { Ok(value) } else { Err(INVALID) }
+}
+
+pub fn discord(speed: u32, token: &str, app: &str, guild: &str) -> ResultOf<Discord> {
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) { return Err("Check DISCORD_BOT_TOKEN."); }
+    if !snowflake(guild) { return Err("Check DISCORD_GUILD_ID."); }
+    let trust = Trust::load().ok_or("Cannot read SSL_CERT_FILE.")?;
+    // Only botstandstill can use the trial's loopback listener.
+    if speed == 60 {
+        if let Ok(port) = std::env::var("TRIAL_DISCORD_PORT") {
+            return Discord::loopback(&trust, token, app, guild, port.parse().map_err(|_| "Check TRIAL_DISCORD_PORT.")?)
+                .ok_or("Cannot configure the trial.");
+        }
+    }
+    Discord::new(&trust, token, app, guild).ok_or("Cannot configure Discord.")
+}
+
+pub fn refused(error: botgate::Refusal) -> &'static str {
+    match error.status {
+        Some(200..=299) => INVALID,
+        Some(400) => "Discord rejected the request. Check the names, image sizes and server limits.",
+        Some(401) => "Discord refused the request. Check DISCORD_BOT_TOKEN.",
+        Some(403) => "Check the bot's permissions in Discord.",
+        Some(404) => "Check the Discord server and application IDs.",
+        Some(429) => "Discord is busy. Wait and run the command again.",
+        _ => "Cannot complete the request to Discord. Check the connection and try again.",
+    }
+}
+
+#[test]
+fn malformed_ids() {
+    for value in ["{}", "[]", "null", r#"{"id":1}"#, r#"{"id":"../x"}"#, "broken"] {
+        assert!(json::read(value.as_bytes()).and_then(|row| id(&row).ok().map(String::from)).is_none());
+    }
+}

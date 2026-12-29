@@ -1,0 +1,21 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinechampion",
+    deps = [
+        "//realm/api:api",
+        "//realm/json:json",
+        "//realm/online/parts:onlineparts",
+        "//realm/online/rows:rows",
+        "//realm/online/works:onlineworks",
+        "//realm/online/shared/champion/pure:championpure",
+        "//realm/foreign/openrattle/crypto",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinechampion_test",
+    size = "small",
+    crate = ":onlinechampion",
+)

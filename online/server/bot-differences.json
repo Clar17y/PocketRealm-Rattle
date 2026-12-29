@@ -1,0 +1,97 @@
+[
+  {
+    "suite": "malformed",
+    "steps": {
+      "2": "link html",
+      "3": "link missing"
+    },
+    "before": "🔗 **Link PocketRealm**\nEnter this code in PocketRealm Settings: `undefined`\nExpires the listed expiry time.",
+    "after": "❌ **Link failed**\nUnable to create a PocketRealm link code right now. Please try again later.",
+    "reference": "| malformed | 2, 3 | Link code `undefined` | Link failed |"
+  },
+  {
+    "suite": "malformed",
+    "steps": {
+      "4": "link null"
+    },
+    "before": "🔗 **Link PocketRealm**\nEnter this code in PocketRealm Settings: `null`\nExpires <t:1781697600:F>.",
+    "after": "❌ **Link failed**\nUnable to create a PocketRealm link code right now. Please try again later.",
+    "reference": "| malformed | 4 | Link code `null` | Link failed |"
+  },
+  {
+    "suite": "malformed",
+    "steps": {
+      "5": "notify html",
+      "6": "notify missing",
+      "7": "notify null"
+    },
+    "before": null,
+    "after": "❌ **Load failed**\nUnable to load your notification settings right now. Please try again later.",
+    "reference": "| malformed | 5, 6, 7 | Thinking | Load failed |"
+  },
+  {
+    "suite": "malformed",
+    "steps": {
+      "31": "wiki html",
+      "32": "wiki missing",
+      "33": "wiki null"
+    },
+    "before": null,
+    "after": "❌ **Wiki unavailable**\nUnable to search the PocketRealm wiki right now. Please try again later.",
+    "reference": "| malformed | 31, 32, 33 | Thinking | Wiki unavailable |"
+  },
+  {
+    "suite": "malformed",
+    "steps": {
+      "35": "item html",
+      "36": "item missing",
+      "37": "item null"
+    },
+    "before": null,
+    "after": "❌ **Lookup unavailable**\nUnable to look up that item right now. Please try again later.",
+    "reference": "| malformed | 35, 36, 37 | Thinking | Lookup unavailable for item |"
+  },
+  {
+    "suite": "malformed",
+    "steps": {
+      "39": "mob html",
+      "40": "mob missing",
+      "41": "mob null"
+    },
+    "before": null,
+    "after": "❌ **Lookup unavailable**\nUnable to look up that mob right now. Please try again later.",
+    "reference": "| malformed | 39, 40, 41 | Thinking | Lookup unavailable for mob |"
+  },
+  {
+    "suite": "malformed",
+    "steps": {
+      "43": "resource html",
+      "44": "resource missing",
+      "45": "resource null"
+    },
+    "before": null,
+    "after": "❌ **Lookup unavailable**\nUnable to look up that resource right now. Please try again later.",
+    "reference": "| malformed | 43, 44, 45 | Thinking | Lookup unavailable for resource |"
+  },
+  {
+    "suite": "support-status",
+    "steps": {
+      "7": "same status"
+    },
+    "before": "🛟 **SUP-ABCD1234 status**\nStatus: `closed`\nLast Update: `SUP-ABCD1234` marked `closed` by <@1500000000000000020>.",
+    "after": null,
+    "reference": "In `support-status` step 7 this bot omits the redundant message edit."
+  },
+  {
+    "suite": "pair-trouble",
+    "steps": {
+      "9": "Lost confirmation",
+      "11": "Lost registration",
+      "12": "another poll",
+      "13": "inspect triage"
+    },
+    "before": "Delete both cards and post a replacement for the unsaved registration.",
+    "after": "Keep both cards and only the saved registration.",
+    "reference": "Leave the card in place and hold its claim."
+  }
+]

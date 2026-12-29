@@ -6,7 +6,7 @@ use super::*;
 fn an_interrupted_action_is_paid() {
     let stats = onlinegrowth::normalize(&object! {}).unwrap();
     let fought = |hp, seed, action| tactics::hunt_detail(&stats, hp, 100, 50, 1, 0, &[0; 12], styles::PLAIN, roster::mob(1).unwrap(), 0,
-        0, 0, seed, &[rotations::plain(action)], &talents::EMPTY, &[0; 14], tactics::alone(), true).unwrap();
+        0, 0, seed, &[rotations::plain(action)], &talents::EMPTY, &[0; 17], tactics::alone(), true).unwrap();
     let fallen = |action| (0..200).map(|seed| fought(1, seed, action))
         .find(|battle| battle.fight.rounds == 1 && !battle.steps.last().unwrap().executed).unwrap();
     // A Light Attack costs 10 stamina and a Ward 30 mana.
@@ -41,6 +41,13 @@ fn resume_room_without_rerolling() {
     let foe = copy.fight.foes.first().unwrap();
     assert_eq!((foe.cap, foe.hp, foe.xp), (21, 21, 10));
     assert_eq!(room.fight.hero.stats.high, copy.fight.hero.stats.high);
+    // A bag with the potions of an older world is saved with all kinds, any other as the version before did.
+    assert!(matches!(value.get("stock"), Some(Json::List(kinds)) if kinds.len() == 14));
+    let mut older = session::Room::resume(&value, room.fight.seed).unwrap();
+    older.fight.stock[15] = 2;
+    older.fight.consumed[15] = 1;
+    let again = session::Room::resume(&older.snapshot(), room.fight.seed).unwrap();
+    assert_eq!((again.fight.stock, again.fight.consumed), (older.fight.stock, older.fight.consumed));
     for r in [&mut room, &mut copy] {
         siteplay::round(&mut r.fight, &rotations::plain(0), 0).unwrap();
     }

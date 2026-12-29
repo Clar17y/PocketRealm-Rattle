@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "onlinearena",
+    const_eval = True,
+    deps = [
+        "//realm/json:json",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/shared/fighters:onlinefighters",
+        "//realm/online/shared/growth:onlinegrowth",
+        "//realm/online/shared/gear:onlinegear",
+        "//realm/online/shared/hand/pvp:pvp",
+        "//realm/online/works:onlineworks",
+        "//realm/rotations:rotations",
+        "//realm/styles:styles",
+        "//realm/tactics:tactics",
+        "@rattle//library/std",
+    ],
+)
