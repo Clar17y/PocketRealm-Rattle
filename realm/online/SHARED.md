@@ -169,25 +169,31 @@ Two originals are the measure. The Rattle server must do at least as well as the
 | `caches` | Clothes, guild and place changed on one website count on the other at once |
 | `crowd` | Ten players act on both websites in the same moments, and gold, items and turns add up exactly |
 | `week` | Crowns once, in every order of starting |
+| `events` | No more world events than the limits allow, also when both begin one in the same moment |
+| `rooms` | A room fight goes on only where it began, and its room is paid once |
 | `faults` | Redis goes away and comes back, a server is killed while it holds a lock, both servers want the same work at the same instant |
 
-The whole recorded yardstick of the online server, 7,118 steps, must also pass with `SHARED_WORLD=1`.
+The 73 ordinary suites of the recorded yardstick, 5,754 steps, were also replayed with `SHARED_WORLD=1`. Eight steps then go
+another way than on a server that is alone. Five steps of `closed` are now as in the original, because this server respects the lock of a
+roulette round. In three steps of `interruptions` the original finds a broken fight in Redis and answers 503. This server takes it for
+a fight on another website and says so.
 
-## Today
+## Before and after
 
-Measured with this laboratory on 29 December 2026, before any of this work.
+Measured with this laboratory on 29 December 2026. The second column is the server without these rules, at `ab67c00f`.
+The [laboratory](../../online/together/README.md#results) has every check of the present version.
 
-| | Two originals | An original and today's Rattle server |
-| --- | --- | --- |
-| Accounts and sign-ins on both | yes | yes |
-| Gold, items and turns add up | gold and items yes. When two purchases of one player meet, the original can take one turn too many, up to 7 in 80 purchases | yes |
-| Wheel | right, but when both open a round in the same moment, one of them is forgotten with its bets | **every winning bet is paid twice**, and each website announces another number |
-| Boss | right | **the original wipes out the damage** of rounds that the Rattle server played |
-| Messages, notices, sign-outs, pinned notes | heard on both | stay on their own website |
-| Online number | each server tells everybody its own | each website sees its own |
-| Clothes changed on the other website | at once | at once in one direction, up to ten minutes late in the other |
+| | Two originals | An original and the server without these rules | Now |
+| --- | --- | --- | --- |
+| Accounts and sign-ins on both | yes | yes | yes |
+| Gold, items and turns add up | gold and items yes. When two purchases of one player meet, the original can take one turn too many, up to 7 in 80 purchases | yes | yes |
+| Wheel | right, but when both open a round in the same moment, one of them is forgotten with its bets | **every winning bet is paid twice**, and each website announces another number | right |
+| Boss | right | **the original wipes out the damage** of rounds that the Rattle server played | right |
+| Messages, notices, sign-outs, pinned notes | heard on both | stay on their own website | heard on both |
+| Online number | each server tells everybody its own | each website sees its own | this server counts everybody. The original still tells its own |
+| Clothes changed on the other website | at once | at once in one direction, up to ten minutes late in the other | at once |
 
-So an original and today's Rattle server must not run at the same time.
+So the two may run at the same time only if this server has `SHARED_WORLD=1` and the Redis of the original.
 
 [bank]: https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/turnBankService.ts#L131
 [boss-guard]: https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/bossEncounter/resolution.ts#L302-L314

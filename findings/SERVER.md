@@ -140,7 +140,7 @@ The comparison sends the recorded requests to our server and compares answers, c
 - **A withdrawal from the stash lists only the player's own items.** The original [has a gap there](../realm/online/parts/goods/CONTRACT.md#inventory-and-trade). An Arena duel can still name the other player's gear that takes wear in the attack.
 - **When a round falls due, the clock or a page ends the expedition as failed if the room is missing or the theme is missing or unknown.** A refused early order leaves the deadline in place. With an unknown theme the original [plays on with the stored enemies](../realm/online/parts/rounds/CONTRACT.md#boundaries-and-known-differences) as long as somebody still stands. Without a room its ordinary round leaves the deadline alone. Its automatic play [takes the deadline away](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/expeditionRoundService.ts#L533) and ends nothing.
 - **Some requests get another answer.** Practice [needs a hero with health](../realm/online/parts/battle/CONTRACT.md#plans-and-practice). An unknown address for administrators [answers `404` to everybody](../realm/online/app/CONTRACT.md). An absurdly high page number gives an empty page, in the original an error.
-- **A broken entry in Redis stops nothing**, because there is no Redis.
+- **A broken entry in Redis stops nothing**, because a server that is alone uses no Redis.
 
 **Left to chance on both.** Where a list has no order, or two rows carry the same time, [the database decides](../realm/online/app/CONTRACT.md). This holds for a bag, for the members of a guild and for [the fighters of a boss round](../realm/online/parts/rounds/CONTRACT.md#boundaries-and-known-differences), and so also for who gets which loot.
 
@@ -151,7 +151,13 @@ The comparison sends the recorded requests to our server and compares answers, c
 - A fight by hand is lost if the turns do not suffice after the last blow. [The original](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteManualCombat.ts#L516) ends the fight before it asks for them.
 - While a guild has an expedition, [the website](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/useGameController.ts#L893) lets none of its members travel or explore, also those who stay at home.
 
-**Limits of its own.** One process serves one world. A boss round takes at most 64<!--=boss_fighters--> fighters. By default a public ranking is renewed on the first request after 60<!--=ranking_seconds--> seconds. If the database refuses to read it, [an older page](../realm/online/parts/awards/CONTRACT.md#kept-rankings) can appear with its original time. Answers are not compressed. If the process dies, emails that were waiting to be sent are lost. The [server report](../online/server/REPORT.md#limits-outside-those-observations) has the rest.
+**Limits of its own.** One process serves one world, unless several servers [share it](#can-it-run-beside-the-original). A boss round takes at most 64<!--=boss_fighters--> fighters. By default a public ranking is renewed on the first request after 60<!--=ranking_seconds--> seconds. If the database refuses to read it, [an older page](../realm/online/parts/awards/CONTRACT.md#kept-rankings) can appear with its original time. Answers are not compressed. If the process dies, emails that were waiting to be sent are lost. The [server report](../online/server/REPORT.md#limits-outside-those-observations) has the rest.
+
+## Can it run beside the original?
+
+Yes. Several servers can play in one world with one database and one Redis, and each can be the original or the Rattle server. The original was written to run as several copies. So its source already says who may play a round, who draws the number of the wheel, and how one copy tells the others about a message. We wrote these rules [on one page](../realm/online/SHARED.md), taught them to the Rattle server, and any later version can follow the same page.
+
+Before this work the two did not get on. [Every winner at the casino was paid twice](../realm/online/SHARED.md#before-and-after), the original wiped out damage to a boss, and messages stayed on their own website. A [laboratory](../online/together/README.md) now plays ten scenes on two servers at the same moment, also with a Redis that stops and a server that dies. An original beside a Rattle server keeps [its own weaknesses](../online/together/README.md#what-two-originals-do-not-manage), for example a pinned note that it forgets to show to people who come later. We have not measured the speed of such a pair.
 
 ## How many people can play at once?
 

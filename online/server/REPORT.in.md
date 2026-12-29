@@ -4,7 +4,8 @@
 
 The original website can use one Rattle program and PostgreSQL in place of the Express API,
 its workers and Redis. [Hosting instructions](../../realm/online/HOSTING.md) cover setup and shutdown.
-Run a single process. Its queues, connections and live subscriptions belong to that process.
+One process serves one world. Its queues, connections and live subscriptions belong to that process.
+Several servers can also [share a world](#several-servers-in-one-world) through Redis.
 
 ```text
 website -- HTTP and live sockets --> door --> identity and route checks
@@ -150,6 +151,30 @@ The build produced `discordbot` with @@DISCORDBOT@@ bytes and `botstandstill` wi
 The bot met the expectations for @@BOT_STEPS@@ standalone steps, @@BOT_CALLS@@ pure calls and @@PAIR_STEPS@@ paired steps.
 The paired comparison used named changes in @@PAIR_NAMED@@ steps of `pair-trouble`.
 The export of support tickets matched in all @@TICKET_STEPS@@ steps.
+
+### Several servers in one world
+
+With `SHARED_WORLD=1` this server plays with others on the same database and the same Redis. Each of them can be this
+program or the original. The [rules for a shared world](../../realm/online/SHARED.md) come from the source of the
+original. They fix who may play a round, what others remember of a player and the form of each live message.
+A server without this setting opens no connection to Redis.
+
+A [laboratory](../together/README.md) starts two servers on one empty database and plays ten scenes on both at the same
+time, among them casino rounds, boss and raid rounds, chat, weekly crowns, a stopped Redis and a killed server.
+Two originals are its measure. It shows what [they do not manage](../together/README.md#what-two-originals-do-not-manage)
+and the [results](../together/README.md#results) of all pairs. The release script does not start this laboratory.
+
+The release script runs three trials against a small Redis of their own: [the connection](../../realm/online/trial/link.py),
+[the wheel, the week and the waits](../../realm/online/trial/shared_world.py) and
+[bosses, raids and remembered values](../../realm/online/trial/beside.py). Nine of the runtime faults below belong to the
+last two, and five of the proof faults to the [reader of live messages](../../realm/online/link/wire/CONTRACT.md). The rules
+for live messages have unit tests with messages that the original's libraries wrote, but no deliberate fault in the
+release script. The replay runs without `SHARED_WORLD`.
+
+An original beside this server keeps its own weaknesses. It can pay a room twice if the same player ends a fight there
+and here within hundredths of a second. It counts only its own visitors and shows a pinned note to nobody who comes
+later. The [rules](../../realm/online/SHARED.md) name the rest. When an original forgets a roulette round with bets, this server draws
+and pays it.
 
 ### Trials and faults
 
@@ -415,7 +440,8 @@ after a lost reply can cost turns in the next room. Guild spending cannot exceed
 Saving a guild specialization now returns success.
 The original could not encode the guild's `xp` in JSON. An attacker who beats another player in the Arena now gets
 the saved result. The original tried to update a missing `pvpWins` field after saving the match.
-Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on database locks.
+Jobs on one server run in sequence if they share a key, for example a player or a guild. Across servers writes rely on
+database locks, and in a shared world also on the locks of the original in Redis.
 Private PostgreSQL tables replace Redis for fights and pending loot. Refresh tokens stay in the public table.
 A refused expedition order keeps its deadline. When a round falls due, a page request or the clock ends the run
 as failed if the room or its monster list is missing, or the theme is missing or unknown. Later orders see an inactive run.
@@ -509,7 +535,9 @@ The [sender trial](../../realm/online/mail/CONTRACT.md) uses a local stand-in. N
 The [Open Rattle packages](../../realm/foreign/openrattle/README.md) at revision `@@COMMIT@@`
 come with the [Apache 2.0 licence](../../realm/foreign/openrattle/LICENSE) and
 [notice](../../realm/foreign/openrattle/NOTICE). Two independent automated reviews of the @@FILES@@ files
-reported no backdoor. No person read every line. The reviews and the log of the first isolated runs are unpublished.
+reported no backdoor. The Redis client came later and had two reviewers of its own. No person read every line. The reviews
+and the logs of the first isolated runs are unpublished. In a watched run the trials of the Redis client used no address
+outside the loopback.
 The release check compares the source and build file hashes, recorded external operations and direct dependencies.
 The foreign libraries disable their own build-time proofs. Their correctness and safety remain unproved.
 
