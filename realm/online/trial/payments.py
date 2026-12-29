@@ -249,7 +249,9 @@ def transport(path):
     checkout_deadline(path)
 
     def slow_paid():
-        time.sleep(8.5)
+        # Leave more than half the nine-second Stripe budget for admission and TLS.
+        # The board tests cover the exact boundary of the separate queue deadline.
+        time.sleep(4)
         return 200, signed(player(6), 'cs_slow')[3]['data']['object']
 
     success = 200, dict(id='cs_fixture', url='https://fixture.invalid/private-marker')
@@ -268,15 +270,11 @@ def transport(path):
             assert len({h['Idempotency-Key'] for h in headers}) == 1 and headers[0]['Idempotency-Key']
             assert len({request[3] for request in box.received}) == 1
             first = pool.submit(app.ask, 'POST', CHECKOUT, who, {})
-            end = time.monotonic() + 4
-            while len(box.received) < 4:
-                assert time.monotonic() < end
-                time.sleep(.01)
-            second = pool.submit(app.ask, 'POST', CHECKOUT, who, {})
-            time.sleep(.15)
+            eventually(lambda: len(box.received) >= 4, seconds=8)
+            second = app.arrive(pool, 'POST', CHECKOUT, who, {})
             assert len(box.received) == 4 and not second.done()
             assert app.ask('GET', '/api/v1/premium/status', who, timeout=2)[0] == 200
-            assert first.result(timeout=12)[0] == 500
+            assert first.result(timeout=18)[0] == 500
             box.release.set()
             assert second.result(timeout=4)[0] == 503
             assert len(box.received) == 4
@@ -292,8 +290,11 @@ def transport(path):
             assert 'Idempotency-Key' not in lookup
             for cause in ('timeout', 'refused', 'answer'):
                 assert logs(log).count('500 INTERNAL_ERROR ' + cause) == 1, cause
-            status, _, elapsed = app.ask('POST', '/api/v1/premium/confirm', who, dict(sessionId='cs_slow'))
-            assert elapsed >= 8 and status == 200 and count('cs_slow') == 1, ('slow confirmation', status)
+            paid = pool.submit(app.ask, 'POST', '/api/v1/premium/confirm', who, dict(sessionId='cs_slow'))
+            eventually(lambda: len(box.received) == len(plan), seconds=8)
+            assert box.received[-1][:2] == ('GET', '/v1/checkout/sessions/cs_slow')
+            status, _, elapsed = paid.result(timeout=18)
+            assert elapsed >= 4 and status == 200 and count('cs_slow') == 1, ('slow confirmation', status)
         log.seek(0)
         text = log.read()
         for word in (KEY, SECRET, 'private-marker', 'cs_fixture', '@example.invalid'):
