@@ -266,6 +266,8 @@ Keep secrets out of builds. Leave test switches off.
   new `JWT_SECRET`. Old tokens stop working once every process using the old key has stopped.
 - An open reset link stays valid for up to an hour, even after a change of the address or the password.
   A newer reset link for the same account replaces it.
+- While an account is locked after five wrong passwords, a wrong password gets 401 and the right one 423. Nobody gets in,
+  but somebody who goes on guessing learns which password is right and can use it when the lock has ended.
 
 ## Start and connect
 
