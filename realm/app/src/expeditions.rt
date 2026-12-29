@@ -1015,7 +1015,8 @@ pub mod tests {
                 let frozen = party.visit(save, 1, "/expeditions", None, due - 1, &mut 0, false).unwrap();
                 assert!(frozen.contains("Signed Up") && !frozen.contains("/play/expedition-"));
                 assert!(!frozen.contains("Sign-up check in") && !frozen.contains("http-equiv=\"refresh\""));
-                assert!(!frozen.contains("One more person is needed."));
+                let paused = party.visit(save, 1, "/expeditions", None, due - 1, &mut 0, true).unwrap();
+                assert!([&frozen, &paused].iter().all(|page| !page.contains("One more person is needed.")));
                 assert!(closed.contains("One more person is needed."));
                 party.pace = Pace::Quiet;
             }

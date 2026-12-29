@@ -60,7 +60,8 @@ pub fn ready(g: &Game, step: u32) -> bool {
 
 pub fn bar(g: &Game) -> Option<Bar> {
     let step = current(g).filter(|_| !played(g))?;
-    Some(Bar { step, rev:g.version, ready:ready(g, step), find_site:false, town:in_town(g), recovery:step != tutorial::DONE && g.hero.recovery != 0 })
+    let recovery = g.hero.recovery != 0 && !matches!(step, 1 | 3..=5 | tutorial::DONE);
+    Some(Bar { step, rev:g.version, ready:ready(g, step), find_site:false, town:in_town(g), recovery })
 }
 
 /// A timed character page knows which local sites have survived decay.
@@ -594,6 +595,10 @@ mod tests {
         }
         let shared = frame(String::from(super::MAIN), super::bar(&town), "/guild", Some("Rowan_01"));
         assert!(shared.contains("Recover at camp first.") && shared.contains("Open guide"));
+        for step in 1..tutorial::DONE {
+            let waits = super::bar(&at_step(&town, step)).unwrap().recovery;
+            assert_eq!(waits, ![1, 3, 4, 5].contains(&step), "{step}");
+        }
         town.hero.recovery = 0;
         town.hero.hp = 125;
         assert!(shown(&town, "/rest", NOW).contains("Leave town and choose a wild place."));

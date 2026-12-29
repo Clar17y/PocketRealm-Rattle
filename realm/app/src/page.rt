@@ -5852,7 +5852,9 @@ mod tests {
         assert!(crate::guide_store::special(&g));
         g.play_lock = Some("SEASON_ENDED");
         let html = render(&g, "/explore", NOW, None).unwrap();
-        assert_eq!(html.matches("Your character is frozen pending merge").count(), 1);
+        // The sites further down have a notice of their own.
+        let (journey, _) = html.split_once(r#"<section class="sites">"#).unwrap();
+        assert_eq!(journey.matches("Your character is frozen pending merge").count(), 1);
     }
 
     #[test]

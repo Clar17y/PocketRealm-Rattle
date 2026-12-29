@@ -425,7 +425,7 @@ def planned(story):
     story.refuse(NOW, *((step, 1, "There is no such season or reward") for step in ("prepare", "activate", "end", "evaluate", "merge")))
     with root(story.state) as save, guard(save):
         require(run(story.app, save, NOW, "list") == (0, "No seasons yet.\n", "", []), "a group without seasons")
-    wrong = "Use a name of 1 to 64 characters and two dates such as 2026-01-05 or 2026-01-05T18:00"
+    wrong = "Use a name of 1 to 64 characters, not only spaces, and two dates such as 2026-01-05 or 2026-01-05T18:00"
     story.refuse(NOW, *(("create", name, start, "2023-12-14", wrong) for name, start in
                         (("", "2023-11-14"), ("x"*65, "2023-11-14"), ("Frost", "2023-11-31"), ("Frost", "14.11.2023"))))
     book.create("Frost", 1_699_920_000_000, 1_702_576_800_000, NOW)

@@ -493,7 +493,8 @@ impl Party {
         if fields.is_some() { guide_page::begin(&g, hints); }
         g.raids.away = self.raids.engaged(&self.guilds.present.hall, actor);
         g.play_lock = if paused { Some("GAME_PAUSED") } else if self.pace != Pace::Live { Some("SEASON_ENDED") } else { None };
-        g.stopped = paused || self.pace == Pace::Still;
+        g.frozen = self.pace == Pace::Still;
+        g.stopped = paused || g.frozen;
         g.raids.boss_signup = g.play_lock.is_none() && g.raids.away && g.version < u32::MAX && self.bosses.state.open()
             .is_some_and(|f| f.waiting() && bosses::registration(f, actor, &g, time) == Ok(0));
         if path == "/events" {

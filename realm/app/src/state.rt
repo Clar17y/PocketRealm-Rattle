@@ -119,6 +119,8 @@ pub struct Game {
     /// Current party restrictions for rendering only. Never saved.
     pub play_lock: Option<&'static str>,
     pub stopped: bool,
+    /// The merge of this season has begun. Only the next merge moves this character on, also after a pause.
+    pub frozen: bool,
     pub events: crate::event_log::Diary,
     pub trades: crate::trades::Ledger,
     pub casino: crate::casino_log::Log,
@@ -215,7 +217,7 @@ impl Game {
             guild:crate::guild_log::Log::new(),
             pvp:crate::pvp_log::Log::new(),
             raids:crate::raid_log::Log::new(),
-            play_lock:None, stopped:false,
+            play_lock:None, stopped:false, frozen:false,
             trades:crate::trades::Ledger::new(),
             events:crate::event_log::Diary::new(),
             casino:crate::casino_log::Log::new(),
@@ -798,7 +800,7 @@ impl Game {
             guild,
             pvp,
             raids,
-            play_lock:None, stopped:false,
+            play_lock:None, stopped:false, frozen:false,
             events,
             trades,
             casino,

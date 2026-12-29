@@ -1440,7 +1440,15 @@ mod tests {
         let prize = badges::definition(10).unwrap();
         let reward = format!("You won {}.", crate::page::escape_html(prize.title));
         assert!(f.see(1, "/notices", end).contains(&reward));
-        assert!(f.see(1, "/notices", end).contains("Claim your reward with Alder under Achievements."));
+        let claim = "Unclaimed rewards wait with Alder under Achievements.";
+        assert!(f.see(1, "/notices", end).contains(claim));
+        // Gladiator is only an honor.
+        for (won, waits) in [(vec![8], false), (vec![8, 10], true), (vec![10], true)] {
+            let honor = won[0] == 8;
+            f.realms.as_mut().unwrap().seasons.book.seasons[0].tiers[0].achievements = won;
+            let html = f.see(1, "/notices", end);
+            assert_eq!((html.contains("You won Gladiator."), html.contains(claim)), (honor, waits));
+        }
         assert!(!f.see(3, "/notices", end).contains(&reward));
         let paid = f.files();
         for actor in [1, 2] { assert_eq!(f.game(0, actor).badges.unwrap().book.at[10], end); }

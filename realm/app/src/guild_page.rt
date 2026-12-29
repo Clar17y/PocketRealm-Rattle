@@ -435,8 +435,8 @@ fn reduced_gift(g: &Game, guild: &Guild, actor: u32, act: &Act, item: u32, balan
     if limit == 0 || asked <= limit { return None; }
     let mut out = page::start("Confirm contribution", "/guild");
     if matches!(act, Act::Turns { .. }) && balance < limit as u64 {
-        let _ = write!(out, r#"<section class="panel content"><p role="status">Your remaining allowance is {} turns. You have {}.</p>
-<a href="/guild/projects">Back to Projects</a></section>"#, amount(limit as u64), amount(balance));
+        let _ = write!(out, r#"<section class="panel content"><p role="status">You can contribute up to {} turn{}. You have {}.</p>
+<a href="/guild/projects">Back to Projects</a></section>"#, amount(limit as u64), if limit == 1 { "" } else { "s" }, amount(balance));
         page::finish(&mut out);
         return Some(out);
     }
@@ -1477,9 +1477,21 @@ mod tests {
             let html = submitted(&g, 2, "/play/guild-turns", &body, camp.now).unwrap().confirmation.unwrap();
             assert_eq!(html.contains("/play/guild-turns"), turns == 47_200);
             if turns == 12 {
-                assert!(html.contains("Your remaining allowance is 47,200 turns. You have 12.") && html.contains("Back to Projects"));
+                assert!(html.contains("You can contribute up to 47,200 turns. You have 12.") && html.contains("Back to Projects"));
             } else { assert!(html.contains("Contribute 47,200 turns")); }
         }
+        // The project itself can need less than the member may give.
+        camp.supply(|h| {
+            let p = h.guilds[0].project.as_mut().unwrap();
+            p.key = 1; // The War Room also takes turns from the treasury.
+            p.turns = guildworks::effort(p.key) - 1;
+        });
+        let mut g = camp.game(2);
+        g.hero.turns = 0;
+        g.hero.turn_at = camp.now;
+        let body = body.replace("project=0", "project=1");
+        let html = submitted(&g, 2, "/play/guild-turns", &body, camp.now).unwrap().confirmation.unwrap();
+        assert!(html.contains("You can contribute up to 1 turn. You have 0."));
         camp.close();
     }
 

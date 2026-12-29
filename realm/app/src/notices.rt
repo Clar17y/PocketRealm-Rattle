@@ -111,13 +111,13 @@ pub fn seasons(mut all: Vec<Notice>, book: &crate::season_store::Book, actor: u3
     for s in book.seasons.iter().rev().filter(|s| s.ended > cutoff) {
         let mut text = format!("{} is over. You now play {}.", s.name, playing);
         if s.seat(actor).is_some() {
-            let gifts = s.gifts(actor);
-            for &id in &gifts {
-                if let Some(d) = badges::definition(id) { let _ = write!(text, " You won {}.", d.title); }
+            let mut pays = false;
+            for d in s.gifts(actor).into_iter().filter_map(badges::definition) {
+                let _ = write!(text, " You won {}.", d.title);
+                pays |= d.points != 0 || d.turns != 0 || d.item != 0;
             }
-            if !gifts.is_empty() {
-                let _ = write!(text, " Claim your reward{} with {} under Achievements.", if gifts.len() == 1 { "" } else { "s" }, home);
-            }
+            // The season book does not know what the player has claimed since.
+            if pays { let _ = write!(text, " Unclaimed rewards wait with {} under Achievements.", home); }
             // Merging moves crowns into the permanent totals and clears this tally.
             let crowns: u64 = s.tally.groups(actor).iter().map(|&n| n as u64).sum();
             if crowns > 0 {

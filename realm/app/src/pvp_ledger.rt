@@ -407,6 +407,7 @@ impl Ledger {
         after.game.raids.boss_signup = g.raids.boss_signup;
         after.game.play_lock = g.play_lock;
         after.game.stopped = g.stopped;
+        after.game.frozen = g.frozen;
         let html = pvp_page::render(files.group, &s.next, actor, &after.game, all, &page, now, shown)?;
         let html = characters::scoped(quest_page::notify(g, &after.game, html), Some(files.group.name(actor)?));
         Ok((html, self.commit(files, &d, s)?))

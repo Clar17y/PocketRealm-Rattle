@@ -28,7 +28,7 @@ pub fn reason(code: &'static str) -> &'static str {
         "SEASON_NOT_ACTIVE" => "Season is not active",
         "SEASON_NOT_ENDED" => "Season must be ended first",
         "NOT_FOUND" => "There is no such season or reward",
-        "INVALID_SEASON" => "Use a name of 1 to 64 characters and two dates such as 2026-01-05 or 2026-01-05T18:00",
+        "INVALID_SEASON" => "Use a name of 1 to 64 characters, not only spaces, and two dates such as 2026-01-05 or 2026-01-05T18:00",
         "INVALID_REWARD" => "Use a category, first and last place, a title of up to 64 characters and up to 8 different achievements",
         "SEASON_LIMIT" => "A group can have 64 seasons",
         "REWARD_LIMIT" => "A season can have 50 rewards",

@@ -396,8 +396,7 @@ impl Scene<'_> {
         let count = run.party.len();
         let _ = write!(out, "<p>{}</p><p>Participants {} / {} · Rooms: {}</p>", raidfight::theme(run.theme), count, LEAST,
             expedition::layout(run.tier - 1).size);
-        let frozen = self.g.stopped && self.g.play_lock == Some("SEASON_ENDED");
-        if !frozen {
+        if !self.g.frozen {
             let _ = write!(out, "<p>{}", needed(run));
             if count < LEAST as usize && !self.g.stopped {
                 out.push_str(" The expedition will be called off at the deadline");

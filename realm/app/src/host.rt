@@ -1075,7 +1075,7 @@ mod tests {
         let end = g.hero.champion_until;
         let due = format!("Champion until {}", crate::post_page::timestamp(end));
         for now in [end - 9_000, end] {
-            for path in ["", "/member/Briar"] {
+            for (path, due) in [("", due.clone()), ("/member/Briar", due.replace("Champion", "Champion time:"))] {
                 let desk = p.look(&camp.store, path, now, 0).unwrap();
                 assert_eq!(desk.contains(&due), now < end);
                 if now == end { assert!(desk.contains("Ended ")); }

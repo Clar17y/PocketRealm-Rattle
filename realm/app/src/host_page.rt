@@ -432,7 +432,8 @@ pub fn member(v: &View, actor: u32, g: Option<&Game>, unchanged: bool, search: O
     }
     if let Some(g) = g {
         facts(&mut out, g, v.now)?;
-        let _ = write!(out, "<p>Champion time: {}.</p>", v.champion(i));
+        let time = v.champion(i);
+        let _ = write!(out, "<p>Champion time: {}.</p>", time.strip_prefix("Champion ").unwrap_or(&time));
         let last = v.state.last.as_ref().filter(|(_, d)| d.entry.target == actor);
         out.push_str("<p>Only the latest character change across the group can be undone. Even a grant that adds zero turns replaces it.</p>");
         if last.is_some() && g.version == u32::MAX {

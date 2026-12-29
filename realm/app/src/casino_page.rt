@@ -216,6 +216,7 @@ fn exchange(out: &mut String, g: &Game, turns: u64) {
 const CLOSED: &str = "Waiting for betting phase...";
 const LIMIT: &str = "<p>Your winnings wait until they fit below 2,147,483,647 gold. Spend some gold to receive them. You cannot bet before that.</p>";
 const FULL: &str = r#"<p>Your last round waits because your save file is full. Abandon some <a href="/sites">sites</a> to make room. You cannot bet before that.</p>"#;
+const FULL_SEASON: &str = "<p>Your last round waits because your save file is full. Sell or discard something to make room.</p>";
 const BEHIND: &str = "<p>The clock of the game was set back. Your last round is paid when it reaches the end of that round again.</p>";
 const RULES: &str = r#"<details class="panel"><summary>How it works</summary>
 <p>The first bet starts a round for everybody at the table. Pick a number, colour, or group and place your bet within 50 seconds. The buttons with an amount bet it at once. Your bets lie on the table as gold chips, those of others as silver ones. The wheel stops after 60, and the next round can start five seconds later.</p>
@@ -280,16 +281,17 @@ pub fn render(g: &Game, hall: &Hall, now: u64, view: View) -> Outcome<String> {
     // A host pause can defer a payment even when the character has room.
     let waiting = !g.casino.bets.is_empty() && (!playing || result.is_some());
     if waiting {
+        let over = g.frozen || g.play_lock == Some("SEASON_ENDED");
         if g.casino.stopped() > now { out.push_str(BEHIND); }
         else if let Some((paid, _)) = casino_log::settled(g, now).filter(|_| hall.group) {
-            if g.play_lock == Some("SEASON_ENDED") {
+            if over {
                 let won = paid.field.gold - g.field.gold;
                 if won == 0 { out.push_str("<p>The season is over. This round won nothing.</p>"); }
                 else {
                     let _ = write!(out, "<p>The season is over. Your {} gold from this round is not in the balance above. The next merge brings it home.</p>", amount(won as u64));
                 }
             } else { out.push_str("<p>Settlement is paused. Your bets will be paid when play resumes.</p>"); }
-        } else { out.push_str(if casino_log::paid(g, now).is_some() { FULL } else { LIMIT }); }
+        } else { out.push_str(if casino_log::paid(g, now).is_none() { LIMIT } else if over { FULL_SEASON } else { FULL }); }
     } else if g.field.gold == 0 && !idle && !locked {
         out.push_str(r##"<p>You have no gold. <a href="#exchange">Exchange turns for gold</a></p>"##);
     }
@@ -494,6 +496,10 @@ mod tests {
             else { assert!(html.contains("The season is over. This round won nothing.")); }
             g.play_lock = Some("GAME_PAUSED");
             assert!(see(&g, 70_000).contains("when play resumes"));
+            // After a merge has begun, the end of a pause pays nothing.
+            g.frozen = true;
+            let html = see(&g, 70_000);
+            assert!(html.contains("The season is over.") && !html.contains("when play resumes"));
         }
     }
 
