@@ -14,6 +14,7 @@ mod raid_finish;
 mod raid_log;
 mod raid_party;
 mod raid_stats;
+mod rest;
 mod boss_resolve;
 mod boss_loot;
 mod turn;
@@ -75,6 +76,8 @@ struct Rounds {
     saved: Cell<bool>,
     /// What this action knows about the round of its boss before it begins, in a shared world.
     turn: turn::Turn,
+    /// The next room of its raid, in a shared world.
+    rest: rest::Rest,
 }
 
 /// Address ownership is independent of request validation and authentication.
@@ -173,11 +176,13 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         action,
         saved: Cell::new(false),
         turn: turn::Turn::default(),
+        rest: rest::Rest::default(),
     })))
 }
 
 fn clock(action: Action, seed: u32) -> Box<dyn Act + Send> {
-    Box::new(Rounds { player: String::new(), request: String::new(), seed, action, saved: Cell::new(false), turn: turn::Turn::default() })
+    Box::new(Rounds { player: String::new(), request: String::new(), seed, action, saved: Cell::new(false), turn: turn::Turn::default(),
+        rest: rest::Rest::default() })
 }
 
 pub fn spawn_job(seed: u32) -> Box<dyn Act + Send> { clock(Action::SpawnClock, seed) }
@@ -291,15 +296,19 @@ impl Act for Rounds {
         rows.iter().map(|r| rowbase::text(r, 0)?.ok_or(onlineworks::Fault::BadRow)).collect()
     }
 
-    fn enter(&self, _: &mut Option<Base>, _: &Source, _: &Clock, _: Instant) -> Result<Option<Done>, Failure> {
-        Ok(onlinelink::shared().filter(|store| !self.may_go(*store)).map(|_| empty()))
+    fn enter(&self, _: &mut Option<Base>, source: &Source, _: &Clock, _: Instant) -> Result<Option<Done>, Failure> {
+        let Some(store) = onlinelink::shared() else { return Ok(None) };
+        if matches!(self.action, Action::RaidClock(_) | Action::RaidPage(_) | Action::Force(_)) { self.rest.enter(source); }
+        Ok((!self.may_go(store)).then(empty))
     }
 
     fn leave(&self, known: bool) {
         if let Some(store) = onlinelink::shared() { self.turn.give_back(store, known); }
+        self.rest.open();
     }
 
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        self.rest.reset();
         match &self.action {
             Action::RaidPage(id) => self.raids(tx, id.as_deref(), false),
             Action::RaidClock(id) => self.raids(tx, Some(id), true),
@@ -368,7 +377,8 @@ mod tests {
         }
         let asks = |action| {
             let redis = Redis(std::sync::Mutex::default());
-            let act = Rounds { player: String::new(), request: String::new(), seed: 1, action, saved: Cell::new(false), turn: turn::Turn::default() };
+            let act = Rounds { player: String::new(), request: String::new(), seed: 1, action, saved: Cell::new(false),
+                turn: turn::Turn::default(), rest: rest::Rest::default() };
             (act.may_go(&redis), redis.0.into_inner().unwrap().join(","))
         };
         // Somebody else has the lock, so this clock does not play. A signup may still be right.

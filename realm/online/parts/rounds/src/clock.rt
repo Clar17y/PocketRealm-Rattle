@@ -39,7 +39,7 @@ impl Act for Scan {
 
 impl Scan {
     /// An original plays a raid at its deadline, without a lock. If our clock came in the middle, one of the two would
-    /// work for nothing, and see CONTRACT.md for a room that falls in its first round. Pages never wait.
+    /// work for nothing. Pages never wait.
     fn patience(&self, shared: bool) -> u64 { if shared && !self.bosses && self.check.is_none() { 2_000 } else { 0 } }
 }
 

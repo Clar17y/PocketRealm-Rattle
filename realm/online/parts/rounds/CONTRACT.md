@@ -129,13 +129,17 @@ With `SHARED_WORLD=1` other servers play on the same tables, among them the orig
   deadline. Automatic play needs no deadline, because an original that begins the same room removes it first and gives up later.
   A forced round does nothing without a deadline. At that moment an original pays for the room.
 * The clock leaves a due raid alone for two seconds, because the timer of an original starts at the deadline.
+* Every room of a raid begins at round 0, and an original reads the run without a lock. Its claim for automatic play or its
+  round can therefore come after this server has cleared that room. It would take the next room for the old one, and the guild
+  would be paid for a room that nobody has fought. So the next room is saved at round 1 (or 2, if the old one fell after round 1)
+  and goes back to round 0 half a second after the COMMIT and before the answer. If this server stops in between, the raid goes
+  on with the round after that, and that room cannot be played automatically. An original that needs more than half a second for
+  such a step can still take the wrong room.
 * Events and bosses that appear use a strict transaction, see the contract of the events.
 * An original can also fight with unsupported mobs and over 64 fighters. Here such a round fails and the clock tries again
   after 5 to 300 seconds. In between the lock is free for the original.
 
-A raid has one gap that only a change of the original could close. Every room begins at round 0. If this server and an original
-play the first round of a room at the same moment, and that round clears the room, the original takes the next room for this one
-and ends it without a fight. Two originals can do this to each other too.
+`trial/beside.py` plays these cases with a small Redis and with the statements of another server.
 
 ## Browser messages
 

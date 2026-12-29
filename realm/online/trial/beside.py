@@ -1,4 +1,4 @@
-"""Bosses, room fights, world events and cached values beside the other servers of one world.
+"""Bosses, raids, room fights, world events and cached values beside the other servers of one world.
 
     beside.py SERVER [NAME...]
 
@@ -13,7 +13,7 @@ import rows
 import world
 from check import Proxy, eventually, held, put, run_tests, server, soon, sql, standstill, turns, waits, warm_visit
 from link import Redis
-from rounds import expedition_fixture, login, signup_path
+from rounds import before_step, expedition_fixture, login, signup_path
 
 CACHES = "equipment:stats", "guild:member", "guild:modifiers", "player:zone"
 
@@ -134,6 +134,51 @@ def lost(program):
     print("  a round with an unknown end kept its lock and was not played again")
 
 
+def next_room(program):
+    """An original saw a room before this server cleared it. Its claim or its round comes afterwards, and the next room is not that one."""
+    page = before_step("conquest", "clear-room-1")["requests"][0]["url"].removesuffix("/auto-resolve")
+    claim = """UPDATE guild_expeditions SET next_round_at=NULL WHERE round_number=0 AND status='in_progress' RETURNING 1"""
+
+    def play(old, new):
+        return f"""UPDATE guild_expeditions SET round_number={new},next_round_at=next_round_at+interval '1 minute'
+            WHERE round_number={old} AND status='in_progress' AND next_round_at IS NOT NULL RETURNING 1"""
+
+    def state():
+        return sql("SELECT current_room,round_number,next_round_at>now() AT TIME ZONE 'UTC' FROM guild_expeditions")
+
+    def fallen(number):
+        """The first room again, where nobody is left to fight."""
+        sql(f"""UPDATE guild_expeditions SET current_room=0,round_number={number},next_round_at=TIMESTAMP '2099-01-01',
+            room_definitions=jsonb_set(room_definitions,'{{0,mobs}}',
+                (SELECT jsonb_agg(mob||'{{"hp":0}}') FROM jsonb_array_elements(room_definitions->0->'mobs') mob))""")
+
+    with beside(program, WORKERS=4) as (s, _), ThreadPoolExecutor(2) as pool:
+        a, b, _, _ = login(s)
+        warm_visit(s, a, fixed=False)
+        for number, order, theirs in ((None, "auto-resolve", claim), (0, "auto-resolve", play(0, 1)), (1, "force-round", play(1, 2))):
+            if number is not None:
+                fallen(number)
+            with held(f"players WHERE id='{b}'"):
+                ours = pool.submit(s.ask, "POST", f"{page}/{order}", a, {})
+                waits()
+                late = pool.submit(sql, theirs)
+                waits(2)
+            status, answer, _ = ours.result()
+            assert status == 200 and late.result() == [], (order, status, answer, late.result())
+            # Whoever has the answer finds the next room open.
+            assert state() == [["1", "0", "t"]], (order, state())
+        # A server that plays on before the room is open keeps its round.
+        fallen(0)
+        ours = pool.submit(s.ask, "POST", page + "/auto-resolve", a, {})
+        eventually(lambda: sql(play(1, 2)))
+        assert ours.result()[0] == 200 and state() == [["1", "2", "t"]], state()
+        # If this server had stopped before it opened the room, the raid would go on like this.
+        sql("UPDATE guild_expeditions SET round_number=1,next_round_at=TIMESTAMP '2001-01-01'")
+        status, answer, _ = s.ask("GET", page, a)
+        assert status == 200 and answer["expedition"]["roundNumber"] == 2, (status, answer)
+    print("  nobody took the next room of a raid for the one that had just been cleared")
+
+
 def events(program):
     """Another server begins the same event after ours has counted. Its transaction is strict like the original's."""
     rows.load(rows.tables())
@@ -247,7 +292,7 @@ def caches(program):
     print("  cached values gone before the answer, and later without holding it up when Redis was slow or away")
 
 
-TESTS = {test.__name__: test for test in (boss, clock, lost, events, caches)}
+TESTS = {test.__name__: test for test in (boss, clock, lost, next_room, events, caches)}
 # These need an empty database of their own.
 ALONE = {test.__name__: test for test in (rooms, discovery)}
 

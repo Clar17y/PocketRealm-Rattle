@@ -76,6 +76,7 @@ In a shared world a fight by hand ends on the website where it began. An origina
 An original cannot see our fights in PostgreSQL. If two fights go on in one room, the second one to end finds the room
 gone or its enemies dead, and nobody pays for it again. Only if both end in the same moment can an original pay twice, because
 it changes the site without a condition. Two of its own requests can do that too. If Redis is away, no other fight is seen.
+`trial/beside.py` tries this with a small Redis.
 
 The original gives up with 409 `TURN_STATE_CHANGED` when somebody else changes the turn bank at each of its
 attempts to settle the last round. Here the bank is held, so the other one waits and the room is settled
