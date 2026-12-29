@@ -1,12 +1,14 @@
 """Discord account and duel transactions against the disposable server."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from urllib.parse import quote
 import base64
 import hashlib
 import hmac
 import re
 import time
 
+import rows
 from check import Session, contend, player, run_tests, server, soon, sql, token, waits
 from outside import BOT_KEY as KEY, DISCORD as ROOT, bot_request as bot
 from rounds import refuse_insert
@@ -348,6 +350,27 @@ def catalogue(program):
             path = ROOT + kind + "/lookup?q=NoSuchThing"
             headers = {"x-pocketrealm-bot-key": KEY, "If-None-Match": tag}
             assert app.ask("GET", path, headers=headers)[0] == 304, "miss validator changed"
+
+    rows.load(rows.tables())
+    with server(program, DISCORD_INTERNAL_API_KEY=KEY) as app:
+        def search(area, query):
+            path = "wiki/search" if area == "wiki" else area + "/lookup"
+            status, reply = bot(app, path + "?q=" + quote(query))
+            assert status == 200, (area, query, status)
+            return reply
+
+        sword = search("items", "Wooden\ufeffSword")["match"]
+        assert sword["name"] == "Wooden Sword"
+        assert (sword["requiredSkill"], sword["requiredLevel"], sword["weightClass"]) == ("melee", 1, None)
+        assert search("items", "Cloth Satchel")["match"]["stats"] == [dict(key="inventorySlots", value=8)]
+        miss = search("items", "Copper Ore\U0001f600\U0001f600")
+        assert miss["match"] is None and "Copper Ore" not in miss["suggestions"]
+        page = search("wiki", "arena")["results"][0]
+        assert page["title"] == "PvP Combat" and page["url"].endswith("/wiki/pvp/combat")
+        assert search("mobs", "Dark Treant")["match"]["zones"] == ["Deep Forest", "Ancient Grove"]
+        sql("UPDATE zones SET difficulty=3 WHERE id='49b2bb4e-0000-4000-8000-000000000004'")
+        ore = search("resources", "Tin Ore")["match"]["resources"][0]
+        assert [zone["name"] for zone in ore["zones"]] == ["Deep Forest", "Cave Entrance"]
 
 
 def ingredients(program):
