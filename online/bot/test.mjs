@@ -4,6 +4,8 @@ import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {Readable} from 'node:stream'
+import {test} from 'node:test'
+import {pathToFileURL} from 'node:url'
 import {gzipSync} from 'node:zlib'
 import {discord} from './discord.mjs'
 import {env,id} from './fixtures.mjs'
@@ -11,6 +13,17 @@ import {upgrade} from './gateway.mjs'
 import {http} from './wire.mjs'
 
 async function rest() {
+  const key = {'x-pocketrealm-bot-key':env.DISCORD_INTERNAL_API_KEY}
+  const authGame = async (headers,error)=>{
+    let sent = false
+    const lab = {env,pending:0,touch(){},forward(){sent=true; return {status:200}}}
+    const req = Object.assign(Readable.from([]),{method:'GET',url:'/api/v1/discord/support/tickets/unposted',
+      headers:{host:'game.example.invalid',...headers}})
+    await http(lab,req,{writeHead(){},end(){},destroy(){}})
+    assert.equal(sent,!error)
+    if (error) assert.match(lab.error.message,error)
+    else assert.ifError(lab.error)
+  }
   const auth = {authorization:'Bot '+env.DISCORD_BOT_TOKEN}
   const json = {'content-type':'Application/JSON; charset=UTF-8'}
   async function check(method,path,headers,body,error) {
@@ -30,12 +43,17 @@ async function rest() {
       assert.ok(status>=200 && status<300)
     }
   }
+  await authGame(key)
+  await authGame({},/Missing game identity/)
+  await authGame({...key,...auth},/Unexpected Discord identity/)
+  await check('GET','gateway/bot',{...auth,...key},null,/Unexpected game identity/)
   await check('GET','gateway/bot',auth)
   for (const authorization of [undefined,'Bot wrong','Bearer '+env.DISCORD_BOT_TOKEN])
     await check('GET','gateway/bot',{authorization},null,/Authorization/)
   for (const agent of [undefined,'','node','DiscordBot','DiscordBot (https://example.org)'])
     await check('GET','gateway/bot',{...auth,'user-agent':agent},null,/User-Agent/)
   const callback = 'interactions/'+id(3)+'/token/callback'
+  await check('POST',callback,{...json,...key},'{}',/Unexpected game identity/)
   await check('POST',callback,json,'{"type":5}')
   await check('POST','webhooks/'+id(1)+'/token',json,'{}')
   await check('POST',callback,{},'{}',/Content-Type/)
@@ -59,30 +77,47 @@ function gateway() {
 }
 
 function heartbeats() {
-  // Resumes a session, which brings event 1, and sends heartbeats with these numbers. Events 2 and 3 follow the first of them.
-  function beats(...numbers) {
-    const lab = {seq:0,sessions:0,env,log(){}}
+  function beats(seq,numbers,{resume=seq,noAck=false}={}) {
+    const lab = {seq,sessions:0,env,log(){},guild(){return {}}}
+    let acks = 0
+    function write(frame) {
+      if (typeof frame==='string') return
+      const payload = JSON.parse(frame.subarray(frame[1]===126?4:2))
+      if (payload.op===11) {
+        assert.deepEqual(payload,{op:11,d:null})
+        acks++
+      }
+    }
     let receive
     const req = {url:'/?encoding=json&v=10',headers:{host:'gateway.discord.gg','sec-websocket-key':'test'}}
-    upgrade(lab,req,{write(){},setNoDelay(){},destroy(){},on(name,read){ if (name==='data') receive = read }})
+    upgrade(lab,req,{write,setNoDelay(){},destroy(){},on(name,read){ if (name==='data') receive = read }})
     function send(message) {
       const body = Buffer.from(JSON.stringify(message))
       assert.ok(body.length<126)
       receive(Buffer.concat([Buffer.from([0x81,0x80|body.length,0,0,0,0]),body]))
     }
     send({op:1,d:null})
-    send({op:6,d:{token:env.DISCORD_BOT_TOKEN}})
+    assert.equal(acks,1)
+    send({op:resume===null?2:6,d:{token:env.DISCORD_BOT_TOKEN,seq:resume}})
+    if (lab.error) return lab.error.message
+    lab.noAck = noAck
     for (const d of numbers) {
       send({op:1,d})
-      lab.seq = 3
+      if (lab.error) return lab.error.message
+      lab.seq = seq+3
     }
-    return lab.error?.message
+    assert.equal(acks,noAck?1:numbers.length+1)
   }
   // An event can still be on its way at the next heartbeat, but not after the acknowledgement.
-  assert.equal(beats(null,1,3,3),undefined)
-  assert.equal(beats(1,2,3),undefined)
+  assert.equal(beats(0,[null,1,3,3]),undefined)
+  assert.equal(beats(0,[1,2,3]),undefined)
+  assert.equal(beats(0,[null,2,3],{resume:null}),undefined)
+  assert.equal(beats(42,[42,43,45]),undefined)
+  assert.equal(beats(42,[43],{noAck:true}),undefined)
+  for (const resume of [41,43,'42']) assert.match(beats(42,[],{resume}),/Resume/)
+  for (const wrong of [1,41,null]) assert.match(beats(42,[wrong]),/wrong sequence/)
   for (const wrong of [[2],[null,null],[null,0],[null,4],[null,'3'],[null,1,2]])
-    assert.match(beats(...wrong),/wrong sequence/)
+    assert.match(beats(0,wrong),/wrong sequence/)
   console.log('Checked the sequence of heartbeats')
 }
 
@@ -108,17 +143,39 @@ function exits(cwd) {
   check(0,'replay','pure-match')
   check(2,'replay','pure-missing')
   check(2,'replay','pure-diff','pure-missing')
+  const file = join(cwd,'pure')
+  const good = readFileSync(file)
+  env.BOT_PURE_TIMEOUT_MS = "500"
+  for (const reply of ['', 'process.stdout.write("{")', 'console.log(\'{"value":1}\')']) {
+    writeFileSync(file,"setInterval(()=>{},1000); process.stdin.on('data',()=>{"+reply+"})")
+    assert.match(check(2,'replay','pure-match').stderr,/Timed out/)
+  }
+  writeFileSync(file,"process.stdin.on('data',()=>console.log('{\"value\":1}\\n{\"value\":1}'))")
+  assert.match(check(2,'replay','pure-match').stderr,/Extra answer/)
+  delete env.BOT_PURE_TIMEOUT_MS
+  writeFileSync(file,good)
   const result = check(1,'replay','pure-diff','pure-match')
   assert.match(result.stdout,/pure-match 1 calls 0 different/)
   assert.deepEqual(JSON.parse(readFileSync(marker)),['pure-diff','pure-match'])
   console.log('Checked record names, crashes and complete replay differences')
 }
 
+if (import.meta.url===pathToFileURL(process.argv[1]).href) {
+  test('service credentials',rest)
+  test('gateway',gateway)
+  test('heartbeat',heartbeats)
+  test('pure launcher',testExits)
+}
+
+function testExits() {
+  const cwd = mkdtempSync(join(tmpdir(),'bot-test-'))
+  try { exits(cwd) }
+  finally { rmSync(cwd,{recursive:true,force:true}) }
+}
+
 export async function testLab() {
   await rest()
   gateway()
   heartbeats()
-  const cwd = mkdtempSync(join(tmpdir(),'bot-test-'))
-  try { exits(cwd) }
-  finally { rmSync(cwd,{recursive:true,force:true}) }
+  testExits()
 }

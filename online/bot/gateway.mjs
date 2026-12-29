@@ -66,10 +66,11 @@ export function upgrade(lab,req,socket) {
     }
     if (![2,6].includes(code)) throw Error('Unexpected gateway opcode '+code)
     if (d.token!==lab.env.DISCORD_BOT_TOKEN) throw Error('Incorrect bot identity')
+    if (code===6 && (!Number.isSafeInteger(d.seq) || d.seq!==lab.seq)) throw Error('Wrong Resume sequence')
     const {token,properties,...fields} = d
     lab.log({service:'gateway',op:code,...fields})
     lab.noAck = false
-    told = 0
+    told = code===6 ? d.seq : 0
     if (code===6) lab.event('RESUMED',{})
     else {
       lab.seq = 0

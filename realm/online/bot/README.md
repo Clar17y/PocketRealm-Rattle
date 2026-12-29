@@ -48,6 +48,8 @@ A busy manual role sync can be retried after the scheduled sweep finishes.
 A notice stays pending if the last attempt is rate-limited. A missing reply after a message or a ticket
 registration calls for checking both services before posting a replacement.
 
+As in the original bot, a lost reply after the game saves an XP adjustment looks like a failure, so check `/xp` before trying again.
+
 ## Fault checks
 
 Use a checkout reserved for the lab. From the root run

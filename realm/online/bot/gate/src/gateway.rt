@@ -157,7 +157,7 @@ impl Session {
         Self { id: String::new(), host: host.to_string(), sequence: None }
     }
 
-    fn accept(&mut self, seq: u32, event: &str, data: &Json, recovery: &mut Recovery) -> Option<bool> {
+    fn accept(&mut self, seq: u32, event: &str, data: &Json, recovery: &mut Recovery, now: Instant) -> Option<bool> {
         if event == "READY" {
             let id = text(data, "session_id");
             if id.is_empty() { return None; }
@@ -165,7 +165,7 @@ impl Session {
             self.id = id.to_string();
         }
         // RESUMED can confirm a connection without advancing the sequence.
-        if matches!(event, "READY" | "RESUMED") { recovery.confirmed.get_or_insert_with(Instant::now); }
+        if matches!(event, "READY" | "RESUMED") { recovery.confirmed.get_or_insert(now); }
         if event != "READY" && self.sequence.is_some_and(|last| seq <= last) { return Some(false); }
         self.sequence = Some(seq);
         Some(true)
@@ -222,7 +222,7 @@ impl Session {
                 }
                 0 if heartbeat.is_some() => {
                     let (seq, event, data) = unpack(packet)?;
-                    let fresh = self.accept(seq, &event, &data, recovery)?;
+                    let fresh = self.accept(seq, &event, &data, recovery, socket.now())?;
                     if recovery.confirmed.is_some() {
                         confirm = None;
                     } else if fresh && !self.id.is_empty() {
@@ -231,15 +231,21 @@ impl Session {
                     if !fresh { continue; }
                     dispatch(&event, data);
                 }
-                1 => { socket.write(object!{"op":1u32,"d":self.sequence})?; pending = true; }
+                1 => {
+                    socket.write(object!{"op":1u32,"d":self.sequence})?;
+                    pending = true;
+                    if let Some(period) = heartbeat { due = socket.now().checked_add(period)?; }
+                }
                 11 => pending = false,
                 7 | 9 => {
                     let action = gatepure::step(op, get(&packet, "d") == &Json::Flag(true));
                     if action == 6 && !self.id.is_empty() {
                         // An invalidation can also interrupt an already confirmed connection.
                         // Repeated invalidations never buy more time.
-                        if recovery.confirmed.take().is_some() {
-                            recovery.disconnected = Some(socket.now());
+                        if let Some(start) = recovery.confirmed.take() {
+                            let now = socket.now();
+                            if gatepure::stable(now.saturating_duration_since(start).as_secs()) { recovery.wait = 0; }
+                            recovery.disconnected = Some(now);
                             recovery.failures = 0;
                             confirm = Some(socket.now().checked_add(allowance)?);
                         }
@@ -334,9 +340,9 @@ fn abandoned_resume() {
 fn equal_resume_confirms_without_replaying() {
     let mut session = Session { id: "id".into(), host: "region".into(), sequence: Some(12) };
     let mut recovery = Recovery { failures: 2, wait: 8, disconnected: Some(Instant::now()), confirmed: None };
-    assert_eq!(session.accept(12, "MESSAGE_CREATE", &Json::Null, &mut recovery), Some(false));
+    assert_eq!(session.accept(12, "MESSAGE_CREATE", &Json::Null, &mut recovery, Instant::now()), Some(false));
     assert!(recovery.confirmed.is_none());
-    assert_eq!(session.accept(12, "RESUMED", &Json::Null, &mut recovery), Some(false));
+    assert_eq!(session.accept(12, "RESUMED", &Json::Null, &mut recovery, Instant::now()), Some(false));
     assert!(recovery.confirmed.is_some());
     let lost = Instant::now().checked_add(Duration::from_secs(20)).unwrap();
     recovery.retry(1006, &mut session, "original", lost);
@@ -356,7 +362,7 @@ fn unstable_ready() {
     let mut session = Session::new("original");
     let mut recovery = Recovery { wait: 8, ..Recovery::default() };
     let ready = object!{"session_id":"id","resume_gateway_url":"wss://gateway.discord.gg"};
-    assert_eq!(session.accept(1, "READY", &ready, &mut recovery), Some(true));
+    assert_eq!(session.accept(1, "READY", &ready, &mut recovery, Instant::now()), Some(true));
     recovery.retry(4009, &mut session, "original", Instant::now());
     assert_eq!(recovery.wait, 16);
     assert!(session.id.is_empty());
@@ -511,6 +517,68 @@ fn sign_in_deadline() {
         assert_eq!(recovery.wait, 1);
         assert_eq!(!session.id.is_empty(), resume);
     }
+}
+
+#[cfg(test)]
+fn timed_resume(interval: u32, events: Vec<(u64, Json)>) -> (u64, Vec<(u64, u32)>, u64) {
+    struct Timed {
+        start: Instant,
+        ms: u64,
+        packets: std::collections::VecDeque<(u64, Json)>,
+        writes: Vec<(u64, u32)>,
+    }
+    impl Gateway for Timed {
+        fn now(&self) -> Instant { self.start + Duration::from_millis(self.ms) }
+        fn next(&mut self, due: Instant) -> Option<Packet> {
+            let deadline = due.duration_since(self.start).as_millis() as u64;
+            if self.packets.front().is_some_and(|(at, _)| *at < deadline) {
+                let (at, event) = self.packets.pop_front()?;
+                self.ms = at;
+                return Some(Packet::Event(event));
+            }
+            self.ms = deadline;
+            Some(Packet::Idle)
+        }
+        fn write(&mut self, packet: Json) -> Option<()> {
+            self.writes.push((self.ms, number(&packet, "op")?));
+            Some(())
+        }
+        fn close(&mut self, code: u16) { assert_eq!(code, 4200); }
+    }
+    let start = Instant::now();
+    let mut gate = Discovery::new(budget(1, 60000), start).unwrap();
+    let mut session = Session { id:"id".into(), host:gate.host.clone(), sequence:Some(1) };
+    let mut recovery = Recovery { wait:32, ..Recovery::default() };
+    let mut socket = Timed { start, ms:0, packets:std::collections::VecDeque::from([
+        (0,object!{"op":10u32,"d":object!{"heartbeat_interval":interval}}),
+        (100,object!{"op":0u32,"t":"RESUMED","s":1u32}),
+    ]), writes:vec![] };
+    socket.packets.extend(events);
+    let code = session.serve(&mut socket, "test", &mut recovery, &mut gate, &mut |_, _| {});
+    assert_eq!(code, Some(4200));
+    recovery.retry(4200, &mut session, &gate.host, socket.now());
+    (socket.ms, socket.writes, recovery.wait)
+}
+
+#[test]
+fn invalidated_connection_restarts_the_wait_after_thirty_seconds() {
+    for (time, wait) in [(30099,60),(30100,1),(40100,1)] {
+        let (end, writes, delay) = timed_resume(60000, vec![(time,object!{"op":9u32,"d":true})]);
+        assert_eq!(writes, vec![(0,6),(time,6)]);
+        assert_eq!(end, time + 15000);
+        assert_eq!(delay, wait);
+    }
+}
+
+#[test]
+fn requested_heartbeat_gets_a_full_period_for_the_ack() {
+    let request = (9990,object!{"op":1u32});
+    let (end, writes, _) = timed_resume(10000, vec![request.clone()]);
+    assert_eq!(end, 19990);
+    assert_eq!(writes, vec![(0,6),(9990,1)]);
+    let (end, writes, _) = timed_resume(10000, vec![request,(10010,object!{"op":11u32})]);
+    assert_eq!(writes, vec![(0,6),(9990,1),(19990,1)]);
+    assert_eq!(end, 29990);
 }
 
 #[test]

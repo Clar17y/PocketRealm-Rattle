@@ -113,10 +113,8 @@ pub(super) fn edit(bot: &Bot, i: &Interaction, data: Json) -> Done {
 // Pass completed work in, so only the private edit can run twice.
 pub(super) fn confirm(data: Json, fallback: Option<String>, mut send: impl FnMut(Json) -> Done) -> Done {
     let result = send(data);
-    if matches!(&result, Err(Refusal { status: Some(_), .. })) {
-        if let Some(detail) = fallback {
-            return send(object!{"content":detail,"allowed_mentions":object!{"parse":Json::List(vec![])}});
-        }
+    if let (Err(Refusal { status: Some(_), .. }), Some(detail)) = (&result, fallback) {
+        return send(object!{"content":detail,"allowed_mentions":object!{"parse":Json::List(vec![])}});
     }
     result
 }

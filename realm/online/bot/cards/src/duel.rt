@@ -1,6 +1,8 @@
 use super::*;
 use components::duel as id;
 
+const DEFAULT_BAR_WIDTH: u32 = 10;
+
 const CUSTOM: &[(&str, &str)] = &[
     ("bar_empty", "1517089386817257472"), ("cleanse", "1517089390386741458"), ("counter", "1517089391170814015"),
     ("crit", "1517089391712010311"), ("defend", "1517089393024958544"), ("draw", "1517089394056499310"),
@@ -121,7 +123,7 @@ fn result(v: &Json) -> Json {
 pub(super) fn call(name: &str, a: &Json, b: &Json, c: &Json, d: &Json) -> Option<Json> {
     Some(match name {
         "DUEL_CUSTOM_EMOJI" => custom(),
-        "DEFAULT_DUEL_BAR_WIDTH" => Json::from(10u32),
+        "DEFAULT_DUEL_BAR_WIDTH" => Json::from(DEFAULT_BAR_WIDTH),
         "DEFAULT_DUEL_EMOJI" => bars(),
         "DEFAULT_DUEL_ACTION_ICONS" => icons(&["physical", "magic", "crit", "miss", "heal_hp", "heal_sta", "heal_mp",
             "defend", "counter", "ward", "potion", "cleanse", "ko"]),
@@ -129,7 +131,7 @@ pub(super) fn call(name: &str, a: &Json, b: &Json, c: &Json, d: &Json) -> Option
         "customEmoji" => Json::from(icon(text(a), text(b))),
         "roundResourceValue" => Json::Number(rounded(number(a))),
         "renderResourceBar" => {
-            let width = if matches!(d, Json::Null) { 10 } else { FloatCast::cast(MaybeNan::new(number(d))) };
+            let width = if matches!(d, Json::Null) { DEFAULT_BAR_WIDTH } else { FloatCast::cast(MaybeNan::new(number(d))) };
             if width > 4000 { return None; }
             Json::from(bar(number(a), number(b), c, width))
         }
@@ -208,7 +210,7 @@ fn fighters(last: &Json, summary: &Json, styles: &Json) -> String {
             let Some(current) = num(last, &format!("combatant{side}{stat}After")) else { continue; };
             let amount = show(&Json::Number(rounded(current)));
             if let Some(max) = num(summary, &format!("{key}Max{stat}")).filter(|n| *n > 0.0) {
-                let cells = bar(current, max, get(styles, style), 10);
+                let cells = bar(current, max, get(styles, style), DEFAULT_BAR_WIDTH);
                 meters.push(format!("{symbol} {cells} {amount}/{}", show(&Json::Number(max))));
             } else { meters.push(format!("{symbol} {amount}")); }
         }

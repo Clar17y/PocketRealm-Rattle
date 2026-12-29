@@ -1,6 +1,7 @@
 use super::*;
 
 pub fn triage(ticket: &Json, map: &Json) -> Option<Json> {
+    let Json::List(items) = ticket.get("sensitivityFlags")? else { return None; };
     let id = field(ticket, "publicId");
     let action = |key: &str, label: &str, style: u32| button(components::support(key, id), label, style);
     let rows = vec![
@@ -10,7 +11,6 @@ pub fn triage(ticket: &Json, map: &Json) -> Option<Json> {
     ];
     let summary = field(ticket, "summary");
     let realm = match get(ticket, "realmLabel") { Json::Text(s) => s.as_str(), _ => "Unknown" };
-    let Json::List(items) = ticket.get("sensitivityFlags")? else { return None; };
     let flags: Vec<_> = items.iter().map(text).collect();
     let sensitivity = if flags.is_empty() { "none".to_string() } else { flags.join(", ") };
     Some(lines("support", &format!("{id} - {}", field(ticket, "title")), &[

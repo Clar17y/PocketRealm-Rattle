@@ -67,6 +67,8 @@ def run(helper, case):
     if "suite" in case:
         # The scripted clients can catch the same fault before its named replay runs.
         targets = ["//realm/online/bot:botstandstill", "//realm/online/bot:onlinebot_test"]
+    elif case.get("scenario"):
+        targets = ["//realm/online/bot:botscenarios_test"]
     elif "test" in case:
         crate = {"bot": "onlinebot", "bot/gate": "botgate", "bot/cards": "botcards", "bot/rules": "botrules"}[package]
         targets = [f"//realm/online/{package}:{crate}_test"]

@@ -65,11 +65,14 @@ def retained_cards(rows):
     again, card, saved = retry["lanes"]["support"]
     new_id = saved["body"]["triageMessageId"]
     mapping, update = retry["rows"]
+    first, = [r["after"] for r in rows[8]["rows"] if r["table"] == "support_ticket_discord_threads"]
+    retry_id = mapping["after"]["id"]
+    expected = dict(first, id=retry_id, ticket_id=ticket["id"], triage_message_id=new_id)
     if (again != poll or card != post or new_id == message
             or retry["ids"] != [{"kind": "message-" + CHANNEL, "value": new_id}]
             or saved != registration(ticket["public_id"], new_id)
             or mapping["table"] != "support_ticket_discord_threads" or mapping["before"] is not None
-            or mapping["after"]["triage_message_id"] != new_id or mapping["after"]["ticket_id"] != ticket["id"]
+            or not retry_id or retry_id == first["id"] or mapping["after"] != expected
             or update != {"table": "support_tickets", "before": ticket, "after": dict(ticket, discord_message_id=new_id)}):
         raise ValueError("wrong recorded triage retry")
     retry["lanes"]["support"] = [poll, poll]
@@ -85,8 +88,9 @@ def retained_cards(rows):
 
 def paired(source):
     check_paired(json.loads(DIFFERENCES.read_text(encoding="utf8")), CONTRACT.read_text(encoding="utf8"))
-    with gzip.open(source / "pairs/recordings/pair-trouble.json.gz") as stream:
-        return {"pair-trouble": retained_cards(json.load(stream))}
+    name = TROUBLE["suite"]
+    with gzip.open(source / f"pairs/recordings/{name}.json.gz") as stream:
+        return {name: retained_cards(json.load(stream))}
 
 
 def reply(number, content):
@@ -99,7 +103,7 @@ def reply(number, content):
 
 
 def apply_replies(suites, changes, contract):
-    """Change expected messages only. The lab still checks all events, order and generated IDs."""
+    """Apply the documented reply edits, additions and omission to the standalone suites."""
     check_paired(changes, contract)
     references = {line for line in contract.splitlines() if line.startswith("| malformed | ")}
     if STATUS not in " ".join(contract.split()):
@@ -108,7 +112,7 @@ def apply_replies(suites, changes, contract):
     seen = set()
     for group in changes:
         suite = group["suite"]
-        if suite == "pair-trouble":
+        if suite == TROUBLE["suite"]:
             continue
         steps = group["steps"]
         reference = group["reference"]

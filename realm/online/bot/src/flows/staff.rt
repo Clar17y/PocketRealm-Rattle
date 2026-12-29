@@ -135,11 +135,11 @@ fn ticket(message: &Json) -> Option<String> {
 }
 
 fn duplicates<'a>(messages: &'a [Json], author: &str, target: &str) -> Vec<Vec<&'a Json>> {
+    if author.is_empty() { return Vec::new(); }
     // Preserve first-seen group order, then newest first within each ticket.
     let mut groups: Vec<(String, Vec<&Json>)> = Vec::new();
     for message in messages {
-        let owner = get(message, "author");
-        if author.is_empty() || field(owner, "id") != author { continue; }
+        if field(get(message, "author"), "id") != author { continue; }
         let Some(id) = ticket(message) else { continue; };
         if !target.is_empty() && target != id { continue; }
         if let Some((_, group)) = groups.iter_mut().find(|(key, _)| *key == id) {
