@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "onlinewaits",
+    deps = [
+        "//realm/online/base:onlinebase",
+        "//realm/online/link:onlinelink",
+        "//realm/online/rows/common:rowbase",
+        "//realm/online/works:onlineworks",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "onlinewaits_test",
+    size = "small",
+    crate = ":onlinewaits",
+)

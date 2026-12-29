@@ -63,6 +63,33 @@ per second and dispatch the returned live events after commit. The clock and a p
 observe an expired round, but only one can pay. The trial runs the periodic worker directly.
 The app starts the production clock, records request latencies and sweeps samples older than 30 days.
 
+## The wheel in a shared world
+
+With `SHARED_WORLD=1` the wheel follows [the page for all servers](../../SHARED.md), and nothing of the chapter above
+about finding, opening and announcing a round applies. Redis names the round on the table. `src/wheel.rt` holds the
+steps and their tests. A server alone asks the same statements as before.
+
+| When | What it asks | What follows |
+| --- | --- | --- |
+| Every page and bet, before the transaction | `MGET` of the round, the last result and the last phase | A running round, a result, a draw or a new round |
+| No round | Inserts and saves a row, then `SET roulette:current_round … EX 70 NX` | If another server was faster, this one deletes its own row and uses the other round |
+| A round is 60 seconds old | `SET roulette:lock:ROUND 1 EX 30 NX` | With the lock it draws. Without it the page looks for the result every 300 ms for 3 seconds, then answers 409 `LOCK_CONTENTION` |
+| After the commit of a draw | One script that shows the result only if the table still has this round | Then the phase |
+| A phase has changed | `SET roulette:last_phase PHASE EX 70 GET` | Only the server that changed it announces it |
+
+- **Order.** Redis is asked before the transaction and after it, never while rows are locked. A page needs a transaction only to draw.
+- **A refused bet** begins no round and draws none. Place and form are checked first, as in the original.
+- **Every bet is paid once.** A bet holds `FOR SHARE` on its round. A draw takes `FOR UPDATE`, which waits for bets of
+  every server that are not saved yet and lets no new one in. It pays only if the round has no result.
+  A bet that is not saved within 55 seconds is undone and refused with `BETTING_CLOSED`, because the original reads the bets before it locks the round.
+- **An uncertain end.** If nobody knows whether a draw was saved, Redis stays as it is. The lock lives longer than the round on the
+  table, so nobody draws it again. A lost answer to the opening of a round leaves at most a row without bets.
+- **Forgotten rounds.** Once a second the clock looks in the database for rounds with bets, without a result and between 60
+  seconds and 10 minutes old. Only then it asks Redis. A round that is no longer on the table is paid in silence,
+  because a website settles the bets it shows with every `casino:result` it hears.
+- **Without Redis** pages and bets of the wheel answer 503 `BUSY`, and the clock tries again every second.
+- The table `rattle.roulette_phase` and the advisory slot are not used.
+
 ## Seasons
 
 The season row serializes administrative changes. Activation and closure also take a common slot.
