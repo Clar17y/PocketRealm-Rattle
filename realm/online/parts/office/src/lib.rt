@@ -9,6 +9,7 @@ mod season;
 mod catalog;
 mod rewards;
 mod merge;
+mod wheel;
 
 use season::{Change, Page};
 mod support;
@@ -20,10 +21,13 @@ use api::routes::{Method, Route};
 use api::{Input, Refusal};
 use json::{Json, object};
 use jwt::Claims;
-use onlinebase::Base;
+use onlinebase::{Base, Source};
 use onlineparts::{encode, json, refused};
 use onlineturns::iso;
-use onlineworks::{Act, Done, Fault, Locks, Mode, Root, Tx, Work};
+use onlinewaits::Desk;
+use onlineworks::{Act, Clock, Done, Failure, Fault, Locks, Mode, Root, Tx, Work};
+use std::sync::OnceLock;
+use std::time::Instant;
 
 enum Action {
     SeasonPage(Page),
@@ -50,6 +54,8 @@ struct Office {
     request: String,
     seed: u32,
     action: Action,
+    /// What `enter` has found out about the wheel, in a world that other servers share.
+    wheel: OnceLock<wheel::Plan>,
 }
 
 pub fn handles(route: &Route) -> bool {
@@ -201,6 +207,7 @@ pub fn route_since(route: &Route, input: &Input, claims: Option<&Claims>, id: &s
         request: id.to_string(),
         seed,
         action,
+        wheel: OnceLock::new(),
     })))
 }
 
@@ -243,6 +250,8 @@ impl Act for Office {
             | Action::AnalyticsLatencyActions(_)
             | Action::RouletteHistory
             | Action::RouletteStats => Mode::One,
+            // A page that has to draw already knows it.
+            Action::RouletteRound if self.wheel.get().is_some() => Mode::Write,
             Action::RouletteRound => Mode::View,
             Action::NewSeason(_)
             | Action::ChangeSeason(_, _)
@@ -260,7 +269,19 @@ impl Act for Office {
 
     fn seed(&self) -> u32 { self.seed }
 
+    fn enter(&self, base: &mut Option<Base>, source: &Source, clock: &Clock, end: Instant) -> Result<Option<Done>, Failure> {
+        let Some(store) = onlinelink::shared() else { return Ok(None) };
+        match &self.action {
+            Action::RouletteRound => self.find_page(store, &mut Desk::new(base, source, clock, end)),
+            Action::RouletteBet(input) => self.find_bet(store, &mut Desk::new(base, source, clock, end), input),
+            _ => Ok(None),
+        }
+    }
+
+    fn leave(&self, known: bool) { wheel::finish(&self.wheel, known); }
+
     fn locks(&self, db: &mut Base, as_of: u64) -> Work<Locks> {
+        if let Some(plan) = self.wheel.get() { return wheel::locks(db, plan); }
         match self.action {
             Action::ChangeSeason(ref id, change) => season::locks(id, change),
             Action::RouletteBet(_) => casino::bet_locks(db, as_of),
@@ -367,14 +388,15 @@ mod tests {
             Action::ChangeSeason("s".into(), Change::Evaluate(since)),
             Action::Merge(merge::Portion::new("s".into(), since)),
         ] {
-            let request = Office { claims: None, players: Vec::new(), request: String::new(), seed: 0, action };
+            let request = Office { claims: None, players: Vec::new(), request: String::new(), seed: 0, action, wheel: OnceLock::new() };
             assert_eq!(request.shared_keys(), vec![onlineparts::RANKING_WORK.to_string()]);
         }
     }
 
     #[test]
     fn wheel_views_and_bets_have_no_shared_board_key() {
-        let page = Office { claims: None, players: Vec::new(), request: String::new(), seed: 0, action: Action::RouletteRound };
+        let page = Office { claims: None, players: Vec::new(), request: String::new(), seed: 0, action: Action::RouletteRound,
+            wheel: OnceLock::new() };
         assert!(page.shared_keys().is_empty());
         let bet = casino::PlaceBet { bet_type: "red".to_string(), bet_value: "red".to_string(), amount: 10 };
         let wager = Office { action: Action::RouletteBet(bet), ..page };

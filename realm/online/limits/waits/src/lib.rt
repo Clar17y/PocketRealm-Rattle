@@ -1,0 +1,166 @@
+#![dialect(Rust)]
+
+//! What an action does before and after its own transaction in a world that other servers share: statements that stand
+//! alone, and the waits that count on every website. Their keys, values and lives are those of the original.
+
+use onlinebase::{Base, Source, Trouble};
+use onlinelink::{Answer, Away, PATIENCE, Store};
+use onlineworks::{Clock, Failure, Fault, Why, Work};
+use rowbase::{Rows, Session, ToParam};
+use std::time::Instant;
+
+/// The report of an action that can't go on without Redis. Nothing has changed, and it may work in a moment.
+pub fn away(_: Away) -> Failure { Failure::new(Why::Busy, "redis", "") }
+
+/// Statements outside of the action's transaction. Each of them is saved at once, and it may run twice.
+pub struct Desk<'a> { base: &'a mut Option<Base>, source: &'a Source, end: Instant, now: u64 }
+
+impl<'a> Desk<'a> {
+    pub fn new(base: &'a mut Option<Base>, source: &'a Source, clock: &Clock, end: Instant) -> Self {
+        Self { base, source, end, now: clock() }
+    }
+
+    pub fn time(&self) -> i64 { i64::try_from(self.now).unwrap_or(i64::MAX) }
+
+    /// What `enter` reports about its last statement.
+    pub fn said<T>(&self, work: Work<T>) -> Result<T, Failure> {
+        let statement = self.base.as_ref().map_or("", |open| open.last());
+        work.map_err(|fault| match fault {
+            Fault::Db(error) => {
+                let why = match &error {
+                    Trouble::Refused(code) if !matches!(code.as_str(), "55P03" | "57014") => Why::Broken,
+                    _ => Why::Busy,
+                };
+                Failure { why, ..Failure::of(&error, statement) }
+            }
+            Fault::Replan => Failure::new(Why::Busy, "replan", statement),
+            Fault::BadRow => Failure::new(Why::Broken, "row", statement),
+        })
+    }
+}
+
+impl Session for Desk<'_> {
+    fn now(&self) -> u64 { self.now }
+
+    fn ask(&mut self, sql: &str, args: &[&dyn ToParam]) -> Work<Rows> {
+        let mut again = true;
+        loop {
+            if self.base.is_none() { *self.base = Some(self.source.before(self.end)?); }
+            let Some(open) = self.base.as_mut() else { return Err(Fault::BadRow) };
+            open.until(self.end);
+            let answer = open.ask(sql, args);
+            if !matches!(answer, Err(Trouble::Lost)) { return Ok(answer?); }
+            // The connection can have ended since its last use, long before this statement.
+            *self.base = None;
+            if !again { return Ok(answer?); }
+            again = false;
+        }
+    }
+}
+
+const COUNT: &[u8] = b"local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n";
+
+/// Sets a key that only one server may set. False if somebody was faster. The original locks with the value 1, which
+/// names nobody. So only the end of its life or its certain owner may remove such a lock.
+pub fn claim(store: &dyn Store, key: &[u8], value: &[u8], seconds: u32) -> Result<bool, Away> {
+    let life = seconds.to_string();
+    free(store.ask(&[b"SET", key, value, b"EX", life.as_bytes(), b"NX"], PATIENCE)?)
+}
+
+/// Only `OK` says that the key was free.
+fn free(answer: Answer) -> Result<bool, Away> {
+    match answer {
+        Answer::Nothing => Ok(false),
+        Answer::Text(word) if word == b"OK" => Ok(true),
+        _ => Err(Away),
+    }
+}
+
+/// Begins a wait unless it still runs.
+pub fn admits(store: &dyn Store, key: &str, ms: u32) -> Result<bool, Away> {
+    let life = ms.to_string();
+    free(store.ask(&[b"SET", key.as_bytes(), b"1", b"PX", life.as_bytes(), b"NX"], PATIENCE)?)
+}
+
+/// Begins a wait, or begins it again.
+pub fn begin(store: &dyn Store, key: &str, seconds: u32) -> Result<(), Away> {
+    let life = seconds.to_string();
+    store.ask(&[b"SET", key.as_bytes(), b"1", b"EX", life.as_bytes()], PATIENCE).map(|_| ())
+}
+
+/// The seconds until a wait ends.
+pub fn left(store: &dyn Store, key: &str) -> Result<u64, Away> {
+    // Without a key the answer is -2.
+    number(store.ask(&[b"TTL", key.as_bytes()], PATIENCE)?).map(|seconds| seconds.max(0).unsigned_abs())
+}
+
+/// Counts one more try. Only the first one sets the life of the count.
+pub fn count(store: &dyn Store, key: &str, seconds: u32) -> Result<i64, Away> {
+    let life = seconds.to_string();
+    number(store.ask(&[b"EVAL", COUNT, b"1", key.as_bytes(), life.as_bytes()], PATIENCE)?)
+}
+
+/// The tries so far.
+pub fn counted(store: &dyn Store, key: &str) -> Result<i64, Away> { number(store.ask(&[b"GET", key.as_bytes()], PATIENCE)?) }
+
+fn number(answer: Answer) -> Result<i64, Away> {
+    match answer {
+        Answer::Number(number) => Ok(number),
+        Answer::Nothing => Ok(0),
+        Answer::Text(text) => std::str::from_utf8(&text).ok().and_then(|text| text.parse().ok()).ok_or(Away),
+        Answer::List(_) => Err(Away),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Mutex, PoisonError};
+    use std::time::Duration;
+
+    /// Answers the same to everything and keeps the last question.
+    struct Echo { answer: Result<Answer, Away>, asked: Mutex<String> }
+
+    impl Store for Echo {
+        fn ask(&self, words: &[&[u8]], within: Duration) -> Result<Answer, Away> {
+            assert_eq!(within, PATIENCE);
+            let words: Vec<String> = words.iter().map(|word| String::from_utf8_lossy(word).into_owned()).collect();
+            *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = words.join(" ");
+            self.answer.clone()
+        }
+        fn send(&self, _: Vec<Vec<u8>>) {}
+        fn token(&self) -> String { String::new() }
+    }
+
+    fn says(answer: Answer) -> Echo { Echo { answer: Ok(answer), asked: Mutex::default() } }
+    fn asked(store: &Echo) -> String { store.asked.lock().unwrap_or_else(PoisonError::into_inner).clone() }
+
+    #[test]
+    fn commands_are_those_of_the_original() {
+        let ok = says(Answer::Text(b"OK".to_vec()));
+        assert_eq!(admits(&ok, "chat:rl:p:world", 2_000), Ok(true));
+        assert_eq!(asked(&ok), "SET chat:rl:p:world 1 PX 2000 NX");
+        assert_eq!(begin(&ok, "training:cooldown:p", 60), Ok(()));
+        assert_eq!(asked(&ok), "SET training:cooldown:p 1 EX 60");
+        assert_eq!(claim(&ok, b"roulette:lock:r", b"1", 30), Ok(true));
+        assert_eq!(asked(&ok), "SET roulette:lock:r 1 EX 30 NX");
+        let third = says(Answer::Number(3));
+        assert_eq!(count(&third, "login:lockout:a", 900), Ok(3));
+        assert_eq!(asked(&third), format!("EVAL {} 1 login:lockout:a 900", String::from_utf8_lossy(COUNT)));
+    }
+
+    #[test]
+    fn every_kind_of_answer_has_a_meaning() {
+        let nothing = says(Answer::Nothing);
+        assert_eq!((admits(&nothing, "k", 1), claim(&nothing, b"k", b"1", 1), counted(&nothing, "k")), (Ok(false), Ok(false), Ok(0)));
+        assert_eq!(counted(&says(Answer::Text(b"5".to_vec())), "k"), Ok(5));
+        // A wait without a key, one without an end and one that runs.
+        assert_eq!([-2, -1, 0, 41].map(|ttl| left(&says(Answer::Number(ttl)), "k")), [Ok(0), Ok(0), Ok(0), Ok(41)]);
+        for odd in [Answer::Text(b"many".to_vec()), Answer::Text(b"\xff".to_vec()), Answer::List(Vec::new())] {
+            assert_eq!((counted(&says(odd.clone()), "k"), left(&says(odd.clone()), "k")), (Err(Away), Err(Away)));
+            assert_eq!((claim(&says(odd.clone()), b"k", b"1", 1), admits(&says(odd), "k", 1)), (Err(Away), Err(Away)));
+        }
+        let gone = Echo { answer: Err(Away), asked: Mutex::default() };
+        assert_eq!((admits(&gone, "k", 1), begin(&gone, "k", 1), count(&gone, "k", 1)), (Err(Away), Err(Away), Err(Away)));
+    }
+}

@@ -63,6 +63,45 @@ per second and dispatch the returned live events after commit. The clock and a p
 observe an expired round, but only one can pay. The trial runs the periodic worker directly.
 The app starts the production clock, records request latencies and sweeps samples older than 30 days.
 
+## The wheel in a shared world
+
+With `SHARED_WORLD=1` the wheel follows [the page for all servers](../../SHARED.md), and nothing of the chapter above
+about finding, opening and announcing a round applies. Redis names the round on the table. `src/wheel.rt` holds the
+steps and their tests. A server alone asks the same statements as before.
+
+| When | What it asks | What follows |
+| --- | --- | --- |
+| Every page and bet, before its transaction | `MGET` of the round, the last result and phase | A running round, a result, a draw or a new round |
+| No round | Saves a row, then `SET roulette:current_round … EX 70 NX` | If another server was faster, its round counts and the own row goes |
+| A round is 60 seconds old | `SET roulette:lock:ROUND 1 EX 30 NX` | It draws, or it looks for the result in the row |
+| After the commit of a draw | One script that shows the result only if the table still has this round | Then the phase |
+| A phase has changed | `SET roulette:last_phase PHASE EX 70 GET` | Only the server that changed it announces it |
+
+- **Order.** Redis is asked before the transaction and after it, never while rows are locked. A page needs a transaction only to draw.
+- **Waiting visitors** look for up to 3 seconds and then get 409 `LOCK_CONTENTION`. Each one holds a worker, and the website asks
+  for its page again and again. So only two of them wait longer than 300 ms, and the others get 409 then. Otherwise a server that
+  dies during a draw could stop all actions of another one for seconds.
+- **Who hears the number.** Everybody, if Redis named the round when this server took its lock. An original that waits for the row
+  can begin the next round before the script runs, and even then the players of the last one have to hear their number.
+- **A refused bet** begins no round and draws none. Place and form are checked first, as in the original.
+- **Every bet is paid once.** A bet holds `FOR SHARE` on its round. A draw takes `FOR UPDATE`, which waits for bets of
+  every server that are not saved yet and lets no new one in. It pays only if the round has no result.
+  A bet that is not saved within 55 seconds is undone and refused with `BETTING_CLOSED`, because the original reads the bets
+  before it locks the round.
+- **An uncertain end.** If nobody knows whether a draw was saved, Redis stays as it is, and the lock keeps everybody away for the
+  rest of its 30 seconds. After that the row tells whether the round still has to be drawn. A lost answer to the opening of a
+  round leaves at most a row without bets.
+- **Forgotten rounds.** Once a second the clock looks in the database for rounds with bets, without a result and between 60
+  seconds and 10 minutes old. Only then it asks Redis. A round that is no longer on the table is paid in silence,
+  because a website settles the bets it shows with every `casino:result` it hears.
+- **Without Redis** pages and bets of the wheel answer 503 `BUSY`, and the clock tries again every second.
+- The table `rattle.roulette_phase` and the advisory slot are not used.
+
+[`trial/shared_world.py`](../../trial/shared_world.py) plays the moments that players can't produce: twenty first bets at once, a draw
+that visitors and two clocks want, a connection that breaks at the `COMMIT` of a draw while another server looks on, a bet of another
+server that is not saved yet, a bet that reaches second 55, a server that died with the lock, and a Redis that breaks, is away or has
+lost everything. After each of them every bet is paid once.
+
 ## Seasons
 
 The season row serializes administrative changes. Activation and closure also take a common slot.

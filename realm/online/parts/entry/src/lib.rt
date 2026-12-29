@@ -6,6 +6,7 @@ mod identity;
 mod links;
 pub use links::{Manual, needs_mail};
 mod outside;
+mod waits;
 mod starter;
 mod views;
 mod profile;
@@ -20,10 +21,12 @@ use api::{Input, Refusal, refusal};
 use api::routes::Route;
 use json::{Json, object};
 use jwt::Claims;
-use onlinebase::{Row, Source, Trouble};
+use onlinebase::{Base, Row, Source, Trouble};
 use onlineparts::{encode, json, refused};
-use onlineworks::{Act, Done, Failure, Fault, Live, Mode, Target, Tx, Work};
+use onlineworks::{Act, Clock, Done, Failure, Fault, Live, Mode, Target, Tx, Work};
 use rows::{Record, accounts::Account};
+use std::cell::Cell;
+use std::time::Instant;
 
 /// A request that never came to the board. The failure is for the log and nobody else.
 pub struct Stop { pub error: Refusal, pub failure: Option<Failure> }
@@ -49,6 +52,8 @@ pub struct Request {
     previous: Option<String>,
     valid: bool,
     replacement: Option<String>,
+    /// Redis has a count of failed sign-ins, or it has counted this letter. So the own table need not.
+    counted: Cell<bool>,
 }
 
 pub fn handles(route: &Route) -> bool {
@@ -71,11 +76,12 @@ pub fn route(route: &Route, input: Input, claims: Option<Claims>, id: String, se
     if let Some(actor) = actor { account = actor.account; players.push(actor.player); }
     if let Input::SwitchPlayer { player_id } = &input { players.push(player_id.clone()); }
     Ok(Request { mail: None, path: route.path, input, id, seed, key: key.to_vec(), ttl, account, players,
-        previous: None, valid: false, replacement: None })
+        previous: None, valid: false, replacement: None, counted: Cell::new(false) })
 }
 
 fn internal() -> Refusal { refusal(500, "INTERNAL_ERROR", "Internal server error") }
 fn invalid() -> Refusal { refusal(401, "INVALID_CREDENTIALS", "Invalid credentials") }
+fn locked() -> Refusal { refusal(423, "ACCOUNT_LOCKED", "Account temporarily locked, try again later") }
 fn missing() -> Refusal { refusal(404, "NOT_FOUND", "Account not found") }
 fn duplicate() -> Refusal { refusal(409, "USER_EXISTS", "Username or email already taken") }
 fn bad_reset() -> Refusal { refusal(400, "INVALID_TOKEN", "Invalid or expired reset token") }
@@ -198,6 +204,10 @@ impl Act for Request {
         }
     }
     fn seed(&self) -> u32 { self.seed }
+    fn enter(&self, base: &mut Option<Base>, source: &Source, clock: &Clock, end: Instant) -> Result<Option<Done>, Failure> {
+        let Some(store) = onlinelink::shared() else { return Ok(None) };
+        self.ask_all(store, &mut onlinewaits::Desk::new(base, source, clock, end))
+    }
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         if outside::handles(self.path) { return self.outside(tx); }
         match &self.input {

@@ -1,0 +1,126 @@
+#![dialect(Rust)]
+
+//! Failed sign-ins and reset letters count on all servers of a shared world. While Redis is away the own table counts.
+
+use super::*;
+use onlinelink::Store;
+use onlinewaits::{Desk, count};
+use rowbase::Session;
+
+fn lockout(account: &str) -> String { format!("login:lockout:{account}") }
+
+impl Request {
+    /// The answer, if the count of all servers decides it.
+    pub(super) fn ask_all(&self, store: &dyn Store, desk: &mut Desk<'_>) -> Result<Option<Done>, Failure> {
+        match &self.input {
+            Input::Credentials { .. } if self.signs_in() => Ok(self.sign_in(store)),
+            Input::Email { email } => {
+                // Only a confirmed address counts, as in the original.
+                let confirmed = desk.ask("SELECT 1 FROM accounts WHERE email = $1 AND email_verified", &[email]);
+                Ok(if desk.said(confirmed)?.is_empty() { None } else { self.letter(store, email) })
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn sign_in(&self, store: &dyn Store) -> Option<Done> {
+        let key = lockout(&self.account);
+        if !self.valid { return count(store, &key, 900).ok().map(|_| self.error(invalid())); }
+        let failures = onlinewaits::counted(store, &key).ok()?;
+        self.counted.set(failures > 0);
+        (failures >= 5).then(|| self.error(locked()))
+    }
+
+    fn letter(&self, store: &dyn Store, email: &str) -> Option<Done> {
+        let letters = count(store, &format!("password-reset:email:{}", email.to_lowercase()), 3600).ok()?;
+        self.counted.set(true);
+        if letters > 3 { self.known() } else { None }
+    }
+
+    /// A successful sign-in ends the count.
+    pub(super) fn forgive(&self, tx: &mut Tx<'_>) -> Work<()> {
+        if !self.counted.get() { return Ok(()); }
+        let key = lockout(&self.account);
+        tx.after_commit(move || if let Some(store) = onlinelink::shared() { store.send(vec![b"DEL".to_vec(), key.into_bytes()]); })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use onlinelink::{Answer, Away};
+    use std::sync::{Mutex, PoisonError};
+    use std::time::Duration;
+
+    /// One count, and what is asked about it.
+    struct One { tries: Mutex<i64>, asked: Mutex<Vec<String>>, away: bool }
+
+    impl Store for One {
+        fn ask(&self, words: &[&[u8]], _: Duration) -> Result<Answer, Away> {
+            if self.away { return Err(Away); }
+            let words: Vec<String> = words.iter().map(|word| String::from_utf8_lossy(word).into_owned()).collect();
+            let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
+            let (step, answer) = match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                ["GET", key] => (format!("get {key}"), if *tries == 0 { Answer::Nothing } else { Answer::Text(tries.to_string().into()) }),
+                ["EVAL", _, "1", key, life] => { *tries += 1; (format!("count {key} {life}"), Answer::Number(*tries)) }
+                _ => return Err(Away),
+            };
+            self.asked.lock().unwrap_or_else(PoisonError::into_inner).push(step);
+            Ok(answer)
+        }
+        fn send(&self, _: Vec<Vec<u8>>) {}
+        fn token(&self) -> String { String::new() }
+    }
+
+    fn one(tries: i64, away: bool) -> One { One { tries: Mutex::new(tries), asked: Mutex::default(), away } }
+    fn asked(store: &One) -> Vec<String> { store.asked.lock().unwrap_or_else(PoisonError::into_inner).clone() }
+
+    fn request(path: &str, input: Input, valid: bool) -> Request {
+        let (head, _) = api::routes::find(api::routes::Method::Post, path).unwrap();
+        let mut request = route(head, input, None, String::new(), 0, b"key", 0, Lifetimes::new("", "")).ok().unwrap();
+        request.account = "a".to_string();
+        request.valid = valid;
+        request
+    }
+
+    fn login(valid: bool) -> Request {
+        request("/api/v1/auth/login", Input::Credentials { email: "a@b.c".into(), password: String::new() }, valid)
+    }
+
+    #[test]
+    fn five_failures_anywhere_lock_an_account() {
+        let store = one(0, false);
+        for _ in 0..6 { assert_eq!(login(false).sign_in(&store).unwrap().status, 401); }
+        assert_eq!(login(true).sign_in(&store).unwrap().status, 423);
+        assert_eq!(asked(&store).last().unwrap(), "get login:lockout:a");
+        assert_eq!(asked(&store).first().unwrap(), "count login:lockout:a 900");
+        // Four failures are forgiven by a success, and without any there is nothing to remove.
+        let (some, none) = (login(true), login(true));
+        assert!(some.sign_in(&one(4, false)).is_none() && some.counted.get());
+        assert!(none.sign_in(&one(0, false)).is_none() && !none.counted.get());
+    }
+
+    #[test]
+    fn three_letters_in_an_hour() {
+        let store = one(0, false);
+        let forgot = || request("/api/v1/auth/forgot-password", Input::Email { email: "Some.One@Example.com".into() }, false);
+        for _ in 0..3 {
+            let request = forgot();
+            assert!(request.letter(&store, "Some.One@Example.com").is_none() && request.counted.get());
+        }
+        let fourth = forgot();
+        assert_eq!(fourth.letter(&store, "Some.One@Example.com"), fourth.known());
+        assert_eq!(asked(&store).last().unwrap(), "count password-reset:email:some.one@example.com 3600");
+    }
+
+    #[test]
+    fn without_redis_the_table_counts() {
+        let store = one(9, true);
+        for valid in [false, true] {
+            let request = login(valid);
+            assert!(request.sign_in(&store).is_none() && !request.counted.get());
+        }
+        let request = login(true);
+        assert!(request.letter(&store, "a@b.c").is_none() && !request.counted.get());
+    }
+}

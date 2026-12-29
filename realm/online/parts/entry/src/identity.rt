@@ -90,6 +90,7 @@ impl Request {
         }
         if let Session::Login(key) = kind {
             tx.ask("DELETE FROM rattle.attempts WHERE subject = $1", &[&key])?;
+            self.forgive(tx)?;
         }
         match kind {
             Session::Register | Session::Join | Session::Switch => {
@@ -138,7 +139,7 @@ impl Request {
         let now = tx.now;
         if !tx.ask("SELECT 1 FROM rattle.attempts WHERE subject = $1 AND until_ms > $2 AND tries >= 5",
                 &[&key, &now])?.is_empty() {
-            return Ok(self.error(refusal(423, "ACCOUNT_LOCKED", "Account temporarily locked, try again later")));
+            return Ok(self.error(locked()));
         }
         let Some((who, _)) = character(tx, a, a.active_player_id.as_deref())? else { return Ok(self.error(invalid())) };
         self.issue(tx, a, who, Session::Login(&key))
