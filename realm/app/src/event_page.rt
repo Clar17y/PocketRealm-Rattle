@@ -37,7 +37,7 @@ pub fn choice(m: Mark) -> String {
     let (title, description) = worldevents::text(m.0);
     if description.contains("{target}") && !title.contains("{target}") {
         format!("{} · {}", title, plain("{target}", m))
-    } else { named(m) }
+    } else { plain(title, m) }
 }
 
 fn title(m: Mark) -> String { told(worldevents::text(m.0).0, m) }
@@ -72,7 +72,7 @@ pub fn gather_prices(out: &mut String, boon: &Boon) {
     if boon.tax == 0 {
         out.push_str("<p>Each action costs 30 turns unless a world event changes it.</p>");
     } else {
-        let _ = write!(out, "<p>Guild tax {}% · Without event changes, {} turns for one action or {} turns for 3. Tax is rounded up once on the combined cost. Rounding can cost one turn more than you enter.</p>",
+        let _ = write!(out, "<p>Guild tax {}% · Without event changes, {} turns for one action or {} turns for 3. The total cost rounds up once per batch. The guild’s share rounds down. Rounding can cost one turn more than you enter.</p>",
             boon.tax, boon.price(30), boon.price(90));
     }
 }
@@ -129,8 +129,8 @@ pub fn boss(out: &mut String, g: &Game) {
 
 fn card(out: &mut String, e: &Event, now: u64) {
     let m = (e.template, e.target);
-    let time = if worldevents::over(*e, now) { "Expired · clears at the next event check".to_string() }
-        else { remaining(worldevents::left(*e, now)) };
+    let left = worldevents::left(*e, now);
+    let time = if left == 0 { "Expired · clears at the next event check".to_string() } else { remaining(left) };
     let place = if e.zone == 0 { String::new() } else { format!("<p>{}</p>", atlas::name(e.zone)) };
     let _ = write!(out, r#"<article class="panel"><div class="row"><h3>{}</h3><small>{}{}</small></div>{}<p>{}</p>
 <div class="row"><b>{} {}</b><span>{}</span></div></article>"#, title(m), if e.zone == 0 { "Global · " } else { "" },

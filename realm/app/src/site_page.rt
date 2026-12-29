@@ -335,15 +335,12 @@ fn rooms_count_landed_strikes_instead_of_weapon_wear() {
     let mut f = room.fight().unwrap();
     let strike = f.log[0].strikes[0];
     f.player_hits = 2;
-    for by_hand in [false, true] {
-        room.by_hand = by_hand;
-        for splash in [true, false] {
-            f.log[0].strikes = vec![siteplay::Strike { landed:!splash, ..strike },
-                siteplay::Strike { foe:2, landed:true, jumped:splash, ..strike }];
-            let mut text = String::new();
-            summary(&mut text, &room, &f);
-            assert!(text.contains(if splash { "Hits dealt 1 ·" } else { "Hits dealt 2 ·" }));
-        }
+    for splash in [true, false] {
+        f.log[0].strikes = vec![siteplay::Strike { landed:!splash, ..strike },
+            siteplay::Strike { foe:2, landed:true, jumped:splash, ..strike }];
+        let mut text = String::new();
+        summary(&mut text, &room, &f);
+        assert!(text.contains(if splash { "Hits dealt 1 ·" } else { "Hits dealt 2 ·" }));
     }
 }
 

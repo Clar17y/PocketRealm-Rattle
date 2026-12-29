@@ -421,13 +421,15 @@ impl Ledger {
         let code = registration(f, actor, g, now)?;
         if (2..=4).contains(&code) { return Err(refusal(code)); }
         if round != f.round + 1 || row != f.place(actor).map_or(0, Place::form) { return Err("STALE_FORM"); }
-        let (d, s) = self.prepare(files, Command::Join(actor, auto), now)?;
+        let (d, mut s) = self.prepare(files, Command::Join(actor, auto), now)?;
         let notice = if row == 0 { format!("Signed up for round {} · Spent {} turns", round, boss_log::PLACE) }
             else { format!("Auto re-signup is {}", if auto { "on" } else { "off" }) };
-        let mut after = s.changes.first().map_or(g, |c| &c.game).clone();
-        after.raids.away = g.raids.away;
-        after.raids.boss_signup = false;
-        let html = self.view(&s.next, files.group, actor, &after, &format!("/bosses/{}", id), now, Some(&notice))?;
+        // A new sign-up has a fresh campaign with no boss offer. An edit already had none.
+        let after = match s.changes.first_mut() {
+            Some(c) => { c.game.raids.away = g.raids.away; &c.game }
+            None => g,
+        };
+        let html = self.view(&s.next, files.group, actor, after, &format!("/bosses/{}", id), now, Some(&notice))?;
         Ok((html, self.commit(files, &d, s)?))
     }
 
