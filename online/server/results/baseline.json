@@ -71,6 +71,7 @@
       "steps": 18
     },
     "pair-trouble": {
+      "named": 4,
       "steps": 13
     },
     "pair-xp": {
@@ -120,7 +121,7 @@
     }
   },
   "capacity": 64,
-  "changed": 96,
+  "changed": 98,
   "client": {
     "commit": "f9cd6f89d1423695806cc7320c71807d98fb471c",
     "files": 73,
@@ -136,8 +137,8 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "828edecfa1fb465d8ff859e7b0f05ea2fa4319eeb6f8037eb57a47eedaeb8141",
-  "fields": 1321,
+  "differences": "552fa317e0069406ca3386a8e74bc0b4a2f2f2b0fc014e664a800651e94ed2d9",
+  "fields": 1323,
   "observations": "954e4812a058f8fa3d9c1ae03642a27258f862d58fa8665102209007d9b07f3a",
   "plan": {
     "check.py": {
@@ -158,6 +159,7 @@
     "discord_desk.py": {
       "lost_notice": "delivery",
       "over_cap": "messages",
+      "pending": "clocks",
       "twice_scout": "scout",
       "twice_ticket": "delivery",
       "unlinked": "notices"
@@ -165,7 +167,8 @@
     "discord_links.py": {
       "late_code": "code_lifetime",
       "repeat_duel": "duels",
-      "reuse_code": "code_lifetime"
+      "reuse_code": "code_lifetime",
+      "season_rank": "ranking"
     },
     "faults.py": {
       "balance": "saved_balance",
@@ -187,6 +190,7 @@
       "bot/rules/src/lib.rt",
       "bot/src/lib.rt",
       "bot/src/main.rt",
+      "bot/src/scenario.rt",
       "desk/src/lib.rt",
       "door/probe/src/main.rt",
       "door/src/lib.rt",
@@ -270,6 +274,8 @@
       "bot_key": "guards",
       "changed_bytes": "ownership",
       "double_grant": "ownership",
+      "lost_grant": "farewell",
+      "siblings": "concurrent",
       "wrong_owner": "ownership"
     },
     "proof": [
@@ -397,9 +403,16 @@
       "words/fits.exact"
     ],
     "push.py": {
+      "bot_device": "pages",
+      "empty_page": "pages",
       "gone_push": "outcomes",
       "private_push": "local",
-      "push_early": "commits"
+      "push_early": "commits",
+      "push_limit": "limits",
+      "push_page": "pages",
+      "push_player": "bound",
+      "push_rest": "rest",
+      "push_service": "services"
     },
     "rounds.py": {
       "deadline": "broken_run",
@@ -701,9 +714,9 @@
       "steps": 11
     },
     "discord-search": {
-      "requests": 28,
-      "sha256": "54ad1595b99d52dd466edadc471f276ed7c4a636503d4b692be543238d2b5c39",
-      "steps": 28
+      "requests": 34,
+      "sha256": "571c26a243454866cbb7afbf68e77890084faf5b60a2dd25a1e2ff026dbc7b69",
+      "steps": 34
     },
     "discord-search-fields": {
       "requests": 28,
@@ -1041,6 +1054,7 @@
       "steps": 22
     },
     "push-pvp": {
+      "deferred": 4,
       "requests": 31,
       "sha256": "c90a629be10be5d99032dc426ebdfbb9e90b2cea2346dedf9d843d1fa7d1a2db",
       "steps": 31
@@ -1241,7 +1255,7 @@
       "steps": 301
     }
   },
-  "template": "8e76f5c31fc02184ef76e0c56b25c72105bdeb377913153f142387e18a2c016f",
+  "template": "211a1b446d8a5d379dc42380d223bd5375f3c86ee619e7c85a029cb20f944380",
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000
 }

@@ -325,12 +325,14 @@ got. During the pause two reading requests got `503 BUSY`. Another 33 requests g
 a point. Our script had given each all 160 attribute points at once. Later rewards brought two more, taking
 spent and unspent points together above the allocation limit of 160. Nobody can earn more in normal play.
 
-That evening they also spent 51 minutes on `online` of `dc0e2c4d`, before the service additions. It has @@EVENING@@
-the program of the trials. With two restarts, one pause and broken connections they sent 60,875 requests,
-and 5,411 of them changed something. We found no mismatch and saw no status of 500 or above. Two pages of one player
-asked to renew the sign-in within 20 milliseconds. The first got a new token. The player had to sign in again.
+That evening they also spent 51 minutes on `online` of `dc0e2c4d`, before the service additions. With two restarts,
+one pause and broken connections they sent 60,875 requests, and 5,411 of them changed something. We found no mismatch
+and saw no status of 500 or above. Two pages of one player asked to renew the sign-in within 20 milliseconds. The first got a new token. The player had to sign in again.
 We think the browser kept the old token. The original also allows only one renewal per refresh token
 (`apps/api/src/services/authRouteService.ts`, lines 373 to 383). The token still works for access until it expires.
+
+On 29 December they played for EVENING_MINUTES minutes on `online` of `5ce763b9`. It has @@EVENING@@
+the program of the trials.
 
 The logs of these evenings are unpublished.
 
