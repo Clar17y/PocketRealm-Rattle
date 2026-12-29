@@ -392,7 +392,8 @@ impl View<'_> {
         let (from, to, pages) = window(f.past.len(), page)?;
         // The original counts everybody again in every round.
         let people = f.sides.iter().map(|s| s.rounds as u64).sum::<u64>() + f.queue.len() as u64;
-        let _ = write!(out, r#"<section class="panel"><h2>Participants ({})</h2>"#, people);
+        let _ = write!(out, r#"<section class="panel"><h2>Round entries ({})</h2>"#, people);
+        if !f.queue.is_empty() { out.push_str("<p>Includes sign-ups for the next round.</p>"); }
         if people == 0 { out.push_str("<p>Nobody has signed up yet.</p>"); }
         else if !self.inside { out.push_str("<p>Only those who took part see everyone's health and threat.</p>"); }
         if page == 1 && !f.queue.is_empty() {
@@ -429,7 +430,7 @@ fn history(out: &mut String, state: &State, actor: u32, page: u32) -> Outcome<()
         let pending = f.place(actor).is_some();
         let side = f.side(actor);
         let paid = side.map_or(0, |s| s.rounds) + pending as u32;
-        let _ = write!(out, "{} round{}", paid, if paid == 1 { "" } else { "s" });
+        let _ = write!(out, "{} round {}", paid, if paid == 1 { "entry" } else { "entries" });
         if let Some(s) = side {
             let _ = write!(out, " · {} dmg", amount(s.damage as u64));
             deeds(out, s);
@@ -628,7 +629,7 @@ mod tests {
         let html = show(&s, 1, "/bosses", NOW).unwrap();
         for text in ["<h1>Alpha Wolf (Lv.8)</h1><p>Deep Forest</p>", r#"src="/alpha_wolf.webp""#, "<b>100%</b>", "Round 0 — Waiting",
             r#"Next round at <time datetime="2000-01-01T00:15:00.000Z">00:15:00 UTC</time> · in 15 minutes<"#,
-            "Participants (0)", "Nobody has signed up yet."] { assert!(html.contains(text), "{text}"); }
+            "Round entries (0)", "Nobody has signed up yet."] { assert!(html.contains(text), "{text}"); }
         assert!(!html.contains("Threat") && !html.contains("<details"));
         for (left, text) in [(MINUTE + 1, "in 2 minutes<"), (MINUTE, "in 1 minute<"), (1, "in 1 minute<"), (0, "as soon as somebody signs up")] {
             assert!(show(&s, 1, "/bosses", NOW + 15 * MINUTE - left).unwrap().contains(text), "{text}");
@@ -661,7 +662,7 @@ mod tests {
         // Nobody has paid again, so the last round counts.
         let html = show(&s, 1, "/bosses", NOW).unwrap();
         for text in ["Round 1 — In Progress", "Briar has aggro", "<span>Briar</span><span>95.5</span></div><div class=\"track\"><i style=\"width:100%\">",
-            "<span>Hazel</span><span>60.5</span></div><div class=\"track\"><i style=\"width:63%\">", "Participants (2)",
+            "<span>Hazel</span><span>60.5</span></div><div class=\"track\"><i style=\"width:63%\">", "Round entries (2)",
             "Boss dealt 24 dmg | Players dealt 155 dmg<br>HP: 67% | Alive: 1 Dead: 1", "<details open><summary>2 participants in round 1</summary>",
             "<strong>Briar</strong> (auto) <span class=\"wear-alert\">[KO]</span><br>Heavy Attack · 95 dmg (1/1 hit, 1 crit)<div class=\"pools\">",
             "<strong>Hazel</strong><br>Heavy Attack · 60 dmg · 7 healed · 12 absorbed (1/1 hit) · 30 HP left<div class=\"pools\">",
@@ -675,7 +676,7 @@ mod tests {
         let html = show(&s, 1, "/bosses", NOW).unwrap();
         // Half a point is measured against a whole one.
         for text in ["Hazel has aggro", "<span>Hazel</span><span>0.5</span></div><div class=\"track\"><i style=\"width:50%\">",
-            "<span>Cedar</span><span>-1.5</span></div><div class=\"track\"><i style=\"width:0%\">", "Participants (4)",
+            "<span>Cedar</span><span>-1.5</span></div><div class=\"track\"><i style=\"width:0%\">", "Round entries (4)",
             "Round 2 · Signed up</h3><ul><li><strong>Hazel</strong> (auto) · 40 HP left<div", "<li><strong>Cedar</strong> · 40 HP left<div"] {
             assert!(html.contains(text), "{text}");
         }
@@ -812,7 +813,7 @@ mod tests {
             assert_eq!((html.matches(kept).count(), html.contains(gone)), (empty, n == 3));
             assert_eq!(html.matches("<details open>").count(), (n == 1) as usize);
             assert_eq!((html.contains("<form"), html.contains("Boss HP")), (false, n == 1));
-            assert!(html.contains(&format!("Page {} of 3", n)) && html.contains("Participants (25)"));
+            assert!(html.contains(&format!("Page {} of 3", n)) && html.contains("Round entries (25)"));
             assert_eq!((html.contains(&format!(r#"/bosses/1/{}">Prev"#, n - 1)), html.contains(&format!(r#"/bosses/1/{}">Next"#, n + 1))),
                 (n > 1, n < 3));
         }
@@ -832,8 +833,8 @@ mod tests {
         let numbers = |html: &str| -> Vec<u32> { html.split(">View fight ").skip(1).map(|t| t.split_once('<').unwrap().0.parse().unwrap()).collect() };
         let first = show(&s, 1, "/bosses/history", NOW).unwrap();
         assert_eq!(numbers(&first), [23, 22, 21, 19, 18, 17, 15, 14, 13, 11]);
-        for text in ["<p>Whispering Plains · In Progress<br>1 round · Signed up for round 1</p><a href=\"/bosses/23\">",
-            "<h2>Ancient Spirit (Lv.16)</h2><p>Ancient Grove · Defeated<br>1 round · 60 dmg · 7 healed · 12 absorbed (1/1 hit)</p><a href=\"/bosses/22\">",
+        for text in ["<p>Whispering Plains · In Progress<br>1 round entry · Signed up for round 1</p><a href=\"/bosses/23\">",
+            "<h2>Ancient Spirit (Lv.16)</h2><p>Ancient Grove · Defeated<br>1 round entry · 60 dmg · 7 healed · 12 absorbed (1/1 hit)</p><a href=\"/bosses/22\">",
             r#"<a href="/bosses/history" aria-current="page">"#, r#"/bosses/history/2">Next"#, "Page 1 of 2"] { assert!(first.contains(text), "{text}"); }
         let last = show(&s, 1, "/bosses/history/2", NOW).unwrap();
         assert_eq!(numbers(&last), [10, 9, 7, 6, 5, 3, 2, 1]);
@@ -989,12 +990,15 @@ mod tests {
             s.fights[0].queue.clear();
             pay(&mut s, 1, auto, 0);
             let h = show(&s, 1, "/bosses/history", NOW).unwrap();
-            assert!(h.contains("2 rounds · 5 dmg") && h.contains("Signed up for round 2"));
-            assert!(show(&s, 1, "/bosses", NOW).unwrap().contains("Participants (2)"));
+            assert!(h.contains("2 round entries · 5 dmg") && h.contains("Signed up for round 2"));
+            let page = show(&s, 1, "/bosses", NOW).unwrap();
+            assert!(page.contains("Round entries (2)") && page.contains("Includes sign-ups for the next round"));
         }
         play(&mut s, 90, vec![row(1, 10, 30)]);
         let h = show(&s, 1, "/bosses/history", NOW).unwrap();
-        assert!(h.contains("2 rounds · 15 dmg") && !h.contains("Signed up"));
+        let page = show(&s, 1, "/bosses", NOW).unwrap();
+        assert!(page.contains("Round entries (2)") && !page.contains("Includes sign-ups for the next round"));
+        assert!(h.contains("2 round entries · 15 dmg") && !h.contains("Signed up"));
     }
 
     #[test]
