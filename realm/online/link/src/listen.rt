@@ -51,6 +51,8 @@ fn hear(socket: &mut Socket, listener: &mut dyn Listener) -> Result<(), Trouble>
                 asked = true;
                 socket.say(&command(&["PING"]), within(PATIENCE)?)?;
             }
+            // A Redis that cannot save refuses even a PING, and a message can come before that. Both are signs of life.
+            Err(Trouble::Refused(_)) => asked = false,
             Err(trouble) => return Err(trouble),
         }
     }
@@ -83,6 +85,7 @@ impl Link {
                 listener.joined();
                 hear(&mut socket, listener)
             });
+            self.part();
             if self.deaf() { return; }
             if let Err(trouble) = ended && !std::mem::replace(&mut away, true) {
                 self.note(&format!("No messages come from Redis. {trouble}"));

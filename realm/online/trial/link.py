@@ -207,7 +207,9 @@ class Link:
     """bin/link_trial, and what it says on stderr."""
 
     def __init__(self, url, **env):
-        self.process = subprocess.Popen(["./bin/link_trial"], env={"REDIS_URL": url, **env}, stdin=subprocess.PIPE,
+        # A copy with deliberate faults learns from its environment which one to show.
+        fault = {name: value for name, value in os.environ.items() if name == "TRIAL_FAULT"}
+        self.process = subprocess.Popen(["./bin/link_trial"], env={"REDIS_URL": url, **fault, **env}, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
         self.answers, self.notes, self.heard = queue.Queue(), [], []
         threading.Thread(target=self.read, daemon=True).start()
@@ -360,17 +362,18 @@ def starting(program):
             pass
 
 
+def encrypted(path, certificate="valid", newest=ssl.TLSVersion.TLSv1_3):
+    one = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    one.maximum_version = newest
+    one.load_cert_chain(path / (certificate + ".crt"), path / "host.key")
+    return one
+
+
 def secure(program):
     """The password goes only to a server that proves its name with TLS 1.3."""
     with certified() as path:
-        def context(certificate="valid", newest=ssl.TLSVersion.TLSv1_3):
-            one = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            one.maximum_version = newest
-            one.load_cert_chain(path / (certificate + ".crt"), path / "host.key")
-            return one
-
         trusted = dict(ALLOW_INSECURE_REDIS="0", SSL_CERT_FILE=path / "issuer.crt")
-        with redis(password=PASSWORD, context=context()) as box:
+        with redis(password=PASSWORD, context=encrypted(path)) as box:
             with server(program, log=subprocess.DEVNULL, **shared(box, **trusted)):
                 assert [PASSWORD] in [words[1:] for words in box.heard("AUTH")]
             with linked(box.url, SSL_CERT_FILE=str(path / "issuer.crt")) as link:
@@ -391,7 +394,7 @@ def secure(program):
                 assert link("ask 500 GET b") == "'B'"
         for certificate, newest, trust in (("other", ssl.TLSVersion.TLSv1_3, "issuer"), ("expired", ssl.TLSVersion.TLSv1_3, "issuer"),
                                            ("valid", ssl.TLSVersion.TLSv1_3, "other-ca"), ("valid", ssl.TLSVersion.TLSv1_2, "issuer")):
-            with redis(password=PASSWORD, context=context(certificate, newest)) as box:
+            with redis(password=PASSWORD, context=encrypted(path, certificate, newest)) as box:
                 rejected(program, "The encryption failed.", **shared(box, **trusted | dict(SSL_CERT_FILE=path / (trust + ".crt"))))
                 assert not box.heard(), (certificate, box.heard())
         with redis(password=PASSWORD) as box:
@@ -474,6 +477,14 @@ def late(_):
             time.sleep(1.1)
             assert link("ask 1000 GET b") == "'B'"
             link.noted("Redis is away. There was no answer in time.\n", "Redis is back.\n")
+    # Whoever had hardly any time says nothing about Redis, so nobody else has to rest.
+    with redis() as box, linked(box.url) as link:
+        box.keys["b"] = "B"
+        box.plan("GET", .3, "usual")
+        assert link("ask 50 GET a") == "away"
+        answer = link("ask 500 GET b")
+        assert answer == "'B'", f"a short question sent everybody to rest: {answer}"
+        link.noted()
 
 
 def halves(_):
@@ -515,6 +526,42 @@ def refused(_):
             assert link("ask 500 WRITE private-key private-value") == "away"
             assert link("ask 500 GET b") == "'B'"
         link.noted("A command to Redis failed. It refuses with the code ERR.\n")
+
+
+def unsaved(_):
+    """A Redis that cannot save refuses to delete, but it still passes messages on. They don't wait for the keys."""
+    no = b"-MISCONF Redis is configured to save RDB snapshots, but it's currently unable to persist to disk.\r\n"
+    note = "A command to Redis failed. It refuses with the code MISCONF.\n"
+    said = lambda box: [words[2] for words in box.heard("PUBLISH")]
+    with redis() as box, linked(box.url) as link:
+        # While the first message is on its way, the next three commands wait and then go out together.
+        box.plan("PUBLISH", .3, "usual")
+        for _ in range(2):
+            box.plan("DEL", no)
+        for line in ("PUBLISH a 1", "PUBLISH a 2", "DEL k", "PUBLISH a 3"):
+            link("send " + line)
+        eventually(lambda: said(box) == ["1", "2", "3"], 1)
+        link("send DEL l")
+        link("send PUBLISH a 4")
+        try:
+            eventually(lambda: said(box) == ["1", "2", "3", "4"], .5)
+        except AssertionError:
+            raise AssertionError("a message waits for refused keys", box.heard()) from None
+        # The keys are tried again after 1 and 2 seconds, and nothing got lost.
+        eventually(lambda: len(box.heard("DEL")) == 3, 5)
+        assert box.heard("DEL") == [["DEL", "k"], ["DEL", "k", "l"], ["DEL", "k", "l"]], box.heard("DEL")
+        link("send PUBLISH a 5")
+        eventually(lambda: said(box) == ["1", "2", "3", "4", "5"], .5)
+        link.noted(note)
+    # Whoever stops tries the keys once more, but they don't keep it.
+    with redis() as box, linked(box.url) as link:
+        for _ in range(9):
+            box.plan("DEL", no)
+        link("send DEL k")
+        eventually(lambda: box.heard("DEL"))
+        time.sleep(.1)
+        link("send PUBLISH a last")
+        assert link.say("stop")[0] < 300 and said(box) == ["last"] and 2 <= len(box.heard("DEL")) <= 3, box.heard()
 
 
 def restart(_):
@@ -603,6 +650,24 @@ def farewell(_):
         box.open()
         time.sleep(.8)
         assert not box.heard("DEL") and link.say("stop")[0] < 100 and box.heard("DEL") == [["DEL", "k"]], box.heard()
+    # Redis is well again, but everybody still rests after a failure. The last try doesn't.
+    with redis() as box, linked(box.url) as link:
+        box.plan("GET", "close")
+        assert link("ask 500 GET b") == "away"
+        link("send PUBLISH a early")
+        time.sleep(.3)
+        link("send PUBLISH a late")
+        assert not box.heard("PUBLISH"), box.heard()
+        taken, _ = link.say("stop")
+        assert taken < 300 and box.heard("PUBLISH") == [["PUBLISH", "a", "early"], ["PUBLISH", "a", "late"]], \
+            ("no last try during the rest", taken, box.heard())
+    # The server stops during a try that fails. Only a try that begins after that is the last one.
+    with redis() as box, linked(box.url) as link:
+        box.plan("DEL", .3, "close")
+        link("send DEL k")
+        eventually(lambda: box.heard("DEL"))
+        taken, _ = link.say("stop")
+        assert taken < 600 and box.heard("DEL") == [["DEL", "k"]] * 2, ("no try after the stop", taken, box.heard())
 
 
 def hearing(_):
@@ -641,6 +706,42 @@ def hearing(_):
             eventually(lambda: link.heard[-1] == f"room#2 {number}")
         eventually(lambda: link.notes[-2:] == ["No messages come from Redis. The connection broke, or its host and port don't answer as Redis does.\n",
                                                "Messages come from Redis again.\n"])
+    # An original waits for everybody who listens, so a connection that was given up must end before the next one works.
+    with redis() as box, linked(box.url) as link:
+        link("listen room#* chat")
+        eventually(lambda: link.heard == ["joined"])
+        for _ in range(9):
+            box.plan("PSUBSCRIBE", "close")
+        for line, _ in list(box.ears.values()):
+            line.sendall(b"+OK\r\n")
+        eventually(lambda: len(box.heard("PSUBSCRIBE")) > 1)
+        assert not box.ears, "a connection that was given up still listens"
+
+
+def alive(_):
+    """After 30 silent seconds every answer to a PING is a sign of life, also a refusal and also inside TLS."""
+    no, long = b"-MISCONF Redis is unable to persist to disk.\r\n", "x" * 100_000
+    first, second = listed("message", "chat", "first"), listed("message", "chat", long)
+
+    def quiet(expected, *steps, **options):
+        env = {"SSL_CERT_FILE": str(path / "issuer.crt")} if options else {}
+        with redis(**options) as box, linked(box.url, **env) as link:
+            link("listen room#* chat")
+            eventually(lambda: link.heard == ["joined"])
+            box.said.clear()
+            box.plan("PING", *steps)
+            eventually(lambda: box.heard("PING"), 32)
+            time.sleep(1.5)
+            assert link.heard == ["joined", *expected] and not link.notes and len(box.ears) == 1, \
+                ("the listener gave up a living connection", [line[:20] for line in link.heard], link.notes)
+
+    with certified() as path, ThreadPoolExecutor() as pool:
+        secret = dict(context=encrypted(path))
+        waiting = [pool.submit(quiet, ["chat " + long], no, .3, second), pool.submit(quiet, ["chat first", "chat " + long], .3, first, no, .3, second),
+                   pool.submit(quiet, ["chat first", "chat " + long], .3, first, "usual", .3, second, **secret),
+                   pool.submit(quiet, ["chat " + long], no, .3, second, **secret)]
+        for one in waiting:
+            one.result()
 
 
 def changed(_):
@@ -695,8 +796,8 @@ def stubborn(_):
 
 
 # The check command needs other rows than the trials before it.
-TESTS = (settings, alone, starting, secure, playing, answers, locks, notices, late, halves, surplus, refused, restart, patience, changed,
-         outage, farewell, hearing, stubborn, idle, checked)
+TESTS = (settings, alone, starting, secure, playing, answers, locks, notices, late, halves, surplus, refused, unsaved, restart, patience,
+         changed, outage, farewell, hearing, stubborn, alive, idle, checked)
 
 
 if __name__ == "__main__":

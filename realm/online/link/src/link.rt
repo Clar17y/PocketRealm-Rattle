@@ -1,7 +1,7 @@
 //! What this server says to Redis: questions, whose answers somebody waits for, and notices, which nobody waits for.
 
-use crate::queue::{Queue, Words};
-use crate::socket::{SHORT, Socket, Source, Trouble, command, within as deadline};
+use crate::queue::{Queue, Words, deletes};
+use crate::socket::{ENOUGH, SHORT, Socket, Source, Trouble, command, within as deadline};
 use crate::{Address, Answer, Away, Store, held, wait};
 use std::io::{self, Write};
 use std::net::{Shutdown, TcpStream};
@@ -92,11 +92,12 @@ impl Link {
 
     pub(crate) fn note(&self, text: &str) { if self.log { let _ = writeln!(io::stderr(), "{text}"); } }
 
-    fn take(&self, end: Instant) -> Result<Socket, Trouble> {
+    /// `last` is for the server that stops. It has no time to rest.
+    fn take(&self, end: Instant, last: bool) -> Result<Socket, Trouble> {
         loop {
             let mut pool = held(&self.pool);
             let now = Instant::now();
-            if end <= now || pool.rest.is_some_and(|until| now < until) { return Err(Trouble::Resting); }
+            if end <= now || !last && pool.rest.is_some_and(|until| now < until) { return Err(Trouble::Resting); }
             let Some((mut socket, _)) = pool.idle.pop() else { break };
             drop(pool);
             // Redis may have ended it, for example because it began anew.
@@ -107,8 +108,9 @@ impl Link {
 
     /// Gives one connection to `talk`. Only after a complete answer somebody else gets it. After a refusal it ends too:
     /// a Redis that has handed its work to another one refuses every change, and a new connection finds the other.
-    fn exchange<T>(&self, end: Instant, talk: impl FnOnce(&mut Socket) -> Result<T, Trouble>) -> Result<T, Trouble> {
-        let done = self.take(end).and_then(|mut socket| talk(&mut socket).map(|done| (done, socket)));
+    fn exchange<T>(&self, end: Instant, last: bool, talk: impl FnOnce(&mut Socket) -> Result<T, Trouble>) -> Result<T, Trouble> {
+        let short = end.saturating_duration_since(Instant::now()) < ENOUGH;
+        let done = self.take(end, last).and_then(|mut socket| talk(&mut socket).map(|done| (done, socket)));
         let mut pool = held(&self.pool);
         let now = Instant::now();
         match done {
@@ -125,6 +127,8 @@ impl Link {
                 let mut old = Vec::new();
                 let what = match &trouble {
                     Trouble::Resting => None,
+                    // It had hardly any time for itself. That says nothing about Redis.
+                    Trouble::Late if short => None,
                     // Redis is there and only refuses this command. Say so once a minute.
                     Trouble::Refused(_) => {
                         let new = pool.refused.is_none_or(|last| now.saturating_duration_since(last) >= IDLE);
@@ -154,43 +158,64 @@ impl Link {
         drop(old);
     }
 
-    /// Waits until there is something to send. False if the server stops and nothing is left.
-    fn work(&self) -> bool {
+    /// Waits until there is something to send, and says whether the server stops. None if it stops and nothing is left.
+    fn work(&self) -> Option<bool> {
         loop {
             self.sweep();
             let queue = held(&self.queue);
-            if !queue.is_empty() { return true; }
-            if queue.stopping { return false; }
-            drop(wait(&self.news, queue, SWEEP));
+            let pause = queue.pause(Instant::now());
+            if queue.stopping { return pause.map(|_| true); }
+            if pause.is_some_and(|left| left.is_zero()) { return Some(false); }
+            drop(wait(&self.news, queue, pause.unwrap_or(SWEEP).min(SWEEP)));
         }
     }
 
-    fn post(&self, batch: &mut Vec<Words>) -> Result<(), Trouble> {
+    /// After a refusal `batch` holds only what Redis has refused. The rest has gone out.
+    fn post(&self, last: bool, batch: &mut Vec<Words>) -> Result<(), Trouble> {
         let end = deadline(NOTICES)?;
-        self.exchange(end, |socket| {
+        self.exchange(end, last, |socket| {
             *batch = held(&self.queue).batch(Instant::now());
             socket.say(&batch.iter().flat_map(|words| command(words)).collect::<Vec<u8>>(), end)?;
-            for _ in 0..batch.len() { socket.next(end)?; }
-            Ok(())
+            let (mut refused, mut trouble) = (Vec::new(), None);
+            for words in batch.iter() {
+                match socket.next(end) {
+                    Err(Trouble::Refused(code)) => { refused.push(words.clone()); trouble = Some(Trouble::Refused(code)); }
+                    answer => { answer?; }
+                }
+            }
+            let Some(trouble) = trouble else { return Ok(()) };
+            *batch = refused;
+            Err(trouble)
         })
     }
 
     /// The sending thread.
     pub fn deliver(&self) {
-        let mut pause = REST;
-        while self.work() {
+        let (mut pause, mut hold) = (REST, REST);
+        while let Some(last) = self.work() {
             let mut batch = Vec::new();
-            let sent = self.post(&mut batch).is_ok();
+            let ended = self.post(last, &mut batch);
             let mut queue = held(&self.queue);
-            if sent {
+            let Err(trouble) = ended else {
                 pause = REST;
+                if !queue.holds() { hold = REST; }
                 let lost = std::mem::take(&mut queue.lost);
                 drop(queue);
                 if lost > 0 { self.note(&format!("{lost} live messages may be missing on the other servers.")); }
                 continue;
-            }
+            };
+            // Redis is there and only refuses to delete. No message has to wait for that.
+            let keys = matches!(trouble, Trouble::Refused(_)) && batch.iter().all(deletes);
             queue.failed(batch);
-            if queue.stopping { break; }
+            if keys {
+                let now = Instant::now();
+                queue.refused(now, hold);
+                hold = (hold * 2).min(LONGEST);
+                if last && queue.pause(now) != Some(Duration::ZERO) { break; }
+                continue;
+            }
+            // A try that began before the stop is not the last one.
+            if last { break; }
             let since = Instant::now();
             while !queue.stopping {
                 let left = pause.saturating_sub(since.elapsed());
@@ -212,14 +237,17 @@ impl Link {
         !ear.over
     }
 
+    /// Ends the connection that listens for Redis too. Otherwise the others would go on waiting for its answers.
+    pub(crate) fn part(&self) {
+        if let Some(line) = held(&self.ear).line.take() { let _ = line.shutdown(Shutdown::Both); }
+    }
+
     pub(crate) fn deaf(&self) -> bool { held(&self.ear).over }
 
     /// The others wait for answers of everybody who listens. So that connection ends first.
     pub fn stop(&self) {
-        let mut ear = held(&self.ear);
-        ear.over = true;
-        if let Some(line) = ear.line.take() { let _ = line.shutdown(Shutdown::Both); }
-        drop(ear);
+        held(&self.ear).over = true;
+        self.part();
         let since = Instant::now();
         let mut queue = held(&self.queue);
         queue.stopping = true;
@@ -235,7 +263,7 @@ impl Link {
 impl Store for Link {
     fn ask(&self, words: &[&[u8]], within: Duration) -> Result<Answer, Away> {
         let end = Instant::now().checked_add(within).ok_or(Away)?;
-        self.exchange(end, |socket| socket.ask(words, end)).map_err(|_| Away)
+        self.exchange(end, false, |socket| socket.ask(words, end)).map_err(|_| Away)
     }
 
     fn send(&self, words: Words) {
