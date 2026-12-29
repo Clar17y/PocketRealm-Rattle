@@ -80,12 +80,12 @@ impl Link {
         loop {
             let since = Instant::now();
             let ended = self.join(patterns, channels).and_then(|mut socket| {
-                if std::mem::take(&mut deaf) { self.note("The other servers are heard again."); }
+                if std::mem::take(&mut deaf) { self.note("Messages come from Redis again."); }
                 listener.joined();
                 hear(&mut socket, listener)
             });
             if let Err(trouble) = ended && !std::mem::replace(&mut deaf, true) {
-                self.note(&format!("The other servers can't be heard. {trouble}"));
+                self.note(&format!("No messages come from Redis. {trouble}"));
             }
             if since.elapsed() > LONGEST { pause = SHORTEST; }
             thread::sleep(pause);

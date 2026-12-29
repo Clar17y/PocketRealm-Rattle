@@ -21,6 +21,8 @@ const LIMITS: Limits = Limits { max_depth: 8, max_elements: 10_000, max_bulk: 1 
 pub enum Trouble {
     /// The first word of what Redis says. The rest can repeat a key, a value or the password.
     Refused(String),
+    /// The same for the sign-in.
+    Password(String),
     Nobody,
     Late,
     Untrusted,
@@ -34,7 +36,9 @@ pub enum Trouble {
 impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Refused(word) => return write!(f, "It refuses with the code {word}."),
+            Self::Refused(code) if code == "NOAUTH" => "It wants a password.",
+            Self::Refused(code) => return write!(f, "It refuses with the code {code}."),
+            Self::Password(code) => return write!(f, "It refuses the password with the code {code}."),
             Self::Nobody => "Nobody answers at its host and port, or nobody knows the name of the host.",
             Self::Late | Self::Resting => "There was no answer in time.",
             Self::Untrusted => "The encryption failed. The certificate has to fit the host and the trusted authorities.",
@@ -208,16 +212,18 @@ impl Source {
     }
 
     /// A new connection that has signed in.
-    pub fn open(&self, end: Instant) -> Result<Socket, Trouble> {
+    pub fn open(&self, end: Instant) -> Result<Socket, Trouble> { self.first(self.addresses(end)?, end) }
+
+    fn first(&self, addresses: Vec<SocketAddr>, end: Instant) -> Result<Socket, Trouble> {
         let mut trouble = Trouble::Nobody;
-        let mut addresses = self.addresses(end)?.into_iter();
+        let mut addresses = addresses.into_iter();
         while let Some(address) = addresses.next() {
             // One that is silent leaves the others their share of the time.
             let left = end.saturating_duration_since(Instant::now());
             let share = u32::try_from(addresses.len()).ok().and_then(|others| left.checked_div(others.saturating_add(1)));
             let Some(until) = share.and_then(|share| Instant::now().checked_add(share)) else { continue };
             match self.enter(&address, until) {
-                Err(problem) if !matches!(problem, Trouble::Refused(_)) => trouble = problem,
+                Err(problem) if !matches!(problem, Trouble::Password(_)) => trouble = problem,
                 done => return done,
             }
         }
@@ -241,14 +247,20 @@ impl Source {
         } else { Box::new(stream) };
         let mut socket = Socket { line, parser: Parser::new(LIMITS) };
         let password = self.address.password.as_bytes();
-        if !password.is_empty() && socket.ask(&[b"AUTH", password], end)? != Answer::Text(b"OK".to_vec()) { return Err(Trouble::Broken); }
-        Ok(socket)
+        if password.is_empty() { return Ok(socket); }
+        match socket.ask(&[b"AUTH", password], end) {
+            Ok(Answer::Text(word)) if word == b"OK" => Ok(socket),
+            Ok(_) => Err(Trouble::Broken),
+            Err(Trouble::Refused(code)) => Err(Trouble::Password(code)),
+            Err(trouble) => Err(trouble),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
     use std::sync::mpsc::channel;
 
     #[test]
@@ -269,6 +281,23 @@ mod tests {
         for value in [Value::Null, Value::Boolean(true), Value::Map(Vec::new()), Value::Push(vec![text("message")]), Value::BlobError(b"OOM".to_vec())] {
             assert_eq!(answer(value), Err(Trouble::Broken));
         }
+    }
+
+    #[test]
+    fn a_silent_address_leaves_time_for_the_next_one() {
+        let (silent, open) = (TcpListener::bind("127.0.0.1:0").unwrap(), TcpListener::bind("127.0.0.1:0").unwrap());
+        let addresses = vec![silent.local_addr().unwrap(), open.local_addr().unwrap()];
+        let source = Source::new(Address::read("redis://:pw@localhost").unwrap()).unwrap_or_else(|why| panic!("{why}"));
+        let redis = thread::spawn(move || {
+            let (mut stream, _) = open.accept().unwrap();
+            let mut heard = [0; 22];
+            stream.read_exact(&mut heard).unwrap();
+            stream.write_all(b"+OK\r\n").unwrap();
+            (stream, heard)
+        });
+        let end = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
+        assert!(source.first(addresses, end).is_ok_and(|mut socket| socket.quiet()));
+        assert_eq!(&redis.join().unwrap().1[..], &b"*2\r\n$4\r\nAUTH\r\n$2\r\npw\r\n"[..]);
     }
 
     #[test]

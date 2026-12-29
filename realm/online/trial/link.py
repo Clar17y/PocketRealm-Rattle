@@ -4,15 +4,20 @@
 
 Only for the closed box. bin/link_trial says single commands through the connections of the server.
 """
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import os
 import queue
 import re
+import resource
 import socket
+import ssl
 import subprocess
 import threading
 import time
 
-from check import eventually, run_tests
+from check import DATABASE, SECRET, eventually, player, port, put, run_tests, server
+from outside import certified
 
 PASSWORD = "private-marker"
 INFO = "# Server\r\nredis_version:{}\r\nredis_mode:standalone\r\n"
@@ -30,8 +35,8 @@ def listed(*items):
 
 
 class Redis:
-    """As much of a Redis as the server needs. `plan` gives the answers to the next commands of one name:
-    bytes, a number of seconds to wait before what follows, 'close', or 'silence'."""
+    """As much of a Redis as the server needs. `plan` gives the steps of the next answer to one command:
+    bytes, a number of seconds to wait, 'usual' for the right answer, 'close', or 'silence'."""
 
     def __init__(self, password=None, version="7.2.4", context=None):
         self.password, self.version, self.context = password, version, context
@@ -66,7 +71,8 @@ class Redis:
 
     @property
     def url(self):
-        return f"redis://127.0.0.1:{self.port}" if self.password is None else f"redis://:{self.password}@127.0.0.1:{self.port}"
+        login = "" if self.password is None else f":{self.password}@"
+        return f"rediss://{login}localhost:{self.port}" if self.context else f"redis://{login}127.0.0.1:{self.port}"
 
     def plan(self, name, *steps):
         with self.lock:
@@ -106,12 +112,17 @@ class Redis:
                     self.said.append((number, words))
                     steps = self.plans[words[0]].pop(0) if self.plans.get(words[0]) else None
                     if steps is None:
-                        if words[0] == "AUTH":
+                        if words[0] == "AUTH" and self.password is None:
+                            steps = [b"-ERR AUTH <password> called without any password configured for the default user.\r\n"]
+                        elif words[0] == "AUTH":
                             known = words[1:] == [self.password]
                             steps = [b"+OK\r\n" if known else b"-WRONGPASS invalid password " + words[1].encode() + b"\r\n"]
                         else:
                             steps = [self.answer(words, number, line) if known else b"-NOAUTH Authentication required.\r\n"]
                 for step in steps:
+                    if step == "usual":
+                        with self.lock:
+                            step = self.answer(words, number, line)
                     if step == "close":
                         return
                     if step == "silence":
@@ -188,8 +199,8 @@ def redis(**options):
 class Link:
     """bin/link_trial, and what it says on stderr."""
 
-    def __init__(self, url):
-        self.process = subprocess.Popen(["./bin/link_trial"], env={"REDIS_URL": url}, stdin=subprocess.PIPE,
+    def __init__(self, url, **env):
+        self.process = subprocess.Popen(["./bin/link_trial"], env={"REDIS_URL": url, **env}, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
         self.answers, self.notes, self.heard = queue.Queue(), [], []
         threading.Thread(target=self.read, daemon=True).start()
@@ -216,8 +227,8 @@ class Link:
 
 
 @contextmanager
-def linked(url):
-    one = Link(url)
+def linked(url, **env):
+    one = Link(url, **env)
     try:
         yield one
         one.process.stdin.close()
@@ -225,6 +236,175 @@ def linked(url):
     finally:
         one.process.kill()
         one.process.wait(10)
+
+
+def shared(box, **more):
+    """The settings of a server that shares its world through this Redis."""
+    return dict(SHARED_WORLD="1", REDIS_URL=box if isinstance(box, str) else box.url, ALLOW_INSECURE_REDIS="1") | more
+
+
+def run(program, *words, before=None, **settings):
+    """A program that ends by itself. None leaves a setting out."""
+    env = {"PATH": "/usr/bin:/bin", "DATABASE_URL": DATABASE, "JWT_SECRET": SECRET, "PORT": "0", "ONLINE_TRIAL": "1", **settings}
+    done = subprocess.run([program, *words], env={name: str(value) for name, value in env.items() if value is not None},
+                          capture_output=True, text=True, timeout=30, preexec_fn=before)
+    assert PASSWORD not in done.stdout + done.stderr, "a password in the log"
+    return done
+
+
+def rejected(program, expected, **settings):
+    start = time.monotonic()
+    done = run(program, **settings)
+    assert done.returncode == 2 and expected in done.stderr and not done.stdout, (expected, done)
+    return time.monotonic() - start
+
+
+def settings(program):
+    """A wrong setting is named, but its value isn't shown."""
+    for value in ("", "yes", "2", " 1"):
+        rejected(program, "SHARED_WORLD needs 0 or 1.", SHARED_WORLD=value)
+    for url in (None, "", PASSWORD, f"http://{PASSWORD}", f"redis://{PASSWORD}@localhost", f"redis://game:{PASSWORD}@localhost",
+                f"redis://:{PASSWORD}@localhost/1", f"rediss://:{PASSWORD}@localhost?x=1"):
+        rejected(program, "REDIS_URL needs the form", **shared("", REDIS_URL=url))
+    plain = f"redis://:{PASSWORD}@localhost"
+    for allowed in (None, "0"):
+        rejected(program, "REDIS_URL requires TLS", **shared(plain, ALLOW_INSECURE_REDIS=allowed))
+    rejected(program, "ALLOW_INSECURE_REDIS needs 0 or 1.", **shared(plain, ALLOW_INSECURE_REDIS=PASSWORD))
+    for name in ("SHARED_WORL", "SHARED_WORLDS", "SHAREDWORLD", "REDIS_UR", "REDIS_URI", "ERDIS_URL", "ALLOW_INSECURE_REDI", "redis_url"):
+        rejected(program, "Unknown server setting.", **{name: PASSWORD})
+    rejected(program, "No certificate can be for its host.", **shared("rediss://cache.1"))
+    rejected(program, "Cannot read the trusted authorities", **shared("rediss://localhost", SSL_CERT_FILE="/nonexistent"))
+
+
+def threads(app):
+    return len(os.listdir(f"/proc/{app.process.pid}/task"))
+
+
+def alone(program):
+    """Without SHARED_WORLD=1 there is no connection and no thread, whatever the other settings say."""
+    counts = []
+    with redis() as box:
+        for more in ({}, {"SHARED_WORLD": "0"}, {"REDIS_URL": box.url}, shared(box, SHARED_WORLD="0"),
+                     dict(SHARED_WORLD="0", REDIS_URL="nonsense", ALLOW_INSECURE_REDIS="nonsense"), shared(box)):
+            with server(program, log=subprocess.DEVNULL, **more) as app:
+                put(player(1), 100)
+                assert app.spend(player(1), 10)[0] == 200
+                counts.append((threads(app), box.count))
+    assert len(set(counts[:-1])) == 1 and counts[0][1] == 0 and counts[-1] == (counts[0][0] + 1, 1), counts
+
+
+def starting(program):
+    """The start fails within ten seconds and says why."""
+    def slow(url, expected):
+        assert 9 < rejected(program, expected, **shared(url)) < 12
+
+    def silent():
+        with redis() as box:
+            box.awake.clear()
+            assert 9 < rejected(program, "There was no answer in time.", **shared(box)) < 12
+
+    with ThreadPoolExecutor() as pool:
+        # Without a name server the system looks for this name much longer than the start waits.
+        waiting = [pool.submit(slow, f"redis://:{PASSWORD}@127.0.0.1:{port()}", "Nobody answers at its host and port"),
+                   pool.submit(slow, f"redis://:{PASSWORD}@unknown.invalid", "Cannot use the Redis of REDIS_URL. "), pool.submit(silent)]
+        for one in waiting:
+            one.result()
+    with redis(password="other") as box:
+        rejected(program, "It refuses the password with the code WRONGPASS.", **shared(box.url.replace("other", PASSWORD)))
+        rejected(program, "It wants a password.", **shared(box.url.replace(":other@", "")))
+        for word in (b"+YES\r\n", b":1\r\n", b"$-1\r\n"):
+            box.plan("AUTH", word)
+            rejected(program, "The connection broke, or its host and port don't answer as Redis does.", **shared(box))
+        assert {words[0] for words in box.heard()} == {"AUTH", "PING"}
+    # Every thread that can ask needs a file more than in a server that is alone, and eight are for the rest.
+    few = lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (45, 45))
+    for more, needed in (({}, 50), (shared("redis://localhost"), 68)):
+        rejected(program, f"The system allows too few open files. The server needs {needed}.", before=few, **more)
+    with redis() as box:
+        rejected(program, "It refuses the password with the code ERR.", **shared(box.url.replace("//", f"//default:{PASSWORD}@")))
+        for name, word in (("PING", b"+OK\r\n"), ("PING", b"HTTP/1.1 400 Bad Request\r\n\r\n"), ("INFO", b"+OK\r\n"), ("INFO", bulk("no version"))):
+            box.plan(name, word)
+            rejected(program, "The connection broke, or its host and port don't answer as Redis does.", **shared(box))
+        box.plan("INFO", f"-NOPERM {PASSWORD}\r\n".encode())
+        rejected(program, "It refuses with the code NOPERM.", **shared(box))
+        for version, shown in (("6.0.16", "6.0"), ("5.0.7", "5.0"), ("6.1.99", "6.1")):
+            box.version = version
+            rejected(program, f"It has version {shown}. The server needs 6.2 or newer.", **shared(box))
+        # One that is just reading its data, and one that begins a moment later than the server.
+        box.version = "6.2.0"
+        for _ in range(2):
+            box.plan("PING", b"-LOADING Redis is loading the dataset in memory\r\n")
+        with server(program, log=subprocess.DEVNULL, **shared(box)):
+            assert len(box.heard("PING")) >= 3
+        box.close()
+        threading.Timer(2, box.open).start()
+        with server(program, log=subprocess.DEVNULL, **shared(box)):
+            pass
+
+
+def secure(program):
+    """The password goes only to a server that proves its name with TLS 1.3."""
+    with certified() as path:
+        def context(certificate="valid", newest=ssl.TLSVersion.TLSv1_3):
+            one = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            one.maximum_version = newest
+            one.load_cert_chain(path / (certificate + ".crt"), path / "host.key")
+            return one
+
+        trusted = dict(ALLOW_INSECURE_REDIS="0", SSL_CERT_FILE=path / "issuer.crt")
+        with redis(password=PASSWORD, context=context()) as box:
+            with server(program, log=subprocess.DEVNULL, **shared(box, **trusted)):
+                assert box.heard("AUTH") == [["AUTH", PASSWORD]]
+            with linked(box.url, SSL_CERT_FILE=str(path / "issuer.crt")) as link:
+                box.keys.update(a="A" * 100_000, b="B")
+                before = box.count
+                for _ in range(3):
+                    assert link("ask 500 GET a") == "'" + "A" * 100_000 + "'" and link("ask 500 GET b") == "'B'"
+                assert box.count == before
+                box.plan("GET", bulk("A") + bulk("X"))
+                assert link("ask 500 GET a") == "'A'" and link("ask 500 GET b") == "'B'" and box.count == before + 1
+                box.close()
+                box.open()
+                assert link("ask 500 GET b") == "'B'" and not link.notes, link.notes
+                box.plan("GET", .4, bulk("A"))
+                taken, answer = link.say("ask 200 GET a")
+                assert answer == "away" and 200 <= taken < 350, (answer, taken)
+                time.sleep(1.1)
+                assert link("ask 500 GET b") == "'B'"
+        for certificate, newest, trust in (("other", ssl.TLSVersion.TLSv1_3, "issuer"), ("expired", ssl.TLSVersion.TLSv1_3, "issuer"),
+                                           ("valid", ssl.TLSVersion.TLSv1_3, "other-ca"), ("valid", ssl.TLSVersion.TLSv1_2, "issuer")):
+            with redis(password=PASSWORD, context=context(certificate, newest)) as box:
+                rejected(program, "The encryption failed.", **shared(box, **trusted | dict(SSL_CERT_FILE=path / (trust + ".crt"))))
+                assert not box.heard(), (certificate, box.heard())
+        with redis(password=PASSWORD) as box:
+            rejected(program, "The encryption failed.", **shared(box.url.replace("redis://", "rediss://"), **trusted))
+
+
+def checked(program):
+    """`online check` also says whether Redis answers, and only in a shared world."""
+    private = dict(ALLOW_INSECURE_DATABASE="1")
+    plain = run(program, "check", **private)
+    assert "DATABASE_URL" not in plain.stderr, plain
+    with redis() as box:
+        assert run(program, "check", **private, REDIS_URL=box.url).stdout == plain.stdout and box.count == 0
+        both = run(program, "check", **shared(box, **private))
+        assert both.stdout == "Redis 7.2 answers.\n" + plain.stdout and both.returncode == plain.returncode, (plain, both)
+    lost = run(program, "check", **shared(box, **private))
+    assert lost.returncode == (plain.returncode or 2) and lost.stdout == plain.stdout and "Nobody answers at its host and port" in lost.stderr, lost
+
+
+def playing(program):
+    """A Redis that is away harms no ordinary action, and the server stops as usual."""
+    with redis() as box:
+        for away in (box.awake.clear, box.close):
+            with server(program, log=subprocess.DEVNULL, **shared(box)) as app:
+                away()
+                for _ in range(3):
+                    put(player(1), 100)
+                    status, _, taken = app.spend(player(1), 10)
+                    assert status == 200 and taken < 1, (status, taken)
+                assert app.ask("GET", "/health/ready")[0] == 200
+            box.awake.set()
 
 
 def answers(_):
@@ -257,32 +437,34 @@ def notices(_):
 
 
 def late(_):
-    """An answer after the limit must not count for the next command."""
-    with redis() as box, linked(box.url) as link:
-        box.keys.update(a="A", b="B")
-        box.plan("GET", .4, bulk("A"))
-        taken, answer = link.say("ask 200 GET a")
-        assert answer == "away" and 200 <= taken < 350, (answer, taken)
-        # The first second after a failure costs nobody any time.
-        taken, answer = link.say("ask 500 GET b")
-        assert answer == "away" and taken < 50 and len(box.heard("GET")) == 1, (answer, taken)
-        time.sleep(1.1)
-        assert link("ask 500 GET b") == "'B'"
-        assert link.notes == ["Redis is away. There was no answer in time.\n", "Redis is back.\n"], link.notes
+    """An answer after the limit must not count for the next command, neither before that one goes out nor while it waits."""
+    for delay in (.4, 1.6):
+        with redis() as box, linked(box.url) as link:
+            box.keys.update(a="A", b="B")
+            box.plan("GET", delay, "usual")
+            taken, answer = link.say("ask 200 GET a")
+            assert answer == "away" and 200 <= taken < 350, (answer, taken)
+            # The first second after a failure costs nobody any time.
+            taken, answer = link.say("ask 500 GET b")
+            assert answer == "away" and taken < 50 and len(box.heard("GET")) == 1, (answer, taken)
+            time.sleep(1.1)
+            assert link("ask 1000 GET b") == "'B'"
+            assert link.notes == ["Redis is away. There was no answer in time.\n", "Redis is back.\n"], link.notes
 
 
 def halves(_):
-    """Whatever is no complete answer of a Redis ends the connection."""
+    """Whatever is no complete answer of a Redis ends the connection. Only what may still become one costs time."""
     huge = b"$%d\r\n" % (1 << 20) + b"x" * (1 << 20) + b"\r\n"
-    for name, steps in dict(half=(b"$5\r\nhe", "silence"), slow=(b"$5\r\n", *[b"h", .15] * 5), cut=(b"$5\r\nhe", "close"), closed=("close",),
-                            strange=(b"HTTP/1.1 400 Bad Request\r\n\r\n",), newer=(b"_\r\n",), wrong=(b"$2\r\nhello\r\n",),
-                            large=(b"$1048577\r\n",), long=(b"*3\r\n", huge, huge, huge), many=(b"*10001\r\n",),
-                            deep=(b"*1\r\n" * 9 + b":1\r\n",), endless=(b"+" + b"x" * 20000,)).items():
+    waits = dict(silent=("silence",), half=(b"$5\r\nhe", "silence"), slow=(b"$9\r\n", *[b"h", .1] * 9, b"\r\n"))
+    ends = dict(cut=(b"$5\r\nhe", "close"), closed=("close",), strange=(b"HTTP/1.1 400 Bad Request\r\n\r\n",), newer=(b"_\r\n",),
+                wrong=(b"$2\r\nhello\r\n",), large=(b"$1048577\r\n",), long=(b"*3\r\n", huge, huge, huge), many=(b"*10001\r\n",),
+                deep=(b"*1\r\n" * 9,), endless=(b"+" + b"x" * 20000,))
+    for name, steps in (waits | ends).items():
         with redis() as box, linked(box.url) as link:
             box.keys["b"] = "B"
             box.plan("GET", *steps)
             taken, answer = link.say("ask 500 GET a")
-            assert answer == "away" and taken < 700, (name, answer, taken)
+            assert answer == "away" and (450 < taken < 700 if name in waits else taken < 200), (name, answer, taken)
             time.sleep(1.1)
             assert link("ask 500 GET b") == "'B'" and box.count == 2, (name, box.count)
     with redis() as box, linked(box.url) as link:
@@ -380,7 +562,11 @@ def farewell(_):
 def hearing(_):
     """The listening thread hands on what others say, and comes back after every break."""
     with redis() as box, linked(box.url) as link:
+        # What somebody says before all names are confirmed was said too early.
+        box.plan("SUBSCRIBE", .5, "usual")
         link("listen room#* questions,chat")
+        eventually(lambda: box.publish("room#1", "early"))
+        assert not link.heard
         eventually(lambda: link.heard == ["joined"])
         assert box.heard("PSUBSCRIBE") == [["PSUBSCRIBE", "room#*"]] and box.heard("SUBSCRIBE") == [["SUBSCRIBE", "questions", "chat"]]
         for channel, body in (("room#1", "a"), ("chat", "b"), ("room#", ""), ("other", "x"), ("questions", "c"), ("room#1", "d")):
@@ -405,11 +591,44 @@ def hearing(_):
             eventually(lambda: link.heard.count("joined") == number, 8)
             box.publish("room#2", str(number))
             eventually(lambda: link.heard[-1] == f"room#2 {number}")
-        assert link.notes[-2:] == ["The other servers can't be heard. The connection broke, or its host and port don't answer as Redis does.\n",
-                                   "The other servers are heard again.\n"], link.notes
+        assert link.notes[-2:] == ["No messages come from Redis. The connection broke, or its host and port don't answer as Redis does.\n",
+                                   "Messages come from Redis again.\n"], link.notes
 
 
-TESTS = (answers, locks, notices, late, halves, surplus, refused, restart, patience, outage, farewell, hearing)
+def changed(_):
+    """A password that no longer fits is no reason to ask for it with every request."""
+    with redis(password="old") as box, linked(box.url) as link:
+        box.password = "new"
+        box.close()
+        box.open()
+        for _ in range(10):
+            assert link("ask 500 GET b") == "away"
+        assert len(box.heard("AUTH")) == 2 and link.notes == ["Redis is away. It refuses the password with the code WRONGPASS.\n"], link.notes
+
+
+def idle(_):
+    """A minute in which nobody says anything costs two commands, and a connection that nobody uses ends."""
+    with redis() as box, linked(box.url) as link:
+        link("listen room#* chat")
+        assert link("ask 500 GET b") == "nothing"
+        eventually(lambda: link.heard == ["joined"])
+        box.said.clear()
+        time.sleep(55)
+        assert len(box.lines) == 2, box.lines
+        time.sleep(20)
+        assert [words for number, words in box.said if number in box.ears] == [["PING"]] * 2 == box.heard(), box.said
+        assert set(box.lines) == set(box.ears), (box.lines, box.ears)
+        # Redis no longer answers there.
+        box.said.clear()
+        box.plan("PING", "silence")
+        eventually(lambda: box.heard("PING"), 32)
+        start = time.monotonic()
+        eventually(lambda: link.heard == ["joined"] * 2, 8)
+        assert 4 < time.monotonic() - start and link.notes[0] == "No messages come from Redis. There was no answer in time.\n", link.notes
+
+
+TESTS = (settings, alone, starting, secure, checked, playing, answers, locks, notices, late, halves, surplus, refused, restart, patience, changed,
+         outage, farewell, hearing, idle)
 
 
 if __name__ == "__main__":
