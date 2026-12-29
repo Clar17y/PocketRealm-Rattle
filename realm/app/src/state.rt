@@ -86,6 +86,8 @@ impl Bout {
 #[derive(Clone)]
 pub struct Game {
     legacy: bool,
+    // Seasonal play borrows the desk expiry for the kernels, never for storage.
+    pub borrowed_champion: bool,
     pub field: field::Field,
     pub shop: Option<workshop::Shop>,
     pub production: crate::production::Ledger,
@@ -182,7 +184,7 @@ impl Game {
             stats:attributes::starter(),
             last:None,
             field:field::new_field(now),
-            legacy:false,
+            legacy:false, borrowed_champion:false,
             shop:None,
             production:crate::production::Ledger::empty(),
             hunt:None,
@@ -332,7 +334,7 @@ impl Game {
         self.bag.encode(text);
         let _ = write!(text, "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
             prefix,
-            self.version, p.turns, p.carry, p.turn_at, p.champion_until, p.hp, p.hp_at,
+            self.version, p.turns, p.carry, p.turn_at, if self.borrowed_champion { 0 } else { p.champion_until }, p.hp, p.hp_at,
             p.stamina, p.stamina_at, p.mana, p.mana_at, p.recovery, b.at, b.mob,
             b.odd, b.even, b.seed);
         if !self.legacy {
@@ -776,6 +778,7 @@ impl Game {
         let production = production.unwrap_or_else(crate::production::Ledger::empty);
         let recorded = wares.is_some();
         let mut game = Game {
+            borrowed_champion:false,
             production,
             patrol,
             forge,

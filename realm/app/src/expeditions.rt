@@ -122,8 +122,7 @@ pub fn settle(state: &State, group: &Circle, guilds: &Rc<Present>, d: &Decision)
     s.next.revision = mark;
     s.next.updated = d.at;
     for (actor, bytes) in &d.before {
-        let g = Game::decode(bytes, d.at)?;
-        group.check_member(*actor, &g)?;
+        let g = group.participant(*actor, bytes, d.at)?;
         if g.raids.mark != state.marks[*actor as usize - 1] { return Err(BAD_SAVE); }
         if g.raids.joined < state.places(*actor) { return Err("SAVE_CONFLICT"); }
         s.games.push((*actor, g));

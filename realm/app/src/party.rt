@@ -416,6 +416,7 @@ impl Party {
         if self.admitted.get(actor as usize - 1) != Some(&raw) { return Err("SAVE_CONFLICT"); }
         self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
         if self.calendar.land.is_some_and(|w| !worldevents::reached(&w, time)) { return Err("CLOCK_RANGE"); }
+        self.group.benefits(actor, &mut g)?;
         g.events.join(self.land(), self.bosses.zone());
         Ok((g, raw))
     }

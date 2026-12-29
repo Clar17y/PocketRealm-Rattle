@@ -440,7 +440,7 @@ impl Realms {
         }
     }
 
-    fn decide(&mut self, save: &Store, path: &str, form: &mut Form, time: u64, now: u64) -> Outcome<String> {
+    pub(crate) fn decide(&mut self, save: &Store, path: &str, form: &mut Form, time: u64, now: u64) -> Outcome<String> {
         let action = path.strip_prefix("/do/").ok_or("NOT_FOUND")?;
         let deed = deed(action, form)?;
         if let Deed::End(template, zone, target) = deed {
@@ -475,6 +475,7 @@ impl Realms {
             let old = &mut self.home.standings[target as usize - 1];
             self.home.chat.moved(target, old, &summary);
             *old = summary;
+            self.refresh_champion(target);
         } else {
             self.office.rule(&mut files, entry)?;
             if deed == Deed::Ban { self.desk.sessions.banned(target)?; }

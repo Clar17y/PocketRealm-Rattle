@@ -122,8 +122,7 @@ pub fn settle(state: &State, group: &Circle, land: Option<World>, d: &Decision, 
         _ => None,
     };
     for (actor, bytes) in &d.before {
-        let mut g = Game::decode(bytes, d.at)?;
-        group.check_member(*actor, &g)?;
+        let mut g = group.participant(*actor, bytes, d.at)?;
         g.events.join(land, 0);
         if g.bosses.mark != state.members[*actor as usize - 1].mark { return Err(BAD_SAVE); }
         s.games.push((*actor, g));
