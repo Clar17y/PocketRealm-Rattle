@@ -27,6 +27,8 @@ export async function http(lab,req,res) {
     if (service==='discord' && !/^\/api\/v10\/(interactions|webhooks)\//.test(r.path) &&
         req.headers.authorization!=='Bot '+lab.env.DISCORD_BOT_TOKEN)
       throw Error('Discord REST requires Authorization with the correct Bot token')
+    if (service==='discord' && !/^DiscordBot \(\S+, [^)\s]+\)/.test(req.headers['user-agent'] ?? ''))
+      throw Error('Discord REST requires User-Agent DiscordBot (address, version)')
     if (chunks.length) {
       if (service==='discord' && req.headers['content-type']?.split(';',1)[0].trim().toLowerCase()!=='application/json')
         throw Error('Discord REST bodies require Content-Type application/json')
