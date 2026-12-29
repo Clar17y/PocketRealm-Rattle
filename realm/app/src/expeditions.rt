@@ -1418,6 +1418,29 @@ pub mod tests {
     }
 
     #[test]
+    fn history_opens_the_fight_before_an_empty_recall() {
+        for fought in [false, true] {
+            let mut t = Trip::new("recalled", 10);
+            let id = t.launch(1);
+            if fought {
+                t.join(3, id);
+                t.take(Command::Start(id, true));
+                while t.run(id).step.status == RUNNING { t.wait(id); }
+            }
+            t.take(Command::Abandon(id));
+            let history = t.page(3, "/expeditions/history").unwrap();
+            assert!(history.contains(&format!(r#"/expeditions/{id}/1">View expedition"#)));
+            let first = t.page(3, &format!("/expeditions/{id}/1")).unwrap();
+            let empty = if fought {
+                assert!(first.contains(&format!(r#"/expeditions/{id}/2">Attempt 2"#)));
+                t.page(3, &format!("/expeditions/{id}/2")).unwrap()
+            } else { first };
+            assert!(empty.contains("No rounds recorded for this attempt."));
+            t.camp.close();
+        }
+    }
+
+    #[test]
     fn last_result_is_only_on_an_idle_page() {
         let mut t = Trip::new("last-result", 40);
         let page = |t: &Trip| t.page(3, "/expeditions").unwrap();

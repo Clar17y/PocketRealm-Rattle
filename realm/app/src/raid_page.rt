@@ -227,6 +227,11 @@ fn attempts_so_far(out: &mut String, run: &Run) {
     if run.step.wipes > 0 { let _ = write!(out, "<p>Attempt {}/3</p>", run.step.wipes + 1); }
 }
 
+// A recall can leave an empty retry after the last fight.
+fn reached(run: &Run) -> Option<usize> {
+    run.tries.iter().rposition(|t| !t.recalled || !t.bouts.is_empty() || t.room > 0)
+}
+
 fn attempt(run: &Run, number: u32) -> Option<Attempt<'_>> {
     let at = number.checked_sub(1)? as usize;
     if let Some(t) = run.tries.get(at) { return Some(Attempt { number, room:t.room, sides:t.sides.clone(), bouts:&t.bouts }); }
@@ -489,7 +494,7 @@ impl Scene<'_> {
         if a.bouts.first().is_some_and(|b| b.room != 0 || b.round > 1) {
             out.push_str("<p>Older rounds are no longer kept.</p>");
         } else if a.bouts.is_empty() {
-            out.push_str("<p>No round records are available for this attempt.</p>");
+            out.push_str("<p>No rounds recorded for this attempt.</p>");
         }
         self.contributions(out, &a.sides)?;
         if !a.bouts.is_empty() { out.push_str("<h3>Round Log</h3>"); }
@@ -543,7 +548,8 @@ impl Scene<'_> {
             }
             // A new recruitment resets the room, even after a defeat.
             if run.step.wipes < 3 {
-                if let Some(t) = run.tries.iter().rev().find(|t| !t.recalled || !t.bouts.is_empty() || t.room > 0) {
+                if let Some(i) = reached(run) {
+                    let t = &run.tries[i];
                     let _ = write!(out, " · Last room reached {}/{}", t.room + 1, rooms);
                 }
             }
@@ -565,7 +571,8 @@ impl Scene<'_> {
             self.summary(out, run);
             // An expedition that nobody joined in time has no attempt to show.
             if !run.tries.is_empty() {
-                let _ = write!(out, r#"<p><a href="/expeditions/{}/{}">View expedition</a></p>"#, run.id, run.tries.len());
+                let number = reached(run).map_or(run.tries.len(), |i| i + 1);
+                let _ = write!(out, r#"<p><a href="/expeditions/{}/{}">View expedition</a></p>"#, run.id, number);
             }
         }
         pager(out, "/expeditions/history", page, pages);
