@@ -1,6 +1,6 @@
 // Three rounds at the wheel with players of both sites. Whoever bets the same on red and on black gets the stake back,
 // so a round that is paid twice shows at once.
-import { both, check, gold, heard, leave, live, one, player, redis, sql, until, wait } from '../world.mjs'
+import { KINDS, both, check, gold, heard, leave, live, one, player, redis, sql, until, wait } from '../world.mjs'
 
 const red = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36])
 const STAKES = [['red', 'red', 100], ['black', 'black', 100], ['straight', '7', 10]]
@@ -45,14 +45,16 @@ export default async function () {
   check('the round is paid once and correctly', seen.every(r => r.result !== null && r.payout === r.due && r.gained === r.due), seen)
   const results = people.map(me => heard(me, me.home, 'casino:result').map(r => r.result))
   check('everybody hears every result once', results.every(list => list.join() === seen.map(r => r.result).join()), results)
-  // The phase "result" can come twice. The first round may have begun before the players came. Only a result has a number,
-  // and the original leaves out a field that it does not know.
+  // An original can announce any phase twice. Two servers of ours can do that only with "result". The first round may have begun
+  // before the players came. Only a result has a number, and the original leaves out a field that it does not know.
+  const ours = Object.values(KINDS).every(kind => kind === 'rattle')
   const phases = people.map(me => seen.map(r => {
-    const told = heard(me, me.home, 'casino:phase').filter(p => p.roundId === r.round)
-    return { names: [...new Set(told.map(p => p.phase))].join(' '), right: told.every(p => p.phase === 'result' ? p.result === r.result : !('result' in p)) }
+    const told = heard(me, me.home, 'casino:phase').filter(p => p.roundId === r.round), names = told.map(p => p.phase)
+    return { all: names.join(' '), names: [...new Set(names)].join(' '), right: told.every(p => p.phase === 'result' ? p.result === r.result : !('result' in p)) }
   }))
-  check('everybody hears every change of the phase', phases.every(list => list.every(({ names, right }, i) =>
-    right && (names === 'betting spinning result' || !i && names === 'spinning result'))), phases)
+  check('everybody hears every change of the phase' + (ours ? ', and only the result can come twice' : ''),
+    phases.every(list => list.every(({ all, names, right }, i) => right && (names === 'betting spinning result' || !i && names === 'spinning result')
+      && (!ours || /^(betting )?spinning result( result)?$/.test(all)))), phases)
   const calls = people.map(me => heard(me, me.home, 'casino:bet').length)
   check('everybody hears every bet once', calls.every(n => n === 54), calls)
   // Now the first bets of both sites open a round in the same moment. Two originals can begin two rounds and then forget one.

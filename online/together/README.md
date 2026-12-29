@@ -27,7 +27,7 @@ The clock is the real one, because the casino, boss rounds and sessions of both 
 
 | Name | Play |
 | --- | --- |
-| [wheel](scenarios/wheel.mjs) | Six players bet in three rounds at the casino, while both sites are asked again and again. They listen for bets, results and phases. Then all of them open a round in the same moment |
+| [wheel](scenarios/wheel.mjs) | Six players bet in three rounds at the casino, while both sites are asked again and again. They listen for bets, results and phases. With two Rattle servers only the phase `result` may come twice. Then all of them open a round in the same moment |
 | [boss](scenarios/boss.mjs) | Six fighters sign up at both sites for eight rounds. Both sites are asked at the moment when each round is due |
 | [raid](scenarios/raid.mjs) | Five members of a guild go through the start and six rounds of a raid in the same way. Then both sites get the order to play a whole room at once. After a wipe a member comes back in other clothes, once in each direction |
 | [words](scenarios/words.mjs) | Chat of the world, a place and a guild, people who leave, notices, a new password, a sign-out, pinned notes and online numbers |
@@ -36,7 +36,7 @@ The clock is the real one, because the casino, boss rounds and sessions of both 
 | [week](scenarios/week.mjs) | Weekly crowns on five Mondays in a row: the original first, the Rattle server first, the Rattle server alone, the original without its marks, and with new ones. In between somebody else holds the lock. With two originals, two jobs in the same moment |
 | [events](scenarios/events.mjs) | Both sites begin world events in the same moment, 25 times for each of three limits |
 | [rooms](scenarios/rooms.mjs) | A room fight by hand that begins on one site and goes on at the other, and a round that is sent to the wrong site |
-| [faults](scenarios/faults.mjs) | Redis stands still for 15 seconds, Redis loses everything, a server dies while bets are open, a lock is left behind, a count of sign-ins has no end |
+| [faults](scenarios/faults.mjs) | Redis stands still for 15 seconds, Redis loses everything, a server dies while bets are open, a lock is left behind, a count of sign-ins has no end. Before each of the first three faults both sites accept bets |
 
 [formats.json](formats.json) holds what two originals say to each other through Redis, byte for byte. [formats.mjs](formats.mjs) recorded it with the original's own libraries.
 
@@ -72,8 +72,9 @@ Checks that failed:
 
 ## What two originals do not manage
 
-The source of the original has these gaps. They can make a check fail for two copies of it, and some also if one original plays beside a
-Rattle server. The results above say which checks failed. Whether two copies open two rounds at the wheel depends on the moment.
+These reasons come from reading the source of the original. Its gaps can make a check fail for two copies of it, and some also if one
+original plays beside a Rattle server. The results above show which checks failed. Whether two copies open two rounds at the wheel
+depends on the moment.
 
 | Check | Reason |
 | --- | --- |

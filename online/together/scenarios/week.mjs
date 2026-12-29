@@ -1,7 +1,7 @@
 // The weekly crowns on several Mondays in a row. A week passes by moving what the servers have saved into the past.
 // The original does its job only in the first two minutes of a real Monday, so the scene runs that job of the original itself.
 import { createRequire } from 'node:module'
-import { KINDS, check, one, order, player, ready, redis, sql, until } from '../world.mjs'
+import { KINDS, check, one, order, player, ready, redis, sql, until, wait } from '../world.mjs'
 
 const WEEK = 604800000, DAY = 86400000
 process.env.LOG_LEVEL = 'silent'
@@ -101,6 +101,8 @@ export default async function () {
     tries.push(await until(() => asked > known, 90))
   }
   ear.disconnect()
+  // A server that did not respect the lock would write its crowns only now.
+  await wait(1000)
   await original()
   const { n: pieces } = await one('SELECT count(*)::int n FROM rattle.week_jobs')
   const during = await crowns()

@@ -35,12 +35,16 @@ export default async function () {
   }
 
   const atFirst = await gold(gamblers)
-  let accepted = 0
+  // The accepted bets of a stage. Every site that is alive must have at least one, or the stage shows nothing about it.
+  let accepted = 0, stage = {}
   const bets = async () => {
+    stage = { a: 0, b: 0 }
     await until(async () => (await gamblers[0].ask('a', 'GET', '/casino/roulette/round')).json?.phase === 'betting', 30)
     for (const me of gamblers) for (const color of ['red', 'black']) {
       const { status } = await me.ask(me.home, 'POST', '/casino/roulette/bet', { betType: color, betValue: color, amount: 100 })
-      if (status === 200) accepted++
+      if (status !== 200) continue
+      accepted++
+      stage[me.home]++
     }
   }
   // The gold decides. A second draw would write over the payouts of the first one, but its gold would come on top.
@@ -54,8 +58,8 @@ export default async function () {
     }, seconds)
     const rows = await all(), owed = bet => bet.amount * pays([bet.kind, bet.value], bet.result)
     const due = rows.reduce((sum, bet) => sum + owed(bet) - bet.amount, 0), gained = await gold(gamblers) - atFirst
-    check(what, accepted > 0 && rows.length === accepted && rows.every(bet => bet.result !== null && bet.payout === owed(bet)) && gained === due,
-      { bets: rows.length, results: [...new Set(rows.map(bet => bet.result))], due, gained })
+    check(what, Object.values(stage).every(bets => bets > 0) && rows.length === accepted
+      && rows.every(bet => bet.result !== null && bet.payout === owed(bet)) && gained === due, { stage, bets: rows.length, results: [...new Set(rows.map(bet => bet.result))], due, gained })
   }
   await meet('both sites hear each other before the faults')
 
