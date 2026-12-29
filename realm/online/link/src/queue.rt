@@ -7,14 +7,15 @@ use std::time::{Duration, Instant};
 pub type Words = Vec<Vec<u8>>;
 
 const PLACES: usize = 4096;
-const BYTES: usize = 16 << 20;
+/// 16 MiB.
+const BYTES: usize = 16_777_216;
 /// Keys to delete that are kept while Redis is away. What they hold ends by itself within ten minutes.
 const KEYS: usize = 65_536;
 /// Nobody wants to hear a message that is older.
 const FRESH: Duration = Duration::from_secs(5);
 /// What goes out at once.
 const BATCH: usize = 64;
-const BATCH_BYTES: usize = 1 << 20;
+const BATCH_BYTES: usize = 1_048_576;
 const BATCH_KEYS: usize = 1000;
 
 #[derive(Default)]

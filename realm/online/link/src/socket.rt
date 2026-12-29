@@ -13,8 +13,8 @@ use tls::client::{ClientConfig, ServerName};
 use tls::stream::{ConnectError, TlsStream};
 use x509::trust::{RootVerifier, Roots};
 
-/// Nothing that the game asks for comes near these.
-const LIMITS: Limits = Limits { max_depth: 8, max_elements: 10_000, max_bulk: 1 << 20, max_line: 1 << 14, max_reply: 2 << 20 };
+/// Nothing that the game asks for comes near these. An answer has at most 2 MiB, and one text in it 1 MiB.
+const LIMITS: Limits = Limits { max_depth: 8, max_elements: 10_000, max_bulk: 1_048_576, max_line: 16_384, max_reply: 2_097_152 };
 
 /// Why there is no answer. The words are for the log, so they have no value of a setting.
 #[derive(Clone, Debug, PartialEq, Eq)]
