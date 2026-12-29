@@ -12,7 +12,9 @@ The password goes out after that. `AUTH` has to answer `OK`.
 
 Whoever asks takes an idle connection or opens one, so there are never more than threads that ask in the same moment.
 One that nobody has used for 60 seconds ends within the next 10. If a host has several addresses, each gets its share of
-the time. One thread looks up the name for everybody who waits, because the system does that without a limit.
+the time. One thread looks up the name for everybody who waits, because the system does that without a limit. Each new
+connection begins a new lookup. If the last one took longer than a question can wait, the new one gets half of the time,
+and then the last result counts. It counts for 30 seconds at most.
 
 ## Questions
 
@@ -23,7 +25,8 @@ One answer has at most 2 MiB, one text 1 MiB, a list 10,000 elements and lists i
 
 `Away` does not say what Redis has done. A command can still run after its time, and a lock can stand until it runs out.
 After a failure everybody gets `Away` at once for a second, and all idle connections end. If Redis only refuses a
-command, just that connection ends. `lock` takes nothing but `OK` for a lock, and `unlock` removes only the own one.
+command, just that connection ends. The same holds if the time runs out for a question that had less than 100 ms,
+because that says nothing about Redis. `lock` takes nothing but `OK` for a lock, and `unlock` removes only the own one.
 
 ## Notices
 
@@ -31,17 +34,21 @@ command, just that connection ends. `lock` takes nothing but `OK` for a lock, an
 A message goes out at most once. It is dropped after 5 seconds, when the queue is full, and when its connection breaks.
 A key to delete is never dropped, except beyond 65,536 of them during one outage. Then each goes out once, before
 everything else. Every command other than `DEL` counts as a message.
+If Redis is there but refuses to delete, for example because it cannot save, the messages go on without the keys. The
+keys are tried again after 1, 2 and then every 4 seconds.
 
 ## Listening
 
 `listen` starts one thread with a connection of its own. `joined` comes once all names are confirmed, and again after
 every new connection. Messages before that count as lost. After 30 seconds of silence the thread sends a `PING` and
-waits 5 seconds for a sign of life. The pauses between two tries grow from 0.2 to 5 seconds.
+waits 5 seconds for a sign of life. A refusal is one too, because a Redis that cannot save refuses even a `PING`.
+A connection that is given up ends for Redis at once. Otherwise the others would wait for its answers.
+The pauses between two tries grow from 0.2 to 5 seconds.
 
 ## Stopping
 
 `stop` first ends the connection that listens, because the original waits for an answer from every listener. Then what
-waits in `send` gets one second. If Redis was away, there is one more try.
+waits in `send` gets one second. If Redis was away, there is one more try, also in the second in which nobody else asks.
 
 The log gets the code of a refusal, such as `WRONGPASS`, and never its text, which can repeat a key, a value or the password.
 All of this is tested in the package and in [the trials](../trial/link.py). Nothing of it is proved.

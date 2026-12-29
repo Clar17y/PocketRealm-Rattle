@@ -18,6 +18,11 @@ pub const SHORT: Limits = Limits { max_depth: 8, max_elements: 10_000, max_bulk:
 /// For what the others say. An original tells over 1 KiB about each person in a room, all in one text.
 pub const LONG: Limits = Limits { max_depth: 8, max_elements: 10_000, max_bulk: 8_388_608, max_line: 16_384, max_reply: 9_437_184 };
 
+/// Whoever has less time for a connection or a question may fail although Redis is well.
+pub const ENOUGH: Duration = Duration::from_millis(100);
+/// So long the last lookup can stand in for one that takes too long.
+const KNOWN: Duration = Duration::from_secs(30);
+
 /// Why there is no answer. The words are for the log, so they have no value of a setting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trouble {
@@ -162,26 +167,38 @@ impl Socket {
 struct Names { state: Mutex<Lookup>, news: Condvar }
 
 #[derive(Default)]
-struct Lookup { running: bool, count: u64, found: Vec<SocketAddr> }
+struct Lookup { running: bool, count: u64, found: Vec<SocketAddr>, ended: Option<Instant>, took: Duration }
+
+impl Lookup {
+    /// Whether the last result may still count.
+    fn known(&self) -> bool { !self.found.is_empty() && self.ended.is_some_and(|ended| ended.elapsed() <= KNOWN) }
+}
 
 impl Names {
+    /// A new answer always comes first, because Redis may have moved. But if the last one took longer than this question
+    /// can wait, the new one gets only half of the time, and then the last one counts.
     fn find(self: &Arc<Self>, end: Instant, look: impl FnOnce() -> Vec<SocketAddr> + Send + 'static) -> Result<Vec<SocketAddr>, Trouble> {
         let mut state = held(&self.state);
         if !state.running {
             let names = self.clone();
             thread::Builder::new().spawn(move || {
+                let since = Instant::now();
                 let found = look();
                 let mut state = held(&names.state);
-                *state = Lookup { running: false, count: state.count.wrapping_add(1), found };
+                *state = Lookup { running: false, count: state.count.wrapping_add(1), found, ended: Some(Instant::now()), took: since.elapsed() };
                 names.news.notify_all();
             }).map_err(|_| Trouble::Nobody)?;
             state.running = true;
         }
         let count = state.count;
+        let left = end.saturating_duration_since(Instant::now());
+        let spare = if state.took.saturating_add(ENOUGH) > left { left / 2 } else { Duration::ZERO };
         while state.count == count {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() { return Err(Trouble::Late); }
-            state = wait(&self.news, state, left);
+            let spare = if state.known() { spare } else { Duration::ZERO };
+            if left <= spare { break; }
+            state = wait(&self.news, state, left.saturating_sub(spare));
         }
         Ok(state.found.clone())
     }
@@ -321,5 +338,29 @@ mod tests {
         release.send(()).unwrap();
         assert_eq!(other.join().unwrap(), Ok(vec![address]));
         assert_eq!(names.find(soon(5000), Vec::new), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_lookup_that_came_too_late_helps_the_next_question() {
+        let names = Arc::new(Names::default());
+        let [old, new, newest] = [1, 2, 3].map(|port| SocketAddr::from(([127, 0, 0, 1], port)));
+        let soon = |ms| Instant::now().checked_add(Duration::from_millis(ms)).unwrap();
+        let slow = |address| move || { thread::sleep(Duration::from_millis(600)); vec![address] };
+        let done = || while held(&names.state).running { thread::sleep(Duration::from_millis(5)); };
+        assert_eq!(names.find(soon(500), slow(old)), Err(Trouble::Late));
+        done();
+        assert_eq!(names.find(soon(500), slow(new)), Ok(vec![old]));
+        done();
+        // Redis has moved. Whoever gets a new answer in time never uses the last one.
+        assert_eq!(names.find(soon(500), move || vec![newest]), Ok(vec![newest]));
+        assert_eq!(names.find(soon(500), slow(new)), Err(Trouble::Late));
+        done();
+        held(&names.state).ended = Instant::now().checked_sub(Duration::from_secs(31));
+        assert_eq!(names.find(soon(500), slow(old)), Err(Trouble::Late));
+        done();
+        // An answer without an address helps nobody.
+        assert_eq!(names.find(soon(5000), Vec::new), Ok(Vec::new()));
+        held(&names.state).took = Duration::from_secs(1);
+        assert_eq!(names.find(soon(200), slow(old)), Err(Trouble::Late));
     }
 }

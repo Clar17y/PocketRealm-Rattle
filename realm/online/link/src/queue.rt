@@ -24,6 +24,8 @@ pub struct Queue {
     bytes: usize,
     // These go out first.
     keys: BTreeSet<Vec<u8>>,
+    // Redis has refused to delete them. Until then only messages go out.
+    hold: Option<Instant>,
     pub lost: usize,
     pub stopping: bool,
     pub ended: bool,
@@ -32,14 +34,21 @@ pub struct Queue {
 // A word also costs memory of its own.
 fn size(words: &Words) -> usize { words.iter().fold(0, |sum, word| sum.saturating_add(word.len()).saturating_add(32)) }
 
-fn deletes(words: &Words) -> bool { words.first().is_some_and(|word| word == b"DEL") }
+pub fn deletes(words: &Words) -> bool { words.first().is_some_and(|word| word == b"DEL") }
 
 impl Queue {
     pub fn is_empty(&self) -> bool { self.waiting.is_empty() && self.keys.is_empty() }
 
+    /// How long the next batch has to wait. None if there is nothing to send.
+    pub fn pause(&self, now: Instant) -> Option<Duration> {
+        if self.is_empty() { return None; }
+        let hold = self.hold.filter(|_| self.waiting.is_empty());
+        Some(hold.map_or(Duration::ZERO, |until| until.saturating_duration_since(now)))
+    }
+
     pub fn put(&mut self, now: Instant, words: Words) {
         let bytes = self.bytes.saturating_add(size(&words));
-        if self.waiting.len() >= PLACES || bytes > BYTES { return self.keep(words); }
+        if self.waiting.len() >= PLACES || bytes > BYTES || self.hold.is_some() && deletes(&words) { return self.keep(words); }
         self.bytes = bytes;
         self.waiting.push_back((now, words));
     }
@@ -60,7 +69,10 @@ impl Queue {
     /// What goes out next, in one piece.
     pub fn batch(&mut self, now: Instant) -> Vec<Words> {
         let mut batch = Vec::new();
-        if !self.keys.is_empty() {
+        // Only a server that stops asks before the hold is over and without a message. It tries the keys once more.
+        let open = self.waiting.is_empty() || self.hold.is_none_or(|until| until <= now);
+        if open && !self.keys.is_empty() {
+            self.hold = None;
             let mut words = vec![b"DEL".to_vec()];
             while words.len() <= BATCH_KEYS && let Some(key) = self.keys.pop_first() { words.push(key); }
             batch.push(words);
@@ -77,6 +89,14 @@ impl Queue {
 
     /// Nobody knows what has become of these. A message must not come twice, but a key can be deleted again.
     pub fn failed(&mut self, batch: Vec<Words>) { for words in batch { self.keep(words); } }
+
+    /// Redis is there and refuses to delete. All keys wait for so long, and no message waits for them.
+    pub fn refused(&mut self, now: Instant, time: Duration) {
+        self.hold = now.checked_add(time);
+        self.again(now);
+    }
+
+    pub fn holds(&self) -> bool { self.hold.is_some() }
 
     /// Redis was away. Now each key counts once, and before everything else.
     pub fn again(&mut self, now: Instant) {
@@ -156,6 +176,39 @@ mod tests {
         assert_eq!((queue.waiting.len(), queue.lost), (15, 5));
         // A large message goes out alone.
         assert_eq!(queue.batch(now).len(), 1);
+    }
+
+    #[test]
+    fn refused_keys_let_the_messages_pass() {
+        let (mut queue, now) = filled(&["PUBLISH a 1", "DEL k", "PUBLISH b 2"]);
+        let second = Duration::from_secs(1);
+        let over = now.checked_add(second).unwrap();
+        queue.failed(vec![words("DEL m")]);
+        queue.refused(now, second);
+        queue.put(now, words("DEL l"));
+        queue.put(now, words("PUBLISH a 3"));
+        assert_eq!(queue.pause(now), Some(Duration::ZERO));
+        assert_eq!(text(queue.batch(now)), ["PUBLISH a 1", "PUBLISH b 2", "PUBLISH a 3"]);
+        assert_eq!((queue.pause(now), queue.pause(over)), (Some(second), Some(Duration::ZERO)));
+        queue.put(over, words("PUBLISH a 4"));
+        assert_eq!(text(queue.batch(over)), ["DEL k l m"]);
+        // Redis deletes again, so the order counts again.
+        queue.put(over, words("DEL k"));
+        assert_eq!(text(queue.batch(over)), ["PUBLISH a 4", "DEL k"]);
+        assert_eq!((queue.pause(over), queue.lost), (None, 0));
+        // Whoever stops does not wait for the keys.
+        queue.failed(vec![words("DEL k")]);
+        queue.refused(now, second);
+        assert_eq!(text(queue.batch(now)), ["DEL k"]);
+    }
+
+    #[test]
+    fn a_long_outage_keeps_only_so_many_keys() {
+        let (mut queue, _) = filled(&[]);
+        for i in 0..KEYS { queue.failed(vec![words(&format!("DEL {i}"))]); }
+        queue.failed(vec![words("DEL more 0"), words("DEL most")]);
+        assert_eq!((queue.keys.len(), queue.lost), (65_536, 0));
+        assert!(queue.keys.contains(&b"0"[..]) && !queue.keys.contains(&b"more"[..]));
     }
 
     #[test]
