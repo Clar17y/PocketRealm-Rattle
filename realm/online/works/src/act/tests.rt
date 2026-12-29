@@ -138,7 +138,11 @@ impl Store for Redis {
         assert!(within <= onlinelink::PATIENCE);
         note(&self.log, &if words[0] == b"EVAL" { "EVAL".to_string() } else { said(words) });
         if self.away { return Err(Away); }
-        Ok(if self.taken { Answer::Nothing } else { Answer::Number(1) })
+        Ok(match words[0] {
+            b"SET" if self.taken => Answer::Nothing,
+            b"SET" => Answer::Text(b"OK".to_vec()),
+            _ => Answer::Number(1),
+        })
     }
     fn send(&self, words: Vec<Vec<u8>>) {
         note(&self.log, &format!("later {}", said(&words.iter().map(|word| word.as_slice()).collect::<Vec<_>>())));
