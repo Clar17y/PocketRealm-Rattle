@@ -230,3 +230,17 @@ fn draw_without_winner_and_replay_icons() {
     let result = botcards::show(&card("discord/duelCard", "buildReplayCard", &[replay]).unwrap());
     for token in ["<:heal_hp:", "#1", "<:crit:", "#2"] { assert!(result.contains(token)); }
 }
+
+#[test]
+fn replay_uses_uploaded_bars_actions_and_knockout() {
+    let entry = object!{"action":"spell","combatantAHpAfter":5u32,"combatantBHpAfter":0u32};
+    let replay = object!{"id":"d1","page":1u32,"pageSize":10u32,"entries":vec![entry],"hasMore":false,
+        "summary":object!{"challengerMaxHp":10u32}};
+    let map = object!{"hp_full":"<:hp_full:1500000000000000001>", "bar_empty":"<:bar_empty:1500000000000000002>",
+        "magic":"<:magic:1500000000000000003>", "ko":"<:ko:1500000000000000004>"};
+    let data = card("discord/duelCard", "buildReplayCard", &[replay, Json::Null, map]).unwrap();
+    let result = botcards::show(&data);
+    assert_eq!(result.matches("<:hp_full:1500000000000000001>").count(), 5);
+    assert_eq!(result.matches("<:bar_empty:1500000000000000002>").count(), 5);
+    assert!(result.contains("<:magic:1500000000000000003>") && result.contains("<:ko:1500000000000000004>"));
+}

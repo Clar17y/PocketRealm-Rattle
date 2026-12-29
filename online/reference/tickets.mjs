@@ -82,6 +82,7 @@ try {
   await check('empty flags', ['--limit=','--createdAfter='])
   for (const flag of ['--limit=0','--limit=-2','--limit=2.5','--limit=+1','--format=','--format=csv',
     '--status=,','--status=new,other','--createdAfter=no']) await check(flag, [flag], null)
+  await check('bad database setting', [], null, 'invalid-private-db')
   await check('offline', [], null, url.replace(':5432/', ':1/'))
   assert(isDeepStrictEqual(before, await store.snapshot()), 'export changed rows')
   if (record) save(file, steps)

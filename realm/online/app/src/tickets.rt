@@ -24,19 +24,19 @@ fn utc(raw: &str) -> Option<String> {
     let hours = digits.get(..2)?.parse::<i32>().ok()?;
     let minutes = digits.get(2..)?.parse::<i32>().ok()?;
     if hours >= 24 || minutes >= 60 { return None; }
-    let offset = hours * 60 + minutes;
-    let local = clock.get(..2)?.parse::<i32>().ok()? * 60 + clock.get(3..5)?.parse::<i32>().ok()?;
-    let total = if time.get(at..)?.starts_with('+') { local - offset } else { local + offset };
+    let offset = hours.checked_mul(60)?.checked_add(minutes)?;
+    let local = clock.get(..2)?.parse::<i32>().ok()?.checked_mul(60)?.checked_add(clock.get(3..5)?.parse().ok()?)?;
+    let total = if time.get(at..)?.starts_with('+') { local.checked_sub(offset)? } else { local.checked_add(offset)? };
     let mut year = day.get(..4)?.parse::<i32>().ok()?;
     let mut month = day.get(5..7)?.parse::<i32>().ok()?;
-    let mut date = day.get(8..)?.parse::<i32>().ok()? + total.div_euclid(1440);
+    let mut date = day.get(8..)?.parse::<i32>().ok()?.checked_add(total.div_euclid(1440))?;
     let valid = |y, m, d| api::text::is_date_time(&format!("{y:04}-{m:02}-{d:02}T00:00Z"));
     if date == 0 {
-        if month == 1 { month = 12; year -= 1; } else { month -= 1; }
+        if month == 1 { month = 12; year = year.checked_sub(1)?; } else { month = month.checked_sub(1)?; }
         date = (28..=31).rev().find(|&d| valid(year, month, d))?;
     } else if !valid(year, month, date) {
         date = 1;
-        if month == 12 { month = 1; year += 1; } else { month += 1; }
+        if month == 12 { month = 1; year = year.checked_add(1)?; } else { month = month.checked_add(1)?; }
     }
     let minute = total.rem_euclid(1440);
     let stamp = format!("{year:04}-{month:02}-{date:02}T{:02}:{:02}{}Z", minute / 60, minute % 60, clock.get(5..)?);

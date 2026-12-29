@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 from outside import Capture, certified, service
 
@@ -59,7 +60,7 @@ def setup():
     assert not box.received
     settings = folder / '.discord-setup.env'
     settings.write_text("# keep\nDISCORD_BOT_TOKEN='" + TOKEN + "'\nDISCORD_AUTOMOD_EXTRA_KEYWORDS= extra , ,word\n")
-    os.chmod(settings, 0o644)
+    os.chmod(settings, 0o600)
     root = '/guilds/' + GUILD
     roles, channels, rules = root + '/roles', root + '/channels', root + '/auto-moderation/rules'
     state = {roles: [], channels: [], rules: []}
@@ -99,6 +100,8 @@ def setup():
     box.reply = reply
     invoke('setup', error='permissions', DISCORD_BOT_TOKEN='ignored')
     assert HOOK not in settings.read_text()
+    settings.write_text("# keep\nDISCORD_AUTOMOD_EXTRA_KEYWORDS= extra , ,word\n")
+    os.chmod(settings, 0o644)
     out = invoke('setup')
     assert 'Roles: 0 created, 12 existing.' in out and 'AutoMod rules: 4 created, 0 updated.' in out
     assert [r['trigger_type'] for r in state[rules]] == [3, 5, 4, 1]
@@ -121,6 +124,11 @@ def setup():
     box.received.clear()
     invoke('setup', error='conflicting')
     assert not any(method == 'PATCH' and path.startswith(rules) for method, path, _ in box.received)
+    for status, error in [(401, 'DISCORD_BOT_TOKEN'), (403, 'permissions'), (404, 'IDs'), (429, 'Wait'), (500, 'connection')]:
+        box.received.clear()
+        box.reply = lambda method, path, body: (status, dict(message=TOKEN, retry_after=0.1)) if path == roles else reply(method, path, body)
+        invoke('setup', error=error)
+        assert len(box.received) == 2 and settings.read_text() == saved
     for broken in [b'{', [], {}, dict(id=False)]:
         box.reply = lambda *_: (200, broken)
         invoke('setup', error='invalid')
@@ -140,28 +148,40 @@ def emojis():
     (folder / 'icons/ko.PNG').write_bytes(b'abc')
     (folder / 'hp_full.png').write_bytes(b'xyz')
     items = []
-    fault = [500]
+    fault = [403, 429, 500]
+    retry = []
 
     def reply(method, path, body):
         assert path == '/applications/' + USER + '/emojis'
         if method == 'GET':
             return 200, dict(items=items)
-        if fault:
-            return fault.pop(), dict(message=TOKEN)
+        if items:
+            retry.append(time.monotonic())
+            if fault:
+                return fault.pop(), dict(message=TOKEN, retry_after=0.25)
         assert base64.b64decode(body['image'].split(',')[1]) == (b'xyz', b'abc')[len(items)]
         items.append(dict(name=body['name'], id=(GUILD, USER)[len(items)]))
         return 201, items[-1]
 
     box.reply = reply
+    invoke('emojis', '.', error='permissions')
+    assert len(items) == 1 and len(box.received) == 5
+    assert retry[2] - retry[1] >= 0.24
+    box.received.clear()
     out = invoke('emojis', '.')
     assert out == f'DISCORD_EMOJI_MAP=hp_full=<:hp_full:{GUILD}>,ko=<:ko:{USER}>\n'
-    assert len(box.received) == 4
+    assert len(box.received) == 2
     assert invoke('emojis', '.', DISCORD_EMOJI_MAP=out.strip().split('=', 1)[1]) == out
-    assert len(box.received) == 5
+    assert len(box.received) == 3
+    for status, error, attempts in [(401, 'DISCORD_BOT_TOKEN', 1), (404, 'IDs', 1), (500, 'connection', 4)]:
+        box.received.clear()
+        box.reply = lambda method, *_: (200, dict(items=[])) if method == 'GET' else (status, dict(message=TOKEN))
+        invoke('emojis', '.', error=error)
+        assert len(box.received) == 1 + attempts
     for broken in [b'{', {}, dict(items=[{}]), dict(items=True)]:
         box.reply = lambda *_: (200, broken)
         invoke('emojis', '.', error='invalid')
-    print('Emoji upload, retry, map round trip, repeat and broken replies passed.')
+    print('Emoji upload, 500 retry, 429 wait, 403 resume, map round trip, repeat and broken replies passed.')
 
 
 with certified() as folder, service(folder, handler=Discord) as (box, tls):
