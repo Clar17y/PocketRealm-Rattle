@@ -122,8 +122,7 @@ pub fn settle(state: &State, group: &Circle, guilds: &Rc<Present>, d: &Decision)
     s.next.revision = mark;
     s.next.updated = d.at;
     for (actor, bytes) in &d.before {
-        let g = Game::decode(bytes, d.at)?;
-        group.check_member(*actor, &g)?;
+        let g = group.participant(*actor, bytes, d.at)?;
         if g.raids.mark != state.marks[*actor as usize - 1] { return Err(BAD_SAVE); }
         if g.raids.joined < state.places(*actor) { return Err("SAVE_CONFLICT"); }
         s.games.push((*actor, g));
@@ -283,7 +282,8 @@ impl Settling {
             self.note(raid_hall::COMPLETED, run.tier, 0);
         }
         for m in run.party.iter_mut() {
-            self.effect(m.actor).tokens = pay;
+            let room = u32::MAX - self.game(m.actor)?.raids.tokens;
+            self.effect(m.actor).tokens = pay.min(room);
             for (i, percent) in raids::REST.into_iter().enumerate() { m.pools[i] = raids::rest(m.pools[i], m.caps[i], percent); }
             m.threat = 0;
             m.target = NOBODY;
@@ -624,11 +624,10 @@ impl Ledger {
 
     /// The step that has waited longest. After a long stop an expedition takes
     /// one, and the next follows from then.
-    pub fn due(&self, hall: &Hall, now: u64, allow_start: bool) -> Option<Job> {
+    pub fn due(&self, hall: &Hall, now: u64) -> Option<Job> {
         if now < self.state.updated { return None; }
         if let Some(r) = self.state.runs.iter().find(|r| hall.guild(r.guild).is_none()) { return Some(Job::Forget(r.guild)); }
         self.state.runs.iter()
-            .filter(|r| allow_start || r.step.status == RUNNING)
             .filter(|r| raids::due(r.step.status, r.step.next, now) && self.waits(r.id, now).is_none())
             .min_by_key(|r| r.step.next).map(|r| Job::Step(r.id))
     }
@@ -902,7 +901,7 @@ pub mod tests {
             self.take(if step.status == RECRUITING { Command::Start(id, false) } else { Command::Round(id) })
         }
 
-        fn due(&self, at: u64) -> Option<Job> { self.ledger.due(&self.hall(), at, true) }
+        fn due(&self, at: u64) -> Option<Job> { self.ledger.due(&self.hall(), at) }
 
         // The next step of any expedition, as the clock takes it.
         fn tick(&mut self) {
@@ -977,16 +976,36 @@ pub mod tests {
     }
 
     #[test]
-    fn a_quiet_season_only_advances_running_expeditions() {
-        let mut t = Trip::new("quiet", 40);
-        let id = t.launch(1);
-        t.join(3, id);
-        let due = t.run(id).step.next;
-        assert_eq!(t.due(due), Some(Job::Step(id)));
-        assert_eq!(t.ledger.due(&t.hall(), due, false), None);
-        t.take(Command::Start(id, true));
-        assert_eq!(t.ledger.due(&t.hall(), t.run(id).step.next, false), Some(Job::Step(id)));
-        t.camp.close();
+    fn a_quiet_season_decides_recruitment_until_the_first_merge() {
+        use crate::party::{Pace, Party};
+        for count in [4, 5, 0] {
+            let mut t = Trip::new("quiet", 10);
+            let id = t.launch(1);
+            if count == 0 {
+                t.join(3, id);
+                t.take(Command::Start(id, true));
+                while t.run(id).step.status == RUNNING { t.wait(id); }
+                assert_eq!(t.run(id).step.wipes, 1);
+            }
+            for actor in 1..=count { t.join(actor, id); }
+            let due = t.run(id).step.next;
+            let save = &t.camp.store;
+            let reopen = |at| Party::open(save, t.camp.group.clone(), seen(save), at, Pace::Quiet, None).unwrap();
+            let mut party = reopen(due - 1);
+            party.jobs(save, due - 1).unwrap();
+            assert_eq!(party.raids.state.run(id).unwrap().step.status, RECRUITING);
+            party.jobs(save, due).unwrap();
+            let revision = party.raids.state.revision;
+            assert_eq!(revision, t.ledger.state.revision + 1);
+            let mut party = reopen(due);
+            party.jobs(save, due).unwrap();
+            let step = party.raids.state.run(id).unwrap().step;
+            assert_eq!(step.status, if count == 5 { RUNNING } else { FAILED });
+            party.pace = Pace::Still;
+            party.jobs(save, due + DAY).unwrap();
+            assert_eq!(party.raids.state.revision, revision);
+            t.camp.close();
+        }
     }
 
     fn notices(t: &Trip, actor: u32, launch: bool, end: bool) -> String {
@@ -1015,6 +1034,31 @@ pub mod tests {
         t.join(3, id);
         t.take(Command::Abandon(id));
         assert!(!notices(&t, 3, false, true).contains("Expedition Failed"));
+        t.camp.close();
+    }
+
+    #[test]
+    fn capped_tokens_do_not_delay_the_other_fighters() {
+        let mut t = Trip::new("token-limit", 100);
+        let mut g = t.camp.game(1, t.at);
+        let steps = 12_000_000;
+        g.raids.mark = steps;
+        g.raids.steps = steps;
+        g.raids.joined = 1;
+        g.raids.tokens = u32::MAX - 1;
+        g.version += steps;
+        t.camp.put(1, g.encode());
+        t.ledger.state.revision = steps;
+        t.ledger.state.marks[0] = steps;
+        let id = t.launch(1);
+        for actor in 1..=5 { t.join(actor, id); }
+        t.wait(id);
+        let pay = raids::tokens(t.run(id).rooms().0[0].0, 1);
+        t.stopped = Some(Vec::new());
+        t.take(Command::Sweep(id));
+        t.ledger = start(&mut t.camp, t.at).unwrap();
+        assert_eq!(t.camp.game(1, t.at).raids.tokens, u32::MAX);
+        assert_eq!(t.camp.game(2, t.at).raids.tokens, pay + raids::bonus(pay));
         t.camp.close();
     }
 
@@ -1315,10 +1359,9 @@ pub mod tests {
             let page = t.page(3, "/expeditions").unwrap();
             let section = page.split_once("Participants (3)").unwrap().1;
             let list = section.split_once("<ul>").unwrap().1.split_once("</ul>").unwrap().0;
-            // Action URLs and hidden player fields also name the reader.
-            let names: Vec<_> = list.split("<li>").skip(1).map(|row| {
-                row.trim_start_matches("<strong>").split('<').next().unwrap()
-            }).collect();
+            // Read just the labels. Forms and the contribution summary repeat names.
+            let names: Vec<_> = list.split("<li>").skip(1).map(|row|
+                row.strip_prefix("<strong>").unwrap_or(row).split('<').next().unwrap()).collect();
             assert_eq!(names, ["Cedar (you)", "Hazel", "Briar"]);
             assert!(!t.page(4, "/expeditions").unwrap().contains("(you)"));
             assert_eq!(t.run(id).party[0].actor, 1);

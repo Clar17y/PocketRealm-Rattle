@@ -148,8 +148,7 @@ fn settle(state: &State, group: &Circle, d: &Decision, guild: &Rc<Present>) -> O
     let actors = d.what.actors();
     let mut games = Vec::with_capacity(2);
     for (actor, bytes) in actors.iter().zip(&d.before) {
-        let g = Game::decode(bytes, d.at)?;
-        group.check_member(*actor, &g)?;
+        let g = group.participant(*actor, bytes, d.at)?;
         if !state.knows(*actor, &g) { return Err(BAD_SAVE); }
         games.push(g);
     }

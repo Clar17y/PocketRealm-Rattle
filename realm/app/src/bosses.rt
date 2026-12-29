@@ -122,8 +122,7 @@ pub fn settle(state: &State, group: &Circle, land: Option<World>, d: &Decision, 
         _ => None,
     };
     for (actor, bytes) in &d.before {
-        let mut g = Game::decode(bytes, d.at)?;
-        group.check_member(*actor, &g)?;
+        let mut g = group.participant(*actor, bytes, d.at)?;
         g.events.join(land, 0);
         if g.bosses.mark != state.members[*actor as usize - 1].mark { return Err(BAD_SAVE); }
         s.games.push((*actor, g));
@@ -1313,6 +1312,8 @@ pub mod tests {
         ledger.commit(&mut camp.files(), &d, s).unwrap();
         let (d, s) = ledger.prepare(&mut camp.files(), Command::Join(2, false), due).unwrap();
         ledger.commit(&mut camp.files(), &d, s).unwrap();
+        let left = 1_000_000_000 - camp.game(1, due).field.character_xp;
+        camp.play(1, Action::Host(crate::host_act::Deed::Experience(left)), due);
         ledger.state.fights[0].past[0].hp = 1;
         ledger.state.seed = 1846;
         let end = ledger.state.open().unwrap().deadline();
@@ -1323,6 +1324,11 @@ pub mod tests {
         assert!(prize.items.contains(&(33, 4)));
         interrupt("overflow", &ledger.state, &group, &camp.members, None, &d, &s);
         let winner = &s.changes.iter().find(|c| c.actor == 1).unwrap().game;
+        assert_eq!((winner.field.character_xp, winner.bosses.wins[0]), (1_000_000_000, 250_001));
+        assert!(prize.xp > 0);
+        let other = &s.changes.iter().find(|c| c.actor == 2).unwrap().game;
+        let second = s.next.fights[0].side(2).unwrap().spoils.as_ref().unwrap();
+        assert_eq!((other.bosses.wins[0], cargo::carried(other, boss_log::TROPHIES[0])), (1, second.trophies));
         assert_eq!(cargo::carried(winner, key), field::MAX_STOCK);
         let html = ledger.page(&group, 1, winner, "/bosses", end).unwrap();
         assert!(html.contains("Wolf Pelt × 2") && html.contains("Alpha Wolf Fang × "));

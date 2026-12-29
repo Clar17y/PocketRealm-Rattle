@@ -203,6 +203,11 @@ impl Reports {
         Ok(())
     }
 
+    fn room_for(&self, reporter: u32) -> Outcome<()> {
+        let waiting = self.rows.iter().filter(|r| r.reporter == reporter && operations::listed(r.state)).count();
+        if waiting >= OPEN { Err("REPORT_LIMIT") } else { Ok(()) }
+    }
+
     /// Add a report and return its number. Sending the same form twice gives
     /// the same report, and then nothing changes.
     pub fn add(&mut self, report: Report, after: u32) -> Outcome<(u32, bool)> {
@@ -219,8 +224,7 @@ impl Reports {
             && r.texts[..NOTE] == report.texts[..NOTE] && (r.privacy, r.category, r.area) == (report.privacy, report.category, report.area)) {
             return Ok((prior.serial, false));
         }
-        let mine = || self.rows.iter().filter(|r| r.reporter == report.reporter);
-        if mine().filter(|r| operations::listed(r.state)).count() >= OPEN { return Err("REPORT_LIMIT"); }
+        self.room_for(report.reporter)?;
         self.written = self.written.checked_add(1).ok_or("REPORTS_FULL")?;
         let serial = self.written;
         let reference = crate::account_store::random()?;
@@ -232,9 +236,14 @@ impl Reports {
     /// Change one report. Returns its state before and after.
     pub fn change(&mut self, serial: u32, update: Update, now: u64) -> Outcome<(u32, u32)> {
         let links = update.duplicates;
-        let r = self.rows.iter_mut().find(|r| r.serial == serial).ok_or("NOT_FOUND")?;
+        let index = self.rows.iter().position(|r| r.serial == serial).ok_or("NOT_FOUND")?;
+        let r = &self.rows[index];
         if update.reference.is_some_and(|key| key != r.reference()) { return Err("STALE_FORM"); }
         let before = r.state;
+        if !operations::listed(before) && update.state.is_some_and(operations::listed) {
+            self.room_for(r.reporter)?;
+        }
+        let r = &mut self.rows[index];
         if let Some(state) = update.state {
             r.closed = operations::closing(r.state, state, r.closed, now);
             r.state = state;

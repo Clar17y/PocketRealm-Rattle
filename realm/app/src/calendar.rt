@@ -86,8 +86,7 @@ pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(World, Option<
 
 // The same land, journey, boss and guilds always give the same event and file.
 fn settle(land: &World, group: &Circle, bosses: &Ledger, guilds: &Guilds, d: &Decision) -> Outcome<(World, Change)> {
-    let mut g = Game::decode(&d.before, d.at)?;
-    group.check_member(d.actor, &g)?;
+    let mut g = group.participant(d.actor, &d.before, d.at)?;
     g.events.join(Some(*land), bosses.zone());
     g.guild.tie = Some(guilds.tie(d.actor, d.at));
     let (next, _) = g.change(g.version, world::scouting(&g, d.turns, d.tier, bosses.next_mark()), d.at)?;

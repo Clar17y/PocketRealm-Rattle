@@ -85,12 +85,13 @@ fn pace(s: &Season) -> Pace {
 }
 
 impl Open {
-    fn read(save: &Store, home: &Circle, number: u32, s: &Season, now: u64) -> Outcome<Self> {
+    fn read(save: &Store, home: &Circle, office: &Office, number: u32, s: &Season, now: u64) -> Outcome<Self> {
         let (store, path) = save.season(number, false)?;
         // Without names, a folder that has lost its realm is never filled again.
-        let group = Circle::open_season(&store, &path, &[], now, number, s.seats.clone())?;
+        let mut group = Circle::open_season(&store, &path, &[], now, number, s.seats.clone())?;
         if group.members != home.members { return Err("ROSTER_MISMATCH"); }
         if group.created != s.prepared { return Err("SAVE_CONFLICT"); }
+        group.champions = office.state.seats.iter().map(|seat| seat.champion).collect();
         let mut party = Party::open(&store, group, SharedFiles::open(&store)?, now, pace(s), None)?;
         for (seat, row) in party.group.seats.iter_mut().zip(&s.rows) { if row.is_some() { *seat = None; } }
         Ok(Self { number, store, party })
@@ -136,17 +137,25 @@ impl Realms {
         let shared = SharedFiles::open(save)?;
         let desk = Desk::open(&shared, &group)?;
         let seasons = Ledger::open(&shared, &group, now)?;
+        let mut office = Office::open(&shared, &group, now)?;
+        // Finish an interrupted grant or undo before borrowing desk expiries.
+        let home = Party::open(save, group, shared, now, Pace::Live, Some(&mut office))?;
         let mut open = Vec::new();
         for (i, s) in seasons.book.seasons.iter().enumerate() {
-            if matches!(s.status, ACTIVE | ENDED) { open.push(Open::read(save, &group, i as u32 + 1, s, now)?); }
+            if matches!(s.status, ACTIVE | ENDED) { open.push(Open::read(save, &home.group, &office, i as u32 + 1, s, now)?); }
         }
-        let mut office = Office::open(&shared, &group, now)?;
-        let home = Party::open(save, group, shared, now, Pace::Live, Some(&mut office))?;
         let mut realms = Self { home, desk, seasons, open, since:now, checked:0, owed:Some(now),
             office, copies:Copies::default(), health:Health::default() };
         realms.returned(save, now)?;
         realms.jobs(save, now)?;
         Ok(realms)
+    }
+
+    pub(crate) fn refresh_champion(&mut self, actor: u32) {
+        let slot = actor as usize - 1;
+        for realm in &mut self.open {
+            realm.party.group.champions[slot] = self.office.state.seats[slot].champion;
+        }
     }
 
     /// Everything the clock has made due in every realm.
@@ -283,8 +292,11 @@ impl Realms {
     fn notices(&self, actor: u32, now: u64) -> Vec<Notice> {
         let party = self.playing(actor);
         let player = &party.standings[actor as usize - 1];
+        // A cached summary can predate a grant or undo on the permanent character.
+        let mut hero = player.hero;
+        hero.champion_until = self.office.state.seats[actor as usize - 1].champion;
         let all = notices::all(&party.group, &party.bosses.state.fights, &party.raids.state.runs, &party.arena.state, &self.office.state,
-            &player.hero, player.notices, actor, now);
+            &hero, player.notices, actor, now);
         notices::seasons(all, &self.seasons.book, actor, party.group.name(actor).unwrap_or(""))
     }
 
@@ -712,7 +724,7 @@ impl Realms {
         let mut next = self.seasons.book.clone();
         next.activate(number, now)?;
         // A realm that cannot be read never starts.
-        let realm = Open::read(save, &self.home.group, number, next.season(number)?, now)?;
+        let realm = Open::read(save, &self.home.group, &self.office, number, next.season(number)?, now)?;
         self.seasons.publish(save, &self.home.group, &mut self.home.shared, next, now)?;
         self.open.push(realm);
         Ok(())
@@ -1087,6 +1099,78 @@ mod tests {
         assert_eq!(f.switch(1, season, 0, BORN + 2001), Ok(None));
         let page = f.see(1, "/chat/zone", BORN + 2001);
         assert!(page.contains(">permanent<") && !page.contains("winter-only"));
+    }
+
+    #[test]
+    fn seasons_use_the_desk_after_an_interrupted_grant() {
+        let mut f = Folder::new("desk-resume");
+        f.season("Winter", BORN);
+        f.join(1, 1, "Moss", BORN).unwrap();
+        f.supply(1, 1, BORN, |g| { g.version += 1; g.hero.turns = camp::FREE_CAP; });
+        assert!(f.see(1, "/notices", BORN).contains("Turns capped"));
+        let before = f.game(1, 1).encode();
+        f.host(|r, s| {
+            let mut desk = r.office.state.clone();
+            let entry = Entry { at:BORN, target:1, deed:Deed::Champion(1), effect:1, reason:String::new() };
+            desk.pending = Some(crate::host_store::Decision { entry, before:r.home.admitted[0].clone() });
+            let group = &r.home.group;
+            r.home.shared.publish(s, group, Shared::Operations, desk.encode(group), &crate::shared_files::everyone(&r.home.admitted))
+        }).unwrap();
+        for _ in 0..2 {
+            f.open(BORN).unwrap();
+            assert!(f.see(1, "/templates", BORN).contains("0 / 20"));
+            assert!(!f.see(1, "/notices", BORN).contains("Turns capped"));
+            assert_eq!(f.game(1, 1).encode(), before);
+            assert_eq!(f.game(0, 1).hero.champion_until, BORN + 24 * HOUR);
+        }
+    }
+
+    #[test]
+    fn seasons_use_the_desk_expiry_without_saving_it() {
+        let mut f = Folder::new("desk-time");
+        let grant = |f: &mut Folder, name: &str| {
+            let body = format!("days=1&player={}&reason=", name);
+            f.host(|r, s| {
+                let code = r.desk.sessions.host_code();
+                assert!(r.desk.sessions.open_host(&code, 0)?.is_some());
+                r.decide(s, "/do/champion", &mut crate::reader::Form::new(&body), BORN, 0)
+            }).unwrap();
+        };
+        grant(&mut f, "Alder");
+        f.season("Winter", BORN);
+        f.join(1, 1, "Moss", BORN).unwrap();
+        f.join(2, 1, "Fern", BORN).unwrap();
+        f.supply(1, 1, BORN, |g| { g.version += 1; g.hero.turns = 0; });
+        let before = f.game(1, 2).encode();
+        assert!(f.see(2, "/templates", BORN).contains("0 / 5"));
+        grant(&mut f, "Briar");
+        assert!(f.see(2, "/templates", BORN).contains("0 / 20"));
+        let serial = f.realms().office.state.written;
+        let undo = format!("entry={}&player=Briar&reason=", serial);
+        f.host(|r, s| r.decide(s, "/do/undo", &mut crate::reader::Form::new(&undo), BORN, 0)).unwrap();
+        assert!(f.see(2, "/templates", BORN).contains("0 / 5"));
+        assert_eq!(f.game(1, 2).encode(), before);
+        let at = BORN + 10_000;
+        let realm = &f.realms().open[0];
+        let (game, raw) = realm.party.character(&realm.store, 1, at).unwrap();
+        assert_eq!(game.encode(), raw);
+        let v = game.view(at).unwrap();
+        assert_eq!((v.turns, v.cap), (11, 95_040));
+        let new = "name=Snow&normal=0&condition=0&resource=1&threshold=50&effect=&then=50";
+        for _ in 0..6 { f.play(1, "/play/template-new", new, at).unwrap(); }
+        let end = BORN + 24 * HOUR;
+        f.open(end).unwrap();
+        assert_eq!(f.game(1, 1).hero.champion_until, 0);
+        assert!(f.see(1, "/templates", end).contains("6 / 5"));
+        assert_eq!(f.play(1, "/play/template-new", new, end).err(), Some("TEMPLATE_LIMIT"));
+        let realm = &f.realms().open[0];
+        assert_eq!(realm.party.character(&realm.store, 1, end).unwrap().0.view(end).unwrap().cap, 64_800);
+        f.host(|r, s| r.end(s, 1, end)).unwrap();
+        f.host(|r, s| r.evaluate(s, 1, end)).unwrap();
+        assert_eq!(f.host(|r, s| r.merge(s, 1, end)), Ok((2, Vec::new())));
+        f.open(end).unwrap();
+        assert_eq!(f.game(0, 1).hero.champion_until, end);
+        assert_eq!(f.game(0, 2).hero.champion_until, 0);
     }
 
     #[test]

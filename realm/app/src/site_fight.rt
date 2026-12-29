@@ -532,6 +532,17 @@ mod tests {
     }
 
     #[test]
+    fn site_lock_precedes_recovery_and_overload() {
+        let mut g = act(&edge(5), Action::SiteStart(true, 3), NOW);
+        g.hero.hp = 0;
+        g.hero.recovery = 125;
+        g.journey.as_mut().unwrap().gear[0] += 40;
+        for action in [Action::Explore(100, 1), Action::Scout(100, 1, 0)] {
+            assert_eq!(g.change(g.version, action, NOW).err(), Some("ENCOUNTER_SITE_LOCKED"));
+        }
+    }
+
+    #[test]
     fn a_fight_in_progress_locks_what_the_original_locks() {
         let g = act(&edge(5), Action::SiteStart(true, 3), NOW);
         for action in [Action::Travel(0), Action::Explore(100, 1), Action::Fight(0), Action::Gather(0, 30),
