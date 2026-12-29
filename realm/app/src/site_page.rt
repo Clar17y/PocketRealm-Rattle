@@ -202,7 +202,7 @@ fn round(out: &mut String, names: &[String], foes: &[Foe], number: usize, row: &
         let _ = write!(out, r#"<p class="rotation-alert">{} · Intended {}</p>"#, reason(row.reason), action_label(row.intended));
     }
     if row.potion < siteplay::data::NO_POTION {
-        let verb = if short { "Simulated (no item deducted)" } else { "Consumed" };
+        let verb = if short { "Simulated (no item deducted)" } else { "Used in combat" };
         let _ = write!(out, "<p>{} 1 × {}", verb, potion_label(row.potion as usize));
         if matches!(row.action, 7 | 8) {
             let _ = write!(out, " · Restored {:.2} {}", f64::from_bits(row.restored.to_bits()),
@@ -306,7 +306,7 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
         }
     }
     if f.consumed != [0; 14] && !end.short {
-        out.push_str("<h3>Potions consumed</h3>");
+        out.push_str("<h3>Potions used in combat</h3><p>When the fight ends, only matching doses still in your bag are taken.</p>");
         potion_list(out, &f.consumed);
     }
     onward(out, g, room.zone, room.id, r#"<a href="/templates">Templates</a>"#);
