@@ -135,6 +135,9 @@ impl Tx<'_> {
         Ok(())
     }
 
+    /// Whether other servers share this world. Only then an action has to find out what they must forget.
+    pub fn shared(&self) -> bool { self.ends.copies.is_some() }
+
     /// Names one more key that the other servers of a shared world must read again once this is saved.
     pub fn forget(&mut self, key: String) {
         if let Some(copies) = &mut self.ends.copies { copies.push(key); }
@@ -143,7 +146,7 @@ impl Tx<'_> {
     /// Asks that everything this transaction has read stays true until it is saved, also against the other servers of a
     /// shared world. Only a transaction that began so can promise it. Otherwise the action starts again from its beginning.
     pub fn strict(&mut self) -> Work<()> {
-        if self.ends.copies.is_none() { return Ok(()); }
+        if !self.shared() { return Ok(()); }
         if self.ends.alone { return Err(Fault::BadRow); }
         self.ask(STRICT, &[]).map(|_| ())
     }

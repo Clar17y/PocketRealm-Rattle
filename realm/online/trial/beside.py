@@ -15,6 +15,7 @@ from check import Proxy, eventually, held, put, run_tests, server, soon, sql, st
 from faults import fresh_players
 from link import Redis, shared
 from rounds import before_step, expedition_fixture, login, signup_path
+from settle import guild, numbers
 
 CACHES = "equipment:stats", "guild:member", "guild:modifiers", "player:zone"
 
@@ -295,7 +296,28 @@ def caches(program):
     print("  cached values gone before the answer, and later without holding it up when Redis was slow or away")
 
 
-TESTS = [boss, clock, lost, next_room, events, discovery, rooms, caches]
+def level(program):
+    """A victory lifts the guild. Its bonuses count for every member, also on the servers that remember the old ones."""
+    fresh_players()
+    battle.prepare()
+    who, _ = battle.site(1)
+    mate = battle.player(2)
+    # Level 1 needs 100 points, and a victory brings one.
+    key = guild("level", who, mate, xp=98)
+    names = [f"{kind}:{mate}" for kind in CACHES]
+    with beside(standstill(program), WORKERS=4) as (s, box):
+        def victory():
+            box.keys.update(dict.fromkeys(names, "old"))
+            status, answer, _ = s.ask("POST", "/api/v1/combat/start", who, {"zoneId": battle.ZONE, "mobTemplateId": battle.MOUSE})
+            assert status == 200 and answer["combat"]["outcome"] == "victory", (status, answer)
+            return [name for name in names if name not in box.keys]
+
+        assert victory() == [] and numbers(key)[:2] == [1, 99], numbers(key)
+        assert victory() == [f"guild:modifiers:{mate}"] and numbers(key)[:2] == [2, 0], (numbers(key), box.keys)
+    print("  the bonuses of a guild gone for every member when its level rose, and only then")
+
+
+TESTS = [boss, clock, lost, next_room, events, discovery, rooms, caches, level]
 
 if __name__ == "__main__":
     run_tests(TESTS)

@@ -176,6 +176,10 @@ impl Act for Deed {
         if self.strict { tx.strict()?; }
         tx.ask("SELECT deed", &[])?;
         tx.forget("room:r".into());
+        if self.guild && tx.shared() {
+            tx.ask("SELECT mates", &[])?;
+            tx.forget("guild:modifiers:mate".into());
+        }
         let log = self.redis.log.clone();
         tx.after_commit(move || note(&log, "told"))?;
         Ok(Done { status: self.status, save_refusal: self.saves, ..Done::default() })
@@ -227,7 +231,8 @@ fn others_forget_after_the_commit_and_before_the_answer() {
     assert_eq!((log.join(","), end), (format!("BEGIN,hold,SELECT deed,COMMIT,{},told", keys(&["me"])), Ok(200)));
     // The whole guild, read while it is locked and before anybody can leave it. Each key once.
     let (log, _) = play(&Deed { guild: true, ..deed() }, End::Saved, true);
-    assert_eq!(log.join(","), format!("BEGIN,hold,guilds,members,SELECT deed,COMMIT,{},told", keys(&["lead", "me"])));
+    let del = format!("{} guild:modifiers:mate", keys(&["lead", "me"]));
+    assert_eq!(log.join(","), format!("BEGIN,hold,guilds,members,SELECT deed,SELECT mates,COMMIT,{del},told"));
     // Nobody is touched, so nobody has to forget anything but the key that the action names.
     let (log, _) = play(&Deed { players: Vec::new(), ..deed() }, End::Saved, true);
     assert_eq!(log.join(","), "BEGIN,hold,SELECT deed,COMMIT,DEL room:r,told");

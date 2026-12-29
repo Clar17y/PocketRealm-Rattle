@@ -62,7 +62,8 @@ An action has `BUDGET` (15 seconds) from its admission, and no statement or COMM
 After a saved write the worker deletes what an original remembers of a player: `equipment:stats`, `guild:member`,
 `guild:modifiers` and `player:zone`, in one `DEL` for all locked players and all members of the locked guilds.
 The members are read when the guilds are locked, before `run`. So whoever leaves is among them, and whoever joins is a locked player.
-`Tx::forget` adds one more key. The command goes out after the COMMIT and before the callbacks and the answer.
+`Tx::forget` adds one more key, and `Tx::shared` says whether it is worth a question to find it.
+The command goes out after the COMMIT and before the callbacks and the answer.
 It waits at most 250 ms. After that it stays in the queue of `onlinelink`, because deleting twice does no harm.
 If the outcome of the COMMIT stays unknown, the copies are deleted too. A server that read the old row just before the COMMIT can
 still write its copy afterwards. Two originals have the same gap, and the copies end after 60 to 600 seconds.
