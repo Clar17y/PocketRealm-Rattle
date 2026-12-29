@@ -15,7 +15,7 @@ from realm.wilds.results.check import exact
 
 PROBES, GAMES = ("season_replay",), ("season_restart",)
 CONTRACT = "067fa910c7ded06a3fd59f627b2723d06a4a175e"
-RELEASE = "6063bcb2c8559f91af93088563cf8856d88c4485e85523ecac804deb738ea64b"
+RELEASE = "5774f86ad926c0ef80506bbbd0016600180c7ce19c35ac4dcb173d7c4fb147f8"
 ADDED = (
     *(f"realm/seasons/{path}" for path in (*LIBRARY, "src/table.rt", "probe/BUILD.bazel", "probe/src/main.rt", "probe/proofs/Lib.antt")),
     *(f"realm/app/src/{name}.rt" for name in

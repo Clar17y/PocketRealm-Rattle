@@ -152,7 +152,8 @@ class Report(unittest.TestCase):
         # New records change the figures by themselves. These sentences need an editor.
         text = (HERE / "README.md").read_text(encoding="utf-8")
         self.assertIn("The last release of the local game that added areas brought eleven at once", text)
-        self.assertEqual(self.data["rows"][-1]["area"], "wiki", "the report describes an older release as the latest")
+        self.assertIn("| Measure | First release | Last release that added areas |", text)
+        self.assertEqual(self.data["rows"][-1]["area"], "wiki", "the report describes an older release as the last that added areas")
         self.assertIn("Eight areas of the last release that added any have a report and no build record", (HERE / "METHODS.md").read_text(encoding="utf-8"))
         self.assertEqual(len(self.data["areas_without_record"]), 8)
         self.assertEqual(self.data["server_peak_last_release"], "standings", "the table names Rankings for the server's memory")

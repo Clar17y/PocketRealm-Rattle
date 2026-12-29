@@ -94,7 +94,7 @@ These are findings about one pinned revision, read in the code or run with made-
 
 All figures are for the local game, one build machine and builds that reuse earlier results. The online server has [figures of its own](SERVER.md#what-did-it-cost).
 
-| Measure | First release | Latest release |
+| Measure | First release | Last release that added areas |
 |---|---:|---:|
 | Native tests in the whole game | 33<!--=native_tests_first--> | 1,666<!--=native_tests_last--> |
 | Source files that the build record lists | 84<!--=sources_first--> | 1,427<!--=sources_last--> |

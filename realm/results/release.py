@@ -37,12 +37,17 @@ def tie(raw, expected, build, report):
         require(any(sha256(data).hexdigest() == value for data in outputs), f"release {name}")
     # Other sections give the measured program's figures.
     section = report.partition("\n## Checking the merged release\n")[2].partition("\n## ")[0]
+    full, later = release.get("verification"), ()
+    if full:  # Since the seasons a record also holds its own full check and the commit whose build was timed.
+        later = (f"{len(sources):,} inputs", f"{len(changed)} changed", f"{full['parts']} parts", f"{full['wall_s']:,.2f} seconds",
+                 f"{full['faults_refused']:,} deliberate faults", f"[commit before]({TREE}{release['timed_revision']})")
+        require(set(re.findall(r"`([^`\s]+/[^`\s]+)`", section)) == changed.keys(), "changed inputs of the report")
     for figure in (f"{release['wall_s']:,.2f} seconds", f"{release['peak_kib']:,} KiB",
                    f"{release['cached_steps']} of its {release['steps']} steps",
                    f"{release['app_tests']} application tests", f"{len(replays)} campaign comparisons",
                    f"[merged game]({TREE}{release['release_revision']})",
                    f"[measured revision]({TREE}{release['measured_revision']})",
-                   *(f"`{name}`" for name in (*changed, *pages))):
+                   *later, *(f"`{name}`" for name in (*changed, *pages))):
         require(re.search(rf"(?<![\d,.]){re.escape(figure)}", section), f"release report lacks {figure}")
     return release
 

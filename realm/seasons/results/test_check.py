@@ -51,8 +51,11 @@ class Release(unittest.TestCase):
         damaged = json.dumps(record | dict(replay_sha256=record["replay_sha256"] | {"season_restart": "a"*64})).encode()
         with self.assertRaisesRegex(ValueError, "release season_restart"):
             check.release.tie(damaged, sha256(damaged).hexdigest(), build, report)
-        with self.assertRaisesRegex(ValueError, f"lacks `{name}`"):
-            check.release.tie(raw, check.RELEASE, build, report.replace(name, "another.rt"))
+        for old, new, label in ((f"`{name}`", f"`{name}`, `realm/unchanged.rt`", "changed inputs of the report"),
+                                ("98 changed", "97 changed", "lacks 98 changed"), ("67 parts", "66 parts", "lacks 67 parts"),
+                                (record["timed_revision"], "0"*40, "lacks .commit before")):
+            with self.subTest(old=old), self.assertRaisesRegex(ValueError, label):
+                check.release.tie(raw, check.RELEASE, build, report.replace(old, new))
 
 
 class Timings(unittest.TestCase):
