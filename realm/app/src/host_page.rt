@@ -74,7 +74,7 @@ pub fn why(code: &str) -> &'static str {
         "NO_JOURNEY" => "This character has not explored Forest Edge yet. The first journey there has to come first.",
         "IS_RECOVERING" => "This character has fallen and recovers at home first.",
         "SIGNED_UP" => "This character is signed up for a shared fight.",
-        "EXPEDITION_LOCKED" => "This character is on an expedition. Wait until it has ended.",
+        "EXPEDITION_LOCKED" => "Wait until all of this character’s expedition attempts end.",
         "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" => "This character does not know that zone yet.",
         "ALREADY_IN_ZONE" => "This character is already there.",
         "REPORT_LIMIT" => "This member has at least 20 reports waiting. Reopen a report when fewer than 20 are marked New or Needs information.",

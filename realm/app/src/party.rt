@@ -607,7 +607,7 @@ impl Party {
         // The link has already been scoped to the current character.
         let lair = event_page::lair(f.zone);
         if path == "/events" {
-            let card = boss_page::card(f, time)?;
+            let card = boss_page::card(f, &g, time)?;
             return Ok(response.replace(&format!(r#"/bosses">{lair}</a>"#), &format!(r#"/bosses/{}">{card}</a>"#, f.id)));
         }
         if f.place(actor).is_some() && crate::world::zone(&g) != f.zone {

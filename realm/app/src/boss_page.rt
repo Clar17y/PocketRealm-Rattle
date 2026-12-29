@@ -73,14 +73,22 @@ fn health(out: &mut String, f: &Fight, label: &str) {
 <div class="track"><i style="width:{}%"></i></div></div>"#, shade, label, share, share);
 }
 
+fn stopped(f: &Fight, g: &Game) -> bool {
+    g.stopped || (g.play_lock.is_some() && f.queue.is_empty())
+}
+
 /// The open fight on the page of world events, as in the original.
-pub fn card(f: &Fight, now: u64) -> Outcome<String> {
-    let next = f.deadline();
-    let time = if now < next { event_page::remaining(next - now) }
-        else if f.queue.is_empty() { "as soon as somebody signs up".to_string() } else { "due now".to_string() };
+pub fn card(f: &Fight, g: &Game, now: u64) -> Outcome<String> {
     let mut out = format!("<h3>{}</h3><p>{}</p>", boss(f)?.1, atlas::name(f.zone));
     health(&mut out, f, "HP");
-    let _ = write!(out, r#"<div class="row"><span>Round {} — {}</span><span>Next round: {}</span></div>"#, f.round, phase(f), time);
+    let _ = write!(out, r#"<div class="row"><span>Round {} — {}</span>"#, f.round, phase(f));
+    if !stopped(f, g) {
+        let next = f.deadline();
+        let time = if now < next { event_page::remaining(next - now) }
+            else if f.queue.is_empty() { "as soon as somebody signs up".to_string() } else { "due now".to_string() };
+        let _ = write!(out, "<span>Next round: {}</span>", time);
+    }
+    out.push_str("</div>");
     Ok(out)
 }
 
@@ -172,7 +180,7 @@ impl View<'_> {
             icon, title, atlas::name(self.f.zone));
         // Later pages only hold older rounds.
         if page == 1 {
-            self.status(out, now, retry, g.stopped || (g.play_lock.is_some() && self.f.queue.is_empty()));
+            self.status(out, now, retry, stopped(self.f, g));
             if self.f.beaten() { self.victory(out)?; } else {
                 // After a defeat everybody starts again without threat.
                 if self.inside && !self.f.waiting() { self.threat(out)?; }

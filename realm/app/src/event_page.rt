@@ -142,10 +142,12 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
     out.push_str(r#"<section class="quests"><div class="panel profile"><h1>World Events</h1>
 <p>World events are timed occurrences that modify zones with buffs and debuffs. Events can boost drop rates, increase mob spawns, or change resource yields.</p>
 <p><b>Global events</b> affect all zones. <b>Zone events</b> only affect specific areas. Check the event badges on encounter sites and gathering nodes to see active modifiers.</p>"#);
-    if g.events.shared() {
+    if let Some(code) = g.play_lock {
+        let _ = write!(out, "<p>{}</p>", crate::page::reason(code, "/events"));
+    } else if g.events.shared() {
         out.push_str("<p><b>Tip:</b> Boss encounters spawn during certain events. Rally other players to take them down for unique loot.</p>");
     }
-    if g.events.world.is_none() {
+    if g.play_lock.is_none() && g.events.world.is_none() {
         if g.origin.is_none() {
             out.push_str(r#"<p>Only a named character can live in a land with events. <a href="/characters">Choose a character</a>.</p>"#);
         } else if g.events.shared() {
@@ -162,7 +164,7 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
     let Some(w) = &g.events.world else { out.push_str("</section>"); return };
     let here = world::zone(g);
     let all = || w.events.iter().rev().filter(|e| e.zone != NONE.zone);
-    if g.events.boss() == 0 && all().next().is_none() {
+    if g.play_lock.is_none() && g.events.boss() == 0 && all().next().is_none() {
         out.push_str(r#"<p class="panel">No active world events right now. Explore to discover them!</p>"#);
     }
     let group = |zone: u32| if zone == 0 { 0 } else if zone == here { 1 } else { 2 };
@@ -214,6 +216,14 @@ mod tests {
         member.events.join(None, 0);
         let html = page(&member, NOW);
         assert!(html.contains("Your party's land is still quiet.") && !html.contains("<form"));
+        for code in ["SEASON_ENDED", "GAME_PAUSED"] {
+            let mut locked = member.clone();
+            locked.play_lock = Some(code);
+            assert!(!page(&locked, NOW).contains("five minutes"));
+            locked.events.join(Some(World { checked:NOW, seed:1, events:[NONE; 4] }), 0);
+            let html = page(&locked, NOW);
+            assert!(!html.contains("Explore to discover") && html.contains(crate::page::reason(code, "/events")));
+        }
         member.events.join(None, 2);
         let early = page(&member, NOW);
         assert_eq!(early.matches("Active Boss Encounters").count(), 1);

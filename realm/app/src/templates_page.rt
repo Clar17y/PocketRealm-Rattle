@@ -408,8 +408,8 @@ fn selected(out: &mut String, g: &Game, v: &View, time: u64, item: &Template, mo
             if let Locks::One(i) = locks {
                 let _ = write!(out, r#", <a href="/templates/{}/{}">edit step {}</a>"#, item.id, i, i+1);
             }
+            let _ = write!(out, r#" or <a href="/templates/{}/set">replace all steps</a>"#, item.id);
         }
-        if editable { let _ = write!(out, r#" or <a href="/templates/{}/set">replace all steps</a>"#, item.id); }
         out.push_str(".</p></div>");
     }
     let mut tools = None;

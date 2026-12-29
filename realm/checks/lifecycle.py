@@ -238,7 +238,8 @@ def cooldown(port, seconds):
     page = ok(request(port, "/training"))
     check("training form", 'action="/play/train"' in page, seconds == 0)
     if seconds:
-        check("countdown", f"available in {seconds} seconds." in page, True)
+        unit = "second" if seconds == 1 else "seconds"
+        check("countdown", f"available in {seconds} {unit}." in page, True)
 
 
 def battle(page):

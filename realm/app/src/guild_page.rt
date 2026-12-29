@@ -716,10 +716,18 @@ impl Screen<'_> {
         }
         let ends = own.week + 604_800_000;
         let used = self.g.purchases.week == own.week && crate::wares::counts(self.g, tokens::REROLL).0 > 0;
-        if staff && self.g.play_lock.is_some() {
-            out.push_str("<p>Contract rerolls are closed.</p>");
-        } else if staff && used {
-            out.push_str("<p>You’ve used your weekly reroll across all guilds. Next reroll Monday at 00:00 UTC.</p>");
+        let mut cost = None;
+        if staff {
+            if self.g.play_lock.is_some() {
+                out.push_str("<p>Contract rerolls are closed.</p>");
+            } else if used {
+                out.push_str("<p>You’ve used your weekly reroll across all guilds. Next reroll Monday at 00:00 UTC.</p>");
+            } else if self.g.version < u32::MAX && own.contracts.iter().any(|c| !c.done) {
+                if let Some(p) = tokens::product(tokens::REROLL) {
+                    if crate::scrolls::balance(self.g) >= p.cost { cost = Some(p.cost); }
+                    else { let _ = write!(out, "<p>You need {} quest tokens to reroll a contract.</p>", p.cost); }
+                }
+            }
         }
         // As in the original, by the words for state and kind.
         let mut list: Vec<(u32, &guildhall::Contract)> = (0..).zip(&own.contracts).collect();
@@ -731,21 +739,19 @@ impl Screen<'_> {
             let _ = write!(out, "<p>{}</p>", contract_goal(o.kind));
             meter(out, "Progress", c.count as u64, o.target as u64);
             let _ = write!(out, "<p>+{} Guild XP · +{} Treasury · +{} Renown</p>", amount(o.xp as u64), amount(o.treasury as u64), o.renown);
-            if staff && self.g.play_lock.is_none() && !used && !c.done && self.g.version < u32::MAX {
-                if let Some(p) = tokens::product(tokens::REROLL) {
-                    let _ = write!(out, r#"<details class="abandon"><summary aria-label="Reroll {}">Reroll</summary>
+            if let Some(price) = cost.filter(|_| !c.done) {
+                let _ = write!(out, r#"<details class="abandon"><summary aria-label="Reroll {}">Reroll</summary>
 <p>Replace this contract for {} of your quest tokens? Its progress is lost, and the new one brings no renown. You can do this once a week.</p>"#,
-                        words::contract(o.kind), p.cost);
-                    open(out, "reroll", self.g.version);
-                    out.push_str(&field("guild", own.id));
-                    out.push_str(&field("week", own.week));
-                    for (name, value) in [("contract", place), ("kind", o.kind), ("target", o.target),
-                                          ("xp", o.xp), ("treasury", o.treasury), ("renown", o.renown)] {
-                        out.push_str(&field(name, value));
-                    }
-                    out.push_str(&field("draw", self.hall.seed));
-                    out.push_str("<button>Reroll contract</button></form></details>");
+                    words::contract(o.kind), price);
+                open(out, "reroll", self.g.version);
+                out.push_str(&field("guild", own.id));
+                out.push_str(&field("week", own.week));
+                for (name, value) in [("contract", place), ("kind", o.kind), ("target", o.target),
+                                      ("xp", o.xp), ("treasury", o.treasury), ("renown", o.renown)] {
+                    out.push_str(&field(name, value));
                 }
+                out.push_str(&field("draw", self.hall.seed));
+                out.push_str("<button>Reroll contract</button></form></details>");
             }
             out.push_str("</div>");
         }
@@ -1660,7 +1666,7 @@ mod tests {
                             // The result needs a page that this player may see.
                             show(&camp, actor, order.page).unwrap();
                         }
-                        Err(code) => assert_eq!((code, action.as_str()), ("INSUFFICIENT_TOKENS", "/play/guild-reroll")),
+                        Err(code) => panic!("{} refused with {}", action, code),
                     }
                 }
             }

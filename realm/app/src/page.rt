@@ -326,7 +326,8 @@ fn departure(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool, far
     } else if g.version == u32::MAX {
         let _ = write!(out, "<p>{}</p>", SAVE_LIMIT);
     } else if v.turns < fare as u64 {
-        let _ = write!(out, "<p>Need {} more turns</p>", fare as u64 - v.turns);
+        let short = fare as u64 - v.turns;
+        let _ = write!(out, "<p>Need {} more turn{}</p>", short, if short == 1 { "" } else { "s" });
     } else {
         let _ = write!(out, r#"<form method="post" action="/play/travel">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="{}" value="{}">
@@ -1623,8 +1624,7 @@ fn pending_loot(out: &mut String, g: &Game, time: u64, free: u32) {
     if free == 0 {
         out.push_str(r##"<p class="wear-alert">Nothing fits. <a href="#backpack">Make room</a> before claiming or you’ll lose everything in the session.</p>"##);
     }
-    let waiting = g.bag.pending.iter().filter(|s| pack::active(s.at, time)).count();
-    if waiting > 1 && free != 0 && g.version != u32::MAX {
+    if g.bag.pending.len() > 1 && free != 0 && g.version != u32::MAX {
         let _ = write!(out, r#"<form method="post" action="/play/claim-all"><input type="hidden" name="rev" value="{}">
 <button>Claim everything that fits</button></form>
 <p>This takes whole sessions, oldest first. A session that doesn’t fit stays here until its time runs out.</p>"#, g.version);
@@ -1647,7 +1647,6 @@ fn pending_loot(out: &mut String, g: &Game, time: u64, free: u32) {
         }
     }
     for session in &g.bag.pending {
-        if !pack::active(session.at, time) { continue; }
         let seconds = (600_000 - (time - session.at)).div_ceil(1000);
         let _ = write!(out, r#"<article class="cache"><h3>Session #{} · {}:{:02} left at refresh</h3>"#,
             session.id, seconds / 60, seconds % 60);
@@ -1905,7 +1904,7 @@ fn storage_section(out: &mut String, g: &Game, v: &View, stored: bool, full: boo
     out.push_str("</section>");
 }
 
-fn storage(out: &mut String, g: &Game, v: &View, time: u64, used: u32, space: &Capacity, pending: usize, letter: Option<char>) {
+fn storage(out: &mut String, g: &Game, v: &View, time: u64, used: u32, space: &Capacity, letter: Option<char>) {
     let filter = letter.map_or(String::new(), |c| format!("/{}", c));
     let stash = if filter.is_empty() { "/stash" } else { &filter };
     let _ = write!(out, r##"<section class="storage"><small>{}</small><h1>Storage</h1>
@@ -1917,7 +1916,7 @@ fn storage(out: &mut String, g: &Game, v: &View, time: u64, used: u32, space: &C
     } else if !in_town(g) {
         out.push_str(r#"<p>Move items in <a href="/map">town</a>. Here you can still equip gear, use health potions or discard items. Discard a whole carried stack to free its slot.</p>"#);
     }
-    if pending > 0 { pending_loot(out, g, time, space.available); }
+    if !g.bag.pending.is_empty() { pending_loot(out, g, time, space.available); }
     storage_section(out, g, v, false, space.available == 0, None);
     storage_section(out, g, v, true, space.available == 0, letter);
     out.push_str("</section>");
@@ -3155,8 +3154,8 @@ fn training(out: &mut String, g: &Game, v: &View, time: u64) {
     let left = g.cooldown(time);
     if left != 0 {
         again(out, left, "/training", false);
-        let _ = write!(out, r#"<p class="notice"><strong>Cooldown</strong> · Your next bout is available in {} seconds.</p>
-<a class="primary" href="/log">View last battle</a> <a href="/training">Check cooldown</a></section>"#, left);
+        let _ = write!(out, r#"<p class="notice"><strong>Cooldown</strong> · Your next bout is available in {} second{}.</p>
+<a class="primary" href="/log">View last battle</a> <a href="/training">Check cooldown</a></section>"#, left, if left == 1 { "" } else { "s" });
         return;
     }
     let own = training_page::opponents(out, g, v);
@@ -3797,6 +3796,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     event_log::settle(&mut local, time)?;
     world::clear(&mut local, time);
     open_windows(&mut local, time);
+    local.bag.pending.retain(|s| pack::active(s.at, time));
     let g = &local;
     let tree = talent_tree(path);
     let title = match path {
@@ -3862,7 +3862,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let shop = || g.shop.unwrap_or_else(|| workshop::new_shop(time));
     let (used, space) = cargo::occupancy(g, time);
     let blocked = space.blocked != 0;
-    let pending = g.bag.pending.iter().filter(|s| pack::active(s.at, time)).count();
+    let pending = g.bag.pending.len();
     if let Some(code) = g.play_lock {
         if matches!(path, "/" | "/map" | "/equipment" | "/rest") || finds_page::is_places(path)
             || recipe_path(path) || crate::vex_page::path(path) || path == "/explore" && code == "SEASON_ENDED" {
@@ -3905,7 +3905,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/equipment" => equipment(&mut out, g, &v, used, space.slots, time)?,
         "/weapons" => weapons(&mut out, g, &space),
         "/catalog" => catalog(&mut out, g),
-        _ if storage_path(path) => storage(&mut out, g, &v, time, used, &space, pending, stash_letter(path)),
+        _ if storage_path(path) => storage(&mut out, g, &v, time, used, &space, stash_letter(path)),
         "/workshop" => workshop_page(&mut out, g, &v, &shop(), time, &space)?,
         _ if smithy::path(path) => forge_page::render(&mut out, g, &v, path, time)?,
         _ if crate::vex_page::path(path) => crate::vex_page::render(&mut out, g, path, space.available)?,
@@ -3997,7 +3997,7 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "INVALID_NAME" => r#"Use 3–32 letters (A–Z, a–z), numbers or underscores. <a href="/characters">Choose a name</a>."#,
         "SHORT_SUMMARY" => "Summary needs at least 5 characters after trimming spaces.",
         "SHORT_DESCRIPTION" => "Description needs at least 10 characters. Spaces at the start and end do not count.",
-        "REPORT_LIMIT" => "Twenty of your reports still wait for the host. Send another one when some of them are answered.",
+        "REPORT_LIMIT" => "You have at least 20 open reports. You can send another when fewer than 20 are open.",
         "REPORTS_FULL" => "There is no room for another report. Tell the host in another way.",
         "GAME_PAUSED" => "The host has paused the game. You can look around, and playing continues when the host does.",
         "NAME_TAKEN" => r#"That name is in use. <a href="/characters">Open the character or choose a different name</a>."#,
@@ -4072,7 +4072,7 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "PREREQUISITE_NOT_MET" => r#"Learn the required <a href="/talents">talents</a> first."#,
         "SKILL_GATE_NOT_MET" => r#"Raise your combat skill to the level shown in <a href="/talents">Talents</a>."#,
         "NOTHING_TO_RESPEC" => r#"You have no <a href="/talents">talents</a> to reset."#,
-        "EXPEDITION_LOCKED" => r#"You are on an expedition. You can do this when the current attempt ends. <a href="/expeditions">View expedition</a>."#,
+        "EXPEDITION_LOCKED" => r#"Wait until all your expedition attempts end. <a href="/expeditions">View expeditions</a>."#,
         "ACTIVE_EXPEDITION_EXISTS" => r#"Your guild already has an <a href="/expeditions">expedition</a>."#,
         "WEEKLY_COOLDOWN" | "BETWEEN_COOLDOWN" => r#"It is too early for another expedition. <a href="/expeditions">See when the next can start</a>."#,
         "NO_THEMES" => "Expeditions of this tier do not exist yet.",
@@ -4272,10 +4272,16 @@ mod tests {
     }
 
     #[test]
+    fn explain_the_threshold_for_older_report_queues() {
+        let message = super::reason("REPORT_LIMIT", "/play/report-send");
+        assert!(message.contains("at least 20") && message.contains("fewer than 20"));
+    }
+
+    #[test]
     fn access_refusals_explain_the_specific_action() {
         for (code, path, message) in [
             ("NOT_FOUND", "achievement-claim", "achievement"),
-            ("EXPEDITION_LOCKED", "train", "when the current attempt ends"),
+            ("EXPEDITION_LOCKED", "train", "all your expedition attempts end"),
             ("ROUND_IN_PROGRESS", "expedition-instant", "already resolved"),
             ("INVALID_ITEM", "expedition-buy", "Expedition Shop"),
         ] {
@@ -5054,6 +5060,7 @@ mod tests {
         let map = render(&g, "/map", NOW, None).unwrap();
         assert!(map.contains("Return to Millbrook") && map.contains("Free return"));
         assert!(map.contains("Deep Forest") && !map.contains("Travel to Deep Forest"));
+        assert!(map.contains("Need 1 more turn</p>"));
         g.hero.turns = 50;
         assert!(render(&g, "/map", NOW, None).unwrap().contains("Travel to Deep Forest"));
         g.hero.hp = 0;

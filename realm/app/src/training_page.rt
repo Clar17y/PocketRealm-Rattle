@@ -178,6 +178,8 @@ mod tests {
         assert_eq!(log.matches(r#"<details class="hunt-round"#).count(), fight.rounds as usize);
         // The list waits, comes back with the last variant chosen and keeps the zone open.
         let waiting = page(&own, "/training", at + 59_999);
+        assert!(waiting.contains("available in 1 second."));
+        assert!(page(&own, "/training", at + 58_999).contains("available in 2 seconds."));
         assert!(!waiting.contains("/play/train") && waiting.contains(r#"http-equiv="refresh" content="1""#));
         let later = page(&own, "/training", at + 60_000);
         assert!(later.contains(&format!(r#"<option value="{}" selected>"#, prefix)) && later.contains(r#"<details class="hunt-loadout" open>"#));

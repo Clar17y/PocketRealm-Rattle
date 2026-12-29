@@ -931,7 +931,7 @@ mod tests {
         assert_eq!(moved(&mut p, &camp, "Aspen", at), [None; 2]);
         post(&mut p, &camp, "teleport", "zone=0&player=Aspen&reason=", at).unwrap();
         for name in ["Cedar", "Rowan"] { assert_eq!(moved(&mut p, &camp, name, at), [Some("EXPEDITION_LOCKED"); 2], "{}", name); }
-        assert!(host_page::error("EXPEDITION_LOCKED").contains("This character is on an expedition. Wait until it has ended."));
+        assert!(host_page::error("EXPEDITION_LOCKED").contains("Wait until all of this character’s expedition attempts end."));
         camp.close();
 
         let (group, members, at) = hunters();

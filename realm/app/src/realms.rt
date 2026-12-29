@@ -1576,14 +1576,19 @@ mod tests {
         f.supply(1, 1, at, |g| *g = hunter.clone());
         f.rule(at, Deed::Pause);
         assert!(!f.see(1, "/bosses/1", at).contains("/play/boss-join"));
+        let events = f.see(1, "/events", at);
+        assert!(events.contains("Active Boss Encounters") && !events.contains("Next round:"));
         f.rule(at, Deed::Resume);
+        assert!(f.see(1, "/events", at).contains("Next round:"));
         let form = "player=Moss&rev=1&fight=1&row=0";
         f.host(|r, s| r.member(s, 1, "/play/boss-join", Some(form), at, at, &mut 0)).unwrap();
         assert!(f.see(1, "/bosses/1", at).contains("/play/boss-join"));
         let due = f.realms().fight(1).unwrap().deadline();
         f.host(|r, s| r.end(s, 1, at)).unwrap();
         assert!(!f.see(1, "/bosses/1", at).contains("/play/boss-join"));
+        assert!(f.see(1, "/events", at).contains("Next round:"));
         f.rule(at, Deed::Pause);
+        assert!(!f.see(1, "/events", at).contains("Next round:"));
         let before = f.disk();
         f.open(due).unwrap();
         assert_eq!(f.host(|r, s| r.merge(s, 1, due)).err(), Some("GAME_PAUSED"));
@@ -1885,7 +1890,7 @@ mod tests {
     }
 
     #[test]
-    fn repair_guild_rerolls_stop_when_the_season_ends() {
+    fn guild_rerolls_need_tokens_and_a_running_season() {
         let mut f = Folder::new("closed-rerolls");
         f.season("Winter", BORN);
         f.join(1, 1, "Moss", BORN).unwrap();
@@ -1894,9 +1899,21 @@ mod tests {
         let rev = f.realms().playing(1).guilds.revision();
         let form = format!("player=Moss&rev={rev}&guild=1");
         f.host(|r, s| r.member(s, 1, "/play/guild-contracts", Some(&form), BORN, BORN, &mut 0)).unwrap();
-        assert!(f.see(1, "/guild/contracts", BORN).contains("/play/guild-reroll"));
-        f.host(|r, s| r.end(s, 1, BORN)).unwrap();
-        assert!(!f.see(1, "/guild/contracts", BORN).contains("/play/guild-reroll"));
+        let short = f.see(1, "/guild/contracts", BORN);
+        assert!(short.contains("20 quest tokens") && !short.contains("/play/guild-reroll"));
+        f.play(1, "/play/quest-open", "", BORN).unwrap();
+        // Three rewards from the previous day, just enough to pay.
+        let at = BORN + 24 * HOUR;
+        f.supply(1, 1, at, |g| {
+            *g = g.projected(at).unwrap();
+            let board = g.quests.as_mut().unwrap();
+            (board.tokens, board.past) = (20, 20);
+            g.quest_actions += 3;
+            g.version += 3;
+        });
+        assert!(f.see(1, "/guild/contracts", at).contains("/play/guild-reroll"));
+        f.host(|r, s| r.end(s, 1, at)).unwrap();
+        assert!(!f.see(1, "/guild/contracts", at).contains("/play/guild-reroll"));
     }
 
     #[test]
