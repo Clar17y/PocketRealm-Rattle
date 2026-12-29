@@ -4258,6 +4258,12 @@ mod tests {
     fn access_combined_rest_shows_the_gain_even_if_only_mana_was_missing() {
         let mut g = Game::create(NOW, "Hazel").unwrap();
         g.hero.magic = 5;
+        let magic = &mut g.practice.as_mut().unwrap().magic;
+        magic.xp = progression::threshold(5);
+        magic.points = 4;
+        let v = g.view(NOW).unwrap();
+        g.hero.hp = v.max_hp;
+        g.hero.stamina = v.max_stamina;
         g.hero.mana = 32;
         assert!(render(&g, "/", NOW, None).unwrap().contains("HP is full. Resting can still restore stamina and mana."));
         let (after, receipt) = g.change(g.version, Action::Rest(0, 6), NOW).unwrap();
@@ -4266,6 +4272,10 @@ mod tests {
         assert!(html.contains("Spent 6 turns · 64,794 remaining · Restored 24 mana") && !html.contains("Healed 0 HP"));
         for (kind, gain) in [(0, "Healed 1 HP"), (1, "Restored 1 stamina")] {
             let mut g = Game::create(NOW, "Hazel").unwrap();
+            let v = g.view(NOW).unwrap();
+            g.hero.hp = v.max_hp;
+            g.hero.stamina = v.max_stamina;
+            g.hero.mana = v.max_mana;
             if kind == 0 { g.hero.hp -= 1; } else { g.hero.stamina -= 1; }
             let (after, receipt) = g.change(g.version, Action::Rest(kind, 1), NOW).unwrap();
             let html = render(&after, "/rest", NOW, Some(receipt)).unwrap();
