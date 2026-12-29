@@ -156,9 +156,9 @@ def passwords(files, save):
     return accounts(entry[2], files[save][2]) if entry else {}
 
 
-def saves(save):
+def saves(save, *, polling=False):
     """Every other file. Passwords have random salts and their own check."""
-    files = snapshot(save, polling=True)
+    files = snapshot(save, polling=polling)
     passwords(files, save)
     return files
 
@@ -767,9 +767,9 @@ def test_polling_snapshot():
             return read(path)
 
         with replaced.object(Path, "read_bytes", disappear):
-            files = saves(save)
+            files = saves(save, polling=True)
         require(set(files) == {save} and files[save][2] == b"stable", "retry without unfinished copies")
-        require(copy in snapshot(save), "storage checks still see abandoned files")
+        require(copy in saves(save), "storage checks still see abandoned files")
 
 
 def run(binary, assets):

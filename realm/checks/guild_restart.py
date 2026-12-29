@@ -150,8 +150,8 @@ def root(records):
         yield save
 
 
-def contents(save):
-    return {path.name: info[2] for path, info in party.saves(save).items()}
+def contents(save, *, polling=False):
+    return {path.name: info[2] for path, info in party.saves(save, polling=polling).items()}
 
 
 @contextmanager
@@ -971,7 +971,7 @@ def races(app):
                     if lost:
                         a.request("/play/guild-promote", up, abandon=True)
                         deadline = monotonic()+5
-                        while decode_hall(contents(save)[HALL])["revision"] == 1:
+                        while decode_hall(contents(save, polling=True)[HALL])["revision"] == 1:
                             require(monotonic() < deadline, "lost reply")
                             sleep(.01)
                     else:
