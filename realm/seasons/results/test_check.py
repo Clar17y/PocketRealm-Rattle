@@ -21,6 +21,10 @@ class Seasons(Recorded, unittest.TestCase):
     needed = ("realm/app/src/shared_files.rt", "realm/app/src/party.rt", "realm/app/src/pvp_ledger.rt", "realm/app/src/rankings.rt",
               "realm/app/src/account_store.rt", "realm/save/src/lib.rt", "realm/badges/src/lib.rt", "realm/standings/src/lib.rt")
 
+    def setUp(self):
+        # These tests invent the build and the report. `Release` compares the record with the saved ones.
+        self.enterContext(patch.object(check.release, "tie"))
+
     def test_accounting(self):
         rules, played = (read(name, check.HERE) for name in (*check.PROBES, *check.GAMES))
         self.assertEqual(rules["probe"], "equal")
@@ -40,6 +44,9 @@ class Release(unittest.TestCase):
         report = (check.HERE / "REPORT.md").read_text(encoding="utf8")
         record = check.release.tie(raw, check.RELEASE, build, report)
         self.assertGreater(len(record["changed_source_sha256"]), 50)
+        check.observations(build)
+        with patch.object(check, "RELEASE", "0"*64), self.assertRaisesRegex(ValueError, "release record"):
+            check.observations(build)
         name = "realm/app/src/notices.rt"
         for change, label in (
                 (dict(binary_sha256=build["binary_sha256"]), "measured program"),
