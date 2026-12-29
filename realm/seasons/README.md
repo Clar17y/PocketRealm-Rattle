@@ -18,13 +18,15 @@ Friends, blocks and letters belong to you and not to a character. Others see the
 Every Monday at 00:00 UTC, each of the 25 rankings gives gold, silver and bronze crowns for the three best gains of the week. Both realms have their own. Equal gains share a place, and no ranking gives more than five crowns.
 
 - Open **Rankings → Weekly** to see the gains so far. **Crowns** ranks everybody by the crowns won, and **Hall of Fame** keeps the winners of past seasons.
-- A crown needs a value from the start of the week. So nobody wins one in the first week of a party or of a season.
+- A crown needs a starting value. Preseason takes its first values after five minutes of play, so later gains count on the next Monday. A new season takes its first values on its first Monday.
 - Crowns count for 21 achievements, three in each group of rankings.
 - If the game was off on Monday, it awards the crowns when it next runs. After fourteen days without a run the gains are lost, as in the original.
 
 Rankings, crowns and past winners can be read without signing in. Anyone who can open the address of your party sees names, levels, titles and scores there, but no gold, items, letters or friends.
 
 ## When the season ends
+
+XP brought home by a merge counts toward your Preseason weekly gains.
 
 The host ends a season. **Notices** tells everyone which character they now play. It lists your reward achievements after evaluation and your weekly crowns while the season still holds them. The planned date is only shown. From that moment the boards are final and your seasonal character is frozen: it can sort, sell and use what it owns, but it can't travel, gather, fight or craft. You can switch home at any time, but not back. Existing expedition timers keep running until the first merge. At a recruitment deadline, five or more sign-ups start the fight. With fewer it ends.
 

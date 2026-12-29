@@ -11,14 +11,20 @@ use std::io::{self, BufRead, Write as _};
 
 const USAGE: &str = "usage: pocketrealm SAVE_DIRECTORY --season live|EPOCH_MS list | create NAME START END | reward SEASON CATEGORY FIRST LAST TITLE [ACHIEVEMENT ...] | unreward SEASON NUMBER | prepare SEASON | activate SEASON | end SEASON | evaluate SEASON | merge SEASON (dates in UTC as 2026-01-05 or 2026-01-05T18:00)";
 
-/// Why a step was refused, in the original's words where it has some.
+/// Explain a host command or an individual merge failure.
 pub fn reason(code: &'static str) -> &'static str {
     match code {
         "GAME_PAUSED" => "Resume the game before ending or merging a season",
         "SEASON_NOT_UPCOMING" => "Season must be upcoming",
-        "SEASON_ALREADY_BOOTSTRAPPED" => "Season already bootstrapped",
-        "SEASON_NOT_BOOTSTRAPPED" => "Season must be bootstrapped before activation",
+        "SEASON_ALREADY_BOOTSTRAPPED" => "The season is already prepared",
+        "SEASON_NOT_BOOTSTRAPPED" => "Prepare the season before you activate it",
         "ACTIVE_SEASON_EXISTS" => "Another season is already active",
+        "SEASON_ARCHIVED" => "This season is already archived",
+        "PAYMENT_WAITING" => "Waiting for roulette. The wheel stops within a minute of the first bet. If payment still waits, check the gold and save limits.",
+        "CAMPAIGN_LIMIT" => "The character save is full.",
+        "GOLD_LIMIT" => "The combined gold exceeds the limit.",
+        "PROGRESS_LIMIT" => "The combined progress exceeds the limit.",
+        "REVISION_LIMIT" => "The character has reached the last save revision.",
         "SEASON_NOT_ACTIVE" => "Season is not active",
         "SEASON_NOT_ENDED" => "Season must be ended first",
         "NOT_FOUND" => "There is no such season or reward",
@@ -48,9 +54,10 @@ fn list(book: &Book) -> String {
     let mut out = String::new();
     for (i, s) in book.seasons.iter().enumerate().rev() {
         let state = ["upcoming", "active", "ended", "archived"].get(s.status as usize).copied().unwrap_or("");
-        let _ = writeln!(out, "Season {}: {} · {}{} · {} to {} · {} characters", i + 1, s.name, state,
-            if s.prepared != 0 { ", bootstrapped" } else { ", not bootstrapped" }, timestamp(s.starts), timestamp(s.ends),
-            s.seats.iter().flatten().count());
+        let count = s.seats.iter().flatten().count();
+        let _ = writeln!(out, "Season {}: {} · {}{} · {} to {} · {} character{}", i + 1, s.name, state,
+            if s.prepared != 0 { ", prepared" } else { ", not prepared" }, timestamp(s.starts), timestamp(s.ends),
+            count, if count == 1 { "" } else { "s" });
         for (k, t) in s.tiers.iter().enumerate() {
             let _ = writeln!(out, "  Reward {}: {} · places {} to {} · {} · achievements {:?}", k + 1, slug(t.category), t.first, t.last, t.title, t.achievements);
         }
@@ -85,8 +92,12 @@ fn confirm(save: &Store, step: &str, season: u32, now: u64) -> Outcome<bool> {
     let (group, _) = Circle::decode(&raw, now)?;
     let bytes = save.read_shared(Shared::Seasons)?.ok_or("NOT_FOUND")?;
     let book = Book::decode(&group, &bytes, now)?;
+    let selected = book.season(season)?;
+    if selected.status == seasons::ARCHIVED && matches!(step, "end" | "evaluate" | "merge") {
+        return Err("SEASON_ARCHIVED");
+    }
     let mut out = io::stderr();
-    writeln!(out, "{}", question(step, season, book.season(season)?)).and_then(|_| out.flush()).map_err(|_| "CANNOT_PRINT_ANSWER")?;
+    writeln!(out, "{}", question(step, season, selected)).and_then(|_| out.flush()).map_err(|_| "CANNOT_PRINT_ANSWER")?;
     let mut answer = String::new();
     io::stdin().lock().read_line(&mut answer).map_err(|_| "CANNOT_READ_ANSWER")?;
     Ok(answer.trim() == "yes")
@@ -127,7 +138,7 @@ pub fn run(save: &Store, directory: &str, words: &[String], now: u64) -> Outcome
             realms.remove_tier(save, season, index as usize, now)?;
             Ok("Reward removed\n".to_string())
         }
-        "prepare" => realms.prepare(save, season, now).map(|_| "Season bootstrapped\n".to_string()),
+        "prepare" => realms.prepare(save, season, now).map(|_| "Season prepared\n".to_string()),
         "activate" => realms.activate(save, season, now).map(|_| "Season activated\n".to_string()),
         "end" => {
             realms.end(save, season, now)?;
@@ -136,9 +147,15 @@ pub fn run(save: &Store, directory: &str, words: &[String], now: u64) -> Outcome
         "evaluate" => realms.evaluate(save, season, now).map(|n| format!("Rewards evaluated. Hall of fame entries: {}\n", n)),
         _ => {
             let (merged, errors) = realms.merge(save, season, now)?;
-            let mut out = format!("Merge complete. Merged: {}\n", merged);
+            if errors.is_empty() { return Ok(format!("Merge complete. Merged: {}\n", merged)); }
+            let mut out = format!("Merged: {}. Not merged: {}. Run merge again.\n", merged, errors.len());
             for (actor, code) in errors {
-                let _ = writeln!(out, "Failed to merge player {}: {}", realms.home.group.name(actor)?, code);
+                let why = match code {
+                    "INVALID_STATE" | "INVALID_SAVE" | "CHARACTER_UNAVAILABLE" => "The character save could not be read or combined.",
+                    "CLOCK_RANGE" => "The clock is behind the character save.",
+                    _ => reason(code),
+                };
+                let _ = writeln!(out, "{}: {}", realms.home.group.name(actor)?, why);
             }
             Ok(out)
         }
@@ -150,7 +167,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn desk_season_numbers_stay_with_their_names() {
+    fn hosts_delayed_merge() {
+        assert!(reason("PAYMENT_WAITING").contains("roulette"));
+        assert!(reason("GOLD_LIMIT").contains("gold"));
+        assert!(reason("CAMPAIGN_LIMIT").contains("save"));
+    }
+
+    #[test]
+    fn hosts_archive_message() {
+        assert_eq!(reason("SEASON_ARCHIVED"), "This season is already archived");
+    }
+
+    #[test]
+    fn hosts_one_character() {
+        let mut b = Book::new(2);
+        b.create("Winter", 10, 20, 1).unwrap();
+        b.prepare(1, 2).unwrap();
+        b.activate(1, 3).unwrap();
+        b.join(1, "Moss", 4).unwrap();
+        assert!(list(&b).ends_with("1 character\n"));
+    }
+
+    #[test]
+    fn hosts_desk_season_numbers_stay_with_their_names() {
         let mut b = Book::new(2);
         b.create("First", 10, 20, 1).unwrap();
         b.create("Second", 10, 20, 2).unwrap();
@@ -158,8 +197,8 @@ mod tests {
         for active in [false, true] {
             if active { b.activate(2, 4).unwrap(); }
             let text = list(&b);
-            assert!(text.starts_with("Season 2: Second") && text.lines().next().unwrap().contains(", bootstrapped"));
-            assert!(text.contains("Season 1: First · upcoming, not bootstrapped"));
+            assert!(text.starts_with("Season 2: Second") && text.lines().next().unwrap().contains(", prepared"));
+            assert!(text.contains("Season 1: First · upcoming, not prepared"));
         }
     }
 
@@ -188,7 +227,32 @@ and will be lost for good. Run evaluate first to keep them. Type yes to proceed.
     }
 
     #[test]
-    fn desk_latest_return_first() {
+    fn hosts_planned_end() {
+        let group = crate::circle::Circle::fixture(&["Hazel", "Briar"], 0, Vec::new());
+        let mut b = Book::new(2);
+        b.create("Winter", 10, 11_100_100, 1).unwrap();
+        b.prepare(1, 2).unwrap();
+        b.activate(1, 3).unwrap();
+        b.join(1, "Moss", 4).unwrap();
+        let see = |actor| crate::season_page::all(&b, &group, actor, &[1; 2], 100, "", None);
+        assert!(see(2).contains("Planned to end in 3h 5m. The host ends it."));
+        assert!(see(1).contains("Planned end <time"));
+    }
+
+    #[test]
+    fn hosts_empty_archive() {
+        let group = crate::circle::Circle::fixture(&["Hazel", "Briar"], 0, Vec::new());
+        let mut b = Book::new(2);
+        b.create("Winter", 10, 20, 1).unwrap();
+        b.prepare(1, 2).unwrap();
+        b.activate(1, 3).unwrap();
+        b.end(1, &[crate::season_store::NOTHING; 2], Vec::new(), 5).unwrap();
+        b.archive(1, 6).unwrap();
+        assert!(crate::season_page::all(&b, &group, 1, &[1; 2], 100, "", None).contains("You have no archived characters yet."));
+    }
+
+    #[test]
+    fn hosts_desk_latest_return_first() {
         use crate::season_store::{Row, NOTHING};
         let group = crate::circle::Circle::fixture(&["Hazel", "Briar"], 0, Vec::new());
         for times in [[90, 80], [80, 90], [90, 90]] {
@@ -203,6 +267,7 @@ and will be lost for good. Run evaluate first to keep them. Type yes to proceed.
             }
             let html = crate::season_page::all(&b, &group, 1, &[1; 3], 100, "", None);
             let section = html.split_once("Season Archives</h2>").unwrap().1;
+            assert!(section.contains(r#"href="/seasons/1">First</a>"#) && section.contains(r#"href="/seasons/2">Second</a>"#));
             assert_eq!(section.find("First").unwrap() < section.find("Second").unwrap(), times[0] > times[1]);
         }
     }

@@ -280,9 +280,16 @@ pub fn render(g: &Game, hall: &Hall, now: u64, view: View) -> Outcome<String> {
     // A host pause can defer a payment even when the character has room.
     let waiting = !g.casino.bets.is_empty() && (!playing || result.is_some());
     if waiting {
-        out.push_str(if g.casino.stopped() > now { BEHIND }
-            else if hall.group && casino_log::settled(g, now).is_some() { "<p>Settlement is paused. Your bets will be paid when play resumes.</p>" }
-            else if casino_log::paid(g, now).is_some() { FULL } else { LIMIT });
+        if g.casino.stopped() > now { out.push_str(BEHIND); }
+        else if let Some((paid, _)) = casino_log::settled(g, now).filter(|_| hall.group) {
+            if g.play_lock == Some("SEASON_ENDED") {
+                let won = paid.field.gold - g.field.gold;
+                if won == 0 { out.push_str("<p>The season is over. This round won nothing.</p>"); }
+                else {
+                    let _ = write!(out, "<p>The season is over. Your {} gold from this round is not in the balance above. The next merge brings it home.</p>", amount(won as u64));
+                }
+            } else { out.push_str("<p>Settlement is paused. Your bets will be paid when play resumes.</p>"); }
+        } else { out.push_str(if casino_log::paid(g, now).is_some() { FULL } else { LIMIT }); }
     } else if g.field.gold == 0 && !idle && !locked {
         out.push_str(r##"<p>You have no gold. <a href="#exchange">Exchange turns for gold</a></p>"##);
     }
@@ -469,6 +476,25 @@ mod tests {
         rich.field.gold = 2_147_483_647;
         assert!(see(&rich, 70_000).contains("until they fit below 2,147,483,647 gold"));
         assert!(see(&g, 70_000).contains("paused"));
+    }
+
+    #[test]
+    fn hosts_due_bets() {
+        let word = u32::MAX;
+        let hall = Hall { group:true, ..Hall::new(Table::new().next(word, NOW).unwrap()) };
+        for place in [36, 35] {
+            let seat = crate::casino_log::Seat { hall:Hall::new(Table::new()), word, shared:true };
+            let mut g = act(&rich("Hazel"), crate::state::Action::Bet((place, 100), 1, Some(seat)), NOW);
+            g.play_lock = Some("SEASON_ENDED");
+            let see = |g: &Game, ms| render(g, &hall, NOW + ms, View::Table).unwrap();
+            assert!(!see(&g, 59_999).contains("The season is over."));
+            let html = see(&g, 60_000);
+            assert!(!html.contains("when play resumes"));
+            if place == 36 { assert!(html.contains("3,600 gold") && html.contains("next merge")); }
+            else { assert!(html.contains("The season is over. This round won nothing.")); }
+            g.play_lock = Some("GAME_PAUSED");
+            assert!(see(&g, 70_000).contains("when play resumes"));
+        }
     }
 
     #[test]

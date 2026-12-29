@@ -444,7 +444,7 @@ def planned(story):
     book.write(NOW)
     host(NOW, "unreward", 1, 3, said="Reward removed\n", wrote=[SEASONS])
     wrong = "Use a category, first and last place, a title of up to 64 characters and up to 8 different achievements"
-    story.refuse(NOW, ("activate", 1, "Season must be bootstrapped before activation"), ("end", 1, "Season is not active"),
+    story.refuse(NOW, ("activate", 1, "Prepare the season before you activate it"), ("end", 1, "Season is not active"),
                  ("evaluate", 1, "Season must be ended first"), ("merge", 1, "Season must be ended first"),
                  ("unreward", 1, 3, "There is no such season or reward"), ("reward", 2, "character_xp", 1, 1, "x", "There is no such season or reward"),
                  ("reward", 1, "gold", 1, 1, "x", wrong), ("reward", 1, "character_xp", 2, 1, "x", wrong),
@@ -454,14 +454,14 @@ def planned(story):
     book.write(NOW)
     before = story.state
     births = {inside(1, name): before[name] for name in (GROUP, *MEMBERS)}
-    host(NOW, "prepare", 1, said="Season bootstrapped\n", wrote=["season-1", SEASONS])
+    host(NOW, "prepare", 1, said="Season prepared\n", wrote=["season-1", SEASONS])
     require(story.state == before | {SEASONS: book.encode()} | births, "an empty realm with the same members")
     after, story.state = story.state, before | {inside(1, "notes"): b"kept"}
     story.refuse(NOW, ("prepare", 1, "DIRECTORY_NOT_EMPTY"))
     story.state = before | {inside(1, ".realm.save.tmp.7.0"): b"PR"}
-    host(NOW, "prepare", 1, said="Season bootstrapped\n", wrote=[*births, inside(1, GROUP), SEASONS])
+    host(NOW, "prepare", 1, said="Season prepared\n", wrote=[*births, inside(1, GROUP), SEASONS])
     require(story.state == after, "the same realm in a folder that was there")
-    story.refuse(NOW, ("prepare", 1, "Season already bootstrapped"))
+    story.refuse(NOW, ("prepare", 1, "The season is already prepared"))
     s.status, s.activated = ACTIVE, NOW
     book.write(NOW)
     host(NOW, "activate", 1, said="Season activated\n", wrote=[SEASONS])
@@ -579,7 +579,8 @@ def contested(story):
 def listed(story):
     s = story.book.seasons[0]
     state = ("upcoming", "active", "ended", "archived")[s.status]
-    return (f"Season 1: Frost · {state}, bootstrapped · 2023-11-14 00:00:00 UTC to 2023-12-14 18:00:00 UTC · {sum(map(bool, s.seats))} characters\n"
+    count = sum(map(bool, s.seats))
+    return (f"Season 1: Frost · {state}, prepared · 2023-11-14 00:00:00 UTC to 2023-12-14 18:00:00 UTC · {count} character{'' if count == 1 else 's'}\n"
             "  Reward 1: character_xp · places 1 to 1 · Frost Crown · achievements [32, 13]\n"
             "  Reward 2: skill_mining · places 2 to 3 ·  · achievements [13]\n")
 
@@ -664,7 +665,7 @@ def hasty(story):
     with root(story.state) as save:
         require(run(story.app, save, END, "merge", 1, lost=True)[:3] == (0, "Merge complete. Merged: 2\n", ""), "a merge without rewards")
         with guard(save):
-            require(run(story.app, save, END, "evaluate", 1) == (1, "", stopped("Season must be ended first"), []), "too late for rewards")
+            require(run(story.app, save, END, "evaluate", 1) == (1, "", stopped("This season is already archived"), []), "too late for rewards")
 
 
 def rewarded(story):
@@ -707,15 +708,15 @@ def filled(raw):
 def merged(story):
     """Everything that was earned comes home once. One full purse and one full file hold up nobody else."""
     book, s, state = story.book, story.book.seasons[0], story.state
-    failed = "Merge complete. Merged: 1\nFailed to merge player Briar: {}\n"
+    failed = "Merged: 1. Not merged: 1. Run merge again.\nBriar: {}\n"
     home, away = words(state[MEMBERS[0]]), words(state[inside(1, MEMBERS[0])])
     book.merge(1, 0, state, END)
     with root(state | {MEMBERS[1]: filled(state[MEMBERS[1]])}) as save:
-        require(run(story.app, save, END, "merge", 1)[:3] == (0, failed.format("CAMPAIGN_LIMIT"), ""), "a full file stays")
+        require(run(story.app, save, END, "merge", 1)[:3] == (0, failed.format("The character save is full."), ""), "a full file stays")
         require(files(save)[SEASONS] == book.encode(), "the others come home")
     xp, mined, gold = words(state[MEMBERS[1]])[22], words(state[MEMBERS[1]])[30], words(state[MEMBERS[1]])[21]
     state[MEMBERS[1]] = supplied(state[MEMBERS[1]], xp, mined, PURSE)
-    story.host(END, "merge", 1, said=failed.format("GOLD_LIMIT"), wrote=[MEMBERS[0], SEASONS])
+    story.host(END, "merge", 1, said=failed.format("The combined gold exceeds the limit."), wrote=[MEMBERS[0], SEASONS])
     for actor, state in ((0, story.state), (1, None)):
         if actor:
             home, away = words(story.state[MEMBERS[1]]), words(story.state[inside(1, MEMBERS[1])])
@@ -729,7 +730,7 @@ def merged(story):
         require([now[i] for i in (21, 22, 30)] == [home[i] + away[i] for i in (21, 22, 30)], "sums of gold and experience")
         require(now[23] - home[23] == level(now[22]) - level(home[22]) and now[33] == level(now[30]) - 1, "levels follow")
         require(held(book, actor) in story.state[MEMBERS[actor]], "crowns come home")
-    story.refuse(END, *((step, 1, "Season must be ended first") for step in ("merge", "evaluate")), ("end", 1, "Season is not active"))
+    story.refuse(END, *((step, 1, "This season is already archived") for step in ("merge", "evaluate", "end")))
     with story.server(END) as (live, save), guard(save):
         a, b = Seat(live, A), Seat(live, B)
         require((a.name, b.name) == (A, B), "permanent characters again")
@@ -762,7 +763,7 @@ def again(story):
     s = book.seasons[1]
     s.prepared = at
     book.write(at)
-    story.host(at, "prepare", 2, said="Season bootstrapped\n", wrote=["season-2", SEASONS])
+    story.host(at, "prepare", 2, said="Season prepared\n", wrote=["season-2", SEASONS])
     s.status, s.activated = ACTIVE, at
     book.write(at)
     story.host(at, "activate", 2, said="Season activated\n", wrote=[SEASONS])
@@ -770,7 +771,7 @@ def again(story):
     story.host(at, "create", "Next", "2024-01-01", "2024-02-01", said="Season 3 created\n", wrote=[SEASONS])
     book.seasons[2].prepared = at
     book.write(at)
-    story.host(at, "prepare", 3, said="Season bootstrapped\n", wrote=["season-3", SEASONS])
+    story.host(at, "prepare", 3, said="Season prepared\n", wrote=["season-3", SEASONS])
     story.refuse(at, ("activate", 3, "Another season is already active"))
     with story.server(at) as (live, save):
         c = Seat(live, C)
