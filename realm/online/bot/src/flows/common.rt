@@ -2,7 +2,7 @@
 pub(super) use crate::{Bot, Done, Interaction};
 pub(super) use crate::bot::{PocketRealmApiError, Refusal};
 pub(super) use json::{Json, object};
-pub(super) use botrules::{get, text, field, list, yes};
+pub(super) use botrules::{get, text, field, list, yes, trimmed, space};
 
 pub(super) const API: &str = "/api/v1/discord";
 
@@ -35,6 +35,10 @@ pub(crate) fn encoded(input: &str) -> String {
     }
     out
 }
+
+pub(super) fn query_text(options: &Json) -> &str { trimmed(text(option(options, "query"))) }
+
+pub(super) fn query_value(query: &str) -> String { encoded(query).replace('\'', "%27") }
 
 pub(super) fn emojis(bot: &Bot) -> Json {
     get(&bot.settings, "emojiMap").clone()
@@ -106,6 +110,17 @@ pub(super) fn edit(bot: &Bot, i: &Interaction, data: Json) -> Done {
     bot.discord.edit_answer(i, data).map(|_| ())
 }
 
+// Pass completed work in, so only the private edit can run twice.
+pub(super) fn confirm(data: Json, fallback: Option<String>, mut send: impl FnMut(Json) -> Done) -> Done {
+    let result = send(data);
+    if matches!(&result, Err(Refusal { status: Some(_), .. })) {
+        if let Some(detail) = fallback {
+            return send(object!{"content":detail,"allowed_mentions":object!{"parse":Json::List(vec![])}});
+        }
+    }
+    result
+}
+
 pub(super) fn follow(bot: &Bot, i: &Interaction, data: Json) -> Done {
     bot.discord.follow_up(i, private(data)).map(|_| ())
 }
@@ -140,6 +155,10 @@ pub(super) fn is_staff(bot: &Bot, i: &Interaction) -> bool {
 
 #[test]
 fn escape_query_and_path_parts() {
+    let options = |q: &str| Json::List(vec![object!{"name":"query","value":q}]);
+    assert!(query_text(&options("\u{feff}")).is_empty());
+    assert_eq!(query_value(query_text(&options("\u{85}Miner's "))), "%C2%85Miner%27s");
+    assert_eq!(encoded("a'b"), "a'b");
     assert_eq!(encoded("x @#? à/%!"), "x%20%40%23%3F%20%C3%A0%2F%25!");
 }
 
@@ -151,5 +170,23 @@ fn limited_delivery_is_not_a_failure() {
         assert_ne!(err(Some(429)), DeliveryFailure::Uncertain);
         assert_eq!(err(Some(403)), DeliveryFailure::Retry);
         assert_eq!(err(None), if sending { DeliveryFailure::Uncertain } else { DeliveryFailure::Retry });
+    }
+}
+
+#[test]
+fn only_confirmed_work_gets_one_fallback_after_a_refusal() {
+    for detail in ["Report SUP-A created.", "XP adjusted.", "Deleted one card."] {
+        for (status, saved, expected) in [(Some(400), true, 2), (None, true, 1), (Some(400), false, 1)] {
+            let mut calls = 0;
+            let result = confirm(Json::Null, saved.then(|| detail.to_string()), |value| {
+                calls += 1;
+                if calls == 1 { return Err(Refusal { status, code:None }); }
+                assert_eq!(field(&value, "content"), detail);
+                assert!(list(get(get(&value, "allowed_mentions"), "parse")).is_empty());
+                Ok(())
+            });
+            assert_eq!(calls, expected);
+            assert_eq!(result.is_ok(), expected == 2);
+        }
     }
 }

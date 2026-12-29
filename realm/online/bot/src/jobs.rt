@@ -1,19 +1,32 @@
 use crate::{Bot, Interaction, bot::period, flows, roles, router, welcome, xp};
 use botgate::text;
 use json::Json;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
+use crate::log;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
 enum Task {
     Answer(Interaction),
-    Chat(Json, Json),
+    Chat(String, Json, Json),
     Welcome(Json),
     Poll(Job),
 }
 
 #[derive(Clone, Copy)]
-enum Job { Links, Tickets, Notices }
+pub(crate) enum Job { Links, Tickets, Notices }
+
+pub(crate) fn answer(bot: &Bot, i: &Interaction) {
+    if router::run(bot, i).is_err() { log::warn("Failed to handle Discord interaction"); }
+}
+
+pub(crate) fn poll(bot: &Bot, job: Job) {
+    match job {
+        Job::Links => roles::run(bot),
+        Job::Tickets => { if flows::triage::run(bot).is_err() { log::warn("Triage poll failed"); } }
+        Job::Notices => { if flows::notices::run(bot).is_err() { log::warn("Notification poll failed"); } }
+    }
+}
 
 impl Job {
     fn bit(self) -> u8 {
@@ -25,6 +38,7 @@ impl Job {
 struct Pending {
     answers: VecDeque<Task>,
     other: VecDeque<Task>,
+    evaluating: BTreeSet<String>,
     dropped: u64,
     busy: u8,
 }
@@ -44,7 +58,13 @@ impl Pending {
     }
 
     fn next(&mut self) -> Option<Task> {
-        self.answers.pop_front().or_else(|| self.other.pop_front())
+        if let Some(answer) = self.answers.pop_front() { return Some(answer); }
+        // A later chat by this author must not reach the cooldown check first.
+        let index = self.other.iter().position(|task|
+            !matches!(task, Task::Chat(key, ..) if self.evaluating.contains(key)))?;
+        let task = self.other.remove(index)?;
+        if let Task::Chat(key, ..) = &task { self.evaluating.insert(key.clone()); }
+        Some(task)
     }
 
     fn finish(&mut self, job: Job) { self.busy &= !job.bit(); }
@@ -74,15 +94,16 @@ impl Pool {
     fn worker(&self, bot: &Bot) {
         loop {
             match self.take() {
-                Task::Answer(i) => { let _ = router::run(bot, &i); }
-                Task::Chat(message, channel) => xp::run(bot, &message, &channel),
+                Task::Answer(i) => answer(bot, &i),
+                Task::Chat(key, message, channel) => {
+                    let award = xp::prepare(&bot.claims, &bot.settings, &key, &message, &channel);
+                    self.lock().evaluating.remove(&key);
+                    self.work.notify_one();
+                    if let Some((body, receipt)) = award { xp::grant(bot, &message, &key, body, receipt); }
+                }
                 Task::Welcome(data) => welcome::run(bot, &data),
                 Task::Poll(job) => {
-                    match job {
-                        Job::Links => roles::run(bot),
-                        Job::Tickets => { let _ = flows::triage::run(bot); }
-                        Job::Notices => { let _ = flows::notices::run(bot); }
-                    }
+                    poll(bot, job);
                     self.lock().finish(job);
                 }
             }
@@ -102,6 +123,10 @@ impl Pool {
     }
 }
 
+fn start_jobs(ready: bool, data: &Json, guild: &str) -> bool {
+    !ready && text(data, "id") == guild
+}
+
 pub fn listen(trust: &botgate::Trust, bot: Bot, token: &str, speed: u32) -> &'static str {
     let bot = Arc::new(bot);
     let pool = Arc::new(Pool::default());
@@ -114,7 +139,7 @@ pub fn listen(trust: &botgate::Trust, bot: Bot, token: &str, speed: u32) -> &'st
     botgate::gateway::run(trust, &bot.discord, token, |event, data| {
         let joined = bot.discord.apply(event, &data);
         match event {
-            "GUILD_CREATE" if !ready && text(&data, "id") == guild => {
+            "GUILD_CREATE" if start_jobs(ready, &data, guild) => {
                 let (bot, pool) = (bot.clone(), pool.clone());
                 ready = thread::Builder::new().spawn(move || pool.schedule(&bot, speed)).is_ok();
             }
@@ -125,9 +150,10 @@ pub fn listen(trust: &botgate::Trust, bot: Bot, token: &str, speed: u32) -> &'st
             }
             "MESSAGE_CREATE" => {
                 if let Some(channel) = bot.discord.cached_channel(text(&data, "channel_id")) {
-                    pool.put(Task::Chat(data, channel));
+                    pool.put(Task::Chat(xp::key(&data), data, channel));
                 }
             }
+            "GUILD_MEMBER_ADD" if text(&data, "guild_id") != guild => log::debug("Welcome skipped: guild_mismatch"),
             _ if joined => pool.put(Task::Welcome(data)),
             _ => {}
         }
@@ -136,6 +162,10 @@ pub fn listen(trust: &botgate::Trust, bot: Bot, token: &str, speed: u32) -> &'st
 
 #[test]
 fn polling() {
+    let create = json::object!{"id":"g"};
+    assert!(!start_jobs(false, &create, "other"));
+    assert!(start_jobs(false, &create, "g"));
+    assert!(!start_jobs(true, &create, "g"));
     let mut q = Pending::default();
     assert!(q.add(Task::Poll(Job::Tickets)));
     assert!(!q.add(Task::Poll(Job::Tickets)));
@@ -167,8 +197,25 @@ fn answers_first() {
         options: Json::Null, fields: Json::Null, focus: String::new(), message: Json::Null,
         raw: Json::Null, answered: std::sync::atomic::AtomicBool::new(false),
     };
-    assert!(q.add(Task::Poll(Job::Links)));
+    for _ in 0..256 { assert!(q.add(Task::Welcome(Json::Null))); }
+    assert!(!q.add(Task::Welcome(Json::Null)));
     assert!(q.add(Task::Answer(i)));
+    assert_eq!(q.dropped, 1);
+    assert_eq!(q.answers.len(), 1);
     assert!(matches!(q.next(), Some(Task::Answer(_))));
-    assert!(matches!(q.next(), Some(Task::Poll(Job::Links))));
+    assert_eq!(q.other.len(), 256);
+    assert!(matches!(q.next(), Some(Task::Welcome(_))));
+    assert!(q.add(Task::Poll(Job::Links)));
+}
+
+#[test]
+fn per_author_claim_order() {
+    let mut queue = Pending::default();
+    let chat = |user: &str, id: &str| Task::Chat(user.into(), id.into(), Json::Null);
+    for task in [chat("a", "first"), chat("a", "next"), chat("b", "other")] { assert!(queue.add(task)); }
+    assert!(matches!(queue.next(), Some(Task::Chat(_, Json::Text(id), _)) if id == "first"));
+    assert!(matches!(queue.next(), Some(Task::Chat(_, Json::Text(id), _)) if id == "other"));
+    assert!(queue.next().is_none());
+    queue.evaluating.remove("a");
+    assert!(matches!(queue.next(), Some(Task::Chat(_, Json::Text(id), _)) if id == "next"));
 }

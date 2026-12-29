@@ -27,7 +27,8 @@ The door validates origins and upgrade headers, writes the 101 response and
 bounds queued writes. A failed accept or send retires its ticket. A late
 close cannot affect another stream. An upgrade can deliver its first frame
 in the same read as the HTTP head. Polling requests arrive with complete
-bodies. The door reports closure only for upgraded connections. A lost poll
+bodies. Only upgraded connections send the bridge `Event::Closed`. The bridge registers no
+leave callback for polls. A lost poll
 can persist until a reply or timeout, and another GET can count as overlap.
 
 The bridge uses system randomness for two independent UUIDs per opening.

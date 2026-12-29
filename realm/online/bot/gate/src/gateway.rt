@@ -387,13 +387,15 @@ fn identify_budget() {
     }, now).unwrap();
     assert_eq!(gate.remaining, 1);
     session.id = "session".into();
+    session.sequence = Some(1);
+    sleep(Duration::from_secs(4));
     gate.prepare(&mut session, || panic!(), now, sleep).unwrap();
     gate.sign_in(&session, "test", |packet| {
         assert_eq!(number(&packet, "op"), Some(6));
         Some(())
     }, now).unwrap();
     assert_eq!(gate.remaining, 1);
-    assert_eq!(now(), start);
+    assert_eq!(now().duration_since(start), Duration::from_secs(4));
     session = Session::new(&gate.host);
     gate.prepare(&mut session, || panic!(), now, sleep).unwrap();
     assert_eq!(now().duration_since(start), Duration::from_secs(5));
@@ -437,6 +439,8 @@ fn refused_identity() {
     let refused = || Err(crate::Refusal { status: Some(401), code: None });
     assert_eq!(Discovery::new(refused(), now).err(), Some(reason(4004)));
     assert_eq!(Discovery::new(Err(crate::absent()), now).err(), Some("Cannot reach Discord."));
+    let incomplete = object!{"url":"wss://gateway.discord.gg","session_start_limit":object!{"remaining":2u32}};
+    assert_eq!(Discovery::new(Ok(incomplete), now).err(), Some("Invalid Discord session limit."));
     let missing = object!{"url":"wss://gateway.discord.gg"};
     assert_eq!(Discovery::new(Ok(missing), now).err(), Some("Invalid Discord session limit."));
     let mut gate = Discovery::new(budget(0, 1000), now).unwrap();
@@ -507,4 +511,48 @@ fn sign_in_deadline() {
         assert_eq!(recovery.wait, 1);
         assert_eq!(!session.id.is_empty(), resume);
     }
+}
+
+#[test]
+fn requested_heartbeat_and_regional_resume() {
+    struct Script { start: Instant, step: u32, writes: Vec<Json> }
+    impl Gateway for Script {
+        fn now(&self) -> Instant { self.start }
+        fn write(&mut self, packet: Json) -> Option<()> { self.writes.push(packet); Some(()) }
+        fn close(&mut self, _: u16) { panic!("unexpected close"); }
+        fn next(&mut self, _: Instant) -> Option<Packet> {
+            self.step += 1;
+            Some(Packet::Event(match self.step {
+                1 => object!{"op":10u32,"d":object!{"heartbeat_interval":30000u32}},
+                2 => object!{"op":0u32,"s":10u32,"t":"READY","d":object!{
+                    "session_id":"s","resume_gateway_url":"wss://gateway-us-east1-b.discord.gg"}},
+                3 | 4 => object!{"op":0u32,"t":"CHANNEL_UPDATE","s":if self.step == 3 {12u32} else {11u32},
+                    "d":object!{"name":if self.step == 3 {"new"} else {"old"}}},
+                5 => object!{"op":1u32},
+                6 => {
+                    assert_eq!(self.writes.len(), 2);
+                    assert_eq!(number(&self.writes[0], "op"), Some(2));
+                    assert_eq!(number(&self.writes[1], "op"), Some(1));
+                    assert_eq!(number(&self.writes[1], "d"), Some(12));
+                    object!{"op":11u32}
+                }
+                _ => return Some(Packet::Closed(4200)),
+            }))
+        }
+    }
+    let start = Instant::now();
+    let mut gate = Discovery::new(budget(2, 60000), start).unwrap();
+    let mut session = Session::new(&gate.host);
+    let mut recovery = Recovery::default();
+    let mut socket = Script { start, step:0, writes:vec![] };
+    let mut events = Vec::new();
+    let code = session.serve(&mut socket, "test", &mut recovery, &mut gate,
+        &mut |t, v| events.push(format!("{t} {}", text(&v, "name"))));
+    assert_eq!(events, vec!["READY ", "CHANNEL_UPDATE new"]);
+    recovery.retry(code.unwrap(), &mut session, &gate.host, Instant::now());
+    assert_eq!(session.host, "gateway-us-east1-b.discord.gg");
+    let packet = session.identify("test");
+    assert_eq!(number(&packet, "op"), Some(6));
+    assert_eq!(number(get(&packet, "d"), "seq"), Some(12));
+    assert_eq!(text(get(&packet, "d"), "session_id"), "s");
 }

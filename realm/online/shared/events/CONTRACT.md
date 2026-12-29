@@ -8,7 +8,8 @@ Spawning enforces per-zone cap (2), global ambient cap (4, excluding bosses) and
 uniqueness within the caller's transaction. Add the duration to the clock before dropping fractional
 milliseconds from the end time. At or after `expires_at`, mark active events and their
 `waiting` or `in_progress` boss encounters as `expired`. Try to announce expiry worldwide.
-If the database refuses one announcement, keep the event change and try the other lines.
+After a local SQL refusal, keep the event change and try the other lines. Timeouts and
+conflicts affect the whole attempt.
 Send zone messages only for zoned events. Save messages in `chat_messages` before adding them to `Done.live`.
 Cancelling an event expires it at `tx.now` and cancels any active boss encounter.
 
@@ -27,7 +28,8 @@ With browser push, the event list checks the scheduler deadline before requestin
 A scheduler pass without a new boss requests a scan after commit. This also covers login,
 refresh and exploration, including a saved refusal to spend turns. A boss that dies in that scan
 can free a place for the next scheduler pass. The original can use it in the same pass.
-A scheduled spawn adds one browser announcement to the committed batch when push is enabled.
+With push enabled, a scheduled boss adds one browser announcement to the committed batch.
+Scheduled world and zone events use chat only.
 Player discovery uses a separate path and never adds one.
 
 Check activity under the player lock. Clear a site reference only when the referenced site is absent,

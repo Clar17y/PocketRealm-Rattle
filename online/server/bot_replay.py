@@ -1,4 +1,4 @@
-"""Run the bot lab against the recorded traffic with just the documented reply changes."""
+"""Apply the documented changes to copies of the original bot recordings."""
 import gzip
 import hashlib
 import json
@@ -10,6 +10,83 @@ HERE = Path(__file__).resolve().parent
 CONTRACT = HERE.parents[1] / "realm/online/bot/CONTRACT.md"
 DIFFERENCES = HERE / "bot-differences.json"
 STATUS = "In `support-status` step 7 this bot omits the redundant message edit."
+CHANNEL = "1500000000000000005"
+MESSAGES = f"/api/v10/channels/{CHANNEL}/messages"
+TROUBLE = {
+    "suite": "pair-trouble",
+    "steps": {"9": "Lost confirmation", "11": "Lost registration", "12": "another poll", "13": "inspect triage"},
+    "before": "Delete both cards and post a replacement for the unsaved registration.",
+    "after": "Keep both cards and only the saved registration.",
+    "reference": "Leave the card in place and hold its claim.",
+}
+
+
+def check_paired(changes, contract):
+    paired = [g for g in changes if g["suite"].startswith("pair-")]
+    if paired != [TROUBLE] or TROUBLE["reference"] not in " ".join(contract.split()):
+        raise ValueError("missing or unknown paired bot difference")
+
+
+def registration(ticket, message, cut=None):
+    value = {"service": "game", "method": "POST", "path": f"/api/v1/discord/support/tickets/{ticket}/triage-message",
+             "query": {}, "body": {"guildId": "1500000000000000002", "triageChannelId": CHANNEL, "triageMessageId": message}}
+    if cut:
+        value["drop"] = cut
+    if cut != "before":
+        value["answer"] = {"status": 200, "body": {"ticket": {"publicId": ticket, "discordMessageId": message}}}
+    return value
+
+
+def keep_card(row, cut):
+    lane = row["lanes"]["support"]
+    poll, post, register, delete = lane
+    message = register["body"]["triageMessageId"]
+    ticket, = poll["answer"]["body"]["tickets"]
+    saved = message if cut == "after" else None
+    stored, = [r["after"] for r in row["rows"] if r["table"] == "support_tickets"]
+    if (post["method"] != "POST" or post["path"] != MESSAGES or ticket["publicId"] != stored["public_id"]
+            or register != registration(stored["public_id"], message, cut) or stored["discord_message_id"] != saved
+            or row["ids"] != [{"kind": "message-" + CHANNEL, "value": message}]
+            or delete != {"service": "discord", "method": "DELETE", "path": MESSAGES + "/" + message, "query": {}}):
+        raise ValueError("wrong recorded triage rollback")
+    lane.pop()
+    return poll, post, message, stored
+
+
+def retained_cards(rows):
+    """Require the two recorded rollbacks and the retry of exactly the unsaved ticket."""
+    if len(rows) != 13 or any(rows[int(n)-1]["name"] != name for n, name in TROUBLE["steps"].items()):
+        raise ValueError("wrong recovery steps")
+    keep_card(rows[8], "after")
+    poll, post, message, ticket = keep_card(rows[10], "before")
+
+    # No other rows, allocations or requests can disappear with the retry.
+    retry = rows[11]
+    again, card, saved = retry["lanes"]["support"]
+    new_id = saved["body"]["triageMessageId"]
+    mapping, update = retry["rows"]
+    if (again != poll or card != post or new_id == message
+            or retry["ids"] != [{"kind": "message-" + CHANNEL, "value": new_id}]
+            or saved != registration(ticket["public_id"], new_id)
+            or mapping["table"] != "support_ticket_discord_threads" or mapping["before"] is not None
+            or mapping["after"]["triage_message_id"] != new_id or mapping["after"]["ticket_id"] != ticket["id"]
+            or update != {"table": "support_tickets", "before": ticket, "after": dict(ticket, discord_message_id=new_id)}):
+        raise ValueError("wrong recorded triage retry")
+    retry["lanes"]["support"] = [poll, poll]
+    retry["ids"] = []
+    retry["rows"] = []
+    display = rows[12]["lanes"]["main"][2]["body"]["components"][0]["components"][0]
+    original = "ℹ️ **Triage cleanup**\nTriage cleanup found no duplicate support triage cards in the last 1 scanned messages."
+    if display["content"] != original:
+        raise ValueError("wrong recorded triage inspection")
+    display["content"] = original.replace("1 scanned", "2 scanned")
+    return rows
+
+
+def paired(source):
+    check_paired(json.loads(DIFFERENCES.read_text(encoding="utf8")), CONTRACT.read_text(encoding="utf8"))
+    with gzip.open(source / "pairs/recordings/pair-trouble.json.gz") as stream:
+        return {"pair-trouble": retained_cards(json.load(stream))}
 
 
 def reply(number, content):
@@ -23,6 +100,7 @@ def reply(number, content):
 
 def apply_replies(suites, changes, contract):
     """Change expected messages only. The lab still checks all events, order and generated IDs."""
+    check_paired(changes, contract)
     references = {line for line in contract.splitlines() if line.startswith("| malformed | ")}
     if STATUS not in " ".join(contract.split()):
         raise ValueError("missing support-status contract")
@@ -30,6 +108,8 @@ def apply_replies(suites, changes, contract):
     seen = set()
     for group in changes:
         suite = group["suite"]
+        if suite == "pair-trouble":
+            continue
         steps = group["steps"]
         reference = group["reference"]
         if reference == STATUS:

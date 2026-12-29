@@ -401,5 +401,40 @@
     "old": "if authorized { routes.wait_global(end)?; }",
     "new": "if authorized && tries == 0 { routes.wait_global(end)?; }",
     "test": "global_limits_across_calls"
+  },
+  {
+    "name": "uncertain-privacy",
+    "file": "bot/cards/src/notices.rt",
+    "old": "field(ticket, \"privacy\")",
+    "new": "if field(ticket, \"privacy\") == \"private\" { \"private\" } else { \"public_candidate\" }",
+    "test": "triage_privacy_flags_and_date"
+  },
+  {
+    "name": "partial-ticket",
+    "file": "bot/src/flows/staff.rt",
+    "old": "target != id",
+    "new": "!id.starts_with(target)",
+    "test": "exact_cleanup_id"
+  },
+  {
+    "name": "expired-claim",
+    "file": "bot/gate/src/claims.rt",
+    "old": "if entries.len() >= self.limit { entries.retain",
+    "new": "if entries.len() > self.limit { entries.retain",
+    "test": "expired_at_capacity"
+  },
+  {
+    "name": "eligible-support",
+    "file": "bot/rules/src/xp.rt",
+    "old": "let parent = field(channel, \"parentId\");",
+    "new": "if !included.is_empty() { return false; }\n    let parent = field(channel, \"parentId\");",
+    "test": "eligible_rooms_still_have_exclusions"
+  },
+  {
+    "name": "lost-notice",
+    "file": "bot/src/flows/notices.rt",
+    "old": "Err(DeliveryFailure::Uncertain) => failed.push(id),",
+    "new": "Err(DeliveryFailure::Uncertain) => { failed.push(id); claims.give_back(&key, receipt); }",
+    "test": "only_limited_delivery_retries_in_the_next_poll"
   }
 ]

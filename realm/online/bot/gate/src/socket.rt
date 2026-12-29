@@ -92,18 +92,8 @@ impl Socket {
             }
             9 => { self.send(10, &data)?; return Some(Packet::Idle); }
             10 => return Some(Packet::Idle),
-            1 if self.partial.is_none() => self.partial = Some(data),
-            0 => {
-                let partial = self.partial.as_mut()?;
-                if partial.len().checked_add(data.len())? > gatepure::MAX { return None; }
-                partial.extend_from_slice(&data);
-            }
-            _ => return None,
+            _ => fragment(&mut self.partial, last, op, data),
         }
-        if !last { return Some(Packet::Idle); }
-        let packet = json::read(&self.partial.take()?)?;
-        number(&packet, "op")?;
-        Some(Packet::Event(packet))
     }
 
     pub fn next(&mut self, end: Instant) -> Option<Packet> {
@@ -132,4 +122,37 @@ fn handshake() {
     let reply = b"HTTP/1.1 101 OK\r\nUpgrade: WebSocket\r\nConnection: upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
     assert!(upgraded(reply, b"dGhlIHNhbXBsZSBub25jZQ==").is_some());
     assert!(upgraded(reply, b"AAAAAAAAAAAAAAAAAAAAAA==").is_none());
+}
+
+fn fragment(partial: &mut Option<Vec<u8>>, last: bool, op: u8, data: Vec<u8>) -> Option<Packet> {
+    match op {
+        1 if partial.is_none() => *partial = Some(data),
+        0 => {
+            let partial = partial.as_mut()?;
+            if partial.len().checked_add(data.len())? > gatepure::MAX { return None; }
+            partial.extend_from_slice(&data);
+        }
+        _ => return None,
+    }
+    if !last { return Some(Packet::Idle); }
+    let packet = json::read(&partial.take()?)?;
+    number(&packet, "op")?;
+    Some(Packet::Event(packet))
+}
+
+
+#[test]
+fn large_dispatch_waits_for_final_fragment() {
+    let bytes = format!("{{\"op\":0,\"s\":12,\"d\":\"{}\"}}", "a".repeat(1_048_576));
+    let mut partial = None;
+    let mut chunks = bytes.as_bytes().chunks(32768).peekable();
+    let mut op = 1;
+    while let Some(piece) = chunks.next() {
+        let last = chunks.peek().is_none();
+        let packet = fragment(&mut partial, last, op, piece.to_vec());
+        if last { assert!(matches!(packet, Some(Packet::Event(v)) if number(&v, "s") == Some(12))); }
+        else { assert!(matches!(packet, Some(Packet::Idle))); }
+        op = 0;
+    }
+    assert!(partial.is_none());
 }

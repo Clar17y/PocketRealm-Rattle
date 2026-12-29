@@ -13,12 +13,12 @@ fn valid_lookup(result: &Json, kind: &str) -> bool {
 }
 
 pub fn run(bot: &Bot, i: &Interaction) -> Done {
-    let query = text(option(&i.options, "query")).trim();
+    let query = query_text(&i.options);
     let kind = i.name.as_str();
     defer(bot, i, false)?;
     let path = "discord/lookupCard";
     if !query.is_empty() {
-        let url = format!("{API}/{kind}s/lookup?q={}", encoded(query));
+        let url = format!("{API}/{kind}s/lookup?q={}", query_value(query));
         let Some(result) = bot.game.get(&url).ok().filter(|v| valid_lookup(v, kind)) else {
             return edit(bot, i, status(bot, "error", "Lookup unavailable",
                 &format!("Unable to look up that {kind} right now. Please try again later.")));

@@ -134,6 +134,15 @@ class Records(unittest.TestCase):
         self.assertIn(f"\n\n{check.PENDING}\n\nThe logs must contain", draft)
         self.assertNotIn("writes succeeded", draft)
 
+    def test_draft_checks_links_in_pending_paragraphs(self):
+        with TemporaryDirectory() as folder, patch.object(check, "HERE", Path(folder)):
+            template = check.HERE / "REPORT.in.md"
+            template.write_text("See [results](missing.md) for @@WRITES@@ writes.", encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "missing link missing[.]md"):
+                check.check_report(check.PENDING, self.base, {})
+            (check.HERE / "missing.md").touch()
+            check.check_report(check.PENDING, self.base, {})
+
     def test_the_link_says_whether_the_report_is_a_draft(self):
         text = f"# Name\n\n{check.LINK} replaces it.\n"
         draft = check.labelled(text, True)
@@ -738,6 +747,7 @@ class Records(unittest.TestCase):
                     check.measured("a")
 
     def test_complete_report(self):
+        self.base["bot"]["pair-trouble"] = {"steps": 13, "named": 4}
         groups = expected()
         replay = {name: dict(steps=item["steps"], fields=0, changed=0) for name, item in self.base["suites"].items()}
         for group in groups:
@@ -772,10 +782,13 @@ class Records(unittest.TestCase):
         self.assertIn("106 recorded field refusals", report)
         self.assertIn("666 pure calls", report)
         self.assertIn("166 paired steps", report)
+        self.assertIn("named changes in 4 steps of `pair-trouble`", report)
         old = {k: v for k, v in entries.items() if k != "bot"}
         with self.assertRaisesRegex(ValueError, "incomplete release"):
             check.validate(old, self.base, "test")
-        for bad in ({}, dict(fake["bot"], start={"steps": 1}), dict(fake["bot"], extra={"calls": 5})):
+        for bad in ({}, dict(fake["bot"], start={"steps": 1}), dict(fake["bot"], extra={"calls": 5}),
+                    {**fake["bot"], "pair-trouble": {"steps": 13}},
+                    {**fake["bot"], "pair-trouble": {"steps": 13, "named": 3}}):
             with patch.dict(entries, bot=record.seal(entries["bot"], result=bad)), self.assertRaisesRegex(ValueError, "bot"):
                 check.validate(entries, self.base, "test")
         old_programs = {k: v for k, v in PROGRAMS.items() if "bot" not in k}

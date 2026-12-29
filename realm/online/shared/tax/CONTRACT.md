@@ -33,14 +33,15 @@ The bank belongs to a player whom the worker has already locked. No function her
 - `modifiers` gives nothing to a member who was inactive for 48 hours. Upgrades that run now count with 10 percent for
   each active member, up to 100 percent. Of the finished projects, the best perk for each effect is added. The highest
   open tier of the specialization comes on top.
-- `modifiers_after` gives the bonuses that count once the tax of this action is paid. A member who returns is active from
+- `modifiers_after` estimates bonuses from the tax and the space now in the treasury.
+  Another payment can fill it before settlement. A member who returns is active from
   the moment at which the treasury takes something from him. A stack of crafted goods earns its experience with these.
 - Both read the tables for every action. The original caches each player's bonuses for up to 90 seconds.
   Players who leave or get kicked can keep cached bonuses until expiry. Before deleting a guild, the original tries
   to clear them for everyone.
   After 48 hours away, a member can keep cached zero bonuses even after a tax credit restores activity.
-  When an administrator adds expedition fighters, members with cached results get the higher upgrade bonuses only after
-  these expire, and the others at once.
+  When an administrator adds expedition fighters, active members' upgrade bonuses can rise up to the
+  cap. The original shows the change on a fresh read or once cached results expire or are cleared.
 - `require_role` returns the member and the guild, or the refusal of the original for a player without a guild or with a
   lower role.
 

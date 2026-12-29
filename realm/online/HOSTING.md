@@ -32,7 +32,7 @@ python3 -B realm/checks/foreign.py realm/foreign/openrattle &&
 `install` also replaces the read-only copy of an earlier build, where `cp` would fail.
 
 For Docker, put the CA bundle of the build machine beside the program. Debian and Ubuntu have it in the package
-`ca-certificates`. The named build context needs BuildKit, the default since Docker 23.
+`ca-certificates`. Use a BuildKit builder that supports `--build-context`.
 
 ```sh
 install -m 0644 /etc/ssl/certs/ca-certificates.crt realm/online/hosting/ca-certificates.crt
@@ -47,7 +47,7 @@ commands, because the CA bundle gets old too.
 
 ## Prepare PostgreSQL
 
-Use PostgreSQL 16 with PL/pgSQL enabled, TLS 1.3 and password login. Choose Neon's direct hostname
+Use PostgreSQL 16 with PL/pgSQL, TLS 1.3 and SCRAM-SHA-256 password login. Choose Neon's direct hostname
 without `-pooler` for long-lived sessions. The server keeps one connection per worker and one for its health check.
 Each password thread opens one more while it reads. That is up to 11 with the defaults.
 Allow four more for checkout and eight for push, up to **23 per process** or 46 during an overlapping update.
@@ -57,9 +57,9 @@ That setting disables statement caching. Each connection sets timeouts and the U
 
 ### Certificate of the database
 
-With TLS the server always checks the certificate of the database and the host name in it. A public certificate of a
-hosting service needs no further setting if its CA is in the installed bundle. For your own database make a CA and sign a
-separate certificate with it. The server rejects a certificate that is its own CA. It also rejects Ed25519 keys.
+With TLS the server always checks the database certificate and host name. A supported public chain needs no extra
+setting if the server loads its root from the installed bundle. For your own database make a CA and sign a
+separate certificate with it. The server rejects a certificate that is its own CA. It also rejects Ed25519 keys and certificates signed with RSA-PSS.
 RSA with 2048 to 4096 bits and ECDSA with P-256 or P-384 work.
 
 ```sh
@@ -70,8 +70,9 @@ openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 
 ```
 
 PostgreSQL gets `server.crt` as `ssl_cert_file` and `server.key` as `ssl_key_file`. Leave its `ssl_ca_file` empty.
-With it PostgreSQL asks for a client certificate, and the game server can't connect. The server, Prisma and `psql` get
-`ca.pem`. Copy it to `/etc/realm-ca.pem` on each machine that needs it. Keep `ca.key` offline.
+With it PostgreSQL asks for a client certificate, and the game server can't connect. Copy `ca.pem` to
+`/etc/realm-ca.pem` on each machine that needs it. Keep `ca.key` offline. For `psql` use
+`sslmode=verify-full&sslrootcert=/etc/realm-ca.pem`.
 
 ### Roles and tables
 
@@ -91,21 +92,27 @@ CREATE DATABASE realm OWNER realm_owner;
 GRANT realm_game TO realm_owner;
 ```
 
-In the original PocketRealm checkout at `49b2bb4e` with Node 22+, set Prisma's two addresses to the direct URL of
-`realm_owner`. Prisma has its own TLS options. Without `sslaccept=strict` it takes any certificate, even with
-`sslmode=verify-full`. For a private CA append `&sslcert=/etc/realm-ca.pem`. Check the exit status of `npm` because `.npmrc` sets
-`loglevel=silent`. The result is the 87 game tables.
+In the original PocketRealm checkout at `49b2bb4e` use Node 22.13 or later in the 22.x series, or Node 24.x.
+Install dependencies and build `shared` before exporting the owner's database URL. Check the exit status of
+`npm` because `.npmrc` sets `loglevel=silent`. Stop on any failure.
 
 ```sh
-export DATABASE_URL='postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=require&sslaccept=strict'
-export DIRECT_DATABASE_URL="$DATABASE_URL"
-npm ci && npm run db:generate && npm run db:migrate:deploy
+npm ci && npm run build -w packages/shared
 ```
 
-**Only on a new database** fill them once with zones, items and bots:
+Set both Prisma addresses to the direct URL of `realm_owner` in a subshell. Keep `sslaccept=strict`. In our test
+Prisma accepted a certificate for another host with `sslmode=verify-full` alone. For a private CA append
+`&sslcert=/etc/realm-ca.pem`. The migrations create the 87 game tables. **Only on a new database** uncomment
+the last command to fill them once with zones, items and bots.
 
 ```sh
-npm run build -w packages/shared && npm run db:seed
+(
+  export DATABASE_URL='postgresql://realm_owner:OWNER_PASS@db.example.org/realm?sslmode=require&sslaccept=strict'
+  export DIRECT_DATABASE_URL="$DATABASE_URL"
+  npm run db:generate || exit 1
+  npm run db:migrate:deploy || exit 1
+  # npm run db:seed
+)
 ```
 
 Then run this in the database `realm` as `realm_owner`, and once more after new migrations:
@@ -118,23 +125,25 @@ CREATE INDEX IF NOT EXISTS rattle_encounter_sites_source_log_id ON encounter_sit
 CREATE INDEX IF NOT EXISTS rattle_player_equipment_item_id ON player_equipment(item_id);
 ```
 
-The server needs no other rights. Startup installs missing private tables in the schema `rattle`, which it owns.
+These grants assume `CONNECT` on `realm` and `USAGE` on `public`. At startup the server installs missing
+private tables in its own schema `rattle`.
 Season merges need the two indexes. If one is missing, startup builds it. For that the server's role needs the rights
 of the table's owner and `CREATE` on its schema. Without the owner's rights startup stops and names the missing indexes.
-With them but without `CREATE` it stops with `Cannot install missing private tables.`
-Build both indexes in advance on a large database. Both can stay when switching back.
+With them but without `CREATE` the error starts with `Cannot install missing private tables.`
+On a large database have a role with both rights build both indexes in advance. Leave them in place when switching back.
 
 ### Database distance
 
 Place the database in the **same region** as the server. Aim for a round trip of **2 ms or less**
 on an open connection under load. Measure repeated small queries from the server host, and test full rounds
-before opening the world. The average latency that this prints is about the round trip:
+before opening the world. For a private CA use `sslrootcert=/etc/realm-ca.pem` below. The mean estimates the round trip.
 
 ```sh
 echo 'SELECT 1;' | pgbench -n -T 10 -f - 'postgresql://realm_game:GAME_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
 ```
 
-The worker normally allows 15 seconds from arrival. It reserves 5.5 seconds for each database call,
+A worker normally refuses a job eight seconds after admission if it is still waiting. The usual work deadline is
+15 seconds from admission. The worker reserves 5.5 seconds for each database call,
 including COMMIT, so the last call must start within about **9.5 seconds**. Queries run in sequence.
 These [measurements](trial/STATEMENTS.md) include transaction control. The estimates count only
 network time for the whole request at a steady 20 ms per statement.
@@ -152,11 +161,13 @@ network time for the whole request at a steady 20 ms per statement.
 
 For that expedition, even **7 ms** per round trip exceeds the budget before COMMIT.
 At 2 ms its network time is about 2.86 seconds, leaving time for queueing, locks, SQL and combat.
-The largest boss round with automatic renewals exceeds the budget at 15 ms. If the database refuses one
-of these renewals, the round repeats them one by one and takes about half as many statements again.
+The largest boss round with automatic renewals exceeds the budget at 15 ms. On a local SQL refusal the worker
+rolls back the batch and retries each renewal separately. A late refusal can add about 50% more statements.
+A conflict or timeout affects the whole attempt.
 Other fights can cost more. The measured merges added 21 statements per character with an existing
 ranking board and no items to move. Each transfer commits separately. After six seconds the merge
-stops starting new transfers. Repeat the request if characters remain.
+stops starting new transfers. Even on HTTP 200 check `categoriesRemaining` and `errors`. Repeat for unfinished
+batches. Investigate any failed transfers before retrying them.
 
 ### How big a machine
 
@@ -224,18 +235,20 @@ also those of Prisma. `require`, `verify-ca` and `verify-full` all check the cer
 `/etc/ssl/certs/ca-certificates.crt`. For a private CA append `&sslrootcert=/etc/realm-ca.pem`. Add `&channel_binding=require` for
 SCRAM channel binding.
 
-A wrong setting stops the start with exit 2, and the message says what the setting needs. Startup finds a name with one
+Startup exits 2 for settings it rejects. Unused settings can go unchecked. A triage certificate
+problem may appear only on the first ticket. Startup can spot a name with one
 wrong letter too, but not every misspelled name. A blank optional payment, push or Discord value counts as absent.
 Use HTTPS for all public addresses. Only website addresses can also use HTTP on localhost or 127.0.0.1.
 An invalid service URL can stop startup even when the corresponding key is absent.
 The first outgoing HTTPS service loads the trust bundle once. Restart after changing settings or certificates.
-If the first connection to the database fails, the message has the reason, such as a wrong password or a certificate
-that does not fit. The log of PostgreSQL can say more.
+The first database connection error gives a hint. For a TLS failure check the host name, chain, expiry and protocol.
+The log of PostgreSQL can say more.
 
-An open page of the website holds one live connection, so the default allows up to 3,584 open pages. Each connection
-is an open file for the system. If the limit for those is too low, startup says `The system allows too few open files.` and
-takes fewer connections, or stops if fewer than eight are left. Raise the limit to twice `CONNECTIONS`. For the default
-that is `LimitNOFILE=8192` in a systemd unit, `ulimit -n 8192` in a shell whose hard limit allows it, or
+A signed-in game tab normally holds one live session. The defaults allow up to 3,584 across players and eight per player.
+Each connection takes an open file. A low limit reduces the connection cap and, at `warn` or more verbose levels,
+logs `The system allows too few open files.` With fewer than eight places the server reports the shortage and stops.
+Allow at least `CONNECTIONS + WORKERS + PASSWORD_THREADS + 32` files. For the defaults leave extra room with
+`LimitNOFILE=8192` in a systemd unit, `ulimit -n 8192` in a shell whose hard limit allows it, or
 `--ulimit nofile=8192:8192` for Docker where its default is lower. With fewer `CONNECTIONS` lower `PER_ADDRESS` too, or
 one address can take most of them.
 
@@ -245,7 +258,7 @@ Keep secrets out of builds. Leave test switches off.
 
 - A refresh token also works as an access token until it expires, 30 days by default. A rotation, a logout,
   a change of the password or a password reset doesn't stop that. If one is stolen, restart with a
-  new `JWT_SECRET`. This ends all sessions of everybody at once.
+  new `JWT_SECRET`. Old tokens stop working once every process using the old key has stopped.
 - An open reset link stays valid for up to an hour, even after a change of the address or the password.
   A newer reset link for the same account replaces it.
 
@@ -259,15 +272,17 @@ the program unprivileged from `realm/online/hosting`.
 1. Run `./online check` with the database settings. It reads one snapshot without installing anything.
    Exit 0 means the stored checks passed, 1 means incompatible rows or schema, 2 means incomplete.
    Fix reported rows on a copy first. The check covers stored limits and catalogues.
-   The check counts all worn items, including broken ones. Duels and health calculations skip broken items.
-   For `player_equipment.attack` a duel returns 500 when the attack bonus exceeds 1,000.
+   The check counts all worn items. Broken items add no duel or health bonuses, but a broken main-hand weapon
+   can still select the attack skill. For `player_equipment.attack` a duel returns 500 if the bonus from working gear
+   exceeds 1,000 after dropping any fraction. Fix fractional stats too.
    For `player_equipment.health` health calculations fail when the health bonus exceeds 65,535.
    A repair can put either bonus over the limit. Run the check again after editing items by hand.
 2. Allow **only the HTTPS proxy** to reach the HTTP port. Forward upgrades and long polling. Both can be silent for
-   25 seconds, so let the proxy wait longer than that. The server closes an idle connection after 75 seconds, so let the
-   proxy give it up earlier.
+   25 seconds, so let the proxy wait longer than that. Set its idle keep-alive below the server's 75 seconds.
+   When full the server can close idle connections sooner.
    The proxy has to add the address of the client at the end of `X-Forwarded-For` or to replace the header with it. Limits
-   count for this address, or for that of the proxy if there is none. IPv6 shares a /56. Direct access would allow spoofing.
+   count for this address, or for that of the proxy if there is none. Native IPv6 addresses share a limit per /56.
+   IPv4-mapped addresses count as IPv4. Direct access would allow spoofing.
    Behind several proxies in a row each adds one address, and `TRUST_PROXY` is their number. Each of them may take connections
    **only from the one before it**. Whoever reaches a later one directly can make up an address, and the test below doesn't
    notice that.
@@ -282,7 +297,8 @@ the program unprivileged from `realm/online/hosting`.
    On Render run the image as one Web Service. Render can't build it from Git, because a checkout lacks the program and
    the CA bundle that the `Dockerfile` copies. So push the built image to a private registry.
 
-   Monitor `/health/live`. Wait for `/health/ready` to return 200 before routing traffic. Then test the number of proxies:
+   Monitor `/health/live`. Wait for `/health/ready` to return 200 before routing traffic. Count the proxies on the actual
+   path. Then check how the server counts addresses. This test alone cannot tell how many proxies there are.
 
    ```sh
    left() { curl -sS -D - -o /dev/null "$@" https://api.example.org/api/v1/turns | grep -i ratelimit-remaining; }
@@ -291,34 +307,37 @@ the program unprivileged from `realm/online/hosting`.
    left -H 'X-Forwarded-For: 192.0.2.2'
    ```
 
-   Each number has to be lower than the one before, down from 119, also the last two. If one of the first ten isn't,
-   `TRUST_PROXY` is too low: the server counts for a proxy with several addresses. If only the last two are 119 again, it is
-   too high: the server believes made-up addresses. Then run it from another network, such as a phone's. The count has to
-   start again at 119. If it goes on, `TRUST_PROXY` is too low or the proxy adds no `X-Forwarded-For`, and all players share
-   one limit. After 60 seconds or a restart of the server the count starts again too, so repeat a result that surprises
-   you. IPv6 addresses count together if their first 56 bits are the same. Do this on Render in any case: we don't know
-   how many addresses it adds.
+   Start with a fresh 60-second window and no other API traffic from your address. Expect 119 down to 108,
+   including the last two requests. If the sequence breaks, check the window, other traffic and whether a low
+   `TRUST_PROXY` selects changing proxy addresses. If both final requests start again at 119, check whether a high
+   `TRUST_PROXY` lets the supplied addresses through. A proxy that replaces the header can hide a high setting.
+   Try another network, such as a phone's. Expect 119 for a fresh counter. A continuing count can mean both
+   clients share an address or IPv6 /56. IPv4-mapped addresses count as IPv4. Check `X-Forwarded-For` and
+   `TRUST_PROXY`. Repeat surprising results after 60 seconds or a restart. Always check on Render because
+   we don't know how many addresses it adds.
 4. Set **`NEXT_PUBLIC_API_URL=https://api.example.org` before building** the original website for HTTP
    and sockets. Use the website origin for `CORS_ORIGINS`. Rebuild after URL changes.
    On Vercel use `apps/web` with monorepo access. Start the build manually because the pinned
    `vercel.json` sets Git `deploymentEnabled` to false.
    On Linux run `npm run build:web` then `PORT=3002 npm run start -w apps/web` from the original root.
 
-The log includes the selected level and higher levels. A failed start and command diagnostics always give a reason.
+The log includes the selected level and above. Startup errors give a reason. `./online health` fails silently with exit 1.
 At `info` the first line reads `PocketRealm 0.1.0` or gives the nonblank `APP_VERSION` in its place.
 The server also announces the listener, disabled mail and shutdown at this level.
 `Guild disbanded guild=ID leader=ID` appears at `info` once the database confirms the deletion. A reduced connection limit is a warning.
 At `warn`, `warning invalid boss JSON COLUMN` names a discarded column without its contents.
 At `error`, `optional step refused SQLSTATE FIXED_SQL` reports a rejected step that the transaction can skip.
-`ranking read refused SQLSTATE FIXED_SQL` means that visitors see an older page of a ranking.
+`ranking read refused SQLSTATE FIXED_SQL` means the server used a saved public page without a personal rank.
+The scores can still be fresh.
 Both include at most 120 characters of the fixed statement, without parameter values.
-A failed round reports `background KIND/ID STATUS retry=Ns`. An older weekly job closed without a payout
-reports `background weekly-piece/JOB 500 closed`. Both use `error`.
-At `error` it reports answers from 500 on, failed background actions, mail failures and the final mail drop count.
+A failed scheduled round reports `background KIND/ID STATUS retry=Ns`. A failed page catch-up can log
+`background rounds` without a delay. An older weekly job closed without a payout reports
+`background weekly-piece/JOB 500 closed`. All three use `error`.
+At `error` it reports answers from 500 on, failed background actions and mail failures, including the count at shutdown.
 This includes `RESULT_UNKNOWN` when a change may have been saved without an answer from the database.
-A line such as `TIME REQUEST-ID GET /api/v1/turns 499 CLIENT_LEFT - -` means the peer closed its sending side
-before the server had a reply. This is an error in the log only. The action can still be saved.
-The server omits player names, messages and addresses.
+`TIME REQUEST-ID GET /api/v1/turns 499 CLIENT_LEFT - -` means the peer stopped sending or the server lost
+the connection before handing back the reply. This is an error in the log only. The action can still be saved.
+Request traces omit player names, message bodies and client addresses. Startup can show the listener and website origin.
 
 For optional services look for these lines as well.
 
@@ -337,16 +356,18 @@ For optional services look for these lines as well.
 The [bot](#discord-bot) writes its own diagnostics. Keep tokens, webhook URLs, request bodies and link codes out of proxy logs.
 Read the log with `docker logs realm`. If the website says `Network error` although `/health/ready` answers 200, look for
 `door origin` there: the origin of the website is missing in `CORS_ORIGINS`. Without such lines check the API address
-that was built into the website and whether the browser can reach it. The website says `Too many requests` for every
-answer 429. If many players get it at the same time, the proxy doesn't add their addresses or `TRUST_PROXY` is too low,
-and all share the 120 requests per minute of one address.
+that was built into the website and whether the browser can reach it. The website's main API helper reports
+`Too many requests` for 429. A background token refresh treats it as a network failure. For widespread 429s
+check the connection and route limits too. Players can share the 120 requests per minute behind one public
+address or IPv6 /56. Check `X-Forwarded-For` and `TRUST_PROXY`.
 
 Without a sender, set `APP_URL` and run `./online link verify NAME` or `./online link reset NAME`
 in a private terminal after startup. Use the exact character name. Verify ownership and the email address first.
-The reset command marks the email verified immediately. Give the link only to the owner. A verification link
-is valid for 24 hours, a reset link for one.
+The reset command marks the email verified immediately. Give the link only to the owner. Use the newest link
+of each kind once, within 24 hours for verification or one hour for reset.
 Mail delivery is best effort. `Mail: 403` in the log means that the service refused a letter with this status, `Mail: 0`
-that it gave no usable answer. SIGTERM discards queued mail, and `Mail dropped:` at the end counts it. A service that is
+that it gave no usable answer. Count `Mail: full` separately. `Mail dropped:` counts discarded letters and those
+still being sent at exit. SIGTERM discards queued mail. A service that is
 silent can stretch the stop to the full 20 seconds. The first eligible reset request starts a one-hour window
 for that email address. The server queues at most three reset letters for it in that window.
 
@@ -358,14 +379,15 @@ Use [Stripe's keys guide](https://docs.stripe.com/keys) and
 
 1. Set `APP_URL=https://play.example.org` to your real website origin. Checkout returns to its Settings page.
    Copy the secret API key into `STRIPE_SECRET_KEY` in the API environment. Keep `STRIPE_URL` at its default.
-   Startup rejects spaces or line breaks in either secret, a base URL with a query, a missing or invalid return URL or
-   unreadable HTTPS roots. Successful startup does not check the key with Stripe.
+   Blank secrets count as missing. Use visible ASCII without spaces in either secret and no query in `STRIPE_URL`.
+   The API key requires a valid `APP_URL` and readable HTTPS roots. Startup does not check the key with Stripe.
 2. Register `https://api.example.org/api/v1/premium/webhook/stripe` for `checkout.session.completed` and
    `checkout.session.async_payment_succeeded`. Put that destination's signing secret in `STRIPE_WEBHOOK_SECRET`.
-   Without the webhook secret, startup warns that customers who never return get no credit until someone confirms the session.
+   With just the API key, startup warns at `warn` or more verbose levels. Customers who never return get no
+   credit until someone confirms the session.
    Pass POST requests, `Content-Type: application/json`, `Stripe-Signature` and the exact body through the proxy.
    Changing whitespace breaks verification. Keep the clock synchronized. The server rejects signatures older
-   than five minutes. This route has its own limit of 60 calls per minute per client address and a 100 KiB body limit.
+   than five minutes. This route allows 60 calls per minute per IPv4 address or IPv6 /56 and a 100 KiB body.
 3. Restart the API. In the test world sign in, open Settings, complete a
    [test payment](https://docs.stripe.com/testing) and follow the return link. Check for a successful delivery
    at the destination and **one** new entry in `GET /api/v1/premium/purchases` for that character.
@@ -380,9 +402,11 @@ returns 400 for a missing signature before checking configuration.
 
 The pool admits 32 jobs including running ones, two per player with one running. Four workers can each open
 one temporary database connection for email, close it and then make an HTTPS call. Each response has a
-64 KiB wire budget. All attempts share nine seconds. A restart loses queued work and the in-memory retry key.
+64 KiB wire budget. All attempts share nine seconds from admission. After Stripe replies, the grant and status read share
+eight seconds in the queue. Both must finish within 15 seconds of admission.
+A restart loses queued work and the in-memory retry key.
 If a reply is lost, check the provider session and saved purchase before starting a new checkout.
-Confirm the same session or redeliver its signed event. A new checkout is a separate purchase.
+Confirm the same session or redeliver its signed event. A new checkout opens a new session. Paying both can cost twice.
 
 ## Browser push
 
@@ -403,12 +427,14 @@ JS
 
 1. Copy the two lines privately to the API environment. Keep an encrypted backup and remove the temporary copy.
    Set `VAPID_SUBJECT` to a monitored `mailto:` address or an HTTPS contact URL. Restart the API.
-   It refuses a partial set, a bad contact, a malformed or mismatched pair or unusable trust roots.
+   Startup rejects incomplete settings, invalid or mismatched keys and unusable roots. It checks only the basic
+   contact format. Verify the mailbox yourself.
    The public point has 65 bytes and the private value 32, both in unpadded base64url.
 2. Allow outbound HTTPS to public push endpoints. The production sender rejects a destination if even one
    resolved address fails its public address checks. It follows no redirects.
 3. On the HTTPS website sign in, enable notifications, allow the browser prompt and enable scout notices.
-   In the browser's Network panel check `GET /api/v1/notifications/status`. Expect your public key in
+   In the browser's Network panel check that the subscription POST succeeded. Reload the page and inspect the new
+   `GET /api/v1/notifications/status`. Expect your public key in
    `vapidPublicKey` and `subscribed: true`. This counts any device for the character. Have a second test player
    scout that character and check the receiving browser. A full turn bank sends no browser message.
 
@@ -416,20 +442,22 @@ Leaving all three values unset disables sending. The key in status is null and s
 After a key change, disable and re-enable notifications on each device. Eight workers share 4,096 waiting
 places for recipient lists and individual sends. Each can use one database connection or one HTTPS request
 at a time. Delivery skips endpoints above 2,048 bytes and uses the ten newest remaining subscriptions per player.
-Status still counts every subscription. Allow for up to 500 devices per read, a 4 KiB encrypted record per active
-send and up to 64 KiB per HTTPS reply. Allow one active send per player and up to five per service.
-Each send has ten seconds and no retry. Three consecutive sends taking more than five seconds each
-put a device to rest for an hour, even on success. A slow first send afterwards starts another hour.
-Restart or eviction from the 4,096-entry history clears the pause.
-Services limited to TLS 1.2 fail with status zero because the sender requires TLS 1.3. A 404 or 410 removes that
-subscription by ID. Other failures keep it. A restart or a full queue loses pending messages.
+Status still counts every subscription. Allow up to 500 devices per normal page. Expedition cleanup reads all
+departing bots together, up to 640 devices for a party of 64 bots. Allow a 4 KiB encrypted record per send and up to
+64 KiB per HTTPS reply. At most one send per player and five per service run at once. Each has ten seconds and no retry.
+Three consecutive sends taking over five seconds each pause that subscription for an hour, even on success.
+A slow next attempt renews the pause. Restart or eviction from the 4,096-entry history clears it.
+Services limited to TLS 1.2 fail with status zero because the sender requires TLS 1.3. On 404 or 410 the sender
+tries to delete the subscription by ID. Other failures keep it. A restart discards waiting jobs. A full queue
+rejects new work and can cut a recipient list short.
 
 ## Discord interface
 
 The API stores the links and game data. The next chapter sets up the separate process that talks to Discord.
 
 1. Generate `DISCORD_INTERNAL_API_KEY` and, independently, `DISCORD_LINK_CODE_SECRET`. Use a different
-   `openssl rand -hex 32` result for each. The API rejects either secret under 32 characters after trimming.
+   `openssl rand -hex 32` result for each. Each nonblank secret needs 32 or more characters after trimming.
+   A blank link secret uses the internal key.
    If you omit the second, changing the first also invalidates outstanding codes. Existing links survive.
    Set `POCKETREALM_WEB_BASE_URL` to the public website origin. The API checks both this URL and its fallback.
 2. Forward `x-pocketrealm-bot-key` through the HTTPS proxy on the bot routes. Treat it as a credential
@@ -445,15 +473,18 @@ The API stores the links and game data. The next chapter sets up the separate pr
    Choose different channels or leave the webhook unset if you need only the bot's card.
 
 Without the internal key the 29 bot routes, unlinking, new notices and the five-minute maintenance scan
-are off. Players can still read link status. With neither secret a claim returns `DISCORD_LINK_CODE_INVALID`.
+are off. Players can still read link status. With neither secret a signed-in claim with a well-formed code
+returns `DISCORD_LINK_CODE_INVALID`.
 With a separate link secret an existing code can still work until its 15 minutes expire.
 
 The API uses its usual database workers. It keeps up to 256 private ranking answers in memory.
-`RANKING_SECONDS=0` disables that cache. The maintenance scan loads the enabled full-bank preference IDs,
-checks each separately and removes notices delivered over 30 days ago. The optional webhook adds one worker,
+`RANKING_SECONDS=0` disables that cache. Each scan first deletes up to 10,000 unlocked notices delivered over
+30 days ago. It then schedules separate checks of enabled full-bank preferences. A full queue can defer checks
+to the next scan. The optional webhook adds one worker,
 256 waiting cards and one HTTPS call at a time with a five-second deadline and 64 KiB response limit.
 A restart loses cached rankings and unsent cards. Links, code digests, duels, XP, tickets, preferences
-and pending notices remain in PostgreSQL. A notice leaves the polling list after delivery or five failures.
+and pending notices remain in PostgreSQL. A notice leaves the list when the API records delivery or the fifth
+failure. Rate limits do not count.
 
 ## Discord bot
 
@@ -493,12 +524,13 @@ bazel build //realm/online/bot:discordbot &&
 | `DISCORD_PLAYER_ROLE_ID` / `DISCORD_VERIFIED_ROLE_ID` | Roles to grant linked members |
 | **Optional settings** | **Leave unset for the default** |
 | `DISCORD_WELCOME_CHANNEL_ID` | No greeting unless a channel ID is given |
-| `DISCORD_SUPPORT_STAFF_ROLE_IDS` | Comma-separated staff role IDs. Without them support buttons are disabled |
+| `DISCORD_SUPPORT_STAFF_ROLE_IDS` | Comma-separated staff role IDs. Without them support buttons still appear, but ticket actions, `/staff` and `/announcement` are unavailable |
 | `DISCORD_XP_IGNORED_CHANNEL_IDS` / `DISCORD_XP_ELIGIBLE_CHANNEL_IDS` | Comma-separated channel IDs for exclusions and eligibility, both empty by default |
 | `DISCORD_LEVEL_ROLE_MAP` | Comma-separated level and role pairs such as `2:123456789012345678`. Use positive whole levels |
 | `DISCORD_EMOJI_MAP` | Comma-separated overrides such as `welcome=<:wave:123456789012345678>`. Otherwise use built-in emoji |
 | `SSL_CERT_FILE` | Public PEM roots, default `/etc/ssl/certs/ca-certificates.crt` |
-| `LOG_LEVEL` | Only `silent` suppresses the bot's error messages |
+| `NODE_ENV` | Use `production`. With `test` the bot exits without connecting on a normal start |
+| `LOG_LEVEL` | Defaults to `info` in production and `debug` otherwise. Only `silent` hides startup and fatal errors |
 
 Allow outbound HTTPS to Discord and your game API, and a secure WebSocket to the Discord gateway.
 Write one unquoted `NAME=value` per line in `/etc/realm-bot.env`, readable only by the bot account.
@@ -520,19 +552,22 @@ For subsequent starts use only `run_realm_bot`, or configure a service with
 `EnvironmentFile=/etc/realm-bot.env` and the absolute path to `discordbot` without arguments.
 Check the health card after the first guild snapshot. Run `/link`, enter the private code in PocketRealm
 Settings within 15 minutes and try `/profile` and `/turns`. Check both roles after the next minute.
-Use `/notify` to opt in. Check the staff channel with a test report. The bot polls tickets and notices
-every 30 seconds and links every minute, starting immediately when ready.
+Use `/notify` to opt in. Check the staff channel with a test report. After attempting the health post on the first
+guild snapshot, the bot polls tickets and notices every 30 seconds and links every minute. The bot skips a poll
+if the queue is full or that poll is already queued or running.
 
-The bot exits with status 1 and a JSON `msg` on startup or fatal gateway errors.
+The bot exits with status 1 on startup or fatal gateway errors. The bot prints a JSON `msg` unless `LOG_LEVEL=silent`.
 `Invalid or missing bot settings.` covers missing values, short keys, bad IDs, lists, maps and URLs.
 Check `SSL_CERT_FILE` on a trust error and the HTTPS origin on an API configuration error.
 `Cannot register Discord commands.` calls for checking the token, application, guild and installation.
-For `Cannot reach Discord.` or an unexpected gateway address, check name resolution and outbound access.
+For `Cannot reach Discord.` check name resolution and outbound access. For an unexpected gateway address check
+that discovery returned `wss://gateway.discord.gg` or `wss://gateway-REGION.discord.gg`.
 For a refused identity, shard, gateway version or intents, correct the reported problem before restarting.
 An ordinary disconnect can reconnect. If commands appear but game calls fail, compare the two internal keys
 and check the proxy. A successful registration does not test the game key.
 
-No database connections are added. Budget one gateway socket and HTTPS calls from eight workers.
+No database connections are added. Budget one gateway socket and up to ten HTTPS calls from eight workers,
+health reporting and gateway discovery.
 Two queues each hold 256 waiting tasks. The gateway accepts messages up to 8 MiB, HTTPS replies up to 1 MiB.
 Allow for decoded objects, up to 8,192 entries per cache kind and 65,536 temporary claims.
 Stop with SIGTERM or SIGINT. The bot exits immediately, losing queued work, caches, the 90-second XP
@@ -541,9 +576,9 @@ cards and notices after restarting. Keep the bot stopped on a restored test copy
 
 ## Update, move or return
 
-`online` drains for up to 20 seconds after SIGTERM. Exit 0 means that all database workers
-stopped, exit 1 that at least one was still running. Give it 30 seconds before a forced stop. Docker alone gives it
-10 seconds or less, so keep `--stop-timeout 30`.
+`online` drains for up to 20 seconds after SIGTERM. Exit 0 means the main database pool finished. Exit 1 means
+a pool worker was still running. Neither confirms all outside work finished. Keep `--stop-timeout 30` to allow
+30 seconds before Docker forces a stop.
 For an update build the new image, stop the old container, look at its end and start the new one as above:
 
 ```sh
@@ -553,16 +588,16 @@ docker logs --tail 5 realm
 docker rm realm
 ```
 
-A host such as Render starts the new process before it stops the old one. The rows stay
-right, because every action locks what it changes. For those seconds presence, live messages and the
-limits per address are split between the two. Prefer stopping the old process before starting the new one.
+Check whether your host starts the replacement before stopping the old process. Pause player requests and
+drain the old process before routing traffic to the new one. Two processes can accept the same automatic room
+order and spend turns in two rooms. Presence, live messages and address limits also split between processes.
 Never overlap two bots. Stop the bot first and restart it only after the updated API is ready.
 
 When you change between this server and the original, **never** let the two overlap. Finish fights and collect
 pending loot first. Redis sessions and private tables do not transfer between implementations.
-This query counts unexpired private records. Pending loot expires after 10 minutes, cached expedition fighter
-stats after 2 hours and room fights after 84 hours. Check `boss_encounters` and `guild_expeditions` separately
-for open fights.
+On a world already hosted by Rattle the following query counts unexpired private records. Check Redis separately when
+leaving the original. Pending loot lasts 10 minutes, cached expedition fighter stats 2 hours and manual room fights
+84 hours from the last save. Check `boss_encounters` and `guild_expeditions` separately for open fights.
 
 ```sql
 WITH clock AS (SELECT extract(epoch FROM now()) * 1000 AS ms)
@@ -578,8 +613,8 @@ starting the other. Check saved state before retrying a lost reply.
 When taking over a database, run `./online check` on a copy first. It also names bosses other than Alpha Wolf or
 Ancient Spirit, more than 64 signups in a boss round and missing or unknown expedition themes.
 An unsupported boss or too many signups can stall a fight and block the next boss. Ask an administrator to cancel affected events.
-An expedition with a missing room or an unknown theme ends as failed when the next step is due.
-The original plays on with an unknown theme until the group loses.
+When a round falls due in an active expedition, the run fails if the room or its monster list is missing, or the theme is missing or unknown.
+The original can finish with an unknown theme. If a defeat would reopen recruitment, it gives `NO_THEMES` instead.
 Ask a leader or officer of the guild to abandon affected expeditions still recruiting or in progress.
 Correct the reported rows and rerun the check.
 
@@ -590,8 +625,8 @@ Correct the reported rows and rerun the check.
    `premium_purchases` with provider identifiers, ticket history and Discord message and thread IDs together.
    A passing `online check` cannot confirm external settings or reconcile a provider account.
 2. On a test copy block outgoing traffic, leave the optional keys and webhook unset and keep both bots off.
-   A restored subscription or pending notice can still point to a real player. Use separate test accounts
-   and a private guild for delivery tests.
+   A restored subscription or pending notice can still point to a real player. Test delivery in a clean world
+   with only test accounts, test tickets and a private guild.
 3. Before the switch pause checkout, finish or reconcile outstanding sessions and record any undelivered events.
    Stop the old bot and API. Back up the final database and the runtime secrets separately.
    Keep the same Stripe account and point the destination at the new API. Check its signing secret.
@@ -600,13 +635,13 @@ Correct the reported rows and rerun the check.
    and with the same link secret.
 4. Start the new API alone, check login, purchase history, push status and an existing link.
    Compare any missed payments with saved sessions before redelivery. Inspect pending notices and unposted
-   tickets before starting the bot. A restored copy can send them again. Verify one role sync and one
-   test notice before reopening traffic. On a return, switch the webhook back too.
+   tickets before starting the bot. A restored copy can send them again. With a newly linked test member,
+   check both roles and one opted-in notice before reopening traffic. On a return, switch the webhook back too.
 
 ### Back up and restore
 
 Use `realm_owner` to back up the game tables and `rattle` together while the server runs.
-Use `pg_dump` from the same PostgreSQL major version or a newer one. For a private CA replace `system` with
+Use matching PostgreSQL 16 `pg_dump` and `pg_restore` tools for this setup. For a private CA replace `system` with
 `/etc/realm-ca.pem`. The dump contains players' email addresses and password hashes. Keep it as secret as the database.
 Work in a new private directory. `umask 077` restricts permissions on new files only.
 
@@ -627,23 +662,28 @@ to `docker run` as above. Both the restore and the read-only check must run and 
 
 ```sh
 umask 077
-pg_restore --exit-on-error -d 'postgresql://realm_owner:OWNER_PASS@db.example.org/realm_copy?sslmode=verify-full&sslrootcert=system' realm.dump
+pg_restore --exit-on-error -d 'postgresql://realm_owner:OWNER_PASS@db.example.org/realm_copy?sslmode=verify-full&sslrootcert=system' realm.dump &&
 sed -E 's|^(DATABASE_URL=[^?]*)/realm(\?.*)?$|\1/realm_copy\2|' /etc/realm.env > realm_copy.env &&
   test "$(grep -c '^DATABASE_URL=' realm_copy.env)" = 1 &&
   grep -Eq '^DATABASE_URL=postgres(ql)?://[^/?]+/realm_copy(\?|$)' realm_copy.env &&
   docker run --rm --env-file realm_copy.env realm-online check
 ```
 
-If the check did not run, set a single `DATABASE_URL` for `realm_copy` in `realm_copy.env` and repeat from `test`.
-Compare the player count, number of logged actions and time of the latest logged action in both databases.
+If the restore failed, retry in an empty database. If it succeeded but the settings check failed, set a single
+`DATABASE_URL` for `realm_copy` in `realm_copy.env` and repeat from `test`. Compare the player count, action count
+and latest action time with the same backup snapshot. For a direct comparison pause writes before the dump
+and keep them paused through the comparison.
 
 ```sql
 SELECT (SELECT count(*) FROM players) AS players, count(*) AS actions, max(created_at) AS newest FROM activity_logs;
 ```
 
-`DROP DATABASE realm_copy;` removes the copy again. Delete `realm_copy.env` too, because it has all secrets of the server.
-To play on with the copy instead, grant `realm_game` the right to create schemas in the new database.
-Startup runs `CREATE SCHEMA IF NOT EXISTS rattle`. Run this as the administrator, then start with `realm_copy.env`.
+After a test, connect to another database as the administrator and run `DROP DATABASE realm_copy;`. Delete `realm_copy.env` too because it holds all the secrets.
+
+To move play to a copy, stop the old bot and API first. Take a final dump, restore it into an empty database
+and repeat the checks above. Review the service settings before starting timers and senders with the API.
+As administrator grant `realm_game` permission to create schemas in `realm_copy`, then start the API
+with `realm_copy.env`.
 
 ```sql
 GRANT CREATE ON DATABASE realm_copy TO realm_game;
@@ -655,8 +695,8 @@ traffic, verify readiness, login and chat.
 ### Return to the original
 
 Drain again and restart the original API with its own settings, Redis and the current game tables.
-Its database address needs Prisma's options from above, the role `realm_game` is enough, and it doesn't start without a
-`RESEND_API_KEY`. Leave `rattle` alone. Restoring an older backup loses later writes.
+Use Prisma's TLS options above, `realm_game` for the running API and `realm_owner` for migrations. Set
+`RESEND_API_KEY` before starting. Leave `rattle` alone. Restoring an older backup loses later writes.
 
 Test the return on `realm_copy` with a separate empty Redis. Keep player traffic out of the test.
 Block outgoing mail, payments, push and Discord traffic so the copy cannot contact real players or providers.

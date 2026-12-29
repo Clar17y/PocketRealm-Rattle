@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { Comparator } from '../../reference/compare.mjs'
 import { parse } from '../../reference/storage.mjs'
+import { testPresses } from './presses.mjs'
 
 // Name snowflakes at allocation. The same name must reach the game and the database.
 // Keep each raw code as a response too so the server comparator binds its stored hash.
@@ -48,12 +49,18 @@ export async function compare(base,tables,expected,actual) {
 }
 
 export async function test() {
+  testPresses()
   const tables = [{name:'links',keys:['id']}]
   const sample = [{name:'example',ids:[],lanes:{
     discord:[{body:{content:'hello'}}],game:[{answer:{status:201,body:{ok:true}}}]
   },rows:[{table:'links',before:null,after:{id:1,active:true}}],messages:{}}]
   const check = actual=>compare({},tables,sample,actual)
   assert.deepEqual(await check(sample),[])
+  const poll = {service:'game',method:'GET',path:'/api/v1/discord/support/tickets/unposted'}
+  const pending = [{name:'another poll',ids:[],lanes:{support:[poll,poll]},rows:[],messages:{}}]
+  const duplicate = structuredClone(pending)
+  duplicate[0].lanes.support.push({service:'discord',method:'POST',path:'/api/v10/channels/5/messages'})
+  assert((await compare({},tables,pending,duplicate)).length)
   for (const key of ['discord','game','rows']) {
     for (const change of ['missing','doubled','changed']) {
       const actual = structuredClone(sample)

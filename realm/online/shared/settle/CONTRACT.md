@@ -18,7 +18,8 @@ settle(tx, player, &dues, &mut done.live)?;
 
 - Settle once in an action. A second call may lock a guild with a lower ID and end in a deadlock.
 - For the eight kinds in `book::title`, keep one entry in `contracts` per `trackProgress` call, in call order.
-  A contract stops at the entry that finishes it. Three kills at 998 of 1,000 bring the count to 1,000.
+  A contract stops at the entry that finishes it. From 998 of 1,000, three separate kills
+  stop at 1,000. One entry for three kills gives 1,001.
 - An unknown kind in nonempty dues gives `Fault::BadRow`. Send all quest progress to `onlineprogress::track`.
 - `xp` includes project awards and excludes contract rewards. Count 1 per monster killed outside a site, 2 per crafted
   item, 50 per direct join or accepted application and 10 per boss round.
@@ -74,8 +75,8 @@ this increment. A missing guild or overflow fails the whole transaction. Bosses 
 - The original checks members in parallel without waiting. The recordings establish no order across members.
   If a finished contract also raises the level, two checks can overlap. Their timing can decide which badge gets
   the player's chat line and whose line comes first.
-- One project of a guild (`parts/hall`) settles before its last log line, because the original logs the finished project
-  after its reward. That action has held its guild from the start.
+- Whenever a guild project finishes, `parts/hall` settles its reward before logging
+  completion, as the original does. That action has held its guild from the start.
 
 ## Checks
 

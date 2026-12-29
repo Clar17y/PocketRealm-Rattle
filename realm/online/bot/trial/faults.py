@@ -63,14 +63,16 @@ def run(helper, case):
     path, original, changed = change(case)
     proof = case.get("proof")
     package = case["file"].split("/src/")[0]
-    target = f"//realm/online/{package}/..."
+    targets = [f"//realm/online/{package}/..."]
     if "suite" in case:
-        target = "//realm/online/bot/..."
+        # The scripted clients can catch the same fault before its named replay runs.
+        targets = ["//realm/online/bot:botstandstill", "//realm/online/bot:onlinebot_test"]
     elif "test" in case:
-        target = f"//realm/online/{package}:" + ("botgate_test" if package == "bot/gate" else "onlinebot_test")
+        crate = {"bot": "onlinebot", "bot/gate": "botgate", "bot/cards": "botcards", "bot/rules": "botrules"}[package]
+        targets = [f"//realm/online/{package}:{crate}_test"]
     try:
         path.write_bytes(changed)
-        build, ok, log = request(helper, "proved" if proof else "quick", target)
+        build, ok, log = request(helper, "proved" if proof else "quick", *targets)
         numbers = [build]
         if "suite" in case:
             if not ok:

@@ -224,6 +224,7 @@ def render(base, records):
                       DISCORD_REFUSALS=trial["discord_refusals"],
                       BOT_STEPS=sum(row.get("steps", 0) for name, row in bot.items() if not name.startswith("pair-")),
                       PAIR_STEPS=sum(row["steps"] for name, row in bot.items() if name.startswith("pair-")),
+                      PAIR_NAMED=sum(row.get("named", 0) for name, row in bot.items() if name.startswith("pair-")),
                       IMAGE=records["trials"]["image"], MEASURED=measured(proof["programs"]["standstill"]),
                       EVENING="the same SHA-256 as" if proof["programs"]["online"] == EVENING else "another SHA-256 than",
                       STEP_RUNS=", ".join(f"`{step}` {records[step]['runs']}" +
@@ -253,6 +254,9 @@ def render(base, records):
     values["CALLERS"] = "\n".join(callers()).replace("](../../online/", "](../../realm/online/")
     for name, value in values.items():
         text = text.replace(f"@@{name}@@", str(value))
+    # A draft hides whole paragraphs, including their links.
+    for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
+        require((HERE / link).is_file(), f"missing link {link}")
     if not records:
         text = pending(text)
     require("@@" not in text, "unfilled measurement")
@@ -261,8 +265,6 @@ def render(base, records):
 
 def check_report(text, base, records):
     require(text == render(base, records), "report differs from its records")
-    for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text):
-        require((HERE / link).is_file(), f"missing link {link}")
 
 
 def check_observations(observed, base):

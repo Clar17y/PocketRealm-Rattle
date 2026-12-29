@@ -10,7 +10,7 @@ from realm.field.results.check import read, require
 
 AREAS = ("json", "api", "jwt", "bcrypt", "base64", "sha", "frames", "packets")
 ORIGINAL = "https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src"
-RECORDS = "7b48eacc4a04eab8f7d5bf6dd5f1b71cacf93b1aec4c94b924e4c8acf66196b8"
+RECORDS = "bec9382f2f789a537bf5ba4cbcef223fcb7bcdc8711dc2fbd84091fe1105bc74"
 
 
 def results(folder):
