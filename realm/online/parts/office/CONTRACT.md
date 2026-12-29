@@ -75,7 +75,7 @@ steps and their tests. A server alone asks the same statements as before.
 | No round | Saves a row, then `SET roulette:current_round … EX 70 NX` | If another server was faster, its round counts and the own row goes |
 | A round is 60 seconds old | `SET roulette:lock:ROUND 1 EX 30 NX` | It draws, or it looks for the result in the row |
 | After the commit of a draw | One script that shows the result only if the table still has this round | Then the phase |
-| A phase has changed | `SET roulette:last_phase PHASE EX 70 GET` | Only the server that changed it announces it. After a draw the phase "result" can be told twice |
+| A phase has changed | `SET roulette:last_phase PHASE EX 70 GET` | Only the server that changed it announces it. After a draw the phase "result" can be told twice. If Redis already names the phase that comes next within a second, because another clock is faster, it stays and nobody hears anything |
 
 - **Order.** Redis is asked before the transaction and after it, never while rows are locked. A page needs a transaction only to draw.
 - **Waiting visitors** look for up to 3 seconds and then get 409 `LOCK_CONTENTION`. Each one holds a worker, and the website asks
@@ -99,7 +99,8 @@ steps and their tests. A server alone asks the same statements as before.
   if Redis or all servers are away for hours. An older round stays unpaid. A round that is no longer on the table is paid in
   silence, because a website settles the bets it shows with every `casino:result` it hears. The original only draws the round that
   `current_round` names, for at most 10 seconds after it is due, and the lock of a draw lasts longer than that.
-  The look uses the index of `resolved_at`. It took 1.9 ms with 500,000 old rounds and 1,440 open ones of the last day.
+  The look uses the index of `resolved_at` and takes only the five oldest rounds. If the draws of five rounds always failed, younger
+  ones would have to wait until those are a day old. We know of no such round.
 - **Without Redis** pages and bets of the wheel answer 503 `BUSY`, and the clock tries again every second.
 - The table `rattle.roulette_phase` and the advisory slot are not used.
 
@@ -107,6 +108,7 @@ steps and their tests. A server alone asks the same statements as before.
 that visitors and two clocks want, a connection that breaks at the `COMMIT` of a draw while another server looks on, a bet of another
 server that is not saved yet, a bet that reaches second 55, a server that died with the lock, a Redis that breaks, is away or has
 lost everything, and a day without anybody. After each of them it checks that every bet of the last day is paid once.
+It also plays a clock that is almost a second behind another one, and checks that the phase does not go back.
 
 ## Seasons
 

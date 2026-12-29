@@ -88,6 +88,7 @@ CASES = {
         "endless_count": ("endless", r"AssertionError\(\('no end after', 401\)\)"),
         # Nobody wins if the number is 0. This case draws three numbers.
         "double_credit": ("absent", r"AssertionError\(\[\[.*'f'\].*\]\)"),
+        "phase_back": ("ahead", r"AssertionError\(\('the phase went back', 'betting', 'betting'\)\)"),
     },
     "beside.py": {
         "any_round": ("boss", r"AssertionError\(\(200, \{.*'roundNumber': 1,.*\}\)\)"),
@@ -98,6 +99,8 @@ CASES = {
         "old_clothes": ("attempts", r"AssertionError\(\('old clothes', (\d+), \1\)\)"),
         "kept_clothes": ("attempts", r"AssertionError\(\('an original keeps old clothes', \[.*\]\)\)"),
         "stray_round": ("rooms", r"AssertionError\(\('stray round', 400, \{.*'NO_COMBAT_SESSION'.*\}\)\)"),
+        "earlier_clothes": ("attempts", r"AssertionError\(\('old clothes from an earlier attempt', \[.*\]\)\)"),
+        "blind_round": ("unknown", r"AssertionError\(\('round without Redis', 400, \{.*'NO_COMBAT_SESSION'.*\}\)\)"),
         "seen_number": ("next_room", r"AssertionError\(\('two rounds behind', \[\['1'\]\]\)\)"),
     },
     "link.py": {
@@ -141,7 +144,7 @@ REPAIRS = {
     "parts/awards/src/weekly.rt": ("second_crowns", "Ok(!rows.is_empty())", "Ok(true)"),
     "parts/entry/src/waits.rt": ("own_count", "failures >= 5", "false"),
     "parts/rounds/src/turn.rt": ("any_round", "lock.is_some()", "true"),
-    "parts/battle/src/rooms.rt": ("two_fights", "self.elsewhere.get()", "false"),
+    "parts/battle/src/rooms.rt": ("two_fights", "self.elsewhere.get() == Ok(true)", "false"),
     "shared/settle/src/lib.rt": ("old_bonus", "book.risen && tx.shared()", "false"),
     "parts/rounds/src/rest.rt": ("early_room", "self.fallen.take()", "None"),
     "parts/office/src/casino.rt": ("double_credit", "amount.to_string()", "(2 * amount).to_string()"),
@@ -155,6 +158,7 @@ def change(path, text):
     if path == "parts/awards/src/weekly.rt":
         return replace(text, "if given {", f'if given || {switch("no_marks")} {{')
     if path == "parts/battle/src/rooms.rt":
+        text = either(text, "blind_round", "self.elsewhere.get().is_err()", "false")
         return replace(text, "self.occupied() { return Ok(refusal); }",
                        f'self.occupied().filter(|_| !({switch("stray_round")})) {{ return Ok(refusal); }}')
     if path == "parts/rounds/src/rest.rt":
@@ -162,6 +166,8 @@ def change(path, text):
     if path == "parts/rounds/src/raid_stats.rt":
         attempt = 'data.get("attempt") != attempt'
         text = replace(text, attempt, f'!({switch("old_clothes")}) && {attempt}')
+        first = "tx.forget(abroad(e, id));"
+        text = replace(text, first, f'if !({switch("earlier_clothes")}) {{ {first} }}')
         return replace(text, "abroad(e, id)).collect()", f'abroad(e, id)).filter(|_| !({switch("kept_clothes")})).collect()')
     if path == "limits/waits/src/lib.rt":
         # Before the repairs a script gave a life only to a count that it began itself.
@@ -184,6 +190,7 @@ def change(path, text):
         first = "onlinewaits::claim(store, CURRENT, text.as_bytes(), 70).map_err(away)?"
         text = replace(text, first, f'({first} || {switch("second_round")})')
         text = either(text, "ten_minutes", "now.saturating_sub(MS_PER_DAY)", "now.saturating_sub(600_000)")
+        text = either(text, "phase_back", "round.is_ahead(now, last.as_deref())", "false")
         lock = "take(store, &round.id)? { Seat::Ours"
         return replace(text, lock, f'{switch("any_draw")} || {lock}')
     if path == "works/src/act.rt":

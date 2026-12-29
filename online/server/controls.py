@@ -381,6 +381,8 @@ def faulty(parent, output):
     shutil.copy2(built / "app/online", output / "bin/faulty")
     shutil.copy2(built / "app/standstill", output / "bin/standstill")
     # The healthy link_trial stays, because the ordinary trial of the connection runs after this build.
+    # Bazel's files are read-only, so nobody can write over the one of an earlier run.
+    (output / "bin/faulty_link").unlink(missing_ok=True)
     shutil.copy2(built / "link/trials/link_trial", output / "bin/faulty_link")
     dest = output / "settlement/bin"
     dest.mkdir(parents=True)

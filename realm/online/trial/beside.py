@@ -220,8 +220,12 @@ def attempts(program):
             left = [key for key in keys if key in box.keys]
             assert not left, ("an original keeps old clothes", left)
 
+        # A server that stopped at a bad moment has left the keys of an earlier attempt. The first round of this one removes them.
         keys, later = theirs(0), theirs(5)
         dressed = score()
+        left = [key for key in keys if key in box.keys]
+        assert not left, ("old clothes from an earlier attempt", left)
+        keys = theirs(0)
         sql(f"UPDATE player_equipment SET item_id=NULL WHERE player_id='{a}'")
         assert score() == dressed and all(key in box.keys for key in keys)
         # An original plays the round that wipes the party. The same people come back, and it plays their first round too.
@@ -394,6 +398,37 @@ def rooms(program):
     print("  a second fight by hand and its rounds refused, its key gone with the site, a fight over that was left or won elsewhere")
 
 
+def unknown(program):
+    """Redis is away. A round without a fight here may belong to one on another website, so it is refused and changes nothing.
+    A fight that began here goes on."""
+    fresh_players()
+    battle.prepare()
+    with beside(standstill(program), WORKERS=4) as (s, box):
+        who, path = battle.site(1)
+        site = path.split("/")[-2]
+        key = f"encounter-combat:{who}:{site}"
+        box.keys[key] = "{}"
+        sql(f"UPDATE players SET active_encounter_site_id='{site}' WHERE id='{who}'")
+        locked = f"SELECT active_encounter_site_id FROM players WHERE id='{who}'"
+        ours, here = battle.site(2)
+        assert s.ask("POST", here + "start-room", ours, {})[0] == 200
+        box.close()
+        for _ in range(2):
+            status, answer, taken = s.ask("POST", path + "round", who, {})
+            assert (status, answer["error"]["code"]) == (503, "COMBAT_SESSION_UNAVAILABLE"), ("round without Redis", status, answer)
+            assert taken < 1.5 and sql(locked) == [[site]] and turns(who) == 1000, (taken, sql(locked))
+        status, answer, _ = s.ask("POST", here + "round", ours, {})
+        assert status == 200 and answer["roundNumber"] == 1, (status, answer)
+        # As soon as Redis is back, the fight elsewhere counts again, and its end too.
+        box.open()
+        eventually(lambda: s.ask("POST", path + "round", who, {})[0] == 409)
+        assert sql(locked) == [[site]]
+        box.keys.pop(key)
+        status, answer, _ = s.ask("POST", path + "round", who, {})
+        assert (status, answer["error"]["code"]) == (400, "NO_COMBAT_SESSION") and sql(locked) == [[""]], (status, answer, sql(locked))
+    print("  a round for a fight that nobody could look for was refused, and the player stayed locked until Redis was back")
+
+
 def caches(program):
     """What other servers keep of a player goes before the answer, or a moment later if Redis is slow or away."""
     a, b = (who for who, _ in expedition_fixture())
@@ -446,7 +481,7 @@ def level(program):
     print("  the bonuses of a guild gone for every member when its level rose, and only then")
 
 
-TESTS = [boss, clock, lost, next_room, attempts, events, discovery, rooms, caches, level]
+TESTS = [boss, clock, lost, next_room, attempts, events, discovery, rooms, unknown, caches, level]
 
 if __name__ == "__main__":
     run_tests(TESTS)

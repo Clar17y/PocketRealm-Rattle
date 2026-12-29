@@ -13,8 +13,9 @@ The password goes out after that. `AUTH` has to answer `OK`.
 Whoever asks takes an idle connection or opens one, so there are never more than threads that ask in the same moment.
 One that nobody has used for 60 seconds ends within the next 10. If a host has several addresses, each gets its share of
 the time. One thread looks up the name for everybody who waits, because the system does that without a limit. Each new
-connection begins a new lookup. If the last one took longer than a question can wait, the new one gets half of the time,
-and then the last result counts. It counts for 30 seconds at most.
+connection begins a new lookup, unless one is under way. If the last one took longer than a question can wait less 100 ms, or if
+the one under way has run for so long, it gets half of the time, and then the last address counts. A lookup that ends without
+an address does not replace a known one. An address is known for 30 seconds.
 
 ## Questions
 

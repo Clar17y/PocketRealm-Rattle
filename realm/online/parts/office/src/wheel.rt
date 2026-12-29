@@ -58,6 +58,12 @@ impl Round {
 
     fn phase(&self, now: i64) -> u32 { pure::wheel_phase(self.age(now).unsigned_abs(), false, 0) }
 
+    /// Whether Redis names the phase that our clock reaches within a second. The clock of another server may be that much
+    /// faster, and the phase never goes back.
+    fn is_ahead(&self, now: i64, last: Option<&[u8]>) -> bool {
+        last == Some(casino::phase_name(self.phase(now.saturating_add(1_000))).as_bytes())
+    }
+
     /// Whether a bet that is saved now might miss the draw.
     pub fn too_late(&self, now: i64) -> bool { self.age(now) >= LAST_SAVE_MS }
 
@@ -298,7 +304,8 @@ impl Office {
         let remaining = if result.is_some() { 0 } else { casino::ROUND_DURATION_MS.saturating_sub(round.age(now)) };
         let bets = casino::public_bets(desk, &round.id);
         let bets = desk.said(bets)?;
-        let live = if change_phase(store, last.as_deref(), name) {
+        let ahead = result.is_none() && round.is_ahead(now, last.as_deref());
+        let live = if !ahead && change_phase(store, last.as_deref(), name) {
             vec![casino::phase_message(&round.id, name, remaining, result, &bets)]
         } else {
             Vec::new()
@@ -619,6 +626,16 @@ mod tests {
     fn bets_close_and_are_saved_in_time() {
         assert_eq!([49_999, 50_000, 59_999, 60_000].map(|age| round("r", age).phase(NOW)), [1, 2, 2, 3]);
         assert_eq!([0, 54_999, 55_000, 61_000].map(|age| round("r", age).too_late(NOW)), [false, false, true, true]);
+    }
+
+    #[test]
+    fn a_slower_clock_leaves_the_next_phase() {
+        let ahead = |age, last: &[u8]| round("r", age).is_ahead(NOW, Some(last));
+        assert_eq!([48_999, 49_000, 49_999].map(|age| ahead(age, b"spinning")), [false, true, true]);
+        assert_eq!([58_999, 59_000, 59_999].map(|age| ahead(age, b"result")), [false, true, true]);
+        // The last result is still there when a new round begins, also if this clock is behind. It makes room for the first phase.
+        assert!([-900, 0].iter().all(|age| !ahead(*age, b"result")));
+        assert!(!ahead(49_500, b"betting") && !ahead(59_500, b"spinning") && !round("r", 49_500).is_ahead(NOW, None));
     }
 
     #[test]

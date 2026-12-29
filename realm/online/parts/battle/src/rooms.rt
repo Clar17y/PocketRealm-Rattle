@@ -116,7 +116,7 @@ fn party(tx: &mut Tx<'_>, mobs: &[Occupant], room: i32, site: &EncounterSite, zo
 impl Battle {
     /// The answer while this fight goes on elsewhere. It is not saved, so the player stays locked into the site.
     fn occupied(&self) -> Option<Done> {
-        self.elsewhere.get().then(|| self.error(409, "COMBAT_SESSION_ELSEWHERE",
+        (self.elsewhere.get() == Ok(true)).then(|| self.error(409, "COMBAT_SESSION_ELSEWHERE",
             "You are fighting in this room on another website. Finish the fight there, or use Auto-Resolve here."))
     }
 
@@ -198,6 +198,10 @@ impl Battle {
         catch_up(tx, player, id)?;
         let Some(mut room) = Room::read(tx, player, id)? else {
             if let Some(refusal) = self.occupied() { return Ok(refusal); }
+            // The fight may go on elsewhere. The original refuses the round in the same way, and nothing is saved.
+            if self.elsewhere.get().is_err() {
+                return Ok(self.error(503, "COMBAT_SESSION_UNAVAILABLE", "Combat session storage is unavailable. Try again shortly."));
+            }
             sites::lockout(tx, player, None)?;
             return Ok(saved(self.error(400, "NO_COMBAT_SESSION", "No active manual combat session. Call start-room first.")));
         };

@@ -77,9 +77,15 @@ Which servers are there: every server listens on a channel of its own for answer
 each new connection, and every 30 seconds while somebody is online anywhere. If the list has changed, it asks everybody for
 their people (number 5 for `chat:world`) and counts them again. So a server that has just started knows the people of an original
 that is quiet, and one that was killed is forgotten. If an answer is missing or Redis is too slow, the old numbers stay and the
-next look asks again. Without old numbers the answers that came count until then. These answers have no name in them. The first time that a server tells its
-numbers, they replace the nearest part without a name. With several quiet originals this can be wrong until each has told once.
+next look asks again. Without old numbers the answers that came count until then. If an answer is missing in three counts in a row, those
+that came have to be enough, because somebody may listen and never answer. Then the next count comes only after five minutes, until one
+is complete again. A count in which this server did not hear itself, or Redis named no listeners, says nothing and is not one of the three.
+These answers have no name in them. The first time that a server tells its
+numbers, they replace the nearest part without a name. With several quiet originals this can be wrong until each has told once. It can
+also be wrong if the first count of a new server is partial: a server whose answer was missing can then take the place of another one
+until the next count that is complete, usually 30 seconds later.
 An answer that is too long for the link ends the connection that listens, so the same count waits for five minutes after the last one.
+Any other break of this connection has the same effect: the people of a server that ends in these minutes can count until then.
 
 Limits: 256 messages in one room, for 30 seconds while the database gives no answer. After a failure 250 ms until the next try.
 64 other servers, 1,000 zones and a million people in the numbers of one server. One answer of ours names 10,000 connections and has

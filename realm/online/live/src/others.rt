@@ -19,7 +19,10 @@ const WAIT: u64 = 800;
 /// Between two looks at who is there.
 const LOOK: u64 = 30_000;
 /// An original with very many people gives an answer that ends the connection. Then the same question waits so long.
+/// It also does if somebody listens and never answers.
 const REST: u64 = 300_000;
+/// After so many counts in a row in which an answer was missing, those that came have to be enough.
+const TRIES: u32 = 3;
 /// Connections that one message names. Then it stays far below the longest body that is read.
 const NAMED: usize = 5_000;
 /// More servers, zones or people than this are a mistake.
@@ -211,8 +214,10 @@ impl Question {
         now.saturating_sub(self.since) >= WAIT || self.listeners.is_some_and(|all| self.came() >= all)
     }
 
-    /// Everybody has answered. Zero listeners mean that Redis didn't say how many there are.
-    fn is_complete(&self) -> bool { self.echo && self.listeners.is_some_and(|all| all > 0 && self.came() >= all) }
+    /// Everybody had the time to answer. Zero listeners mean that Redis didn't say how many there are.
+    fn is_heard(&self) -> bool { self.echo && self.listeners.is_some_and(|all| all > 0) }
+
+    fn is_complete(&self) -> bool { self.is_heard() && self.listeners.is_some_and(|all| self.came() >= all) }
 }
 
 /// The people of another server. Answers don't say who gives them, so at first a part has no name.
@@ -232,6 +237,8 @@ pub struct Others {
     look: Option<u64>,
     /// When all people were counted the last time.
     counted: Option<u64>,
+    /// So many counts in a row have missed an answer.
+    missed: u32,
     /// Everybody has to be told the online numbers, or only the own people if they are different now.
     due: bool,
     changed: bool,
@@ -254,7 +261,7 @@ impl Others {
     pub fn new(name: Option<String>) -> Self {
         Self {
             name, serial: 0, rooms: BTreeMap::new(), questions: BTreeMap::new(), parts: Vec::new(), servers: Vec::new(), look: None,
-            counted: None, due: false, changed: false, seen: Vec::new(), told: Numbers::default(), work: Vec::new(),
+            counted: None, missed: 0, due: false, changed: false, seen: Vec::new(), told: Numbers::default(), work: Vec::new(),
         }
     }
 
@@ -499,11 +506,19 @@ impl Others {
 
     // All parts are counted again, because somebody has come or gone.
     fn recount(&mut self, question: Question) {
-        if !question.is_complete() {
+        if question.is_complete() {
+            self.missed = 0;
+        } else {
             // The next look finds another list than this one, and asks again.
             self.servers = Vec::new();
-            // Nobody knows whose answer is missing, so what is known counts until then. Without that, some are better than none.
-            if !self.parts.is_empty() || question.answers.is_empty() { return; }
+            if question.is_heard() { self.missed = self.missed.saturating_add(1); }
+            if question.is_heard() && self.missed >= TRIES {
+                // Whoever is silent for so long may never answer. Without this the people of a server that is gone would stay as well.
+                self.look = Some(question.since.saturating_add(REST));
+            } else if !self.parts.is_empty() || question.answers.is_empty() {
+                // Nobody knows whose answer is missing, so what is known counts until then. Without that, some are better than none.
+                return;
+            }
         }
         let before = std::mem::take(&mut self.parts);
         for people in &question.answers {

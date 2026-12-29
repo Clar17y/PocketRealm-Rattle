@@ -735,6 +735,38 @@ fn a_server_that_is_too_slow_for_a_count_keeps_its_people()
     assert_eq!(world.got(1), online(3, 0));
 }
 
+#[test]
+fn one_that_never_answers_keeps_nobody_who_is_gone()
+    panics_only_if { ⊤ }
+{
+    let mut world = World::new(&["one", "two", "mute"]);
+    world.arrive(0, 1, "p", "", "");
+    world.arrive(1, 2, "q", "", "");
+    // One listens and never answers, and another one is killed.
+    world.sites[2].answers = false;
+    world.sites[1].listens = false;
+    for _ in 0..2 {
+        world.wait(30_000);
+        world.wait(800);
+        assert_eq!(world.got(1), "");
+    }
+    world.wait(30_000);
+    world.wait(800);
+    assert_eq!(world.got(1), online(1, 0));
+    // Now it asks only every five minutes, until everybody answers.
+    let has_asked = |world: &mut World| world.channels().iter().any(|it| it == linkwire::REQUESTS);
+    assert!(has_asked(&mut world));
+    for _ in 0..29 { world.wait(10_000); }
+    assert!(!has_asked(&mut world));
+    world.sites[2].answers = true;
+    world.wait(10_000);
+    assert!(has_asked(&mut world));
+    // From then on it notices again within 30 seconds who comes and goes.
+    world.sites[2].listens = false;
+    world.wait(30_000);
+    assert!(has_asked(&mut world));
+}
+
 /// This server asks who is there and hears itself and one answer, but Redis doesn't say who else has heard the question.
 fn half_a_count(others: &mut Others, now: u64, people: usize) -> Vec<Work>
     panics_only_if { ⊤ }

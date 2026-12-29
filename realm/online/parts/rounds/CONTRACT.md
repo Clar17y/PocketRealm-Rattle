@@ -138,7 +138,8 @@ With `SHARED_WORLD=1` other servers play on the same tables, among them the orig
   automatically. An original that needs more than half a second for such a step can still take the wrong room.
 * Every server keeps the stats of a room for itself: this one in `rattle.expedition_fights`, an original in Redis under
   `expedition:RUN:room:ROOM:player:PLAYER:combat`. Whenever this server drops its own, it deletes those of the whole party for
-  that room too, after the COMMIT. An original does not drop ours. So our rows name the attempt, which is the number of wipes, and
+  that room too, after the COMMIT. The first round of a room does the same for its fighters, because a server that stopped after its
+  COMMIT can have left the keys of an earlier attempt. An original does not drop ours. So our rows name the attempt, which is the number of wipes, and
   count only for that one. If a server goes on with a room that another one began, it reads the fighters anew. Clothes that were
   changed within the room then count there at once.
 * Events and bosses that appear use a strict transaction, see the contract of the events.

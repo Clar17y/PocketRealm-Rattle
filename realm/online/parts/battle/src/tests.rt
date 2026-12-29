@@ -94,24 +94,26 @@ fn a_fight_by_hand_looks_at_other_websites() {
     }
     let look = |action, said| {
         let redis = Redis { said, asked: Mutex::default() };
-        let act = Battle { player: "p".into(), username: "Trial".into(), request: String::new(), seed: 0, action, order: None, elsewhere: Cell::new(false), wait: Cell::new(0) };
+        let act = Battle { player: "p".into(), username: "Trial".into(), request: String::new(), seed: 0, action, order: None, elsewhere: Cell::new(Ok(false)), wait: Cell::new(0) };
         act.look(&redis);
         (act.elsewhere.get(), act.wait.get(), String::from_utf8(redis.asked.into_inner().unwrap().join(&b',')).unwrap())
     };
     for round in [false, true] {
         let act = || if round { Action::Round("nest".into(), None) } else { Action::Enter("nest".into(), true) };
         let question = "EXISTS encounter-combat:p:nest".to_string();
-        assert_eq!(look(act(), Ok(Answer::Number(1))), (true, 0, question.clone()));
-        for said in [Ok(Answer::Number(0)), Ok(Answer::Nothing), Err(Away)] { assert_eq!(look(act(), said), (false, 0, question.clone())); }
+        for (said, elsewhere) in [(Ok(Answer::Number(1)), Ok(true)), (Ok(Answer::Number(0)), Ok(false)), (Ok(Answer::Nothing), Err(Away)),
+                                  (Err(Away), Err(Away))] {
+            assert_eq!(look(act(), said), (elsewhere, 0, question.clone()));
+        }
     }
     for fight in [false, true] {
         let practice = || if fight { Action::Train("mouse".into(), None) } else { Action::Cooldown };
         let question = "TTL training:cooldown:p".to_string();
-        assert_eq!(look(practice(), Ok(Answer::Number(42))), (false, 42, question.clone()));
+        assert_eq!(look(practice(), Ok(Answer::Number(42))), (Ok(false), 42, question.clone()));
         // Without a wait Redis says -2.
-        for said in [Ok(Answer::Number(-2)), Err(Away)] { assert_eq!(look(practice(), said), (false, 0, question.clone())); }
+        for said in [Ok(Answer::Number(-2)), Err(Away)] { assert_eq!(look(practice(), said), (Ok(false), 0, question.clone())); }
     }
     for other in [Action::Enter("nest".into(), false), Action::Abandon(None, Some("nest".into()))] {
-        assert_eq!(look(other, Ok(Answer::Number(1))), (false, 0, String::new()));
+        assert_eq!(look(other, Ok(Answer::Number(1))), (Ok(false), 0, String::new()));
     }
 }

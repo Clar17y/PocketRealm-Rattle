@@ -15,7 +15,7 @@ from link import Redis, bulk
 from outside import certified
 
 WHEEL = "/api/v1/casino/roulette/"
-CURRENT, RESOLVED = "roulette:current_round", "roulette:resolved_round"
+CURRENT, RESOLVED, PHASE = "roulette:current_round", "roulette:resolved_round", "roulette:last_phase"
 STAKES = ("red", "red", 100), ("black", "black", 100), ("straight", "7", 10)
 RED = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 PEOPLE = 1, 2, 3
@@ -217,17 +217,33 @@ def lost(program):
 
 def stranger(program):
     """A bet that another server has not saved yet is waited for and paid."""
-    with world(program) as (box, start), ThreadPoolExecutor(1) as pool, closing(Session()) as other:
+    with world(program, range(1, 5)) as (box, start), ThreadPoolExecutor(1) as pool, closing(Session()) as other:
         one = start()
         round_ = stake(one)
-        other.ask(f"""BEGIN; INSERT INTO roulette_bets(id,round_id,player_id,bet_type,bet_value,amount)
+        other.ask(f"""BEGIN; UPDATE players SET gold=gold-100 WHERE id='{player(4)}';
+                      INSERT INTO roulette_bets(id,round_id,player_id,bet_type,bet_value,amount)
                       VALUES ('other','{round_}','{player(4)}','red','red',100);""")
         later(box, 61)
         job = pool.submit(page, one)
         waits()
         other.ask("COMMIT;")
-        assert job.result()[0] == 200
-        assert sql("SELECT payout IS NULL FROM roulette_bets WHERE id='other'") == [["f"]]
+        status, body, _ = job.result()
+        assert status == 200 and settled(round_, 10) == body["result"], (status, body)
+
+
+def ahead(program):
+    """The clock of another server is almost a second faster, and it has announced the next phase. The phase does not go back."""
+    with world(program) as (box, start):
+        one = start()
+        page(one)
+        later(box, 49.2 - time.time() + json.loads(box.keys[CURRENT])["startedAt"] / 1000)
+        box.put(PHASE, "spinning", 70)
+        known = len(box.heard("SET"))
+        body = page(one)[1]
+        # Whoever changes the phase announces it, so silence towards Redis is silence towards the players.
+        assert body["phase"] == "betting" and box.keys[PHASE] == "spinning", ("the phase went back", body["phase"], box.keys[PHASE])
+        time.sleep(1)
+        assert page(one)[1]["phase"] == "spinning" and len(box.heard("SET")) == known, box.heard("SET")[known:]
 
 
 def late(program):
@@ -528,7 +544,7 @@ def crowns(program):
         eventually(lambda: not box.keys)
 
 
-TESTS = openers, draw, lost, stranger, late, stuck, unheard, forgotten, absent, away, signing, endless, chatting, practice, crowns, mondays
+TESTS = openers, draw, lost, stranger, ahead, late, stuck, unheard, forgotten, absent, away, signing, endless, chatting, practice, crowns, mondays
 
 
 if __name__ == "__main__":

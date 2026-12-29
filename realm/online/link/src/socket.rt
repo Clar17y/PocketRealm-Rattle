@@ -167,32 +167,50 @@ impl Socket {
 struct Names { state: Mutex<Lookup>, news: Condvar }
 
 #[derive(Default)]
-struct Lookup { running: bool, count: u64, found: Vec<SocketAddr>, ended: Option<Instant>, took: Duration }
+struct Lookup {
+    /// When the one began that is under way.
+    running: Option<Instant>,
+    count: u64,
+    /// The last addresses, and when somebody found them.
+    found: Vec<SocketAddr>,
+    ended: Option<Instant>,
+    took: Duration,
+}
 
 impl Lookup {
     /// Whether the last result may still count.
     fn known(&self) -> bool { !self.found.is_empty() && self.ended.is_some_and(|ended| ended.elapsed() <= KNOWN) }
+
+    /// A name server that fails takes no known address away.
+    fn end(&mut self, found: Vec<SocketAddr>, took: Duration) {
+        if !found.is_empty() || !self.known() {
+            self.found = found;
+            self.ended = Some(Instant::now());
+        }
+        self.running = None;
+        self.count = self.count.wrapping_add(1);
+        self.took = took;
+    }
 }
 
 impl Names {
     /// A new answer always comes first, because Redis may have moved. But if the last one took longer than this question
-    /// can wait, the new one gets only half of the time, and then the last one counts.
+    /// can wait, or if the new one has been under way for so long, it gets only half of the time, and then the last one counts.
     fn find(self: &Arc<Self>, end: Instant, look: impl FnOnce() -> Vec<SocketAddr> + Send + 'static) -> Result<Vec<SocketAddr>, Trouble> {
         let mut state = held(&self.state);
-        if !state.running {
-            let names = self.clone();
+        if state.running.is_none() {
+            let (names, since) = (self.clone(), Instant::now());
             thread::Builder::new().spawn(move || {
-                let since = Instant::now();
                 let found = look();
-                let mut state = held(&names.state);
-                *state = Lookup { running: false, count: state.count.wrapping_add(1), found, ended: Some(Instant::now()), took: since.elapsed() };
+                held(&names.state).end(found, since.elapsed());
                 names.news.notify_all();
             }).map_err(|_| Trouble::Nobody)?;
-            state.running = true;
+            state.running = Some(since);
         }
         let count = state.count;
         let left = end.saturating_duration_since(Instant::now());
-        let spare = if state.took.saturating_add(ENOUGH) > left { left / 2 } else { Duration::ZERO };
+        let took = state.running.map_or(state.took, |since| state.took.max(since.elapsed()));
+        let spare = if took.saturating_add(ENOUGH) > left { left / 2 } else { Duration::ZERO };
         while state.count == count {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() { return Err(Trouble::Late); }
@@ -337,7 +355,34 @@ mod tests {
         thread::sleep(Duration::from_millis(50));
         release.send(()).unwrap();
         assert_eq!(other.join().unwrap(), Ok(vec![address]));
+        assert_eq!(Arc::new(Names::default()).find(soon(5000), Vec::new), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_lookup_that_fails_leaves_the_known_address() {
+        let names = Arc::new(Names::default());
+        let address = SocketAddr::from(([127, 0, 0, 1], 1));
+        assert_eq!(names.find(soon(5000), move || vec![address]), Ok(vec![address]));
+        let ended = held(&names.state).ended;
+        for _ in 0..2 { assert_eq!(names.find(soon(5000), Vec::new), Ok(vec![address])); }
+        // A failure doesn't make it younger, so it ends in its time.
+        assert_eq!(held(&names.state).ended, ended);
+        held(&names.state).ended = Instant::now().checked_sub(Duration::from_secs(31));
         assert_eq!(names.find(soon(5000), Vec::new), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_lookup_that_hangs_leaves_the_known_address() {
+        let names = Arc::new(Names::default());
+        let address = SocketAddr::from(([127, 0, 0, 1], 1));
+        assert_eq!(names.find(soon(5000), move || vec![address]), Ok(vec![address]));
+        // The last lookup was fast, so the first question waits for this one until its end.
+        held(&names.state).took = Duration::ZERO;
+        let (release, gate) = channel::<()>();
+        assert_eq!(names.find(soon(500), move || { let _ = gate.recv(); Vec::new() }), Err(Trouble::Late));
+        // Now everybody knows that it is slow.
+        assert_eq!(names.find(soon(500), || panic!("a second lookup")), Ok(vec![address]));
+        release.send(()).unwrap();
     }
 
     #[test]
@@ -345,7 +390,7 @@ mod tests {
         let names = Arc::new(Names::default());
         let [old, new, newest] = [1, 2, 3].map(|port| SocketAddr::from(([127, 0, 0, 1], port)));
         let slow = |address| move || { thread::sleep(Duration::from_millis(600)); vec![address] };
-        let done = || while held(&names.state).running { thread::sleep(Duration::from_millis(5)); };
+        let done = || while held(&names.state).running.is_some() { thread::sleep(Duration::from_millis(5)); };
         assert_eq!(names.find(soon(500), slow(old)), Err(Trouble::Late));
         done();
         assert_eq!(names.find(soon(500), slow(new)), Ok(vec![old]));
@@ -357,9 +402,5 @@ mod tests {
         held(&names.state).ended = Instant::now().checked_sub(Duration::from_secs(31));
         assert_eq!(names.find(soon(500), slow(old)), Err(Trouble::Late));
         done();
-        // An answer without an address helps nobody.
-        assert_eq!(names.find(soon(5000), Vec::new), Ok(Vec::new()));
-        held(&names.state).took = Duration::from_secs(1);
-        assert_eq!(names.find(soon(200), slow(old)), Err(Trouble::Late));
     }
 }

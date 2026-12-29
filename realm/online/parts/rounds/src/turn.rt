@@ -43,7 +43,7 @@ impl Turn {
 
     /// For somebody who wants to join. Without Redis nobody plays a round, so there is nothing to miss.
     pub fn look(&self, store: &dyn Store, id: &str) {
-        self.elsewhere.set(onlinelink::exists(store, &key(id)));
+        self.elsewhere.set(onlinelink::exists(store, &key(id)).unwrap_or(false));
     }
 
     /// Whether another server is playing the round that is next in the database. An original keeps the lock for a moment

@@ -82,6 +82,9 @@ pub fn fighter(tx: &mut Tx<'_>, id: &str, e: &Run, first: bool)
         energy: MaybeNan::new(p.resources.stamina.regen_per_round), magic: MaybeNan::new(p.resources.mana.regen_per_round),
     };
     if first {
+        // No original has played a round of this attempt, so what one keeps is from an earlier attempt. The key can
+        // outlive that one if a server stopped before it was deleted.
+        tx.forget(abroad(e, id));
         let mut state = pack(&f);
         if let (Json::Object(fields), Some(number)) = (&mut state, attempt) { fields.push(("attempt".into(), number)); }
         let state = onlineparts::encode(&state);

@@ -86,9 +86,9 @@ pub fn free(answer: Answer) -> Result<bool, Away> {
     }
 }
 
-/// Whether somebody holds this key. False also without Redis.
-pub fn exists(store: &dyn Store, key: &str) -> bool {
-    matches!(store.ask(&[b"EXISTS", key.as_bytes()], PATIENCE), Ok(Answer::Number(count)) if count > 0)
+/// Whether somebody holds this key.
+pub fn exists(store: &dyn Store, key: &str) -> Result<bool, Away> {
+    match store.ask(&[b"EXISTS", key.as_bytes()], PATIENCE)? { Answer::Number(count) => Ok(count > 0), _ => Err(Away) }
 }
 
 /// Only its owner removes a lock. If this fails, the lock ends with its time.
