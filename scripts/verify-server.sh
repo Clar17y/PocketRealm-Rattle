@@ -265,6 +265,9 @@ step_bot() {
     (cd "$tree" && python3 -B -m online.bot.pair --game game --bot "$bot" --server "$box/run/standstill" \
         --server-env HOME=/nonexistent --server-env RESEND_API_KEY=re_local_fixture --server-env RANKING_SECONDS=0 \
         --server-env APP_URL=http://127.0.0.1:3002 replay) < /dev/null 2>&1 | tee -a "$log"
+    check_programs
+    # The export of support tickets is a command of the server program. This suite starts no HTTP server.
+    (cd "$tree" && python3 -B -m online.reference.lab --game game --server "$box/run/online" replay tickets) < /dev/null 2>&1 | tee -a "$log"
     [[ $(postgres_image) == "$image" ]] || fail "PostgreSQL no longer has the image $image."
 }
 

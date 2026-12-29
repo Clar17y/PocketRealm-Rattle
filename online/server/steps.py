@@ -235,6 +235,12 @@ def bot_catalogue():
     return result
 
 
+def ticket_steps():
+    """The server's own export command has no HTTP requests, so its recording stands apart from the suites."""
+    with gzip.open(ARCHIVES / "tickets.cli.gz") as stream:
+        return len(json.load(stream))
+
+
 def expected():
     groups = read(named.DEFAULT)
     named.names(groups)
@@ -305,7 +311,7 @@ def trials():
                "storm": ["./online players=40 seconds=2 seed=51", "./online players=200 seconds=2 seed=202"],
                "measure": ["./online ./load 10 8 read 2 1", "./online ./load 10 8 write 2 1"],
                "settle": [""], "statements": [""], "bootstrap": [""], "gear": [""], "rows": [""],
-               "faults": ["check"]}
+               "faults": ["check"], "discord_tools": ["./botstandstill"]}
     special["awards_scale"] = ["./online 1000 pages", "./online 5000 pages", "./online 20000 pages",
                                "./online 20000 weekly", "./online 20000 end"]
     special["office"] = ["./online", "./online repairs", "./online winners", "./online integration"]

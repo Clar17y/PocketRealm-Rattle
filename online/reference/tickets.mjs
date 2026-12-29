@@ -17,6 +17,7 @@ assert(!record || !native)
 const file = 'tickets.cli.gz'
 const expected = record ? [] : load(file)
 const steps = []
+let different = 0
 const script = 'apps/api/scripts/export-support-tickets'
 if (!native) {
   // Resolve the imports against the image's compiled services.
@@ -54,7 +55,7 @@ try {
     if (native && wanted) delete wanted.script
     if (!record && !isDeepStrictEqual(wanted, steps.at(-1))) {
       console.error('tickets differs at', name)
-      process.exitCode = 1
+      different++
     }
   }
   await check('empty', [])
@@ -89,8 +90,11 @@ try {
   assert(isDeepStrictEqual(before, await store.snapshot()), 'export changed rows')
   if (record) save(file, steps)
   else assert.equal(steps.length, expected.length)
-  console.log('tickets', steps.length, 'steps')
+  console.log('tickets', steps.length, 'steps', different, 'different')
 } finally {
   await store.db.$disconnect()
 }
-if (process.exitCode === 1) writeFileSync('/tmp/replay-differences', '')
+if (different) {
+  process.exitCode = 1
+  writeFileSync('/tmp/replay-differences', '')
+}

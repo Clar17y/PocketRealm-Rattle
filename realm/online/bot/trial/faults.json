@@ -468,5 +468,26 @@
     "new": "failed.push(id);",
     "test": "scheduled_failures_preserve_the_receipt_and_respect_the_log_level",
     "scenario": true
+  },
+  {
+    "name": "second-webhook",
+    "file": "bot/src/setup.rt",
+    "old": "if let Some(url) = found { return Ok(url); }",
+    "new": "if let Some(url) = found.filter(|s| s.is_empty()) { return Ok(url); }",
+    "suite": "setup"
+  },
+  {
+    "name": "open-triage",
+    "file": "bot/src/setup/plan.rt",
+    "old": "(\"Support\", \"support-triage\", Private,",
+    "new": "(\"Support\", \"support-triage\", Moderators,",
+    "suite": "setup"
+  },
+  {
+    "name": "repeated-emoji",
+    "file": "bot/src/emojis.rt",
+    "old": "if known.contains_key(&name) { continue; }",
+    "new": "if name.is_empty() { continue; }",
+    "suite": "emojis"
   }
 ]

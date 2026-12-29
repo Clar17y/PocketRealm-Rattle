@@ -136,9 +136,19 @@ Message order, timing and recovery depend on the runtime comparisons.
 The [deliberate runtime faults for the bot](../../realm/online/bot/trial/faults.json)
 run separately from the release check. The `faults` step checks the server faults.
 
+Two commands of the bot's program are for the host. `discordbot setup` creates the roles, channels, first messages and
+AutoMod rules of a Discord server, and `discordbot emojis` uploads the duel images. In the suites `setup` and `emojis`
+every request, the output, the settings file and the exit code must equal the original scripts, also after a failure
+in the middle and a second start.
+At the end of the step `online tickets` exports support tickets as JSON lines. The original has a script for this,
+but it fails after every successful query, because it loops over a page and not over the tickets of the page
+(`apps/api/scripts/export-support-tickets.ts`, line 48). The recording keeps this failure. For a successful query
+our output must equal what the original's own service gives for the same tickets.
+
 The build produced `discordbot` with @@DISCORDBOT@@ bytes and `botstandstill` with @@BOTSTANDSTILL@@ bytes.
 The bot met the expectations for @@BOT_STEPS@@ standalone steps, @@BOT_CALLS@@ pure calls and @@PAIR_STEPS@@ paired steps.
 The paired comparison used named changes in @@PAIR_NAMED@@ steps of `pair-trouble`.
+The export of support tickets matched in all @@TICKET_STEPS@@ steps.
 
 ### Trials and faults
 

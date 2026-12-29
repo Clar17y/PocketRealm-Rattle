@@ -97,7 +97,7 @@ The [named differences](#named-replay-differences) below apply to server replay 
 
 ### Discord bot
 
-The `bot` step requires 36 suites. First `botstandstill` answers recorded calls and handles gateway events
+The `bot` step requires 38 suites. First `botstandstill` answers recorded calls and handles gateway events
 with a simulated game server. Then it calls the lab's relay over HTTPS, which passes the requests on to `standstill`. The lab reads
 PostgreSQL snapshots. The paired comparison includes
 Discord traffic, game requests and replies, website actions, changed rows and outside deliveries.
@@ -123,11 +123,20 @@ Message order, timing and recovery depend on the runtime comparisons.
 The [deliberate runtime faults for the bot](../../realm/online/bot/trial/faults.json)
 run separately from the release check. The `faults` step checks the server faults.
 
+Two commands of the bot's program are for the host. `discordbot setup` creates the roles, channels, first messages and
+AutoMod rules of a Discord server, and `discordbot emojis` uploads the duel images. In the suites `setup` and `emojis`
+every request, the output, the settings file and the exit code must equal the original scripts, also after a failure
+in the middle and a second start.
+At the end of the step `online tickets` exports support tickets as JSON lines. The original has a script for this,
+but it fails after every successful query, because it loops over a page and not over the tickets of the page
+(`apps/api/scripts/export-support-tickets.ts`, line 48). The recording keeps this failure. For a successful query
+our output must equal what the original's own service gives for the same tickets.
+
 Follows with the release.
 
 ### Trials and faults
 
-36 [trial scripts](steps.py) run in 64 fresh databases.
+38 [trial scripts](steps.py) run in 66 fresh databases.
 The [first page trial](../../realm/online/trial/bootstrap.py) checks that reading a valid page leaves
 87 public tables unchanged. It also checks that a stale site is cleared with one receipt,
 that equipped items remain accessible beyond the 200 visible items and that resources and
