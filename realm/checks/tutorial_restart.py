@@ -1146,9 +1146,11 @@ def run(binary, assets):
     texts[6].banner = "Choose “Spend 100 turns exploring”."
     texts[6].body = "You can choose the amount on later trips."
     texts[7].banner = "Clear an encounter site."
+    texts[7].body = "Open Combat templates to change your actions."
     texts[8].banner = "Gather materials for two crafting orders."
-    texts[10].banner = "Make one Oak Plank or Copper Ingot."
-    texts[10].body = "Make another in a separate order for the next step."
+    texts[9].body = "You can craft in any town. Open the World map to see the routes and their costs."
+    texts[10].banner = "Make one crafting order. Try an Oak Plank or Copper Ingot."
+    texts[10].body = "Any recipe counts. Make a separate order for the next step."
     texts[11].banner = "Make one more crafting order."
     texts[11].body = "Any recipe counts."
     ordinary = patrol.reference(ROOT / "game")

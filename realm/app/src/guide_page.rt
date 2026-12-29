@@ -33,7 +33,7 @@ pub fn current(g: &Game) -> Option<u32> {
 
 // An older campaign has no record of the later steps. If it has played on,
 // its guide stays where it was and never follows the player around.
-fn played(g: &Game) -> bool {
+pub(crate) fn played(g: &Game) -> bool {
     g.guide.is_none() && (g.field.character_xp != 0 || g.ruins.is_some()
         || g.journey.as_ref().is_some_and(|j| j.last.at != 0)
         || g.hunt.as_ref().is_some_and(|h| h.last.at != 0)
@@ -106,11 +106,15 @@ fn lesson(step: u32) -> Option<tutorial::Lesson> {
         0 => text.banner = "Welcome! Let’s learn the basics.",
         3 => text.banner = "Learn a talent. Spend talent points in Talents and attribute points on Character.",
         5 => text.banner = "Spend your remaining attribute points on Character.",
-        7 => text.banner = "Clear an encounter site.",
+        7 => {
+            text.banner = "Clear an encounter site.";
+            text.body = "Open Combat templates to change your actions.";
+        }
         8 => text.banner = "Gather materials for two crafting orders.",
+        9 => text.body = "You can craft in any town. Open the World map to see the routes and their costs.",
         10 => {
-            text.banner = "Make one Oak Plank or Copper Ingot.";
-            text.body = "Make another in a separate order for the next step.";
+            text.banner = "Make one crafting order. Try an Oak Plank or Copper Ingot.";
+            text.body = "Any recipe counts. Make a separate order for the next step.";
         }
         11 => {
             text.banner = "Make one more crafting order.";
@@ -132,7 +136,7 @@ pub fn frame(html: String, bar: Option<Bar>, path: &str, name: Option<&str>) -> 
     let Some(b) = bar.filter(|_| !html.contains(BAR)) else { return html };
     let Some(lesson) = lesson(b.step) else { return html };
     let (next, message) = match b.step {
-        7 if b.town => (place(9), "Leave town to find a site."),
+        6..=8 if b.town => (place(9), "Leave town and choose a wild place."),
         7 if b.find_site => (place(6), "No site is left here. Explore to find another one."),
         1..=5 if b.ready => (place(b.step), "Step complete."),
         _ => (place(b.step), lesson.banner),
@@ -168,6 +172,7 @@ pub fn frame(html: String, bar: Option<Bar>, path: &str, name: Option<&str>) -> 
 
 fn site_open(g: &Game, time: u64) -> Outcome<bool> {
     let zone = world::zone(g);
+    if site_fight::current(g, time).is_some_and(|o| o.room.zone == zone) { return Ok(true); }
     if zone == atlas::FOREST_EDGE {
         for den in g.journey.iter().flat_map(|j| j.sites.iter()) {
             if sitegate::plan(&den.site, den.status, den.at, time)?.count > 0 { return Ok(true); }
@@ -224,7 +229,7 @@ fn advice(g: &Game, v: &View, time: u64, step: u32) -> Outcome<String> {
         6..=8 if town => r#"Leave town first. Open the <a href="/map">World map</a> and choose a wild place."#,
         6 | 7 if v.hp == 0 => r#"<a href="/rest">Rest at camp</a> to restore your health first."#,
         6 if v.turns < tutorial::cost(true, 0) as u64 => "You need 100 turns for this.",
-        6 => r#"Open <a href="/explore">Explore</a>. Your first exploration costs exactly 100 turns."#,
+        6 => r#"Open <a href="/explore">Explore</a>. You need 100 turns to start. If you flee or fall, you get 50 back."#,
         7 if !site_open(g, time)? => r#"No site is left here. <a href="/explore">Explore</a> to find another one."#,
         7 => r#"Open <a href="/sites">Sites</a> and clear every room of one site. An automatic fight follows your <a href="/templates">template</a>. By hand you choose a target before each round."#,
         8 if !deposit_open(g, time)? => r#"You cannot gather anything here right now. <a href="/explore">Explore</a> to find another deposit."#,
@@ -237,7 +242,6 @@ fn advice(g: &Game, v: &View, time: u64, step: u32) -> Outcome<String> {
             Some("INSUFFICIENT_TURNS") => "You need more turns to craft.",
             Some("BACKPACK_FULL" | "OVER_ENCUMBERED") => r#"Your backpack is full. Make room in <a href="/storage">Storage</a> first."#,
             Some(_) => r#"You have no materials for a recipe. Gather two Oak Logs or two Copper Ore at Forest Edge. Open the <a href="/map">World map</a>."#,
-            None if step == 10 => r#"Open the <a href="/workshop">Workshop</a>."#,
             None => r#"Open the <a href="/workshop">Workshop</a> or look through <a href="/recipes">all recipes</a>."#,
         },
     };
@@ -565,6 +569,24 @@ mod tests {
     }
 
     #[test]
+    fn repair_guide_returns_to_a_site_after_the_last_enemy_decays() {
+        let g = act(&pupil(Game::create(NOW, "Rowan_01").unwrap(), NOW), Action::Tutorial(6), NOW);
+        let fight = act(&g, Action::SiteStart(true, 3), NOW);
+        let later = shown(&at_step(&fight, 7), "/rest", NOW + 14_400_000);
+        assert!(later.contains("Clear an encounter site") && !later.contains("No site is left here"));
+    }
+
+    #[test]
+    fn repair_guide_leaves_town_before_exploring_or_gathering() {
+        let g = act(&pupil(Game::create(NOW, "Rowan_01").unwrap(), NOW), Action::Tutorial(6), NOW);
+        let town = act(&g, Action::Travel(0), NOW);
+        for step in 6..=8 {
+            let page = shown(&at_step(&town, step), "/rest", NOW);
+            assert_eq!(offers(&page).1, r#"href="/map">Map"#);
+        }
+    }
+
+    #[test]
     fn the_location_page_names_what_is_missing() {
         let g = act(&pupil(Game::create(NOW, "Rowan_01").unwrap(), NOW), Action::Tutorial(6), NOW);
         let home = |g: &Game| {
@@ -573,7 +595,7 @@ mod tests {
             part.split_once("</section>").unwrap().0.to_string()
         };
         let town = act(&at_step(&g, 6), Action::Travel(0), NOW);
-        for (step, wild, inside) in [(6, "costs exactly 100 turns", "Leave town first"), (7, "clear every room", "Leave town first"),
+        for (step, wild, inside) in [(6, "you get 50 back", "Leave town first"), (7, "clear every room", "Leave town first"),
             (8, "four Oak Logs or four Copper Ore", "Leave town first"), (9, "follow a path to a town", "You are already in Millbrook"),
             (10, "only craft in a town", "no materials for a recipe"), (11, "only craft in a town", "no materials for a recipe")] {
             for (g, text) in [(&g, wild), (&town, inside)] {
@@ -656,6 +678,7 @@ mod tests {
         let page = shown(&g, "/", NOW);
         assert!(page.contains("<h2>Learn a talent</h2>") && !page.contains("Spend skill points"));
         assert!(page.contains("talent points in Talents and attribute points on Character"));
+        assert!(shown(&g, "/talents", NOW).contains("Talent points · All trees"));
         let done = act(&g, Action::Tutorial(14), NOW);
         let hint = hints(shown(&done, "/talents", NOW), &done, "/talents", NOW, 0);
         assert!(hint.contains("Melee, Ranged, Magic or Survival") && !hint.contains("General"));

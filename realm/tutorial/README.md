@@ -14,7 +14,7 @@ Follow it on **Location**. Once you finish a step, choose **Continue** if offere
 | Talent | Learn a talent. One is enough | You choose **Continue** |
 | Template | Save a combat template | You choose **Continue** |
 | Attributes | Spend your remaining points on **Character** | You choose **Continue** |
-| Explore | Spend exactly 100 turns | The journey ends, even if you lose |
+| Explore | Offer 100 turns | The journey ends, even if you lose |
 | Combat | Clear every room of one site | The last enemy falls |
 | Gather | Work any deposit | You did it |
 | Travel | Go to a town | Your journey ends in a town |
@@ -26,7 +26,7 @@ Gather four Oak Logs or four Copper Ore at Forest Edge. In Millbrook, make one O
 
 ## Your first exploration
 
-Choose **Spend 100 turns exploring**. You can choose the amount on later trips. Halfway you always meet one Field Mouse and nothing else: no site, deposit or hidden cache. Beat it and you keep its loot and experience. If you flee or fall, 50 turns come back and the guide still goes on.
+Choose **Spend 100 turns exploring**. You can choose the amount on later trips. At turn 50 you face one enemy. At Forest Edge it is a Field Mouse. In a zone without Field Mice it is the first creature on that zone’s list. You find no site, deposit or hidden cache. Beat it and you keep its loot and experience. If you flee or fall, 50 turns come back and the guide still goes on.
 
 Every later exploration is an ordinary one with its own luck.
 

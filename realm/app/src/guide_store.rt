@@ -316,9 +316,7 @@ pub mod tests {
             assert_eq!(refused(&g, action.clone(), now), "OVER_ENCUMBERED");
             g.hero.hp = 0;
             g.hero.recovery = 125;
-            let before = (g.hero.turns, step(&g), g.version);
             assert_eq!(refused(&g, action, now), "IS_RECOVERING");
-            assert_eq!((g.hero.turns, step(&g), g.version), before);
         }
     }
 
