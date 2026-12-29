@@ -41,8 +41,8 @@ class Chat(unittest.TestCase):
                                            "pages": 30, "rows": 169}),
             ("worldevents", "event_restart", {"kills": 1}),
             ("vex", "vex_restart", {"saves_sha256": None}),
-            # The home page guidance and the talent point labels have changed.
-            ("wiki", "arrival_compare", {"replay_sha256": "212eca2a8d966da2c220a9fed25f2460ba0315c274d5c2c2ce93a004f8198f60"}),
+            # The home page guidance, talent point labels and skill reset text have changed.
+            ("wiki", "arrival_compare", {"replay_sha256": "551bdbe97673daca41859815fbae002b360cb248a3ef63fb2715d148793e9f4b"}),
         ):
             with self.subTest(campaign=name):
                 before = read(name, realm / area / "results")
