@@ -520,16 +520,16 @@ impl Scene<'_> {
     }
 
     fn summary(&self, out: &mut String, run: &Run) {
-        let _ = write!(out, "<p>Tier {} · {} · Room {}/{}", run.tier,
-            if run.open() { "In Progress" } else if run.step.status == COMPLETED { "Completed" } else { "Failed" },
-            run.step.room + 1, expedition::layout(run.tier - 1).size);
+        let rooms = expedition::layout(run.tier - 1).size;
+        let _ = write!(out, "<p>Tier {} · {}", run.tier,
+            if run.open() { "In Progress" } else if run.step.status == COMPLETED { "Completed" } else { "Failed" });
         if run.step.status == raids::FAILED {
             if run.step.wipes == 3 {
-                let _ = write!(out, " ? Defeated in room {} of {}", run.step.room + 1, expedition::layout(run.tier - 1).size);
+                let _ = write!(out, " · Defeated in room {} of {}", run.step.room + 1, rooms);
             } else if run.tries.last().is_some_and(|t| t.recalled) {
-                out.push_str(" ? Abandoned");
+                out.push_str(" · Abandoned");
             } else {
-                out.push_str(" ? Called off");
+                out.push_str(" · Called off");
                 // The roster was cleared. Only the guild log keeps the count.
                 if let Some(line) = self.hall.guild(run.guild).and_then(|g| g.log.iter().find(|l|
                     l.kind == raid_hall::DESERTED && l.at == run.ended && l.facts[0] == run.tier)) {
@@ -538,6 +538,14 @@ impl Scene<'_> {
                     out.push_str(" for lack of people");
                 }
             }
+            // A new recruitment resets the room, even after a defeat.
+            if run.step.wipes < 3 {
+                if let Some(t) = run.tries.iter().rev().find(|t| !t.recalled || !t.bouts.is_empty() || t.room > 0) {
+                    let _ = write!(out, " · Last room reached {}/{}", t.room + 1, rooms);
+                }
+            }
+        } else {
+            let _ = write!(out, " · Room {}/{}", run.step.room + 1, rooms);
         }
         let wipes = run.step.wipes as u64;
         if wipes > 0 { let _ = write!(out, " · {} wipe{}", wipes, plural(wipes)); }

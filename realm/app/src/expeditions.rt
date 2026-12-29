@@ -1313,10 +1313,13 @@ pub mod tests {
         for started in [false, true] {
             if started { t.take(Command::Start(id, true)); }
             let page = t.page(3, "/expeditions").unwrap();
-            let list = page.split_once("Participants (3)").unwrap().1;
-            assert!(list.find("Cedar (you)").unwrap() < list.find("Hazel").unwrap());
-            assert!(list.find("Hazel").unwrap() < list.find("Briar").unwrap());
-            assert_eq!(list.matches("Cedar").count(), 1);
+            let section = page.split_once("Participants (3)").unwrap().1;
+            let list = section.split_once("<ul>").unwrap().1.split_once("</ul>").unwrap().0;
+            // Action URLs and hidden player fields also name the reader.
+            let names: Vec<_> = list.split("<li>").skip(1).map(|row| {
+                row.trim_start_matches("<strong>").split('<').next().unwrap()
+            }).collect();
+            assert_eq!(names, ["Cedar (you)", "Hazel", "Briar"]);
             assert!(!t.page(4, "/expeditions").unwrap().contains("(you)"));
             assert_eq!(t.run(id).party[0].actor, 1);
         }
@@ -1359,6 +1362,10 @@ pub mod tests {
         while t.run(id).step.status == RUNNING { t.wait(id); }
         let retry = read(&t, 3);
         assert!(retry.contains("sign up again") && retry.contains("5 more people"));
+        let reached = t.run(id).tries[0].room + 1;
+        assert_eq!(t.wait(id), [(raid_hall::DESERTED, 1, 0)]);
+        let history = t.page(3, "/expeditions/history").unwrap();
+        assert!(history.contains(&format!("Called off, 0 of 5 people · Last room reached {}/5", reached)));
         t.camp.close();
     }
 
@@ -1392,7 +1399,7 @@ pub mod tests {
         assert!(!notices(&t, 3, false, true).contains("Expedition Failed"));
         assert_eq!(t.camp.game(1, t.at).raids.lock(1), 0);
         let history = t.page(3, "/expeditions/history").unwrap();
-        assert!(history.contains("Failed") && history.contains("Called off, 4 of 5 people"));
+        assert!(history.contains("Failed · Called off, 4 of 5 people") && !history.contains("room reached"));
         t.alter(|hall| hall.guilds[0].log.retain(|l| l.kind != raid_hall::DESERTED));
         assert!(t.page(3, "/expeditions/history").unwrap().contains("Called off for lack of people"));
         t.camp.close();
