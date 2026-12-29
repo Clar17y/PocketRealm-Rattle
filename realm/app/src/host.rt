@@ -1117,7 +1117,12 @@ mod tests {
             land.checked = view.now;
             view.land = Some(land);
             let text = host_page::events(&view, "0").unwrap();
-            if minutes == 31 { assert!(!text.contains("No event can start")); }
+            if minutes == 31 {
+                assert!(!text.contains("No event can start"));
+                for (code, resource) in [(640005, "Copper Ore"), (640006, "Oak Log"), (640007, "Forest Sage")] {
+                    assert!(text.contains(&format!(r#"value="{}">Harvest Moon · {} · +35% Yield"#, code, resource)));
+                }
+            }
             else {
                 assert!(text.contains("too recently") && text.contains(&format!("in {} minute", 31 - minutes)));
             }

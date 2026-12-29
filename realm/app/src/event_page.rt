@@ -32,6 +32,14 @@ fn told(text: &str, m: Mark) -> String { escape_html(&plain(text, m)) }
 /// Its title for a place that escapes it.
 pub fn named(m: Mark) -> String { plain(worldevents::text(m.0).0, m) }
 
+/// The desk lists choices without their descriptions.
+pub fn choice(m: Mark) -> String {
+    let (title, description) = worldevents::text(m.0);
+    if description.contains("{target}") && !title.contains("{target}") {
+        format!("{} · {}", title, plain("{target}", m))
+    } else { named(m) }
+}
+
 fn title(m: Mark) -> String { told(worldevents::text(m.0).0, m) }
 
 pub fn share(template: u32) -> String {

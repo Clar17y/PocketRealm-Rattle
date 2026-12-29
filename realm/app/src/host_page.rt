@@ -2,7 +2,7 @@
 //! these pages show a private reason.
 use crate::boss_store::Fight;
 use crate::circle::Circle;
-use crate::event_page::{named, share};
+use crate::event_page::{choice as named, share};
 use crate::host_act::{self, Deed};
 use crate::host_items::{self, KINDS};
 use crate::host_store::{Entry, State};
