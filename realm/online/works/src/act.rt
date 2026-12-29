@@ -191,6 +191,11 @@ pub trait Act {
     /// Somebody else holds for too long what a page wanted to bring up to date. True once if it can show
     /// what is saved. From then on it only reads.
     fn as_saved(&self) -> bool { false }
+    /// Runs once before all tries, outside of a transaction, and takes what other servers must leave alone meanwhile.
+    /// With an answer or a failure the action ends here, and `enter` itself has given everything back.
+    fn enter(&self, _base: &mut Option<Base>, _source: &Source, _clock: &Clock, _end: Instant) -> Result<Option<Done>, Failure> { Ok(None) }
+    /// Runs once after the last try. `known` is false if nobody knows whether the changes are saved.
+    fn leave(&self, _known: bool) {}
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done>;
 }
 
@@ -318,11 +323,19 @@ pub(super) const BUDGET: Duration = Duration::from_secs(15);
 
 pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, since: Instant) -> Result<Done, Failure> {
     let end = since.checked_add(BUDGET).ok_or_else(|| Failure::new(Why::Busy, "late", ""))?;
-    let mut result = attempt(act, base, source, clock, end);
-    // Even a failed reconnect can follow a commit made inside run.
-    if let Err(failure) = &mut result {
-        if act.may_have_saved() { failure.why = Why::Unknown; }
-    }
+    let result = match act.enter(base, source, clock, end) {
+        Ok(None) => {
+            let mut result = attempt(act, base, source, clock, end);
+            // Even a failed reconnect can follow a commit made inside run.
+            if let Err(failure) = &mut result {
+                if act.may_have_saved() { failure.why = Why::Unknown; }
+            }
+            act.leave(!result.as_ref().is_err_and(|failure| failure.why == Why::Unknown));
+            result
+        }
+        Ok(Some(done)) => Ok(done),
+        Err(failure) => Err(failure),
+    };
     if base.as_ref().is_some_and(|open| !open.reusable(source)) { *base = None; }
     result
 }
