@@ -48,6 +48,13 @@ and mail link. Only digests of links and refresh tokens are persisted. The compa
   The rounds service resolves due bosses separately and keeps the cooldowns across restarts.
   None of this work belongs to the account transaction.
 
+## Counts in a shared world
+
+With `SHARED_WORLD=1` failed sign-ins and reset letters count on all servers together, in the keys of the original
+`login:lockout:ACCOUNT` (15 minutes) and `password-reset:email:ADDRESS` (one hour, only for confirmed addresses).
+They are asked before the transaction. A wrong password then needs no transaction at all. A successful sign-in removes an existing count after its commit.
+If Redis does not answer, the own table counts as before.
+
 ## Checks
 
 Journey compares the registration response and 38 rows in 11 public tables. The off-hand

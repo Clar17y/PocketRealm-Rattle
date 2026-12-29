@@ -19,6 +19,8 @@ rattle_library(
         "//realm/json:json",
         "//realm/jwt:jwt",
         "//realm/online/base:onlinebase",
+        "//realm/online/limits/waits:onlinewaits",
+        "//realm/online/link:onlinelink",
         "//realm/online/mail:onlinemail",
         "//realm/online/parts:onlineparts",
         "//realm/online/rows:rows",
