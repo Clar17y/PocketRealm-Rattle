@@ -11,7 +11,7 @@ A season is a second realm inside your private party. Everybody who joins starts
 3. To go back, open **Seasons** and choose **Switch** beside the other character. Each keeps its own bank, travel, fights and level. Joining and switching sign you out in every other browser.
 4. You still sign in with your first name. The game continues with the character that you played last.
 
-Friends, blocks and letters belong to you and not to a character. Others see the name that you play now, and a search finds both. A letter always costs your first character 25 gold. World bosses, events, the casino table and the [Arena](../pvp/README.md) exist once in each realm. A [friendly fight](../pvp/README.md) is only for first characters.
+Friends, blocks and letters belong to you and not to a character. Others see the name that you play now, and a search finds both. A letter always costs your first character 25 gold. World bosses, events, the casino table and the [Arena](../pvp/README.md) exist once in each realm. A [friendly fight](../pvp/README.md) is only for first characters. Your Champion benefits follow you into a season and end when your time runs out or the host takes the grant back.
 
 ## Weekly crowns
 
@@ -26,7 +26,7 @@ Rankings, crowns and past winners can be read without signing in. Anyone who can
 
 ## When the season ends
 
-The host ends a season. **Notices** tells everyone which character they now play. It lists your reward achievements after evaluation and your weekly crowns while the season still holds them. The planned date is only shown. From that moment the boards are final and your seasonal character is frozen: it can sort, sell and use what it owns, but it can't travel, gather, fight or craft. You can switch home at any time, but not back.
+The host ends a season. **Notices** tells everyone which character they now play. It lists your reward achievements after evaluation and your weekly crowns while the season still holds them. The planned date is only shown. From that moment the boards are final and your seasonal character is frozen: it can sort, sell and use what it owns, but it can't travel, gather, fight or craft. You can switch home at any time, but not back. Existing expedition timers keep running until the first merge. At a recruitment deadline, five or more sign-ups start the fight. With fewer it ends.
 
 Then the host merges the season. Your first character gets
 

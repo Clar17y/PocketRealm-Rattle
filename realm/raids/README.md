@@ -18,7 +18,7 @@ While the expedition is under way you cannot fight elsewhere, explore, gather, c
 
 ## Win, wipe or stop
 
-Clearing a room pays everyone who signed up, even those who fell, and gives the guild 25 experience. After five minutes the next room starts. Until then everybody stands up again and regains part of their health, stamina and mana.
+Clearing a room pays everyone who signed up, even those who fell, and gives the guild 25 experience. After five minutes the next room starts. Until then everybody stands up again and regains part of their health, stamina and mana. Your expedition token balance can reach 4,294,967,295. You lose any excess, including bonuses, and everyone else still gets their share.
 
 If **nobody** is left standing, the attempt is over. The first two times the expedition opens for ten more minutes with new rooms, and everybody has to sign up and pay again. The third time it ends.
 

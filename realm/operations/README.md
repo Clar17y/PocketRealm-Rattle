@@ -86,7 +86,7 @@ Check that every command succeeded, the comparison reported no differences, and 
 
 ## Limits
 
-The desk changes the permanent characters, not those of a season. A season has its own [commands](../seasons/README.md#host-a-season) while the game is stopped. Guild treasuries, waiting times of expeditions and pinned chat messages are not on the desk yet. A boss fight can't be ended, only won. There is no way to read letters or passwords. The desk works on the same computer as the game, without encryption, like the rest of it.
+The desk changes the permanent characters, not those of a season. A season has its own [commands](../seasons/README.md#host-a-season) while the game is stopped. Guild treasuries, waiting times of expeditions and pinned chat messages are not on the desk yet. A boss fight can't be ended, only won. There is no way to read letters or passwords. The desk works on the same computer as the game, without encryption, like the rest of it. Champion time is shared, so an active grant also gives the member's seasonal characters the higher turn rate, turn limit, template limit and reward bonuses.
 
 ## Check it yourself
 
