@@ -53,6 +53,8 @@ fn announcement_limits()
     let literal = "# A\u{2028}B\n## C\u{2029}D\n- E\u{2028}F";
     assert!(content(&announcement(literal, false, &Json::Null).expect("card")).ends_with(literal));
     assert!(content(&announcement("#\u{2028}Title", false, &Json::Null).expect("card")).ends_with("**Title**"));
+    let icon = announcement("News", true, &object!{"announcement":"@here"}).expect("custom icon");
+    assert!(content(&icon).starts_with("@everyone\n\n@\u{200b}here "));
     let full = announcement(&"x".repeat(3868), true, &Json::Null).expect("fits");
     assert_eq!(units(content(&full)), 3900);
     assert!(content(&full).starts_with("@everyone\n\n"));
@@ -97,7 +99,12 @@ fn notices_and_controls()
     assert_eq!(field(arg(list(get(arg(&rows, 1), "components")), 0), "custom_id"), "notify:toggle:pvp_attack:0");
     let ticket = triage(&object!{ "publicId": "SUP-1", "createdAt": "bad", "sensitivityFlags":Json::List(vec![]) }, &Json::Null).expect("ticket");
     assert!(content(&ticket).ends_with("Created: <t:NaN:f>"));
-    assert_eq!(list(get(arg(list(get(&ticket, "components")), 0), "components")).len(), 3);
+    let parts = list(get(arg(list(get(&ticket, "components")), 0), "components"));
+    assert_eq!(parts.len(), 3);
+    let buttons: Vec<_> = parts.iter().skip(1).flat_map(|row| list(get(row, "components")))
+        .map(|button| field(button, "custom_id")).collect();
+    assert_eq!(buttons, vec!["support:ask_reporter:SUP-1","support:needs_info:SUP-1","support:accepted:SUP-1",
+        "support:rejected:SUP-1","support:security:SUP-1","support:closed:SUP-1","support:archive_thread:SUP-1"]);
 }
 
 #[test]
@@ -141,6 +148,9 @@ fn pure_helpers_and_duel_numbers()
     }
     let path = "discord/duelEmoji";
     assert!(call(path, "DEFAULT_DUEL_BAR_WIDTH", &[]) == Some(10u32.into()));
+    for (n, expected) in [(-1.75,-2.0),(-1.25,-1.0),(1.5,2.0)] {
+        assert!(call(path, "roundResourceValue", &[Json::Number(n)]) == Some(Json::Number(expected)));
+    }
     for n in [-4503599627370496.0, -4503599627370497.0, -4503599627370498.0, -1.5] {
         let expected = if n == -1.5 { -1.0 } else { n };
         assert!(call(path, "roundResourceValue", &[Json::Number(n)]) == Some(Json::Number(expected)));
@@ -152,10 +162,12 @@ fn duel_labels_use_javascript_spaces()
     panics_only_if { ⊤ }
 {
     for (name, label) in [("\u{feff}", "Challenger"), ("\u{85}", "\u{85}"), (" A ", " A ")] {
-        let last = object!{"combatantAHpAfter":5u32};
+        let last = object!{"combatantAHpAfter":5u32,"combatantBHpAfter":7u32};
         let replay = object!{"page":1u32,"pageSize":5u32,"summary":object!{"challengerUsername":name},"entries":vec![last]};
         let card = call("discord/duelCard", "buildReplayCard", &[replay]).expect("replay");
-        assert!(show(&card).contains(&format!("**{label}**")));
+        let container = arg(list(get(&card, "components")), 0);
+        let meters = field(arg(list(get(container, "components")), 1), "content");
+        assert!(meters.contains(&format!("**{label}**\n\u{2764}\u{fe0f} 5\n\n**Target**\n\u{2764}\u{fe0f} 7")));
         let result = call("discord/duelCard", "buildResultCard", &[object!{"summary":name}]).expect("result");
         assert!(!content(&result).contains('\u{feff}'));
         assert!(content(&result).ends_with(botrules::trimmed(name)));
@@ -166,16 +178,21 @@ fn duel_labels_use_javascript_spaces()
 fn triage_privacy_flags_and_date()
     panics_only_if { ⊤ }
 {
-    let build = |flags: Json| object!{"publicId":"SUP-ABCD1234", "title":"Login", "status":"new",
-        "privacy":"not_sure", "sensitivityFlags":flags, "summary":"Withheld", "createdAt":"2024-03-01T00:00:00.000Z"};
+    let build = |privacy: &str, flags: Json| object!{"publicId":"SUP-ABCD1234", "title":"Login", "status":"new",
+        "privacy":privacy, "sensitivityFlags":flags, "summary":"Withheld", "createdAt":"2024-03-01T00:00:00.000Z"};
     for (flags, expected) in [(vec!["personal_data"], "personal_data"), (vec![], "none"), (vec!["","flag"], ", flag"), (vec![""], "")] {
-        let card = triage(&build(flags.into()), &Json::Null).expect("card");
+        let card = triage(&build("not_sure", flags.into()), &Json::Null).expect("card");
         let sensitivity = format!("Sensitivity: {expected}");
         for line in ["Privacy: `not_sure`", sensitivity.as_str(), "Created: <t:1709251200:f>"] {
             assert!(content(&card).lines().any(|s| s == line));
         }
     }
-    for ticket in [object!{}, build(Json::Null)] {
+    for privacy in ["private", "public_candidate"] {
+        let card = triage(&build(privacy, Json::List(vec![])), &Json::Null).expect("card");
+        let line = format!("Privacy: `{privacy}`");
+        assert!(content(&card).lines().any(|s| s == line));
+    }
+    for ticket in [object!{}, build("private", Json::Null)] {
         assert!(call("support/triageCards", "buildTriageCard", &[ticket]).is_none());
     }
 }
@@ -194,6 +211,8 @@ fn item_limits_and_expedition_location()
     for part in ["**Requires:** Level 2", "attack: -1", "armor: 5", "Ore15", "\u{fffd}\\.\\.\\._"] {
         assert!(body.contains(part));
     }
+    let recipe = (1..=15).map(|n| format!("\u{2022} Ore{n:02} \u{d7}1")).collect::<Vec<_>>().join("\n");
+    assert!(body.contains(&recipe));
     assert!(!body.contains("Ore16"));
     assert_eq!(body.matches("\u{2026}and 2 more").count(), 1);
     for expedition in [true, false] {

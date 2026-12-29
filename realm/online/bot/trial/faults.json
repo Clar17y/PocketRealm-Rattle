@@ -436,5 +436,37 @@
     "old": "Err(DeliveryFailure::Uncertain) => failed.push(id),",
     "new": "Err(DeliveryFailure::Uncertain) => { failed.push(id); claims.give_back(&key, receipt); }",
     "test": "only_limited_delivery_retries_in_the_next_poll"
+  },
+  {
+    "name": "wrong-recipient",
+    "file": "bot/src/flows/notices.rt",
+    "old": "dm(bot, user, wire(card))",
+    "new": "dm(bot, \"20\", wire(card))",
+    "test": "mixed_deliveries_only_retry_the_limited_notice",
+    "scenario": true
+  },
+  {
+    "name": "public-report",
+    "file": "bot/src/flows/report.rt",
+    "old": "defer(bot, i, true)?",
+    "new": "defer(bot, i, false)?",
+    "test": "report_is_sent_once",
+    "scenario": true
+  },
+  {
+    "name": "staff-twice",
+    "file": "bot/src/flows/support.rt",
+    "old": "add_thread_member(thread, reporter)",
+    "new": "add_thread_member(thread, &i.user)",
+    "test": "thread_intro_warning_precedes_the_rejected_receipt_fallback",
+    "scenario": true
+  },
+  {
+    "name": "stuck-delivery",
+    "file": "bot/src/flows/notices.rt",
+    "old": "failed.push(id);\n                claims.give_back(&key, receipt);",
+    "new": "failed.push(id);",
+    "test": "scheduled_failures_preserve_the_receipt_and_respect_the_log_level",
+    "scenario": true
   }
 ]

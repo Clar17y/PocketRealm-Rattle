@@ -16,6 +16,10 @@ enum Task {
 #[derive(Clone, Copy)]
 pub(crate) enum Job { Links, Tickets, Notices }
 
+pub(crate) fn dispatch(bot: &Bot, i: Interaction, enqueue: impl FnOnce(Interaction)) {
+    if bot.claims.claim(&format!("interaction:{}", i.id), 900) { enqueue(i); }
+}
+
 pub(crate) fn answer(bot: &Bot, i: &Interaction) {
     if router::run(bot, i).is_err() { log::warn("Failed to handle Discord interaction"); }
 }
@@ -145,7 +149,7 @@ pub fn listen(trust: &botgate::Trust, bot: Bot, token: &str, speed: u32) -> &'st
             }
             "INTERACTION_CREATE" => {
                 if let Some(i) = bot.discord.interaction(data) {
-                    if bot.claims.claim(&format!("interaction:{}", i.id), 900) { pool.put(Task::Answer(i)); }
+                    dispatch(&bot, i, |i| pool.put(Task::Answer(i)));
                 }
             }
             "MESSAGE_CREATE" => {
