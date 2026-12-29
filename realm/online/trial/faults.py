@@ -31,7 +31,7 @@ CASES = {
         "unarmed": ("unarmed", r"AssertionError\(\('ranged', 'damageByScalingStat', .*\)\)"),
         "tick": ("tick_sources", r"AssertionError\(\('first tick skill', .*\)\)"),
         "reward": ("negative_xp", r"AssertionError\('ambush XP'\)"),
-        "balance": ("saved_balance", r"AssertionError\(\('INSUFFICIENT_POINTS', 500, .*'INTERNAL_ERROR'.*\)\)"),
+        "balance": ("saved_balance", r"AssertionError\(\('INSUFFICIENT_POINTS', 200, .*'availablePoints': -4, .*\)\)"),
         "expired": ("fallback", r"AssertionError\(\('character_level', 500, .*'INTERNAL_ERROR'.*\)\)"),
         "link": ("registration", r"AssertionError\(500\)"),
     },

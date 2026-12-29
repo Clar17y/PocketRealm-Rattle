@@ -448,7 +448,7 @@ class Records(unittest.TestCase):
             "unarmed": "AssertionError(('ranged', 'damageByScalingStat', {}, {}))",
             "tick": "AssertionError(('first tick skill', []))",
             "reward": "AssertionError('ambush XP')",
-            "balance": "AssertionError(('INSUFFICIENT_POINTS', 500, {'code': 'INTERNAL_ERROR'}))",
+            "balance": "AssertionError(('INSUFFICIENT_POINTS', 200, {'totalPointsSpent': 9, 'availablePoints': -4, 'allocations': {}}))",
             "expired": "AssertionError(('character_level', 500, {'code': 'INTERNAL_ERROR'}, 0.01))",
             "link": "AssertionError(500)",
             "double_grant": "AssertionError('second grant')",
