@@ -1,44 +1,91 @@
 use super::common::*;
+use crate::log;
+
+fn ticket_id(id: &str) -> &str {
+    match id.strip_prefix("SUP-") {
+        Some(code) if !code.is_empty() && code.len() <= 32 && code.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) => id,
+        _ => "unknown",
+    }
+}
 
 // A lost response can hide a saved mapping. Do not delete the card it points to.
 fn rollback(status: u16) -> bool { status != 0 }
 
 fn post(bot: &Bot, channel: &str, ticket: &Json, public_id: &str) -> bool {
-    let data = wire(botcards::triage(ticket, get(&bot.settings, "emojiMap")));
+    let Some(card) = botcards::triage(ticket, get(&bot.settings, "emojiMap")) else {
+        log::warn("Missing ticket sensitivity flags");
+        return true;
+    };
+    let data = wire(card);
     let message = match bot.discord.send(channel, data) {
         Ok(message) => message,
-        Err(e) => return e.status.is_some(),
+        Err(e) => {
+            log::warn("Could not post triage card");
+            return e.status.is_some();
+        }
     };
     let id = field(&message, "id");
-    if id.is_empty() { return false; }
+    if id.is_empty() { log::warn("Missing triage message ID"); return false; }
     let path = format!("{API}/support/tickets/{}/triage-message", encoded(public_id));
     let mapping = object!{"guildId": field(&bot.settings, "guildId"), "triageChannelId": channel, "triageMessageId": id};
     // Keep the claim when the card may still be visible without a mapping.
     match bot.game.post(&path, mapping) {
         Ok(_) => true,
-        Err(e) => rollback(e.status) && bot.discord.delete(channel, id).is_ok(),
+        Err(e) => {
+            let ids = format!("{} message {}", ticket_id(public_id), log::id(id));
+            if !rollback(e.status) {
+                log::write("warn", &format!("Unconfirmed triage mapping for {ids}"));
+                return false;
+            }
+            if bot.discord.delete(channel, id).is_ok() {
+                log::write("warn", &format!("Removed unregistered triage card for {ids}"));
+                return true;
+            }
+            log::write("error", &format!("Manual repair needed for unregistered triage card {ids}"));
+            false
+        }
     }
 }
 
 pub fn run(bot: &Bot) -> Done {
     let channel = field(&bot.settings, "supportTriageChannelId");
-    if !sendable(&bot.discord.channel(channel)?) { return Ok(()); }
+    if !sendable(&bot.discord.channel(channel)?) {
+        log::write("warn", &format!("Cannot post to triage channel {}", log::id(channel)));
+        return Ok(());
+    }
     let batch = bot.game.get(&format!("{API}/support/tickets/unposted")).map_err(unavailable)?;
+    process(&bot.claims, &batch, |ticket, id| post(bot, channel, ticket, id));
+    Ok(())
+}
+
+fn process(claims: &botgate::Claims, batch: &Json, mut publish: impl FnMut(&Json, &str) -> bool) {
     let mut seen = std::collections::BTreeSet::new();
-    for ticket in list(get(&batch, "tickets")) {
+    for ticket in list(get(batch, "tickets")) {
         let id = field(ticket, "publicId");
         if id.is_empty() || !seen.insert(id) { continue; }
         let key = format!("discord:support-triage:posting:{id}");
-        let Some(receipt) = bot.claims.acquire(&key, 3600) else { continue; };
-        if post(bot, channel, ticket, id) {
-            bot.claims.give_back(&key, receipt);
+        let Some(receipt) = claims.acquire(&key, 3600) else { continue; };
+        if publish(ticket, id) {
+            claims.give_back(&key, receipt);
         }
     }
-    Ok(())
 }
 
 #[test]
 fn lost_registration_may_have_committed() {
     assert!(!rollback(0));
     assert!(rollback(400) && rollback(503));
+}
+
+#[test]
+fn uncertain_ticket_does_not_block_the_next_one() {
+    let claims = botgate::Claims::new(1);
+    let a = object!{"publicId":"SUP-A"};
+    let b = object!{"publicId":"SUP-B"};
+    process(&claims, &object!{"tickets":vec![a.clone()]}, |_, _| false);
+    let mut calls = Vec::new();
+    process(&claims, &object!{"tickets":vec![a,b]}, |_, id| { calls.push(id.to_string()); true });
+    assert_eq!(calls, vec!["SUP-B"]);
+    assert_eq!(ticket_id("SUP-A"), "SUP-A");
+    assert_eq!(ticket_id("SUP-A\nprivate"), "unknown");
 }

@@ -1,5 +1,5 @@
-use crate::Bot;
-use botgate::{list, text};
+use crate::{Bot, log};
+use botgate::text;
 use json::{Json, object};
 use std::sync::atomic::{AtomicBool, Ordering};
 use crate::flows::common::encoded;
@@ -19,6 +19,13 @@ pub struct Summary {
     pub failed: usize,
 }
 
+impl Summary {
+    pub fn detail(&self) -> String {
+        let Self { total, synced, missing, failed } = self;
+        format!("Role sync complete: {synced} synced, {missing} missing, {failed} failed out of {total} linked players.")
+    }
+}
+
 // The timer and a staff command can start together. Reserve before fetching
 // the batch so the second caller cannot work from a stale copy.
 fn exclusive<T>(busy: &AtomicBool, work: impl FnOnce() -> Option<T>) -> Option<T> {
@@ -34,7 +41,15 @@ pub fn sync(bot: &Bot, guild: &str) -> Option<Summary> {
 
 pub fn run(bot: &Bot) {
     let guild = text(&bot.settings, "guildId");
-    if bot.discord.has_guild(guild) { let _ = sync(bot, guild); }
+    if !bot.discord.has_guild(guild) { return; }
+    if let Some(summary) = sync(bot, guild) {
+        log::write("info", &summary.detail());
+    } else { log::warn("Role sync unavailable"); }
+}
+
+fn links(value: &Json) -> Option<&[Json]> {
+    let Json::List(rows) = value.get("links")? else { return None; };
+    Some(rows)
 }
 
 fn batch(bot: &Bot, guild: &str) -> Option<Summary> {
@@ -42,7 +57,7 @@ fn batch(bot: &Bot, guild: &str) -> Option<Summary> {
     let verified = text(&bot.settings, "verifiedRoleId");
     let value = bot.game.get(&format!("/api/v1/discord/links/unsynced?guildId={guild}")).ok()?;
     let mut summary = Summary::default();
-    for link in once(list(&value, "links")) {
+    for link in once(links(&value)?) {
         summary.total = summary.total.saturating_add(1);
         let user = text(link, "discordUserId");
         let id = text(link, "id");
@@ -81,4 +96,34 @@ fn one_receipt_per_link() {
 #[test]
 fn receipt_path() {
     assert_eq!(synced_path("a/b?c"), "/api/v1/discord/links/a%2Fb%3Fc/synced");
+}
+
+#[test]
+fn empty_links_require_an_array() {
+    assert!(links(&object!{}).is_none());
+    assert!(links(&object!{"links":Json::Null}).is_none());
+    assert!(links(&object!{"links":Json::List(vec![])}).unwrap().is_empty());
+}
+
+#[test]
+fn concurrent_sweeps_share_a_reservation_and_report_missing_members() {
+    use std::sync::{Arc, Barrier};
+    let busy = Arc::new(AtomicBool::new(false));
+    let ready = Arc::new(Barrier::new(2));
+    let worker = {
+        let busy = busy.clone();
+        let ready = ready.clone();
+        std::thread::spawn(move || exclusive(&busy, || {
+            ready.wait();
+            ready.wait();
+            Some(Summary { total:2, synced:1, missing:1, failed:0 })
+        }))
+    };
+    ready.wait();
+    let overlap = exclusive(&busy, || Some(1));
+    ready.wait();
+    let result = worker.join().unwrap().unwrap();
+    assert!(overlap.is_none());
+    assert_eq!(result.detail(), "Role sync complete: 1 synced, 1 missing, 0 failed out of 2 linked players.");
+    assert_eq!(exclusive(&busy, || Some(1)), Some(1));
 }

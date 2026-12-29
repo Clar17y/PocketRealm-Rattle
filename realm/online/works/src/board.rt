@@ -28,7 +28,14 @@ impl Default for Settings {
 }
 
 /// What a worker is asked, and who gets the answer.
-struct Job { act: Box<dyn Act + Send>, keys: Vec<u64>, since: Instant, tell: Tell }
+struct Job { act: Box<dyn Act + Send>, keys: Vec<u64>, since: Instant, ready: Instant, tell: Tell }
+
+impl Job {
+    fn expired(&self, now: Instant, patience: Duration) -> bool {
+        now.saturating_duration_since(self.ready) >= patience ||
+            now.saturating_duration_since(self.since) >= crate::act::BUDGET
+    }
+}
 
 type Tell = Box<dyn FnOnce(Result<Done, Failure>) + Send>;
 
@@ -82,17 +89,24 @@ impl Board {
 
     /// Puts an action of the server itself on the board. A worker calls `tell` exactly once with its result.
     pub fn put(&self, act: Box<dyn Act + Send>, tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
-        self.place(Instant::now(), self.settings.places, act, tell)
+        let now = Instant::now();
+        self.place(now, now, self.settings.places, act, tell)
     }
 
     /// The same for a request. It keeps the time of its admission, also after a database guard, and
     /// nobody can fill the board with requests of one player.
     pub fn put_since(&self, since: Instant, act: Box<dyn Act + Send>,
                      tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
-        self.place(since, self.settings.each, act, tell)
+        self.put_after(since, since, act, tell)
     }
 
-    fn place(&self, since: Instant, most: usize, act: Box<dyn Act + Send>,
+    /// External preparation delays the start of queue patience, never the transaction deadline.
+    pub fn put_after(&self, since: Instant, ready: Instant, act: Box<dyn Act + Send>,
+                     tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
+        self.place(since, ready, self.settings.each, act, tell)
+    }
+
+    fn place(&self, since: Instant, ready: Instant, most: usize, act: Box<dyn Act + Send>,
              tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
         let shared = act.shared_keys();
         // Many players may wait for one boss, but only one person sends for a player or an account.
@@ -109,7 +123,7 @@ impl Board {
             return Err(Full);
         }
         waiting.keys.push(keys.clone());
-        waiting.jobs.push_back(Job { act, keys, since, tell: Box::new(tell) });
+        waiting.jobs.push_back(Job { act, keys, since, ready, tell: Box::new(tell) });
         drop(waiting);
         self.news.notify_one();
         Ok(())
@@ -153,7 +167,7 @@ impl Board {
         // Resumed requests can be older than jobs ahead of them.
         let now = Instant::now();
         let Waiting { jobs, keys, .. } = &mut *waiting;
-        let expired = |job: &Job| now.saturating_duration_since(job.since) >= self.settings.patience;
+        let expired = |job: &Job| job.expired(now, self.settings.patience);
         if !jobs.iter().any(expired) { return; }
         // Rotate the jobs once while compacting the matching keys in place.
         keys.retain(|_| {
@@ -244,8 +258,10 @@ fn work(board: &Board, source: &Source, clock: &Clock) {
                 }
             }
         }
-        let Some(Job { act, keys, since, tell }) = board.take() else { return };
-        let result = if since.elapsed() >= board.settings.patience {
+        let Some(job) = board.take() else { return };
+        let late = job.expired(Instant::now(), board.settings.patience);
+        let Job { act, keys, since, tell, .. } = job;
+        let result = if late {
             Err(Failure::new(Why::Busy, "late", ""))
         } else {
             perform(&*act, &mut base, source, clock, since)

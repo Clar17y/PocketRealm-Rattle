@@ -6,7 +6,7 @@ fn path(public_id: &str, action: &str) -> String {
 
 fn ticket<'a>(data: &'a Json, public_id: &str) -> Option<&'a Json> {
     let ticket = data.get("ticket")?;
-    (field(ticket, "publicId") == public_id).then_some(ticket)
+    (field(ticket, "publicId") == trimmed(public_id)).then_some(ticket)
 }
 
 fn context(bot: &Bot, public_id: &str) -> Result<Option<Json>, PocketRealmApiError> {
@@ -147,7 +147,7 @@ fn archive(bot: &Bot, i: &Interaction, ticket: &Json) -> Json {
 fn change(bot: &Bot, i: &Interaction, id: &str, state: &str) -> Option<Json> {
     let body = object!{"status": state, "actorDiscordUserId": i.user.clone()};
     bot.game.post(&path(id, "status"), body).ok()?;
-    // The status write is authoritative. Only the thread notice needs the follow-up context.
+    // The status write is authoritative. A failed read skips the thread notice. A reply without this ticket fails the action.
     let context = context(bot, id);
     let marked = format!("`{id}` marked `{state}` by <@{}>.", i.user);
     let update = format!("Last Update: {marked}");
@@ -159,10 +159,7 @@ fn change(bot: &Bot, i: &Interaction, id: &str, state: &str) -> Option<Json> {
     if let Some(data) = payload {
         let _ = bot.discord.edit(&i.channel, field(&i.message, "id"), data);
     }
-    let ticket = match context {
-        Ok(value) => value?,
-        Err(_) => Json::Null,
-    };
+    let ticket = context.unwrap_or(Some(Json::Null))?;
     let thread = field(&ticket, "threadId");
     if !thread.is_empty() && mapped(bot, i, thread) {
         let mut data = status(bot, "support", "Ticket status update", &format!("Ticket {marked}"));
@@ -268,4 +265,18 @@ fn malformed_context() {
         assert!(ticket(&data, "SUP-A").is_none());
     }
     assert!(ticket(&object!{"ticket":object!{"publicId":"SUP-A"}}, "SUP-A").is_some());
+}
+
+#[test]
+fn canonical_ticket_only() {
+    let result = object!{"ticket":object!{"publicId":"SUP-A"}};
+    assert!(ticket(&result, "\u{feff}SUP-A ").is_some());
+    assert!(ticket(&result, "SUP-B").is_none());
+}
+
+#[test]
+fn introduction_alone_can_fail() {
+    let warning = created("123", false, false, true);
+    assert!(warning.contains("<#123>") && warning.contains("the introduction message could not be posted"));
+    assert!(warning.contains("manually") && !warning.contains("could not be added"));
 }

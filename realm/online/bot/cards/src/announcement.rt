@@ -1,8 +1,11 @@
 use super::*;
+use botrules::{space, trimmed};
 
 fn after<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
     let rest = line.strip_prefix(prefix)?;
-    if rest.starts_with(char::is_whitespace) && !rest.trim().is_empty() { Some(rest.trim()) } else { None }
+    let content = trimmed(rest);
+    if !rest.starts_with(space) || content.is_empty() || content.contains(['\u{2028}', '\u{2029}']) { return None; }
+    Some(content)
 }
 
 fn neutralize(s: &str) -> String {
@@ -32,18 +35,18 @@ pub fn announcement(message: &str, everyone: bool, map: &Json) -> Result<Json, &
     let mut title = "Announcement";
     let mut body: Vec<String> = Vec::new();
     let mut fenced = false;
-    for (i, raw) in normalized.trim().split('\n').enumerate() {
-        let line = raw.trim();
+    for (i, raw) in trimmed(&normalized).split('\n').enumerate() {
+        let line = trimmed(raw);
         if i == 0 {
             if let Some(heading) = after(line, "#") { title = heading; continue; }
         }
         let fence = line.starts_with("```");
         if fenced || fence {
-            body.push(raw.trim_end().to_string());
+            body.push(raw.trim_end_matches(space).to_string());
             if fence { fenced = !fenced; }
         } else if line.is_empty() {
             if body.last().is_some_and(|last| !last.is_empty()) { body.push(String::new()); }
-        } else if raw != raw.trim_start() { body.push(raw.trim_end().to_string()); }
+        } else if raw != raw.trim_start_matches(space) { body.push(raw.trim_end_matches(space).to_string()); }
         else if let Some(heading) = after(line, "##").or_else(|| after(line, "###")) { body.push(format!("**{heading}**")); }
         else if let Some(bullet) = after(line, "-").or_else(|| after(line, "*")).or_else(|| after(line, "•")) {
             body.push(format!("• {bullet}"));

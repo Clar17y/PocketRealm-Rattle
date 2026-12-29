@@ -67,7 +67,8 @@ pub fn lookup(tx: &mut Tx<'_>, kind: Kind, query: &str, web: &str) -> Work<Done>
         }
         _ => {
             for (_, group) in ranked.into_iter().take(5) { suggestions.push(group.name); }
-            Json::Null
+            // The original writes these fields in the opposite order on a miss. ETags cover those bytes too.
+            return Ok(json(200, &object! { "match": Json::Null, "suggestions": suggestions }));
         }
     };
     Ok(json(200, &object! { "suggestions": suggestions, "match": card }))
@@ -85,11 +86,17 @@ fn item(tx: &mut Tx<'_>, ids: &[String]) -> Work<Json> {
     let drops = drops(tx, ids, true)?;
     let recipes = tx.ask("SELECT json_build_object('skillType',r.skill_type,'requiredLevel',r.required_level,
         'turnCost',r.turn_cost,'xpReward',r.xp_reward,'materials',coalesce((
-            SELECT json_agg(json_build_object('name',coalesce(t.name,'Unknown material'),'quantity',m.x->'quantity') ORDER BY m.n)
+            SELECT json_agg(CASE WHEN m.x ? 'quantity' THEN
+                json_build_object('name',coalesce(t.name,'Unknown material'),'quantity',m.x->'quantity')
+                ELSE json_build_object('name',coalesce(t.name,'Unknown material')) END ORDER BY m.n)
             FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.materials)='array' THEN r.materials ELSE '[]'::jsonb END)
-            WITH ORDINALITY m(x,n) LEFT JOIN item_templates t ON t.id=m.x->>'templateId'),'[]'::json))::text
+            WITH ORDINALITY m(x,n) LEFT JOIN item_templates t ON t.id=m.x->>'templateId'),'[]'::json))::text,
+        r.materials @> '[null]'::jsonb
         FROM crafting_recipes r WHERE result_template_id=ANY($1::text[]) ORDER BY is_advanced LIMIT 1", &[&ids.to_vec()])?;
-    let craft = recipes.get(0).map(|r| value(r, 0)).transpose()?;
+    let craft = recipes.get(0).map(|r| {
+        if rowbase::flag(r, 1)? == Some(true) { return Err(Fault::BadRow); }
+        value(r, 0)
+    }).transpose()?;
     fields.push(("sources".into(), object! { "drops": drops, "craft": craft }));
     Ok(Json::Object(fields))
 }

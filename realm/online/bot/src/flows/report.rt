@@ -5,8 +5,8 @@ const NEED_LINK: &str = "Link your PocketRealm account first, or use the in-game
 fn normalized(value: &str) -> String {
     let mut out = String::new();
     let mut gap = false;
-    for c in value.trim().chars() {
-        if c == '-' || c.is_whitespace() {
+    for c in trimmed(value).chars() {
+        if c == '-' || space(c) {
             if !gap { out.push('_'); }
             gap = true;
         } else {
@@ -31,9 +31,9 @@ fn report(fields: &Json, guild: &str, user: &str) -> Json {
     };
     let mut data = object!{
         "discordGuildId": guild, "discordUserId": user, "category": "bug", "area": area, "privacy": privacy,
-        "title": field(fields, "title").trim(), "description": field(fields, "description").trim()
+        "title": trimmed(field(fields, "title")), "description": trimmed(field(fields, "description"))
     };
-    let steps = field(fields, "steps").trim();
+    let steps = trimmed(field(fields, "steps"));
     if !steps.is_empty() {
         set(&mut data, "reproductionSteps", steps.into());
     }
@@ -59,16 +59,18 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     }
     defer(bot, i, true)?;
     let body = report(&i.fields, &i.guild, &i.user);
+    let mut receipt = None;
     let response = match bot.game.post(&format!("{API}/reports"), body) {
         Ok(result) if created(&result) => {
             let ticket = get(&result, "ticket");
+            receipt = Some(format!("Report {} created.", field(ticket, "publicId")));
             status(bot, "support", "Report created", &format!("Report `{}` created with status `{}`.",
                 field(ticket, "publicId"), field(ticket, "status")))
         }
         Err(e) if e.code == "DISCORD_LINK_REQUIRED" => status(bot, "warning", "Link required", NEED_LINK),
         _ => status(bot, "error", "Report failed", "Unable to create a report right now. Please try again later."),
     };
-    edit(bot, i, response)
+    confirm(response, receipt, |data| edit(bot, i, data))
 }
 
 #[test]
@@ -86,4 +88,33 @@ fn report_fields_use_the_actor_and_skip_empty_steps() {
 fn malformed_report() {
     assert!(!created(&object!{"ticket":Json::Null}));
     assert!(!created(&object!{"ticket":object!{}}));
+}
+
+#[test]
+fn uncertain_privacy_stays_withheld() {
+    let fields = object!{"area":"\u{feff}combat","privacy":"public\u{85}candidate",
+        "title":"test\u{85}","description":"123456789\u{85}","steps":"\u{feff}"};
+    let data = report(&fields, "guild", "actor");
+    assert_eq!(field(&data, "privacy"), "not_sure");
+    assert_eq!(field(&data, "area"), "combat");
+    assert_eq!(field(&data, "title"), "test\u{85}");
+    assert_eq!(field(&data, "description"), "123456789\u{85}");
+    assert!(data.get("reproductionSteps").is_none());
+    assert_eq!(normalized("public\u{feff}candidate"), "public_candidate");
+}
+
+#[test]
+fn payments_need_a_full_receipt() {
+    let fields = object!{"area":"  PAYMENTS ","privacy":"private","title":"Missing purchase",
+        "description":"Receipt arrived without reward"};
+    let data = report(&fields, "g", "u");
+    assert_eq!(field(&data, "area"), "payments");
+    assert_eq!(field(&data, "category"), "bug");
+    assert_eq!(field(&data, "privacy"), "private");
+    let id = "SUP-ABCD1234";
+    assert!(created(&object!{"ticket":object!{"publicId":id,"status":"new"}}));
+    for ticket in [object!{"publicId":id},object!{"status":"new"},
+        object!{"publicId":id,"status":""},object!{"publicId":"","status":"new"}] {
+        assert!(!created(&object!{"ticket":ticket}));
+    }
 }

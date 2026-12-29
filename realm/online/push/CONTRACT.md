@@ -18,15 +18,28 @@ A successful action registers work for the confirmed commit, including recovery 
 Scheduled appearances and kills travel with committed announcements because an exploration or signup
 can be refused after the boss change is saved. The app consumes those events before socket delivery.
 
-Four workers share 4096 waiting places for lookups and sends. Only one send per player runs at once.
-Three consecutive ten-second timeouts put a device to rest for one hour. Restart clears the history.
-It holds up to 4096 subscriptions and evicts the oldest timeout first.
+Eight workers share 4,096 waiting places for lookups and sends. Sends for each player run one at a time
+in queue order, even across services. At most 5 sends run at once for one service. The endpoint
+authority identifies the service, including any explicit port. Letter case does not matter.
+Most browsers of one kind share a service.
+Other services can pass. Players with many services of their own can still slow down everyone else
+until each device has been slow three times.
+
+A send taking more than five seconds counts as slow, including a timeout or a successful reply.
+A send that takes five seconds or less clears the count, whatever the status.
+After three consecutive slow sends the device rests for an hour. The next send is a probe.
+A slow probe starts another hour immediately. The history holds up to 4,096 subscriptions
+and evicts the one whose last slow send was longest ago. Restart clears the history.
 
 Unlike the original, delivery skips addresses over 2048 bytes and uses only the ten newest remaining
 devices per player, breaking time ties by descending endpoint in byte order. Subscription writes and status stay unchanged.
 An independent connection selects players by ID in groups of 50 for a player, roster, guild or broadcast.
-SQL checks the preference and returns at most 500 devices per group. A failed device read skips that group.
-The sender retries a failed ID lookup once. No send requires a database lock.
+Someone who joins a guild after the reply but before that read can also receive the guild message.
+SQL checks the preference and returns at most 500 devices per group. The worker queues one page of sends
+and then the cursor for the next page. When at most 500 sends from this broadcast remain, another page
+can start, so one broadcast holds at most 1,000 sends and one continuation.
+A failed device read skips that group. Two failed ID lookups in a row or a full queue end the remaining
+broadcast. No send requires a database lock.
 
 Bot subscriptions disappear with the bots at expedition cleanup. The game saves their opted-in devices before deletion in a
 savepoint and queues those devices only after confirmed commit. Delivery has ten seconds including lookup of the host. No retries or redirects.
@@ -34,7 +47,7 @@ Only TLS 1.3 is supported. With a TLS 1.2-only service the message fails with st
 Public address checks apply outside the comparison program. A full queue, failed read, crash or shutdown
 can lose notifications. A 404 or 410 deletes by subscription ID, including any in-place refresh of that row.
 At error level a failed lookup or send logs only kind and status. Zero includes a failed database read,
-an invalid device key or no usable HTTPS answer. A successful removal is silent. If removal fails,
+an invalid device key, no usable HTTPS answer or a full or stopped queue during selection. A successful removal is silent. If removal fails,
 the log keeps the original HTTP status. Shutdown warns on a nonzero count of rejected or discarded jobs.
 
 The database trial checks the settings, public address restriction, queue concurrency and deadline,

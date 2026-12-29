@@ -91,7 +91,10 @@ fn message(row: &mut Json, e: &Event, who: &str, target: &str, name: &str) -> St
             if !details.is_empty() { text.push_str(&format!(" \u{2014} {}", details.join(", "))); }
             text
         }
-        Kind::NoPotion => format!("{who} has no potions left!"),
+        Kind::NoPotion => {
+            let kind = match e.action { 9 => "cleanse potion", 10 | 11 => "buff potion", _ => "potion" };
+            format!("{who} tries to drink a {kind} but has none left!")
+        }
         _ => format!("{who} uses {name}!"),
     }
 }

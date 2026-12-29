@@ -80,6 +80,8 @@ class Capture(BaseHTTPRequestHandler):
             index = len(box.received)
             box.received.append((self.command, self.path, self.headers, data))
             reply = box.plan[index] if index < len(box.plan) else 200
+        if callable(reply):
+            reply = reply()
         if reply == 'hold':
             box.release.wait(45)
             reply = 200

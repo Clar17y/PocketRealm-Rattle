@@ -79,6 +79,7 @@ impl Ends {
 pub struct Tx<'a> {
     ends: Ends,
     base: &'a mut Base,
+    clock: &'a Clock,
     pub now: u64,
     pub rng: Draw,
     pub roots: Vec<Root>,
@@ -87,6 +88,9 @@ pub struct Tx<'a> {
 }
 
 impl Tx<'_> {
+    /// Start a new lifetime after a lookup or a repeated draw, also with the fixed replay clock.
+    pub fn fresh_time(&self) -> u64 { (self.clock)() }
+
     /// Return messages and settlement entries from the step. Append them only on Some.
     pub fn aside<T>(&mut self, step: impl FnOnce(&mut Self) -> Work<T>) -> Work<Option<T>> {
         if self.ends.alone { return Err(Fault::BadRow); }
@@ -271,7 +275,7 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
         }
     }
     let ends = Ends { alone: mode == Mode::One, ..Ends::default() };
-    let mut tx = Tx { ends, base, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
+    let mut tx = Tx { ends, base, clock, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
     let result = act.run(&mut tx);
     let mut ends = tx.ends;
     let saves = receipt.is_some() && result.as_ref().is_ok_and(|done| done.status < 300 || done.save_refusal);
@@ -310,8 +314,10 @@ fn undo(base: &mut Option<Base>) {
     if base.as_mut().is_some_and(|open| open.is_open() && open.ask(ROLLBACK, &[]).is_err()) { *base = None; }
 }
 
+pub(super) const BUDGET: Duration = Duration::from_secs(15);
+
 pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, since: Instant) -> Result<Done, Failure> {
-    let end = since.checked_add(Duration::from_secs(15)).ok_or_else(|| Failure::new(Why::Busy, "late", ""))?;
+    let end = since.checked_add(BUDGET).ok_or_else(|| Failure::new(Why::Busy, "late", ""))?;
     let mut result = attempt(act, base, source, clock, end);
     // Even a failed reconnect can follow a commit made inside run.
     if let Err(failure) = &mut result {

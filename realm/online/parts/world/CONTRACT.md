@@ -8,8 +8,9 @@ The actor and the guards come from the authenticated route. The eight admin rout
   If the player has no current zone, the map can set both current and home zones to a starter town on retry.
   The pages for administrators and the bestiaries never write.
 - Map reads can discover a starter town and its neighbors. Other zone descriptions stay hidden until discovery.
-  A breadcrumb return skips the fare and ambushes. Paid travel uses the departing wild zone or the destination
-  when leaving a town. Generate all road chances before choosing the first opponent.
+  A breadcrumb return skips the fare and ambushes. Paid travel uses the departing wild
+  zone for fare and ambushes. Leaving town uses the destination fare and skips ambushes.
+  Generate all road chances before choosing the first opponent.
 - If a session outlives its player, exploration and mining return 404. Travel returns 500, as in the original.
 - An exploration with wrong fields names a lockout first, as the original does. An encounter site that no longer
   exists is left for good, even if the answer is a refusal.
@@ -22,7 +23,8 @@ The actor and the guards come from the authenticated route. The eight admin rout
   The second pass chooses enemies, rooms, resources, caches and exits in turn order. Open caches after combat.
   Roll cache equipment rarity with the character's Luck attribute. Mining still uses equipment luck for gems.
 - Ambushes retain fractional stamina and mana, HP and the remaining potions. Stop on defeat and refund the unused
-  simulation turns. The unused-turn rule has a separate specification. Knockouts start recovery and return home.
+  simulation turns. The unused-turn rule has a separate specification. Knockouts start recovery and send
+  players home. Without a home they go to a starter zone in any season. If none exists, the action fails.
   A tracked family shifts the weights only if it is among the monsters of the drawn tier, and never those of a monster
   without a family. Ambushes use the last family read per monster, if any. Exploration considers only local families.
   Roads consider all memberships. Negative XP counts as zero before prefix and elite bonuses.
@@ -41,8 +43,8 @@ The actor and the guards come from the authenticated route. The eight admin rout
   record their audit in the same transaction.
 
 An activity log records fractional numbers to 16 significant digits. Keep the full precision in responses.
-For the same player, a second request sees the balances and discoveries of the first. Recovery of a lost
-commit uses the worker receipt. The transaction trials check this on a 2,500-turn exploration.
+Within one process, the player's next request sees the balances and discoveries the first
+committed. Recovery of a lost commit uses the worker receipt. The transaction trials check this on a 2,500-turn exploration.
 
 ## Integration limits
 

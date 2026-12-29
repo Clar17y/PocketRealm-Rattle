@@ -269,12 +269,15 @@ pub fn run(clock: Arc<Clock>, seed: fn(&str) -> Option<u32>, only: Option<&str>)
                     busy(id)
                 }
                 Dispatch::Confirm(delivery, status) => {
-                    let (after, publish) = (follow_up.clone(), publish.clone());
-                    if board.put_since(since, Box::new(delivery), move |result| {
+                    let (after, publish) = (board.clone(), publish.clone());
+                    let ready = Instant::now();
+                    if board.put_after(since, ready, Box::new(delivery), move |result| {
                         if result.as_ref().is_ok_and(|done| done.status == 200) {
-                            // Confirmation reads the account again after the grant commits.
-                            let _ = after.send((ticket, since, own, Dispatch::Do(Box::new(status), None)));
-                            bell.ring();
+                            // Both steps share the wait from Stripe's answer and the original request deadline.
+                            let (reply, trace, events) = (bell.clone(), own.clone(), publish.clone());
+                            if after.put_after(since, ready, Box::new(status), move |result| {
+                                tell(&reply, ticket, result, trace, &events);
+                            }).is_err() { tell(&bell, ticket, Err(full()), own, &publish); }
                         } else {
                             tell(&bell, ticket, result, own, &publish);
                         }
