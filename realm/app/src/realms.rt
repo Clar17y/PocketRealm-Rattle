@@ -297,7 +297,7 @@ impl Realms {
         hero.champion_until = self.office.state.seats[actor as usize - 1].champion;
         let all = notices::all(&party.group, &party.bosses.state.fights, &party.raids.state.runs, &party.arena.state, &self.office.state,
             &hero, player.notices, actor, now);
-        notices::seasons(all, &self.seasons.book, actor, party.group.name(actor).unwrap_or(""))
+        notices::seasons(all, &self.seasons.book, actor, party.group.name(actor).unwrap_or(""), self.home.group.name(actor).unwrap_or(""))
     }
 
     fn seen(&self, actor: u32) -> (u64, u64) {
@@ -471,7 +471,7 @@ impl Realms {
                     level:player.level, count, groups:tally.groups(member) });
             }
         }
-        Ok(crown_page::collectors(&holders, own, around, self.seasons.book.crowned))
+        Ok(crown_page::collectors(&holders, own, around, self.seasons.book.crowned, holders.len() > self.home.group.members.len()))
     }
 
     fn board(&self, save: &Store, actor: u32, path: &str, time: u64) -> Outcome<String> {
@@ -1349,7 +1349,17 @@ mod tests {
     }
 
     #[test]
-    fn a_season_from_its_plan_to_the_archive() {
+    fn visitors_crowns() {
+        let mut f = Folder::new("crown-table");
+        f.season("Winter", BORN);
+        let note = "Weekly gains are ranked in each realm.";
+        assert!(!f.see(1, "/crowns", BORN).contains(note));
+        f.join(1, 1, "Moss", BORN).unwrap();
+        assert!(f.see(1, "/crowns", BORN).contains(note));
+    }
+
+    #[test]
+    fn visitors_a_season_from_its_plan_to_the_archive() {
         let mut f = Folder::new("life");
         assert_eq!(f.join(1, 1, "Moss", BORN).err(), Some("NO_ACTIVE_SEASON"));
         assert!(f.see(1, "/seasons", BORN).contains("has not planned a season yet"));
@@ -1430,6 +1440,7 @@ mod tests {
         let prize = badges::definition(10).unwrap();
         let reward = format!("You won {}.", crate::page::escape_html(prize.title));
         assert!(f.see(1, "/notices", end).contains(&reward));
+        assert!(f.see(1, "/notices", end).contains("Claim your reward with Alder under Achievements."));
         assert!(!f.see(3, "/notices", end).contains(&reward));
         let paid = f.files();
         for actor in [1, 2] { assert_eq!(f.game(0, actor).badges.unwrap().book.at[10], end); }

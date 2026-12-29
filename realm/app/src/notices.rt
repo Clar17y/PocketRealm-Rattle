@@ -104,15 +104,19 @@ fn newest(mut all: Vec<Notice>) -> Vec<Notice> {
 }
 
 /// Season results belong to the member across character switches.
-pub fn seasons(mut all: Vec<Notice>, book: &crate::season_store::Book, actor: u32, playing: &str) -> Vec<Notice> {
+pub fn seasons(mut all: Vec<Notice>, book: &crate::season_store::Book, actor: u32, playing: &str, home: &str) -> Vec<Notice> {
     // all() already kept the newest notices. On a tie its entries come first.
     let before = all.len();
     let cutoff = all.get(NOTICES - 1).map_or(0, |n| n.at);
     for s in book.seasons.iter().rev().filter(|s| s.ended > cutoff) {
         let mut text = format!("{} is over. You now play {}.", s.name, playing);
         if s.seat(actor).is_some() {
-            for id in s.gifts(actor) {
+            let gifts = s.gifts(actor);
+            for &id in &gifts {
                 if let Some(d) = badges::definition(id) { let _ = write!(text, " You won {}.", d.title); }
+            }
+            if !gifts.is_empty() {
+                let _ = write!(text, " Claim your reward{} with {} under Achievements.", if gifts.len() == 1 { "" } else { "s" }, home);
             }
             // Merging moves crowns into the permanent totals and clears this tally.
             let crowns: u64 = s.tally.groups(actor).iter().map(|&n| n as u64).sum();

@@ -139,11 +139,25 @@ fn odds(l: &Line) -> String {
 }
 
 fn effects(out: &mut String, active: &[raidfight::Active]) {
-    for a in active {
+    for (i, a) in active.iter().enumerate() {
+        let same = |b: &raidfight::Active| b.origin == a.origin && b.left == a.left;
+        if active[..i].iter().any(same) { continue; }
         let Some(e) = raidfight::nature(a.origin) else { continue };
-        let _ = write!(out, r#" <span class="{}">{} · {} round{}</span>"#, if e.debuff { "wear-alert" } else { "boon" },
-            e.name, a.left, plural(a.left as u64));
+        let count = active[i..].iter().filter(|b| same(b)).count();
+        let copies = if count > 1 { format!(" ×{}", count) } else { String::new() };
+        let _ = write!(out, r#" <span class="{}">{}{} · {} round{}</span>"#, if e.debuff { "wear-alert" } else { "boon" },
+            e.name, copies, a.left, plural(a.left as u64));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn visitors_effects() {
+    let root = |left| raidfight::Active { origin:rotations::COUNT + 2, left, bite:0 };
+    let mut html = String::new();
+    effects(&mut html, &[root(2), root(1), root(2), root(2)]);
+    assert_eq!(html.matches("Rooted").count(), 2);
+    assert!(html.contains("Rooted ×3 · 2 rounds") && html.contains("Rooted · 1 round<"));
 }
 
 fn bar(out: &mut String, class: &str, label: &str, value: u32, cap: u32) {

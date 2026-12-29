@@ -423,6 +423,9 @@ pub fn member(v: &View, actor: u32, g: Option<&Game>, unchanged: bool, search: O
     };
     let _ = write!(out, "<p>Playing now: {} in {}. Turns and items you give go to the first character, {} in Preseason.</p>",
         escape_html(who), escape_html(realm), escape_html(name));
+    if v.seasons.running().is_some() {
+        out.push_str("<p>Character changes here apply to Preseason. Champion time belongs to the player.</p>");
+    }
     let banned = v.state.seats[i].banned.as_ref();
     if let Some((at, why)) = banned {
         let _ = write!(out, r#"<p class="wear-alert">Banned since {}. {}</p>"#, timestamp(*at), escape_html(why));

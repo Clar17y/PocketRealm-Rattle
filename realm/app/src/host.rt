@@ -1015,7 +1015,7 @@ mod tests {
     }
 
     #[test]
-    fn comfort_the_desk_distinguishes_play_from_gifts() {
+    fn visitors_the_desk_distinguishes_play_from_gifts() {
         let (group, members, at) = hunters();
         let camp = Camp::new("desk-realms", &group, &members);
         let mut p = opened(&camp, at);
@@ -1026,6 +1026,7 @@ mod tests {
         book.activate(1, at).unwrap();
         book.join(1, "Moss", at).unwrap();
         let page = p.look(&camp.store, "/member/Hazel", at, 0).unwrap();
+        assert!(page.contains("Champion time belongs to the player."));
         assert!(page.contains("Playing now: Moss in Winter") && page.contains("first character, Hazel in Preseason"));
         let desk = p.look(&camp.store, "", at, 0).unwrap();
         assert_eq!(desk.matches(r#"class="scroll" tabindex="0"><table>"#).count(), desk.matches("<table>").count());
