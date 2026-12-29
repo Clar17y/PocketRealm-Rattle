@@ -258,6 +258,7 @@ const HINTS: [(&str, &str); 14] = [
 <p><b>Titles:</b> Some achievements unlock titles you can equip. Set your active title from any completed achievement that offers one.</p>"),
     ("Bestiary", "<p>The Bestiary tracks every monster you've encountered. Discover new mobs by exploring different zones and tiers.</p>
 <p>Each entry shows the mob's stats, drops, and which zones it appears in. <b>Prefixes</b> are variant modifiers that make mobs stronger with unique abilities.</p>
+<p>At the save limit you lose any excess boss XP or expedition tokens, and other fighters still receive their shares.</p>
 <p><b>Tip:</b> Fight boss encounters to progressively reveal their attack rotation in the Bestiary.</p>"),
     ("Equipment", "<p>Equip gear across <b>11 slots</b>: head, neck, chest, gloves, belt, legs, boots, main hand, off hand, ring, and charm. A backpack has a slot of its own.</p>
 <p>Equipment has <b>durability</b> that degrades per hit. Weapons lose durability when you attack; armour loses durability when you take hits. Broken gear gives no bonuses.</p>

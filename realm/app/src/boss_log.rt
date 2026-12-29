@@ -220,6 +220,28 @@ pub fn deliver(g: &mut Game) -> Outcome<()> {
     Ok(())
 }
 
+// XP above level 100 cannot affect the grant. Leave it out of the kernel
+// inputs so that each balance can take its own share up to the save limit.
+fn experience(g: &mut Game, skill: u32, raw: u32, now: u64) -> Outcome<u32> {
+    const LIMIT: u32 = 1_000_000_000;
+    let top = progression::threshold(100);
+    let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
+    let record = discipline::combat_skill(h, &mut g.practice, skill)?;
+    let mut zone = g.field;
+    zone.character_xp = zone.character_xp.min(top);
+    let input = field::Skill { xp:record.xp.min(top), ..*record };
+    if raw > LIMIT { return Err("PROGRESS_LIMIT"); }
+    let (mut next, mut updated, gain, own) = field::award_with(zone, now, input, field::level(input.xp), 0, raw,
+        g.guild.boon().value(crate::guild_log::XP))?;
+    let paid = gain.min(LIMIT - record.xp);
+    updated.xp = record.xp + paid;
+    next.character_xp = g.field.character_xp.saturating_add(own).min(LIMIT);
+    g.field = next;
+    *record = updated;
+    g.hero.melee = field::level(h.melee.xp);
+    Ok(paid)
+}
+
 // The original adds boss rewards even to a full backpack.
 fn collect(g: &mut Game, mob: u32, prize: &Prize, trophy: u32, now: u64) -> Outcome<Note> {
     for &(item, quantity) in &prize.items {
@@ -231,10 +253,7 @@ fn collect(g: &mut Game, mob: u32, prize: &Prize, trophy: u32, now: u64) -> Outc
     // The weapon in hand when the boss falls decides the skill.
     let skill = styles::chosen(g.hero.melee, discipline::form(g), gear::mask(g), &rack::worn(g), true)?;
     let before = field::level(discipline::total(g, skill));
-    let boon = g.guild.boon();
-    let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
-    let (xp, _) = discipline::award(&mut g.field, h, &mut g.practice, now, prize.xp, skill, &boon)?;
-    g.hero.melee = field::level(h.melee.xp);
+    let xp = experience(g, skill, prize.xp, now)?;
     let after = field::level(discipline::total(g, skill));
     if prize.recipe != 0 {
         if crate::ruins::learned(g) & recipe_bit(prize.recipe) != 0 { return Err("INVALID_STATE"); }
@@ -478,6 +497,23 @@ pub mod tests {
     fn effort(g: &Game) -> bossloot::Effort {
         bossloot::Effort { damage:650, healed:0, lost:0, absorbed:0, rounds:2, champion:false,
             known:crate::ruins::learned(g) }
+    }
+
+    #[test]
+    fn capped_balances_take_their_shares_independently() {
+        let (g, at) = hunter("Hazel", NOW);
+        let mut g = boss(&g, 2, Effect::Join, at).0;
+        let limit = 1_000_000_000;
+        let left = limit - g.field.character_xp - 75;
+        g = act(&g, Action::Host(crate::host_act::Deed::Experience(left)), at);
+        g.hero.melee = 100;
+        for room in [250, 1, 0] {
+            g.hunt.as_mut().unwrap().melee = field::Skill { xp:limit - room, window:0, reset_at:at, points:99 };
+            let prize = Prize { items:Vec::new(), trophies:2, xp:250, recipe:0 };
+            let (next, note) = boss(&g, 3, Effect::Win(BOSSES[0], prize), at);
+            assert!(matches!(note, Note::Won(_, 0, paid, 0, _) if paid == room));
+            assert_eq!((next.field.character_xp, next.hunt.unwrap().melee.xp), (limit, limit));
+        }
     }
 
     #[test]

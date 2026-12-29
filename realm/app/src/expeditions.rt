@@ -282,7 +282,8 @@ impl Settling {
             self.note(raid_hall::COMPLETED, run.tier, 0);
         }
         for m in run.party.iter_mut() {
-            self.effect(m.actor).tokens = pay;
+            let room = u32::MAX - self.game(m.actor)?.raids.tokens;
+            self.effect(m.actor).tokens = pay.min(room);
             for (i, percent) in raids::REST.into_iter().enumerate() { m.pools[i] = raids::rest(m.pools[i], m.caps[i], percent); }
             m.threat = 0;
             m.target = NOBODY;
@@ -1014,6 +1015,31 @@ pub mod tests {
         t.join(3, id);
         t.take(Command::Abandon(id));
         assert!(!notices(&t, 3, false, true).contains("Expedition Failed"));
+        t.camp.close();
+    }
+
+    #[test]
+    fn capped_tokens_do_not_delay_the_other_fighters() {
+        let mut t = Trip::new("token-limit", 100);
+        let mut g = t.camp.game(1, t.at);
+        let steps = 12_000_000;
+        g.raids.mark = steps;
+        g.raids.steps = steps;
+        g.raids.joined = 1;
+        g.raids.tokens = u32::MAX - 1;
+        g.version += steps;
+        t.camp.put(1, g.encode());
+        t.ledger.state.revision = steps;
+        t.ledger.state.marks[0] = steps;
+        let id = t.launch(1);
+        for actor in 1..=5 { t.join(actor, id); }
+        t.wait(id);
+        let pay = raids::tokens(t.run(id).rooms().0[0].0, 1);
+        t.stopped = Some(Vec::new());
+        t.take(Command::Sweep(id));
+        t.ledger = start(&mut t.camp, t.at).unwrap();
+        assert_eq!(t.camp.game(1, t.at).raids.tokens, u32::MAX);
+        assert_eq!(t.camp.game(2, t.at).raids.tokens, pay + raids::bonus(pay));
         t.camp.close();
     }
 
