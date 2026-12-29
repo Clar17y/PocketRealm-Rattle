@@ -480,6 +480,23 @@ fn scheduled_failures_preserve_the_receipt_and_respect_the_log_level() {
 }
 
 #[test]
+fn staff_and_timer_skip_a_reserved_role_sweep() {
+    use std::sync::atomic::Ordering;
+    let poll = "/api/v1/discord/links/unsynced?guildId=2";
+    let steps = vec![ok("answer"),ok("edit"),(poll,200,object!{"links":Json::List(vec![])})];
+    let (bot, mut event) = fixture(steps, 2, "staff");
+    event.options = Json::List(vec![object!{"name":"sync-roles"}]);
+    bot.syncing.store(true, Ordering::Release);
+    jobs::poll(&bot, jobs::Job::Links);
+    router::run(&bot, &event).unwrap();
+    assert!(bot.syncing.swap(false, Ordering::AcqRel));
+    jobs::poll(&bot, jobs::Job::Links);
+    assert!(!bot.syncing.load(Ordering::Acquire));
+    let sent = finish(&bot);
+    assert!(botcards::show(&sent[1]).contains("Role sync failed"));
+}
+
+#[test]
 fn staff_sweep_only_confirms_the_present_member() {
     let poll = "/api/v1/discord/links/unsynced?guildId=2";
     let links = vec![object!{"id":"a","discordUserId":"31"},object!{"id":"b","discordUserId":"32"}];
