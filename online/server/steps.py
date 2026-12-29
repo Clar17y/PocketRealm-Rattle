@@ -110,7 +110,8 @@ def inputs():
             if path.is_file():
                 files.append((path.relative_to(ROOT).as_posix(), path))
     for path in (*rule_files(), ROOT / "scripts/verify-server.sh", ROOT / "scripts/common.sh", ROOT / "MODULE.bazel",
-                 ROOT / "BUILD.bazel", ROOT / ".bazelversion", ROOT / "online/sandbox.py",
+                 ROOT / "BUILD.bazel", ROOT / ".bazelversion", ROOT / ".bazelignore",
+                 ROOT / "online/__init__.py", ROOT / "online/sandbox.py",
                  ROOT / "inventory/pinned.mjs", ROOT / "evidence/sources.py"):
         files.append((path.relative_to(ROOT).as_posix(), path))
     return fingerprint(files)
