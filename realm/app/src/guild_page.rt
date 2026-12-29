@@ -755,7 +755,9 @@ impl Screen<'_> {
                 perks(out, &|effect| guildworks::perk(key, effect));
                 if ready(key) {
                     if staff {
-                        confirm(out, "Start", "Start this project? A guild builds one project at a time and cannot stop it.",
+                        let mut question = String::from("Start this project? You cannot cancel it or start another until it is done. Each member can give up to 50,000 turns and 200 of each material category.");
+                        if key == 0 { question.push_str(" The ore alone takes at least 5 contributors."); }
+                        confirm(out, "Start", &question,
                             self.v.revision, "start", "project", key, "Start");
                     }
                 } else {
@@ -1276,6 +1278,19 @@ mod tests {
         }
         for row in &REASONS { assert!(seen.contains(&row.0), "{}", row.0); }
         for code in [0, 28, 40, 53, 73, 80, 82] { assert_eq!(refusal(code, &found), "INVALID_STATE"); }
+    }
+
+    #[test]
+    fn project_limits_are_visible_before_starting() {
+        let mut camp = Camp::new("project-limits");
+        camp.guild(5);
+        let page = show(&camp, 1, "/guild/projects").unwrap();
+        for title in ["Guild Forge", "War Room"] {
+            let card = page.split_once(title).unwrap().1.split_once("</details>").unwrap().0;
+            assert!(card.contains("cannot cancel") && card.contains("50,000 turns and 200 of each material category"));
+            assert_eq!(card.contains("at least 5 contributors"), title == "Guild Forge");
+        }
+        camp.close();
     }
 
     #[test]
