@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { io } from 'socket.io-client'
 import jwt from 'jsonwebtoken'
+import { enabled } from './services.mjs'
 import { load, parse } from './storage.mjs'
 
 export const original = 'http://127.0.0.1:4000'
@@ -70,8 +71,11 @@ export function request(name, who, route, body, ip) {
 
 let permitted
 export function checkRoute(req) {
-  permitted ??= load('routes.json').included.map(template => new RegExp('^' +
-    template.split('/').map(part => part.startsWith(':') ? '[^/]+' : part).join('/') + '$'))
+  if (!permitted) {
+    const { included, excluded } = load('routes.json')
+    permitted = [...included, ...(enabled ? Object.keys(excluded) : [])].map(template => new RegExp('^' +
+      template.split('/').map(part => part.startsWith(':') ? '[^/]+' : part).join('/') + '$'))
+  }
   const url = new URL(req.url, original)
   if (url.origin !== original || !permitted.some(re => re.test(req.method + ' ' + url.pathname)))
     throw Error('request outside the reference inventory: ' + req.method + ' ' + url.pathname)

@@ -1,0 +1,116 @@
+use crate::{Bot, log};
+use std::time::Instant;
+use botgate::{get, number, text};
+use json::{Json, object};
+
+fn level_role<'a>(map: &'a Json, grant: &Json) -> Option<(u32, &'a str)> {
+    let old = number(grant, "previousLevel")?;
+    let level = number(grant, "newLevel")?;
+    if level <= old || text(grant, "profileId").is_empty() { return None; }
+    Some((level, botrules::highest_role(map, level as f64)?))
+}
+
+fn sync(bot: &Bot, message: &Json, grant: &Json, now: u64) {
+    let Some((level, role)) = level_role(get(&bot.settings, "levelRoleMap"), grant) else { return };
+    let profile = text(grant, "profileId");
+    let guild = text(message, "guild_id");
+    let user = text(get(message, "author"), "id");
+    let ids = || format!("user {} role {} level {level}", log::id(user), log::id(role));
+    if !matches!(get(message, "member"), Json::Object(_)) && bot.discord.member(guild, user).is_err() {
+        log::write("debug", &format!("XP member missing for {}", ids()));
+    } else if bot.discord.add_role(guild, user, role, "").is_err() {
+        log::write("warn", &format!("XP role assignment failed for {}", ids()));
+    } else if !record_role(bot, profile, guild, user, role, level, now) {
+        log::write("warn", &format!("XP role receipt failed for {}", ids()));
+    }
+}
+
+pub(crate) fn record_role(bot: &Bot, profile: &str, guild: &str, user: &str, role: &str, level: u32, now: u64) -> bool {
+    bot.game.post("/api/v1/discord/xp/role-sync", object!{
+        "profileId":profile, "discordGuildId":guild, "discordUserId":user, "roleId":role,
+        "level":level, "syncedAt":gatepure::iso(now)
+    }).is_ok()
+}
+
+pub fn key(message: &Json) -> String {
+    let guild = text(message, "guild_id");
+    let user = text(get(message, "author"), "id");
+    format!("discord:xp:cooldown:{guild}:{user}")
+}
+
+pub fn prepare(claims: &botgate::Claims, settings: &Json, key: &str, message: &Json, channel: &Json) -> Option<(Json, Instant)> {
+    let guild = text(message, "guild_id");
+    let author = get(message, "author");
+    let user = text(author, "id");
+    let id = text(message, "id");
+    let room = text(message, "channel_id");
+    let evaluated = botrules::evaluate(&object!{
+        "guildId":guild, "channelId":room, "id":id, "content":text(message,"content"),
+        "author":author.clone(), "channel":object!{
+            "type":get(channel,"type").clone(), "name":text(channel,"name"), "parentId":text(channel,"parent_id")
+        }
+    }, settings);
+    if get(&evaluated, "eligible") != &Json::Flag(true) {
+        log::write("debug", &format!("XP skipped: {}", text(&evaluated, "reason")));
+        return None;
+    }
+    let Some(receipt) = claims.acquire(key, 90) else { log::debug("XP skipped: cooldown"); return None; };
+    Some((object!{
+        "discordGuildId":guild, "discordUserId":user, "channelId":room, "messageId":id,
+        "messageFingerprint":text(&evaluated,"fingerprint")
+    }, receipt))
+}
+
+pub fn grant(bot: &Bot, message: &Json, key: &str, body: Json, receipt: Instant) {
+    let now = (bot.now)();
+    let response = bot.game.post("/api/v1/discord/xp/messages", body);
+    if let Ok(value) = &response {
+        let grant = get(value, "result");
+        if get(grant, "eligible") == &Json::Flag(true) {
+            log::debug("Discord message XP granted");
+            sync(bot, message, grant, now);
+            return;
+        }
+    }
+    bot.claims.give_back(key, receipt);
+    if response.is_err() { log::warn("Discord message XP request failed"); }
+    else { log::debug("Discord message XP refused"); }
+}
+
+#[test]
+fn level_receipts() {
+    let map = Json::List(vec![
+        Json::List(vec![Json::from(2u32), Json::from("first")]),
+        Json::List(vec![Json::from(5u32), Json::from("second")]),
+    ]);
+    for grant in [
+        object!{"profileId":"p","previousLevel":4u32},
+        object!{"profileId":"p","newLevel":5u32},
+        object!{"profileId":"p","previousLevel":4u32,"newLevel":4u32},
+        object!{"profileId":"p","previousLevel":5u32,"newLevel":4u32},
+        object!{"previousLevel":4u32,"newLevel":5u32},
+        object!{"profileId":"p","previousLevel":0u32,"newLevel":1u32},
+    ] {
+        assert!(level_role(&map, &grant).is_none());
+    }
+    let grant = object!{"profileId":"p","previousLevel":1u32,"newLevel":6u32};
+    assert_eq!(level_role(&map, &grant), Some((6, "second")));
+}
+
+#[test]
+fn claim_spans_rooms_until_refusal() {
+    let claims = botgate::Claims::new(1);
+    let config = object!{"supportCategoryId":"6","xpEligibleChannelIds":vec!["14","15"]};
+    let message = |room: &str, id: &str| object!{"guild_id":"2","channel_id":room,"id":id,
+        "author":object!{"id":"30"},"content":"The mine has opened for visitors"};
+    let try_claim = |room: &str, parent: &str, id: &str| {
+        let data = message(room, id);
+        prepare(&claims, &config, &key(&data), &data, &object!{"type":0u32,"parent_id":parent,"name":"chat"})
+    };
+    assert!(try_claim("15", "6", "ignored").is_none());
+    let (body, receipt) = try_claim("15", "90", "duplicate").unwrap();
+    assert_eq!(text(&body, "messageId"), "duplicate");
+    assert!(try_claim("14", "90", "later").is_none());
+    claims.give_back(&key(&message("15", "duplicate")), receipt);
+    assert!(try_claim("14", "90", "fresh").is_some());
+}

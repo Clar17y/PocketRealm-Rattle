@@ -9,9 +9,10 @@ pub(super) fn find(tx: &mut Tx<'_>, id: &str) -> Work<Option<Mob>> {
 }
 
 fn tier(tx: &mut Tx<'_>, zone: &rows::zones::Zone, percent: f64) -> Work<(i32, i32)> {
-    let tiers = match &zone.exploration_tiers {
-        Some(raw) => parse(raw)?,
-        None => object! { "1": 0u32, "2": 25u32, "3": 50u32, "4": 75u32 },
+    // The town of a season stores the null of JSON, not of SQL.
+    let tiers = match zone.exploration_tiers.as_deref().map(parse).transpose()? {
+        None | Some(Json::Null) => object! { "1": 0u32, "2": 25u32, "3": 50u32, "4": 75u32 },
+        Some(stored) => stored,
     };
     let Json::Object(entries) = tiers else { return Err(Fault::BadRow); };
     let (mut min, mut max, mut current) = (i32::MAX, 0, 0);

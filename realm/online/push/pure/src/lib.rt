@@ -1,0 +1,90 @@
+#![never_panics]
+
+//! A notification has one preference, one browser payload and any number of devices.
+
+pub mod wire;
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy)]
+pub enum Kind { Scout, Attack, Appeared, Killed, Full, Started, Finished }
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Scout => "pvpScout",
+            Self::Attack => "pvpAttack",
+            Self::Appeared => "bossAppeared",
+            Self::Killed => "bossKilled",
+            Self::Full => "turnBankFull",
+            Self::Started => "expeditionStarted",
+            Self::Finished => "expeditionFinished",
+        }
+    }
+
+    /// One-based position in the SQL preference array.
+    pub fn preference(self) -> i32 {
+        match self {
+            Self::Attack => 1,
+            Self::Scout => 2,
+            Self::Appeared => 3,
+            Self::Killed => 4,
+            Self::Full => 5,
+            Self::Started => 6,
+            Self::Finished => 7,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Message<'a> {
+    Scout(&'a str),
+    Attack(&'a str, &'a str),
+    Appeared(&'a str, &'a str),
+    Killed(&'a str, &'a str),
+    Started(i32, &'a str),
+    Failed(i32, &'a str, i32),
+    Victory(i32, &'a str),
+}
+
+impl Message<'_> {
+    pub fn payload(self) -> (Kind, Vec<u8>) {
+        let (kind, title, body, tag, data) = match self {
+            Self::Scout(who) => (Kind::Scout, "PvP Scout",
+                format!("{who} is sizing you up in the arena!"), "pvp-scout",
+                json::object! { "type": "pvp" }),
+            Self::Attack(who, id) => (Kind::Attack, "PvP Attack!",
+                format!("{who} challenged you in the arena!"), "pvp-attack",
+                json::object! { "type": "pvp", "matchId": id }),
+            Self::Appeared(name, zone) => (Kind::Appeared, "Boss Appeared!",
+                format!("{name} has appeared in {zone}!"), "boss-appeared",
+                json::object! { "type": "boss" }),
+            Self::Killed(name, id) => (Kind::Killed, "Boss Defeated!",
+                format!("{name} has been slain!"), "boss-killed",
+                json::object! { "type": "boss", "encounterId": id }),
+            Self::Started(tier, id) => (Kind::Started, "Expedition Launched!",
+                format!("A Tier {tier} guild expedition is recruiting — sign up now!"), "expedition-recruiting",
+                json::object! { "type": "expedition", "expeditionId": id }),
+            Self::Failed(tier, id, attempts) => (Kind::Finished, "Expedition Failed",
+                format!("Your Tier {tier} expedition failed after {attempts} attempts."), "expedition-finished",
+                json::object! { "type": "expedition", "expeditionId": id }),
+            Self::Victory(tier, id) => (Kind::Finished, "Expedition Complete!",
+                format!("Your Tier {tier} expedition was victorious!"), "expedition-finished",
+                json::object! { "type": "expedition", "expeditionId": id }),
+        };
+        let mut bytes = Vec::new();
+        json::push_value(&mut bytes, &json::object! {
+            "title": title, "body": body, "icon": "/icons/icon-192.png", "tag": tag, "data": data
+        });
+        (kind, bytes)
+    }
+}
+
+#[total]
+pub fn expired(status: u16) -> bool
+    ensures only { result ≡ true → (status ≡ 404) ⊎ (status ≡ 410) }
+    ensures missing { status ≡ 404 → result ≡ true }
+    ensures gone { status ≡ 410 → result ≡ true }
+{
+    status == 404 || status == 410
+}

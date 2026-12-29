@@ -1,0 +1,160 @@
+//! Community XP is independent of account links and character XP.
+use super::{desk::*, *};
+use discorddesk::{adjustment, grant, level, role_time, WINDOW_MS};
+use json::object;
+use onlineparts::{encode, json};
+use rowbase::Record;
+use rowoutside::{discord_bot_audit_events::DiscordBotAuditEvent, discord_xp_events::DiscordXpEvent};
+
+pub(super) fn route(input: &Input, id: &str, seed: u32) -> Option<Job> {
+    Some(match input {
+        Input::DiscordXp { discord_guild_id, discord_user_id, channel_id, message_id, message_fingerprint } => {
+            let event = DiscordXpEvent {
+                discord_guild_id: discord_guild_id.clone(), discord_user_id: discord_user_id.clone(),
+                message_id: message_id.clone(), channel_id: channel_id.clone(), message_fingerprint: message_fingerprint.clone(),
+                reason: "chat_message".into(), ..Default::default()
+            };
+            job(id, seed, Mode::Write, move |tx, _| message(tx, &event))
+        }
+        Input::DiscordAdjustment { discord_guild_id, actor_discord_user_id, target_discord_user_id, amount, reason } => {
+            let change = Change { guild: discord_guild_id.clone(), actor: actor_discord_user_id.clone(),
+                user: target_discord_user_id.clone(), amount: *amount, reason: reason.clone() };
+            job(id, seed, Mode::Write, move |tx, req| change.apply(tx, req))
+        }
+        Input::DiscordRole { profile_id, discord_guild_id, discord_user_id, synced_at, .. } => {
+            let (profile, guild, user) = (profile_id.clone(), discord_guild_id.clone(), discord_user_id.clone());
+            let synced = synced_at.clone();
+            job(id, seed, Mode::Write, move |tx, req| {
+                let stamp = match &synced {
+                    Some(s) => role_time(s).ok_or(Fault::BadRow)?,
+                    None => onlineturns::iso(tx.now),
+                };
+                let now = tx.now;
+                let rows = tx.ask("UPDATE discord_community_profiles SET last_role_sync_at=$4::text::timestamp,
+                    updated_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms'
+                    WHERE id=$1::text AND discord_guild_id=$2::text AND discord_user_id=$3::text",
+                    &[&profile, &guild, &user, &stamp, &now])?;
+                if rows.rows_affected() != Some(1) {
+                    return Ok(error(req, 404, "DISCORD_XP_PROFILE_NOT_FOUND", "Discord community profile not found"));
+                }
+                Ok(json(200, &object! { "roleSync": object! { "profileId": profile.as_str(), "lastRoleSyncAt": stamp } }))
+            })
+        }
+        _ => return None,
+    })
+}
+
+#[derive(Default)]
+struct Profile {
+    id: Option<String>,
+    xp: i32,
+    level: i32,
+    daily: i32,
+    excluded: bool,
+}
+
+/// Lock the pair even before its first grant. A competing debit then reads the committed balance once.
+fn profile(tx: &mut Tx<'_>, guild: &str, user: &str) -> Work<Profile> {
+    tx.ask("SELECT pg_advisory_xact_lock(71004,hashtext($1::text||':'||$2::text))", &[&guild, &user])?;
+    let now = tx.now;
+    let rows = tx.ask("SELECT id,xp,level,excluded_from_xp,
+        CASE WHEN daily_xp_date=(TIMESTAMP 'epoch'+$3::bigint*INTERVAL '1 ms')::date THEN daily_xp ELSE 0 END
+        FROM discord_community_profiles WHERE discord_guild_id=$1::text AND discord_user_id=$2::text FOR UPDATE",
+        &[&guild, &user, &now])?;
+    let Some(r) = rows.get(0) else { return Ok(Profile { level: 1, ..Profile::default() }) };
+    let number = |i| rowbase::int(r, i)?.ok_or(Fault::BadRow);
+    Ok(Profile { id: Some(text(r, 0)?), xp: number(1)?, level: number(2)?, daily: number(4)?,
+        excluded: rowbase::flag(r, 3)?.ok_or(Fault::BadRow)? })
+}
+
+fn skipped(reason: &str) -> Done {
+    json(200, &object! { "result": object! { "eligible": false, "reason": reason } })
+}
+
+fn message(tx: &mut Tx<'_>, event: &DiscordXpEvent) -> Work<Done> {
+    let (guild, user, message) = (&event.discord_guild_id, &event.discord_user_id, &event.message_id);
+    tx.ask("SELECT pg_advisory_xact_lock(71003,hashtext($1::text||':'||$2::text))", &[guild, message])?;
+    if !tx.ask("SELECT 1 FROM discord_xp_events WHERE discord_guild_id=$1::text AND message_id=$2::text",
+        &[guild, message])?.is_empty() { return Ok(skipped("already_processed")); }
+    let old = profile(tx, guild, user)?;
+    if old.excluded { return Ok(skipped("excluded_from_xp")); }
+    let now = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
+    if !tx.ask("SELECT 1 FROM discord_xp_events WHERE discord_guild_id=$1::text AND discord_user_id=$2::text
+        AND message_fingerprint=$3::text AND created_at>=TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms' LIMIT 1",
+        &[guild, user, &event.message_fingerprint, &now.saturating_sub(WINDOW_MS)])?.is_empty() {
+        return Ok(skipped("duplicate_fingerprint"));
+    }
+    tx.rng.unit();
+    let xp = grant(old.daily.max(0) as u32, tx.rng.x) as i32;
+    if xp == 0 { return Ok(skipped("daily_cap")); }
+    let balance = old.xp.checked_add(xp).ok_or(Fault::BadRow)?;
+    let next = level(balance);
+    let rows = tx.ask("INSERT INTO discord_community_profiles(id,discord_guild_id,discord_user_id,xp,level,daily_xp,
+        daily_xp_date,last_xp_granted_at,created_at,updated_at)
+        SELECT gen_random_uuid()::text,$1::text,$2::text,$3::integer,$4::integer,$5::integer,t::date,t,t,t
+        FROM (SELECT TIMESTAMP 'epoch'+$6::bigint*INTERVAL '1 ms' AS t) clock
+        ON CONFLICT(discord_guild_id,discord_user_id) DO UPDATE SET xp=EXCLUDED.xp,level=EXCLUDED.level,
+            daily_xp=EXCLUDED.daily_xp,daily_xp_date=EXCLUDED.daily_xp_date,last_xp_granted_at=EXCLUDED.last_xp_granted_at,
+            updated_at=EXCLUDED.updated_at RETURNING id",
+        &[guild, user, &balance, &next, &old.daily.saturating_add(xp), &now])?;
+    let id = text(rows.get(0).ok_or(Fault::BadRow)?, 0)?;
+    DiscordXpEvent { xp, ..event.clone() }.create(tx, &[])?;
+    Ok(json(200, &object! { "result": object! { "eligible": true, "reason": "granted", "xpGranted": f64::from(xp),
+        "previousLevel": f64::from(old.level), "newLevel": f64::from(next), "profileId": id } }))
+}
+
+struct Change { guild: String, actor: String, user: String, amount: f64, reason: String }
+
+impl Change {
+    fn audit(&self, tx: &mut Tx<'_>, metadata: &json::Json, failed: bool) -> Work<()> {
+        DiscordBotAuditEvent {
+            guild_id: self.guild.clone(), actor_discord_user_id: Some(self.actor.clone()),
+            target_discord_user_id: Some(self.user.clone()), command: "/staff xp-adjust".into(),
+            status: if failed { "failed" } else { "success" }.into(),
+            error_code: failed.then(|| "DISCORD_STAFF_XP_ADJUST_FAILED".into()),
+            metadata: Some(encode(metadata)), ..Default::default()
+        }.create(tx, &[])?;
+        Ok(())
+    }
+
+    fn apply(&self, tx: &mut Tx<'_>, req: &str) -> Work<Done> {
+        if let Some(Some(done)) = tx.aside(|tx| self.save(tx))? { return Ok(done); }
+        let meta = object! { "amount": self.amount, "reason": self.reason.as_str() };
+        tx.aside(|tx| self.audit(tx, &meta, true))?;
+        Ok(internal(req))
+    }
+
+    fn save(&self, tx: &mut Tx<'_>) -> Work<Option<Done>> {
+        let old = profile(tx, &self.guild, &self.user)?;
+        let Some(next) = adjustment(old.xp, self.amount as i64) else { return Ok(None) };
+        let applied = next.saturating_sub(old.xp);
+        let previous = old.xp.max(0);
+        let (before, after) = (level(previous), level(next));
+        let now = tx.now;
+        let id = if let Some(id) = old.id {
+            if self.amount >= 0.0 || applied != 0 || after != old.level {
+                tx.ask("UPDATE discord_community_profiles SET xp=$2::integer,level=$3::integer,
+                    updated_at=TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms' WHERE id=$1::text", &[&id, &next, &after, &now])?;
+            }
+            Some(id)
+        } else if next > 0 {
+            let rows = tx.ask("INSERT INTO discord_community_profiles(id,discord_guild_id,discord_user_id,xp,level,created_at,updated_at)
+                SELECT gen_random_uuid()::text,$1::text,$2::text,$3::integer,$4::integer,t,t
+                FROM (SELECT TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms' AS t) clock RETURNING id",
+                &[&self.guild, &self.user, &next, &after, &now])?;
+            Some(text(rows.get(0).ok_or(Fault::BadRow)?, 0)?)
+        } else { None };
+        let mut details = object! { "amount": self.amount, "previousXp": f64::from(previous), "newXp": f64::from(next),
+            "previousLevel": f64::from(before), "newLevel": f64::from(after), "reason": self.reason.as_str() };
+        if let json::Json::Object(fields) = &mut details {
+            fields.push(("appliedAmount".into(), f64::from(applied).into()));
+        }
+        self.audit(tx, &details, false)?;
+        if let json::Json::Object(fields) = &mut details {
+            fields.pop();
+            fields.push(("profileId".into(), id.into()));
+            fields.push(("targetDiscordUserId".into(), self.user.clone().into()));
+        }
+        Ok(Some(json(200, &object! { "adjustment": details })))
+    }
+}

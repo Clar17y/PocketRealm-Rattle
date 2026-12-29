@@ -4,6 +4,7 @@ rattle_library(
     name = "newspure",
     deps = [
         "//realm/badges:badges",
+        "//realm/json:json",
         "@rattle//library/std",
     ],
 )

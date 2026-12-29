@@ -212,6 +212,8 @@ impl Rounds {
         }.create(tx, &[])?;
         onlinetax::add_log(tx, &guild, "expedition_launched", &format!("Tier {tier} expedition launched"),
             Some(&object! { "expeditionId": e.id.as_str(), "tier": tier }))?;
+        onlinepush::send(tx, onlinepush::Message::Started(e.tier, &e.id), || onlinepush::Audience::Guild(guild.clone()));
+        onlinenews::recruiting(tx, &guild, tier)?;
         Ok(json(201, &object! { "expedition": view(&e, 0u32)? }))
     }
 }

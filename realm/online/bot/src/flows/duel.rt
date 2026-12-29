@@ -1,0 +1,229 @@
+use super::common::*;
+
+fn needs_link(code: &str) -> bool {
+    matches!(code, "DISCORD_LINK_REQUIRED" | "DISCORD_DUEL_CHALLENGER_LINK_REQUIRED" | "DISCORD_DUEL_TARGET_LINK_REQUIRED")
+}
+
+fn creation_error(bot: &Bot, code: &str) -> Json {
+    match code {
+        _ if needs_link(code) => status(bot, "warning", "Link required",
+            "Both players need linked PocketRealm accounts before dueling."),
+        "DISCORD_PLAYER_NOT_FOUND" | "DISCORD_DUEL_CHALLENGER_PLAYER_NOT_FOUND" | "DISCORD_DUEL_TARGET_PLAYER_NOT_FOUND" =>
+            status(bot, "warning", "Character missing", "Both players need active PocketRealm characters before dueling."),
+        "DISCORD_SELF_CHALLENGE" | "DISCORD_DUEL_SELF_CHALLENGE" =>
+            status(bot, "warning", "Choose an opponent", "Challenge another player, not yourself."),
+        _ => status(bot, "error", "Duel unavailable", "Unable to create a friendly duel right now. Please try again later."),
+    }
+}
+
+fn finish(receipt: Done, register: impl FnOnce()) -> Done {
+    register();
+    receipt
+}
+
+fn public_message_id(message: &Json) -> Option<&str> {
+    let id = match message.get("id") {
+        Some(Json::Text(id)) => id.as_str(),
+        _ => field(get(get(message, "resource"), "message"), "id"),
+    };
+    (!id.is_empty()).then_some(id)
+}
+
+fn challenge_id(result: &Json) -> Option<&str> {
+    let id = field(get(result, "duel"), "id");
+    (!id.trim().is_empty() && !id.contains(':')).then_some(id)
+}
+
+fn resolved(result: &Json) -> Option<&Json> {
+    challenge_id(result)?;
+    let duel = get(result, "duel");
+    if field(duel, "challengerUsername").is_empty() || field(duel, "targetUsername").is_empty() { return None; }
+    match get(duel, "isDraw") {
+        Json::Flag(true) => Some(duel),
+        Json::Flag(false) if !field(duel, "winnerUsername").is_empty() => Some(duel),
+        _ => None,
+    }
+}
+
+fn replay_data(result: &Json) -> Option<&Json> {
+    let replay = get(result, "replay");
+    if field(replay, "id").trim().is_empty() || !matches!(get(replay, "entries"), Json::List(_))
+        || !matches!(get(replay, "hasMore"), Json::Flag(_)) { return None; }
+    let page = botgate::number(replay, "page")?;
+    let size = botgate::number(replay, "pageSize")?;
+    (page > 0 && size > 0).then_some(replay)
+}
+
+fn challenge(bot: &Bot, i: &Interaction) -> Done {
+    let channel = field(&bot.settings, "duelsChannelId");
+    if i.channel != channel {
+        return reply(bot, i, status(bot, "warning", "Wrong channel", &format!("Use /duel in <#{channel}>.")));
+    }
+    if i.guild.is_empty() {
+        return reply(bot, i, status(bot, "warning", "Server only", "/duel only works in the PocketRealm Discord server."));
+    }
+    let opponent = text(option(&i.options, "opponent"));
+    if opponent == i.user {
+        return reply(bot, i, creation_error(bot, "DISCORD_SELF_CHALLENGE"));
+    }
+    let users = get(get(get(&i.raw, "data"), "resolved"), "users");
+    if yes(get(get(users, opponent), "bot")) {
+        return reply(bot, i, status(bot, "warning", "Choose a player", "Challenge a player, not a bot."));
+    }
+    defer(bot, i, true)?;
+    let permissions = field(&i.raw, "app_permissions").parse::<u64>().unwrap_or_default();
+    if !sendable(get(&i.raw, "channel")) || permissions & (2048 | 8) == 0 {
+        return edit(bot, i, status(bot, "warning", "Post failed",
+            "Could not post the public duel challenge. Make sure the bot can send messages in this channel, then run /duel again."));
+    }
+    let body = object!{"guildId": i.guild.clone(), "channelId": channel,
+        "challengerDiscordUserId": i.user.clone(), "targetDiscordUserId": opponent};
+    let result = match bot.game.post(&format!("{API}/duels"), body) {
+        Ok(result) => result,
+        Err(e) => return edit(bot, i, creation_error(bot, &e.code)),
+    };
+    let failed = || edit(bot, i, status(bot, "warning", "Post failed",
+        "Could not post the public duel challenge. Please run /duel again."));
+    let Some(id) = challenge_id(&result) else { return failed(); };
+    let input = object!{"duelId": id, "challengerMention": format!("<@{}>", i.user),
+        "opponentMention": format!("<@{opponent}>"), "opponentDiscordUserId": opponent};
+    let send = card("discord/duelCard", "buildChallengeCard", &[input]).and_then(|data| bot.discord.send(channel, data));
+    let Ok(message) = send else { return failed(); };
+    let receipt = edit(bot, i, status(bot, "success", "Posted", "Friendly simulation challenge posted."));
+    finish(receipt, || {
+        // Only the public message can be registered. The private receipt has a separate ID.
+        if let Some(message_id) = public_message_id(&message) {
+            let _ = bot.game.post(&format!("{API}/duels/{}/message", encoded(id)), object!{"messageId": message_id});
+        }
+    })
+}
+
+fn resolution_error(bot: &Bot, error: &PocketRealmApiError) -> Json {
+    if needs_link(&error.code) {
+        status(bot, "warning", "Link required", "Link your PocketRealm account first with /link.")
+    } else if matches!(error.status, 404 | 409 | 410)
+        || matches!(error.code.as_str(), "DISCORD_DUEL_EXPIRED" | "DISCORD_DUEL_NOT_PENDING" | "DISCORD_DUEL_NOT_FOUND") {
+        status(bot, "warning", "Duel unavailable", "That friendly duel is no longer available. Start a new /duel.")
+    } else {
+        status(bot, "error", "Duel failed", "Unable to resolve that friendly duel right now. Please try again later.")
+    }
+}
+
+fn apply(bot: &Bot, i: &Interaction, data: Json, deferred: bool) -> Done {
+    let result = if deferred { edit(bot, i, data) } else { bot.discord.answer(i, 7, data).map(|_| ()) };
+    let Err(e) = result else { return Ok(()); };
+    if number(get(&i.message, "flags")) & 32768 != 0 { return Err(e); }
+    let warning = status(bot, "warning", "Duel unavailable",
+        "This duel was started before a bot update and can no longer be updated here. Run /duel to start a fresh one.");
+    if deferred {
+        follow(bot, i, warning)
+    } else if matches!(e.status, Some(400 | 403)) && e.code != Some(40060) {
+        // The update was explicitly rejected. Never retry an ambiguous callback.
+        i.answered.store(false, std::sync::atomic::Ordering::Release);
+        reply(bot, i, warning)
+    } else {
+        Err(e)
+    }
+}
+
+fn replay(bot: &Bot, i: &Interaction, id: &str, page: &Json) -> Done {
+    bot.discord.answer(i, 6, Json::Null)?;
+    let page = botcards::show(page);
+    let path = format!("{API}/duels/{id}/replay?page={page}");
+    if let Some(replay) = bot.game.get(&path).ok().and_then(|value| replay_data(&value).cloned()) {
+        if let Ok(data) = card("discord/duelCard", "buildReplayCard", &[replay]) {
+            if edit(bot, i, data).is_ok() { return Ok(()); }
+        }
+    }
+    follow(bot, i, status(bot, "error", "Replay unavailable", "Unable to load the friendly simulation replay right now."))
+}
+
+pub fn run(bot: &Bot, i: &Interaction) -> Done {
+    if i.kind == 2 { return challenge(bot, i); }
+    let Some(parsed @ Json::Object(_)) = button(i, "parseDuelButtonId") else {
+        return unsupported(bot, i);
+    };
+    let action = field(&parsed, "action");
+    let id = encoded(field(&parsed, "duelId"));
+    match action {
+        "replay" => return replay(bot, i, &id, get(&parsed, "page")),
+        "builds" => return reply(bot, i, status(bot, "info", "Builds unavailable",
+            "Build previews are not available for friendly simulations yet.")),
+        "rematch" => return reply(bot, i, status(bot, "info", "Rematch", "Use /duel to start a rematch for now.")),
+        "accept" | "decline" => {}
+        _ => return unsupported(bot, i),
+    }
+    if field(&parsed, "targetDiscordUserId") != i.user {
+        return reply(bot, i, status(bot, "warning", "Wrong player", "Only the challenged player can use this duel button."));
+    }
+    if action == "decline" {
+        let args = [object!{"declinerMention": format!("<@{}>", i.user)}];
+        return apply(bot, i, card("discord/duelCard", "buildDeclineCard", &args)?, false);
+    }
+    bot.discord.answer(i, 6, Json::Null)?;
+    let body = object!{"acceptedByDiscordUserId": i.user.clone()};
+    match bot.game.post(&format!("{API}/duels/{id}/resolve"), body) {
+        Err(error) => follow(bot, i, resolution_error(bot, &error)),
+        Ok(value) => match resolved(&value) {
+            Some(duel) => apply(bot, i, card("discord/duelCard", "buildResultCard", &[duel.clone()])?, true),
+            // The button is already acknowledged. Leave the public challenge intact.
+            None => Ok(()),
+        },
+    }
+}
+
+#[test]
+fn register_public_card_even_if_private_edit_fails() {
+    let mut count = 0;
+    let lost = Refusal { status: None, code: None };
+    assert!(finish(Err(lost), || count += 1).is_err());
+    assert_eq!(count, 1);
+    assert!(finish(Ok(()), || count += 1).is_ok());
+    assert_eq!(count, 2);
+}
+
+#[test]
+fn malformed_challenge() {
+    for data in [Json::from("<html>"), object!{}, object!{"duel":Json::Null}, object!{"duel":object!{"id":""}}] {
+        assert!(challenge_id(&data).is_none());
+    }
+    assert_eq!(challenge_id(&object!{"duel":object!{"id":"d1"}}), Some("d1"));
+}
+
+#[test]
+fn malformed_resolution() {
+    for data in [Json::from("<html>"), object!{}, object!{"duel":Json::Null}, object!{"duel":object!{"id":"d1"}}] {
+        assert!(resolved(&data).is_none());
+    }
+}
+
+#[test]
+fn malformed_replay() {
+    for data in [Json::from("<html>"), object!{}, object!{"replay":Json::Null}, object!{"replay":object!{}}] {
+        assert!(replay_data(&data).is_none());
+    }
+}
+
+#[test]
+fn public_message_prefers_outer_string_even_when_empty() {
+    let nested = object!{"message":object!{"id":"nested"}};
+    assert_eq!(public_message_id(&object!{"resource":nested.clone()}), Some("nested"));
+    for (id, expected) in [(Json::Null, Some("nested")), ("".into(), None), ("outer".into(), Some("outer"))] {
+        assert_eq!(public_message_id(&object!{"id":id,"resource":nested.clone()}), expected);
+    }
+}
+
+#[test]
+fn draw_without_winner_and_replay_icons() {
+    let response = object!{"duel":object!{"id":"d1","challengerUsername":"Red","targetUsername":"Blue",
+        "isDraw":true,"winnerUsername":Json::Null}};
+    let duel = resolved(&response).unwrap();
+    let result = botcards::show(&card("discord/duelCard", "buildResultCard", &[duel.clone()]).unwrap());
+    assert_eq!(result.matches("<:draw:").count(), 2);
+    assert!(result.contains("duel:replay:d1:1") && !result.contains("duel:accept:") && !result.contains("duel:decline:"));
+    let entries = vec![object!{"action":"spell","spellName":"Mend","healAmount":7u32},
+        object!{"action":"spell","spellName":"Spark","isCritical":true,"targetMagicDefence":2u32,"damage":9u32}];
+    let replay = object!{"id":"d1","page":1u32,"pageSize":10u32,"entries":entries,"hasMore":false};
+    let result = botcards::show(&card("discord/duelCard", "buildReplayCard", &[replay]).unwrap());
+    for token in ["<:heal_hp:", "#1", "<:crit:", "#2"] { assert!(result.contains(token)); }
+}

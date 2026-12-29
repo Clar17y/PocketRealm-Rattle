@@ -9,8 +9,119 @@
     "visible": 200,
     "zones": 9
   },
+  "bot": {
+    "announce": {
+      "steps": 16
+    },
+    "boundaries": {
+      "steps": 7
+    },
+    "disabled": {
+      "steps": 5
+    },
+    "duel": {
+      "steps": 41
+    },
+    "early": {
+      "steps": 4
+    },
+    "expiry": {
+      "steps": 5
+    },
+    "fatal": {
+      "steps": 2
+    },
+    "faults": {
+      "steps": 17
+    },
+    "gateway": {
+      "steps": 11
+    },
+    "jobs": {
+      "steps": 13
+    },
+    "link-report": {
+      "steps": 14
+    },
+    "lookup": {
+      "steps": 19
+    },
+    "malformed": {
+      "steps": 46
+    },
+    "malformed-duel": {
+      "steps": 10
+    },
+    "notify": {
+      "steps": 15
+    },
+    "pair-duel": {
+      "steps": 30
+    },
+    "pair-link": {
+      "steps": 27
+    },
+    "pair-notices": {
+      "steps": 30
+    },
+    "pair-search": {
+      "steps": 29
+    },
+    "pair-support": {
+      "steps": 18
+    },
+    "pair-trouble": {
+      "named": 4,
+      "steps": 13
+    },
+    "pair-xp": {
+      "steps": 19
+    },
+    "player": {
+      "steps": 29
+    },
+    "pure-cards": {
+      "calls": 131
+    },
+    "pure-commands": {
+      "calls": 241
+    },
+    "pure-config": {
+      "calls": 135
+    },
+    "pure-duel": {
+      "calls": 101
+    },
+    "pure-xp": {
+      "calls": 58
+    },
+    "staff": {
+      "steps": 23
+    },
+    "start": {
+      "steps": 2
+    },
+    "stop": {
+      "steps": 4
+    },
+    "support": {
+      "steps": 14
+    },
+    "support-conflict": {
+      "steps": 4
+    },
+    "support-status": {
+      "steps": 16
+    },
+    "welcome": {
+      "steps": 12
+    },
+    "xp": {
+      "steps": 23
+    }
+  },
   "capacity": 64,
-  "changed": 83,
+  "changed": 98,
   "client": {
     "commit": "f9cd6f89d1423695806cc7320c71807d98fb471c",
     "files": 73,
@@ -18,7 +129,7 @@
     "metadata": {
       "LICENSE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
       "NOTICE": "c7e65f611fbac35e0f370176f361c247d971dbd43068b2bd5c5fc6dfea29b7f6",
-      "README.md": "5f23fa5b1f37818b4c592f57797857b16eb8957135d377f6a069a74e491e4560",
+      "README.md": "5f81638fcdf45303a9efc6b3dda6465f81624028859209171ece04205b2b3d05",
       "SOURCES.json": "b82dbe4c7a03b8dbe665b9d962fb62dad0491757a3f539b40cd700e7d833bcea",
       "crypto/BUILD.bazel": "e5d362bf0e05479959473a8efb53e3708105874c01d8d84e5427787e1abb4668",
       "postgres/BUILD.bazel": "d7d61131e7d2cb6599868e0734bf93f288203155f332b18929eb54b8c2511d6c",
@@ -26,8 +137,8 @@
       "x509/BUILD.bazel": "d7e9272a5ea0d19385756bee107d0fef46076b9fe3e1ece9527ee77efa17bb59"
     }
   },
-  "differences": "5bd412e8e990bd8a37af8212cd68d837c65771fd11ab70f6536d852b89fcb4b5",
-  "fields": 1033,
+  "differences": "552fa317e0069406ca3386a8e74bc0b4a2f2f2b0fc014e664a800651e94ed2d9",
+  "fields": 1323,
   "observations": "954e4812a058f8fa3d9c1ae03642a27258f862d58fa8665102209007d9b07f3a",
   "plan": {
     "check.py": {
@@ -45,6 +156,20 @@
       "visit": "traces",
       "wake": "farewell"
     },
+    "discord_desk.py": {
+      "lost_notice": "delivery",
+      "over_cap": "messages",
+      "pending": "clocks",
+      "twice_scout": "scout",
+      "twice_ticket": "delivery",
+      "unlinked": "notices"
+    },
+    "discord_links.py": {
+      "late_code": "code_lifetime",
+      "repeat_duel": "duels",
+      "reuse_code": "code_lifetime",
+      "season_rank": "ranking"
+    },
     "faults.py": {
       "balance": "saved_balance",
       "expired": "fallback",
@@ -58,9 +183,19 @@
       "app/src/main.rt",
       "app/src/standstill.rt",
       "base/src/lib.rt",
+      "bot/cards/src/lib.rt",
+      "bot/gate/pure/src/lib.rt",
+      "bot/gate/src/lib.rt",
+      "bot/gate/standstill.rt",
+      "bot/rules/src/lib.rt",
+      "bot/src/lib.rt",
+      "bot/src/main.rt",
+      "bot/src/scenario.rt",
       "desk/src/lib.rt",
       "door/probe/src/main.rt",
       "door/src/lib.rt",
+      "https/pure/src/lib.rt",
+      "https/src/lib.rt",
       "limits/src/lib.rt",
       "live/bridge/src/lib.rt",
       "live/probe/src/main.rt",
@@ -71,6 +206,10 @@
       "parts/awards/src/lib.rt",
       "parts/awards/trials/src/main.rt",
       "parts/battle/src/lib.rt",
+      "parts/discord/desk/src/lib.rt",
+      "parts/discord/member/pure/src/lib.rt",
+      "parts/discord/member/src/lib.rt",
+      "parts/discord/src/lib.rt",
       "parts/entry/src/lib.rt",
       "parts/goods/src/lib.rt",
       "parts/goods/trials/src/main.rt",
@@ -85,17 +224,23 @@
       "parts/rounds/trials/src/main.rt",
       "parts/src/lib.rt",
       "parts/world/src/lib.rt",
+      "push/pure/src/lib.rt",
+      "push/src/lib.rt",
       "rows/accounts/src/lib.rt",
       "rows/common/src/lib.rt",
       "rows/events/src/lib.rt",
       "rows/guilds/src/lib.rt",
       "rows/items/src/lib.rt",
+      "rows/outside/src/lib.rt",
       "rows/quests/src/lib.rt",
       "rows/src/lib.rt",
       "rows/support/src/lib.rt",
       "rows/trials/src/main.rt",
       "rows/world/src/lib.rt",
+      "shared/arena/src/lib.rt",
       "shared/bag/src/lib.rt",
+      "shared/champion/pure/src/lib.rt",
+      "shared/champion/src/lib.rt",
       "shared/events/src/lib.rt",
       "shared/events/trials/src/main.rt",
       "shared/fighters/src/lib.rt",
@@ -115,6 +260,8 @@
       "shared/settle/trials/src/main.rt",
       "shared/tax/src/lib.rt",
       "shared/tax/trials/src/main.rt",
+      "triage/pure/src/lib.rt",
+      "triage/src/lib.rt",
       "turns/src/lib.rt",
       "words/src/lib.rt",
       "works/src/lib.rt",
@@ -123,9 +270,41 @@
     "mail.py": [
       "letter"
     ],
+    "payments.py": {
+      "bot_key": "guards",
+      "changed_bytes": "ownership",
+      "double_grant": "ownership",
+      "lost_grant": "farewell",
+      "siblings": "concurrent",
+      "wrong_owner": "ownership"
+    },
     "proof": [
       "app/cooldown.global",
       "app/cooldown.other",
+      "bot/cards/fits.limit",
+      "bot/cards/fits.excess",
+      "bot/cards/remaining.bound",
+      "bot/cards/remaining.exact",
+      "bot/gate/pure/backoff.bounded",
+      "bot/gate/pure/backoff.double",
+      "bot/gate/pure/identify_delay.budget",
+      "bot/gate/pure/identify_delay.spacing",
+      "bot/gate/pure/again.bounded",
+      "bot/gate/pure/again.server",
+      "bot/gate/pure/fatal.lost",
+      "bot/gate/pure/fatal.intents",
+      "bot/gate/pure/fatal.credentials",
+      "bot/gate/pure/resume.abandoned",
+      "bot/gate/pure/resume.brief",
+      "bot/gate/pure/resume.expired",
+      "bot/gate/pure/resume.invalid",
+      "bot/gate/pure/step.reconnect",
+      "bot/gate/pure/step.identify",
+      "bot/gate/pure/step.same",
+      "bot/rules/width.lower",
+      "bot/rules/width.upper",
+      "bot/rules/enough.eligible",
+      "bot/rules/enough.short",
       "desk/again.ends",
       "desk/again.only",
       "desk/after.onward",
@@ -142,15 +321,15 @@
       "desk/pick.first",
       "desk/pick.idle",
       "desk/pick.order",
+      "https/pure/room.limit",
+      "https/pure/remaining.limit",
+      "https/pure/remaining.room",
+      "https/pure/visible.single",
       "limits/remaining.exact",
       "limits/seconds.exact",
       "live/delay.ping",
       "live/delay.pong",
       "live/fits.bounded",
-      "mail/pure/space.limit",
-      "mail/pure/remaining.limit",
-      "mail/pure/remaining.room",
-      "mail/pure/visible.single",
       "mail/pure/delay.bounded",
       "mail/pure/delay.last",
       "parts/awards/bonus.exact",
@@ -158,6 +337,16 @@
       "parts/awards/centered.exact",
       "parts/awards/centered.bounded",
       "parts/battle/seconds.exact",
+      "parts/discord/desk/grant.small",
+      "parts/discord/desk/grant.cap",
+      "parts/discord/desk/grant.full",
+      "parts/discord/member/pure/expiry.later",
+      "parts/discord/member/pure/expiry.code",
+      "parts/discord/member/pure/expiry.challenge",
+      "parts/discord/member/pure/offset.bound",
+      "parts/discord/member/pure/offset.exact",
+      "parts/discord/member/pure/fresh.disabled",
+      "parts/discord/member/pure/fresh.expired",
       "parts/entry/default_lifetime.access",
       "parts/entry/default_lifetime.rotation",
       "parts/goods/bounded.offense",
@@ -175,10 +364,23 @@
       "parts/rounds/vacancies.exact",
       "parts/world/unused.exact",
       "parts/world/unused.bound",
+      "push/pure/expired.only",
+      "push/pure/expired.missing",
+      "push/pure/expired.gone",
+      "push/pure/fits.room",
+      "push/pure/fits.accept",
+      "push/pure/plaintext.final_mark",
+      "push/pure/record.frame",
       "rows/common/in_range.exact",
       "shared/bag/available.exact",
       "shared/bag/available.bounded",
       "shared/bag/available.full",
+      "shared/champion/pure/days_ms.exact",
+      "shared/champion/pure/start.current",
+      "shared/champion/pure/start.retained",
+      "shared/champion/pure/start.choice",
+      "shared/champion/pure/fresh.age",
+      "shared/champion/pure/retry.last",
       "shared/fighters/several.exact",
       "shared/gear/warning.exact",
       "shared/gear/warning.exclusive",
@@ -200,6 +402,18 @@
       "turns/known.part",
       "words/fits.exact"
     ],
+    "push.py": {
+      "bot_device": "pages",
+      "empty_page": "pages",
+      "gone_push": "outcomes",
+      "private_push": "local",
+      "push_early": "commits",
+      "push_limit": "limits",
+      "push_page": "pages",
+      "push_player": "bound",
+      "push_rest": "rest",
+      "push_service": "services"
+    },
     "rounds.py": {
       "deadline": "broken_run",
       "optional": "refused_event",
@@ -225,7 +439,7 @@
       "turns"
     ]
   },
-  "routes": 246,
+  "routes": 278,
   "sample": [
     {
       "caught": [
@@ -409,6 +623,131 @@
       "sha256": "3db1a8c58e5dc69ac08ca15514878dc7bc5012db4c162ce189df2c29e9bd90f8",
       "steps": 3
     },
+    "discord-awards": {
+      "requests": 5,
+      "sha256": "c9512a0de5ce62be66491ba2b747b078b5b400cd2d10625c410c7d3feb5289e1",
+      "steps": 5
+    },
+    "discord-catalog": {
+      "requests": 11,
+      "sha256": "e792cfe963a3ee000dd1703c117a925075a74f1184dd88200ff06fac7f3df6cc",
+      "steps": 11
+    },
+    "discord-characters": {
+      "requests": 11,
+      "sha256": "c5beca4740244181a618160029c90d93b979c978eabd9f0033c2f05200c94e4a",
+      "steps": 11
+    },
+    "discord-claims": {
+      "requests": 27,
+      "sha256": "f8dca8ef7cedbb2b8194d5c1e6ec6e1312316606b00cd657b21d3d96dbdb2e05",
+      "steps": 27
+    },
+    "discord-duel-errors": {
+      "requests": 29,
+      "sha256": "de9c166c349b73efdae11beb20b2dd453fee832b040564561f96522274c1c145",
+      "steps": 29
+    },
+    "discord-duels": {
+      "requests": 11,
+      "sha256": "bc721d2dd8f026fdabfe7daf536435835eca27a1a77fdb1f51f0d888a4a6e1c8",
+      "steps": 11
+    },
+    "discord-entry": {
+      "requests": 11,
+      "sha256": "ea5a7a208801b72ca741bfd5ca344a785cd6dceba1de5f8fcbc530105f07fc0c",
+      "steps": 11
+    },
+    "discord-guards": {
+      "requests": 41,
+      "sha256": "e49519491d6a97f31b9e1a92a718f08bd1f660988b055711facc94765e3ef5b7",
+      "steps": 41
+    },
+    "discord-inbox": {
+      "requests": 5,
+      "sha256": "a7605cb59c78df6d352809a21663db6fb9531020e6f5c040b597ca0ab283855d",
+      "steps": 5
+    },
+    "discord-keys": {
+      "requests": 29,
+      "sha256": "504c976d3e1c4eceaaf959ac2f82ee358658dd42c1e4d51a6114f4beae38f52c",
+      "steps": 29
+    },
+    "discord-link": {
+      "requests": 19,
+      "sha256": "ac16651fc86b0620ee6e66919ee5377ea2e1480d25ebc02eb17c7dacb8cf543b",
+      "steps": 19
+    },
+    "discord-notice-limits": {
+      "requests": 25,
+      "sha256": "159a588a1733866dab3f0e21898c31a28010dd180b01dee2936c2e00860a7a70",
+      "steps": 25
+    },
+    "discord-notices": {
+      "requests": 30,
+      "sha256": "3763edd7ac5f3e8a7c1a6002bda8ec73901916e03ad60b7efc48959c5963e263",
+      "steps": 30
+    },
+    "discord-outbox": {
+      "requests": 5,
+      "sha256": "aa465c0ac2261138b2de506c04f8ba53e4965547b7a9ccc9ecdce712aeab4f29",
+      "steps": 5
+    },
+    "discord-outcomes": {
+      "requests": 6,
+      "sha256": "dfd2d55eb456a55ae922b5e2c66e15936d163bb0af1106bcb706c1942256e292",
+      "steps": 6
+    },
+    "discord-races": {
+      "requests": 70,
+      "sha256": "a2811ed8eef01bf98c0cb8eaa5130fbd6fbaf003c541515b08cfd30fe89e0650",
+      "steps": 36
+    },
+    "discord-read-errors": {
+      "requests": 27,
+      "sha256": "53a108d460ca4c087c3ed2162ab5836810d64c829adfc180a6ab2849fa036df5",
+      "steps": 27
+    },
+    "discord-report-fields": {
+      "requests": 11,
+      "sha256": "9e4de7ea3ad669f78a3d72e04b25c12956c4690d8b798b0a279df519c576a532",
+      "steps": 11
+    },
+    "discord-search": {
+      "requests": 34,
+      "sha256": "571c26a243454866cbb7afbf68e77890084faf5b60a2dd25a1e2ff026dbc7b69",
+      "steps": 34
+    },
+    "discord-search-fields": {
+      "requests": 28,
+      "sha256": "bde1816b7fc7bfaeff58905a7cd5d934c974094aedd5c885187255eff63f28df",
+      "steps": 28
+    },
+    "discord-support": {
+      "requests": 26,
+      "sha256": "655c3e75a4b5346369a11b1644c39957f4898c6cbefcd2392edb37225edb61cd",
+      "steps": 26
+    },
+    "discord-ticket-errors": {
+      "requests": 38,
+      "sha256": "199c4e4e76f18de7beb01ece39e519e0b1b2dca1bdde70cefdd8e519e3090841",
+      "steps": 38
+    },
+    "discord-webhook": {
+      "requests": 14,
+      "sha256": "b3435af7ac45fa2542f8fc145d0781f1d0cec812260aa09dd8354dbc92d4fa6d",
+      "steps": 14
+    },
+    "discord-xp": {
+      "requests": 16,
+      "sha256": "8fbe07b85807e8255bcc56049e3d79511442ec095499b6efb111cdaf5b1e71e7",
+      "steps": 16
+    },
+    "discord-xp-limits": {
+      "requests": 30,
+      "sha256": "22844cc7eb58efeb4ac24dde513876f8b98eb748c8a91f818d11a6cfa302571e",
+      "steps": 30
+    },
     "draining": {
       "requests": 3,
       "sha256": "962ed6c1f38a8826ba06fd48063b8f294f05ddf2080074e85de2f767f3b2a1b9",
@@ -444,6 +783,11 @@
       "sha256": "3d0bcce69cc9df050206d3682ae1182999aace3e8f99757ebd4801898e6f473f",
       "steps": 16
     },
+    "found-old": {
+      "requests": 27,
+      "sha256": "7cbce4a27b500b8cedfb3e175eae962015c1b2793499d8ea39a758e25ee7f8f9",
+      "steps": 27
+    },
     "found-roads": {
       "requests": 3,
       "sha256": "1a3073250519b06459d8bb609d69aff05f6b2371a3eb536b0ed339ea8bceef94",
@@ -453,6 +797,11 @@
       "requests": 3,
       "sha256": "00be718d9ffdc0e4c31049a34b278d63899fcc4e674b1910738ac7174579859e",
       "steps": 3
+    },
+    "found-twins": {
+      "requests": 12,
+      "sha256": "eb529f7f8c113ad3ef83d08246e22e7599af21c0a093ea6dabdeb3268f94da0b",
+      "steps": 12
     },
     "friends": {
       "requests": 66,
@@ -519,6 +868,66 @@
       "sha256": "d2145b24dbcff33e59161b52561745ffa46755527a7f28db0651d808cea05a6d",
       "steps": 22
     },
+    "pay-access": {
+      "requests": 38,
+      "sha256": "a7dab3ca8eca082480d0328807524b63799153c728c7e4285d18edf8296b7515",
+      "steps": 38
+    },
+    "pay-admin": {
+      "requests": 27,
+      "sha256": "80006d7d14e79d6dc01f4e7305c666e0fbe663d4fdcc51d0b4022e579c3b24ba",
+      "steps": 27
+    },
+    "pay-checkout": {
+      "requests": 20,
+      "sha256": "802e634c7f42ef074571e0eaf7abf453e096bc3d28530f2519b1f39537fd354a",
+      "steps": 20
+    },
+    "pay-confirm": {
+      "requests": 30,
+      "sha256": "e1efa2f7768d0a777da8a1af784d02671351e4c555ecaf1e09b4c9a03043e3c2",
+      "steps": 30
+    },
+    "pay-events": {
+      "requests": 32,
+      "sha256": "429cd7fcfd3c42982d1f59041212e966ebdeabbb04c1bb70765158046238f277",
+      "steps": 32
+    },
+    "pay-failures": {
+      "requests": 25,
+      "sha256": "de7424eafdeda95238477973b60cdde52459b759ed54d15cc9d2d4887021025b",
+      "steps": 25
+    },
+    "pay-global": {
+      "requests": 124,
+      "sha256": "3b27f3532641ba6f7ab4f1b0d9130dfc9be3fc67c23f7bcce1e33af44ded8aa8",
+      "steps": 37
+    },
+    "pay-keys": {
+      "requests": 23,
+      "sha256": "342da8468e4011c6cadf17893ecf03e659abc0a6b795b406fbe6e5613cee6da2",
+      "steps": 23
+    },
+    "pay-limits": {
+      "requests": 65,
+      "sha256": "a82acf68e78e2fde60d26b6cd0f1b374ff6efc35f166cf8c32436a490751076b",
+      "steps": 36
+    },
+    "pay-races": {
+      "requests": 47,
+      "sha256": "3013278b986056d38fd962040fb729df6f59d304aa6ac160a588d23886246773",
+      "steps": 28
+    },
+    "pay-season": {
+      "requests": 22,
+      "sha256": "012c17a34f1227b094f71d9a66668f83ff01ccddc3870c0dfe4b07fb245ff9b8",
+      "steps": 22
+    },
+    "pay-signatures": {
+      "requests": 24,
+      "sha256": "1a6dc9e6ce817fe7e2aa74d35e09afab8cbcd323fbae1df3d4c8557dd1c10842",
+      "steps": 24
+    },
     "player": {
       "requests": 64,
       "sha256": "a2e6ad0c8a09d2dec5e2b63e978cb88383c54dad1102a7b2d24842fc9fe0e823",
@@ -528,6 +937,182 @@
       "requests": 9,
       "sha256": "8718192f6ebabb3528e3ec0f740c49fabe3bda57179c0ed990825303581eae3f",
       "steps": 9
+    },
+    "push-aged": {
+      "requests": 3,
+      "sha256": "2fa1e660e43fb1e1037229f2e720e171ac363a18f830f08fd5f385e2c515539d",
+      "steps": 3
+    },
+    "push-arena": {
+      "requests": 15,
+      "sha256": "b49647a42f660eb20fa8dfbfa0f6452819e951497ffd76682b8129201e1a2ca6",
+      "steps": 15
+    },
+    "push-boss": {
+      "requests": 13,
+      "sha256": "9ab84a470567c4dfd2bfe8699fa2388768ef33c68a47cdd3511a4ad5d319cb7d",
+      "steps": 13
+    },
+    "push-catchup": {
+      "requests": 19,
+      "sha256": "ae00c4f23f8220870967cd8cbe29df83e2e92d729ccafe10a93b8484bd4259d2",
+      "steps": 19
+    },
+    "push-cooldown": {
+      "requests": 2,
+      "sha256": "6961c828686a9092346a3144bfe56037334c858cc08fe75577d2c18cea34c878",
+      "steps": 2
+    },
+    "push-delivery": {
+      "requests": 24,
+      "sha256": "a50615b3905d9318054da2d2fc25be9f9aa353c5734fb4f53d47e09dbc5832d0",
+      "steps": 24
+    },
+    "push-devices": {
+      "requests": 17,
+      "sha256": "bdc4d7b496980c38d2647dfaa3caaa9fce1dbca76aa6154b37b1b89e59327728",
+      "steps": 17
+    },
+    "push-discovery": {
+      "requests": 5,
+      "sha256": "3d3210f6855204978fd1a6b690c53014c7d2a5d337d32099c345667910d7c0d0",
+      "steps": 5
+    },
+    "push-expedition": {
+      "requests": 13,
+      "sha256": "e5abc6c5f20776fa8722152f49c9411d542f0491fb731284f4e98fd361202484",
+      "steps": 13
+    },
+    "push-expired": {
+      "requests": 15,
+      "sha256": "ca120bef2d4278da7e4968e26e7004278aebcb84820662948da27d539505e81e",
+      "steps": 15
+    },
+    "push-explore": {
+      "requests": 3,
+      "sha256": "4d65f2b23e721eca501bf1e02a828766f4530105e16614062accd0063956db03",
+      "steps": 3
+    },
+    "push-guards": {
+      "requests": 38,
+      "sha256": "79d2dc7f0ce1d8237862ebc9880156c982ff0b30bd6d3b5d71b002a266558ccf",
+      "steps": 38
+    },
+    "push-inputs": {
+      "requests": 36,
+      "sha256": "b5e90a838038f8bc5e40dca3ce91f2783d6e01ba6a5c06d77f8c986f073ac949",
+      "steps": 36
+    },
+    "push-keys": {
+      "requests": 13,
+      "sha256": "8ef272dfafe4b9ff162c714130e8a97a6213c9e21418bc7799d07f91d6aca099",
+      "steps": 13
+    },
+    "push-launch": {
+      "requests": 34,
+      "sha256": "a96db883592a8d1287e29f95fc615814f90665c6a2f70beb8de17f98155e4b29",
+      "steps": 34
+    },
+    "push-limits": {
+      "requests": 13,
+      "sha256": "7bc6278f259c92e82e9982a9f99ccadcfdd355db539838e3f61776abd83210d7",
+      "steps": 13
+    },
+    "push-login": {
+      "requests": 3,
+      "sha256": "5404a17999b5944f53a46ce5d11384127186aad3ccaf917d877e93be58b7962f",
+      "steps": 3
+    },
+    "push-matches": {
+      "requests": 10,
+      "sha256": "8ba70601e61cc92bce2188d7a0be7ed525039c307ebf8cefceb106e54273768e",
+      "steps": 10
+    },
+    "push-noboss": {
+      "requests": 2,
+      "sha256": "f903972cada010515869b32b993040ff2a921926800fa3528370561f600b5c51",
+      "steps": 2
+    },
+    "push-nowild": {
+      "requests": 2,
+      "sha256": "aea722e6d8d18754a84ddbaec303da76064667fdc8d198015bb4c287381e23d7",
+      "steps": 2
+    },
+    "push-occupied": {
+      "requests": 2,
+      "sha256": "db2a14d3316b60806168808dedecd5fcc3ad610084f6fdfe254afa79cb7b1365",
+      "steps": 2
+    },
+    "push-overlap": {
+      "requests": 26,
+      "sha256": "7f82f4c22ccaf4986d0d4efcc203a0383043fb8e78f852f19d82052b21eaf491",
+      "steps": 15
+    },
+    "push-parser": {
+      "requests": 9,
+      "sha256": "d8e2bfbdf5e76f9f9b846a4b047f6d048e32016c839ba1328ce3e6862f3d6f8c",
+      "steps": 9
+    },
+    "push-party": {
+      "requests": 4,
+      "sha256": "14c4640f0de84efde66b91e3d3e79204582f60754ed979b3a2f7a5898f1e5fdd",
+      "steps": 4
+    },
+    "push-preferences": {
+      "requests": 22,
+      "sha256": "1b522ba4f8f4559dddf0536cca450b4963fe25fa0307ea1af09e08e60b76eddf",
+      "steps": 22
+    },
+    "push-pvp": {
+      "deferred": 4,
+      "requests": 31,
+      "sha256": "c90a629be10be5d99032dc426ebdfbb9e90b2cea2346dedf9d843d1fa7d1a2db",
+      "steps": 31
+    },
+    "push-races": {
+      "requests": 27,
+      "sha256": "82fa7113ed3b794a2a6f4fd94aa09d3f016d24426b4e7235f221385afe2eee4e",
+      "steps": 17
+    },
+    "push-refresh": {
+      "requests": 4,
+      "sha256": "5a642c5ece73b0638322607f5d05412d7de74e1fab8a3c9eae0b0b4ca613561b",
+      "steps": 4
+    },
+    "push-rounds": {
+      "requests": 14,
+      "sha256": "f3155b70c779765a0f14129300f521055e611f38634fe81dd728ebee8f1804d1",
+      "steps": 14
+    },
+    "push-schedule": {
+      "requests": 8,
+      "sha256": "1fdf7dd939022dbc5804e75a7c2213f5ccf1b814b881ea3dee09da49bb3a639f",
+      "steps": 8
+    },
+    "push-season": {
+      "requests": 23,
+      "sha256": "b9c934deb2a1176f3c6a36e9bbd55b559545e562be421d23a32a0e65345cfc31",
+      "steps": 23
+    },
+    "push-settings": {
+      "requests": 25,
+      "sha256": "3159e28b862fd24f3848a1c0e73d3efa7f0e7d0df89331c9f8425d69a00cfcae",
+      "steps": 25
+    },
+    "push-spawn": {
+      "requests": 27,
+      "sha256": "ceaae97c3f73cd23cf8c34190c81fb7c1b5b36a20b1a53bdbc46bb9207f62b37",
+      "steps": 27
+    },
+    "push-triggers": {
+      "requests": 13,
+      "sha256": "8e40cd051b3b3fd77842e9c7ad56084dea14116f327f947b62a654f5fbbeff55",
+      "steps": 8
+    },
+    "push-wipe": {
+      "requests": 8,
+      "sha256": "f3ed24c5340d2cc3f7978f49a2919a46b6a5b4f29d49b159414c5ea5262cec32",
+      "steps": 8
     },
     "pvp": {
       "requests": 50,
@@ -680,11 +1265,7 @@
       "steps": 301
     }
   },
-  "template": "4e94872960a0e45096d98b580b7968c57e15e9dc3bdd88e859356191f71defd3",
-  "unserved": {
-    "Discord": 30,
-    "payments": 2
-  },
+  "template": "10206a49b326bd168520f1a1ccfb1250e801bbba33e6daf5baeeab8da011f3cc",
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000
 }

@@ -1,0 +1,54 @@
+//! The player can be any character of the linked account. Only the turn sweep needs the active one.
+use super::{Notice, appearance, encode, notice};
+use onlineworks::{Tx, Work};
+use std::sync::OnceLock;
+
+static ENABLED: OnceLock<()> = OnceLock::new();
+
+pub fn enable_discord() { let _ = ENABLED.set(()); }
+pub fn discord_enabled() -> bool { ENABLED.get().is_some() }
+
+pub fn notify_player(tx: &mut Tx<'_>, player: &str, item: Notice<'_>) -> Work<()> {
+    if !discord_enabled() { return Ok(()); }
+    let (kind, payload) = notice(item);
+    tx.aside(|tx| {
+        let now = tx.now;
+        tx.ask("INSERT INTO discord_notification_events(id,discord_guild_id,discord_user_id,type,payload,created_at)
+            SELECT gen_random_uuid()::text,l.discord_guild_id,l.discord_user_id,$2::text,$3::jsonb,
+                TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms'
+            FROM players p JOIN discord_account_links l ON l.account_id=p.account_id
+            JOIN discord_notification_preferences n USING(discord_guild_id,discord_user_id)
+            WHERE p.id=$1::text AND l.unlinked_at IS NULL AND n.type=$2 AND n.enabled",
+            &[&player, &kind, &encode(&payload), &now])?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+pub fn recruiting(tx: &mut Tx<'_>, guild: &str, tier: u32) -> Work<()> {
+    if !discord_enabled() { return Ok(()); }
+    let Some(members) = tx.aside(|tx| tx.ask("SELECT player_id FROM guild_members WHERE guild_id=$1::text", &[&guild]))?
+        else { return Ok(()) };
+    for member in &members {
+        if let Some(id) = rowbase::text(member, 0)? {
+            notify_player(tx, &id, Notice::Recruiting(tier))?;
+        }
+    }
+    Ok(())
+}
+
+/// A preference survives unlinking. Match both IDs of the active link even for a broadcast.
+pub fn boss_appeared(tx: &mut Tx<'_>, boss: &str, zone: &str) -> Work<()> {
+    if !discord_enabled() { return Ok(()); }
+    tx.aside(|tx| {
+        let now = tx.now;
+        tx.ask("INSERT INTO discord_notification_events(id,discord_guild_id,discord_user_id,type,payload,created_at)
+            SELECT gen_random_uuid()::text,discord_guild_id,discord_user_id,n.type,$1::jsonb,
+                TIMESTAMP 'epoch'+$2::bigint*INTERVAL '1 ms'
+            FROM discord_notification_preferences n JOIN discord_account_links l USING(discord_guild_id,discord_user_id)
+            WHERE l.unlinked_at IS NULL AND n.type='boss_appeared' AND n.enabled",
+            &[&encode(&appearance(boss, zone)), &now])?;
+        Ok(())
+    })?;
+    Ok(())
+}

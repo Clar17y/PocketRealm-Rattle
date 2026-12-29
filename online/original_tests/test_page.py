@@ -1,5 +1,7 @@
 """The page must agree with the list of verdicts."""
 from collections import Counter
+from functools import cache
+import gzip
 import json
 from pathlib import Path
 import re
@@ -9,17 +11,54 @@ HERE = Path(__file__).parent
 ORIGINAL = r"https://github\.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/([\w./]+)#L(\d+)"
 
 
+@cache
+def steps(path):
+    recording = json.loads(gzip.decompress((HERE.parents[1] / path).read_bytes()))
+    return [step["name"] for step in (recording if isinstance(recording, list) else recording["steps"])]
+
+
+def lines(name):
+    return [json.loads(line) for line in (HERE / name).read_text(encoding="utf-8").splitlines()]
+
+
 class Page(unittest.TestCase):
     def setUp(self):
-        self.page = (HERE / "README.md").read_text(encoding="utf-8")
-        self.tests = [json.loads(line) for line in (HERE / "verdicts.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.page, heading, self.additions = (HERE / "README.md").read_text(encoding="utf-8").partition(
+            "\n## Payments, push messages, Discord and the bot\n")
+        self.assertTrue(heading)
+        self.tests = lines("verdicts.jsonl")
 
     def test_the_table_counts_the_verdicts(self):
-        verdicts = "same", "named", "new", "not_applicable"
-        self.assertEqual({test["verdict"] for test in self.tests}, set(verdicts))
-        self.assertEqual(len({(test["file"], test["line"], test["test"]) for test in self.tests}), len(self.tests))
         counts = Counter((area, test["verdict"]) for test in self.tests for area in (test["area"], "Total"))
-        rows = re.findall(r"^\| \**([^|*]+?)\** \| \**([\d,]+)\** \|(.*)\|$", self.page, re.M)
+        self.check_table(self.page, self.tests, counts, ("same", "named", "new", "not_applicable"))
+
+    def test_the_additions_are_counted(self):
+        tests = lines("additions.jsonl")
+        verdicts = "same", "named", "different", "inner", "outside"
+        self.check_table(self.additions, tests, Counter((test["area"], test["verdict"]) for test in tests), verdicts)
+        served = sum(test["file"].startswith("apps/api/") for test in tests)
+        self.assertIn(f"The first comparison excluded {served} tests,", self.page)
+        for text in (f"cover the {served} tests", f"the {len(tests) - served} tests of the original's bot", f"these {len(tests)} tests"):
+            self.assertIn(text, self.additions)
+        outside = {test["file"] for test in tests if test["verdict"] == "outside"}
+        self.assertEqual(outside, {"apps/api/src/services/discordServerSetup.test.ts"})
+        for test in tests:
+            shown = test.get("shown_by", "")
+            for path in re.findall(r"\b(?:online|realm)/[\w./-]+\.(?:json\.gz|mjs|py|rt)\b", shown):
+                self.assertTrue((HERE.parents[1] / path).is_file(), path)
+            # A step of a recording follows with its number, its name or both.
+            for path, number, name in re.findall(
+                    r"(online/\S+?\.json\.gz)\W+(?:step |call )?(?:(\d+)(?![\d-]))?\W*([\w ./-]*)", shown):
+                with self.subTest(shown=shown):
+                    if number:
+                        self.assertTrue(name.startswith(steps(path)[int(number) - 1]))
+                    else:
+                        self.assertIn(name.strip(" ."), steps(path))
+
+    def check_table(self, page, tests, counts, verdicts):
+        self.assertEqual({test["verdict"] for test in tests}, set(verdicts))
+        self.assertEqual(len({(test["file"], test["line"], test["test"]) for test in tests}), len(tests))
+        rows = re.findall(r"^\| \**([^|*]+?)\** \| \**([\d,]+)\** \|(.*)\|$", page, re.M)
         self.assertEqual({row[0] for row in rows}, {area for area, _ in counts})
         for area, whole, rest in rows:
             with self.subTest(area=area):
@@ -68,7 +107,7 @@ class Page(unittest.TestCase):
         played = listed.partition("\n### In normal play\n")[2].partition("\n### ")[0].count("\n- **")
         report = " ".join((HERE.parent / "server/REPORT.in.md").read_text(encoding="utf-8").split())
         for sentence in (f"[{len(entries)} more differences](../original_tests/README.md)", f"{better} of them are better in the original.",
-                         f"A player can meet {played} of the {len(entries)} in normal play."):
+                         f"A player can meet {played} of the {len(entries)} in normal play on that first version."):
             self.assertIn(sentence, report)
 
 

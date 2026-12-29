@@ -23,7 +23,7 @@ fn error(checked: Result<Input, Refusal>) -> Option<Refusal> {
 fn no_route_hides_another()
     panics_only_if { ⊤ }
 {
-    assert_eq!(ROUTES.len(), 246);
+    assert_eq!(ROUTES.len(), 278);
     for route in ROUTES {
         let path = route.path.replace(':', "");
         let (found, _) = find(route.method, &path).unwrap();
@@ -344,4 +344,21 @@ fn object_order_and_repeated_keys()
     let result = request(Method::Post, "admin/player/attributes", "{}", body);
     assert!(matches!(result, Ok(Input::Attributes { attributes: Some(entries), .. })
         if entries == vec![(String::from("luck"), 2.0), (String::from("strength"), 1.0)]));
+}
+
+#[test]
+fn bot_fields_and_guards()
+    panics_only_if { ⊤ }
+{
+    let path = "/api/v1/discord/link-codes";
+    assert_eq!(refused(Method::Post, path, Sender::Player, "{}").unwrap(), "401 BOT_UNAUTHORIZED Bot API key missing or invalid");
+    let valid = r#"{"discordUserId":"12345678901234567","discordGuildId":"12345678901234567890"}"#;
+    assert!(refused(Method::Post, path, Sender::Bot, valid).is_none());
+    assert!(refused(Method::Post, path, Sender::Bot, &valid.replace("1234", "123")).is_some());
+    assert!(refused(Method::Post, path, Sender::Bot, &valid.replace("1234", "12345")).is_some());
+    assert!(refused(Method::Post, path, Sender::Bot, &valid.replace("{", r#"{"extra":1,"#)).is_some());
+    let ack = "/api/v1/discord/notifications/ack";
+    let both = r#"{"deliveredIds":["49b2bb4e-0000-4000-8000-000000000002"],"failedIds":["49b2bb4e-0000-4000-8000-000000000002"]}"#;
+    assert!(refused(Method::Post, ack, Sender::Bot, both).unwrap().contains("must not overlap"));
+    assert!(refused(Method::Post, ack, Sender::Bot, r#"{"deliveredIds":[],"failedIds":[]}"#).is_none());
 }

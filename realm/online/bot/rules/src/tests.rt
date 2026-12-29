@@ -1,0 +1,158 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn settings_and_rank()
+    panics_only_if { ⊤ }
+{
+    for (sep, matched) in [("\u{feff}", true), ("\u{85}", false)] {
+        let name = format!("boss{sep}damage");
+        assert_eq!(rank::call("resolveRankCategory", &name) == Some("boss_damage".into()), matched);
+        let choices = rank::call("getRankCategoryAutocompleteChoices", &name).expect("choices");
+        let expected = if matched { vec![object!{"name":"Boss Damage","value":"boss_damage"}] } else { vec![] };
+        assert!(choices == Json::List(expected));
+    }
+    assert!(config(&Json::Null).is_none());
+    assert!(url::is_url("https://[::1]:4443/a"));
+    assert!(url::is_url("redis://local:6379"));
+    assert!(!url::is_url("https://example.invalid:65536"));
+    assert!(!url::is_url("https://300.0.0.1/"));
+    assert!(!url::is_url("no scheme"));
+    assert!(settings::ids("1500000000000000001,").is_none());
+    assert!(settings::ids("1234567890123456").is_none());
+    assert!(settings::ids("12345678901234567890").is_some());
+    assert!(settings::ids("123456789012345678901").is_none());
+    assert!(settings::levels("0:1500000000000000001").is_none());
+    assert!(settings::emojis("duel=<:a:1500000000000000001>").is_none());
+    let map = settings::emojis("duel=<:ok:1500000000000000001>, duel = <a:OK:1500000000000000002>").expect("map");
+    assert_eq!(emoji("duel", &map), "<a:OK:1500000000000000002>");
+    assert_eq!(emoji("warning", &map), "⚠️");
+    let rank = rank::call("resolveRankCategory", " PVP--raTING!! ").expect("category");
+    assert_eq!(text(&rank), "pvp_rating");
+    assert_eq!(list(&rank::call("getRankCategoryAutocompleteChoices", "").expect("choices")).len(), 25);
+}
+
+#[test]
+fn evaluation()
+    panics_only_if { ⊤ }
+{
+    let message = object!{
+        "id": "30", "author": object!{ "id": "20" }, "guildId": "2", "channelId": "3",
+        "content": "ＦＵＬＬ width Ⅲ Café cafe\u{301} Ω 漢字 １２３"
+    };
+    let result = evaluate(&message, &Json::Null);
+    assert_eq!(field(&result, "fingerprint"), "7e8f19530980414e20487038f6a1b4f399849a40930206ef749ac08723ce8170");
+    assert!(call("xp/messageXp", "evaluateXpMessage", &[message.clone()]) == Some(result.clone()));
+    assert!(yes(get(&result, "eligible")));
+    let ignored = object!{ "xpEligibleChannelIds": vec!["3"], "xpIgnoredChannelIds": vec!["3"] };
+    assert_eq!(field(&evaluate(&message, &ignored), "reason"), "ignored_channel");
+    assert_eq!(normalize("https://x\n\u{1d400}b\u{f6} e\u{301}\u{323}"), "<url> ab\u{f6} \u{1eb9}");
+    assert_eq!(normalize("http://y ab\u{f6} e\u{323}\u{301}"), "<url> ab\u{f6} \u{1eb9}");
+    assert_eq!(normalize("https://x\tNorth"), "<url> north");
+    for prefix in ["/","!"] {
+        let command = object!{"guildId":"2","channelId":"3","author":object!{"id":"20"},"id":"30",
+            "content":format!("\u{feff}{prefix}command long enough for XP")};
+        assert_eq!(field(&evaluate(&command, &Json::Null), "reason"), "command");
+    }
+    let command = object!{ "content": " /go" };
+    assert_eq!(field(&evaluate(&command, &ignored), "reason"), "command");
+    assert_eq!(field(&evaluate(&Json::Null, &Json::Null), "reason"), "too_short");
+    assert_eq!(normalize("각 각"), "각 각");
+}
+
+#[test]
+fn role_threshold()
+    panics_only_if { ⊤ }
+{
+    let replaced = settings::levels("2:1500000000000000017,5:1500000000000000018,02:1500000000000000019").expect("roles");
+    assert_eq!(list(&replaced).len(), 2);
+    assert_eq!(text(arg(list(arg(list(&replaced), 0)), 1)), "1500000000000000019");
+    assert_eq!(text(arg(list(arg(list(&replaced), 1)), 1)), "1500000000000000018");
+    for n in [2.0, 4.0] { assert_eq!(highest_role(&replaced, n), Some("1500000000000000019")); }
+    assert_eq!(highest_role(&replaced, 5.0), Some("1500000000000000018"));
+    let map = settings::levels("8:10000000000000000, 2:10000000000000001, 02:10000000000000002").expect("roles");
+    assert!(map == Json::List(vec![Json::List(vec![8u32.into(),"10000000000000000".into()]),
+        Json::List(vec![2u32.into(),"10000000000000002".into()])]));
+    assert_eq!(highest_role(&map, 1.0), None);
+    assert_eq!(highest_role(&map, 2.0), Some("10000000000000002"));
+    assert_eq!(highest_role(&map, 7.0), Some("10000000000000002"));
+    assert_eq!(highest_role(&map, 8.0), Some("10000000000000000"));
+}
+
+#[test]
+fn fingerprint_input()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(normalize("  Å ﬁ Ⅲ <@!3><#1><@&4> HTTP://x é e\u{301}"), "å fi iii <user><channel><role> <url> é é");
+    assert_eq!(normalize("🎶_!"), "");
+}
+
+#[test]
+fn pure_inputs()
+    panics_only_if { ⊤ }
+{
+    for (key, expected) in [("duel", true), ("Duel", false)] {
+        assert!(call("discord/emojis", "isDiscordEmojiKey", &[key.into()]) == Some(Json::Flag(expected)));
+    }
+    let xp = |args: &[Json]| call("xp/messageXp", "evaluateXpMessage", args);
+    assert!(xp(&[]).is_none() && xp(&[Json::Null]).is_none() && xp(&[object!{"content":3u32}]).is_none());
+    assert_eq!(field(&xp(&[object!{"content":Json::Null}]).expect("skip"), "reason"), "too_short");
+    let bot = object!{"author":object!{"bot":true},"content":3u32};
+    assert_eq!(field(&xp(&[bot]).expect("skip"), "reason"), "bot_user");
+}
+
+fn check_room(kind: u32, name: &str, parent: &str, included: Vec<&str>, ignored: Vec<&str>, expected: bool)
+    panics_only_if { ⊤ }
+{
+    let config = object!{"xpEligibleChannelIds":included,"supportCategoryId":"6","xpIgnoredChannelIds":ignored};
+    let message = object!{"id":"30","author":object!{"id":"20"},"guildId":"2","channelId":"3",
+        "channel":object!{"type":kind,"name":name,"parentId":parent},"content":"The first message is long enough"};
+    let result = evaluate(&message, &config);
+    assert_eq!(yes(get(&result, "eligible")), expected);
+    if !expected { assert_eq!(field(&result, "reason"), "ignored_channel"); }
+}
+
+#[test]
+fn eligible_rooms_still_have_exclusions()
+    panics_only_if { ⊤ }
+{
+    for (kind, name, parent, expected) in [(0,"chat","7",true),(12,"chat","7",false),
+        (0,"chat","6",false),(0,"guild-support","7",false)] {
+        check_room(kind, name, parent, vec!["3","4"], vec!["8","9"], expected);
+    }
+    check_room(0, "chat", "7", vec!["3","4"], vec!["8","3"], false);
+    check_room(0, "chat", "7", vec!["4"], vec![], false);
+    check_room(0, "chat", "7", vec![], vec![], true);
+    check_room(0, "guild-support", "7", vec![], vec![], false);
+}
+
+#[test]
+fn operator_settings()
+    panics_only_if { ⊤ }
+{
+    let id = "1500000000000000040";
+    let env = |announcement: &str, emoji: &str| object!{
+        "DISCORD_BOT_TOKEN":"test","DISCORD_INTERNAL_API_KEY":"x".repeat(32),
+        "DISCORD_CLIENT_ID":id,"DISCORD_GUILD_ID":id,"POCKETREALM_API_BASE_URL":"https://game.invalid",
+        "POCKETREALM_WEB_BASE_URL":"https://play.example.invalid:65535","REDIS_URL":"redis://lab:sample@cache.invalid:6379/0",
+        "DISCORD_WELCOME_CHANNEL_ID":"1500000000000000010",
+        "DISCORD_BOT_HEALTH_CHANNEL_ID":"1500000000000000003","DISCORD_ANNOUNCEMENT_CHANNEL_ID":announcement,
+        "DISCORD_SUPPORT_TRIAGE_CHANNEL_ID":"1500000000000000005","DISCORD_SUPPORT_CATEGORY_ID":"1500000000000000006","DISCORD_DUELS_CHANNEL_ID":"1500000000000000007",
+        "DISCORD_PLAYER_ROLE_ID":"1500000000000000008","DISCORD_VERIFIED_ROLE_ID":"1500000000000000009","DISCORD_EMOJI_MAP":emoji,
+        "DISCORD_XP_ELIGIBLE_CHANNEL_IDS":"1500000000000000014,1500000000000000015"};
+    let icon = format!("<:{}:{id}>", "a".repeat(32));
+    let parsed = config(&env(id, &format!("duel={icon}"))).expect("valid");
+    for (key, n) in [("botHealthChannelId",3),("announcementChannelId",40),("welcomeChannelId",10),
+        ("supportTriageChannelId",5),("supportCategoryId",6),("duelsChannelId",7),
+        ("playerRoleId",8),("verifiedRoleId",9)] {
+        assert_eq!(field(&parsed, key), format!("15000000000000000{n:02}"));
+    }
+    assert_eq!(field(&parsed, "webBaseUrl"), "https://play.example.invalid:65535");
+    assert_eq!(field(&parsed, "redisUrl"), "redis://lab:sample@cache.invalid:6379/0");
+    assert_eq!(field(get(&parsed, "emojiMap"), "duel"), icon);
+    assert_eq!(list(get(&parsed, "xpEligibleChannelIds")).len(), 2);
+    assert!(config(&env("150000000000000000a", "")).is_none());
+    assert!(config(&env(id, "duel=<:ok:1500000000000000040>")).is_some());
+    assert!(config(&env(id, "unknown=<:ok:1500000000000000040>")).is_none());
+}

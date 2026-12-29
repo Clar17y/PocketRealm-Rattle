@@ -1,0 +1,113 @@
+#![dialect(Rust)]
+
+pub mod bot;
+pub mod router;
+pub mod pure;
+pub use bot::{Bot, Done, Interaction};
+
+pub mod flows {
+    pub mod common;
+    pub mod lookup;
+    pub mod wiki;
+    pub mod link;
+    pub mod player;
+    pub mod report;
+    pub mod notify;
+    pub mod duel;
+    pub mod announce;
+    pub mod triage;
+    pub mod notices;
+    pub mod support;
+    pub mod staff;
+}
+
+mod jobs;
+mod log;
+mod roles;
+mod welcome;
+mod xp;
+
+use botgate::{Claims, Discord, Game, text};
+use json::Json;
+use botgate::Trust;
+use std::process::ExitCode;
+use std::signal::{Signal, Signals};
+
+fn log_level() -> String {
+    std::env::var("LOG_LEVEL").unwrap_or_else(|_| {
+        if std::env::var("NODE_ENV").ok().as_deref() == Some("production") { "info".into() } else { "debug".into() }
+    })
+}
+
+fn log_line(severity: &str, message: &str) {
+    println!("{{\"level\":\"{severity}\",\"msg\":\"{message}\"}}");
+}
+
+fn settings() -> Option<Json> {
+    let mut vars = Vec::new();
+    for key in [
+        "DISCORD_BOT_TOKEN", "DISCORD_CLIENT_ID", "DISCORD_GUILD_ID", "POCKETREALM_API_BASE_URL",
+        "POCKETREALM_WEB_BASE_URL", "REDIS_URL", "DISCORD_INTERNAL_API_KEY", "DISCORD_BOT_HEALTH_CHANNEL_ID",
+        "DISCORD_ANNOUNCEMENT_CHANNEL_ID", "DISCORD_WELCOME_CHANNEL_ID", "DISCORD_SUPPORT_TRIAGE_CHANNEL_ID",
+        "DISCORD_SUPPORT_CATEGORY_ID", "DISCORD_DUELS_CHANNEL_ID", "DISCORD_PLAYER_ROLE_ID", "DISCORD_VERIFIED_ROLE_ID",
+        "DISCORD_SUPPORT_STAFF_ROLE_IDS", "DISCORD_XP_IGNORED_CHANNEL_IDS", "DISCORD_XP_ELIGIBLE_CHANNEL_IDS",
+        "DISCORD_LEVEL_ROLE_MAP", "DISCORD_EMOJI_MAP",
+    ] {
+        if let Ok(value) = std::env::var(key) { vars.push((key.to_string(), Json::Text(value))); }
+    }
+    botrules::config(&Json::Object(vars))
+}
+
+fn run(now: fn() -> u64, speed: u32) -> Result<(), &'static str> {
+    let signals = Signals::new(&[Signal::Interrupt, Signal::Terminate]).map_err(|_| "Cannot receive stop signals.")?;
+    let mut settings = settings().ok_or("Invalid or missing bot settings.")?;
+    let trust = Trust::load().ok_or("Cannot read SSL_CERT_FILE.")?;
+    let token = text(&settings, "token").to_string();
+    let guild = text(&settings, "guildId");
+    let discord = Discord::new(&trust, &token, text(&settings, "clientId"), guild).ok_or("Cannot configure Discord.")?;
+    // The original stops even during a pending call. No late callback or receipt may follow.
+    std::thread::Builder::new().spawn(move || {
+        if signals.wait().is_ok() { std::process::exit(0); }
+    }).map_err(|_| "Cannot watch for stop signals.")?;
+    match std::env::args().nth(1).as_deref() {
+        Some("register") => {
+            discord.register(guild, botcards::commands()).map_err(|_| "Cannot register Discord commands.")?;
+            return Ok(());
+        }
+        Some(_) => return Err("Expected register or no arguments."),
+        None => {}
+    }
+    let game = Game::new(&trust, text(&settings, "apiBaseUrl"), text(&settings, "internalApiKey"))
+        .ok_or("Check POCKETREALM_API_BASE_URL. It must use HTTPS.")?;
+    if let Json::Object(entries) = &mut settings {
+        entries.retain(|(name, _)| !matches!(name.as_str(), "token" | "internalApiKey" | "redisUrl"));
+    }
+    let bot = Bot { discord, game, claims: Claims::new(speed), syncing: Default::default(), settings, now };
+    Err(jobs::listen(&trust, bot, &token, speed))
+}
+
+fn offline(arg: Option<&str>, environment: Option<&str>) -> bool {
+    arg.is_none() && environment == Some("test")
+}
+
+pub fn start(now: fn() -> u64, speed: u32) -> ExitCode {
+    let arg = std::env::args().nth(1);
+    if offline(arg.as_deref(), std::env::var("NODE_ENV").ok().as_deref()) { return ExitCode::SUCCESS; }
+    if arg.as_deref() == Some("pure") { return pure::run(); }
+    match run(now, speed) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(reason) => {
+            if std::env::var("LOG_LEVEL").ok().as_deref() != Some("silent") {
+                println!("{{\"msg\":\"{reason}\"}}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[test]
+fn test_start_skips_discovery_only_without_arguments() {
+    assert!(offline(None, Some("test")));
+    assert!(!offline(None, None));
+    for arg in ["pure", "register", "invalid"] { assert!(!offline(Some(arg), Some("test"))); }
+}

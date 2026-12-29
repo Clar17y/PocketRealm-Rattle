@@ -167,6 +167,23 @@ def saved_balance(s):
     print("ok unknown talent counts toward the balance, duplicate still comes first")
 
 
+def old_talents(s):
+    """Rows from before the original renamed (13 March 2026) and repriced (6 March) its talents."""
+    who = player(541)
+    sql(f"""INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
+        VALUES('old-talents','{who}','melee',19,0,{NOW})""")
+    assert read(s, who, "skillpoints")["availablePoints"] == 23
+    saved = {"general_first_aid": 5, "melee_power_strike": 5, "melee_rending_slash": 3, "melee_venomous_strike": 2}
+    sql(f"""UPDATE skill_point_allocations SET allocations='{json.dumps(saved)}' WHERE player_id='{who}'""")
+    for node, code in (("melee_rending_slash", "ALREADY_ALLOCATED"), ("melee_devastating_blow", "INSUFFICIENT_POINTS"),
+                       ("melee_iron_skin", None), ("melee_stamina_surge", "INSUFFICIENT_POINTS")):
+        status, body, _ = s.ask("POST", "/api/v1/skillpoints/allocate", who, {"nodeId": node})
+        assert (status, body.get("error", {}).get("code")) == (400 if code else 200, code), (node, status, body)
+    assert (body := read(s, who, "skillpoints"))["availablePoints"] == 3, body
+    assert body["allocations"] == {**saved, "melee_iron_skin": 5}, body
+    print("ok talents with old names and prices stay learned and count as stored")
+
+
 def lowered_level(s):
     who = player(517)
     sql(f"""INSERT INTO player_skills(id,player_id,skill_type,level,xp,last_xp_reset_at)
@@ -279,7 +296,7 @@ def shared_rules(s):
     print("ok level 20 with zero XP, two low thresholds, one boosted grant, knockout and resource floor")
 
 
-TESTS = (absence, expiry, concurrent, recovery, taxed_rest, tutorial, saved_balance, lowered_level,
+TESTS = (absence, expiry, concurrent, recovery, taxed_rest, tutorial, saved_balance, old_talents, lowered_level,
          host_limits, views, equipment, shared_rules)
 
 if __name__ == "__main__":

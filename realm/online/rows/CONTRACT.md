@@ -1,7 +1,9 @@
 # Original database rows
 
-`tools/rows.py` takes the 87 models of PocketRealm 49b2bb4e and keeps 77 public tables.
-It omits the nine Discord models and push subscriptions. The manifest `tables.txt` lists
+`tools/rows.py` takes all 87 models of PocketRealm 49b2bb4e. The ordinary server checks 77 tables.
+Use `//realm/online/rows:rows` for ordinary tables. For the nine Discord models and push subscriptions
+add `//realm/online/rows/outside:rowoutside`. Import their modules from `rowoutside` and the record trait from `rows`. The optional daily XP date uses calendar text
+(YYYY-MM-DD with the default ISO date style), with a date cast on write. The manifest `tables.txt` lists
 tables, columns, keys and ordered enum labels. Run from the repository root.
 
 ```sh
@@ -12,7 +14,7 @@ python -B -m unittest discover -s realm/online/tools
 
 Without `--schema` the generator uses `tables.txt`. Without `--check` it writes the files.
 Both the generated modules and the trial's list of tables follow schema declaration order.
-Use `//realm/online/rows:rows` as the single dependency. It exports the seven groups
+The ordinary library exports the seven groups
 of generated tables. Each group builds separately and shares the implementation in
 `common`. The generator splits at named tables so adding a column only rebuilds one group.
 
@@ -28,8 +30,8 @@ It makes no schema changes.
 ## Reading and writing
 
 Import `rows::Record`. Each table module has the database name, a struct named after the
-model, `TABLE`, a projection `COLUMNS` and uppercase field constants. Use database column
-names on the struct except for `world_events.type`, which is `kind`. For example,
+model, `TABLE`, a projection `COLUMNS` and uppercase field constants. Struct fields use database column
+names except that `type` becomes `kind`. For example,
 
 ```rust
 use rows::{Record, players};
@@ -68,9 +70,9 @@ before.patch(tx, &after, &[players::GOLD], false)?;
 
 The proof covers the range predicate. SQL semantics, the schema and the driver conversions
 are checked by running the trial in the disposable database. Run `bash scripts/verify-server.sh trials`
-to build and run the trials. `rows.py` replaces the lab's test data with the two
-start recordings, commits a rewrite of every row and compares sorted composite text with
-duplicates intact. Synthetic writes and schema drift tests roll back. Sequence allocation
+to build and run the trials. `trial/rows.py` loads the two starting recordings. The trial rewrites rows
+in the 77 ordinary tables, commits if the count matches and compares sorted row text across all 87
+tables, keeping duplicates. Synthetic writes and schema drift tests roll back. Sequence allocation
 itself is outside PostgreSQL rollback.
 
 Timestamp and decimal projections use a separate `rattle_` alias. Unqualified ORDER BY

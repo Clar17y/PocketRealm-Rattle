@@ -1,0 +1,61 @@
+# PocketRealm Discord bot
+
+Run one copy beside the game server. The server can run on its own. The bot needs no database access.
+
+Build `//realm/online/bot:discordbot`. Export the settings below before starting. The bot ignores local `.env` files.
+With `NODE_ENV=test`, a normal launch exits without connecting.
+Keep credentials out of command lines and logs.
+
+| Name | Value |
+| --- | --- |
+| DISCORD_BOT_TOKEN | The bot token |
+| DISCORD_INTERNAL_API_KEY | Same key as the game server. Use at least 32 printable ASCII characters after trimming. |
+| POCKETREALM_API_BASE_URL | The game's HTTPS base URL without a query or `/api/v1` |
+| POCKETREALM_WEB_BASE_URL | The public game URL for links |
+| REDIS_URL | A valid URL for compatibility. The bot makes no Redis connection. |
+| DISCORD_CLIENT_ID, DISCORD_GUILD_ID | Application and server IDs |
+| DISCORD_BOT_HEALTH_CHANNEL_ID | Where to announce the first successful connection |
+| DISCORD_ANNOUNCEMENT_CHANNEL_ID, DISCORD_DUELS_CHANNEL_ID | Channels for announcements and duels |
+| DISCORD_SUPPORT_TRIAGE_CHANNEL_ID, DISCORD_SUPPORT_CATEGORY_ID | Staff-only ticket channel and support category. Even private reports show a filtered title, realm and sensitivity flags to everyone in the channel. |
+| DISCORD_PLAYER_ROLE_ID, DISCORD_VERIFIED_ROLE_ID | Roles to give linked accounts |
+| DISCORD_WELCOME_CHANNEL_ID | Optional welcome channel. Leave empty to disable greetings. |
+| DISCORD_SUPPORT_STAFF_ROLE_IDS | Comma-separated staff role IDs. Without these, `/staff`, `/announcement` and ticket actions are disabled. The buttons still appear. |
+| DISCORD_XP_IGNORED_CHANNEL_IDS, DISCORD_XP_ELIGIBLE_CHANNEL_IDS | Optional comma-separated channel IDs |
+| DISCORD_LEVEL_ROLE_MAP | Optional comma-separated pairs of level and role ID, e.g. `2:123456789012345678` |
+| DISCORD_EMOJI_MAP | Optional comma-separated emoji overrides, e.g. `welcome=<:wave:123456789012345678>` |
+| SSL_CERT_FILE | Optional path to trusted roots in PEM format. Defaults to `/etc/ssl/certs/ca-certificates.crt`. |
+| LOG_LEVEL | Use trace, debug, info, warn, error, fatal or silent. The default is info in production and debug elsewhere. Only silent hides startup and fatal errors. |
+
+Enable the server members and message content intents. Allow the bot to view channels, read history,
+send messages, embed links, create and manage private threads and post in them. Allow it to manage roles and
+put its role above the ones it assigns. IDs have 17 to 20 decimal digits.
+
+After [installing the binary](../HOSTING.md#discord-bot), run `./discordbot register` once to replace
+the guild command list and exit.
+Run `./discordbot` with the same settings for normal service. Stop with SIGTERM or SIGINT.
+A fatal gateway close requires operator attention. Restarting loses cooldowns and delivery claims.
+
+Use `//realm/online/bot:botstandstill` only in the comparison lab. Its clock reads noon UTC on
+17 June 2026. Polling periods and claim lifetimes are divided by 60. Heartbeats and server retry
+delays use real time. Both binaries use `SSL_CERT_FILE` and accept `pure` for local tests.
+Use only invented settings in these tests. Successful `parseBotConfig` replies include the bot token and
+game key.
+Keep the original preview and emoji upload scripts for operator work.
+
+## Delivery and retries
+
+A busy manual role sync can be retried after the scheduled sweep finishes.
+A notice stays pending if the last attempt is rate-limited. A missing reply after a message or a ticket
+registration calls for checking both services before posting a replacement.
+
+As in the original bot, a lost reply after the game saves an XP adjustment looks like a failure, so check `/xp` before trying again.
+
+## Fault checks
+
+Use a checkout reserved for the lab. From the root run
+`python realm/online/bot/trial/faults.py REQUEST_SCRIPT REQUEST_DIRECTORY --check` to check the manifest.
+Replace the last option with proof, runtime or individual fault names to run those
+cases through the lab. With no selection it runs all cases. The log in the request directory, named
+`faults.log` names each detector and its request numbers.
+Each build changes one source temporarily. Wait for restoration before committing.
+Rebuild the unchanged program before comparing the full suites.

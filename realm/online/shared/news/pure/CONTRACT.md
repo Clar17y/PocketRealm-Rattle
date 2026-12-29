@@ -22,3 +22,6 @@ title-display, rarity, chat-activity formatting and NPC-reaction rules shared by
   `packages/shared/src/constants/chatActivity.ts` for all six activity event
   types and all 35 NPC keys.
 - No database, network, clock, randomness or panic is possible in this crate.
+- `notice` returns the Discord type and fields for Arena, boss defeat and expedition
+  events. `appearance` supplies the boss and zone for SQL's `boss_appeared` event.
+  Examples and replay check the contents. The caller selects recipients in the transaction.

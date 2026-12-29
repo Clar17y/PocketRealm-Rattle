@@ -5,6 +5,7 @@ rattle_binary(
     deps = [
         "//realm/online/base:onlinebase",
         "//realm/online/rows:rows",
+        "//realm/online/rows/outside:rowoutside",
         "//realm/storage/client:storageclient",
         "@rattle//library/std",
     ],

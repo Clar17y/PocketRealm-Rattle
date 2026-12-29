@@ -1,0 +1,59 @@
+#![never_panics]
+
+#[cfg(test)]
+mod tests;
+
+pub const WINDOW_MS: i64 = 600_000;
+pub const ATTEMPTS: i32 = 5;
+pub const RETENTION_MS: i64 = 30 * 86_400_000;
+pub const INTERVAL_MS: u64 = 300_000;
+pub const TYPES: [&str; 7] = [
+    "turns_capped", "pvp_attack", "pvp_scout", "boss_appeared", "boss_defeated", "expedition_recruiting", "expedition_finished",
+];
+
+/// The square root of even the largest stored balance divided by 100 fits in 13 bits.
+pub fn level(xp: i32) -> i32 {
+    let mut root = 0i32;
+    let hundreds = xp / 100;
+    for bit in [4096, 2048, 1024, 512, 256, 128, 64, 32, 16, 8, 4, 2, 1] {
+        let next = root.saturating_add(bit);
+        if next.saturating_mul(next) <= hundreds { root = next; }
+    }
+    root.saturating_add(1)
+}
+
+/// The top three bits select one of eight equiprobable amounts.
+#[total]
+pub fn grant(daily: u32, draw: u32) -> u32
+    ensures small { result ≤ 12 }
+    ensures cap { daily ≤ 500 → daily + result ≤ 500 }
+    ensures full { 500 ≤ daily → result ≡ 0 }
+{
+    let rolled = 5 + draw / 536_870_912;
+    rolled.min(500u32.saturating_sub(daily))
+}
+
+pub fn adjustment(xp: i32, amount: i64) -> Option<i32> {
+    if amount < 0 {
+        xp.checked_add(i32::try_from(amount.max(i64::from(xp.max(0)).saturating_neg())).ok()?)
+    } else {
+        xp.checked_add(i32::try_from(amount).ok()?)
+    }
+}
+
+/// Input already passed the UTC date check. Discard extra decimal places before storage.
+pub fn role_time(text: &str) -> Option<String> {
+    let bare = text.strip_suffix('Z')?;
+    let (clock, fraction) = bare.split_once('.').unwrap_or((bare, ""));
+    let mut stamp = clock.to_string();
+    if clock.len() == 16 { stamp.push_str(":00"); }
+    stamp.push('.');
+    for i in 0..3 { stamp.push(fraction.as_bytes().get(i).copied().unwrap_or(b'0') as char); }
+    stamp.push('Z');
+    Some(stamp)
+}
+
+pub fn episode(player: &str, last: u64, fired: Option<i64>) -> String {
+    let previous = match fired { Some(t) => t.to_string(), None => "new".to_string() };
+    format!("turns_capped:{player}:{last}:{previous}")
+}

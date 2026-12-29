@@ -1,0 +1,76 @@
+use super::*;
+
+type Page = (&'static str, &'static str, &'static str, &'static [&'static str]);
+
+fn score(value: &str, term: &str, exact: u32, contains: u32) -> u32 {
+    let text = normalize(value);
+    if text == term { exact } else if text.contains(term) { contains } else { 0 }
+}
+
+fn best(values: &[&str], term: &str, contains: u32) -> u32 {
+    let mut points = 0u32;
+    for value in values { points = points.max(score(value, term, 100, contains)); }
+    points
+}
+
+pub fn search(q: &str, base: &str) -> Json {
+    let query = normalize(q);
+    let root = base.strip_suffix('/').unwrap_or(base);
+    let mut ranked = Vec::new();
+    for &(section, title, href, aliases) in PAGES {
+        let mut weight = score(title, &query, 120, 0).saturating_add(best(aliases, &query, 0));
+        for term in query.split(' ') {
+            if term.is_empty() { continue; }
+            weight = weight.saturating_add(score(title, term, 120, 60))
+                .saturating_add(best(aliases, term, 50))
+                .saturating_add(score(section, term, 8, 8))
+                .saturating_add(score(href, term, 5, 5));
+        }
+        if weight > 0 { ranked.push((weight, title.to_lowercase(), title, section, href)); }
+    }
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut results = Vec::new();
+    for (_, _, title, section, href) in ranked.into_iter().take(5) {
+        results.push(object! { "title": title, "section": section,
+            "snippet": format!("{section}: {title}"), "url": format!("{root}{href}") });
+    }
+    object! { "results": Json::List(results) }
+}
+
+// wikiNavigation.ts. No entry in this edition has keywords.
+const PAGES: &[Page] = &[
+    ("Combat", "Damage Calculation", "/wiki/combat/damage", &[]),
+    ("Combat", "Hit Chance", "/wiki/combat/hit-chance", &[]),
+    ("Combat", "Critical Hits", "/wiki/combat/critical-hits", &[]),
+    ("Combat", "Actions & Abilities", "/wiki/combat/actions", &[]),
+    ("Combat", "Buffs, Debuffs & DoTs", "/wiki/combat/buffs-debuffs", &[]),
+    ("Combat", "Defensive Mechanics", "/wiki/combat/defensive-mechanics", &[]),
+    ("Combat", "Mob Prefixes", "/wiki/combat/mob-prefixes", &[]),
+    ("Bosses", "Boss Encounters", "/wiki/bosses/encounters", &[]),
+    ("Bosses", "Threat & Contribution", "/wiki/bosses/threat", &[]),
+    ("Bosses", "Expeditions", "/wiki/bosses/expeditions", &[]),
+    ("PvP", "PvP Combat", "/wiki/pvp/combat", &["duel", "arena", "pvp"]),
+    ("PvP", "ELO & Matchmaking", "/wiki/pvp/elo", &["elo", "rating", "ranked pvp"]),
+    ("Progression", "XP & Leveling", "/wiki/progression/xp-leveling", &[]),
+    ("Progression", "Efficiency & Caps", "/wiki/progression/efficiency", &[]),
+    ("Progression", "Skill Points", "/wiki/progression/skill-points", &[]),
+    ("Resources", "Turns & Regeneration", "/wiki/resources/turns", &["turns", "regen", "turn bank"]),
+    ("Resources", "Health", "/wiki/resources/health", &[]),
+    ("Resources", "Stamina", "/wiki/resources/stamina", &[]),
+    ("Resources", "Mana", "/wiki/resources/mana", &[]),
+    ("Resources", "Flee Mechanics", "/wiki/resources/flee", &[]),
+    ("Items & Equipment", "Rarity System", "/wiki/items/rarity", &[]),
+    ("Items & Equipment", "Drop Tables", "/wiki/items/drops", &[]),
+    ("Items & Equipment", "Forge & Upgrades", "/wiki/items/forge", &[]),
+    ("Items & Equipment", "Durability & Selling", "/wiki/items/durability", &[]),
+    ("Items & Equipment", "Inventory", "/wiki/items/inventory", &[]),
+    ("Crafting & Gathering", "Crafting Crits", "/wiki/crafting/crits", &[]),
+    ("Crafting & Gathering", "Gathering & Gems", "/wiki/crafting/gathering", &[]),
+    ("Crafting & Gathering", "Salvage", "/wiki/crafting/salvage", &[]),
+    ("Exploration & Zones", "Encounter Sites", "/wiki/exploration/encounter-sites", &[]),
+    ("Exploration & Zones", "Elites & Mini-Bosses", "/wiki/exploration/mob-roles", &["elite", "mini-boss", "miniboss", "champion", "role"]),
+    ("Exploration & Zones", "Probability Model", "/wiki/exploration/probability", &[]),
+    ("Exploration & Zones", "Room Generation", "/wiki/exploration/rooms", &[]),
+    ("Exploration & Zones", "Mob Tier Filtering", "/wiki/exploration/mob-tiers", &[]),
+    ("Exploration & Zones", "Zone Progression", "/wiki/exploration/zones", &[]),
+];

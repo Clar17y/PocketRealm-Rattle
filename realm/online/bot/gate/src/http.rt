@@ -1,0 +1,485 @@
+use super::{Interaction, PocketRealmApiError, Refusal, Reply, absent, bytes, cache::Cache, get, number, take_answer, text};
+use json::{Json, object};
+use super::routes::{lane, limited, Routes};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use onlinehttps::{Answer, Ask, Host, Reach, Trust};
+
+fn host(trust: &Trust, url: &str) -> Option<Host> {
+    Some(Host::new(trust, url, Reach::Any)?.0.with_response_limit(1_048_576))
+}
+
+const LIMIT: Duration = Duration::from_secs(10);
+
+pub struct Game {
+    hosts: Vec<Mutex<Host>>,
+    base: String,
+    key: String,
+}
+
+fn body(bytes: &[u8]) -> Json {
+    if bytes.is_empty() { return Json::Null; }
+    json::read(bytes).unwrap_or_else(|| Json::Text(String::from_utf8_lossy(bytes).to_string()))
+}
+
+fn game_reply(answer: Option<Answer>) -> Result<Json, PocketRealmApiError> {
+    let status = answer.as_ref().map_or(0, |r| r.status);
+    let value = answer.as_ref().map_or(Json::Null, |r| body(r.body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&r.body)));
+    if (200..300).contains(&status) { return Ok(value); }
+    let code = match get(&value, "code") {
+        Json::Text(s) => s.clone(),
+        _ => "POCKETREALM_API_ERROR".to_string(),
+    };
+    let message = match get(&value, "message") {
+        Json::Text(s) => s.clone(),
+        _ => format!("PocketRealm API request failed with status {status}"),
+    };
+    Err(PocketRealmApiError { status, code, message, body: value })
+}
+
+fn profile_budget(age: Duration) -> Duration { Duration::from_secs(2).saturating_sub(age) }
+fn callback_budget(age: Duration) -> Duration { Duration::from_secs(3).saturating_sub(age) }
+
+fn game_base(raw: &str) -> Option<(String, String)> {
+    let (scheme, rest) = raw.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") { return None; }
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let mut url = format!("https://{authority}/");
+    for byte in path.bytes() {
+        if byte.is_ascii() { url.push(byte as char); } else { url.push_str(&format!("%{byte:02X}")); }
+    }
+    let path = onlinehttps::endpoint(&url)?.3;
+    if path.contains('?') { return None; }
+    let mut segments = Vec::new();
+    for part in path.strip_suffix('/').unwrap_or(&path).split('/').skip(1) {
+        match part.to_ascii_lowercase().as_str() {
+            "." | "%2e" => {}
+            ".." | ".%2e" | "%2e." | "%2e%2e" => { segments.pop(); }
+            _ => segments.push(part),
+        }
+    }
+    let prefix = if segments.is_empty() { String::new() } else { format!("/{}", segments.join("/")) };
+    Some((url, prefix))
+}
+
+fn game_headers<'a>(method: &str, headers: &'a [(&'a str, &'a str)]) -> &'a [(&'a str, &'a str)] {
+    if method == "GET" { headers.get(..1).unwrap_or_default() } else { headers }
+}
+
+impl Game {
+    pub fn new(trust: &Trust, url: &str, key: &str) -> Option<Self> {
+        let (url, base) = game_base(url)?;
+        let mut hosts = Vec::new();
+        for _ in 0..crate::WORKERS {
+            hosts.push(Mutex::new(host(trust, &url)?));
+        }
+        Some(Self { hosts, base, key: key.to_string() })
+    }
+
+    fn request(&self, method: &'static str, path: &str, data: &[u8], limit: Duration) -> Option<Answer> {
+        if !path.starts_with('/') || path.starts_with("//") || path.contains('\\') { return None; }
+        if path.split('/').any(|part| matches!(part, "." | "..")) { return None; }
+        let mut host = self.hosts.iter().find_map(|h| h.try_lock().ok())?;
+        let path = format!("{}{path}", self.base);
+        let headers = [("x-pocketrealm-bot-key", self.key.as_str()), ("content-type", "application/json")];
+        if limit.is_zero() { return None; }
+        host.send(&Ask { method, path: &path, headers: game_headers(method, &headers), body: data }, limit)
+    }
+
+    pub fn get(&self, path: &str) -> Result<Json, PocketRealmApiError> {
+        game_reply(self.request("GET", path, &[], LIMIT))
+    }
+
+    // A modal must be the first reply. Reserve a second for the callback.
+    pub fn before_modal(&self, path: &str, i: &Interaction) -> Result<Json, PocketRealmApiError> {
+        game_reply(self.request("GET", path, &[], profile_budget(i.received.elapsed())))
+    }
+
+    pub fn post(&self, path: &str, data: Json) -> Result<Json, PocketRealmApiError> {
+        game_reply(self.request("POST", path, &bytes(&data), LIMIT))
+    }
+}
+
+pub struct Discord {
+    routes: Routes,
+    hosts: Vec<Mutex<Host>>,
+    authorization: String,
+    app: String,
+    cache: Mutex<Cache>,
+}
+
+fn discord_id(id: &str) -> Result<&str, Refusal> {
+    if !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()) { Ok(id) } else { Err(absent()) }
+}
+
+fn escape(value: &str) -> String {
+    let mut out = String::new();
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn message(mut data: Json) -> Json {
+    if let Json::Object(fields) = &mut data {
+        for key in ["tts", "enforce_nonce"] {
+            if !fields.iter().any(|(k, _)| k == key) { fields.push((key.to_string(), Json::Flag(false))); }
+        }
+    }
+    data
+}
+
+fn response(answer: &Answer) -> Reply {
+    let value = body(&answer.body);
+    if (200..300).contains(&answer.status) { return Ok(value); }
+    Err(Refusal { status: Some(answer.status), code: number(&value, "code") })
+}
+
+fn delay(answer: &Answer) -> Option<Duration> {
+    let header = answer.headers.iter().find(|(name, _)| name == "retry-after");
+    let ms = header.and_then(|(_, s)| gatepure::retry_ms(s)).or_else(|| {
+        let value = body(&answer.body);
+        let retry = value.get("retry_after")?;
+        gatepure::retry_ms(std::str::from_utf8(&bytes(retry)).ok()?)
+    })?;
+    Some(Duration::from_millis(ms))
+}
+
+// Health and gateway rediscovery can overlap the eight workers.
+const DISCORD_HOSTS: usize = crate::WORKERS + 2;
+
+fn authorized(path: &str) -> bool {
+    !path.starts_with("/interactions/") && !path.starts_with("/webhooks/")
+}
+
+fn global(answer: &Answer) -> bool {
+    answer.headers.iter().any(|(name, value)| name == "x-ratelimit-global" && value.eq_ignore_ascii_case("true"))
+        || get(&body(&answer.body), "global") == &Json::Flag(true)
+}
+
+fn exchange(routes: &Routes, key: String, end: Instant, authorized: bool,
+    mut send: impl FnMut(Duration) -> Result<Answer, Refusal>) -> Reply {
+    let mut turn = routes.take(key, end)?;
+    for tries in 0..=3 {
+        if authorized { routes.wait_global(end)?; }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() { return Err(limited()); }
+        let answer = send(left)?;
+        if gatepure::again(answer.status, tries) { continue; }
+        if answer.status != 429 { return response(&answer); }
+        let wait = delay(&answer).unwrap_or(Duration::from_secs(1));
+        let now = Instant::now();
+        if authorized && global(&answer) {
+            routes.pause_global(now.checked_add(wait).ok_or_else(limited)?)?;
+        }
+        if tries == 3 || wait >= end.saturating_duration_since(now) {
+            turn.until = now.checked_add(wait);
+            return Err(limited());
+        }
+        std::thread::sleep(wait);
+    }
+    Err(limited())
+}
+
+impl Discord {
+    pub fn new(trust: &Trust, token: &str, app: &str, guild: &str) -> Option<Self> {
+        let mut hosts = Vec::new();
+        for _ in 0..DISCORD_HOSTS {
+            hosts.push(Mutex::new(host(trust, "https://discord.com")?));
+        }
+        Some(Self { routes: Routes::default(), hosts,
+            authorization: format!("Bot {token}"), app: app.to_string(), cache: Mutex::new(Cache::new(guild)) })
+    }
+
+    fn call(&self, method: &'static str, path: &str, data: Option<Json>, reason: &str) -> Reply {
+        self.request(method, path, data, reason, LIMIT, lane(path))
+    }
+
+    fn request(&self, method: &'static str, path: &str, data: Option<Json>, reason: &str, limit: Duration, key: String) -> Reply {
+        if path.split('/').any(|part| matches!(part, "." | "..")) { return Err(absent()); }
+        let end = Instant::now().checked_add(limit).ok_or_else(absent)?;
+        let authorized = authorized(path);
+        let path = format!("/api/v10{path}");
+        let mut headers = vec![("User-Agent", "DiscordBot (https://pocketrealm.com, 1.0)")];
+        if authorized { headers.push(("Authorization", self.authorization.as_str())); }
+        let reason = escape(reason);
+        if !reason.is_empty() { headers.push(("X-Audit-Log-Reason", reason.as_str())); }
+        if data.is_some() { headers.push(("Content-Type", "application/json")); }
+        let payload = data.as_ref().map(bytes).unwrap_or_default();
+        let ask = Ask { method, path: &path, headers: &headers, body: &payload };
+        exchange(&self.routes, key, end, authorized, |left| {
+            self.hosts.iter().find_map(|h| h.try_lock().ok()).ok_or_else(limited)?
+                .send(&ask, left).ok_or_else(absent)
+        })
+    }
+
+    pub fn gateway(&self) -> Reply { self.call("GET", "/gateway/bot", None, "") }
+
+    pub fn register(&self, guild: &str, commands: Json) -> Reply {
+        discord_id(guild)?;
+        self.call("PUT", &format!("/applications/{}/guilds/{guild}/commands", self.app), Some(commands), "")
+    }
+
+    pub fn answer(&self, i: &Interaction, kind: u32, data: Json) -> Reply {
+        if !take_answer(&i.answered) { return Err(absent()); }
+        let data = if matches!(kind, 4 | 7) { message(data) } else { data };
+        let payload = if kind == 6 { object!{"type":kind} } else { object!{"type":kind,"data":data} };
+        let query = if kind == 8 { "" } else { "?with_response=false" };
+        let path = format!("/interactions/{}/{}/callback{query}", discord_id(&i.id)?, escape(&i.token));
+        self.request("POST", &path, Some(payload), "", callback_budget(i.received.elapsed()), lane(&path))
+    }
+
+    pub fn edit_answer(&self, i: &Interaction, data: Json) -> Reply {
+        let path = format!("/webhooks/{}/{}/messages/@original", self.app, escape(&i.token));
+        self.request("PATCH", &path, Some(message(data)), "", LIMIT, format!("webhook/{}", i.id))
+    }
+
+    pub fn follow_up(&self, i: &Interaction, data: Json) -> Reply {
+        let path = format!("/webhooks/{}/{}?wait=true", self.app, escape(&i.token));
+        self.request("POST", &path, Some(message(data)), "", LIMIT, format!("webhook/{}", i.id))
+    }
+
+    pub fn send(&self, channel: &str, data: Json) -> Reply {
+        self.call("POST", &format!("/channels/{}/messages", discord_id(channel)?), Some(message(data)), "")
+    }
+
+    pub fn edit(&self, channel: &str, id: &str, data: Json) -> Reply {
+        discord_id(channel)?;
+        discord_id(id)?;
+        self.call("PATCH", &format!("/channels/{channel}/messages/{id}"), Some(message(data)), "")
+    }
+
+    pub fn delete(&self, channel: &str, id: &str) -> Reply {
+        discord_id(channel)?;
+        discord_id(id)?;
+        self.call("DELETE", &format!("/channels/{channel}/messages/{id}"), None, "")
+    }
+
+    pub fn messages(&self, channel: &str, limit: u32) -> Reply {
+        discord_id(channel)?;
+        self.call("GET", &format!("/channels/{channel}/messages?limit={limit}"), None, "")
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, Cache> { self.cache.lock().unwrap_or_else(|e| e.into_inner()) }
+
+    pub fn apply(&self, event: &str, data: &Json) -> bool { self.cache().apply(event, data) }
+
+    pub fn interaction(&self, data: Json) -> Option<Interaction> { self.cache().interaction(data) }
+
+    pub fn has_guild(&self, id: &str) -> bool {
+        let cache = self.cache();
+        cache.present && cache.id == id
+    }
+
+    pub fn cached_channel(&self, id: &str) -> Option<Json> { self.cache().channels.get(id).cloned() }
+
+    pub fn channel(&self, id: &str) -> Reply {
+        discord_id(id)?;
+        if let Some(v) = self.cached_channel(id) { return Ok(v); }
+        let result = self.call("GET", &format!("/channels/{id}"), None, "")?;
+        self.cache().channel(&result);
+        Ok(result)
+    }
+
+    pub fn member(&self, guild: &str, user: &str) -> Reply {
+        discord_id(guild)?;
+        discord_id(user)?;
+        {
+            let cache = self.cache();
+            if guild != cache.id { return Err(absent()); }
+            if let Some(m) = cache.members.get(user) { return Ok(m.clone()); }
+        }
+        let result = self.call("GET", &format!("/guilds/{guild}/members/{user}"), None, "")?;
+        self.cache().member(&result);
+        Ok(result)
+    }
+
+    pub fn user_id(&self) -> String { self.cache().identity.clone() }
+
+    pub fn user(&self, user: &str) -> Reply {
+        discord_id(user)?;
+        if let Some(value) = self.cache().users.get(user) { return Ok(value.clone()); }
+        let result = self.call("GET", &format!("/users/{user}"), None, "")?;
+        self.cache().user(&result);
+        Ok(result)
+    }
+
+    pub fn private(&self, user: &str) -> Reply {
+        self.user(user)?;
+        self.call("POST", "/users/@me/channels", Some(object!{"recipient_id":user}), "")
+    }
+
+    pub fn add_role(&self, guild: &str, user: &str, role: &str, reason: &str) -> Reply {
+        discord_id(guild)?;
+        discord_id(user)?;
+        discord_id(role)?;
+        self.call("PUT", &format!("/guilds/{guild}/members/{user}/roles/{role}"), None, reason)
+    }
+
+    pub fn open_thread(&self, channel: &str, data: Json, reason: &str) -> Reply {
+        discord_id(channel)?;
+        let value = self.call("POST", &format!("/channels/{channel}/threads"), Some(data), reason)?;
+        self.cache().channel(&value);
+        Ok(value)
+    }
+
+    pub fn add_thread_member(&self, thread: &str, user: &str) -> Reply {
+        discord_id(thread)?;
+        discord_id(user)?;
+        self.call("PUT", &format!("/channels/{thread}/thread-members/{user}"), None, "")
+    }
+
+    pub fn set_archived(&self, thread: &str, archived: bool, reason: &str) -> Reply {
+        discord_id(thread)?;
+        let value = self.call("PATCH", &format!("/channels/{thread}"), Some(object!{"archived":archived}), reason)?;
+        self.cache().channel(&value);
+        Ok(value)
+    }
+
+    pub fn archive_thread(&self, thread: &str, reason: &str) -> Reply { self.set_archived(thread, true, reason) }
+    pub fn unarchive_thread(&self, thread: &str, reason: &str) -> Reply { self.set_archived(thread, false, reason) }
+
+    pub fn delete_thread(&self, thread: &str, reason: &str) -> Reply {
+        discord_id(thread)?;
+        let value = self.call("DELETE", &format!("/channels/{thread}"), None, reason)?;
+        self.cache().channels.remove(thread);
+        Ok(value)
+    }
+}
+
+#[test]
+fn failure_details() {
+    let denied = Answer { status: 403, headers: vec![], body: br#"{"code":50013}"#.to_vec() };
+    assert_eq!(response(&denied).err().unwrap().code, Some(50013));
+    let value = Answer { status: 429, headers: vec![], body: br#"{"retry_after":0.25}"#.to_vec() };
+    assert_eq!(delay(&value), Some(Duration::from_millis(250)));
+    let err = game_reply(Some(denied)).err().unwrap();
+    assert_eq!(err.status, 403);
+    assert_eq!(err.code, "POCKETREALM_API_ERROR");
+    assert_eq!(game_reply(None).err().unwrap().status, 0);
+    assert_eq!(escape("A b/%"), "A%20b%2F%25");
+}
+
+#[test]
+fn independent_routes() {
+    assert_ne!(lane("/channels/11/messages"), lane("/channels/22/messages"));
+    assert_ne!(lane("/interactions/11/token/callback"), lane("/interactions/22/token/callback"));
+    assert_eq!(lane("/channels/11/messages/123"), lane("/channels/11/messages/456"));
+}
+
+#[test]
+fn first_answer_budget() {
+    let age = Duration::from_millis(2300);
+    assert!(profile_budget(Duration::ZERO) <= Duration::from_secs(2));
+    assert_eq!(profile_budget(age), Duration::ZERO);
+    assert!(callback_budget(age) <= Duration::from_millis(700));
+    assert_eq!(callback_budget(Duration::from_secs(3)), Duration::ZERO);
+}
+
+#[test]
+fn fractional_codes_are_not_events() {
+    assert_eq!(number(&object!{"op":0.5f64}, "op"), None);
+}
+
+#[test]
+fn ids_are_single_segments() {
+    assert_eq!(discord_id("1500000000000000005").unwrap(), "1500000000000000005");
+    for bad in ["", ".", "..", "1/2", "3?x", "4#part", "5%20", "6\n", "12@here"] {
+        assert!(discord_id(bad).is_err());
+    }
+}
+
+#[test]
+fn scheduler_and_workers_fit() {
+    assert!(DISCORD_HOSTS >= crate::WORKERS + 2);
+}
+
+#[test]
+fn global_responses() {
+    let mut answer = Answer { status: 429, headers: vec![], body: br#"{"global":false}"#.to_vec() };
+    assert!(!global(&answer));
+    answer.headers.push(("x-ratelimit-global".into(), "true".into()));
+    assert!(global(&answer));
+    answer.headers.clear();
+    answer.body = br#"{"global":true}"#.to_vec();
+    assert!(global(&answer));
+    assert!(authorized("/channels/1/messages"));
+    assert!(!authorized("/interactions/1/t/callback") && !authorized("/webhooks/1/t"));
+}
+
+#[test]
+fn global_limits_across_calls() {
+    let routes = Routes::default();
+    let end = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
+    let send = |_: Duration| Ok(Answer { status: 204, headers: vec![], body: vec![] });
+    let pause = |_: Duration| Ok(Answer {
+        status: 429, headers: vec![], body: br#"{"global":true,"retry_after":60}"#.to_vec(),
+    });
+    // A token webhook can rate limit its own route without pausing the bot.
+    assert!(exchange(&routes, "token".into(), end, false, pause).is_err());
+    assert!(exchange(&routes, "channel".into(), end, true, send).is_ok());
+    let mut attempts = 0;
+    let call = exchange(&routes, "guild".into(), end, true, |_| {
+        attempts += 1;
+        // A different route reports the global limit while this call is in progress.
+        let other = exchange(&routes, "channel".into(), end, true, pause);
+        assert_eq!(other.err().unwrap().status, Some(429));
+        Ok(Answer { status: 503, headers: vec![], body: vec![] })
+    });
+    assert_eq!(call.err().unwrap().status, Some(429));
+    assert_eq!(attempts, 1);
+    assert_eq!(exchange(&routes, "user".into(), end, true, send).err().unwrap().status, Some(429));
+    assert!(exchange(&routes, "callback".into(), end, false, send).is_ok());
+    assert!(exchange(&routes, "other-token".into(), end, false, send).is_ok());
+}
+
+#[test]
+fn game_proxy_and_request_headers() {
+    for (suffix, expected) in [("", ""), ("/", ""), ("/proxy", "/proxy"), ("/proxy/", "/proxy"),
+        ("/proxy//", "/proxy/"), ("/old/%2e./new/./", "/new"), ("/\u{732b}", "/%E7%8C%AB"), ("/%E7%8C%AB", "/%E7%8C%AB")] {
+        assert_eq!(game_base(&format!("hTtPs://game{suffix}")).unwrap().1, expected);
+    }
+    for bad in ["http://game", "https://host@game", "https://game/p?q", "https://game/\n"] {
+        assert!(game_base(bad).is_none());
+    }
+    let headers = [("x-pocketrealm-bot-key", "test"), ("content-type", "application/json")];
+    assert_eq!(game_headers("GET", &headers), &headers[..1]);
+    assert_eq!(game_headers("POST", &headers), &headers);
+}
+
+#[test]
+fn game_strips_one_initial_mark() {
+    let answer = |status, s: &str| Some(Answer { status, headers: vec![], body: s.as_bytes().to_vec() });
+    for mark in ["", "\u{feff}"] {
+        let data = format!("{mark}{{\"code\":\"LINK\"}}");
+        assert_eq!(game_reply(answer(404, &data)).err().unwrap().code, "LINK");
+        assert!(game_reply(answer(200, &data)).ok() == Some(object!{"code":"LINK"}));
+        assert!(game_reply(answer(200, mark)).ok() == Some(Json::Null));
+    }
+    assert!(game_reply(answer(200, "\u{feff}\u{feff}x")).ok() == Some("\u{feff}x".into()));
+}
+
+#[test]
+fn last_attempt_pauses_only_the_channel() {
+    let routes = Routes::default();
+    let end = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
+    let mut attempts = 0;
+    let result = exchange(&routes, lane("/channels/11/messages?limit=20"), end, true, |_| {
+        attempts += 1;
+        if attempts < 4 { return Ok(Answer { status:503, headers:vec![], body:vec![] }); }
+        let limited = Answer { status:429, headers:vec![("retry-after".into(),"60".into())], body:b"{}".to_vec() };
+        assert_eq!(delay(&limited), Some(Duration::from_secs(60)));
+        Ok(limited)
+    });
+    assert_eq!(attempts, 4);
+    assert_eq!(result.err().unwrap().status, Some(429));
+    let paused = exchange(&routes, lane("/channels/11/messages?limit=100"), end, true, |_| panic!("paused"));
+    assert_eq!(paused.err().unwrap().status, Some(429));
+    assert!(exchange(&routes, lane("/channels/22/messages"), end, true, |_| {
+        Ok(Answer { status:204, headers:vec![], body:vec![] })
+    }).is_ok());
+}

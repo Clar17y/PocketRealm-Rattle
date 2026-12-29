@@ -1,0 +1,15 @@
+use super::{Input, Route, links::Action};
+use discordmember::search::Kind;
+
+pub(super) fn action(route: &Route, input: &Input) -> Option<Action> {
+    Some(match (route.path, input) {
+        (path, Input::DiscordSearch { q }) => Action::Search(match path {
+            "/api/v1/discord/wiki/search" => Kind::Wiki,
+            "/api/v1/discord/items/lookup" => Kind::Item,
+            "/api/v1/discord/mobs/lookup" => Kind::Mob,
+            "/api/v1/discord/resources/lookup" => Kind::Resource,
+            _ => return None,
+        }, q.clone()),
+        _ => return None,
+    })
+}

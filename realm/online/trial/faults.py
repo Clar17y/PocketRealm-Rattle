@@ -31,9 +31,43 @@ CASES = {
         "unarmed": ("unarmed", r"AssertionError\(\('ranged', 'damageByScalingStat', .*\)\)"),
         "tick": ("tick_sources", r"AssertionError\(\('first tick skill', .*\)\)"),
         "reward": ("negative_xp", r"AssertionError\('ambush XP'\)"),
-        "balance": ("saved_balance", r"AssertionError\(\('INSUFFICIENT_POINTS', 500, .*'INTERNAL_ERROR'.*\)\)"),
+        "balance": ("saved_balance", r"AssertionError\(\('INSUFFICIENT_POINTS', 200, .*'availablePoints': -4, .*\)\)"),
         "expired": ("fallback", r"AssertionError\(\('character_level', 500, .*'INTERNAL_ERROR'.*\)\)"),
         "link": ("registration", r"AssertionError\(500\)"),
+    },
+    "payments.py": {
+        "lost_grant": ("farewell", r"AssertionError\('lost grant during shutdown'\)"),
+        "siblings": ("concurrent", r"AssertionError\('overlapping grants'\)"),
+        "double_grant": ("ownership", r"AssertionError\('second grant'\)"),
+        "wrong_owner": ("ownership", r"AssertionError\('wrong owner'\)"),
+        "changed_bytes": ("ownership", r"AssertionError\('valid signature rejected'\)"),
+        "bot_key": ("guards", r"AssertionError\('bot key ignored'\)"),
+    },
+    "discord_links.py": {
+        "season_rank": ("ranking", r"AssertionError\('missing season rank'\)"),
+        "reuse_code": ("code_lifetime", r"AssertionError\('used code accepted'\)"),
+        "late_code": ("code_lifetime", r"AssertionError\('expired code accepted'\)"),
+        "repeat_duel": ("duels", r"AssertionError\('duel resolved twice'\)"),
+    },
+    "push.py": {
+        "push_player": ("bound", r"AssertionError\('parallel sends for one player'\)"),
+        "push_service": ("services", r"AssertionError\('sixth send started'\)"),
+        "push_rest": ("rest", r"AssertionError\('device did not rest'\)"),
+        "push_limit": ("limits", r"AssertionError\('wrong devices'\)"),
+        "push_page": ("pages", r"AssertionError\('lost later page'\)"),
+        "empty_page": ("pages", r"AssertionError\('lost guild continuation'\)"),
+        "bot_device": ("pages", r"AssertionError\('bot lookup undid wipe'\)"),
+        "push_early": ("commits", r"AssertionError\('uncommitted push'\)"),
+        "private_push": ("local", r"AssertionError\('private address reached'\)"),
+        "gone_push": ("outcomes", r"AssertionError\('subscription kept after 410'\)"),
+    },
+    "discord_desk.py": {
+        "pending": ("clocks", r"AssertionError\('pending notice deleted'\)"),
+        "twice_scout": ("scout", r"AssertionError\('scout notice count'\)"),
+        "lost_notice": ("delivery", r"AssertionError\('lost notice after commit'\)"),
+        "twice_ticket": ("delivery", r"AssertionError\('ticket posted twice'\)"),
+        "over_cap": ("messages", r"AssertionError\('daily limit'\)"),
+        "unlinked": ("notices", r"AssertionError\('unlinked preferences'\)"),
     },
     "rounds.py": {
         "warning": ("boss_columns", r"AssertionError\('boss warning at error'\)"),
@@ -109,28 +143,36 @@ def change(path, text):
         failed = "if !result.is_ok_and(|done| done.status == 204) {"
         return replace(text, failed, "if !(" + switch("visit") + ") && !result.is_ok_and(|done| done.status == 204) {")
     if path == "app/src/lib.rt":
-        return replace(text, "if (sent && workers.finished()", "if " + switch("stop") + " || (sent && workers.finished()")
+        drained = "payments.as_ref().is_none_or(|pool| pool.idle())"
+        text = replace(text, drained, f'({switch("lost_grant")} || {drained})')
+        condition = "(sent && onlinepush::finished() && workers.finished()"
+        return replace(text, "if " + condition, "if " + switch("stop") + " || " + condition)
     return text
+
+
+def fresh_players():
+    from pathlib import Path
+    import rows
+    from check import sql
+    if sql("SELECT current_database()") != [["pocketrealm_parity"]]:
+        raise ValueError("expected the disposable database")
+    tables = ",".join('public."' + t + '"' for t in rows.tables())
+    sql("BEGIN; TRUNCATE " + tables + "; " + Path("players.sql").read_text() + " COMMIT;")
 
 
 def repairs():
     """Give each selected trial the same disposable players as a fresh trial."""
-    from pathlib import Path
     import awards_kept
     import battle
     import entry
     import hero
     import people
-    import rows
     import world
-    from check import run_tests, server, sql, standstill
+    from check import run_tests, server, standstill
 
     def fresh(test):
         def run(program):
-            if sql("SELECT current_database()") != [["pocketrealm_parity"]]:
-                raise ValueError("expected the disposable database")
-            tables = ",".join('public."' + t + '"' for t in rows.tables())
-            sql("BEGIN; TRUNCATE " + tables + "; " + Path("players.sql").read_text() + " COMMIT;")
+            fresh_players()
             test(program)
         return run
 
@@ -154,13 +196,18 @@ def repairs():
 
 def check():
     def run(script, which, *cases):
+        if script in ("payments.py", "discord_links.py", "push.py"):
+            fresh_players()
         return subprocess.run([sys.executable, "-B", script, "./bin/faulty", *cases],
                               env=dict(os.environ, TRIAL_FAULT=which), text=True, capture_output=True, timeout=160)
 
     missed = []
     for script, faults in CASES.items():
         # First require the same binary, with all faults off, to pass the selected trials.
-        healthy = run(script, "", *sorted({case for case, _ in faults.values()}))
+        # The push page trial replaces the disposable players with the recorded world.
+        cases = sorted({case for case, _ in faults.values()},
+                       key=lambda case: (script == "push.py" and case == "pages", case))
+        healthy = run(script, "", *cases)
         if healthy.returncode:
             raise SystemExit(healthy.stdout + healthy.stderr)
         for fault, (case, failure) in faults.items():
@@ -179,6 +226,18 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["./bin/faulty"]:
         repairs()
         raise SystemExit
-    if sys.argv[1:] != ["check"]:
+    if sys.argv[1:] == ["check"]:
+        check()
+    elif sys.argv[1:] in (["order"], ["letter"], ["settlement", "clean"], ["settlement", "twice"], ["settlement", "reverse"]):
+        # In a standalone database trial the release runner is in the read-only source tree.
+        from pathlib import Path
+        sys.path.append(str(Path.cwd().parent / "tree/online/server"))
+        import exercise
+        if sys.argv[1] == "settlement":
+            exercise.settlement(sys.argv[2])
+        elif sys.argv[1] == "letter":
+            exercise.letter()
+        else:
+            exercise.order()
+    else:
         raise SystemExit(__doc__)
-    check()

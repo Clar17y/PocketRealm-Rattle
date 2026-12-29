@@ -2,16 +2,11 @@
 //! One MOVE owns all following STRUCK lines. A cleansing potion owns its CURED lines.
 use crate::layout;
 use json::{Json, object};
+use onlinefoes::Bottle;
 use onlineworks::{Fault, Work};
 use raidfight::{self as raid, Line};
 use std::iter::Peekable;
 use std::slice::Iter;
-
-pub const POTIONS: [&str; 14] = [
-    "Minor Health Potion", "Minor Stamina Potion", "Health Potion", "Greater Health Potion",
-    "Resist Potion", "Elixir of Power", "Mana Potion", "Focused Mana Potion", "Greater Mana Potion",
-    "Cleansing Potion", "Stamina Potion", "Greater Stamina Potion", "Minor Mana Potion", "Supreme Mana Potion",
-];
 
 pub fn mob_id(room: u32, id: u32) -> String {
     if id < raid::SUMMONED { format!("mob-{room}-{}", id / 8) }
@@ -77,14 +72,13 @@ fn target(l: &Line, party: &[(String, String)]) -> Work<Json> {
     Ok(Json::Object(fields))
 }
 
-fn potion(index: u32, lines: &mut Peekable<Iter<'_, Line>>) -> Work<String> {
-    let label = POTIONS.get(index as usize).ok_or(Fault::BadRow)?;
+fn potion(kind: u32, name: &str, lines: &mut Peekable<Iter<'_, Line>>) -> Work<String> {
     let mut cures = Vec::new();
     while let Some(c) = lines.next_if(|c| c.kind == raid::CURED) {
         let effect = raid::nature(c.what).ok_or(Fault::BadRow)?;
         cures.push(format!("{}x {}", c.amount, effect.name));
     }
-    Ok(onlinefighters::potion_label(label, tactics::draught(index), &cures.join(", ")).unwrap_or_else(|| (*label).into()))
+    Ok(onlinefighters::potion_label(name, onlinetactics::draught(kind), &cures.join(", ")).unwrap_or_else(|| name.into()))
 }
 
 /// What the wound of an action grows with. Nothing is stored if that is the weapon.
@@ -132,9 +126,12 @@ impl Phases {
     }
 }
 
-pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(String, String)]) -> Work<Vec<Json>> {
+pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(String, String)], bags: &[Vec<Bottle>])
+    -> Work<Vec<Json>>
+{
     let mut logs = Vec::new();
     let mut phases = Phases::default();
+    let mut drunk = vec![[0u32; 17]; bags.len()];
     let mut lines = report.log.iter().peekable();
     while let Some(l) = lines.next() {
         match l.kind {
@@ -149,7 +146,9 @@ pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(
             raid::HELP | raid::POTION => {
                 let (id, name) = player(party, l.who)?;
                 let (target, other, label) = if l.kind == raid::POTION {
-                    (id, name, potion(l.what, &mut lines)?)
+                    let who = l.who as usize;
+                    let (Some(bag), Some(before)) = (bags.get(who), drunk.get_mut(who)) else { return Err(Fault::BadRow) };
+                    (id, name, potion(l.what, &onlinefoes::take(bag, l.what, before)?.name, &mut lines)?)
                 } else {
                     let (target, other) = player(party, l.whom)?;
                     (target, other, action(l.what)?.name.into())
@@ -195,12 +194,33 @@ pub fn logs(report: &raid::Report, theme: u32, room: u32, first: u32, party: &[(
 fn a_potion_tells_what_it_did() {
     let line = |kind, what, amount| Line { kind, who: 0, what, whom: 0, amount, rolled: 0, word: 0, score: 0, avoid: 0, mark: 0 };
     let cured = [line(raid::CURED, 25, 2), line(raid::CURED, 15, 1), line(raid::ATTACK, 3, 0)];
-    for (index, after, label) in [(4, 2.., "Resist Potion (defence +15 (5 rds), magicDefence +15 (5 rds))"),
-        (5, 2.., "Elixir of Power (attackPercent +0.25 (5 rds))"), (2, 2.., "Health Potion"),
-        (9, 0.., "Cleansing Potion (cleanse 2x Suppressed, 1x Poison)")]
+    for (kind, after, name, told) in [(4, 2.., "Resist Potion", " (defence +15 (5 rds), magicDefence +15 (5 rds))"),
+        (5, 2.., "Elixir of Power", " (attackPercent +0.25 (5 rds))"), (2, 2.., "Health Potion", ""),
+        (9, 0.., "Cleansing Potion", " (cleanse 2x Suppressed, 1x Poison)")]
     {
         let mut lines = cured[after].iter().peekable();
-        assert_eq!(potion(index, &mut lines).unwrap(), label);
+        assert_eq!(potion(kind, name, &mut lines).unwrap(), format!("{name}{told}"));
         assert_eq!(lines.next().unwrap().kind, raid::ATTACK);
     }
+}
+
+#[test]
+fn each_member_drinks_from_the_own_bag() {
+    let line = |kind, who, what, whom| Line { kind, who, what, whom, amount: 50, rolled: 0, word: 0, score: 0, avoid: 0, mark: 0 };
+    // Two potions of one amount can have different names.
+    let bottle = |name: &str| Bottle { index: 2, id: name.into(), name: name.into(), count: 1 };
+    let bags = [vec![bottle("Red Flask"), bottle("Health Potion")], vec![bottle("Health Potion")]];
+    let names = ["Amber", "Birch"].map(|name| (name.to_ascii_lowercase(), name.to_string()));
+    let lines = |drinks: &[u32]| {
+        let mut log = drinks.iter().map(|who| line(raid::POTION, *who, 2, *who)).collect::<Vec<_>>();
+        log.push(line(raid::OUTCOME, 1, 0, 2));
+        logs(&raid::Report { rounds: 1, seed: 0, log }, 2, 0, 1, &names, &bags)
+    };
+    let told = lines(&[0, 1, 0]).unwrap();
+    let Some(Json::List(healing)) = told[0].get("phases").and_then(|p| p.get("healing")) else { panic!() };
+    let labels = healing.iter().map(|h| match (h.get("username"), h.get("actionLabel")) {
+        (Some(Json::Text(who)), Some(Json::Text(what))) => format!("{who}: {what}"), _ => panic!(),
+    }).collect::<Vec<_>>();
+    assert_eq!(labels, ["Amber: Red Flask", "Birch: Health Potion", "Amber: Health Potion"]);
+    assert!(lines(&[1, 1]).is_err());
 }

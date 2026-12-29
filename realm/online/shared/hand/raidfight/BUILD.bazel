@@ -1,0 +1,66 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The expedition fights of //realm/raidfight, built once more for the potions that an older world keeps.
+genrule(
+    name = "sources",
+    srcs = [
+        "//realm/online/shared/hand:bottles.sed",
+        "//realm/raidfight:raidfight_files",
+    ],
+    outs = [
+        "proofs/Invariants.antt",
+        "proofs/Lib.antt",
+        "specs/Lib.antt",
+        "src/data.rt",
+        "src/lib.rt",
+        "src/tests.rt",
+    ],
+    cmd = """
+        for file in $(OUTS); do
+            sed -f $(location //realm/online/shared/hand:bottles.sed) \\
+                -e 's/tactics::/onlinetactics::/g;s/Rattle[.]tactics[.]/Rattle.onlinetactics./' \\
+                "realm/raidfight/$${file#$(RULEDIR)/}" > "$$file"
+        done
+        grep -Fq 'pub stock: [u32; 17]' $(location src/lib.rt)
+        grep -Fq 'use Rattle.onlinetactics.specs' $(location specs/Lib.antt)
+    """,
+)
+
+rattle_library(
+    name = "raidfight",
+    root = "src/lib.rt",
+    srcs = [
+        "src/data.rt",
+        "src/lib.rt",
+        "src/tests.rt",
+    ],
+    proofs = [
+        "proofs/Invariants.antt",
+        "proofs/Lib.antt",
+    ],
+    specs = ["specs/Lib.antt"],
+    deps = [
+        "//actions:actions",
+        "//curves:curves",
+        "//damage:damage",
+        "//expedition:expedition",
+        "//power:power",
+        "//realm/attributes:attributes",
+        "//realm/online/shared/hand/tactics:onlinetactics",
+        "//realm/outfit:outfit",
+        "//realm/rotations:rotations",
+        "//realm/styles:styles",
+        "//realm/talents:talents",
+        "//realm/wilds:wilds",
+        "//resources:resources",
+        "//support:support",
+        "//threat:threat",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "raidfight_test",
+    size = "small",
+    crate = ":raidfight",
+)

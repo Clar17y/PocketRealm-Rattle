@@ -1,0 +1,277 @@
+use super::*;
+use components::duel as id;
+
+const DEFAULT_BAR_WIDTH: u32 = 10;
+
+const CUSTOM: &[(&str, &str)] = &[
+    ("bar_empty", "1517089386817257472"), ("cleanse", "1517089390386741458"), ("counter", "1517089391170814015"),
+    ("crit", "1517089391712010311"), ("defend", "1517089393024958544"), ("draw", "1517089394056499310"),
+    ("heal_hp", "1517089394798891088"), ("heal_mp", "1517089395658985622"), ("heal_sta", "1517089396535459891"),
+    ("hp_full", "1517089387853254787"), ("ko", "1517089397126729760"), ("loss", "1517089397936361573"),
+    ("magic", "1517089399207100488"), ("miss", "1517089400196960317"), ("mp_full", "1517089388780060763"),
+    ("physical", "1517089401153519636"), ("potion", "1517089408480841729"), ("sta_full", "1517089389182717954"),
+    ("victory", "1517089409353252904"), ("ward", "1517089409995112501"),
+];
+
+fn custom() -> Json {
+    Json::Object(CUSTOM.iter().map(|(key, code)| (key.to_string(), Json::from(*code))).collect())
+}
+
+fn icon(key: &str, fallback: &str) -> String {
+    for (name, code) in CUSTOM {
+        if *name == key { return format!("<:{key}:{code}>"); }
+    }
+    fallback.to_string()
+}
+
+fn icons(keys: &[&str]) -> Json {
+    let mut result = Json::Object(Vec::new());
+    for key in keys { add(&mut result, key, Json::from(icon(key, ""))); }
+    result
+}
+
+fn style(key: &str) -> Json { object!{ "full": icon(key, ""), "empty": icon("bar_empty", "⬛") } }
+fn bars() -> Json { object!{ "hp": style("hp_full"), "mp": style("mp_full"), "sta": style("sta_full") } }
+
+fn rounded(n: f64) -> f64 {
+    if n <= -4503599627370496.0 { return n; }
+    if n < 0.0 { f64::from_bits((MaybeNan::new(n) + 0.5).floor().to_bits()) } else { n.round() }
+}
+
+fn bar(current: f64, max: f64, style: &Json, width: u32) -> String {
+    let mut out = String::new();
+    let full = if max <= 0.0 || current <= 0.0 { 0 }
+        else if current >= max { width }
+        else { FloatCast::cast(((MaybeNan::new(current) / MaybeNan::new(max)) * MaybeNan::new(width as f64)).round()) };
+    for n in 0..width { out.push_str(field(style, if n < full { "full" } else { "empty" })); }
+    out
+}
+
+pub(super) fn num(v: &Json, k: &str) -> Option<f64> {
+    match get(v, k) { Json::Number(n) if n.is_finite() => Some(*n), _ => None }
+}
+
+fn knockout(v: &Json) -> bool {
+    num(v, "combatantAHpAfter") == Some(0.0) || num(v, "combatantBHpAfter") == Some(0.0)
+}
+
+fn action(v: &Json) -> &'static str {
+    if field(v, "forcedActionReason") == "pinned" { return "defend"; }
+    let kind = field(v, "action");
+    match kind {
+        "defend" => return match field(v, "actionId") { "counter" => "counter", "ward" => "ward", _ => "defend" },
+        "potion" => return "potion",
+        "cleanse" => return "cleanse",
+        _ => {}
+    }
+    if kind == "heal" || num(v, "healAmount").is_some() {
+        return match field(v, "healResourceType") { "stamina" => "heal_sta", "mana" => "heal_mp", _ => "heal_hp" };
+    }
+    if yes(get(v, "isCritical")) { return "crit"; }
+    if kind == "attack" {
+        if let (Some(roll), Some(chance)) = (num(v, "hitRollValue"), num(v, "hitChance")) {
+            if roll >= chance { return "miss"; }
+        }
+    }
+    if kind == "spell" || matches!(get(v, "spellName"), Json::Text(_)) ||
+        (num(v, "targetMagicDefence").is_some() && num(v, "targetDefence").is_none()) { return "magic"; }
+    "physical"
+}
+
+fn challenge(v: &Json) -> Json {
+    let duel = field(v, "duelId");
+    let user = field(v, "opponentDiscordUserId");
+    let other = field(v, "opponentMention");
+    let who = field(v, "challengerMention");
+    let title = "⚔️ **Friendly Simulation Challenge**";
+    card(vec![display(&format!("{title}\n{other}, {who} challenged you to a friendly simulation.")),
+        row(vec![button(id("accept", duel, user), "Accept", 3), button(id("decline", duel, user), "Decline", 2)])],
+        &Json::from(0xd4af37u32), &object!{ "users": vec![user] }, false)
+}
+
+fn summary(v: &Json) -> String {
+    if let Json::Text(s) = v { return botrules::trimmed(s).to_string(); }
+    let mut parts = Vec::new();
+    for (k, label) in [("totalRounds", "rounds"), ("challengerHpRemaining", "challenger HP left"),
+        ("targetHpRemaining", "target HP left")] {
+        if num(v, k).is_some() { parts.push(format!("{} {label}", value(v, k))); }
+    }
+    parts.join(" · ")
+}
+
+fn result(v: &Json) -> Json {
+    let duel = field(v, "id");
+    let first = field(v, "challengerUsername");
+    let second = field(v, "targetUsername");
+    let mut body = vec!["⚔️ **Friendly Simulation Complete**".to_string()];
+    if yes(get(v, "isDraw")) {
+        for name in [first, second] { body.push(format!("{} **{name}**", icon("draw", "🤝"))); }
+    } else {
+        let winner = get(v, "winnerUsername");
+        let name = if matches!(winner, Json::Null) { "A player" } else { text(winner) };
+        body.push(format!("{} **{name}**", icon("victory", "🏆")));
+        if winner == get(v, "challengerUsername") { body.push(format!("{} {second}", icon("loss", "☠️"))); }
+        else if winner == get(v, "targetUsername") { body.push(format!("{} {first}", icon("loss", "☠️"))); }
+    }
+    let details = summary(get(v, "summary"));
+    if !details.is_empty() { body.push(details); }
+    let controls = row(vec![button(id("replay", duel, "1"), "Show Replay", 2),
+        button(id("builds", duel, ""), "Show Builds", 2), button(id("rematch", duel, ""), "Rematch", 1)]);
+    card(vec![display(&body.join("\n")), controls], &Json::from(0xf1c40fu32), &Json::Null, false)
+}
+
+pub(super) fn call(name: &str, a: &Json, b: &Json, c: &Json, d: &Json) -> Option<Json> {
+    Some(match name {
+        "DUEL_CUSTOM_EMOJI" => custom(),
+        "DEFAULT_DUEL_BAR_WIDTH" => Json::from(DEFAULT_BAR_WIDTH),
+        "DEFAULT_DUEL_EMOJI" => bars(),
+        "DEFAULT_DUEL_ACTION_ICONS" => icons(&["physical", "magic", "crit", "miss", "heal_hp", "heal_sta", "heal_mp",
+            "defend", "counter", "ward", "potion", "cleanse", "ko"]),
+        "DEFAULT_DUEL_RESULT_ICONS" => icons(&["victory", "draw", "loss"]),
+        "customEmoji" => Json::from(icon(text(a), text(b))),
+        "roundResourceValue" => Json::Number(rounded(number(a))),
+        "renderResourceBar" => {
+            let width = if matches!(d, Json::Null) { DEFAULT_BAR_WIDTH } else { FloatCast::cast(MaybeNan::new(number(d))) };
+            if width > 4000 { return None; }
+            Json::from(bar(number(a), number(b), c, width))
+        }
+        "actionIcon" => if matches!(b, Json::Null) { Json::from(icon(action(a), "")) } else { get(b, action(a)).clone() },
+        "isKnockout" => Json::Flag(knockout(a)),
+        "buildChallengeCard" => challenge(a),
+        "buildDeclineCard" => {
+            let s = format!("🚫 Friendly simulation declined by {}.", field(a, "declinerMention"));
+            card(vec![display(&s)], &Json::from(0xc0392bu32), &Json::Null, false)
+        }
+        "buildResultCard" => result(a),
+        "buildReplayCard" => replay(a, b),
+        _ => return None,
+    })
+}
+
+pub(super) fn percent(n: f64) -> String {
+    let scaled = MaybeNan::new(n) * 100.0;
+    let value = f64::from_bits(scaled.to_bits());
+    if !value.is_finite() { return if value < 0.0 { "-Infinity%".into() } else { "Infinity%".into() }; }
+    format!("{}%", show(&Json::Number(rounded(value))))
+}
+
+fn hit(v: &Json) -> Option<String> {
+    let chance = num(v, "hitChance")?;
+    let roll = num(v, "hitRollValue")?;
+    num(v, "attackerHitScore")?;
+    num(v, "defenderAvoidScore")?;
+    let result = if roll < chance { "HIT" } else { "MISS" };
+    Some(format!("{result} {} (roll {}, {} hit vs {} avoid)", percent(chance), percent(roll),
+        value(v, "attackerHitScore"), value(v, "defenderAvoidScore")))
+}
+
+fn structured(v: &Json) -> Option<String> {
+    let mut label = Vec::new();
+    if num(v, "round").is_some() { label.push(format!("R{}", value(v, "round"))); }
+    let action = if matches!(get(v, "actionName"), Json::Text(_)) { "actionName" } else { "spellName" };
+    for key in ["actorName", action] {
+        if !field(v, key).is_empty() { label.push(value(v, key)); }
+    }
+    if label.is_empty() { return None; }
+    let mut outcome = Vec::new();
+    for k in ["damage", "damageDealt"] {
+        if num(v, k).is_some() { outcome.push(format!("{} damage", value(v, k))); break; }
+    }
+    if num(v, "healAmount").is_some() { outcome.push(format!("+{} HP", value(v, "healAmount"))); }
+    if let Some(detail) = hit(v) { outcome.push(detail); }
+    if yes(get(v, "isCritical")) { outcome.push("CRIT".to_string()); }
+    if field(v, "forcedActionReason") == "pinned" { outcome.push("Pinned -> Defend".to_string()); }
+    let mut names = Vec::new();
+    for effect in list(get(v, "effectsApplied")) {
+        let name = field(effect, "stat");
+        if !name.is_empty() { names.push(name); }
+    }
+    if !names.is_empty() { outcome.push(format!("applies {}", names.join(", "))); }
+    if outcome.is_empty() { None } else { Some(format!("{}: {}", label.join(" "), outcome.join(" "))) }
+}
+
+fn entry(v: &Json) -> String {
+    if !matches!(v, Json::Object(_)) { return truncate(&show(v), 240); }
+    if let Some(summary) = structured(v) { return truncate(&summary, 240); }
+    let message = field(v, "message");
+    if !message.is_empty() { return truncate(message, 240); }
+    let mut parts = Vec::new();
+    if num(v, "round").is_some() { parts.push(format!("Round {}", value(v, "round"))); }
+    if !field(v, "actionName").is_empty() { parts.push(value(v, "actionName")); }
+    if num(v, "damageDealt").is_some() { parts.push(format!("{} damage", value(v, "damageDealt"))); }
+    if parts.is_empty() { "Replay event details unavailable.".to_string() } else { parts.join(" · ") }
+}
+
+fn fighters(last: &Json, summary: &Json, styles: &Json) -> String {
+    let mut blocks = Vec::new();
+    for (side, key, fallback) in [("A", "challenger", "Challenger"), ("B", "target", "Target")] {
+        let mut meters = Vec::new();
+        for (stat, symbol, style) in [("Hp", "❤️", "hp"), ("Mana", "🔷", "mp"), ("Stamina", "⚡", "sta")] {
+            let Some(current) = num(last, &format!("combatant{side}{stat}After")) else { continue; };
+            let amount = show(&Json::Number(rounded(current)));
+            if let Some(max) = num(summary, &format!("{key}Max{stat}")).filter(|n| *n > 0.0) {
+                let cells = bar(current, max, get(styles, style), DEFAULT_BAR_WIDTH);
+                meters.push(format!("{symbol} {cells} {amount}/{}", show(&Json::Number(max))));
+            } else { meters.push(format!("{symbol} {amount}")); }
+        }
+        if !meters.is_empty() {
+            let name = field(summary, &format!("{key}Username"));
+            let name = if botrules::trimmed(name).is_empty() { fallback } else { name };
+            blocks.push(format!("**{name}**\n{}", meters.join("\n")));
+        }
+    }
+    blocks.join("\n\n")
+}
+
+fn redundant(v: &Json) -> bool {
+    field(v, "action") == "regen" && num(v, "damage").is_none() && num(v, "healAmount").is_none()
+        && list(get(v, "effectsApplied")).is_empty()
+}
+
+#[total]
+fn remaining(used: usize) -> usize
+    ensures bound { result ≤ 3800 }
+    ensures exact { result ≡ 3800 - used }
+{
+    3800usize.saturating_sub(used)
+}
+
+fn replay(v: &Json, styles: &Json) -> Json {
+    let page = count(number(get(v, "page")));
+    let size = count(number(get(v, "pageSize")));
+    let more = yes(get(v, "hasMore"));
+    let header = format!("🎬 **Friendly Simulation — Replay** · Page {page}");
+    let mut parts = vec![display(&header)];
+    let entries: Vec<(usize, &Json)> = list(get(v, "entries")).iter().take(size).enumerate()
+        .filter(|(_, e)| !redundant(e)).collect();
+    if let Some((_, last)) = entries.last() {
+        let resources = if matches!(styles, Json::Null) { fighters(last, get(v, "summary"), &bars()) }
+            else { fighters(last, get(v, "summary"), styles) };
+        if !resources.is_empty() {
+            parts.push(display(&resources));
+            parts.push(object!{ "type": 14u32 });
+        }
+        let mut used = units(&header).saturating_add(units(&resources));
+        let mut log = Vec::new();
+        for (index, e) in entries {
+            let n = page.saturating_sub(1).saturating_mul(size).saturating_add(index).saturating_add(1);
+            let mut line = format!("{} **#{n}** {}", icon(action(e), ""), entry(e));
+            if knockout(e) { line.push(' '); line.push_str(&icon("ko", "💀")); }
+            let length = units(&line);
+            if length > remaining(used) {
+                log.push("_Replay page truncated for Discord._".to_string());
+                break;
+            }
+            log.push(line);
+            used = used.saturating_add(length);
+        }
+        if more { log.push("_More replay pages are available._".to_string()); }
+        parts.push(display(&log.join("\n")));
+    } else { parts.push(display("No replay entries are available.")); }
+    let mut buttons = Vec::new();
+    let control = |p: usize, label: &str| button(id("replay", field(v, "id"), &p.to_string()), label, 2);
+    if page > 1 { buttons.push(control(page.saturating_sub(1), "Previous Replay Page")); }
+    if more { buttons.push(control(page.saturating_add(1), "Next Replay Page")); }
+    if !buttons.is_empty() { parts.push(row(buttons)); }
+    card(parts, &Json::from(0x3b82f6u32), &Json::Null, false)
+}

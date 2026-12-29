@@ -1,0 +1,22 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn community()
+    panics_only_if { ⊤ }
+{
+    for (xp, expected) in [(-100, 1), (0, 1), (99, 1), (100, 2), (399, 2), (400, 3), (i32::MAX, 4635)] {
+        assert_eq!(level(xp), expected);
+    }
+    assert_eq!(grant(0, 0), 5);
+    assert_eq!(grant(0, u32::MAX), 12);
+    assert_eq!(grant(499, u32::MAX), 1);
+    assert_eq!(grant(500, 0), 0);
+    assert_eq!(adjustment(30, i64::MIN), Some(0));
+    assert_eq!(adjustment(i32::MAX, 1), None);
+    assert_eq!(role_time("2000-01-02T03:04Z").as_deref(), Some("2000-01-02T03:04:00.000Z"));
+    assert_eq!(role_time("2000-01-02T03:04:05.00199Z").as_deref(), Some("2000-01-02T03:04:05.001Z"));
+    assert_eq!(episode("p", 1, None), "turns_capped:p:1:new");
+    assert_eq!(episode("p", 1, Some(2)), "turns_capped:p:1:2");
+}

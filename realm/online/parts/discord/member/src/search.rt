@@ -1,0 +1,160 @@
+use super::*;
+use linkrules::{normalize, priority};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind { Wiki, Item, Mob, Resource }
+
+struct Group {
+    name: String,
+    ids: Vec<String>,
+    season: Option<String>,
+    order: (u8, i64),
+}
+
+fn groups(tx: &mut Tx<'_>, kind: Kind) -> Work<BTreeMap<String, Group>> {
+    let source = match kind {
+        Kind::Item => "SELECT name,id,season_id,id AS ordering FROM item_templates",
+        Kind::Mob => "SELECT name,id,season_id,id AS ordering FROM mob_templates",
+        Kind::Resource => "SELECT n.resource_type AS name,n.id,z.season_id,n.zone_id AS ordering FROM resource_nodes n
+            JOIN zones z ON z.id=n.zone_id",
+        Kind::Wiki => return Err(Fault::BadRow),
+    };
+    let mut groups = BTreeMap::new();
+    let sql = format!("WITH names AS ({source})
+        SELECT n.name,n.id,n.season_id,(extract(epoch FROM s.starts_at)*1000)::bigint,
+            n.season_id=(SELECT id FROM seasons WHERE status='active' LIMIT 1)
+        FROM names n LEFT JOIN seasons s ON s.id=n.season_id ORDER BY n.name,n.ordering");
+    for row in &tx.ask(&sql, &[])? {
+        let name = required(row, 0)?;
+        let season = text(row, 2)?;
+        let active = rowbase::flag(row, 4)?.unwrap_or(false);
+        let order = (if active { 2 } else if season.is_none() { 1 } else { 0 }, rowbase::ms(row, 3)?.unwrap_or(0));
+        let group = groups.entry(normalize(&name)).or_insert_with(|| Group {
+            name: name.clone(), ids: Vec::new(), season: season.clone(), order,
+        });
+        if kind == Kind::Resource { group.name = name; }
+        if order > group.order {
+            group.ids.clear();
+            group.season = season.clone();
+            group.order = order;
+        }
+        if group.season == season { group.ids.push(required(row, 1)?); }
+    }
+    Ok(groups)
+}
+
+pub fn lookup(tx: &mut Tx<'_>, kind: Kind, query: &str, web: &str) -> Work<Done> {
+    if kind == Kind::Wiki { return Ok(json(200, &linkrules::search(query, web))); }
+    let needle = normalize(query);
+    let mut ranked = Vec::new();
+    for (key, group) in groups(tx, kind)? {
+        if let Some(order) = priority(&needle, &key) { ranked.push((order, group)); }
+    }
+    ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
+    let mut suggestions = Vec::new();
+    let card = match ranked.first() {
+        Some((0, group)) if kind == Kind::Item => item(tx, &group.ids)?,
+        Some((0, group)) if kind == Kind::Mob => mob(tx, &group.ids)?,
+        Some((best, _)) if kind == Kind::Resource && *best <= 2 => {
+            let mut matches = Vec::new();
+            let limit = if *best == 0 { 0 } else { 2 };
+            for (order, group) in &ranked {
+                if *order > limit { break; }
+                matches.push(group);
+            }
+            resources(tx, query, &matches)?
+        }
+        _ => {
+            for (_, group) in ranked.into_iter().take(5) { suggestions.push(group.name); }
+            // The original writes these fields in the opposite order on a miss. ETags cover those bytes too.
+            return Ok(json(200, &object! { "match": Json::Null, "suggestions": suggestions }));
+        }
+    };
+    Ok(json(200, &object! { "suggestions": suggestions, "match": card }))
+}
+
+fn item(tx: &mut Tx<'_>, ids: &Vec<String>) -> Work<Json> {
+    let rows = tx.ask("SELECT jsonb_build_object('name',i.name,'itemType',i.item_type,'slot',i.slot,'tier',i.tier,
+        'weightClass',i.weight_class,'requiredSkill',i.required_skill,'requiredLevel',i.required_level,'sellPrice',i.sell_price,
+        'flavorText',i.flavor_text,'season',CASE WHEN s.id IS NOT NULL THEN jsonb_build_object('name',s.name) END)::text,
+        i.base_stats::text FROM item_templates i LEFT JOIN seasons s ON s.id=i.season_id WHERE i.id=$1",
+        &[ids.first().ok_or(Fault::BadRow)?])?;
+    let row = rows.get(0).ok_or(Fault::BadRow)?;
+    let Json::Object(mut fields) = value(row, 0)? else { return Err(Fault::BadRow) };
+    fields.push(("stats".into(), linkrules::stats(&value(row, 1)?)));
+    let drops = drops(tx, ids, true)?;
+    let recipes = tx.ask("SELECT json_build_object('skillType',r.skill_type,'requiredLevel',r.required_level,
+        'turnCost',r.turn_cost,'xpReward',r.xp_reward,'materials',coalesce((
+            SELECT json_agg(CASE WHEN m.x ? 'quantity' THEN
+                json_build_object('name',coalesce(t.name,'Unknown material'),'quantity',m.x->'quantity')
+                ELSE json_build_object('name',coalesce(t.name,'Unknown material')) END ORDER BY m.n)
+            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.materials)='array' THEN r.materials ELSE '[]'::jsonb END)
+            WITH ORDINALITY m(x,n) LEFT JOIN item_templates t ON t.id=m.x->>'templateId'),'[]'::json))::text,
+        r.materials @> '[null]'::jsonb
+        FROM crafting_recipes r WHERE result_template_id=ANY($1::text[]) ORDER BY is_advanced LIMIT 1", &[ids])?;
+    let craft = recipes.get(0).map(|r| {
+        if rowbase::flag(r, 1)? == Some(true) { return Err(Fault::BadRow); }
+        value(r, 0)
+    }).transpose()?;
+    fields.push(("sources".into(), object! { "drops": drops, "craft": craft }));
+    Ok(Json::Object(fields))
+}
+
+fn mob(tx: &mut Tx<'_>, ids: &Vec<String>) -> Work<Json> {
+    let rows = tx.ask("SELECT json_build_object('name',m.name,'isBoss',m.is_boss,'isExpeditionMob',m.is_expedition_mob,
+        'season',CASE WHEN s.id IS NOT NULL THEN json_build_object('name',s.name) END,'flavorAppearance',m.flavor_appearance)::text,
+        z.name FROM mob_templates m JOIN zones z ON z.id=m.zone_id LEFT JOIN seasons s ON s.id=m.season_id
+        WHERE m.id=ANY($1::text[]) ORDER BY m.name,m.id", &[ids])?;
+    let Json::Object(mut fields) = value(rows.get(0).ok_or(Fault::BadRow)?, 0)? else { return Err(Fault::BadRow) };
+    let mut zones = Vec::new();
+    for row in &rows {
+        let zone = required(row, 1)?;
+        if !zones.contains(&zone) { zones.push(zone); }
+    }
+    fields.push(("zones".into(), Json::from(zones)));
+    fields.push(("drops".into(), Json::List(drops(tx, ids, false)?)));
+    Ok(Json::Object(fields))
+}
+
+fn drops(tx: &mut Tx<'_>, ids: &Vec<String>, item: bool) -> Work<Vec<Json>> {
+    let (fields, source) = if item {
+        ("'mobName',m.name,'zoneName',z.name", "JOIN mob_templates m ON m.id=d.mob_template_id
+            JOIN zones z ON z.id=m.zone_id WHERE d.item_template_id=ANY($1::text[])")
+    } else {
+        ("'itemName',i.name,'itemType',i.item_type,'tier',i.tier",
+            "JOIN item_templates i ON i.id=d.item_template_id WHERE d.mob_template_id=ANY($1::text[])")
+    };
+    let sql = format!("SELECT json_build_object({fields},'minQty',d.min_quantity,'maxQty',d.max_quantity,
+        'dropRatePct',floor(d.drop_chance::float8*10000+0.5)/100)::text FROM drop_tables d {source}
+        ORDER BY floor(d.drop_chance::float8*10000+0.5) DESC,d.ctid");
+    let mut result = Vec::new();
+    for row in &tx.ask(&sql, &[ids])? { result.push(value(row, 0)?); }
+    Ok(result)
+}
+
+fn resources(tx: &mut Tx<'_>, query: &str, matches: &[&Group]) -> Work<Json> {
+    let names: Vec<String> = matches.iter().map(|g| g.name.clone()).collect();
+    let ids: Vec<String> = matches.iter().flat_map(|g| g.ids.iter().cloned()).collect();
+    let mut tiers = BTreeMap::new();
+    for row in &tx.ask("SELECT i.name,i.tier FROM item_templates i LEFT JOIN seasons s ON s.id=i.season_id
+        WHERE i.item_type='resource' AND i.name=ANY($1::text[]) ORDER BY i.name,
+        (i.season_id IS NOT DISTINCT FROM (SELECT id FROM seasons WHERE status='active' LIMIT 1)) DESC,
+        (i.season_id IS NULL) DESC,s.starts_at DESC,i.id", &[&names])? {
+        tiers.entry(required(row, 0)?).or_insert(f64::from(rowbase::int(row, 1)?.ok_or(Fault::BadRow)?));
+    }
+    let mut zones = BTreeMap::new();
+    for row in &tx.ask("SELECT n.resource_type,json_build_object('name',z.name,'skillRequired',n.skill_required,
+        'levelRequired',n.level_required,'baseYield',n.base_yield,'discoveryChancePct',floor(n.discovery_chance::float8*10000+0.5)/100,
+        'minCapacity',n.min_capacity,'maxCapacity',n.max_capacity)::text FROM resource_nodes n JOIN zones z ON z.id=n.zone_id
+        WHERE n.id=ANY($1::text[]) ORDER BY z.difficulty,lower(z.name),n.zone_id", &[&ids])? {
+        zones.entry(normalize(&required(row, 0)?)).or_insert_with(Vec::new).push(value(row, 1)?);
+    }
+    let mut cards = Vec::new();
+    for name in names {
+        let list = zones.remove(&normalize(&name)).unwrap_or_default();
+        let tier = tiers.remove(&name);
+        cards.push(object! { "name": name, "tier": tier, "zones": Json::List(list) });
+    }
+    Ok(object! { "query": query, "resources": cards })
+}

@@ -65,7 +65,7 @@ struct Ends {
     /// Each statement stands alone, so nobody can say that all of them are undone.
     alone: bool,
     /// For a success that is saved.
-    delivery: Option<Box<dyn FnOnce() + Send>>,
+    delivery: Vec<Box<dyn FnOnce() + Send>>,
     /// For changes that are certainly gone.
     undone: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -79,6 +79,7 @@ impl Ends {
 pub struct Tx<'a> {
     ends: Ends,
     base: &'a mut Base,
+    clock: &'a Clock,
     pub now: u64,
     pub rng: Draw,
     pub roots: Vec<Root>,
@@ -87,18 +88,21 @@ pub struct Tx<'a> {
 }
 
 impl Tx<'_> {
+    /// Start a new lifetime after a lookup or a repeated draw, also with the fixed replay clock.
+    pub fn fresh_time(&self) -> u64 { (self.clock)() }
+
     /// Return messages and settlement entries from the step. Append them only on Some.
     pub fn aside<T>(&mut self, step: impl FnOnce(&mut Self) -> Work<T>) -> Work<Option<T>> {
         if self.ends.alone { return Err(Fault::BadRow); }
         self.ask("SAVEPOINT optional_step", &[])?;
-        let delivery = self.ends.delivery.is_some();
+        let delivery = self.ends.delivery.len();
         let undone = self.ends.undone.is_some();
         let result = match step(self) {
             Ok(value) => Some(value),
             Err(Fault::Db(error)) if local_refusal(&error) => {
                 self.refused("optional step", &error);
                 self.ask("ROLLBACK TO SAVEPOINT optional_step", &[])?;
-                if !delivery { self.ends.delivery = None; }
+                self.ends.delivery.truncate(delivery);
                 if !undone { self.ends.tell_undone(); }
                 None
             }
@@ -116,8 +120,7 @@ impl Tx<'_> {
     }
 
     pub fn after_commit(&mut self, enqueue: impl FnOnce() + Send + 'static) -> Work<()> {
-        if self.ends.delivery.is_some() { return Err(Fault::BadRow); }
-        self.ends.delivery = Some(Box::new(enqueue));
+        self.ends.delivery.push(Box::new(enqueue));
         Ok(())
     }
 
@@ -272,7 +275,7 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
         }
     }
     let ends = Ends { alone: mode == Mode::One, ..Ends::default() };
-    let mut tx = Tx { ends, base, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
+    let mut tx = Tx { ends, base, clock, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
     let result = act.run(&mut tx);
     let mut ends = tx.ends;
     let saves = receipt.is_some() && result.as_ref().is_ok_and(|done| done.status < 300 || done.save_refusal);
@@ -282,7 +285,7 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
         done.live.clear();
         receipt = None;
     }
-    if done.status >= 300 { ends.delivery = None; }
+    if done.status >= 300 { ends.delivery.clear(); }
     Ok((done, receipt, ends))
 }
 
@@ -311,8 +314,10 @@ fn undo(base: &mut Option<Base>) {
     if base.as_mut().is_some_and(|open| open.is_open() && open.ask(ROLLBACK, &[]).is_err()) { *base = None; }
 }
 
+pub(super) const BUDGET: Duration = Duration::from_secs(15);
+
 pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, since: Instant) -> Result<Done, Failure> {
-    let end = since.checked_add(Duration::from_secs(15)).ok_or_else(|| Failure::new(Why::Busy, "late", ""))?;
+    let end = since.checked_add(BUDGET).ok_or_else(|| Failure::new(Why::Busy, "late", ""))?;
     let mut result = attempt(act, base, source, clock, end);
     // Even a failed reconnect can follow a commit made inside run.
     if let Err(failure) = &mut result {
@@ -323,7 +328,7 @@ pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &
 }
 
 fn committed(done: Done, ends: Ends) -> Result<Done, Failure> {
-    if let Some(enqueue) = ends.delivery { enqueue(); }
+    for enqueue in ends.delivery { enqueue(); }
     Ok(done)
 }
 

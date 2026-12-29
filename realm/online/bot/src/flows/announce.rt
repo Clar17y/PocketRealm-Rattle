@@ -1,0 +1,59 @@
+use super::common::*;
+
+fn refuse(bot: &Bot, i: &Interaction, message: &str) -> Done {
+    reply(bot, i, object!{"content": message})
+}
+
+pub fn run(bot: &Bot, i: &Interaction) -> Done {
+    if i.kind == 5 && !matches!(i.name.as_str(), "announcement:0" | "announcement:1") {
+        return unsupported(bot, i);
+    }
+    if i.guild.is_empty() {
+        return refuse(bot, i, "/announcement only works in the PocketRealm Discord server.");
+    }
+    if staff_roles(bot).is_empty() {
+        return refuse(bot, i, "Announcement commands are not configured. Ask an administrator to set support staff roles.");
+    }
+    if !is_staff(bot, i) {
+        return refuse(bot, i, "Only support staff can send announcements.");
+    }
+    let (message, everyone) = input(i.kind == 5, &i.name, &i.fields, &i.options);
+    if message.is_empty() {
+        if i.kind == 5 {
+            return refuse(bot, i, "Announcement message cannot be empty.");
+        }
+        let modal = botcards::components::announcement_form(everyone);
+        return bot.discord.answer(i, 9, modal).map(|_| ());
+    }
+    let post = match botcards::announcement(message, everyone, get(&bot.settings, "emojiMap")) {
+        Ok(card) => wire(card),
+        Err(message) => return refuse(bot, i, message),
+    };
+    defer(bot, i, true)?;
+    let id = field(&bot.settings, "announcementChannelId");
+    let result = if !bot.discord.channel(id).is_ok_and(|ch| sendable(&ch)) {
+        "Announcement channel is unavailable. Check DISCORD_ANNOUNCEMENT_CHANNEL_ID and bot permissions.".into()
+    } else if bot.discord.send(id, post).is_err() {
+        "Could not send the announcement right now. Check bot logs and channel permissions.".into()
+    } else {
+        format!("Announcement posted to <#{id}>.")
+    };
+    edit(bot, i, object!{"content": result})
+}
+
+fn input<'a>(modal: bool, name: &str, fields: &'a Json, options: &'a Json) -> (&'a str, bool) {
+    if modal {
+        (trimmed(field(fields, "message")), name == "announcement:1")
+    } else {
+        (trimmed(text(option(options, "message"))), yes(option(options, "everyone")))
+    }
+}
+
+#[test]
+fn blank_ping_never_reaches_post() {
+    for (raw, expected) in [("\u{feff}", ""), (" \u{85} ", "\u{85}"), (" announcement ", "announcement")] {
+        let options = Json::List(vec![object!{"name":"everyone","value":true},object!{"name":"message","value":raw}]);
+        assert_eq!(input(false, "announcement", &Json::Null, &options), (expected, true));
+        assert_eq!(input(true, "announcement:1", &object!{"message":raw}, &Json::Null), (expected, true));
+    }
+}

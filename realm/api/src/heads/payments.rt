@@ -1,0 +1,9 @@
+use super::Checked;
+use crate::{Call, Input, check::Fields};
+
+pub fn get_admin_purchases(call: &Call) -> Checked {
+    let mut address = Fields::new(&call.address);
+    let id = address.at("playerId").text().least(1).get();
+    address.end()?;
+    Ok(Input::Id { id })
+}

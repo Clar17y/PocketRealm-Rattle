@@ -1,6 +1,7 @@
 """Rebuild the report from the saved comparison results and check every byte."""
 from hashlib import sha256
 from pathlib import Path
+import re
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -9,7 +10,7 @@ from realm.field.results.check import read, require
 
 AREAS = ("json", "api", "jwt", "bcrypt", "base64", "sha", "frames", "packets")
 ORIGINAL = "https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src"
-RECORDS = "f15297a609aaff0d1275bce6323ad598eb76495bff4442d5439018b74adc8d6c"
+RECORDS = "e56684b7ffe0cb9f57617352c9719ca6d2a1841d7a97c0877ef9120bebc9bc37"
 
 
 def results(folder):
@@ -25,6 +26,7 @@ def results(folder):
         require(data[name]["different"] == 0, f"{name} differences")
     api = data["api"]
     require(sum(api["codes"].values()) == api["compared"], "refusal counts")
+    require(0 < api["deferred"] <= api["needsState"], "deferred refusals")
     require(sum(api[k] for k in ("compared", "rules", "needsState", "unreadable")) == api["requests"],
             "recorded requests")
     require(sum(data["json"]["coverage"].values()) == data["json"]["cases"], "JSON cases")
@@ -36,6 +38,12 @@ def results(folder):
 def report(data):
     api, jwt, bcrypt = data["api"], data["jwt"], data["bcrypt"]
     coverage = data["json"]["coverage"]
+    source = HERE.parents[1] / "realm/api/src"
+    heads = (source / "heads.rt").read_text(encoding="utf8").split("checks! {", 1)[1].split("}", 1)[0]
+    checks = len(set(re.findall(r"\w+::\w+", heads)))
+    tests = (source / "tests.rt").read_text(encoding="utf8").count("#[test]")
+    clauses = sum(len(re.findall(r"^ +ensures \w+ ", path.read_text(encoding="utf8"), re.M))
+                  for path in source.rglob("*.rt") if path.name != "tests.rt")
     return f"""# What a server can decide before it asks the game
 
 A player sends a travel request with an empty JSON object (`{{}}`). The [original route][go] asks the player
@@ -52,7 +60,7 @@ These {len(AREAS)} libraries read requests, check credentials and write replies 
 | Library | Proved | Compared | Limits of the check |
 | --- | --- | --- | --- |
 | [JSON](../../realm/json/CONTRACT.md) | Reading, writing, termination and last matching name | {data['json']['cases']:,} cases against Node and the stated input limits | The request code's ordering of numeric and repeated names is tested |
-| [Requests](../../realm/api/CONTRACT.md) | No panics and the predicate that skips a cross-field error after a type error | {api['routes']:,} routes, {api['requests']:,} recorded requests before exclusions and {api['generated']:,} generated cases | Routing, field checks, defaults and error order are tested |
+| [Requests](../../realm/api/CONTRACT.md) | No panics, refinement after type errors and a length condition for Discord codes | {api['routes']:,} routes, {api['requests']:,} recorded requests before exclusions and {api['generated']:,} generated cases | Routing, field checks, defaults and error order are tested |
 | [Tokens](../../realm/jwt/CONTRACT.md) | Signed bytes, claims and expiry in both directions within the size limits | Node HMAC and JavaScript, {jwt['issue']:,} tokens issued, {jwt['checks']:,} checks and {jwt['uuid']:,} UUIDs | UUID spelling is tested. Revocation belongs to the caller |
 | [Passwords](../../realm/bcrypt/CONTRACT.md) | Hash and match against the specified algorithm | {bcrypt['cases']:,} cases for {bcrypt['passwords']:,} passwords using system crypt | Embedded zeros use equivalent byte streams. The {data['pi_words']['words']:,} starting words agree with an integer calculation whose real-number error bound is unproved |
 | [Base64](../../realm/base64/CONTRACT.md) | Exact output and acceptance of canonical text for distinct alphabets | {data['base64']['cases']:,} encodings and round trips against Node with alphabet substitution | The comparison samples valid inputs |
@@ -62,10 +70,16 @@ These {len(AREAS)} libraries read requests, check credentials and write replies 
 
 The [records](results/) show no differences among the cases checked. Of the recorded requests, {api['compared']:,}
 matched the exact refusal status and JSON. For {api['rules']:,} the check compared the route and input variant or
-confirmed that no route matched. It skipped {api['needsState']:,} that needed state and {api['unreadable']:,} handled
-before field checks. No later game answer was compared. Node prepares the address and body and supplies the sender.
-The Rattle probe matches the route and parses the query and JSON. The [server](../../realm/online/app/src/entry.rt)
-reads the request and checks the token itself.
+confirmed that no route matched. For {api['needsState']:,} the answer depended on state. In {api['deferred']:,} of these
+the probe checked that a field error waited for the game to check the player's locks. Another {api['unreadable']:,}
+were handled before field checks. No later game answer was compared.
+
+The [route table](../../realm/api/src/routes.rt) shares {checks} field checks. The request library has
+{tests} unit tests and {clauses} result clauses. One clause specifies when a type error suppresses a refinement.
+The other requires eight bytes when the Discord code length check succeeds.
+Node supplies the fixture's account role or bot identity. The probe matches the route before decoding
+address fields and parses queries and ordinary JSON. The Stripe webhook bypasses JSON field parsing.
+The [server](../../realm/online/app/src/entry.rt) checks credentials, raw signatures and timers separately.
 
 The [schema reader](../../realm/checks/api_schemas.mjs) reads the pinned TypeScript as text.
 The [generated cases](../../realm/checks/api_boundaries.mjs) check converted values, refusal status and code,

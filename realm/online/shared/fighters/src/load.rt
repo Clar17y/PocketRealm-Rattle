@@ -40,8 +40,12 @@ pub fn book(unlocked: &[String]) -> Work<talents::Book> {
 /// The sums of the start, in the form that the fights take (`../hand`). The original keeps them for a whole trip, so a piece
 /// that breaks on the way still counts until its end.
 pub fn gear(p: &Prepared) -> (u32, [u32; 12]) {
-    let weapon = match p.scaling.required_skill.as_deref() { Some("melee") => 0, Some("ranged") => 1, Some("magic") => 2, _ => 3 };
-    let e = &p.equipment;
+    equipped(p.scaling.required_skill.as_deref(), &p.equipment)
+}
+
+/// A friendly duel needs no live pools or allocation writes to use the same gear.
+pub fn equipped(skill: Option<&str>, e: &onlinegear::Stats) -> (u32, [u32; 12]) {
+    let weapon = match skill { Some("melee") => 0, Some("ranged") => 1, Some("magic") => 2, _ => 3 };
     let sums = [e.attack, e.ranged_power, e.magic_power, e.accuracy, e.armor, e.magic_defence, e.health, e.dodge];
     onlinehand::packed(weapon, sums.map(|n| n as u32), [MaybeNan::new(e.crit_chance), MaybeNan::new(e.crit_damage)])
 }

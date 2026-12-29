@@ -336,6 +336,39 @@ class LabTests(unittest.TestCase):
                 lab.main(["--output", folder, "bench"])
         self.assertIn("a new or empty directory", self.stderr.getvalue())
 
+    def test_stand_ins_for_the_services_outside(self):
+        ids = iter(str(n) * 64 for n in range(1, 8))
+        self.cli.side_effect = lambda _, cmd, *args, **kw: next(ids) if cmd == "create" else ""
+        self.assertEqual(lab.main(["--services", "--server-env", "APP_URL=http://test", *self.native, "replay", "pay-checkout"]), 0,
+                         self.stderr.getvalue())
+        _, made, database, cache, client, candidate = [c.args for c in self.cli.call_args_list if c.args[1] == "create"]
+        # The other containers use the names of the database's container, because they share its network.
+        for host in lab.SERVICE_HOSTS:
+            self.assertEqual(database[database.index(host + ":127.0.0.1") - 1], "--add-host")
+        self.assertFalse([create for create in (made, cache, client, candidate) if "--add-host" in create])
+        archives = [set(tarfile.open(fileobj=io.BytesIO(c.kwargs["data"])).getnames())
+                    for c in self.cli.call_args_list if c.args[1] == "cp"]
+        # Only the client gets a key. The server that is measured has to trust the authority like any other.
+        self.assertEqual(archives, [{"time.so"}, {"authority.pem", "service.pem", "service.key"},
+                                    {"candidate", "time.so", "authority.pem"}])
+        for var in [*lab.env_args(lab.SERVICE_ENV), "SSL_CERT_FILE=/tmp/authority.pem", "APP_URL=http://test"]:
+            self.assertIn(var, candidate)
+        for var in [*lab.env_args(lab.SERVICE_ENV), "NODE_EXTRA_CA_CERTS=/tmp/authority.pem", "REFERENCE_SERVICES=1"]:
+            self.assertIn(var, client)
+        # The original refuses shorter keys.
+        self.assertFalse([name for name, value in lab.SERVICE_ENV.items() if name.startswith("DISCORD_") and len(value) < 32])
+
+    def test_services_are_on_only_for_their_own_suites(self):
+        for args in (["bench"], ["build"], ["record", "--fresh"], ["record", "journey"], ["replay", "pay-checkout", "journey"],
+                     ["replay", "--url", "http://test"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                lab.main(["--services", *args])
+        with self.assertRaises(SystemExit):
+            lab.main(["replay", "push-arena"])
+        self.cli.assert_not_called()
+        self.assertEqual(lab.main(["replay", *self.native]), 0, self.stderr.getvalue())
+        self.assertFalse([c for c in self.cli.call_args_list if "--add-host" in c.args])
+
     def test_bench_options(self):
         for args in (["bench"], ["--storage", "disk", "replay"], ["--original-env", "A=b", "replay"],
                      ["--output", "unused", "--storage", "disk", "bench", "--url", "http://test"]):

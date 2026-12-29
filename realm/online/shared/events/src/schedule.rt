@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Advisory lock slot for event spawning catch-up and periodic ticks.
 pub const SPAWN_SLOT: i64 = -21;
 
+/// Private request for the application to run the boss clock after the scheduler commits.
+pub const CHECK_BOSSES: &str = "events:checkBosses";
+
 pub const BOSS_INITIAL_WAIT_MS: u64 = 15 * 60 * 1000;
 pub const BOSS_SPAWN_INTERVAL_MS: u64 = 12 * 60 * 60 * 1000;
 pub const EVENT_RESPAWN_DELAY_MS: u64 = 30 * 60 * 1000;
@@ -175,6 +178,8 @@ fn spawn_boss(tx: &mut Tx<'_>, zone_id: &str, zone_name: &str, live: &mut Vec<Li
     create_boss_encounter(tx, &event.row.id, mob_id, *boss_hp)?;
     system_message(tx, "world", "world", &format!("A boss has appeared in {zone_name}: {mob_name}!"), false, live)?;
     system_message(tx, "zone", &format!("zone:{zone_id}"), &format!("A boss has appeared: {mob_name}! Sign up for the raid!"), false, live)?;
+    onlinepush::appearance(live, mob_name, zone_name);
+    onlinenews::boss_appeared(tx, mob_name, zone_name)?;
     Ok(true)
 }
 
@@ -202,6 +207,8 @@ pub fn exploration_due(tx: &mut Tx<'_>) -> Work<(bool, bool)> {
     let row = rows.get(0).ok_or(Fault::BadRow)?;
     Ok((rowbase::flag(row, 0)?.ok_or(Fault::BadRow)?, rowbase::flag(row, 1)?.ok_or(Fault::BadRow)?))
 }
+
+pub fn scheduler_due(tx: &mut Tx<'_>) -> Work<bool> { ready(tx, SCHEDULER) }
 
 fn ready(tx: &mut Tx<'_>, subject: &str) -> Work<bool> {
     let now = time_ms(tx.now)?;
@@ -376,7 +383,11 @@ where
     // A conditional upsert would force even idle events pages out of their read-only snapshot.
     if !ready(tx, SCHEDULER)? { return Ok(()); }
     postpone(tx, SCHEDULER, 60_000)?;
-    check_and_spawn_boss(tx, live)?;
+    // Sign-in and exploration also drive the clock. They cannot lock a roster here.
+    // A successful spawn already means there was no active encounter to advance.
+    if !check_and_spawn_boss(tx, live)? && onlinepush::public_key().is_some() {
+        live.push(Live { to: onlineworks::Target::Room(String::new()), event: CHECK_BOSSES.into(), json: tx.rng.x.to_string() });
+    }
 
     let cutoff = time_ms(tx.now.saturating_sub(EVENT_RESPAWN_DELAY_MS))?;
     // Check the cap before drawing, even though spawn also checks it with the other limits.

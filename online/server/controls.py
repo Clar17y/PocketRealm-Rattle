@@ -43,12 +43,39 @@ EDITS = {
     "live": {"delay.ping": ("INTERVAL", "TIMEOUT"), "delay.pong": ("TIMEOUT", "INTERVAL"),
              "fits.bounded": ("return false", "return true")},
     "mail/pure": {
-        "space.limit": ("< 256", "<= 256"),
-        "remaining.limit": ("65536", "65537"),
-        "remaining.room": ("65536", "65535"),
-        "visible.single": (">= 33", ">= 10"),
         "delay.bounded": ("{ 10 }", "{ 11 }"),
         "delay.last": ("tries == 1", "tries <= 2"),
+    },
+    "shared/champion/pure": {
+        "days_ms.exact": ("86_400_000", "86_400_001"),
+        "start.current": ("else { now }", "else { expiry }"),
+        "start.retained": ("{ expiry }", "{ now }"),
+        "start.choice": ("{ expiry }", "{ expiry.saturating_add(1) }"),
+        "fresh.age": ("<= 300", "<= 301"),
+        "retry.last": ("tries < 2", "tries <= 2"),
+    },
+    "push/pure": {
+        "expired.only": ("status == 404", "status >= 404"),
+        "expired.missing": ("status == 404", "status == 410"),
+        "expired.gone": ("status == 410", "status == 404"),
+        "fits.room": ("4079", "4080"),
+        "fits.accept": ("4079", "4078"),
+        "plaintext.final_mark": ("bytes.push(2)", "bytes.push(1)"),
+        "record.frame": ("16, 0, 65", "16, 0, 64"),
+    },
+    "parts/discord/desk": {
+        "grant.small": ("5 +", "6 +"),
+        "grant.cap": ("500u32", "501u32"),
+        "grant.full": ("500u32", "502u32"),
+    },
+    "parts/discord/member/pure": {
+        "expiry.later": ("saturating_add", "saturating_sub"),
+        "expiry.code": ("900_000", "900_001"),
+        "expiry.challenge": ("120_000", "120_001"),
+        "offset.bound": ("min(100)", "min(101)"),
+        "offset.exact": ("mul(10)", "mul(9)"),
+        "fresh.disabled": (" < seconds", " <= seconds"),
+        "fresh.expired": ("min(900)", "min(901)"),
     },
     "parts/awards": {
         "bonus.exact": ("5 +", "6 +"), "bonus.positive": ("5 +", "4 +"),
@@ -114,6 +141,12 @@ def dictionary(file, name):
     return ast.literal_eval(value)
 
 
+def local_root(folder, source):
+    if source.startswith("//"):
+        return (ROOT / source[2:].replace(":", "/")).relative_to(folder).as_posix()
+    return source
+
+
 def packages():
     for rule in sorted(ONLINE.rglob("BUILD.bazel"), key=Path.as_posix):
         body = rule.read_text(encoding="utf8")
@@ -122,7 +155,7 @@ def packages():
         targets = {}
         for kind, name, options in re.findall(r'rattle_(library|binary)\(\s*name\s*=\s*"(\w+)"([^)]*)', body):
             root = re.search(r'\broot\s*=\s*"([^"]+)"', options)
-            source = root[1] if root else ("src/lib.rt" if kind == "library" else "src/main.rt")
+            source = local_root(rule.parent, root[1]) if root else ("src/lib.rt" if kind == "library" else "src/main.rt")
             if source in made:
                 continue
             if not (rule.parent / source).is_file() or source in targets.values():
@@ -135,7 +168,15 @@ def packages():
 
 
 def mutations():
-    pending = {(crate, key) for crate, cases in EDITS.items() for key in cases}
+    pending = {(crate, key): pair for crate, cases in EDITS.items() for key, pair in cases.items()}
+    # The bot trials already exercise all clauses of the bot and its shared HTTPS client.
+    for case in json.loads((ONLINE / "bot/trial/faults.json").read_text(encoding="utf8")):
+        if case.get("proof"):
+            crate = case["file"].split("/src/")[0]
+            key = case["name"]
+            if (crate, key) in pending:
+                raise ValueError(f"duplicate control for {crate}/{key}")
+            pending[crate, key] = case["old"], case["new"]
     for crate, _ in packages():
         for path in sorted((ONLINE / crate / "src").rglob("*.rt"), key=Path.as_posix):
             text = path.read_text(encoding="utf8")
@@ -144,10 +185,9 @@ def mutations():
                 key = function + "." + match[2]
                 if match[1] != "ensures" or (crate, key) not in pending:
                     raise ValueError(f"need a new control for {crate}/{key}")
-                pending.remove((crate, key))
+                old, new = pending.pop((crate, key))
                 start = text.index("\n{\n", match.end())
                 end = text.index("\n}", start) + 1
-                old, new = EDITS[crate][key]
                 body = text[start:end]
                 if body.count(old) != 1 or old == new:
                     raise ValueError(f"stale mutation {crate}/{key}")
@@ -156,16 +196,84 @@ def mutations():
         raise ValueError(f"stale controls {sorted(pending)}")
 
 
+def outside_edits(helper):
+    """Only the disposable runtime copy gets these switches. Each SQL variant stays a fixed statement."""
+    switch = helper.switch
+    scout = "onlinenews::notify_player(tx, target, onlinenews::Notice::Scout(name))?;"
+    later = "let _ = tx.after_commit(move || { service.queue.put(job); });"
+    guard = "provided.is_empty() || !crypto::ct::eq(expected, &crypto::sha2::sha256(provided.as_bytes()))"
+    return {
+        "shared/champion/src/lib.rt": [
+            ("let accounts = tx.ask(", f'let accounts = tx.ask(if {switch("siblings")} {{ '
+             '"SELECT (extract(epoch FROM premium_expires_at)*1000)::bigint FROM accounts WHERE id = $1::text" } else { '),
+            ('FROM accounts WHERE id = $1::text FOR UPDATE",', 'FROM accounts WHERE id = $1::text FOR UPDATE" },'),
+            ("if let Some(saved) = previous(tx, input)? { return", "if let Some(saved) = previous(tx, input)? { "
+             f'if {switch("double_grant")} {{ tx.ask("UPDATE accounts SET premium_expires_at=premium_expires_at'
+             " + interval '30 days' WHERE id=$1\", &[&account_id])?; } return"),
+            ("if saved.player_id == input.player_id", f'if {switch("wrong_owner")} || saved.player_id == input.player_id'),
+            ("let tag = pure::signature(secret, raw,", f'let mut bytes = raw.to_vec(); if {switch("changed_bytes")} {{ bytes.push(32); }} '
+             "let raw = bytes.as_slice(); let tag = pure::signature(secret, raw,"),
+        ],
+        "app/src/entry.rt": [(guard, f'!({switch("bot_key")}) && ({guard})')],
+        "works/src/act.rt": [
+            ("if next == Next::Ask { next = ", "if next == Next::Ask { "
+             f'if {switch("lost_notice")} {{ ends.delivery.clear(); }} next = '),
+        ],
+        "parts/people/src/duel.rt": [(scout, f'{scout} if {switch("twice_scout")} {{ {scout} }}')],
+        "triage/src/lib.rt": [
+            ("if !queue.as_ref()", f'if {switch("twice_ticket")} {{ if let Some(q) = queue {{ q.put(body.clone()); }} }} if !queue.as_ref()'),
+        ],
+        "parts/discord/src/notes.rt": [("if links.is_empty()", f'if !({switch("unlinked")}) && links.is_empty()')],
+        "parts/discord/src/sweep.rt": [
+            ("WHERE delivered_at<TIMESTAMP", "WHERE COALESCE(delivered_at,CASE WHEN $2::boolean THEN created_at END)<TIMESTAMP"),
+            ("&[&cutoff])?;", f'&[&cutoff, &({switch("pending")})])?;'),
+        ],
+        "parts/discord/member/src/reads.rt": [
+            ("p.season.is_none() || p.active", f'p.season.is_none() || (p.active && !({switch("season_rank")}))'),
+        ],
+        "parts/discord/src/xp.rt": [("grant(old.daily.max(0) as u32,", f'grant(if {switch("over_cap")} {{ 0 }} else {{ old.daily.max(0) as u32 }},')],
+        "parts/discord/member/src/links.rt": [
+            ("AND used_at IS NULL AND expires_at>", "AND (used_at IS NULL OR $3::boolean) AND ($4::boolean OR expires_at>"),
+            ("'1 ms'\n        RETURNING discord_guild_id,discord_user_id", "'1 ms')\n        RETURNING discord_guild_id,discord_user_id"),
+            ("&digest(secret, code), &now]", f'&digest(secret, code), &now, &({switch("reuse_code")}), &({switch("late_code")})]'),
+        ],
+        "parts/discord/member/src/duels.rt": [
+            ("AND status='pending' AND target_discord_user_id", "AND (status='pending' OR $4::boolean) AND target_discord_user_id"),
+            ('target_player_id", &[&id, &user, &now]', 'target_player_id", &[&id, &user, &now, &(' + switch("repeat_duel") + ')]'),
+        ],
+        "push/src/lib.rt": [
+            ("player: &device.player", f'player: if {switch("push_player")} {{ &device.id }} else {{ &device.player }}'),
+            ("wire::PER_SERVICE,", f'if {switch("push_service")} {{ wire::THREADS }} else {{ wire::PER_SERVICE }},'),
+            ("if timeouts().resting", f'if !({switch("push_rest")}) && timeouts().resting'),
+            ("DESC LIMIT 10", "DESC LIMIT (CASE WHEN $4::boolean THEN 11 ELSE 10 END)"),
+            ("&kind.preference(), &true]", f'&kind.preference(), &true, &({switch("push_limit")})]'),
+            ("&note.kind.preference(), &false]", f'&note.kind.preference(), &false, &({switch("push_limit")})]'),
+            ("Ok(devices) => {", f'Ok(devices) => {{ if {switch("empty_page")} && devices.is_empty() {{ return Some(()); }}'),
+            ("let bots = tx.aside(|tx| {", f'if {switch("bot_device")} {{ '
+             'tx.ask(DEVICES, &[&players, &kind.preference(), &true, &false])?; } let bots = tx.aside(|tx| {'),
+            ("Err(_) => self.report(note.kind, 0),", f'Err(_) => {{ if {switch("push_page")} {{ return None; }} '
+             'self.report(note.kind, 0); }'),
+            (later, f'if {switch("push_early")} {{ service.queue.put(job); }} else {{ {later} }}'),
+            ("if expired(status)", f'if expired(status) && !(status == 410 && {switch("gone_push")})'),
+        ],
+        "app/src/settings.rt": [("if comparison { onlinehttps::Reach::Any", f'if comparison || {switch("private_push")} {{ onlinehttps::Reach::Any')],
+    }
+
+
 def trial_edits():
     helper = trial_faults()
-    for name in ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt",
-                 "parts/entry/src/starter.rt", *helper.REPAIRS):
+    outside = outside_edits(helper)
+    paths = ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt",
+             "parts/entry/src/starter.rt", *helper.REPAIRS, *outside)
+    for name in dict.fromkeys(paths):
         text = (ONLINE / name).read_text(encoding="utf8")
         changed = helper.change(name, text)
         if name == "works/src/act.rt":
             # Enqueue the letter before knowing whether the write commits.
-            keep = "self.ends.delivery = Some(Box::new(enqueue));"
+            keep = "self.ends.delivery.push(Box::new(enqueue));"
             changed = helper.replace(changed, keep, "if " + helper.switch("letter") + " { enqueue(); } else { " + keep + " }")
+        for old, new in outside.get(name, ()):
+            changed = helper.replace(changed, old, new)
         yield name, changed
     # The same contract both earns a payment and causes a level change. Exercise the
     # two independent observations in settle.rise before the real statements run.
@@ -211,20 +319,29 @@ def copy_crate(crate, dest):
     for folder in ("src", "proofs", "specs"):
         if (src / folder).exists():
             shutil.copytree(src / folder, dest / folder)
-    shutil.copyfile(src / "BUILD.bazel", dest / "BUILD.bazel")
+    # botstandstill has its root in the gate subpackage. Point both srcs and root
+    # at the disposable file so Bazel actually builds the harmless edit.
+    rule = (src / "BUILD.bazel").read_text(encoding="utf8")
+    for source in re.findall(r'\broot\s*=\s*"(//[^"]+)"', rule):
+        local = local_root(src, source)
+        (dest / local).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src / local, dest / local)
+        rule = rule.replace(f'"{source}"', f'"{local}"')
+    (dest / "BUILD.bazel").write_text(rule, encoding="utf8", newline="\n")
 
 
 def prove(parent):
     targets = dict(packages())
     good = []
     for crate, roots in targets.items():
-        dest = parent / "good" / crate
+        dest = parent / "good" / crate / "copy"
         copy_crate(crate, dest)
         for name, source in roots.items():
             with (dest / source).open("a", encoding="utf8") as file:
                 file.write("\npub fn unchanged(value: bool) -> bool { if value { true } else { false } }\n")
             good.append(label(dest, name))
-    subprocess.run([*BAZEL, *good], cwd=ROOT, check=True)
+    # Keep each control visible in bounded logs even for crates with many dependencies.
+    subprocess.run([*BAZEL, "--show_result=0", *good], cwd=ROOT, check=True)
     for source in harmless(targets):
         print("harmless", source, flush=True)
     for crate, key, path, text in mutations():

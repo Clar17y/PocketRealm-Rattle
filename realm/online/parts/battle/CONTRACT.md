@@ -1,6 +1,7 @@
 # Battle
 
-Writes lock the player and turn bank rows that exist. Database faults abort the action.
+Writes lock the player and turn bank rows that exist. Database faults can stop or restart
+the action. A local SQL refusal can cancel just the rare-loot announcement.
 Refusals that keep cleanup, allocation or lockout changes are marked for commit.
 Live messages leave with the action. What an action owes to the guild is settled once, as the last step of `run`.
 Refusals and losses without a room clear owe nothing. Clears count new kills for contracts but give no direct guild XP.
@@ -12,23 +13,25 @@ It retries as a write to save decay or delete a matching site with no living ene
 ## Fights
 
 Open combat checks activity, recovery, encumbrance, HP, location and opponent before play.
-Read the zone, family, mob, events, equipment and plan in the transaction. Resolve through
+Read the zone, family, mob, events, equipment and plan in the transaction. A zone whose exploration
+tiers hold the JSON value null, as a town of a season does, has the ordinary tiers. Resolve through
 tactics and render its journal without drawing more words. Charge 50 turns before settlement.
 Settle potion use, wear, resources, loot, XP, sightings, quest progress, achievements and history.
-After defeat use the escape result for remaining health, gold and recovery. The original
-deducts gold and applies normal wear and potion consumption without dropping carried gear.
+After defeat use the escape result for remaining health, gold and recovery. The original takes
+any gold lost and potions used. Carried gear stays, and a durability shield prevents wear.
 For returning enemies, the adapter caps both regenerated HP and the stored maximum at 787 for combat.
 The response and log show the capped `mobMaxHp`. The original has no such limit.
 Only expedition bosses exceed 787 base HP in the seed. Players can fight expedition enemies by ID in `Forest Edge`.
 Fresh enemies start at full health.
 On an unprefixed victory a negative reward gives zero XP. History keeps the signed value in `baseXp`.
 Prefixes and room roles still apply their minimum reward of one.
-Victory deletes the original wound using the stored HP as the guard. Losing to an unhurt enemy clears
-all wounds for the same player, creature and zone, including duplicates. A fresh injury uses
+Victory deletes a returning enemy's wound only if the whole row still matches. After a loss, clear all wounds
+for that player, creature and zone if the enemy has at least its newly rolled maximum HP. A fresh injury uses
 the new prefix. Players see only their own combat logs. The `/fights` route requires an `encounter_site` summary.
-History returns an empty page if the offset exceeds the signed 64-bit limit. The original answers 500.
-The stored history keeps 16 significant digits of a number, as the original's database driver does.
-The answer has them all.
+History returns an empty page if the offset exceeds the signed 64-bit limit. Commit
+2097ee21 reports a 500 from the original for oversized offsets.
+Stored history keeps 16 significant digits for fractions, as the original driver does.
+The immediate reply keeps full precision.
 
 ## Rooms
 
@@ -41,8 +44,9 @@ locked site is deleted by player and site ID, even if decay changed its occupant
 Starting manual play resumes a stored room or snapshots its party,
 equipment, guild combat bonuses, pools and supplies. Both modes use enemy stats from the table.
 Apply the prefix, then zone events, then the role. A saved enemy keeps those values even if its template
-or events change later. Refresh the player's plan at each round. A private snapshot expires
-after 84 hours. Manual play continues past round 1,000 while both sides live. All its rounds are one stored value,
+or events change later. Refresh the plan each manual round. Automatic play keeps the
+starting plan. A private snapshot expires 84 hours after the last save. Manual play
+continues past round 1,000 while both sides live. All its rounds are one stored value,
 and the server cannot read a value over 4 MiB. We estimate that this takes many hundreds of rounds. Further manual
 rounds then fail. The player can finish with automatic play or abandon the site.
 Only a terminal round charges turns. Automatic play first discards manual state and stops after at most 100 rounds.
@@ -72,7 +76,8 @@ attempts to settle the last round. Here the bank is held, so the other one waits
 
 ## Plans and practice
 
-The first template is active. Check the limit before validating each slot and its alternative.
+The first template is active. After field validation, check the creation limit or edit
+ownership before checking each action and alternative for availability.
 A place above 2147483647 is refused last, with 400 `INVALID_INPUT`. The original fails to write it and answers 500.
 Both servers return 400 for an action ID inherited from JavaScript's `Object.prototype`, such as `constructor`.
 This server reports `UNKNOWN_ACTION`. The original reports `ACTION_UNAVAILABLE`.

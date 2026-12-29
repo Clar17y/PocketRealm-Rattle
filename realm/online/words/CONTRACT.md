@@ -8,6 +8,8 @@ Field names and targets are ASCII. Field values may contain UTF-8. Only space an
 stripped from the ends. Other byte encodings and methods outside the seven supported ones
 get 400. A method understood by Node but absent here can therefore get 400 instead of 404.
 
+The bot key and webhook signature stay within the same head limit. Repeated values join with a comma and space.
+
 Body::new checks the length before accepting bytes. Give feed an initially empty output and
 then the same output on every call. It appends at most the configured payload bound. A caller
 must stop at the first error and close. On success discard only the returned byte count. Done
@@ -21,7 +23,8 @@ body and an optional UTF-8 byte order mark. The parser checks syntax without cre
 Unlike JavaScript strings, our text cannot represent a lone surrogate. An unpaired escape
 is rejected with 500 over HTTP and a protocol error on a live connection.
 
-Invalid UTF-8 in a JSON body returns 500 at the door. The original may substitute U+FFFD.
+Invalid UTF-8 in a JSON body returns 500 at the door. Whether the original's Express
+decoder substitutes U+FFFD is unverified.
 
 The fits contract covers the remaining-space test. The grammar, split invariance and rejection
 examples are checked by tests. No input-sized recursion.

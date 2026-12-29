@@ -5,6 +5,8 @@
 //! Source locations below are relative to apps/api/src/services.
 
 mod stats;
+mod scores;
+pub use scores::scores;
 
 pub use stats::{
     FAMILY_NAMES, crown_group, family_metric_by_name, metric_family_key, metric_stat_key, resolve_all_values,

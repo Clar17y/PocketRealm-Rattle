@@ -100,6 +100,8 @@ Responses and their side effects are observations, even when the original itself
   `interruptions` uses a retired theme after a wipe and an unreadable session.
 * `outside` stores one purchase that an administrator granted. Its keys for push
   messages are no real keys, nothing is ever sent.
+* The suites `pay-*`, `push-*` and `discord-*` run with invented keys against stand-ins. Payments, browsers and
+  people of Discord exist only there. The keys of a browser come from its name, so that everybody can read its messages.
 * `ranks` stores a mini-boss and an elite in the first two slots of a room.
   The `start-room` and `auto-resolve` replies list the two ordinary enemies first, then the elite and the mini-boss.
   The suite also sets a Dryad's evasion to 1,000 and gives her 35 of 36 HP. A fresh Dryad has 45 HP.

@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 const MS_PER_DAY: i64 = 86_400_000;
-const SUPPORT_TITLE_ACHIEVEMENT_ID: &str = "support_pocketrealm_title";
 const TUTORIAL_COMPLETED: i32 = 13;
 const TUTORIAL_SKIPPED: i32 = -1;
 
@@ -285,26 +284,6 @@ FROM samples GROUP BY GROUPING SETS ((action,step),(action)) ORDER BY step,actio
 impl Office {
     pub(super) fn grant_premium(&self, tx: &mut Tx<'_>, input: &GrantPremium) -> Work<Done> {
         let sender = self.claims.as_ref().ok_or(Fault::BadRow)?;
-        let player_rows = tx.ask("SELECT account_id FROM players WHERE id = $1::text", &[&input.player_id])?;
-        let Some(account_id) = player_rows.get(0).and_then(|r| r.get_text(0).ok().flatten()).map(String::from) else {
-            return Ok(self.error(404, "NOT_FOUND", "Player not found"));
-        };
-        let acc_rows = tx.ask(
-            "SELECT id, (extract(epoch FROM premium_expires_at)*1000)::bigint FROM accounts WHERE id = $1::text FOR UPDATE",
-            &[&account_id],
-        )?;
-        let Some(acc_row) = acc_rows.get(0) else {
-            return Ok(self.error(404, "NOT_FOUND", "Account not found"));
-        };
-        let current_expiry = acc_row.get_i64(1).map_err(|_| Fault::BadRow)?;
-        let now_ms = i64::try_from(tx.now).map_err(|_| Fault::BadRow)?;
-        let granted_from = match current_expiry {
-            Some(exp) if exp > now_ms => exp,
-            _ => now_ms,
-        };
-        let add_ms = i64::from(input.days).checked_mul(MS_PER_DAY).ok_or(Fault::BadRow)?;
-        let granted_until = granted_from.checked_add(add_ms).ok_or(Fault::BadRow)?;
-
         let mut meta = object! {};
         if let Some(reason) = &input.reason {
             if !reason.is_empty() {
@@ -322,26 +301,13 @@ impl Office {
             amount: 0,
             currency: "usd".to_string(),
             champion_days_granted: input.days,
-            granted_from,
-            granted_until,
             metadata: Some(encode(&meta)),
             ..Default::default()
         };
-        let created = purchase_row.create(tx, &[])?;
-
-        tx.ask(
-            "UPDATE accounts SET is_premium = true, \
-             premium_expires_at = (TIMESTAMP 'epoch' + ($2::bigint / 86400000) * INTERVAL '1 day' \
-             + ($2::bigint % 86400000) * INTERVAL '1 ms') WHERE id = $1::text",
-            &[&account_id, &granted_until],
-        )?;
-        tx.ask(
-            "INSERT INTO player_achievements (player_id, achievement_id, unlocked_at, reward_claimed) \
-             VALUES ($1::text, $2::text, (TIMESTAMP 'epoch' + ($3::bigint / 86400000) * INTERVAL '1 day' \
-             + ($3::bigint % 86400000) * INTERVAL '1 ms'), false) \
-             ON CONFLICT (player_id, achievement_id) DO NOTHING",
-            &[&input.player_id, &SUPPORT_TITLE_ACHIEVEMENT_ID, &now_ms],
-        )?;
+        let created = match onlinechampion::grant(tx, &purchase_row)? {
+            Ok(created) => created,
+            Err(error) => return Ok(refused(&error, &self.request)),
+        };
 
         let mut audit = object! {
             "targetPlayerId": input.player_id.as_str(),

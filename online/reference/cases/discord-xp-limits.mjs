@@ -1,0 +1,50 @@
+import { asBot, channelId, guildId, member, messageId, other } from './discord-link.mjs'
+import { adjustment, message, role } from './discord-xp.mjs'
+
+export default async function ({ call, db, now, missing }) {
+  const ask = asBot(call)
+  const bad = '400 VALIDATION_ERROR'
+  const send = (name, fields, expected) => ask(name, 'xp/messages', { ...message, ...fields }, expected)
+  const adjust = (name, fields, expected) => ask(name, 'xp/adjustments', { ...adjustment, ...fields }, expected)
+  const absent = '404 DISCORD_XP_PROFILE_NOT_FOUND'
+  const sync = (name, fields, expected) => ask(name, 'xp/role-sync', { ...role, profileId: missing, ...fields }, expected)
+  await send('ids', { discordUserId: 1, discordGuildId: 'x', channelId: '0', messageId: '', extra: true }, bad)
+  for (const [name, messageFingerprint] of [['short', 'a'.repeat(63)], ['long', '0'.repeat(65)], ['upper', 'F'.repeat(64)]])
+    await send(name, { messageFingerprint }, bad)
+  await adjust('actors', { discordGuildId: '0', actorDiscordUserId: '0', targetDiscordUserId: '0', extra: true }, bad)
+  await adjust('blank', { reason: '  ' }, bad)
+  await adjust('long-reason', { reason: 'a'.repeat(501) }, bad)
+  await adjust('fraction', { amount: 0.5 }, bad)
+  await adjust('string', { amount: '1' }, bad)
+  await adjust('min', { reason: ' a ', amount: 0 })
+  await adjust('max', { reason: 'b'.repeat(500), amount: 0 })
+  await sync('role-ids', { profileId: 'x', roleId: '1', discordGuildId: '1', discordUserId: '1', extra: 1 }, bad)
+  await sync('zero-level', { level: 0 }, bad)
+  await sync('fraction-level', { level: 1.5 }, bad)
+  await sync('bad-date', { syncedAt: '2026-02-30T00:00:00Z' }, bad)
+  await sync('offset', { syncedAt: '2026-01-01T00:00:00+01:00' }, bad)
+  await sync('missing', {}, absent)
+  const { id } = await db.discordCommunityProfile.create({ data: {
+    ...member, dailyXp: 500, dailyXpDate: now, excludedFromXp: true, xp: 500, level: 3,
+  } })
+  await sync('other-user', { profileId: id, discordUserId: other }, absent)
+  await sync('other-guild', { profileId: id, discordGuildId: other }, absent)
+  await db.discordXpEvent.create({ data: { ...message, xp: 7, reason: 'chat_message', createdAt: new Date(+now - 600000) } })
+  await send('processed', {})
+  await send('same-message-other-user', { discordUserId: other })
+  await send('excluded', { messageId: other })
+  await adjust('excluded-adjust', { amount: -1 })
+  const change = data => db.discordCommunityProfile.update({ where: { id }, data })
+  await change({ excludedFromXp: false })
+  await send('ten-minutes', { messageId: other })
+  await send('cap', { messageId: other, messageFingerprint: 'c'.repeat(64) })
+  await change({ dailyXp: 501 })
+  await send('over', { messageId: other, messageFingerprint: 'd'.repeat(64) })
+  await change({ dailyXp: 499, lastXpGrantedAt: now })
+  await db.discordXpEvent.updateMany({ where: { messageId }, data: { createdAt: new Date(+now - 600001) } })
+  await send('older', { messageId: other })
+  await send('repeat', { messageId: other })
+  await send('other-guild-message', { discordGuildId: channelId })
+  await change({ xp: 2147483647 })
+  await adjust('overflow', { amount: 1, discordGuildId: guildId }, '500 INTERNAL_ERROR')
+}

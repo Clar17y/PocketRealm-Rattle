@@ -1,0 +1,17 @@
+use super::{Input, Route, links::Action};
+use discordmember::reads::Read;
+
+pub(super) fn action(route: &Route, input: &Input) -> Option<Action> {
+    Some(match (route.path, input) {
+        (path, Input::DiscordUser { guild_id, discord_user_id }) if path.starts_with("/api/v1/discord/users/") =>
+            Action::Character(guild_id.clone(), discord_user_id.clone(), match path {
+                "/api/v1/discord/users/:discordUserId/profile" => Read::Profile,
+                "/api/v1/discord/users/:discordUserId/turns" => Read::Turns,
+                "/api/v1/discord/users/:discordUserId/skills" => Read::Skills,
+                _ => return None,
+            }),
+        (_, Input::DiscordRank { guild_id, discord_user_id, category }) =>
+            Action::Rank(guild_id.clone(), discord_user_id.clone(), category.clone()),
+        _ => return None,
+    })
+}

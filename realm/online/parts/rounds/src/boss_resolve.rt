@@ -256,29 +256,35 @@ fn play(tx: &mut Tx<'_>, encounter_id: &str, live: &mut Vec<Live>, awards: &mut 
             &[&encounter_id, &rewards_text],
         )?;
 
-        let Some(name) = tx.aside(|tx| crate::boss::resolve_username(tx, killed_by.as_deref()))? else { return Ok(()) };
-        let killer_name = name.unwrap_or_else(|| "unknown".to_string());
-        onlinenews::activity(tx, &onlinenews::Activity {
-            event_type: "boss_defeat".to_string(),
-            global: true,
-            zone_id: zone_id.clone(),
-            actor_player_id: None,
-            actor_username: Some(killer_name.clone()),
-            subject_name: Some(mob_name.clone()),
-            subject_rarity: None,
-            metadata: object! { "zoneName": zone_name.as_str() },
-        }, live)?;
-        if let Some(ref zid) = zone_id {
+        // A failed name lookup skips only the announcement. Both notices still follow the rewards.
+        if let Some(name) = tx.aside(|tx| crate::boss::resolve_username(tx, killed_by.as_deref()))? {
+            let killer_name = name.unwrap_or_else(|| "unknown".to_string());
             onlinenews::activity(tx, &onlinenews::Activity {
                 event_type: "boss_defeat".to_string(),
-                global: false,
-                zone_id: Some(zid.clone()),
+                global: true,
+                zone_id: zone_id.clone(),
                 actor_player_id: None,
-                actor_username: Some(killer_name),
-                subject_name: Some(mob_name),
+                actor_username: Some(killer_name.clone()),
+                subject_name: Some(mob_name.clone()),
                 subject_rarity: None,
-                metadata: object! {},
+                metadata: object! { "zoneName": zone_name.as_str() },
             }, live)?;
+            if let Some(ref zid) = zone_id {
+                onlinenews::activity(tx, &onlinenews::Activity {
+                    event_type: "boss_defeat".to_string(),
+                    global: false,
+                    zone_id: Some(zid.clone()),
+                    actor_player_id: None,
+                    actor_username: Some(killer_name),
+                    subject_name: Some(mob_name.clone()),
+                    subject_rarity: None,
+                    metadata: object! {},
+                }, live)?;
+            }
+        }
+        onlinepush::defeat(live, &mob_name, encounter_id, map.into_keys());
+        for person in &contributors {
+            onlinenews::notify_player(tx, &person.player_id, onlinenews::Notice::Defeat(&mob_name))?;
         }
     } else {
         let zid = zone_id.as_deref().unwrap_or("null");

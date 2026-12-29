@@ -2,7 +2,8 @@
 
 The 25 method and path pairs in `route` use checked API inputs and the authenticated player's ID.
 The entry layer checks the host role. The extra spend action exists only for isolated trials.
-Every action uses the worker transaction and its fixed clock. None draws random numbers.
+The worker fixes the time for each run and samples it again on restart. Single statements use
+implicit transactions. No action draws for gameplay. The database generates random skill row IDs.
 No route of this part sets a header of its own or looks at the state before its fields.
 
 ## Reads and writes
@@ -21,8 +22,11 @@ No route of this part sets a header of its own or looks at the state before its 
 - Skills display the stored level and XP. An expired window displays zero without writing the row.
   Attribute allocation uses the named-character rule with the online allowance of up to 56 bonus points.
   Skill points use the 15 stored levels and the talent catalogue.
-  A purchase checks the requested node, duplicate ownership and the saved balance before validating
-  the whole list. Points spent on unknown talents count toward that balance.
+  A purchase checks the requested node, duplicate ownership and the saved balance before the
+  prerequisites and gate of the new talent. The balance uses the stored prices, also of talents that
+  the catalogue no longer names. A talent bought at another price stays learned, as in the original.
+  It renamed and repriced talents in March 2026 without changing stored rows and began with an empty
+  database in April, so only rows written by hand should need this.
   After a level decrease, keep old purchases and check the budget and gates for the new choice only.
   An empty reset retains the empty allocation. A paid reset clears it in the same transaction as its debit.
 - Turn reads project the bank without saving regeneration. An administrator can grant their own
@@ -48,15 +52,15 @@ No route of this part sets a header of its own or looks at the state before its 
   160, the hero can fight but spending a point returns 500.
   More than 160 points in Vitality alone also prevent the game from loading and the hero from
   resting or travelling. All three need the maximum health of the hero.
-- Two requests of one player wait for each other. In recovery the second of two simultaneous rests goes on
-  healing where the first one stopped, and the second recovery sees `NOT_RECOVERING`. The original
-  answers one of the two with `HP_STATE_CHANGED` or `RECOVERY_STATE_CHANGED`.
+- In one process, requests for the same player run in sequence. In recovery the second of
+  two simultaneous rests goes on healing where the first one stopped, and the second recovery sees
+  `NOT_RECOVERING`. The original answers one of the two with `HP_STATE_CHANGED` or `RECOVERY_STATE_CHANGED`.
 - In versions four other sessions keep changing the turn bank. The original gives up after three tries
   with `TURN_STATE_CHANGED`. Here the action holds the row, so the grant, both rests, the recovery and
   the paid reset complete.
 
-A rest gives two points of health and a fifth of the vitality level per turn, which can end in a
-fraction. The reply shows the fraction in `currentHp`. The row and `stateUpdates` keep the whole points.
+HP rest heals two points plus a fifth of the vitality level per turn after tax, up to full health. The gain can
+be fractional. The reply shows the fraction in `currentHp`. The row and `stateUpdates` keep the whole points.
 The original returns the fraction if the write to its integer column succeeds. No recording tests that write.
 
 The closed database trial `trial/hero.py` checks bank limits, expiry, concurrent spends, recovery,

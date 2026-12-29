@@ -1,0 +1,203 @@
+fn is_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+fn word_before(bytes: &[u8], pos: usize) -> bool {
+    pos > 0 && bytes.get(pos.saturating_sub(1)).is_some_and(|b| is_word(*b))
+}
+
+fn word_at(bytes: &[u8], pos: usize) -> bool {
+    bytes.get(pos).is_some_and(|b| is_word(*b))
+}
+
+fn boundary(bytes: &[u8], pos: usize) -> bool {
+    word_before(bytes, pos) != word_at(bytes, pos)
+}
+
+fn is_email_local(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'%' | b'+' | b'-')
+}
+
+fn is_email_domain(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-')
+}
+
+fn is_bearer_token(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'+' | b'/' | b'=' | b'-')
+}
+
+// Each domain ends before the next @. Keep the last complete alphabetic suffix.
+fn domain_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut suffix = None;
+    let mut end = None;
+    let mut i = start;
+    while let Some(&b) = bytes.get(i) {
+        if !is_email_domain(b) { break; }
+        let next = i.saturating_add(1);
+        if b == b'.' && i > start {
+            suffix = Some(next);
+        } else if !b.is_ascii_alphabetic() {
+            suffix = None;
+        } else if suffix.is_some_and(|pos| next.saturating_sub(pos) >= 2) && boundary(bytes, next) {
+            end = Some(next);
+        }
+        i = next;
+    }
+    end
+}
+
+fn replace_emails(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut local = None;
+    let mut last = 0usize;
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        if is_email_local(b) {
+            if local.is_none() && boundary(bytes, i) { local = Some(i); }
+        } else if let Some(start) = local.take() {
+            if b == b'@' {
+                if let Some(end) = domain_end(bytes, i.saturating_add(1)) {
+                    if let Some(prefix) = text.get(last..start) { out.push_str(prefix); }
+                    out.push_str("[redacted-email]");
+                    i = end;
+                    last = end;
+                    continue;
+                }
+            }
+        }
+        i = i.saturating_add(1);
+    }
+    if let Some(tail) = text.get(last..) { out.push_str(tail); }
+    out
+}
+
+pub(super) fn js_space(c: char) -> bool {
+    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+}
+
+fn match_bearer(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if !boundary(bytes, start) { return None; }
+    if bytes.get(start..start.saturating_add(6)) != Some(b"Bearer") { return None; }
+    let mut i = start.saturating_add(6);
+    let ws_start = i;
+    for c in text.get(i..)?.chars().take_while(|c| js_space(*c)) {
+        i = i.saturating_add(c.len_utf8());
+    }
+    if i == ws_start { return None; }
+    let tok_start = i;
+    while bytes.get(i).is_some_and(|b| is_bearer_token(*b)) {
+        i = i.saturating_add(1);
+    }
+    let mut end = i;
+    while end > tok_start {
+        if boundary(bytes, end) { return Some(end); }
+        end = end.saturating_sub(1);
+    }
+    None
+}
+
+fn replace_bearers(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut last = 0usize;
+    while i < bytes.len() {
+        if let Some(end) = match_bearer(text, i) {
+            if let Some(prefix) = text.get(last..i) { out.push_str(prefix); }
+            out.push_str("Bearer [redacted-token]");
+            i = end;
+            last = end;
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    if let Some(tail) = text.get(last..) { out.push_str(tail); }
+    out
+}
+
+fn match_session_hint(text: &str, start: usize) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    if !boundary(bytes, start) { return None; }
+    let keys: [&[u8]; 4] = [b"refreshtoken", b"accesstoken", b"sessionid", b"password"];
+    for key in keys {
+        let key_end = start.saturating_add(key.len());
+        let Some(slice) = bytes.get(start..key_end) else { continue };
+        if slice.len() == key.len()
+            && slice.iter().zip(key.iter()).all(|(a, b)| a.to_ascii_lowercase() == *b)
+            && bytes.get(key_end) == Some(&b'=')
+        {
+            let val_start = key_end.saturating_add(1);
+            let tail = text.get(val_start..)?;
+            let end = val_start.saturating_add(tail.find(js_space).unwrap_or(tail.len()));
+            if end > val_start {
+                return Some((key_end, end));
+            }
+        }
+    }
+    None
+}
+
+fn replace_session_hints(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut last = 0usize;
+    while i < bytes.len() {
+        if let Some((key_end, end)) = match_session_hint(text, i) {
+            if let Some(prefix) = text.get(last..i) { out.push_str(prefix); }
+            if let Some(key_raw) = text.get(i..key_end) { out.push_str(key_raw); }
+            out.push_str("=[redacted]");
+            i = end;
+            last = end;
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    if let Some(tail) = text.get(last..) { out.push_str(tail); }
+    out
+}
+
+fn match_uuid(bytes: &[u8], start: usize) -> Option<usize> {
+    if !boundary(bytes, start) { return None; }
+    let end = start.saturating_add(36);
+    let slice = bytes.get(start..end)?;
+    if slice.len() != 36 { return None; }
+    for (idx, b) in slice.iter().enumerate() {
+        let ok = match idx {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        };
+        if !ok { return None; }
+    }
+    if !boundary(bytes, end) { return None; }
+    Some(end)
+}
+
+fn replace_uuids(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    let mut last = 0usize;
+    while i < bytes.len() {
+        if let Some(end) = match_uuid(bytes, i) {
+            if let Some(prefix) = text.get(last..i) { out.push_str(prefix); }
+            out.push_str("[redacted-id]");
+            i = end;
+            last = end;
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    if let Some(tail) = text.get(last..) { out.push_str(tail); }
+    out
+}
+
+/// Redact emails, Bearer tokens, session hints and UUIDs in the original's order.
+pub fn redact_support_text(text: &str) -> String {
+    let s = replace_emails(text);
+    let s = replace_bearers(&s);
+    let s = replace_session_hints(&s);
+    replace_uuids(&s)
+}

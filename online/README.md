@@ -6,15 +6,19 @@ how to check it and where it differs. The local game runs independently.
 | Part | What it does |
 | --- | --- |
 | [Server libraries](base/REPORT.md) | Read JSON, check requests and credentials, and handle live message formats. |
-| [Reference](reference/README.md) | Records HTTP replies, live messages and row changes for 246 routes. Replays the requests against a test server and reports differences. |
+| [Reference](reference/README.md) | Records HTTP replies, live messages and row changes for 246 routes, and for 32 more with stand-ins for outside services. Replays the requests against a test server and reports differences. |
+| [Bot lab](bot/README.md) | Records and compares the Discord bot, alone and together with a game server |
 | [Findings](reference/FINDINGS.md) | What the original really does where its code or its website suggest something else |
 | [Speed](reference/measurements/README.md) | Compares both servers on the same machine: for how many people each stays quick, and how much work it gets done |
 | [Schema](postgres/README.md) | Builds the 87 tables from the original's own 107 migrations |
 
-The [route inventory](reference/recordings/routes.json) excludes 32 of the original's
-278 routes: 30 for Discord, the callback of the payment service and an administrator's
-list of purchases. The new server does not have them and answers 404.
-The website itself asks for eight other addresses that belong to Discord, payments and push
-messages. The lab has no keys for these services, so the recordings show what the
-original answers without them. See the [observation limits](reference/README.md#observation-limits)
+The [route inventory](reference/recordings/routes.json) names 246 of the original's 278 routes under
+`included` and 32 under `excluded`: 30 for Discord, the callback of the payment service and an administrator's
+list of purchases. The first recordings ran without keys for these services and left the 32 out.
+Another 72 suites record all of them, and the nine addresses that the website uses for Discord, payments and push
+messages, with [local stand-ins](reference/README.md#payments-push-messages-and-discord) in place of the real services.
+The 30 Discord routes return 404 without the [internal key](../realm/online/HOSTING.md#discord-interface).
+Either [Stripe secret](../realm/online/HOSTING.md#payments) makes the other two routes visible.
+Processing the callback needs both secrets.
+See the [observation limits](reference/README.md#observation-limits)
 for what a match means. Use only disposable test data.

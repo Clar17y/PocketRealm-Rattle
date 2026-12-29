@@ -1,0 +1,100 @@
+use super::*;
+use std::sync::OnceLock;
+use discordmember::reads::Read;
+use discordmember::search::Kind;
+
+struct Settings {
+    secret: String,
+    web: String,
+    rankings: u64,
+}
+
+static SETTINGS: OnceLock<Settings> = OnceLock::new();
+
+pub fn configure(secret: Option<String>, web: String, rankings: u64, bot: bool, triage: Option<String>) {
+    let _ = SETTINGS.set(Settings { secret: secret.unwrap_or_default(), web, rankings });
+    if bot { onlinenews::enable_discord(); }
+    if let Some(url) = triage { onlinetriage::configure(url); }
+}
+
+fn settings() -> &'static Settings {
+    SETTINGS.get_or_init(|| Settings { secret: String::new(), web: String::new(), rankings: 0 })
+}
+
+pub(super) enum Action {
+    Status(bool), Claim(String), Code(String, String), Waiting(String), Sync(String),
+    Character(String, String, Read<'static>), Rank(String, String, String), Search(Kind, String),
+    Duel(String, String, String, String), Message(String, String), Resolve(String, String), Replay(String, u32),
+}
+
+struct Request {
+    player: Option<String>,
+    account: String,
+    action: Action,
+    request: String,
+    seed: u32,
+}
+
+pub(super) fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, seed: u32)
+    -> Result<Option<Box<dyn Act + Send>>, Refusal>
+{
+    let action = match (route.method, route.path, input) {
+        (Method::Get, "/api/v1/discord/link", Input::Empty) => Action::Status(false),
+        (Method::Delete, "/api/v1/discord/link", Input::Empty) => Action::Status(true),
+        (Method::Post, "/api/v1/discord/link", Input::Discord { code }) => Action::Claim(code.clone()),
+        (_, _, Input::DiscordLink { discord_user_id, discord_guild_id }) =>
+            Action::Code(discord_guild_id.clone(), discord_user_id.clone()),
+        (_, _, Input::DiscordGuild { guild_id }) => Action::Waiting(guild_id.clone()),
+        (_, "/api/v1/discord/links/:id/synced", Input::Id { id }) => Action::Sync(id.clone()),
+        _ => match reads::action(route, input).or_else(|| search::action(route, input)).or_else(|| duels::action(route, input)) {
+            Some(action) => action,
+            None => return Ok(None),
+        },
+    };
+    let (player, account) = if matches!(action, Action::Status(_) | Action::Claim(_)) {
+        let actor = claims.ok_or_else(|| refusal(401, "UNAUTHORIZED", "Missing or invalid authorization header"))?;
+        (Some(actor.player.clone()), actor.account.clone())
+    } else { (None, String::new()) };
+    Ok(Some(Box::new(Request { player, account, action, request: id.to_string(), seed })))
+}
+
+impl Act for Request {
+    fn players(&self) -> &[String] { match &self.player { Some(player) => std::slice::from_ref(player), None => &[] } }
+
+    fn shared_keys(&self) -> Vec<String> {
+        if self.player.is_some() { vec![format!("account/{}", self.account)] }
+        else if matches!(self.action, Action::Rank(..)) { vec![onlineparts::RANKING_READ.into()] }
+        else { Vec::new() }
+    }
+
+    fn mode(&self) -> Mode {
+        match self.action {
+            Action::Status(false) | Action::Waiting(_) | Action::Replay(..) | Action::Search(Kind::Wiki, _) => Mode::One,
+            Action::Claim(_) if settings().secret.is_empty() => Mode::One,
+            Action::Character(..) | Action::Rank(..) | Action::Search(..) => Mode::Snapshot,
+            _ => Mode::Write,
+        }
+    }
+
+    fn seed(&self) -> u32 { self.seed }
+
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        use discordmember::{duels, links, reads, search};
+        let req = &self.request;
+        match &self.action {
+            Action::Status(unlink) => links::status(tx, &self.account, *unlink),
+            Action::Claim(code) => links::claim(tx, req, &self.account, self.player.as_deref().ok_or(Fault::BadRow)?,
+                &settings().secret, code),
+            Action::Code(guild, user) => links::issue(tx, req, &settings().secret, guild, user),
+            Action::Waiting(guild) => links::waiting(tx, guild),
+            Action::Sync(id) => links::sync(tx, req, id),
+            Action::Character(guild, user, read) => reads::show(tx, req, guild, user, *read),
+            Action::Rank(guild, user, category) => reads::show(tx, req, guild, user, Read::Rank(category, settings().rankings)),
+            Action::Search(kind, query) => search::lookup(tx, *kind, query, &settings().web),
+            Action::Duel(guild, channel, a, b) => duels::create(tx, req, guild, channel, a, b),
+            Action::Message(id, message) => duels::message(tx, req, id, message),
+            Action::Resolve(id, user) => duels::resolve(tx, req, id, user),
+            Action::Replay(id, page) => duels::replay(tx, req, id, *page),
+        }
+    }
+}

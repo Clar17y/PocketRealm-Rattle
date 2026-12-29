@@ -35,15 +35,16 @@ connection gets 429 RATE_LIMITED and ends, holding no address place while it dra
 Door::shut closes the listener and every connection that has nothing to wait for. Streams stay until
 close, so that the live part can say goodbye. Door::under_way tells whether a request is still coming in
 or waits for its answer.
-Door::on_leave reports a reset or an end of input while the application still owes an answer.
+Door::on_leave reports a reset or end of input while a reply is due. It also fires for a
+retired ticket or failed socket watch.
 The first such event takes the callback. A reply or upgrade releases it. A half-closed peer can still receive its reply.
 A ticket keeps the address of its request, so Door::limit counts also for somebody who has left.
 
 See [onlinewords](../words/CONTRACT.md) for framing. A framing error gets a final HTTP
 status with zero length. `Door` drains after framing errors and after early middleware replies to
 requests with a positive body length, chunked encoding or an upgrade. A WebSocket offer that the application
-refuses drains too. It finishes the reply and
-shuts down writes to avoid a TCP reset hiding the reply. The first sweep after a second of draining
+refuses drains too. Write progress restarts the drain timer. A stall can cut the reply short. After the full
+reply the door shuts down writes to avoid a TCP reset hiding it. The first sweep after a second of draining
 closes the connection if the peer has not already closed it.
 A well-framed JSON request over 102400 bytes gets the recorded 500. Polling has its own
 1000000-byte limit and gets 413 above it. No body is reserved from an untrusted length.
@@ -68,12 +69,17 @@ A well-framed JSON request over 102400 bytes gets the recorded 500. Polling has 
    Fall back to the peer if it is not an address. Direct exposure of the server or of a later proxy and too high a
    number permit IP spoofing.
    Group IPv6 addresses by `/56`. Count each IPv4-mapped address (`::ffff:0:0/96`) as its IPv4 address
-   regardless of spelling. The original's `express-rate-limit` decides by the text. There each IPv6 address with an
-   IPv4 address at its end counts as that one, such as `64:ff9b::10.9.8.7`, and a mapped address in digits alone belongs
-   to its `/56`. Proxies write `::ffff:10.9.8.7`, which counts the same on both.
+   regardless of spelling. The original uses the default key from `express-rate-limit`.
+   Commit 36160c32 reports that the original counts a dotted tail such as `64:ff9b::10.9.8.7`
+   as IPv4. Whether it groups a mapped address written in hex by `/56` is unverified. A proxy
+   can send `::ffff:10.9.8.7`, which both rules as described count as IPv4.
    Door::set_clock sets the limiter clock in milliseconds for a deterministic replay.
-4. JSON must be an object or array when nonempty. Invalid input gives 500 INTERNAL_ERROR.
-   The health reads precede JSON. For a missing or different media type the application
+4. When enabled, the Stripe POST has its own limit of 60 per minute and address before the body.
+   For `application/json` the signature check uses the original bytes, including any byte
+   order mark. Other media types supply no bytes. For other requests
+   JSON must be an object or array when nonempty. Invalid input gives 500 INTERNAL_ERROR.
+   Health reads skip JSON only for GET and HEAD on `/health`, `/health/live` and `/health/ready`
+   without a trailing slash. For a missing or different media type the application
    must use an empty object, even though the raw bytes are available. Empty JSON bodies
    likewise mean an empty object. The syntax pass avoids building a second value tree.
 5. Entry walks api::routes guards in order. At each Limit call
@@ -90,8 +96,8 @@ A well-framed JSON request over 102400 bytes gets the recorded 500. Polling has 
    `Door` skips automatic `ETag` generation and conditional conversion to 304. NDJSON defaults to
    `Vary: Origin`. `Connection`, `Keep-Alive`, `Date`, `Content-Length`, `Transfer-Encoding` and the
    request ID stay with the door. A header with a broken name or value is left out.
-8. faults gives the ID and the cause of each 500 that the door answers by itself: origin,
-   random, json, size or encoding. Read it after each look.
+8. `faults` holds up to 1,024 door failures between reads. Each gives the request ID if assigned
+   and the cause of the 500 (origin, random, json, size or encoding). Read it after each look.
 
 ## Live transport
 
@@ -125,5 +131,5 @@ No WebSocket frame decoding or heartbeat policy belongs here.
 - The trial compares headers in the limits and protocol suites and on cached reads and
   exports. It compares the full JSON error for middleware refusals. The probe uses the
   route table and assumes earlier guards passed for the limiters it exercises. Its 200
-  represents admission only. Run trial/door.py after building the application and
-  door/probe:probe in the closed box.
+  represents admission only. Build the application and door/probe:probe. In the closed box's
+  run directory, put the probe at `./bin/door-probe` and run `python3 door.py ./online`.
