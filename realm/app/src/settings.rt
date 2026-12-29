@@ -127,6 +127,7 @@ pub fn quick_rest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()
         let _ = write!(out, r#"<form class="quick-rest" method="post" action="/play/rest"><input type="hidden" name="rev" value="{}">
 <input type="hidden" name="pool" value="0"><input type="hidden" name="turns" value="{}"><button>Rest {}%</button>
 <span>{} of {} HP · Offers up to {} turns</span></form>"#, g.version, turns, g.settings.get(REST_PERCENT), v.hp, v.max_hp, turns);
+        if v.hp == v.max_hp { out.push_str("<p>HP is full. Resting can still restore stamina and mana.</p>"); }
     }
     Ok(())
 }

@@ -17,7 +17,7 @@ import threading
 import time
 
 import rows
-from check import DATABASE, SECRET, eventually, player, port, put, run_tests, server
+from check import DATABASE, SECRET, eventually, player, port, put, run_tests, server, standstill
 from outside import certified
 
 PASSWORD = "private-marker"
@@ -293,6 +293,9 @@ def alone(program):
                 assert app.spend(player(1), 10)[0] == 200
                 counts.append((threads(app), box.count))
     assert len(set(counts[:-1])) == 1 and counts[0][1] == 0 and counts[-1][0] > counts[0][0] and counts[-1][1] > 0, counts
+    # The program that plays the recorded steps follows the same settings.
+    with redis() as box, server(standstill(program), log=subprocess.DEVNULL, **shared(box)):
+        assert box.heard("INFO")
 
 
 def starting(program):

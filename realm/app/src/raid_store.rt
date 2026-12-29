@@ -558,10 +558,8 @@ impl State {
     }
 
     pub fn encode(&self, group: &Circle, decision: Option<&Decision>) -> Vec<u8> {
-        let mut out = b"PRX1".to_vec();
-        group.write_identity(&mut out);
         let modern = self.runs.iter().any(|r| r.invited != 0);
-        if modern { out[3] = b'2'; }
+        let mut out = group.header(if modern { b"PRX2" } else { b"PRX1" });
         out.push(decision.is_some() as u8);
         for v in [self.revision, self.seed] { word(&mut out, v); }
         long(&mut out, self.updated);

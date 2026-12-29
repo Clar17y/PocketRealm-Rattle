@@ -158,7 +158,7 @@ fn controls(out: &mut String, route: &Route, choice: &Choice, visitor: bool) {
     out.push_str("</nav></div>");
 }
 
-fn open_board(out: &mut String, board: &Board, route: &Route, group: &Circle, actor: u32) {
+fn open_board(out: &mut String, board: &Board, route: &Route, group: &Circle, actor: u32, closed: bool) {
     let metric = route.metric;
     let (rank, (sign, score)) = match board.mine {
         Some(me) => (me.rank, route.signed(me.score)),
@@ -167,7 +167,9 @@ fn open_board(out: &mut String, board: &Board, route: &Route, group: &Circle, ac
     let _ = write!(out, r#"<section data-total="{}" data-rank="{}" data-score="{}{}" class="panel" aria-labelledby="rank-metric">
 <div class="row"><h2 id="rank-metric">{}</h2><span>{} player{} ranked</span></div>"#,
         board.count, rank, sign, score, METRICS[metric].1, board.count, if board.count == 1 { "" } else { "s" });
-    if let Some(me) = board.mine {
+    if closed {
+        out.push_str("<p>This season has ended. Weekly rankings are closed.</p>");
+    } else if let Some(me) = board.mine {
         let _ = write!(out, r#"<p>Your rank <strong>#{}</strong> · Your score <strong>{}{}</strong>"#,
             me.rank, sign, amount(score));
         if !board.rows.iter().any(|row| row.id == me.id) { out.push_str(" · Outside the top 25"); }
@@ -177,7 +179,7 @@ fn open_board(out: &mut String, board: &Board, route: &Route, group: &Circle, ac
     } else {
         let (way, nobody) = match metric {
             _ if !group.present(actor) => (r#"You have no character in this realm. <a href="/seasons">See the season</a>."#, "Nobody in this view has joined yet."),
-            _ if route.weekly => ("You have not gained anything here since the week began.", "Nobody in this view has gained anything since the week began."),
+            _ if route.weekly => ("No weekly gain recorded for you.", "No rankings available yet."),
             DAMAGE => ("Pay for a place in a world boss fight. Even zero damage counts.", "No players in this view have joined a world boss fight yet."),
             PROFIT | WAGERED => ("Place a bet in the casino. It counts once the wheel has stopped.", "No players in this view have a finished bet yet."),
             _ if metric >= RATING => ("Reach character level 10 to compete in the Arena.", "No players in this view have reached level 10 yet."),
@@ -250,9 +252,13 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>
     } else { String::new() };
     if choice.realms.len() > 1 { let _ = write!(period_link, "/realm/{}", choice.shown); }
     crown_page::tabs(&mut out, route.base(), &period_link);
-    out.push_str(if route.weekly {
-        "<p>What everybody has gained since the week began. On Monday at 00:00 UTC the best three places win crowns. Levels count by their experience.</p>"
-    } else { "<p>Scores reflect current local saves. Each realm has boards of its own.</p>" });
+    let closed = route.weekly && finals.is_some();
+    if !route.weekly {
+        out.push_str("<p>Each realm has its own rankings.</p>");
+    } else if !closed {
+        out.push_str("<p>Gains need a starting score in this category. Levels count by experience. The week starts on Mondays at 00:00 UTC.</p>
+<p>Numbers show list order. Crowns go to the top three places across the realm. Ties share a place, up to five winners per category.</p>");
+    }
     controls(&mut out, route, choice, actor == 0);
     if route.metric >= GUILDS {
         guilds(&mut out, hall, finals, route.metric)?;
@@ -260,7 +266,7 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>
         return Ok(out);
     }
     let board = board(group, actor, scores, route.scope == "friends", route.window == "me")?;
-    open_board(&mut out, &board, route, group, actor);
+    open_board(&mut out, &board, route, group, actor, closed);
     for row in &board.rows {
         let name = group.name(row.id).map_err(|_| "INVALID_STATE")?;
         let player = &all[row.id as usize - 1];
@@ -269,7 +275,7 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>
         let _ = write!(out, r#"<article data-place="{}" data-value="{}{}"{}>
 <strong class="rank-place"><span aria-hidden="true">{}</span>#{}</strong>
 <div><h3><bdi>{}</bdi>{}</h3>"#, row.rank, sign, score, if mine { r#" class="rank-me""# } else { "" },
-            medal(row.rank), row.rank, escape_html(name), if mine { " <small>You</small>" } else { "" });
+            if route.weekly { "" } else { medal(row.rank) }, row.rank, escape_html(name), if mine { " <small>You</small>" } else { "" });
         crate::badge_page::ranked(&mut out, player.title.as_ref());
         let _ = write!(out, r#"Level {}</div><div class="rank-score">{} <strong>{}{}</strong>"#,
             player.level, if route.weekly { "Gain" } else { "Score" }, sign, amount(score));
@@ -313,6 +319,31 @@ mod tests {
     // Only the last tests look at the shared records.
     fn render(group: &Circle, actor: u32, all: &[Summary], path: &str) -> Outcome<String> {
         show(group, actor, all, &dealt(&vec![0; all.len()]), path, &alone())
+    }
+
+    #[test]
+    fn players_weekly_ties() {
+        let (mut group, all) = players(2);
+        group.revision += 1;
+        group.rows.push(Edge { id:group.revision, from:1, to:2, kind:ACCEPTED, created:group.created, accepted:group.created });
+        for path in ["party/top", "friends/top", "party/me", "friends/me"] {
+            let url = format!("/weekly/skill_mining/{path}");
+            let weekly = route(&url).unwrap();
+            let html = super::render(&group, 1, &all, &[Some(5), Some(5)], &Hall::new(2, 1), None, &weekly, &alone()).unwrap();
+            assert!(html.contains("#1</strong>") && html.contains("#2</strong>"));
+            assert!(!html.contains("🥇") && !html.contains("🥈") && html.contains("Numbers show list order. Crowns go to the top three places across the realm. Ties share a place, up to five winners per category."));
+        }
+        assert!(render(&group, 1, &all, "/leaderboard/skill_mining/party/top").unwrap().contains("🥇"));
+        for n in [2, 6] {
+            let mut base = crate::season_store::NOTHING;
+            base[6] = Some(10);
+            let now = group.created;
+            let (tally, _) = crate::season_store::Tally::new(n).week(&vec![base; n], now);
+            base[6] = Some(15);
+            let (next, count) = tally.week(&vec![base; n], now + 604_800_000);
+            assert_eq!(count, n.min(5) as u32);
+            assert_eq!(next.crowns.iter().filter(|c| c[6] == [1, 0, 0]).count(), n.min(5));
+        }
     }
 
     #[test]
@@ -576,8 +607,15 @@ mod tests {
         assert_eq!(party.matches(r#"class="crowns""#).count(), 1);
         let week = super::render(&group, 1, &all, &[None, Some(9), Some(12)], &Hall::new(3, 1), None, &route("/weekly/casino_profit/party/me").unwrap(), &choice).unwrap();
         assert!(week.contains(r#"data-total="1" data-rank="0""#) && week.contains(r#"data-place="1" data-value="12""#) && week.contains("Gain <strong>12"));
-        assert!(week.contains(r#"href="/weekly/total_kills/party/me/realm/2""#) && week.contains("You have not gained anything here"));
+        assert!(week.contains(r#"href="/weekly/total_kills/party/me/realm/2""#) && week.contains("No weekly gain recorded for you."));
+        assert!(week.contains("starting score in this category") && week.contains("Mondays at 00:00 UTC"));
+        let empty = super::render(&group, 1, &all, &[None; 3], &Hall::new(3, 1), None, &route("/weekly/casino_profit/party/me").unwrap(), &choice).unwrap();
+        assert!(empty.contains("No rankings available yet.") && !empty.contains("Nobody in this view has gained"));
         assert!(!week.contains("/weekly/guild_"));
+        assert!(week.contains("across the realm") && week.contains("Ties share a place, up to five winners"));
+        let closed = super::render(&group, 1, &all, &[None; 3], &Hall::new(3, 1), Some(&[]),
+            &route("/weekly/casino_profit/party/me").unwrap(), &choice).unwrap();
+        assert!(closed.contains("Weekly rankings are closed") && !closed.contains("No rankings available yet."));
         // Without a season there is nothing to choose.
         assert!(!render(&group, 1, &all, "/leaderboard").unwrap().contains("realm/"));
     }

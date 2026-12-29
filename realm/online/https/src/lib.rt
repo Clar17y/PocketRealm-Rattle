@@ -22,6 +22,11 @@ impl Trust {
         static ROOTS: std::sync::OnceLock<Option<Trust>> = std::sync::OnceLock::new();
         ROOTS.get_or_init(|| authorities().map(|roots| Trust(Arc::new(roots)))).clone()
     }
+
+    /// The certificate of the other side has to be for this name.
+    pub fn client(&self, name: ServerName) -> Arc<ClientConfig> {
+        Arc::new(ClientConfig::new(name, Box::new(RootVerifier::new(self.0.clone()))))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -86,9 +91,7 @@ fn public_answers(addresses: &[SocketAddr]) -> bool { addresses.iter().all(publi
 impl Host {
     pub fn new(trust: &Trust, url: &str, reach: Reach) -> Option<(Self, String)> {
         let (authority, host, port, path) = endpoint(url)?;
-        let name = ServerName::parse(host).ok()?;
-        let verifier = RootVerifier::new(trust.0.clone());
-        let config = Arc::new(ClientConfig::new(name, Box::new(verifier)));
+        let config = trust.client(ServerName::parse(host).ok()?);
         Some((Self {
             authority: authority.to_string(), host: host.to_string(), port, config, reach, resolving: None,
             response_limit: 65536,

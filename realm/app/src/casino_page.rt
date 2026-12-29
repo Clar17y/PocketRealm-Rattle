@@ -61,7 +61,7 @@ fn seconds(ms: u32) -> u32 { ms.div_ceil(1000) }
 /// Seconds that run down while the page stays open.
 fn clock(ms: u32) -> String { format!(r#"<span class="clock" style="--left:{}ms"><i>{}</i></span>"#, ms, seconds(ms)) }
 
-fn spinning(ms: u32) -> String { format!(r#"<b class="disc spin">{}</b> seconds left · Spinning..."#, clock(ms)) }
+fn spinning(ms: u32) -> String { format!(r#"<b class="disc spin">{}</b> s left · Spinning..."#, clock(ms)) }
 
 fn choice(out: &mut String, place: u32, class: &str, text: &str, chips: &str) {
     let _ = write!(out, r#"<label class="{}"><input type="radio" name="place" value="{}" required><span>{}</span>{}</label>"#,
@@ -146,9 +146,9 @@ fn board(out: &mut String, g: &Game, spin: u32, closed: Option<&str>, closing: b
     let _ = write!(out, "<p><small>Bets: {}/{} · Max per bet: 1,000g</small></p>", open, BETS);
 }
 
-fn crowd(out: &mut String, bets: &[(&str, &[Bet])], result: Option<u32>) {
+fn crowd(out: &mut String, bets: &[(&str, &[Bet])], result: Option<u32>, last: bool) {
     let count: usize = bets.iter().map(|(_, b)| b.len()).sum();
-    let _ = write!(out, r#"<section class="panel" data-live="{}"><h2>Live Bets ({})</h2>"#, count, count);
+    let _ = write!(out, r#"<section class="panel" data-live="{}"><h2>{} ({})</h2>"#, count, if last && count != 0 { "Last Round" } else { "Live Bets" }, count);
     if count == 0 { out.push_str("<p>No bets in this round.</p>"); }
     out.push_str("<ul>");
     for (name, placed) in bets {
@@ -215,7 +215,8 @@ fn exchange(out: &mut String, g: &Game, turns: u64) {
 
 const CLOSED: &str = "Waiting for betting phase...";
 const LIMIT: &str = "<p>Your winnings wait until they fit below 2,147,483,647 gold. Spend some gold to receive them. You cannot bet before that.</p>";
-const FULL: &str = r#"<p>Your last round waits because your save file is full. Abandon some <a href="/sites">sites</a> to make room. You cannot bet before that.</p>"#;
+// Selling is also allowed after a season has ended.
+const FULL: &str = "<p>Your last round waits because your save file is full. Sell or discard something to make room. You cannot bet before that.</p>";
 const BEHIND: &str = "<p>The clock of the game was set back. Your last round is paid when it reaches the end of that round again.</p>";
 const RULES: &str = r#"<details class="panel"><summary>How it works</summary>
 <p>The first bet starts a round for everybody at the table. Pick a number, colour, or group and place your bet within 50 seconds. The buttons with an amount bet it at once. Your bets lie on the table as gold chips, those of others as silver ones. The wheel stops after 60, and the next round can start five seconds later.</p>
@@ -233,6 +234,7 @@ pub fn render(g: &Game, hall: &Hall, now: u64, view: View) -> Outcome<String> {
     let idle = phase == 0 && matches!(view, View::Wait);
     let turns = g.view(now)?.turns;
     let mut out = page::start("Casino", "/casino");
+    crate::raid_page::banner(&mut out, g, now);
     page::player_bar(&mut out, g, "/casino");
     let _ = write!(out, r#"<div class="casino-page"><div class="scene casino"><h1>Casino</h1><strong>{} gold</strong></div>"#, amount(g.field.gold as u64));
     if !cargo::in_town(g) {
@@ -248,16 +250,23 @@ pub fn render(g: &Game, hall: &Hall, now: u64, view: View) -> Outcome<String> {
         View::Reply(_, Receipt::Bet((place, stake))) => { let _ = write!(out, r#"<div class="notice" role="status">Saved · Bet {} gold on {}</div>"#, amount(*stake as u64), label(*place)); }
         _ => {}
     }
+    let locked = g.play_lock.is_some() || g.version == u32::MAX;
+    if locked {
+        let why = g.play_lock.map_or(page::SAVE_LIMIT, |code| page::reason(code, "/casino"));
+        let _ = write!(out, "<p>{}</p>", why);
+    }
     let (state, left) = match phase {
-        1 => (format!(r#"<div class="turn"><p class="till"><b class="disc">{}</b> seconds until betting closes</p><p class="after">{}</p></div>"#,
+        1 if !locked => (format!(r#"<div class="turn"><p class="till"><b class="disc">{}</b> s until betting closes</p><p class="after">{}</p></div>"#,
             clock(CLOSE - at), spinning(SPIN - at)), seconds(SPIN - at)),
-        2 => (format!("<p>{}</p>", spinning(SPIN - at)), seconds(SPIN - at)),
+        1 | 2 => (format!("<p>{}</p>", spinning(SPIN - at)), seconds(SPIN - at)),
+        3 if locked => ("<p>Result</p>".to_string(), seconds(NEXT - at)),
         3 => (format!("<p>Result · The next round can start in {}s</p>", clock(NEXT - at)), seconds(NEXT - at)),
+        _ if locked => ("<p>Idle</p>".to_string(), 0),
         _ if idle => (format!(r#"<p>Waiting for the next round. This page looks at the table every {} seconds. <a href="/casino">Place a bet</a></p>"#, LOOK), LOOK),
         _ if hall.group => (r#"<p>Idle · The next bet starts a round · <a href="/casino/wait">Wait for the next round</a></p>"#.to_string(), 0),
         _ => ("<p>Idle · The next bet starts a round</p>".to_string(), 0),
     };
-    let close = if phase == 1 { format!(r#" style="--left:{}ms""#, CLOSE - at) } else { String::new() };
+    let close = if phase == 1 && !locked { format!(r#" style="--left:{}ms""#, CLOSE - at) } else { String::new() };
     let _ = write!(out, r#"</div><section class="panel" data-round="{}" data-phase="{}"{}><h2>Roulette</h2>{}"#, t.number, phase, close, state);
     let mine = g.casino.chips();
     let playing = t.number != 0 && mine.round == t.number;
@@ -273,14 +282,22 @@ pub fn render(g: &Game, hall: &Hall, now: u64, view: View) -> Outcome<String> {
     // A host pause can defer a payment even when the character has room.
     let waiting = !g.casino.bets.is_empty() && (!playing || result.is_some());
     if waiting {
-        out.push_str(if g.casino.stopped() > now { BEHIND }
-            else if hall.group && casino_log::settled(g, now).is_some() { "<p>Settlement is paused. Your bets will be paid when play resumes.</p>" }
-            else if casino_log::paid(g, now).is_some() { FULL } else { LIMIT });
-    } else if g.field.gold == 0 && !idle {
+        let over = g.frozen || g.play_lock == Some("SEASON_ENDED");
+        if g.casino.stopped() > now { out.push_str(BEHIND); }
+        else if let Some((paid, _)) = casino_log::settled(g, now).filter(|_| hall.group) {
+            if over {
+                let won = paid.field.gold - g.field.gold;
+                if won == 0 { out.push_str("<p>The season is over. This round won nothing.</p>"); }
+                else {
+                    let _ = write!(out, "<p>The season is over. Your {} gold from this round is not in the balance above. The next merge brings it home.</p>", amount(won as u64));
+                }
+            } else { out.push_str("<p>Settlement is paused. Your bets will be paid when play resumes.</p>"); }
+        } else { out.push_str(if casino_log::paid(g, now).is_none() { LIMIT } else { FULL }); }
+    } else if g.field.gold == 0 && !idle && !locked {
         out.push_str(r##"<p>You have no gold. <a href="#exchange">Exchange turns for gold</a></p>"##);
     }
     let open = if playing && !waiting { g.casino.bets.len() } else { 0 };
-    let closed = if waiting { Some("Payment waits") } else if phase > 1 || idle { Some(CLOSED) }
+    let closed = if waiting { Some("Payment waits") } else if locked { Some("Betting closed") } else if phase > 1 || idle { Some(CLOSED) }
         else if open >= BETS { Some("Max bets reached (12)") } else if g.field.gold == 0 { Some("Not enough gold") } else { None };
     // The table is empty again when the next round can start.
     let piles = match phase {
@@ -291,14 +308,14 @@ pub fn render(g: &Game, hall: &Hall, now: u64, view: View) -> Outcome<String> {
     out.push_str(r#"<p><a href="/casino">Look at the table again</a></p></section>"#);
     let mut bets: Vec<(&str, &[Bet])> = hall.crowd.iter().map(|(name, bets)| (name.as_str(), bets.as_slice())).collect();
     if playing { bets.push(("You", mine.bets.as_slice())); }
-    crowd(&mut out, &bets, result);
+    crowd(&mut out, &bets, result, phase == 0);
     // The table can be in a later round by now. What the action itself unlocked has a notice of its own.
     let before = if let View::Reply(before, _) = view { before } else { g };
     own(&mut out, g, waiting, &crate::honors::fresh(before));
     let known = match result { Some(n) => casino::remember(n, &t.results), None => t.results.clone() };
     history(&mut out, if result.is_some() { t.number } else { t.number.saturating_sub(1) }, &known);
     // A page that loads again forgets a typed number.
-    if !idle { exchange(&mut out, g, turns); }
+    if !idle && !locked { exchange(&mut out, g, turns); }
     out.push_str(RULES);
     out.push_str("</div>");
     page::finish(&mut out);
@@ -450,7 +467,7 @@ mod tests {
             assert_eq!(html.matches(r#"<div class="till"><div class="row">"#).count(), if at < 50_000 { 3 } else { 0 });
             assert_eq!(html.matches(r#"<p class="after">"#).count(), if at < 50_000 { 4 } else { 0 });
             assert_eq!(html.contains(&format!(r#"data-phase="1" style="--left:{}ms">"#, 50_000 - at.min(50_000))), at < 50_000);
-            assert!(html.contains(&format!(r#"<b class="disc spin"><span class="clock" style="--left:{}ms"><i>{}</i></span></b> seconds left"#, 60_000 - at, wait)));
+            assert!(html.contains(&format!(r#"<b class="disc spin"><span class="clock" style="--left:{}ms"><i>{}</i></span></b> s left"#, 60_000 - at, wait)));
         }
         let html = see(&crate::casino_log::paid(&g, NOW + 60_000).unwrap(), 60_000);
         for text in [r#"data-number="36""#, r#"<label class="red won"><input type="radio" name="place" value="36""#, "Big win! You staked 100 and get 3,600 gold.", "+3,500 g", "-7 g", "Spin #1: 36 Red", "1 red · 0 black"] {
@@ -462,6 +479,35 @@ mod tests {
         rich.field.gold = 2_147_483_647;
         assert!(see(&rich, 70_000).contains("until they fit below 2,147,483,647 gold"));
         assert!(see(&g, 70_000).contains("paused"));
+    }
+
+    #[test]
+    fn hosts_due_bets() {
+        let word = u32::MAX;
+        let hall = Hall { group:true, ..Hall::new(Table::new().next(word, NOW).unwrap()) };
+        for place in [36, 35] {
+            let seat = crate::casino_log::Seat { hall:Hall::new(Table::new()), word, shared:true };
+            let mut g = act(&rich("Hazel"), crate::state::Action::Bet((place, 100), 1, Some(seat)), NOW);
+            g.play_lock = Some("SEASON_ENDED");
+            let see = |g: &Game, ms| render(g, &hall, NOW + ms, View::Table).unwrap();
+            assert!(!see(&g, 59_999).contains("The season is over."));
+            // A closed table promises neither time for a bet nor another round.
+            for (ms, state, bets) in [(0, r#"<p><b class="disc spin">"#, "Live Bets (1)"), (50_000, r#"<p><b class="disc spin">"#, "Live Bets (1)"),
+                (60_000, "<p>Result</p>", "Live Bets (1)"), (65_000, "<p>Idle</p>", "Last Round (1)")] {
+                let html = see(&g, ms);
+                assert!(html.contains(&format!("<h2>Roulette</h2>{}", state)) && html.contains(bets), "{}", ms);
+            }
+            let html = see(&g, 60_000);
+            assert!(!html.contains("when play resumes"));
+            if place == 36 { assert!(html.contains("3,600 gold") && html.contains("next merge")); }
+            else { assert!(html.contains("The season is over. This round won nothing.")); }
+            g.play_lock = Some("GAME_PAUSED");
+            assert!(see(&g, 70_000).contains("when play resumes"));
+            // After a merge has begun, the end of a pause pays nothing.
+            g.frozen = true;
+            let html = see(&g, 70_000);
+            assert!(html.contains("The season is over.") && !html.contains("when play resumes"));
+        }
     }
 
     #[test]
@@ -487,6 +533,18 @@ mod tests {
             let boards = page.matches(r#"<fieldset class="board">"#).count();
             assert_eq!((live == 0, boards), if at == 0 && left.is_some() { (false, 1) } else { (left.is_none(), 0) }, "{}", at);
             assert_eq!(page.contains(r#"href="/casino">Place a bet<"#), left.is_none());
+        }
+    }
+
+    #[test]
+    fn realm_orders_gate_bets_and_exchange_together() {
+        let mut g = rich("Hazel");
+        for lock in [None, Some("SEASON_ENDED"), Some("GAME_PAUSED")] {
+            g.play_lock = lock;
+            let html = render(&g, &Hall::new(Table::new()), NOW, View::Table).unwrap();
+            assert_eq!(html.contains("/play/casino-exchange"), lock.is_none());
+            assert_eq!(html.contains(">Place bet</button>"), lock.is_none());
+            assert_eq!(html.contains(r#"<fieldset class="board" disabled>"#), lock.is_some());
         }
     }
 

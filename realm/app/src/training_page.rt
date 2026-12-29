@@ -50,14 +50,14 @@ pub fn opponents(out: &mut String, g: &Game, v: &View) -> bool {
     out.push_str("<h2>Select Opponent</h2>");
     let known = known(g);
     if known.is_empty() {
-        out.push_str(r#"<p>No mobs discovered yet. <a href="/map">Explore the world to encounter enemies!</a></p>"#);
+        out.push_str(r#"<p>Beat a monster in a hunt or ambush to train against it. <a href="/map">World map</a></p>"#);
         return false;
     }
     if v.hp == 0 {
         out.push_str(r#"<p class="notice">You have no health left. <a href="/rest">Rest at camp</a> before you train.</p>"#);
         return false;
     }
-    let _ = write!(out, r#"<p>Fight any creature you have beaten, with your own equipment, talents and <a href="/templates">active template</a>. You start with {} / {} HP, {} / {} stamina and {} / {} mana, and without potions. It costs nothing and earns nothing.</p>"#,
+    let _ = write!(out, r#"<p>Fight a creature you’ve beaten in a hunt or ambush with your own equipment, talents and <a href="/templates">active template</a>. You start with {} / {} HP, {} / {} stamina and {} / {} mana, and without potions. It costs nothing and earns nothing.</p>"#,
         v.hp, v.max_hp, v.stamina, v.max_stamina, v.mana, v.max_mana);
     // The zone of the last opponent is open, at first the nearest one.
     let last = g.training.as_ref().and_then(|t| roster::mob(t.mob)).unwrap_or(known[0].0).zone;
@@ -113,9 +113,10 @@ mod tests {
     fn page(g: &Game, path: &str, at: u64) -> String { render(g, path, at, None).unwrap() }
 
     #[test]
-    fn the_grounds_list_what_was_beaten_with_its_variants() {
+    fn players_the_grounds_list_what_was_beaten_with_its_variants() {
         let (g, at) = home();
         let html = page(&g, "/training", at);
+        assert!(html.contains("Fight a creature you’ve beaten in a hunt or ambush with your own equipment, talents and"));
         let beaten = known(&g);
         assert!(beaten.len() > 3);
         assert_eq!(html.matches(r#"action="/play/train-creature""#).count(), beaten.len());
@@ -178,6 +179,8 @@ mod tests {
         assert_eq!(log.matches(r#"<details class="hunt-round"#).count(), fight.rounds as usize);
         // The list waits, comes back with the last variant chosen and keeps the zone open.
         let waiting = page(&own, "/training", at + 59_999);
+        assert!(waiting.contains("available in 1 second."));
+        assert!(page(&own, "/training", at + 58_999).contains("available in 2 seconds."));
         assert!(!waiting.contains("/play/train") && waiting.contains(r#"http-equiv="refresh" content="1""#));
         let later = page(&own, "/training", at + 60_000);
         assert!(later.contains(&format!(r#"<option value="{}" selected>"#, prefix)) && later.contains(r#"<details class="hunt-loadout" open>"#));
@@ -193,11 +196,11 @@ mod tests {
     }
 
     #[test]
-    fn nobody_to_train_against_leaves_the_practice_fighter() {
+    fn players_nobody_to_train_against_leaves_the_practice_fighter() {
         let at = 1_700_000_000_000;
         let g = act(&Game::create(at, "Rowan").unwrap(), Action::Travel(0), at);
         let html = page(&g, "/training", at);
-        assert!(html.contains("No mobs discovered yet.") && html.contains(r#"action="/play/train""#));
+        assert!(html.contains("Beat a monster in a hunt or ambush to train against it.") && html.contains(r#"action="/play/train""#));
         assert!(!html.contains("/play/train-creature"));
         let (mut g, at) = home();
         (g.hero.hp, g.hero.hp_at, g.hero.cleared_at_zero) = (0, at, true);

@@ -128,6 +128,10 @@ fn card(out: &mut String, g: &Game, limit: production::Budget, r: artisan::Recip
         let _ = write!(out, "<p>{} in pack · {} in stash</p></div></li>", amount(s.carried as u64), amount(s.stored as u64));
     }
     out.push_str("</ul>");
+    if g.play_lock.is_some() {
+        out.push_str("</article>");
+        return Ok(());
+    }
     match offer(g, limit, r.id, high) {
         Ok(max) => craft_form(out, g, limit, r.id, &name, max, r.equipment == 0)?,
         Err(code) => {

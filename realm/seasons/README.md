@@ -6,19 +6,19 @@ A season is a second realm inside your private party. Everybody who joins starts
 
 ## Join and switch
 
-1. The host starts a season. Your first page then says that it is live. Open **Seasons**.
+1. The host stops the game and uses `--season` to start or end a season. When the season opens, your first page says it is live. Open **Seasons**.
 2. Enter a name for your seasonal character and choose **Join season**. It may be a new name or your old one, but nobody else in this season can have it. You play the new character at once.
 3. To go back, open **Seasons** and choose **Switch** beside the other character. Each keeps its own bank, travel, fights and level. Joining and switching sign you out in every other browser.
 4. You still sign in with your first name. The game continues with the character that you played last.
 
-Friends, blocks and letters belong to you and not to a character. Others see the name that you play now, and a search finds both. A letter always costs your first character 25 gold. World bosses, events, the casino table and the [Arena](../pvp/README.md) exist once in each realm. A [friendly fight](../pvp/README.md) is only for first characters.
+Friends, blocks and letters belong to you and not to a character. Others see the name that you play now, and a search finds both. A letter always costs your first character 25 gold. World bosses, events, the casino table and the [Arena](../pvp/README.md) exist once in each realm. A [friendly fight](../pvp/README.md) is only for first characters. Your Champion benefits follow you into a season and end when your time runs out or the host takes the grant back.
 
 ## Weekly crowns
 
 Every Monday at 00:00 UTC, each of the 25 rankings gives gold, silver and bronze crowns for the three best gains of the week. Both realms have their own. Equal gains share a place, and no ranking gives more than five crowns.
 
 - Open **Rankings → Weekly** to see the gains so far. **Crowns** ranks everybody by the crowns won, and **Hall of Fame** keeps the winners of past seasons.
-- A crown needs a value from the start of the week. So nobody wins one in the first week of a party or of a season.
+- A crown needs a starting value. Preseason takes its first values after five minutes of play, so later gains count on the next Monday. A new season takes its first values on its first Monday.
 - Crowns count for 21 achievements, three in each group of rankings.
 - If the game was off on Monday, it awards the crowns when it next runs. After fourteen days without a run the gains are lost, as in the original.
 
@@ -26,13 +26,15 @@ Rankings, crowns and past winners can be read without signing in. Anyone who can
 
 ## When the season ends
 
-The host ends a season. The planned date is only shown. From that moment the boards are final and your seasonal character is frozen: it can sort, sell and use what it owns, but it can't travel, gather, fight or craft. You can switch home at any time, but not back.
+XP brought home by a merge counts toward your Preseason weekly gains.
+
+The host ends a season. **Notices** tells everyone which character they now play. It lists your reward achievements after evaluation and your weekly crowns while the season still holds them. The planned date is only shown. From that moment the boards are final and your seasonal character is frozen: it can sort, sell and use what it owns, but it can't travel, gather, fight or craft. You can switch home at any time, but not back. Existing expedition timers keep running until the first merge. At a recruitment deadline, five or more sign-ups start the fight. With fewer it ends.
 
 Then the host merges the season. Your first character gets
 
 - all gold, character experience and skill experience, with the levels and attribute points that follow from the new totals
 - achievements, crowns, bestiary kills and recipes
-- the off-hand that you started with, in storage.
+- the off-hand that you started with, in storage, if the seasonal character still owns it.
 
 Everything else that you found or made stays behind, with the talents, templates and statistics of the season. **Seasons** keeps name, level and experience of the old character.
 

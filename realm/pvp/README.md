@@ -8,7 +8,7 @@ The Arena opens to every member of a private party at character level 10. Your o
 2. **Scout** costs 100 turns. It shows the opponent's style, armor, total power beside yours, the size of the saved rotation, stamina and mana. The other player learns that you looked. Your last report stands beside that player on the ladder, with its date. It is hidden while the player is not on your ladder, for example in the six hours after your attack, and gone after 50 newer scoutings of the same player.
 3. **Fight** costs 500 turns. You bring your current health, stamina and mana. The defender is always at full strength and uses the equipment and rotation of that moment. After 100 rounds the fight is a draw.
 4. The result shows the replay and your new rating. The defender finds an alert beside **Arena** and the same replay in **History**, also after a restart.
-5. To fight a friend without a rating, open **Friends** and choose **Spar**. It costs 200 turns.
+5. To fight a friend without a rating, open **Friends** and choose **Spar**. It costs 200 turns. Very old replays, including your last spar, can disappear when Arena history fills up.
 6. **Rankings** has four boards for the Arena: PvP Rating, PvP Wins, Best Rating and Win Streak. The last one is your current streak.
 
 ## What a fight changes

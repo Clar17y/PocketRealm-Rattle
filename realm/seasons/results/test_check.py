@@ -1,6 +1,8 @@
 """Offline controls for the seasons' manifest, two saved observations and the timings."""
 from copy import deepcopy
+from hashlib import sha256
 from itertools import count
+import json
 from pathlib import Path
 from secrets import token_hex
 import sys
@@ -19,6 +21,10 @@ class Seasons(Recorded, unittest.TestCase):
     needed = ("realm/app/src/shared_files.rt", "realm/app/src/party.rt", "realm/app/src/pvp_ledger.rt", "realm/app/src/rankings.rt",
               "realm/app/src/account_store.rt", "realm/save/src/lib.rt", "realm/badges/src/lib.rt", "realm/standings/src/lib.rt")
 
+    def setUp(self):
+        # These tests invent the build and the report. `Release` compares the record with the saved ones.
+        self.enterContext(patch.object(check.release, "tie"))
+
     def test_accounting(self):
         rules, played = (read(name, check.HERE) for name in (*check.PROBES, *check.GAMES))
         self.assertEqual(rules["probe"], "equal")
@@ -29,6 +35,27 @@ class Seasons(Recorded, unittest.TestCase):
         self.assertGreater(played["stops"], played["steps"])
         self.assertLess(played["lostNotices"], played["stops"])
         self.assertGreater(played["revisions"], played["steps"])
+
+
+class Release(unittest.TestCase):
+    def test_record(self):
+        # The Friends tests cover the rules that every release record shares.
+        build, raw = read("build", check.HERE), (check.HERE / "release.json").read_bytes()
+        report = (check.HERE / "REPORT.md").read_text(encoding="utf8")
+        record = check.release.tie(raw, check.RELEASE, build, report)
+        self.assertGreater(len(record["changed_source_sha256"]), 50)
+        check.observations(build)
+        with patch.object(check, "RELEASE", "0"*64), self.assertRaisesRegex(ValueError, "release record"):
+            check.observations(build)
+        name = "realm/app/src/notices.rt"
+        damaged = json.dumps(record | dict(replay_sha256=record["replay_sha256"] | {"season_restart": "a"*64})).encode()
+        with self.assertRaisesRegex(ValueError, "release season_restart"):
+            check.release.tie(damaged, sha256(damaged).hexdigest(), build, report)
+        for old, new, label in ((f"`{name}`", f"`{name}`, `realm/unchanged.rt`", "changed inputs of the report"),
+                                ("98 changed", "97 changed", "lacks 98 changed"), ("67 parts", "66 parts", "lacks 67 parts"),
+                                (record["timed_revision"], "0"*40, "lacks .commit before")):
+            with self.subTest(old=old), self.assertRaisesRegex(ValueError, label):
+                check.release.tie(raw, check.RELEASE, build, report.replace(old, new))
 
 
 class Timings(unittest.TestCase):

@@ -10,6 +10,11 @@ from token_restart import (check, envelope, error, fixture, forge, ok, packed, p
                            project, reference, request, resume, town)
 
 
+def quiet(html):
+    """The smith greets visitors with another sentence after each start."""
+    return re.sub("<bdi>“[^<]*”</bdi>", "", html)
+
+
 def run(binary, assets):
     # Supply the board state after buying Protection in the existing stock
     # case, then try two pristine pairs of gloves with another sacrifice.
@@ -41,7 +46,7 @@ def run(binary, assets):
                 error(request(port, forge.UP, form), 409, "STALE_FORM")
                 saved = save.read_bytes()
             with preserved(save), resume(binary, assets, save, now) as port:
-                check("restart", ok(request(port, f"/forge/{target}")), target_page)
+                check("restart", quiet(ok(request(port, f"/forge/{target}"))), quiet(target_page))
             rows.append(dict(target=target, sacrifice=sacrifice, link=url, equipment=ids,
                              save_sha256=sha256(saved).hexdigest()))
     return dict(binary_sha256=sha256(binary.read_bytes()).hexdigest(), cases=rows)

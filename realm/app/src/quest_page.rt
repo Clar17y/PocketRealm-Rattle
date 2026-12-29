@@ -60,7 +60,7 @@ fn assignment(out: &mut String, g: &Game, row: &Row, replace: Option<u64>) {
 <input type="hidden" name="day" value="{}"><button>Replace quest</button></form>"#, g.version, row.id, day / DAY);
             out.push_str("</details>");
         }
-    } else if row.claimed == 0 && g.version < u32::MAX {
+    } else if row.claimed == 0 && g.play_lock.is_none() && g.version < u32::MAX {
         gear_form(out, g.version, "/play/quest-claim", "quest", row.id, "Claim reward");
     }
     out.push_str("</article>");
@@ -76,7 +76,7 @@ fn bonus(out: &mut String, g: &Game, board: &Board) {
         out.push_str("<strong>Bonus collected</strong>");
     } else if collected < 3 {
         out.push_str("<p>Claim all three daily rewards to unlock.</p>");
-    } else if g.version < u32::MAX {
+    } else if g.play_lock.is_none() && g.version < u32::MAX {
         // A new day changes this ID even if no game action advanced the revision.
         gear_form(out, g.version, "/play/quest-bonus", "quest", board.rows[0].id, "Claim bonus");
     }
@@ -92,13 +92,15 @@ pub fn heading(out: &mut String, g: &Game, balance: u32, title: &str) {
 }
 
 pub fn render(out: &mut String, g: &Game, now: u64) {
-    let writable = g.version < u32::MAX;
+    let writable = g.play_lock.is_none() && g.version < u32::MAX;
     out.push_str(r#"<section class="quests"><div class="panel profile">"#);
     heading(out, g, crate::scrolls::balance(g), "Quest board");
     crate::scroll_page::active(out, g);
     out.push_str(r#"<p>Claim rewards before reset. Collected tokens carry over.</p>
 <p><a href="/quest-shop">Token shop</a> · Buy scrolls for fights, gathering, crafting and travel.</p>"#);
-    if !writable {
+    if let Some(code) = g.play_lock {
+        let _ = write!(out, r#"<p class="notice">{}</p>"#, page::reason(code, "/quests"));
+    } else if !writable {
         let _ = write!(out, r#"<p class="notice">{}</p>"#, page::SAVE_LIMIT);
     }
     let Some(board) = g.quests.as_ref() else {
@@ -198,10 +200,20 @@ mod tests {
         assert!(!view(&root, NOW, None).contains("<form"));
     }
 
+    fn locked_board(game: &Game) {
+        let mut g = game.clone();
+        for lock in ["GAME_PAUSED", "SEASON_ENDED"] {
+            g.play_lock = Some(lock);
+            assert!(!view(&g, NOW, None).contains("/play/quest-"));
+        }
+    }
+
     #[test]
-    fn replaced_daily_uses_fresh_id_through_claim_and_bonus() {
+    fn realm_orders_cover_replacement_claim_and_bonus() {
         let g = skipped(Game::create(NOW, "Rowan_01").unwrap());
+        locked_board(&g);
         let (g, opened) = g.change(g.version, Action::QuestOpen, NOW).unwrap();
+        locked_board(&g);
         let active = view(&g, NOW, Some(opened));
         assert!(active.contains("Saved · Quest board opened"));
         assert_eq!(active.matches(r#"action="/c/Rowan_01/play/quest-reroll""#).count(), 4);
@@ -217,6 +229,7 @@ mod tests {
             let b = g.quests.as_mut().unwrap();
             let row = b.rows[i];
             quests::progress(b, NOW, row.kind, row.target, row.prefix).unwrap();
+            locked_board(&g);
             let ready = view(&g, NOW, None);
             assert!(ready.contains("Completed") && ready.contains("/c/Rowan_01/play/quest-claim"));
             assert!(ready.contains(&format!(r#"name="rev" value="{}"><input type="hidden" name="quest" value="{}""#, g.version, row.id)));
@@ -230,6 +243,7 @@ mod tests {
         let ready = view(&g, NOW, None);
         assert!(ready.contains("/c/Rowan_01/play/quest-bonus"));
         assert!(ready.contains(r#"name="quest" value="5""#));
+        locked_board(&g);
         let mut locked = g.clone();
         locked.version = u32::MAX;
         assert!(!view(&locked, NOW, None).contains("<form"));

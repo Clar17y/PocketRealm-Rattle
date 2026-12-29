@@ -22,6 +22,8 @@ pub struct Log {
     /// Whether this member is on a running expedition now. The party's record
     /// knows it, so the campaign does not keep it.
     pub away: bool,
+    /// A waiting world boss this character can join on this page read.
+    pub boss_signup: bool,
 }
 
 /// What one decision does to one character. Only the party's coordinator
@@ -37,7 +39,7 @@ pub struct Effect {
 }
 
 impl Log {
-    pub fn new() -> Self { Self { mark:0, steps:0, joined:0, tokens:0, locks:[0; 3], away:false } }
+    pub fn new() -> Self { Self { mark:0, steps:0, joined:0, tokens:0, locks:[0; 3], away:false, boss_signup:false } }
 
     /// Zero for a tier that does not exist.
     pub fn lock(&self, tier: u32) -> u64 { self.locks.get(tier.wrapping_sub(1) as usize).copied().unwrap_or(0) }
@@ -51,7 +53,7 @@ impl Log {
     pub fn decode(fields: &mut std::str::Split<'_, char>, time: u64) -> Outcome<Self> {
         let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
         let log = Self { mark:as_u32(word()?)?, steps:as_u32(word()?)?, joined:as_u32(word()?)?, tokens:as_u32(word()?)?,
-            locks:[word()?, word()?, word()?], away:false };
+            locks:[word()?, word()?, word()?], away:false, boss_signup:false };
         let paid = log.tokens > 0 || log.locks != [0; 3];
         if log.steps == 0 || log.steps > log.mark || log.joined > log.steps || (paid && log.joined == 0)
             || log.tokens as u64 > log.steps as u64 * MOST

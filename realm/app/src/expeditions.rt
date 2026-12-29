@@ -122,8 +122,7 @@ pub fn settle(state: &State, group: &Circle, guilds: &Rc<Present>, d: &Decision)
     s.next.revision = mark;
     s.next.updated = d.at;
     for (actor, bytes) in &d.before {
-        let g = Game::decode(bytes, d.at)?;
-        group.check_member(*actor, &g)?;
+        let g = group.participant(*actor, bytes, d.at)?;
         if g.raids.mark != state.marks[*actor as usize - 1] { return Err(BAD_SAVE); }
         if g.raids.joined < state.places(*actor) { return Err("SAVE_CONFLICT"); }
         s.games.push((*actor, g));
@@ -283,7 +282,8 @@ impl Settling {
             self.note(raid_hall::COMPLETED, run.tier, 0);
         }
         for m in run.party.iter_mut() {
-            self.effect(m.actor).tokens = pay;
+            let room = u32::MAX - self.game(m.actor)?.raids.tokens;
+            self.effect(m.actor).tokens = pay.min(room);
             for (i, percent) in raids::REST.into_iter().enumerate() { m.pools[i] = raids::rest(m.pools[i], m.caps[i], percent); }
             m.threat = 0;
             m.target = NOBODY;
@@ -410,22 +410,15 @@ impl Ledger {
     pub fn resume(&mut self, files: &mut Files, games: &[Game], decision: Option<Decision>) -> Outcome<Vec<Change>> {
         let guilds = &files.guilds.present;
         if self.state.runs.iter().any(|r| r.guild > guilds.hall.last) { return Err("SAVE_CONFLICT"); }
-        let settled = match &decision {
-            Some(d) => Some(settle(&self.state, files.group, guilds, d)?),
-            None => None,
-        };
         for (i, g) in games.iter().enumerate() {
             let actor = i as u32 + 1;
-            let read = decision.as_ref().and_then(|d| d.before.iter().find(|(id, _)| *id == actor));
-            let known = match read {
-                None => g.raids.mark == self.state.marks[i] && g.raids.joined >= self.state.places(actor),
-                Some((_, before)) => files.members[i] == *before || settled.as_ref().is_some_and(|s| {
-                    s.changes.iter().any(|c| c.actor == actor && c.bytes == files.members[i])
-                }),
-            };
-            if !known { return Err("SAVE_CONFLICT"); }
+            if decision.as_ref().is_some_and(|d| d.before.iter().any(|(id, _)| *id == actor)) { continue; }
+            if g.raids.mark != self.state.marks[i] || g.raids.joined < self.state.places(actor) { return Err("SAVE_CONFLICT"); }
         }
-        let Some(s) = settled else { return Ok(Vec::new()) };
+        let Some(d) = decision else { return Ok(Vec::new()) };
+        let before = d.before.iter().map(|(actor, bytes)| (*actor, bytes.as_slice()));
+        let s = bosses::recover(files.group, files.members, before,
+            |group| settle(&self.state, group, guilds, &d), |s| &s.changes)?;
         let last = admitted(files.group, &s.next, None)?;
         self.finish(files, s, last)
     }
@@ -624,11 +617,10 @@ impl Ledger {
 
     /// The step that has waited longest. After a long stop an expedition takes
     /// one, and the next follows from then.
-    pub fn due(&self, hall: &Hall, now: u64, allow_start: bool) -> Option<Job> {
+    pub fn due(&self, hall: &Hall, now: u64) -> Option<Job> {
         if now < self.state.updated { return None; }
         if let Some(r) = self.state.runs.iter().find(|r| hall.guild(r.guild).is_none()) { return Some(Job::Forget(r.guild)); }
         self.state.runs.iter()
-            .filter(|r| allow_start || r.step.status == RUNNING)
             .filter(|r| raids::due(r.step.status, r.step.next, now) && self.waits(r.id, now).is_none())
             .min_by_key(|r| r.step.next).map(|r| Job::Step(r.id))
     }
@@ -902,7 +894,7 @@ pub mod tests {
             self.take(if step.status == RECRUITING { Command::Start(id, false) } else { Command::Round(id) })
         }
 
-        fn due(&self, at: u64) -> Option<Job> { self.ledger.due(&self.hall(), at, true) }
+        fn due(&self, at: u64) -> Option<Job> { self.ledger.due(&self.hall(), at) }
 
         // The next step of any expedition, as the clock takes it.
         fn tick(&mut self) {
@@ -977,16 +969,69 @@ pub mod tests {
     }
 
     #[test]
-    fn a_quiet_season_only_advances_running_expeditions() {
-        let mut t = Trip::new("quiet", 40);
+    fn review_old_season_expedition() {
+        let mut t = Trip::new("season-expedition", 40);
         let id = t.launch(1);
-        t.join(3, id);
-        let due = t.run(id).step.next;
-        assert_eq!(t.due(due), Some(Job::Step(id)));
-        assert_eq!(t.ledger.due(&t.hall(), due, false), None);
-        t.take(Command::Start(id, true));
-        assert_eq!(t.ledger.due(&t.hall(), t.run(id).step.next, false), Some(Job::Step(id)));
+        let mut member = t.camp.members[0].clone();
+        t.camp.group.old_season(&mut member, t.at);
+        t.camp.put(1, member);
+        let (d, old) = t.ledger.prepare(&mut t.camp.files(), Command::Join(1, id), t.at).unwrap();
+        let pending = t.ledger.state.encode(&t.camp.group, Some(&d));
+        publish(&mut t.camp.files(), pending).unwrap();
+        t.camp.put(1, old.changes[0].bytes.clone());
+        t.camp.group.champions = vec![t.at + DAY];
+        let finished = start(&mut t.camp, t.at + 1).unwrap();
+        assert!(t.camp.members[0] == old.changes[0].bytes);
+        assert_eq!(t.file(), Some(old.next.encode(&t.camp.group, None)));
+        check(&t.camp, &finished);
         t.camp.close();
+    }
+
+    #[test]
+    fn a_quiet_season_decides_recruitment_until_the_first_merge() {
+        use crate::party::{Pace, Party};
+        for count in [4, 5, 0] {
+            let mut t = Trip::new("quiet", 10);
+            let id = t.launch(1);
+            if count == 0 {
+                t.join(3, id);
+                t.take(Command::Start(id, true));
+                while t.run(id).step.status == RUNNING { t.wait(id); }
+                assert_eq!(t.run(id).step.wipes, 1);
+            }
+            for actor in 1..=count { t.join(actor, id); }
+            let due = t.run(id).step.next;
+            let save = &t.camp.store;
+            let reopen = |at| Party::open(save, t.camp.group.clone(), seen(save), at, Pace::Quiet, None).unwrap();
+            let mut party = reopen(due - 1);
+            party.jobs(save, due - 1).unwrap();
+            assert_eq!(party.raids.state.run(id).unwrap().step.status, RECRUITING);
+            if count == 4 {
+                assert!(t.page(5, "/expeditions").unwrap().contains("/play/expedition-join"));
+                let closed = party.visit(save, 5, "/expeditions", None, due - 1, &mut 0, false).unwrap();
+                assert!(!closed.contains("/play/expedition-join") && closed.contains("season has ended"));
+                assert!(closed.contains("Sign-up check in"));
+                party.pace = Pace::Still;
+                let frozen = party.visit(save, 1, "/expeditions", None, due - 1, &mut 0, false).unwrap();
+                assert!(frozen.contains("Signed Up") && !frozen.contains("/play/expedition-"));
+                assert!(!frozen.contains("Sign-up check in") && !frozen.contains("http-equiv=\"refresh\""));
+                let paused = party.visit(save, 1, "/expeditions", None, due - 1, &mut 0, true).unwrap();
+                assert!([&frozen, &paused].iter().all(|page| !page.contains("One more person is needed.")));
+                assert!(closed.contains("One more person is needed."));
+                party.pace = Pace::Quiet;
+            }
+            party.jobs(save, due).unwrap();
+            let revision = party.raids.state.revision;
+            assert_eq!(revision, t.ledger.state.revision + 1);
+            let mut party = reopen(due);
+            party.jobs(save, due).unwrap();
+            let step = party.raids.state.run(id).unwrap().step;
+            assert_eq!(step.status, if count == 5 { RUNNING } else { FAILED });
+            party.pace = Pace::Still;
+            party.jobs(save, due + DAY).unwrap();
+            assert_eq!(party.raids.state.revision, revision);
+            t.camp.close();
+        }
     }
 
     fn notices(t: &Trip, actor: u32, launch: bool, end: bool) -> String {
@@ -1015,6 +1060,31 @@ pub mod tests {
         t.join(3, id);
         t.take(Command::Abandon(id));
         assert!(!notices(&t, 3, false, true).contains("Expedition Failed"));
+        t.camp.close();
+    }
+
+    #[test]
+    fn capped_tokens_do_not_delay_the_other_fighters() {
+        let mut t = Trip::new("token-limit", 100);
+        let mut g = t.camp.game(1, t.at);
+        let steps = 12_000_000;
+        g.raids.mark = steps;
+        g.raids.steps = steps;
+        g.raids.joined = 1;
+        g.raids.tokens = u32::MAX - 1;
+        g.version += steps;
+        t.camp.put(1, g.encode());
+        t.ledger.state.revision = steps;
+        t.ledger.state.marks[0] = steps;
+        let id = t.launch(1);
+        for actor in 1..=5 { t.join(actor, id); }
+        t.wait(id);
+        let pay = raids::tokens(t.run(id).rooms().0[0].0, 1);
+        t.stopped = Some(Vec::new());
+        t.take(Command::Sweep(id));
+        t.ledger = start(&mut t.camp, t.at).unwrap();
+        assert_eq!(t.camp.game(1, t.at).raids.tokens, u32::MAX);
+        assert_eq!(t.camp.game(2, t.at).raids.tokens, pay + raids::bonus(pay));
         t.camp.close();
     }
 
@@ -1060,7 +1130,15 @@ pub mod tests {
                 assert_eq!(page.contains("Expedition Launched!"), launch);
             }
         }
-        owed += run.rooms().0.iter().map(|f| raids::tokens(f.0, 1)).sum::<u32>();
+        let bonus = run.rooms().0.iter().map(|f| raids::tokens(f.0, 1)).sum::<u32>();
+        let page = t.page(3, "/expeditions").unwrap();
+        assert_eq!(page.matches("Last expedition").count(), 1);
+        assert!(page.contains(&format!("You earned {} extra tokens for finishing. No items dropped.", bonus)));
+        let mut capped = t.camp.game(3, t.at);
+        capped.raids.tokens = u32::MAX;
+        let full = t.ledger.page(&t.camp.group, &t.hall(), 3, &capped, "/expeditions", t.at).unwrap();
+        assert!(full.contains("token balance is at its limit") && !full.contains("You earned"));
+        owed += bonus;
         // However many of its members fought, the guild learns once.
         assert_eq!((t.guild().xp - first, t.guild().level), (25 * rooms + 100, 40));
         for actor in 1..=5 {
@@ -1073,6 +1151,10 @@ pub mod tests {
         assert!(t.stopped.as_ref().unwrap().len() >= 6, "{:?}", t.stopped);
         assert_eq!(t.due(t.at + 30 * DAY), None);
         assert!(t.ledger.prepare(&mut t.camp.files(), Command::Round(id), t.at).is_err());
+        t.alter(|hall| hall.guilds[0].mode = guilds::OPEN);
+        t.decree(6, Act::Join { guild:GUILD });
+        let spectator = t.page(6, "/expeditions").unwrap();
+        assert!(spectator.contains("Last expedition") && !spectator.contains("You earned"));
         t.camp.close();
     }
 
@@ -1095,6 +1177,8 @@ pub mod tests {
         assert!(run.tries.iter().all(|a| a.sides.len() == 1 && !a.recalled && a.bouts.last().unwrap().outcome()[2] == 0));
         assert_eq!(notes.iter().filter(|&&n| n == (raid_hall::FORCED, 1, 1)).count(), 3);
         assert_eq!(notes.last(), Some(&(raid_hall::FAILED, 3, 0)));
+        assert!(t.page(3, "/expeditions").unwrap().contains("failed after 3 attempts"));
+        assert!(t.page(3, "/expeditions/history").unwrap().contains(&format!("Defeated in room {} of 5", run.step.room + 1)));
         assert!(notices(&t, 3, false, true).contains("failed after 3 attempts"));
         assert!(!notices(&t, 2, false, true).contains("Expedition Failed"));
         // The one who fought waits. The officer who launched does not.
@@ -1299,16 +1383,137 @@ pub mod tests {
     }
 
     #[test]
+    fn the_reader_heads_both_lists_without_changing_sign_up_order() {
+        let mut t = Trip::new("first-row", 40);
+        let id = t.launch(1);
+        for actor in 1..=3 { t.join(actor, id); }
+        for started in [false, true] {
+            if started { t.take(Command::Start(id, true)); }
+            let page = t.page(3, "/expeditions").unwrap();
+            let section = page.split_once("Participants (3)").unwrap().1;
+            let list = section.split_once("<ul>").unwrap().1.split_once("</ul>").unwrap().0;
+            // Read just the labels. Forms and the contribution summary repeat names.
+            let names: Vec<_> = list.split("<li>").skip(1).map(|row|
+                row.strip_prefix("<strong>").unwrap_or(row).split('<').next().unwrap()).collect();
+            assert_eq!(names, ["Cedar (you)", "Hazel", "Briar"]);
+            assert!(!t.page(4, "/expeditions").unwrap().contains("(you)"));
+            assert_eq!(t.run(id).party[0].actor, 1);
+        }
+        t.camp.close();
+    }
+
+    #[test]
+    fn sign_up_warns_only_below_the_minimum() {
+        let mut t = Trip::new("shortfall", 40);
+        let id = t.launch(1);
+        for actor in 1..=5 {
+            let page = t.page(actor, "/expeditions").unwrap();
+            assert!(page.contains("called off at the deadline") && page.contains("starts it early"));
+            if actor == 5 { assert!(page.contains("One more person")); }
+            t.join(actor, id);
+        }
+        let page = t.page(1, "/expeditions").unwrap();
+        assert!(page.contains("Enough people") && !page.contains("called off"));
+        t.camp.close();
+    }
+
+    #[test]
+    fn recruitment_follows_the_current_attempt_and_guild() {
+        let mut t = Trip::new("recruit", 10);
+        let read = |t: &Trip, actor| {
+            let mut out = String::new();
+            raid_page::recruiting(&mut out, &t.ledger.state, t.hall().seat(actor).guild, actor, t.at);
+            out
+        };
+        assert!(read(&t, 1).is_empty());
+        let id = t.launch(1);
+        t.join(3, id);
+        for actor in 1..=5 {
+            let text = read(&t, actor);
+            assert_eq!(text.contains("You’re signed up for this attempt"), actor == 3);
+            assert!(text.contains("4 more people") && text.contains(&crate::api::iso(t.run(id).step.next)));
+        }
+        assert!(read(&t, 6).is_empty());
+        t.take(Command::Start(id, true));
+        assert!(read(&t, 3).is_empty());
+        while t.run(id).step.status == RUNNING { t.wait(id); }
+        let retry = read(&t, 3);
+        assert!(retry.contains("sign up again") && retry.contains("5 more people"));
+        let reached = t.run(id).tries[0].room + 1;
+        assert!(!t.ledger.engaged(&t.hall(), 3));
+        t.join(3, id);
+        assert!(read(&t, 3).contains("signed up for this attempt") && !read(&t, 3).contains("sign up again"));
+        assert!(read(&t, 2).contains("sign up again"));
+        assert_eq!(t.wait(id), [(raid_hall::DESERTED, 1, 1)]);
+        let history = t.page(3, "/expeditions/history").unwrap();
+        assert!(history.contains(&format!("Called off, 1 of 5 people · Last room reached {}/5", reached)));
+        t.camp.close();
+    }
+
+    #[test]
+    fn history_opens_the_fight_before_an_empty_recall() {
+        for fought in [false, true] {
+            let mut t = Trip::new("recalled", 10);
+            let id = t.launch(1);
+            if fought {
+                t.join(3, id);
+                t.take(Command::Start(id, true));
+                while t.run(id).step.status == RUNNING { t.wait(id); }
+            }
+            t.take(Command::Abandon(id));
+            let history = t.page(3, "/expeditions/history").unwrap();
+            assert!(history.contains(&format!(r#"/expeditions/{id}/1">View expedition"#)));
+            let first = t.page(3, &format!("/expeditions/{id}/1")).unwrap();
+            let empty = if fought {
+                assert!(first.contains(&format!(r#"/expeditions/{id}/2">Attempt 2"#)));
+                t.page(3, &format!("/expeditions/{id}/2")).unwrap()
+            } else { first };
+            assert!(empty.contains("No rounds retained for this attempt.") && !empty.contains("Reached room 1"));
+            if !fought {
+                // A recalled first room after its rounds have fallen out of history.
+                t.ledger.state.runs[0].tries[0].sides.push((3, 10, 0));
+                let pruned = t.page(3, &format!("/expeditions/{id}/1")).unwrap();
+                assert!(pruned.contains("Reached room 1") && pruned.contains("Older rounds are no longer kept"));
+            }
+            t.camp.close();
+        }
+    }
+
+    #[test]
+    fn last_result_is_only_on_an_idle_page() {
+        let mut t = Trip::new("last-result", 40);
+        let page = |t: &Trip| t.page(3, "/expeditions").unwrap();
+        assert!(!page(&t).contains("Last expedition"));
+        let id = t.launch(1);
+        t.join(3, id);
+        t.wait(id);
+        let result = page(&t);
+        assert!(result.contains("Called off") && result.contains("50,000 treasury turns") && result.contains("300 turns"));
+        t.at += raids::PAUSE;
+        let id = t.launch(1);
+        assert!(!page(&t).contains("Last expedition"));
+        t.take(Command::Abandon(id));
+        assert!(t.page(3, "/expeditions/history").unwrap().contains("Abandoned"));
+        assert!(page(&t).contains("abandoned the expedition") && !page(&t).contains("Called off"));
+        t.camp.close();
+    }
+
+    #[test]
     fn too_few_members_cost_nobody_a_lockout() {
         let mut t = Trip::new("few", 10);
         let id = t.launch(1);
         for actor in 1..=4 { t.join(actor, id); }
+        let signup = t.page(3, "/expeditions").unwrap();
+        assert!(signup.contains("Sign-up check in") && !signup.contains("Starts in"));
         assert_eq!(t.wait(id), [(raid_hall::DESERTED, 1, 4)]);
         let run = t.run(id);
         assert_eq!((run.step.status, run.tries.len(), run.party.len(), run.ended), (FAILED, 0, 0, t.at));
         assert!(!notices(&t, 3, false, true).contains("Expedition Failed"));
         assert_eq!(t.camp.game(1, t.at).raids.lock(1), 0);
-        assert!(t.page(3, "/expeditions/history").unwrap().contains("Failed"));
+        let history = t.page(3, "/expeditions/history").unwrap();
+        assert!(history.contains("Failed · Called off, 4 of 5 people") && !history.contains("room reached"));
+        t.alter(|hall| hall.guilds[0].log.retain(|l| l.kind != raid_hall::DESERTED));
+        assert!(t.page(3, "/expeditions/history").unwrap().contains("Called off for lack of people"));
         t.camp.close();
     }
 
@@ -1379,7 +1584,9 @@ pub mod tests {
         let mut g = t.camp.game(4, t.at);
         g.raids.tokens = 80;
         t.camp.put(4, g.encode());
-        assert_eq!(t.press(4, "/expeditions/shop", "buy"), Err("NOT_IN_TOWN"));
+        let shop = t.page(4, "/expeditions/shop").unwrap();
+        assert!(shop.contains("80 Tokens") && !shop.contains("/play/expedition-buy"));
+        assert_eq!(t.submit(4, "buy", &format!("rev={}&item=0", g.version)), Err("NOT_IN_TOWN"));
         t.camp.close();
     }
 
@@ -1417,8 +1624,10 @@ pub mod tests {
     // No template carries the name of a shop entry, so the last check of the
     // original always refuses, and the tokens stay.
     #[test]
-    fn a_purchase_costs_nothing_because_it_never_succeeds() {
+    fn players_a_purchase_costs_nothing_because_it_never_succeeds() {
         let mut t = Trip::new("shop", 10);
+        let empty = t.page(4, "/expeditions/shop").unwrap();
+        assert!(empty.contains("0 Tokens"));
         let id = t.launch(1);
         t.join(4, id);
         let mut g = t.camp.game(4, t.at);
@@ -1427,7 +1636,16 @@ pub mod tests {
         assert_eq!(t.submit(4, "buy", "rev=0&item=15"), Err("INVALID_ITEM"));
         assert_eq!(t.submit(4, "buy", "rev=0&item=0"), Err("NOT_IN_TOWN"));
         let page = t.page(4, "/expeditions/shop").unwrap();
-        assert_eq!(page.matches(r#"<br><form method="post" action="/c/Rowan/play/expedition-buy">"#).count(), 15);
+        assert!(page.find("Set gear preview only").unwrap() < page.find("Vanguard Helm").unwrap());
+        assert!(page.contains("keep your tokens") && !page.contains("Spend tokens earned"));
+        for html in [empty, page] {
+            assert!(html.contains("Set gear preview only. You keep your tokens."));
+            assert_eq!(html.matches("Preview only").count(), 15);
+            assert!(!html.contains("/play/expedition-buy") && !html.contains("Not enough tokens"));
+            for (price, count) in [(60, 6), (80, 3), (100, 3), (120, 3)] {
+                assert_eq!(html.matches(&format!(" {price} tokens<br>")).count(), count);
+            }
+        }
         while !cargo::in_town(&t.camp.game(4, t.at)) {
             let g = t.camp.game(4, t.at);
             t.camp.play(4, if g.hero.recovery != 0 { Action::Rest(3, 0) } else { Action::Travel(world::zone(&g) - 1) }, t.at);
@@ -1724,6 +1942,10 @@ pub mod tests {
         assert_eq!((bonus(&t, 0), bonus(&t, 1)), (full, full));
         for actor in [3, 4] { t.decree(actor, Act::Leave); }
         assert!(t.ledger.engaged(&t.hall(), 3));
+        let page = t.page(3, "/expeditions").unwrap();
+        assert!(page.contains("guild you left") && page.contains("until all your expedition attempts end"));
+        assert!(!page.contains("Mobs Remaining"));
+        assert!(!t.page(6, "/expeditions").unwrap().contains("guild you left"));
         assert_eq!(t.submit(3, "abandon", &format!("rev=1&run={}&confirm=1", id)), Err("NOT_IN_THIS_GUILD"));
         let (first, before) = (t.guild().xp, t.camp.game(3, t.at).raids.tokens);
         while t.guild().xp == first {
@@ -1791,6 +2013,41 @@ pub mod tests {
         let ended = [first, second].into_iter().filter(|&id| there(id)).map(|id| t.run(id).ended).max().unwrap();
         assert_eq!(t.camp.game(4, t.at).raids.lock(1), ended + raids::LOCKOUT);
         assert!(start(&mut t.camp, t.at).is_ok());
+        t.camp.close();
+    }
+
+    #[test]
+    fn players_launch_card() {
+        let mut t = Trip::new("early-start", 40);
+        t.decree(5, Act::Leave);
+        for treasury in [0, 50_000] {
+            t.alter(|hall| hall.guilds[0].treasury = treasury);
+            let html = t.page(1, "/expeditions").unwrap();
+            assert!(html.contains("Automatic start after 10 minutes with at least 5 sign-ups. An officer can start early with one."));
+            assert_eq!(html.contains("/play/expedition-launch"), treasury == 50_000);
+        }
+        t.camp.close();
+    }
+
+    #[test]
+    fn players_stamina_at_signup() {
+        let mut t = Trip::new("stamina", 40);
+        let id = t.launch(1);
+        t.join(1, id);
+        t.take(Command::Start(id, true));
+        let m = &mut t.ledger.state.runs[0].party[0];
+        m.pools[1] = 202;
+        m.caps[1] = 199;
+        for _ in 0..2 {
+            let html = t.page(1, "/expeditions").unwrap();
+            assert!(html.contains("Stamina 202 · 199 at sign-up") && !html.contains("202 / 199"));
+            let m = &t.run(id).party[0];
+            for (i, label) in [(0, "HP"), (2, "Mana")] {
+                assert!(html.contains(&format!("{} {} / {}", label, m.pools[i], m.caps[i])));
+            }
+            let bytes = t.ledger.state.encode(&t.camp.group, None);
+            t.ledger.state = State::decode(&t.camp.group, &bytes, t.at).unwrap().0;
+        }
         t.camp.close();
     }
 
@@ -1935,20 +2192,27 @@ pub mod tests {
         t.join(1, id);
         t.take(Command::Abandon(id));
         let idle = t.page(1, "/expeditions").unwrap();
-        assert!(idle.contains("Weekly: until"));
-        assert_eq!(idle.matches("Cooldown: until").count(), 2);
+        assert!(idle.contains("Your weekly launch lock"));
+        assert_eq!(idle.matches("The guild must wait until").count(), 3);
+        assert!(idle.contains("Another eligible officer"));
+        let other = t.page(2, "/expeditions").unwrap();
+        assert!(other.contains("The guild must wait until") && !other.contains("Your weekly launch lock"));
         t.at += raids::PAUSE;
         let later = t.page(1, "/expeditions").unwrap();
-        assert!(later.contains("Weekly: until") && !later.contains("Cooldown: until"));
+        assert!(later.contains("Your weekly launch lock") && !later.contains("The guild must wait until"));
         t.at += raids::LOCKOUT;
-        assert!(!t.page(1, "/expeditions").unwrap().contains("Weekly: until"));
+        assert!(!t.page(1, "/expeditions").unwrap().contains("Your weekly launch lock"));
         t.camp.close();
     }
 
     #[test]
     fn every_page_shows_only_the_guild_what_it_did() {
         let mut t = Trip::new("pages", 40);
-        assert!(t.page(1, "/expeditions").unwrap().contains(r#"action="/c/Hazel/play/expedition-launch""#));
+        let launch = t.page(1, "/expeditions").unwrap();
+        assert!(launch.contains(r#"action="/c/Hazel/play/expedition-launch""#));
+        assert!(launch.contains("Character level to sign up · 10") && launch.contains("Spend 50,000 treasury turns now?"));
+        assert!(launch.contains("300 turns per attempt. No refunds.") && launch.contains("5 players must sign up within 10 minutes"));
+        assert!(launch.contains("starts early with at least one"));
         assert!(t.page(3, "/expeditions").unwrap().contains("Only officers and the guild leader"));
         assert!(t.page(6, "/expeditions").unwrap().contains("Join a guild"));
         let id = t.launch(1);
@@ -1969,7 +2233,7 @@ pub mod tests {
         assert_eq!(t.page(4, "/expeditions/1/1/1/1"), Err("NOT_FOUND"));
         t.take(Command::Abandon(id));
         assert!(t.page(4, "/expeditions").unwrap().contains("Only officers"));
-        assert!(t.page(1, "/expeditions").unwrap().contains("Weekly: until"));
+        assert!(t.page(1, "/expeditions").unwrap().contains("Your weekly launch lock"));
         assert!(t.page(4, "/expeditions/1/1").unwrap().contains("Reached room"));
         assert!(t.page(4, "/expeditions/history").unwrap().contains("/expeditions/1/1"));
         assert!(t.page(6, "/expeditions/shop").unwrap().contains("Vanguard Helm"));

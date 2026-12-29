@@ -37,7 +37,7 @@ pub fn mine(reports: &Reports, actor: u32, now: u64, notice: &str) -> String {
     choice(&mut out, "Can this be discussed in public?", "privacy", &PRIVACY_WORDS, 2);
     choice(&mut out, "What is it about?", "category", &CATEGORY_WORDS, 0);
     choice(&mut out, "Part of the game", "area", &AREA_WORDS, 11);
-    out.push_str(r#"<label>Summary (at least 5 characters)<input name="title" required minlength="5" maxlength="120" autocomplete="off" dir="auto"></label>"#);
+    out.push_str(r#"<label>Summary (at least 5 characters after trimming spaces)<input name="title" required minlength="5" maxlength="120" autocomplete="off" dir="auto"></label>"#);
     area(&mut out, "What happened? (at least 10 characters)", "description", 10, 4000);
     area(&mut out, "What did you expect? (optional)", "expected", 0, 2000);
     area(&mut out, "What came instead? (optional)", "actual", 0, 2000);
@@ -46,11 +46,14 @@ pub fn mine(reports: &Reports, actor: u32, now: u64, notice: &str) -> String {
     let rows: Vec<&Report> = reports.rows.iter().rev().filter(|r| r.reporter == actor).collect();
     if !rows.is_empty() {
         out.push_str("<h2>Your reports</h2><ul>");
-        for r in rows {
+        for r in &rows {
             let _ = write!(out, "<li><b>{}</b> · {} · {} · {}</li>", report_store::title(r.serial), STATE_WORDS[r.state as usize],
                 age(now, r.updated), escape_html(&r.texts[TITLE]));
         }
-        out.push_str("</ul><p>A report that needs information waits for you. Write to the host, or send another report.</p>");
+        out.push_str("</ul>");
+        if rows.iter().any(|r| r.state == 1) {
+            out.push_str("<p>The host needs more information. Write to the host or send another report.</p>");
+        }
     }
     out.push_str("</section>");
     page::finish(&mut out);
@@ -90,7 +93,7 @@ pub fn list(v: &View, path: &str, notice: &str) -> Outcome<String> {
             name, since, selected.limit, rows.last().map_or(0, |r| r.serial));
     }
     if rows.is_empty() { out.push_str("<p>No reports here.</p>"); } else {
-        out.push_str(r#"<div class="scroll"><table><thead><tr><th scope="col">Report</th><th scope="col">State</th><th scope="col">About</th><th scope="col">Summary</th><th scope="col">Member</th><th scope="col">Sent</th></tr></thead><tbody>"#);
+        out.push_str(r#"<div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Report</th><th scope="col">State</th><th scope="col">About</th><th scope="col">Summary</th><th scope="col">Member</th><th scope="col">Sent</th></tr></thead><tbody>"#);
         for r in rows.iter().skip((number - 1) * ROWS).take(ROWS) {
             let _ = write!(out, r#"<tr><td>{}</td><td>{}</td><td>{} · {}</td><td dir="auto">{}</td><td>{}</td><td>{}</td></tr>"#, link(r), STATE_WORDS[r.state as usize],
                 CATEGORY_WORDS[r.category as usize], AREA_WORDS[r.area as usize], escape_html(&r.texts[TITLE]), v.group.name(r.reporter)?, age(v.now, r.at));

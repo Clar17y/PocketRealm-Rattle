@@ -63,6 +63,10 @@ fn card(out: &mut String, g: &Game, id: u32, o: &Offer, choices: &[Choice], free
         goods::label(trophy), amount(held as u64), needed, escape_html(o.summary));
     for line in o.details.iter().filter(|line| !line.is_empty()) { let _ = write!(out, "<span>{}</span> ", line); }
     out.push_str("</p>");
+    if g.play_lock.is_some() {
+        out.push_str("</article>");
+        return;
+    }
     let missing;
     let reason = match vex::blocked(id, g.field.gold, held, targets.len() as u32, fresh) {
         0 if g.version == u32::MAX => page::SAVE_LIMIT,
@@ -93,7 +97,7 @@ pub fn render(out: &mut String, g: &Game, path: &str, free: u32) -> Outcome<()> 
     let category = TABS.iter().find(|tab| tab.path == path).ok_or("NOT_FOUND")?.category;
     let choices = smithy::choices(g)?;
     let _ = write!(out, r#"<section class="forge vex"><h1>Vex, Collector of Trophies</h1><p>{}</p>
-<p><q>Boss trophies, broken relics, strange stones. Lay them out. I will tell you which ones still have a use.</q></p>
+<p>World bosses appear only in private groups. You can also get trophies by salvaging some site gear. Check the <a href="/salvage">salvage</a> preview first.</p>
 <div class="row tools"><b>Gold: {}</b><a href="/equipment">Equipment</a><a href="/storage">Storage ›</a></div>
 <nav aria-label="Vex exchange categories">"#, ABOUT, amount(g.field.gold as u64));
     for tab in &TABS {
@@ -181,6 +185,16 @@ mod tests {
     }
 
     #[test]
+    fn solo_traders_can_find_another_source_of_trophies() {
+        let at = 1_700_000_000_000;
+        let mut g = Game::create(at, "Hazel").unwrap();
+        g.field.gold = 750;
+        let page = page::render(&g, "/vex", at, None).unwrap();
+        assert!(page.contains("World bosses appear only in private groups") && page.contains("salvaging some site gear"));
+        assert!(page.contains("salvage</a> preview first") && page.contains("Not enough Alpha Wolf Fang"));
+    }
+
+    #[test]
     fn access_vex_review_keeps_the_revision_and_only_the_selected_target() {
         let (g, at) = trader([1, 1]);
         let name = g.origin.as_ref().unwrap().name.as_str();
@@ -194,6 +208,18 @@ mod tests {
         let paid = crate::Server::plan(&g, "/play/trade", &form, at, &hall, None).unwrap();
         assert_eq!(paid.next.field.gold + 1000, g.field.gold);
         assert_eq!(crate::Server::plan(&paid.next, "/play/trade", &form, at, &hall, None).err(), Some("STALE_FORM"));
+    }
+
+    #[test]
+    fn realm_orders_gate_funded_trades() {
+        let (mut g, at) = trader([1, 1]);
+        g.field.gold = 2999;
+        for lock in [None, Some("SEASON_ENDED"), Some("GAME_PAUSED")] {
+            g.play_lock = lock;
+            let html = page::render(&g, "/vex", at, None).unwrap();
+            assert_eq!(cards(&html).len(), 6);
+            assert_eq!(html.contains(r#"">Review trade</button>"#), lock.is_none());
+        }
     }
 
     #[test]

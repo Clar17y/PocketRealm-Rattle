@@ -61,7 +61,7 @@ fn row(out: &mut String, rank: u32, h: &Holder, group: u32, mine: bool) {
 }
 
 /// Everybody with a crown, in all realms. `own` is the character of a member.
-pub fn collectors(holders: &[Holder], own: Option<usize>, around: bool, crowned: u32) -> String {
+pub fn collectors(holders: &[Holder], own: Option<usize>, around: bool, crowned: u32, seasonal: bool) -> String {
     let rows: Vec<Medals> = holders.iter().enumerate().map(|(i, h)| Medals {
         id:i as u32, name:h.name.clone(), groups:h.groups.map(u64::from),
         count:seasons::Count { total:h.count.iter().map(|n| *n as u64).sum(), gold:h.count[0] as u64, silver:h.count[1] as u64, bronze:h.count[2] as u64 },
@@ -71,6 +71,7 @@ pub fn collectors(holders: &[Holder], own: Option<usize>, around: bool, crowned:
     let (start, stop) = seasons::page(ranked.len() as u32, mine.map(|i| i as u32), None, around);
     let mut out = String::new();
     tabs(&mut out, "/crowns", "");
+    if seasonal { out.push_str("<p>The table counts characters from all realms. Weekly gains are ranked in each realm.</p>"); }
     let _ = write!(out, "<p>On Monday at 00:00 UTC the three best gains of the week in every category win a crown.{}</p>", notice(crowned));
     let _ = write!(out, r#"<section data-total="{}" data-rank="{}" class="panel" aria-label="Crown Collectors">"#,
         ranked.len(), mine.map_or(0, |i| i + 1));
@@ -136,8 +137,9 @@ pub fn hall(book: &Book, wanted: Option<u32>) -> Result<String, &'static str> {
         let _ = write!(out, r#"<section class="panel" data-category="{}"><h2>{}</h2>"#, slug(c), category(c));
         for (place, actor, value) in rows {
             let name = s.seat(actor).map_or("", |seat| seat.name.as_str());
-            let _ = write!(out, r#"<article data-place="{}" data-value="{}"><strong class="rank-place">#{}</strong><div><h3><bdi>{}</bdi></h3>{} points</div><div class="rank-score">Legend</div></article>"#,
-                place, value, place, escape_html(name), score(c, value));
+            let points = score(c, value);
+            let _ = write!(out, r#"<article data-place="{}" data-value="{}"><strong class="rank-place">#{}</strong><div><h3><bdi>{}</bdi></h3>{} point{}</div><div class="rank-score">Legend</div></article>"#,
+                place, value, place, escape_html(name), points, if points == "1" { "" } else { "s" });
         }
         out.push_str("</section>");
     }

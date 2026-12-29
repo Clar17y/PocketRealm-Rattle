@@ -66,7 +66,7 @@ export default async function () {
 
   // A new password ends the sessions everywhere.
   const changed = await cleo.ask('a', 'POST', '/auth/change-password', { currentPassword: 'Sample-Only-4567', newPassword: 'Sample-Only-7654' })
-  await until(() => heard(cleo, 'b', 'disconnect').length, 5)
+  await until(() => ['a', 'b'].every(site => heard(cleo, site, 'disconnect').length), 5)
   const ended = ['a', 'b'].map(site => [heard(cleo, site, 'session:revoked').map(e => e.reason), heard(cleo, site, 'disconnect').length])
   check('a new password closes the windows of both sites', changed.status === 200 && ended.every(([why, gone]) => why.join() === 'password_changed' && gone === 1), [changed.status, ended])
   await sql('UPDATE accounts SET password_hash=(SELECT password_hash FROM accounts WHERE id=$2) WHERE id=$1', cleo.account, anna.account)

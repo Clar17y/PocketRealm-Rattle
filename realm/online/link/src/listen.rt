@@ -2,7 +2,7 @@
 
 use crate::Answer;
 use crate::link::Link;
-use crate::socket::{Socket, Trouble, command};
+use crate::socket::{LONG, Socket, Trouble, command};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -61,7 +61,7 @@ fn hear(socket: &mut Socket, listener: &mut dyn Listener) -> Result<(), Trouble>
 impl Link {
     fn join(&self, patterns: &[String], channels: &[String]) -> Result<Socket, Trouble> {
         let end = within(PATIENCE)?;
-        let mut socket = self.source.open(end)?;
+        let mut socket = self.source.open(LONG, end)?;
         for (order, names) in [("PSUBSCRIBE", patterns), ("SUBSCRIBE", channels)] {
             let words: Vec<&str> = [order].into_iter().chain(names.iter().map(String::as_str)).collect();
             if !names.is_empty() { socket.say(&command(&words), end)?; }

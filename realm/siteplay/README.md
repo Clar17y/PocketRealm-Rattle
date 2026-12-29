@@ -22,6 +22,8 @@ During a fight you cannot travel, hunt, explore, gather, craft, forge, take gear
 
 ## Results
 
+The room log counts potion uses in combat. When the fight ends, it takes only matching doses still in your bag. If you ran out of turns, it takes none.
+
 Clear a room to earn experience and move on to the next one. The last room opens the chest. Only rooms fought automatically improve the chest.
 
 | End | Automatic | By hand |

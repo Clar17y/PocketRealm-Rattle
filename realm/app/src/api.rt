@@ -118,7 +118,7 @@ fn selection(path: &str, text: &str) -> Outcome<(u32, Action)> {
     if claim {
         Ok((submitted, Action::Claim(session.ok_or("INVALID_FORM")?, ids)))
     } else if ids.is_empty() {
-        Err("INVALID_FORM")
+        Err("NOTHING_SELECTED")
     } else if path == "/play/sell-batch" {
         Ok((submitted, Action::SellBatch(ids)))
     } else if path == "/play/salvage-batch" {
@@ -380,6 +380,16 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             Ok((a[0], Action::TrainOn(a[1], a[2])))
         }
         _ => Err("NOT_FOUND"),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_batch_needs_a_choice() {
+    for path in ["/play/deposit-batch", "/play/withdraw-batch", "/play/sell-batch", "/play/salvage-batch"] {
+        assert!(matches!(form(path, "rev=7"), Err("NOTHING_SELECTED")));
+        assert!(matches!(form(path, "item=1"), Err("INVALID_FORM")));
+        assert!(form(path, "rev=7&item=1").is_ok());
     }
 }
 

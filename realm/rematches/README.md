@@ -2,7 +2,7 @@
 
 [Launch the game](../README.md#build-and-launch) · [Build a template](../rotations/README.md) · [Rules](../siteplay/CONTRACT.md#training-against-known-creatures-added-25-december-2026) · [Test results](results/REPORT.md)
 
-Open **Training grounds** in a town. The page lists every creature you have beaten, by zone, with the variants you have met. Choose one and press **Train**.
+Open **Training grounds** in a town. The page lists creatures you’ve beaten in hunts and ambushes, by zone, with the variants you have met. Choose one and press **Train**.
 
 You start with your current health, stamina, mana, equipment and talents. Your active template sets the moves. A fight still going after 100 rounds ends in a draw. Without a template you use Light Attack. The creature starts with full health. Afterwards you can read every round, until your next training fight.
 

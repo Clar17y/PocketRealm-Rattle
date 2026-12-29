@@ -20,6 +20,7 @@ import subprocess
 import sys
 from threading import Barrier
 from time import monotonic, sleep
+from unittest.mock import patch as replaced
 from urllib.parse import urlencode
 
 import arrival_restart as named
@@ -88,7 +89,7 @@ def unfinished(path):
     return path.name.startswith(".realm.save.tmp.") and Path("/proc", path.name.split(".")[4]).exists()
 
 
-def snapshot(save):
+def snapshot(save, *, polling=False):
     """Every file beside the save. An unfinished copy is none of them and can be gone before it is read,
     so the folder is read again until the game has put it in its place."""
     end = monotonic() + 30
@@ -98,6 +99,10 @@ def snapshot(save):
             for path in save.parent.iterdir():
                 if path.name == "copies":
                     require(path.is_dir() and not path.is_symlink() and path.stat().st_mode & 0o777 == 0o700, "private copies")
+                    continue
+                # A stopped writer can leave a copy. Keep it visible to storage
+                # audits, but never treat it as a save while polling.
+                if polling and re.fullmatch(r"\.realm\.save\.tmp\.[0-9]+\.[0-9]+", path.name):
                     continue
                 if unfinished(path):
                     break
@@ -151,9 +156,9 @@ def passwords(files, save):
     return accounts(entry[2], files[save][2]) if entry else {}
 
 
-def saves(save):
+def saves(save, *, polling=False):
     """Every other file. Passwords have random salts and their own check."""
-    files = snapshot(save)
+    files = snapshot(save, polling=polling)
     passwords(files, save)
     return files
 
@@ -748,7 +753,27 @@ def storage(app, bad):
             refused(app, save)
 
 
+def test_polling_snapshot():
+    with fixture(b"stable") as save:
+        copy = save.with_name(".realm.save.tmp.99999999.0")
+        copy.write_bytes(b"partial")
+        gone = save.with_name("member-P02.save")
+        gone.write_bytes(b"old")
+        read = Path.read_bytes
+
+        def disappear(path):
+            if path == gone:
+                gone.unlink()
+            return read(path)
+
+        with replaced.object(Path, "read_bytes", disappear):
+            files = saves(save, polling=True)
+        require(set(files) == {save} and files[save][2] == b"stable", "retry without unfinished copies")
+        require(copy in saves(save), "storage checks still see abandoned files")
+
+
 def run(binary, assets):
+    test_polling_snapshot()
     app = binary.resolve(), assets.resolve()
     bad = list(corruptions())
     require(len(bad) == len(set(bad)), "distinct damaged records")

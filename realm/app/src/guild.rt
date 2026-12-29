@@ -93,7 +93,11 @@ impl Guilds {
         let rows: Vec<&Journal> = self.journals.iter().collect();
         let stored = self.stored.next(&rows, hall, self.present.last).ok_or("REVISION_LIMIT")?;
         let bytes = guild_store::encode(group, &stored);
-        guild_store::decode(group, &bytes, now).map_err(|_| "INVALID_STATE")?;
+        if guild_store::decode(group, &bytes, now).is_err() {
+            // Distinguish a clock behind the decision from a broken record.
+            // Neither may be written.
+            return Err(if guild_store::decode(group, &bytes, u64::MAX).is_ok() { "CLOCK_RANGE" } else { "INVALID_STATE" });
+        }
         let (hall, last) = stored.present(&rows).ok_or("INVALID_STATE")?;
         let present = Rc::new(Present { hall, last, place:stored.place });
         Ok(Decided { stored, bytes, present })
@@ -260,6 +264,23 @@ pub mod tests {
     }
 
     fn treasury(camp: &Camp) -> u64 { camp.guilds.present.hall.guilds[0].treasury }
+
+    #[test]
+    fn comfort_a_guild_decision_distinguishes_a_late_record_from_a_broken_one() {
+        let mut camp = Camp::new("guild-clock");
+        camp.now += 60_000;
+        camp.guild(5);
+        let before = camp.file();
+        let mut hall = camp.guilds.present.hall.clone();
+        hall.apply(1, camp.now, &Act::Promote { player:2 });
+        let prepare = |hall, now| camp.guilds.prepare(&camp.group, hall, now).err();
+        assert_eq!(prepare(hall.clone(), camp.now - 1), Some("CLOCK_RANGE"));
+        assert_eq!(prepare(hall.clone(), camp.now), None);
+        hall.guilds[0].level = 0;
+        assert_eq!(prepare(hall, camp.now - 1), Some("INVALID_STATE"));
+        assert!(camp.file() == before);
+        camp.close();
+    }
 
     #[test]
     fn what_members_do_reaches_the_guild_without_its_file() {

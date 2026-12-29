@@ -10,9 +10,9 @@ The host runs the life cycle through local operator actions. The original leaves
 
 ## Life cycle
 
-States are upcoming, active, ended and archived. While paused, refuse end and merge with `GAME_PAUSED` before taking a final snapshot or returning a character. Otherwise check in the order given and refuse with the first code that applies. A refused step changes nothing.
+States are upcoming, active, ended and archived. While paused, refuse end and merge with `GAME_PAUSED` before taking a final snapshot or returning a character. Otherwise check in the order given and refuse with the first code that applies. A refused step changes nothing. The command line answers `SEASON_ARCHIVED` to end, evaluate and merge of an archived season before it asks the host to confirm.
 
-- **Create.** Name of 1 to 64 characters, start and end time. The new season is upcoming and not prepared. Several upcoming seasons may exist.
+- **Create.** Name of 1 to 64 characters, not only spaces, plus start and end time. Existing saves with a name of only spaces still open. The new season is upcoming and not prepared. Several upcoming seasons may exist.
 - **Prepare** (bootstrap). `SEASON_NOT_UPCOMING` unless upcoming, then `SEASON_ALREADY_BOOTSTRAPPED` if prepared. Creates the empty seasonal realm.
 - **Activate.** `SEASON_NOT_UPCOMING`, then `SEASON_NOT_BOOTSTRAPPED`, then `ACTIVE_SEASON_EXISTS` if another season is active. An ended season that still waits for its merge does not block a new one.
 - **End.** `SEASON_NOT_ACTIVE` unless active. Cancels active world events of the seasonal realm in the same step. The seasonal rankings of this moment are stored as the final ones, including each guild's name, tag, level, renown and member count in founding order. Seasons ended in an older file have no recorded guild rankings to display. A boss fight that has begun is still fought to its end and pays its rewards to the frozen characters, as in the original, but no longer counts for the rankings.

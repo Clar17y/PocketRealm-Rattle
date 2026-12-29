@@ -38,4 +38,15 @@ export default async function () {
   const [start, ...rounds] = seen
   check('the raid starts once', start?.[0].status === 'recruiting' && start[1].status === 'in_progress' && start[1].round === 0, start)
   check('each due round is played once and told once', rounds.length > 0 && rounds.every(([before, after]) => after.round === before.round + 1 && after.told === before.told + 1), rounds)
+
+  // Auto-Resolve on both sites in the same moment. Whoever is paid for a room has also fought in it.
+  for (let i = 0; i < 6; i++) {
+    await sql(`UPDATE guild_expeditions SET current_room=0, round_number=0, next_round_at=now()+interval '5 minutes',
+      room_definitions=jsonb_set(room_definitions, '{0,mobs}', (SELECT jsonb_agg(mob||'{"hp":1}') FROM jsonb_array_elements(room_definitions->0->'mobs') mob)) WHERE id=$1`, id)
+    await sql('UPDATE guild_expedition_members SET current_hp=max_hp, is_knocked_out=false WHERE expedition_id=$1', id)
+    const replies = await both(async site => { if (site === 'b') await wait(i * 15); return leader.ask(site, 'POST', `/expedition/${id}/auto-resolve`, {}) })
+    const won = replies.filter(reply => reply.status === 200), fought = new Set(won.map(reply => reply.json.roundLogs[0]?.roomIndex)), now = await state()
+    check('each room is fought before it is paid', won.length > 0 && fought.size === won.length && now.room === won.length,
+      [replies.map(reply => [reply.status, reply.json?.error?.code, reply.json?.roundLogs?.[0]?.roomIndex]), now])
+  }
 }

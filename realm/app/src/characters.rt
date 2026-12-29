@@ -18,6 +18,14 @@ pub fn published(result: Result<bool, &'static str>) -> Outcome<()> {
     if result.map_err(|_| "SAVE_UNCONFIRMED")? { Ok(()) } else { Err("SAVE_CONFLICT") }
 }
 
+/// Only for a member file with no shared decision waiting for it.
+pub fn independent(result: Result<bool, &'static str>) -> Outcome<()> {
+    match result {
+        Err(localsave::TEMP_FAILED) => Err("SAVE_UNCHANGED"),
+        other => published(other),
+    }
+}
+
 /// A character as bytes that the next start accepts. The limit is what an
 /// action can fill, or the whole file for a step of an expedition and for the
 /// end of a round at a world boss.

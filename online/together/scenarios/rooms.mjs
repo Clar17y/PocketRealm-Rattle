@@ -1,0 +1,36 @@
+// A room fight by hand ends on the site where it began, and no room pays twice.
+import { KINDS, check, one, player, redis, sql } from '../world.mjs'
+
+export default async function () {
+  const { family, zone } = await one(`SELECT f.mob_family_id family, z.id zone FROM zone_mob_families f JOIN zones z ON z.id=f.zone_id
+    WHERE z.name='Forest Edge' AND z.season_id IS NULL ORDER BY 1 LIMIT 1`)
+  for (const [here, there] of [['a', 'b'], ['b', 'a']]) {
+    const me = await player(here, { name: 'Delver', level: 60, turns: 60000, zone: 'Forest Edge', role: 'admin' })
+    const way = ` (${KINDS[here]} first, then ${KINDS[there]})`
+    const nest = async () => {
+      await me.ask(here, 'POST', '/admin/encounter/spawn', { mobFamilyId: family, zoneId: zone, size: 'small' })
+      return (await one('SELECT id FROM encounter_sites WHERE player_id=$1 ORDER BY discovered_at DESC, id LIMIT 1', me.id)).id
+    }
+    const act = (site, id, what) => me.ask(site, 'POST', `/combat/sites/${id}/${what}`, what === 'round' ? { action: 'template' } : {})
+    const visible = KINDS[here] === 'original' && KINDS[there] === 'rattle'
+
+    const left = await nest(), key = `encounter-combat:${me.id}:${left}`
+    const first = await act(here, left, 'start-room'), second = await act(there, left, 'start-room')
+    if (visible) check('a second fight in one room is refused' + way, first.status === 200 && second.json?.error?.code === 'COMBAT_SESSION_ELSEWHERE', [first.status, second.status, second.json?.error])
+    const away = await act(there, left, 'abandon'), kept = await redis.exists(key), late = await act(here, left, 'round')
+    check('whoever leaves a site ends its fight everywhere' + way, away.status === 200 && !kept && late.status >= 400, [away.status, kept, late.status, late.json?.error])
+
+    // The room is played on both sites, one after the other. The second one must not pay for it again.
+    const both = await nest()
+    const begun = [await act(here, both, 'start-room'), await act(there, both, 'start-room')].map(reply => reply.status), ends = []
+    for (const site of [there, here]) {
+      let reply
+      for (let i = 0; i < 80 && (reply = await act(site, both, 'round')).json?.outcome === 'ongoing'; i++);
+      ends.push([site, reply.status, reply.json?.outcome ?? reply.json?.error?.code])
+    }
+    const auto = await act(there, both, 'auto-resolve')
+    const paid = await sql(`SELECT (result->>'room')::int room, count(*)::int n FROM activity_logs WHERE player_id=$1 AND result->>'siteId'=$2
+      AND (result->'rewards'->>'xp')::float8>0 GROUP BY 1 ORDER BY 1`, me.id, both)
+    check('no room pays twice' + way, paid.length > 0 && paid.every(row => row.n === 1), [begun, ends, auto.status, paid])
+  }
+}
