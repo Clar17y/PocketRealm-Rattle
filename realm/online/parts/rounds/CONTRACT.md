@@ -4,29 +4,34 @@
 
 All 31 method and route pairs require sign-in. Eight require administrator access.
 Eleven check the season if the claim is present and nonempty.
-By default, only valid boss detail and signup requests can advance a round.
+Without push, only boss detail and signup requests with valid fields can advance their own
+boss on demand. Signup can still fail afterwards.
 With browser push, boss list, detail and signup first run due boss jobs, even for invalid boss IDs.
-The event list does this when the scheduler is due. Expedition detail and a guild member's active
-list first run due expedition jobs, including other guilds. Each job rechecks its deadline under lock.
+The event list does this when the scheduler is due. With push, expedition detail and a
+guild member's active list first run due jobs across guilds. Without it they check only
+their guild. Each job rechecks its deadline under lock.
 Expedition history checks guild membership before pagination.
 It counts terminal runs and reads one page of summaries in the same snapshot. Room data and logs stay
 in the database. Scheduler status counts open deadlines as pending timers. The database is the only
 timer list, so there is no separate key list or drift.
 
 The board scheduler `schedule_rounds` scans due IDs once per kind and submits independent jobs with
-`boss/ID` or `run/ID` keys. Each process keeps at most one open job per ID. A busy root is skipped for
-that scan. A terminal failure logs the public ID once and delays that ID for 5, 10, 20, 40, 80, 160,
-then 300 seconds until success or disappearance. A restart rediscovers work from the database.
+`boss/ID` or `run/ID` keys. Each process schedules at most one background job per ID.
+Pages can queue other jobs. The scan skips a locked boss or run. After each failure the scheduler waits 5, 10, 20, 40, 80, 160, then 300 seconds
+per ID until success or disappearance. With error logging on, each failure appears once, with `invalid`
+for unsafe IDs. A restart rediscovers work from the database.
 
 After any due jobs a guild page considers only its own active or specified expedition. Reads start in a snapshot and
-retry as writes when there is work to do. Each writer locks encounter or expedition rows before discovering
-players, then locks players and banks. It rechecks status, deadline and membership. A roster change
+retry as writes when there is work to do. For an existing fight the worker locks the boss or run before
+finding and locking players and banks. Launch and shop purchases skip the fight lock. Due jobs recheck
+status and deadline. Forced play checks authority and the observed fight state. A roster change
 outside the locks requires a new plan. Boss credits go through `settle_all`.
 Expeditions use `settle_expeditions` to increment XP without applying the level curve. A receipt covers the
 entire change, including rewards, and the board delivers messages after commit.
 
 * A page that waits three seconds for rows somebody else keeps shows what is saved: the event list, the detail of a boss
-  and both pages of an expedition. The next visitor or the clock catches up. Pages of one boss wait for each other. So
+  and both pages of an expedition. The next visitor or the clock catches up. Round pages
+  use a snapshot. Signup and clock jobs share a queue with the boss detail page. So
   if several people open it at once, the later ones can reach the limit of the queue and get 503 `BUSY`.
 * The event clock and list actions themselves never play rounds. Failed list catch-up rolls back before retrying the
   list alone. If the event slot is busy, the list skips catch-up. Zone and detail reads, template and active lists,
@@ -47,9 +52,9 @@ entire change, including rewards, and the board delivers messages after commit.
   A signup with automatic renewal targets the next open round.
   The server refuses a 65th fighter with 409 `ROUND_FULL` before charging turns. An empty round stays open.
   While the fight continues, survivors with automatic renewal and enough turns join the next round.
-  If the database refuses a renewal, only that signup and its debit are undone. Other survivors still renew.
-  All renewals share a savepoint. After a refusal the server repeats them with one savepoint each,
-  so the log names such a refusal twice.
+  All renewals share a savepoint. A local SQL refusal rolls back the batch. The server retries each renewal
+  in its own savepoint. A second local refusal cancels only that signup and debit. With error logging on,
+  the first refusal appears twice if it recurs. Conflicts and lost connections affect the whole attempt.
   A fighter whose turn bank has an impossible value stays out of the next round, without a line in the log.
   Each guild earns 10 XP per round for one or more fighters.
 * Game administrators see private boss fields. Encounter detail also shows them to anyone who joined
@@ -57,8 +62,9 @@ entire change, including rewards, and the board delivers messages after commit.
   aliases for participant and player IDs and zero private counters. Encounter detail still shows
   participant usernames. The round page omits them.
   Detail and history return only the caller's rewards.
-  A malformed effect, summary or reward invalidates its whole column. The host gets one warning per bad
-  column read, without its values. Null columns need no warning. Missing effects become an empty list,
+  A malformed effect, summary or reward invalidates its whole column. With warnings
+  enabled, the host gets one warning per bad column read, without its values. Null columns
+  need no warning. Missing effects become an empty list,
   and missing summaries or rewards become null. A round preserves valid effects and appends to valid
   summaries, starting a new list if necessary. Effects do not change damage.
   A wipe retains the weakened boss and applies defeat without moving players home. A kill closes the event.
@@ -71,12 +77,12 @@ entire change, including rewards, and the board delivers messages after commit.
   reads can close recruitment or play due rounds.
   An empty or unknown expedition status appears as `failed`. Reading it does not change the stored status.
 * `force-round` plays at most one round. `auto-resolve` clears at most one room.
-  A refused order keeps the deadline. If the current room, its list of enemies or the theme is
-  missing or unrecognized, the clock or a page closes the run as failed when it is due. This clears
-  the fight cache and bots without charging players a weekly cooldown.
+  A refused order keeps the deadline. A due fight fails if the room or its enemy array is missing or the theme is unknown.
+  An unknown room type counts as ordinary. An unknown living enemy leaves the fight due for retry.
+  On failure the clock or page clears the fight cache and bots without charging players a weekly cooldown.
   After the guards pass, `orders.rt` records the local step count for the run. A round, a start, failed
-  recruitment or abandonment counts as a step, including work by the clock. If a commit is still pending
-  when the order holds the run and its members, the order waits up to a second for the result.
+  recruitment or abandonment counts as a step, including work by the clock. With the run and
+  members locked, the order polls a pending commit up to 500 times, sleeping 2 ms between checks.
   A rollback cancels the step. An unknown result counts as a step.
   The server checks for a missing run (404) or insufficient permissions (403) first.
   If a local step intervenes, `auto-resolve` returns 409 `CONCURRENT_MODIFICATION`.
@@ -94,10 +100,12 @@ entire change, including rewards, and the board delivers messages after commit.
   `auto-resolve` uses one plan and one supply of potions per fighter for the whole room.
   The cache uses `rattle.expedition_fights`. A miss reloads stats from player rows.
   When the party has a survivor and the last room starts with no living enemies, the server awards completion immediately.
-  The original counts a round, saves a summary and initializes skill points in that case.
+  Only the original's automatic play counts a round, saves an empty log and creates missing skill allocations.
+  Timed and forced rounds clear the room before preparing fighters.
   Clearing a room, wiping or abandoning drops the cache. Automatic resolution runs up to 100 rounds.
-  The response keeps full precision, while stored round logs use 16 significant digits. Clearing awards
-  loot and tokens, then rests the party or archives completion. A wipe reopens recruitment until the
+  The response keeps full precision, while stored round logs use 16 significant digits.
+  Clearing pays room tokens and loot before rest or completion. Completion tokens follow
+  the archive update, then any automatic bonus. A wipe reopens recruitment until the
   third attempt. Two or more earlier wipes always make the next wipe final. The recorded count
   stops at the largest signed 32-bit integer. All terminal runs remove bots and start the guild delay.
   Completion, a final wipe and abandonment also set the weekly player cooldown for that tier.
@@ -113,7 +121,8 @@ Other room changes, abandonment and failed recruitment are silent.
 ## Boundaries and known differences
 
 With the bot key set, an administrative boss spawn notifies linked subscribers. A kill notifies each contributor
-once across rounds. Expedition recruitment reaches all guild members. Victory and the final wipe reach the party.
+once across rounds. Launch invites linked guild members who opted in. Reopening
+recruitment sends no invitation. Victory and the final wipe reach the party.
 An intermediate wipe, failed recruitment and abandonment send no Discord notice. The news service checks each preference.
 
 * The 64-player capacity is intentional. Administrative boss spawns require one of the two combat
@@ -125,9 +134,10 @@ An intermediate wipe, failed recruitment and abandonment send no Discord notice.
   An open boss can also prevent the next scheduled boss from spawning. Have an administrator cancel the
   boss event or a guild officer abandon the expedition. Cancellation frees the slot but the check also examines history,
   so correct the reported rows on a copy and repeat the check before switching servers.
-* If only the theme of a due run is unknown, the run ends as failed although a member may still stand. A forced
-  or automatic round before that gets 500 `NO_THEMES`. The original plays on with the enemies stored in the room
-  and needs the theme only after a defeat. Our fight rules know the enemies of four themes and no others.
+* An unknown theme fails a due fight even with survivors. It does not stop a recruited party from
+  starting. Before the deadline, a forced or automatic round that reaches the theme check gets 500
+  `NO_THEMES`. The original plays the stored enemies without summons and needs the missing theme to
+  reopen recruitment after a wipe. Our fight rules know the enemies of four themes and no others.
 * The application checks zone membership asynchronously. On a boss kill private achievements and
   world chat can reach the client before earlier zone messages. This changes delivery order and the
   comparison's mapping of chat IDs in messages and activity rows. The server queues contributor achievements
@@ -138,13 +148,14 @@ An intermediate wipe, failed recruitment and abandonment send no Discord notice.
 * The expedition log uses action names such as `Fire Bolt`. The original looks up player action names in
   the first fighter's definitions. These include actions in that fighter's plan even without an unlock.
   If the definition is missing, the original displays `fire_bolt` as `fire bolt`.
-* A boss round with a number above 2,147,483,647 is missing like any other, with 404 `NOT_FOUND`. The original answers
-  500, because the number doesn't fit into its column.
+* A boss round with a number above 2,147,483,647 is missing like any other, with 404 `NOT_FOUND`.
+  Commit 73026c2c reports a failure in the original above that limit. Unhandled query errors give 500.
 * Both combat kernels accept at most 1,037 current HP on entry, so the server caps the loaded value even
   when gear raises maximum HP further. The original loads stored HP directly. During `auto-resolve`,
   healing can carry more than 1,037 HP into a later round.
-* An enemy that dies from its own wound keeps the former number of rounds of that wound in the saved room. The original
-  saves one round less. Nobody reads the effects of a dead enemy.
+* An enemy that dies from its own wound keeps the former number of rounds of that wound in the saved
+  room. The original subtracts one round per tick from existing wounds. In automatic play it can
+  subtract several rounds or omit a new wound on a dead enemy. Nobody reads the effects of a dead enemy.
 * The combat-site interruption and abandonment cases in the mixed suites belong to battle.
 
 ## Evidence
@@ -153,8 +164,8 @@ The vacancies specification describes the remaining places in a round by natural
 The kernels check combat limits and specify individual calculations. The adapters exercise recorded seeds,
 including a boss kill, a wipe, a forced expedition round and five room clears. The database trial
 `rounds.py` checks the transaction boundaries separately, including contention and lost commits.
-Its trials `twice`, `behind_clock`, `behind_page`, `during` and `signup_twice` hold the first order back
-until the second one waits, and count rounds, rooms and turns. `beside` shows a harmless command in front.
+Its trials `twice`, `behind_clock`, `behind_page`, `during` and `signup_twice` overlap requests with other
+orders, pages or the clock and check rounds, rooms and turn costs. `beside` shows a harmless command in front.
 In `undone_auto`, `undone_force` and `signup_undone` the first order has done its work when the database refuses
 its last lock, and the second one finds everything as it was. In `signup_lost` nobody hears how the first COMMIT
 ended, once with a place saved and once without.

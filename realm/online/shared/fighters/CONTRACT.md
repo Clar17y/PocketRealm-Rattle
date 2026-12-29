@@ -13,8 +13,8 @@ A database or data error aborts settlement. The caller commits messages only wit
   adds actor-relative fields for resolved choices, preserving null enemy pools and zero costs.
 - Victory rolls positive drop chances in `ctid` order. Only successes get a quantity roll.
   Equipment rolls all bonuses even for overflow.
-  Existing stacks accept drops with a full bag. Create new stacks before individual items and return the
-  distinct created and updated IDs separately. Store overflow once before awarding XP.
+  Existing stacks accept drops with a full bag. Create stacks before individual items. A stack can be both
+  created and updated. The bag lists it only as new in the reply. Store overflow once before awarding XP.
 - `shares` splits XP among melee, ranged and magic. The weight is twice the damage plus the resource cost.
   At zero XP grant once to the fallback or sole contributor, never to several contributors.
   Apply the daily window to each grant. Then update the optional bestiary and `kill_count` quests.
@@ -44,7 +44,8 @@ It accepts zero and allows fractions only for `critChance` and `critDamage`. It 
 what a hero wears, broken pieces included, and reports over 1,000 of any of these four or over 65,535 health.
 A challenge returns 500 if quest tracking receives over 2,147,483,647 damage from one fighter.
 Spars skip this step, as do challenges where the attacker beats a human.
-A piece that breaks counts until the action ends. A broken main hand supplies only the weapon type.
+A break leaves prepared combat bonuses intact. Room defeat uses maximum HP recalculated
+after wear. A broken main hand supplies only the weapon type.
 A weapon uses the hero's actual skill even below its requirement.
 Wear requires a maximum durability on the template. It supplies the maximum if the item lacks one.
 Missing current durability defaults to the item's maximum.

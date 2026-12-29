@@ -12,7 +12,8 @@ The comparison program confines configured delivery to a closed loopback port.
 | RESEND_URL | https://api.resend.com/emails |
 | SSL_CERT_FILE | /etc/ssl/certs/ca-certificates.crt |
 
-The HTTPS destination has a DNS or IPv4 host, optional port and a path. No redirects.
+The HTTPS URL accepts a DNS name, IPv4 or bracketed IPv6, subject to the TLS name check.
+The port is optional and the path defaults to `/`. No redirects.
 The request target, authority and bearer key contain only visible ASCII bytes. The account's
 email address and the sender are JSON strings, never inserted into HTTP headers. The template
 uses the original's four HTML escapes, preserving apostrophes and whitespace. The link uses
@@ -39,8 +40,9 @@ Only 409, 429 and 500 through 599 retry, with delays of two and ten seconds. A f
 logged once as a numeric status (0 for transport or framing failure). A full queue logs `Mail: full`.
 
 Each letter has its own `Idempotency-Key` of 128 random bits written as 32 hexadecimal digits.
-Retries reuse it. [Resend remembers a key for 24 hours](https://resend.com/docs/dashboard/emails/idempotency-keys)
-and sends one letter for it, so a retry after an unclear answer brings no second copy. The original calls `resend.emails.send`
+Retries reuse it. A retry within 24 hours relies on
+[Resend's idempotency policy](https://resend.com/docs/dashboard/emails/idempotency-keys) to prevent
+duplicates. A custom `RESEND_URL` may ignore the key. The original calls `resend.emails.send`
 once per letter without supplying an idempotency key.
 
 ## Evidence

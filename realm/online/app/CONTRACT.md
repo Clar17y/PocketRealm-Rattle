@@ -20,7 +20,8 @@ Other states and missing season rows return 503.
 The app decodes query names and values separately. If decoding fails, it keeps escapes but replaces `+` with a space.
 It ignores empty names and `__proto__`.
 The first `=` splits each field, even if `]=` comes later. Repeated values stay in a list even after the twentieth.
-The original splits at `]=` first and turns more than twenty values of one name into an object.
+The original uses Express. Whether it splits at `]=` first or turns more than twenty
+values of one name into an object is unverified.
 An undecodable path parameter returns 500 after router guards, even on public rankings and the hall of fame.
 Router guards include sign-in, the administrator role, the PvP limit and the season check for quests and combat.
 The app reports decoding errors before it checks route-specific guards.
@@ -40,8 +41,8 @@ When exploration starts, this server checks recovery before weight. The original
 A recovering player carrying too much can then get `OVER_ENCUMBERED` instead of `IS_RECOVERING`.
 Both servers check recovery first for travel.
 
-A visit writes the time of the last activity at most once a minute per player, for each route with a
-sign-in and for the rankings if somebody has signed in. The visit can run while a password change is still
+Each process tries to record one visit per player per minute across routes that require sign-in and rankings
+with a signed-in viewer. A full map or queue can skip it. The visit can run while a password change is still
 in preparation. The update keeps the later of the stored time and the visit time,
 even across servers. Repeating it is harmless, so it needs no receipt. A failed update clears its reservation.
 After a successful login or refresh the server tries to queue an event check. The job expires stale events.
@@ -66,7 +67,8 @@ PER_ADDRESS (default 256) limits the connections of one address. It stays the sa
 lower it too if one address may not take them all. See the door and the live part for the other limits of
 connections and events.
 
-A committed action queues its answer and live batch before releasing the board keys. The bridge
+Before releasing board keys, a committed action normally queues its reply and live messages.
+Payment confirmation queues a status read after the grant and replies later. The bridge
 handles upgrades, heartbeats and session revocation. Membership reads and chat commands run on
 the board. A message for the room of a zone or a guild waits for a read of the players who listen
 there. Each room has its own queue, and one read serves all that waited when it began. Everything
@@ -76,7 +78,8 @@ A successful read releases its batch regardless of age. A room with 256 waiting 
 The live event limit runs before any lookup. The channel cooldown follows a database membership check.
 It lasts two seconds for world chat and one for other channels. Pins read only the role, without a lock or receipt.
 The people part saves admitted sends and reads the current title. The end of a season can remove a hero whose page is
-still open. The page then belongs to no zone and no guild, and the hero still speaks in the world room, without a title.
+still open. The page can still count in its old zone until checks clear its cached zone
+and guild. The hero can still speak in the world room without a title.
 After a sign-in or detach,
 the bridge supplies the distinct player IDs for friends lists and profiles in this process.
 This update is independent of the one-second delay on chat presence broadcasts.
@@ -112,8 +115,9 @@ The listener, disabled mail and shutdown notices use info.
 At info a confirmed disband reports just the guild and leader IDs, also after receipt recovery. A reduced connection limit uses warn.
 For status 500 and above, the app writes an error trace to stderr. It lists time, request ID, method, route pattern,
 status, error code and SQLSTATE or worker state. It includes up to 120 characters of the last SQL statement
-when available. `-` marks missing data.
-A peer closing the sending side before the door takes the reply gives one `499 CLIENT_LEFT` trace.
+when available. Without a worker failure, `-` fills both state and statement. An empty
+statement after a state is omitted.
+With error logging on, the door logs `499 CLIENT_LEFT` once if it sees a half-close before taking the reply.
 The number is for the log only. The action can still commit or fail. Health and live connections are excluded.
 Background traces use `background` and the job name. The door uses `door` and the cause for up to 1,024 faults per pass.
 Repeated board refusals for one room share a trace. Round retries log `background`, kind, public ID, status and delay.
@@ -124,8 +128,8 @@ Logs can include a client request ID. They omit bodies and bound values. A full 
 ## Stopping
 
 SIGTERM and SIGINT close the listener and end all live sessions at once, a waiting poll with its last
-packet. The board closes when the door tracks no pending HTTP request. The loop exits when the board workers
-and [mail sender](../mail/CONTRACT.md) finish and all clients disconnect, or when it sees 20 seconds have passed.
+packet. The board closes when the door tracks no pending HTTP request. The loop exits when board workers,
+push and the [mail sender](../mail/CONTRACT.md) finish and all clients disconnect, or after 20 seconds.
 Timeouts and shutdown can cut replies short. The sender drops queued letters and shares the deadline for its delivery.
 
 ## In the comparison
@@ -150,7 +154,8 @@ The merge budget starts before the role check.
 Existing rows survive. Startup plans inserts with `ON CONFLICT` for every private key.
 It checks both keys of `rattle.week_jobs` and `rattle.season_board`. The private tables have no references to public rows.
 The same script serves live and frozen clocks. Liveness is independent of the database.
-Readiness requires a connected worker and a recent database response. Draining takes precedence.
+Readiness requires a connected worker and a board heartbeat less than three seconds old.
+Draining takes precedence.
 The full health view stays informational.
 
 Replay degraded and draining separately. Only standstill reads REFERENCE_DEGRADED=1 and
@@ -162,7 +167,8 @@ The probes trial also disconnects a running server and checks that it recovers.
 Hosted startup requires `NODE_ENV=production`, a list of origins and a signing key.
 Set `TRUST_PROXY` to the number of trusted proxies, from 1 to 8.
 The database requires TLS unless `ALLOW_INSECURE_DATABASE=1`. With a mail or Stripe API key, hosted startup also requires a valid `APP_URL`.
-`EMAIL_FROM` defaults to `noreply@pocketrealm.gg` and cannot be blank. The door compares origins literally.
+`EMAIL_FROM` defaults to `noreply@pocketrealm.gg`. Hosted servers with mail enabled reject
+a blank value. The door compares origins literally.
 Use lowercase and omit default ports. The signing key `JWT_SECRET` needs at least 32 characters without the spaces
 around it. The original asks for at least 32 UTF-16 code units and trusts one proxy.
 See [hosting](../HOSTING.md) for the network boundary and settings. Standstill allows development defaults.
@@ -172,8 +178,8 @@ Out-of-range values use the defaults. Standstill accepts the passwordless local 
 ## Optional services
 
 Empty settings count as absent. The Discord API key and link secret each need 32 characters.
-The link secret defaults to the API key. The web address uses POCKETREALM_WEB_BASE_URL,
-then PUBLIC_WEB_URL, then the local website. The triage webhook needs HTTPS.
+The link secret defaults to the internal Discord key. Startup checks both web addresses if set. It uses
+POCKETREALM_WEB_BASE_URL, then PUBLIC_WEB_URL, then the local website. The triage webhook needs HTTPS.
 Set the three VAPID values together. Only standstill permits push to local addresses.
 The [push service](../push/CONTRACT.md) checks the key pair before listening. The app takes private
 boss notifications out of each committed batch before passing it to the socket bridge.
@@ -181,8 +187,10 @@ An internal scheduler request starts the usual boss jobs after commit and never 
 Stopping discards waiting work and gives active sends the remaining shutdown time.
 Stripe uses STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and the optional HTTPS base STRIPE_URL.
 Both secrets must be single visible tokens. Hosted checkout requires APP_URL, the same website origin as mail.
-A key without a webhook secret gives one startup warning. Customers who never return need someone to confirm the session.
-Payment errors log a fixed cause (signature, timeout, refused or answer) without provider text.
+With warnings enabled, a key without a webhook secret gives one startup warning. Customers
+who never return need someone to confirm the session.
+Payment logs omit provider text. The cause can be signature, timeout, refused, answer,
+database or `-` if none was supplied.
 Either secret exposes the webhook and administrator purchase history. Processing a webhook delivery needs both secrets.
 With neither secret, both routes stay absent. Without a bot key the bot
 routes and DELETE link stay absent. The prior website routes remain available in both cases.
@@ -192,8 +200,9 @@ The pool admits 32 jobs in total, including at most two per player in arrival or
 The checkout email read ends before HTTPS starts. A single create keeps the same random
 idempotency key through retries. Retrieval has none. Broken connections, 409 and server
 errors get up to two retries. The delays are fixed at half a second and one second.
-The original library can wait beyond the server deadline. Here all attempts together have
-nine seconds from admission, leaving six seconds in the board budget for a grant and status.
+The original relies on Stripe's default timeout. Its code sets no deadline for the call.
+Here all attempts share nine seconds from admission. The board allows 15 seconds overall,
+but by default a grant or status read still queued at eight seconds gets `BUSY`.
 A client disconnect does not cancel a verified grant.
 
 ## Operator commands

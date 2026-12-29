@@ -15,11 +15,12 @@ an accepted friendship, no block in either direction and enough gold on the send
 The fee is `mail::PRICE`. Payment, insertion and trimming to 100 received and 50 sent letters
 share a transaction. System mail is excluded from Sent. Pages hold 20 letters. A recipient
 opening an unread letter marks it read. Deletion hides only that side until both sides delete it.
-Mail and Arena history return an empty page if the offset exceeds the signed 64-bit range. The original answers 500.
+Mail and Arena history return an empty page if the offset exceeds the signed 64-bit range.
+The original passes the offset to Prisma. Commit 2097ee21 reports a 500 for oversized pages.
 
-The worker locks players and banks in ID order. For pair writes, the roster includes players
-from both accounts, resolved through the friendship, block or letter for requests by row ID.
-All checks run against the locked state. Two simultaneous opposite requests leave one pending
+The worker locks players and banks in ID order. Friendship, block and mail writes include players from
+both accounts, found through the row for requests by ID. Spars and Arena contests use player IDs.
+A challenge checks the bracket both before and after locking. Two simultaneous opposite requests leave one pending
 row. A second removal sees a missing friendship. If a block wins the lock, no postage is taken.
 
 ## Chat
@@ -48,10 +49,10 @@ It submits the write once for `chat:send`. Other event names return `None`.
 - The bridge calls `onlinepeople::set_online_players(&ids)` when the set of players with
   authenticated live sessions changes. The initial set is empty. No friend-specific socket
   event appears in the friends recording. The server stores push subscriptions and reads Discord links.
-  With push enabled a scout notifies the target, including a self-scout. A challenge notifies the defender
-  with the match ID, except where the original stopped before notifying after a human defender lost.
-  With the bot key set, a scout or a challenge reaching route credit can also enqueue a Discord notice for the target.
-  Friendly spars notify nobody. A win against a human enqueues no Discord notice. The scout names the signed-in player.
+  With push enabled a scout names the signed-in player and notifies the target, even on a self-scout.
+  A challenge notifies the defender with the match ID. With the bot key set, both actions can also
+  queue a Discord notice. If the attacker beats a human defender, neither server sends either notice.
+  Friendly spars send the defender a system letter only.
 
 ## Sparring and Arena
 
@@ -65,8 +66,8 @@ Bracket and turn refusals retain the applicable initialization writes. A challen
 outside the bracket while waiting for the bank gets 409, also if the turns are too few. The original checks
 the turns first and answers 400 then. Nobody pays in either case. The locked pair decides both ratings,
 streaks and the match. Account roles from the database govern cooldown and rating exemptions.
-An unarmed Arena fighter uses the strongest combat skill for weapon damage and costs in both
-the reply and the saved match. The displayed style stays melee.
+For an unarmed Arena attacker, the reply and saved match group weapon damage and costs
+under the strongest combat skill. The displayed style stays melee.
 Combat uses `onlinefighters` preparation and log mapping and the `pvp` kernel. The adapter
 requires equipment and plans representable by the kernel. After a win against a human, the
 attacker gets the saved result with status 200. Neither side receives quest, badge or guild
@@ -76,7 +77,7 @@ settlement comes last. The live result retains full precision.
 The attacker's damage by skill contains the wounds that go on, each under the skill of the action that dealt it last.
 The stored match and subsequent history responses use 16 significant digits for fractions.
 
-The ladder considers only ratings inside the maximum expansion of 500 points on each side.
+The ladder looks up to 500 points beyond each end of the base bracket.
 It widens in steps of 50 until ten opponents qualify or it reaches those bounds.
 Match details are for participants only. Notification reads leave flags untouched. Acknowledgements
 affect only the defender or scout target. Omitted IDs select all, empty match IDs select none
@@ -106,8 +107,9 @@ and empty scout IDs select all. `specs/Lib.antt` states the selector rule.
 
 ## Checks
 
-Build `//realm/online/parts/people/trials:people_trial` together with `online` and `standstill`
-before running `trial/people.py ./online` in the disposable database. The trial checks simultaneous
+Build `//realm/online/parts/people/trials:people_trial`, `online` and `standstill`. In the
+lab's run directory, put `people_trial` in `bin/` and both servers side by side. Run
+`python3 people.py ./online` against the disposable database. The trial checks simultaneous
 requests and removals, delivery against a block, postage, folder limits, interrupted commits,
 friendly duels (with too few turns, twice at once, against each other, beside the end of the friendship,
 with a lost COMMIT), chat and NPC reactions, ladder expansion, rival challenges, privacy, notifications and guild wins.

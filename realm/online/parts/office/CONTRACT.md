@@ -10,7 +10,7 @@ Alongside the private board and phase tables, install the [merge objects](README
 Two nonunique indexes are the only additions to the 87 public tables. They change no data, columns or constraints.
 `rattle_encounter_sites_source_log_id` covers `encounter_sites(source_log_id)` and
 `rattle_player_equipment_item_id` covers `player_equipment(item_id)`.
-A missing installation is repaired on the first merge under the schema advisory lock.
+Startup installs missing objects under the schema advisory lock. A merge of an ended season checks again.
 
 ## The wheel
 
@@ -26,8 +26,9 @@ waited for the slot, the wager releases the slot and retries with the shared rou
 The original pays a round only if someone visits it between 60 and 70 seconds after its start.
 Once the Redis key `roulette:current_round` expires, the next visit opens a new round and leaves the old stakes unpaid.
 Here the worker considers rounds with no result and rounds resolved at least 60 seconds after they started.
-It selects the highest `spin_number` among them. It skips older rounds and their bettors.
-After 60 seconds an unpaid current round stays due until a tick or visit settles it.
+The highest `spin_number` among them is the current round. After 60 seconds it stays due until a tick or visit pays it.
+This server pays every round it opens before opening the next. The clock skips only older unpaid rounds
+left by the original. Their bettors receive no payout.
 
 A page reads a snapshot until it needs a new round, a phase message or settlement.
 The worker then retries in write mode. Before crediting anyone it locks the current round, bettors
@@ -40,8 +41,8 @@ A credit stops at 2,147,483,647 gold. The wager retains the full calculated payo
 A refused late bet that settles a round keeps the payment and sends the result. The next page
 announces the phase. Pages and the clock save the latest announcement in `rattle.roulette_phase`
 in their transaction. A rollback leaves the phase available to the retry. Delivery after commit
-still depends on the host. Exchange and betting require a town. A missing player or absent zone
-returns 400 NO_ZONE.
+still depends on the host. Exchange and betting require a town. A missing player or null
+zone ID gives 400 NO_ZONE. An unmatched zone ID gives 403 NOT_IN_TOWN.
 
 An empty or unknown bet type in a stored row counts as `straight` for the public list, payment and result event.
 The stored type stays unchanged. A new wager still needs a known type.
@@ -89,7 +90,8 @@ as in the original, so a very slow one can still arrive after the season is arch
 also build missing boards in portions on evaluation or merge. Neither operation consumes a partial board.
 Evaluation upserts hall entries for surviving winners, adds missing achievements and soulbound items
 to permanent recipients and updates only existing archives. JSON null for earned rewards counts as an empty object.
-Repeating evaluation replaces the reward for that category. Removing a winner promotes nobody.
+For a winner who still qualifies, another evaluation replaces the archived category reward
+and keeps past grants. Removing a winner promotes nobody.
 Any existing hall entry for that winner remains.
 
 Merge takes the season lock followed by all its expeditions in one ordered statement for planning.
@@ -98,9 +100,10 @@ Those it finds receive one error each without entering the transfer loop. A requ
 at six seconds.
 The app must pass the arrival instant through the role lookup to `route_since` for that budget
 to include admission. The compatibility `route` starts it when the action is constructed.
-Each transfer takes the season lock, relevant expedition memberships, one pair in byte order and
+Each transfer locks the season, the departing player's expeditions, the player pair in byte order and
 their banks, then reads fresh balances. A missing recipient, invalid arithmetic or a refused write
-rolls back just that pair. A separate transaction records failures, including lock timeouts, in `rattle.merge_failures`.
+rolls back just that pair. A separate transaction records pair failures in `rattle.merge_failures`,
+including transfer lock timeouts. A timeout on the initial season lock goes unrecorded there.
 The request can run out of time before it saves a failure. Later requests start with untried characters.
 They retry recorded failures as time permits. Another failure moves the character to the tail. Success removes it.
 The archive retains seasonal skills, attributes, combat templates, ranks and the transfer log.
@@ -122,8 +125,8 @@ a pending receipt and outcome across worker retries. Before continuing on a fres
 probes the receipt by unique insertion in a rolled-back transaction. Only confirmed commits count.
 If the worker gives up with a receipt still unresolved or a portion already committed, the answer
 is 500 `RESULT_UNKNOWN`. A fresh merge of an archived season returns 500 `INTERNAL_ERROR`
-without another transfer or audit, as in the original. A retry of the same request can still
-recover its saved final reply from the receipt.
+without another transfer or audit, as in the original. On an internal retry, the receipt
+can confirm the commit so the running action can return the reply it kept in memory.
 The season row and the fresh participant check protect against other administrators between commits.
 After a process crash the next request sees only surviving characters. The original request's final
 audit can be absent if the process stopped before its reporting transaction.
@@ -133,8 +136,9 @@ audit can be absent if the process stopped before its reporting transaction.
 The ticket and its event are written together. Updates lock the ticket before comparing statuses.
 After writing the creation event for a website ticket, the handler registers an optional [triage card](../../triage/CONTRACT.md).
 The handler queues it only after a confirmed commit. A failed delivery leaves the ticket intact.
-Staff lists retain report details. NDJSON replaces private and undecided bodies, redacts public text
-and uses the public ID for the reporter label. Both lists fetch one extra row to detect truncation.
+Staff lists retain report details. NDJSON hides private and undecided bodies, filters titles and
+public bodies, and labels reporters by public ID. Even restricted reports can include the
+reporter's Discord ID and unfiltered context. Both lists fetch one extra row to detect truncation.
 Premium grants lock the account and extend the later of now and the current expiry.
 
 Balance analytics cache one consistent snapshot per period in the process for ten minutes.
@@ -146,8 +150,9 @@ deadline, and the result must fit the driver limit of 100,000 grouped rows.
 `record_latency` takes a method, route pattern,
 status and elapsed time for an eligible request. Loot sessions and PvP matches use `:id` in the saved path.
 The mean keeps fractional samples. The histogram, extrema and percentiles use the nearest millisecond.
-An empty action filter includes every action. `flush_latency(now, sessions, players, memory_mb)` returns a worker action
-for a nonempty minute. A shared slot serializes flushes. The first snapshot stores exact sample
+An empty action filter includes every action. `flush_latency(now, sessions, players, memory_mb)`
+returns a worker action for all pending samples, dated to the minute of `now` even after a
+delay. A shared slot serializes flushes. The first snapshot stores exact sample
 percentiles. Further batches for the same minute, action, method and route add to that snapshot.
 Both merged snapshots and reports estimate percentiles from the combined histogram and weight
 means by request count. Replay supplies snapshots. It cannot measure wall time, demonstrate
@@ -177,12 +182,13 @@ Entry shares the purchase list with GET /admin/premium/purchases/:playerId after
   The app clears its local ranking cache when closure, evaluation or merge requests finish.
   Archives and rewards use the ranks saved separately for each category. One very expensive transfer or a long lock wait
   can still exceed the deadline. Evaluation still grants all eligible prizes in one request.
-- Both servers store the supplied value for bets on red, black, odd or even. If it exceeds 32 characters,
-  both return 500 and take no gold. The original keeps a round opened by the failed bet.
+- Both servers store the supplied value for bets on red, black, odd or even. If a value longer than 32 characters
+  reaches insertion, both return 500 and take no gold. The original keeps a round opened by the failed bet.
   Here the failure rolls back the round only if that bet opened it.
 - A character whose gold doesn't fit into the bank of the permanent one stays in the season on both servers. The entry in
   `errors` says `numeric value out of range` here. The original shows the text of its database driver.
-- A new season shows its zones, recipes and bosses at once. The original caches each list for 24 hours from
+- A season shows its zones, recipes and bosses as soon as bootstrap copies them. The
+  original caches each list for 24 hours from
   its last refresh. Preparing a season leaves the cache intact. A list can omit new entries until it expires.
 - Fractional season overrides are stored with 16 significant digits. Season dates before 1970
   cannot be formatted by this server and creation returns 500 where the original accepts them.

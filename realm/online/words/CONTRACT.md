@@ -23,7 +23,8 @@ body and an optional UTF-8 byte order mark. The parser checks syntax without cre
 Unlike JavaScript strings, our text cannot represent a lone surrogate. An unpaired escape
 is rejected with 500 over HTTP and a protocol error on a live connection.
 
-Invalid UTF-8 in a JSON body returns 500 at the door. The original may substitute U+FFFD.
+Invalid UTF-8 in a JSON body returns 500 at the door. Whether the original's Express
+decoder substitutes U+FFFD is unverified.
 
 The fits contract covers the remaining-space test. The grammar, split invariance and rejection
 examples are checked by tests. No input-sized recursion.

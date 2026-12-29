@@ -15,7 +15,8 @@ Setting HP alone touches only that value and its clock, preserving even a pendin
 Knockout sets HP to zero and saves the current maximum as the cost. HP does not regenerate during
 recovery. Paying that cost tax-free restores a quarter of the current maximum, rounded down.
 
-Resting all pools rejects recovery and charges for the longest heal. It reports the health gain.
+Resting all pools rejects recovery and charges for the longest heal. It reports fractional
+healing but saves only whole HP.
 Single-pool rest updates just the selected pool and clock. A read of a full pool cannot by itself
 spend turns. Domain refusals precede writes. The returned bank and pool snapshots use the same
 rows as the debit. The guild's rate is read once. The result carries the assessed tax, and the caller

@@ -3,7 +3,8 @@
 All operations use the caller's transaction. The caller holds the player for writes.
 
 - Count one slot per distinct carried stackable template and one per carried non-stackable row, excluding equipped
-  rows. Capacity starts at 24 and adds the backpack tier and rarity, belt slot bonus and active premium entitlement.
+  rows. Start with 24 slots. Add belt slots and eight for active premium. A backpack above
+  tier zero adds eight per tier and two per rarity rank.
   The inventory kernel receives bounded inputs. Any excess tier or belt slots are added with checked arithmetic.
   Available space is the saturating difference specified in `src/rules.rt`. Equal usage and capacity is full.
   Only strictly greater usage is over-encumbered.

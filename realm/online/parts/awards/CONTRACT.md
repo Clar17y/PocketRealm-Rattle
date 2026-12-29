@@ -7,7 +7,8 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
 
 - `GET /quests` uses a read-only snapshot for a current board. A missing state or overdue reset starts
   the action again under the player lock. The first board read after UTC midnight expires open dailies
-  and resets the bonus and reroll allowance. Until then, completed dailies remain claimable.
+  and resets the bonus and reroll allowance. Until then, completed dailies remain
+  claimable if the season check passes.
   The first read since Monday at 00:00 UTC also replaces the weekly quest. Skipping several days issues one batch.
   Daily assignments use rising millisecond timestamps in reverse display order. A new weekly
   in the same reset has the earliest time. The batch fits before the next UTC midnight.
@@ -15,8 +16,9 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
 - `quests::open` selects the three dailies from the player's unlocks. Its level input is limited to
   1 through 100, preserving the reward bracket. Only the shuffle, prizes and optional prefix consume
   draws on an ordinary day. A weekly reset then draws one template and its prize.
-- `POST /quests/:id/reroll` requires an active quest, excludes the current period's keys of its
-  cadence, then checks the once-a-day allowance. The new row retains the old expiry. An online
+- `POST /quests/:id/reroll` requires an active quest, excludes unexpired keys assigned this period
+  at the same cadence, then checks the stored allowance. After midnight an unused reroll lasts
+  until the first board read resets the count. The new row retains the old expiry. An online
   board can have extra rows. Single draws use the kernel's terms reproduced for these partial boards.
 - `POST /quests/:id/claim` pays a completed quest once. `POST /quests/bonus` checks prior payment,
   presence of dailies and whether all are claimed, in that order. A new state row survives even
@@ -51,9 +53,10 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   Each query selects only its category's source. The summary takes the best gain per category in
   one statement without computing full ranks.
   A live board of an ended season reflects the remaining players as merge portions commit.
-- Install `rattle.week_jobs` and `rattle.week_scores` from `trial/receipts.sql`. Once per minute
-  submit `weekly_tick(now_ms)` to the board. On success submit the actions from `weekly_pieces(&done)`
-  one at a time, continuing past failures. The app publishes live messages after commit.
+- Startup installs `rattle.week_jobs` and `rattle.week_scores`. Use `trial/receipts.sql` if
+  installation fails. Each minute the production scheduler submits `weekly_tick(now_ms)` to the
+  board. On success the app submits the jobs from `weekly_pieces(&done)` one at a time. A failed job
+  lets the next run. A full board defers the rest. The app publishes live messages after commit.
   The trial submits plans at a fixed time and checks the messages.
 - Weekly writers share one advisory lock. A tick does nothing if the lock is busy or its week has passed.
   The first tick that gets the lock for the current week and commits registers that Monday.
@@ -62,8 +65,9 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   Completed pieces keep their scores.
   Gains up to the actual sampling time count toward the previous week, even after a late restart.
 - A piece can be retried every minute, but only in its own week. Registration closes older unfinished jobs
-  without paying crowns for them or sending a world message for those weeks. After commit the worker logs
-  `background weekly-piece/JOB 500 closed` once per closed job. The tick deletes jobs from
+  without paying crowns for them or sending a world message for those weeks. With error
+  logging enabled, the worker logs `background weekly-piece/JOB 500 closed` once per
+  closed job after commit. The tick deletes jobs from
   `rattle.week_jobs` dated before the preceding Monday. After a gap the next successful piece sets
   a new baseline for its realm and category. Crowns are possible the following week.
 - On startup the original schedules an immediate run only in Monday's first two UTC minutes.
@@ -78,8 +82,9 @@ A refused purchase rolls back its debit, purchase row and effects. Messages leav
   those gains. At most five players at competition ranks one through three earn crowns per board.
   Ties share the rank. Guilds receive no crowns.
   The job locks tentative winners and requests a retry if a new winner appears while locking.
-  Only inserted crowns trigger group badge checks. The final piece writes a single world message
-  when the week earned any crowns. A lost COMMIT reply uses the ordinary receipt protocol.
+  Only inserted crowns trigger group badge checks. If the week earned crowns, the final
+  piece tries to post one world message. A local SQL refusal leaves the payout intact. A
+  lost COMMIT reply uses the ordinary receipt protocol.
 
 ## Kept rankings
 
@@ -88,8 +93,8 @@ collectors board and each category page by period and season. The original tries
 boards after 15 minutes but can serve older scores. We use 0 for replay to calculate every answer.
 
 1. **Age.** It counts from before the first statement of the calculation. At that age the next request
-   tries to refresh the page. If the database refuses the read, the last kept public page for that same
-   board can still answer with its original time, and the log names the refusal. The next request tries again.
+   tries to refresh the page. If the database refuses the read, the last public page kept for that board can still
+   answer with its original time. The log names the refusal if errors are enabled. The next request tries again.
    A weekly page or the summary does not outlive its week in this way. Without a usable page
    the error stands. Zero disables storage. A payout of crowns and the end, evaluation or merge of a
    season empty the store, and a calculation that began before that is not kept. Another process on the
@@ -100,12 +105,14 @@ boards after 15 minutes but can serve older scores. We use 0 for replay to calcu
    separately, so a Redis refresh can fall between them. Here the viewer's rank can be newer than
    the cached top page. The website highlights the row at that rank. It can mark another player
    until the website loads fresh data. If a top page or private rank read is refused, a fallback page
-   has a null rank. A centered request never falls back to a top page.
+   has a null rank. A signed-in centered request never falls back to a top page. Without a
+   viewer, `around_me` requests the top page.
 3. **Bound.** At most 256 pages of at most 25 entries. After that a new page takes the place of the oldest.
    Each calculation checks once for players or guilds in the requested season. A signed-in request can
    check twice. A zero byte in the ID skips the query. Empty seasons cannot evict pages because we never cache them.
 4. **Two workers at most.** A fresh public hit asks no statement and has no board key. It needs a free worker
-   for a moment only. All other ranking questions share the key `awards/rankings`, so one worker answers them.
+   for a moment only. The category list also has no key. Other ranking requests share
+   `awards/rankings` and run one at a time per process.
    The weekly job and the end, evaluation and merge of a season share `awards/work`.
    Visitors can fill the shared queue and delay weekly work until a later tick.
    With fewer than three `WORKERS` these two can still keep everybody else waiting.
@@ -114,7 +121,7 @@ boards after 15 minutes but can serve older scores. We use 0 for replay to calcu
 
 A signed-in request for a top page can fill the public cache. It calculates the viewer's rank separately.
 Each process allows four rank requests per player, including any running request.
-The next gets HTTP 503 with `BUSY` immediately. A request that waits too long gets the same response.
+The next gets HTTP 503 with `BUSY` immediately. A queue timeout also gives 503 `BUSY` and adds `Retry-After: 1`.
 
 ## Measured ranking cost
 
@@ -147,7 +154,8 @@ the minimum and maximum rewards generated at each level bracket.
 - `trial/awards_flood.py` runs the weekly job and ends a season while one address requests the summary
   and category boards.
 - `trial/awards_scale.py` checks 28 scores, private and centered ranks, summary and weekly jobs
-  on up to 20,000 characters. A held table forces eight reads to overlap an ordinary turn read.
+  on up to 20,000 characters. The trial launches eight ranking reads, waits for one
+  blocked session, times a turn read and checks all eight replies.
   The default pages run seeds just the five weekly baselines it reads. Add `weekly` after the size
   to run the longer two-Monday stress test, or `end` for all 25 seasonal categories across restarts.
 
