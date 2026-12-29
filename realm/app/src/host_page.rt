@@ -174,9 +174,14 @@ fn realm(v: &View, out: &mut String) {
         return;
     }
     if paused { out.push_str("<p>No boss is here. Resume play to call one.</p>"); return; }
+    let mut zones = (0..atlas::ZONE_COUNT).filter(|&zone| places::boss(zone).is_some() && worldevents::hosts(&shown, zone)).peekable();
+    if zones.peek().is_none() {
+        out.push_str("<p>No land can take a boss now.</p>");
+        return;
+    }
     let mut fields = String::from(r#"<label>Boss<select name="zone">"#);
-    for zone in 0..atlas::ZONE_COUNT {
-        if places::boss(zone).is_some() && worldevents::hosts(&shown, zone) { let _ = write!(fields, r#"<option value="{}">{} in {}</option>"#, zone, boss(zone), atlas::name(zone)); }
+    for zone in zones {
+        let _ = write!(fields, r#"<option value="{}">{} in {}</option>"#, zone, boss(zone), atlas::name(zone));
     }
     fields.push_str("</select></label>");
     out.push_str("<p>No boss is here.</p><details><summary>Call a boss</summary>");

@@ -1168,6 +1168,23 @@ mod tests {
     }
 
     #[test]
+    fn no_land_can_take_a_boss() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("boss-nowhere", &group, &members);
+        let p = opened(&camp, at);
+        let mut view = p.view(at, 0).unwrap();
+        view.boss = None;
+        let mut land = crate::event_log::tests::land(&[(6, 0), (6, 0), (6, 0)], 2, at);
+        land.events[1].zone = 4;
+        land.events[2].zone = 6;
+        view.land = Some(land);
+        let desk = host_page::overview(&view, &[], "");
+        assert!(!desk.contains("Call a boss") && !desk.contains("/host/do/boss"));
+        assert!(desk.contains("No land can take a boss now."));
+        camp.close();
+    }
+
+    #[test]
     fn boss_choices_follow_the_active_events() {
         let (group, members, at) = hunters();
         let camp = Camp::new("boss-choices", &group, &members);
