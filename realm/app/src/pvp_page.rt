@@ -328,7 +328,8 @@ impl View<'_> {
             let _ = write!(out, r#"<form method="post" action="/play/arena-dismiss"><input type="hidden" name="rev" value="{}"><button>Dismiss</button></form></section>"#, m.id);
         }
         let _ = write!(out, r#"<section class="panel"><h2>Spar with {}</h2>
-<p>A friendly fight costs {} turns and nothing else. You fight with your current health, stamina and mana. {} is at full strength and gets a letter with the result.</p>"#,
+<p>A friendly fight costs {} turns and nothing else. You fight with your current health, stamina and mana. {} is at full strength and gets a letter with the result.</p>
+<p>Your last spar replay can disappear when Arena history fills up.</p>"#,
             name, pvp::SPAR, name);
         if turns < pvp::SPAR as u64 {
             let _ = write!(out, "<p>You have {} turns.</p><button disabled>Spar ({} turns)</button>", amount(turns), pvp::SPAR);
