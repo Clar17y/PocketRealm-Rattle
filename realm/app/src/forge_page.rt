@@ -184,7 +184,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, _time: u64) -> O
     if choices.is_empty() {
         out.push_str(r#"<p>No equipment yet. Check <a href="/recipes">recipes</a> or find gear in <a href="/sites">site chests</a>.</p>"#);
     } else {
-        out.push_str(r#"<p>Up to two identical pristine copies are shown per group. Each choice represents one item.</p><div class="pieces">"#);
+        out.push_str(r#"<p>Each numbered item is a separate choice. For stacked pristine items we show up to two copies per stack.</p><div class="pieces">"#);
         for choice in &choices {
             out.push_str(r#"<article class="piece">"#);
             item(out, g, choice)?;

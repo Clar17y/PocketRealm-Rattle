@@ -6032,6 +6032,19 @@ mod tests {
     }
 
     #[test]
+    fn forge_shows_numbered_bows_and_two_more_from_the_stack() {
+        let mut g = mapped(7, 6, 7);
+        let bow = goods::piece(10, 3);
+        g.world.as_mut().unwrap().goods.carried[(bow - goods::BASE) as usize] = 7;
+        let ids: Vec<u32> = (0..4).map(|_| crate::rack::materialize(&mut g, bow, false).unwrap()).collect();
+        let html = render(&g, "/forge", NOW, None).unwrap();
+        assert!(html.contains("Each numbered item is a separate choice") && html.contains("up to two copies per stack"));
+        for id in ids { assert!(html.contains(&format!("Choose #{} ", id))); }
+        let choices = crate::smithy::choices(&g).unwrap();
+        assert_eq!(choices.iter().filter(|c| c.counted && c.piece.kind == 10).count(), 2);
+    }
+
+    #[test]
     fn counted_gear_actions_use_one_carried_copy_and_preserve_level_gates() {
         let mut g = mapped(7, 6, 7);
         let bow = goods::piece(10, 3);
