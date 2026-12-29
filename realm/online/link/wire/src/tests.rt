@@ -1,0 +1,289 @@
+#![dialect(Rust)]
+
+use super::*;
+
+/// What two originals said to each other, a copy of `online/together/formats.json`.
+const RECORDED: &str = include_str!("formats.json");
+
+fn text(value: &Json, name: &str) -> String
+    panics_only_if { ⊤ }
+{
+    let Some(Json::Text(text)) = value.get(name) else { panic!("no {name}") };
+    text.clone()
+}
+
+fn bytes_of(hex: &str) -> Vec<u8>
+    panics_only_if { ⊤ }
+{
+    let mut bytes = Vec::new();
+    for pair in hex.as_bytes().chunks(2) { bytes.push(u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()); }
+    bytes
+}
+
+fn hex(bytes: &[u8]) -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() }
+
+/// What it stands for, the channel and the body.
+fn recorded() -> Vec<(String, String, Vec<u8>)>
+    panics_only_if { ⊤ }
+{
+    let Some(Json::List(all)) = json::read(RECORDED.as_bytes()) else { panic!("no list") };
+    assert_eq!(all.len(), 10);
+    let mut out = Vec::new();
+    for it in &all { out.push((text(it, "about"), text(it, "channel"), bytes_of(&text(it, "body")))); }
+    out
+}
+
+fn body(about: &str) -> Vec<u8>
+    panics_only_if { ⊤ }
+{
+    recorded().into_iter().find(|it| it.0 == about).unwrap().2
+}
+
+fn list(names: &[&str]) -> Vec<String> { names.iter().map(|it| it.to_string()).collect() }
+
+fn packed(value: &Json) -> Vec<u8> {
+    let mut out = Vec::new();
+    pack::push(&mut out, value);
+    out
+}
+
+#[test]
+fn messages_have_the_bytes_of_the_original()
+    panics_only_if { ⊤ }
+{
+    let mut count = 0;
+    for (about, channel, body) in recorded() {
+        if !channel.starts_with(MESSAGES) { continue; }
+        assert_eq!(hex(&packed(&pack::read(&body).unwrap())), hex(&body), "{about}");
+        let read = read_message(&body).unwrap();
+        assert_eq!(read.from, "aaaaaa");
+        // The only difference are the flags, which our server never sets.
+        if about != "volatile and compressed" { assert_eq!(message(read), (channel, body), "{about}"); }
+        count += 1;
+    }
+    assert_eq!(count, 5);
+    let one = read_message(&body("one room")).unwrap();
+    assert!(one.rooms == list(&["chat:world"]) && one.except.is_empty() && one.event == "chat:message");
+    let [value] = one.values.as_slice() else { panic!("one value") };
+    assert_eq!(text(value, "text"), "Gr\u{fc}\u{df}e \u{1f44b}");
+    for (name, number) in [("zero", 0.0), ("small", 127.0), ("byte", 200.0), ("short", 40_000.0), ("long", 3e9), ("past", -5.0),
+        ("deep", -40_000.0), ("far", -3e9), ("time", 1_798_550_658_002.0), ("half", 0.5)] {
+        assert!(value.get(name) == Some(&Json::Number(number)), "{name}");
+    }
+    let several = read_message(&body("several rooms without one")).unwrap();
+    assert!(several.rooms == list(&["player:1", "player:2"]) && several.except == list(&["SOCKET"]));
+    assert!(read_message(&body("everybody")).unwrap().rooms.is_empty());
+    assert!(read_message(&body("nothing after the name")).unwrap().values.is_empty());
+}
+
+#[test]
+fn requests_have_the_bytes_of_the_original()
+    panics_only_if { ⊤ }
+{
+    let mut count = 0;
+    for (about, channel, body) in recorded() {
+        if channel != REQUESTS { continue; }
+        assert_eq!(hex(&request(read_request(&body).unwrap())), hex(&body), "{about}");
+        count += 1;
+    }
+    assert_eq!(count, 4);
+    let leave = read_request(&body("leave a room")).unwrap();
+    assert!(leave.from == "aaaaaa" && leave.rooms == list(&["player:P"]) && leave.except.is_empty());
+    assert!(leave.wish == Wish::Leave(list(&["chat:zone:Z"])));
+    assert!(read_request(&body("join a room")).unwrap().wish == Wish::Join(list(&["chat:zone:Z"])));
+    assert!(read_request(&body("disconnect")).unwrap().wish == Wish::End);
+    // The two oldest questions were not recorded.
+    let old = read_request(br#"{"uid":"aaaaaa","requestId":"q","type":0,"rooms":["r"]}"#).unwrap();
+    assert!(old.wish == Wish::Connections && old.id == "q" && old.rooms == list(&["r"]));
+    assert!(read_request(br#"{"uid":"aaaaaa","requestId":"q","type":1}"#).unwrap().wish == Wish::Rooms);
+}
+
+#[test]
+fn answers_tell_who_is_there_and_no_secret()
+    panics_only_if { ⊤ }
+{
+    let recorded = recorded();
+    let (_, _, body) = recorded.iter().find(|it| it.1 == ANSWERS).unwrap();
+    let (id, there) = read_people(body).unwrap();
+    let anna = Person { id: "SOCKET-ID-OF-SOMEBODY".to_string(), player: "P".to_string(), rooms: list(&["SOCKET-ID-OF-SOMEBODY", "chat:zone:Z"]) };
+    assert!(id == "g3Xy_J" && there == vec![anna.clone()]);
+    let own = people("g3Xy_J", vec![anna]);
+    assert_eq!(String::from_utf8(own.clone()).unwrap(), concat!(
+        r#"{"requestId":"g3Xy_J","sockets":[{"id":"SOCKET-ID-OF-SOMEBODY","handshake":{"headers":{},"auth":{}},"#,
+        r#""rooms":["SOCKET-ID-OF-SOMEBODY","chat:zone:Z"],"data":{"playerId":"P"}}]}"#));
+    assert!(read_people(&own).unwrap() == (id, there));
+    assert_eq!(connections("q", list(&["a", "b"])), br#"{"requestId":"q","sockets":["a","b"]}"#);
+    assert_eq!(all_rooms("q", list(&["a"])), br#"{"requestId":"q","rooms":["a"]}"#);
+    assert_eq!(answers("aaaaaa"), "socket.io-response#/#aaaaaa#");
+    // Somebody without a player is still a connection.
+    assert_eq!(read_people(br#"{"requestId":"q","sockets":[{"id":"a","rooms":[],"data":{}}]}"#).unwrap().1[0].player, "");
+}
+
+#[test]
+fn numbers_take_as_few_bytes_as_they_need()
+    panics_only_if { ⊤ }
+{
+    for (value, bytes) in [
+        (0.0, "00"), (-0.0, "00"), (127.0, "7f"), (128.0, "cc80"), (255.0, "ccff"), (256.0, "cd0100"), (65_535.0, "cdffff"),
+        (65_536.0, "ce00010000"), (4_294_967_295.0, "ceffffffff"), (4_294_967_296.0, "cf0000000100000000"),
+        (9_007_199_254_740_992.0, "cf0020000000000000"), (-1.0, "ff"), (-32.0, "e0"), (-33.0, "d0df"), (-128.0, "d080"),
+        (-129.0, "d1ff7f"), (-32_768.0, "d18000"), (-32_769.0, "d2ffff7fff"), (-2_147_483_648.0, "d280000000"),
+        (-2_147_483_649.0, "d3ffffffff7fffffff"), (0.5, "cb3fe0000000000000"), (-1.5, "cbbff8000000000000"),
+        (1e300, "cb7e37e43c8800759c"), (f64::INFINITY, "cb7ff0000000000000"),
+    ] {
+        let written = packed(&Json::Number(value));
+        assert_eq!(hex(&written), bytes, "{value}");
+        assert!(pack::read(&written) == Some(Json::Number(value)), "{value}");
+    }
+}
+
+#[test]
+fn sizes_stand_in_the_mark_or_behind_it()
+    panics_only_if { ⊤ }
+{
+    for (size, head) in [(0, "a0"), (31, "bf"), (32, "d920"), (255, "d9ff"), (256, "da0100"), (65_535, "daffff"), (65_536, "db00010000")] {
+        let value = Json::Text("x".repeat(size));
+        let written = packed(&value);
+        assert!(hex(&written[..head.len() / 2]) == head && written.len() == head.len() / 2 + size, "{size}");
+        assert!(pack::read(&written) == Some(value));
+    }
+    for (size, list, map) in [(0, "90", "80"), (15, "9f", "8f"), (16, "dc0010", "de0010")] {
+        let values = Json::List(vec![Json::Null; size]);
+        let named = Json::Object(vec![("n".to_string(), Json::Null); size]);
+        for (value, head) in [(values, list), (named, map)] {
+            let written = packed(&value);
+            assert_eq!(hex(&written[..head.len() / 2]), head);
+            assert!(pack::read(&written) == Some(value));
+        }
+    }
+    let wide = packed(&Json::List(vec![Json::Null; 65_536]));
+    assert_eq!(hex(&wide[..5]), "dd00010000");
+}
+
+#[test]
+fn no_part_of_a_body_counts()
+    panics_only_if { ⊤ }
+{
+    for (about, channel, body) in recorded() {
+        for end in 0..body.len() {
+            let part = &body[..end];
+            assert!(read_message(part).is_none() && read_request(part).is_none() && read_people(part).is_none(), "{about} {end}");
+        }
+        // Nor does one with something behind it, or one of another kind.
+        let mut more = body.clone();
+        more.push(0);
+        assert!(read_message(&more).is_none() && read_request(&more).is_none() && read_people(&more).is_none());
+        assert_eq!(read_message(&body).is_some(), channel.starts_with(MESSAGES));
+        assert_eq!(read_request(&body).is_some(), channel == REQUESTS);
+        assert_eq!(read_people(&body).is_some(), channel == ANSWERS);
+    }
+}
+
+#[test]
+fn no_byte_does_harm()
+    panics_only_if { ⊤ }
+{
+    // Every mark, alone and with the greatest size or the most items behind it.
+    for mark in 0..=255u8 {
+        for tail in [&[][..], &[0; 16], &[255; 16], &[0x91; 40], &[0x81; 40]] {
+            let mut bytes = vec![mark];
+            bytes.extend_from_slice(tail);
+            let _ = pack::read(&bytes);
+            // The same inside of a message.
+            let mut inside = b"\x93\xa1a\x83\xa4type\x02\xa4data\x92\xa1e".to_vec();
+            inside.extend_from_slice(&bytes);
+            assert!(read_message(&inside).is_none());
+        }
+    }
+    // Bytes, dates, the short float and a mark without a meaning, each complete.
+    for hex in ["c1", "c400", "c50000", "c600000000", "c70000", "c8000000", "c90000000000", "ca00000000", "d40000", "d6ff00000000", "d7ff0000000000000000"] {
+        assert!(pack::read(&bytes_of(hex)).is_none(), "{hex}");
+    }
+    // Text that is none, and a name that is no text.
+    assert!(pack::read(b"\xa2\xc3\x28").is_none() && pack::read(b"\x81\x01\x01").is_none() && pack::read(b"\x81\x90\x01").is_none());
+}
+
+#[test]
+fn depth_number_and_length_have_an_end()
+    panics_only_if { ⊤ }
+{
+    let nested = |depth: usize| { let mut bytes = vec![0x91; depth]; bytes.push(0xc0); bytes };
+    assert!(pack::read(&nested(32)).is_some() && pack::read(&nested(33)).is_none() && pack::read(&nested(1 << 20)).is_none());
+    let named = |depth: usize| panics_only_if { ⊤ } { let mut bytes = b"\x81\xa1n".repeat(depth); bytes.push(0xc0); bytes };
+    assert!(pack::read(&named(32)).is_some() && pack::read(&named(33)).is_none());
+    // The list counts too.
+    let many = |count: usize| packed(&Json::List(vec![Json::Null; count]));
+    assert!(pack::read(&many(19_999)).is_some() && pack::read(&many(20_000)).is_none());
+
+    let long = |size: usize| panics_only_if { ⊤ } {
+        Message { from: "a".to_string(), rooms: Vec::new(), except: Vec::new(), event: "e".to_string(),
+            values: vec![Json::Text("x".repeat(size))] }
+    };
+    let (_, small) = message(long(65_536));
+    let room = LONGEST - (small.len() - 65_536);
+    assert!(read_message(&message(long(room)).1).is_some() && read_message(&message(long(room + 1)).1).is_none());
+    let order = |size: usize| panics_only_if { ⊤ } {
+        format!(r#"{{"uid":"a","type":4,"opts":{{"rooms":["{}"]}}}}"#, "x".repeat(size)).into_bytes()
+    };
+    assert!(read_request(&order(LONGEST - 100)).is_some() && read_request(&order(LONGEST)).is_none());
+    let crowd = |count: usize| panics_only_if { ⊤ } {
+        people("q", vec![Person { id: "a".to_string(), player: String::new(), rooms: Vec::new() }; count])
+    };
+    assert!(read_people(&crowd(CROWD)).is_some() && read_people(&crowd(CROWD + 1)).is_none());
+}
+
+#[test]
+fn forms_that_almost_fit_are_refused()
+    panics_only_if { ⊤ }
+{
+    let place = || object! { "rooms": list(&["r"]), "except": list(&[]) };
+    let packet = |event: Json| object! { "type": 2u32, "data": vec![event, Json::Null], "nsp": "/" };
+    let whole = |from: Json, packet: Json, place: Json| read_message(&packed(&Json::List(vec![from, packet, place])));
+    assert!(whole("a".into(), packet("e".into()), place()).is_some());
+    // Without a room for it, a message would be for everybody.
+    assert!(whole("a".into(), packet("e".into()), object! { "except": list(&[]) }).is_none());
+    assert!(whole("a".into(), packet("e".into()), object! { "rooms": "r" }).is_none());
+    assert!(whole("a".into(), packet("e".into()), object! { "rooms": vec![1u32] }).is_none());
+    assert!(whole("a".into(), packet("e".into()), object! { "rooms": list(&["r"]), "except": 1u32 }).is_none());
+    assert!(whole("a".into(), packet("e".into()), object! { "rooms": list(&["r"]) }).is_some());
+    for from in [Json::Null, Json::from(1u32), Json::from(""), Json::from("a b"), Json::from("a".repeat(65))] {
+        assert!(whole(from, packet("e".into()), place()).is_none());
+    }
+    for event in [Json::Null, Json::from(1u32), Json::from("disconnect"), Json::from("connect"), Json::from("connect_error")] {
+        assert!(whole("a".into(), packet(event), place()).is_none());
+    }
+    // Another kind of packet, another place for it, nothing at all.
+    for packet in [
+        object! { "type": 5u32, "data": vec!["e"], "nsp": "/" }, object! { "type": 2u32, "data": vec!["e"], "nsp": "/admin" },
+        object! { "data": vec!["e"] }, object! { "type": 2u32, "data": Vec::<String>::new() }, object! { "type": 2u32, "data": "e" }, Json::Null,
+    ] {
+        assert!(whole("a".into(), packet, place()).is_none());
+    }
+    // The original takes a packet without a place for its own, and so do we.
+    assert!(whole("a".into(), object! { "type": 2u32, "data": vec!["e"] }, place()).is_some());
+    for request in [
+        r#"{}"#, r#"[]"#, r#"{"uid":"a","type":4}"#, r#"{"uid":"a","type":4,"opts":{}}"#, r#"{"uid":"a","type":3,"opts":{"rooms":["r"]}}"#,
+        r#"{"uid":"a","type":"4","opts":{"rooms":["r"]}}"#, r#"{"type":4,"opts":{"rooms":["r"]}}"#, r#"{"uid":"a#b","type":4,"opts":{"rooms":["r"]}}"#,
+        r#"{"uid":"a","type":5,"opts":{"rooms":["r"]}}"#, r#"{"uid":"a","requestId":"","type":5,"opts":{"rooms":["r"]}}"#,
+        r#"{"uid":"a","requestId":"q","type":6,"opts":{"rooms":["r"]}}"#, r#"{"uid":"a","requestId":"q","type":4.5,"opts":{"rooms":["r"]}}"#,
+        r#"{"uid":"a","type":-1,"opts":{"rooms":["r"]}}"#,
+    ] {
+        assert!(read_request(request.as_bytes()).is_none(), "{request}");
+    }
+    for answer in [
+        r#"{"requestId":"q"}"#, r#"{"requestId":"q","sockets":{}}"#, r#"{"requestId":"q","sockets":["a"]}"#, r#"{"sockets":[]}"#,
+        r#"{"requestId":"q","sockets":[{"id":1,"rooms":[],"data":{}}]}"#, r#"{"requestId":"q","sockets":[{"id":"a","rooms":"r","data":{}}]}"#,
+        r#"{"requestId":"q","sockets":[{"id":"a\u0000","rooms":[],"data":{}}]}"#,
+    ] {
+        assert!(read_people(answer.as_bytes()).is_none(), "{answer}");
+    }
+}
+
+#[test]
+fn chat_from_a_program_without_connections()
+    panics_only_if { ⊤ }
+{
+    let (room, value) = read_chat(br#"{"id":"1","channelId":"zone:z","message":"hi"}"#).unwrap();
+    assert!(room == "chat:zone:z" && text(&value, "message") == "hi");
+    assert!(read_chat(b"{}").is_none() && read_chat(br#"{"channelId":1}"#).is_none() && read_chat(b"[").is_none());
+}

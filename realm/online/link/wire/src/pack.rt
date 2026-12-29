@@ -1,0 +1,257 @@
+//! MessagePack as `notepack.io` writes it, for the values that JSON has. Each reader takes what is left of the
+//! bytes and returns what is left after it.
+
+use json::Json;
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+/// So many lists and maps may stand around each other, as in `json`.
+const DEEPEST: u32 = 32;
+/// So many values may stand in one body. A list of nothing takes 32 times as much room here as in Redis.
+const MOST: u32 = 20_000;
+
+const TEXT: u8 = 0xa0;
+const LIST: u8 = 0x90;
+const MAP: u8 = 0x80;
+
+// ---- Writing
+
+/// The size of a text, a list or a map: in the mark itself, or behind another mark in two or four bytes.
+#[total]
+fn push_size(out: &mut Vec<u8>, size: usize, room: usize, mark: u8, wide: u8) {
+    let [_, _, _, _, a, b, c, d] = (size as u64).to_be_bytes();
+    if size < room {
+        out.push(mark | d);
+    } else if size < 65_536 {
+        out.extend_from_slice(&[wide, c, d]);
+    } else {
+        out.extend_from_slice(&[wide | 1, a, b, c, d]);
+    }
+}
+
+#[total]
+fn push_text(out: &mut Vec<u8>, text: &str) {
+    let size = text.len();
+    if size >= 32 && size < 256 {
+        out.push(0xd9);
+        out.push(size as u8);
+    } else {
+        push_size(out, size, 32, TEXT, 0xda);
+    }
+    out.extend_from_slice(text.as_bytes());
+}
+
+#[total]
+fn push_natural(out: &mut Vec<u8>, value: u64) {
+    let [a, b, c, d, e, f, g, h] = value.to_be_bytes();
+    if value < 128 {
+        out.push(h);
+    } else if value < 256 {
+        out.extend_from_slice(&[0xcc, h]);
+    } else if value < 65_536 {
+        out.extend_from_slice(&[0xcd, g, h]);
+    } else if value < 4_294_967_296 {
+        out.extend_from_slice(&[0xce, e, f, g, h]);
+    } else {
+        out.extend_from_slice(&[0xcf, a, b, c, d, e, f, g, h]);
+    }
+}
+
+#[total]
+fn push_negative(out: &mut Vec<u8>, value: i64) {
+    let [a, b, c, d, e, f, g, h] = value.to_be_bytes();
+    if value >= -32 {
+        out.push(h);
+    } else if value >= -128 {
+        out.extend_from_slice(&[0xd0, h]);
+    } else if value >= -32_768 {
+        out.extend_from_slice(&[0xd1, g, h]);
+    } else if value >= -2_147_483_648 {
+        out.extend_from_slice(&[0xd2, e, f, g, h]);
+    } else {
+        out.extend_from_slice(&[0xd3, a, b, c, d, e, f, g, h]);
+    }
+}
+
+#[total]
+fn from_natural(value: u64) -> f64 {
+    let near: MaybeNan<f64> = FloatCast::cast(value);
+    f64::from_bits(near.to_bits())
+}
+
+#[total]
+fn from_whole(value: i64) -> f64 {
+    let near: MaybeNan<f64> = FloatCast::cast(value);
+    f64::from_bits(near.to_bits())
+}
+
+/// A whole number takes as few bytes as it needs, everything else all eight of its float.
+#[total]
+fn push_number(out: &mut Vec<u8>, value: f64) {
+    let natural: u64 = value.cast();
+    let whole: i64 = value.cast();
+    if from_natural(natural) == value {
+        push_natural(out, natural);
+    } else if from_whole(whole) == value {
+        push_negative(out, whole);
+    } else {
+        out.push(0xcb);
+        out.extend_from_slice(&value.to_bits().to_be_bytes());
+    }
+}
+
+#[total]
+pub fn push(out: &mut Vec<u8>, value: &Json) {
+    match value {
+        Json::Null => out.push(0xc0),
+        Json::Flag(false) => out.push(0xc2),
+        Json::Flag(true) => out.push(0xc3),
+        Json::Number(number) => push_number(out, *number),
+        Json::Text(text) => push_text(out, text),
+        Json::List(items) => {
+            push_size(out, items.len(), 16, LIST, 0xdc);
+            for item in items {
+                push(out, item);
+            }
+        }
+        Json::Object(members) => {
+            push_size(out, members.len(), 16, MAP, 0xde);
+            for (name, item) in members {
+                push_text(out, name);
+                push(out, item);
+            }
+        }
+    }
+}
+
+// ---- Reading
+
+/// A whole number in one, two, four or eight bytes, the highest first.
+#[total]
+fn read_natural(bytes: &[u8], size: u32) -> Option<(u64, &[u8])>
+    ensures shorter { elim result [ Some it ↦ length it.1.now ≤ length bytes.now | None ↦ ⊤ ] }
+{
+    match (size, bytes) {
+        (1, [a, rest @ ..]) => Some((u64::from_be_bytes([0, 0, 0, 0, 0, 0, 0, *a]), rest)),
+        (2, [a, b, rest @ ..]) => Some((u64::from_be_bytes([0, 0, 0, 0, 0, 0, *a, *b]), rest)),
+        (4, [a, b, c, d, rest @ ..]) => Some((u64::from_be_bytes([0, 0, 0, 0, *a, *b, *c, *d]), rest)),
+        (8, [a, b, c, d, e, f, g, h, rest @ ..]) => Some((u64::from_be_bytes([*a, *b, *c, *d, *e, *f, *g, *h]), rest)),
+        _ => None,
+    }
+}
+
+/// The same in so many bytes with a sign, which is their highest bit.
+#[total]
+fn signed(value: u64, size: u32) -> i64 {
+    let free = 64u32.saturating_sub(size.saturating_mul(8)) % 64;
+    i64::from_be_bytes((value << free).to_be_bytes()) >> free
+}
+
+#[total]
+fn read_text(bytes: &[u8], size: u64) -> Option<(String, &[u8])>
+    ensures shorter { elim result [ Some it ↦ length it.1.now ≤ length bytes.now | None ↦ ⊤ ] }
+{
+    if size > bytes.len() as u64 {
+        return None;
+    }
+    let (text, rest) = bytes.split_at(size as usize);
+    Some((String::from(str::from_utf8(text).ok()?), rest))
+}
+
+#[total]
+fn read_list<'a>(bytes: &'a [u8], count: u64, depth: u32, left: &mut u32) -> Option<(Json, &'a [u8])>
+    ensures shorter { elim result [ Some it ↦ length it.1.now ≤ length bytes.now | None ↦ ⊤ ] }
+{
+    let mut items = Vec::new();
+    let mut rest = bytes;
+    let mut missing = count;
+    while missing > 0 {
+        let (item, more) = read_value(rest, depth, left)?;
+        items.push(item);
+        rest = more;
+        missing -= 1;
+    }
+    Some((Json::List(items), rest))
+}
+
+#[total]
+fn read_map<'a>(bytes: &'a [u8], count: u64, depth: u32, left: &mut u32) -> Option<(Json, &'a [u8])>
+    ensures shorter { elim result [ Some it ↦ length it.1.now ≤ length bytes.now | None ↦ ⊤ ] }
+{
+    let mut members = Vec::new();
+    let mut rest = bytes;
+    let mut missing = count;
+    while missing > 0 {
+        // A name is a text, never a list or a map.
+        let (Json::Text(name), more) = read_value(rest, 0, left)? else {
+            return None;
+        };
+        let (item, more) = read_value(more, depth, left)?;
+        members.push((name, item));
+        rest = more;
+        missing -= 1;
+    }
+    Some((Json::Object(members), rest))
+}
+
+/// `depth` more lists and maps may stand around each other, and `left` more values in the whole body. Bytes, dates
+/// and the short float are refused, because no message of the game has them.
+#[total]
+fn read_value<'a>(bytes: &'a [u8], depth: u32, left: &mut u32) -> Option<(Json, &'a [u8])>
+    ensures shorter { elim result [ Some it ↦ length it.1.now < length bytes.now | None ↦ ⊤ ] }
+{
+    *left = left.checked_sub(1)?;
+    let [mark, rest @ ..] = bytes else {
+        return None;
+    };
+    let mark = *mark;
+    let low = (mark % 32) as u64;
+    match mark {
+        0..=0x7f => Some((Json::Number(mark as f64), rest)),
+        0x80..=0x8f => read_map(rest, low, depth.checked_sub(1)?, left),
+        0x90..=0x9f => read_list(rest, low % 16, depth.checked_sub(1)?, left),
+        0xa0..=0xbf => {
+            let (text, rest) = read_text(rest, low)?;
+            Some((Json::Text(text), rest))
+        }
+        0xc0 => Some((Json::Null, rest)),
+        0xc2 => Some((Json::Flag(false), rest)),
+        0xc3 => Some((Json::Flag(true), rest)),
+        0xcb => {
+            let (bits, rest) = read_natural(rest, 8)?;
+            Some((Json::Number(f64::from_bits(bits)), rest))
+        }
+        0xcc..=0xcf => {
+            let (value, rest) = read_natural(rest, 1 << (mark % 4))?;
+            Some((Json::Number(from_natural(value)), rest))
+        }
+        0xd0..=0xd3 => {
+            let size = 1 << (mark % 4);
+            let (value, rest) = read_natural(rest, size)?;
+            Some((Json::Number(from_whole(signed(value, size))), rest))
+        }
+        0xd9..=0xdb => {
+            let (size, rest) = read_natural(rest, 1 << (mark - 0xd9))?;
+            let (text, rest) = read_text(rest, size)?;
+            Some((Json::Text(text), rest))
+        }
+        0xdc | 0xdd => {
+            let (count, rest) = read_natural(rest, 2 << (mark % 2))?;
+            read_list(rest, count, depth.checked_sub(1)?, left)
+        }
+        0xde | 0xdf => {
+            let (count, rest) = read_natural(rest, 2 << (mark % 2))?;
+            read_map(rest, count, depth.checked_sub(1)?, left)
+        }
+        0xe0..=0xff => Some((Json::Number(from_whole(signed(mark as u64, 1))), rest)),
+        _ => None,
+    }
+}
+
+/// The value, if the bytes are exactly one.
+#[total]
+pub fn read(bytes: &[u8]) -> Option<Json> {
+    let mut left = MOST;
+    let (value, rest) = read_value(bytes, DEEPEST, &mut left)?;
+    if rest.is_empty() { Some(value) } else { None }
+}
