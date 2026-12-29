@@ -355,6 +355,40 @@ def delivery(program):
                 assert posted.count(first) == 1, "ticket posted twice"
 
 
+def overlapping_scans(program):
+    """The older scan reaches the preference after a newer scan has fired."""
+    rows.load(rows.tables())
+    link("a", USER, ["turns_capped"])
+    link("b", OTHER, ["turns_capped"])
+    a = recording("players")["users"]["a"]["id"]
+    sql(f"""UPDATE accounts SET is_premium=false;
+        INSERT INTO {EVENTS}(id,discord_guild_id,type,payload,delivered_at)
+        VALUES ('pause','{GUILD}','other','{{}}',now()-interval '31 days');
+        CREATE FUNCTION rattle.pause_scan() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_advisory_xact_lock(71005); RETURN OLD; END $$;
+        CREATE TRIGGER pause_scan BEFORE DELETE ON {EVENTS} FOR EACH ROW EXECUTE FUNCTION rattle.pause_scan()""")
+    try:
+        with closing(Session()) as holder, tempfile.TemporaryFile() as log:
+            holder.ask("BEGIN; SELECT pg_advisory_xact_lock(71005);")
+            with server(program, ONLINE_TRIAL=0, log=log, **ON):
+                # The second scan skips the locked notice. Only its scan time is after the refill.
+                eventually(lambda: sql("SELECT 1 FROM pg_locks WHERE objid=71005 AND NOT granted"))
+                sql(f"""UPDATE turn_banks SET current_turns=CASE WHEN player_id='{a}' THEN 64799 ELSE 20 END,
+                    regen_progress=0,last_regen_at=clock_timestamp()""")
+                soon(f"SELECT now() >= last_regen_at+interval '1.1 seconds' FROM turn_banks WHERE player_id='{a}'", [["t"]])
+                with server(program, ONLINE_TRIAL=0, **ON):
+                    soon(f"SELECT armed FROM {PREFS} WHERE discord_user_id='{USER}'", [["f"]])
+                # A second, empty bank must rearm, making completion observable even on a quiet scan.
+                sql(f"UPDATE {PREFS} SET armed=false WHERE discord_user_id='{OTHER}'")
+                holder.ask("COMMIT;")
+                eventually(lambda: "discord-turns checked 2" in logs(log))
+            assert "fired 0 rearmed 1 skipped 0" in logs(log), logs(log)
+            assert sql(f"SELECT armed FROM {PREFS} ORDER BY discord_user_id") == [["f"], ["t"]]
+            assert len(events("turns_capped")) == 1
+    finally:
+        sql(f"DROP TRIGGER pause_scan ON {EVENTS}; DROP FUNCTION rattle.pause_scan()")
+
+
 def clocks(program):
     rows.load(rows.tables())
     link("a", USER, ["turns_capped"])
@@ -362,7 +396,6 @@ def clocks(program):
     a = recording("players")["users"]["a"]["id"]
     sql(f"""UPDATE accounts SET is_premium=false;
         UPDATE turn_banks SET current_turns=CASE WHEN player_id='{a}' THEN 64800 ELSE 20 END,last_regen_at=now();
-        UPDATE {PREFS} SET armed=false WHERE discord_user_id='{OTHER}';
         INSERT INTO {EVENTS}(id,discord_guild_id,type,payload,delivered_at)
         VALUES ('old','{GUILD}','other','{{}}',now()-interval '31 days'),('young','{GUILD}','other','{{}}',now()-interval '29 days')""")
     sql("INSERT INTO rattle.cooldowns VALUES ('desk-test', 0)")
@@ -374,9 +407,11 @@ def clocks(program):
         ('pending','{GUILD}','boss_appeared','{{}}',now()-interval '31 days',NULL),
         ('near','{GUILD}','other','{{}}',now()-interval '31 days',now()-interval '29 days 23 hours'),
         ('held','{GUILD}','other','{{}}',now()-interval '31 days',now()-interval '31 days')""")
-    # The second bank fills after the scan starts but before its individual job.
+    # The second Champion expires during retention, before cleanup clears the premium flag.
     sql(f"""CREATE FUNCTION rattle.refill() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN UPDATE turn_banks SET current_turns=64799,last_regen_at=clock_timestamp() WHERE player_id<>'{a}';
+        BEGIN UPDATE turn_banks SET current_turns=64800,last_regen_at=clock_timestamp() WHERE player_id<>'{a}';
+        UPDATE accounts SET is_premium=true,premium_expires_at=clock_timestamp()+interval '100 milliseconds'
+            WHERE active_player_id<>'{a}';
         PERFORM pg_sleep(1.2); RETURN OLD; END $$;
         CREATE TRIGGER refill BEFORE DELETE ON {EVENTS} FOR EACH ROW EXECUTE FUNCTION rattle.refill()""")
     try:
@@ -385,10 +420,10 @@ def clocks(program):
             with server(program, ONLINE_TRIAL=0, **ON) as app:
                 try:
                     soon(f"SELECT id FROM {EVENTS} WHERE id='old'", [])
-                    soon(f"SELECT count(*) FROM {EVENTS} WHERE type='turns_capped'", [["1"]])
+                    soon(f"SELECT count(*) FROM {EVENTS} WHERE type='turns_capped'", [["2"]])
                     assert sql(f"SELECT id FROM {EVENTS} WHERE delivered_at IS NOT NULL ORDER BY 1") == [["held"], ["near"], ["young"]]
                     assert any(e["id"] == "pending" for e in bot(app, "notifications/pending")["events"]), "pending notice deleted"
-                    soon(f"SELECT discord_user_id,armed FROM {PREFS} ORDER BY 1", [[USER, "f"], [OTHER, "t"]])
+                    soon(f"SELECT discord_user_id,armed FROM {PREFS} ORDER BY 1", [[USER, "f"], [OTHER, "f"]])
                     soon(f"SELECT last_fired_at < updated_at FROM {PREFS} WHERE discord_user_id='{USER}'", [["t"]])
                 finally:
                     holder.ask("ROLLBACK;")
@@ -396,13 +431,13 @@ def clocks(program):
         sql(f"DROP TRIGGER refill ON {EVENTS}; DROP FUNCTION rattle.refill()")
         sql(f"DELETE FROM {EVENTS} WHERE id IN ('held','near','pending')")
     assert sql(f"SELECT id FROM {EVENTS} WHERE delivered_at IS NOT NULL") == [["young"]]
-    assert sql(f"SELECT dedup_key LIKE 'turns_capped:{a}:%:new' FROM {EVENTS} WHERE type='turns_capped'") == [["t"]]
-    with server(program, ONLINE_TRIAL=0, **ON):
-        soon(f"SELECT count(*) FROM {EVENTS} WHERE type='turns_capped'", [["2"]])
+    assert sql(f"SELECT dedup_key LIKE 'turns_capped:{a}:%:new' FROM {EVENTS} WHERE discord_user_id='{USER}'") == [["t"]]
     assert sorted(who for who, _ in events("turns_capped")) == [USER, OTHER]
-    sql(f"UPDATE {PREFS} SET armed=true WHERE discord_user_id='{USER}'")
+    # A repeat after premium cleanup sees the same cap. Only the explicitly rearmed user fires.
+    sql(f"UPDATE accounts SET is_premium=false; UPDATE {PREFS} SET armed=true WHERE discord_user_id='{OTHER}'")
     with server(program, ONLINE_TRIAL=0, **ON):
         soon(f"SELECT count(*) FROM {EVENTS} WHERE type='turns_capped'", [["3"]])
+    assert [who for who, _ in events("turns_capped")] == [USER, OTHER, OTHER]
     assert all(p["currentTurns"] == p["bankCap"] == 64800 for who, p in events("turns_capped"))
     held_preference(program, a)
 
@@ -470,7 +505,7 @@ def episodes(program):
                     break
                 assert time.monotonic() < stop, lines
                 time.sleep(.05)
-        assert "discord-turns checked 4 fired 1 rearmed 0 skipped 3" in lines, lines
+        assert "discord-turns checked 3 fired 1 rearmed 0 skipped 2" in lines, lines
     assert [(who, p["bankCap"]) for who, p in events("turns_capped")] == [(OTHER, 64800)]
     with server(program, ONLINE_TRIAL=0, **ON):
         soon(state, [[USER, "f"], [OTHER, "f"], [third, "t"], [fourth, "t"]])
@@ -565,5 +600,5 @@ def kill(program):
 
 if __name__ == "__main__":
     cases = [messages, adjustments, race, tickets, webhook, delivery, notices, concurrent_receipts,
-             clocks, episodes, scout, launch, finish, appearance, kill]
+             clocks, overlapping_scans, episodes, scout, launch, finish, appearance, kill]
     run_tests({t.__name__: t for t in cases} | {"wipe": lambda p: finish(p, True)})

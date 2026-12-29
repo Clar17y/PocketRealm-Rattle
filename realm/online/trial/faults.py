@@ -36,6 +36,7 @@ CASES = {
         "link": ("registration", r"AssertionError\(500\)"),
     },
     "payments.py": {
+        "lost_grant": ("farewell", r"AssertionError\('lost grant during shutdown'\)"),
         "siblings": ("concurrent", r"AssertionError\('overlapping grants'\)"),
         "double_grant": ("ownership", r"AssertionError\('second grant'\)"),
         "wrong_owner": ("ownership", r"AssertionError\('wrong owner'\)"),
@@ -142,6 +143,8 @@ def change(path, text):
         failed = "if !result.is_ok_and(|done| done.status == 204) {"
         return replace(text, failed, "if !(" + switch("visit") + ") && !result.is_ok_and(|done| done.status == 204) {")
     if path == "app/src/lib.rt":
+        drained = "payments.as_ref().is_none_or(|pool| pool.idle())"
+        text = replace(text, drained, f'({switch("lost_grant")} || {drained})')
         condition = "(sent && onlinepush::finished() && workers.finished()"
         return replace(text, "if " + condition, "if " + switch("stop") + " || " + condition)
     return text

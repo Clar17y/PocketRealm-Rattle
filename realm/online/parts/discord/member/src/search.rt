@@ -74,7 +74,7 @@ pub fn lookup(tx: &mut Tx<'_>, kind: Kind, query: &str, web: &str) -> Work<Done>
     Ok(json(200, &object! { "suggestions": suggestions, "match": card }))
 }
 
-fn item(tx: &mut Tx<'_>, ids: &[String]) -> Work<Json> {
+fn item(tx: &mut Tx<'_>, ids: &Vec<String>) -> Work<Json> {
     let rows = tx.ask("SELECT jsonb_build_object('name',i.name,'itemType',i.item_type,'slot',i.slot,'tier',i.tier,
         'weightClass',i.weight_class,'requiredSkill',i.required_skill,'requiredLevel',i.required_level,'sellPrice',i.sell_price,
         'flavorText',i.flavor_text,'season',CASE WHEN s.id IS NOT NULL THEN jsonb_build_object('name',s.name) END)::text,
@@ -92,7 +92,7 @@ fn item(tx: &mut Tx<'_>, ids: &[String]) -> Work<Json> {
             FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.materials)='array' THEN r.materials ELSE '[]'::jsonb END)
             WITH ORDINALITY m(x,n) LEFT JOIN item_templates t ON t.id=m.x->>'templateId'),'[]'::json))::text,
         r.materials @> '[null]'::jsonb
-        FROM crafting_recipes r WHERE result_template_id=ANY($1::text[]) ORDER BY is_advanced LIMIT 1", &[&ids.to_vec()])?;
+        FROM crafting_recipes r WHERE result_template_id=ANY($1::text[]) ORDER BY is_advanced LIMIT 1", &[ids])?;
     let craft = recipes.get(0).map(|r| {
         if rowbase::flag(r, 1)? == Some(true) { return Err(Fault::BadRow); }
         value(r, 0)
@@ -101,11 +101,11 @@ fn item(tx: &mut Tx<'_>, ids: &[String]) -> Work<Json> {
     Ok(Json::Object(fields))
 }
 
-fn mob(tx: &mut Tx<'_>, ids: &[String]) -> Work<Json> {
+fn mob(tx: &mut Tx<'_>, ids: &Vec<String>) -> Work<Json> {
     let rows = tx.ask("SELECT json_build_object('name',m.name,'isBoss',m.is_boss,'isExpeditionMob',m.is_expedition_mob,
         'season',CASE WHEN s.id IS NOT NULL THEN json_build_object('name',s.name) END,'flavorAppearance',m.flavor_appearance)::text,
         z.name FROM mob_templates m JOIN zones z ON z.id=m.zone_id LEFT JOIN seasons s ON s.id=m.season_id
-        WHERE m.id=ANY($1::text[]) ORDER BY m.name,m.id", &[&ids.to_vec()])?;
+        WHERE m.id=ANY($1::text[]) ORDER BY m.name,m.id", &[ids])?;
     let Json::Object(mut fields) = value(rows.get(0).ok_or(Fault::BadRow)?, 0)? else { return Err(Fault::BadRow) };
     let mut zones = Vec::new();
     for row in &rows {
@@ -117,7 +117,7 @@ fn mob(tx: &mut Tx<'_>, ids: &[String]) -> Work<Json> {
     Ok(Json::Object(fields))
 }
 
-fn drops(tx: &mut Tx<'_>, ids: &[String], item: bool) -> Work<Vec<Json>> {
+fn drops(tx: &mut Tx<'_>, ids: &Vec<String>, item: bool) -> Work<Vec<Json>> {
     let (fields, source) = if item {
         ("'mobName',m.name,'zoneName',z.name", "JOIN mob_templates m ON m.id=d.mob_template_id
             JOIN zones z ON z.id=m.zone_id WHERE d.item_template_id=ANY($1::text[])")
@@ -129,7 +129,7 @@ fn drops(tx: &mut Tx<'_>, ids: &[String], item: bool) -> Work<Vec<Json>> {
         'dropRatePct',floor(d.drop_chance::float8*10000+0.5)/100)::text FROM drop_tables d {source}
         ORDER BY floor(d.drop_chance::float8*10000+0.5) DESC,d.ctid");
     let mut result = Vec::new();
-    for row in &tx.ask(&sql, &[&ids.to_vec()])? { result.push(value(row, 0)?); }
+    for row in &tx.ask(&sql, &[ids])? { result.push(value(row, 0)?); }
     Ok(result)
 }
 

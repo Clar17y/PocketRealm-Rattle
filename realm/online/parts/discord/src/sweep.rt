@@ -14,7 +14,11 @@ pub fn scan(at: u64) -> Job {
             (SELECT id FROM discord_notification_events
              WHERE delivered_at<TIMESTAMP 'epoch'+$1::bigint*INTERVAL '1 ms' ORDER BY id COLLATE \"C\" LIMIT 10000 FOR UPDATE SKIP LOCKED)",
             &[&cutoff])?;
-        let rows = tx.ask("SELECT id FROM discord_notification_preferences WHERE type='turns_capped' AND enabled", &[])?;
+        let rows = tx.ask("SELECT n.id FROM discord_notification_preferences n
+            WHERE n.type='turns_capped' AND n.enabled AND EXISTS (
+                SELECT 1 FROM discord_account_links l WHERE l.discord_guild_id=n.discord_guild_id
+                AND l.discord_user_id=n.discord_user_id AND l.unlinked_at IS NULL)
+            ORDER BY n.id COLLATE \"C\" LIMIT 100000", &[])?;
         let mut ids = Vec::with_capacity(rows.len());
         for row in &rows { ids.push(Json::Text(text(row, 0)?)); }
         Ok(Done { status: 200, body: encode(&Json::List(ids)), ..Done::default() })
@@ -43,7 +47,9 @@ fn check(tx: &mut Tx<'_>, id: &str, at: u64) -> Work<&'static str> {
         WHERE n.id=$1::text AND n.type='turns_capped' AND n.enabled AND l.unlinked_at IS NULL FOR UPDATE OF n", &[&id])?;
     let Some(r) = rows.get(0) else { return Ok("skipped") };
     let player = text(r, 4)?;
-    let Some(state) = onlineturns::state_at(tx, &player, at)? else { return Ok("skipped") };
+    // The row lock itself may have waited since tx.now. Never project back to an earlier scan.
+    let locked = tx.fresh_time().max(tx.now).max(at);
+    let Some(state) = onlineturns::state_at(tx, &player, locked)? else { return Ok("skipped") };
     let armed = rowbase::flag(r, 2)?.ok_or(Fault::BadRow)?;
     let now = tx.now;
     // The turn projection has no wait precisely at cap. Its returned balance is then the cap.

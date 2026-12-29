@@ -152,6 +152,28 @@ fn external_preparation_leaves_only_the_remaining_request_budget() {
 }
 
 #[test]
+fn grant_and_status_share_patience_from_preparation() {
+    let board = board(8000);
+    let since = Instant::now();
+    let at = |ms| since.checked_add(Duration::from_millis(ms)).unwrap();
+    let ready = at(1000);
+    let after = board.clone();
+    board.put_after(since, ready, Box::new(Named(vec![])), move |_| {
+        after.put_after(since, ready, Box::new(Named(vec![])), |_| {}).unwrap();
+    }).unwrap();
+    let check = |job: &Job| {
+        assert_eq!(job.ready, ready);
+        assert!(!job.expired(at(8999), board.settings.patience));
+        assert!(job.expired(at(9000), board.settings.patience));
+    };
+    let grant = take(&board);
+    check(&grant);
+    answer(grant.act, grant.tell, Ok(Done::default()));
+    board.done(&grant.keys);
+    check(&take(&board));
+}
+
+#[test]
 fn a_resumed_request_cannot_start_a_fresh_wait() {
     let board = board(100);
     let since = Instant::now();

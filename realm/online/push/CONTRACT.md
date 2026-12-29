@@ -38,6 +38,8 @@ Someone who joins a guild after the reply but before that read can also receive 
 SQL checks the preference and returns at most 500 devices per group. The worker queues one page of sends
 and then the cursor for the next page. When at most 500 sends from this broadcast remain, another page
 can start, so one broadcast holds at most 1,000 sends and one continuation.
+A boss broadcast continues after cancellation, so with more than about 1,000 devices some players
+may receive a late appearance notice for a cancelled boss.
 A failed device read skips that group. Two failed ID lookups in a row or a full queue end the remaining
 broadcast. No send requires a database lock.
 

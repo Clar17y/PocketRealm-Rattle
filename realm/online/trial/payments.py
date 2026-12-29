@@ -5,6 +5,8 @@ from urllib.parse import parse_qs
 import hashlib
 import hmac
 import json
+import socket
+import struct
 import sys
 import time
 
@@ -244,6 +246,27 @@ def checkout_deadline(path):
                 box.release.set()
 
 
+def farewell(path):
+    who, reference = player(6), 'cs_farewell'
+
+    def paid():
+        time.sleep(2)
+        return 200, signed(who, reference)[3]['data']['object']
+
+    with service(path, paid) as (box, tls):
+        with server(PROGRAM, **tls, STRIPE_SECRET_KEY=KEY, STRIPE_URL=box.url, APP_URL='https://app.invalid') as app:
+            app.tokens[who] = token(who, accountId='account-6')
+            client, _ = app.send('POST', '/api/v1/premium/confirm', who, dict(sessionId=reference))
+            try:
+                eventually(lambda: box.received)
+                # A FIN alone still lets the buyer receive an answer. Reset the connection.
+                client.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+            finally:
+                client.close()
+            assert app.stop() == 0
+        assert count(reference) == 1, 'lost grant during shutdown'
+
+
 def transport(path):
     separate_checkouts(path)
     checkout_deadline(path)
@@ -306,4 +329,5 @@ if __name__ == '__main__':
         SETTINGS['SSL_CERT_FILE'] = path / 'issuer.crt'
         run_tests({'guards': lambda _: guards(), 'ownership': lambda _: ownership(),
                    'recovery': lambda _: recovery(), 'concurrent': lambda _: concurrent(),
-                   'causes': lambda _: causes(path), 'transport': lambda _: transport(path)})
+                   'causes': lambda _: causes(path), 'transport': lambda _: transport(path),
+                   'farewell': lambda _: farewell(path)})

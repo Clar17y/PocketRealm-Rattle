@@ -57,9 +57,12 @@ before commit can undo both groups together. The fifth failure ends polling. Lat
 
 With a bot key the live scheduler checks delivered events older than 30 days and enabled turn preferences
 on startup and at five-minute intervals from startup. Each scan deletes at most 10,000 old delivered notices and skips locked rows.
-The scan time determines the retention cutoff, premium status, regenerated turns and last firing time for every preference.
-Each preference has its own transaction. It rechecks the link and active
-character and projects the turn bank without writing it. A new notice and disarming commit together. A
+The scan time determines the retention cutoff and last firing time. The scan selects up to 100,000 enabled
+preferences with active links in preference ID order. Serving more people requires paging the list.
+Anyone after the first 100,000 gets no turn notice.
+Each preference has its own transaction. It rechecks the link and active character and projects the turn
+bank without writing it. Regeneration and Champion status use the time the preference row is locked,
+never earlier than the scan time. A new notice and disarming commit together. A
 duplicate episode still disarms the preference and updates the firing time. Below cap the
 preference arms again. A full board defers remaining work to the next scan.
 The menu reads the link and choices together. Each job checks the current preference under lock,
