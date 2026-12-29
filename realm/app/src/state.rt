@@ -1083,6 +1083,7 @@ impl Game {
         if site_fight::refuses(&next, &action, time) { return Err("ENCOUNTER_SITE_LOCKED"); }
         let custom = site_fight::custom(&next);
         match &action {
+            Action::Explore(..) | Action::Scout(..) if recovering => return Err("IS_RECOVERING"),
             Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) =>
                 cargo::admit(&next, time, 0, false)?,
             Action::Gather(node, _) if world::zone(&next) < 2 => {
