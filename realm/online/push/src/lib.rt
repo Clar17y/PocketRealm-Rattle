@@ -329,7 +329,40 @@ mod tests {
         history.record("a", quick, next);
         history.record("a", slow, next);
         assert!(!history.resting("a", next));
-        for n in 0..wire::WAITING { history.record(&n.to_string(), slow, now); }
-        assert_eq!(history.0.len(), wire::WAITING);
+    }
+
+    #[test]
+    fn queue_capacity() {
+        let (sent, started) = std::sync::mpsc::channel();
+        let queue = Queue::with_wait(1, wire::WAITING, move |(), wait| {
+            sent.send(()).unwrap();
+            assert!(!wait(Duration::from_secs(10)));
+        }).unwrap();
+        assert!(queue.put(()));
+        started.recv_timeout(Duration::from_secs(3)).unwrap();
+        for _ in 0..4096 { assert!(queue.put(())); }
+        for _ in 0..2 { assert_eq!(queue.try_put(()), Err(onlinehttps::Rejected::Full)); }
+        assert_eq!(queue.dropped(), 2);
+        queue.stop();
+        assert_eq!(queue.dropped(), 4098);
+        let since = Instant::now();
+        while !queue.finished() && since.elapsed() < Duration::from_secs(3) { std::thread::yield_now(); }
+        assert!(queue.finished());
+    }
+
+    #[test]
+    fn forget_oldest_timeout() {
+        let mut history = Timeouts::default();
+        let start = Instant::now();
+        let slow = Duration::from_secs(6);
+        for _ in 0..3 { history.record("a", slow, start); }
+        let middle = start + Duration::from_secs(1);
+        for n in 0..4094 { history.record(&n.to_string(), slow, middle); }
+        for _ in 0..3 { history.record("b", slow, start + Duration::from_secs(2)); }
+        let now = start + Duration::from_secs(3);
+        assert!(history.resting("a", now) && history.resting("b", now));
+        history.record("c", slow, now);
+        assert_eq!(history.0.len(), 4096);
+        assert!(!history.0.contains_key("a") && history.resting("b", now) && history.0.contains_key("c"));
     }
 }
