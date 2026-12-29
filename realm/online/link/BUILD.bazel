@@ -4,6 +4,11 @@ rattle_library(
     name = "onlinelink",
     const_eval = True,
     deps = [
+        "//realm/foreign/openrattle/crypto",
+        "//realm/foreign/openrattle/redis",
+        "//realm/foreign/openrattle/tls",
+        "//realm/foreign/openrattle/x509",
+        "//realm/online/https:onlinehttps",
         "@rattle//library/std",
     ],
 )
