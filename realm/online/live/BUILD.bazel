@@ -8,6 +8,7 @@ rattle_library(
         "//realm/frames:frames",
         "//realm/json:json",
         "//realm/jwt:jwt",
+        "//realm/online/link/wire:linkwire",
         "//realm/online/shared/news/pure:newspure",
         "//realm/packets:packets",
         "@rattle//library/std",
