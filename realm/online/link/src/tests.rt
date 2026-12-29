@@ -8,7 +8,8 @@ impl Store for One {
     fn ask(&self, words: &[&[u8]], _: Duration) -> Result<Answer, Away> {
         let mut value = self.0.lock().map_err(|_| Away)?;
         match words {
-            [b"SET", b"strange", ..] => Ok(Answer::Number(1)),
+            [b"SET", b"number", ..] => Ok(Answer::Number(1)),
+            [b"SET", b"text", ..] => Ok(Answer::Text(b"QUEUED".to_vec())),
             [b"SET", _, token, b"EX", b"30", b"NX"] if value.is_none() => {
                 *value = Some(token.to_vec());
                 Ok(Answer::Text(b"OK".to_vec()))
@@ -38,7 +39,9 @@ fn only_the_owner_removes_a_lock() {
 }
 
 #[test]
-fn only_ok_is_a_lock() { assert_eq!(lock(&One(Mutex::new(None)), "strange".into(), 30), Err(Away)); }
+fn only_ok_is_a_lock() {
+    for key in ["number", "text"] { assert_eq!(lock(&One(Mutex::new(None)), key.into(), 30), Err(Away)); }
+}
 
 #[test]
 fn a_server_alone_has_no_store() { assert!(shared().is_none()); }
