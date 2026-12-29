@@ -67,7 +67,7 @@ fn answer(store: &'static dyn Store, line: &str, held: &mut Vec<Lock>) -> String
 
 fn main() -> ExitCode {
     let address = env::var("REDIS_URL").ok().and_then(|url| Address::read(&url)).unwrap();
-    if let Err(why) = onlinelink::start(&address, true) { eprintln!("{why}"); return ExitCode::from(2); }
+    if let Err(why) = onlinelink::start(&address, std::env::var("QUIET").is_err()) { eprintln!("{why}"); return ExitCode::from(2); }
     let Some(store) = onlinelink::shared() else { return ExitCode::from(3) };
     println!("started");
     let mut held = Vec::new();

@@ -74,17 +74,19 @@ impl Link {
         Ok(socket)
     }
 
-    /// The listening thread.
+    /// The listening thread. It ends when the server stops.
     pub fn listen(&self, patterns: &[String], channels: &[String], listener: &mut dyn Listener) {
-        let (mut pause, mut deaf) = (SHORTEST, false);
+        let (mut pause, mut away) = (SHORTEST, false);
         loop {
             let since = Instant::now();
             let ended = self.join(patterns, channels).and_then(|mut socket| {
-                if std::mem::take(&mut deaf) { self.note("Messages come from Redis again."); }
+                if !self.hears(&socket) { return Ok(()); }
+                if std::mem::take(&mut away) { self.note("Messages come from Redis again."); }
                 listener.joined();
                 hear(&mut socket, listener)
             });
-            if let Err(trouble) = ended && !std::mem::replace(&mut deaf, true) {
+            if self.deaf() { return; }
+            if let Err(trouble) = ended && !std::mem::replace(&mut away, true) {
                 self.note(&format!("No messages come from Redis. {trouble}"));
             }
             if since.elapsed() > LONGEST { pause = SHORTEST; }

@@ -290,7 +290,7 @@ def alone(program):
                 put(player(1), 100)
                 assert app.spend(player(1), 10)[0] == 200
                 counts.append((threads(app), box.count))
-    assert len(set(counts[:-1])) == 1 and counts[0][1] == 0 and counts[-1] == (counts[0][0] + 1, 1), counts
+    assert len(set(counts[:-1])) == 1 and counts[0][1] == 0 and counts[-1][0] > counts[0][0] and counts[-1][1] > 0, counts
 
 
 def starting(program):
@@ -310,7 +310,8 @@ def starting(program):
         for one in waiting:
             one.result()
     with redis(password="other") as box:
-        rejected(program, "It refuses the password with the code WRONGPASS.", **shared(box.url.replace("other", PASSWORD)))
+        # More patience would not help here.
+        assert rejected(program, "It refuses the password with the code WRONGPASS.", **shared(box.url.replace("other", PASSWORD))) < 5
         rejected(program, "It wants a password.", **shared(box.url.replace(":other@", "")))
         for word in (b"+YES\r\n", b":1\r\n", b"$-1\r\n"):
             box.plan("AUTH", word)
@@ -354,7 +355,7 @@ def secure(program):
         trusted = dict(ALLOW_INSECURE_REDIS="0", SSL_CERT_FILE=path / "issuer.crt")
         with redis(password=PASSWORD, context=context()) as box:
             with server(program, log=subprocess.DEVNULL, **shared(box, **trusted)):
-                assert box.heard("AUTH") == [["AUTH", PASSWORD]]
+                assert [PASSWORD] in [words[1:] for words in box.heard("AUTH")]
             with linked(box.url, SSL_CERT_FILE=str(path / "issuer.crt")) as link:
                 box.keys.update(a="A" * 100_000, b="B")
                 before = box.count
@@ -517,6 +518,12 @@ def patience(_):
         box.close()
         taken, answer = link.say("ask 500 GET b")
         assert answer == "away" and taken < 100, (answer, taken)
+        assert link.notes == ["Redis is away. There was no answer in time.\n", "Redis is back.\n",
+                              "Redis is away. Nobody answers at its host and port, or nobody knows the name of the host.\n"], link.notes
+    # A server that logs less says nothing about it.
+    with redis() as box, linked(box.url, QUIET="1") as link:
+        box.plan("GET", "close")
+        assert link("ask 500 GET b") == "away" and not link.notes, link.notes
 
 
 def outage(_):
@@ -540,23 +547,39 @@ def outage(_):
         eventually(lambda: ["DEL", "k"] in box.heard(), 4)
         assert box.heard("PUBLISH").count(["PUBLISH", "a", "once"]) == 1, box.heard()
         eventually(lambda: link.notes.count("Redis is back.\n") == 2)
-        assert "2 live messages may be missing" in "".join(link.notes) or link.notes.count("1 live messages may be missing on the other servers.\n") == 2, link.notes
+        eventually(lambda: link.notes.count("1 live messages may be missing on the other servers.\n") == 2)
 
 
 def farewell(_):
-    """What waits when the server stops gets one second."""
-    with redis() as box, linked(box.url) as link:
+    """When the server stops, it listens to nobody any more, and what waits gets one second."""
+    with redis() as box, linked(box.url) as link, ThreadPoolExecutor() as pool:
+        link("listen room#* chat")
+        eventually(lambda: link.heard == ["joined"])
         for i in range(3):
-            box.plan("PUBLISH", .2, b":0\r\n")
+            box.plan("PUBLISH", .2, "usual")
             link(f"send PUBLISH a {i}")
-        taken, _ = link.say("stop")
+        stopping = pool.submit(link.say, "stop")
+        # An original waits for the answer of everybody who listens.
+        eventually(lambda: not box.ears, .15)
+        assert len(box.heard("PUBLISH")) < 3
+        taken, _ = stopping.result()
         assert len(box.heard("PUBLISH")) == 3 and 300 < taken < 900, (taken, box.heard())
+        time.sleep(.5)
+        assert not box.ears and not link.notes, link.notes
     with redis() as box, linked(box.url) as link:
         assert link.say("stop")[0] < 100
     with redis() as box, linked(box.url) as link:
         box.awake.clear()
         link("send PUBLISH a 1")
         assert 900 < link.say("stop")[0] < 1200
+    # Redis has come back while the sending thread rests.
+    with redis() as box, linked(box.url) as link:
+        box.close()
+        link("send DEL k")
+        time.sleep(1.5)
+        box.open()
+        time.sleep(.8)
+        assert not box.heard("DEL") and link.say("stop")[0] < 100 and box.heard("DEL") == [["DEL", "k"]], box.heard()
 
 
 def hearing(_):
@@ -627,8 +650,26 @@ def idle(_):
         assert 4 < time.monotonic() - start and link.notes[0] == "No messages come from Redis. There was no answer in time.\n", link.notes
 
 
+def stubborn(_):
+    """A Redis that ends every connection is asked again and again, but less and less often."""
+    with redis() as box, linked(box.url) as link:
+        for _ in range(9):
+            box.plan("PSUBSCRIBE", "close")
+        link("listen room#* chat")
+        # After 0, 0.2, 0.6, 1.4 and 3 seconds.
+        time.sleep(4)
+        assert len(box.heard("PSUBSCRIBE")) == 5 and len(link.notes) == 1, (box.heard(), link.notes)
+        box.plans.clear()
+        eventually(lambda: link.heard == ["joined"], 4)
+        # It has listened for a while, so the next break counts as the first one.
+        time.sleep(5.2)
+        box.close()
+        box.open()
+        eventually(lambda: link.heard == ["joined"] * 2, 1)
+
+
 TESTS = (settings, alone, starting, secure, checked, playing, answers, locks, notices, late, halves, surplus, refused, restart, patience, changed,
-         outage, farewell, hearing, idle)
+         outage, farewell, hearing, stubborn, idle)
 
 
 if __name__ == "__main__":

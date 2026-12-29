@@ -143,6 +143,9 @@ impl Socket {
         }
     }
 
+    /// Another handle of the same connection. Whoever shuts it down ends the connection for both.
+    pub fn twin(&self) -> Option<TcpStream> { self.line.bare().try_clone().ok() }
+
     pub fn ask(&mut self, words: &[&[u8]], end: Instant) -> Result<Answer, Trouble> {
         self.say(&command(words), end)?;
         self.next(end)
@@ -285,19 +288,26 @@ mod tests {
 
     #[test]
     fn a_silent_address_leaves_time_for_the_next_one() {
-        let (silent, open) = (TcpListener::bind("127.0.0.1:0").unwrap(), TcpListener::bind("127.0.0.1:0").unwrap());
-        let addresses = vec![silent.local_addr().unwrap(), open.local_addr().unwrap()];
+        let listeners = [(); 3].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+        let [silent, open, never] = listeners.each_ref().map(|one| one.local_addr().unwrap());
         let source = Source::new(Address::read("redis://:pw@localhost").unwrap()).unwrap_or_else(|why| panic!("{why}"));
         let redis = thread::spawn(move || {
-            let (mut stream, _) = open.accept().unwrap();
-            let mut heard = [0; 22];
-            stream.read_exact(&mut heard).unwrap();
-            stream.write_all(b"+OK\r\n").unwrap();
-            (stream, heard)
+            for said in ["+OK\r\n", "-WRONGPASS pw\r\n"] {
+                let (mut stream, _) = listeners[1].accept().unwrap();
+                let mut heard = [0; 22];
+                stream.read_exact(&mut heard).unwrap();
+                assert_eq!(&heard[..], &b"*2\r\n$4\r\nAUTH\r\n$2\r\npw\r\n"[..]);
+                stream.write_all(said.as_bytes()).unwrap();
+                let _ = stream.read(&mut heard);
+            }
+            // Whoever refuses the password speaks for all addresses.
+            listeners[2].set_nonblocking(true).unwrap();
+            assert!(listeners[2].accept().is_err());
         });
-        let end = Instant::now().checked_add(Duration::from_secs(2)).unwrap();
-        assert!(source.first(addresses, end).is_ok_and(|mut socket| socket.quiet()));
-        assert_eq!(&redis.join().unwrap().1[..], &b"*2\r\n$4\r\nAUTH\r\n$2\r\npw\r\n"[..]);
+        let soon = || Instant::now().checked_add(Duration::from_secs(2)).unwrap();
+        assert!(source.first(vec![silent, open], soon()).is_ok_and(|mut socket| socket.quiet()));
+        assert_eq!(source.first(vec![open, never], soon()).err(), Some(Trouble::Password("WRONGPASS".to_string())));
+        redis.join().unwrap();
     }
 
     #[test]

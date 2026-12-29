@@ -67,7 +67,7 @@ pub fn listen(patterns: &[&str], channels: &[&str], mut listener: impl Listener 
     thread::Builder::new().spawn(listening).map(drop).map_err(|_| "Cannot start the thread that listens to Redis.")
 }
 
-/// Gives the notices that still wait one second. The server is over after that.
+/// Stops listening and gives the notices that still wait one second. The server is over after that.
 pub fn stop() { if let Some(link) = LINK.get() { link.stop(); } }
 
 /// None if another server holds this key.

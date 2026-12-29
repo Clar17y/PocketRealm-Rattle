@@ -4,6 +4,7 @@ use crate::queue::{Queue, Words};
 use crate::socket::{Socket, Source, Trouble, command};
 use crate::{Address, Answer, Away, Store, held, wait};
 use std::io::{self, Write};
+use std::net::{Shutdown, TcpStream};
 use std::sync::{Condvar, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
@@ -28,6 +29,7 @@ pub struct Link {
     pool: Mutex<Pool>,
     queue: Mutex<Queue>,
     news: Condvar,
+    ear: Mutex<Ear>,
     secret: [u8; 32],
     drawn: AtomicU64,
     log: bool,
@@ -41,6 +43,10 @@ struct Pool {
     away: bool,
     refused: Option<Instant>,
 }
+
+/// The connection that listens, so that the stop can end it.
+#[derive(Default)]
+struct Ear { line: Option<TcpStream>, over: bool }
 
 fn version(info: &[u8]) -> Option<(u32, u32)> {
     let text = std::str::from_utf8(info).ok()?;
@@ -81,7 +87,7 @@ impl Link {
             thread::sleep(pause);
         };
         let pool = Pool { idle: vec![(socket, Instant::now())], ..Pool::default() };
-        Ok(Self { source, pool: Mutex::new(pool), queue: Mutex::default(), news: Condvar::new(), secret, drawn: AtomicU64::new(0), log })
+        Ok(Self { source, pool: Mutex::new(pool), queue: Mutex::default(), news: Condvar::new(), ear: Mutex::default(), secret, drawn: AtomicU64::new(0), log })
     }
 
     pub(crate) fn note(&self, text: &str) { if self.log { let _ = writeln!(io::stderr(), "{text}"); } }
@@ -151,11 +157,11 @@ impl Link {
     /// Waits until there is something to send. False if the server stops and nothing is left.
     fn work(&self) -> bool {
         loop {
+            self.sweep();
             let queue = held(&self.queue);
             if !queue.is_empty() { return true; }
             if queue.stopping { return false; }
             drop(wait(&self.news, queue, SWEEP));
-            self.sweep();
         }
     }
 
@@ -184,13 +190,14 @@ impl Link {
                 continue;
             }
             queue.failed(batch);
+            if queue.stopping { break; }
             let since = Instant::now();
             while !queue.stopping {
                 let left = pause.saturating_sub(since.elapsed());
                 if left.is_zero() { break; }
                 queue = wait(&self.news, queue, left);
             }
-            if queue.stopping { break; }
+            // Before the server stops, Redis may be back. So there is one more try.
             queue.again(Instant::now());
             pause = (pause * 2).min(LONGEST);
         }
@@ -198,7 +205,21 @@ impl Link {
         self.news.notify_all();
     }
 
+    /// False if the server stops, so nobody listens any more.
+    pub(crate) fn hears(&self, socket: &Socket) -> bool {
+        let mut ear = held(&self.ear);
+        ear.line = socket.twin();
+        !ear.over
+    }
+
+    pub(crate) fn deaf(&self) -> bool { held(&self.ear).over }
+
+    /// The others wait for answers of everybody who listens. So that connection ends first.
     pub fn stop(&self) {
+        let mut ear = held(&self.ear);
+        ear.over = true;
+        if let Some(line) = ear.line.take() { let _ = line.shutdown(Shutdown::Both); }
+        drop(ear);
         let since = Instant::now();
         let mut queue = held(&self.queue);
         queue.stopping = true;
