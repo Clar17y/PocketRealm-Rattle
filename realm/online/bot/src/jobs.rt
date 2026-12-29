@@ -14,7 +14,19 @@ enum Task {
 }
 
 #[derive(Clone, Copy)]
-enum Job { Links, Tickets, Notices }
+pub(crate) enum Job { Links, Tickets, Notices }
+
+pub(crate) fn answer(bot: &Bot, i: &Interaction) {
+    if router::run(bot, i).is_err() { log::warn("Failed to handle Discord interaction"); }
+}
+
+pub(crate) fn poll(bot: &Bot, job: Job) {
+    match job {
+        Job::Links => roles::run(bot),
+        Job::Tickets => { if flows::triage::run(bot).is_err() { log::warn("Triage poll failed"); } }
+        Job::Notices => { if flows::notices::run(bot).is_err() { log::warn("Notification poll failed"); } }
+    }
+}
 
 impl Job {
     fn bit(self) -> u8 {
@@ -82,9 +94,7 @@ impl Pool {
     fn worker(&self, bot: &Bot) {
         loop {
             match self.take() {
-                Task::Answer(i) => {
-                    if router::run(bot, &i).is_err() { log::warn("Failed to handle Discord interaction"); }
-                }
+                Task::Answer(i) => answer(bot, &i),
                 Task::Chat(key, message, channel) => {
                     let award = xp::prepare(&bot.claims, &bot.settings, &key, &message, &channel);
                     self.lock().evaluating.remove(&key);
@@ -93,11 +103,7 @@ impl Pool {
                 }
                 Task::Welcome(data) => welcome::run(bot, &data),
                 Task::Poll(job) => {
-                    match job {
-                        Job::Links => roles::run(bot),
-                        Job::Tickets => { if flows::triage::run(bot).is_err() { log::warn("Triage poll failed"); } }
-                        Job::Notices => { if flows::notices::run(bot).is_err() { log::warn("Notification poll failed"); } }
-                    }
+                    poll(bot, job);
                     self.lock().finish(job);
                 }
             }

@@ -18,6 +18,7 @@ rattle_library(
 rattle_library(
     name = "botscenarios",
     root = "src/scenario.rt",
+    const_eval = True,
     deps = BOT_DEPS,
 )
 
