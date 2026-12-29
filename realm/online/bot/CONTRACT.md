@@ -101,6 +101,13 @@ holds the claim until expiry. The private confirmation of a duel can fail indepe
 registration of its public message. A lost ticket registration response can mean the game
 already saved the message. Leave the card in place and hold its claim. A definite refusal
 permits rollback. A failed rollback or an unconfirmed thread mapping may need manual repair.
+In the paired trouble recording the original deletes the card after either lost registration reply.
+It can then leave a saved mapping pointing to a deleted message. This bot also skips the next poll
+for that ticket while the claim is live, even if the request never reached the server.
+
+In a duel with two simultaneous acceptances, the original can return the refusal before finishing
+the simulation. The server here claims and finishes in one transaction. The successful reply can
+come first. Independent interaction callbacks can also arrive in either order.
 
 A lost notice acknowledgement leaves the delivery suppressed until expiry. An unanswered
 message send is also suppressed. A lost XP role receipt is not queued for a later attempt.
