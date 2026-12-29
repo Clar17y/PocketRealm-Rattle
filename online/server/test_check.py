@@ -436,6 +436,8 @@ class Records(unittest.TestCase):
             "changed_bytes": "AssertionError('valid signature rejected')",
             "bot_key": "AssertionError('bot key ignored')",
             "reuse_code": "AssertionError('used code accepted')",
+            "season_rank": "AssertionError('missing season rank')",
+            "pending": "AssertionError('pending notice deleted')",
             "late_code": "AssertionError('expired code accepted')",
             "repeat_duel": "AssertionError('duel resolved twice')",
             "push_player": "AssertionError('parallel sends for one player')",

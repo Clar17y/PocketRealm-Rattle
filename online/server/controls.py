@@ -224,6 +224,13 @@ def outside_edits(helper):
             ("if !queue.as_ref()", f'if {switch("twice_ticket")} {{ if let Some(q) = queue {{ q.put(body.clone()); }} }} if !queue.as_ref()'),
         ],
         "parts/discord/src/notes.rt": [("if links.is_empty()", f'if !({switch("unlinked")}) && links.is_empty()')],
+        "parts/discord/src/sweep.rt": [
+            ("WHERE delivered_at<TIMESTAMP", "WHERE COALESCE(delivered_at,CASE WHEN $2::boolean THEN created_at END)<TIMESTAMP"),
+            ("&[&cutoff])?;", f'&[&cutoff, &({switch("pending")})])?;'),
+        ],
+        "parts/discord/member/src/reads.rt": [
+            ("p.season.is_none() || p.active", f'p.season.is_none() || (p.active && !({switch("season_rank")}))'),
+        ],
         "parts/discord/src/xp.rt": [("grant(old.daily.max(0) as u32,", f'grant(if {switch("over_cap")} {{ 0 }} else {{ old.daily.max(0) as u32 }},')],
         "parts/discord/member/src/links.rt": [
             ("AND used_at IS NULL AND expires_at>", "AND (used_at IS NULL OR $3::boolean) AND ($4::boolean OR expires_at>"),

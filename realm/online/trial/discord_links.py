@@ -287,7 +287,54 @@ def ingredients(program):
         sql("DELETE FROM crafting_recipes WHERE id='craft'; DELETE FROM item_templates WHERE id='hammer'")
 
 
+def season_rank(program):
+    who = player(1)
+    path = f"users/{USER}/rank/skill_mining?guildId={GUILD}"
+    skill = f"player_id='{who}' AND skill_type='mining'"
+    with prepared(program, RANKING_SECONDS=2, KEPT_STATEMENTS=0) as app:
+        assert claim(app, 1, issue(app, USER))[0] == 201
+        assert sql(f"SELECT season_id IS NULL FROM players WHERE id='{who}'") == [["t"]]
+        old = sql(f"SELECT level,xp FROM player_skills WHERE {skill}")
+        sql(f"""BEGIN;
+            INSERT INTO seasons(id,name,status,starts_at,ends_at)
+                VALUES ('rank-test','Test','active',now()-interval '1 day',now()+interval '1 day');
+            UPDATE players SET season_id='rank-test' WHERE id='{who}';
+            INSERT INTO player_skills(id,player_id,skill_type,level,xp) VALUES ('rank-mine','{who}','mining',12,1000)
+                ON CONFLICT (player_id,skill_type) DO UPDATE SET level=12,xp=1000;
+            COMMIT""")
+
+        def read():
+            status, body = bot(app, path)
+            assert status == 200
+            return body["rank"]
+
+        try:
+            first = read()
+            assert first["category"] == "skill_mining"
+            assert (first["rank"], first["score"], first["totalPlayers"]) == (1, 12, 1), "missing season rank"
+            sql(f"UPDATE player_skills SET level=13 WHERE {skill}")
+            time.sleep(2.1)
+            sql("ALTER TABLE player_skills RENAME COLUMN level TO hidden_level")
+            try:
+                assert read() == first
+            finally:
+                sql("ALTER TABLE player_skills RENAME COLUMN hidden_level TO level")
+            fresh = read()
+            assert fresh["score"] == 13 and fresh["lastRefreshedAt"] > first["lastRefreshedAt"]
+            sql("UPDATE seasons SET status='ended' WHERE id='rank-test'")
+            ended = read()
+            assert (ended["rank"], ended["score"], ended["totalPlayers"]) == (None, None, 0)
+        finally:
+            sql(f"""UPDATE players SET season_id=NULL WHERE id='{who}';
+                DELETE FROM seasons WHERE id='rank-test'""")
+            if old:
+                sql(f"UPDATE player_skills SET level={old[0][0]},xp={old[0][1]} WHERE {skill}")
+            else:
+                sql(f"DELETE FROM player_skills WHERE {skill}")
+
+
 def ranking(program):
+    season_rank(program)
     path = f"users/{USER}/rank/character_level?guildId={GUILD}"
     for interval in (2, 0):
         with prepared(program, RANKING_SECONDS=interval) as app:

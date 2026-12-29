@@ -43,6 +43,7 @@ CASES = {
         "bot_key": ("guards", r"AssertionError\('bot key ignored'\)"),
     },
     "discord_links.py": {
+        "season_rank": ("ranking", r"AssertionError\('missing season rank'\)"),
         "reuse_code": ("code_lifetime", r"AssertionError\('used code accepted'\)"),
         "late_code": ("code_lifetime", r"AssertionError\('expired code accepted'\)"),
         "repeat_duel": ("duels", r"AssertionError\('duel resolved twice'\)"),
@@ -60,6 +61,7 @@ CASES = {
         "gone_push": ("outcomes", r"AssertionError\('subscription kept after 410'\)"),
     },
     "discord_desk.py": {
+        "pending": ("clocks", r"AssertionError\('pending notice deleted'\)"),
         "twice_scout": ("scout", r"AssertionError\('scout notice count'\)"),
         "lost_notice": ("delivery", r"AssertionError\('lost notice after commit'\)"),
         "twice_ticket": ("delivery", r"AssertionError\('ticket posted twice'\)"),

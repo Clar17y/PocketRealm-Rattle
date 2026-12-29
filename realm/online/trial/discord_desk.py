@@ -3,11 +3,12 @@ import json
 import os
 import tempfile
 import time
+from contextlib import closing
 
 import outside
 import rounds
 import rows
-from check import Proxy, contend, receipts, recording, run_tests, server, soon, sql, standstill
+from check import Proxy, Session, contend, receipts, recording, run_tests, server, soon, sql, standstill
 
 ON = dict(DISCORD_INTERNAL_API_KEY=outside.BOT_KEY)
 GUILD, USER, OTHER = ("12345678901234567" + str(i) for i in range(3))
@@ -276,17 +277,32 @@ def clocks(program):
     with server(program, ONLINE_TRIAL=0):
         soon("SELECT subject FROM rattle.cooldowns WHERE subject='desk-test'", [])
     assert sql(f"SELECT count(*) FROM {EVENTS}") == [["2"]]
+    sql(f"""SET TIME ZONE 'UTC';
+        INSERT INTO {EVENTS}(id,discord_guild_id,type,payload,created_at,delivered_at) VALUES
+        ('pending','{GUILD}','boss_appeared','{{}}',now()-interval '31 days',NULL),
+        ('near','{GUILD}','other','{{}}',now()-interval '31 days',now()-interval '29 days 23 hours'),
+        ('held','{GUILD}','other','{{}}',now()-interval '31 days',now()-interval '31 days')""")
     # The second bank fills after the scan starts but before its individual job.
     sql(f"""CREATE FUNCTION rattle.refill() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN UPDATE turn_banks SET current_turns=64799,last_regen_at=clock_timestamp() WHERE player_id<>'{a}';
         PERFORM pg_sleep(1.2); RETURN OLD; END $$;
         CREATE TRIGGER refill BEFORE DELETE ON {EVENTS} FOR EACH ROW EXECUTE FUNCTION rattle.refill()""")
     try:
-        with server(program, ONLINE_TRIAL=0, **ON):
-            soon(f"SELECT discord_user_id,armed FROM {PREFS} ORDER BY 1", [[USER, "f"], [OTHER, "t"]])
-            soon(f"SELECT last_fired_at < updated_at FROM {PREFS} WHERE discord_user_id='{USER}'", [["t"]])
+        with closing(Session()) as holder:
+            assert holder.ask(f"BEGIN; SELECT id FROM {EVENTS} WHERE id='held' FOR UPDATE;") == ["held"]
+            with server(program, ONLINE_TRIAL=0, **ON) as app:
+                try:
+                    soon(f"SELECT id FROM {EVENTS} WHERE id='old'", [])
+                    soon(f"SELECT count(*) FROM {EVENTS} WHERE type='turns_capped'", [["1"]])
+                    assert sql(f"SELECT id FROM {EVENTS} WHERE delivered_at IS NOT NULL ORDER BY 1") == [["held"], ["near"], ["young"]]
+                    assert any(e["id"] == "pending" for e in bot(app, "notifications/pending")["events"]), "pending notice deleted"
+                    soon(f"SELECT discord_user_id,armed FROM {PREFS} ORDER BY 1", [[USER, "f"], [OTHER, "t"]])
+                    soon(f"SELECT last_fired_at < updated_at FROM {PREFS} WHERE discord_user_id='{USER}'", [["t"]])
+                finally:
+                    holder.ask("ROLLBACK;")
     finally:
         sql(f"DROP TRIGGER refill ON {EVENTS}; DROP FUNCTION rattle.refill()")
+        sql(f"DELETE FROM {EVENTS} WHERE id IN ('held','near','pending')")
     assert sql(f"SELECT id FROM {EVENTS} WHERE delivered_at IS NOT NULL") == [["young"]]
     assert sql(f"SELECT dedup_key LIKE 'turns_capped:{a}:%:new' FROM {EVENTS} WHERE type='turns_capped'") == [["t"]]
     with server(program, ONLINE_TRIAL=0, **ON):
