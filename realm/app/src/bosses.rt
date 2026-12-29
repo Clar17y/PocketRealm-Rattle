@@ -424,8 +424,10 @@ impl Ledger {
         let (d, s) = self.prepare(files, Command::Join(actor, auto), now)?;
         let notice = if row == 0 { format!("Signed up for round {} · Spent {} turns", round, boss_log::PLACE) }
             else { format!("Auto re-signup is {}", if auto { "on" } else { "off" }) };
-        let after = s.changes.first().map_or(g, |c| &c.game);
-        let html = self.view(&s.next, files.group, actor, after, &format!("/bosses/{}", id), now, Some(&notice))?;
+        let mut after = s.changes.first().map_or(g, |c| &c.game).clone();
+        after.raids.away = g.raids.away;
+        after.raids.boss_signup = false;
+        let html = self.view(&s.next, files.group, actor, &after, &format!("/bosses/{}", id), now, Some(&notice))?;
         Ok((html, self.commit(files, &d, s)?))
     }
 
@@ -1263,9 +1265,13 @@ pub mod tests {
         let mut ledger = camp.start(at).unwrap();
         ledger.run(&mut camp.files(), Job::Spawn(WOLF, 2, 7), at).unwrap();
         let send = |camp: &mut Camp, ledger: &mut Ledger, actor: u32, row: u32, auto: bool| {
-            let g = camp.game(actor, at);
+            let mut g = camp.game(actor, at);
+            g.raids.away = actor == 1;
+            g.raids.boss_signup = row == 0 && g.raids.away;
             let form = format!("player={}&rev=1&fight=1&row={}{}", NAMES[actor as usize - 1], row, if auto { "&auto=1" } else { "" });
             ledger.join(&mut camp.files(), actor, &g, &form, at).map(|(html, _)| {
+                assert_eq!(html.contains("You are on an expedition"), actor == 1);
+                assert!(!html.contains("You can still sign up for a world boss"));
                 html.split_once(r#"name="row" value=""#).unwrap().1.split('"').next().unwrap().parse::<u32>().unwrap()
             })
         };

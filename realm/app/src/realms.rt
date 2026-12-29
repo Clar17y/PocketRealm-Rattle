@@ -386,7 +386,7 @@ impl Realms {
         let mut hint = if path == "/" { season_page::hint(&self.seasons.book, actor) } else { String::new() };
         if matches!(path, "/" | "/guild") {
             let party = self.playing(actor);
-            crate::raid_page::recruiting(&mut hint, &party.raids.state, party.guilds.present.hall.seat(actor).guild, time);
+            crate::raid_page::recruiting(&mut hint, &party.raids.state, party.guilds.present.hall.seat(actor).guild, actor, time);
         }
         if hint.is_empty() { return Ok(html); }
         const MAIN: &str = r#"<main class="wrap">"#;

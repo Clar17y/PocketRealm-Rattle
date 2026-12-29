@@ -99,12 +99,14 @@ fn needed(run: &Run) -> String {
     }
 }
 
-pub fn recruiting(out: &mut String, state: &State, guild: u32, now: u64) {
+pub fn recruiting(out: &mut String, state: &State, guild: u32, actor: u32, now: u64) {
     let Some(run) = state.open(guild).filter(|r| r.step.status == RECRUITING) else { return };
     let _ = write!(out, r#"<div class="notice"><a href="/expeditions">Tier {} expedition</a> is recruiting. "#, run.tier);
-    if run.step.wipes > 0 { out.push_str("After a defeat everyone must sign up again. "); }
+    let paid = run.party.iter().any(|m| m.actor == actor);
+    if paid { out.push_str("You’re signed up for this attempt. "); }
+    else if run.step.wipes > 0 { out.push_str("After a defeat you must sign up again. "); }
     if run.step.next > now {
-        let _ = write!(out, "Sign up by {}. ", moment(run.step.next));
+        let _ = write!(out, "{} {}. ", if paid { "Sign-ups close" } else { "Sign up by" }, moment(run.step.next));
     } else {
         out.push_str("The start check is due. ");
     }

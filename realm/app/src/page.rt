@@ -4029,7 +4029,7 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "PREREQUISITE_NOT_MET" => r#"Learn the required <a href="/talents">talents</a> first."#,
         "SKILL_GATE_NOT_MET" => r#"Raise your combat skill to the level shown in <a href="/talents">Talents</a>."#,
         "NOTHING_TO_RESPEC" => r#"You have no <a href="/talents">talents</a> to reset."#,
-        "EXPEDITION_LOCKED" => r#"You are on an expedition. You can do this when the <a href="/expeditions">expedition</a> ends."#,
+        "EXPEDITION_LOCKED" => r#"You are on an expedition. You can do this when the current attempt ends. <a href="/expeditions">View expedition</a>."#,
         "ACTIVE_EXPEDITION_EXISTS" => r#"Your guild already has an <a href="/expeditions">expedition</a>."#,
         "WEEKLY_COOLDOWN" | "BETWEEN_COOLDOWN" => r#"It is too early for another expedition. <a href="/expeditions">See when the next can start</a>."#,
         "NO_THEMES" => "Expeditions of this tier do not exist yet.",
@@ -4232,7 +4232,7 @@ mod tests {
     fn access_refusals_explain_the_specific_action() {
         for (code, path, message) in [
             ("NOT_FOUND", "achievement-claim", "achievement"),
-            ("EXPEDITION_LOCKED", "travel", "You are on an expedition"),
+            ("EXPEDITION_LOCKED", "train", "when the current attempt ends"),
             ("ROUND_IN_PROGRESS", "expedition-instant", "already resolved"),
             ("INVALID_ITEM", "expedition-buy", "Expedition Shop"),
         ] {
