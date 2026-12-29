@@ -6,6 +6,8 @@ export default async function () {
     WHERE z.name='Forest Edge' AND z.season_id IS NULL ORDER BY 1 LIMIT 1`)
   for (const [here, there] of [['a', 'b'], ['b', 'a']]) {
     const me = await player(here, { name: 'Delver', level: 60, turns: 60000, zone: 'Forest Edge', role: 'admin' })
+    // A new character has no attribute points and sometimes loses. Then nothing is paid, and the last check is bad without a fault.
+    await sql(`UPDATE players SET attributes='{"vitality":0,"strength":60,"dexterity":0,"intelligence":0,"luck":0,"evasion":60}' WHERE id=$1`, me.id)
     const way = ` (${KINDS[here]} first, then ${KINDS[there]})`
     const nest = async () => {
       await me.ask(here, 'POST', '/admin/encounter/spawn', { mobFamilyId: family, zoneId: zone, size: 'small' })
@@ -31,6 +33,6 @@ export default async function () {
     const auto = await act(there, both, 'auto-resolve')
     const paid = await sql(`SELECT (result->>'room')::int room, count(*)::int n FROM activity_logs WHERE player_id=$1 AND result->>'siteId'=$2
       AND (result->'rewards'->>'xp')::float8>0 GROUP BY 1 ORDER BY 1`, me.id, both)
-    check('no room pays twice' + way, paid.length > 0 && paid.every(row => row.n === 1), [begun, ends, auto.status, paid])
+    check('no room pays twice' + way, paid.length > 0 && paid.every(row => row.n === 1), [begun, ends, [auto.status, auto.json?.outcome], paid])
   }
 }

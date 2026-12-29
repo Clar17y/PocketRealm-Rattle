@@ -101,6 +101,8 @@ If a seen prefix is unknown, practice and initial room snapshots use the base cr
 Site labels can still show the stored prefix.
 With positive HP training plays the current plan without carried potions or guild
 bonuses. The 60 second cooldown starts after the fight, so time spent preparing it does not shorten the wait.
+In a shared world it also counts in Redis under `training:cooldown:PLAYER`, as in the original. The longer of the two waits
+counts, and without Redis only our own. `trial/shared_world.py practice` checks it.
 Training never pays turns, grants XP or persists wounds.
 
 ## Integration and limits

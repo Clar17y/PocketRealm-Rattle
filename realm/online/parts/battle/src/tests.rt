@@ -79,7 +79,7 @@ fn defence_scroll_applies_after_guild_rounding() {
 }
 
 #[test]
-fn only_the_start_of_a_fight_by_hand_looks_at_other_websites() {
+fn a_new_fight_looks_at_other_websites() {
     use onlinelink::{Answer, Away, Store};
     use std::sync::Mutex;
     struct Redis { said: Result<Answer, Away>, asked: Mutex<Vec<Vec<u8>>> }
@@ -94,15 +94,22 @@ fn only_the_start_of_a_fight_by_hand_looks_at_other_websites() {
     }
     let look = |action, said| {
         let redis = Redis { said, asked: Mutex::default() };
-        let act = Battle { player: "p".into(), username: "Trial".into(), request: String::new(), seed: 0, action, order: None, elsewhere: Cell::new(false) };
+        let act = Battle { player: "p".into(), username: "Trial".into(), request: String::new(), seed: 0, action, order: None, elsewhere: Cell::new(false), wait: Cell::new(0) };
         act.look(&redis);
-        (act.elsewhere.get(), String::from_utf8(redis.asked.into_inner().unwrap().join(&b',')).unwrap())
+        (act.elsewhere.get(), act.wait.get(), String::from_utf8(redis.asked.into_inner().unwrap().join(&b',')).unwrap())
     };
     let start = || Action::Enter("nest".into(), true);
     let question = "EXISTS encounter-combat:p:nest".to_string();
-    assert_eq!(look(start(), Ok(Answer::Number(1))), (true, question.clone()));
-    for said in [Ok(Answer::Number(0)), Ok(Answer::Nothing), Err(Away)] { assert_eq!(look(start(), said), (false, question.clone())); }
-    for other in [Action::Enter("nest".into(), false), Action::Round("nest".into(), None), Action::Abandon(None, Some("nest".into())), Action::Cooldown] {
-        assert_eq!(look(other, Ok(Answer::Number(1))), (false, String::new()));
+    assert_eq!(look(start(), Ok(Answer::Number(1))), (true, 0, question.clone()));
+    for said in [Ok(Answer::Number(0)), Ok(Answer::Nothing), Err(Away)] { assert_eq!(look(start(), said), (false, 0, question.clone())); }
+    for fight in [false, true] {
+        let practice = || if fight { Action::Train("mouse".into(), None) } else { Action::Cooldown };
+        let question = "TTL training:cooldown:p".to_string();
+        assert_eq!(look(practice(), Ok(Answer::Number(42))), (false, 42, question.clone()));
+        // Without a wait Redis says -2.
+        for said in [Ok(Answer::Number(-2)), Err(Away)] { assert_eq!(look(practice(), said), (false, 0, question.clone())); }
+    }
+    for other in [Action::Enter("nest".into(), false), Action::Round("nest".into(), None), Action::Abandon(None, Some("nest".into()))] {
+        assert_eq!(look(other, Ok(Answer::Number(1))), (false, 0, String::new()));
     }
 }

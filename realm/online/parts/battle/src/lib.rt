@@ -60,6 +60,8 @@ struct Battle {
     order: Option<rooms::Order>,
     /// The player is fighting by hand in this site on another website of a shared world.
     elsewhere: Cell<bool>,
+    /// The seconds until the next practice fight, as all websites of a shared world count them.
+    wait: Cell<u64>,
 }
 
 pub fn handles(route: &Route) -> bool {
@@ -112,7 +114,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
     };
     Ok(Some(Box::new(Battle {
         player: sender.player.clone(), username: sender.username.clone(), request: id.to_string(), seed, action, order,
-        elsewhere: Cell::new(false),
+        elsewhere: Cell::new(false), wait: Cell::new(0),
     })))
 }
 
@@ -175,11 +177,18 @@ impl Act for Battle {
 }
 
 impl Battle {
-    /// Only the start of a fight by hand asks. Without Redis nobody sees the other fight, and the room still pays once.
+    /// Only a practice fight and the start of a fight by hand ask. Without Redis nobody sees the other fight, and the room
+    /// still pays once. The wait after a practice fight then counts in the table alone.
     fn look(&self, store: &dyn onlinelink::Store) {
-        let Action::Enter(id, true) = &self.action else { return };
-        let held = store.ask(&[b"EXISTS", rooms::abroad(&self.player, id).as_bytes()], onlinelink::PATIENCE);
-        self.elsewhere.set(matches!(held, Ok(onlinelink::Answer::Number(count)) if count > 0));
+        match &self.action {
+            Action::Enter(id, true) => {
+                let held = store.ask(&[b"EXISTS", rooms::abroad(&self.player, id).as_bytes()], onlinelink::PATIENCE);
+                self.elsewhere.set(matches!(held, Ok(onlinelink::Answer::Number(count)) if count > 0));
+            }
+            Action::Train(..) | Action::Cooldown =>
+                self.wait.set(onlinewaits::left(store, &training::key(&self.player)).unwrap_or(0)),
+            _ => {}
+        }
     }
 
     fn guarded(&self, tx: &mut Tx<'_>, run: impl FnOnce(&mut Tx<'_>) -> Work<Done>) -> Work<Done> {

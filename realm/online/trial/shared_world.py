@@ -50,6 +50,8 @@ class Table(Redis):
                 return bulk(None)
             self.put(key, value, int(how[1]) / (1000 if how[0] == "PX" else 1))
             return bulk(old) if "GET" in how else b"+OK\r\n"
+        if name == "TTL":
+            return b":%d\r\n" % (round(self.ends[rest[0]] - time.time()) if rest[0] in self.keys else -2)
         if name == "EVAL" and "INCR" in rest[0]:
             _, _, key, life = rest
             count = int(self.keys.get(key, 0)) + 1
@@ -335,6 +337,33 @@ def chatting(program):
         say("Without Redis", "Without Redis")
 
 
+def practice(program):
+    """A practice fight on one website makes the player wait on all of them."""
+    mouse, key = "49b2bb4e-feef-4000-8000-000000000100", f"training:cooldown:{player(1)}"
+    with world(program) as (box, start):
+        sql(f"""INSERT INTO zones(id,name,travel_cost,zone_type,is_starter) VALUES ('forest','Forest Edge',1,'wilderness',false)
+                ON CONFLICT DO NOTHING;
+                INSERT INTO mob_templates(id,name,zone_id,hp,accuracy,defence,evasion,damage_min,damage_max,xp_reward)
+                VALUES ('{mouse}','Field Mouse','forest',8,8,1,2,1,3,4) ON CONFLICT DO NOTHING;
+                INSERT INTO player_bestiary(player_id,mob_template_id,kills,first_encountered_at)
+                VALUES ('{player(1)}','{mouse}',1,now()) ON CONFLICT DO NOTHING; DELETE FROM rattle.cooldowns WHERE subject='{key}'""")
+        one, other = start(), start()
+
+        def fight(site):
+            return site.ask("POST", "/api/v1/training/fight", player(1), {"mobTemplateId": mouse})[:2]
+        # The wait of an original, which our table does not know.
+        box.put(key, "1", 40)
+        status, body = fight(one)
+        assert (status, body["error"]["code"]) == (429, "TRAINING_COOLDOWN"), body
+        assert 38 <= one.ask("GET", "/api/v1/training/cooldown", player(1))[1]["cooldownSeconds"] <= 40
+        box.drop()
+        status, body = fight(one)
+        assert status == 200 and 58 < box.ends[key] - time.time() <= 60, (status, body)
+        # Without Redis our own servers still know it.
+        box.close()
+        assert fight(other)[0] == 429
+
+
 def crowns(program):
     """Nobody decides about the week without Redis, and no category gets crowns twice, even if Redis has forgotten the first ones."""
     # 1 January 1970 was a Thursday.
@@ -371,7 +400,7 @@ def crowns(program):
         eventually(lambda: not box.keys)
 
 
-TESTS = openers, draw, lost, stranger, late, stuck, unheard, forgotten, away, signing, chatting, crowns
+TESTS = openers, draw, lost, stranger, late, stuck, unheard, forgotten, away, signing, chatting, practice, crowns
 
 
 if __name__ == "__main__":
