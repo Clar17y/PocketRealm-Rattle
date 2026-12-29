@@ -5573,7 +5573,7 @@ mod tests {
         for path in ["/", "/map", "/explore"] {
             let html = crate::characters::scoped(render(&reset, path, NOW, None).unwrap(), Some("Rowan_01"));
             assert!(html.contains(r#"href="/c/Rowan_01/templates/1">Ember &lt;&amp;&gt;</a>"#));
-            assert!(html.contains("Locked actions use Defend") && html.contains("Carried potions"));
+            assert!(html.contains("Locked actions use Defend in ambushes.") && html.contains("Carried potions"));
             assert!(!html.contains("/play/explore"));
         }
     }

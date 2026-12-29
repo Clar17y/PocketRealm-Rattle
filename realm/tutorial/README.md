@@ -59,7 +59,7 @@ Two of them depend on what happens. **Loot Overflow** stands in Storage while lo
 ## Numbers to plan with
 
 - **Skills** shows your total level, the experience still missing for the next level of each skill and its XP rate.
-- **A combat template** estimates the cost of one pass in one fight. It uses the listed costs of all saved steps, including locked actions. In hunts, locked actions use Defend. You may run out of stamina or mana sooner than the estimate suggests.
+- **A combat template** estimates the cost of one pass in one fight. It uses the listed costs of all saved steps, including locked actions. Locked actions use Defend in hunts, ambushes, training and the Arena. They still work in site rooms, boss fights and expeditions. You may run out of stamina or mana sooner than the estimate suggests.
 - **Achievements** and **Quest board** show in brackets how many rewards wait for you.
 - **What's New** on Location lists what changed. The newest entry appears once.
 

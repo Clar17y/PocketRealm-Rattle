@@ -216,7 +216,7 @@ pub fn ambush_plan(out: &mut String, g: &Game) {
         let _ = write!(out, r#"<p>Active template · <a href="/templates/{}">{}</a><br>Each ambush starts at step one. HP, stamina, mana and the potions you pack carry over between fights. Victories can earn XP for multiple skills."#,
             item.id, escape_html(&item.name));
         if item.slots.iter().any(|s| locked(g, s)) {
-            out.push_str(r#"<br><b class="rotation-alert">Locked actions use Defend in hunts.</b> <a href="/talents">Relearn talents</a>"#);
+            out.push_str(r#"<br><b class="rotation-alert">Locked actions use Defend in ambushes.</b> <a href="/talents">Relearn talents</a>"#);
         }
         out.push_str("</p>");
     } else {
@@ -403,7 +403,7 @@ fn selected(out: &mut String, g: &Game, v: &View, time: u64, item: &Template, mo
     let locks = Locks::inspect(g, &item.slots);
     if locks != Locks::None {
         out.push_str(r#"<div class="panel"><b class="rotation-alert">Locked actions</b>
-<p>Locked actions use Defend in hunts. Every step must be unlocked to save a rotation edit. <a href="/talents">Relearn talents</a>"#);
+<p>Locked actions use Defend in hunts, ambushes, training and the Arena. They still work in site rooms, boss fights and expeditions. Every step must be unlocked to save a rotation edit. <a href="/talents">Relearn talents</a>"#);
         if editable {
             if let Locks::One(i) = locks {
                 let _ = write!(out, r#", <a href="/templates/{}/{}">edit step {}</a>"#, item.id, i, i+1);
@@ -715,7 +715,7 @@ mod tests {
         apply(&mut g, Edit::Add(1, slot));
         g.talents = talents::reset(&g.talents, talents::RESET_COST).unwrap();
         let after = page(&g, "/templates/1");
-        assert!(after.contains("including locked actions") && after.contains("Locked actions use Defend in hunts"));
+        assert!(after.contains("including locked actions") && after.contains("Locked actions use Defend in hunts, ambushes, training and the Arena. They still work in site rooms, boss fights and expeditions."));
         assert!(after.contains("Talent locked for Power Strike") && after.contains("Defend · Free</strong>"));
         assert!(after.contains(r#"href="/templates/1/set""#));
         assert!(!after.contains("template-add") && !after.contains("template-remove"));
