@@ -257,12 +257,46 @@ def rooms(program):
             assert status == 200, (status, answer)
             box.keys[key] = "{}"
         assert sql(f"SELECT count(*) FROM rattle.room_fights WHERE player_id='{who}'") == [["1"]]
+        # An original never sees the fight here. If the player leaves the site there, it is over here too.
+        def begun(i, **more):
+            who, path = battle.site(i, **more)
+            assert s.ask("POST", path + "start-room", who, {})[0] == 200
+            return who, path, path.split("/")[-2]
+
+        def over(who, path):
+            status, answer, _ = s.ask("POST", path + "round", who, {})
+            assert (status, answer["error"]["code"]) == (400, "NO_COMBAT_SESSION") and turns(who) == 1000, (status, answer)
+            assert not sql(f"SELECT 1 FROM rattle.room_fights WHERE player_id='{who}'")
+
+        who, path, site = begun(5)
+        sql(f"DELETE FROM encounter_sites WHERE id='{site}'; UPDATE players SET active_encounter_site_id=NULL WHERE id='{who}'")
+        over(who, path)
+        # The same if he clears the room there. His fight in the next room goes on there.
+        def cleared(site):
+            sql(f"UPDATE encounter_sites SET current_room=2,mobs=jsonb_set(mobs,'{{mobs,0,status}}','\"defeated\"') WHERE id='{site}'")
+
+        who, path, site = begun(6, rooms=2)
+        cleared(site)
+        key = f"encounter-combat:{who}:{site}"
+        box.keys[key] = "{}"
+        over(who, path)
+        status, answer, _ = s.ask("POST", path + "start-room", who, {})
+        assert (status, answer["error"]["code"]) == (409, "COMBAT_SESSION_ELSEWHERE") and key in box.keys, (status, answer)
+        # If he has not begun the next room there, he can begin it here.
+        who, path, site = begun(8, rooms=2)
+        cleared(site)
+        status, answer, _ = s.ask("POST", path + "start-room", who, {})
+        assert status == 200 and answer["currentRoom"] == 2, (status, answer)
+        # Still locked into a site that has gone, he fights on to the last round, as in the recording.
+        who, path, site = begun(7)
+        sql(f"DELETE FROM encounter_sites WHERE id='{site}'")
+        assert s.ask("POST", path + "round", who, {})[0] in (200, 409)
         # Without Redis nobody can see the other fight. The room still pays once, because the database decides.
         who, path, key = elsewhere(4)
         box.close()
         status, answer, taken = s.ask("POST", path + "start-room", who, {})
         assert status == 200 and taken < 1.5, (status, answer, taken)
-    print("  a second fight by hand refused, its key gone with the site, own fights and an absent Redis in nobody's way")
+    print("  a second fight by hand refused, its key gone with the site, a fight over that was left or won elsewhere")
 
 
 def caches(program):
