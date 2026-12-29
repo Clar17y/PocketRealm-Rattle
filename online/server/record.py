@@ -11,7 +11,7 @@ import sys
 
 import bot_replay
 import controls
-from steps import (ARCHIVES, COMPARE, CUTS, HERE, PROGRAMS, REALM, RECOVERY, RESULTS, ROOT, STEPS, WITH_POSTGRES,
+from steps import (ARCHIVES, COMPARE, CUTS, HERE, PROGRAMS, REALM, RECOVERY, RESULTS, ROOT, SERVER_TREES, STEPS, WITH_POSTGRES,
                    bot_catalogue, catalogue, digest, expected, inputs, named, read, sources, stated, statement_counts,
                    trial_cases, trials)
 
@@ -26,7 +26,7 @@ def save(path, data):
 
 def test_labels():
     targets = []
-    for tree in ("online", "storage", "foreign"):
+    for tree in SERVER_TREES:
         for rule in (REALM / tree).rglob("BUILD.bazel"):
             body = rule.read_text(encoding="utf8")
             if re.search(r"(?m)^\s*proved\s*=\s*False", body) or (
@@ -109,13 +109,14 @@ def rule_records():
 def comparison(text):
     api, *rules = [named.decode(line) for line in text.splitlines() if line.startswith("{")]
     expected_rules = rule_records()
-    if (api["different"] != 0 or api["compared"] != sum(api["codes"].values())
+    if (type(api.get("deferred")) is not int or not 0 <= api["deferred"] <= api["needsState"]
+            or api["different"] != 0 or api["compared"] != sum(api["codes"].values())
             or api["requests"] != api["compared"] + api["rules"] + api["needsState"] + api["unreadable"]
             or any(r["compared"] is not True for r in rules)
             or encode(rules) != encode(list(expected_rules.values()))):
         raise ValueError("comparison did not match")
     return {"api": api["compared"], "routes": api["routes"], "generated": api["generated"],
-            "routed": api["rules"], "state": api["needsState"], "unreadable": api["unreadable"],
+            "routed": api["rules"], "state": api["needsState"], "deferred": api["deferred"], "unreadable": api["unreadable"],
             "live": int(one(r"^(\d+) native comparisons passed$", text)),
             "letters": int(one(r"^(\d+) letters equal to emailService.ts$", text)),
             **{name: result["rows"] for name, result in zip(expected_rules, rules)}}
@@ -279,7 +280,12 @@ def trial_results(text):
             if observed != RECOVERY[cmd]:
                 raise ValueError(f"missing or repeated recovery result in {cmd}")
             result["recovery"][cmd] = observed
-        if script in required and script != "statements.py":
+        if script == "jobs.py":
+            marker = "ok expired and live fight sessions, loot, attempts, cooldowns and latency retention"
+            if part.splitlines().count(marker) != 1:
+                raise ValueError("missing or repeated retention result")
+            cases[script] = ["retention"]
+        elif script in required and script != "statements.py":
             cases[script] = CASE_OK.findall(part)
             if script == "check.py":
                 result["core"] = core_results(part)
@@ -348,9 +354,12 @@ def seal(entry, **more):
     return dict(entry, checksum=hashlib.sha256(encode(entry).encode()).hexdigest())
 
 
+IMAGE = r"sha256:[0-9a-f]{64}"
+
+
 def used(text):
     """What the step ran, from the start of its log, and the rest."""
-    header = r"image (sha256:[0-9a-f]{64})\n" + "".join(r"([0-9a-f]{64})  " + name + "\n" for name in PROGRAMS)
+    header = rf"image ({IMAGE})\n" + "".join(r"([0-9a-f]{64})  " + name + "\n" for name in PROGRAMS)
     match = re.match(header, text)
     if not match:
         raise ValueError("the log does not begin with the image of PostgreSQL and all programs")
@@ -517,7 +526,7 @@ def publish(out):
     readme = ROOT / "README.md"
     # Both texts come first, so nothing is written if one cannot be made.
     texts = {HERE / "REPORT.md": render(base, records), readme: labelled(readme.read_text(encoding="utf8"), not records)}
-    check_observations(read(RESULTS / "observations.json"), base)
+    check_observations(read(RESULTS / "observations.json"))
     for name, data in {"baseline": base, **records}.items():
         save(RESULTS / f"{name}.json", data)
     for path, text in texts.items():

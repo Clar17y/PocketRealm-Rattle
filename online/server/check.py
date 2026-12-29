@@ -1,5 +1,7 @@
 """Compare the release records with the sources and regenerate every reported number in memory."""
 from collections import Counter, defaultdict
+import hashlib
+import math
 import re
 import sys
 
@@ -32,13 +34,17 @@ def validate(records, base, current):
             "missing program digest")
     require(proof["bytes"].keys() == proof["programs"].keys() and type(proof["earlier_results"]) is bool
             and all(type(n) is int and n > 0 for n in [*proof["bytes"].values(), proof["seconds"]]), "incomplete build")
+    image = records["trials"].get("image")
+    require(isinstance(image, str) and re.fullmatch(record.IMAGE, image), "invalid PostgreSQL image")
     for name in WITH_POSTGRES:
         require(records[name]["programs"] == proof["programs"], f"{name} ran other programs than the proved ones")
-        require(records[name]["image"] == records["trials"]["image"], f"{name} ran with another PostgreSQL image than trials")
+        require(records[name]["image"] == image, f"{name} ran with another PostgreSQL image than trials")
     compared = data["compare"]
     outcomes = ("api", "routed", "state", "unreadable")
-    require(set(compared) == {*outcomes, "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
+    require(set(compared) == {*outcomes, "deferred", "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
             and sum(compared[k] for k in outcomes) == sum(row["requests"] for row in base["suites"].values())
+            and compared["deferred"] == sum(row.get("deferred", 0) for row in base["suites"].values())
+            and compared["deferred"] <= compared["state"]
             and compared["routes"] == base["routes"] and all(type(n) is int and n > 0 for n in compared.values()),
             "incomplete comparison")
     require(all(compared[name] == result["rows"] for name, result in record.rule_records().items()),
@@ -59,14 +65,14 @@ def validate(records, base, current):
             "inconsistent core trial")
     require(trial["recovery"] == RECOVERY, "incomplete recovery checks")
     require([(r["players"], r["seed"]) for r in trial["storm"]] == [(40, 51), (200, 202)]
-            and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5
+            and all(r["requests"] > 0 and r["kills"] == 2 and r["abandoned"] > 0 and r["probes"] > 0 and r["audits"] == 5 and elapsed(r["maximum"])
                     for r in trial["storm"]), "incomplete storm")
     check_load(trial["load"])
     scales = [(int(size), mode) for cmd in trial["runs"] if cmd.startswith("awards_scale.py ")
               for size, mode in [cmd.split()[2:]]]
     require([(row["characters"], row["mode"]) for row in trial["scale"]] == scales
             and scales[-2:] == [(base["world"], "weekly"), (base["world"], "end")]
-            and len(trial["scale"][-2]["weekly_seconds"]) == 2, "missing scale trials")
+            and all(valid_scale(row) for row in trial["scale"]), "missing or invalid scale trials")
     end = trial["scale"][-1]
     require(len(end["seconds"]) == len(end["remaining"]) > 1 and end["remaining"][-1] == 0,
             "missing season-end restart")
@@ -95,12 +101,31 @@ def check_portions(portions, left):
     require(left == 0, "missing season merge portion")
 
 
+def elapsed(value):
+    return (type(value) is int or (type(value) is float and math.isfinite(value))) and value >= 0
+
+
+def valid_scale(row):
+    def samples(name, count):
+        values = row.get(name)
+        return isinstance(values, list) and len(values) == count and all(map(elapsed, values))
+
+    if row["mode"] == "end":
+        return samples("seconds", len(row["remaining"]))
+    small = row["characters"] == 1000
+    return (samples("summary_ms", 2 if small else 1)
+            and samples("weekly_seconds", 2 if row["mode"] == "weekly" else 0)
+            and (not small or (elapsed(row.get("alone_ms")) and elapsed(row.get("busy_ms")))))
+
+
 def check_load(samples):
     require([r["kind"] for r in samples] == ["read", "write"], "missing load sample")
     for row in samples:
         allowed = {"200", "429"} if row["kind"] == "read" else {"200"}
         counts = row["statuses"]
         require(row["clients"] == 10 and row["workers"] == 8 and row["requests"] > 0
+                and all(elapsed(row.get(k)) for k in ("seconds", "p50", "p95", "p99", "max"))
+                and row["p50"] <= row["p95"] <= row["p99"] <= row["max"]
                 and counts.keys() <= allowed and all(type(n) is int and n > 0 for n in counts.values())
                 and sum(counts.values()) == row["requests"], "load errors")
 
@@ -182,6 +207,7 @@ def render(base, records):
     chapters = website["chapters"].values()
     plan = base["plan"]
     cases = trial_cases()
+    runs = trials()
     values = {"FILES": base["client"]["files"], "COMMIT": base["client"]["commit"],
               "BROWSER_STEPS": sum(c["steps"] for c in chapters), "BALANCES": sum(c["checks"] for c in chapters),
               "UNKNOWN_ROUTE": website["unknown"][0], "DENIED": website["unknown"][1], "CLOSE": website["close"],
@@ -191,7 +217,7 @@ def render(base, records):
               "OBSERVED_SUITES": len(observed["suites"]),
               "SERIES": observed["commit"], "SEEN": seen(observed["suites"]), "SAMPLE_COMMIT": failed["commit"],
               "TESTS": len(record.test_labels()), "RECOVERY": sum(map(len, RECOVERY.values())),
-              "RUNS": len(trials()), "SCRIPTS": len({run.split()[0] for run in trials()}),
+              "RUNS": len(runs), "SCRIPTS": len({run.split()[0] for run in runs}),
               "CHECKS": len(cases["check.py"]), "STATEMENTS": len(cases["statements.py"]),
               "TABLES": base["bootstrap"]["tables"], "ITEMS": base["bootstrap"]["visible"], "ZONES": base["bootstrap"]["zones"],
               "PROOFS": len(plan["proof"]), "GOOD": len(plan["harmless"]),
@@ -246,7 +272,7 @@ def render(base, records):
                       PORTIONS=len(trial["merge"]), PROBES=sum(s["probes"] for s in trial["storm"]),
                       READS=trial["load"][0]["requests"], LIMITED=trial["load"][0]["statuses"].get("429", 0),
                       WRITES=trial["load"][1]["requests"], WRITE_P95=trial["load"][1]["p95"])
-        for key in ("api", "generated", "routed", "state", "unreadable", "live", "letters", "mail", "pvp", "friends"):
+        for key in ("api", "generated", "routed", "state", "deferred", "unreadable", "live", "letters", "mail", "pvp", "friends"):
             values[key.upper()] = data["compare"][key]
     else:
         values["STATUS"] = "Draft. The release check has not run. Results below come from the earlier runs that the text names."
@@ -267,15 +293,20 @@ def check_report(text, base, records):
     require(text == render(base, records), "report differs from its records")
 
 
-def check_observations(observed, base):
-    require(observed["suites"] == totals_for(base, observed["suites"]) and observed["differences"] == base["differences"]
-            and observed["logs"] and digests(*observed["logs"].values()), "historical observations changed")
+# The 71 suites of a04b8f78 predate the service recordings. Pin the reviewed
+# sample including its own suite totals, differences digest and log digests.
+OBSERVATIONS = "954e4812a058f8fa3d9c1ae03642a27258f862d58fa8665102209007d9b07f3a"
+
+
+def check_observations(observed):
+    require(hashlib.sha256(record.encode(observed).encode()).hexdigest() == OBSERVATIONS,
+            "historical observations changed")
 
 
 def main(draft=False):
     base = read(RESULTS / "baseline.json")
     require(base == record.baseline(), "changed source, recording, expectation or report template")
-    check_observations(read(RESULTS / "observations.json"), base)
+    check_observations(read(RESULTS / "observations.json"))
     samples = {"baseline", "observations", "storm-sample", "scale-sample", "website-sample"}
     keys = {path.stem for path in RESULTS.glob("*.json")} - samples
     records = {key: read(RESULTS / f"{key}.json") for key in keys}

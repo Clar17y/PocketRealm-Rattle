@@ -61,7 +61,9 @@ def trial_log():
         script = cmd.split()[0]
         log.append("BEGIN " + cmd)
         log.extend(RECOVERY.get(cmd, []))
-        if script == "outside_fields.py":
+        if script == "jobs.py":
+            log.append("ok expired and live fight sessions, loot, attempts, cooldowns and latency retention")
+        elif script == "outside_fields.py":
             log.append("106 recorded field refusals, 0 different")
         elif script in cases and script != "statements.py":
             for name in cases[script]:
@@ -102,7 +104,7 @@ def trial_log():
             log.extend(storm_log(40, 51) if "players=40" in cmd else storm_log(200, 202))
         elif script == "measure.py":
             kind = "read" if " read " in cmd else "write"
-            log.append(json.dumps(dict(workers=8, clients=10, kind=kind, p95=3, requests=7, statuses={"200": 7})))
+            log.append(json.dumps(dict(workers=8, clients=10, kind=kind, seconds=2, p50=1, p95=3, p99=4, max=5, requests=7, statuses={"200": 7})))
         log.append("PASS " + cmd)
     return "\n".join(log)
 
@@ -213,10 +215,17 @@ class Records(unittest.TestCase):
             sample = record.storm_sample("two", storm)
             self.assertEqual((sample["commit"], sample["log"]), ("two", digest(storm)))
         observed = read(RESULTS / "observations.json")
-        check.check_observations(observed, self.base)
+        check.check_observations(observed)
+        self.assertEqual(len(observed["suites"]), 71)
+        suites = observed["suites"].copy()
+        name, totals = suites.popitem()
+        for changed in (dict(observed, suites=suites), dict(observed, differences="0"*64),
+                        dict(observed, suites={**suites, name: dict(totals, steps=0)})):
+            with self.assertRaisesRegex(ValueError, "historical observations"):
+                check.check_observations(changed)
         for logs in ({}, {"full-1.txt": "unknown"}):
             with self.subTest(logs=logs), self.assertRaisesRegex(ValueError, "historical"):
-                check.check_observations(dict(observed, logs=logs), self.base)
+                check.check_observations(dict(observed, logs=logs))
 
     def test_both_storm_runs_are_of_one_commit(self):
         def mixed(path):
@@ -399,7 +408,8 @@ class Records(unittest.TestCase):
         self.assertNotIn("private-marker", shown)
 
     def test_shared_read_quota_and_trial_writes(self):
-        samples = [dict(kind=kind, clients=10, workers=8, requests=20, statuses={"200": 20}) for kind in ("read", "write")]
+        samples = [dict(kind=kind, clients=10, workers=8, requests=20, statuses={"200": 20},
+                        seconds=2, p50=1, p95=3, p99=4, max=5) for kind in ("read", "write")]
         for counts in ({"429": 20}, {"200": 5, "429": 15}, {"200": 20}):
             samples[0]["statuses"] = counts
             check.check_load(samples)
@@ -567,8 +577,8 @@ class Records(unittest.TestCase):
                 record.proof(events, root, 75, False)
 
     def test_rules_require_distinct_complete_comparisons(self):
-        summary = dict(different=0, routes=246, generated=5, rules=7, compared=6, requests=16,
-                       needsState=2, unreadable=1, codes={"FORBIDDEN": 6})
+        summary = dict(different=0, routes=246, generated=5, rules=7, compared=6, requests=19,
+                       needsState=5, deferred=4, unreadable=1, codes={"FORBIDDEN": 6})
         lines = ["10 native comparisons passed", "2 letters equal to emailService.ts"]
         rules = record.rule_records()
         rows = list(rules.values())
@@ -576,8 +586,10 @@ class Records(unittest.TestCase):
         def run(results, **changes):
             return record.comparison("\n".join([json.dumps(dict(summary, **changes)), *lines, *map(json.dumps, results)]))
 
+        self.assertEqual(run(rows)["deferred"], 4)
+        self.assertEqual(run(rows, deferred=0)["deferred"], 0)
         self.assertEqual(run(rows)["friends"], rules["friends"]["rows"])
-        for changes in (dict(requests=15), dict(rules=5), dict(codes={"FORBIDDEN": 5}), dict(different=1)):
+        for changes in (dict(deferred=6), dict(deferred=-1), dict(requests=15), dict(rules=5), dict(codes={"FORBIDDEN": 5}), dict(different=1)):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "comparison"):
                 run(rows, **changes)
         for other in (dict(rows[0], compared=False), dict(rows[0], output_sha256="0"*64), rows[1]):
@@ -705,6 +717,16 @@ class Records(unittest.TestCase):
             with self.subTest(old=old), self.assertRaises(ValueError):
                 record.delayed_merge(good.replace(old, new))
 
+    def test_jobs_requires_retention(self):
+        line = "ok expired and live fight sessions, loot, attempts, cooldowns and latency retention"
+        good = trial_log()
+        self.assertEqual(good.count(line), 1)
+        missing = good.replace(line, "")
+        for bad in (missing, good.replace(line, line + "\n" + line),
+                    missing.replace("PASS hall.py", line + "\nPASS hall.py")):
+            with self.assertRaisesRegex(ValueError, "retention"):
+                record.trial_results(bad)
+
     def test_recovery_evidence_belongs_to_each_command(self):
         good = trial_log()
         self.assertEqual(record.trial_results(good)["recovery"], RECOVERY)
@@ -747,7 +769,7 @@ class Records(unittest.TestCase):
                     check.measured("a")
 
     def test_complete_report(self):
-        self.base["bot"]["pair-trouble"] = {"steps": 13, "named": 4}
+        self.assertEqual(self.base["bot"], steps.bot_catalogue())
         groups = expected()
         replay = {name: dict(steps=item["steps"], fields=0, changed=0) for name, item in self.base["suites"].items()}
         for group in groups:
@@ -759,8 +781,8 @@ class Records(unittest.TestCase):
                      seconds=5400, earlier_results=False)
         fake = {"sources": self.base["client"], "prove": proof,
                 "trials": record.trial_results(trial_log()),
-                "compare": dict(api=3, generated=6, live=5, letters=4, routes=self.base["routes"], state=2, unreadable=1,
-                                routed=sum(s["requests"] for s in self.base["suites"].values()) - 6,
+                "compare": dict(api=3, generated=6, live=5, letters=4, routes=self.base["routes"], state=5, deferred=4, unreadable=1,
+                                routed=sum(s["requests"] for s in self.base["suites"].values()) - 9,
                                 **{name: row["rows"] for name, row in record.rule_records().items()}),
                 "replay": replay, "bot": steps.bot_catalogue(), "faults": self.base["plan"]}
         entries = {k: record.seal(dict(input="test", log="0"*64, result=v), runs=1, failed=[]) for k, v in fake.items()}
@@ -799,6 +821,19 @@ class Records(unittest.TestCase):
         with patch.dict(fake["trials"], discord_refusals=105):
             seal("trials")
             with self.assertRaisesRegex(ValueError, "field refusals"):
+                check.validate(entries, self.base, "test")
+        seal("trials")
+        for invalid in ("", "sha256:", "sha256:" + "x"*64, "a"*64):
+            shared = {k: record.seal(entries[k], image=invalid) for k in WITH_POSTGRES}
+            with self.subTest(image=invalid), patch.dict(entries, shared), self.assertRaisesRegex(ValueError, "image"):
+                check.validate(entries, self.base, "test")
+        trial = fake["trials"]
+        pages, *_, weekly, end = trial["scale"]
+        for row, change in ((trial["load"][1], dict(p95=-1)), (trial["load"][0], dict(p50=True)),
+                            (pages, dict(summary_ms=[-50, 1])), (pages, dict(summary_ms=[1])),
+                            (weekly, dict(weekly_seconds=[-1, 0])), (end, dict(seconds=[0, -1]))):
+            with self.subTest(change=change), patch.dict(row, change), self.assertRaises(ValueError):
+                seal("trials")
                 check.validate(entries, self.base, "test")
         seal("trials")
         self.assertIn(f"`{IMAGE}`", report)
@@ -867,6 +902,11 @@ class Records(unittest.TestCase):
             check.check_report(report.replace("22 requests", "23 requests"), self.base, entries)
         with self.assertRaisesRegex(ValueError, "stale"):
             check.validate(entries, self.base, "other")
+        for change in (dict(deferred=3), dict(state=2, routed=fake["compare"]["routed"] + 3)):
+            with patch.dict(fake["compare"], change), self.assertRaisesRegex(ValueError, "incomplete comparison"):
+                seal("compare")
+                check.validate(entries, self.base, "test")
+        seal("compare")
         fake["compare"]["api"] += 1
         with self.assertRaisesRegex(ValueError, "altered compare"):
             check.validate(entries, self.base, "test")

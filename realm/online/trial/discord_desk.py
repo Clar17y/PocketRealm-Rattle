@@ -211,26 +211,37 @@ def staff_pages(s, admin):
     path = "/api/v1/support/tickets"
     for first, last in ((1, 187), (188, 501)):
         sql(f"""INSERT INTO support_tickets(id,public_id,source,privacy,category,area,title,description,
-                reporter_account_id,reporter_display_name,realm_label,attachment_metadata,updated_at)
-            SELECT 'wide-'||i,'Report-'||i,'web','private','bug','other','Issue','My problem',
-                reporter_account_id,'Tester','World',jsonb_build_array(jsonb_build_object('name','image',
-                'url','data:image/png;base64,'||repeat('A',90000))),now()
+                staff_notes,reporter_account_id,reporter_display_name,realm_label,attachment_metadata,created_at,updated_at)
+            SELECT 'wide-'||i,'Report-'||i,'web','private','bug','other','Issue','private-body-'||i,
+                'private-note-'||i,reporter_account_id,'Tester','World',jsonb_build_array(jsonb_build_object('name','image',
+                'url','data:image/png;base64,'||repeat('A',90000))),timestamp '2020-01-01' + i * interval '1 second',now()
             FROM support_tickets CROSS JOIN generate_series({first},{last}) i WHERE status='accepted'""")
         if last > 500:
-            sql("""UPDATE support_tickets SET description=repeat(chr(30000),4000),staff_notes=repeat(chr(30000),4000),
-                expected_behavior=repeat(chr(30000),2000),actual_behavior=repeat(chr(30000),2000),
-                reproduction_steps=repeat(chr(30000),3000) WHERE status='new'""")
+            sql("""UPDATE support_tickets SET description=rpad(description,4000,chr(30000)),
+                staff_notes=rpad(staff_notes,4000,chr(30000)),expected_behavior=rpad('private-expected',2000,chr(30000)),
+                actual_behavior=rpad('private-actual',2000,chr(30000)),reproduction_steps=rpad('private-steps',3000,chr(30000))
+                WHERE status='new'""")
         limit = min(last, 500)
         status, data, _ = s.ask("GET", path + f"?limit={limit}", admin)
         assert status == 200 and data["hasMore"] == (last > limit), ('ticket page', status)
-        ids = [item["id"] for item in data["tickets"]]
-        assert len(ids) == len(set(ids)) == limit
+        expected = [f"Report-{i}" for i in range(1, limit + 1)]
+        assert [item["id"] for item in data["tickets"]] == expected
+        for i, item in enumerate(data["tickets"], 1):
+            body, notes = f"private-body-{i}", f"private-note-{i}"
+            if last > 500:
+                body, notes = body.ljust(4000, chr(30000)), notes.ljust(4000, chr(30000))
+                for label, size in (("Expected", 2000), ("Actual", 2000), ("Steps", 3000)):
+                    body += f"\n\n{label}: " + ("private-" + label.lower()).ljust(size, chr(30000))
+            assert item["body"] == body and item["staffNotes"] == notes
         connection, _ = s.send("GET", path + f"/export?limit={limit}", admin)
         with connection.getresponse() as reply:
             assert reply.status == 200 and (reply.headers.get("x-truncated") == "true") == (last > limit)
             records = [json.loads(line) for line in reply.read().splitlines()]
         connection.close()
-        assert [row["id"] for row in records] == ids and all(row["body"].startswith("Private report") for row in records)
+        assert [row["id"] for row in records] == expected
+        for row in records:
+            assert row["body"] == "Private report body withheld. Review in staff support tools."
+            assert "private-" not in json.dumps(row) and "staffNotes" not in row
 
 
 def notices(program):

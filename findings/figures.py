@@ -116,7 +116,7 @@ CITED = {
     "evening_two_minutes": ("online/server/REPORT.md", r"the same twelve players spent (\d+) minutes"),
     "evening_two_errors": ("online/server/REPORT.md", r"Another (\d+) requests got 500"),
     "evening_two_requests": ("online/server/REPORT.md", r"They sent ([\d,]+) requests, and [\d,]+ of them changed something\."),
-    "evening_three_minutes": ("online/server/REPORT.md", r"they also spent (\d+) minutes on the present version"),
+    "evening_three_minutes": ("online/server/REPORT.md", r"they also spent (\d+) minutes on `online` of `[0-9a-f]{8}`"),
     "evening_three_requests": ("online/server/REPORT.md", r"broken connections they sent ([\d,]+) requests"),
     "unit_tests_read": ("online/server/REPORT.md", r"with ([\d,]+) unit tests of the original"),
     "unit_tests_same": ("online/original_tests/README.md", r"\| \*\*Total\*\* \| \*\*[\d,]+\*\* \| \*\*([\d,]+)\*\*"),

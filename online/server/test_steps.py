@@ -58,7 +58,7 @@ class Sources(unittest.TestCase):
                 for name in ("realm/app/src/main.rt", "offline/src/lib.rt", "realm/rule/local/src/lib.rt",
                              "realm/checks/lifecycle.py", "realm/rule/src/lib.rt", "kernel/src/lib.rt",
                              "realm/online/app/src/lib.rt", "realm/api/src/lib.rt", "realm/storage/x.rt", "realm/foreign/x.rs",
-                             "online/reference/lab.py", "scripts/verify-server.sh", "realm/checks/api_routes.txt",
+                             "online/__init__.py", ".bazelignore", "online/reference/lab.py", "scripts/verify-server.sh", "realm/checks/api_routes.txt",
                              "online/original_tests/verdicts.jsonl", "realm/pvp/results/pvp_replay.json"):
                     with self.subTest(name=name):
                         write(name)

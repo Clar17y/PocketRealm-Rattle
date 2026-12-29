@@ -110,7 +110,8 @@ def inputs():
             if path.is_file():
                 files.append((path.relative_to(ROOT).as_posix(), path))
     for path in (*rule_files(), ROOT / "scripts/verify-server.sh", ROOT / "scripts/common.sh", ROOT / "MODULE.bazel",
-                 ROOT / "BUILD.bazel", ROOT / ".bazelversion", ROOT / "online/sandbox.py",
+                 ROOT / "BUILD.bazel", ROOT / ".bazelversion", ROOT / ".bazelignore",
+                 ROOT / "online/__init__.py", ROOT / "online/sandbox.py",
                  ROOT / "inventory/pinned.mjs", ROOT / "evidence/sources.py"):
         files.append((path.relative_to(ROOT).as_posix(), path))
     return fingerprint(files)
@@ -174,10 +175,18 @@ def catalogue(groups):
             raise ValueError(f"empty or duplicate steps in {suite}")
         # Like api_replay.mjs, count HTTP requests with a response, including
         # each member of a concurrent batch. Socket events have no method.
-        requests = sum(1 for step in data["steps"]
-                       for req, reply in zip(step["requests"], step["responses"])
-                       if req.get("method") and reply is not None)
-        result[suite] = {"steps": len(steps), "requests": requests, "sha256": digest(path)}
+        answered = [(req, reply) for step in data["steps"]
+                    for req, reply in zip(step["requests"], step["responses"])
+                    if req.get("method") and reply is not None]
+        # The locked player sees a state refusal before the missing target is checked.
+        deferred = sum(1 for req, reply in answered
+                       if req["url"].split("?")[0] in ("/api/v1/pvp/scout", "/api/v1/pvp/challenge")
+                       and isinstance(error := (reply.get("json") or {}).get("error"), dict)
+                       and error.get("code") in ("ENCOUNTER_SITE_LOCKED", "EXPEDITION_LOCKED")
+                       and "targetId" not in (req.get("body") or {}))
+        result[suite] = {"steps": len(steps), "requests": len(answered), "sha256": digest(path)}
+        if deferred:
+            result[suite]["deferred"] = deferred
         for item in groups:
             if item["suite"] == suite and item["step"] not in steps:
                 raise ValueError(f"unknown step {suite}/{item['step']}")
@@ -274,6 +283,7 @@ def trial_cases():
     cases["hosted.py"] = ["settings", "outside_settings", "stripe_settings", "unreachable", "log_levels", "origins", "letters", "health", "tls",
                           "memory", "outage", "batches", "prebuilt", "unbuilt", "beside", "lifecycle", "preflight",
                           "notice_backlog", "triage_queue"]
+    cases["jobs.py"] = ["retention"]
     cases["payments.py"] = ["guards", "ownership", "recovery", "concurrent", "causes", "transport"]
     cases["push.py"] = ["settings", "local", "legacy_tls", "outcomes", "commits", "limits", "bound", "services", "rest",
                         "page_retry", "wins", "pages", "broadcast", "periodic", "disabled", "refresh", "explore"]
