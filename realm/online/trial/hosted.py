@@ -119,6 +119,10 @@ def stripe_settings():
 
 
 def outside_settings():
+    refused("STRIPE_URL needs a base URL without a query", STRIPE_URL="https://localhost:8443/proxy?region=uk")
+    with hosted(PORT=port(), STRIPE_URL="https://localhost:8443/proxy/", STRIPE_WEBHOOK_SECRET="   ") as app:
+        app.ready()
+        assert app.ask("POST", "/api/v1/premium/webhook/stripe", body={})[0] == 404
     for name in ("DISCORD_INTERNAL_API_KEY", "DISCORD_LINK_CODE_SECRET"):
         refused(name + " needs", **{name: "x" * 31})
     for name in ("STRIPE_URL", "DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL", "POCKETREALM_WEB_BASE_URL", "PUBLIC_WEB_URL"):
