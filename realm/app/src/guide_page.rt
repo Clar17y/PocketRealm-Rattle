@@ -241,9 +241,8 @@ const HINTS: [(&str, &str); 14] = [
 <p><b>Skill discount:</b> If you’ve learned the crafting recipe for an item, forge upgrade costs are reduced by 20% for each crafting level above the recipe requirement. At 5+ levels above, it’s free!</p>"),
     ("Town Stash", "<p>The <b>Stash</b> lets you store items safely while you adventure. Stashed items don’t count toward your backpack capacity.</p>
 <p>You can deposit and withdraw items from any town. Use it to keep valuable gear, materials, and potions safe.</p>"),
-    ("Loot Overflow", "<p>Your backpack is full! You can only carry a limited number of items. Select which loot to keep. <b>Unclaimed items will be lost</b>.</p>
-<p>You have <b>10 minutes</b> to claim your loot before it expires. Free up space first, then come back to claim.</p>
-<p>Equip a better <b>backpack</b> to increase your carrying capacity, or <b>stash</b> items in town to free up space.</p>"),
+    ("Loot Overflow", "<p>Unclaimed loot expires after 10 minutes. Free space here and claim it before leaving.</p>
+<p>Walking discards pending loot. A Hearthstone or Teleport Scroll keeps it until expiry.</p>"),
     ("Skill Tree", "<p>You earn <b>skill points</b> every time one of your skills levels up. Spend them here to unlock powerful combat abilities.</p>
 <p>Each tree has 5 tiers of nodes: <b>Melee</b>, <b>Ranged</b>, <b>Magic</b>, and <b>General</b>. Higher tiers require investing points in earlier tiers first.</p>
 <p>Nodes that <b>unlock an action</b> let you add that ability to your combat template.</p>
@@ -650,6 +649,23 @@ mod tests {
         assert_eq!(text(&g, NOW + super::WINDOW - 1), "Foraging XP Rate dropped to 64%");
         assert_eq!(text(&g, NOW + super::WINDOW), "");
         assert!(hints(String::from(super::MAIN), &g, "/rest", NOW, 1 << RATE) == super::MAIN);
+    }
+
+    #[test]
+    fn walking_warning_stays_after_equipping_a_weapon() {
+        let g = Game::create(NOW, "Hazel").unwrap();
+        let g = act(&g, Action::Starter(0), NOW);
+        let mut g = act(&g, Action::Tutorial(14), NOW);
+        let id = crate::discipline::owned(&g).unwrap();
+        g.journey.as_mut().unwrap().gear[0] = 23;
+        g.bag.pending.push(crate::cargo::Session { id:1, at:NOW, items:vec![crate::cargo::Drop { code:1, quantity:2 }] });
+        for free in [0, 1] {
+            if free == 1 { g = act(&g, Action::Equip(id), NOW); }
+            let page = hints(shown(&g, "/storage", NOW), &g, "/storage", NOW, 0);
+            assert!(page.contains(&format!("Free slots · {}", free)));
+            assert!(page.contains("Walking discards pending loot") && page.contains("Hearthstone or Teleport Scroll"));
+            assert!(!page.contains("Your backpack is full!"));
+        }
     }
 
     #[test]
