@@ -12,6 +12,7 @@ import battle
 import rows
 import world
 from check import Proxy, eventually, held, put, run_tests, server, soon, sql, standstill, turns, waits, warm_visit
+from faults import fresh_players
 from link import Redis, shared
 from rounds import before_step, expedition_fixture, login, signup_path
 
@@ -210,6 +211,7 @@ def other_event(zone, effect, more=""):
 
 def discovery(program):
     """A traveller finds a boss while another strict server wakes one. He finds something else, and there is one boss."""
+    fresh_players()
     world.wolves()
     with beside(standstill(program), WORKERS=2) as (s, _), ThreadPoolExecutor(1) as pool:
         with gate("boss_encounters"):
@@ -226,6 +228,7 @@ def discovery(program):
 
 def rooms(program):
     """The player already fights in the room on another website."""
+    fresh_players()
     battle.prepare()
     with beside(standstill(program), WORKERS=4) as (s, box):
         def elsewhere(i):
@@ -292,9 +295,7 @@ def caches(program):
     print("  cached values gone before the answer, and later without holding it up when Redis was slow or away")
 
 
-TESTS = {test.__name__: test for test in (boss, clock, lost, next_room, events, caches)}
-# These need an empty database of their own.
-ALONE = {test.__name__: test for test in (rooms, discovery)}
+TESTS = [boss, clock, lost, next_room, events, discovery, rooms, caches]
 
 if __name__ == "__main__":
-    run_tests({**TESTS, **ALONE})
+    run_tests(TESTS)
