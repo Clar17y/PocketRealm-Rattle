@@ -42,6 +42,21 @@ There are features in **all 27 areas** of the [original screen switch](https://g
 | `training` | Fight a creature you’ve beaten in a hunt or ambush, in every variant you have met, with your own equipment, talents and template and without costs. Or practise with a borrowed fighter against three enemies. | [Known creatures](rematches/results/REPORT.md) · [Practice](results/REPORT.md) |
 | `admin` | Run a local group from the host's desk: help a member, start or end events, call a boss, answer reports, pause the game, ban a member and read the figures. Plan, start and end seasons from the command line while the game is stopped. | [Host desk](operations/results/REPORT.md) · [Seasons](seasons/results/REPORT.md) |
 
+## Played by automated players
+
+A test only checks what its author thought of. So AI agents also played private copies of the local game, like people at a browser. They read the pages as text, followed links and pressed buttons, and wrote down everything that was wrong or unclear.
+
+| Round | Players | Commands | What they did |
+|---|---:|---:|---|
+| 1 | 9 | 7,550 | Played alone, in groups and as hosts, and used 26 of the 27 areas |
+| 2 | 6 | 6,338 | Played 35 games. One of them updated 14 older games in the middle of fights, sign-ups and bets, seven of them after a forced stop |
+| 3 | 2 | 3,295 | Hosted eight groups through seasons, from the plan to crowns, prizes and the merge |
+| 4 | 2 | 2,281 | Began as a newcomer, alone and in a party of three, and led six groups through seven seasons with an update in the middle |
+
+In these 19,464 commands nobody saw a crash, and nothing was lost or paid twice. Most of their remarks were about pages that left them guessing. The pages answer these questions now. The players' logs are not published, and gifts from the host shortened many games. So this says little about the pace of ordinary play.
+
+A script then signed in through the forms and opened 1,200 pages of 14 of these games in a real browser, each at the width of a desktop (1,280 points) and of a telephone (360 points). Nothing hangs over the edge, and every link, button and field can be brought to the screen and pressed.
+
 ## What is still missing on these screens
 
 | Original area | Outstanding work |

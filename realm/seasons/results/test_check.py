@@ -1,6 +1,8 @@
 """Offline controls for the seasons' manifest, two saved observations and the timings."""
 from copy import deepcopy
+from hashlib import sha256
 from itertools import count
+import json
 from pathlib import Path
 from secrets import token_hex
 import sys
@@ -29,6 +31,28 @@ class Seasons(Recorded, unittest.TestCase):
         self.assertGreater(played["stops"], played["steps"])
         self.assertLess(played["lostNotices"], played["stops"])
         self.assertGreater(played["revisions"], played["steps"])
+
+
+class Release(unittest.TestCase):
+    def test_record(self):
+        # The Friends tests cover the rules that every release record shares.
+        build, raw = read("build", check.HERE), (check.HERE / "release.json").read_bytes()
+        report = (check.HERE / "REPORT.md").read_text(encoding="utf8")
+        record = check.release.tie(raw, check.RELEASE, build, report)
+        self.assertGreater(len(record["changed_source_sha256"]), 50)
+        name = "realm/app/src/notices.rt"
+        for change, label in (
+                (dict(binary_sha256=build["binary_sha256"]), "measured program"),
+                (dict(changed_source_sha256={name: build["source_sha256"][name]}), "changed inputs"),
+                (dict(replay_sha256=record["replay_sha256"] | {"season_restart": "a"*64}), "release season_restart"),
+                (dict(app_tests=1), "lacks 1 application tests")):
+            damaged = json.dumps(record | change).encode()
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, label):
+                check.release.tie(damaged, sha256(damaged).hexdigest(), build, report)
+        for old, new, label in ((name, "another.rt", "lacks `realm/app/src/notices.rt`"),
+                                (record["release_revision"], "0"*40, "lacks .merged game")):
+            with self.subTest(old=old), self.assertRaisesRegex(ValueError, label):
+                check.release.tie(raw, check.RELEASE, build, report.replace(old, new))
 
 
 class Timings(unittest.TestCase):

@@ -9,12 +9,13 @@ import season_bench as bench
 from realm.arrival.results.check import LIBRARY
 from realm.casino.results.check import figures, fingerprint
 from realm.field.results.check import digest, positive, read, require
-from realm.results import recorded
+from realm.results import recorded, release
 from realm.siteplay.results.check import SOURCES as PRIOR
 from realm.wilds.results.check import exact
 
 PROBES, GAMES = ("season_replay",), ("season_restart",)
 CONTRACT = "067fa910c7ded06a3fd59f627b2723d06a4a175e"
+RELEASE = "6063bcb2c8559f91af93088563cf8856d88c4485e85523ecac804deb738ea64b"
 ADDED = (
     *(f"realm/seasons/{path}" for path in (*LIBRARY, "src/table.rt", "probe/BUILD.bazel", "probe/src/main.rt", "probe/proofs/Lib.antt")),
     *(f"realm/app/src/{name}.rt" for name in
@@ -99,7 +100,9 @@ def statements():
 
 def observations(build):
     recorded.observations(build, HERE, evidence)
-    recorded.check_report((HERE / "REPORT.md").read_text(encoding="utf8"), coverage_table(), statements() + figures(build))
+    report = (HERE / "REPORT.md").read_text(encoding="utf8")
+    recorded.check_report(report, coverage_table(), statements() + figures(build))
+    release.tie((HERE / "release.json").read_bytes(), RELEASE, build, report)
 
 
 if __name__ == "__main__":
