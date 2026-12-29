@@ -5,6 +5,8 @@ Only Discord is a stand-in here. The server of the reference lab with its databa
 from __future__ import annotations
 
 import argparse
+import gzip
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -35,7 +37,14 @@ def main(argv=None):
     native = lab.candidate(docker, opt) if opt.server else None
     with lab.sandbox(docker, opt.game, opt, bot.HOSTS) as (node, service, clock, services):
         lab.copy_code(docker, node, recordings=True)
-        bot.install(docker, node, opt.game)
+        files = {}
+        if opt.bot and opt.action == "replay" and (not opt.suites or "pair-trouble" in opt.suites):
+            from online.server import bot_replay
+            suites = bot_replay.paired(bot.HERE)
+            files = {f"bot/pairs/recordings/{name}.json.gz": gzip.compress(json.dumps(rows).encode(), mtime=0)
+                     for name, rows in suites.items()}
+            print("paired", bot_replay.marker(suites), flush=True)
+        bot.install(docker, node, opt.game, recordings=files)
         env = ["REFERENCE_LAUNCHER=1", "LD_PRELOAD=/tmp/time.so", "BOT_ADDRESS=" + lab.BESIDE,
                f"BOT_REPLAY_MARKER={bot.MARKER}"]
         if opt.bot:

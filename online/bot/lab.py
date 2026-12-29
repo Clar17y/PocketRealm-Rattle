@@ -41,10 +41,10 @@ def own_files():
     return files
 
 
-def install(docker, node, game):
+def install(docker, node, game, *, recordings=None):
     """The runner and the original bot, compiled as in its own build script."""
     _run(*docker, "exec", "-i", node, "tar", "-xf", "-", "-C", "/game",
-         data=lab.tar({**original_files(game), **own_files()}), timeout=60)
+         data=lab.tar({**original_files(game), **own_files(), **(recordings or {})}), timeout=60)
     _run(*docker, "exec", "-w", "/game/apps/discord-bot", node, "node", "../../node_modules/typescript/bin/tsc", timeout=180)
 
 
