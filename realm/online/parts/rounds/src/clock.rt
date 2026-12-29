@@ -29,7 +29,7 @@ impl Act for Scan {
             Some(Check::Events) if !onlineevents::schedule::scheduler_due(tx)? => return Ok(crate::empty()),
             _ => {}
         }
-        let now = tx.now;
+        let now = tx.now.saturating_sub(self.patience(onlinelink::shared().is_some()));
         let rows = tx.ask(due(self.bosses), &[&now])?;
         let mut ids = self.ids.lock().map_err(|_| Fault::BadRow)?;
         for row in &rows { ids.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }
@@ -37,10 +37,18 @@ impl Act for Scan {
     }
 }
 
+impl Scan {
+    /// An original plays a raid at its deadline, without a lock. If our clock came in the middle, one of the two would
+    /// work for nothing, and see CONTRACT.md for a room that falls in its first round. Pages never wait.
+    fn patience(&self, shared: bool) -> u64 { if shared && !self.bosses && self.check.is_none() { 2_000 } else { 0 } }
+}
+
 enum Check { Active(String), Events, Always }
 
 /// Some reads in the original can finish a fight even when the requested page is refused.
 /// Run the ordinary clock actions separately so each rechecks its deadline and commits alone.
+/// In a shared world this is also how the page of a boss and a signup play its due round, because only the clock takes
+/// the lock for it.
 pub struct CatchUp {
     scan: Scan,
     seed: u32,
@@ -48,7 +56,8 @@ pub struct CatchUp {
 
 impl CatchUp {
     pub fn for_page(path: &str, player: &str, seed: u32) -> Option<Self> {
-        onlinepush::public_key()?;
+        let own = matches!(path, "/api/v1/boss/:id" | "/api/v1/boss/:id/signup");
+        if !(own && onlinelink::shared().is_some()) { onlinepush::public_key()?; }
         let (bosses, check) = match path {
             "/api/v1/boss/active" | "/api/v1/boss/:id" | "/api/v1/boss/:id/signup" => (true, Check::Always),
             "/api/v1/events" => (true, Check::Events),
@@ -167,6 +176,14 @@ pub fn schedule_rounds(board: &Arc<Board>, bosses: bool, seed: u32, publish: imp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clock_lets_an_original_play_its_raids() {
+        let scan = |bosses, check| Scan { bosses, check, ids: Arc::default() };
+        assert_eq!(scan(false, None).patience(true), 2_000);
+        let others = [scan(false, None).patience(false), scan(true, None).patience(true), scan(false, Some(Check::Always)).patience(true)];
+        assert_eq!(others, [0; 3]);
+    }
 
     #[test]
     fn one_open_job_then_exponential_delay() {

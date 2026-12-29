@@ -144,6 +144,8 @@ pub fn summaries(zone: &[Event], world: &[Event]) -> Vec<Json> {
 /// worldEventService.ts:223. Enforces per-zone cap, global ambient cap and per-zone effect uniqueness.
 pub fn spawn(tx: &mut Tx<'_>, params: &SpawnParams) -> Work<Option<Event>> {
     if !params.effect_value.is_finite() { return Err(Fault::BadRow); }
+    // An original counts and inserts in a strict transaction. PostgreSQL finds the conflict only if we do the same.
+    tx.strict()?;
     let limits = tx.ask("SELECT count(*) FILTER (WHERE zone_id=$1::text),
         count(*) FILTER (WHERE type <> 'boss'), count(*) FILTER (WHERE zone_id=$1::text AND effect_type=$2::text),
         (SELECT name FROM zones WHERE id=$1::text)

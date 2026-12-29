@@ -14,8 +14,18 @@ enum Seen {
     Running { wipes: i32, room: i32, round: i32 },
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Play { Due, Force, Auto }
+
+// The rule of realm/online/SHARED.md. Automatic play may find no deadline, because an original that begins the same
+// room takes the deadline away first. It gives up when it finds that this one was faster.
+const PLAYED: &str = "UPDATE guild_expeditions SET room_definitions=$2::jsonb,round_number=$3::integer,round_summaries=$4::jsonb,
+    next_round_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms'
+    WHERE id=$1::text AND status='in_progress' AND round_number=$6::integer AND ($7::boolean OR next_round_at IS NOT NULL)";
+
+/// An original ends a room in several steps. It takes the deadline away, then it pays, then it opens the next room.
+/// A forced round in between would pay for the same room again.
+fn ending(play: Play, deadline: Option<i64>, shared: bool) -> bool { shared && play == Play::Force && deadline.is_none() }
 
 // Retain the observation through transaction retries so a retry cannot claim the next room.
 // The order knows what happened before the observation, while it waited on the board.
@@ -166,6 +176,7 @@ impl Rounds {
 
     fn advance(&self, tx: &mut Tx<'_>, e: &mut Run, play: Play, credits: &mut Credits) -> Work<Done> {
         let auto = play == Play::Auto;
+        if ending(play, e.next_round_at, onlinelink::shared().is_some()) { return Ok(crate::empty()); }
         let mut party = expedition::members(tx, &e.id)?;
         if party.iter().any(|m| !tx.players.contains(&m.player_id)) { return Err(Fault::Replan); }
         let mut rooms = expedition::array(Some(&e.room_definitions));
@@ -210,10 +221,10 @@ impl Rounds {
             let next = if cleared || wiped { None } else { Some(tx.now.saturating_add(expedition::interval(e)) as i64) };
             e.room_definitions = encode(&Json::List(rooms));
             let summaries = encode(&Json::List(all));
-            e.round_number = e.round_number.checked_add(report.rounds as i32).ok_or(Fault::BadRow)?;
-            tx.ask("UPDATE guild_expeditions SET room_definitions=$2::jsonb,round_number=$3::integer,round_summaries=$4::jsonb,
-                next_round_at=TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms' WHERE id=$1::text",
-                &[&e.id,&e.room_definitions,&e.round_number,&summaries,&next])?;
+            let before = e.round_number;
+            e.round_number = before.checked_add(report.rounds as i32).ok_or(Fault::BadRow)?;
+            let played = tx.ask(PLAYED, &[&e.id,&e.room_definitions,&e.round_number,&summaries,&next,&before,&auto])?;
+            if played.rows_affected() != Some(1) { return Err(Fault::Replan); }
             e.round_summaries = Some(summaries);
             load.save(tx, &e.id, e.theme_id.as_deref().ok_or(Fault::BadRow)?, &killed, auto)?;
         }
@@ -228,4 +239,15 @@ impl Rounds {
             "roundsResolved": logs.len() as u32, "tokensAwarded": tokens, "roundLogs": Json::List(logs)
         }))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_round_counts_once_in_the_whole_world() {
+    for rule in ["status='in_progress'", "round_number=$6::integer", "($7::boolean OR next_round_at IS NOT NULL)"] {
+        assert!(PLAYED.split_once("WHERE").is_some_and(|(_, rules)| rules.contains(rule)), "{rule}");
+    }
+    assert!(ending(Play::Force, None, true));
+    // Alone, a forced round still ends a room that was left without a deadline.
+    assert!(!ending(Play::Force, None, false) && !ending(Play::Force, Some(1), true) && !ending(Play::Auto, None, true));
 }

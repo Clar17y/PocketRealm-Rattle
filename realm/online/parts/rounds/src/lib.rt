@@ -16,6 +16,7 @@ mod raid_party;
 mod raid_stats;
 mod boss_resolve;
 mod boss_loot;
+mod turn;
 mod events;
 mod orders;
 mod shop;
@@ -26,10 +27,11 @@ use expedition::Command;
 use api::routes::{Method, Route};
 use api::{Input, Refusal};
 use jwt::Claims;
-use onlinebase::Base;
+use onlinebase::{Base, Source};
 use std::cell::Cell;
+use std::time::Instant;
 use onlineevents::SPAWN_SLOT;
-use onlineworks::{Act, Done, Locks, Mode, Root, Tx, Work};
+use onlineworks::{Act, Clock, Done, Failure, Locks, Mode, Root, Tx, Work};
 
 enum Action {
     RaidClock(String),
@@ -71,6 +73,8 @@ struct Rounds {
     action: Action,
     /// This page shows what is saved, without catching up first.
     saved: Cell<bool>,
+    /// What this action knows about the round of its boss before it begins, in a shared world.
+    turn: turn::Turn,
 }
 
 /// Address ownership is independent of request validation and authentication.
@@ -168,11 +172,12 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
         seed,
         action,
         saved: Cell::new(false),
+        turn: turn::Turn::default(),
     })))
 }
 
 fn clock(action: Action, seed: u32) -> Box<dyn Act + Send> {
-    Box::new(Rounds { player: String::new(), request: String::new(), seed, action, saved: Cell::new(false) })
+    Box::new(Rounds { player: String::new(), request: String::new(), seed, action, saved: Cell::new(false), turn: turn::Turn::default() })
 }
 
 pub fn spawn_job(seed: u32) -> Box<dyn Act + Send> { clock(Action::SpawnClock, seed) }
@@ -286,6 +291,14 @@ impl Act for Rounds {
         rows.iter().map(|r| rowbase::text(r, 0)?.ok_or(onlineworks::Fault::BadRow)).collect()
     }
 
+    fn enter(&self, _: &mut Option<Base>, _: &Source, _: &Clock, _: Instant) -> Result<Option<Done>, Failure> {
+        Ok(onlinelink::shared().filter(|store| !self.may_go(*store)).map(|_| empty()))
+    }
+
+    fn leave(&self, known: bool) {
+        if let Some(store) = onlinelink::shared() { self.turn.give_back(store, known); }
+    }
+
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         match &self.action {
             Action::RaidPage(id) => self.raids(tx, id.as_deref(), false),
@@ -342,6 +355,33 @@ mod tests {
     }
 
     #[test]
+    fn only_the_round_of_a_boss_asks_redis() {
+        use super::*;
+        struct Redis(std::sync::Mutex<Vec<String>>);
+        impl onlinelink::Store for Redis {
+            fn ask(&self, words: &[&[u8]], _: std::time::Duration) -> Result<onlinelink::Answer, onlinelink::Away> {
+                self.0.lock().unwrap().push(String::from_utf8(words[..2].join(&b' ')).unwrap());
+                Ok(onlinelink::Answer::Nothing)
+            }
+            fn send(&self, _: Vec<Vec<u8>>) {}
+            fn token(&self) -> String { "token".into() }
+        }
+        let asks = |action| {
+            let redis = Redis(std::sync::Mutex::default());
+            let act = Rounds { player: String::new(), request: String::new(), seed: 1, action, saved: Cell::new(false), turn: turn::Turn::default() };
+            (act.may_go(&redis), redis.0.into_inner().unwrap().join(","))
+        };
+        // Somebody else has the lock, so this clock does not play. A signup may still be right.
+        assert_eq!(asks(Action::BossClock("wolf".into())), (false, "SET boss_resolve:wolf".to_string()));
+        let order = orders::Order::admit("test/wolf".into());
+        assert_eq!(asks(Action::BossSignup("wolf".into(), false, order)), (true, "EXISTS boss_resolve:wolf".to_string()));
+        for other in [Action::BossDetail("wolf".into()), Action::BossActive, Action::RaidClock("run".into()), Action::RaidPage(None),
+            Action::Events, Action::SpawnClock] {
+            assert_eq!(asks(other), (true, String::new()));
+        }
+    }
+
+    #[test]
     fn owns_rounds_addresses() {
         let owned = api::routes::ROUTES.iter().filter(|route| super::handles(route)).count();
         assert_eq!(owned, 31);
@@ -349,16 +389,27 @@ mod tests {
 }
 
 impl Rounds {
+    /// Asks Redis before the first transaction what the round of a boss needs. Everything else needs nothing from it.
+    fn may_go(&self, store: &dyn onlinelink::Store) -> bool {
+        match &self.action {
+            Action::BossClock(id) => self.turn.take(store, id, Instant::now()),
+            Action::BossSignup(id, ..) => { self.turn.look(store, id); true }
+            _ => true,
+        }
+    }
+
     fn boss(&self, tx: &mut Tx<'_>, id: &str) -> Work<Done> {
         let mut live = Vec::new();
         let mut awards = boss_resolve::Awards::default();
-        if !self.saved.get() { boss_resolve::resolve(tx, id, &mut live, &mut awards)?; }
+        // In a shared world only the clock's job has the lock for a round. `CatchUp` runs it before these pages.
+        let plays = matches!(self.action, Action::BossClock(_)) || onlinelink::shared().is_none();
+        if plays && !self.saved.get() { boss_resolve::resolve(tx, id, &mut live, &mut awards)?; }
         let done = match &self.action {
             Action::BossDetail(id) => boss::detail(tx, id, &self.player, &self.request)?,
             Action::BossSignup(id, auto, order) => {
                 // An automatic signup is for the next round in any case.
                 let bought = if *auto { None } else { order.late() };
-                let reply = boss::signup(tx, id, &self.player, *auto, bought, &self.request)?;
+                let reply = boss::signup(tx, id, &self.player, *auto, bought, &self.turn, &self.request)?;
                 if reply.status == 200 { awards.registered(&self.player); }
                 reply
             }

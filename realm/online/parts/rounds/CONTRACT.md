@@ -114,6 +114,29 @@ entire change, including rewards, and the board delivers messages after commit.
   Completion, a final wipe and abandonment also set the weekly player cooldown for that tier.
   Failed recruitment skips it.
 
+## A shared world
+
+With `SHARED_WORLD=1` other servers play on the same tables, among them the original. The rules are in [SHARED.md](../../SHARED.md).
+
+* Only the clock's job plays the round of a boss. It takes `boss_resolve:ID` before its first statement and gives it back
+  after its last one. The page of a boss and a signup run the due jobs first, as every boss page does with browser push.
+  If another server has the lock or Redis is away, the job ends without a statement and the next tick tries again.
+  Clock and pages together ask for a refused lock at most once in 0.9 seconds. If the outcome of a COMMIT stays
+  unknown, the lock stays until its 30 seconds are over. An action ends within 15.
+* A signup asks once whether somebody holds the lock. If so, a new place in the round that is due gets 409 `ROUND_STARTED`
+  and costs nothing. An original reads its fighters without a row lock, so the player would pay for a round without a fight.
+* A raid has no lock. Its round is saved only while the run is in progress, at the round number that it began with, and has a
+  deadline. Automatic play needs no deadline, because an original that begins the same room removes it first and gives up later.
+  A forced round does nothing without a deadline. At that moment an original pays for the room.
+* The clock leaves a due raid alone for two seconds, because the timer of an original starts at the deadline.
+* Events and bosses that appear use a strict transaction, see the contract of the events.
+* An original can also fight with unsupported mobs and over 64 fighters. Here such a round fails and the clock tries again
+  after 5 to 300 seconds. In between the lock is free for the original.
+
+A raid has one gap that only a change of the original could close. Every room begins at round 0. If this server and an original
+play the first round of a room at the same moment, and that round clears the room, the original takes the next room for this one
+and ends it without a fight. Two originals can do this to each other too.
+
 ## Browser messages
 
 An administrative spawn broadcasts the boss and zone. A kill notifies each distinct contributor,

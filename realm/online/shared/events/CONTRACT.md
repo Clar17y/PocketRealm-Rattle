@@ -32,6 +32,10 @@ With push enabled, a scheduled boss adds one browser announcement to the committ
 Scheduled world and zone events use chat only.
 Player discovery uses a separate path and never adds one.
 
+In a shared world `spawn` and `create_boss_encounter` ask for a strict transaction (`Tx::strict`), as the original does for its
+events. So its limits and the new event of another server cannot both slip through. Whoever comes second starts again and
+finds the place taken. The original looks for an active boss outside its transaction, so two bosses can still appear at once.
+
 Check activity under the player lock. Clear a site reference only when the referenced site is absent,
 belongs to someone else or is in another zone. A valid site takes precedence over an expedition in progress.
 The caller must preserve a cleared reference on later refusals.
