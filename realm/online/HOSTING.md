@@ -589,8 +589,9 @@ docker logs --tail 5 realm
 docker rm realm
 ```
 
-Earlier versions of this server cannot continue a manual room fight that this one has saved. Finish such fights before
-you go back.
+Finish manual room fights before an update or a return to an earlier version. A fight that an earlier version saved,
+or continues, takes equal potions of two templates from the first one only. An earlier version cannot continue a fight
+saved here if the hero carries a stamina potion of 30 or 60.
 
 Check whether your host starts the replacement before stopping the old process. Pause player requests and
 drain the old process before routing traffic to the new one. Two processes can accept the same automatic room
@@ -629,7 +630,7 @@ Both servers keep roulette rounds in PostgreSQL. The original never pays a round
 When taking over a database, run `./online check` on a copy first. It also names bosses other than Alpha Wolf or
 Ancient Spirit, more than 64 signups in a boss round, missing or unknown expedition themes and potions that the fight
 rules don't know. With another amount or a share of the health in the bag, a hero whose fight plan drinks potions
-cannot fight. A buff of another strength or length gives that of the rules.
+cannot fight. A buff or a cleansing potion with other values works like today's.
 An unsupported boss or too many signups can stall a fight and block the next boss. Ask an administrator to cancel affected events.
 When a round falls due in an active expedition, the run fails if the room or its monster list is missing, or the theme is missing or unknown.
 The original can finish with an unknown theme. If a defeat would reopen recruitment, it gives `NO_THEMES` instead.

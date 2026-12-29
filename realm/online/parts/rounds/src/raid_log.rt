@@ -206,13 +206,13 @@ fn a_potion_tells_what_it_did() {
 
 #[test]
 fn each_member_drinks_from_the_own_bag() {
-    let line = |kind, who, what, whom| Line { kind, who, what, whom, amount: 0, rolled: 0, word: 0, score: 0, avoid: 0, mark: 0 };
-    // In an older world the greater stamina potion restores 100, as the plain one does today.
-    let bottle = |name: &str| Bottle { index: 10, id: name.into(), name: name.into(), count: 1 };
-    let bags = [vec![bottle("Greater Stamina Potion"), bottle("Stamina Potion")], vec![bottle("Stamina Potion")]];
+    let line = |kind, who, what, whom| Line { kind, who, what, whom, amount: 50, rolled: 0, word: 0, score: 0, avoid: 0, mark: 0 };
+    // Two potions of one amount can have different names.
+    let bottle = |name: &str| Bottle { index: 2, id: name.into(), name: name.into(), count: 1 };
+    let bags = [vec![bottle("Red Flask"), bottle("Health Potion")], vec![bottle("Health Potion")]];
     let names = ["Amber", "Birch"].map(|name| (name.to_ascii_lowercase(), name.to_string()));
     let lines = |drinks: &[u32]| {
-        let mut log = drinks.iter().map(|who| line(raid::POTION, *who, 10, *who)).collect::<Vec<_>>();
+        let mut log = drinks.iter().map(|who| line(raid::POTION, *who, 2, *who)).collect::<Vec<_>>();
         log.push(line(raid::OUTCOME, 1, 0, 2));
         logs(&raid::Report { rounds: 1, seed: 0, log }, 2, 0, 1, &names, &bags)
     };
@@ -221,6 +221,6 @@ fn each_member_drinks_from_the_own_bag() {
     let labels = healing.iter().map(|h| match (h.get("username"), h.get("actionLabel")) {
         (Some(Json::Text(who)), Some(Json::Text(what))) => format!("{who}: {what}"), _ => panic!(),
     }).collect::<Vec<_>>();
-    assert_eq!(labels, ["Amber: Greater Stamina Potion", "Birch: Stamina Potion", "Amber: Stamina Potion"]);
+    assert_eq!(labels, ["Amber: Red Flask", "Birch: Health Potion", "Amber: Health Potion"]);
     assert!(lines(&[1, 1]).is_err());
 }

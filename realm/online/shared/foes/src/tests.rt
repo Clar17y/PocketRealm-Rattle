@@ -56,8 +56,10 @@ fn only_a_potion_as_the_rules_have_it_is_known() {
         "healAmount": 0.0, "potionType": kind, "buffValue": value, "buffDuration": rounds
     };
     let plain = |kind: &str, amount: f64| object! { "healAmount": amount, "potionType": kind };
+    let brief = |kind: &str, value: f64| object! { "healAmount": 0.0, "potionType": kind, "buffValue": value };
     for (potion, expected) in [(plain("hp", 50.0), true), (plain("hp", 0.0), false), (plain("stamina", 61.0), false),
-        (plain("cleanse", 0.0), true), (buff("buff_defence", 15.0, 5.0), true), (buff("buff_defence", 20.0, 5.0), false),
+        (plain("cleanse", 0.0), true), (brief("cleanse", 1.0), true), (brief("cleanse", 0.0), false), (brief("cleanse", 2.0), false),
+        (buff("buff_defence", 15.0, 5.0), true), (buff("buff_defence", 20.0, 5.0), false), (brief("buff_defence", 15.0), true),
         (buff("buff_attack", 0.25, 5.0), true), (buff("buff_attack", 0.25, 4.0), false), (plain("buff_attack", 0.0), false)]
     {
         assert_eq!(known(&potion).unwrap(), expected);

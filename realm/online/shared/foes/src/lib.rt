@@ -110,14 +110,19 @@ pub fn drunk<'a>(steps: &[tactics::Step], bottles: &'a [Bottle]) -> Work<Vec<Opt
         .collect()
 }
 
-/// Does a fight give what this potion stores? `kind` looks at the amount. A buff also has a strength and a length.
+/// Does a fight give what this potion stores? `kind` looks at the amount. A buff also has a strength and a length, and a
+/// cleansing potion the number of wounds that it closes. A missing number counts as in the original.
 pub fn known(potion: &Json) -> Work<bool> {
     let Some(kind) = kind(potion)? else { return Ok(false) };
     let (action, amount, rounds) = tactics::draught(kind);
-    let stored = |key| match potion.get(key) { Some(Json::Number(n)) => *n, _ => 0.0 };
+    let stored = |key, usual| match potion.get(key) { Some(Json::Number(n)) => *n, _ => usual };
     // An Elixir of Power stores a share, and the rules count percentage points.
     let unit = if action == 11 { 100.0 } else { 1.0 };
-    Ok(action < 10 || stored("buffValue") * unit == f64::from(amount) && stored("buffDuration") == f64::from(rounds))
+    Ok(match action {
+        9 => stored("buffValue", 1.0) == 1.0,
+        10 | 11 => stored("buffValue", 0.0) * unit == f64::from(amount) && stored("buffDuration", 5.0) == f64::from(rounds),
+        _ => true,
+    })
 }
 
 /// Replace the field, or add it at the end.
