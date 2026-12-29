@@ -1,13 +1,11 @@
 # One world, several servers
 
 These are the rules for every game server that shares one PostgreSQL database and one Redis with others.
-The original TypeScript server already follows them, because it was written to run as several processes.
-This page says the same for the Rattle server, and for any later version of the game that wants to join.
-
-The rules are fixed before the work on them begins. What each server does today is in [Today](#today).
+Most of them come from the original TypeScript server, which was written to run as several processes. The page says where it does less.
+The Rattle server follows them, and so can any later version of the game that wants to join.
 
 "Server" always means a program behind one website. A "site" is a place with monsters inside the game.
-"The original" is PocketRealm at commit `49b2bb4e`, and every rule links to its code.
+"The original" is PocketRealm at commit `49b2bb4e`, and the links with this name lead to its code.
 
 ## What players may expect
 
@@ -17,10 +15,12 @@ The rules are fixed before the work on them begins. What each server does today 
 4. A boss fights one round when it is due, with everybody who signed up anywhere, and keeps the damage of every round.
 5. A guild raid moves on once for each due round.
 6. Everybody hears every message of a room once, on all websites. Nobody hears a guild or a place after leaving it.
-7. Signing out and a new password close the live connections on all websites.
+7. Signing out and a new password close the live connections on all websites. Only a longer absence of Redis can delay that.
 8. Weekly crowns are given once. World events and bosses keep to their limits.
-9. If one server stops at any moment, the others go on. The round it was playing waits for 30 seconds at most, and the weekly crowns for 15 minutes.
-10. If Redis is away, nothing is lost or doubled. The wheel, boss rounds and weekly crowns wait until it is back.
+9. If one server stops at any moment, the others go on. The round it was playing waits for 30 seconds at most, and the weekly crowns for 15 minutes. Only a raid can need an order of an officer.
+10. If Redis is away, nothing that is saved is lost or doubled. The wheel, boss rounds and weekly crowns wait until it is back. Only bets that are still unpaid after a day stay unpaid. An original gives up on Redis after about 26 seconds ([original][redis]) and has to be restarted first.
+
+[What stays on one website](#what-stays-on-one-website) has the exceptions in detail.
 
 ## The database decides
 
@@ -40,7 +40,7 @@ even if a lock in Redis has run out.
 | Discord notice | `dedup_key` is unique |
 
 Every room of a raid begins at round 0, and somebody may still hold the round 0 of the room before. So whoever clears a room
-leaves another round number for half a second and only then sets 0.
+leaves a round number for half a second that the old room never had, the last one plus one, and only then sets 0.
 
 ## Locks
 
@@ -68,11 +68,11 @@ The round on the table is the one that Redis names, not the newest row.
 
 1. **Which round.** `current_round` younger than 60 seconds counts. Without it, `resolved_round` shows the last result. Without both, a new round begins ([original][round]).
 2. **A new round.** Insert the row, save it, then set `current_round`. Set it only if it is still missing, and otherwise use the round that is there. The original overwrites it. So two rounds can begin in the same moment, and one of them is forgotten.
-3. **Bets** count for 50 seconds. A bet must be saved at least 5 seconds before the draw, or it is refused.
+3. **Bets** count for 50 seconds. A bet must be saved at least 5 seconds before the draw, or it is refused. The server looks at the clock just before its `COMMIT`. If the `COMMIT` itself takes longer than these 5 seconds while an original draws, the bet is saved but never paid. No test covers this.
 4. **The draw** comes after 60 seconds. Take the lock, set the result and pay in one transaction. Whoever does not get the lock waits for the result in the row, for 3 seconds at most.
 5. **After the draw** send `casino:result` once. If `current_round` still names this round, set `resolved_round` and delete `current_round` in one script. Until then the lock keeps others from drawing again.
-6. **A phase** is announced by whoever changes `last_phase`.
-7. **No forgotten bets.** A round with bets that is over 60 seconds old and has no result is drawn and paid, also if Redis names another one. This looks back 10 minutes. The original forgets such bets. In a shared world a server that follows this page finds them.
+6. **A phase** is announced by whoever changes `last_phase`. Only `result` can come twice. The server that draws sends it together with the number, and meanwhile a visitor of another server can find the number in the row and announce it too.
+7. **No forgotten bets.** A round with bets that is over 60 seconds old and has no result is drawn and paid, also if Redis names another one. This looks back one day and draws one round each second, the oldest first. So bets survive if Redis or all servers are away for hours. The original forgets such bets. In a shared world a server that follows this page finds them.
 
 An original whose machine stands still for over 10 seconds in the middle of its work can break two of these rules. It can save a bet
 into a round that is already paid, and after 30 seconds it can pay a round again that another server has paid for it.
@@ -83,7 +83,7 @@ All servers use the format of `@socket.io/redis-adapter` 8.3.0 with its default 
 
 | Channel | Content |
 | --- | --- |
-| `socket.io#/#` and `socket.io#/#ROOM#` | MessagePack `[NAME, {"type":2,"data":[EVENT, BODY],"nsp":"/"}, {"rooms":[ROOM],"except":[],"flags":{}}]`. The second channel is for messages to exactly one room |
+| `socket.io#/#` and `socket.io#/#ROOM#` | MessagePack `[NAME, {"type":2,"data":[EVENT, BODY],"nsp":"/"}, {"rooms":[ROOM],"except":[],"flags":{}}]`. The second channel is for messages to exactly one room. A field that is `undefined` at the original is left out |
 | `socket.io-request#/#` | Questions and orders to all other servers, as JSON |
 | `socket.io-response#/#NAME#` and `socket.io-response#/#` | Answers for the server `NAME`, or for all, who find theirs by its `requestId` |
 | `pocketrealm:realtime:chat-message` | A chat message as JSON. Every server hands it to its own room `chat:CHANNEL` only ([original][bridge]) |
@@ -100,6 +100,7 @@ before it sends a message to a place or a guild, and gives up after 5 seconds.
 | 5 | Tell me about the connections in these rooms | Answer with `id`, `handshake`, `rooms` and `data.playerId` of each. The handshake holds no token |
 | others | | No answer. The original does not send them |
 
+- **Large answers.** An answer of the Rattle server to number 5 names 10,000 connections and has 7 MiB at most. People beyond that find messages of places and guilds from other websites only in the history, and are missing in the online number after a new count.
 - **Rooms** are the ID of the account, the ID of the player, `chat:world`, `chat:casino`, `chat:zone:ID` and `chat:guild:ID`.
 - **Places and guilds.** Before a message to one of these rooms the original asks all servers who is in it, checks these players in the database and removes who has gone ([original][prune]). A server that follows this page asks and checks too, and then names the connections that may hear the message as its `rooms`, because every connection is also a room of its own. If a server does not answer within a second, its people find the message only in the history.
 - **Ended sessions.** Send `session:revoked` to the room of the player or the account, then number 4 for the same room ([original][revoke]).
@@ -117,6 +118,10 @@ After a saved change delete these keys for every player it touched, and for all 
 | `guild:modifiers:PLAYER` | Bonuses of the guild | 90 seconds |
 | `player:zone:PLAYER` | Place | 60 seconds |
 
+A room of a raid ends when it is cleared, when the party is wiped and when the raid ends. Whoever ends it also deletes
+`expedition:RUN:room:ROOM:player:PLAYER:combat` for the whole party, after the change is saved ([original][stats]). This key holds the stats
+of a fighter for the room and lives 7,200 seconds. A server that keeps such stats somewhere else uses them only for the attempt in which it wrote them.
+
 These waiting times and limits count for all servers together:
 
 | Key | Rule |
@@ -124,24 +129,29 @@ These waiting times and limits count for all servers together:
 | `chat:rl:PLAYER:CHANNEL` | One message in 2 seconds for the world, in 1 second elsewhere. `SET key 1 PX TIME NX` |
 | `training:cooldown:PLAYER` | Wait after a practice fight |
 | `login:lockout:ACCOUNT` | Failed sign-ins. `INCR`, the first one also sets the life |
-| `password-reset:email:ADDRESS` | Reset letters |
+| `password-reset:email:ADDRESS` | Reset letters. The same rule |
+
+An original that stops between the `INCR` and the life leaves a count without an end. A server that follows this page gives
+it a full life when it next looks at it.
 
 ## The week
 
 1. The original does the weekly job on Monday. It takes the lock, gives crowns from its own start scores, saves new ones and sets `leaderboard:weekly_job_ran:MONDAY`.
-2. A server with its own start scores waits 15 minutes. If the job has run, it only saves new start scores for itself.
-3. If not, it takes the lock, deletes `leaderboard:weekly_snapshot:REALM` for every realm, and then gives the crowns. An original that starts later gives none for this week, also if this server stops in the middle. Another server that follows this page goes on with the rest.
+2. A server with its own start scores waits 15 minutes. If the job has run and the past week has crowns, it only saves new start scores for itself.
+3. If the job has not run, it takes the lock, deletes the mark `leaderboard:weekly_snapshot:REALM` for every realm, and then gives the crowns. An original that starts later gives none for this week, also if this server stops in the middle. It writes new marks when it does its next job. Another server that follows this page goes on with the rest.
+4. If the job has run but the past week has no crown at all, the original had no marks, for example because of step 3 on the Monday before. Then this server takes the lock and gives the crowns, but leaves the marks. The original has just written them and gives the crowns itself on the next Monday.
 
 ## What stays on one website
 
-These are limits of the original too, or cost more than they are worth. Players see a clear message.
+These are limits of the original too, or cost more than they are worth.
 
-- A room fight by hand ends on the website where it began. Another website refuses a second one if it can see the first. If both exist, a server that follows this page pays the room only once. An original can pay it a second time if both fights end within a few hundredths of a second. Two requests to one original can do that too.
+- A room fight by hand ends on the website where it began. Only Rattle servers share their fights with each other. If a fight began on an original, a Rattle server refuses a second one in this room with a clear message. A round that is sent there is refused in the same way and changes nothing. An original does not see the fight of a Rattle server. If both exist, a server that follows this page pays the room only once. An original can pay it a second time if both fights end within a few hundredths of a second. Two requests to one original can do that too.
 - Loot that waits for space in the bag is collected where it was won.
 - The number of requests for each address is counted by every server on its own.
 - A season is ended on one website. The original notices it within a minute.
-- Messages that are sent while Redis is away reach only the own website. They are saved and appear in the history everywhere.
-- A pinned note is forgotten by an original that restarts.
+- Messages that are sent while Redis is away for more than 5 seconds reach only the own website. Chat is saved and appears in the history everywhere. An order to end connections is lost too. After a sign-out or a new password, a window on another website can then stay connected until its token ends, 15 minutes by default.
+- A pinned note is forgotten by every server that restarts, and a server that starts later does not learn of it. An original shows a note of another website only to those who are there when it is pinned.
+- If an original stops after it took a raid's deadline away, no clock moves the raid on. At round 0 an officer can still order Auto-Resolve on any website. Later a forced round on an original ends the room, but only if all enemies or the whole party are down already. An officer can abandon the raid on any website. No test covers this.
 - Two bosses can appear at once if an original starts one in the same moment as another server. Two originals can do that too.
 
 ## Setting up the Rattle server
@@ -162,39 +172,43 @@ Two originals are the measure. The Rattle server must do at least as well as the
 
 | Play | What must hold |
 | --- | --- |
-| `wheel` | One round for both, every bet in it, paid once and correctly, every result and bet heard once, no bet forgotten |
+| `wheel` | One round for both, every bet in it, paid once and correctly, every result and bet heard once, every change of the phase heard, no bet forgotten |
 | `boss` | Each due round once, health and damage carried on, each round costs each fighter once |
-| `raid` | Each due round once |
-| `words` | World, place and guild once and in order, nothing after leaving, notices, sign-outs, pinned notes, online numbers |
+| `raid` | Each due round once, each room fought before it is paid. After a wipe new clothes count on both sites |
+| `words` | World, place and guild once and in order, nothing after leaving, notices once, a new password, a sign-out, pinned notes, online numbers |
 | `caches` | Clothes, guild and place changed on one website count on the other at once |
-| `crowd` | Ten players act on both websites in the same moments, and gold, items and turns add up exactly |
-| `week` | Crowns once, in every order of starting |
+| `crowd` | Ten players act on both websites in the same moments. Gold and items add up exactly, and between two Rattle servers turns too. If an original plays, a player may miss one turn for each of 40 meetings |
+| `week` | Crowns once on each of five Mondays: the original first, this server first, this server alone, the original without its marks, and the original with new ones. None while somebody else holds the lock |
 | `events` | No more world events than the limits allow, also when both begin one in the same moment |
-| `rooms` | A room fight goes on only where it began, and its room is paid once |
-| `faults` | Redis goes away and comes back, a server is killed while it holds a lock, both servers want the same work at the same instant |
+| `rooms` | A room is paid once, and leaving it ends its fight everywhere. If it began on the original, the Rattle server refuses a second fight, and a round at the wrong site changes nothing |
+| `faults` | Redis stands still or loses everything, a server is killed while bets are open, a lock is left behind, a count of sign-ins has no end |
 
-The 73 ordinary suites of the recorded yardstick, 5,754 steps, were also replayed with `SHARED_WORLD=1`. Eight steps then go
-another way than on a server that is alone. Five steps of `closed` are now as in the original, because this server respects the lock of a
-roulette round. In three steps of `interruptions` the original finds a broken fight in Redis and answers 503. This server takes it for
-a fight on another website and says so.
+The [results](../../online/together/README.md#results) name the commit of the server that played.
 
-## Before and after
+Some rules are tested only in part:
 
-Measured with this laboratory on 29 December 2026. The second column is the server without these rules, at `ab67c00f`.
-The [laboratory](../../online/together/README.md#results) has every check of the present version.
+- The limit of reset letters has a unit test and a trial with one server. No test sends letters through two.
+- The wait of 15 minutes before the weekly crowns has only a unit test.
+- Notices for Discord are tested only on a server that is alone. No test of two servers looks at `dedup_key`.
 
-| | Two originals | An original and the server without these rules | Now |
-| --- | --- | --- | --- |
-| Accounts and sign-ins on both | yes | yes | yes |
-| Gold, items and turns add up | gold and items yes. When two purchases of one player meet, the original can take one turn too many, up to 7 in 80 purchases | yes | yes |
-| Wheel | right, but when both open a round in the same moment, one of them is forgotten with its bets | **every winning bet is paid twice**, and each website announces another number | right |
-| Boss | right | **the original wipes out the damage** of rounds that the Rattle server played | right |
-| Messages, notices, sign-outs, pinned notes | heard on both | stay on their own website | heard on both |
-| Online number | each server tells everybody its own | each website sees its own | this server counts everybody. The original still tells its own |
-| Clothes changed on the other website | at once | at once in one direction, up to ten minutes late in the other | at once |
+An earlier version also replayed the ordinary recorded suites once with `SHARED_WORLD=1`. The result is not published. Eight steps went
+another way than on a server that is alone. Five steps of `closed` were as in the original, because the server respected the lock of a
+roulette round. In three steps of `interruptions` the original finds a broken fight in Redis and answers 503. The server took it for
+a fight on another website and said so.
+
+## Without these rules
+
+On 29 December 2026 an original played once beside the Rattle server at `ab67c00f`, which did not know these rules yet. The record is not published.
+
+- Every winning bet was paid twice, and each website announced another number.
+- The original wiped out the damage of boss rounds that the Rattle server had played.
+- Messages, notices, sign-outs and pinned notes stayed on their own website.
+- Changed clothes could count up to ten minutes late on the other website.
 
 So the two may run at the same time only if this server has `SHARED_WORLD=1` and the Redis of the original.
 
+[redis]: https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/redis.ts#L6-L20
+[stats]: https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/expeditionCombatCache.ts#L26-L68
 [bank]: https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/turnBankService.ts#L131
 [boss-guard]: https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/bossEncounter/resolution.ts#L302-L314
 [boss-lock]: https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/bossEncounter/resolution.ts#L44-L64

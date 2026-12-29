@@ -632,10 +632,18 @@ after a failure not at all. `/health/ready` only says how the database is. Watch
 | --- | --- |
 | `Redis is away. …` and `Redis is back.` | The reason follows. The second line comes with the first command that works again. |
 | `No messages come from Redis. …` and `Messages come from Redis again.` | The same for what the other servers say. |
-| `A command to Redis failed. It refuses with the code CODE.` | Redis is there but refuses, for example `OOM` without free memory or `READONLY` on a copy. At most once a minute. |
+| `A command to Redis failed. It refuses with the code CODE.` | Redis is there but refuses, for example `OOM` without free memory, `READONLY` on a copy or `MISCONF` if it cannot save to its disk. Live messages go on, but nobody gets a lock, and keys that Redis refuses to delete are tried again. At most once a minute. |
 | `COUNT live messages may be missing on the other servers.` | Redis was away for more than five seconds, or a connection broke while they went out. Chat messages are still in the history. |
+| `TIME - background answer 503 BUSY full` | More people are in one place than one answer to another server can name. The last ones miss messages from other websites there. |
 
 These lines never show the address, the password, a key or a value.
+
+This server comes back by itself, however long Redis was away. The original does not. It tries ten times, for about 26 seconds,
+and then gives up until it is restarted. Nobody can sign in there any more. The wheel, boss rounds, weekly crowns,
+practice fights and chat stop, it hears nothing from the other servers, and its `/health/ready` answers 503. So restart every
+original after Redis was away for more than 20 seconds. Restart it also if Redis did not answer within 2 seconds when it started.
+Then its log says `Socket.IO Redis adapter unavailable; using local adapter`, and its notices and sign-outs stay on
+its own website, although `/health/ready` is good. This comes from reading its source. No test waits that long.
 
 ## Update, move or return
 
@@ -688,7 +696,8 @@ Other records exist only in the original's Redis, and this server starts without
 - Sign-in lockouts and the short waits for training, chat and mail.
 
 Both servers keep roulette rounds in PostgreSQL. The original never pays a round that nobody visits between 60 and
-70 seconds after its start. This server pays the newest round, however old it is.
+70 seconds after its start. This server pays the newest round, however old it is, if it is alone. With `SHARED_WORLD=1` it pays
+every unpaid round of the last day that has bets, also those that an original has forgotten, and none that is older.
 
 When taking over a database, run `./online check` on a copy first. It also names bosses other than Alpha Wolf or
 Ancient Spirit, more than 64 signups in a boss round, missing or unknown expedition themes and potions that the fight
