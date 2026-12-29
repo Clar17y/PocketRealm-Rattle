@@ -576,6 +576,9 @@ def launch(argv):
         parser.error("bench requires --output DIR, a new or empty directory for the results of one run")
     if args and opt.action in {"audit", "build"}:
         parser.error("unexpected arguments")
+    tickets = opt.action in ("record", "replay") and args == ["tickets"]
+    if tickets and external:
+        parser.error("tickets needs the private laboratory")
     docker = local_docker()
     servers = {}
     private_bench = opt.action == "bench" and not external
@@ -621,6 +624,14 @@ def launch(argv):
         if private_bench:
             env.append(f"DATABASE_URL={DATABASE}_fixture")
         run = [*docker, "exec", "-i", node, *env, "node", "reference/run.mjs", opt.action, *args]
+        if tickets:
+            # Run the CLI beside the observer, as in the bot laboratory. No HTTP server.
+            script = "apps/api/scripts/export-support-tickets.ts"
+            files = {script: subprocess.check_output(["git", "-C", opt.game, "show", schema.PINNED_COMMIT + ":" + script])}
+            if opt.server:
+                files["reference/online"] = opt.server.read_bytes()
+            _run(*docker, "exec", "-i", node, "tar", "-xf", "-", "-C", "/game", data=tar(files), timeout=60)
+            run = [*docker, "exec", "-i", node, *env, "node", "reference/tickets.mjs", opt.action]
         folder = "recordings" if opt.action == "record" else "measurements"
         if opt.action == "bench":
             folder += "/people" if "--people" in flags else "/live" if "--live" in flags else ""
@@ -634,7 +645,7 @@ def launch(argv):
             surroundings = {"storage": storage(service, opt.storage or "memory"),
                             "lab": {"sha256": lab, "machine": machine(opt), "images": used_images(service, node)}}
             code = run_trials(service, node, clock, run, servers, surroundings, save=lambda: copy(".", check=False))
-        elif opt.server:
+        elif opt.server and not tickets:
             native = servers["candidate"]
             if services:
                 native = with_services(native, services)
@@ -644,7 +655,10 @@ def launch(argv):
             code = subprocess.run(run).returncode
         if opt.action == "bench":
             copy(".", check=not code)
-        partial = code == 2 and opt.action == "record"
+        if tickets and opt.action == "record" and not code:
+            copy("tickets.json.gz")
+            return
+        partial = code == 2 and opt.action == "record" and not tickets
         if code and not partial:
             if code == 1 and opt.action == "replay":
                 _run(*docker, "exec", node, "test", "-f", "/tmp/replay-differences")

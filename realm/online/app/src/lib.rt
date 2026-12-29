@@ -12,6 +12,7 @@ mod payments;
 mod schedule;
 mod settings;
 mod check;
+mod tickets;
 #[cfg(test)]
 mod tests;
 
@@ -418,6 +419,21 @@ fn health() -> std::io::Result<bool> {
     Ok(&status == b"HTTP/1.1 200 ")
 }
 
+fn manual(request: Box<dyn onlineworks::Act + Send>, failed: &'static str) -> Result<Done, &'static str> {
+    use std::time::SystemTime;
+    let address = settings::database(None, false)?;
+    let source = Source::new(&address, Limits::default()).ok_or(failed)?;
+    let clock = || SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let (board, workers) = start(&source, Settings { workers: 1, ..Settings::default() }, Arc::new(clock));
+    let (send, result) = mpsc::channel();
+    board.put(request, move |answer| { let _ = send.send(answer); }).map_err(|_| failed)?;
+    let answer = result.recv_timeout(Duration::from_secs(16));
+    board.close();
+    let done = answer.map_err(|_| failed)?.map_err(|_| failed)?;
+    workers.join();
+    Ok(done)
+}
+
 pub fn command() -> Option<ExitCode> {
     let mut args = env::args().skip(1);
     let mode = args.next()?;
@@ -426,9 +442,10 @@ pub fn command() -> Option<ExitCode> {
             (Some(name), None) => link::run(&kind, name),
             _ => complain("Use online link verify NAME or online link reset NAME."),
         },
+        ("tickets", first) => tickets::run(first.into_iter().chain(args).collect()),
         ("check", None) => check::run(),
         ("health", None) if health().unwrap_or(false) => ExitCode::SUCCESS,
         ("health", None) => ExitCode::from(1),
-        _ => complain("Usage: online [check|health|link verify NAME|link reset NAME]"),
+        _ => complain("Usage: online [check|health|tickets|link verify NAME|link reset NAME]"),
     })
 }
