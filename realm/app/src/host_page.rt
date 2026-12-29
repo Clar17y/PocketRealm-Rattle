@@ -391,7 +391,7 @@ fn items(v: &View, out: &mut String, name: &str, search: Option<(&str, &str)>) {
 
 /// Everything about one member. Without a readable character only the account
 /// can change.
-pub fn member(v: &View, actor: u32, g: Option<&Game>, search: Option<(&str, &str)>, notice: &str) -> Outcome<String> {
+pub fn member(v: &View, actor: u32, g: Option<&Game>, unchanged: bool, search: Option<(&str, &str)>, notice: &str) -> Outcome<String> {
     let name = v.group.name(actor)?;
     let i = actor as usize - 1;
     let mut out = v.open(name, notice);
@@ -410,10 +410,13 @@ pub fn member(v: &View, actor: u32, g: Option<&Game>, search: Option<(&str, &str
         facts(&mut out, g, v.now)?;
         let _ = write!(out, "<p>Champion time: {}.</p>", v.champion(i).to_lowercase());
         let last = v.state.last.as_ref().filter(|(_, d)| d.entry.target == actor);
-        if let Some((serial, d)) = last {
+        out.push_str("<p>Only the latest character change across the group can be undone. Even a grant that adds zero turns replaces it.</p>");
+        if let Some((serial, d)) = last.filter(|_| unchanged) {
             let _ = write!(out, "<details><summary>Take back the last change</summary><p>{}. This works until {} plays on.</p>", escape_html(&words(&d.entry)), name);
             v.form(&mut out, "undo", Some(name), &format!(r#"<input type="hidden" name="entry" value="{}">"#, serial), "Take it back");
             out.push_str("</details>");
+        } else if last.is_some() {
+            let _ = write!(out, "<p>{}</p>", why("PLAYED_SINCE"));
         }
         let one = |label: &str, field: &str, low: u32, high: u32, value: &str| {
             let mut out = String::new();

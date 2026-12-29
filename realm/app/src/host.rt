@@ -371,8 +371,11 @@ impl Realms {
 
     // A character that the clock has not reached yet can still be banned.
     fn about(&self, actor: u32, search: Option<(&str, &str)>, notice: &str, time: u64, now: u64) -> Outcome<String> {
-        let g = Game::decode(&self.home.admitted[actor as usize - 1], time).ok();
-        host_page::member(&self.view(time, now)?, actor, g.as_ref(), search, notice)
+        let bytes = &self.home.admitted[actor as usize - 1];
+        let g = Game::decode(bytes, time).ok();
+        let last = self.office.state.last.as_ref().filter(|(_, d)| d.entry.target == actor);
+        let unchanged = last.is_some_and(|(_, d)| self.office.replay(&self.home.group, d, bytes).is_ok_and(|made| made.bytes == *bytes));
+        host_page::member(&self.view(time, now)?, actor, g.as_ref(), unchanged, search, notice)
     }
 
     fn export(&self, path: &str) -> Outcome<(String, bool)> {
@@ -1027,6 +1030,28 @@ mod tests {
         let desk = p.look(&camp.store, "", at, 0).unwrap();
         assert_eq!(desk.matches(r#"class="scroll" tabindex="0"><table>"#).count(), desk.matches("<table>").count());
         assert!(desk.contains("Running season: Winter") && desk.contains("casino payment schedule apply to Preseason"));
+        camp.close();
+    }
+
+    #[test]
+    fn desk_undo_tracks_the_latest_grant_and_subsequent_play() {
+        let group = Circle::fixture(&["Hazel", "Briar"], 0, Vec::new());
+        let at = group.created;
+        let members = [Game::create(at, "Hazel").unwrap().encode(), Game::create(at, "Briar").unwrap().encode()];
+        let camp = Camp::new("desk-undo", &group, &members);
+        let mut p = opened(&camp, at);
+        let undo = "/host/do/undo";
+        let page = post(&mut p, &camp, "item", "item=19&rarity=1&quantity=1&player=Hazel&reason=", at).unwrap();
+        assert!(page.contains(undo) && page.contains("adds zero turns"));
+        let g = Game::decode(&p.home.admitted[0], at).unwrap();
+        let form = format!("player=Hazel&rev={}&item={}", g.version, crate::gear::list(&g)[0].id);
+        p.member(&camp.store, 1, "/play/equip", Some(&form), at, 0, &mut 0).unwrap();
+        let page = p.look(&camp.store, "/member/Hazel", at, 0).unwrap();
+        assert!(!page.contains(undo) && page.contains(host_page::why("PLAYED_SINCE")));
+        assert!(post(&mut p, &camp, "experience", "amount=5&player=Hazel&reason=", at).unwrap().contains(undo));
+        let page = post(&mut p, &camp, "turns", "amount=5&player=Briar&reason=", at).unwrap();
+        assert!(page.contains(undo) && p.office.state.last.as_ref().unwrap().1.entry.effect == 0);
+        assert!(!p.look(&camp.store, "/member/Hazel", at, 0).unwrap().contains(undo));
         camp.close();
     }
 
