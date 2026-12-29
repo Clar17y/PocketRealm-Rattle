@@ -238,6 +238,7 @@ impl Rounds {
         if cleared || wiped { crate::raid_stats::clear(tx, &e.id)?; }
         let mut team = expedition::members(tx, &e.id)?;
         let tokens = if cleared { raid_finish::clear(tx, e, &mut team, auto, credits)? } else { 0 };
+        // Nobody may take the next room for this one.
         if cleared && e.current_room != here && onlinelink::shared().is_some() { self.rest.begin(&e.id, last); }
         if wiped { raid_finish::wipe(tx, e, &team)?; }
         orders::step(tx, orders::run(&e.id), e.round_number)?;

@@ -28,7 +28,7 @@ fn unseen(last: i32) -> i32 { if last == 1 { 2 } else { 1 } }
 pub struct Rest { source: Cell<Option<Source>>, fallen: Cell<Option<(String, i32)>>, next: Cell<Option<Room>> }
 
 impl Rest {
-    /// Only a server that shares its world calls this. Then nothing else here does anything without it.
+    /// Only in a shared world. `open` needs a connection of its own.
     pub fn enter(&self, source: &Source) { self.source.set(Some(source.clone())); }
 
     /// Every try begins anew.
@@ -45,7 +45,8 @@ impl Rest {
         let Some((run, last)) = self.fallen.take() else { return Ok(()) };
         let round = unseen(last);
         let rows = tx.ask(SHUT, &[&run, &round])?;
-        let row = rows.get(0).ok_or(Fault::BadRow)?;
+        // A room that nobody can begin needs no rest.
+        let Some(row) = rows.get(0) else { return Ok(()) };
         let number = rowbase::int(row, 0)?.ok_or(Fault::BadRow)?;
         let deadline = rowbase::big(row, 1)?.ok_or(Fault::BadRow)?;
         self.next.set(Some(Room { run, round, number, deadline }));
