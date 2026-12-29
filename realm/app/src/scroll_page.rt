@@ -36,13 +36,11 @@ fn effect(out: &mut String, g: &Game, id: u32, product: &Product) {
     let text = match id {
         ATTRIBUTES => "Take back all attribute points without spending turns. Your maximum health falls until you raise Vitality again. Past fights keep the attributes you had.".to_string(),
         TALENT => "Reset all four talent trees without spending turns. You lose the actions they unlock. You keep your training, attributes and templates.".to_string(),
-        EFFICIENCY => "Set the XP efficiency of every skill back to 100%.".to_string(),
         LUCK => format!("Double your adjusted upgrade chance for the next {} attempts, up to 100%. Each completed attempt uses one charge, even on failure or a free upgrade.", uses),
         PROTECTION => "Keep the target unchanged on your next failed upgrade. Success leaves protection active. The first failure uses the charge.".to_string(),
         XP => format!("+{}% XP for the next {} rewards, rounded down. Fights, gathering and crafting count, once for each skill that they train. A reward of 0 XP counts too.", bonus, uses),
         YIELD => format!("+{}% yield for the next {} times you gather. A batch counts once, whatever its size.", bonus, uses),
         FORTUNE => format!("+{}% chance of better equipment for the next {} craft orders. An order counts once, whatever its quantity. Orders for potions and materials count too, but gain nothing.", bonus, uses),
-        POWER => format!("+{}% damage for the next {} fights.", bonus, uses),
         SKIN => format!("+{}% defense for the next {} fights, rounded down. It does not help against magic.", bonus, uses),
         SHIELD => format!("Your equipment takes no wear in the next {} fights.", uses),
         TELEPORT => "Go to any place you know without turns or ambushes. A town you reach this way does not become your home.".to_string(),
@@ -55,9 +53,6 @@ fn effect(out: &mut String, g: &Game, id: u32, product: &Product) {
     match id {
         ATTRIBUTES => refund(out, product.cost, attributes::allocated(&g.stats) as u32, "No attribute points spent."),
         TALENT => refund(out, product.cost, talents::spent(&g.talents), "No talents learned."),
-        // The original has both flaws. Nobody should pay without knowing.
-        EFFICIENCY => out.push_str(r#"<p class="wear-alert">This scroll changes nothing. You can use it only when the training window of every skill has ended, and by then each skill is back at 100% by itself.</p>"#),
-        POWER => out.push_str(r#"<p class="wear-alert">This scroll changes no hit. As in the original game, the damage of your action replaces the raised damage. Every fight still uses a charge.</p>"#),
         _ => {}
     }
 }
@@ -127,8 +122,15 @@ fn card(out: &mut String, g: &Game, balance: u32, id: u32, now: u64) -> Outcome<
     if uses > 0 {
         let _ = write!(out, r#"<strong class="charges">Active · {} charge{} left</strong>"#, uses, plural(uses));
     }
-    let _ = write!(out, "<p>{}</p>", escape_html(product.description));
-    effect(out, g, id, &product);
+    // These two products do not deliver the bonuses in their descriptions.
+    match id {
+        EFFICIENCY => out.push_str(r#"<p class="wear-alert">This scroll changes nothing. It is available only after every skill has returned to 100%.</p>"#),
+        POWER => out.push_str(r#"<p class="wear-alert">Combat Power uses a charge per fight but adds no damage.</p>"#),
+        _ => {
+            let _ = write!(out, "<p>{}</p>", escape_html(product.description));
+            effect(out, g, id, &product);
+        }
+    }
     let _ = write!(out, "<p>Lifetime purchases · {}</p>", amount(bought as u64));
     if g.quests.is_some() && g.version < u32::MAX {
         let offered = scrolls::offered(g, balance, id).and_then(|left| {
@@ -305,6 +307,10 @@ mod tests {
         let html = view(&g, NOW, None);
         assert!(html.contains("Quest tokens · 0 available") && html.contains("Open the quest board"));
         assert_eq!(html.matches("<article").count(), 15);
+        assert_eq!(html.matches("adds no damage").count(), 1);
+        assert_eq!(html.matches("This scroll changes nothing").count(), 1);
+        assert!(!html.contains("+10% damage") && !html.contains("Reset all skill XP") && !html.contains("Set the XP efficiency"));
+        assert!(html.contains("+10% XP for next 100 XP-granting actions"));
         assert!(!html.contains("<form") && !html.contains("<script"));
         assert!(html.contains("<h2>Active Buffs</h2><p>No active buffs</p>"));
         // The categories and products of the original in its order.
