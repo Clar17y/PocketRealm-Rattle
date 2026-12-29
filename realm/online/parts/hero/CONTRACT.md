@@ -50,8 +50,8 @@ No route of this part sets a header of its own or looks at the state before its 
   More than 160 points in Vitality alone also prevent the game from loading and the hero from
   resting or travelling. All three need the maximum health of the hero.
 - In one process, requests for the same player run in sequence. In recovery the second of
-  two simultaneous rests continues where the first stopped, and the second recovery sees `NOT_RECOVERING`. The original
-  answers one of the two with `HP_STATE_CHANGED` or `RECOVERY_STATE_CHANGED`.
+  two simultaneous rests goes on healing where the first one stopped, and the second recovery sees
+  `NOT_RECOVERING`. The original answers one of the two with `HP_STATE_CHANGED` or `RECOVERY_STATE_CHANGED`.
 - In versions four other sessions keep changing the turn bank. The original gives up after three tries
   with `TURN_STATE_CHANGED`. Here the action holds the row, so the grant, both rests, the recovery and
   the paid reset complete.
