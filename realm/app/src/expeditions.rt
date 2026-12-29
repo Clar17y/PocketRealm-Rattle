@@ -1621,8 +1621,10 @@ pub mod tests {
     // No template carries the name of a shop entry, so the last check of the
     // original always refuses, and the tokens stay.
     #[test]
-    fn a_purchase_costs_nothing_because_it_never_succeeds() {
+    fn players_a_purchase_costs_nothing_because_it_never_succeeds() {
         let mut t = Trip::new("shop", 10);
+        let empty = t.page(4, "/expeditions/shop").unwrap();
+        assert!(empty.contains("0 Tokens"));
         let id = t.launch(1);
         t.join(4, id);
         let mut g = t.camp.game(4, t.at);
@@ -1633,7 +1635,14 @@ pub mod tests {
         let page = t.page(4, "/expeditions/shop").unwrap();
         assert!(page.find("Set gear preview only").unwrap() < page.find("Vanguard Helm").unwrap());
         assert!(page.contains("keep your tokens") && !page.contains("Spend tokens earned"));
-        assert_eq!(page.matches(r#"<br><form method="post" action="/c/Rowan/play/expedition-buy">"#).count(), 15);
+        for html in [empty, page] {
+            assert!(html.contains("Set gear preview only. You keep your tokens."));
+            assert_eq!(html.matches("Preview only").count(), 15);
+            assert!(!html.contains("/play/expedition-buy") && !html.contains("Not enough tokens"));
+            for (price, count) in [(60, 6), (80, 3), (100, 3), (120, 3)] {
+                assert_eq!(html.matches(&format!(" {price} tokens<br>")).count(), count);
+            }
+        }
         while !cargo::in_town(&t.camp.game(4, t.at)) {
             let g = t.camp.game(4, t.at);
             t.camp.play(4, if g.hero.recovery != 0 { Action::Rest(3, 0) } else { Action::Travel(world::zone(&g) - 1) }, t.at);
@@ -2001,6 +2010,41 @@ pub mod tests {
         let ended = [first, second].into_iter().filter(|&id| there(id)).map(|id| t.run(id).ended).max().unwrap();
         assert_eq!(t.camp.game(4, t.at).raids.lock(1), ended + raids::LOCKOUT);
         assert!(start(&mut t.camp, t.at).is_ok());
+        t.camp.close();
+    }
+
+    #[test]
+    fn players_launch_card() {
+        let mut t = Trip::new("early-start", 40);
+        t.decree(5, Act::Leave);
+        for treasury in [0, 50_000] {
+            t.alter(|hall| hall.guilds[0].treasury = treasury);
+            let html = t.page(1, "/expeditions").unwrap();
+            assert!(html.contains("Automatic start after 10 minutes with at least 5 sign-ups. An officer can start early with one."));
+            assert_eq!(html.contains("/play/expedition-launch"), treasury == 50_000);
+        }
+        t.camp.close();
+    }
+
+    #[test]
+    fn players_stamina_at_signup() {
+        let mut t = Trip::new("stamina", 40);
+        let id = t.launch(1);
+        t.join(1, id);
+        t.take(Command::Start(id, true));
+        let m = &mut t.ledger.state.runs[0].party[0];
+        m.pools[1] = 202;
+        m.caps[1] = 199;
+        for _ in 0..2 {
+            let html = t.page(1, "/expeditions").unwrap();
+            assert!(html.contains("Stamina 202 · 199 at sign-up") && !html.contains("202 / 199"));
+            let m = &t.run(id).party[0];
+            for (i, label) in [(0, "HP"), (2, "Mana")] {
+                assert!(html.contains(&format!("{} {} / {}", label, m.pools[i], m.caps[i])));
+            }
+            let bytes = t.ledger.state.encode(&t.camp.group, None);
+            t.ledger.state = State::decode(&t.camp.group, &bytes, t.at).unwrap().0;
+        }
         t.camp.close();
     }
 

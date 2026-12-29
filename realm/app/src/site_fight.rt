@@ -453,7 +453,7 @@ mod tests {
         let g = act(&g, Action::SiteStart(false, id), boundary - 1);
         let g = Game::decode(&g.encode(), boundary).unwrap();
         let page = render(&g, "/site-fight", boundary, None).unwrap();
-        assert!(page.contains("This fight keeps its own health, stamina and mana.") && page.contains("This room costs 50 turns"));
+        assert!(page.contains("This fight keeps its own health, stamina and mana.") && page.contains("This fight still costs 50 turns if enemies leave. Only enemies still at the site count for rewards."));
         assert!(page.contains(&format!("Auto-fight room 2 · {} turns", second * 50)));
         let offer = |room, count| crate::api::form("/play/world-room",
             &format!("rev={}&site={id}&room={room}&count={count}", g.version)).unwrap().1;
@@ -514,6 +514,19 @@ mod tests {
             assert!(page.contains("before end-of-round costs") && page.contains("after costs and regeneration"));
             assert_eq!(page.contains("regain resources twice"), replace);
         }
+    }
+
+    #[test]
+    fn players_manual_cost_after_decay() {
+        let g = act(&edge(5), Action::SiteStart(true, 3), NOW);
+        let g = act(&g, Action::SiteRound(0), NOW);
+        let at = NOW + 14_400_000;
+        let g = Game::decode(&g.encode(), at).unwrap();
+        let html = render(&g, "/site-fight", at, None).unwrap();
+        assert!(html.contains("This fight still costs 50 turns if enemies leave. Only enemies still at the site count for rewards.") && html.contains("Next round"));
+        let (before, done, end) = finish(g, at);
+        assert_eq!(before.view(end).unwrap().turns - done.view(end).unwrap().turns, 50);
+        assert_eq!((last(&done).end.fresh, last(&done).end.paid), (0, [0; 3]));
     }
 
     #[test]

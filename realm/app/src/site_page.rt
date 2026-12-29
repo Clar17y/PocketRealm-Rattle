@@ -157,7 +157,7 @@ pub fn fight(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
         foes(out, Some(chosen));
         out.push_str("</fieldset><button class=\"primary\">Next round</button></form>");
     }
-    let _ = write!(out, r#"<p class="hint">This fight keeps its own health, stamina and mana. The bars of your adventurer show what comes back outside it. This room costs {} turns when the fight ends. With fewer turns left the fight is lost, without a cost or a reward. Travel, hunts, journeys, gathering and crafting have to wait until then.</p>"#, price);
+    let _ = write!(out, r#"<p class="hint">This fight keeps its own health, stamina and mana. The bars of your adventurer show what comes back outside it. This fight still costs {} turns if enemies leave. Only enemies still at the site count for rewards. With fewer turns left the fight is lost, without a cost or a reward. Travel, hunts, journeys, gathering and crafting have to wait until then.</p>"#, price);
     if f.rounds == 0 && ready {
         let live = crate::finds_page::lairs(g, now)?.into_iter().find(|l|
             (l.forest, l.id) == (room.forest(), room.id) && l.plan.count != 0);

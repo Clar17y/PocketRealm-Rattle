@@ -147,8 +147,10 @@ fn effects(out: &mut String, active: &[raidfight::Active]) {
 }
 
 fn bar(out: &mut String, class: &str, label: &str, value: u32, cap: u32) {
-    let _ = write!(out, r#"<div class="{}">{} {} / {}<div class="track"><i style="width:{}%"></i></div></div>"#, class,
-        label, amount(value as u64), amount(cap as u64), (value as u64 * 100 / cap.max(1) as u64).min(100));
+    let _ = write!(out, r#"<div class="{}">{} {}"#, class, label, amount(value as u64));
+    if label == "Stamina" { let _ = write!(out, " · {} at sign-up", amount(cap as u64)); }
+    else { let _ = write!(out, " / {}", amount(cap as u64)); }
+    let _ = write!(out, r#"<div class="track"><i style="width:{}%"></i></div></div>"#, (value as u64 * 100 / cap.max(1) as u64).min(100));
 }
 
 // One line of a round. People are their places in the attempt.
@@ -319,8 +321,8 @@ impl Scene<'_> {
                 let names: Vec<&str> = (0..themes).map(raidfight::theme).collect();
                 let _ = write!(out, "<p>Random dungeon: {}</p>", names.join(", "));
             }
-            let _ = write!(out, "<p>Character level to sign up · {} · Treasury Cost: {} turns · Min Players: {} · Rooms: {}</p>",
-                raids::least_level(tier), amount(raids::cost(tier) as u64), LEAST, expedition::layout(tier - 1).size);
+            let _ = write!(out, "<p>Character level to sign up · {} · Treasury Cost: {} turns · Rooms: {}</p><p>Automatic start after 10 minutes with at least {} sign-ups. An officer can start early with one.</p>",
+                raids::least_level(tier), amount(raids::cost(tier) as u64), expedition::layout(tier - 1).size, LEAST);
             match self.obstacle(tier, ended) {
                 Some(text) => { let _ = write!(out, "<p>{}</p>", text); }
                 None => button(out, "launch", &[("rev", self.state.latest(self.guild())), ("guild", self.guild()), ("tier", tier)],
@@ -603,7 +605,7 @@ impl Scene<'_> {
     fn shop(&self, out: &mut String) {
         let tokens = self.g.raids.tokens;
         let _ = write!(out, r#"<section class="panel"><h1>Expedition Shop</h1><p><strong>{} Tokens</strong></p>
-<p>Set gear preview only. This gear isn’t available yet. The shop refuses every purchase, so you keep your tokens.</p></section>"#, amount(tokens as u64));
+<p>Set gear preview only. You keep your tokens.</p></section>"#, amount(tokens as u64));
         for (i, (set, role, two, four)) in SETS.into_iter().enumerate() {
             let _ = write!(out, r#"<section class="panel"><h2>{}</h2><p>{}<br>2-piece: {}<br>4-piece: {}<br>Group content only</p><ul>"#,
                 set, role, two, four);
@@ -612,10 +614,7 @@ impl Scene<'_> {
                 let (piece, stats) = PIECES[item];
                 let price = raids::price(slot as u32);
                 let _ = write!(out, "<li><strong>{} {}</strong> · {} · {} tokens<br>{}<br>", set, piece, place, price, stats);
-                if self.g.play_lock.is_some() { out.push_str("Preview only"); }
-                else if tokens >= price { page::gear_form(out, self.g.version, "/play/expedition-buy", "item", item as u32, "Purchase"); }
-                else { out.push_str("Not enough tokens"); }
-                out.push_str("</li>");
+                out.push_str("Preview only</li>");
             }
             out.push_str("</ul></section>");
         }

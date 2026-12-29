@@ -109,6 +109,12 @@ def look(client, path, *texts):
     return page
 
 
+def preview(client, tokens):
+    page = look(client, "/expeditions/shop", f"{tokens} Tokens", "Set gear preview only. You keep your tokens.")
+    require(not page.values(client.base+BUY, "item") and page.html.count("Preview only") == 15,
+            "all gear stays a preview")
+
+
 # Without a guild there is nothing to do, and looking writes nothing.
 def outsiders(app):
     before = fresh()
@@ -116,7 +122,7 @@ def outsiders(app):
         client = live.login(A, 2)
         look(client, "/expeditions", "Join a guild")
         look(client, "/expeditions/history", "Join a guild")
-        look(client, "/expeditions/shop", "0 Tokens", "refuses every purchase")
+        preview(client, 0)
         for path in ("/expeditions/1/1", "/expeditions/history/0", "/expeditions/0", "/expeditions/shop/1"):
             deny(client.request(path))
         for path, form, status, code in (
@@ -143,9 +149,8 @@ def shop(app):
     with playing(app, before) as (save, live), guard(save):
         for name, status, code in ((A, 400, "NOT_IN_TOWN"), (B, 400, "TEMPLATE_NOT_FOUND")):
             client = live.login(name, 3)
-            items = look(client, "/expeditions/shop", "120 Tokens").values(client.base+BUY, "item")
-            require(items == [str(i) for i in range(15)], "everything affordable")
-            for item in items:
+            preview(client, 120)
+            for item in range(15):
                 deny(client.request(BUY, client.fields(3, item=item)), status, code)
             look(client, "/expeditions/shop", "120 Tokens")
         verify(save, before)

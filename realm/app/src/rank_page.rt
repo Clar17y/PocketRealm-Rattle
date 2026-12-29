@@ -257,7 +257,7 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>
         out.push_str("<p>Each realm has its own rankings.</p>");
     } else if !closed {
         out.push_str("<p>Gains need a starting score in this category. Levels count by experience. The week starts on Mondays at 00:00 UTC.</p>
-<p>The top three places across the realm win crowns. Ties share a place, up to five winners per category.</p>");
+<p>Numbers show list order. Crowns go to the top three places across the realm. Ties share a place, up to five winners per category.</p>");
     }
     controls(&mut out, route, choice, actor == 0);
     if route.metric >= GUILDS {
@@ -275,7 +275,7 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], scores: &[Option<u64>
         let _ = write!(out, r#"<article data-place="{}" data-value="{}{}"{}>
 <strong class="rank-place"><span aria-hidden="true">{}</span>#{}</strong>
 <div><h3><bdi>{}</bdi>{}</h3>"#, row.rank, sign, score, if mine { r#" class="rank-me""# } else { "" },
-            medal(row.rank), row.rank, escape_html(name), if mine { " <small>You</small>" } else { "" });
+            if route.weekly { "" } else { medal(row.rank) }, row.rank, escape_html(name), if mine { " <small>You</small>" } else { "" });
         crate::badge_page::ranked(&mut out, player.title.as_ref());
         let _ = write!(out, r#"Level {}</div><div class="rank-score">{} <strong>{}{}</strong>"#,
             player.level, if route.weekly { "Gain" } else { "Score" }, sign, amount(score));
@@ -319,6 +319,31 @@ mod tests {
     // Only the last tests look at the shared records.
     fn render(group: &Circle, actor: u32, all: &[Summary], path: &str) -> Outcome<String> {
         show(group, actor, all, &dealt(&vec![0; all.len()]), path, &alone())
+    }
+
+    #[test]
+    fn players_weekly_ties() {
+        let (mut group, all) = players(2);
+        group.revision += 1;
+        group.rows.push(Edge { id:group.revision, from:1, to:2, kind:ACCEPTED, created:group.created, accepted:group.created });
+        for path in ["party/top", "friends/top", "party/me", "friends/me"] {
+            let url = format!("/weekly/skill_mining/{path}");
+            let weekly = route(&url).unwrap();
+            let html = super::render(&group, 1, &all, &[Some(5), Some(5)], &Hall::new(2, 1), None, &weekly, &alone()).unwrap();
+            assert!(html.contains("#1</strong>") && html.contains("#2</strong>"));
+            assert!(!html.contains("🥇") && !html.contains("🥈") && html.contains("Numbers show list order. Crowns go to the top three places across the realm. Ties share a place, up to five winners per category."));
+        }
+        assert!(render(&group, 1, &all, "/leaderboard/skill_mining/party/top").unwrap().contains("🥇"));
+        for n in [2, 6] {
+            let mut base = crate::season_store::NOTHING;
+            base[6] = Some(10);
+            let now = group.created;
+            let (tally, _) = crate::season_store::Tally::new(n).week(&vec![base; n], now);
+            base[6] = Some(15);
+            let (next, count) = tally.week(&vec![base; n], now + 604_800_000);
+            assert_eq!(count, n.min(5) as u32);
+            assert_eq!(next.crowns.iter().filter(|c| c[6] == [1, 0, 0]).count(), n.min(5));
+        }
     }
 
     #[test]

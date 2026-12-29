@@ -42,7 +42,7 @@ Home and the guild overview show the deadline, whether you have signed up and ho
 | Elite | 8 |
 | Final boss | 20 |
 
-A room played with **Auto-Resolve** adds a quarter, rounded down. The tokens belong to you and stay yours if you leave the guild. The **Expedition Shop** shows three sets of equipment. As in the original, the game has no such items yet, so it refuses every purchase and you keep your tokens.
+A room played with **Auto-Resolve** adds a quarter, rounded down. The tokens belong to you and stay yours if you leave the guild. The **Expedition Shop** lets you preview three sets of equipment. You keep your tokens.
 
 Expeditions of the second and third tier have no dungeons yet either.
 

@@ -140,7 +140,7 @@ fn card(out: &mut String, e: &Event, now: u64) {
 
 pub fn render(out: &mut String, g: &Game, now: u64) {
     out.push_str(r#"<section class="quests"><div class="panel profile"><h1>World Events</h1>
-<p>World events are timed occurrences that modify zones with buffs and debuffs. Events can boost drop rates, increase mob spawns, or change resource yields.</p>
+<p>World events are timed occurrences that modify zones with buffs and debuffs. Events can change gathering yields and turn costs. Drop rate events do not change your loot.</p>
 <p><b>Global events</b> affect all zones. <b>Zone events</b> only affect specific areas. Check the event badges on encounter sites and gathering nodes to see active modifiers.</p>"#);
     if let Some(code) = g.play_lock {
         let _ = write!(out, "<p>{}</p>", crate::page::reason(code, "/events"));
@@ -230,6 +230,15 @@ mod tests {
         assert!(early.contains("Deep Forest") && early.contains(">Refresh</a>"));
         let html = page(&land(&[]), NOW);
         assert!(html.contains("No active world events right now. Explore to discover them!") && !html.contains("<form"));
+    }
+
+    #[test]
+    fn players_drop_rates() {
+        let active = page(&land(&[(3, 1, 0, NOW)]), NOW);
+        assert!(active.contains("Picked Clean") && active.contains("-25%"));
+        for html in [active, page(&land(&[]), NOW)] {
+            assert!(html.contains("Events can change gathering yields and turn costs. Drop rate events do not change your loot.") && !html.contains("boost drop rates"));
+        }
     }
 
     #[test]
