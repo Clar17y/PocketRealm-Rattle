@@ -7,7 +7,7 @@ Season actions and premium grants write an audit entry on completion. Standings 
 Character creation, switching and the account archive page belong to entry.
 Website tickets take the season name from the database at creation even when the original cache would
 show Seasonal Realm. Staff lists and exports omit attachments and read up to 128 tickets at a time
-in one snapshot, breaking creation time ties by ID.
+from one cursor in creation time order. Equal times have no further sort key.
 
 Alongside the private board and phase tables, install the [merge objects](README.md).
 Two nonunique indexes are the only additions to the 87 public tables. They change no data, columns or constraints.
