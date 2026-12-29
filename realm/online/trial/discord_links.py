@@ -1,6 +1,8 @@
 """Discord account and duel transactions against the disposable server."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+import base64
+import hashlib
 import hmac
 import re
 import time
@@ -66,6 +68,17 @@ def links(program):
         unlink(app, winner)
         assert bot(app, path, {})[0] == 409
         assert claim(app, winner, next_code)[0] == 201
+        path = f"users/{OTHER}/profile?guildId={GUILD}"
+        assert bot(app, path)[1]["profile"]["realmLabel"] == "Preseason"
+        sql("""INSERT INTO seasons(id,name,starts_at,ends_at) VALUES
+               ('','Empty',now(),now()),('named','Named',now(),now())""")
+        try:
+            for season, label in (("named", "Named"), ("", "Preseason")):
+                sql(f"UPDATE players SET season_id='{season}' WHERE id='{player(winner)}'")
+                assert bot(app, path)[1]["profile"]["realmLabel"] == label, "wrong profile realm"
+        finally:
+            sql(f"""UPDATE players SET season_id=NULL WHERE id='{player(winner)}';
+                    DELETE FROM seasons WHERE id IN ('','named')""")
         assert sql(f"""SELECT count(*) FROM player_achievements WHERE player_id='{player(winner)}'
                        AND achievement_id='discord_linked'""") == [["1"]]
         assert sql(f"""SELECT count(*) FROM activity_logs WHERE player_id='{player(winner)}'
@@ -243,6 +256,37 @@ def failures(program):
                        AND achievement_id='discord_linked'""") == [["1"]]
 
 
+def catalogue(program):
+    raw = b'{"match":null,"suggestions":[]}'
+    tag = 'W/"%x-%s"' % (len(raw), base64.b64encode(hashlib.sha1(raw).digest()).decode().rstrip("="))
+    with prepared(program) as app:
+        for kind in ("items", "mobs", "resources"):
+            path = ROOT + kind + "/lookup?q=NoSuchThing"
+            headers = {"x-pocketrealm-bot-key": KEY, "If-None-Match": tag}
+            assert app.ask("GET", path, headers=headers)[0] == 304, "miss validator changed"
+
+
+def ingredients(program):
+    sql("""INSERT INTO item_templates(id,name,item_type,max_durability) VALUES ('hammer','Trial Hammer','weapon',99);
+        INSERT INTO crafting_recipes(id,skill_type,required_level,result_template_id,turn_cost,xp_reward,materials)
+        VALUES ('craft','weaponsmithing',1,'hammer',1,5,'[{"templateId":"absent"},{"templateId":"absent","quantity":null},
+                {"templateId":"absent","quantity":2}]')""")
+    try:
+        with prepared(program) as app:
+            path = "items/lookup?q=Trial%20Hammer"
+            status, body = bot(app, path)
+            assert status == 200 and list(body) == ["suggestions", "match"]
+            items = body["match"]["sources"]["craft"]["materials"]
+            sql("""UPDATE crafting_recipes SET materials='[null]' WHERE id='craft'""")
+            malformed = bot(app, path)[0]
+            unknown = dict(name="Unknown material")
+            assert (items, malformed) == ([unknown, dict(unknown, quantity=None), dict(unknown, quantity=2)], 500), (items, malformed)
+            status, body = bot(app, "items/lookup?q=Trial")
+            assert status == 200 and list(body) == ["match", "suggestions"] and "Trial Hammer" in body["suggestions"]
+    finally:
+        sql("DELETE FROM crafting_recipes WHERE id='craft'; DELETE FROM item_templates WHERE id='hammer'")
+
+
 def ranking(program):
     path = f"users/{USER}/rank/character_level?guildId={GUILD}"
     for interval in (2, 0):
@@ -268,4 +312,4 @@ def ranking(program):
 
 
 if __name__ == "__main__":
-    run_tests([links, code_lifetime, conflicts, duels, final_read, failures, ranking])
+    run_tests([links, code_lifetime, conflicts, duels, final_read, failures, ranking, catalogue, ingredients])
