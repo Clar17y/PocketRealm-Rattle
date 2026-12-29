@@ -119,7 +119,7 @@ pub struct Game {
     /// Current party restrictions for rendering only. Never saved.
     pub play_lock: Option<&'static str>,
     pub stopped: bool,
-    /// The merge of this season has begun. Only the next merge moves this character on, also after a pause.
+    /// The merge of this season has begun. Only another run of the merge moves this character on, also after a pause.
     pub frozen: bool,
     pub events: crate::event_log::Diary,
     pub trades: crate::trades::Ledger,

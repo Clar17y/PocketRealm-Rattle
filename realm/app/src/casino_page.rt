@@ -146,9 +146,9 @@ fn board(out: &mut String, g: &Game, spin: u32, closed: Option<&str>, closing: b
     let _ = write!(out, "<p><small>Bets: {}/{} · Max per bet: 1,000g</small></p>", open, BETS);
 }
 
-fn crowd(out: &mut String, bets: &[(&str, &[Bet])], result: Option<u32>, over: bool) {
+fn crowd(out: &mut String, bets: &[(&str, &[Bet])], result: Option<u32>, last: bool) {
     let count: usize = bets.iter().map(|(_, b)| b.len()).sum();
-    let _ = write!(out, r#"<section class="panel" data-live="{}"><h2>{} ({})</h2>"#, count, if over && count != 0 { "Last Round" } else { "Live Bets" }, count);
+    let _ = write!(out, r#"<section class="panel" data-live="{}"><h2>{} ({})</h2>"#, count, if last && count != 0 { "Last Round" } else { "Live Bets" }, count);
     if count == 0 { out.push_str("<p>No bets in this round.</p>"); }
     out.push_str("<ul>");
     for (name, placed) in bets {
