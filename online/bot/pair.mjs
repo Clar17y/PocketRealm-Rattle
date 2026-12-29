@@ -19,9 +19,10 @@ const native = process.env.REFERENCE_NATIVE === '1'
 const dir = 'bot/pairs/recordings'
 const decode = {identity:b=>b,gzip:gunzipSync,br:brotliDecompressSync,deflate:inflateSync,zstd:zstdDecompressSync}
 
-// Keep the original query, bytes and headers. Only the request id comes from the lab.
-async function relay(req, bytes, requestId) {
-  const headers = {...req.headers, 'x-request-id':requestId}
+// Keep the original query, bytes and headers. The lab adds the request id and the address of the suite.
+// One native server plays all suites, and it counts the requests of each address.
+async function relay(req, bytes, added) {
+  const headers = {...req.headers, ...added}
   return new Promise((resolve,reject)=>{
     const call = send(original,{path:req.url,method:req.method,headers,signal:AbortSignal.timeout(15000)},res=>{
       const chunks = []
@@ -38,6 +39,7 @@ async function play(action,name,store,users,suite) {
   const clients = new Clients(original,users)
   deliverTo(clients)
   const base = await store.snapshot()
+  const address = request(name,null,'GET /discord/link').headers['x-forwarded-for']
   const steps = await wire({
     host,env:{REDIS_URL:'redis://'+host+':6379',DISCORD_INTERNAL_API_KEY:process.env.DISCORD_INTERNAL_API_KEY,...suite.env},
     async play(lab,run) {
@@ -62,7 +64,7 @@ async function play(action,name,store,users,suite) {
         const index = poll ? route+'/'+(++number[route]) : ++number.main
         const key = name+'/'+lab.step.name+'/'+index
         const requestId = request(key,null,'GET /discord/link').headers['x-request-id']
-        const forward = ()=>relay(req,bytes,requestId)
+        const forward = ()=>relay(req,bytes,{'x-request-id':requestId,'x-forwarded-for':address})
         const reply = !poll && lab.current.onRequest ? await lab.current.onRequest(r,requestId,forward) : await forward()
         const encoding = reply.headers['content-encoding']??'identity'
         const text = decode[encoding](reply.raw).toString()
