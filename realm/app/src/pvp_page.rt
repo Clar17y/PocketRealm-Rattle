@@ -393,7 +393,7 @@ fn entry(out: &mut String, e: &Event, names: &[String; 2]) {
                 names[a.defender as usize], escape_html(&describe(&a.effect)));
         }
     }
-    if e.exhausted { out.push_str(" (Exhausted → Defend)"); }
+    if e.exhausted { out.push_str(" (Action unavailable → Defend)"); }
 }
 
 pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, all: &[Summary], path: &str, now: u64,
@@ -467,6 +467,23 @@ mod tests {
     }
 
     // These sentences are in the original's own tests.
+    #[test]
+    fn a_replay_does_not_guess_why_an_action_was_unavailable() {
+        for action in [34, 0] {
+            let group = group();
+            let mut state = State::new(&group);
+            bout(&mut state, 1, 2, group.created);
+            let m = &mut state.matches[0];
+            m.loadouts[0].slots = vec![rotations::plain(action)];
+            if action == 0 { m.start[1] = 0; }
+            let fight = m.replay().unwrap();
+            let fallback = fight.log.iter().find(|e| !e.defender && e.exhausted).unwrap();
+            let mut text = String::new();
+            entry(&mut text, fallback, &["Hazel".to_string(), "Briar".to_string()]);
+            assert!(text.contains("Action unavailable → Defend") && !text.contains("Exhausted"));
+        }
+    }
+
     #[test]
     fn effects_read_as_in_the_original() {
         let effect = |stat: &'static str, modifier: i32, duration: u32, flat: u32, percent: u32| tactics::Effect { name:"Any", stat,
