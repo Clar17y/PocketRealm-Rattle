@@ -205,7 +205,7 @@ The checkout email read ends before HTTPS starts. A single create keeps the same
 idempotency key through retries. Retrieval has none. Broken connections, 409 and server
 errors get up to two retries. The delays are fixed at half a second and one second.
 The original leaves the timeout to Stripe's library. Here all attempts share nine seconds from admission.
-From Stripe's answer the grant and status read share eight seconds of queue time by default.
+By default the grant and status read share eight seconds of queue time starting when the main thread collects Stripe's answer.
 Both still have to fit within the original 15 seconds from admission.
 A client disconnect does not cancel a verified grant.
 
