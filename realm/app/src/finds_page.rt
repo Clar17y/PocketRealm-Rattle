@@ -291,7 +291,7 @@ fn place_card(out: &mut String, g: &Game, v: &View, p: &Place, full: bool, asked
     let gross = |net: u64| g.guild.boon().price(net.min(95_040) as u32).min(available) as u64;
     let full_cost = g.guild.boon().price(journeys::proposed(cost, p.left, each, 95_040) as u32);
     let turns = asked.unwrap_or(full_cost.min(available));
-    let _ = write!(out, "<p>Turn Investment · {} turns to exhaust this place</p>", amount(full_cost as u64));
+    let _ = write!(out, "<p>Estimated turns to clear this spot · {}. Skill and scroll bonuses can finish it sooner. You pay for the actions taken.</p>", amount(full_cost as u64));
     let path = if p.forest { "gather" } else { "gather-world" };
     let key = 2 * p.id as u64 + !p.forest as u64;
     let _ = write!(out, r#"<form method="post" action="/play/{}">
@@ -428,6 +428,12 @@ mod tests {
 
     #[test]
     fn a_place_shows_what_its_turns_would_bring() {
+        let mut first = Game::create(NOW, "Hazel").unwrap();
+        first.field.skills[0].xp = progression::threshold(6);
+        first.field.nodes[0].remaining = 6;
+        let page = render(&first, "/gathering", NOW, None).unwrap();
+        assert!(page.contains("Estimated turns to clear this spot · 180.") && page.contains(r#"value="180" required"#));
+        assert!(page.contains("Skill and scroll bonuses can finish it sooner."));
         let (g, at) = hunter("Hazel", NOW);
         let mut g = crowd(&g, 0, 0, at, at);
         g.hero.turns = 60_000;
@@ -439,7 +445,7 @@ mod tests {
         // 20 units at three for each action take seven actions.
         let html = read(&g, "/gathering");
         assert!(html.contains("Places · 2<") && html.contains(r#"value="210" required"#) && html.contains("Will exhaust node completely"));
-        assert!(html.contains("210 turns to exhaust this place"));
+        assert!(html.contains("Estimated turns to clear this spot · 210."));
         assert!(html.contains("7 actions x 1 base x 3.0") && html.contains("20 / 100 remaining") && html.contains("Tiny Tin Ore"));
         let ask = |turns| g.change(g.version, Action::Estimate(Draft::Gather(false, id, turns)), at);
         assert_eq!((ask(0).err(), ask(95_041).err()), (Some("INVALID_TURNS"), Some("INVALID_TURNS")));
