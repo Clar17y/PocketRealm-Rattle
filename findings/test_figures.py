@@ -177,8 +177,8 @@ class Report(unittest.TestCase):
         self.assertNotIn("@@", text, "a result of the last run is missing")
         self.assertGreater(2 * self.data["server_rule_clauses"], self.data["game_clauses"],
                            "the text says that the server calls most rules of the local game")
-        self.assertIn("The server is slightly larger than the application of the local game", text)
-        self.assertTrue(1 < self.data["server_code_lines"] / self.data["app_code_lines"] < 1.1)
+        self.assertIn("The server is about as large as the application of the local game", text)
+        self.assertTrue(0.95 < self.data["server_code_lines"] / self.data["app_code_lines"] < 1.05)
         for size in ("half", "one", "whole"):
             self.assertGreater(self.data[f"people_server_{size}"], self.data[f"people_failed_{size}"],
                                "the text says that the Rattle server bore more people on every size of machine")
