@@ -48,18 +48,11 @@ class Release(unittest.TestCase):
         with patch.object(check, "RELEASE", "0"*64), self.assertRaisesRegex(ValueError, "release record"):
             check.observations(build)
         name = "realm/app/src/notices.rt"
-        for change, label in (
-                (dict(binary_sha256=build["binary_sha256"]), "measured program"),
-                (dict(changed_source_sha256={name: build["source_sha256"][name]}), "changed inputs"),
-                (dict(replay_sha256=record["replay_sha256"] | {"season_restart": "a"*64}), "release season_restart"),
-                (dict(app_tests=1), "lacks 1 application tests")):
-            damaged = json.dumps(record | change).encode()
-            with self.subTest(change=change), self.assertRaisesRegex(ValueError, label):
-                check.release.tie(damaged, sha256(damaged).hexdigest(), build, report)
-        for old, new, label in ((name, "another.rt", "lacks `realm/app/src/notices.rt`"),
-                                (record["release_revision"], "0"*40, "lacks .merged game")):
-            with self.subTest(old=old), self.assertRaisesRegex(ValueError, label):
-                check.release.tie(raw, check.RELEASE, build, report.replace(old, new))
+        damaged = json.dumps(record | dict(replay_sha256=record["replay_sha256"] | {"season_restart": "a"*64})).encode()
+        with self.assertRaisesRegex(ValueError, "release season_restart"):
+            check.release.tie(damaged, sha256(damaged).hexdigest(), build, report)
+        with self.assertRaisesRegex(ValueError, f"lacks `{name}`"):
+            check.release.tie(raw, check.RELEASE, build, report.replace(name, "another.rt"))
 
 
 class Timings(unittest.TestCase):

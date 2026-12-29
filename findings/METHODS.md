@@ -110,6 +110,6 @@ The [test](test_figures.py) repeats the comparison of test counts and program si
 Four further points about the records:
 
 - They are not uniform. Six early releases count their deliberate faults under other names, so the totals in the overall report cover 28<!--=releases_with_fault_counts--> of 34<!--=releases--> releases. Three releases record the full check under a different key.
-- Areas that were published together share one build and one full check, so the same figures stand in several reports. Eight areas of the latest release have a report and no build record of their own. [Appendix A](AREAS.md) names them.
+- Areas that were published together share one build and one full check, so the same figures stand in several reports. Eight areas of the last release that added any have a report and no build record of their own. [Appendix A](AREAS.md) names them.
 - For two releases the recorded full check is a repeat of one part. The table in Appendix A shows the first complete run.
 - Two statements in earlier versions of this report were wrong. The number of releases that count their faults was too high, because areas had been counted instead of releases. And the slowest kind of request is creating an account, not signing up for a boss fight.
