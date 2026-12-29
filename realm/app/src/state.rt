@@ -1320,11 +1320,12 @@ impl Game {
             }
             Action::Rest(kind, turns) => {
                 // Recovery is not taxed.
-                let tax = if kind == 3 { 0 } else { next.guild.tax() };
+                let recovery = kind == camp::ACT_RECOVER;
+                let tax = if recovery { 0 } else { next.guild.tax() };
                 let result = camp::act_taxed(&next.hero, time, kind, turns, tax)?;
                 next.hero = result.player;
-                if kind != 3 { crate::guild_log::spent(&mut next, result.spent); }
-                let gains = (kind != camp::ACT_RECOVER).then(|| [
+                if !recovery { crate::guild_log::spent(&mut next, result.spent); }
+                let gains = (!recovery).then(|| [
                     next.hero.hp.saturating_sub(current.hp),
                     next.hero.stamina.saturating_sub(current.stamina),
                     next.hero.mana.saturating_sub(current.mana),

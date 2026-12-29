@@ -131,9 +131,10 @@ impl Desk {
                 Ok(Answer::Page(200, account_page::door(Door::Reset, message, false, &f.name)))
             }
             Door::Reset => {
-                let ready = actor.filter(|_| self.sessions.recoverable(actor, &f.code, now));
                 if let Some(message) = password_issue(&f.password) { return refuse(400, message); }
-                let Some(actor) = ready else { return refuse(400, "Invalid or expired recovery code"); };
+                let Some(actor) = actor.filter(|_| self.sessions.recoverable(actor, &f.code, now)) else {
+                    return refuse(400, "Invalid or expired recovery code");
+                };
                 if f.password != f.confirm { return refuse(400, MISMATCH); }
                 if !self.sessions.redeem(actor, &f.code, now)? { return Err("INVALID_STATE"); }
                 self.renew(store, group, shared, actor, &f.password, now)?;
