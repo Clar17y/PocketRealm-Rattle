@@ -279,7 +279,12 @@ def trial_results(text):
             if observed != RECOVERY[cmd]:
                 raise ValueError(f"missing or repeated recovery result in {cmd}")
             result["recovery"][cmd] = observed
-        if script in required and script != "statements.py":
+        if script == "jobs.py":
+            marker = "ok expired and live fight sessions, loot, attempts, cooldowns and latency retention"
+            if part.splitlines().count(marker) != 1:
+                raise ValueError("missing or repeated retention result")
+            cases[script] = ["retention"]
+        elif script in required and script != "statements.py":
             cases[script] = CASE_OK.findall(part)
             if script == "check.py":
                 result["core"] = core_results(part)

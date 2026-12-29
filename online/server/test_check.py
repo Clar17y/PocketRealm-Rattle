@@ -61,7 +61,9 @@ def trial_log():
         script = cmd.split()[0]
         log.append("BEGIN " + cmd)
         log.extend(RECOVERY.get(cmd, []))
-        if script == "outside_fields.py":
+        if script == "jobs.py":
+            log.append("ok expired and live fight sessions, loot, attempts, cooldowns and latency retention")
+        elif script == "outside_fields.py":
             log.append("106 recorded field refusals, 0 different")
         elif script in cases and script != "statements.py":
             for name in cases[script]:
@@ -711,6 +713,16 @@ class Records(unittest.TestCase):
                          ("'t', 't', 't'", "'t', 'f', 't'"), ("delayed merge 200", "delayed merge 503")):
             with self.subTest(old=old), self.assertRaises(ValueError):
                 record.delayed_merge(good.replace(old, new))
+
+    def test_jobs_requires_retention(self):
+        line = "ok expired and live fight sessions, loot, attempts, cooldowns and latency retention"
+        good = trial_log()
+        self.assertEqual(good.count(line), 1)
+        missing = good.replace(line, "")
+        for bad in (missing, good.replace(line, line + "\n" + line),
+                    missing.replace("PASS hall.py", line + "\nPASS hall.py")):
+            with self.assertRaisesRegex(ValueError, "retention"):
+                record.trial_results(bad)
 
     def test_recovery_evidence_belongs_to_each_command(self):
         good = trial_log()
