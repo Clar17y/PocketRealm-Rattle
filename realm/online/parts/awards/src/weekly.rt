@@ -115,7 +115,7 @@ fn turn(store: &dyn Store, monday: i64, now: i64, known: &Known) -> Result<Optio
     if !known.scores { return Ok(Some(Turn::Scores)); }
     if now.saturating_sub(monday) < PATIENT_MS { return Ok(None); }
     if has_run(store, monday)? { return Ok(Some(Turn::Scores)); }
-    if !onlinewaits::claim(store, &lock_key(monday), JOB_SECONDS)? { return Ok(None); }
+    if !onlinewaits::claim(store, lock_key(monday).as_bytes(), b"1", JOB_SECONDS)? { return Ok(None); }
     // The original writes that it has finished before it gives the lock back, perhaps since the last question.
     if has_run(store, monday)? {
         release(store, monday);
@@ -184,8 +184,8 @@ impl Act for Monday {
         if i64::try_from(::quests::week(tx.now)).ok() != Some(self.start) { return Ok(done); }
         self.close(tx)?;
         let categories = leaderboard::categories();
-        tx.ask(ADMIT, &[&self.start,&categories])?;
-        self.settle_turn(tx)?;
+        // Another server may have admitted them since this one asked, and then its word counts.
+        if tx.ask(ADMIT, &[&self.start,&categories])?.rows_affected() != Some(0) { self.settle_turn(tx)?; }
         let keep = self.start.saturating_sub(WEEK);
         tx.ask("DELETE FROM rattle.week_jobs WHERE monday<$1::bigint", &[&keep])?;
         // Drain a full batch again next tick. Only an exhausted sweep waits an hour.

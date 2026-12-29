@@ -60,17 +60,26 @@ impl Session for Desk<'_> {
 
 const COUNT: &[u8] = b"local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n";
 
-/// Takes work that only one server may do. False if somebody has it. The value 1 names nobody, so only the end of its
-/// life or its certain owner may remove it.
-pub fn claim(store: &dyn Store, key: &str, seconds: u32) -> Result<bool, Away> {
+/// Sets a key that only one server may set. False if somebody was faster. The original locks with the value 1, which
+/// names nobody. So only the end of its life or its certain owner may remove such a lock.
+pub fn claim(store: &dyn Store, key: &[u8], value: &[u8], seconds: u32) -> Result<bool, Away> {
     let life = seconds.to_string();
-    Ok(store.ask(&[b"SET", key.as_bytes(), b"1", b"EX", life.as_bytes(), b"NX"], PATIENCE)? != Answer::Nothing)
+    free(store.ask(&[b"SET", key, value, b"EX", life.as_bytes(), b"NX"], PATIENCE)?)
+}
+
+/// Only `OK` says that the key was free.
+fn free(answer: Answer) -> Result<bool, Away> {
+    match answer {
+        Answer::Nothing => Ok(false),
+        Answer::Text(word) if word == b"OK" => Ok(true),
+        _ => Err(Away),
+    }
 }
 
 /// Begins a wait unless it still runs.
 pub fn admits(store: &dyn Store, key: &str, ms: u32) -> Result<bool, Away> {
     let life = ms.to_string();
-    Ok(store.ask(&[b"SET", key.as_bytes(), b"1", b"PX", life.as_bytes(), b"NX"], PATIENCE)? != Answer::Nothing)
+    free(store.ask(&[b"SET", key.as_bytes(), b"1", b"PX", life.as_bytes(), b"NX"], PATIENCE)?)
 }
 
 /// Begins a wait, or begins it again.
@@ -133,7 +142,7 @@ mod tests {
         assert_eq!(asked(&ok), "SET chat:rl:p:world 1 PX 2000 NX");
         assert_eq!(begin(&ok, "training:cooldown:p", 60), Ok(()));
         assert_eq!(asked(&ok), "SET training:cooldown:p 1 EX 60");
-        assert_eq!(claim(&ok, "roulette:lock:r", 30), Ok(true));
+        assert_eq!(claim(&ok, b"roulette:lock:r", b"1", 30), Ok(true));
         assert_eq!(asked(&ok), "SET roulette:lock:r 1 EX 30 NX");
         let third = says(Answer::Number(3));
         assert_eq!(count(&third, "login:lockout:a", 900), Ok(3));
@@ -143,12 +152,13 @@ mod tests {
     #[test]
     fn every_kind_of_answer_has_a_meaning() {
         let nothing = says(Answer::Nothing);
-        assert_eq!((admits(&nothing, "k", 1), claim(&nothing, "k", 1), counted(&nothing, "k")), (Ok(false), Ok(false), Ok(0)));
+        assert_eq!((admits(&nothing, "k", 1), claim(&nothing, b"k", b"1", 1), counted(&nothing, "k")), (Ok(false), Ok(false), Ok(0)));
         assert_eq!(counted(&says(Answer::Text(b"5".to_vec())), "k"), Ok(5));
         // A wait without a key, one without an end and one that runs.
         assert_eq!([-2, -1, 0, 41].map(|ttl| left(&says(Answer::Number(ttl)), "k")), [Ok(0), Ok(0), Ok(0), Ok(41)]);
         for odd in [Answer::Text(b"many".to_vec()), Answer::Text(b"\xff".to_vec()), Answer::List(Vec::new())] {
-            assert_eq!((counted(&says(odd.clone()), "k"), left(&says(odd), "k")), (Err(Away), Err(Away)));
+            assert_eq!((counted(&says(odd.clone()), "k"), left(&says(odd.clone()), "k")), (Err(Away), Err(Away)));
+            assert_eq!((claim(&says(odd.clone()), b"k", b"1", 1), admits(&says(odd), "k", 1)), (Err(Away), Err(Away)));
         }
         let gone = Echo { answer: Err(Away), asked: Mutex::default() };
         assert_eq!((admits(&gone, "k", 1), begin(&gone, "k", 1), count(&gone, "k", 1)), (Err(Away), Err(Away), Err(Away)));

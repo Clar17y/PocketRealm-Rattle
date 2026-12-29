@@ -73,11 +73,15 @@ steps and their tests. A server alone asks the same statements as before.
 | --- | --- | --- |
 | Every page and bet, before the transaction | `MGET` of the round, the last result and the last phase | A running round, a result, a draw or a new round |
 | No round | Inserts and saves a row, then `SET roulette:current_round … EX 70 NX` | If another server was faster, this one deletes its own row and uses the other round |
-| A round is 60 seconds old | `SET roulette:lock:ROUND 1 EX 30 NX` | With the lock it draws. Without it the page looks for the result every 300 ms for 3 seconds, then answers 409 `LOCK_CONTENTION` |
+| A round is 60 seconds old | `SET roulette:lock:ROUND 1 EX 30 NX` | With the lock it draws. Without it the visitor looks for the result in the row for up to 3 seconds, then gets 409 `LOCK_CONTENTION` |
 | After the commit of a draw | One script that shows the result only if the table still has this round | Then the phase |
 | A phase has changed | `SET roulette:last_phase PHASE EX 70 GET` | Only the server that changed it announces it |
 
 - **Order.** Redis is asked before the transaction and after it, never while rows are locked. A page needs a transaction only to draw.
+- **Waiting visitors.** Each one holds a worker, and the website asks for its page again and again. So only two of them wait longer than
+  300 ms, and the others get 409 at once. Otherwise a server that dies during a draw could stop all actions of another one for seconds.
+- **Who hears the number.** Everybody, if Redis named the round when this server took its lock. An original that waits for the row
+  can begin the next round before the script runs, and even then the players of the last one have to hear their number.
 - **A refused bet** begins no round and draws none. Place and form are checked first, as in the original.
 - **Every bet is paid once.** A bet holds `FOR SHARE` on its round. A draw takes `FOR UPDATE`, which waits for bets of
   every server that are not saved yet and lets no new one in. It pays only if the round has no result.

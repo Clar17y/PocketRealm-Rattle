@@ -10,6 +10,7 @@ use onlineworks::{Live, Why};
 use rowbase::Session;
 use rows::Record;
 use rows::roulette_rounds::RouletteRound;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -26,8 +27,26 @@ const CLEAR: &[u8] = b"if redis.call('GET',KEYS[1])==ARGV[1] then return redis.c
 
 /// The others draw from 60 seconds on, and read the bets first. Whatever is saved by then is paid.
 const LAST_SAVE_MS: i64 = 55_000;
-const LOOKS: u32 = 10;
-const PAUSE: Duration = Duration::from_millis(300);
+/// Milliseconds between the looks of a visitor while another server draws, 3 seconds together. Most draws end in the first.
+const PAUSES: [u64; 9] = [50, 100, 150, 300, 480, 480, 480, 480, 480];
+/// After this many looks the draw is slow, or its server is gone. A waiting visitor holds a worker that others need,
+/// so then only a few may stay.
+const SHORT: usize = 3;
+const CHAIRS: usize = 2;
+static SEATED: AtomicUsize = AtomicUsize::new(0);
+
+struct Chair;
+
+impl Chair {
+    fn take() -> Option<Self> {
+        SEATED.fetch_update(Ordering::AcqRel, Ordering::Acquire, |taken| (taken < CHAIRS).then(|| taken.saturating_add(1)))
+            .ok().map(|_| Self)
+    }
+}
+
+impl Drop for Chair {
+    fn drop(&mut self) { SEATED.fetch_sub(1, Ordering::AcqRel); }
+}
 
 /// A round, with the start that all servers count from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,7 +149,7 @@ fn look(store: &dyn Store) -> Result<Table, Failure> {
 }
 
 fn take(store: &dyn Store, id: &str) -> Result<bool, Failure> {
-    onlinewaits::claim(store, &format!("roulette:lock:{id}"), 30).map_err(away)
+    onlinewaits::claim(store, format!("roulette:lock:{id}").as_bytes(), b"1", 30).map_err(away)
 }
 
 /// True for the one who changes the phase, and only that one announces it.
@@ -148,7 +167,7 @@ trait Rounds {
     fn begin(&mut self) -> Result<Round, Failure>;
     fn discard(&mut self, id: &str) -> Result<(), Failure>;
     fn result(&mut self, id: &str) -> Result<Option<i32>, Failure>;
-    fn pause(&mut self);
+    fn pause(&mut self, ms: u64);
 }
 
 /// The round of a visitor, and the last phase. Begins one if there is none, and takes the lock if it is time to draw.
@@ -171,19 +190,21 @@ fn find(store: &dyn Store, rounds: &mut dyn Rounds, now: i64) -> Result<(Seat, O
 }
 
 fn wait(rounds: &mut dyn Rounds, round: Round) -> Result<Seat, Failure> {
-    for _ in 0..LOOKS {
+    let mut chair = None;
+    for (looks, ms) in PAUSES.into_iter().enumerate() {
         if let Some(result) = rounds.result(&round.id)? { return Ok(Seat::Over(round, result)); }
-        rounds.pause();
+        if looks == SHORT { chair = Chair::take(); }
+        if looks >= SHORT && chair.is_none() { return Ok(Seat::Taken); }
+        rounds.pause(ms);
     }
-    Ok(Seat::Taken)
+    Ok(rounds.result(&round.id)?.map_or(Seat::Taken, |result| Seat::Over(round, result)))
 }
 
 fn open(store: &dyn Store, rounds: &mut dyn Rounds, now: i64) -> Result<Seat, Failure> {
     let round = rounds.begin()?;
     let text = round.text(None);
     // If the answer is lost, Redis may name this row. So it stays, and at worst it is a round without bets.
-    let answer = store.ask(&[b"SET", CURRENT, text.as_bytes(), b"EX", b"70", b"NX"], PATIENCE).map_err(away)?;
-    if answer != Answer::Nothing { return Ok(Seat::Running(round)); }
+    if onlinewaits::claim(store, CURRENT, text.as_bytes(), 70).map_err(away)? { return Ok(Seat::Running(round)); }
     // Somebody was faster. Nobody has heard of our row, so it has no bets.
     rounds.discard(&round.id)?;
     match look(store)?.current.as_deref().and_then(Round::read) {
@@ -240,7 +261,7 @@ impl Rounds for Desk<'_> {
         self.said(found)
     }
 
-    fn pause(&mut self) { thread::sleep(PAUSE); }
+    fn pause(&mut self, ms: u64) { thread::sleep(Duration::from_millis(ms)); }
 }
 
 pub(super) fn locks(db: &mut Base, plan: &Plan) -> Work<Locks> {
@@ -419,7 +440,7 @@ mod tests {
                 None => None,
             })
         }
-        fn pause(&mut self) { self.0.step("pause".into()); }
+        fn pause(&mut self, ms: u64) { self.0.step(format!("pause {ms}")); }
     }
 
     const LOOK: &str = "MGET roulette:current_round roulette:resolved_round roulette:last_phase";
@@ -488,11 +509,20 @@ mod tests {
         // The second one comes too late and waits for the row.
         *held(&world.result) = Some((2, 36));
         assert_eq!(seat(&world), Ok(Seat::Over(round("r", 60_000), 36)));
-        assert_eq!(world.steps(), [LOOK, LOCK, "read r", "pause", "read r", "pause", "read r"]);
+        assert_eq!(world.steps(), [LOOK, LOCK, "read r", "pause 50", "read r", "pause 100", "read r"]);
         *held(&world.result) = None;
         assert_eq!(seat(&world), Ok(Seat::Taken));
+        let waited = |steps: &[String]| steps.iter().filter_map(|step| step.strip_prefix("pause ")?.parse::<u64>().ok()).sum::<u64>();
         let steps = world.steps();
-        assert_eq!((steps.len(), steps.iter().filter(|step| *step == "pause").count()), (22, 10));
+        assert_eq!((steps.len(), steps.last().map(String::as_str), waited(&steps)), (21, Some("read r"), 3_000));
+        // Two wait for a server that is gone. Everybody else gives the worker back soon, and a chair is free again afterwards.
+        let two = (Chair::take(), Chair::take());
+        assert!(two.0.is_some() && two.1.is_some() && Chair::take().is_none());
+        assert_eq!(seat(&world), Ok(Seat::Taken));
+        assert_eq!(waited(&world.steps()), 300);
+        drop(two);
+        assert_eq!(seat(&world), Ok(Seat::Taken));
+        assert_eq!(waited(&world.steps()), 3_000);
         assert_eq!(world.key("roulette:lock:r").as_deref(), Some("1"));
     }
 
