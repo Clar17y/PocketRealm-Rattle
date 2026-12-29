@@ -24,6 +24,8 @@ pub const LONGEST: usize = 1 << 20;
 pub const LONGEST_ANSWER: usize = 8 << 20;
 /// The most connections in one answer.
 pub const CROWD: usize = 10_000;
+/// Our own answers end here, safely below the longest one. `CROWD` connections with names of the usual length fit.
+const FULL: usize = 7 << 20;
 /// The names of servers, questions, connections and players are much shorter.
 const NAME: usize = 64;
 
@@ -188,12 +190,30 @@ pub fn connections(id: &str, ids: Vec<String>) -> Vec<u8> { bytes(&object! { "re
 pub fn all_rooms(id: &str, rooms: Vec<String>) -> Vec<u8> { bytes(&object! { "requestId": id, "rooms": rooms }) }
 
 /// The handshake of the original holds the headers and the token of the player. Ours has only its shape.
-pub fn people(id: &str, people: Vec<Person>) -> Vec<u8> {
-    let sockets: Vec<Json> = people.into_iter().map(|person| object! {
-        "id": person.id, "handshake": object! { "headers": object! {}, "auth": object! {} }, "rooms": person.rooms,
-        "data": object! { "playerId": person.player },
-    }).collect();
-    bytes(&object! { "requestId": id, "sockets": sockets })
+/// False if there are more people than a server reads. Then the last ones are missing.
+pub fn people(id: &str, mut people: Vec<Person>) -> (Vec<u8>, bool) {
+    let mut whole = people.len() <= CROWD;
+    people.truncate(CROWD);
+    let mut out = br#"{"requestId":"#.to_vec();
+    push_value(&mut out, &Json::from(id));
+    out.extend_from_slice(br#","sockets":["#);
+    let mut first = true;
+    for person in people {
+        let before = out.len();
+        if !first { out.push(b','); }
+        first = false;
+        push_value(&mut out, &object! {
+            "id": person.id, "handshake": object! { "headers": object! {}, "auth": object! {} }, "rooms": person.rooms,
+            "data": object! { "playerId": person.player },
+        });
+        if out.len() > FULL {
+            out.truncate(before);
+            whole = false;
+            break;
+        }
+    }
+    out.extend_from_slice(b"]}");
+    (out, whole)
 }
 
 fn read_person(value: &Json) -> Option<Person> {

@@ -20,9 +20,8 @@ const WAIT: u64 = 800;
 const LOOK: u64 = 30_000;
 /// An original with very many people gives an answer that ends the connection. Then the same question waits so long.
 const REST: u64 = 300_000;
-/// Connections that one message names, and people in one answer. Then both stay far below the longest body that is read.
+/// Connections that one message names. Then it stays far below the longest body that is read.
 const NAMED: usize = 5_000;
-const TOLD: usize = 1_500;
 /// More servers, zones or people than this are a mistake.
 const SERVERS: usize = 64;
 const ZONES: usize = 1_000;
@@ -87,21 +86,17 @@ pub enum Work {
     Late,
 }
 
-/// The channel and the body for a server that has asked.
-pub fn answer(hub: &Hub, request: Request) -> Option<(String, Vec<u8>)> {
+/// The channel and the body for a server that has asked. False if people are missing, because it would be too long.
+pub fn answer(hub: &Hub, request: Request) -> Option<(String, Vec<u8>, bool)> {
     let Request { from, id, rooms, except, wish } = request;
     let to = To::new(rooms, except);
-    let body = match wish {
-        Wish::Connections => linkwire::connections(&id, hub.people(&to).into_iter().map(|person| person.id.clone()).collect()),
-        Wish::Rooms => linkwire::all_rooms(&id, hub.rooms()),
-        Wish::People => {
-            let mut people = hub.people(&to);
-            people.truncate(TOLD);
-            linkwire::people(&id, people)
-        }
+    let (body, whole) = match wish {
+        Wish::Connections => (linkwire::connections(&id, hub.people(&to).into_iter().map(|person| person.id.clone()).collect()), true),
+        Wish::Rooms => (linkwire::all_rooms(&id, hub.rooms()), true),
+        Wish::People => linkwire::people(&id, hub.people(&to)),
         _ => return None,
     };
-    Some((linkwire::answers(&from), body))
+    Some((linkwire::answers(&from), body, whole))
 }
 
 /// How many people are signed in, and in which zones they are.
@@ -210,10 +205,14 @@ struct Question {
 }
 
 impl Question {
+    fn came(&self) -> usize { self.answers.len().saturating_add(if self.echo { 1 } else { 0 }) }
+
     fn is_over(&self, now: u64) -> bool {
-        let came = self.answers.len().saturating_add(if self.echo { 1 } else { 0 });
-        now.saturating_sub(self.since) >= WAIT || self.listeners.is_some_and(|all| came >= all)
+        now.saturating_sub(self.since) >= WAIT || self.listeners.is_some_and(|all| self.came() >= all)
     }
+
+    /// Everybody has answered. Zero listeners mean that Redis didn't say how many there are.
+    fn is_complete(&self) -> bool { self.echo && self.listeners.is_some_and(|all| all > 0 && self.came() >= all) }
 }
 
 /// The people of another server. Answers don't say who gives them, so at first a part has no name.
@@ -500,7 +499,12 @@ impl Others {
 
     // All parts are counted again, because somebody has come or gone.
     fn recount(&mut self, question: Question) {
-        if !question.echo { return; }
+        if !question.is_complete() {
+            // The next look finds another list than this one, and asks again.
+            self.servers = Vec::new();
+            // Nobody knows whose answer is missing, so what is known counts until then. Without that, some are better than none.
+            if !self.parts.is_empty() || question.answers.is_empty() { return; }
+        }
         let before = std::mem::take(&mut self.parts);
         for people in &question.answers {
             self.parts.push(Part { name: String::new(), numbers: Numbers::of(people), since: question.since });
