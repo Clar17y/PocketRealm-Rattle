@@ -33,6 +33,16 @@ use botgate::Trust;
 use std::process::ExitCode;
 use std::signal::{Signal, Signals};
 
+fn log_level() -> String {
+    std::env::var("LOG_LEVEL").unwrap_or_else(|_| {
+        if std::env::var("NODE_ENV").ok().as_deref() == Some("production") { "info".into() } else { "debug".into() }
+    })
+}
+
+fn log_line(severity: &str, message: &str) {
+    println!("{{\"level\":\"{severity}\",\"msg\":\"{message}\"}}");
+}
+
 fn settings() -> Option<Json> {
     let mut vars = Vec::new();
     for key in [

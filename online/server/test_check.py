@@ -747,6 +747,7 @@ class Records(unittest.TestCase):
                     check.measured("a")
 
     def test_complete_report(self):
+        self.base["bot"]["pair-trouble"] = {"steps": 13, "named": 4}
         groups = expected()
         replay = {name: dict(steps=item["steps"], fields=0, changed=0) for name, item in self.base["suites"].items()}
         for group in groups:
@@ -781,10 +782,13 @@ class Records(unittest.TestCase):
         self.assertIn("106 recorded field refusals", report)
         self.assertIn("666 pure calls", report)
         self.assertIn("166 paired steps", report)
+        self.assertIn("named changes in 4 steps of `pair-trouble`", report)
         old = {k: v for k, v in entries.items() if k != "bot"}
         with self.assertRaisesRegex(ValueError, "incomplete release"):
             check.validate(old, self.base, "test")
-        for bad in ({}, dict(fake["bot"], start={"steps": 1}), dict(fake["bot"], extra={"calls": 5})):
+        for bad in ({}, dict(fake["bot"], start={"steps": 1}), dict(fake["bot"], extra={"calls": 5}),
+                    {**fake["bot"], "pair-trouble": {"steps": 13}},
+                    {**fake["bot"], "pair-trouble": {"steps": 13, "named": 3}}):
             with patch.dict(entries, bot=record.seal(entries["bot"], result=bad)), self.assertRaisesRegex(ValueError, "bot"):
                 check.validate(entries, self.base, "test")
         old_programs = {k: v for k, v in PROGRAMS.items() if "bot" not in k}

@@ -120,19 +120,25 @@ For [malformed replies](../../realm/online/bot/CONTRACT.md#malformed-game-replie
 [named error messages](bot-differences.json) in place of unusable link codes or an unanswered request.
 In `support-status` step 7, repeating the current status keeps the public card intact.
 The game update, thread notice and private confirmation still have to match.
-The lab edits a temporary copy and hashes the two adjusted suites together. After mapping generated IDs, other
-requests and replies, including duels, must match in order within each lane. The comparison leaves out
-idle timer polls and Redis commands. Both runs reject unexpected exceptions.
+In `pair-trouble` the bot keeps both cards after losing the replies to their registrations.
+Only the registration saved before the disconnect exists. Two further polls must leave the other
+card alone and the final inspection must see both.
+
+The lab edits temporary copies of the expected traffic and records the digests of the changed expectations.
+After mapping generated IDs, requests and replies must match in order within each lane. Each competing
+duel press must match from callback to final reply. The presses can finish in either order.
+The comparison leaves out idle timer polls and Redis commands. Both runs reject unexpected exceptions.
 
 The bot keeps claims in memory. A restart loses them, and the `redis-*` failure cases apply only to the original.
 In `fatal` a permanent refusal ends the native bot. The comparison stops at that event and expects exit 1,
 although the original continued polling. The gateway proofs cover selected reconnect decisions and retry bounds.
 Message order, timing and recovery depend on the runtime comparisons.
-The [deliberate faults for the bot](../../realm/online/bot/trial/faults.json)
+The [deliberate runtime faults for the bot](../../realm/online/bot/trial/faults.json)
 run separately from the release check. The `faults` step checks the server faults.
 
 The build produced `discordbot` with @@DISCORDBOT@@ bytes and `botstandstill` with @@BOTSTANDSTILL@@ bytes.
 The bot met the expectations for @@BOT_STEPS@@ standalone steps, @@BOT_CALLS@@ pure calls and @@PAIR_STEPS@@ paired steps.
+The paired comparison used named changes in @@PAIR_NAMED@@ steps of `pair-trouble`.
 
 ### Trials and faults
 

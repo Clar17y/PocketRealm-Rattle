@@ -81,5 +81,17 @@
     "before": "🛟 **SUP-ABCD1234 status**\nStatus: `closed`\nLast Update: `SUP-ABCD1234` marked `closed` by <@1500000000000000020>.",
     "after": null,
     "reference": "In `support-status` step 7 this bot omits the redundant message edit."
+  },
+  {
+    "suite": "pair-trouble",
+    "steps": {
+      "9": "Lost confirmation",
+      "11": "Lost registration",
+      "12": "another poll",
+      "13": "inspect triage"
+    },
+    "before": "Delete both cards and post a replacement for the unsaved registration.",
+    "after": "Keep both cards and only the saved registration.",
+    "reference": "Leave the card in place and hold its claim."
   }
 ]

@@ -79,6 +79,8 @@ def bot_results(text):
     """Require the reviewed expectations and one exact summary per suite."""
     suites = bot_catalogue()
     wanted = [bot_replay.marker(bot_replay.expected(ROOT / "online/bot"))]
+    if "pair-trouble" in suites:
+        wanted.append("paired " + bot_replay.marker(bot_replay.paired(ROOT / "online/bot")))
     for name, counts in suites.items():
         if "calls" in counts:
             wanted.append(f"{name} {counts['calls']} calls 0 different")

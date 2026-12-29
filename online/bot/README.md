@@ -72,4 +72,12 @@ Each gzip file in `pairs/recordings` holds an ordered JSON array. Each step hold
 
 Replay binds issued Discord IDs, generated row IDs, public ticket numbers, link codes and their stored hashes across steps. It compares JSON values, request order within each lane, row contents by key and outside deliveries by destination. Comparison skips library headers, the bot token, game key, internal cache calls and timer jitter. Paths retain test interaction tokens. A difference prints the suite and paths into the comparison. A failed setup or missing prerequisite can stop a case before comparison.
 
+In `pair-duel` the second press starts when the first reaches the relay. Each press has its own lane.
+Its callback, game reply and final edit or private refusal must stay in order. Only the order between lanes is free.
+
+With a replacement bot, `pair-trouble` checks the [named changes](../server/bot-differences.json) on a copy
+of the recording. A lost registration reply leaves the card visible and its claim held. The original
+deletes both cards and posts a replacement for the unsaved registration. The replacement bot must
+leave both cards alone, make two further reads of the pending ticket and report two cards at inspection.
+
 The server lab omits scheduled background work. The full-turn case reads the real bank through both interfaces and supplies the event that the separate sweep would queue. The bot polls, sends and acknowledges it. The lab measures requests and committed changes at step boundaries. It cannot show live client rendering, intermediate writes that cancel out within a step, or every possible order of concurrent requests.

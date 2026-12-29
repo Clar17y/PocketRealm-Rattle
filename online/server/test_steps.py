@@ -118,7 +118,7 @@ class Bot(unittest.TestCase):
     def test_native_suite_lengths(self):
         suites = steps.bot_catalogue()
         self.assertEqual(suites["fatal"], {"steps": 2})
-        self.assertEqual(suites["pair-trouble"], {"steps": 13})
+        self.assertEqual(suites["pair-trouble"], {"steps": 13, "named": 4})
         self.assertEqual(suites["pure-config"], {"calls": 135})
         self.assertFalse(any(name.startswith("redis-") for name in suites))
         self.assertEqual(sum(name.startswith("pair-") for name in suites), 7)
@@ -127,6 +127,7 @@ class Bot(unittest.TestCase):
         self.assertEqual(len(suites), 36)
 
     def test_missing_cases_and_archives(self):
+        trouble = steps.ROOT / "online/bot/pairs/recordings/pair-trouble.json.gz"
         with TemporaryDirectory() as temp, patch.object(steps, "ROOT", Path(temp)):
             root = Path(temp) / "online/bot"
             for folder, name in ((root, "start"), (root, "pure-xp"), (root / "pairs", "pair-link")):
@@ -136,7 +137,12 @@ class Bot(unittest.TestCase):
                     path.parent.mkdir(parents=True, exist_ok=True)
                 case.touch()
                 archive.write_bytes(gzip.compress(b'[{"name":"ready"}]'))
-            expected = {"start": {"steps": 1}, "pure-xp": {"calls": 1}, "pair-link": {"steps": 1}}
+            with self.assertRaisesRegex(ValueError, "missing paired ticket recovery"):
+                steps.bot_catalogue()
+            (root / "pairs/cases/pair-trouble.mjs").touch()
+            (root / "pairs/recordings/pair-trouble.json.gz").write_bytes(trouble.read_bytes())
+            expected = {"start": {"steps": 1}, "pure-xp": {"calls": 1}, "pair-link": {"steps": 1},
+                        "pair-trouble": {"steps": 13, "named": 4}}
             self.assertEqual(steps.bot_catalogue(), expected)
             for path in sorted(root.rglob("*.*")):
                 with self.subTest(path=path):
@@ -169,7 +175,8 @@ class Bot(unittest.TestCase):
         for name in ("online", "standstill", "discordbot", "botstandstill"):
             lines.append("1"*64 + "  " + name)
         marker = bot_replay.marker(bot_replay.expected(steps.ROOT / "online/bot"))
-        lines.append(marker)
+        paired = "paired " + bot_replay.marker(bot_replay.paired(steps.ROOT / "online/bot"))
+        lines.extend([marker, paired])
         expected = {}
         for folder in ("online/bot", "online/bot/pairs"):
             for path in (steps.ROOT / folder / "recordings").glob("*.json.gz"):
@@ -184,14 +191,17 @@ class Bot(unittest.TestCase):
                     "steps", "differences" if name.startswith("pair-") else "exceptions")
                 lines.append(f"{name} {count} {unit} 0 {status}")
                 expected[name] = {unit: count}
+                if name == "pair-trouble":
+                    expected[name]["named"] = 4
         with TemporaryDirectory() as temp, patch.object(record, "inputs", return_value="now"):
             path = Path(temp) / "bot-1.log"
             path.write_text("\n".join(lines))
             self.assertEqual(record.capture("bot", path, "now")["result"], expected)
-            for replacement in ("", marker + "0", marker + "\n" + marker):
-                path.write_text("\n".join(lines).replace(marker, replacement))
-                with self.assertRaises(ValueError):
-                    record.capture("bot", path, "now")
+            for digest in (marker, paired):
+                for replacement in ("", digest + "0", digest + "\n" + digest):
+                    path.write_text("\n".join(lines).replace(digest, replacement))
+                    with self.assertRaises(ValueError):
+                        record.capture("bot", path, "now")
             path.write_text("\n".join(lines).replace("fatal 2 steps", "fatal 4 steps"))
             with self.assertRaises(ValueError):
                 record.capture("bot", path, "now")

@@ -7,12 +7,7 @@ fn level(name: &str) -> u8 {
 }
 
 pub fn write(severity: &str, message: &str) {
-    let minimum = std::env::var("LOG_LEVEL").unwrap_or_else(|_| {
-        if std::env::var("NODE_ENV").ok().as_deref() == Some("production") { "info".into() } else { "debug".into() }
-    });
-    if level(severity) >= level(&minimum) {
-        println!("{{\"level\":\"{severity}\",\"msg\":\"{message}\"}}");
-    }
+    if level(severity) >= level(&crate::log_level()) { crate::log_line(severity, message); }
 }
 
 pub fn warn(message: &'static str) { write("warn", message); }

@@ -19,8 +19,8 @@ const native = process.env.REFERENCE_NATIVE === '1'
 const dir = 'bot/pairs/recordings'
 
 // Keep the original query, bytes and headers. Only the request id comes from the lab.
-async function relay(req, bytes, key) {
-  const headers = {...req.headers, 'x-request-id':request(key,null,'GET /discord/link').headers['x-request-id']}
+async function relay(req, bytes, requestId) {
+  const headers = {...req.headers, 'x-request-id':requestId}
   return new Promise((resolve,reject)=>{
     const call = send(original,{path:req.url,method:req.method,headers,signal:AbortSignal.timeout(15000)},res=>{
       const chunks = []
@@ -59,7 +59,10 @@ async function play(action,name,store,users,suite) {
         }
         // Empty timer reads must not move the next foreground draw.
         const index = poll ? route+'/'+(++number[route]) : ++number.main
-        const reply = await relay(req,bytes,name+'/'+lab.step.name+'/'+index)
+        const key = name+'/'+lab.step.name+'/'+index
+        const requestId = request(key,null,'GET /discord/link').headers['x-request-id']
+        if (!poll && lab.current.onRequest) lab.current.onRequest(r,requestId)
+        const reply = await relay(req,bytes,requestId)
         const encoding = reply.headers['content-encoding']??'identity'
         const decode = {identity:b=>b,gzip:gunzipSync,br:brotliDecompressSync,deflate:inflateSync,zstd:zstdDecompressSync}
         const text = decode[encoding](reply.raw).toString()
