@@ -2,7 +2,7 @@
 //! The caller has Redis and the database. It brings what was saved and what was heard, does what `step` returns, in the
 //! same order, and brings the answers. A server without a name is alone: it tells and asks nobody.
 
-use crate::chat::{is_scoped, zone_of};
+use crate::chat::{WORLD, is_scoped, zone_of};
 use crate::{Hub, Input, Members, To};
 use core::num::casts::FloatCast;
 use json::{Json, object};
