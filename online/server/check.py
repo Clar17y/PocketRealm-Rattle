@@ -1,5 +1,6 @@
 """Compare the release records with the sources and regenerate every reported number in memory."""
 from collections import Counter, defaultdict
+import hashlib
 import re
 import sys
 
@@ -267,15 +268,20 @@ def check_report(text, base, records):
     require(text == render(base, records), "report differs from its records")
 
 
-def check_observations(observed, base):
-    require(observed["suites"] == totals_for(base, observed["suites"]) and observed["differences"] == base["differences"]
-            and observed["logs"] and digests(*observed["logs"].values()), "historical observations changed")
+# The 71 suites of a04b8f78 predate the service recordings. Pin the reviewed
+# sample including its own suite totals, differences digest and log digests.
+OBSERVATIONS = "954e4812a058f8fa3d9c1ae03642a27258f862d58fa8665102209007d9b07f3a"
+
+
+def check_observations(observed):
+    require(hashlib.sha256(record.encode(observed).encode()).hexdigest() == OBSERVATIONS,
+            "historical observations changed")
 
 
 def main(draft=False):
     base = read(RESULTS / "baseline.json")
     require(base == record.baseline(), "changed source, recording, expectation or report template")
-    check_observations(read(RESULTS / "observations.json"), base)
+    check_observations(read(RESULTS / "observations.json"))
     samples = {"baseline", "observations", "storm-sample", "scale-sample", "website-sample"}
     keys = {path.stem for path in RESULTS.glob("*.json")} - samples
     records = {key: read(RESULTS / f"{key}.json") for key in keys}

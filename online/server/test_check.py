@@ -213,10 +213,17 @@ class Records(unittest.TestCase):
             sample = record.storm_sample("two", storm)
             self.assertEqual((sample["commit"], sample["log"]), ("two", digest(storm)))
         observed = read(RESULTS / "observations.json")
-        check.check_observations(observed, self.base)
+        check.check_observations(observed)
+        self.assertEqual(len(observed["suites"]), 71)
+        suites = observed["suites"].copy()
+        name, totals = suites.popitem()
+        for changed in (dict(observed, suites=suites), dict(observed, differences="0"*64),
+                        dict(observed, suites={**suites, name: dict(totals, steps=0)})):
+            with self.assertRaisesRegex(ValueError, "historical observations"):
+                check.check_observations(changed)
         for logs in ({}, {"full-1.txt": "unknown"}):
             with self.subTest(logs=logs), self.assertRaisesRegex(ValueError, "historical"):
-                check.check_observations(dict(observed, logs=logs), self.base)
+                check.check_observations(dict(observed, logs=logs))
 
     def test_both_storm_runs_are_of_one_commit(self):
         def mixed(path):
