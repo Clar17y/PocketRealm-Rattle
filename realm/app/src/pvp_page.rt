@@ -184,7 +184,7 @@ impl View<'_> {
         // A season still lists the levels of characters that have come home.
         rows.retain(|&id| self.group.present(id));
         if rows.is_empty() {
-            out.push_str("<p>No opponents in your rating bracket. Keep playing to attract challengers!</p>");
+            out.push_str("<p>No opponents available. After you attack someone, wait 6 hours to challenge them again.</p>");
         }
         out.push_str("<ul>");
         for id in rows {
@@ -193,8 +193,10 @@ impl View<'_> {
             self.known(out, id);
             out.push_str(r#"</div><div class="arena-actions">"#);
             self.action(out, "/play/arena-scout", id, &format!("Scout ({} turns)", pvp::SCOUT), pvp::SCOUT, turns);
-            let price = pvp::price(false);
-            self.action(out, "/play/arena-fight", id, &format!("Fight ({} turns)", price), price, turns);
+            let revenge = self.state.owed(self.actor, id, self.now);
+            let price = pvp::price(revenge);
+            let label = if revenge { "Revenge" } else { "Fight" };
+            self.action(out, "/play/arena-fight", id, &format!("{} ({} turns)", label, price), price, turns);
             out.push_str("</div></li>");
         }
         out.push_str("</ul></section>");
@@ -520,6 +522,21 @@ mod tests {
         // Six hours after an attack the same opponent returns.
         let mut struck = state.clone();
         struck.strike(1, 2, at);
+        let ladder = |g: &Game, state: &State, time| show(g, state, &[12, 12, 9], "/arena", time).unwrap();
+        let until = at + 6 * 3_600_000;
+        assert!(ladder(&g, &struck, until - 1).contains("wait 6 hours"));
+        assert!(!ladder(&g, &struck, until).contains("wait 6 hours"));
+        let mut owed = state.clone();
+        owed.strike(2, 1, at);
+        for turns in [249, 250] {
+            poor.hero.turns = turns;
+            let page = ladder(&poor, &owed, at);
+            assert!(page.contains("Revenge (250 turns)"));
+            assert_eq!(page.contains("/play/arena-fight"), turns == 250);
+        }
+        let end = at + 7 * 86_400_000;
+        assert!(ladder(&g, &owed, end).contains("Revenge (250 turns)"));
+        assert!(ladder(&g, &owed, end + 1).contains("Fight (500 turns)"));
         let hidden = show(&g, &struck, &[12, 12, 12], "/arena", at).unwrap();
         assert!(!hidden.contains("<h3>Briar</h3>") && hidden.contains("<h3>Cedar</h3>"));
         let mut all = people(&[12, 12, 12]);
