@@ -16,12 +16,15 @@ An excluded profile, a matching fingerprint from the last ten minutes including 
 allowance gives no grant. The profile and event commit together. A role receipt checks the profile, guild
 and user together and changes only the sync and update timestamps.
 
-Writers lock the guild and message first when applicable, then the guild and user, then the profile.
+Chat locks the guild and message first. Grants and adjustments lock the guild and user before the
+profile. Role receipts update the profile directly.
 Even a first grant has a lock. This serializes duplicate messages and competing debits across processes.
-The original can return a uniqueness failure on simultaneous first grants and retries contested debits up to
-five times. Staff adjustments here use the locked balance. Only the applied delta enters the audit alongside
-the request. The response carries the requested amount. Adjustments leave chat events and daily totals alone.
-An overflow or permanent refusal rolls the change back to a savepoint and attempts a failure audit.
+The original can hit a uniqueness error on simultaneous first grants and tries contested debits up to
+five times. Staff adjustments here use the locked balance. The audit records the request, the amount
+applied and the old and new XP and levels. The response carries the requested amount. Adjustments leave
+chat events and daily totals alone.
+Overflow stops the write. A local database refusal rolls it back to a savepoint. Both lead to an
+attempted failure audit.
 Connection loss or a failed commit can prevent that audit.
 
 ## Support
@@ -29,8 +32,9 @@ Connection loss or a failed commit can prevent that audit.
 A report requires an active link. The current character supplies the name and realm if available.
 The creation event and ticket commit together. A configured [webhook](../../triage/CONTRACT.md) uses the triage queue after commit.
 Polling includes unposted new and needs-info tickets from either source, with restricted summaries withheld.
-Buttons lock the ticket first. A message must agree with both the ticket and its mapping. Repeating it
-can change the guild and channel, while the original reporter stays with the mapping. Thread binding
+Buttons lock the ticket first. The message ID must match any non-null ID on the ticket and any nonempty
+ID in the mapping. Registering the same message again can change the guild and channel.
+The original reporter stays with the mapping. Thread binding
 accepts the same thread again. Archiving needs a mapping but no thread. A later rebind can change the
 mapping status without clearing the archive time. Repeated ticket status leaves the history untouched.
 
@@ -46,7 +50,8 @@ before commit can undo both groups together. The fifth failure ends polling. Lat
 With a bot key the live scheduler checks delivered events older than 30 days and enabled turn preferences
 on startup and every five minutes. Each scan deletes at most 10,000 old delivered notices and skips locked rows.
 Each preference has its own transaction. It rechecks the link and active
-character and projects the turn bank without writing it. Firing and disarming commit together. Below cap the
+character and projects the turn bank without writing it. A new notice and disarming commit together. A
+duplicate episode still disarms the preference and updates the firing time. Below cap the
 preference arms again. A full board defers remaining work to the next scan.
 
 The strict desk and triage libraries cover grant limits and card formatting. The turn projection and
