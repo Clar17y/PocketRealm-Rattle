@@ -23,6 +23,10 @@ five times. Staff adjustments here use the locked balance. Only the applied delt
 the request. The response carries the requested amount. Adjustments leave chat events and daily totals alone.
 An overflow or permanent refusal rolls the change back to a savepoint and attempts a failure audit.
 Connection loss or a failed commit can prevent that audit.
+A profile lock timeout returns 503 without a separate failure audit. A chat grant following a staff credit
+uses the locked balance for the level and role decision, so it can grant a role the original missed.
+Competing messages share the last daily point under lock. The worker checks time after transaction setup,
+and deleting an excluded profile before that check can make a waiting message eligible.
 
 ## Support
 
@@ -33,6 +37,9 @@ Buttons lock the ticket first. A message must agree with both the ticket and its
 can change the guild and channel, while the original reporter stays with the mapping. Thread binding
 accepts the same thread again. Archiving needs a mapping but no thread. A later rebind can change the
 mapping status without clearing the archive time. Repeated ticket status leaves the history untouched.
+Concurrent decisions build on the last committed status. Rejecting a reopened ticket gives it a new closure time.
+The first mapping for a website ticket takes the active link at insertion, so an intervening unlink can leave
+the reporter absent on later posts. A creation or update date before 1970 can fail an entire ticket or notice page.
 
 ## Notices
 
@@ -50,6 +57,8 @@ The scan time determines the retention cutoff, premium status, regenerated turns
 Each preference has its own transaction. It rechecks the link and active
 character and projects the turn bank without writing it. Firing and disarming commit together. Below cap the
 preference arms again. A full board defers remaining work to the next scan.
+The menu reads the link and choices together. Each job checks the current preference under lock,
+so disabling an alert after selection can still suppress it.
 
 The strict desk and triage libraries cover grant limits and card formatting. The turn projection and
 armed decision use the existing rules. The database trial and Discord recordings check SQL, concurrency,

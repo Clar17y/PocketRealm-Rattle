@@ -172,6 +172,8 @@ Out-of-range values use the defaults. Standstill accepts the passwordless local 
 ## Optional services
 
 Empty settings count as absent. The Discord API key and link secret each need 32 characters.
+Each Unicode scalar value counts once. Trimming those secrets retains U+FEFF, so a lone byte-order
+mark fails the length check instead of selecting a fallback.
 The link secret defaults to the API key. The web address uses POCKETREALM_WEB_BASE_URL,
 then PUBLIC_WEB_URL, then the local website. The triage webhook needs HTTPS.
 Set the three VAPID values together. Only standstill permits push to local addresses.

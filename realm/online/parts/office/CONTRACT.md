@@ -5,6 +5,9 @@ the database role check, the season guard and field validation. Office uses the 
 Spins draw from the request's random stream. Public ticket IDs and row UUIDs use separate random bytes.
 Season actions and premium grants write an audit entry on completion. Standings and transfers can commit earlier.
 Character creation, switching and the account archive page belong to entry.
+Website tickets take the season name from the database at creation even when the original cache would
+show Seasonal Realm. Staff lists and exports omit attachments and read up to 128 tickets at a time
+in one snapshot, breaking creation time ties by ID.
 
 Alongside the private board and phase tables, install the [merge objects](README.md).
 Two nonunique indexes are the only additions to the 87 public tables. They change no data, columns or constraints.

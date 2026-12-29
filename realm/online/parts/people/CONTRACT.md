@@ -52,6 +52,8 @@ It submits the write once for `chat:send`. Other event names return `None`.
   with the match ID, except where the original stopped before notifying after a human defender lost.
   With the bot key set, a scout or a challenge reaching route credit can also enqueue a Discord notice for the target.
   Friendly spars notify nobody. A win against a human enqueues no Discord notice. The scout names the signed-in player.
+  An unread match or scout dated before 1970 can fail its page while still counting as unread.
+  Acknowledgements write only unread rows, so repeating one skips rows already marked read.
 
 ## Sparring and Arena
 

@@ -1,7 +1,10 @@
 # Turn projection
 
 Read the bank and premium expiry in one statement. Only a premium account expiring strictly after
-the attempt time uses champion rules. A missing bank yields NOT_FOUND. Reject malformed carry values.
+the projection time uses champion rules. Discord projects every bank at the start time of its scan.
+A future regeneration time adds no turns and takes none away. Negative balances or regeneration times
+before 1970 fail the read, even for a full bank, leaving any Discord alert unchanged.
+A missing bank yields NOT_FOUND. Reject malformed carry values.
 The elapsed-time clauses on `known` preserve the fractional cycle and leave a full bank full.
 The proved `regen` and `bank` rules compute the displayed balance, progress and time to cap.
 A successful write updates exactly the locked bank. A refusal leaves it alone.
