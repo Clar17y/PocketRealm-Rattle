@@ -1,11 +1,12 @@
 """What can be checked without Docker: names, orders for containers, and that every scenario stands on the page."""
 import contextlib
 import io
+import json
 from pathlib import Path
 import sys
 import unittest
 
-from online.together import lab
+from online.together import lab, results
 
 HERE = Path(__file__).parent
 
@@ -22,6 +23,12 @@ class Laboratory(unittest.TestCase):
         self.refuses("original", "blood", says="invalid choice")
         self.refuses("original", "original", "weel", says="unknown scenario weel")
         self.refuses("original", "rattle", says="needs --server")
+
+    def test_the_page_shows_the_published_plays(self):
+        plays = json.loads(results.PLAYS.read_text(encoding="utf8"))
+        page = results.PAGE.read_text(encoding="utf8")
+        self.assertEqual(results.filled(page, plays), page)
+        self.assertEqual({len(p) for p in plays["pairs"].values()}, {len(list((HERE / "scenarios").glob("*.mjs")))})
 
     def test_every_scenario_is_explained(self):
         page = (HERE / "README.md").read_text(encoding="utf-8")

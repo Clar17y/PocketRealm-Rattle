@@ -1,0 +1,856 @@
+{
+ "commit": "e0ff94722a061dbd50f6ae68777077f580153c0b",
+ "program": "073edb22e2f44695d83991d4b28d92d1d112dc4aff1a08eabc1d4be8df2fa9f5",
+ "pairs": {
+  "original-rattle": {
+   "wheel": [
+    {
+     "check": "both sites show the same round",
+     "good": true
+    },
+    {
+     "check": "every bet of both sites is in this round",
+     "good": true
+    },
+    {
+     "check": "the round is paid once and correctly",
+     "good": true
+    },
+    {
+     "check": "everybody hears every result once",
+     "good": true
+    },
+    {
+     "check": "everybody hears every bet once",
+     "good": true
+    },
+    {
+     "check": "bets that open a round in the same moment are all drawn",
+     "good": true
+    },
+    {
+     "check": "no bet is left in a forgotten round",
+     "good": true
+    }
+   ],
+   "boss": [
+    {
+     "check": "fighters of both sites sign up",
+     "good": true
+    },
+    {
+     "check": "each due round is played once",
+     "good": true
+    },
+    {
+     "check": "a round begins with the health that the last one left",
+     "good": true
+    },
+    {
+     "check": "the health after a round is the one that the round ended with",
+     "good": true
+    },
+    {
+     "check": "the story tells every round once with its damage",
+     "good": true
+    },
+    {
+     "check": "every round costs each fighter once",
+     "good": true
+    },
+    {
+     "check": "nobody stands twice in a round",
+     "good": true
+    }
+   ],
+   "raid": [
+    {
+     "check": "members of both sites sign up",
+     "good": true
+    },
+    {
+     "check": "the raid starts once",
+     "good": true
+    },
+    {
+     "check": "each due round is played once and told once",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    }
+   ],
+   "words": [
+    {
+     "check": "both sites hear the world once and in order",
+     "good": true
+    },
+    {
+     "check": "both sites hear the same place",
+     "good": true
+    },
+    {
+     "check": "everybody sees all people of both sites online",
+     "good": true
+    },
+    {
+     "check": "and all people of a place",
+     "good": true
+    },
+    {
+     "check": "a guild is founded",
+     "good": true
+    },
+    {
+     "check": "a member hears the guild on the other site, and nothing after leaving it",
+     "good": true
+    },
+    {
+     "check": "nobody hears a place after leaving it",
+     "good": true
+    },
+    {
+     "check": "a notice reaches the windows on both sites once",
+     "good": true
+    },
+    {
+     "check": "a new password closes the windows of both sites",
+     "good": true
+    },
+    {
+     "check": "a pinned note reaches the other site at once",
+     "good": true
+    },
+    {
+     "check": "and everybody who comes there later",
+     "good": true
+    },
+    {
+     "check": "no message is refused",
+     "good": true
+    }
+   ],
+   "caches": [
+    {
+     "check": "new clothes count at once (changed on a, read on b)",
+     "good": true
+    },
+    {
+     "check": "a new guild counts at once (changed on a, read on b)",
+     "good": true
+    },
+    {
+     "check": "a new place counts at once (changed on a, read on b)",
+     "good": true
+    },
+    {
+     "check": "new clothes count at once (changed on b, read on a)",
+     "good": true
+    },
+    {
+     "check": "a new guild counts at once (changed on b, read on a)",
+     "good": true
+    },
+    {
+     "check": "a new place counts at once (changed on b, read on a)",
+     "good": true
+    }
+   ],
+   "crowd": [
+    {
+     "check": "nothing is lost, doubled or sold twice",
+     "good": true
+    },
+    {
+     "check": "our server never answers with a fault",
+     "good": true
+    }
+   ],
+   "week": [
+    {
+     "check": "the crowns of a week are given once: the original first",
+     "good": true
+    },
+    {
+     "check": "the crowns of a week are given once: our server first",
+     "good": true
+    },
+    {
+     "check": "the crowns of a week are given once: both in the same moment",
+     "good": true
+    }
+   ],
+   "events": [
+    {
+     "check": "an effect begins once in a place",
+     "good": true
+    },
+    {
+     "check": "a place never has more than two events",
+     "good": true
+    },
+    {
+     "check": "the world never has more than four",
+     "good": true
+    },
+    {
+     "check": "our server never answers with a fault",
+     "good": true
+    }
+   ],
+   "rooms": [
+    {
+     "check": "a second fight in one room is refused (original first, then rattle)",
+     "good": true
+    },
+    {
+     "check": "whoever leaves a site ends its fight everywhere (original first, then rattle)",
+     "good": true
+    },
+    {
+     "check": "no room pays twice (original first, then rattle)",
+     "good": true
+    },
+    {
+     "check": "whoever leaves a site ends its fight everywhere (rattle first, then original)",
+     "good": true
+    },
+    {
+     "check": "no room pays twice (rattle first, then original)",
+     "good": true
+    }
+   ],
+   "faults": [
+    {
+     "check": "both sites hear each other before the faults",
+     "good": true
+    },
+    {
+     "check": "our server goes on without Redis",
+     "good": true
+    },
+    {
+     "check": "both sites hear each other after Redis stood still",
+     "good": true
+    },
+    {
+     "check": "bets from before the standstill are paid once",
+     "good": true
+    },
+    {
+     "check": "both sites hear each other after Redis lost everything",
+     "good": true
+    },
+    {
+     "check": "bets from before the loss are paid once",
+     "good": true
+    },
+    {
+     "check": "the round of a dead server is played when its lock has run out",
+     "good": true
+    },
+    {
+     "check": "the other site goes on when a server dies",
+     "good": true
+    },
+    {
+     "check": "bets at a dead server are paid once",
+     "good": true
+    },
+    {
+     "check": "the dead server comes back",
+     "good": true
+    },
+    {
+     "check": "and hears the other site again",
+     "good": true
+    }
+   ]
+  },
+  "rattle-original": {
+   "wheel": [
+    {
+     "check": "both sites show the same round",
+     "good": true
+    },
+    {
+     "check": "every bet of both sites is in this round",
+     "good": true
+    },
+    {
+     "check": "the round is paid once and correctly",
+     "good": true
+    },
+    {
+     "check": "everybody hears every result once",
+     "good": true
+    },
+    {
+     "check": "everybody hears every bet once",
+     "good": true
+    },
+    {
+     "check": "bets that open a round in the same moment are all drawn",
+     "good": true
+    },
+    {
+     "check": "no bet is left in a forgotten round",
+     "good": true
+    }
+   ],
+   "boss": [
+    {
+     "check": "fighters of both sites sign up",
+     "good": true
+    },
+    {
+     "check": "each due round is played once",
+     "good": true
+    },
+    {
+     "check": "a round begins with the health that the last one left",
+     "good": true
+    },
+    {
+     "check": "the health after a round is the one that the round ended with",
+     "good": true
+    },
+    {
+     "check": "the story tells every round once with its damage",
+     "good": true
+    },
+    {
+     "check": "every round costs each fighter once",
+     "good": true
+    },
+    {
+     "check": "nobody stands twice in a round",
+     "good": true
+    }
+   ],
+   "raid": [
+    {
+     "check": "members of both sites sign up",
+     "good": true
+    },
+    {
+     "check": "the raid starts once",
+     "good": true
+    },
+    {
+     "check": "each due round is played once and told once",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    }
+   ],
+   "words": [
+    {
+     "check": "both sites hear the world once and in order",
+     "good": true
+    },
+    {
+     "check": "both sites hear the same place",
+     "good": true
+    },
+    {
+     "check": "everybody sees all people of both sites online",
+     "good": true
+    },
+    {
+     "check": "and all people of a place",
+     "good": true
+    },
+    {
+     "check": "a guild is founded",
+     "good": true
+    },
+    {
+     "check": "a member hears the guild on the other site, and nothing after leaving it",
+     "good": true
+    },
+    {
+     "check": "nobody hears a place after leaving it",
+     "good": true
+    },
+    {
+     "check": "a notice reaches the windows on both sites once",
+     "good": true
+    },
+    {
+     "check": "a new password closes the windows of both sites",
+     "good": true
+    },
+    {
+     "check": "a pinned note reaches the other site at once",
+     "good": true
+    },
+    {
+     "check": "and everybody who comes there later",
+     "good": false
+    },
+    {
+     "check": "no message is refused",
+     "good": true
+    }
+   ],
+   "caches": [
+    {
+     "check": "new clothes count at once (changed on a, read on b)",
+     "good": true
+    },
+    {
+     "check": "a new guild counts at once (changed on a, read on b)",
+     "good": true
+    },
+    {
+     "check": "a new place counts at once (changed on a, read on b)",
+     "good": true
+    },
+    {
+     "check": "new clothes count at once (changed on b, read on a)",
+     "good": true
+    },
+    {
+     "check": "a new guild counts at once (changed on b, read on a)",
+     "good": true
+    },
+    {
+     "check": "a new place counts at once (changed on b, read on a)",
+     "good": true
+    }
+   ],
+   "crowd": [
+    {
+     "check": "nothing is lost, doubled or sold twice",
+     "good": true
+    },
+    {
+     "check": "our server never answers with a fault",
+     "good": true
+    }
+   ],
+   "week": [
+    {
+     "check": "the crowns of a week are given once: the original first",
+     "good": true
+    },
+    {
+     "check": "the crowns of a week are given once: our server first",
+     "good": true
+    },
+    {
+     "check": "the crowns of a week are given once: both in the same moment",
+     "good": true
+    }
+   ],
+   "events": [
+    {
+     "check": "an effect begins once in a place",
+     "good": true
+    },
+    {
+     "check": "a place never has more than two events",
+     "good": true
+    },
+    {
+     "check": "the world never has more than four",
+     "good": true
+    },
+    {
+     "check": "our server never answers with a fault",
+     "good": true
+    }
+   ],
+   "rooms": [
+    {
+     "check": "whoever leaves a site ends its fight everywhere (rattle first, then original)",
+     "good": true
+    },
+    {
+     "check": "no room pays twice (rattle first, then original)",
+     "good": true
+    },
+    {
+     "check": "a second fight in one room is refused (original first, then rattle)",
+     "good": true
+    },
+    {
+     "check": "whoever leaves a site ends its fight everywhere (original first, then rattle)",
+     "good": true
+    },
+    {
+     "check": "no room pays twice (original first, then rattle)",
+     "good": true
+    }
+   ],
+   "faults": [
+    {
+     "check": "both sites hear each other before the faults",
+     "good": true
+    },
+    {
+     "check": "both sites hear each other after Redis stood still",
+     "good": true
+    },
+    {
+     "check": "bets from before the standstill are paid once",
+     "good": true
+    },
+    {
+     "check": "both sites hear each other after Redis lost everything",
+     "good": true
+    },
+    {
+     "check": "bets from before the loss are paid once",
+     "good": true
+    },
+    {
+     "check": "the round of a dead server is played when its lock has run out",
+     "good": true
+    },
+    {
+     "check": "the other site goes on when a server dies",
+     "good": true
+    },
+    {
+     "check": "bets at a dead server are paid once",
+     "good": true
+    },
+    {
+     "check": "the dead server comes back",
+     "good": true
+    },
+    {
+     "check": "and hears the other site again",
+     "good": true
+    }
+   ]
+  },
+  "rattle-rattle": {
+   "wheel": [
+    {
+     "check": "both sites show the same round",
+     "good": true
+    },
+    {
+     "check": "every bet of both sites is in this round",
+     "good": true
+    },
+    {
+     "check": "the round is paid once and correctly",
+     "good": true
+    },
+    {
+     "check": "everybody hears every result once",
+     "good": true
+    },
+    {
+     "check": "everybody hears every bet once",
+     "good": true
+    },
+    {
+     "check": "bets that open a round in the same moment are all drawn",
+     "good": true
+    },
+    {
+     "check": "no bet is left in a forgotten round",
+     "good": true
+    }
+   ],
+   "boss": [
+    {
+     "check": "fighters of both sites sign up",
+     "good": true
+    },
+    {
+     "check": "each due round is played once",
+     "good": true
+    },
+    {
+     "check": "a round begins with the health that the last one left",
+     "good": true
+    },
+    {
+     "check": "the health after a round is the one that the round ended with",
+     "good": true
+    },
+    {
+     "check": "the story tells every round once with its damage",
+     "good": true
+    },
+    {
+     "check": "every round costs each fighter once",
+     "good": true
+    },
+    {
+     "check": "nobody stands twice in a round",
+     "good": true
+    }
+   ],
+   "raid": [
+    {
+     "check": "members of both sites sign up",
+     "good": true
+    },
+    {
+     "check": "the raid starts once",
+     "good": true
+    },
+    {
+     "check": "each due round is played once and told once",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    },
+    {
+     "check": "each room is fought before it is paid",
+     "good": true
+    }
+   ],
+   "words": [
+    {
+     "check": "both sites hear the world once and in order",
+     "good": true
+    },
+    {
+     "check": "both sites hear the same place",
+     "good": true
+    },
+    {
+     "check": "everybody sees all people of both sites online",
+     "good": true
+    },
+    {
+     "check": "and all people of a place",
+     "good": true
+    },
+    {
+     "check": "a guild is founded",
+     "good": true
+    },
+    {
+     "check": "a member hears the guild on the other site, and nothing after leaving it",
+     "good": true
+    },
+    {
+     "check": "nobody hears a place after leaving it",
+     "good": true
+    },
+    {
+     "check": "a notice reaches the windows on both sites once",
+     "good": true
+    },
+    {
+     "check": "a new password closes the windows of both sites",
+     "good": true
+    },
+    {
+     "check": "a pinned note reaches the other site at once",
+     "good": true
+    },
+    {
+     "check": "and everybody who comes there later",
+     "good": true
+    },
+    {
+     "check": "no message is refused",
+     "good": true
+    }
+   ],
+   "caches": [
+    {
+     "check": "new clothes count at once (changed on a, read on b)",
+     "good": true
+    },
+    {
+     "check": "a new guild counts at once (changed on a, read on b)",
+     "good": true
+    },
+    {
+     "check": "a new place counts at once (changed on a, read on b)",
+     "good": true
+    },
+    {
+     "check": "new clothes count at once (changed on b, read on a)",
+     "good": true
+    },
+    {
+     "check": "a new guild counts at once (changed on b, read on a)",
+     "good": true
+    },
+    {
+     "check": "a new place counts at once (changed on b, read on a)",
+     "good": true
+    }
+   ],
+   "crowd": [
+    {
+     "check": "nothing is lost, doubled or sold twice",
+     "good": true
+    },
+    {
+     "check": "our server never answers with a fault",
+     "good": true
+    }
+   ],
+   "week": [
+    {
+     "check": "the crowns of a week are given once: the original first",
+     "good": true
+    },
+    {
+     "check": "the crowns of a week are given once: our server first",
+     "good": true
+    },
+    {
+     "check": "the crowns of a week are given once: both in the same moment",
+     "good": true
+    }
+   ],
+   "events": [
+    {
+     "check": "an effect begins once in a place",
+     "good": true
+    },
+    {
+     "check": "a place never has more than two events",
+     "good": true
+    },
+    {
+     "check": "the world never has more than four",
+     "good": true
+    },
+    {
+     "check": "our server never answers with a fault",
+     "good": true
+    }
+   ],
+   "rooms": [
+    {
+     "check": "whoever leaves a site ends its fight everywhere (rattle first, then rattle)",
+     "good": true
+    },
+    {
+     "check": "no room pays twice (rattle first, then rattle)",
+     "good": true
+    },
+    {
+     "check": "whoever leaves a site ends its fight everywhere (rattle first, then rattle)",
+     "good": true
+    },
+    {
+     "check": "no room pays twice (rattle first, then rattle)",
+     "good": true
+    }
+   ],
+   "faults": [
+    {
+     "check": "both sites hear each other before the faults",
+     "good": true
+    },
+    {
+     "check": "our server goes on without Redis",
+     "good": true
+    },
+    {
+     "check": "both sites hear each other after Redis stood still",
+     "good": true
+    },
+    {
+     "check": "bets from before the standstill are paid once",
+     "good": true
+    },
+    {
+     "check": "both sites hear each other after Redis lost everything",
+     "good": true
+    },
+    {
+     "check": "bets from before the loss are paid once",
+     "good": true
+    },
+    {
+     "check": "the round of a dead server is played when its lock has run out",
+     "good": true
+    },
+    {
+     "check": "the other site goes on when a server dies",
+     "good": true
+    },
+    {
+     "check": "bets at a dead server are paid once",
+     "good": true
+    },
+    {
+     "check": "the dead server comes back",
+     "good": true
+    },
+    {
+     "check": "and hears the other site again",
+     "good": true
+    }
+   ]
+  }
+ }
+}

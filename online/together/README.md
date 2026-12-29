@@ -43,6 +43,30 @@ The clock is the real one, because the casino, boss rounds and sessions of both 
 A scenario makes its own players through the public addresses of the game, and prepares levels, gold and dates in the tables.
 `faults` asks [lab.py](lab.py) to pause or stop a container with a line that begins with `@`.
 
+## Results
+
+[`plays.json`](results/plays.json) names every check, the commit of the Rattle server and the SHA-256 of its program.
+In a pair the first server is site `a`, the second is site `b`.
+
+<!-- plays -->
+| Scenario | Original, then Rattle server | Rattle server, then original | Two Rattle servers |
+| --- | --- | --- | --- |
+| `wheel` | 7 of 7 | 7 of 7 | 7 of 7 |
+| `boss` | 7 of 7 | 7 of 7 | 7 of 7 |
+| `raid` | 9 of 9 | 9 of 9 | 9 of 9 |
+| `words` | 12 of 12 | 11 of 12 | 12 of 12 |
+| `caches` | 6 of 6 | 6 of 6 | 6 of 6 |
+| `crowd` | 2 of 2 | 2 of 2 | 2 of 2 |
+| `week` | 3 of 3 | 3 of 3 | 3 of 3 |
+| `events` | 4 of 4 | 4 of 4 | 4 of 4 |
+| `rooms` | 5 of 5 | 5 of 5 | 4 of 4 |
+| `faults` | 11 of 11 | 10 of 10 | 11 of 11 |
+
+Checks that failed:
+
+- Rattle server, then original, `words`: and everybody who comes there later
+<!-- end of plays -->
+
 ## What two originals do not manage
 
 These checks fail for two copies of the original too, so they are no fault of a new server.
