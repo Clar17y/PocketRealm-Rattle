@@ -354,9 +354,12 @@ def seal(entry, **more):
     return dict(entry, checksum=hashlib.sha256(encode(entry).encode()).hexdigest())
 
 
+IMAGE = r"sha256:[0-9a-f]{64}"
+
+
 def used(text):
     """What the step ran, from the start of its log, and the rest."""
-    header = r"image (sha256:[0-9a-f]{64})\n" + "".join(r"([0-9a-f]{64})  " + name + "\n" for name in PROGRAMS)
+    header = rf"image ({IMAGE})\n" + "".join(r"([0-9a-f]{64})  " + name + "\n" for name in PROGRAMS)
     match = re.match(header, text)
     if not match:
         raise ValueError("the log does not begin with the image of PostgreSQL and all programs")

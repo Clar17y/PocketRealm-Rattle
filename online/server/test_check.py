@@ -822,6 +822,11 @@ class Records(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "field refusals"):
                 check.validate(entries, self.base, "test")
         seal("trials")
+        for invalid in ("", "sha256:", "sha256:" + "x"*64, "a"*64):
+            shared = {k: record.seal(entries[k], image=invalid) for k in WITH_POSTGRES}
+            with self.subTest(image=invalid), patch.dict(entries, shared), self.assertRaisesRegex(ValueError, "image"):
+                check.validate(entries, self.base, "test")
+        seal("trials")
         self.assertIn(f"`{IMAGE}`", report)
         self.assertIn("took 5,400 seconds in an empty folder.\nIts programs `online` with 9,950,456 bytes", report)
         self.assertIn("used\nanother build of `standstill`.", report)

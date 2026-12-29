@@ -33,9 +33,11 @@ def validate(records, base, current):
             "missing program digest")
     require(proof["bytes"].keys() == proof["programs"].keys() and type(proof["earlier_results"]) is bool
             and all(type(n) is int and n > 0 for n in [*proof["bytes"].values(), proof["seconds"]]), "incomplete build")
+    image = records["trials"].get("image")
+    require(isinstance(image, str) and re.fullmatch(record.IMAGE, image), "invalid PostgreSQL image")
     for name in WITH_POSTGRES:
         require(records[name]["programs"] == proof["programs"], f"{name} ran other programs than the proved ones")
-        require(records[name]["image"] == records["trials"]["image"], f"{name} ran with another PostgreSQL image than trials")
+        require(records[name]["image"] == image, f"{name} ran with another PostgreSQL image than trials")
     compared = data["compare"]
     outcomes = ("api", "routed", "state", "unreadable")
     require(set(compared) == {*outcomes, "deferred", "routes", "generated", "live", "letters", "mail", "pvp", "friends"}
