@@ -310,8 +310,10 @@ fn undo(base: &mut Option<Base>) {
     if base.as_mut().is_some_and(|open| open.is_open() && open.ask(ROLLBACK, &[]).is_err()) { *base = None; }
 }
 
+pub(super) const BUDGET: Duration = Duration::from_secs(15);
+
 pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, since: Instant) -> Result<Done, Failure> {
-    let end = since.checked_add(Duration::from_secs(15)).ok_or_else(|| Failure::new(Why::Busy, "late", ""))?;
+    let end = since.checked_add(BUDGET).ok_or_else(|| Failure::new(Why::Busy, "late", ""))?;
     let mut result = attempt(act, base, source, clock, end);
     // Even a failed reconnect can follow a commit made inside run.
     if let Err(failure) = &mut result {

@@ -158,8 +158,12 @@ def causes(path):
 
 
 def transport(path):
+    def slow_paid():
+        time.sleep(8.5)
+        return 200, signed(player(6), 'cs_slow')[3]['data']['object']
+
     success = 200, dict(id='cs_fixture', url='https://fixture.invalid/private-marker')
-    plan = [503, 'break', success, 'hold', success, (401, b'private-marker'), (200, b'private-marker')]
+    plan = [503, 'break', success, 'hold', success, (401, b'private-marker'), (200, b'private-marker'), slow_paid]
     with service(path, *plan) as (box, tls), TemporaryFile() as log:
         options = dict(SETTINGS, **tls, APP_URL='https://app.invalid', WORKERS=1)
         options['STRIPE_URL'] = box.url
@@ -198,6 +202,8 @@ def transport(path):
             assert 'Idempotency-Key' not in lookup
             for cause in ('timeout', 'refused', 'answer'):
                 assert logs(log).count('500 INTERNAL_ERROR ' + cause) == 1, cause
+            status, _, elapsed = app.ask('POST', '/api/v1/premium/confirm', who, dict(sessionId='cs_slow'))
+            assert elapsed >= 8 and status == 200 and count('cs_slow') == 1, ('slow confirmation', status)
         log.seek(0)
         text = log.read()
         for word in (KEY, SECRET, 'private-marker', 'cs_fixture', '@example.invalid'):

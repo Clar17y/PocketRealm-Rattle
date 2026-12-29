@@ -194,7 +194,8 @@ The checkout email read ends before HTTPS starts. A single create keeps the same
 idempotency key through retries. Retrieval has none. Broken connections, 409 and server
 errors get up to two retries. The delays are fixed at half a second and one second.
 The original library can wait beyond the server deadline. Here all attempts together have
-nine seconds from admission, leaving six seconds in the board budget for a grant and status.
+nine seconds from admission. The grant and status read share eight seconds of queue patience from Stripe's
+answer and still have to fit within the original 15 seconds from admission.
 A client disconnect does not cancel a verified grant.
 
 ## Operator commands
