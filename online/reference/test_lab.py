@@ -52,6 +52,27 @@ class LabTests(unittest.TestCase):
     def removed(self):
         return [c.args[-1] for c in self.cli.call_args_list if c.args[1] == "rm"]
 
+    def test_tickets_records_only_the_cli_comparison(self):
+        self.process.return_value.returncode = 0
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(lab, "environment", return_value={}):
+            self.assertEqual(lab.main(["record", "tickets", "--output", folder]), 0, self.stderr.getvalue())
+            calls = [call.args[0] for call in self.process.call_args_list]
+            self.assertEqual(calls[0][-2:], ["reference/tickets.mjs", "record"])
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(calls[1][-2].endswith("/recordings/tickets.cli.gz"))
+
+    def test_tickets_runs_the_script_without_a_server(self):
+        self.process.return_value.returncode = 0
+        self.assertEqual(lab.main(["replay", "tickets", *self.native]), 0, self.stderr.getvalue())
+        run = self.process.call_args.args[0]
+        self.assertIn("REFERENCE_NATIVE=1", run)
+        self.assertEqual(run[-2:], ["reference/tickets.mjs", "replay"])
+        self.client.wait.assert_not_called()
+        data = [call.kwargs["data"] for call in self.run.call_args_list if "data" in call.kwargs][-1]
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            self.assertEqual(archive.getnames(), ["apps/api/scripts/export-support-tickets.ts", "reference/online"])
+            self.assertEqual(archive.getmember("reference/online").mode, 0o755)
+
     def test_native_replay(self):
         args = ["replay", "journey", *self.native, "--server-env", "A=b=c", "--server-env", "B=two",
                 "--server-arg=--first", "--server-arg", "second value"]

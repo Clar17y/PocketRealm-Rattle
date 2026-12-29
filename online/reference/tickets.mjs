@@ -14,7 +14,7 @@ assert(isLocalLab(url))
 const native = process.env.REFERENCE_NATIVE === '1'
 const record = process.argv[2] === 'record'
 assert(!record || !native)
-const file = 'tickets.json.gz'
+const file = 'tickets.cli.gz'
 const expected = record ? [] : load(file)
 const steps = []
 const script = 'apps/api/scripts/export-support-tickets'

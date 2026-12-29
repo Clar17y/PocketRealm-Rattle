@@ -434,6 +434,15 @@ fn manual(request: Box<dyn onlineworks::Act + Send>, failed: &'static str) -> Re
     Ok(done)
 }
 
+/// The comparison launcher supplies standstill even for a command without a server.
+pub fn trial_tickets() -> ExitCode {
+    if let Err(reason) = settings::database(Some("pocketrealm_parity"), false) {
+        say(reason);
+        return ExitCode::FAILURE;
+    }
+    tickets::run(env::args().skip(2).collect())
+}
+
 pub fn command() -> Option<ExitCode> {
     let mut args = env::args().skip(1);
     let mode = args.next()?;

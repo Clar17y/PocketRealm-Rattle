@@ -4,7 +4,7 @@ import subprocess
 import sys
 from urllib.parse import urlsplit, urlunsplit
 
-from check import DATABASE, sql
+from check import DATABASE, Proxy, sql
 
 db = urlsplit(DATABASE)
 assert db.hostname == '127.0.0.1' and db.path == '/pocketrealm_parity'
@@ -25,6 +25,28 @@ def run(*args, error=None, url=plain):
     return [json.loads(line) for line in child.stdout.splitlines()]
 
 
+class Snapshot(Proxy):
+    def __init__(self):
+        self.queries = {}
+        super().__init__()
+
+    def up(self, near, far):
+        # Keep only counters. Never collect login data or query arguments.
+        start = b"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
+        fetch = b"FETCH FORWARD 128 FROM staff_tickets"
+        seen = b""
+        counts = [0, 0, 0]
+        while data := self.read(near):
+            seen += data
+            for index, statement in enumerate((start, fetch, b"ROLLBACK")):
+                counts[index] += seen.count(statement) - seen[:-len(data)].count(statement)
+            seen = seen[-len(start):]
+            if counts[0]:
+                self.queries[near] = tuple(counts)
+            self.write(far, data)
+        self.cut(near, far)
+
+
 assert run() == []
 for bad in ('--status=', '--status=new,unknown', '--limit=0', '--limit=-1', '--limit=1.1',
             '--format=', '--format=json', '--createdAfter=no'):
@@ -43,6 +65,11 @@ assert first[0]['body'] == 'a "quote"\nnext' and first[1]['reporter']['displayNa
 assert first[1]['body'] == first[2]['body'] and 'withheld' in first[1]['body']
 assert run('--limit=1') == first[:1]
 assert run('--createdAfter=2025-12-31T21:00:02-03:00', '--limit=1') == first[1:2]
-assert [row['id'] for row in run('--limit=501')] == [f'SUP-{i}' for i in range(1, 501)]
+snapshot = Snapshot()
+assert [row['id'] for row in run('--limit=501', url=snapshot.url)] == [f'SUP-{i}' for i in range(1, 501)]
+assert list(snapshot.queries.values()) == [(1, 4, 1)], list(snapshot.queries.values())
+# A date the row decoder cannot export on page two must not leave a partial file.
+sql("UPDATE support_tickets SET updated_at='1968-01-01' WHERE id='row-129'")
+run('--limit=130', error='DATABASE_URL')
 assert sql('SELECT count(*) FROM support_tickets') == [['501']]
 print('Ticket export, privacy, limits and errors passed.')

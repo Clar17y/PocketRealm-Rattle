@@ -656,7 +656,7 @@ def launch(argv):
         if opt.action == "bench":
             copy(".", check=not code)
         if tickets and opt.action == "record" and not code:
-            copy("tickets.json.gz")
+            copy("tickets.cli.gz")
             return
         partial = code == 2 and opt.action == "record" and not tickets
         if code and not partial:
