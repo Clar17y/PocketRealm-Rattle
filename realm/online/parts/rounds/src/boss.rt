@@ -1,7 +1,7 @@
 //! World boss HTTP routes: /boss/active, /boss/history, /boss/:id, /boss/:id/round/:num, /boss/:id/signup.
 //! Source: apps/api/src/routes/boss.ts and services/bossEncounter/{queries,registration,shared}.ts.
 
-use crate::{boss_json, expedition::pagination, orders};
+use crate::{boss_json, expedition::pagination, orders, turn::Turn};
 use json::{Json, object};
 use onlineparts::{json, refused};
 use rows::boss_participants::BossParticipant;
@@ -322,7 +322,8 @@ pub fn round_detail(tx: &mut Tx<'_>, id: &str, num: f64, viewer_id: &str, reques
 
 /// POST /api/v1/boss/:id/signup
 /// The second click of a pair keeps the place that the first one `bought` in this round, even if it was played in between.
-pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up: bool, bought: Option<i32>, request_id: &str) -> Work<Done> {
+pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up: bool, bought: Option<i32>, turn: &Turn,
+    request_id: &str) -> Work<Done> {
     let fail = |status, code, msg: &str| refused(&api::refusal(status, code, msg), request_id);
     let enc_sql = rows::boss_encounters::TABLE.select() + " WHERE id=$1::text";
     let enc_rows = tx.ask(&enc_sql, &[&encounter_id])?;
@@ -370,6 +371,11 @@ pub fn signup(tx: &mut Tx<'_>, encounter_id: &str, player_id: &str, auto_sign_up
         let count = u64::try_from(count).map_err(|_| Fault::BadRow)?;
         if crate::rules::vacancies(bossfight::ROSTER as u64, count) == 0 {
             return Ok(fail(409, "ROUND_FULL", "Boss round is full"));
+        }
+
+        // An original reads the names of its fighters without a lock. Whoever comes later would pay for a round without a fight.
+        if enc.status == "in_progress" && turn.elsewhere(enc.next_round_at, tx.now) {
+            return Ok(fail(409, "ROUND_STARTED", "This round is being fought right now. Try again in a moment."));
         }
 
         let (max_stamina, max_mana) = crate::expedition::pools(tx, player_id)?;

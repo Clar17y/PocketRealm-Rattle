@@ -1,0 +1,77 @@
+//! The rest between two rooms of a raid, if several servers share one world.
+//!
+//! Every room begins at round 0. An original reads the run without a lock, and claims the room or ends its round later.
+//! If this server clears the room in between, the original takes the next one for it, and the guild is paid for a room that
+//! nobody has fought. So the next room is saved with a round number that nobody has seen in the old one, and goes back to
+//! round 0 a moment later.
+use onlinebase::Source;
+use onlineworks::{Fault, Tx, Work};
+use std::cell::Cell;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// An original needs less between its look at a room and its own update.
+const MOMENT: Duration = Duration::from_millis(500);
+
+const SHUT: &str = "UPDATE guild_expeditions SET round_number=$2::integer WHERE id=$1::text AND status='in_progress' AND round_number=0
+    AND next_round_at IS NOT NULL RETURNING current_room,(extract(epoch FROM next_round_at)*1000)::bigint";
+/// The room and its deadline show that nobody has played on. If this never happens, the raid goes on after that round.
+const OPEN: &str = "UPDATE guild_expeditions SET round_number=0 WHERE id=$1::text AND status='in_progress' AND round_number=$2::integer
+    AND current_room=$3::integer AND next_round_at=TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms'";
+
+struct Room { run: String, round: i32, number: i32, deadline: i64 }
+
+/// The round number that keeps others out after a room that fell in the round after `last`.
+fn unseen(last: i32) -> i32 { if last == 1 { 2 } else { 1 } }
+
+#[derive(Default)]
+pub struct Rest { source: Cell<Option<Source>>, fallen: Cell<Option<(String, i32)>>, next: Cell<Option<Room>> }
+
+impl Rest {
+    /// Only in a shared world. `open` needs a connection of its own.
+    pub fn enter(&self, source: &Source) { self.source.set(Some(source.clone())); }
+
+    /// Every try begins anew.
+    pub fn reset(&self) {
+        self.fallen.set(None);
+        self.next.set(None);
+    }
+
+    /// A room of this run fell. Others may have seen it at the round number `last`.
+    pub fn begin(&self, run: &str, last: i32) { self.fallen.set(Some((run.to_string(), last))); }
+
+    /// Comes last in the transaction, because the answer shows the next room as it will be.
+    pub fn shut(&self, tx: &mut Tx<'_>) -> Work<()> {
+        let Some((run, last)) = self.fallen.take() else { return Ok(()) };
+        let round = unseen(last);
+        let rows = tx.ask(SHUT, &[&run, &round])?;
+        // A room that nobody can begin needs no rest.
+        let Some(row) = rows.get(0) else { return Ok(()) };
+        let number = rowbase::int(row, 0)?.ok_or(Fault::BadRow)?;
+        let deadline = rowbase::big(row, 1)?.ok_or(Fault::BadRow)?;
+        self.next.set(Some(Room { run, round, number, deadline }));
+        Ok(())
+    }
+
+    /// After the last transaction and before the answer, so whoever reads it finds the room open.
+    pub fn open(&self) {
+        let (Some(room), Some(source)) = (self.next.take(), self.source.take()) else { return };
+        thread::sleep(MOMENT);
+        let Some(end) = Instant::now().checked_add(Duration::from_secs(5)) else { return };
+        if let Ok(mut base) = source.before(end) {
+            let _ = base.ask(OPEN, &[&room.run, &room.round, &room.number, &room.deadline]);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_next_room_keeps_to_the_rule_for_rounds() {
+    for (statement, rules) in [(SHUT, ["round_number=0", "next_round_at IS NOT NULL"]), (OPEN, ["round_number=$2", "next_round_at=TIMESTAMP"])] {
+        let known = statement.split_once("WHERE").unwrap().1;
+        assert!(known.contains("status='in_progress'") && rules.iter().all(|rule| known.contains(rule)), "{statement}");
+    }
+    assert!(OPEN.contains("current_room=$3::integer"));
+    // Neither the old room nor a fresh one was ever seen with this number.
+    assert!((0..50).all(|last| ![0, last].contains(&unseen(last))));
+}

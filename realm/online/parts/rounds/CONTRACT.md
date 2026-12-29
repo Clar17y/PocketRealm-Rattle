@@ -114,6 +114,33 @@ entire change, including rewards, and the board delivers messages after commit.
   Completion, a final wipe and abandonment also set the weekly player cooldown for that tier.
   Failed recruitment skips it.
 
+## A shared world
+
+With `SHARED_WORLD=1` other servers play on the same tables, among them the original. The rules are in [SHARED.md](../../SHARED.md).
+
+* Only the clock's job plays the round of a boss. It takes `boss_resolve:ID` before its first statement and gives it back
+  after its last one. The page of a boss and a signup run the due jobs first, as every boss page does with browser push.
+  If another server has the lock or Redis is away, the job ends without a statement and the next tick tries again.
+  Clock and pages together ask for a refused lock at most once in 0.9 seconds. If the outcome of a COMMIT stays
+  unknown, the lock stays until its 30 seconds are over. An action ends within 15.
+* A signup asks once whether somebody holds the lock. If so, a new place in the round that is due gets 409 `ROUND_STARTED`
+  and costs nothing. An original reads its fighters without a row lock, so the player would pay for a round without a fight.
+* A raid has no lock. Its round is saved only while the run is in progress, at the round number that it began with, and has a
+  deadline. Automatic play needs no deadline, because an original that begins the same room removes it first and gives up later.
+  A forced round does nothing without a deadline. At that moment an original pays for the room.
+* The clock leaves a due raid alone for two seconds, because the timer of an original starts at the deadline.
+* Every room of a raid begins at round 0, and an original reads the run without a lock. Its claim for automatic play or its
+  round can therefore come after this server has cleared that room. It would take the next room for the old one, and the guild
+  would be paid for a room that nobody has fought. So the next room is saved at round 1 (or 2, if the old one fell after round 1)
+  and goes back to round 0 half a second after the COMMIT and before the answer. If this server stops in between, the raid goes
+  on with the round after that, and that room cannot be played automatically. An original that needs more than half a second for
+  such a step can still take the wrong room.
+* Events and bosses that appear use a strict transaction, see the contract of the events.
+* An original can also fight with unsupported mobs and over 64 fighters. Here such a round fails and the clock tries again
+  after 5 to 300 seconds. In between the lock is free for the original.
+
+`trial/beside.py` plays these cases with a small Redis and with the statements of another server.
+
 ## Browser messages
 
 An administrative spawn broadcasts the boss and zone. A kill notifies each distinct contributor,

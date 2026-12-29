@@ -40,8 +40,9 @@ this increment. A missing guild or overflow fails the whole transaction. Bosses 
 3. Under the lock, read matching active contracts that start on or after this week's Monday and expire after `tx.now`.
 4. For each guild, calculate in memory all taxes, then the experience, then the contracts entry by entry. A finished
    contract pays its treasury turns, renown and experience before the next entry counts.
-5. Write the guild if it changed. Update the member for each positive tax credit. Write changed contracts in order of
-   their last change, then append the guild log entries.
+5. Write the guild if it changed. If its level has risen in a shared world, one more query finds the members whose bonuses
+   (`guild:modifiers`) the other servers must read again, see `Tx::forget`. Update the member for each positive tax credit.
+   Write changed contracts in order of their last change, then append the guild log entries.
 6. Unlock with one statement what the new numbers earn for all members of all these guilds. The level and the
    contributed turns count after a rise, finished contracts after a finished contract, the size after a new member.
 7. `onlineprogress::announce` writes all activity logs before queuing personal events and chat lines for each member.

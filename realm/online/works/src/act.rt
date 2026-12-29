@@ -2,6 +2,7 @@
 
 use onlinebase::{BEGIN, Base, COMMIT, ROLLBACK, Rows, SNAPSHOT, Source, ToParam, Trouble};
 use onlinedesk::{Next, Reply, Step, after};
+use onlinelink::Store;
 use std::io::{self, Write};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -68,6 +69,8 @@ struct Ends {
     delivery: Vec<Box<dyn FnOnce() + Send>>,
     /// For changes that are certainly gone.
     undone: Option<Box<dyn FnOnce() + Send>>,
+    /// What other servers remember in Redis about the rows of this transaction. None if there are no others.
+    copies: Option<Vec<String>>,
 }
 
 impl Ends {
@@ -130,6 +133,22 @@ impl Tx<'_> {
         if self.ends.alone || self.ends.undone.is_some() { return Err(Fault::BadRow); }
         self.ends.undone = Some(Box::new(tell));
         Ok(())
+    }
+
+    /// Whether other servers share this world. Only then an action has to find out what they must forget.
+    pub fn shared(&self) -> bool { self.ends.copies.is_some() }
+
+    /// Names one more key that the other servers of a shared world must read again once this is saved.
+    pub fn forget(&mut self, key: String) {
+        if let Some(copies) = &mut self.ends.copies { copies.push(key); }
+    }
+
+    /// Asks that everything this transaction has read stays true until it is saved, also against the other servers of a
+    /// shared world. Only a transaction that began so can promise it. Otherwise the action starts again from its beginning.
+    pub fn strict(&mut self) -> Work<()> {
+        if !self.shared() { return Ok(()); }
+        if self.ends.alone { return Err(Fault::BadRow); }
+        self.ask(STRICT, &[]).map(|_| ())
     }
 
     pub fn ask(&mut self, statement: &str, values: &[&dyn ToParam]) -> Work<Rows> {
@@ -213,6 +232,35 @@ const HOLD: &str = "WITH receipt AS (INSERT INTO rattle.receipts DEFAULT VALUES 
 const GUILDS: &str = "SELECT id FROM guilds WHERE id = ANY ($1::text[]) ORDER BY id COLLATE \"C\" FOR NO KEY UPDATE";
 const FIND: &str = "INSERT INTO rattle.receipts(action) VALUES ($1::uuid) \
     ON CONFLICT(action) DO NOTHING RETURNING action::text";
+/// PostgreSQL takes this only before the first read, or from a transaction that is strict already.
+const STRICT: &str = "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE";
+const MEMBERS: &str = "SELECT player_id FROM guild_members WHERE guild_id = ANY ($1::text[])";
+
+/// What the original remembers about a player, see realm/online/SHARED.md.
+const COPIES: [&str; 4] = ["equipment:stats", "guild:member", "guild:modifiers", "player:zone"];
+/// How long an answer waits until the others have forgotten.
+const HASTE: Duration = Duration::from_millis(250);
+
+// The guilds are locked, so this also finds everybody who is about to leave. Whoever joins is one of the players.
+fn copies(base: &mut Base, players: &[String], guilds: &[String]) -> Work<Vec<String>> {
+    let mut people = players.to_vec();
+    if !guilds.is_empty() {
+        for row in &base.ask(MEMBERS, &[&guilds.to_vec()])? {
+            people.push(row.get_text(0).ok().flatten().ok_or(Fault::BadRow)?.to_string());
+        }
+    }
+    Ok(sorted(people).iter().flat_map(|id| COPIES.iter().map(move |kind| format!("{kind}:{id}"))).collect())
+}
+
+/// If Redis is slow, the order stays in the queue and the answer goes out.
+fn forget(world: Option<&dyn Store>, ends: &mut Ends) {
+    let (Some(store), Some(keys)) = (world, ends.copies.take()) else { return };
+    if keys.is_empty() { return; }
+    let mut words = vec![b"DEL".to_vec()];
+    words.extend(keys.into_iter().map(String::into_bytes));
+    let said: Vec<&[u8]> = words.iter().map(|word| word.as_slice()).collect();
+    if store.ask(&said, HASTE).is_err() { store.send(words); }
+}
 
 // Slot locks come first. Each table then needs one statement in the same order as Root.
 fn lock(base: &mut Base, roots: &[Root], due: bool) -> Work<bool> {
@@ -254,16 +302,23 @@ fn sorted<T: Ord>(mut items: Vec<T>) -> Vec<T> {
     items
 }
 
-fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>, Ends)> {
+/// How an attempt begins.
+#[derive(Clone, Copy)]
+struct Start { mode: Mode, strict: bool, shared: bool }
+
+fn body(act: &dyn Act, start: Start, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>, Ends)> {
+    let mode = start.mode;
     let mut players = act.players().to_vec();
     let mut roots = Vec::new();
     let mut guilds = Vec::new();
     let mut receipt = None;
+    let mut known = start.shared.then(Vec::new);
     match mode {
         Mode::One => {}
         Mode::Snapshot | Mode::View => { base.ask(SNAPSHOT, &[])?; }
         Mode::Write => {
             base.ask(BEGIN, &[])?;
+            if start.strict { base.ask(STRICT, &[])?; }
             let plan = act.locks(base, clock())?;
             roots = sorted(plan.roots);
             if !lock(base, &roots, plan.due)? {
@@ -277,9 +332,10 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
             receipt = Some(number.to_string());
             guilds = sorted(act.guilds(base, &players)?);
             if !guilds.is_empty() { base.ask(GUILDS, &[&guilds])?; }
+            if start.shared { known = Some(copies(base, &players, &guilds)?); }
         }
     }
-    let ends = Ends { alone: mode == Mode::One, ..Ends::default() };
+    let ends = Ends { alone: mode == Mode::One, copies: known, ..Ends::default() };
     let mut tx = Tx { ends, base, clock, now: clock(), rng: Draw { x: seed, count: 0 }, roots, players, guilds };
     let result = act.run(&mut tx);
     let mut ends = tx.ends;
@@ -294,9 +350,9 @@ fn body(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) ->
     Ok((done, receipt, ends))
 }
 
-fn restart(act: &dyn Act, mode: Mode, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>, Ends)> {
+fn restart(act: &dyn Act, start: Start, base: &mut Base, clock: &Clock, seed: u32) -> Work<(Done, Option<String>, Ends)> {
     base.ask(ROLLBACK, &[])?;
-    body(act, mode, base, clock, seed)
+    body(act, start, base, clock, seed)
 }
 
 fn reply(error: &Trouble) -> Reply {
@@ -311,21 +367,31 @@ fn reply(error: &Trouble) -> Reply {
 }
 
 fn local_refusal(error: &Trouble) -> bool {
-    // A read-only snapshot must restart as a write. An unsent statement is a client error.
-    matches!(error, Trouble::Refused(code) if !code.is_empty() && code != "25006" && reply(error) == Reply::Refused)
+    // A read-only snapshot must restart as a write, and `Tx::strict` restarts too. An unsent statement is a client error.
+    matches!(error, Trouble::Refused(code) if !code.is_empty() && code != "25006" && code != "25001" && reply(error) == Reply::Refused)
+}
+
+fn refused<T>(result: &Work<T>, with: &str) -> bool {
+    matches!(result, Err(Fault::Db(Trouble::Refused(code))) if code == with)
 }
 
 fn undo(base: &mut Option<Base>) {
     if base.as_mut().is_some_and(|open| open.is_open() && open.ask(ROLLBACK, &[]).is_err()) { *base = None; }
 }
 
-pub(super) const BUDGET: Duration = Duration::from_secs(15);
+/// How long an action has from its admission. Nothing of it begins later, not even its COMMIT.
+pub const BUDGET: Duration = Duration::from_secs(15);
 
 pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, since: Instant) -> Result<Done, Failure> {
+    perform_in(onlinelink::shared(), act, base, source, clock, since)
+}
+
+fn perform_in(world: Option<&dyn Store>, act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, since: Instant)
+    -> Result<Done, Failure> {
     let end = since.checked_add(BUDGET).ok_or_else(|| Failure::new(Why::Busy, "late", ""))?;
     let result = match act.enter(base, source, clock, end) {
         Ok(None) => {
-            let mut result = attempt(act, base, source, clock, end);
+            let mut result = attempt(world, act, base, source, clock, end);
             // Even a failed reconnect can follow a commit made inside run.
             if let Err(failure) = &mut result {
                 if act.may_have_saved() { failure.why = Why::Unknown; }
@@ -340,14 +406,16 @@ pub fn perform(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &
     result
 }
 
-fn committed(done: Done, ends: Ends) -> Result<Done, Failure> {
+fn committed(world: Option<&dyn Store>, done: Done, mut ends: Ends) -> Result<Done, Failure> {
+    forget(world, &mut ends);
     for enqueue in ends.delivery { enqueue(); }
     Ok(done)
 }
 
-fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, end: Instant) -> Result<Done, Failure> {
+fn attempt(world: Option<&dyn Store>, act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Clock, end: Instant)
+    -> Result<Done, Failure> {
     let seed = act.seed();
-    let mut mode = act.mode();
+    let mut start = Start { mode: act.mode(), strict: false, shared: world.is_some() };
     let mut failure = Failure::new(Why::Busy, "late", "");
     for tries in 0..3 {
         if Instant::now() >= end { break; }
@@ -359,27 +427,32 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
         }
         let Some(open) = base.as_mut() else { continue };
         open.until(end);
-        let mut result = body(act, mode, open, clock, seed);
+        let mut result = body(act, start, open, clock, seed);
         // The database has refused a write in a snapshot. Nothing has happened yet, so this is the same try.
-        if mode == Mode::View && matches!(&result, Err(Fault::Db(Trouble::Refused(code))) if code == "25006") {
-            mode = Mode::Write;
-            result = restart(act, mode, open, clock, seed);
+        if start.mode == Mode::View && refused(&result, "25006") {
+            start.mode = Mode::Write;
+            result = restart(act, start, open, clock, seed);
+        }
+        // The same for `Tx::strict` after the first read. The draws are the same again.
+        if !start.strict && refused(&result, "25001") {
+            start = Start { mode: Mode::Write, strict: true, ..start };
+            result = restart(act, start, open, clock, seed);
         }
         let mut slow = None;
         if let Err(Fault::Db(error)) = &result {
-            if mode == Mode::Write && reply(error) == Reply::Slow && act.as_saved() {
+            if start.mode == Mode::Write && reply(error) == Reply::Slow && act.as_saved() {
                 slow = Some(Failure::new(Why::Busy, state(error), open.last()));
-                mode = Mode::Snapshot;
-                result = restart(act, mode, open, clock, seed);
+                start.mode = Mode::Snapshot;
+                result = restart(act, start, open, clock, seed);
             }
         }
         let (step, said, saved) = match result {
             Ok((done, None, _)) => {
-                if mode != Mode::One { undo(base); }
+                if start.mode != Mode::One { undo(base); }
                 return Ok(done);
             }
             Ok((done, Some(number), ends)) => match open.ask(COMMIT, &[]) {
-                Ok(_) => return committed(done, ends),
+                Ok(_) => return committed(world, done, ends),
                 Err(error) => {
                     failure = Failure::new(Why::Busy, state(&error), open.last());
                     (Step::Commit, reply(&error), Some((done, number, ends)))
@@ -403,9 +476,9 @@ fn attempt(act: &dyn Act, base: &mut Option<Base>, source: &Source, clock: &Cloc
         let mut next = after(step, said, tries);
         if let Some((done, number, mut ends)) = saved {
             if next == Next::Ask { next = settle(source, &number, tries, end); }
-            if next == Next::Saved { return committed(done, ends); }
+            if next == Next::Saved { return committed(world, done, ends); }
             // A question that stays open leaves the changes possible.
-            if next != Next::Ask { ends.tell_undone(); }
+            if next == Next::Ask { forget(world, &mut ends); } else { ends.tell_undone(); }
         }
         match next {
             Next::Again => {
@@ -444,3 +517,6 @@ fn settle(source: &Source, number: &str, tries: u32, end: Instant) -> Next {
     }
     Next::Ask
 }
+
+#[cfg(test)]
+mod tests;
