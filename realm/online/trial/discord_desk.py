@@ -113,7 +113,7 @@ REPORT = dict(**MEMBER, privacy="private", category="bug", area="combat", title=
 
 def tickets(program):
     rows.load(rows.tables())
-    with server(program, **ON) as s:
+    with server(program, WORKERS=4, **ON) as s:
         bot(s, "reports", REPORT, 404)
         link()
         public = bot(s, "reports", REPORT, 201)["ticket"]["publicId"]
@@ -137,8 +137,21 @@ def tickets(program):
         bot(s, path + "thread", {**thread, "threadId": USER}, 409)
         bot(s, path + "archive-thread", actor)
         assert sql("SELECT status,archived_at IS NOT NULL FROM support_ticket_discord_threads") == [["thread_created", "t"]]
-        for state in ("rejected", "closed", "closed", "accepted"):
-            bot(s, path + "status", dict(status=state, **actor))
+        def reject():
+            return outside.bot_request(s, path + "status", dict(status="rejected", **actor))[0]
+
+        changes = f"""SELECT e.from_status,e.to_status FROM support_ticket_events e
+            JOIN support_tickets t ON t.id=e.ticket_id
+            WHERE t.public_id='{public}' AND e.event_type='status_changed' ORDER BY e.from_status"""
+        assert contend(lock, reject, reject) == (200, 200)
+        assert sql(changes) == [["new", "rejected"]]
+        stamp = "2020-01-02 03:04:05.123"
+        sql(f"UPDATE support_tickets SET closed_at='{stamp}' WHERE public_id='{public}'")
+        for _ in range(2):
+            bot(s, path + "status", dict(status="closed", **actor))
+        assert sql("SELECT status,closed_at FROM support_tickets") == [["closed", stamp]]
+        assert sql(changes) == [["new", "rejected"], ["rejected", "closed"]]
+        bot(s, path + "status", dict(status="accepted", **actor))
         assert sql("SELECT status,closed_at IS NULL FROM support_tickets") == [["accepted", "t"]]
         assert sql("SELECT count(*) FROM support_ticket_events") == [["4"]]
         staff_pages(s, rounds.login(s)[-1])
