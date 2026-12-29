@@ -111,6 +111,9 @@ def legacy_tls():
 
 
 def outcomes():
+    def kept():
+        return sql(f"SELECT id FROM push_subscriptions WHERE player_id='{TARGET}'")
+
     for answer in (404, 410, 201, 302, 429, 500, 'break'):
         with fixture(answer) as (s, box, log):
             subscribe(s, box.url + '/device?only=once')
@@ -118,8 +121,6 @@ def outcomes():
             eventually(lambda: box.received)
             if answer in (404, 410):
                 # Poll storage instead of spending the player's HTTP allowance while waiting for cleanup.
-                def kept():
-                    return sql(f"SELECT id FROM push_subscriptions WHERE player_id='{TARGET}'")
                 eventually(lambda: f'Push pvpScout {answer}' in logs(log) or not kept())
                 assert not kept(), f'subscription kept after {answer}'
             elif answer != 201:
@@ -133,6 +134,39 @@ def outcomes():
         assert data[16:21] == b'\x00\x00\x10\x00A'
         claims = json.loads(urlsafe_b64decode(headers['Authorization'].split('.')[1] + '=='))
         assert claims == dict(aud=box.url, exp=1781697600 + 43200, sub=CONTACT)
+
+    def late_gone():
+        box.release.wait(15)
+        return 410
+
+    # The browser replaces its subscription while the old send is still in flight.
+    with fixture(late_gone, 201, 410) as (s, box, log):
+        url = box.url + '/device'
+        subscribe(s, url)
+        original = kept()
+        try:
+            assert scout(s) == 200
+            eventually(lambda: box.received)
+            assert s.ask('DELETE', '/api/v1/notifications/unsubscribe', TARGET, dict(endpoint=url))[0] == 200
+            subscribe(s, url)
+            replacement = kept()
+            assert len(replacement) == 1 and replacement != original
+            assert scout(s) == 200
+        finally:
+            box.release.set()
+        eventually(lambda: len(box.received) == 2)
+        assert kept() == replacement
+        sql(f"""CREATE FUNCTION keep_device() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'cannot delete'; END $$;
+            CREATE TRIGGER keep_device BEFORE DELETE ON push_subscriptions
+            FOR EACH ROW WHEN (OLD.id='{replacement[0][0]}') EXECUTE FUNCTION keep_device()""")
+        try:
+            assert scout(s) == 200
+            eventually(lambda: 'Push pvpScout ' in logs(log))
+            assert kept() == replacement and len(box.received) == 3
+            assert logs(log).count('Push pvpScout ') == 1 and 'Push pvpScout 410' in logs(log)
+        finally:
+            sql('DROP TRIGGER keep_device ON push_subscriptions; DROP FUNCTION keep_device()')
 
 
 def commits():
