@@ -685,8 +685,14 @@ mod tests {
             assert!(home(&at_step(&fight, step)).contains(r#"<a href="/site-fight">Return to it</a> first."#));
             let page = shown(&at_step(&fight, step), "/rest", NOW);
             assert_eq!(page.contains(r#"Finish your site fight first. <a href="/site-fight">Site fight ›</a>"#), step != 7);
-            assert!(page.contains("Rest afterwards"));
+            assert!(page.contains("Rest after it"));
         }
+        // After a knockout by a world boss the fight waits for the recovery.
+        let mut out = fight.clone();
+        out.hero.hp = 0;
+        out.hero.recovery = 125;
+        let page = shown(&at_step(&out, 6), "/rest", NOW);
+        assert!(page.contains("Recover at camp to continue it.") && !page.contains("Rest after it"));
         let mut away = g.clone();
         away.raids.away = true;
         for step in 6..12 {
