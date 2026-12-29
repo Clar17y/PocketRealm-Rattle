@@ -247,6 +247,7 @@ on the older version.
 | Browser | Some answers had their fields in another order. | `811dc2c0` | [`order.py`](../../realm/online/trial/order.py) |
 | Browser | A hero whose weapon asks for more skill than the hero has could not fight. | `4122b713` | [`gear.py`](../../realm/online/trial/gear.py), `arena` and `friendly_duels` in [`people.py`](../../realm/online/trial/people.py) |
 | Browser | A site that an administrator had made with monsters of two zones could not be fought. | `a0e07c0e` | `spawned` in [`battle.py`](../../realm/online/trial/battle.py) |
+| Browser | A hero who had learned a talent under an earlier name or price could not learn another one. | `e3fe56b6` | `old_talents` in [`hero.py`](../../realm/online/trial/hero.py) |
 | Random players | A hero could not fight with a reward for 5,000 kills that had got bonuses. | `ac66d5c8` | [`gear.py`](../../realm/online/trial/gear.py), `arena` and `friendly_duels` in [`people.py`](../../realm/online/trial/people.py) |
 | Random players | An enemy of the expeditions could not be fought by its ID. | `3927f355` | `spiderling` in [`battle.py`](../../realm/online/trial/battle.py) |
 | Random players | The log of a room left out exhaustion and potions without healing. | `d9aa9a97` | Unit tests of the [battle part](../../realm/online/parts/battle/src/rounds.rt) |
@@ -331,10 +332,39 @@ and saw no status of 500 or above. Two pages of one player asked to renew the si
 We think the browser kept the old token. The original also allows only one renewal per refresh token
 (`apps/api/src/services/authRouteService.ts`, lines 373 to 383). The token still works for access until it expires.
 
-On 29 December they played for EVENING_MINUTES minutes on `online` of `5ce763b9`. It has @@EVENING@@
-the program of the trials.
+On 29 December they played for 52 minutes on `online` of `5ce763b9`. It has @@EVENING@@
+the program of the trials. Payments, push messages and the [Discord bot](../../realm/online/bot/README.md) of the
+same commit took part, with stand-ins for the payment processor, the push service and Discord. The browsers sent 61,306
+requests, and 5,847 of them changed something. A second script acted for the same players. It bought Champion time
+78 times, wrote 64 support tickets and sent 281 duel challenges in Discord. 155 of them were accepted in time.
+We restarted the server twice and the bot once, paused the database and broke connections. We found nothing lost, no
+request that counted twice and nothing that the wrong player got. Each accepted duel was decided once, each ticket had one
+card in Discord and each notice one direct message. In one comparison six pages showed five to seven turns less than the
+tables. A turn bank grows by one a second and the computer was busy, so we take this for the time between the two readings.
+
+During the pause one request of the bot got `503 BUSY`. Another 14 requests got 500. For twelve tickets the cause was
+our script, which had moved players to new account IDs while they were signed in. The other two showed a fault: the
+script had stored a talent at another price than the catalogue's, and its hero could not learn a further one. The
+original repriced its talents in March 2026 without changing stored rows, so a live database can hold such talents.
+`e3fe56b6` repairs this.
 
 The logs of these evenings are unpublished.
+
+### Ten agents in one world
+
+On 29 December ten AI agents shared one world for up to 48 minutes, on `online` and `discordbot` of `f86440ab`,
+an earlier build of this version. Each had a browser of its own with the original's website and decided alone what to do.
+A script had prepared their characters, a guild and an administrator. Between them they opened all 27 screen areas.
+They cleared an expedition with five members, beat a world boss in five rounds, fought 28 Arena matches, placed 39
+roulette bets, sent ten letters and 174 chat messages, used the bot's 14 commands, finished five Discord duels and
+bought Champion time twice from the stand-in for the payment processor.
+
+They wrote down 319 remarks. A further agent compared each with both source codes, the server's log and the tables. It
+found no undocumented fault of the server or of the bot. Twelve requests got 500 for shop gear without an item
+template, as on the original, before any payment. Three got 503 because outgoing letters were switched off. The treasury,
+boss damage and rewards, Arena ratings, bets, letters and Discord notices agreed with the tables. Some turn debits and
+raid drops could not be checked. Nobody saw an expedition fail, a finished guild contract, a change of season or the end
+of Champion time. Their logs are unpublished too.
 
 ## What changes
 
