@@ -46,6 +46,8 @@ and references to those packages in the source. The [report](../../../online/ser
 | [`app/src/settings.rt`](../../online/app/src/settings.rt) | `crypto` | Digest of the configured bot key |
 | [`app/src/payments.rt`](../../online/app/src/payments.rt) | `crypto` | Random checkout idempotency keys |
 | [`https/src/lib.rt`](../../online/https/src/lib.rt) | `tls`, `x509` | Encrypted delivery and server certificate checks |
+| [`link/src/socket.rt`](../../online/link/src/socket.rt) | `redis`, `tls`, `x509` | Commands and answers of Redis, encrypted, with certificate checks |
+| [`link/src/link.rt`](../../online/link/src/link.rt) | `crypto` | Random texts for locks of a shared world |
 | [`parts/discord/member/src/links.rt`](../../online/parts/discord/member/src/links.rt) | `crypto` | Random link codes and keyed digests |
 | [`parts/discord/src/tickets.rt`](../../online/parts/discord/src/tickets.rt) | `crypto` | Random public ticket IDs |
 | [`push/src/browser.rt`](../../online/push/src/browser.rt) | `crypto` | Browser message encryption and signing |

@@ -16,10 +16,13 @@ import subprocess
 import threading
 import time
 
+import rows
 from check import DATABASE, SECRET, eventually, player, port, put, run_tests, server
 from outside import certified
 
 PASSWORD = "private-marker"
+# The original removes its locks in the same way.
+RELEASE = "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end"
 INFO = "# Server\r\nredis_version:{}\r\nredis_mode:standalone\r\n"
 
 
@@ -173,9 +176,8 @@ class Redis:
             return b"+OK\r\n"
         if name == "DEL":
             return b":%d\r\n" % sum(self.keys.pop(key, None) is not None for key in rest)
-        if name == "EVAL":
-            script, _, key, token = rest
-            assert "GET" in script and "DEL" in script, script
+        if name == "EVAL" and rest[:2] == [RELEASE, "1"]:
+            key, token = rest[2:]
             return b":%d\r\n" % (self.keys.get(key) == token and self.keys.pop(key) == token)
         if name == "PUBLISH":
             return b":%d\r\n" % self.publish(*rest)
@@ -383,15 +385,21 @@ def secure(program):
 
 def checked(program):
     """`online check` also says whether Redis answers, and only in a shared world."""
-    private = dict(ALLOW_INSECURE_DATABASE="1")
-    plain = run(program, "check", **private)
-    assert "DATABASE_URL" not in plain.stderr, plain
+    rows.load(rows.tables())
+    passed = "Database check passed.\n"
+
+    def check(**more):
+        return run(program, "check", ALLOW_INSECURE_DATABASE="1", **more)
+
     with redis() as box:
-        assert run(program, "check", **private, REDIS_URL=box.url).stdout == plain.stdout and box.count == 0
-        both = run(program, "check", **shared(box, **private))
-        assert both.stdout == "Redis 7.2 answers.\n" + plain.stdout and both.returncode == plain.returncode, (plain, both)
-    lost = run(program, "check", **shared(box, **private))
-    assert lost.returncode == (plain.returncode or 2) and lost.stdout == plain.stdout and "Nobody answers at its host and port" in lost.stderr, lost
+        for more, first in (({}, ""), ({"REDIS_URL": box.url}, ""), (shared(box), "Redis 7.2 answers.\n")):
+            done = check(**more)
+            assert (done.returncode, done.stdout, done.stderr) == (0, first + passed, ""), done
+        assert box.count == 1
+        box.close()
+        # Both results are shown, but only one of them is good.
+        lost = check(**shared(box))
+        assert (lost.returncode, lost.stdout) == (2, passed) and "Nobody answers at its host and port" in lost.stderr, lost
 
 
 def playing(program):
@@ -589,7 +597,9 @@ def hearing(_):
         box.plan("SUBSCRIBE", .5, "usual")
         link("listen room#* questions,chat")
         eventually(lambda: box.publish("room#1", "early"))
-        assert not link.heard
+        box.publish("room#1", "early")
+        time.sleep(.1)
+        assert not link.heard, link.heard
         eventually(lambda: link.heard == ["joined"])
         assert box.heard("PSUBSCRIBE") == [["PSUBSCRIBE", "room#*"]] and box.heard("SUBSCRIBE") == [["SUBSCRIBE", "questions", "chat"]]
         for channel, body in (("room#1", "a"), ("chat", "b"), ("room#", ""), ("other", "x"), ("questions", "c"), ("room#1", "d")):
@@ -668,8 +678,9 @@ def stubborn(_):
         eventually(lambda: link.heard == ["joined"] * 2, 1)
 
 
-TESTS = (settings, alone, starting, secure, checked, playing, answers, locks, notices, late, halves, surplus, refused, restart, patience, changed,
-         outage, farewell, hearing, stubborn, idle)
+# The check command needs other rows than the trials before it.
+TESTS = (settings, alone, starting, secure, playing, answers, locks, notices, late, halves, surplus, refused, restart, patience, changed,
+         outage, farewell, hearing, stubborn, idle, checked)
 
 
 if __name__ == "__main__":
