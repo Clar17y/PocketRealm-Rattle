@@ -200,9 +200,10 @@ impl Batch {
                 Ok(done) => {
                     own.answered(done.status, &done.body, None);
                     if plan {
-                        self.pieces.extend(if self.slot == Slot::Discord {
+                        let pieces = if self.slot == Slot::Discord {
                             onlinediscord::sweep::pieces(&done, self.at)
-                        } else { onlineawards::weekly_pieces(&done) });
+                        } else { onlineawards::weekly_pieces(&done) };
+                        self.pieces = pieces.into();
                     }
                     messages::send(&self.publish, &self.bell, done.live);
                 }

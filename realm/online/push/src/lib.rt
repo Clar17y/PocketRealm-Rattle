@@ -244,8 +244,8 @@ impl Worker {
             Ok::<_, onlinebase::Trouble>((db, ids))
         };
         let (mut db, rows) = page().or_else(|_| page()).ok()?;
-        let ids = rows.iter().filter_map(|row| row.get_text(0).ok().flatten().map(String::from)).collect::<Vec<_>>();
-        let Some(last) = ids.last() else { return Some(()) };
+        let ids = rows.iter().filter_map(|row| row.get_text(0).ok().flatten()).collect::<Vec<_>>();
+        let Some(&last) = ids.last() else { return Some(()) };
         match db.ask(DEVICES, &[&ids, &note.kind.preference(), &false]) {
             Ok(devices) => {
                 for device in devices.iter().filter_map(subscription) {
@@ -254,7 +254,7 @@ impl Worker {
             }
             Err(_) => self.report(note.kind, 0),
         }
-        if rows.len() == 50 && !queue.put(Job::Select(note, audience, last.clone())) { return None; }
+        if rows.len() == 50 && !queue.put(Job::Select(note, audience, last.to_string())) { return None; }
         Some(())
     }
 

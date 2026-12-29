@@ -39,7 +39,7 @@ impl Job {
 
 type Tell = Box<dyn FnOnce(Result<Done, Failure>) + Send>;
 
-// The claims of an order end before anybody hears its answer, so that the next click finds the way free.
+// Drop action-owned claims before the callback. The worker holds its board keys until the callback returns.
 fn answer(act: Box<dyn Act + Send>, tell: Tell, result: Result<Done, Failure>) {
     drop(act);
     tell(result);
@@ -110,10 +110,13 @@ impl Board {
              tell: impl FnOnce(Result<Done, Failure>) + Send + 'static) -> Result<(), Full> {
         let shared = act.shared_keys();
         // Many players may wait for one boss, but only one person sends for a player or an account.
-        let mut own: Vec<u64> = act.players().iter().map(|player| number(&format!("p/{player}"))).collect();
-        own.extend(shared.iter().filter(|key| key.starts_with("account/")).map(|key| number(key)));
-        let mut keys = own.clone();
-        keys.extend(shared.iter().map(|key| number(key)));
+        let mut keys: Vec<u64> = act.players().iter().map(|player| number(&format!("p/{player}"))).collect();
+        let mut own = keys.clone();
+        for key in shared {
+            let hash = number(&key);
+            keys.push(hash);
+            if key.starts_with("account/") { own.push(hash); }
+        }
         keys.sort_unstable();
         keys.dedup();
         let mut waiting = self.waiting.lock().unwrap();
@@ -182,7 +185,7 @@ impl Board {
         });
         drop(waiting);
         // Somebody may have waited only for one of these.
-        if !late.is_empty() { self.news.notify_one(); }
+        self.news.notify_one();
         for Job { act, tell, .. } in late { answer(act, tell, Err(Failure::new(Why::Busy, "late", ""))); }
     }
 
