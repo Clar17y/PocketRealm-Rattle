@@ -3944,6 +3944,7 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "GAME_PAUSED" => "The host has paused the game. You can look around, and playing continues when the host does.",
         "NAME_TAKEN" => r#"That name is in use. <a href="/characters">Open the character or choose a different name</a>."#,
         "WRONG_CHARACTER" => r#"This form belongs to another character. <a href="/characters">Choose a character</a> and try again."#,
+        "SAVE_UNCHANGED" => "The temporary file could not be written. Nothing was saved. Try again later.",
         "SAVE_UNCONFIRMED" => r#"The change may have been saved. <a href="/characters">Reopen your character</a> and check before trying again."#,
         "CHARACTER_UNAVAILABLE" => r#"This character could not be opened. If the clock of this computer is behind your last action, set it right or wait. <a href="/characters">Return to Characters</a>."#,
         "INVALID_STEP" => r#"Check the current step in your <a href="/">guide</a> before continuing."#,

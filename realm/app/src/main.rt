@@ -187,10 +187,12 @@ struct Plan {
 }
 
 impl Plan {
-    fn keep(self, game: &mut Game, save: &Store, snapshot: Option<(&str, &[u8])>) -> Outcome<String> {
+    fn keep(self, game: &mut Game, save: &Store, snapshot: Option<(&str, &[u8])>, independent: bool) -> Outcome<String> {
         if self.unchanged { return Ok(self.page); }
         if let Some((key, previous)) = snapshot {
-            if !characters::commit(save, key, Some(previous), &self.bytes)? {
+            if independent {
+                characters::independent(save.commit_character(key, Some(previous), &self.bytes))?;
+            } else if !characters::commit(save, key, Some(previous), &self.bytes)? {
                 return Err("STALE_FORM");
             }
         } else if !save.commit(Some(&game.encode()), &self.bytes)? { return Err("SAVE_CONFLICT"); }
@@ -328,7 +330,7 @@ impl Server {
         let mut plan = Self::plan(game, path, fields, time, &Hall::alone(game, seen), None)?;
         let message = std::mem::take(&mut plan.message);
         let (version, before, feat, cue, target) = (game.version, honors::unlocked(game), plan.feat, plan.cue, plan.target.clone());
-        let html = plan.keep(game, save, prior)?;
+        let html = plan.keep(game, save, prior, false)?;
         folk.witness(name, &before, game, feat, time);
         if game.version != version { recent.add(name, time, message); }
         Ok(folk.speak(name, game, &target, cue, time, html))
@@ -405,7 +407,7 @@ impl Server {
             "MOB_NOT_IN_BESTIARY" | "PREFIX_NOT_IN_BESTIARY" |
             "NO_COMBAT_SESSION" | "ENCOUNTER_SITE_LOCKED" | "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
             "INSUFFICIENT_TURNS" | "TAXED_OFFER" | "MISSING_TARGET_CONTRACT" | "FULLY_RESTED" => 400,
-            "CHARACTER_UNAVAILABLE" | "SAVE_UNCONFIRMED" | "CLOCK_RANGE" | "INVALID_STATE" => 503,
+            "CHARACTER_UNAVAILABLE" | "SAVE_UNCHANGED" | "SAVE_UNCONFIRMED" | "CLOCK_RANGE" | "INVALID_STATE" => 503,
             _ => guild_page::status(code)
                 .unwrap_or(if code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_') { 422 } else { 500 }),
         }

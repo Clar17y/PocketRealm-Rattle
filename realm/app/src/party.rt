@@ -287,7 +287,11 @@ impl Party {
             let Some((g, bytes)) = casino_log::settled(&saved, now) else { continue };
             // Never publish a file that the next start would refuse.
             if state::Game::decode(&bytes, now).is_err() { continue; }
-            characters::published(store.commit_character(&member_key(slot as u32 + 1), Some(raw.as_slice()), &bytes))?;
+            let result = store.commit_character(&member_key(slot as u32 + 1), Some(raw.as_slice()), &bytes);
+            match characters::independent(result) {
+                Err("SAVE_UNCHANGED") => continue,
+                other => other?,
+            }
             self.admitted[slot] = bytes;
             self.update(slot, &g);
         }
@@ -533,6 +537,7 @@ impl Party {
                 self.refresh(&changes);
                 return Ok(html);
             }
+            let checkpoint = self.guilds.revision();
             let mut plan = self.plan(save, actor, &mut g, path, form, time)?;
             message = std::mem::take(&mut plan.message);
             let (feat, cue, target) = (plan.feat, plan.cue, plan.target.clone());
@@ -563,7 +568,8 @@ impl Party {
                     // needs the other afterwards.
                     self.casino.publish(save, &self.group, &mut self.shared, (actor, &raw), table.clone())?;
                 }
-                plan.keep(&mut g, save, Some((&key, &raw)))?
+                let independent = plan.opened.is_none() && checkpoint == self.guilds.revision();
+                plan.keep(&mut g, save, Some((&key, &raw)), independent)?
             };
             self.chat.credit(actor, feat);
             self.speak(actor, &g, &target, cue, time, html)
@@ -608,6 +614,7 @@ impl Party {
         if let Some(html) = order.confirmation { return Ok(characters::scoped(html, Some(name))); }
         let key = member_key(actor);
         if order.act.paid() {
+            let checkpoint = self.guilds.revision();
             let action = state::Action::Guild(order.act, order.item);
             let (next, receipt) = self.guilds.settled(save, &self.group, &mut self.shared, &self.admitted, time, |guilds| {
                 g.guild.tie = Some(Tie::new(actor, guilds.clone(), time));
@@ -617,7 +624,9 @@ impl Party {
             let view = guild_page::View { revision:self.guilds.revision(), ..view };
             let html = guild_page::render(&view, &next, order.page, Some(&guild_page::notice(&next, actor, &receipt)?))?;
             let html = characters::scoped(crate::honors::notify(g, &next, html), Some(name));
-            if !characters::commit(save, &key, Some(&raw), &bytes)? { return Err("SAVE_CONFLICT"); }
+            let result = save.commit_character(&key, Some(&raw), &bytes);
+            if checkpoint == self.guilds.revision() { characters::independent(result)?; }
+            else { characters::published(result)?; }
             let slot = actor as usize - 1;
             self.guilds.follow(actor, &next);
             self.admitted[slot] = bytes;
@@ -1626,6 +1635,55 @@ mod casino_tests {
         assert!(f.play(1, "/play/quest-reroll", &quest, NOW + 62_000).is_err());
         f.play(1, "/play/quest-reroll", &quest, NOW + 80_000).unwrap();
         assert_eq!(f.game(1).casino.bets.len(), 3);
+    }
+
+    #[test]
+    fn temporary_member_failure_refuses_one_action_and_defers_one_payment() {
+        // Occupy every temporary name the next write can try.
+        let block = |f: &Folder| {
+            use std::os::unix::fs::OpenOptionsExt;
+            for n in 0..2048 {
+                let path = format!("{}/.realm.save.tmp.{}.{}", f.dir, std::process::id(), n);
+                fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).unwrap();
+            }
+        };
+        let unchanged = |f: &Folder, old: &[u8]| {
+            assert_eq!(f.party.home.admitted[0], old);
+            assert_eq!(f.store.read_character("P01").unwrap().unwrap(), old);
+        };
+        let mut f = Folder::new("temporary-action");
+        f.play(1, "/play/travel", "destination=1", NOW).unwrap();
+        let before = f.game(1).encode();
+        block(&f);
+        let path = "/play/gather";
+        let code = f.play(1, path, "node=0&turns=60", NOW).unwrap_err();
+        assert_eq!(code, "SAVE_UNCHANGED");
+        assert!(!fatal(code) && refusal_status(code, path) == 503 && crate::page::error(code, path).contains("Nothing was saved"));
+        unchanged(&f, &before);
+        assert!(!f.see(2, NOW).is_empty());
+        f.store.tidy();
+        f.restart(NOW);
+        unchanged(&f, &before);
+        f.play(1, path, "node=0&turns=60", NOW).unwrap();
+
+        let mut f = Folder::new("temporary-payment");
+        for place in [37, 38, 0] { f.bet(1, place, NOW).unwrap(); }
+        let due = NOW + 62_000;
+        let before = f.game(1).encode();
+        let (_, paid) = casino_log::settled(&f.game(1), due).unwrap();
+        block(&f);
+        f.party.jobs(&f.store, due).unwrap();
+        unchanged(&f, &before);
+        assert!(f.party.home.standings[0].chips.due(due));
+        f.store.tidy();
+        f.party.jobs(&f.store, due).unwrap();
+        unchanged(&f, &paid);
+        f.restart(due);
+        unchanged(&f, &paid);
+        for error in ["failed to replace save file", "indeterminate commit: save file replaced but directory sync failed"] {
+            assert!(fatal(characters::independent(Err(error)).unwrap_err()));
+        }
+        assert!(fatal(characters::published(Err(localsave::TEMP_FAILED)).unwrap_err()));
     }
 
     #[test]
