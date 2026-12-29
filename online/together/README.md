@@ -1,0 +1,54 @@
+# Two servers, one world
+
+This laboratory starts two game servers on one empty PostgreSQL database with one Redis, and plays on both at the same time.
+It shows whether they keep the [rules for a shared world](../../realm/online/SHARED.md).
+
+Each server can be the original at `49b2bb4e` or the Rattle server. Two originals are the measure: they were written to run side by side.
+Everything stays on this computer, in containers without a network.
+
+## Run
+
+First build the image of the [reference laboratory](../reference/README.md#run-from-the-rattle-repository-root).
+Then, from the root of this repository, with `GAME` as a repository that contains the original:
+
+```
+python -B -m online.together.lab --game GAME original original
+python -B -m online.together.lab --game GAME --server PROGRAM --server-env SHARED_WORLD=1 original rattle
+python -B -m online.together.lab --game GAME --server PROGRAM --server-env SHARED_WORLD=1 rattle original wheel boss
+```
+
+The first server is site `a` on port 4000, the second one is site `b` on port 4001. Without names all scenarios are played.
+Each check prints one JSON line with `good` and what was seen. The program ends with 1 if a check fails.
+`--logs FOLDER` keeps what both servers have written.
+
+The clock is the real one, because the casino, boss rounds and sessions of both servers must agree about it. So a complete run takes about ten minutes.
+
+## Scenarios
+
+| Name | Play |
+| --- | --- |
+| [wheel](scenarios/wheel.mjs) | Six players bet in three rounds at the casino, while both sites are asked again and again. Then all of them open a round in the same moment |
+| [boss](scenarios/boss.mjs) | Six fighters sign up at both sites for eight rounds. Both sites are asked at the moment when each round is due |
+| [raid](scenarios/raid.mjs) | Five members of a guild go through the start and six rounds of a raid in the same way |
+| [words](scenarios/words.mjs) | Chat of the world, a place and a guild, people who leave, notices, a new password, pinned notes and online numbers |
+| [caches](scenarios/caches.mjs) | New clothes, a new guild and a journey on one site, read on the other |
+| [crowd](scenarios/crowd.mjs) | Ten players sell each of 40 items on both sites at once and change turns into gold at both |
+| [week](scenarios/week.mjs) | Weekly crowns, with each server first and with both in the same moment |
+| [faults](scenarios/faults.mjs) | Redis stands still for 15 seconds, Redis loses everything, a server dies while bets are open, a lock is left behind |
+
+[formats.json](formats.json) holds what two originals say to each other through Redis, byte for byte. [formats.mjs](formats.mjs) recorded it with the original's own libraries.
+
+A scenario makes its own players through the public addresses of the game, and prepares levels, gold and dates in the tables.
+`faults` asks [lab.py](lab.py) to pause or stop a container with a line that begins with `@`.
+
+## What two originals do not manage
+
+These checks fail for two copies of the original too, so they are no fault of a new server.
+
+| Check | Reason |
+| --- | --- |
+| Online numbers | Each process counts only its own connections and tells everybody |
+| A pinned note for people who come later | Each process keeps notes in its own memory |
+| Bets from before Redis lost everything | Only Redis names the round, and a round without a name is forgotten with its bets |
+| Bets that open a round in the same moment | Both processes begin a round, and the one that Redis does not name is forgotten with its bets |
+| Exact turns in `crowd` | A purchase that waited for another one counts with the time from before it waited. The check allows one turn for each meeting |

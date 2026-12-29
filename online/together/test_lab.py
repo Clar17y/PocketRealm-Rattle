@@ -1,0 +1,42 @@
+"""What can be checked without Docker: names, orders for containers, and that every scenario stands on the page."""
+import contextlib
+import io
+from pathlib import Path
+import sys
+import unittest
+
+from online.together import lab
+
+HERE = Path(__file__).parent
+
+
+class Laboratory(unittest.TestCase):
+    def refuses(self, *words, says):
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said), self.assertRaises(SystemExit) as end:
+            lab.main(list(words))
+        self.assertEqual(end.exception.code, 2)
+        self.assertIn(says, said.getvalue())
+
+    def test_refuses_what_it_does_not_know(self):
+        self.refuses("original", "blood", says="invalid choice")
+        self.refuses("original", "original", "weel", says="unknown scenario weel")
+        self.refuses("original", "rattle", says="needs --server")
+
+    def test_every_scenario_is_explained(self):
+        page = (HERE / "README.md").read_text(encoding="utf-8")
+        for name in lab.scenarios():
+            self.assertIn(f"| [{name}](scenarios/{name}.mjs) |", page)
+
+    def test_orders_reach_only_known_containers(self):
+        # A stand-in for Docker prints nothing and ends with 0. The scenario prints what it was told.
+        docker = [sys.executable, "-c", "import sys; sys.exit(sys.argv[1:] != ['kill', 'second'])"]
+        play = "for order in ['b kill', 'b rm', 'a kill']:\n    print('@' + order, flush=True)\n    print('told', input(), flush=True)"
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            code = lab.play([sys.executable, "-c", play], docker, {"a": "first", "b": "second"})
+        self.assertEqual((code, said.getvalue()), (0, "told done\ntold refused\ntold refused\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
