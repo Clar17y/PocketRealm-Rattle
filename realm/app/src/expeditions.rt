@@ -1407,7 +1407,7 @@ pub mod tests {
         let retry = read(&t, 3);
         assert!(retry.contains("sign up again") && retry.contains("5 more people"));
         let reached = t.run(id).tries[0].room + 1;
-        assert!(!t.ledger.engaged(t.hall(), 3));
+        assert!(!t.ledger.engaged(&t.hall(), 3));
         t.join(3, id);
         assert!(read(&t, 3).contains("signed up for this attempt") && !read(&t, 3).contains("sign up again"));
         assert!(read(&t, 2).contains("sign up again"));
@@ -1591,6 +1591,8 @@ pub mod tests {
         assert_eq!(t.submit(4, "buy", "rev=0&item=15"), Err("INVALID_ITEM"));
         assert_eq!(t.submit(4, "buy", "rev=0&item=0"), Err("NOT_IN_TOWN"));
         let page = t.page(4, "/expeditions/shop").unwrap();
+        assert!(page.find("Set gear preview only").unwrap() < page.find("Vanguard Helm").unwrap());
+        assert!(page.contains("keep your tokens") && !page.contains("Spend tokens earned"));
         assert_eq!(page.matches(r#"<br><form method="post" action="/c/Rowan/play/expedition-buy">"#).count(), 15);
         while !cargo::in_town(&t.camp.game(4, t.at)) {
             let g = t.camp.game(4, t.at);

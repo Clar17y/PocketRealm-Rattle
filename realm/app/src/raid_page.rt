@@ -295,7 +295,7 @@ impl Scene<'_> {
     }
 
     fn idle(&self, out: &mut String) {
-        out.push_str(r#"<section class="panel"><h1>Expeditions</h1><p>Embark on multi-room dungeon raids with your guild. Each launch selects a random dungeon theme with unique enemies and bosses. Clear rooms, defeat bosses, and earn expedition tokens for powerful gear.</p></section>"#);
+        out.push_str(r#"<section class="panel"><h1>Expeditions</h1><p>Embark on multi-room dungeon raids with your guild. Each launch selects a random dungeon theme with unique enemies and bosses. Clear rooms and defeat bosses to earn expedition tokens.</p></section>"#);
         let last = self.state.past(self.guild()).next();
         if let Some(run) = last { self.last_result(out, run); }
         if !self.officer() {
@@ -583,8 +583,7 @@ impl Scene<'_> {
     fn shop(&self, out: &mut String) {
         let tokens = self.g.raids.tokens;
         let _ = write!(out, r#"<section class="panel"><h1>Expedition Shop</h1><p><strong>{} Tokens</strong></p>
-<p>Spend tokens earned from expeditions on powerful set gear. Set bonuses apply in group content only.</p>
-<p>The game has no such equipment yet. It refuses every purchase, and your tokens stay.</p></section>"#, amount(tokens as u64));
+<p>Set gear preview only. This gear isn’t available yet. The shop refuses every purchase, so you keep your tokens.</p></section>"#, amount(tokens as u64));
         for (i, (set, role, two, four)) in SETS.into_iter().enumerate() {
             let _ = write!(out, r#"<section class="panel"><h2>{}</h2><p>{}<br>2-piece: {}<br>4-piece: {}<br>Group content only</p><ul>"#,
                 set, role, two, four);
