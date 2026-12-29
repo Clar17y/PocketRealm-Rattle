@@ -107,15 +107,18 @@ fn group_end(out: &mut String, g: &Game, group: Group, rows: &mut String) {
     out.push_str("</div>");
 }
 
-pub fn render(out: &mut String, g: &Game, v: &View, path: &str) -> Outcome<()> {
+pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Outcome<()> {
     let _ = write!(out, r##"<section class="storage salvage"><small>{}</small><h1>Salvage</h1>
 <div class="row tools"><a href="/equipment">‹ Equipment</a><a href="/storage">Storage</a><a href="/forge">Forge ›</a></div>
 <p>Take spare weapons and armor apart to get part of their materials back. You receive 60% of each material in the recipe, rounded down, and at least one unit. Rarity, bonus stats and wear make no difference. The materials go to where the item was.</p>
 <p>One item costs 50 turns. Each level above the recipe saves 10, once you know the recipe. <b>{} turns available</b></p>"##,
         page::here(g), amount(v.turns));
-    let open = scrap::facility(g) && g.version < u32::MAX;
+    let lock = crate::production::work_lock(g, time);
+    let open = lock.is_none() && scrap::facility(g) && g.version < u32::MAX;
     if g.version == u32::MAX {
         let _ = write!(out, r#"<p class="notice">{}</p>"#, page::SAVE_LIMIT);
+    } else if let Some(code) = lock {
+        let _ = write!(out, r#"<p class="notice">{}</p>"#, page::reason(code, "/play/salvage-batch"));
     } else if !open {
         out.push_str(r#"<p class="notice">There are no crafting facilities here. Travel to a <a href="/map">town</a> to salvage.</p>"#);
     }
@@ -190,6 +193,32 @@ mod tests {
             *kept = stored;
         }
         (Game::decode(&g.encode(), at).unwrap(), at)
+    }
+
+    #[test]
+    fn salvage_stays_readable_during_an_expedition() {
+        let (mut g, at) = supplied(&[(29, 1, 1, 0)]);
+        for away in [false, true] {
+            g.raids.away = away;
+            for path in ["/equipment", "/salvage", "/salvage/all"] {
+                let html = render(&g, path, at, None).unwrap();
+                assert_eq!(html.contains("/play/salvage"), !away, "{path}");
+                if path != "/equipment" {
+                    assert!(html.contains("Returns "));
+                    assert_eq!(html.contains("form=\"salvage-"), !away);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_site_fight_takes_priority_over_travel_to_salvage() {
+        let at = 1_700_000_000_000;
+        let g = Game::create(at, "Hazel").unwrap();
+        let (fight, _) = g.change(g.version, Action::SiteStart(true, 3), at).unwrap();
+        let page = render(&fight, "/salvage", at, None).unwrap();
+        assert!(page.contains("Return to the fight") && !page.contains("town</a> to salvage"));
+        assert!(!page.contains("/play/salvage"));
     }
 
     #[test]
