@@ -60,8 +60,8 @@ def scout(s, i=15, target=TARGET):
 @contextmanager
 def fixture(*plan, program=None, url=DATABASE, enabled=True, old=False):
     setup()
-    with outside.certified() as path, tempfile.TemporaryFile() as log:
-        with outside.service(path, *plan, old=old) as (box, certificates):
+    with tempfile.TemporaryFile() as log:
+        with outside.service(CERTS, *plan, old=old) as (box, certificates):
             settings = SETTINGS if enabled else {}
             with server(program or standstill(PROGRAM), url, log=log, **settings, **certificates) as s:
                 for i in (15, 16, 17):
@@ -233,8 +233,8 @@ def bound():
 
 def services():
     setup()
-    with outside.certified() as path, outside.service(path, *(['hold'] * 6)) as (slow, tls):
-        with outside.service(path) as (good, _), server(standstill(PROGRAM), **SETTINGS, **tls) as s:
+    with outside.service(CERTS, *(['hold'] * 6)) as (slow, tls):
+        with outside.service(CERTS) as (good, _), server(standstill(PROGRAM), **SETTINGS, **tls) as s:
             for i in (15, 16):
                 s.tokens[player(i)] = token(player(i), accountId=f'account-{i}', username='BrowserTrial')
             sql(f"""UPDATE players SET notify_pvp_scout=true WHERE id BETWEEN '{TARGET}' AND '{player(22)}';
@@ -344,12 +344,14 @@ def boss_world():
 def broadcast():
     import rounds
     boss_world()
-    with outside.certified() as path, outside.service(path, *(['hold'] * 10)) as (slow, _):
-        with outside.service(path) as (box, tls), server(standstill(PROGRAM), **SETTINGS, **tls) as app:
+    with outside.service(CERTS, *(['hold'] * 10)) as (slow, _):
+        with outside.service(CERTS) as (box, tls), server(standstill(PROGRAM), **SETTINGS, **tls) as app:
             actor = rounds.login(app)[0]
             # Use the certificate's loopback address and skip unused session tickets.
             origin = box.url.replace('localhost', '127.0.0.1')
             box.context.num_tickets = 0
+            # Let each request thread negotiate TLS instead of blocking the accept loop.
+            box.parallel_handshakes = True
             sql(f"""INSERT INTO accounts(id,email,password_hash)
                     SELECT 'many-'||i,'many-'||i||'@example.invalid','disabled' FROM generate_series(100,549) i;
                 INSERT INTO players(id,username,account_id,notify_boss_appeared)
@@ -365,6 +367,7 @@ def broadcast():
                 assert len(slow.received) < 10, 'silent player held up later pages'
             finally:
                 slow.release.set()
+                print('healthy deliveries before release:', len(box.received), flush=True)
             eventually(lambda: len(slow.received) >= 10)
         for service, players in ((slow, range(100, 101)), (box, range(101, 550))):
             expected = {f'/many-{i}-{d}' for i in players for d in range(1, 11)}
@@ -398,7 +401,7 @@ def broken_device(player_id):
 def guild_page():
     import rounds
     rounds.expedition_fixture()
-    with outside.certified() as path, outside.service(path) as (box, tls), tempfile.TemporaryFile() as log:
+    with outside.service(CERTS) as (box, tls), tempfile.TemporaryFile() as log:
         sql(f"""UPDATE guilds SET level=82;
             INSERT INTO accounts(id,email,password_hash)
                 SELECT 'z'||n,'z'||n||'@example.invalid','disabled' FROM generate_series(101,150) n;
@@ -422,7 +425,7 @@ def bot_device():
     import rounds
     route = rounds.before_step('push-party', 'wipe')['requests'][0]['url']
     bot, = sql("SELECT p.id FROM players p JOIN push_subscriptions s ON s.player_id=p.id WHERE p.is_bot")[0]
-    with outside.certified() as path, outside.service(path) as (box, tls):
+    with outside.service(CERTS) as (box, tls):
         sql(f"""UPDATE players SET notify_expedition_finished=true;
             UPDATE push_subscriptions SET endpoint='{box.url}/'||CASE WHEN player_id='{bot}' THEN 'bot' ELSE 'human' END,
                 p256dh='{BROWSER}',auth='{AUTH}'""")
@@ -445,8 +448,8 @@ def pages():
              SELECT 'page-'||i,'page-'||i||'@example.invalid','disabled' FROM generate_series(101,152) i;
            INSERT INTO players(id,username,account_id,notify_boss_appeared)
              SELECT 'page-'||i,'Page'||i,'page-'||i,i<>152 FROM generate_series(101,152) i""")
-    with outside.certified() as path, tempfile.TemporaryFile() as log:
-        with outside.service(path) as (box, tls), server(standstill(PROGRAM), log=log, **SETTINGS, **tls) as app:
+    with tempfile.TemporaryFile() as log:
+        with outside.service(CERTS) as (box, tls), server(standstill(PROGRAM), log=log, **SETTINGS, **tls) as app:
             actor = rounds.login(app)[0]
             sql(f"""INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth)
                     SELECT id,id,'{box.url}/'||id,'{BROWSER}','{AUTH}' FROM players WHERE id LIKE 'page-%'""")
@@ -469,8 +472,8 @@ def due(trigger):
            UPDATE players SET notify_boss_appeared=false,notify_boss_killed=true;
            DELETE FROM rattle.cooldowns WHERE subject='events:scheduler'""")
     timer = trigger == 'timer'
-    with outside.certified() as path, tempfile.TemporaryFile() as log:
-        with outside.service(path) as (box, certificates):
+    with tempfile.TemporaryFile() as log:
+        with outside.service(CERTS) as (box, certificates):
             program = PROGRAM if timer else standstill(PROGRAM)
             settings = {} if trigger == 'disabled' else SETTINGS
             with server(program, log=log, ONLINE_TRIAL=int(not timer), WORKERS=1, **settings, **certificates) as s:
@@ -524,4 +527,5 @@ def explore():
 if __name__ == '__main__':
     cases = (settings, local, legacy_tls, outcomes, commits, limits, bound, services, rest, page_retry,
              wins, pages, broadcast, periodic, disabled, refresh, explore)
-    run_tests({test.__name__: lambda _, test=test: test() for test in cases})
+    with outside.certified() as CERTS:
+        run_tests({test.__name__: lambda _, test=test: test() for test in cases})
