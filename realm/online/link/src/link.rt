@@ -1,7 +1,7 @@
 //! What this server says to Redis: questions, whose answers somebody waits for, and notices, which nobody waits for.
 
 use crate::queue::{Queue, Words};
-use crate::socket::{Socket, Source, Trouble, command};
+use crate::socket::{SHORT, Socket, Source, Trouble, command};
 use crate::{Address, Answer, Away, Store, held, wait};
 use std::io::{self, Write};
 use std::net::{Shutdown, TcpStream};
@@ -56,7 +56,7 @@ fn version(info: &[u8]) -> Option<(u32, u32)> {
 
 /// Its version, if this is a Redis that the server can use.
 fn greet(source: &Source, end: Instant) -> Result<(Socket, String), Trouble> {
-    let mut socket = source.open(end)?;
+    let mut socket = source.open(SHORT, end)?;
     if socket.ask(&[b"PING"], end)? != Answer::Text(b"PONG".to_vec()) { return Err(Trouble::Broken); }
     let Answer::Text(info) = socket.ask(&[b"INFO", b"server"], end)? else { return Err(Trouble::Broken) };
     let (major, minor) = version(&info).ok_or(Trouble::Broken)?;
@@ -102,7 +102,7 @@ impl Link {
             // Redis may have ended it, for example because it began anew.
             if socket.quiet() { return Ok(socket); }
         }
-        self.source.open(end)
+        self.source.open(SHORT, end)
     }
 
     /// Gives one connection to `talk`. Only after a complete answer somebody else gets it. After a refusal it ends too:

@@ -35,9 +35,12 @@ even if a lock in Redis has run out.
 | Boss round | Update only `WHERE round_number = OLD AND status = 'in_progress'` ([original][boss-guard]) |
 | Raid round | Update only `WHERE round_number = OLD AND status = 'in_progress' AND next_round_at IS NOT NULL` ([original][raid]) |
 | Wheel | Set the result only `WHERE result IS NULL`, in the same transaction as the payouts |
-| Crowns | The key of player, category, week and realm is unique. Insert with `ON CONFLICT DO NOTHING` |
+| Crowns | The key of player, category, week and realm is unique. Insert with `ON CONFLICT DO NOTHING`, and only if this category has no crowns yet for the week and the realm |
 | World event | Check the limits and insert in one `SERIALIZABLE` transaction ([original][event]). A failure with `40001` means that somebody else was first |
 | Discord notice | `dedup_key` is unique |
+
+Every room of a raid begins at round 0, and somebody may still hold the round 0 of the room before. So whoever clears a room
+leaves another round number for half a second and only then sets 0.
 
 ## Locks
 
@@ -71,6 +74,9 @@ The round on the table is the one that Redis names, not the newest row.
 6. **A phase** is announced by whoever changes `last_phase`.
 7. **No forgotten bets.** A round with bets that is over 60 seconds old and has no result is drawn and paid, also if Redis names another one. This looks back 10 minutes. The original forgets such bets. In a shared world a server that follows this page finds them.
 
+An original whose machine stands still for over 10 seconds in the middle of its work can break two of these rules. It can save a bet
+into a round that is already paid, and after 30 seconds it can pay a round again that another server has paid for it.
+
 ## Live messages
 
 All servers use the format of `@socket.io/redis-adapter` 8.3.0 with its default names. `NAME` is a random name for each start of a server.
@@ -97,7 +103,7 @@ before it sends a message to a place or a guild, and gives up after 5 seconds.
 - **Rooms** are the ID of the account, the ID of the player, `chat:world`, `chat:casino`, `chat:zone:ID` and `chat:guild:ID`.
 - **Places and guilds.** Before a message to one of these rooms the original asks all servers who is in it, checks these players in the database and removes who has gone ([original][prune]). A server that follows this page asks and checks too, and then names the connections that may hear the message as its `rooms`, because every connection is also a room of its own. If a server does not answer within a second, its people find the message only in the history.
 - **Ended sessions.** Send `session:revoked` to the room of the player or the account, then number 4 for the same room ([original][revoke]).
-- **Pinned notes** arrive as `chat:pinned` and `chat:unpinned`. A server keeps them for people who come later.
+- **Pinned notes** arrive as `chat:pinned`. If its `id` is `null`, the note has gone. A server keeps them for people who come later.
 - **Online numbers.** The original counts only its own connections and tells everybody. A server that follows this page adds the numbers of all others and sends the sum. Its own part stands in the extra fields `ownWorldOnline` and `ownZoneOnline`, so that others can add too. A message without these fields is the own part of an original, and is answered with the sum.
 
 ## What others keep in Redis
@@ -124,13 +130,13 @@ These waiting times and limits count for all servers together:
 
 1. The original does the weekly job on Monday. It takes the lock, gives crowns from its own start scores, saves new ones and sets `leaderboard:weekly_job_ran:MONDAY`.
 2. A server with its own start scores waits 15 minutes. If the job has run, it only saves new start scores for itself.
-3. If not, it takes the lock, gives the crowns, and deletes `leaderboard:weekly_snapshot:REALM` for every realm. An original that starts later then gives none for this week.
+3. If not, it takes the lock, deletes `leaderboard:weekly_snapshot:REALM` for every realm, and then gives the crowns. An original that starts later gives none for this week, also if this server stops in the middle. Another server that follows this page goes on with the rest.
 
 ## What stays on one website
 
 These are limits of the original too, or cost more than they are worth. Players see a clear message.
 
-- A room fight by hand ends on the website where it began. Another website refuses a second one if it can see the first. If both exist, the room still pays only once.
+- A room fight by hand ends on the website where it began. Another website refuses a second one if it can see the first. If both exist, a server that follows this page pays the room only once. An original can pay it a second time if both fights end within a few hundredths of a second. Two requests to one original can do that too.
 - Loot that waits for space in the bag is collected where it was won.
 - The number of requests for each address is counted by every server on its own.
 - A season is ended on one website. The original notices it within a minute.

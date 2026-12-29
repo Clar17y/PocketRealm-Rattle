@@ -167,7 +167,7 @@ The probes trial also disconnects a running server and checks that it recovers.
 
 Hosted startup requires `NODE_ENV=production`, a list of origins and a signing key.
 Set `TRUST_PROXY` to the number of trusted proxies, from 1 to 8.
-The database requires TLS unless `ALLOW_INSECURE_DATABASE=1`. With a mail or Stripe API key, hosted startup also requires a valid `APP_URL`.
+The database requires TLS unless `ALLOW_INSECURE_DATABASE=1`. A [shared world](../SHARED.md) needs a `REDIS_URL` that answers before the first change of the database, and TLS unless `ALLOW_INSECURE_REDIS=1`. With a mail or Stripe API key, hosted startup also requires a valid `APP_URL`.
 `EMAIL_FROM` defaults to `noreply@pocketrealm.gg`. Hosted servers with mail enabled reject
 a blank value. The door compares origins literally.
 Use lowercase and omit default ports. The signing key `JWT_SECRET` needs at least 32 characters without the spaces

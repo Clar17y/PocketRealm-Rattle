@@ -2,6 +2,7 @@
 //! late, half or strange one the connection is over. Otherwise that answer would count for the next command.
 
 use crate::{Address, Answer, held, wait};
+use onlinehttps::Trust;
 use redis::resp::{Limits, Parser, Value};
 use std::fmt;
 use std::io::{self, ErrorKind, Read, Write};
@@ -11,10 +12,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tls::client::{ClientConfig, ServerName};
 use tls::stream::{ConnectError, TlsStream};
-use x509::trust::{RootVerifier, Roots};
 
 /// Nothing that the game asks for comes near these. An answer has at most 2 MiB, and one text in it 1 MiB.
-const LIMITS: Limits = Limits { max_depth: 8, max_elements: 10_000, max_bulk: 1_048_576, max_line: 16_384, max_reply: 2_097_152 };
+pub const SHORT: Limits = Limits { max_depth: 8, max_elements: 10_000, max_bulk: 1_048_576, max_line: 16_384, max_reply: 2_097_152 };
+/// For what the others say. An original tells over 1 KiB about each person in a room, all in one text.
+pub const LONG: Limits = Limits { max_depth: 8, max_elements: 10_000, max_bulk: 8_388_608, max_line: 16_384, max_reply: 9_437_184 };
 
 /// Why there is no answer. The words are for the log, so they have no value of a setting.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,24 +188,13 @@ impl Names {
 /// Where new connections come from.
 pub struct Source { address: Address, secret: Option<Arc<ClientConfig>>, names: Arc<Names> }
 
-fn roots() -> Option<Roots> {
-    let path = onlinehttps::setting("SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt")?;
-    let mut roots = Roots::new();
-    for certificate in tls::pem::certificates(&std::fs::read_to_string(path).ok()?).ok()? {
-        // The file of a system also has some of a kind that nobody here can check.
-        let _ = roots.add_der(&certificate);
-    }
-    (!roots.is_empty()).then_some(roots)
-}
-
 impl Source {
     pub fn new(address: Address) -> Result<Self, &'static str> {
         let secret = if address.secure {
             let name = ServerName::parse(&address.host).ok()
                 .filter(|name| if let ServerName::Dns(host) = name { x509::verify::ServerName::dns(host).is_ok() } else { true })
                 .ok_or("No certificate can be for its host.")?;
-            let roots = roots().ok_or("Cannot read the trusted authorities of SSL_CERT_FILE.")?;
-            Some(Arc::new(ClientConfig::new(name, Box::new(RootVerifier::new(Arc::new(roots))))))
+            Some(Trust::load().ok_or("Cannot read the trusted authorities of SSL_CERT_FILE.")?.client(name))
         } else { None };
         Ok(Self { address, secret, names: Arc::default() })
     }
@@ -215,9 +206,9 @@ impl Source {
     }
 
     /// A new connection that has signed in.
-    pub fn open(&self, end: Instant) -> Result<Socket, Trouble> { self.first(self.addresses(end)?, end) }
+    pub fn open(&self, limits: Limits, end: Instant) -> Result<Socket, Trouble> { self.first(self.addresses(end)?, limits, end) }
 
-    fn first(&self, addresses: Vec<SocketAddr>, end: Instant) -> Result<Socket, Trouble> {
+    fn first(&self, addresses: Vec<SocketAddr>, limits: Limits, end: Instant) -> Result<Socket, Trouble> {
         let mut trouble = Trouble::Nobody;
         let mut addresses = addresses.into_iter();
         while let Some(address) = addresses.next() {
@@ -225,7 +216,7 @@ impl Source {
             let left = end.saturating_duration_since(Instant::now());
             let share = u32::try_from(addresses.len()).ok().and_then(|others| left.checked_div(others.saturating_add(1)));
             let Some(until) = share.and_then(|share| Instant::now().checked_add(share)) else { continue };
-            match self.enter(&address, until) {
+            match self.enter(&address, limits, until) {
                 Err(problem) if !matches!(problem, Trouble::Password(_)) => trouble = problem,
                 done => return done,
             }
@@ -233,7 +224,7 @@ impl Source {
         Err(trouble)
     }
 
-    fn enter(&self, address: &SocketAddr, end: Instant) -> Result<Socket, Trouble> {
+    fn enter(&self, address: &SocketAddr, limits: Limits, end: Instant) -> Result<Socket, Trouble> {
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() { return Err(Trouble::Late); }
         let stream = TcpStream::connect_timeout(address, left).map_err(|e| match Trouble::from(e) {
@@ -248,7 +239,7 @@ impl Source {
                 ConnectError::Io(e) => e.into(),
             })?)
         } else { Box::new(stream) };
-        let mut socket = Socket { line, parser: Parser::new(LIMITS) };
+        let mut socket = Socket { line, parser: Parser::new(limits) };
         let password = self.address.password.as_bytes();
         if password.is_empty() { return Ok(socket); }
         match socket.ask(&[b"AUTH", password], end) {
@@ -305,8 +296,8 @@ mod tests {
             assert!(listeners[2].accept().is_err());
         });
         let soon = || Instant::now().checked_add(Duration::from_secs(2)).unwrap();
-        assert!(source.first(vec![silent, open], soon()).is_ok_and(|mut socket| socket.quiet()));
-        assert_eq!(source.first(vec![open, never], soon()).err(), Some(Trouble::Password("WRONGPASS".to_string())));
+        assert!(source.first(vec![silent, open], SHORT, soon()).is_ok_and(|mut socket| socket.quiet()));
+        assert_eq!(source.first(vec![open, never], SHORT, soon()).err(), Some(Trouble::Password("WRONGPASS".to_string())));
         redis.join().unwrap();
     }
 

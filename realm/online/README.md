@@ -49,6 +49,7 @@ the rule packages reached through BUILD labels including test dependencies, and 
 | --- | --- |
 | [rows/outside](rows/outside) | Row types for push subscriptions and nine Discord tables. The other 77 tables use [rows](rows). |
 | [https](https/CONTRACT.md) | Shared trust roots, HTTPS deadlines, destination checks and bounded queues for the API process |
+| [link](link/CONTRACT.md) | The Redis of a [shared world](SHARED.md): questions, notices and what the other servers say |
 | [app payments](app/src/payments.rt) and [shared/champion](shared/champion/CONTRACT.md) | Checkout, confirmation and the grant shared with webhooks and administrator actions |
 | [push](push/CONTRACT.md) | Select opted-in devices, encrypt each browser message, send it and remove expired subscriptions |
 | [parts/discord](parts/discord/CONTRACT.md) | Player links, bot requests, community XP, support tickets and notification receipts |
