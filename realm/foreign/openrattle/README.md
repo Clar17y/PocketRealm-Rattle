@@ -1,22 +1,23 @@
-# The PostgreSQL client of Open Rattle
+# The PostgreSQL and Redis clients of Open Rattle
 
-The server uses four third-party packages for PostgreSQL and other tasks. They come from [Open Rattle](https://github.com/openrattleorg/rattle), a changed copy of Rattle that Anthropic neither makes nor approves.
+The server uses five third-party packages for PostgreSQL, Redis and other tasks. They come from [Open Rattle](https://github.com/openrattleorg/rattle), a changed copy of Rattle that Anthropic neither makes nor approves.
 
 | Folder | What it does |
 |---|---|
 | `postgres` | Speaks the PostgreSQL protocol and handles sign-in |
+| `redis` | Speaks the Redis protocol, for a world that several servers share |
 | `tls` | Encrypts the connection (TLS 1.3 only) |
 | `x509` | Checks that a certificate belongs to the server |
-| `crypto` | Does the arithmetic behind both |
+| `crypto` | Does the arithmetic behind `tls` and `x509` |
 
-The 73 files in the `src` folders are unchanged. They come from the folder `stack` at commit
+The 77 files in the `src` folders are unchanged. They come from the folder `stack` at commit
 `f9cd6f89d1423695806cc7320c71807d98fb471c` under the [Apache License 2.0](LICENSE) with this [notice](NOTICE).
 [SOURCES.json](SOURCES.json) has a hash of each file, and [our checks](#when-the-checks-run) compare them.
-The four `BUILD.bazel` files are ours. Separate test files, scripts and build files were left out.
+The five `BUILD.bazel` files are ours. Separate test files, scripts and build files were left out.
 
 ## What was checked
 
-Two independent automated reviews in December 2026 reported no backdoor. No person read every line.
+Two independent automated reviews of each package in December 2026 reported no backdoor. No person read every line.
 The first build ran in a closed environment without network access. The first watched run could reach only
 a test database. It opened `/dev/urandom` and that connection, nothing else.
 The reviews and the log of that run are unpublished.
@@ -29,7 +30,7 @@ The release script calls the same check through [steps.py](../../../online/serve
 Running Bazel alone skips it.
 
 The checker compares the paths and SHA-256 hashes of the source files with [SOURCES.json](SOURCES.json)
-and checks the four local build files against hashes in the checker. It also compares lists of names,
+and checks the five local build files against hashes in the checker. It also compares lists of names,
 including uses of the standard library for networking, random bytes and the clock. These checks detect
 changes to reviewed inputs. They cannot establish the safety of the code.
 
