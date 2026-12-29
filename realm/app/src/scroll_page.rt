@@ -341,6 +341,20 @@ mod tests {
     }
 
     #[test]
+    fn last_repair_legacy_character_can_spend_refunded_vitality() {
+        let g = funded(false, 40);
+        let (reset, _) = g.change(g.version, Action::BuyScroll(shop::ATTRIBUTES, None), NOW).unwrap();
+        let loaded = Game::decode(&reset.encode(), NOW).unwrap();
+        assert_eq!((loaded.stats.vitality, loaded.field.attributes), (0, 5));
+        for g in [&reset, &loaded] {
+            let sheet = page::render(g, "/character", NOW, None).unwrap();
+            assert!(sheet.contains("/play/allocate"));
+        }
+        let (spent, _) = loaded.change(loaded.version, Action::Allocate(1, 5), NOW).unwrap();
+        assert_eq!((spent.stats.strength, spent.field.attributes), (5, 0));
+    }
+
+    #[test]
     fn root_can_spend_the_exact_balance_once() {
         let g = funded(false, 35);
         let html = view(&g, NOW, None);

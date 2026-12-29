@@ -1997,7 +1997,7 @@ fn character(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
         let _ = write!(out, r#"<p class="notice">{}</p>"#, SAVE_LIMIT);
     } else if can_spend {
         // Use the submission rule before offering the entire unspent balance.
-        attributes::rewarded(&g.stats, balance, 0, balance, g.origin.is_some(), g.hero.earned)?;
+        attributes::rewarded(&g.stats, balance, 0, balance, g.origin.is_some() || g.hero.respent, g.hero.earned)?;
         out.push_str(r#"<p class="spend-note">Only an Attribute Reset Scroll from the <a href="/quest-shop">token shop</a> returns spent points. You can save points for later.</p>"#);
     }
     out.push_str(r#"<div class="pieces">"#);
