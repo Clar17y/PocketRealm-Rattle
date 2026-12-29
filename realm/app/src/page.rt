@@ -3394,16 +3394,23 @@ fn share_fight(out: &mut String, g: &Game, last: &crate::hunt::Log, f: &wilds::F
     let mut blows = Vec::new();
     for (i, row) in f.log.iter().enumerate() {
         let step = battle.and_then(|b| b.steps.get(i));
+        let mut misses = [row.player == 0 && row.defend == 0, row.mob == 0];
+        if let Some(b) = battle {
+            misses = [false; 2];
+            for e in crate::fight_log::round_events(b, i + 1) {
+                if e.check.is_some() && e.damage == 0 { misses[e.enemy as usize] = true; }
+            }
+        }
         let mut action = |own, damage, missed| blows.push(gear_text::Blow {
             round:i as u32 + 1, own, damage, missed, hp:row.hp, enemy:row.enemy,
         });
         for own in [f.first == 1, f.first != 1] {
             if own {
                 if step.map_or(f.first == 1 || row.hp != 0, |s| s.executed) {
-                    action(true, row.player, row.player == 0 && row.defend == 0 && step.is_none());
+                    action(true, row.player, misses[0]);
                 }
             } else if step.map_or(f.first != 1 || row.enemy != 0, |s| s.mob_executed) {
-                action(false, row.mob, row.mob == 0 && step.is_none());
+                action(false, row.mob, misses[1]);
             }
         }
         if let Some(s) = step {
@@ -5448,6 +5455,35 @@ mod tests {
         let edit = Edit::New("Guard".to_string(), plain(3));
         let (later, _) = fought.change(2, Action::Template(edit), NOW).unwrap();
         assert_eq!(report(&later), old);
+    }
+
+    #[test]
+    fn copied_hunts_only_mark_rolled_misses() {
+        let g = Game::create(NOW, "Hazel").unwrap();
+        let mut b = tactics::hunt(&attributes::starter(), 50, 100, 50, 1, 0, &[0;12], styles::PLAIN,
+            0, 0, 0, 1, &[plain(0)], &talents::EMPTY, &[0;14], tactics::alone()).unwrap();
+        let roll = *b.events.iter().find(|e| e.check.is_some()).unwrap();
+        let miss = tactics::Event { round:1, enemy:false, kind:tactics::Kind::Miss, damage:0, ..roll };
+        b.events = vec![miss, tactics::Event { enemy:true, ..miss },
+            tactics::Event { round:2, kind:tactics::Kind::Potion, check:None, ..miss }];
+        let mut step = b.steps[0].clone();
+        step.executed = true;
+        step.mob_executed = true;
+        step.enemy_tick = 0;
+        step.player_tick = 0;
+        b.steps = vec![step.clone(), step];
+        b.steps[1].action = 7;
+        b.steps[1].enemy_tick = 5;
+        let mut row = b.fight.log[0].clone();
+        row.player = 0;
+        row.mob = 0;
+        b.fight.log = vec![row.clone(), row];
+        b.fight.outcome = 2;
+        let mut html = String::new();
+        super::share_fight(&mut html, &g, &g.hunt.as_ref().unwrap().last, &b.fight, Some(&b),
+            "Foe", "Forest", "Defeat", None, "Melee", false).unwrap();
+        assert_eq!(html.matches(" Miss").count(), 2);
+        assert!(html.contains("R1 Hazel Miss") && html.contains("R1 Foe Miss") && html.contains("R2 Hazel 5 dmg"));
     }
 
     #[test]
