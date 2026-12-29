@@ -632,18 +632,25 @@ after a failure not at all. `/health/ready` only says how the database is. Watch
 | --- | --- |
 | `Redis is away. …` and `Redis is back.` | The reason follows. The second line comes with the first command that works again. |
 | `No messages come from Redis. …` and `Messages come from Redis again.` | The same for what the other servers say. |
-| `A command to Redis failed. It refuses with the code CODE.` | Redis is there but refuses, for example `OOM` without free memory, `READONLY` on a copy or `MISCONF` if it cannot save to its disk. Live messages go on, but nobody gets a lock, and keys that Redis refuses to delete are tried again. At most once a minute. |
-| `COUNT live messages may be missing on the other servers.` | Redis was away for more than five seconds, or a connection broke while they went out. Chat messages are still in the history. |
+| `A command to Redis failed. It refuses with the code CODE.` | Redis is there but refuses, for example `OOM` without free memory, `MISCONF` if it cannot save to its disk or `READONLY` on a copy. Nobody gets a lock, and keys that Redis refuses to delete are tried again. With `OOM` and `MISCONF` live messages go on. On a copy they reach only the servers that listen to this copy. With other codes messages can be lost. At most once a minute. |
+| `COUNT live messages may be missing on the other servers.` | Redis was away for more than five seconds, or a connection broke while they went out. Chat messages are still in the history. A sign-out can be among the lost ones. Then a window on another website stays connected until its token ends. After any break, also a short one, messages can be lost without this line, because the other servers first have to connect again. |
 | `TIME - background answer 503 BUSY full` | More people are in one place than one answer to another server can name. The last ones miss messages from other websites there. |
 
 These lines never show the address, the password, a key or a value.
 
-This server comes back by itself, however long Redis was away. The original does not. It tries ten times, for about 26 seconds,
-and then gives up until it is restarted. Nobody can sign in there any more. The wheel, boss rounds, weekly crowns,
-practice fights and chat stop, it hears nothing from the other servers, and its `/health/ready` answers 503. So restart every
-original after Redis was away for more than 20 seconds. Restart it also if Redis did not answer within 2 seconds when it started.
-Then its log says `Socket.IO Redis adapter unavailable; using local adapter`, and its notices and sign-outs stay on
-its own website, although `/health/ready` is good. This comes from reading its source. No test waits that long.
+This server comes back by itself, however long Redis was away. The original does not:
+
+- **One chat message can end it** while Redis is away, for everybody on its website. It asks Redis whether the player may
+  write, and nobody catches the failure. The command fails after three retries, which can take less than two seconds. So let
+  something start an original again whenever it ends, for example a restart policy of Docker.
+- **It gives up** after ten tries, in about 26 seconds, until it is restarted. Nobody can sign in there any more. The wheel,
+  boss rounds, weekly crowns and practice fights stop, it hears nothing from the other servers, and its `/health/ready`
+  answers 503. The next chat message ends it. So restart every original after Redis was away for more than 20 seconds.
+- **It can start without the others.** If Redis did not answer within 2 seconds when it started, its log says
+  `Socket.IO Redis adapter unavailable; using local adapter`. Then its notices and sign-outs stay on its own website,
+  although `/health/ready` is good. Restart it then too.
+
+This comes from its source and from how its client for Redis is documented. No test waits for it.
 
 ## Update, move or return
 

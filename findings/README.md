@@ -146,7 +146,7 @@ None of these studies shows that a player would notice a faster game.
 - No live messages. A page shows what was true when it was made, and the page for watching the chat [reloads itself](../realm/chat/CONTRACT.md#seeing-new-messages-without-a-socket).
 - One computer. Members have accounts with passwords, but the connection is local and not encrypted, and another program on that computer [can collect the session](../realm/accounts/results/REPORT.md#limits) of a player who opens its page.
 
-**What the [online server](SERVER.md) has instead.** A database with real transactions, many actions at once, live messages, and letters for a forgotten password. A [proxy in front of it](../realm/online/HOSTING.md#start-and-connect) has to encrypt the connections of the players. Still missing there: clauses for the order of steps, more than one process for one world, and a way to follow changes in the original.
+**What the [online server](SERVER.md) has instead.** A database with real transactions, many actions at once, live messages, and letters for a forgotten password. A [proxy in front of it](../realm/online/HOSTING.md#start-and-connect) has to encrypt the connections of the players. Still missing there: clauses for the order of steps, more than one process for one world unless they [share it through Redis](../realm/online/SHARED.md), and a way to follow changes in the original.
 
 ## 7. What remains unproved, untested or outside
 

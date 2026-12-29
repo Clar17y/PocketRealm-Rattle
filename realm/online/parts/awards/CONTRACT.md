@@ -98,7 +98,10 @@ With `SHARED_WORLD=1` a tick first decides whose crowns they are. It asks Redis 
 4. **`leaderboard:weekly_job_ran:MONDAY` exists and `player_crowns` has a row for the past week.** It only saves new start scores.
 5. **The job has run, but there is no crown at all.** Then the original had lost its marks, for example because this server gave the
    crowns of the week before. This server takes the lock and gives the crowns, as in 6. The marks stay, because the original has
-   just written them for the next Monday. That week it gives the crowns itself again.
+   just written them for the next Monday. That week it gives the crowns itself again. The same points can count for two weeks here.
+   If nobody gained anything, the original rightly gave no crowns, and what players gain before this look earns them for the quiet
+   week. If this server starts in the middle of the week, it counts everything up to then for the past week, and the original counts
+   what was gained since Monday again for the next one. Each week still has only one set of crowns.
 6. **Otherwise** it takes `leaderboard:weekly_job_lock:MONDAY` for 600 seconds, looks again whether the job has run, deletes
    `leaderboard:weekly_snapshot:REALM` of all realms, and saves the pieces together with the row. Then it gives the lock back,
    and the pieces give the crowns. Without these marks an original gives no crowns for this week. They go before the first crown,
