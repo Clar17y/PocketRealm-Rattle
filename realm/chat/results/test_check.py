@@ -41,6 +41,8 @@ class Chat(unittest.TestCase):
                                            "pages": 30, "rows": 169}),
             ("worldevents", "event_restart", {"kills": 1}),
             ("vex", "vex_restart", {"saves_sha256": None}),
+            # The gathering instructions changed on the first character's home page.
+            ("wiki", "arrival_compare", {"replay_sha256": None}),
         ):
             with self.subTest(campaign=name):
                 before = read(name, realm / area / "results")
@@ -55,7 +57,7 @@ class Chat(unittest.TestCase):
 
     def test_areas_measured_with_chat_keep_the_same_records(self):
         realm = check.HERE.parents[1]
-        for area, name in (("accounts", "account_restart"), ("seasons", "season_restart"), ("wiki", "arrival_compare")):
+        for area, name in (("accounts", "account_restart"), ("seasons", "season_restart")):
             self.assertEqual(read(name, realm / area / "results"), read(name, check.HERE), name)
 
     def test_report_quotes_the_records(self):
