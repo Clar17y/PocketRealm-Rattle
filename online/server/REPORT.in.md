@@ -225,6 +225,7 @@ These faults were in earlier versions of the server. The first column gives our 
 A review is an independent automated reading of the code.
 In the browser we used the original website. For the comparison we replayed requests recorded on the original,
 including those of the random players. Replay replaces generated IDs with their new values.
+History means a reading of the original's older commits, see [an older world](#an-older-world).
 We have no record of a fault that a proof found in a finished part.
 The last column names what covers the fault in this release. We chose it by reading and ran only the suites `found-*`
 on the older version.
@@ -247,7 +248,7 @@ on the older version.
 | Browser | Some answers had their fields in another order. | `811dc2c0` | [`order.py`](../../realm/online/trial/order.py) |
 | Browser | A hero whose weapon asks for more skill than the hero has could not fight. | `4122b713` | [`gear.py`](../../realm/online/trial/gear.py), `arena` and `friendly_duels` in [`people.py`](../../realm/online/trial/people.py) |
 | Browser | A site that an administrator had made with monsters of two zones could not be fought. | `a0e07c0e` | `spawned` in [`battle.py`](../../realm/online/trial/battle.py) |
-| Browser | A hero who had learned a talent under an earlier name or price could not learn another one. | `e3fe56b6` | `old_talents` in [`hero.py`](../../realm/online/trial/hero.py) |
+| Browser | A hero whose stored talent had another name or price than the catalogue's could not learn another one. | `e3fe56b6` | `old_talents` in [`hero.py`](../../realm/online/trial/hero.py), suite `found-old` |
 | Random players | A hero could not fight with a reward for 5,000 kills that had got bonuses. | `ac66d5c8` | [`gear.py`](../../realm/online/trial/gear.py), `arena` and `friendly_duels` in [`people.py`](../../realm/online/trial/people.py) |
 | Random players | An enemy of the expeditions could not be fought by its ID. | `3927f355` | `spiderling` in [`battle.py`](../../realm/online/trial/battle.py) |
 | Random players | The log of a room left out exhaustion and potions without healing. | `d9aa9a97` | Unit tests of the [battle part](../../realm/online/parts/battle/src/rounds.rt) |
@@ -257,6 +258,9 @@ on the older version.
 | Random players | An address that nobody can decode was refused before the session was asked for. | `8008ff5f`, `5f2bac51` | `check.py`, case `admission`, and suite `found-odd` |
 | Random players | A fight plan with a place above 2,147,483,647 was refused before its other faults. | `e41a0c64` | Suite `found-odd` |
 | Random players | Nodes that were found at the same moment came in another order. | `e40e0e4c` | Suite `found-trade` |
+| History | A stamina potion from before 21 June 2026 in the bag ended every fight whose plan drinks potions with `500`. In an expedition it gave today's amount. | `108d9712` | Suite `found-old`, `old_bottles` in [`battle.py`](../../realm/online/trial/battle.py), `preflight` in [`hosted.py`](../../realm/online/trial/hosted.py) |
+| History | In a zone that a season had copied without tiers, a fight without a chosen monster ended with `500`. | `108d9712` | `season_tiers` in [`battle.py`](../../realm/online/trial/battle.py) |
+| History | Players with equal crowns came in another order if their names differ in case or have an underscore. | `108d9712` | Suite `found-old` |
 
 [office]: ../../realm/online/trial/office.py
 [people]: ../../realm/online/parts/people/src/tests.rt
@@ -345,8 +349,7 @@ tables. A turn bank grows by one a second and the computer was busy, so we take 
 During the pause one request of the bot got `503 BUSY`. Another 14 requests got 500. For twelve tickets the cause was
 our script, which had moved players to new account IDs while they were signed in. The other two showed a fault: the
 script had stored a talent at another price than the catalogue's, and its hero could not learn a further one. The
-original repriced its talents in March 2026 without changing stored rows, so a live database can hold such talents.
-`e3fe56b6` repairs this.
+original accepts such a talent. `e3fe56b6` repairs this.
 
 The logs of these evenings are unpublished.
 
@@ -365,6 +368,24 @@ template, as on the original, before any payment. Three got 503 because outgoing
 boss damage and rewards, Arena ratings, bets, letters and Discord notices agreed with the tables. Some turn debits and
 raid drops could not be checked. Nobody saw an expedition fail, a finished guild contract, a change of season or the end
 of Champion time. Their logs are unpublished too.
+
+### An older world
+
+A running world keeps rows that today's seed and code would no longer write. Six automated readers searched the
+original's 2,710 commits for such rows and wrote down 27 findings. The original has no older players than those of
+21 April 2026. Its design for seasons (`docs/superpowers/specs/2026-03-13-seasonal-architecture-design.md`, line 175)
+says that the database is wiped and seeded anew, and the migration of that day fails if there are players.
+
+So we seeded a database with the original's commit `0abd092b` of that day, applied all later migrations and compared the
+seeded tables with those of a new world. Three things differ. The three stamina potions restore 30, 60 and 100 instead
+of 75, 100 and 150. 27 leaders of monster families have the role `boss` instead of `mini_boss`. 250 more rewards of chests
+belong to a family without naming a zone. Our server already took the last two. The potions needed a repair, and so did
+two smaller things that the readers had found (`108d9712`). The suite `found-old` has the original's answers in such
+a world. The version before the repair differs in 22 of its 27 steps.
+
+The other findings were rows from before April, effects in a fight that is under way when the server changes,
+differences that this report or a contract names, and records that only the original's Redis holds. The
+[hosting guide](../../realm/online/HOSTING.md#update-move-or-return) says what a switch leaves behind there.
 
 ## What changes
 
