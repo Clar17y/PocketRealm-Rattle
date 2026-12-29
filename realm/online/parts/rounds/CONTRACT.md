@@ -131,10 +131,16 @@ With `SHARED_WORLD=1` other servers play on the same tables, among them the orig
 * The clock leaves a due raid alone for two seconds, because the timer of an original starts at the deadline.
 * Every room of a raid begins at round 0, and an original reads the run without a lock. Its claim for automatic play or its
   round can therefore come after this server has cleared that room. It would take the next room for the old one, and the guild
-  would be paid for a room that nobody has fought. So the next room is saved at round 1 (or 2, if the old one fell after round 1)
-  and goes back to round 0 half a second after the COMMIT and before the answer. If this server stops in between, the raid goes
-  on with the round after that, and that room cannot be played automatically. An original that needs more than half a second for
-  such a step can still take the wrong room.
+  would be paid for a room that nobody has fought. So the next room is saved with a round number that nobody has ever seen in the
+  old one, the last saved number plus one, and goes back to round 0 half a second after the COMMIT and before the answer.
+  Until then every website shows that number and refuses to play the room automatically. The deadline is already the real one.
+  If this server stops in between, the raid goes on with the round after that number, and that room cannot be played
+  automatically. An original that needs more than half a second for such a step can still take the wrong room.
+* Every server keeps the stats of a room for itself: this one in `rattle.expedition_fights`, an original in Redis under
+  `expedition:RUN:room:ROOM:player:PLAYER:combat`. Whenever this server drops its own, it deletes those of the whole party for
+  that room too, after the COMMIT. An original does not drop ours. So our rows name the attempt, which is the number of wipes, and
+  count only for that one. If a server goes on with a room that another one began, it reads the fighters anew. Clothes that were
+  changed within the room then count there at once.
 * Events and bosses that appear use a strict transaction, see the contract of the events.
 * An original can also fight with unsupported mobs and over 64 fighters. Here such a round fails and the clock tries again
   after 5 to 300 seconds. In between the lock is free for the original.

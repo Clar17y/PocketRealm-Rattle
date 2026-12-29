@@ -5,7 +5,8 @@ use json::Json;
 use onlineparts::encode;
 use onlineworks::{Fault, Tx, Work};
 use raidfight::{self as raid, Active, Foe};
-use rows::{Record, guild_expedition_members::GuildExpeditionMember as Member, mob_templates::MobTemplate};
+use rows::{Record, guild_expeditions::GuildExpedition as Run, guild_expedition_members::GuildExpeditionMember as Member};
+use rows::mob_templates::MobTemplate;
 
 fn text<'a>(obj: &'a Json, key: &str) -> Work<&'a str> {
     match obj.get(key) { Some(Json::Text(s)) => Ok(s), _ => Err(Fault::BadRow) }
@@ -114,14 +115,15 @@ pub struct Load {
     pub bags: Vec<Vec<onlinefoes::Bottle>>,
 }
 
-pub fn load(tx: &mut Tx<'_>, party: &[Member], foes: &[Foe], room: u32, first: bool) -> Work<Load> {
+pub fn load(tx: &mut Tx<'_>, e: &Run, party: &[Member], foes: &[Foe], first: bool) -> Work<Load> {
+    let room = e.current_room as u32;
     let mut names = Vec::new();
     let mut fighters = Vec::new();
     let mut bags = Vec::new();
     let mut players = crate::usernames(tx, party.iter().map(|m| m.player_id.clone()).collect())?;
     for m in party {
         names.push((m.player_id.clone(), players.remove(&m.player_id).ok_or(Fault::BadRow)?));
-        let (fighter, template, potions) = crate::raid_stats::fighter(tx, &m.player_id, &m.expedition_id, room, first)?;
+        let (fighter, template, potions) = crate::raid_stats::fighter(tx, &m.player_id, e, first)?;
         let target = foes.iter().find(|f| m.target_mob_id.as_ref() == Some(&raid_log::mob_id(room, f.id)))
             .map(|f| f.id).unwrap_or(raid::NOBODY);
         let ally = party.iter().position(|p| Some(&p.player_id) == m.heal_target_player_id.as_ref())

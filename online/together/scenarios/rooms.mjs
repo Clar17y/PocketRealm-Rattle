@@ -19,6 +19,12 @@ export default async function () {
     const left = await nest(), key = `encounter-combat:${me.id}:${left}`
     const first = await act(here, left, 'start-room'), second = await act(there, left, 'start-room')
     if (visible) check('a second fight in one room is refused' + way, first.status === 200 && second.json?.error?.code === 'COMBAT_SESSION_ELSEWHERE', [first.status, second.status, second.json?.error])
+    if (visible) {
+      const stray = await act(there, left, 'round'), alive = await redis.exists(key)
+      const { site } = await one('SELECT active_encounter_site_id site FROM players WHERE id=$1', me.id)
+      check('a round at the wrong site is refused and changes nothing' + way, stray.status === 409 && stray.json?.error?.code === 'COMBAT_SESSION_ELSEWHERE' && alive === 1 && site === left,
+        [stray.status, stray.json?.error, alive, site === left])
+    }
     const away = await act(there, left, 'abandon'), kept = await redis.exists(key), late = await act(here, left, 'round')
     check('whoever leaves a site ends its fight everywhere' + way, away.status === 200 && !kept && late.status >= 400, [away.status, kept, late.status, late.json?.error])
 

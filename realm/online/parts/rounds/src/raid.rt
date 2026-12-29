@@ -190,7 +190,7 @@ impl Rounds {
         let room = rooms.get_mut(e.current_room as usize).filter(|r| matches!(r.get("mobs"), Some(Json::List(_))));
         let theme = layout::theme(e.theme_id.as_deref());
         if play == Play::Due && (room.is_none() || theme.is_none()) {
-            crate::raid_stats::clear(tx, &e.id)?;
+            crate::raid_stats::clear(tx, e)?;
             raid_finish::failed(tx, e, &party, "Expedition failed because its room or theme is missing")?;
             return Ok(crate::empty());
         }
@@ -208,7 +208,7 @@ impl Rounds {
         if !wiped && !cleared {
             if !auto && e.next_round_at.is_none() { return Ok(crate::empty()); }
             let first = u32::try_from(e.round_number).map_err(|_| Fault::BadRow)?.saturating_add(1);
-            let mut load = raid_party::load(tx, &party, &foes, e.current_room as u32, first == 1)?;
+            let mut load = raid_party::load(tx, e, &party, &foes, first == 1)?;
             let area = raidfight::Room { theme, hazard: matches!(room.get("environmentalDotPercent"), Some(Json::Number(n)) if *n > 0.0) };
             let report = if auto {
                 raidfight::sweep(&area, &mut foes, &mut load.fighters, tx.rng.x)
@@ -235,7 +235,7 @@ impl Rounds {
             e.round_summaries = Some(summaries);
             load.save(tx, &e.id, e.theme_id.as_deref().ok_or(Fault::BadRow)?, &killed, auto)?;
         }
-        if cleared || wiped { crate::raid_stats::clear(tx, &e.id)?; }
+        if cleared || wiped { crate::raid_stats::clear(tx, e)?; }
         let mut team = expedition::members(tx, &e.id)?;
         let tokens = if cleared { raid_finish::clear(tx, e, &mut team, auto, credits)? } else { 0 };
         // Nobody may take the next room for this one.

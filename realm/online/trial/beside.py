@@ -6,6 +6,7 @@ Only for the closed box. The other servers are this script: their locks stand in
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import json
 import time
 
 import battle
@@ -14,7 +15,7 @@ import world
 from check import Proxy, eventually, held, put, run_tests, server, soon, sql, standstill, turns, waits, warm_visit
 from faults import fresh_players
 from link import Redis, shared
-from rounds import before_step, expedition_fixture, login, signup_path
+from rounds import before_step, expedition_fixture, login, long_room, signup_path
 from settle import guild, numbers
 
 CACHES = "equipment:stats", "guild:member", "guild:modifiers", "player:zone"
@@ -169,6 +170,13 @@ def next_room(program):
             assert status == 200 and late.result() == [], (order, status, answer, late.result())
             # Whoever has the answer finds the next room open.
             assert state() == [["1", "0", "t"]], (order, state())
+        # An original can also be two rounds behind.
+        fallen(2)
+        ours = pool.submit(s.ask, "POST", page + "/force-round", a, {})
+        eventually(lambda: state()[0][0] == "1")
+        late = sql(play(1, 2))
+        assert ours.result()[0] == 200 and late == [], ("two rounds behind", late)
+        assert state() == [["1", "0", "t"]], state()
         # A server that plays on before the room is open keeps its round.
         fallen(0)
         ours = pool.submit(s.ask, "POST", page + "/auto-resolve", a, {})
@@ -179,6 +187,79 @@ def next_room(program):
         status, answer, _ = s.ask("GET", page, a)
         assert status == 200 and answer["expedition"]["roundNumber"] == 2, (status, answer)
     print("  nobody took the next room of a raid for the one that had just been cleared")
+
+
+def attempts(program):
+    """A room locks the clothes of its fighters, on each website for itself. The next attempt begins with new ones everywhere."""
+    page = long_room()
+    run = page.rsplit("/", 1)[1]
+    with beside(program, WORKERS=4) as (s, box):
+        a, b, _, _ = login(s)
+        for who in (a, b):
+            put(who, 10000)
+
+        def order(name, who=a):
+            status, answer, _ = s.ask("POST", f"{page}/{name}", who, {})
+            assert status == 200, (name, status, answer)
+
+        def score():
+            """How well the leader hits in one more round."""
+            order("force-round")
+            phases = json.loads(sql("SELECT (round_summaries->-1->'phases')::text FROM guild_expeditions")[0][0])
+            return next(hit["attackerHitScore"] for hit in phases["playerAttacks"] if hit["playerId"] == a)
+
+        def theirs(room):
+            """An original keeps the stats of both fighters for this room."""
+            keys = [f"expedition:{run}:room:{room}:player:{who}:combat" for who in (a, b)]
+            box.keys.update(dict.fromkeys(keys, "old"))
+            return keys
+
+        def over(room, end):
+            keys = theirs(room)
+            end()
+            left = [key for key in keys if key in box.keys]
+            assert not left, ("an original keeps old clothes", left)
+
+        keys, later = theirs(0), theirs(5)
+        dressed = score()
+        sql(f"UPDATE player_equipment SET item_id=NULL WHERE player_id='{a}'")
+        assert score() == dressed and all(key in box.keys for key in keys)
+        # An original plays the round that wipes the party. The same people come back, and it plays their first round too.
+        sql("""UPDATE guild_expeditions SET wipe_count=wipe_count+1,round_number=1;
+            UPDATE guild_expedition_members SET current_hp=max_hp""")
+        assert sql("SELECT count(*) FROM rattle.expedition_fights") == [["2"]]
+        bare = score()
+        assert bare < dressed, ("old clothes", bare, dressed)
+
+        # The other way round this server ends the room, and an original may play on in the next attempt.
+        def wipe():
+            sql("UPDATE guild_expedition_members SET current_hp=0")
+            order("force-round")
+            assert sql("SELECT status,wipe_count FROM guild_expeditions") == [["recruiting", "2"]]
+
+        def again(room, more=""):
+            sql(f"""UPDATE guild_expeditions SET status='in_progress',current_room={room},round_number=0,completed_at=NULL,
+                next_round_at=TIMESTAMP '2099-01-01'{more}""")
+
+        def broken():
+            status, answer, _ = s.ask("GET", page, a)
+            assert status == 200 and answer["expedition"]["status"] == "failed", (status, answer)
+
+        over(0, wipe)
+        for who in (a, b):
+            order("signup", who)
+        over(0, lambda: order("abandon"))
+        # Whoever is knocked out may stand in the next room again.
+        again(0, """,room_definitions=jsonb_set(room_definitions,'{0,mobs}',
+            (SELECT jsonb_agg(mob||'{"hp":0}') FROM jsonb_array_elements(room_definitions->0->'mobs') mob))""")
+        sql(f"UPDATE guild_expedition_members SET is_knocked_out=true WHERE player_id='{b}'")
+        over(0, lambda: order("auto-resolve"))
+        assert sql("SELECT current_room FROM guild_expeditions") == [["1"]]
+        again(1, ",theme_id=NULL")
+        sql("UPDATE guild_expeditions SET next_round_at=TIMESTAMP '2001-01-01'")
+        over(1, broken)
+        assert all(key in box.keys for key in later)
+    print("  a new attempt in new clothes on every website, whoever ended the room and however")
 
 
 def events(program):
@@ -243,6 +324,17 @@ def rooms(program):
             status, answer, _ = s.ask("POST", path + "start-room", who, {})
             assert status == 409 and answer["error"]["code"] == "COMBAT_SESSION_ELSEWHERE" and key in box.keys, (status, answer)
         assert turns(who) == 1000 and not sql("SELECT 1 FROM rattle.room_fights") and not sql("SELECT 1 FROM activity_logs")
+
+        # A round that is meant for that fight leaves him locked into the site.
+        def busy(who, path, key):
+            site = path.split("/")[-2]
+            sql(f"UPDATE players SET active_encounter_site_id='{site}' WHERE id='{who}'")
+            status, answer, _ = s.ask("POST", path + "round", who, {})
+            assert (status, answer["error"]["code"]) == (409, "COMBAT_SESSION_ELSEWHERE"), ("stray round", status, answer)
+            assert key in box.keys and turns(who) == 1000
+            assert sql(f"SELECT active_encounter_site_id FROM players WHERE id='{who}'") == [[site]]
+
+        busy(who, path, key)
         # Auto-Resolve ends the other fight, and so does leaving the site.
         status, answer, _ = s.ask("POST", path + "auto-resolve", who, {})
         assert status == 200 and key not in box.keys, (status, answer)
@@ -279,9 +371,12 @@ def rooms(program):
         cleared(site)
         key = f"encounter-combat:{who}:{site}"
         box.keys[key] = "{}"
-        over(who, path)
+        busy(who, path, key)
         status, answer, _ = s.ask("POST", path + "start-room", who, {})
         assert (status, answer["error"]["code"]) == (409, "COMBAT_SESSION_ELSEWHERE") and key in box.keys, (status, answer)
+        # Once that fight has ended too, nothing holds him.
+        box.keys.pop(key)
+        over(who, path)
         # If he has not begun the next room there, he can begin it here.
         who, path, site = begun(8, rooms=2)
         cleared(site)
@@ -296,7 +391,7 @@ def rooms(program):
         box.close()
         status, answer, taken = s.ask("POST", path + "start-room", who, {})
         assert status == 200 and taken < 1.5, (status, answer, taken)
-    print("  a second fight by hand refused, its key gone with the site, a fight over that was left or won elsewhere")
+    print("  a second fight by hand and its rounds refused, its key gone with the site, a fight over that was left or won elsewhere")
 
 
 def caches(program):
@@ -351,7 +446,7 @@ def level(program):
     print("  the bonuses of a guild gone for every member when its level rose, and only then")
 
 
-TESTS = [boss, clock, lost, next_room, events, discovery, rooms, caches, level]
+TESTS = [boss, clock, lost, next_room, attempts, events, discovery, rooms, caches, level]
 
 if __name__ == "__main__":
     run_tests(TESTS)
