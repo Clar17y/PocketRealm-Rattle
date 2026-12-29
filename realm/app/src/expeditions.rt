@@ -2091,7 +2091,11 @@ pub mod tests {
     #[test]
     fn every_page_shows_only_the_guild_what_it_did() {
         let mut t = Trip::new("pages", 40);
-        assert!(t.page(1, "/expeditions").unwrap().contains(r#"action="/c/Hazel/play/expedition-launch""#));
+        let launch = t.page(1, "/expeditions").unwrap();
+        assert!(launch.contains(r#"action="/c/Hazel/play/expedition-launch""#));
+        assert!(launch.contains("Character level to sign up · 10") && launch.contains("Spend 50,000 treasury turns now?"));
+        assert!(launch.contains("300 turns per attempt. No refunds.") && launch.contains("5 players must sign up within 10 minutes"));
+        assert!(launch.contains("starts early with at least one"));
         assert!(t.page(3, "/expeditions").unwrap().contains("Only officers and the guild leader"));
         assert!(t.page(6, "/expeditions").unwrap().contains("Join a guild"));
         let id = t.launch(1);

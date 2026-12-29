@@ -303,12 +303,13 @@ impl Scene<'_> {
                 let names: Vec<&str> = (0..themes).map(raidfight::theme).collect();
                 let _ = write!(out, "<p>Random dungeon: {}</p>", names.join(", "));
             }
-            let _ = write!(out, "<p>Level Req: {} · Treasury Cost: {} turns · Min Players: {} · Rooms: {}</p>",
+            let _ = write!(out, "<p>Character level to sign up · {} · Treasury Cost: {} turns · Min Players: {} · Rooms: {}</p>",
                 raids::least_level(tier), amount(raids::cost(tier) as u64), LEAST, expedition::layout(tier - 1).size);
             match self.obstacle(tier, ended) {
                 Some(text) => { let _ = write!(out, "<p>{}</p>", text); }
                 None => button(out, "launch", &[("rev", self.state.latest(self.guild())), ("guild", self.guild()), ("tier", tier)],
-                    "Launch this expedition? Treasury will be deducted immediately.", "Launch"),
+                    &format!("Spend {} treasury turns now? Each sign-up costs {} turns per attempt. No refunds. {} players must sign up within 10 minutes unless an officer starts early with at least one.",
+                        amount(raids::cost(tier) as u64), raids::TURNS, LEAST), "Launch"),
             }
             out.push_str("</section>");
         }
