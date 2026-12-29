@@ -337,6 +337,72 @@ def broadcast():
             assert len(service.received) == len(expected) and {r[1] for r in service.received} == expected
 
 
+@contextmanager
+def broken_device(player_id):
+    sql(f"""BEGIN;
+        ALTER TABLE push_subscriptions RENAME TO saved_devices;
+        CREATE SEQUENCE key_errors;
+        CREATE FUNCTION read_key(who text, value text) RETURNS text LANGUAGE plpgsql STABLE AS $$
+        BEGIN
+            IF who='{player_id}' THEN
+                PERFORM nextval('key_errors');
+                RAISE EXCEPTION 'refused page';
+            END IF;
+            RETURN value;
+        END $$;
+        CREATE VIEW push_subscriptions AS SELECT id,player_id,endpoint,read_key(player_id,p256dh) AS p256dh,
+            auth,created_at FROM saved_devices;
+        COMMIT""")
+    try:
+        yield
+    finally:
+        sql("""DROP VIEW push_subscriptions;
+               ALTER TABLE saved_devices RENAME TO push_subscriptions;
+               DROP FUNCTION read_key(text,text); DROP SEQUENCE key_errors""")
+
+
+def guild_page():
+    import rounds
+    rounds.expedition_fixture()
+    with outside.certified() as path, outside.service(path) as (box, tls), tempfile.TemporaryFile() as log:
+        sql(f"""UPDATE guilds SET level=82;
+            INSERT INTO accounts(id,email,password_hash)
+                SELECT 'z'||n,'z'||n||'@example.invalid','disabled' FROM generate_series(101,150) n;
+            INSERT INTO players(id,account_id,username)
+                SELECT 'z'||n,'z'||n,'Member'||n FROM generate_series(101,150) n;
+            INSERT INTO guild_members(guild_id,player_id,role)
+                SELECT id,'z'||n,'member' FROM guilds CROSS JOIN generate_series(101,150) n WHERE n<>149;
+            UPDATE players SET notify_expedition_started=id IN ('z149','z150');
+            INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth)
+                SELECT id,id,'{box.url}/'||id,'{BROWSER}','{AUTH}' FROM players
+                WHERE id='z149' OR id IN (SELECT player_id FROM guild_members)""")
+        assert sql("SELECT count(*),count(m.player_id) FROM push_subscriptions LEFT JOIN guild_members m USING(player_id)") == [['52','51']]
+        with broken_device('z149'), server(standstill(PROGRAM), log=log, **SETTINGS, **tls) as app:
+            assert app.ask('POST', '/api/v1/expedition/launch', rounds.login(app)[0], dict(tier=1))[0] == 201
+            eventually(lambda: box.received, message='lost guild continuation')
+            assert sql("SELECT is_called FROM key_errors") == [['f']]
+        assert [r[1] for r in box.received] == ['/z150'] and 'Push ' not in logs(log)
+
+
+def bot_device():
+    import rounds
+    route = rounds.before_step('push-party', 'wipe')['requests'][0]['url']
+    bot, = sql("SELECT p.id FROM players p JOIN push_subscriptions s ON s.player_id=p.id WHERE p.is_bot")[0]
+    with outside.certified() as path, outside.service(path) as (box, tls):
+        sql(f"""UPDATE players SET notify_expedition_finished=true;
+            UPDATE push_subscriptions SET endpoint='{box.url}/'||CASE WHEN player_id='{bot}' THEN 'bot' ELSE 'human' END,
+                p256dh='{BROWSER}',auth='{AUTH}'""")
+        with broken_device(bot), server(standstill(PROGRAM), **SETTINGS, **tls) as app:
+            human = rounds.login(app)[0]
+            assert app.ask('POST', route, human, {})[0] == 200, 'bot lookup undid wipe'
+            assert sql("SELECT is_called FROM key_errors") == [['t']], 'bot lookup skipped'
+            assert sql("SELECT status,wipe_count FROM guild_expeditions") == [['failed','3']]
+            assert not sql(f"SELECT id FROM players WHERE id='{bot}'")
+            assert sql("SELECT player_id FROM saved_devices") == [[human]]
+            eventually(lambda: box.received)
+        assert [r[1] for r in box.received] == ['/human']
+
+
 def pages():
     # The first 50 players have a broken device read. The next page still has a receiver.
     import rounds
@@ -349,26 +415,14 @@ def pages():
         with outside.service(path) as (box, tls), server(standstill(PROGRAM), log=log, **SETTINGS, **tls) as app:
             actor = rounds.login(app)[0]
             sql(f"""INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth)
-                    SELECT id,id,'{box.url}/'||id,'{BROWSER}','{AUTH}' FROM players WHERE id LIKE 'page-%';
-                BEGIN;
-                ALTER TABLE push_subscriptions RENAME TO saved_devices;
-                CREATE FUNCTION read_key(who text, value text) RETURNS text LANGUAGE plpgsql STABLE AS $$
-                BEGIN
-                    IF who='page-101' THEN RAISE EXCEPTION 'refused page'; END IF;
-                    RETURN value;
-                END $$;
-                CREATE VIEW push_subscriptions AS SELECT id,player_id,endpoint,read_key(id,p256dh) AS p256dh,
-                    auth,created_at FROM saved_devices;
-                COMMIT""")
-            try:
+                    SELECT id,id,'{box.url}/'||id,'{BROWSER}','{AUTH}' FROM players WHERE id LIKE 'page-%'""")
+            with broken_device('page-101'):
                 assert app.ask('GET', '/api/v1/events', actor)[0] == 200
                 eventually(lambda: 'Push bossAppeared 0' in logs(log))
                 eventually(lambda: box.received, message='lost later page')
-            finally:
-                sql("""DROP VIEW push_subscriptions;
-                       ALTER TABLE saved_devices RENAME TO push_subscriptions;
-                       DROP FUNCTION read_key(text,text)""")
         assert [r[1] for r in box.received] == ['/page-151']
+    guild_page()
+    bot_device()
 
 
 def due(trigger):

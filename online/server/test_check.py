@@ -443,6 +443,8 @@ class Records(unittest.TestCase):
             "push_rest": "AssertionError('device did not rest')",
             "push_limit": "AssertionError('wrong devices')",
             "push_page": "AssertionError('lost later page')",
+            "empty_page": "AssertionError('lost guild continuation')",
+            "bot_device": "AssertionError('bot lookup undid wipe')",
             "push_early": "AssertionError('uncommitted push')",
             "private_push": "AssertionError('private address reached')",
             "gone_push": "AssertionError('subscription kept after 410')",

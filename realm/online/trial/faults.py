@@ -53,6 +53,8 @@ CASES = {
         "push_rest": ("rest", r"AssertionError\('device did not rest'\)"),
         "push_limit": ("limits", r"AssertionError\('wrong devices'\)"),
         "push_page": ("pages", r"AssertionError\('lost later page'\)"),
+        "empty_page": ("pages", r"AssertionError\('lost guild continuation'\)"),
+        "bot_device": ("pages", r"AssertionError\('bot lookup undid wipe'\)"),
         "push_early": ("commits", r"AssertionError\('uncommitted push'\)"),
         "private_push": ("local", r"AssertionError\('private address reached'\)"),
         "gone_push": ("outcomes", r"AssertionError\('subscription kept after 410'\)"),

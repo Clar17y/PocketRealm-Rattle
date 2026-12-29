@@ -241,6 +241,9 @@ def outside_edits(helper):
             ("DESC LIMIT 10", "DESC LIMIT (CASE WHEN $4::boolean THEN 11 ELSE 10 END)"),
             ("&kind.preference(), &true]", f'&kind.preference(), &true, &({switch("push_limit")})]'),
             ("&note.kind.preference(), &false]", f'&note.kind.preference(), &false, &({switch("push_limit")})]'),
+            ("Ok(devices) => {", f'Ok(devices) => {{ if {switch("empty_page")} && devices.is_empty() {{ return Some(()); }}'),
+            ("let bots = tx.aside(|tx| {", f'if {switch("bot_device")} {{ '
+             'tx.ask(DEVICES, &[&players, &kind.preference(), &true, &false])?; } let bots = tx.aside(|tx| {'),
             ("Err(_) => self.report(note.kind, 0),", f'Err(_) => {{ if {switch("push_page")} {{ return None; }} '
              'self.report(note.kind, 0); }'),
             (later, f'if {switch("push_early")} {{ service.queue.put(job); }} else {{ {later} }}'),
