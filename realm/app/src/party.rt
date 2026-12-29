@@ -32,7 +32,7 @@ use worldevents::{Facts, NONE, World};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Pace {
     Live,
-    /// A season has ended. Nothing new appears, but a fight goes on.
+    /// A season has ended. Existing fights and recruitment deadlines continue.
     Quiet,
     /// Its first character has been merged.
     Still,
@@ -235,7 +235,7 @@ impl Party {
             if self.bosses.state.revision != revision { self.rumour(); }
             self.refresh(&changes);
         }
-        while let Some(job) = self.raids.due(&self.guilds.present.hall, now, self.pace == Pace::Live) {
+        while let Some(job) = self.raids.due(&self.guilds.present.hall, now) {
             let (mut files, _, _, raids) = self.parts(store);
             let changes = raids.run(&mut files, job, now)?;
             self.refresh(&changes);
