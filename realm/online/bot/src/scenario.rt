@@ -55,11 +55,18 @@ fn capture(minimum: &'static str) {
 }
 fn diagnostics() -> Vec<String> { LOG.with(|log| std::mem::take(&mut log.borrow_mut().1)) }
 
+const WRITE_PREFS: &str = "/api/v1/discord/notifications/preferences";
+const READ_PREFS: &str = "/api/v1/discord/notifications/preferences?guildId=2&discordUserId=20";
+const NOTICES: &str = "/api/v1/discord/notifications/pending?limit=50";
+const ACK: &str = "/api/v1/discord/notifications/ack";
+const TICKETS: &str = "/api/v1/discord/support/tickets/unposted";
+const UNSYNCED: &str = "/api/v1/discord/links/unsynced?guildId=2";
+
 type Step = (&'static str, u16, Json);
 #[derive(Default)]
 struct Script {
     steps: VecDeque<Step>,
-    sent: Vec<(String, Json)>,
+    sent: Vec<Json>,
 }
 
 pub struct Client<T> {
@@ -72,7 +79,7 @@ impl<T> Client<T> {
         let mut script = self.script.lock().unwrap();
         let (expected, status, reply) = script.steps.pop_front().expect("unexpected call");
         assert_eq!(path, expected);
-        script.sent.push((path.into(), body));
+        script.sent.push(body);
         if status == 200 { Ok(reply) } else { Err(Refusal { status:(status != 0).then_some(status), code:None }) }
     }
 }
@@ -131,11 +138,11 @@ fn fixture(steps: Vec<Step>, kind: u32, name: &str) -> (Bot, Interaction) {
 fn finish(bot: &Bot) -> Vec<Json> {
     let mut script = bot.game.script.lock().unwrap();
     assert!(script.steps.is_empty());
-    script.sent.drain(..).map(|(_, v)| v).collect()
+    std::mem::take(&mut script.sent)
 }
 
-fn ok(path: &'static str) -> Step { (path, 200, Json::Null) }
-fn refused(path: &'static str, status: u16) -> Step { (path, status, Json::Null) }
+fn ok(path: &'static str) -> Step { status(path, 200) }
+fn status(path: &'static str, status: u16) -> Step { (path, status, Json::Null) }
 
 #[test]
 fn searches_trim_before_deciding_whether_to_query_the_game() {
@@ -154,7 +161,7 @@ fn searches_trim_before_deciding_whether_to_query_the_game() {
     assert!(botcards::show(&finish(&bot)[2]).contains("No wiki results"));
     for (category, valid) in [("boss\u{feff}damage",true),("boss\u{85}damage",false)] {
         let mut steps = vec![ok("answer")];
-        if valid { steps.push(refused("/api/v1/discord/users/20/rank/boss_damage?guildId=2",503)); }
+        if valid { steps.push(status("/api/v1/discord/users/20/rank/boss_damage?guildId=2",503)); }
         steps.push(ok("edit"));
         let (bot, mut event) = fixture(steps, 2, "rank");
         event.options = Json::List(vec![object!{"name":"category","value":category}]);
@@ -168,7 +175,7 @@ fn report_is_sent_once() {
     let report = "/api/v1/discord/reports";
     for (save, edit, fallback) in [(200,400,true),(200,0,false),(503,400,false),(200,200,false)] {
         let ticket = object!{"ticket":object!{"publicId":"SUP-123","status":"new"}};
-        let mut steps = vec![ok("answer"),(report,save,ticket),refused("edit",edit)];
+        let mut steps = vec![ok("answer"),(report,save,ticket),status("edit",edit)];
         if fallback { steps.push(ok("edit")); }
         let (bot, mut event) = fixture(steps, 5, "report:20");
         event.fields = object!{"area":"\u{feff}combat","privacy":"public\u{85}candidate","steps":"\u{feff}"};
@@ -186,7 +193,7 @@ fn adjustments_survive_a_rejected_edit() {
     let adjust = "/api/v1/discord/xp/adjustments";
     let signed = object!{"newXp":-5.0f64,"newLevel":1u32};
     for (adjustment, edit, expected) in [(signed.clone(),400,"-5 XP"), (object!{},400,"balance is unavailable"), (signed,0,"")] {
-        let mut steps = vec![ok("answer"), (adjust,200,object!{"adjustment":adjustment}), refused("edit",edit)];
+        let mut steps = vec![ok("answer"), (adjust,200,object!{"adjustment":adjustment}), status("edit",edit)];
         if edit == 400 { steps.push(ok("edit")); }
         let (bot, mut event) = fixture(steps, 2, "staff");
         let options = vec![object!{"name":"amount","value":-5.0f64},object!{"name":"reason","value":"\u{feff}"}];
@@ -210,7 +217,7 @@ fn cleanup_deletes_only_the_previewed_messages_once() {
         for (filter, ids) in [(Some("\u{85}"),vec![]),(Some("\u{feff}"),vec![]),(Some("\u{feff}sup-a"),vec!["9"]),(None,vec!["9","10"])] {
             let mut steps = vec![ok("answer"),("channel",200,object!{"type":0u32}),("messages",200,Json::List(rows.clone()))];
             if confirm { steps.extend(ids.iter().map(|_| ok("delete"))); }
-            steps.push(("edit",edit,Json::Null));
+            steps.push(status("edit",edit));
             if edit == 400 { steps.push(ok("edit")); }
             let (bot, mut event) = fixture(steps, 2, "staff");
             let mut options = vec![object!{"name":"confirm","value":confirm}];
@@ -233,19 +240,17 @@ fn cleanup_deletes_only_the_previewed_messages_once() {
 
 #[test]
 fn limited_test_message_rolls_back_then_refreshes() {
-    let write = "/api/v1/discord/notifications/preferences";
-    let read = "/api/v1/discord/notifications/preferences?guildId=2&discordUserId=20";
     for setup in [true,false] {
         for reverted in [true,false] {
-            let mut steps = vec![ok("answer"),ok(write)];
-            if setup { steps.push(refused("private",429)); } else {
+            let mut steps = vec![ok("answer"),ok(WRITE_PREFS)];
+            if setup { steps.push(status("private",429)); } else {
                 steps.push(("private",200,object!{"id":"123"}));
-                steps.push(refused("send",429));
+                steps.push(status("send",429));
             }
-            steps.push(if reverted { ok(write) } else { refused(write,503) });
+            steps.push(status(WRITE_PREFS, if reverted { 200 } else { 503 }));
             steps.push(ok("follow"));
             let prefs = vec![object!{"type":"pvp_attack","enabled":!reverted}];
-            steps.push((read,200,object!{"preferences":prefs}));
+            steps.push((READ_PREFS,200,object!{"preferences":prefs}));
             steps.push(ok("edit"));
             let (bot, event) = fixture(steps, 3, "notify:toggle:pvp_attack:1");
             router::run(&bot, &event).unwrap();
@@ -262,15 +267,13 @@ fn limited_test_message_rolls_back_then_refreshes() {
 
 #[test]
 fn mixed_deliveries_only_retry_the_limited_notice() {
-    let poll = "/api/v1/discord/notifications/pending?limit=50";
-    let ack = "/api/v1/discord/notifications/ack";
     let event = |id: &str, user: &str| object!{"id":id,"discordUserId":user,"type":"boss_appeared",
         "payload":object!{"bossName":id,"zoneName":"Mine"}};
     let batch = object!{"events":vec![event("Wolf","20"), event("Fox","20"), event("Bat","21")]};
     let private = |id: &str| ("private",200,object!{"id":id});
     for response in [200,0] {
-        let steps = vec![(poll,200,batch.clone()),private("80"),ok("send"),private("80"),refused("send",0),
-            refused("private",429),refused(ack,response),(poll,200,batch.clone()),private("81"),ok("send"),ok(ack)];
+        let steps = vec![(NOTICES,200,batch.clone()),private("80"),ok("send"),private("80"),status("send",0),
+            status("private",429),status(ACK,response),(NOTICES,200,batch.clone()),private("81"),ok("send"),ok(ACK)];
         let (bot, _) = fixture(steps, 0, "");
         assert_eq!(flows::notices::run(&bot).is_ok(), response == 200);
         flows::notices::run(&bot).unwrap();
@@ -285,9 +288,8 @@ fn mixed_deliveries_only_retry_the_limited_notice() {
 
 #[test]
 fn blocked_dm_reports_saved_state_when_refresh_fails() {
-    let write = "/api/v1/discord/notifications/preferences";
-    let read = "/api/v1/discord/notifications/preferences?guildId=2&discordUserId=20";
-    let steps = vec![ok("answer"),ok(write),refused("private",403),ok(write),ok("follow"),refused(read,503),ok("follow")];
+    let steps = vec![ok("answer"),ok(WRITE_PREFS),status("private",403),ok(WRITE_PREFS),
+        ok("follow"),status(READ_PREFS,503),ok("follow")];
     let (bot, event) = fixture(steps, 3, "notify:toggle:pvp_attack:1");
     router::run(&bot, &event).unwrap();
     let sent = finish(&bot);
@@ -300,7 +302,6 @@ fn blocked_dm_reports_saved_state_when_refresh_fails() {
 
 #[test]
 fn retry_a_ticket_only_after_confirmed_removal() {
-    let poll = "/api/v1/discord/support/tickets/unposted";
     let mapping = "/api/v1/discord/support/tickets/SUP-A/triage-message";
     let channel = || ("channel",200,object!{"type":0u32});
     let ticket = |id: &str| object!{"publicId":id,"sensitivityFlags":Json::List(vec![])};
@@ -309,13 +310,13 @@ fn retry_a_ticket_only_after_confirmed_removal() {
     let next = object!{"tickets":vec![ticket("SUP-A"),ticket("SUP-B")]};
     let sent_card = |id: &str| ("send",200,object!{"id":id});
     for (sent, registration, deletion) in [(false,0,0),(true,0,0),(true,409,403),(true,503,200)] {
-        let mut steps = vec![channel(),(poll,200,first.clone())];
+        let mut steps = vec![channel(),(TICKETS,200,first.clone())];
         if sent {
             steps.push(sent_card("101"));
-            steps.push(refused(mapping,registration));
-            if registration != 0 { steps.push(refused("delete",deletion)); }
-        } else { steps.push(refused("send",0)); }
-        steps.extend([channel(),(poll,200,next.clone())]);
+            steps.push(status(mapping,registration));
+            if registration != 0 { steps.push(status("delete",deletion)); }
+        } else { steps.push(status("send",0)); }
+        steps.extend([channel(),(TICKETS,200,next.clone())]);
         if deletion == 200 { steps.extend([sent_card("103"),ok(mapping)]); }
         steps.extend([sent_card("102"),ok("/api/v1/discord/support/tickets/SUP-B/triage-message")]);
         let (bot, _) = fixture(steps, 0, "");
@@ -362,7 +363,7 @@ fn thread_intro_warning_precedes_the_rejected_receipt_fallback() {
     let info = object!{"ticket":object!{"publicId":"SUP-A","reporterDiscordUserId":"21"}};
     let steps = vec![ok("answer"),("/api/v1/discord/support/tickets/SUP-A/action-context",200,info),
         ("open",200,object!{"id":"90"}),ok("invite"),ok("invite"),
-        ok("/api/v1/discord/support/tickets/SUP-A/thread"), refused("send",403),refused("edit",403),ok("edit")];
+        ok("/api/v1/discord/support/tickets/SUP-A/thread"), status("send",403),status("edit",403),ok("edit")];
     let (bot, mut event) = fixture(steps, 3, "support:ask_reporter:SUP-A");
     event.raw = object!{"channel":object!{"type":0u32}};
     router::run(&bot, &event).unwrap();
@@ -383,9 +384,9 @@ fn cooldown_follows_the_award_even_when_the_role_or_receipt_fails() {
     let channel = object!{"type":0u32,"name":"chat","parent_id":"90"};
     for role in [403,200] {
         capture("warn");
-        let mut steps = vec![(award,200,object!{"result":object!{"eligible":false}}),refused(award,503),
-            (award,200,grant.clone()),refused("role",role)];
-        if role == 200 { steps.push(refused(receipt,503)); }
+        let mut steps = vec![(award,200,object!{"result":object!{"eligible":false}}),status(award,503),
+            (award,200,grant.clone()),status("role",role)];
+        if role == 200 { steps.push(status(receipt,503)); }
         let (mut bot, _) = fixture(steps, 0, "");
         let level = Json::List(vec![Json::from(2u32),Json::from("19")]);
         bot.settings = object!{"guildId":"2","levelRoleMap":vec![level],"xpEligibleChannelIds":vec!["14","15"]};
@@ -412,16 +413,16 @@ fn cooldown_follows_the_award_even_when_the_role_or_receipt_fails() {
 fn refused_interactions_warn_once_without_reposting() {
     for level in ["warn","silent"] {
         capture(level);
-        let (bot, event) = fixture(vec![refused("answer",403)], 3, "support:accepted:SUP-A");
+        let (bot, event) = fixture(vec![status("answer",403)], 3, "support:accepted:SUP-A");
         jobs::answer(&bot, &event);
         finish(&bot);
-        let steps = vec![ok("answer"),("channel",200,object!{"type":0u32}),ok("send"),refused("edit",403)];
+        let steps = vec![ok("answer"),("channel",200,object!{"type":0u32}),ok("send"),status("edit",403)];
         let (bot, mut event) = fixture(steps, 2, "announcement");
         event.options = Json::List(vec![object!{"name":"message","value":"private text"}]);
         jobs::answer(&bot, &event);
         finish(&bot);
         let duel = object!{"id":"d1","challengerUsername":"A","targetUsername":"B","isDraw":true};
-        let steps = vec![ok("answer"),("/api/v1/discord/duels/d1/resolve",200,object!{"duel":duel}),refused("edit",403)];
+        let steps = vec![ok("answer"),("/api/v1/discord/duels/d1/resolve",200,object!{"duel":duel}),status("edit",403)];
         let (bot, mut event) = fixture(steps, 3, "duel:accept:d1:20");
         event.message = object!{"flags":32768u32};
         jobs::answer(&bot, &event);
@@ -449,17 +450,16 @@ fn skipped_members_log_the_reason_without_fetching_a_channel() {
 
 #[test]
 fn scheduled_failures_preserve_the_receipt_and_respect_the_log_level() {
-    let notices = "/api/v1/discord/notifications/pending?limit=50";
     let event = object!{"id":"a","discordUserId":"20","type":"pvp_attack"};
     let member = object!{"guild_id":"2","user":object!{"id":"20"}};
     for level in ["info","silent"] {
         capture(level);
-        let steps = vec![(notices,200,object!{"events":vec![event.clone()]}),refused("private",403),
-            ok("/api/v1/discord/notifications/ack"),refused(notices,503),
-            ("channel",200,object!{"type":0u32}),refused("send",403),
-            ("/api/v1/discord/links/unsynced?guildId=2",200,object!{"links":Json::List(vec![])}),
+        let steps = vec![(NOTICES,200,object!{"events":vec![event.clone()]}),status("private",403),
+            ok(ACK),status(NOTICES,503),
+            ("channel",200,object!{"type":0u32}),status("send",403),
+            (UNSYNCED,200,object!{"links":Json::List(vec![])}),
             ("channel",200,object!{"type":4u32}),("channel",200,object!{"type":0u32}),
-            refused("/api/v1/discord/support/tickets/unposted",503)];
+            status(TICKETS,503)];
         let (mut bot, _) = fixture(steps, 0, "");
         bot.settings = object!{"guildId":"2","welcomeChannelId":"4","supportTriageChannelId":"5"};
         jobs::poll(&bot, jobs::Job::Notices);
@@ -482,8 +482,7 @@ fn scheduled_failures_preserve_the_receipt_and_respect_the_log_level() {
 #[test]
 fn staff_and_timer_skip_a_reserved_role_sweep() {
     use std::sync::atomic::Ordering;
-    let poll = "/api/v1/discord/links/unsynced?guildId=2";
-    let steps = vec![ok("answer"),ok("edit"),(poll,200,object!{"links":Json::List(vec![])})];
+    let steps = vec![ok("answer"),ok("edit"),(UNSYNCED,200,object!{"links":Json::List(vec![])})];
     let (bot, mut event) = fixture(steps, 2, "staff");
     event.options = Json::List(vec![object!{"name":"sync-roles"}]);
     bot.syncing.store(true, Ordering::Release);
@@ -500,8 +499,8 @@ fn staff_and_timer_skip_a_reserved_role_sweep() {
 fn only_not_found_counts_as_a_missing_member() {
     let links = vec![object!{"id":"a","discordUserId":"31"}];
     for code in [404,429,403,503,0] {
-        let steps = vec![("/api/v1/discord/links/unsynced?guildId=2",200,object!{"links":links.clone()}),
-            refused("member",code)];
+        let steps = vec![(UNSYNCED,200,object!{"links":links.clone()}),
+            status("member",code)];
         let (bot, _) = fixture(steps, 0, "");
         let summary = roles::sync(&bot, "2").unwrap();
         assert_eq!((summary.total, summary.synced), (1,0));
@@ -512,10 +511,9 @@ fn only_not_found_counts_as_a_missing_member() {
 
 #[test]
 fn staff_sweep_only_confirms_the_present_member() {
-    let poll = "/api/v1/discord/links/unsynced?guildId=2";
     let links = vec![object!{"id":"a","discordUserId":"31"},object!{"id":"b","discordUserId":"32"}];
-    let steps = vec![ok("answer"),(poll,200,object!{"links":links}),ok("member"),ok("role"),ok("role"),
-        ok("/api/v1/discord/links/a/synced"),refused("member",404),ok("edit"),(poll,200,object!{"links":Json::List(vec![])})];
+    let steps = vec![ok("answer"),(UNSYNCED,200,object!{"links":links}),ok("member"),ok("role"),ok("role"),
+        ok("/api/v1/discord/links/a/synced"),status("member",404),ok("edit"),(UNSYNCED,200,object!{"links":Json::List(vec![])})];
     let (bot, mut event) = fixture(steps, 2, "staff");
     event.options = Json::List(vec![object!{"name":"sync-roles"}]);
     router::run(&bot, &event).unwrap();
@@ -531,7 +529,7 @@ fn staff_sweep_only_confirms_the_present_member() {
 fn duel_mapping_and_replay_rejection() {
     let duel = object!{"duel":object!{"id":"d1"}};
     let steps = vec![ok("answer"),("/api/v1/discord/duels",200,duel),("send",200,object!{"id":"76"}),
-        refused("edit",403),ok("/api/v1/discord/duels/d1/message")];
+        status("edit",403),ok("/api/v1/discord/duels/d1/message")];
     let (bot, mut event) = fixture(steps, 2, "duel");
     event.options = Json::List(vec![object!{"name":"opponent","value":"21"}]);
     event.raw = object!{"channel":object!{"type":0u32},"app_permissions":"2048"};
@@ -540,7 +538,7 @@ fn duel_mapping_and_replay_rejection() {
 
     let resolve = "/api/v1/discord/duels/d1/resolve";
     let drawn = object!{"id":"d1","isDraw":true,"winnerUsername":Json::Null,"challengerUsername":"Red","targetUsername":"Blue"};
-    for (result, reply) in [((resolve,200,object!{"duel":drawn}),"edit"),(refused(resolve,409),"follow")] {
+    for (result, reply) in [((resolve,200,object!{"duel":drawn}),"edit"),(status(resolve,409),"follow")] {
         let (bot, event) = fixture(vec![ok("answer"),result,ok(reply)], 3, "duel:accept:d1:20");
         router::run(&bot, &event).unwrap();
         let sent = finish(&bot);
@@ -560,7 +558,7 @@ fn duel_mapping_and_replay_rejection() {
         object!{"action":"spell","spellName":"Spark","isCritical":true,"targetMagicDefence":2u32,"damage":9u32}];
     let replay = object!{"id":"d1","entries":entries,"page":1u32,"pageSize":10u32,"hasMore":false};
     let steps = vec![ok("answer"),("/api/v1/discord/duels/d1/replay?page=1",200,object!{"replay":replay}),
-        refused("edit",403),ok("follow")];
+        status("edit",403),ok("follow")];
     let (bot, event) = fixture(steps, 3, "duel:replay:d1:1");
     router::run(&bot, &event).unwrap();
     let sent = finish(&bot);

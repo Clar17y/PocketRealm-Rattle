@@ -38,8 +38,10 @@ fn deliver<'a>(claims: &botgate::Claims, batch: &'a Json,
 
 pub fn run(bot: &Bot) -> Done {
     let batch = bot.game.get(&format!("{API}/notifications/pending?limit=50")).map_err(unavailable)?;
+    let base = field(&bot.settings, "webBaseUrl");
+    let map = get(&bot.settings, "emojiMap");
     let (delivered, failed) = deliver(&bot.claims, &batch, |user, event| {
-        let card = botcards::notification(event, field(&bot.settings, "webBaseUrl"), get(&bot.settings, "emojiMap"));
+        let card = botcards::notification(event, base, map);
         dm(bot, user, wire(card))
     });
     // Successful sends stay claimed even if the acknowledgement is lost.
