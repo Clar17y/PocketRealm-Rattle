@@ -30,4 +30,5 @@ export default host('setup',[
   ...[3,4,5].map(trigger_type=>({name:'unmanaged rule '+trigger_type,
     seed:{rules:[{id:id(90),name:'Other',trigger_type}]},reject:true})),
   {name:'stale rule',seed:{rules:[{id:id(91),name:'PocketRealm: private data guard',trigger_type:4}]},reject:true},
+  {name:'setup 400',fault:400},
 ])

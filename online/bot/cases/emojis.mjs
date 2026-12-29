@@ -9,7 +9,7 @@ export default host('emojis',[
   {name:'asset setting',fromEnv:true,seed:{items:[{name:'hp_full',id:id(81)},{name:'other',id:id(82)}]}},
   {name:'interrupted',fault:403},
   {name:'continue after 403',resume:true},
-  ...[401,404,429,500,'broken','disconnect'].map(fault=>({
+  ...[400,401,404,429,500,'broken','disconnect'].map(fault=>({
     name:'upload '+fault,fault,
   })),
   {name:'no PNGs',empty:true,reject:true},

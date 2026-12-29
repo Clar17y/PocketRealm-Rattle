@@ -40,7 +40,7 @@ Use `//realm/online/bot:botstandstill` only in the comparison lab. Its clock rea
 delays use real time. Both binaries use `SSL_CERT_FILE` and accept `pure` for local tests.
 Use only invented settings in these tests. Successful `parseBotConfig` replies include the bot token and
 game key.
-Keep the original preview and emoji upload scripts for operator work.
+The original's two preview scripts for developers have no counterpart here.
 
 ## Delivery and retries
 
@@ -72,11 +72,14 @@ Keep the bot's role above the roles it assigns.
 The command reads `.discord-setup.env` two folders up and then in the working folder.
 Values in these files override the environment. To block extra words, set
 DISCORD_AUTOMOD_EXTRA_KEYWORDS to a comma-separated list. Setup creates missing roles
-and channels, restores channel placement and permissions, and checks the last 50 messages
+and channels, puts every channel under its category and restores the permissions of the read-only
+and private ones. An existing public channel keeps its permissions. Setup checks the last 50 messages
 for each starter title. It updates the four AutoMod rules by name. Resolve any conflicts
 it reports and run it again.
 
-Copy the printed IDs to the bot settings. If the API mirrors reports, copy
+Copy the printed IDs to the bot settings. Setup does not print the roles PocketRealm Staff, Moderator
+and Support Triage. Copy their IDs from Discord into DISCORD_SUPPORT_STAFF_ROLE_IDS, separated by commas,
+so that their members can use the staff commands. If the API mirrors reports, copy
 DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL from the working folder's `.discord-setup.env`
 to the API's private settings. Keep this file private. Setup replaces it with mode 0600.
 

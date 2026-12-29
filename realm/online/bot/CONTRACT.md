@@ -21,7 +21,8 @@ remote error text. Only the comparison binary can use a trial listener on loopba
 Emoji uploads use the bot's ordinary retry limits. The map goes to stdout in the bot setting
 format instead of a generated source file. Application emoji names are accepted as setting keys
 when they match the name in the value. Duel results and replays use those overrides.
-A missing or invalid list of application emojis stops the upload.
+A missing or invalid list of application emojis stops the upload, and so does an image folder that exists
+but cannot be read. The original skips such a folder.
 
 ## Connections
 

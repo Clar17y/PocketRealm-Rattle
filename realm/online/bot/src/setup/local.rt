@@ -54,6 +54,8 @@ pub fn save(url: &str) -> ResultOf<String> {
     let contents = update(&read(FILE)?, url);
     // Never truncate the old file or follow a link when writing. The new inode is private from creation.
     let temp = format!("{FILE}.{}.tmp", std::process::id());
+    // An earlier run with this process ID may have been killed here.
+    let _ = fs::remove_file(&temp);
     let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp).map_err(|_| ERROR)?;
     if file.write_all(contents.as_bytes()).and_then(|_| file.sync_all()).and_then(|_| fs::rename(&temp, FILE)).is_err() {
         let _ = fs::remove_file(&temp);

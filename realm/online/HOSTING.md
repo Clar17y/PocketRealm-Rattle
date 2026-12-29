@@ -464,8 +464,10 @@ umask 077
 
 The command reads one snapshot, oldest first, and writes one JSON object per line.
 With no options it returns up to 100 new and needs_info tickets. The maximum is 500.
+With as many lines as the limit there may be more tickets. Run it again with `--createdAfter` at the
+`createdAt` of the last line. That time is included, so leave out what you already have.
 Other statuses are duplicate, accepted, rejected, security, known_issue and closed.
-Use a date or ISO time with Z or a numeric offset. The start is inclusive.
+Use a date or ISO time with Z or a numeric offset.
 Private and not_sure reports omit the body. The reporter name is a pseudonym, but
 the Discord ID and context may still identify someone. Attachments and staff notes stay out.
 On exit 1 read the error on stderr and discard any incomplete file.
@@ -520,8 +522,8 @@ bazel build //realm/online/bot:discordbot &&
    Use the application ID and the bot token. Enable **Server Members** and **Message Content** under
    [gateway intents](https://discord.com/developers/docs/events/gateway#gateway-intents).
    Install in your guild with `bot` and `applications.commands`.
-2. Run [`./discordbot setup`](bot/README.md#set-up-a-discord-server) in a private folder to create the roles and channels
-   and print their IDs. To do this by hand, create a health channel, announcement channel, duel channel,
+2. Run [`./discordbot setup`](bot/README.md#set-up-a-discord-server) in a private folder to create the roles and channels.
+   It prints the settings for the bot except the IDs of the staff roles. To do this by hand, create a health channel, announcement channel, duel channel,
    private staff triage channel and support category.
    Create player and verified roles. Give the bot permission to view the channels, read history, send messages,
    embed links, create and manage private threads, send in threads and manage roles.

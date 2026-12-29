@@ -3,7 +3,8 @@ use botgate::{get, text};
 use json::{Json, object};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::io;
+use std::path::PathBuf;
 
 type Map = BTreeMap<String, String>;
 
@@ -37,13 +38,18 @@ pub fn run(speed: u32) -> ResultOf<String> {
         }
     }
     let settings = crate::settings()?;
-    let folder = std::env::args().nth(2).or_else(|| std::env::var("DUEL_EMOJI_ASSET_DIR").ok())
-        .unwrap_or_else(|| "docs/assets/discord-duel-emojis".to_string());
-    let root = Path::new(&folder);
+    let root = std::env::args_os().nth(2).or_else(|| std::env::var_os("DUEL_EMOJI_ASSET_DIR"))
+        .map_or_else(|| PathBuf::from("docs/assets/discord-duel-emojis"), PathBuf::from);
     let mut files = Vec::new();
-    for dir in [root.to_path_buf(), root.join("icons")] {
-        let Ok(entries) = fs::read_dir(dir) else { continue };
-        let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+    for dir in [root.clone(), root.join("icons")] {
+        let unreadable = "Cannot read the image folder.";
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(unreadable),
+        };
+        let mut paths = Vec::new();
+        for entry in entries { paths.push(entry.map_err(|_| unreadable)?.path()); }
         paths.sort();
         for path in paths {
             if !path.extension().and_then(|s| s.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("png")) { continue; }

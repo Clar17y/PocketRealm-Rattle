@@ -23,8 +23,8 @@ Discord state and setup file. The other steps reset both.
 
 | Suite | Steps | Coverage |
 | --- | ---: | --- |
-| setup | 22 | Roles, permission overwrites, starter titles and authors, webhook creation and reuse, AutoMod conflicts, local settings and failures |
-| emojis | 48 | PNGs in both folders, existing names, upload bodies, required and optional settings, failures and retries |
+| setup | 23 | Roles, permission overwrites, starter titles and authors, webhook creation and reuse, AutoMod conflicts, local settings and failures |
+| emojis | 49 | PNGs in both folders, existing names, upload bodies, required and optional settings, failures and retries |
 
 The main lane ends with stdout and the masked setup file. The comparison checks the exit code
 and keeps all requests in order. Only the original setup script uses plain fetch, so the library

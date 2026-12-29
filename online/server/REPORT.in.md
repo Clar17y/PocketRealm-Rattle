@@ -138,8 +138,9 @@ run separately from the release check. The `faults` step checks the server fault
 
 Two commands of the bot's program are for the host. `discordbot setup` creates the roles, channels, first messages and
 AutoMod rules of a Discord server, and `discordbot emojis` uploads the duel images. In the suites `setup` and `emojis`
-every request, the output, the settings file and the exit code must equal the original scripts, also after a failure
-in the middle and a second start.
+every request, the exit code, the output of a successful run and the settings file must equal the original, also after
+a failure in the middle and a second start. The original's uploader writes a source file. The lab turns this file into
+the expected line for `DISCORD_EMOJI_MAP`. Error texts are not compared.
 At the end of the step `online tickets` exports support tickets as JSON lines. The original has a script for this,
 but it fails after every successful query, because it loops over a page and not over the tickets of the page
 (`apps/api/scripts/export-support-tickets.ts`, line 48). The recording keeps this failure. For a successful query

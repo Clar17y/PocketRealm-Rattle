@@ -45,6 +45,7 @@ pub fn discord(speed: u32, token: &str, app: &str, guild: &str) -> ResultOf<Disc
 pub fn refused(error: botgate::Refusal) -> &'static str {
     match error.status {
         Some(200..=299) => INVALID,
+        Some(400) => "Discord rejected the request. Check the names, image sizes and server limits.",
         Some(401) => "Discord refused the request. Check DISCORD_BOT_TOKEN.",
         Some(403) => "Check the bot's permissions in Discord.",
         Some(404) => "Check the Discord server and application IDs.",

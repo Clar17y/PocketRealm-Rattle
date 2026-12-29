@@ -121,7 +121,7 @@ def setup():
         box.received.clear()
         invoke('setup', error=error)
         assert not any(method == 'PATCH' and path.startswith(rules) for method, path, _ in box.received)
-    for status, error in [(401, 'DISCORD_BOT_TOKEN'), (403, 'permissions'), (404, 'IDs'), (429, 'Wait'), (500, 'connection')]:
+    for status, error in [(400, 'rejected'), (401, 'DISCORD_BOT_TOKEN'), (403, 'permissions'), (404, 'IDs'), (429, 'Wait'), (500, 'connection')]:
         box.received.clear()
         box.reply = lambda method, path, body: (status, dict(message=TOKEN, retry_after=0.1)) if path == roles else reply(method, path, body)
         invoke('setup', error=error)
@@ -135,6 +135,8 @@ def setup():
 def emojis():
     box.received.clear()
     invoke('emojis', 'absent', error='PNG')
+    (folder / 'file').touch()
+    invoke('emojis', 'file', error='folder')
     for key in ENV:
         invoke('emojis', '.', error=key, **{key: ''})
     for key in ('DISCORD_WELCOME_CHANNEL_ID', 'DISCORD_SUPPORT_STAFF_ROLE_IDS', 'DISCORD_XP_IGNORED_CHANNEL_IDS',
@@ -170,7 +172,7 @@ def emojis():
     assert len(box.received) == 2
     assert invoke('emojis', '.', DISCORD_EMOJI_MAP=out.strip().split('=', 1)[1]) == out
     assert len(box.received) == 3
-    for status, error, attempts in [(401, 'DISCORD_BOT_TOKEN', 1), (404, 'IDs', 1), (500, 'connection', 4)]:
+    for status, error, attempts in [(400, 'rejected', 1), (401, 'DISCORD_BOT_TOKEN', 1), (404, 'IDs', 1), (500, 'connection', 4)]:
         box.received.clear()
         box.reply = lambda method, *_: (200, dict(items=[])) if method == 'GET' else (status, dict(message=TOKEN))
         invoke('emojis', '.', error=error)
