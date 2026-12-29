@@ -344,6 +344,11 @@ impl Sessions {
         self.members.iter().map(|m| m.sessions.iter().any(present)).collect()
     }
 
+    /// Chat counts signed-in members, including idle writers and only once per member.
+    pub fn signed_in(&self, now: u64) -> Vec<bool> {
+        self.members.iter().map(|m| m.sessions.iter().any(|s| accounts::active(s.issued, s.used, now))).collect()
+    }
+
     /// Latest use first, which is this browser.
     pub fn list(&self, actor: u32) -> Outcome<Vec<Row>> {
         Ok(self.member(actor)?.sessions.iter().rev()

@@ -627,7 +627,7 @@ impl Realms {
         let own = party.scopes(actor);
         let allowed = |k: u32| chat::access(k, own[k as usize], own[1], own[2]);
         if !allowed(kind) { return Err("CHANNEL_CLOSED"); }
-        let online = self.desk.sessions.online(now);
+        let online = self.desk.sessions.signed_in(now);
         let active = self.seasons.book.playing(actor);
         let zone = party.standings[actor as usize - 1].zone;
         let mut players = Vec::new();
@@ -1030,6 +1030,26 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(rows[0].line().contains(r#""realm":"Winter","seasonId":"1""#));
         assert!(rows[1].line().contains(r#""realm":"Preseason","seasonId":null"#));
+    }
+
+    #[test]
+    fn comfort_chat_counts_idle_members_once_until_their_sessions_expire() {
+        let mut f = Folder::new("chat-count");
+        let at = BORN + 300_000;
+        let sessions = &mut f.realms.as_mut().unwrap().desk.sessions;
+        for browser in ["One", "Two"] { sessions.open(2, browser, BORN).unwrap(); }
+        sessions.open(1, "Reader", at).unwrap();
+        assert_eq!(sessions.online(at), [true, false, false]);
+        let check = |f: &mut Folder, now, world, zone| {
+            let html = f.see(1, "/chat", now);
+            assert!(html.contains(&format!("World ({world})")));
+            assert!(html.contains(&format!("Forest Edge ({zone})")));
+        };
+        check(&mut f, at, 2, 2);
+        let season = f.season("Winter", at);
+        assert_eq!(f.join(2, season, "Moss", at), Ok(None));
+        check(&mut f, at, 2, 1);
+        check(&mut f, BORN + 24 * HOUR, 1, 1);
     }
 
     #[test]
