@@ -56,15 +56,11 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     let name = botcards::components::label(kind).unwrap_or_default();
     if enabled {
         let confirmation = status(bot, "success", "Notification enabled", &format!("I'll DM you when **{name}** fires."));
-        if let Err(DeliveryFailure::Retry | DeliveryFailure::Uncertain) = dm(bot, &i.user, confirmation) {
-            let reverted = save(false).is_ok();
-            if reverted { enabled = false; }
-            if !reverted || follow(bot, i, status(bot, "warning", "DM blocked", concat!(
-                "I could not DM you, so that notification stays off. Enable \"Allow direct messages from server members\" ",
-                "for this server, then try again."))).is_err() {
-                follow(bot, i, status(bot, "error", "Update failed",
-                    "I could not DM you and could not update that setting. Please run /notify again to turn it off."))?;
-            }
+        if let Err(failure) = dm(bot, &i.user, confirmation) {
+            let (state, title, detail) = rollback(failure, || save(false).is_ok());
+            enabled = state;
+            let key = if enabled { "error" } else { "warning" };
+            follow(bot, i, status(bot, key, title, detail))?;
         }
     }
     if let Ok(menu) = panel(bot, i) {
@@ -80,4 +76,30 @@ fn malformed_preferences() {
         assert!(preferences(&data).is_none());
     }
     assert!(preferences(&object!{"preferences":Json::List(vec![])}).is_some());
+}
+
+fn rollback(failure: DeliveryFailure, revert: impl FnOnce() -> bool) -> (bool, &'static str, &'static str) {
+    if !revert() {
+        return (true, "Update failed",
+            "I could not DM you and could not update that setting. Please run /notify again to turn it off.");
+    }
+    if failure == DeliveryFailure::Limited {
+        return (false, "Temporary limit", "Discord temporarily limited DMs. That notification stays off. Please try again later.");
+    }
+    (false, "DM blocked", concat!(
+        "I could not DM you, so that notification stays off. Enable \"Allow direct messages from server members\" ",
+        "for this server, then try again."))
+}
+
+#[test]
+fn failed_test_message_reverts_once() {
+    for failure in [DeliveryFailure::Limited, DeliveryFailure::Retry, DeliveryFailure::Uncertain] {
+        let mut calls = 0;
+        let limited = failure == DeliveryFailure::Limited;
+        let (on, title, _) = rollback(failure, || { calls += 1; true });
+        assert!(!on && calls == 1);
+        assert_eq!(title, if limited { "Temporary limit" } else { "DM blocked" });
+    }
+    let (on, title, _) = rollback(DeliveryFailure::Limited, || false);
+    assert!(on && title == "Update failed");
 }

@@ -14,13 +14,13 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     defer(bot, i, true)?;
     let sub = list(&i.options).first().unwrap_or(&Json::Null);
     let options = get(sub, "options");
-    let data = match field(sub, "name") {
-        "sync-roles" => sync(bot, &i.guild),
+    let (data, receipt) = match field(sub, "name") {
+        "sync-roles" => (sync(bot, &i.guild), None),
         "xp-adjust" => adjust(bot, i, options),
         "cleanup-triage" => cleanup(bot, options),
-        name => status(bot, "warning", "Command unavailable", &format!("The /staff {name} command is not available yet.")),
+        name => (status(bot, "warning", "Command unavailable", &format!("The /staff {name} command is not available yet.")), None),
     };
-    edit(bot, i, data)
+    confirm(data, receipt, |value| edit(bot, i, value))
 }
 
 fn sync(bot: &Bot, guild: &str) -> Json {
@@ -34,15 +34,15 @@ fn sync(bot: &Bot, guild: &str) -> Json {
         &format!("Role sync complete: {synced} synced, {missing} missing, {failed} failed out of {total} linked players."))
 }
 
-fn sync_level(bot: &Bot, guild: &str, adjustment: &Json) {
-    let level = number(get(adjustment, "newLevel"));
+fn sync_level(bot: &Bot, guild: &str, adjustment: &Json, level: u32) {
+    let now = (bot.now)();
     let Some(role) = botrules::highest_role(get(&bot.settings, "levelRoleMap"), level as f64) else { return; };
     let user = field(adjustment, "targetDiscordUserId");
     if user.is_empty() || !bot.discord.has_guild(guild) || bot.discord.member(guild, user).is_err() { return; }
     if bot.discord.add_role(guild, user, role, "").is_err() { return; }
     let profile = field(adjustment, "profileId");
     if !profile.is_empty() {
-        crate::xp::record_role(bot, profile, guild, user, role, level, (bot.now)());
+        crate::xp::record_role(bot, profile, guild, user, role, level, now);
     }
 }
 
@@ -52,7 +52,13 @@ fn reason(raw: &str) -> String {
     String::from_utf16_lossy(&trimmed.encode_utf16().take(500).collect::<Vec<_>>())
 }
 
-fn adjust(bot: &Bot, i: &Interaction, options: &Json) -> Json {
+fn balance(adjustment: &Json) -> Option<(String, u32)> {
+    let total = adjustment.get("newXp")?;
+    if !matches!(total, Json::Number(n) if n.is_finite() && n.fract() == 0.0) { return None; }
+    Some((botcards::show(total), botgate::number(adjustment, "newLevel")?))
+}
+
+fn adjust(bot: &Bot, i: &Interaction, options: &Json) -> (Json, Option<String>) {
     let target = text(option(options, "user"));
     let amount = option(options, "amount");
     let body = object!{"discordGuildId": i.guild.clone(), "actorDiscordUserId": i.user.clone(),
@@ -60,15 +66,15 @@ fn adjust(bot: &Bot, i: &Interaction, options: &Json) -> Json {
     let result = bot.game.post(&format!("{API}/xp/adjustments"), body);
     if let Ok(reply) = result {
         if let Some(adjustment @ Json::Object(_)) = reply.get("adjustment") {
-            sync_level(bot, &i.guild, adjustment);
-            let amount = if let Json::Number(n) = amount { *n } else { 0.0 };
-            let total = number(get(adjustment, "newXp"));
-            let level = number(get(adjustment, "newLevel"));
-            return status(bot, "success", "XP adjusted",
-                &format!("Adjusted <@{target}> by {amount} XP. New total: {total} XP (level {level})."));
+            let detail = if let Some((total, level)) = balance(adjustment) {
+                sync_level(bot, &i.guild, adjustment, level);
+                let amount = if let Json::Number(n) = amount { *n } else { 0.0 };
+                format!("Adjusted <@{target}> by {amount} XP. New total: {total} XP (level {level}).")
+            } else { "Discord XP adjusted. The updated balance is unavailable.".to_string() };
+            return (status(bot, "success", "XP adjusted", &detail), Some(detail));
         }
     }
-    status(bot, "error", "XP adjustment failed", "Could not adjust Discord XP right now. Try again or check bot logs.")
+    (status(bot, "error", "XP adjustment failed", "Could not adjust Discord XP right now. Try again or check bot logs."), None)
 }
 
 // Extract only an ID at an expected location. A random mention in a message must never cause deletion.
@@ -162,14 +168,14 @@ fn filter_id(raw: &str) -> String {
     id.to_uppercase()
 }
 
-fn cleanup(bot: &Bot, options: &Json) -> Json {
+fn cleanup(bot: &Bot, options: &Json) -> (Json, Option<String>) {
     let channel = field(&bot.settings, "supportTriageChannelId");
     if !bot.discord.channel(channel).is_ok_and(|ch| sendable(&ch)) {
-        return status(bot, "error", "Triage unavailable", "Could not clean up support triage because the channel is unavailable.");
+        return (status(bot, "error", "Triage unavailable", "Could not clean up support triage because the channel is unavailable."), None);
     }
     let author = bot.discord.user_id();
     if author.is_empty() {
-        return status(bot, "error", "Cleanup failed", "Cannot verify the bot identity.");
+        return (status(bot, "error", "Cleanup failed", "Cannot verify the bot identity."), None);
     }
     let target = filter_id(text(option(options, "public_id")));
     let limit = match option(options, "scan_limit") {
@@ -178,7 +184,7 @@ fn cleanup(bot: &Bot, options: &Json) -> Json {
     };
     let confirm = yes(option(options, "confirm"));
     let Ok(Json::List(messages)) = bot.discord.messages(channel, limit) else {
-        return status(bot, "error", "Cleanup failed", "Could not clean up support triage right now. Try again or check bot logs.");
+        return (status(bot, "error", "Cleanup failed", "Could not clean up support triage right now. Try again or check bot logs."), None);
     };
     let groups = duplicates(&messages, &author, &target);
     let count = groups.iter().fold(0usize, |sum, group| sum.saturating_add(group.len()));
@@ -204,7 +210,7 @@ fn cleanup(bot: &Bot, options: &Json) -> Json {
         let cards = plural(deleted, "card");
         format!("Triage cleanup complete{scope}: deleted {deleted} duplicate {cards} across {tickets}. {skipped} skipped, {failed} failed.")
     };
-    status(bot, if confirm { "success" } else { "info" }, "Triage cleanup", &detail)
+    (status(bot, if confirm { "success" } else { "info" }, "Triage cleanup", &detail), confirm.then_some(detail))
 }
 
 #[test]
@@ -266,4 +272,14 @@ fn exact_cleanup_id() {
     assert!(candidates("SUP-ABCD").is_empty());
     assert_eq!(candidates("SUP-ABCD1234"), vec!["9"]);
     assert_eq!(candidates(""), vec!["9", "10"]);
+}
+
+#[test]
+fn signed_balance_requires_both_numbers() {
+    for (xp, total) in [(-5.0, "-5"), (0.0, "0")] {
+        assert_eq!(balance(&object!{"newXp":xp,"newLevel":1u32}), Some((total.to_string(), 1)));
+    }
+    for bad in [object!{}, object!{"newLevel":1u32}, object!{"newXp":4u32}, object!{"newXp":true,"newLevel":1u32}] {
+        assert!(balance(&bad).is_none());
+    }
 }

@@ -59,16 +59,18 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     }
     defer(bot, i, true)?;
     let body = report(&i.fields, &i.guild, &i.user);
+    let mut receipt = None;
     let response = match bot.game.post(&format!("{API}/reports"), body) {
         Ok(result) if created(&result) => {
             let ticket = get(&result, "ticket");
+            receipt = Some(format!("Report {} created.", field(ticket, "publicId")));
             status(bot, "support", "Report created", &format!("Report `{}` created with status `{}`.",
                 field(ticket, "publicId"), field(ticket, "status")))
         }
         Err(e) if e.code == "DISCORD_LINK_REQUIRED" => status(bot, "warning", "Link required", NEED_LINK),
         _ => status(bot, "error", "Report failed", "Unable to create a report right now. Please try again later."),
     };
-    edit(bot, i, response)
+    confirm(response, receipt, |data| edit(bot, i, data))
 }
 
 #[test]
