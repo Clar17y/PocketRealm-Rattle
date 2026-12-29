@@ -2,7 +2,7 @@ import { id } from '../../fixtures.mjs'
 import { interaction } from '../../discord.mjs'
 import { now } from '../../../reference/session.mjs'
 import { linked } from '../common.mjs'
-import { callbackPath, presses } from '../presses.mjs'
+import { callbackPath, contest, presses } from '../presses.mjs'
 
 export default async function({step,web,db,users,lab}) {
   await step('linked opponents',{act:async()=>{
@@ -41,14 +41,16 @@ export default async function({step,web,db,users,lab}) {
   // the relay, before it has an answer, so request IDs identify the callers.
   const tokens = [1017,9000]
   const requests = []
+  const resolve = contest(()=>interaction(lab,twice.accept,tokens[1]))
   const race = await step('two presses',{
     act(){ interaction(lab,twice.accept,tokens[0]) },
-    onRequest(r,requestId) {
+    onRequest(r,requestId,forward) {
       const n = tokens[requests.length]
       if (!n || !lab.step.lanes.main?.some(event=>event.path===callbackPath(n))) throw Error('Missing duel callback')
       r.requestId = requestId
       requests.push(requestId)
-      if (requests.length===1) interaction(lab,twice.accept,tokens[1])
+      if (!r.path.endsWith('/resolve') || r.method!=='POST') throw Error('Expected duel resolve')
+      return resolve(forward)
     },
     done:lab=>lab.step.lanes.main?.filter(r=>r.path.endsWith('/resolve')).length===2
   })

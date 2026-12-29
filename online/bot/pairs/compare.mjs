@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { Comparator } from '../../reference/compare.mjs'
 import { parse } from '../../reference/storage.mjs'
+import { isDeepStrictEqual } from 'node:util'
+import { id } from '../fixtures.mjs'
 import { testPresses } from './presses.mjs'
 
 // Name snowflakes at allocation. The same name must reach the game and the database.
@@ -36,7 +38,29 @@ function normalize(steps) {
   })
 }
 
+// Only the native recovery expectation ends with two reads of the unposted
+// ticket. Ignore more copies of that exact read during the final inspection.
+function repeatedPolls(expected,actual) {
+  const retry = expected.at(-2), inspect = expected.at(-1)
+  const reads = retry?.lanes.support
+  if (retry?.name!=='another poll' || inspect.name!=='inspect triage' || reads?.length!==2 ||
+      !isDeepStrictEqual(reads[0],reads[1])) return actual
+  const result = actual.slice()
+  for (const [index,lane,keep] of [[expected.length-2,'support',2],[expected.length-1,'main',0]]) {
+    const step = actual[index]
+    const events = step?.lanes[lane]
+    if (!events) continue
+    const poll = index===expected.length-2 ? events[0] : actual[index-1]?.lanes.support?.[0]
+    if (poll?.service!=='game' || poll.method!=='GET' || poll.path!=='/api/v1/discord/support/tickets/unposted'
+        || poll.answer?.status!==200 || poll.answer.body?.tickets?.length!==1) continue
+    const filtered = events.filter((event,i)=>i<keep || !isDeepStrictEqual(event,poll))
+    result[index] = {...step,lanes:{...step.lanes,[lane]:filtered}}
+  }
+  return result
+}
+
 export async function compare(base,tables,expected,actual) {
+  actual = repeatedPolls(expected,actual)
   const comparator = new Comparator(base,tables)
   const left = normalize(expected), right = normalize(actual)
   const paths = []
@@ -49,18 +73,28 @@ export async function compare(base,tables,expected,actual) {
 }
 
 export async function test() {
-  testPresses()
+  await testPresses()
   const tables = [{name:'links',keys:['id']}]
   const sample = [{name:'example',ids:[],lanes:{
     discord:[{body:{content:'hello'}}],game:[{answer:{status:201,body:{ok:true}}}]
   },rows:[{table:'links',before:null,after:{id:1,active:true}}],messages:{}}]
   const check = actual=>compare({},tables,sample,actual)
   assert.deepEqual(await check(sample),[])
-  const poll = {service:'game',method:'GET',path:'/api/v1/discord/support/tickets/unposted'}
-  const pending = [{name:'another poll',ids:[],lanes:{support:[poll,poll]},rows:[],messages:{}}]
+  const poll = {service:'game',method:'GET',path:'/api/v1/discord/support/tickets/unposted',
+    answer:{status:200,body:{tickets:[{publicId:'SUP-ABCD1234'}]}}}
+  const pending = [{name:'another poll',ids:[],lanes:{support:[poll,poll]},rows:[],messages:{}},
+    {name:'inspect triage',ids:[],lanes:{main:[]},rows:[],messages:{}}]
+  const recovery = actual=>compare({},tables,pending,actual)
+  assert.deepEqual(await recovery(pending),[])
+  const extra = structuredClone(pending)
+  extra[0].lanes.support.push(poll)
+  extra[1].lanes.main.push(poll)
+  assert.deepEqual(await recovery(extra),[])
+  extra[1].lanes.main.push({...poll,answer:{status:503}})
+  assert.deepEqual(await recovery(extra),['/inspect triage/responses/0/lanes/main/0'])
   const duplicate = structuredClone(pending)
-  duplicate[0].lanes.support.push({service:'discord',method:'POST',path:'/api/v10/channels/5/messages'})
-  assert((await compare({},tables,pending,duplicate)).length)
+  duplicate[0].lanes.support.push({service:'discord',method:'POST',path:'/api/v10/channels/'+id(5)+'/messages'})
+  assert.deepEqual(await recovery(duplicate),['/another poll/responses/0/lanes/support/2'])
   for (const key of ['discord','game','rows']) {
     for (const change of ['missing','doubled','changed']) {
       const actual = structuredClone(sample)

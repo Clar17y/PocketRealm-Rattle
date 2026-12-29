@@ -41,18 +41,32 @@ async function answers(name,steps) {
   const ended = once(child,'exit')
   const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]()
   let wrong = 0
-  for (const {path,name:call,args,...expected} of steps) {
-    child.stdin.write(JSON.stringify({path,name:call,args})+'\n')
-    const {value,done} = await lines.next()
-    if (done) throw Error(name+': the program ended at '+path+'.'+call)
-    const answer = JSON.parse(value)
-    if (expected.error ? answer.error : !answer.error && isDeepStrictEqual(answer.value,expected.value)) continue
-    if (++wrong <= 20) console.log(JSON.stringify({suite:name,call:path+'.'+call,args,
-      expected:expected.error?{error:true}:expected.value,actual:answer}))
+  async function bounded(promise) {
+    let timer
+    try {
+      return await Promise.race([promise,new Promise((_,reject)=>{
+        timer = setTimeout(()=>reject(Error(name+': Timed out waiting for pure bot')),3000)
+      })])
+    } finally { clearTimeout(timer) }
   }
-  child.stdin.end()
-  const [code] = await ended
-  if (code !== 0) throw Error(name+': the program ended with '+code)
+  try {
+    for (const {path,name:call,args,...expected} of steps) {
+      child.stdin.write(JSON.stringify({path,name:call,args})+'\n')
+      const {value,done} = await bounded(lines.next())
+      if (done) throw Error(name+': the program ended at '+path+'.'+call)
+      const answer = JSON.parse(value)
+      if (expected.error ? answer.error : !answer.error && isDeepStrictEqual(answer.value,expected.value)) continue
+      if (++wrong <= 20) console.log(JSON.stringify({suite:name,call:path+'.'+call,args,
+        expected:expected.error?{error:true}:expected.value,actual:answer}))
+    }
+    child.stdin.end()
+    if (!(await bounded(lines.next())).done) throw Error(name+': Extra answer')
+    const [code] = await bounded(ended)
+    if (code !== 0) throw Error(name+': the program ended with '+code)
+  } finally {
+    if (child.exitCode===null && child.signalCode===null) child.kill('SIGKILL')
+    await ended
+  }
   console.log(name,steps.length,'calls',wrong,'different')
   return wrong>0
 }

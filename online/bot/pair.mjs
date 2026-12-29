@@ -61,8 +61,8 @@ async function play(action,name,store,users,suite) {
         const index = poll ? route+'/'+(++number[route]) : ++number.main
         const key = name+'/'+lab.step.name+'/'+index
         const requestId = request(key,null,'GET /discord/link').headers['x-request-id']
-        if (!poll && lab.current.onRequest) lab.current.onRequest(r,requestId)
-        const reply = await relay(req,bytes,requestId)
+        const forward = ()=>relay(req,bytes,requestId)
+        const reply = !poll && lab.current.onRequest ? await lab.current.onRequest(r,requestId,forward) : await forward()
         const encoding = reply.headers['content-encoding']??'identity'
         const decode = {identity:b=>b,gzip:gunzipSync,br:brotliDecompressSync,deflate:inflateSync,zstd:zstdDecompressSync}
         const text = decode[encoding](reply.raw).toString()

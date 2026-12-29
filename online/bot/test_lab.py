@@ -74,8 +74,29 @@ class LaunchTests(unittest.TestCase):
               redirect_stdout(StringIO()) as output):
             self.assertEqual(status(0, "--bot", __file__, "replay", "pair-link"), 0)
             self.assertEqual(install.call_args.kwargs["recordings"], {})
-            self.assertEqual(status(0, "--bot", __file__, "replay", "pair-trouble"), 0)
-            self.assertEqual(output.getvalue().strip(), "paired " + bot_replay.marker(suites))
-            files = install.call_args.kwargs["recordings"]
-            self.assertEqual(list(files), ["bot/pairs/recordings/pair-trouble.json.gz"])
-            self.assertEqual(json.loads(gzip.decompress(next(iter(files.values())))), suites["pair-trouble"])
+            self.assertEqual(status(0, "replay"), 0)
+            self.assertEqual(install.call_args.kwargs["recordings"], {})
+            self.assertEqual(output.getvalue(), "")
+            for names in (["pair-trouble"], []):
+                output.seek(0)
+                output.truncate()
+                self.assertEqual(status(0, "--bot", __file__, "replay", *names), 0)
+                self.check_override(output, install, suites)
+
+    def check_override(self, output, install, suites):
+        from online.server import bot_replay
+        self.assertEqual(output.getvalue().strip(), "paired " + bot_replay.marker(suites))
+        files = install.call_args.kwargs["recordings"]
+        self.assertEqual(list(files), ["bot/pairs/recordings/pair-trouble.json.gz"])
+        self.assertEqual(json.loads(gzip.decompress(next(iter(files.values())))), suites["pair-trouble"])
+
+    def test_retry_mapping_matches_saved_registration(self):
+        from online.server import bot_replay
+        for field, value in (("reporter_discord_user_id", "1500000000000000021"),
+                             ("triage_channel_id", "1500000000000000004"),
+                             ("thread_id", "1500000000000000090"), ("status", "closed")):
+            with self.subTest(field=field), gzip.open(lab.HERE / "pairs/recordings/pair-trouble.json.gz") as stream:
+                rows = json.load(stream)
+                rows[11]["rows"][0]["after"][field] = value
+                with self.assertRaisesRegex(ValueError, "triage retry"):
+                    bot_replay.retained_cards(rows)

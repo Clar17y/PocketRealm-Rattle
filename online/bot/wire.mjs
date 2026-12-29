@@ -19,6 +19,8 @@ export async function http(lab,req,res) {
     const url = new URL(req.url,'https://'+req.headers.host)
     const service = {'discord.com':'discord','game.example.invalid':'game'}[url.hostname]
     if (!service) throw Error('Unexpected HTTP host')
+    if (service==='game' && req.headers.authorization!==undefined) throw Error('Unexpected Discord identity')
+    if (service==='discord' && req.headers['x-pocketrealm-bot-key']!==undefined) throw Error('Unexpected game identity')
     const query = Object.fromEntries([...new Set(url.searchParams.keys())].map(k=>{
       const values = url.searchParams.getAll(k)
       return [k,values.length===1?values[0]:values]
