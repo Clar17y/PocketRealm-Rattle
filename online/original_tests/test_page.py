@@ -9,17 +9,40 @@ HERE = Path(__file__).parent
 ORIGINAL = r"https://github\.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/([\w./]+)#L(\d+)"
 
 
+def lines(name):
+    return [json.loads(line) for line in (HERE / name).read_text(encoding="utf-8").splitlines()]
+
+
 class Page(unittest.TestCase):
     def setUp(self):
-        self.page = (HERE / "README.md").read_text(encoding="utf-8")
-        self.tests = [json.loads(line) for line in (HERE / "verdicts.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.page, heading, self.additions = (HERE / "README.md").read_text(encoding="utf-8").partition(
+            "\n## Payments, push messages, Discord and the bot\n")
+        self.assertTrue(heading)
+        self.tests = lines("verdicts.jsonl")
 
     def test_the_table_counts_the_verdicts(self):
-        verdicts = "same", "named", "new", "not_applicable"
-        self.assertEqual({test["verdict"] for test in self.tests}, set(verdicts))
-        self.assertEqual(len({(test["file"], test["line"], test["test"]) for test in self.tests}), len(self.tests))
         counts = Counter((area, test["verdict"]) for test in self.tests for area in (test["area"], "Total"))
-        rows = re.findall(r"^\| \**([^|*]+?)\** \| \**([\d,]+)\** \|(.*)\|$", self.page, re.M)
+        self.check_table(self.page, self.tests, counts, ("same", "named", "new", "not_applicable"))
+
+    def test_the_additions_are_counted(self):
+        tests = lines("additions.jsonl")
+        verdicts = "same", "named", "different", "inner", "outside"
+        self.check_table(self.additions, tests, Counter((test["area"], test["verdict"]) for test in tests), verdicts)
+        served = sum(test["file"].startswith("apps/api/") for test in tests)
+        self.assertIn(f"The first comparison excluded {served} tests,", self.page)
+        for text in (f"cover the {served} tests", f"the {len(tests) - served} tests of the original's bot", f"these {len(tests)} tests"):
+            self.assertIn(text, self.additions)
+        outside = {test["file"] for test in tests if test["verdict"] == "outside"}
+        self.assertEqual(outside, {"apps/api/src/services/discordServerSetup.test.ts"})
+        # A recording is a file of the comparison, named after its folder.
+        for test in tests:
+            for path in re.findall(r"online/(?:reference|bot)/recordings/[\w-]+\.json\.gz", test.get("shown_by", "")):
+                self.assertTrue((HERE.parents[1] / path).is_file(), path)
+
+    def check_table(self, page, tests, counts, verdicts):
+        self.assertEqual({test["verdict"] for test in tests}, set(verdicts))
+        self.assertEqual(len({(test["file"], test["line"], test["test"]) for test in tests}), len(tests))
+        rows = re.findall(r"^\| \**([^|*]+?)\** \| \**([\d,]+)\** \|(.*)\|$", page, re.M)
         self.assertEqual({row[0] for row in rows}, {area for area, _ in counts})
         for area, whole, rest in rows:
             with self.subTest(area=area):

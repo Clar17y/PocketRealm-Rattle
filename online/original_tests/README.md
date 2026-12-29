@@ -214,3 +214,17 @@ The last column names the [trial](../../realm/online/trial) and the case that ch
 | 47 | world 2 | Travel saves all ambushes in one statement without returning the rows. | `world.py laden` |
 | 53 | accounts 8 | A blank action filter includes all actions. | `office.py boundaries` |
 | 54 | world 1 | An event deadline drops fractions of a millisecond after adding its duration. | `rounds.py events` |
+
+## Payments, push messages, Discord and the bot
+
+The current server and the [Discord bot](../bot/README.md) cover the 254 tests that the first comparison left out, and the 321 tests of the original's bot. On 28 December 2026, 16 more automated readers asked the same question for these 575 tests. They read the sources at [`afe51ef3`](https://github.com/Clar17y/PocketRealm-Rattle/tree/afe51ef38727ce51bf9bad66328360d1fc6a2a40). Again nobody ran the tests against our programs, and no second reader checked the answers "same".
+
+| Area | Tests | Same | Known difference | New difference | Inner detail | Not built |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Payments and push messages | 34 | 31 | 1 | 1 | 1 | 0 |
+| Discord on the server | 220 | 198 | 6 | 1 | 2 | 13 |
+| Discord bot | 321 | 291 | 1 | 8 | 21 | 0 |
+
+An inner detail is, for example, which function a mock received or whether a source file imports Prisma. All 13 tests of the last column belong to the host's tool that sets up a new Discord server. We have not built it. [`additions.jsonl`](additions.jsonl) has one line for each test, where known with the recording that shows the same behaviour (`shown_by`).
+
+Eight of the ten new differences are repaired: the bot now writes seven log lines that were missing, and its requests without a body carry no `content-type`. The other two tests give an inner function a value that neither a request nor the database can give it.
