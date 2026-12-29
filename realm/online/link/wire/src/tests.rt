@@ -230,6 +230,20 @@ fn depth_number_and_length_have_an_end()
         format!(r#"{{"uid":"a","type":4,"opts":{{"rooms":["{}"]}}}}"#, "x".repeat(size)).into_bytes()
     };
     assert!(read_request(&order(LONGEST - 100)).is_some() && read_request(&order(LONGEST)).is_none());
+    let chat = |size: usize| panics_only_if { ⊤ } {
+        format!(r#"{{"channelId":"world","message":"{}"}}"#, "x".repeat(size)).into_bytes()
+    };
+    assert!(read_chat(&chat(LONGEST - 100)).is_some() && read_chat(&chat(LONGEST)).is_none());
+    // An original with many people in one place, each with the headers and the token of a browser.
+    let answer = |count: usize, size: usize| panics_only_if { ⊤ } {
+        let person = format!(r#"{{"id":"a","handshake":{{"headers":{{"cookie":"{}"}}}},"rooms":["r"],"data":{{"playerId":"p"}}}}"#,
+            "x".repeat(size));
+        format!(r#"{{"requestId":"q","sockets":[{}]}}"#, vec![person; count].join(",")).into_bytes()
+    };
+    let many = answer(6_000, 1_200);
+    assert!(many.len() > 7 * LONGEST && read_people(&many).is_some_and(|it| it.1.len() == 6_000));
+    let rest = LONGEST_ANSWER - answer(1, 0).len();
+    assert!(read_people(&answer(1, rest)).is_some() && read_people(&answer(1, rest + 1)).is_none());
     let crowd = |count: usize| panics_only_if { ⊤ } {
         people("q", vec![Person { id: "a".to_string(), player: String::new(), rooms: Vec::new() }; count])
     };

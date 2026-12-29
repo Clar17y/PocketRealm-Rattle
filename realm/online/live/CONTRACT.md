@@ -78,11 +78,11 @@ each new connection, and every 30 seconds while somebody is online anywhere. If 
 their people (number 5 for `chat:world`) and counts them again. So a server that has just started knows the people of an original
 that is quiet, and one that was killed is forgotten. These answers have no name in them. The first time that a server tells its
 numbers, they replace the nearest part without a name. With several quiet originals this can be wrong until each has told once.
-An answer over 1 MiB ends the connection that listens, so the same count waits for five minutes after the last one.
+An answer that is too long for the link ends the connection that listens, so the same count waits for five minutes after the last one.
 
 Limits: 256 messages in one room, for 30 seconds while the database gives no answer. After a failure 250 ms until the next try.
 64 other servers, 1,000 zones and a million people in the numbers of one server. One answer of ours names 1,500 people at most,
-because a longer one could end the connection of the server that asked. The caller keeps 8 MiB of what others have said,
+because a longer one could end the connection of the server that asked. The caller keeps 16 MiB of what others have said,
 and takes 256 messages of it before it looks at its own people again.
 
 Resource limits beyond the original are explicit. The caller bounds sessions.

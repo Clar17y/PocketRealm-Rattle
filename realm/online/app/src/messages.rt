@@ -15,8 +15,8 @@ use onlineworks::{Act, Board, Fault, Live, Mode, Target, Tx, Work};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-/// What other servers have said may wait here, in bytes. Each message counts at least as `LEAST`.
-const MOST: usize = 8 << 20;
+/// What other servers have said may wait here, in bytes. Each message counts at least as `LEAST`. The longest answer needs half of it.
+const MOST: usize = 16 << 20;
 const LEAST: usize = 1 << 10;
 /// So many of them have their turn before the door is looked at again.
 const ROUND: usize = 256;
@@ -414,7 +414,14 @@ mod tests {
             rounds(&messages).iter().sum::<usize>()
         };
         // Whatever is taken out makes room again.
-        assert_eq!((fill(10_000, 1), fill(20, 1_000_000), fill(10_000, 1)), (MOST / LEAST, 8, MOST / LEAST));
+        assert_eq!((fill(20_000, 1), fill(20, 1_000_000), fill(20_000, 1)), (MOST / LEAST, 16, MOST / LEAST));
+        // The longest answer has a place beside a thousand messages.
+        for _ in 0..1_000 { ear.heard(CHAT, chat(1)); }
+        let answer = |rest: &str| format!(r#"{{"requestId":"one-1","sockets":[],"rest":"{rest}"}}"#).into_bytes();
+        let long = answer(&"x".repeat((8 << 20) - answer("").len()));
+        assert_eq!(long.len(), 8 << 20);
+        ear.heard("socket.io-response#/#one#", long);
+        assert_eq!(rounds(&messages).iter().sum::<usize>(), 1_001);
     }
 
     #[test]

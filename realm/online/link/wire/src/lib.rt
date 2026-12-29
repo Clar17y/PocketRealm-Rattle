@@ -20,6 +20,8 @@ pub const CHAT: &str = "pocketrealm:realtime:chat-message";
 
 /// The longest body that is read, and that anybody should send.
 pub const LONGEST: usize = 1 << 20;
+/// Only for who is there: an original tells over 1 KiB about each connection.
+pub const LONGEST_ANSWER: usize = 8 << 20;
 /// The most connections in one answer.
 pub const CROWD: usize = 10_000;
 /// The names of servers, questions, connections and players are much shorter.
@@ -137,13 +139,13 @@ pub fn message(it: Message) -> (String, Vec<u8>) {
     (channel, body)
 }
 
-fn read_json(body: &[u8]) -> Option<Json> {
-    if body.len() > LONGEST { None } else { json::read(body) }
+fn read_json(body: &[u8], longest: usize) -> Option<Json> {
+    if body.len() > longest { None } else { json::read(body) }
 }
 
 /// Other numbers belong to things that no server of the game does.
 pub fn read_request(body: &[u8]) -> Option<Request> {
-    let value = read_json(body)?;
+    let value = read_json(body, LONGEST)?;
     let Json::Number(number) = value.get("type")? else { return None };
     let question = |wish| Some((name(value.get("requestId"))?, wish));
     let (id, wish) = match *number {
@@ -201,7 +203,7 @@ fn read_person(value: &Json) -> Option<Person> {
 
 /// The name of the question and who is there.
 pub fn read_people(body: &[u8]) -> Option<(String, Vec<Person>)> {
-    let value = read_json(body)?;
+    let value = read_json(body, LONGEST_ANSWER)?;
     let Json::List(sockets) = value.get("sockets")? else { return None };
     if sockets.len() > CROWD { return None; }
     let people = sockets.iter().map(read_person).collect::<Option<Vec<Person>>>()?;
@@ -210,7 +212,7 @@ pub fn read_people(body: &[u8]) -> Option<(String, Vec<Person>)> {
 
 /// The room and the message from a program without connections.
 pub fn read_chat(body: &[u8]) -> Option<(String, Json)> {
-    let value = read_json(body)?;
+    let value = read_json(body, LONGEST)?;
     let Json::Text(channel) = value.get("channelId")? else { return None };
     Some((format!("chat:{channel}"), value))
 }
