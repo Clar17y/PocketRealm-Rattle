@@ -636,8 +636,8 @@ def run(binary, assets):
     files = []
     keep = party.snapshot
 
-    def snapshot(save):
-        found = keep(save)
+    def snapshot(save, *, polling=False):
+        found = keep(save, polling=polling)
         files.extend(entry[2] for entry in found.values())
         return found
 
