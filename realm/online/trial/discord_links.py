@@ -133,10 +133,51 @@ def challenge(app):
     return duel["id"]
 
 
+def retry_duel(app):
+    duel = challenge(app)
+    path = f"duels/{duel}/"
+    accept = {"acceptedByDiscordUserId": OTHER}
+    sql(f"""BEGIN;
+        CREATE TABLE duel_stats AS SELECT id,attributes FROM players WHERE id IN ('{player(1)}','{player(2)}');
+        UPDATE players SET attributes=jsonb_set(attributes,'{{vitality}}',
+            CASE WHEN id='{player(1)}' THEN '1'::jsonb ELSE '20'::jsonb END) WHERE id IN (SELECT id FROM duel_stats);
+        INSERT INTO combat_templates(id,player_id,name,is_active,updated_at)
+            VALUES ('ward-plan','{player(1)}','Ward',true,now());
+        INSERT INTO combat_template_slots(id,template_id,sort_order,action_id) VALUES ('ward-slot','ward-plan',0,'ward');
+        COMMIT""")
+    try:
+        before = players()
+        sql(f"""CREATE FUNCTION skip_duel() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RETURN NULL; END $$;
+                CREATE TRIGGER skip_duel BEFORE UPDATE ON discord_duels FOR EACH ROW
+                WHEN (NEW.id='{duel}' AND NEW.status='completed') EXECUTE FUNCTION skip_duel()""")
+        try:
+            status, body = bot(app, path + "resolve", accept)
+            assert status == 409 and body["error"]["code"] == "DISCORD_DUEL_COMPLETION_CONFLICT"
+            assert sql(f"""SELECT status,accepted_at IS NULL,completed_at IS NULL FROM discord_duels
+                           WHERE id='{duel}'""") == [["pending", "t", "t"]]
+        finally:
+            sql("DROP TRIGGER skip_duel ON discord_duels; DROP FUNCTION skip_duel()")
+        status, body = bot(app, path + "resolve", accept)
+        assert status == 200 and body["duel"]["status"] == "completed" and players() == before
+        summary = body["duel"]["summary"]
+        assert summary["targetMaxHp"] > summary["challengerMaxHp"]
+        mana = summary["challengerManaRemaining"]
+        assert mana < summary["challengerMaxMana"]
+        assert sql(f"""SELECT summary->'challengerManaRemaining'=combat_log->-1->'combatantAManaAfter'
+                       FROM discord_duels WHERE id='{duel}' AND status='completed'""") == [["t"]]
+        assert bot(app, path + "replay")[1]["replay"]["summary"]["challengerManaRemaining"] == mana
+    finally:
+        sql("""DELETE FROM combat_templates WHERE id='ward-plan';
+            UPDATE players p SET attributes=d.attributes FROM duel_stats d WHERE p.id=d.id;
+            DROP TABLE duel_stats""")
+
+
 def duels(program):
     with prepared(program) as app:
         for n, user in [(1, USER), (2, OTHER)]:
             assert claim(app, n, issue(app, user))[0] == 201
+        retry_duel(app)
         with ThreadPoolExecutor(1) as pool, closing(Session()) as holder:
             holder.ask("BEGIN; LOCK TABLE discord_account_links IN ACCESS EXCLUSIVE MODE;")
             pending = pool.submit(challenge, app)
