@@ -1,0 +1,562 @@
+//! What this server tells the others of its world, what it hears from them, and the messages that wait for an answer.
+//! The caller has Redis and the database. It brings what was saved and what was heard, does what `step` returns, in the
+//! same order, and brings the answers. A server without a name is alone: it tells and asks nobody.
+
+use crate::chat::{is_scoped, zone_of};
+use crate::{Hub, Input, Members, To};
+use core::num::casts::FloatCast;
+use json::{Json, object};
+use linkwire::{Message, Person, Request, Wish};
+use std::collections::{BTreeMap, VecDeque};
+
+/// Messages that wait in one room, and how long they do while the database gives no answer.
+const KEPT: usize = 256;
+const PATIENCE: u64 = 30_000;
+/// Before the same room is asked about again after a failure.
+const PAUSE: u64 = 250;
+/// How long the others may take for an answer. The caller comes back every 200 ms, so it is a second at most.
+const WAIT: u64 = 800;
+/// Between two looks at who is there.
+const LOOK: u64 = 30_000;
+/// An original with very many people gives an answer that ends the connection. Then the same question waits so long.
+const REST: u64 = 300_000;
+/// Connections that one message names, and people in one answer. Then both stay far below the longest body that is read.
+const NAMED: usize = 5_000;
+const TOLD: usize = 1_500;
+/// More servers, zones or people than this are a mistake.
+const SERVERS: usize = 64;
+const ZONES: usize = 1_000;
+const CROWD: f64 = 1e6;
+
+const WORLD: &str = "chat:world";
+const PRESENCE: &str = "chat:presence";
+
+#[derive(Drop)]
+pub enum Heard {
+    Event(Message),
+    Request(Request),
+    /// This server's own question. Now it has reached everybody.
+    Echo(String),
+    People(String, Vec<Person>),
+}
+
+/// What a server with this name listens to: a pattern, and whole names. Nothing fits two of them.
+pub fn channels(name: &str) -> (String, Vec<String>) {
+    let whole = vec![
+        linkwire::REQUESTS.to_string(), linkwire::ANSWERS.to_string(), linkwire::answers(name), linkwire::CHAT.to_string(),
+    ];
+    (format!("{}*", linkwire::MESSAGES), whole)
+}
+
+/// None if this server said it itself, if it is the answer for another one, and for everything that `linkwire` refuses.
+pub fn heard(name: &str, channel: &str, body: &[u8]) -> Option<Heard> {
+    if channel == linkwire::REQUESTS {
+        let request = linkwire::read_request(body)?;
+        if request.from != name { return Some(Heard::Request(request)); }
+        return if request.id.is_empty() { None } else { Some(Heard::Echo(request.id.clone())) };
+    }
+    if channel == linkwire::CHAT {
+        let (room, value) = linkwire::read_chat(body)?;
+        return Some(Heard::Event(Message {
+            from: String::new(), rooms: vec![room], except: Vec::new(), event: "chat:message".to_string(), values: vec![value],
+        }));
+    }
+    if channel.starts_with(linkwire::ANSWERS) {
+        let (id, people) = linkwire::read_people(body)?;
+        return if id.starts_with(name) { Some(Heard::People(id, people)) } else { None };
+    }
+    if !channel.starts_with(linkwire::MESSAGES) { return None; }
+    let message = linkwire::read_message(body)?;
+    if message.from == name { None } else { Some(Heard::Event(message)) }
+}
+
+#[derive(Drop)]
+pub enum Work {
+    Give(Input),
+    /// A body for a channel. Nobody waits until it has left.
+    Say(String, Vec<u8>),
+    /// The same for the question with this name. `counted` gets the number of listeners, by this time at the latest.
+    Ask { id: String, channel: String, body: Vec<u8>, until: u64 },
+    /// Another server's question, for `answer`.
+    Answer(Request),
+    /// Who of these players still belongs to this zone or guild? The answer goes to `members`.
+    Read(String, Vec<String>),
+    /// Which channels like this have a listener? The answer goes to `listening`.
+    Look(String),
+    /// For the log: a room was full, or its messages have waited too long.
+    Full,
+    Late,
+}
+
+/// The channel and the body for a server that has asked.
+pub fn answer(hub: &Hub, request: Request) -> Option<(String, Vec<u8>)> {
+    let Request { from, id, rooms, except, wish } = request;
+    let to = To::new(rooms, except);
+    let body = match wish {
+        Wish::Connections => linkwire::connections(&id, hub.people(&to).into_iter().map(|person| person.id.clone()).collect()),
+        Wish::Rooms => linkwire::all_rooms(&id, hub.rooms()),
+        Wish::People => {
+            let mut people = hub.people(&to);
+            people.truncate(TOLD);
+            linkwire::people(&id, people)
+        }
+        _ => return None,
+    };
+    Some((linkwire::answers(&from), body))
+}
+
+/// How many people are signed in, and in which zones they are.
+#[derive(Clone, Default, Drop)]
+pub struct Numbers {
+    world: u64,
+    /// In the order in which they were found.
+    zones: Vec<(String, u64)>,
+}
+
+fn number(value: &Json) -> Option<u64> {
+    match value {
+        Json::Number(it) if *it >= 0.0 && *it <= CROWD => Some((*it).cast()),
+        _ => None,
+    }
+}
+
+impl Numbers {
+    fn at(&self, zone: &str) -> u64 { self.zones.iter().find(|(id, _)| id.as_str() == zone).map_or(0, |(_, count)| *count) }
+
+    fn add_zone(&mut self, zone: &str, more: u64) {
+        if let Some((_, count)) = self.zones.iter_mut().find(|(id, _)| id.as_str() == zone) {
+            *count = count.saturating_add(more);
+        } else if self.zones.len() < ZONES {
+            self.zones.push((zone.to_string(), more));
+        }
+    }
+
+    /// One more connection.
+    pub fn count(&mut self, zone: Option<&str>) {
+        self.world = self.world.saturating_add(1);
+        if let Some(id) = zone { self.add_zone(id, 1); }
+    }
+
+    fn add(&mut self, more: &Numbers) {
+        self.world = self.world.saturating_add(more.world);
+        for (id, count) in &more.zones { self.add_zone(id, *count); }
+    }
+
+    /// Zero if they are the same.
+    fn distance(&self, other: &Numbers) -> u64 {
+        let mut sum = self.world.abs_diff(other.world);
+        for (id, count) in &self.zones { sum = sum.saturating_add(count.abs_diff(other.at(id))); }
+        for (id, count) in &other.zones {
+            if self.at(id) == 0 { sum = sum.saturating_add(*count); }
+        }
+        sum
+    }
+
+    fn of(people: &[Person]) -> Self {
+        let mut numbers = Self::default();
+        for person in people { numbers.count(person.rooms.iter().find_map(|room| zone_of(room))); }
+        numbers
+    }
+
+    fn read(value: &Json, world: &str, zones: &str) -> Option<Self> {
+        let Json::Object(counts) = value.get(zones)? else { return None };
+        if counts.len() > ZONES { return None; }
+        let mut numbers = Self { world: number(value.get(world)?)?, zones: Vec::new() };
+        for (id, count) in counts { numbers.add_zone(id, number(count)?); }
+        Some(numbers)
+    }
+
+    /// For the world and for the zones.
+    pub fn json(&self) -> (Json, Json) {
+        let zones = self.zones.iter().map(|(id, count)| (id.clone(), Json::from(*count))).collect();
+        (Json::from(self.world), Json::Object(zones))
+    }
+}
+
+#[derive(Drop)]
+struct Waiting { since: u64, own: bool, to: To, name: String, values: Vec<Json> }
+
+#[derive(Default, Drop)]
+struct Room {
+    /// The oldest first.
+    waiting: VecDeque<Waiting>,
+    /// So many of them get the answers that are under way. Without any it is zero.
+    asked: usize,
+    failed: Option<u64>,
+    /// Who was there on other servers when these messages were asked about.
+    elsewhere: Vec<Person>,
+}
+
+impl Room {
+    // Only while no answer counts on the first ones.
+    fn forget(&mut self, now: u64) -> bool {
+        let mut some = false;
+        while self.waiting.front().is_some_and(|it| now.saturating_sub(it.since) >= PATIENCE) {
+            self.waiting.pop_front();
+            some = true;
+        }
+        some
+    }
+}
+
+/// Who is in this room on the other servers?
+#[derive(Drop)]
+struct Question {
+    room: String,
+    since: u64,
+    /// Everybody who listens answers once. This server listens too, and hears itself.
+    listeners: Option<usize>,
+    echo: bool,
+    answers: Vec<Vec<Person>>,
+}
+
+impl Question {
+    fn is_over(&self, now: u64) -> bool {
+        let came = self.answers.len().saturating_add(if self.echo { 1 } else { 0 });
+        now.saturating_sub(self.since) >= WAIT || self.listeners.is_some_and(|all| came >= all)
+    }
+}
+
+/// The people of another server. Answers don't say who gives them, so at first a part has no name.
+#[derive(Drop)]
+struct Part { name: String, numbers: Numbers, since: u64 }
+
+#[derive(Drop)]
+pub struct Others {
+    name: Option<String>,
+    serial: u64,
+    rooms: BTreeMap<String, Room>,
+    questions: BTreeMap<String, Question>,
+    parts: Vec<Part>,
+    /// The servers that were there when the parts were counted. Empty as long as nobody knows.
+    servers: Vec<String>,
+    /// When to look again who is there. None before this server listens.
+    look: Option<u64>,
+    /// When all people were counted the last time.
+    counted: Option<u64>,
+    /// Everybody has to be told the online numbers, or only the own people if they are different now.
+    due: bool,
+    changed: bool,
+    /// What the originals have told since the last step.
+    seen: Vec<Numbers>,
+    told: Numbers,
+    work: Vec<Work>,
+}
+
+/// The room, if it is the only one and the database has to be asked about its people.
+fn checked(to: &To) -> Option<String> {
+    let mut rooms = to.rooms.iter();
+    match (rooms.next(), rooms.next()) {
+        (Some(room), None) if is_scoped(room) => Some(room.clone()),
+        _ => None,
+    }
+}
+
+impl Others {
+    pub fn new(name: Option<String>) -> Self {
+        Self {
+            name, serial: 0, rooms: BTreeMap::new(), questions: BTreeMap::new(), parts: Vec::new(), servers: Vec::new(), look: None,
+            counted: None, due: false, changed: false, seen: Vec::new(), told: Numbers::default(), work: Vec::new(),
+        }
+    }
+
+    // ---- Out
+
+    // An empty list would be for everybody.
+    fn say(&mut self, rooms: Vec<String>, event: &str, values: &[Json]) {
+        let Some(from) = &self.name else { return };
+        if rooms.is_empty() { return; }
+        let (channel, body) = linkwire::message(Message {
+            from: from.clone(), rooms, except: Vec::new(), event: event.to_string(), values: values.to_vec(),
+        });
+        self.work.push(Work::Say(channel, body));
+    }
+
+    fn order(&mut self, rooms: Vec<String>, wish: Wish) {
+        let Some(from) = &self.name else { return };
+        if rooms.is_empty() { return; }
+        let body = linkwire::request(Request { from: from.clone(), id: String::new(), rooms, except: Vec::new(), wish });
+        self.work.push(Work::Say(linkwire::REQUESTS.to_string(), body));
+    }
+
+    /// What this server has saved, one after the other.
+    pub fn own(&mut self, now: u64, input: Input) {
+        match input {
+            Input::Publish { to, name, values, members } => {
+                if self.name.is_some() && checked(&to).is_none() { self.say(to.rooms.iter().cloned().collect(), &name, &values); }
+                self.place(now, true, Input::Publish { to, name, values, members });
+            }
+            Input::Revoke(room, reason) => {
+                self.say(vec![room.clone()], "session:revoked", &[object! { "reason": reason.clone() }]);
+                self.order(vec![room.clone()], Wish::End);
+                self.work.push(Work::Give(Input::Revoke(room, reason)));
+            }
+            other => self.work.push(Work::Give(other)),
+        }
+    }
+
+    // Goes out at once, or waits in its room.
+    fn place(&mut self, now: u64, own: bool, input: Input) {
+        let Input::Publish { to, name, values, members } = input else { return };
+        let Some(room) = checked(&to) else {
+            self.work.push(Work::Give(Input::Publish { to, name, values, members }));
+            return;
+        };
+        let room = self.rooms.entry(room).or_default();
+        if room.waiting.len() >= KEPT {
+            self.work.push(Work::Full);
+        } else {
+            room.waiting.push_back(Waiting { since: now, own, to, name, values });
+        }
+    }
+
+    // ---- In
+
+    pub fn heard(&mut self, now: u64, heard: Heard) {
+        match heard {
+            Heard::Event(message) => {
+                let Message { from, rooms, except, event, values } = message;
+                if event == PRESENCE {
+                    if let Some(value) = values.first() { self.numbers(now, from, value); }
+                    return;
+                }
+                self.place(now, false, Input::Publish { to: To::new(rooms, except), name: event, values, members: Members::new() });
+            }
+            Heard::Request(request) => {
+                let to = To::new(request.rooms.clone(), request.except.clone());
+                let input = match &request.wish {
+                    Wish::Join(rooms) => Input::Join(to, rooms.clone()),
+                    Wish::Leave(rooms) => Input::Leave(to, rooms.clone()),
+                    Wish::End => Input::End(to),
+                    _ => {
+                        self.work.push(Work::Answer(request));
+                        return;
+                    }
+                };
+                self.work.push(Work::Give(input));
+            }
+            Heard::Echo(id) => {
+                if let Some(question) = self.questions.get_mut(&id) { question.echo = true; }
+            }
+            Heard::People(id, people) => {
+                if let Some(question) = self.questions.get_mut(&id) {
+                    if question.answers.len() < SERVERS { question.answers.push(people); }
+                }
+            }
+        }
+    }
+
+    // ---- The rooms of zones and guilds
+
+    fn question(&mut self, now: u64, room: &str) {
+        let Some(from) = self.name.clone() else { return };
+        self.serial = self.serial.wrapping_add(1);
+        let id = format!("{from}-{}", self.serial);
+        let body = linkwire::request(Request {
+            from, id: id.clone(), rooms: vec![room.to_string()], except: Vec::new(), wish: Wish::People,
+        });
+        let question = Question { room: room.to_string(), since: now, listeners: None, echo: false, answers: Vec::new() };
+        self.questions.insert(id.clone(), question);
+        self.work.push(Work::Ask { id, channel: linkwire::REQUESTS.to_string(), body, until: now.saturating_add(WAIT) });
+    }
+
+    /// How many have heard this question. None if Redis has no answer, and then nobody is waited for.
+    pub fn counted(&mut self, id: &str, listeners: Option<usize>) {
+        if let Some(question) = self.questions.get_mut(id) { question.listeners = Some(listeners.unwrap_or(0)); }
+    }
+
+    fn read(&mut self, now: u64, hub: &Hub, name: String, elsewhere: Vec<Person>) {
+        let mut players = hub.players(&name);
+        for person in &elsewhere {
+            if !person.player.is_empty() { players.push(person.player.clone()); }
+        }
+        players.sort_unstable();
+        players.dedup();
+        if let Some(room) = self.rooms.get_mut(&name) { room.elsewhere = elsewhere; }
+        // Nobody has to be asked about.
+        if players.is_empty() {
+            self.members(now, &name, Some(Members::new()));
+        } else {
+            self.work.push(Work::Read(name, players));
+        }
+    }
+
+    /// Everybody who was asked about, or None if the database has no answer. Then the messages wait for the next one.
+    /// Only the first failure in a row is worth a line in the log, and returns true.
+    pub fn members(&mut self, now: u64, name: &str, members: Option<Members>) -> bool {
+        let Some(room) = self.rooms.get_mut(name) else { return false };
+        let asked = std::mem::take(&mut room.asked);
+        let elsewhere = std::mem::take(&mut room.elsewhere);
+        let Some(members) = members else {
+            let first = room.failed.is_none();
+            room.failed = Some(now);
+            return first;
+        };
+        room.failed = None;
+        let mut batch = Vec::new();
+        while batch.len() < asked {
+            let Some(waiting) = room.waiting.pop_front() else { break };
+            batch.push(waiting);
+        }
+        let (mut there, mut gone) = (Vec::new(), Vec::new());
+        for person in &elsewhere {
+            match members.get(&person.player) {
+                Some(true) => there.push(person.id.clone()),
+                Some(false) => gone.push(person.id.clone()),
+                None => {}
+            }
+        }
+        self.order(gone, Wish::Leave(vec![name.to_string()]));
+        for Waiting { own, to, name, values, .. } in batch {
+            if own { self.name_everybody(&there, &name, &values); }
+            self.work.push(Work::Give(Input::Publish { to, name, values, members: members.clone() }));
+        }
+        false
+    }
+
+    fn name_everybody(&mut self, there: &[String], event: &str, values: &[Json]) {
+        for some in there.chunks(NAMED) { self.say(some.to_vec(), event, values); }
+        // A note is also for those who come later. This is no room of anybody, so it reaches only the servers.
+        if there.is_empty() && event == "chat:pinned" {
+            if let Some(Json::Text(channel)) = values.first().and_then(|value| value.get("channelId")) {
+                self.say(vec![channel.clone()], event, values);
+            }
+        }
+    }
+
+    // Asks for every room where something waits and no answer is under way.
+    fn ask(&mut self, now: u64, hub: &Hub) {
+        let (mut questions, mut reads) = (Vec::new(), Vec::new());
+        for (name, room) in &mut self.rooms {
+            if room.asked > 0 { continue; }
+            if room.forget(now) { self.work.push(Work::Late); }
+            if room.waiting.is_empty() || room.failed.is_some_and(|at| now.saturating_sub(at) < PAUSE) { continue; }
+            room.asked = room.waiting.len();
+            // What came from outside is only for the people of this server.
+            let is_ours = room.waiting.iter().any(|it| it.own);
+            if is_ours && self.name.is_some() { questions.push(name.clone()); } else { reads.push(name.clone()); }
+        }
+        for name in questions { self.question(now, &name); }
+        for name in reads { self.read(now, hub, name, Vec::new()); }
+        self.rooms.retain(|_, room| !room.waiting.is_empty());
+    }
+
+    // ---- Who is online
+
+    /// The numbers of this server have changed.
+    pub fn due(&mut self) { self.due = true; }
+
+    fn numbers(&mut self, now: u64, from: String, value: &Json) {
+        if value.get("ownWorldOnline").is_some() {
+            if let Some(numbers) = Numbers::read(value, "ownWorldOnline", "ownZoneOnline") { self.learn(now, from, numbers); }
+        } else if let Some(numbers) = Numbers::read(value, "worldOnline", "zoneOnline") {
+            // An original has told everybody nothing but its own part.
+            if self.seen.len() < SERVERS { self.seen.push(numbers.clone()); }
+            self.learn(now, from, numbers);
+        }
+    }
+
+    // The first time it is most likely the part without a name that is nearest.
+    fn learn(&mut self, now: u64, name: String, numbers: Numbers) {
+        self.changed = true;
+        let new = Part { name, numbers, since: now };
+        if let Some(part) = self.parts.iter_mut().find(|part| part.name == new.name) {
+            *part = new;
+            return;
+        }
+        let nameless = self.parts.iter_mut().filter(|part| part.name.is_empty());
+        if let Some(part) = nameless.min_by_key(|part| part.numbers.distance(&new.numbers)) {
+            *part = new;
+        } else if self.parts.len() < SERVERS {
+            self.parts.push(new);
+        }
+    }
+
+    /// The connection that listens is there again. What was said before is lost.
+    pub fn joined(&mut self, now: u64) {
+        self.servers.clear();
+        self.look = Some(self.counted.map_or(now, |at| now.max(at.saturating_add(REST))));
+    }
+
+    fn look(&mut self, now: u64, hub: &Hub) {
+        if !self.look.is_some_and(|at| at <= now) { return; }
+        // As long as nobody is online, nobody sees the numbers, and none can be wrong.
+        let nobody = self.parts.iter().all(|part| part.numbers.world == 0) && hub.numbers().world == 0;
+        if nobody && !self.servers.is_empty() { return; }
+        self.look = Some(now.saturating_add(LOOK));
+        self.work.push(Work::Look(format!("{}?*", linkwire::ANSWERS)));
+    }
+
+    /// The channels for answers to a single server. Everybody who is there has one. None if Redis has no answer.
+    pub fn listening(&mut self, now: u64, channels: Option<Vec<String>>) {
+        let (Some(name), Some(mut servers)) = (&self.name, channels) else { return };
+        servers.sort_unstable();
+        servers.dedup();
+        // Without this server among them it doesn't hear the others at the moment, and `joined` comes later.
+        if !servers.contains(&linkwire::answers(name)) || servers == self.servers { return; }
+        self.servers = servers;
+        self.counted = Some(now);
+        self.question(now, WORLD);
+    }
+
+    // All parts are counted again, because somebody has come or gone.
+    fn recount(&mut self, question: Question) {
+        if !question.echo { return; }
+        let before = std::mem::take(&mut self.parts);
+        for people in &question.answers {
+            self.parts.push(Part { name: String::new(), numbers: Numbers::of(people), since: question.since });
+        }
+        // Whoever has told its numbers in the meantime knows them better.
+        for Part { name, numbers, since } in before {
+            if since >= question.since && !name.is_empty() { self.learn(since, name, numbers); }
+        }
+        self.due = true;
+    }
+
+    fn tell(&mut self, hub: &Hub) {
+        if !self.due && !self.changed { return; }
+        let own = hub.numbers();
+        let mut sum = own.clone();
+        for part in &self.parts { sum.add(&part.numbers); }
+        let everybody = std::mem::take(&mut self.due) || self.seen.iter().any(|seen| seen.distance(&sum) > 0);
+        self.seen.clear();
+        self.changed = false;
+        if !everybody && sum.distance(&self.told) == 0 { return; }
+        let (world, zones) = sum.json();
+        self.told = sum;
+        if everybody {
+            let (own_world, own_zones) = own.json();
+            self.say(vec![WORLD.to_string()], PRESENCE, &[object! {
+                "worldOnline": world.clone(), "zoneOnline": zones.clone(), "ownWorldOnline": own_world, "ownZoneOnline": own_zones,
+            }]);
+        }
+        // The own people need only the sum, in the words of the original.
+        self.work.push(Work::Give(Input::Publish {
+            to: To::room(WORLD), name: PRESENCE.to_string(), values: vec![object! { "worldOnline": world, "zoneOnline": zones }],
+            members: Members::new(),
+        }));
+    }
+
+    // ----
+
+    /// Everything that is to be done now. Call it after whatever has come, and at least every 200 ms.
+    pub fn step(&mut self, now: u64, hub: &Hub) -> Vec<Work> {
+        let mut over = Vec::new();
+        for (id, question) in &self.questions {
+            if question.is_over(now) { over.push(id.clone()); }
+        }
+        for id in over {
+            let Some(question) = self.questions.remove(&id) else { continue };
+            if question.room == WORLD {
+                self.recount(question);
+            } else {
+                let Question { room, answers, .. } = question;
+                self.read(now, hub, room, answers.into_iter().flatten().collect());
+            }
+        }
+        self.ask(now, hub);
+        self.look(now, hub);
+        self.tell(hub);
+        std::mem::take(&mut self.work)
+    }
+}

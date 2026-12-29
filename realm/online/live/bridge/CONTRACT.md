@@ -8,7 +8,7 @@ milliseconds. The bridge measures its own elapsed time with Instant.
 2. Pass each /socket.io/ request to request. Keep draining the same request
    queue. A completed poll can return another pipelined HTTP request.
 3. Drain jobs after each operation and before sleeping. Only Lookup and Chat
-   appear there. The application owns worker admission and persistence. Resolve
+   appear there, and Presence after share. The application owns worker admission and persistence. Resolve
    failed lookups with a missing membership so the next lookup can run.
 4. Call apply for application answers and committed events in order. Wake the
    owner thread when these arrive.

@@ -1,0 +1,62 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.json.types use
+    List as Items, Object, tree-Json as Json, tree-Json-Object-pair-list as Json-Object-pair-list,
+    tree-Json-Object-pair-list-back as Json-Object-pair-list-back,
+    tree-Json-Object-pair-list-cons as Json-Object-pair-list-cons,
+    tree-Json-Object-pair-list-nil as Json-Object-pair-list-nil, tree-Json-Object-pair-make as Json-Object-pair-make,
+    tree-Json-list as Json-list, tree-Json-list-back as Json-list-back, tree-Json-list-cons as Json-list-cons,
+    tree-Json-list-nil as Json-list-nil
+use Rattle.linkwire.crate.given as given
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.List use List
+
+-- A value is larger than each part of it.
+abbrev mutual
+  nodes : Json → ℕ
+  nodes (Items it) = list_nodes it + 1
+  nodes (Object it) = pair_nodes it + 1
+  nodes _ = 1
+
+  list_nodes : Json-list → ℕ
+  list_nodes Json-list-nil = 0
+  list_nodes (Json-list-cons it rest) = nodes it + list_nodes rest
+
+  pair_nodes : Json-Object-pair-list → ℕ
+  pair_nodes Json-Object-pair-list-nil = 0
+  pair_nodes (Json-Object-pair-list-cons (Json-Object-pair-make _ it) rest) = nodes it + pair_nodes rest
+
+abbrev pub pack-push-size : MutValue (List ℕ) → RefValue Json → ℕ
+pack-push-size _ value = nodes value.now
+
+abbrev pub pack-push {𝓁} : given.pack-push-given {𝓁, _}
+pack-push = record {
+  loop-item = λ now. list_nodes (Json-list-back now.item-iterator) + 1 ≤ nodes now.args.value.now;
+  loop-name = λ now. pair_nodes (Json-Object-pair-list-back now.name-iterator) + 1 ≤ nodes now.args.value.now;
+  loop-name-measure = λ now. length now.name-iterator;
+}
+
+-- A mark takes three steps: the value, what stands behind the mark, and the first item.
+abbrev pub pack-read_value-size : RefValue (List ℕ) → ℕ → MutValue ℕ → ℕ
+pack-read_value-size bytes _ _ = 3 * length bytes.now
+
+abbrev pub pack-read_list-size : RefValue (List ℕ) → ℕ → ℕ → MutValue ℕ → ℕ
+pack-read_list-size bytes _ _ _ = 3 * length bytes.now + 2
+
+abbrev pub pack-read_map-size : RefValue (List ℕ) → ℕ → ℕ → MutValue ℕ → ℕ
+pack-read_map-size bytes _ _ _ = 3 * length bytes.now + 2
+
+abbrev pub pack-read_list {𝓁} : given.pack-read_list-given {𝓁, _}
+pack-read_list = record {
+  loop-missing = λ now. length now.rest.now ≤ length now.args.bytes.now;
+  loop-missing-measure = λ now. now.missing;
+}
+
+abbrev pub pack-read_map {𝓁} : given.pack-read_map-given {𝓁, _}
+pack-read_map = record {
+  loop-missing = λ now. length now.rest.now ≤ length now.args.bytes.now;
+  loop-missing-measure = λ now. now.missing;
+}

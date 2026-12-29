@@ -5,6 +5,7 @@
 
 mod chat;
 mod handshake;
+mod others;
 mod transport;
 #[cfg(test)]
 mod tests;
@@ -12,8 +13,10 @@ mod tests;
 use json::{Json, object};
 pub use handshake::{Method, handshake};
 use jwt::Claims;
+use linkwire::Person;
+pub use others::{Heard, Numbers, Others, Work, answer, channels, heard};
 use packets::Packet;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use transport::Session;
 
 pub type Ticket = u64;
@@ -44,6 +47,29 @@ pub struct Time {
     pub unix: u64,
 }
 
+/// The signed-in connections in these rooms, or all without a room, but nobody in the rooms of `except`.
+/// Every connection is a room of its own too.
+#[derive(Clone, Default, Drop)]
+pub struct To {
+    pub rooms: BTreeSet<String>,
+    pub except: BTreeSet<String>,
+}
+
+impl To {
+    pub fn room(name: &str) -> Self {
+        let mut to = Self::default();
+        to.rooms.insert(name.to_string());
+        to
+    }
+
+    pub fn new(rooms: Vec<String>, except: Vec<String>) -> Self {
+        let mut to = Self::default();
+        for name in rooms { to.rooms.insert(name); }
+        for name in except { to.except.insert(name); }
+        to
+    }
+}
+
 #[derive(Drop)]
 pub enum Input {
     Tick,
@@ -59,9 +85,14 @@ pub enum Input {
     /// Answer to Lookup. None means the lookup failed.
     Membership(String, u64, Option<Membership>),
     /// Committed application deliveries. Only the room of a zone or a guild needs its members.
-    Publish { room: String, name: String, value: Json, members: Members },
+    Publish { to: To, name: String, values: Vec<Json>, members: Members },
     Direct(String, String, Json),
+    /// Tells everybody in this room why, and ends their connections.
     Revoke(String, String),
+    /// Orders of another server.
+    Join(To, Vec<String>),
+    Leave(To, Vec<String>),
+    End(To),
     /// Ends every session and opens no other one. The clients connect again by themselves, to the next process.
     Stop,
 }
@@ -83,6 +114,8 @@ pub enum Effect {
     Lookup { socket: String, serial: u64, player: String },
     /// The application checks the rate limit and saves chat, or confirms the admin role for pin and unpin.
     Chat { socket: String, actor: Claims, event: String, value: Json },
+    /// The online numbers have changed. Only a hub with `share` leaves it to the caller to tell them.
+    Presence,
 }
 
 #[derive(Drop)]
@@ -91,6 +124,7 @@ struct Context {
     effects: Vec<Effect>,
     key: Vec<u8>,
     presence: Option<u64>,
+    shared: bool,
     online_changed: bool,
     pins: Vec<(String, Json)>,
     /// Who has signed in during this step.
@@ -149,13 +183,16 @@ impl Hub {
         Self {
             sessions: Vec::new(), limit,
             ctx: Context {
-                time: Time { elapsed: 0, unix: 0 }, effects: Vec::new(), key, presence: None, online_changed: true, pins: Vec::new(),
-                joined: None, said: BTreeMap::new(), begun: 0,
+                time: Time { elapsed: 0, unix: 0 }, effects: Vec::new(), key, presence: None, shared: false, online_changed: true,
+                pins: Vec::new(), joined: None, said: BTreeMap::new(), begun: 0,
             },
         }
     }
 
     pub fn count(&self) -> usize { self.sessions.len() }
+
+    /// Others belong to the same world, so the numbers of this hub are only a part.
+    pub fn share(&mut self) { self.ctx.shared = true; }
 
     fn evict(&mut self) {
         let mut counts = BTreeMap::new();
@@ -222,20 +259,18 @@ impl Hub {
     pub fn take_online(&mut self) -> Option<(usize, Vec<String>)> {
         if !self.ctx.online_changed { return None; }
         self.ctx.online_changed = false;
-        Some(self.listeners(None))
+        Some(self.listeners(&To::default()))
     }
 
-    /// Only zone and guild deliveries need the application to check membership.
-    pub fn players(&self, room: &str) -> Vec<String> { self.listeners(Some(room)).1 }
+    /// Each player in this room once.
+    pub fn players(&self, room: &str) -> Vec<String> { self.listeners(&To::room(room)).1 }
 
-    fn listeners(&self, room: Option<&str>) -> (usize, Vec<String>) {
+    fn listeners(&self, to: &To) -> (usize, Vec<String>) {
         let mut players = Vec::new();
         for session in &self.sessions {
-            let player = match room {
-                Some(name) => session.rooms.listener(name),
-                None => session.rooms.actor.as_ref().map(|actor| actor.player.as_str()),
-            };
-            if let Some(id) = player { players.push(id.to_string()); }
+            if session.rooms.within(&session.socket, to) {
+                if let Some(actor) = &session.rooms.actor { players.push(actor.player.clone()); }
+            }
         }
         let count = players.len();
         players.sort_unstable();
@@ -243,15 +278,53 @@ impl Hub {
         (count, players)
     }
 
-    fn publish(&mut self, room: &str, name: String, value: Json, members: &Members) {
+    pub fn people(&self, to: &To) -> Vec<Person> {
+        let mut people = Vec::new();
+        for session in &self.sessions {
+            if !session.rooms.within(&session.socket, to) { continue; }
+            if let Some(actor) = &session.rooms.actor {
+                let rooms = session.rooms.names(&session.socket).iter().flatten().map(|name| name.to_string()).collect();
+                people.push(Person { id: session.socket.clone(), player: actor.player.clone(), rooms });
+            }
+        }
+        people
+    }
+
+    /// Every room with somebody in it.
+    pub fn rooms(&self) -> Vec<String> {
+        let mut rooms = BTreeSet::new();
+        for session in &self.sessions {
+            for name in session.rooms.names(&session.socket).iter().flatten() { rooms.insert(name.to_string()); }
+        }
+        rooms.into_iter().collect()
+    }
+
+    pub fn numbers(&self) -> Numbers {
+        let mut numbers = Numbers::default();
+        for session in &self.sessions {
+            if session.rooms.actor.is_some() { numbers.count(session.rooms.zone()); }
+        }
+        numbers
+    }
+
+    fn publish(&mut self, to: &To, name: String, values: Vec<Json>, members: &Members) {
         if name == "chat:pinned" {
-            self.ctx.pin(room, &value);
+            if let Some(value) = values.first() { self.ctx.pin(value); }
         }
         let mut bytes = Vec::new();
-        packets::push_packet(&mut bytes, &Packet::Event(name, vec![value]));
+        packets::push_packet(&mut bytes, &Packet::Event(name, values));
         for session in &mut self.sessions {
-            if session.rooms.receives(room, members) {
+            if session.rooms.receives(&session.socket, to, members) {
                 session.deliver(&bytes, &mut self.ctx);
+            }
+        }
+    }
+
+    fn end(&mut self, to: &To, last: Option<Packet>) {
+        for session in &mut self.sessions {
+            if session.rooms.within(&session.socket, to) {
+                if let Some(packet) = &last { session.queue(packet, &mut self.ctx); }
+                session.disconnect(&mut self.ctx);
             }
         }
     }
@@ -264,8 +337,13 @@ impl Hub {
         self.sessions.retain(|s| !s.done);
         if self.ctx.presence.is_some_and(|due| due <= time.elapsed) {
             self.ctx.presence = None;
-            let event = chat::presence(&self.sessions);
-            self.publish("chat:world", "chat:presence".to_string(), event, &Members::new());
+            if self.ctx.shared {
+                self.ctx.effects.push(Effect::Presence);
+            } else {
+                let (world, zones) = self.numbers().json();
+                let event = object! { "worldOnline": world, "zoneOnline": zones };
+                self.publish(&To::room("chat:world"), "chat:presence".to_string(), vec![event], &Members::new());
+            }
         }
     }
 
@@ -294,7 +372,22 @@ impl Hub {
                     s.rooms.answer(&s.socket, serial, rooms, &mut self.ctx);
                 }
             }
-            Input::Publish { room, name, value, members } => self.publish(&room, name, value, &members),
+            Input::Publish { to, name, values, members } => self.publish(&to, name, values, &members),
+            Input::Join(to, rooms) => {
+                for session in &mut self.sessions {
+                    if session.rooms.within(&session.socket, &to) {
+                        for room in &rooms { session.rooms.join(room); }
+                    }
+                }
+            }
+            Input::Leave(to, rooms) => {
+                for session in &mut self.sessions {
+                    if session.rooms.within(&session.socket, &to) {
+                        for room in &rooms { session.rooms.leave(room); }
+                    }
+                }
+            }
+            Input::End(to) => self.end(&to, None),
             Input::Direct(socket, name, value) => {
                 if let Some(s) = self.sessions.iter_mut().find(|s| s.socket == socket && s.rooms.actor.is_some()) {
                     s.queue(&Packet::Event(name, vec![value]), &mut self.ctx);
@@ -303,15 +396,12 @@ impl Hub {
             Input::Stop => {
                 self.limit = 0;
                 for session in &mut self.sessions { session.abort(1001, &mut self.ctx); }
+                // The others don't have to find out by themselves that these people are gone.
+                if self.ctx.shared { self.ctx.effects.push(Effect::Presence); }
             }
             Input::Revoke(room, reason) => {
                 let event = Packet::Event("session:revoked".to_string(), vec![object! { "reason": reason }]);
-                for session in &mut self.sessions {
-                    if session.rooms.personal(&room) {
-                        session.queue(&event, &mut self.ctx);
-                        session.disconnect(&mut self.ctx);
-                    }
-                }
+                self.end(&To::room(&room), Some(event));
             }
         }
         if let Some(player) = self.ctx.joined.take() {

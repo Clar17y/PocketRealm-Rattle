@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
 use std::io::{self, BufWriter, Write};
-use onlinelive::{Effect, Hub, Input, Members, Membership, Time};
+use onlinelive::{Effect, Hub, Input, Members, Membership, Time, To};
 
 // The script names those who are members. The others of the room are not.
 fn members(hub: &Hub, room: &str, players: &str) -> Members {
@@ -29,7 +29,7 @@ fn input(hub: &Hub, fields: &[&str]) -> Option<Input> {
             Some(Membership { zone: Some(zone.to_string()), guild: Some(guild.to_string()) }),
         ),
         ["publish", room, name, value, players] => Input::Publish {
-            room: room.to_string(), name: name.to_string(), value: json::read(value.as_bytes())?,
+            to: To::room(room), name: name.to_string(), values: vec![json::read(value.as_bytes())?],
             members: members(hub, room, players),
         },
         ["direct", socket, name, value] => Input::Direct(socket.to_string(), name.to_string(), json::read(value.as_bytes())?),
@@ -68,7 +68,7 @@ fn main() -> io::Result<()> {
                         out.write_all(&text)?;
                         write!(out, "\t")?;
                     }
-                    Effect::Reply(_, _, _) => write!(out, "unexpected\t")?,
+                    Effect::Reply(_, _, _) | Effect::Presence => write!(out, "unexpected\t")?,
                 }
             }
         }

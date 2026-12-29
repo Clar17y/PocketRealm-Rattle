@@ -1,6 +1,7 @@
 //! Database work never runs on the socket thread. What is for everybody, for one player or for one socket
-//! goes out at once. The room of a zone or a guild needs a read of its members first. Each has a queue of
-//! its own, so nobody waits for the room of others, and one read serves all that waited when it began.
+//! goes out at once. The room of a zone or a guild needs a read of its members first. `onlinelive::Others` says
+//! when, and keeps the messages until then. In a world with several servers it also says what the others are told
+//! and asked. This thread never waits for Redis either: `Store::send` has a queue, and questions have a thread.
 
 use crate::{Arc, Bell, Clock, Done, Door, Duration, Failure, Instant, Ticket, VecDeque, chat, late, mpsc};
 use crate::entry::Lookup;
@@ -8,15 +9,17 @@ use crate::log::Trace;
 use json::{Json, object};
 use jwt::Claims;
 use livebridge::Bridge;
-use onlinelive::{Effect, Input, Members, Membership};
+use onlinelink::{Answer as Reply, Listener, PATIENCE, Store};
+use onlinelive::{Effect, Heard, Input, Members, Membership, Others, To, Work as Next};
 use onlineworks::{Act, Board, Fault, Live, Mode, Target, Tx, Work};
-use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
-/// Messages that wait in one room, and how long they do while the database gives no answer.
-const KEPT: usize = 256;
-const PATIENCE_SECS: u64 = 30;
-/// Before the same room is read again after a failure.
-const PAUSE_MS: u64 = 250;
+/// What other servers have said may wait here, in bytes. Each message counts at least as `LEAST`. The longest answer needs half of it.
+const MOST: usize = 16 << 20;
+const LEAST: usize = 1 << 10;
+/// So many of them have their turn before the door is looked at again.
+const ROUND: usize = 256;
 
 pub(crate) type Publish = mpsc::Sender<Vec<Live>>;
 
@@ -32,9 +35,11 @@ pub fn send(publish: &Publish, bell: &Bell, mut batch: Vec<Live>) {
 enum Read { Player(String), Zone(String, Vec<String>), Guild(String, Vec<String>) }
 
 impl Read {
-    fn room(room: &str, players: Vec<String>) -> Option<Self> {
-        if let Some(id) = room.strip_prefix("chat:zone:") { return Some(Self::Zone(id.to_string(), players)); }
-        room.strip_prefix("chat:guild:").map(|id| Self::Guild(id.to_string(), players))
+    fn room(room: &str, players: Vec<String>) -> Self {
+        match room.strip_prefix("chat:zone:") {
+            Some(id) => Self::Zone(id.to_string(), players),
+            None => Self::Guild(room.strip_prefix("chat:guild:").unwrap_or_default().to_string(), players),
+        }
     }
 }
 
@@ -76,7 +81,7 @@ fn delivery(event: Live) -> Option<Input> {
             let reason = value.and_then(|v| field(&v, "reason")).unwrap_or_else(|| "session_revoked".to_string());
             Input::Revoke(id, reason)
         }
-        Target::Room(room) => Input::Publish { room, name: event.event, value: value?, members: Members::new() },
+        Target::Room(room) => Input::Publish { to: To::room(&room), name: event.event, values: vec![value?], members: Members::new() },
     })
 }
 
@@ -100,44 +105,77 @@ fn members(players: Vec<String>, answer: Json) -> Option<Members> {
     Some(members)
 }
 
-enum Answer { Give(Input), Members(String, Option<Members>) }
-
-#[derive(Default)]
-struct Room {
-    // The oldest first, with the time at which each came.
-    waiting: VecDeque<(Instant, String, Json)>,
-    // So many of them get the answer of the read that is under way. Without one it is zero.
-    asked: usize,
-    failed: Option<Instant>,
+enum Answer {
+    Give(Input),
+    Members(String, Option<Members>),
+    /// How many servers have heard this question, and which channels have a listener.
+    Counted(String, Option<usize>),
+    Listening(Option<Vec<String>>),
+    /// The first word of a new connection to the others, and what they say.
+    Joined,
+    Heard(usize, Heard),
 }
 
-impl Room {
-    fn give(&mut self, name: &str, many: usize, members: &Members) -> Vec<Input> {
-        let mut out = Vec::new();
-        for _ in 0..many {
-            let Some((_, event, value)) = self.waiting.pop_front() else { break };
-            out.push(Input::Publish { room: name.to_string(), name: event, value, members: members.clone() });
-        }
-        out
+/// The ear of the listening thread. It never waits. If too much waits already, a message is lost, as in a break of the connection.
+struct Ear<R: Fn()> { name: String, answers: mpsc::Sender<Answer>, held: Arc<AtomicUsize>, lost: bool, ring: R }
+
+impl<R: Fn() + Send> Listener for Ear<R> {
+    fn joined(&mut self) {
+        let _ = self.answers.send(Answer::Joined);
+        (self.ring)();
     }
 
-    // Only while no read counts on the first ones.
-    fn forget(&mut self) -> bool {
-        let mut some = false;
-        while self.waiting.front().is_some_and(|(since, _, _)| since.elapsed() >= Duration::from_secs(PATIENCE_SECS)) {
-            self.waiting.pop_front();
-            some = true;
+    fn heard(&mut self, channel: &str, body: Vec<u8>) {
+        let Some(heard) = onlinelive::heard(&self.name, channel, &body) else { return };
+        let size = body.len().max(LEAST);
+        let is_full = self.held.load(Ordering::Relaxed) + size > MOST;
+        if is_full {
+            if !self.lost { Trace::background("-", "others").crowded(); }
+        } else {
+            self.held.fetch_add(size, Ordering::Relaxed);
+            let _ = self.answers.send(Answer::Heard(size, heard));
+            (self.ring)();
         }
-        some
+        self.lost = is_full;
     }
 }
+
+/// What has to wait for Redis.
+enum Question { Ask { id: String, channel: String, body: Vec<u8>, until: Instant }, Look(String) }
+
+fn ask(store: &dyn Store, question: Question) -> Answer {
+    match question {
+        Question::Ask { id, channel, body, until } => {
+            let within = until.saturating_duration_since(Instant::now()).min(PATIENCE);
+            let count = match store.ask(&[b"PUBLISH", channel.as_bytes(), &body], within) {
+                Ok(Reply::Number(count)) => usize::try_from(count).ok(),
+                _ => None,
+            };
+            Answer::Counted(id, count)
+        }
+        Question::Look(pattern) => {
+            let text = |name| if let Reply::Text(name) = name { String::from_utf8(name).ok() } else { None };
+            Answer::Listening(match store.ask(&[b"PUBSUB", b"CHANNELS", pattern.as_bytes()], PATIENCE) {
+                Ok(Reply::List(names)) => Some(names.into_iter().filter_map(text).collect()),
+                _ => None,
+            })
+        }
+    }
+}
+
+/// The other servers of the world.
+struct Shared { store: &'static dyn Store, questions: mpsc::Sender<Question> }
 
 pub struct Messages {
     events: mpsc::Receiver<Vec<Live>>,
-    rooms: BTreeMap<String, Room>,
+    others: Others,
+    start: Instant,
     answers: mpsc::Sender<Answer>,
     ready: mpsc::Receiver<Answer>,
     rates: chat::Rates,
+    shared: Option<Shared>,
+    /// How much of what others have said waits in `ready`.
+    held: Arc<AtomicUsize>,
 }
 
 // Nobody is an administrator as long as the database doesn't say so.
@@ -154,8 +192,13 @@ fn pin(board: &Board, bell: Bell, publish: Publish, socket: String, actor: Claim
 impl Messages {
     pub fn new(events: mpsc::Receiver<Vec<Live>>) -> Self {
         let (answers, ready) = mpsc::channel();
-        Self { events, rooms: BTreeMap::new(), answers, ready, rates: Default::default() }
+        Self {
+            events, others: Others::new(None), start: Instant::now(), answers, ready, rates: Default::default(), shared: None,
+            held: Arc::default(),
+        }
     }
+
+    fn now(&self) -> u64 { u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX) }
 
     fn lookup(&self, board: &Board, bell: Bell, socket: String, serial: u64, player: String) {
         let answers = self.answers.clone();
@@ -171,58 +214,59 @@ impl Messages {
         }
     }
 
-    /// What goes out now. The rest waits in its room.
-    fn sort(&mut self, event: Live) -> Option<Input> {
-        let input = delivery(event)?;
-        let Input::Publish { room, name, value, members } = input else { return Some(input) };
-        if Read::room(&room, Vec::new()).is_none() { return Some(Input::Publish { room, name, value, members }); }
-        let place = self.rooms.entry(room).or_default();
-        if place.waiting.len() >= KEPT {
-            Trace::background("-", "delivery").crowded();
-        } else { place.waiting.push_back((Instant::now(), name, value)); }
-        None
+    fn read(&mut self, board: &Board, bell: Bell, room: String, players: Vec<String>) {
+        let (answers, own) = (self.answers.clone(), room.clone());
+        let refused = board.put(Box::new(Read::room(&room, players.clone())), move |result| {
+            let members = body("delivery", result).and_then(|answer| members(players, answer));
+            let _ = answers.send(Answer::Members(own, members));
+            bell.ring();
+        }).is_err();
+        if refused && self.others.members(self.now(), &room, None) { Trace::background("-", "delivery").crowded(); }
     }
 
-    fn answered(&mut self, name: &str, members: Option<Members>) -> Vec<Input> {
-        let Some(room) = self.rooms.get_mut(name) else { return Vec::new() };
-        let asked = std::mem::replace(&mut room.asked, 0);
-        room.failed = if members.is_none() { Some(Instant::now()) } else { None };
-        members.map_or(Vec::new(), |members| room.give(name, asked, &members))
+    /// Its threads wake the door, so it can't begin before there is one.
+    fn join(&mut self, live: &mut Bridge, door: &Door) {
+        let Some(store) = onlinelink::shared() else { return };
+        if self.shared.is_some() { return; }
+        let name: String = store.token().chars().take(16).collect();
+        let (questions, waiting) = mpsc::channel();
+        let (answers, bell) = (self.answers.clone(), door.bell());
+        // Without this thread every question ends at once, like one without Redis.
+        let _ = thread::Builder::new().spawn(move || for question in waiting {
+            let _ = answers.send(ask(store, question));
+            bell.ring();
+        });
+        let (pattern, channels) = onlinelive::channels(&name);
+        let channels: Vec<&str> = channels.iter().map(String::as_str).collect();
+        let bell = door.bell();
+        let ear = Ear { name: name.clone(), answers: self.answers.clone(), held: self.held.clone(), lost: false, ring: move || bell.ring() };
+        if let Err(message) = onlinelink::listen(&[pattern.as_str()], &channels, ear) { crate::log::say(message); }
+        live.share();
+        self.others = Others::new(Some(name));
+        self.shared = Some(Shared { store, questions });
     }
 
-    // Starts one read for each room where something waits and no other read is under way.
-    // The messages of a room without anybody come back, because nobody has to be asked about.
-    fn ask(&mut self, live: &Bridge, board: &Board, bell: &Bell) -> Vec<Input> {
-        let mut free = Vec::new();
-        for (name, room) in &mut self.rooms {
-            if room.asked > 0 { continue; }
-            if room.forget() { Trace::background("-", "delivery").failed(&late()); }
-            if room.waiting.is_empty() || room.failed.is_some_and(|at| at.elapsed() < Duration::from_millis(PAUSE_MS)) { continue; }
-            let players = live.players(name);
-            if players.is_empty() {
-                let all = room.waiting.len();
-                free.extend(room.give(name, all, &Members::new()));
-                continue;
-            }
-            let Some(read) = Read::room(name, players.clone()) else { continue };
-            let (answers, bell, own) = (self.answers.clone(), bell.clone(), name.clone());
-            if board.put(Box::new(read), move |result| {
-                let members = body("delivery", result).and_then(|answer| members(players, answer));
-                let _ = answers.send(Answer::Members(own, members));
-                bell.ring();
-            }).is_ok() {
-                room.asked = room.waiting.len();
-            } else {
-                if room.failed.is_none() { Trace::background("-", "delivery").crowded(); }
-                room.failed = Some(Instant::now());
-            }
+    /// None if there is no answer, or if the others have had their turn. `heard` counts what they said in this round.
+    fn next(&self, heard: &mut usize) -> Option<Answer> {
+        if *heard >= ROUND { return None; }
+        let answer = self.ready.try_recv().ok()?;
+        if let Answer::Heard(size, _) = &answer {
+            *heard += 1;
+            self.held.fetch_sub(*size, Ordering::Relaxed);
         }
-        self.rooms.retain(|_, room| !room.waiting.is_empty());
-        free
+        Some(answer)
     }
+
+    fn publish(&self, channel: String, body: Vec<u8>) {
+        if let Some(shared) = &self.shared { shared.store.send(vec![b"PUBLISH".to_vec(), channel.into_bytes(), body]); }
+    }
+
+    fn question(&self, question: Question) -> bool { self.shared.as_ref().is_some_and(|shared| shared.questions.send(question).is_ok()) }
 
     pub fn drain(&mut self, live: &mut Bridge, door: &mut Door, requests: &mut VecDeque<(Ticket, onlinedoor::Request)>,
                  board: &Arc<Board>, publish: &Publish, clock: &Arc<Clock>) {
+        self.join(live, door);
+        let mut heard_now = 0;
         loop {
             for job in std::mem::take(&mut live.jobs) {
                 match job {
@@ -238,14 +282,19 @@ impl Messages {
                             live.apply(door, requests, clock(), chat::early(socket));
                         }
                     }
+                    Effect::Presence => self.others.due(),
                     _ => {}
                 }
             }
-            let mut inputs = Vec::new();
-            while let Ok(answer) = self.ready.try_recv() {
+            let now = self.now();
+            while let Some(answer) = self.next(&mut heard_now) {
                 match answer {
-                    Answer::Give(input) => inputs.push(input),
-                    Answer::Members(room, members) => inputs.extend(self.answered(&room, members)),
+                    Answer::Give(input) => self.others.own(now, input),
+                    Answer::Members(room, members) => { self.others.members(now, &room, members); }
+                    Answer::Counted(id, count) => self.others.counted(&id, count),
+                    Answer::Listening(channels) => self.others.listening(now, channels),
+                    Answer::Joined => self.others.joined(now),
+                    Answer::Heard(_, heard) => self.others.heard(now, heard),
                 }
             }
             while let Ok(batch) = self.events.try_recv() {
@@ -255,15 +304,33 @@ impl Messages {
                             let (out, bell) = (publish.clone(), door.bell());
                             onlinerounds::schedule_rounds(board, true, seed, move |live| send(&out, &bell, live));
                         }
-                    } else {
-                        inputs.extend(self.sort(event));
+                    } else if let Some(input) = delivery(event) {
+                        self.others.own(now, input);
                     }
                 }
             }
-            inputs.extend(self.ask(live, board, &door.bell()));
-            if inputs.is_empty() && live.jobs.is_empty() { break; }
-            for input in inputs { live.apply(door, requests, clock(), input); }
+            let next = self.others.step(now, live.hub());
+            if next.is_empty() && live.jobs.is_empty() { break; }
+            for it in next {
+                match it {
+                    Next::Give(input) => live.apply(door, requests, clock(), input),
+                    Next::Read(room, players) => self.read(board, door.bell(), room, players),
+                    Next::Full => Trace::background("-", "delivery").crowded(),
+                    Next::Late => Trace::background("-", "delivery").failed(&late()),
+                    Next::Say(channel, body) => self.publish(channel, body),
+                    Next::Answer(request) => {
+                        if let Some((channel, body)) = onlinelive::answer(live.hub(), request) { self.publish(channel, body); }
+                    }
+                    Next::Ask { id, channel, body, until } => {
+                        let until = Instant::now() + Duration::from_millis(until.saturating_sub(now));
+                        if !self.question(Question::Ask { id: id.clone(), channel, body, until }) { self.others.counted(&id, None); }
+                    }
+                    Next::Look(pattern) => { self.question(Question::Look(pattern)); }
+                }
+            }
         }
+        // The rest comes right after the next look at the door.
+        if heard_now >= ROUND { door.bell().ring(); }
         if let Some((sessions, players)) = live.take_online() {
             crate::schedule::presence(sessions, players.len());
             onlinepeople::set_online_players(&players);
@@ -274,32 +341,115 @@ impl Messages {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Answers with what is given, and remembers the words and the time.
+    struct Fixed(Result<Reply, onlinelink::Away>, Mutex<Vec<(Vec<u8>, Duration)>>);
+
+    impl Store for Fixed {
+        fn ask(&self, words: &[&[u8]], within: Duration) -> Result<Reply, onlinelink::Away> {
+            self.1.lock().unwrap().push((words.join(&b' '), within));
+            self.0.clone()
+        }
+        fn send(&self, _: Vec<Vec<u8>>) {}
+        fn token(&self) -> String { String::new() }
+    }
 
     #[test]
-    fn a_room_keeps_its_messages_until_a_read_succeeds() {
-        let (_publish, events) = mpsc::channel();
-        let mut messages = Messages::new(events);
-        let live = |to: Target, value: &str| Live { to, event: "a".to_string(), json: value.to_string() };
-        let zone = |value: &str| live(Target::Room("chat:zone:z".to_string()), value);
-        // Only the room of the zone waits.
-        assert!(messages.sort(zone("1")).is_none());
-        assert!(matches!(messages.sort(live(Target::Room("chat:world".to_string()), "1")), Some(Input::Publish { .. })));
-        assert!(matches!(messages.sort(live(Target::Revoke("p".to_string()), "{}")), Some(Input::Revoke(_, _))));
-        messages.rooms.get_mut("chat:zone:z").unwrap().asked = 1;
-        assert!(messages.sort(zone("2")).is_none());
-        // Nobody sees anything after a failed read, and both messages are still there.
-        assert!(messages.answered("chat:zone:z", None).is_empty());
-        let room = messages.rooms.get_mut("chat:zone:z").unwrap();
-        assert!(room.waiting.len() == 2 && room.asked == 0 && room.failed.is_some());
-        // The next read began before the second one came.
-        room.asked = 1;
+    fn redis_says_how_many_have_heard_a_question() {
+        let question = |ago: u64| Question::Ask {
+            id: "q".to_string(), channel: "c".to_string(), body: b"b".to_vec(), until: Instant::now() + Duration::from_millis(800 - ago),
+        };
+        for (answer, count) in [
+            (Ok(Reply::Number(2)), Some(2)), (Ok(Reply::Number(-1)), None), (Ok(Reply::Nothing), None), (Err(onlinelink::Away), None),
+        ] {
+            let store = Fixed(answer, Mutex::default());
+            assert!(matches!(ask(&store, question(0)), Answer::Counted(id, found) if id == "q" && found == count));
+            assert!(matches!(ask(&store, question(800)), Answer::Counted(_, _)));
+            let asked = store.1.lock().unwrap();
+            // At most half a second for Redis, and nothing if others have used up the time.
+            assert!(asked[0] == (b"PUBLISH c b".to_vec(), PATIENCE) && asked[1].1.is_zero());
+        }
+        let names = Ok(Reply::List(vec![Reply::Text(b"a".to_vec()), Reply::Number(1), Reply::Text(vec![255]), Reply::Text(b"b".to_vec())]));
+        let store = Fixed(names, Mutex::default());
+        assert!(matches!(ask(&store, Question::Look("p*".to_string())), Answer::Listening(Some(found)) if found == ["a", "b"]));
+        assert_eq!(store.1.lock().unwrap()[0].0, b"PUBSUB CHANNELS p*");
+        assert!(matches!(ask(&Fixed(Err(onlinelink::Away), Mutex::default()), Question::Look(String::new())), Answer::Listening(None)));
+    }
+
+    const CHAT: &str = "pocketrealm:realtime:chat-message";
+
+    fn chat(size: usize) -> Vec<u8> { format!(r#"{{"channelId":"world","message":"{}"}}"#, "x".repeat(size)).into_bytes() }
+
+    /// The ear of a server with the name `one`, and where its words go.
+    fn ear() -> (Ear<impl Fn() + Send>, Messages) {
+        let messages = Messages::new(mpsc::channel().1);
+        let (answers, held) = (messages.answers.clone(), messages.held.clone());
+        (Ear { name: "one".to_string(), answers, held, lost: false, ring: || {} }, messages)
+    }
+
+    /// Takes everything out, and says how much each round has found.
+    fn rounds(messages: &Messages) -> Vec<usize> {
+        let round = || {
+            let mut heard = 0;
+            std::iter::from_fn(|| messages.next(&mut heard)).count()
+        };
+        std::iter::repeat_with(round).take_while(|count| *count > 0).collect()
+    }
+
+    #[test]
+    fn the_ear_never_waits_and_holds_only_so_much() {
+        let (mut ear, messages) = ear();
+        ear.joined();
+        assert!(matches!(messages.next(&mut 0), Some(Answer::Joined)));
+        // Its own question comes back too. Everything else that it says itself is dropped before it waits, and so is nonsense.
+        let own = |id: &str| format!(r#"{{"uid":"one",{id}"type":5,"opts":{{"rooms":["r"]}}}}"#).into_bytes();
+        ear.heard("socket.io-request#/#", own(""));
+        ear.heard("socket.io-request#/#", own(r#""requestId":"one-1","#));
+        ear.heard(CHAT, b"nonsense".to_vec());
+        assert!(matches!(messages.next(&mut 0), Some(Answer::Heard(LEAST, Heard::Echo(id))) if id == "one-1"));
+        assert!(messages.next(&mut 0).is_none());
+        let mut fill = |count: usize, size: usize| {
+            for _ in 0..count { ear.heard(CHAT, chat(size)); }
+            rounds(&messages).iter().sum::<usize>()
+        };
+        // Whatever is taken out makes room again.
+        assert_eq!((fill(20_000, 1), fill(20, 1_000_000), fill(20_000, 1)), (MOST / LEAST, 16, MOST / LEAST));
+        // The longest answer has a place beside a thousand messages.
+        for _ in 0..1_000 { ear.heard(CHAT, chat(1)); }
+        let answer = |rest: &str| format!(r#"{{"requestId":"one-1","sockets":[],"rest":"{rest}"}}"#).into_bytes();
+        let long = answer(&"x".repeat((8 << 20) - answer("").len()));
+        assert_eq!(long.len(), 8 << 20);
+        ear.heard("socket.io-response#/#one#", long);
+        assert_eq!(rounds(&messages).iter().sum::<usize>(), 1_001);
+    }
+
+    #[test]
+    fn others_never_keep_the_thread_for_themselves() {
+        let (mut ear, messages) = ear();
+        for _ in 0..ROUND + 10 { ear.heard(CHAT, chat(1)); }
+        assert_eq!(rounds(&messages), [ROUND, 10]);
+        // What this server itself has asked for doesn't count.
+        for _ in 0..ROUND + 10 { messages.answers.send(Answer::Joined).unwrap(); }
+        assert_eq!(rounds(&messages), [ROUND + 10]);
+    }
+
+    #[test]
+    fn whoever_is_not_in_the_answer_has_left() {
         let known = members(vec!["p".to_string(), "q".to_string()], Json::List(vec![Json::from("q")])).unwrap();
-        assert!(known.get("p") == Some(&false) && known.get("q") == Some(&true));
-        let given = messages.answered("chat:zone:z", Some(known));
-        let [Input::Publish { room, value, members, .. }] = given.as_slice() else { panic!("one message") };
-        assert!(room == "chat:zone:z" && *value == Json::Number(1.0) && members.len() == 2);
-        assert!(messages.rooms.get("chat:zone:z").unwrap().waiting.len() == 1);
-        for _ in 0..KEPT { messages.sort(zone("3")); }
-        assert!(messages.rooms.get("chat:zone:z").unwrap().waiting.len() == KEPT);
+        assert!(known.len() == 2 && known.get("p") == Some(&false) && known.get("q") == Some(&true));
+        // Without an answer nobody has left.
+        assert!(members(vec!["p".to_string()], Json::Null).is_none());
+    }
+
+    #[test]
+    fn every_target_has_its_input() {
+        let live = |to: Target, json: &str| delivery(Live { to, event: "a".to_string(), json: json.to_string() });
+        let Some(Input::Publish { to, name, values, .. }) = live(Target::Room("chat:zone:z".to_string()), "1") else { panic!("a message") };
+        assert!(to.rooms.len() == 1 && to.rooms.contains("chat:zone:z") && to.except.is_empty());
+        assert!(name == "a" && values == [Json::Number(1.0)]);
+        assert!(matches!(live(Target::Socket("s".to_string()), "1"), Some(Input::Direct(_, _, _))));
+        assert!(matches!(live(Target::Revoke("p".to_string()), "{}"), Some(Input::Revoke(_, reason)) if reason == "session_revoked"));
+        assert!(live(Target::Room("chat:world".to_string()), "broken").is_none());
     }
 }
