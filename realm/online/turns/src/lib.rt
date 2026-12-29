@@ -77,7 +77,10 @@ pub fn checked_change(tx: &mut Tx<'_>, player: &str, amount: u32, refund: bool) 
 }
 
 pub fn state(tx: &mut Tx<'_>, player: &str) -> Work<Option<State>> {
-    let now = tx.now;
+    state_at(tx, player, tx.now)
+}
+
+pub fn state_at(tx: &mut Tx<'_>, player: &str, now: u64) -> Work<Option<State>> {
     let Some(bank) = read(tx, player, now)? else { return Ok(None) };
     if bank.carry > 99 { return Err(Fault::BadRow); }
     let (stored, elapsed) = (bank.stored.min(FULL), known(now.saturating_sub(bank.last)));

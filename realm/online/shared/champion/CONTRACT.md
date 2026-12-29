@@ -8,6 +8,8 @@ A conflict leaves the transaction usable for a fresh lookup. Only a new purchase
 later of the current expiry and the transaction clock and unlocks the title. An administrator
 keeps the audit in this transaction. Empty IDs are stored but do not identify retries. A malformed
 session without either identifier has no deduplication key, as in the original.
+The worker samples the grant time before waiting for the account lock. The original samples it after the lock,
+so a wait can shorten the first grant here.
 
 A signature authenticates the decimal timestamp, a period and the unchanged body with HMAC-SHA-256.
 The log distinguishes signature failure from an invalid signed answer without including the event.

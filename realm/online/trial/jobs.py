@@ -16,20 +16,29 @@ def retention(program):
         INSERT INTO rattle.room_fights VALUES ('gone','s',0,'{}'), ('live','s',4102444800000,'{}');
         INSERT INTO rattle.expedition_fights VALUES ('e','gone',1,0,'{}'), ('e','live',1,4102444800000,'{}');
         INSERT INTO rattle.pending_loot VALUES ('gone','p','[]',0), ('live','p','[]',4102444800000);
+        INSERT INTO rattle.pending_loot SELECT 'loot-batch-'||i,'p','[]',0 FROM generate_series(1,10000) i;
         INSERT INTO api_latency_snapshots (id,bucket_start,bucket_size_seconds,action,method,route,request_count,
             success_count,client_error_count,server_error_count,avg_ms,min_ms,max_ms,p50_ms,p75_ms,p90_ms,p95_ms,p99_ms,
             duration_histogram,active_connections,connected_players,event_loop_lag_ms,memory_usage_mb)
         SELECT id,now()-age,60,'combat.start','GET','route',1,1,0,0,1,1,1,1,1,1,1,1,'{}',0,0,0,0
-        FROM (VALUES ('gone',interval '31 days'),('live',interval '29 days')) t(id,age);
+        FROM (VALUES ('gone',interval '31 days'),('live',interval '29 days')
+              UNION ALL SELECT 'sample-batch-'||i,interval '31 days'+i*interval '1 minute'
+              FROM generate_series(1,10000) i) t(id,age);
     """)
-    with server(program, ONLINE_TRIAL=0):
-        for table, column in [
-            ("rattle.cooldowns", "subject"), ("rattle.attempts", "subject"),
-            ("rattle.room_fights", "player_id"), ("rattle.expedition_fights", "player_id"),
-            ("rattle.pending_loot", "player_id"), ("api_latency_snapshots", "id"),
-        ]:
-            soon(f"SELECT {column} FROM {table} WHERE {column} IN ('gone','live')", [["live"]])
-    sql("DELETE FROM api_latency_snapshots WHERE id='live'")
+    try:
+        with server(program, ONLINE_TRIAL=0):
+            soon("""SELECT
+                (SELECT count(*) FROM rattle.pending_loot WHERE player_id='gone' OR player_id LIKE 'loot-batch-%'),
+                (SELECT count(*) FROM api_latency_snapshots WHERE id='gone' OR id LIKE 'sample-batch-%')""", [["0", "0"]])
+            for table, column in [
+                ("rattle.cooldowns", "subject"), ("rattle.attempts", "subject"),
+                ("rattle.room_fights", "player_id"), ("rattle.expedition_fights", "player_id"),
+                ("rattle.pending_loot", "player_id"), ("api_latency_snapshots", "id"),
+            ]:
+                soon(f"SELECT {column} FROM {table} WHERE {column} IN ('gone','live')", [["live"]])
+    finally:
+        sql("""DELETE FROM api_latency_snapshots WHERE id='live' OR id LIKE 'sample-batch-%';
+               DELETE FROM rattle.pending_loot WHERE player_id LIKE 'loot-batch-%'""")
     print("ok expired and live fight sessions, loot, attempts, cooldowns and latency retention", flush=True)
 
 

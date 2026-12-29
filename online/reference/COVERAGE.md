@@ -291,7 +291,7 @@ Responses are in request order. The row count covers the whole group.
 
 ## With stand-ins for the services outside
 
-These suites run with keys for payments, push messages and Discord, whose [stand-ins](README.md#payments-push-messages-and-discord) answer in the lab. They hold 1,553 HTTP requests to 68 routes, 32 of them among the 32 that the other suites leave out.
+These suites run with keys for payments, push messages and Discord, whose [stand-ins](README.md#payments-push-messages-and-discord) answer in the lab. They hold 1,559 HTTP requests to 68 routes, 32 of them among the 32 that the other suites leave out.
 
 | Route | 2xx | Observed refusals and failures |
 | --- | --- | --- |

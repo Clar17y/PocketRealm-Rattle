@@ -4,8 +4,8 @@
 named at admission. Players first found by `roster` do not count. Other keys and server jobs have only the
 queue limit. An action refused a place has not begun.
 
-One board key runs at a time, so actions that share a key run one after the other. Actions with no keys in
-common can run together.
+Each job reserves all its keys together. Jobs sharing any key run one after the other.
+Jobs with no keys in common can run together.
 The worker invokes the result callback before releasing its keys.
 A hash collision can delay unrelated actions. Consistency across processes depends on PostgreSQL locks.
 
@@ -14,10 +14,12 @@ Each requested table takes one statement with IDs in byte order. A due job skips
 busy or any of these rows is missing or has a conflicting lock. It can wait for player, bank and guild locks.
 Ordinary actions handle missing rows themselves.
 
-Each attempt starts its draw stream at the admission seed. The reducer gets its time after all locks.
+Each attempt starts its draw stream at the admission seed. The reducer gets its time after
+the worker's planned locks. Locks taken inside `run` do not change it.
 Only a successful write or an explicitly saved refusal commits. All other results discard live events.
-Every callback registered through `Tx::after_commit` runs once in registration order when a success is saved,
-also if only the receipt shows it. A refused optional step discards just its own callbacks. `Tx::if_undone` is called
+For a successful worker-managed write, `Tx::after_commit` callbacks run once in order,
+even if only the receipt confirms the commit. Without a worker receipt they are discarded.
+A refused optional step discards just its own callbacks. `Tx::if_undone` is called
 when nothing of the transaction can have been saved, and always before the next try. Without that call its changes
 are saved or could be. In `One` the action manages any transactions itself and cannot register `Tx::if_undone`.
 The unique receipt insert resolves an uncertain commit even if the roster is empty. A probe always rolls back.

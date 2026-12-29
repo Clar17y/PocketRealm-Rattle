@@ -22,10 +22,14 @@ pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool>
   The first drop at that rarity supplies the name, template ID and quantity.
 - `is_blocked` follows the accounts of both players. Blocks have a direction, and a missing player blocks nobody.
 - With a configured bot key, `notify_player` writes a Discord event for an opted-in active link of the player's
-  account. The character need not be active. A boss appearance goes to all enabled, linked guild and user pairs.
+  account. The character need not be active. Scheduled and administrator boss spawns
+  notify all opted-in active links. Player discoveries send no Discord notice.
   A permanent refusal of a notice rolls back only that step. A rollback of the action removes every new event.
   No key means no query and no event. These writes never contact Discord. The bot polls the
   [pending list](../../parts/discord/CONTRACT.md#notices). Browser push has separate preferences and delivery.
+  Targeted messages and boss broadcasts read links and preferences together, so a later link cannot use
+  a withdrawn opt-in. Even with no recipients the insert needs a write lock on the outbox.
+  A conflicting table lock can time out and roll back the game action.
 
 ## One line in 60 seconds
 
@@ -34,7 +38,8 @@ pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool>
 - The end of the silence is a row in `rattle.cooldowns` with the key `chat_activity:PLAYER:KIND`, in milliseconds of the
   action's clock `tx.now`. At exactly 60,000 ms the row still blocks the next line if it exists.
   Hourly cleanup can delete it at that instant.
-- The row belongs to the action. If the action fails, the silence is undone together with the line. The original keeps
+- The row belongs to the action. A rollback undoes the silence and the line together. A
+  committed refusal can keep both. The original keeps
   such a key in Redis, on Redis's own clock.
 - An action holding a guild lock may announce for a member whose own action is waiting for that guild.
   If the advisory lock for the player and event kind is busy, `activity` drops the line without waiting for the lock.
@@ -50,8 +55,8 @@ pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool>
 cleans the text, enforces the rate limit and queues the event. `push_title_fields` appends
 known titles. `set_online_players` replaces the in-process set queried by `is_online`.
 
-`get_npc_activity_reaction(tx, player_id, npc_key)` examines at most the newest 200
-unexpired announcements of the last 48 hours, ordered by descending creation time and ID.
+`get_npc_activity_reaction(tx, player_id, npc_key)` checks up to 200 announcements created in the last 48 hours
+and expiring now or later. Both cutoffs are inclusive. It sorts by creation time and ID, both descending.
 The window is taken before excluding prior reactions. It returns a line only after inserting
 a new reaction for this player, NPC and activity. A rollback makes it available again.
 

@@ -204,6 +204,9 @@ def outside_edits(helper):
     guard = "provided.is_empty() || !crypto::ct::eq(expected, &crypto::sha2::sha256(provided.as_bytes()))"
     return {
         "shared/champion/src/lib.rt": [
+            ("let accounts = tx.ask(", f'let accounts = tx.ask(if {switch("siblings")} {{ '
+             '"SELECT (extract(epoch FROM premium_expires_at)*1000)::bigint FROM accounts WHERE id = $1::text" } else { '),
+            ('FROM accounts WHERE id = $1::text FOR UPDATE",', 'FROM accounts WHERE id = $1::text FOR UPDATE" },'),
             ("if let Some(saved) = previous(tx, input)? { return", "if let Some(saved) = previous(tx, input)? { "
              f'if {switch("double_grant")} {{ tx.ask("UPDATE accounts SET premium_expires_at=premium_expires_at'
              " + interval '30 days' WHERE id=$1\", &[&account_id])?; } return"),
@@ -221,6 +224,13 @@ def outside_edits(helper):
             ("if !queue.as_ref()", f'if {switch("twice_ticket")} {{ if let Some(q) = queue {{ q.put(body.clone()); }} }} if !queue.as_ref()'),
         ],
         "parts/discord/src/notes.rt": [("if links.is_empty()", f'if !({switch("unlinked")}) && links.is_empty()')],
+        "parts/discord/src/sweep.rt": [
+            ("WHERE delivered_at<TIMESTAMP", "WHERE COALESCE(delivered_at,CASE WHEN $2::boolean THEN created_at END)<TIMESTAMP"),
+            ("&[&cutoff])?;", f'&[&cutoff, &({switch("pending")})])?;'),
+        ],
+        "parts/discord/member/src/reads.rt": [
+            ("p.season.is_none() || p.active", f'p.season.is_none() || (p.active && !({switch("season_rank")}))'),
+        ],
         "parts/discord/src/xp.rt": [("grant(old.daily.max(0) as u32,", f'grant(if {switch("over_cap")} {{ 0 }} else {{ old.daily.max(0) as u32 }},')],
         "parts/discord/member/src/links.rt": [
             ("AND used_at IS NULL AND expires_at>", "AND (used_at IS NULL OR $3::boolean) AND ($4::boolean OR expires_at>"),
@@ -238,6 +248,9 @@ def outside_edits(helper):
             ("DESC LIMIT 10", "DESC LIMIT (CASE WHEN $4::boolean THEN 11 ELSE 10 END)"),
             ("&kind.preference(), &true]", f'&kind.preference(), &true, &({switch("push_limit")})]'),
             ("&note.kind.preference(), &false]", f'&note.kind.preference(), &false, &({switch("push_limit")})]'),
+            ("Ok(devices) => {", f'Ok(devices) => {{ if {switch("empty_page")} && devices.is_empty() {{ return Some(()); }}'),
+            ("let bots = tx.aside(|tx| {", f'if {switch("bot_device")} {{ '
+             'tx.ask(DEVICES, &[&players, &kind.preference(), &true, &false])?; } let bots = tx.aside(|tx| {'),
             ("Err(_) => self.report(note.kind, 0),", f'Err(_) => {{ if {switch("push_page")} {{ return None; }} '
              'self.report(note.kind, 0); }'),
             (later, f'if {switch("push_early")} {{ service.queue.put(job); }} else {{ {later} }}'),

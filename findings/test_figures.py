@@ -167,9 +167,9 @@ class Report(unittest.TestCase):
     def test_only_what_the_server_needs_counts_as_the_server(self):
         needed = {p.relative_to(figures.ROOT).as_posix() for p in figures.needed_by(figures.SERVER / "app")}
         self.assertEqual({c["path"] for c in self.data["crates"]["server"]} - needed, set())
-        # These two build packages of the local game once more and have no source of their own.
+        # These build packages of the local game once more. Only `siteplay` adds a few lines of its own, which are not counted.
         self.assertEqual({p for p in needed if p.startswith("realm/online/")} - {c["path"] for c in self.data["crates"]["server"]},
-                         {"realm/online/shared/hand/pvp", "realm/online/shared/hand/tactics"})
+                         {"realm/online/shared/hand/pvp", "realm/online/shared/hand/tactics", "realm/online/parts/battle/siteplay"})
 
     def test_the_text_about_the_server_is_current(self):
         text = (HERE / "SERVER.md").read_text(encoding="utf-8")

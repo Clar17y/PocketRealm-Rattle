@@ -45,26 +45,73 @@ def fingerprint(files):
     return total.hexdigest()
 
 
+SERVER_TREES = ("online", "storage", "foreign")
+PROBES = ("api", "friends", "mail", "pvp")
+CHECK_FILES = (
+    "foreign.py", "api_routes.txt", "api_boundaries.mjs", "api_schemas.mjs", "live_compare.mjs",
+    "friend-reference.mjs", "pvp-reference.mjs", "tactics-reference.mjs", "vex-reference.mjs",
+    "smith-reference.mjs", "outfit-reference.mjs", "styles-gear.mjs", "working-gear.mjs", "relics-reference.mjs",
+)
+
+
+def packages():
+    """Follow all local labels in the packages built by verify-server.sh, including tests."""
+    pending = [p.parent for tree in SERVER_TREES for p in (REALM / tree).rglob("BUILD.bazel")]
+    pending.extend(REALM / name / "probe" for name in PROBES)
+    seen = set()
+    while pending:
+        folder = pending.pop()
+        build = folder / "BUILD.bazel"
+        if folder in seen or not build.is_file():
+            continue
+        seen.add(folder)
+        for name in re.findall(r"""['"]//([\w./-]*)(?::[^'"]*)?['"]""", build.read_text(encoding="utf8")):
+            if name.startswith("/") or ".." in name.split("/"):
+                raise ValueError(f"invalid package in {build}")
+            pending.append(ROOT / name)
+    return seen
+
+
+def rule_files():
+    trees = {("realm", name) for name in SERVER_TREES}
+    for folder in packages():
+        if folder == ROOT:
+            for pattern in ("src/*.rt", "specs/*.antt", "proofs/*.antt"):
+                yield from ROOT.glob(pattern)
+        elif folder.relative_to(ROOT).parts[:2] not in trees:
+            # A child package is reached only through its own label.
+            for directory, children, names in os.walk(folder):
+                here = Path(directory)
+                children[:] = [child for child in children if not (here / child / "BUILD.bazel").is_file()]
+                for name in names:
+                    if name.endswith((".rt", ".antt", ".bazel", ".bzl", ".rs")):
+                        yield here / name
+
+
 def inputs():
     # The hosting guide puts the finished program and the CA bundle of the machine into the checkout.
     made = {HERE / "REPORT.md", *(REALM / "online/hosting" / name for name in ("online", "ca-certificates.crt"))}
     # No step reads the measured speed. What check.py and the tests need from a text they read again for each change.
     apart = {RESULTS, REFERENCE / "measurements"}
     files = []
-    # Include game kernels and the build rules as well as trial and lab inputs.
-    for path in ROOT.glob("*/BUILD.bazel"):
-        if not path.parent.name.startswith(("bazel-", ".")) and path.parent not in (REALM, ROOT / "game", ROOT / "deps"):
-            for item in path.parent.rglob("*"):
-                if item.is_file() and item.suffix in {".rt", ".antt", ".bazel", ".bzl", ".rs"}:
-                    files.append((item.relative_to(ROOT).as_posix(), item))
-    for tree in (REALM, REFERENCE, ROOT / "online/bot", ROOT / "online/postgres", HERE):
+    for tree in (*(REALM / name for name in SERVER_TREES), REFERENCE, ROOT / "online/bot",
+                 ROOT / "online/postgres", ROOT / "online/original_tests", HERE):
+        prefix = tree.relative_to(ROOT).as_posix() if tree.parent == REALM else tree.name
         for path in tree.rglob("*"):
             if path.is_file() and path.suffix not in {".pyc", ".md"} and path not in made and not apart.intersection(path.parents):
-                files.append((tree.name + "/" + path.relative_to(tree).as_posix(), path))
-    for path in (ROOT / "scripts/verify-server.sh", ROOT / "scripts/common.sh", ROOT / "MODULE.bazel",
+                files.append((prefix + "/" + path.relative_to(tree).as_posix(), path))
+    for name in (*CHECK_FILES, *(f"{file}.mjs" for file in COMPARE)):
+        path = REALM / "checks" / name
+        if path.is_file():
+            files.append((path.relative_to(ROOT).as_posix(), path))
+    for file, (area, *_) in COMPARE.items():
+        if area in {"mail", "pvp", "friends"}:
+            path = REALM / area / "results" / f"{file}.json"
+            if path.is_file():
+                files.append((path.relative_to(ROOT).as_posix(), path))
+    for path in (*rule_files(), ROOT / "scripts/verify-server.sh", ROOT / "scripts/common.sh", ROOT / "MODULE.bazel",
                  ROOT / "BUILD.bazel", ROOT / ".bazelversion", ROOT / "online/sandbox.py",
-                 ROOT / "inventory/pinned.mjs", ROOT / "evidence/sources.py", *ROOT.glob("src/*.rt"),
-                 *ROOT.glob("specs/*.antt"), *ROOT.glob("proofs/*.antt")):
+                 ROOT / "inventory/pinned.mjs", ROOT / "evidence/sources.py"):
         files.append((path.relative_to(ROOT).as_posix(), path))
     return fingerprint(files)
 
@@ -230,7 +277,8 @@ def trial_cases():
     cases["payments.py"] = ["guards", "ownership", "recovery", "concurrent", "causes", "transport"]
     cases["push.py"] = ["settings", "local", "legacy_tls", "outcomes", "commits", "limits", "bound", "services", "rest",
                         "page_retry", "wins", "pages", "broadcast", "periodic", "disabled", "refresh", "explore"]
-    cases["discord_links.py"] = ["links", "code_lifetime", "conflicts", "duels", "final_read", "failures", "ranking"]
+    cases["discord_links.py"] = ["links", "code_lifetime", "conflicts", "duels", "final_read", "failures", "ranking",
+                                 "catalogue", "ingredients"]
     cases["discord_desk.py"] = ["messages", "adjustments", "race", "tickets", "webhook", "delivery", "notices", "concurrent_receipts",
                                 "clocks", "episodes", "scout", "launch", "finish", "appearance", "kill", "wipe"]
     cases["statements.py"] = [label for label, _, _ in ast.literal_eval(assignment("statements.py", "CASES"))]

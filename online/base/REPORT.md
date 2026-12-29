@@ -20,7 +20,7 @@ These 8 libraries read requests, check credentials and write replies and live me
 | [Base64](../../realm/base64/CONTRACT.md) | Exact output and acceptance of canonical text for distinct alphabets | 1,026 encodings and round trips against Node with alphabet substitution | The comparison samples valid inputs |
 | [Handshake](../../realm/sha/CONTRACT.md) | SHA-1 digest including padding | 1,286 digest and opening-key cases using Node crypto, a separate digest calculation and invalid keys | Key validation and the composed handshake reply are tested |
 | [Frames](../../realm/frames/CONTRACT.md) | Masking a byte, length width and close codes | 1,732 cases against a separate reader that sees the whole buffer | Fragmentation, errors and wire bytes are tested |
-| [Packets](../../realm/packets/CONTRACT.md) | Type marks, separator and appending a JSON body | 1,315 cases including 1,067 recorded deliveries | The recordings hold decoded events, so their text was rebuilt, read and written again. Event formatting, parsing and joining batches are tested. No session ran |
+| [Packets](../../realm/packets/CONTRACT.md) | Type marks, separator and appending a JSON body | 1,067 cases including 853 recorded deliveries | The recordings hold decoded events, so their text was rebuilt, read and written again. Event formatting, parsing and joining batches are tested. No session ran |
 
 The [records](results/) show no differences among the cases checked. Of the recorded requests, 2,103
 matched the exact refusal status and JSON. For 4,882 the check compared the route and input variant or

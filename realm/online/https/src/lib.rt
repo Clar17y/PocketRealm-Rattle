@@ -261,11 +261,43 @@ mod tests {
         assert!(response(page.as_bytes(), page.len() - 1).is_none());
         let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n";
         assert_eq!(response(&chunked[..], 1048576).unwrap().body, b"{}");
+        let extended = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2;part=1\r\n{}\r\n0\r\n\r\n";
+        let answer = response(&extended[..], 65536).unwrap();
+        assert_eq!(answer.status, 200);
+        assert_eq!(answer.body, b"{}");
+        assert!(response(&extended[..extended.len() - 8], 65536).is_none());
+        let closed = b"HTTP/1.0 200 OK\r\n\r\nok";
+        let answer = response(&closed[..], closed.len() + 1).unwrap();
+        assert_eq!(answer.status, 200);
+        assert_eq!(answer.body, b"ok");
+        assert!(response(&closed[..], closed.len()).is_none());
         assert!(response(&b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n{}"[..], 1048576).is_none());
         assert!(response(&b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 0\r\n\r\nx"[..], 1048576).is_none());
         assert!(response(&b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\nx"[..], 1048576).is_none());
         let huge = format!("HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n{}", "x".repeat(1048576));
         assert!(response(huge.as_bytes(), 1048576).is_none());
+    }
+
+    #[test]
+    fn pending_lookup() {
+        let trust = Trust(Arc::new(Roots::new()));
+        let (mut host, path) = Host::new(&trust, "https://push.example?route=a/b", Reach::Public).unwrap();
+        assert_eq!(host.authority, "push.example");
+        assert_eq!(host.host, "push.example");
+        assert_eq!(host.port, 443);
+        assert_eq!(path, "/?route=a/b");
+
+        let (send, receive) = mpsc::channel();
+        host.resolving = Some(receive);
+        assert!(host.addresses(Instant::now()).is_none());
+        assert!(host.resolving.is_some());
+        let mut answers = vec!["[2001:4860:4860::8888]:443".parse().unwrap()];
+        send.send(answers.clone()).unwrap();
+        assert_eq!(host.addresses(Instant::now() + Duration::from_secs(1)).unwrap(), answers);
+        assert!(host.resolving.is_none());
+        assert!(public_answers(&answers));
+        answers.push("127.0.0.1:443".parse().unwrap());
+        assert!(!public_answers(&answers));
     }
 
     #[test]

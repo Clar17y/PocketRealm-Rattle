@@ -1326,7 +1326,7 @@
     "suite": "contention",
     "step": "competing-turns",
     "reason": "Three serialized exchanges spend 10, 11 and 12 turns in that order. Only the two intermediate replies change. Final gold and turns agree.",
-    "reference": "works/CONTRACT.md, One board key runs at a time, so actions that share a key run one after the other.",
+    "reference": "works/CONTRACT.md, Each job reserves all its keys together. Jobs sharing any key run one after the other.",
     "fields": [
       {
         "path": "/responses/1/json/goldBalance",
@@ -8884,7 +8884,7 @@
     "suite": "interruptions",
     "step": "check-due",
     "reason": "The page closes the due expedition with a retired theme, logs one failure and reports no active run. The original returns NO_THEMES and leaves it due.",
-    "reference": "parts/rounds/CONTRACT.md, If the current room, its list of enemies or the theme is missing or unrecognized, the clock or a page closes the run as failed when it is due.",
+    "reference": "parts/rounds/CONTRACT.md, A due fight fails if the room or its enemy array is missing or the theme is unknown. An unknown room type counts as ordinary. An unknown living enemy leaves the fight due for retry.",
     "fields": [
       {
         "actual": 200,
@@ -8933,7 +8933,7 @@
     "suite": "interruptions",
     "step": "check-room",
     "reason": "The failed expedition and its knocked-out member are visible after the due step. The original tries the retired theme again.",
-    "reference": "parts/rounds/CONTRACT.md, If the current room, its list of enemies or the theme is missing or unrecognized, the clock or a page closes the run as failed when it is due.",
+    "reference": "parts/rounds/CONTRACT.md, A due fight fails if the room or its enemy array is missing or the theme is unknown. An unknown room type counts as ordinary. An unknown living enemy leaves the fight due for retry.",
     "fields": [
       {
         "actual": 200,
@@ -8973,7 +8973,7 @@
     "suite": "interruptions",
     "step": "force-wipe",
     "reason": "Force-round refuses a run already closed by the due step. The original tries the retired theme again.",
-    "reference": "parts/rounds/CONTRACT.md, If the current room, its list of enemies or the theme is missing or unrecognized, the clock or a page closes the run as failed when it is due.",
+    "reference": "parts/rounds/CONTRACT.md, A due fight fails if the room or its enemy array is missing or the theme is unknown. An unknown room type counts as ordinary. An unknown living enemy leaves the fight due for retry.",
     "fields": [
       {
         "actual": 400,
@@ -8996,7 +8996,7 @@
     "suite": "interruptions",
     "step": "auto-wipe",
     "reason": "Auto-resolve refuses the already failed run. The original clears the deadline before reporting NO_THEMES.",
-    "reference": "parts/rounds/CONTRACT.md, If the current room, its list of enemies or the theme is missing or unrecognized, the clock or a page closes the run as failed when it is due.",
+    "reference": "parts/rounds/CONTRACT.md, A due fight fails if the room or its enemy array is missing or the theme is unknown. An unknown room type counts as ordinary. An unknown living enemy leaves the fight due for retry.",
     "fields": [
       {
         "actual": 400,
@@ -10687,7 +10687,7 @@
     "suite": "push-rounds",
     "step": "auto",
     "reason": "With no enemies left alive the last room ends without playing a round, adding a summary or allocating skill points.",
-    "reference": "parts/rounds/CONTRACT.md, When the party has a survivor and the last room starts with no living enemies, the server awards completion immediately. The original counts a round, saves a summary and initializes skill points in that case.",
+    "reference": "parts/rounds/CONTRACT.md, When the party has a survivor and the last room starts with no living enemies, the server awards completion immediately. Only the original's automatic play counts a round, saves an empty log and creates missing skill allocations. Timed and forced rounds clear the room before preparing fighters.",
     "fields": [
       {
         "path": "/responses/0/json/roundsResolved",
@@ -11045,6 +11045,32 @@
         "actual": {
           "$absent": true
         }
+      }
+    ]
+  },
+  {
+    "suite": "discord-report-fields",
+    "step": "min",
+    "reason": "The reported screen contains only a space. After trimming it, the webhook uses `unknown` to keep the Screen field nonempty.",
+    "reference": "triage/pure/CONTRACT.md, It caps the whole title including the number at 256 UTF-16 units after redaction and replaces an empty screen with `unknown`.",
+    "fields": [
+      {
+        "path": "/messages/outside:discord/0/1/body/embeds/0/fields/5/value",
+        "expected": "",
+        "actual": "unknown"
+      }
+    ]
+  },
+  {
+    "suite": "discord-report-fields",
+    "step": "repeat",
+    "reason": "The reported screen contains only a space. After trimming it, the webhook uses `unknown` to keep the Screen field nonempty.",
+    "reference": "triage/pure/CONTRACT.md, It caps the whole title including the number at 256 UTF-16 units after redaction and replaces an empty screen with `unknown`.",
+    "fields": [
+      {
+        "path": "/messages/outside:discord/0/1/body/embeds/0/fields/5/value",
+        "expected": "",
+        "actual": "unknown"
       }
     ]
   }

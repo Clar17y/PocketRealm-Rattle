@@ -40,7 +40,8 @@ forging. Over-encumbrance blocks crafting. All five actions check the current fa
   from the database. The `craft` kernel consumes the initial critical roll and any discarded pair, then rolls the stored
   bonus. Only reported draws advance the request stream. A crafting scroll loses one use per action.
 - Equipment rolls and their XP use the guild bonuses from before tax. A stack first needs the bonuses
-  for XP, after tax. A returning member then qualifies if the treasury has room for even one turn.
+  for XP after tax. A returning member qualifies if the treasury has room for at least one turn
+  of the craft's tax when the worker estimates the bonus. Another payment can fill it before settlement.
   This matches the original with an empty cache at the start and the same bonuses cached through the craft.
   Earlier actions can leave [cached bonuses](../../shared/tax/CONTRACT.md#bonuses-and-roles) in the original.
 - The same write covers item changes, XP, quest and achievement counters, activity log and any announcements.
@@ -66,8 +67,8 @@ equivalence of SQL or JSON to the original server.
 The database client refuses a query result over 16 MiB or 100,000 rows. An unbounded stash listing or
 a list of individual items can exceed either limit. Such a request fails instead of returning a partial list.
 
-Two requests for one player run in sequence. In `baglimits` the later use, repair or gathering request sees the first
-result. This also changes later HP and potion totals. In `craftlimits` a second attempt to spend the same sacrifice
+Within one process, requests for one player run in sequence. In `baglimits` the later use,
+repair or gathering request sees the first result. This also changes later HP and potion totals. In `craftlimits` a second attempt to spend the same sacrifice
 finds it missing, and a second salvage finds no eligible piece. Either request may acquire the player first.
 These races differ from the original's optimistic conflicts.
 

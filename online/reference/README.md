@@ -32,8 +32,8 @@ python -B -m online.reference.lab --game /path/to/PocketRealm test
 python -B -m online.reference.lab --game /path/to/PocketRealm replay
 ```
 
-Docker Desktop stops its engine after five minutes without a container. Until the next one starts,
-`replay --server` and `bench` end with `No such image`, because they name the last image by its digest.
+On the lab host Docker Desktop went idle after five minutes without a running container. Then
+`replay --server` and private `bench` runs could report `No such image` on a digest lookup.
 Start any container first, for example with `docker run --rm --network none postgres:16-alpine true`.
 
 The build reads the exact Git object. It leaves the checkout alone and ignores local
@@ -49,10 +49,10 @@ SHA-256 it checks. With `--original-image pocketrealm-hosted:49b2bb4e` a replay 
 
 Local runs use a new network namespace with only loopback. PostgreSQL 16, Redis 7,
 the original API and the client share it. No host mounts or published ports are used.
-The data directories are tmpfs, except in `bench --storage disk`. The launcher removes its
-containers and volumes when the command exits or is stopped with Ctrl-C. After a forced kill, use `docker rm -fv` on the
-containers with the label `pocketrealm.reference.run`. Docker retains the build image for
-repeated runs.
+Both stores use tmpfs. `bench --storage disk` moves only PostgreSQL to disk. The launcher removes its
+containers and volumes when the command exits or is stopped with Ctrl-C. After a forced kill, use
+`docker rm -fv ID` only for containers you have verified belong to your run. All runs share the label
+key `pocketrealm.reference.run`. Docker keeps the images for later runs.
 The original API has only fixture credentials. Email cannot leave the namespace.
 The [schema loader](../postgres/README.md) reads the original migrations and checks the resulting tables.
 The original seed supplies game data and Arena bots.
@@ -87,19 +87,20 @@ only if replay reports exactly those two differences.
 The command also checks late writes and events, fixture identities, headers, socket
 reconnections and refusals, token signatures and password hashes. It verifies that
 reset restores the roulette sequence after a transaction advances it and rolls back.
-Reset must also empty the tables that a server keeps in a schema of its own, and a run against
-an external server must refuse to start while they hold rows. The test fills Redis and flushes it.
+Private resets also clear the server's own tables. External runs check only `rattle` for such tables and
+refuse to start if any hold rows. The test fills Redis and flushes it.
 Redis must use less than half a CPU second in the next second. At the end three people click for two seconds in a
 thread of their own, as in `bench --people`.
 
 ### Payments, push messages and Discord
 
-Without keys the original refuses payments and Discord, and sends no push messages. The option `--services` gives it
+Without keys the original refuses checkout, confirmation and link claims. Link status, purchase history
+and push subscriptions still work. It can still try to send pushes. The option `--services` gives it
 keys and leads the names of the payment service, a push service and Discord to [stand-ins](services.mjs)
 in the client's container. A certificate made for this run lets the original use its own libraries unchanged.
 Nothing leaves the lab. The recordings are 12 suites of payments (342 steps), 35 of push messages (497) and 25 of
 Discord (519). On 28 December 2026 the original at `49b2bb4e` matched all 1,358 steps in those 72 suites
-with the lab at `86114c22`.
+with the lab at `a10226fc`.
 
 ```sh
 python -B -m online.reference.lab --game /path/to/PocketRealm --services replay
@@ -108,14 +109,14 @@ python -B -m online.reference.lab --game /path/to/PocketRealm --services test
 ```
 
 The option runs only suites whose names start with `pay-`, `push-` or `discord-`. All others run without it.
-What a server sends to a service is an event of the recipient `outside:stripe`, `outside:push` or
-`outside:discord`. Replay compares calls to Stripe and Discord in arrival order within each service, except in steps
-with several requests. It sorts pushes in every step. It does not compare timing or order across services.
+The stand-in records calls under `outside:stripe`, `outside:push` or `outside:discord` and errors
+reading them under `outside:error`. Replay compares calls to Stripe and Discord in arrival order within
+each service, except in steps with several requests. It sorts pushes in every step. It does not compare timing or order across services.
 
 For Stripe the lab keeps the content type and the decoded form fields in order, including repeated names.
-Different encodings of the same pairs compare equal. Within each step the first distinct idempotency key is 1,
-the next is 2 and so on. A retry with the same key keeps its number. The lab does not compare the key text or
-detect reuse across steps. It checks selected headers only.
+Different encodings of the same pairs compare equal. Each step numbers distinct nonempty idempotency
+keys from 1. An empty key gives `null`. A missing key stays absent. A retry with the same key keeps its
+number. The lab does not compare the key text or detect reuse across steps. It checks selected headers only.
 
 The push stand-in checks the VAPID signature and decrypts the message. It checks the final record marker
 but discards the padding without recording its length. The lab compares the parsed payload.
@@ -123,7 +124,8 @@ but discards the padding without recording its length. The lab compares the pars
 A case prepares the next answer of a service
 with `answer('stripe', 'GET /v1/checkout/sessions/x', { status: 200, body })`. Without a status the connection breaks.
 The answer belongs to the recorded step (`replies`), so a replay gives the same one.
-A native server gets the same settings and the name of the certificate file in `SSL_CERT_FILE`.
+A native server gets the service keys and the certificate path in `SSL_CERT_FILE`. To match the
+original's return URLs, pass `--server-env APP_URL=http://127.0.0.1:3002`.
 
 ## Compare another server
 
@@ -142,7 +144,8 @@ clock preload. Repeat `--server-env NAME=VALUE` or `--server-arg=VALUE` as neede
 For the fixed clock to work, the program must read wall time through
 `gettimeofday` or `clock_gettime(CLOCK_REALTIME)` in the dynamic runtime.
 Static binaries bypass the preload. It leaves `time()` and `CLOCK_REALTIME_COARSE` alone.
-The program must answer `GET /health/live` on port 4000 within 30 seconds.
+The lab retries `GET /health/live` on port 4000 for up to 30 seconds. One probe must get a 2xx status
+within 750 ms.
 One process serves the selected suites. Before each, the lab resets Redis and the database,
 including tables that the program keeps in schemas of its own. Keep any in-process state in
 mind. The program must implement the random stream below.
@@ -170,7 +173,8 @@ The runner **writes and resets fixtures** between suites, including the roulette
 spin sequence. Give its test role data and sequence privileges. A server that keeps
 state of its own in the database, like the original does in Redis, puts it into the
 schema `rattle`. The runner refuses to start while a table there holds rows, and
-empties these tables with every reset. It leaves all other schemas alone.
+empties these tables with every reset. It also resets the game tables in `public` and leaves other
+schemas alone.
 
 Use the [clock, random stream and session settings](#clock-and-randomness-contract) below.
 The client container must be able to reach all three URLs.
@@ -182,7 +186,8 @@ python -B -m online.reference.lab --network parity replay journey \
   --redis redis://cache:6379/0
 ```
 
-Omit `journey` for the full corpus or list several suite names. Set `--network` before
+List several suites or omit `journey` for all 71 ordinary suites. External replay excludes service
+suites and cannot change server settings for `degraded` or `draining`. Set `--network` before
 the command. Docker's default bridge can reach the internet. Use `host.docker.internal` for a host listener.
 The client image contains its dependencies, so an external replay does not need `--game`.
 Before loading fixtures, the runner creates a random account and player and signs in
@@ -205,10 +210,11 @@ An external target that cannot sign in cannot pass the database check.
 ### Read replay results
 
 Every difference is a JSON line on stdout, with the suite, path, expected and actual values.
-Paths start with the case name, except for opening events under `/connect`. Path components use JSON Pointer escaping.
+Paths start with the case name, except for opening events under `/connect` and late changes before the
+first step under `/opening/late`. Path components use JSON Pointer escaping.
 Differences for recorded rows and late writes include `table` and `primaryKey`.
 Extra rows appear in `actual` without those top-level fields. A simultaneous step gives its batch size.
-For later steps, `previousBatch` identifies the last multi-request group. The `bankWriters`
+On later single requests, `previousBatch` names the last multi-request group. The `bankWriters`
 and `interleave` fields identify additional database clients on the step itself.
 Replay continues after a differing answer, failed connection or mismatched row.
 If the native server fails to start, replay stops before the first suite.
@@ -268,9 +274,10 @@ prerequisite rows. `world.json.gz` contains the seeded database.
 Each character and all 15 skills start at level 20 with 40,000 XP.
 The admin is `d`. The aligned account and player IDs in `spar`, the closed season in `guards`
 and the bare player in `unseeded` are described in [fixtures.mjs](fixtures.mjs).
-`migrated.json.gz` is the unseeded migration fingerprint. A full `record --fresh` reruns
-the original seed and regenerates all recordings together. Keep all files from the same generation.
-Use plain `record` to reuse existing fixture IDs and re-record all cases. Put `--output DIR`
+`migrated.json.gz` is the unseeded migration fingerprint. A full `record --fresh` reruns the seed and
+replaces the fixtures and ordinary recordings. Follow it with `--services record` to replace the service
+recordings too. Keep all files from the same generation.
+Plain `record` reuses fixture IDs and records only ordinary suites. Put `--output DIR`
 before `record` to keep another run separate.
 
 To split a refresh across several labs, run `record world players` once. This regenerates
@@ -305,7 +312,7 @@ turns where necessary. With `bankWriters`, four database sessions keep committin
 increments of `turn_banks.regen_progress` modulo 100 until the request is answered.
 The observer has a ten-connection pool so the four writers, lock holder and
 activity query can run together. The request starts once all four writers run.
-Each stops after a full hundred, so the field ends where it began.
+Each stops after a multiple of 100 increments. These cancel out unless the server also writes the field.
 The original refuses after three failed conditional updates.
 An update can still succeed if the value cycles back between the read and the write.
 If that happens, the recorder restores the starting rows and tries again.
@@ -329,7 +336,7 @@ for `recovery/resolve-twice`, which requires one 200 and one 500. That suite
 then stops without a retry unless the bank fell by exactly 50 turns.
 Each attempt restores the starting rows, flushes Redis and restarts the original.
 Only the successful attempt is saved. Retry notices go to stderr. Ordinary
-assertions and setup failures stop the suite immediately. Replay never retries.
+assertions and setup failures stop the suite immediately. Replay never retries a suite.
 
 ### Random walks
 
@@ -376,8 +383,9 @@ The `found-*` suites reproduce problems that walks uncovered. Each guards repair
 * Set the game clock to **2026-06-17 12:00:00 UTC**, Unix milliseconds **1781697600000**.
   Use UTC for JS, SQL and stored timestamps. [clock.c](clock.c) intercepts realtime clock
   reads in Node (including Prisma), PostgreSQL backends and Redis. The postmaster and
-  monotonic interval clocks keep running. The launcher checks PostgreSQL `now()`, Redis
-  `TIME` and Node `Date.now()`. Real sleeps, network timeouts and the benchmark use elapsed time.
+  monotonic interval clocks keep running. The launcher checks PostgreSQL `now()` and Redis `TIME`. The
+  original checks Node `Date.now()` at startup. Real sleeps, network timeouts and the benchmark use
+  elapsed time.
   On glibc Prisma loads its engine with the flag `RTLD_DEEPBIND`, which would give it the real clock.
   [determinism.cjs](determinism.cjs) takes this flag away.
 * Each HTTP request with a nonempty `x-request-id` starts its own stream of random numbers.
@@ -410,8 +418,8 @@ The database reader uses a single PostgreSQL snapshot for all public game tables
 compares complete rows by primary key, including composite keys. It reuses unchanged
 table snapshots only while the complete tuple-location and transaction-ID lists agree.
 It takes two quiet samples after a response and waits longer for sign-in, disconnection,
-presence and asynchronous mail. The first live messages after connecting may arrive up to
-two seconds later than in the recording, which allows 1.25 seconds for them. Replay
+presence and asynchronous mail. With fixture users, recording and replay wait 1.25 seconds after the
+last opening connection. Replay waits up to two seconds more while opening messages differ. Replay
 compares their content and order as usual, but does not report the delay. Replay checks
 again before each setup and after the last step, allowing another 100 ms. Extra rows and
 messages appear under the preceding step's `late` path. Recording stops on drift before

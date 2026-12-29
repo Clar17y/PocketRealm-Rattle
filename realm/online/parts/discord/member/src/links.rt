@@ -5,15 +5,16 @@ fn digest(secret: &str, code: &str) -> String {
 }
 
 pub fn issue(tx: &mut Tx<'_>, request: &str, secret: &str, guild: &str, user: &str) -> Work<Done> {
-    let expires = linkrules::expiry(tx.now, false);
-    let now = tx.now;
     for _attempt in 0..linkrules::ATTEMPTS {
         let bytes = crypto::random::array::<8>().map_err(|_| Fault::BadRow)?;
         let code = linkrules::code(&bytes);
+        let hash = digest(secret, &code);
+        let now = tx.fresh_time();
+        let expires = linkrules::expiry(now, false);
         let rows = tx.ask("INSERT INTO discord_link_codes(id,discord_guild_id,discord_user_id,code_hash,expires_at,created_at)
             VALUES(gen_random_uuid()::text,$1,$2,$3,TIMESTAMP 'epoch'+$4::bigint*INTERVAL '1 ms',
                 TIMESTAMP 'epoch'+$5::bigint*INTERVAL '1 ms') ON CONFLICT(code_hash) DO NOTHING RETURNING id",
-            &[&guild, &user, &digest(secret, &code), &expires, &now])?;
+            &[&guild, &user, &hash, &expires, &now])?;
         if !rows.is_empty() { return Ok(json(201, &object! { "code": code, "expiresAt": iso(expires) })); }
     }
     Ok(error(request, 500, "DISCORD_LINK_CODE_GENERATION_FAILED", "Discord link code generation failed after repeated collisions"))

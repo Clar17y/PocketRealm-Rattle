@@ -34,6 +34,7 @@ and evicts the one whose last slow send was longest ago. Restart clears the hist
 Unlike the original, delivery skips addresses over 2048 bytes and uses only the ten newest remaining
 devices per player, breaking time ties by descending endpoint in byte order. Subscription writes and status stay unchanged.
 An independent connection selects players by ID in groups of 50 for a player, roster, guild or broadcast.
+Someone who joins a guild after the reply but before that read can also receive the guild message.
 SQL checks the preference and returns at most 500 devices per group. The worker queues one page of sends
 and then the cursor for the next page. When at most 500 sends from this broadcast remain, another page
 can start, so one broadcast holds at most 1,000 sends and one continuation.

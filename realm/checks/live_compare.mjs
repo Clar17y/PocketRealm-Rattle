@@ -16,6 +16,10 @@ export function* suites() {
 export function recordings() {
   const all = [...suites()];
   const steps = all.flatMap(suite => suite.steps);
+  // The server replay also records HTTP deliveries alongside the socket events.
+  for (const {messages} of steps) {
+    for (const peer of Object.keys(messages)) if (peer.startsWith('outside:')) delete messages[peer];
+  }
   const deliveries = steps.reduce((n, step) => n + Object.values(step.messages).flat().length, 0);
   const actions = steps.reduce((n, step) => n + step.requests.filter(request => request.event).length, 0);
   assert(deliveries > 0 && actions > 0, 'missing live recordings');

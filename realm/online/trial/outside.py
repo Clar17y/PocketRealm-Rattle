@@ -61,12 +61,13 @@ def authorities(path):
 class HTTPS(ThreadingHTTPServer):
     failed = False
     attempts = 0
+    parallel_handshakes = False
 
     def get_request(self):
         sock, addr = super().get_request()
         self.attempts += 1
         sock.settimeout(10)
-        return self.context.wrap_socket(sock, server_side=True), addr
+        return self.context.wrap_socket(sock, server_side=True, do_handshake_on_connect=not self.parallel_handshakes), addr
 
 
 class Capture(BaseHTTPRequestHandler):
@@ -80,6 +81,8 @@ class Capture(BaseHTTPRequestHandler):
             index = len(box.received)
             box.received.append((self.command, self.path, self.headers, data))
             reply = box.plan[index] if index < len(box.plan) else 200
+        if callable(reply):
+            reply = reply()
         if reply == 'hold':
             box.release.wait(45)
             reply = 200

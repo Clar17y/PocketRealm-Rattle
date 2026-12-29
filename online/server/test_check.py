@@ -134,6 +134,15 @@ class Records(unittest.TestCase):
         self.assertIn(f"\n\n{check.PENDING}\n\nThe logs must contain", draft)
         self.assertNotIn("writes succeeded", draft)
 
+    def test_draft_checks_links_in_pending_paragraphs(self):
+        with TemporaryDirectory() as folder, patch.object(check, "HERE", Path(folder)):
+            template = check.HERE / "REPORT.in.md"
+            template.write_text("See [results](missing.md) for @@WRITES@@ writes.", encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "missing link missing[.]md"):
+                check.check_report(check.PENDING, self.base, {})
+            (check.HERE / "missing.md").touch()
+            check.check_report(check.PENDING, self.base, {})
+
     def test_the_link_says_whether_the_report_is_a_draft(self):
         text = f"# Name\n\n{check.LINK} replaces it.\n"
         draft = check.labelled(text, True)
@@ -431,10 +440,13 @@ class Records(unittest.TestCase):
             "expired": "AssertionError(('character_level', 500, {'code': 'INTERNAL_ERROR'}, 0.01))",
             "link": "AssertionError(500)",
             "double_grant": "AssertionError('second grant')",
+            "siblings": "AssertionError('overlapping grants')",
             "wrong_owner": "AssertionError('wrong owner')",
             "changed_bytes": "AssertionError('valid signature rejected')",
             "bot_key": "AssertionError('bot key ignored')",
             "reuse_code": "AssertionError('used code accepted')",
+            "season_rank": "AssertionError('missing season rank')",
+            "pending": "AssertionError('pending notice deleted')",
             "late_code": "AssertionError('expired code accepted')",
             "repeat_duel": "AssertionError('duel resolved twice')",
             "push_player": "AssertionError('parallel sends for one player')",
@@ -442,6 +454,8 @@ class Records(unittest.TestCase):
             "push_rest": "AssertionError('device did not rest')",
             "push_limit": "AssertionError('wrong devices')",
             "push_page": "AssertionError('lost later page')",
+            "empty_page": "AssertionError('lost guild continuation')",
+            "bot_device": "AssertionError('bot lookup undid wipe')",
             "push_early": "AssertionError('uncommitted push')",
             "private_push": "AssertionError('private address reached')",
             "gone_push": "AssertionError('subscription kept after 410')",

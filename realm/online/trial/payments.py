@@ -1,13 +1,14 @@
 """Payment checks in the disposable database with local TLS and a separate database proxy."""
 from concurrent.futures import ThreadPoolExecutor
 from tempfile import TemporaryFile
+from urllib.parse import parse_qs
 import hashlib
 import hmac
 import json
 import sys
 import time
 
-from check import Proxy, contend, logs, player, run_tests, server, sql, token
+from check import Proxy, contend, eventually, logs, player, run_tests, server, sql, token
 from outside import certified, service
 from rounds import refuse_insert
 
@@ -99,6 +100,39 @@ def recovery():
     print('title rollback, retry and lost grant replies passed', flush=True)
 
 
+def siblings(a, b):
+    first, other = player(20), player(1001)
+    prefix = 'cs_' + 'x' * 29
+    start = '2099-01-01 18:30:00.123'
+    title = 'support_pocketrealm_title'
+    sql(f"""INSERT INTO players(id,username,account_id) VALUES ('{other}','Sibling','account-20');
+        INSERT INTO turn_banks(player_id,current_turns,regen_progress,last_regen_at) VALUES ('{other}',60000,0,now());
+        UPDATE accounts SET premium_expires_at='{start}' WHERE id='account-20';
+        INSERT INTO player_achievements(player_id,achievement_id,unlocked_at,reward_claimed)
+        VALUES ('{first}','{title}','2020-01-01',true)""")
+    try:
+        owners = [(first, prefix + 'A'), (other, prefix + 'B')]
+        sends = [lambda app=app, who=who, ref=ref: app.ask(*signed(who, ref))[0]
+                 for app, (who, ref) in zip((a, b), owners)]
+        assert contend("SELECT 1 FROM accounts WHERE id='account-20' FOR NO KEY UPDATE", *sends) == (200, 200)
+        assert [send() for send in sends] == [200, 200]
+        rows = sql(f"""SELECT player_id,provider_session_id,provider_payment_intent_id,granted_from,granted_until
+            FROM premium_purchases WHERE player_id IN ('{first}','{other}') ORDER BY granted_from""")
+        assert sorted(row[:3] for row in rows) == [[p,r,'intent-'+r] for p,r in owners]
+        middle, end = '2099-01-31 18:30:00.123', '2099-03-02 18:30:00.123'
+        assert [row[3:] for row in rows] == [[start, middle], [middle, end]], 'overlapping grants'
+        assert sql("SELECT premium_expires_at FROM accounts WHERE id='account-20'") == [[end]]
+        a.tokens[first] = token(first, accountId='account-20')
+        assert a.ask('GET', '/api/v1/premium/status', first)[1]['premium']['premiumExpiresAt'] == '2099-03-02T18:30:00.123Z'
+        assert sql(f"""SELECT reward_claimed AND unlocked_at='2020-01-01' FROM player_achievements
+                       WHERE player_id='{first}' AND achievement_id='{title}'""") == [['t']]
+    finally:
+        sql(f"""DELETE FROM premium_purchases WHERE provider_session_id IN ('{prefix}A','{prefix}B');
+            DELETE FROM player_achievements WHERE player_id IN ('{first}','{other}') AND achievement_id='{title}';
+            DELETE FROM turn_banks WHERE player_id='{other}'; DELETE FROM players WHERE id='{other}';
+            UPDATE accounts SET premium_expires_at='2100-01-01' WHERE id='account-20'""")
+
+
 def concurrent():
     # Both accounts get past the first lookup before the competing unique inserts.
     sql("""CREATE SEQUENCE contenders;
@@ -118,6 +152,7 @@ def concurrent():
            FOR EACH ROW EXECUTE FUNCTION pause_payment();""")
     try:
         with server(PROGRAM, **SETTINGS) as a, server(PROGRAM, **SETTINGS) as b, ThreadPoolExecutor(2) as pool:
+            siblings(a, b)
             # The same player serializes before the insert. Hold that row until both servers reach it.
             same = [lambda app=app: app.ask(*signed(player(3), 'same')) for app in (a, b)]
             replies = contend(f"SELECT 1 FROM players WHERE id='{player(3)}' FOR NO KEY UPDATE", *same)
@@ -157,9 +192,68 @@ def causes(path):
         assert not any(word in logs(log) for word in (KEY, SECRET, 'hidden_email', '@example.invalid'))
 
 
+def separate_checkouts(path):
+    buyer = 'buyer+club@example.invalid'
+    reply = dict(id='cs_B', url='https://fixture.invalid/B')
+    with service(path, 'hold', 504, (200, dict(reply, error=None))) as (box, tls):
+        options = dict(SETTINGS, **tls, APP_URL='https://app.invalid', WORKERS=1)
+        options['STRIPE_URL'] = box.url + '/proxy/'
+        with server(PROGRAM, **options) as app, ThreadPoolExecutor(2) as pool:
+            for n in (6, 8):
+                app.tokens[player(n)] = token(player(n), accountId=f'account-{n}')
+            old, = sql("SELECT email FROM accounts WHERE id='account-8'")[0]
+            sql(f"UPDATE accounts SET email='{buyer}' WHERE id='account-8'")
+            try:
+                first = pool.submit(app.ask, 'POST', CHECKOUT, player(6), {})
+                eventually(lambda: box.received)
+                second = pool.submit(app.ask, 'POST', CHECKOUT, player(8), {})
+                assert second.result(timeout=4)[:2] == (200, reply) and not first.done()
+                assert [(m, p) for m, p, _, _ in box.received] == [('POST', '/proxy/v1/checkout/sessions')] * 3
+                a, b, retry = box.received
+                assert b[3] == retry[3] and parse_qs(b[3].decode())['customer_email'] == [buyer]
+                key = 'Idempotency-Key'
+                assert b[2][key] and a[2][key] != b[2][key] == retry[2][key]
+            finally:
+                box.release.set()
+                sql(f"UPDATE accounts SET email='{old}' WHERE id='account-8'")
+            assert first.result(timeout=4)[0] == 500
+
+
+def checkout_deadline(path):
+    arrivals = []
+
+    def unavailable():
+        arrivals.append(time.monotonic())
+        if len(arrivals) == 1:
+            time.sleep(3)
+        return 503 if len(arrivals) < 3 else 'hold'
+
+    with service(path, unavailable, unavailable, unavailable) as (box, tls), TemporaryFile() as log:
+        options = dict(SETTINGS, **tls, APP_URL='https://app.invalid', WORKERS=1)
+        options['STRIPE_URL'] = box.url
+        with server(PROGRAM, log=log, **options) as app:
+            app.tokens[player(6)] = token(player(6), accountId='account-6')
+            try:
+                status, _, elapsed = app.ask('POST', CHECKOUT, player(6), {}, timeout=16)
+                assert status == 500 and 8 <= elapsed <= 11, (status, elapsed)
+                assert '500 INTERNAL_ERROR timeout' in logs(log)
+                a, b, c = arrivals
+                assert b - a >= 3.4 and c - b >= .9, arrivals
+                assert len({request[2]['Idempotency-Key'] for request in box.received}) == 1
+            finally:
+                box.release.set()
+
+
 def transport(path):
+    separate_checkouts(path)
+    checkout_deadline(path)
+
+    def slow_paid():
+        time.sleep(8.5)
+        return 200, signed(player(6), 'cs_slow')[3]['data']['object']
+
     success = 200, dict(id='cs_fixture', url='https://fixture.invalid/private-marker')
-    plan = [503, 'break', success, 'hold', success, (401, b'private-marker'), (200, b'private-marker')]
+    plan = [503, 'break', success, 'hold', success, (401, b'private-marker'), (200, b'private-marker'), slow_paid]
     with service(path, *plan) as (box, tls), TemporaryFile() as log:
         options = dict(SETTINGS, **tls, APP_URL='https://app.invalid', WORKERS=1)
         options['STRIPE_URL'] = box.url
@@ -198,6 +292,8 @@ def transport(path):
             assert 'Idempotency-Key' not in lookup
             for cause in ('timeout', 'refused', 'answer'):
                 assert logs(log).count('500 INTERNAL_ERROR ' + cause) == 1, cause
+            status, _, elapsed = app.ask('POST', '/api/v1/premium/confirm', who, dict(sessionId='cs_slow'))
+            assert elapsed >= 8 and status == 200 and count('cs_slow') == 1, ('slow confirmation', status)
         log.seek(0)
         text = log.read()
         for word in (KEY, SECRET, 'private-marker', 'cs_fixture', '@example.invalid'):
