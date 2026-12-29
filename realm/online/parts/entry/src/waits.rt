@@ -4,8 +4,10 @@
 
 use super::*;
 use onlinelink::Store;
-use onlinewaits::{Desk, count};
+use onlinewaits::{Desk, count, counted};
 use rowbase::Session;
+
+const LOCKED_SECONDS: u32 = 900;
 
 fn lockout(account: &str) -> String { format!("login:lockout:{account}") }
 
@@ -25,8 +27,8 @@ impl Request {
 
     fn sign_in(&self, store: &dyn Store) -> Option<Done> {
         let key = lockout(&self.account);
-        if !self.valid { return count(store, &key, 900).ok().map(|_| self.error(invalid())); }
-        let failures = onlinewaits::counted(store, &key).ok()?;
+        if !self.valid { return count(store, &key, LOCKED_SECONDS).ok().map(|_| self.error(invalid())); }
+        let failures = counted(store, &key, LOCKED_SECONDS).ok()?;
         self.counted.set(failures > 0);
         (failures >= 5).then(|| self.error(locked()))
     }
@@ -61,8 +63,13 @@ mod tests {
             let words: Vec<String> = words.iter().map(|word| String::from_utf8_lossy(word).into_owned()).collect();
             let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
             let (step, answer) = match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-                ["GET", key] => (format!("get {key}"), if *tries == 0 { Answer::Nothing } else { Answer::Text(tries.to_string().into()) }),
-                ["EVAL", _, "1", key, life] => { *tries += 1; (format!("count {key} {life}"), Answer::Number(*tries)) }
+                ["EVAL", script, "1", key, life] if script.contains("INCR") => {
+                    *tries += 1;
+                    (format!("count {key} {life}"), Answer::Number(*tries))
+                }
+                ["EVAL", _, "1", key, life] => {
+                    (format!("look {key} {life}"), if *tries == 0 { Answer::Nothing } else { Answer::Text(tries.to_string().into()) })
+                }
                 _ => return Err(Away),
             };
             self.asked.lock().unwrap_or_else(PoisonError::into_inner).push(step);
@@ -92,7 +99,7 @@ mod tests {
         let store = one(0, false);
         for _ in 0..6 { assert_eq!(login(false).sign_in(&store).unwrap().status, 401); }
         assert_eq!(login(true).sign_in(&store).unwrap().status, 423);
-        assert_eq!(asked(&store).last().unwrap(), "get login:lockout:a");
+        assert_eq!(asked(&store).last().unwrap(), "look login:lockout:a 900");
         assert_eq!(asked(&store).first().unwrap(), "count login:lockout:a 900");
         // Four failures are forgiven by a success, and without any there is nothing to remove.
         let (some, none) = (login(true), login(true));

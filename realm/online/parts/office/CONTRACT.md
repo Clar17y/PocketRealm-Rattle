@@ -75,7 +75,7 @@ steps and their tests. A server alone asks the same statements as before.
 | No round | Saves a row, then `SET roulette:current_round … EX 70 NX` | If another server was faster, its round counts and the own row goes |
 | A round is 60 seconds old | `SET roulette:lock:ROUND 1 EX 30 NX` | It draws, or it looks for the result in the row |
 | After the commit of a draw | One script that shows the result only if the table still has this round | Then the phase |
-| A phase has changed | `SET roulette:last_phase PHASE EX 70 GET` | Only the server that changed it announces it |
+| A phase has changed | `SET roulette:last_phase PHASE EX 70 GET` | Only the server that changed it announces it. After a draw the phase "result" can be told twice |
 
 - **Order.** Redis is asked before the transaction and after it, never while rows are locked. A page needs a transaction only to draw.
 - **Waiting visitors** look for up to 3 seconds and then get 409 `LOCK_CONTENTION`. Each one holds a worker, and the website asks
@@ -83,7 +83,10 @@ steps and their tests. A server alone asks the same statements as before.
   dies during a draw could stop all actions of another one for seconds.
 - **Who hears the number.** Everybody, if Redis named the round when this server took its lock. An original that waits for the row
   can begin the next round before the script runs, and even then the players of the last one have to hear their number.
-- **A refused bet** begins no round and draws none. Place and form are checked first, as in the original.
+- **The phase after a draw** goes out together with the number, before Redis is asked. Meanwhile a visitor of another server can
+  find the number in the row and announce the phase too. Then players hear the same phase twice, but never later than the number.
+- **A refused bet.** Place and form are checked first, and a bet refused for them begins no round and draws none. Everything else is
+  checked later, as in the original. So a bet without enough gold can begin a round, and one that comes too late can draw.
 - **Every bet is paid once.** A bet holds `FOR SHARE` on its round. A draw takes `FOR UPDATE`, which waits for bets of
   every server that are not saved yet and lets no new one in. It pays only if the round has no result.
   A bet that is not saved within 55 seconds is undone and refused with `BETTING_CLOSED`, because the original reads the bets
@@ -92,15 +95,18 @@ steps and their tests. A server alone asks the same statements as before.
   rest of its 30 seconds. After that the row tells whether the round still has to be drawn. A lost answer to the opening of a
   round leaves at most a row without bets.
 - **Forgotten rounds.** Once a second the clock looks in the database for rounds with bets, without a result and between 60
-  seconds and 10 minutes old. Only then it asks Redis. A round that is no longer on the table is paid in silence,
-  because a website settles the bets it shows with every `casino:result` it hears.
+  seconds and one day old. It asks Redis only if there is one, and then draws one with each tick, the oldest first. So nothing is lost
+  if Redis or all servers are away for hours. An older round stays unpaid. A round that is no longer on the table is paid in
+  silence, because a website settles the bets it shows with every `casino:result` it hears. The original only draws the round that
+  `current_round` names, for at most 10 seconds after it is due, and the lock of a draw lasts longer than that.
+  The look uses the index of `resolved_at`. It took 1.9 ms with 500,000 old rounds and 1,440 open ones of the last day.
 - **Without Redis** pages and bets of the wheel answer 503 `BUSY`, and the clock tries again every second.
 - The table `rattle.roulette_phase` and the advisory slot are not used.
 
 [`trial/shared_world.py`](../../trial/shared_world.py) plays the moments that players can't produce: twenty first bets at once, a draw
 that visitors and two clocks want, a connection that breaks at the `COMMIT` of a draw while another server looks on, a bet of another
-server that is not saved yet, a bet that reaches second 55, a server that died with the lock, and a Redis that breaks, is away or has
-lost everything. After each of them every bet is paid once.
+server that is not saved yet, a bet that reaches second 55, a server that died with the lock, a Redis that breaks, is away or has
+lost everything, and a day without anybody. After each of them it checks that every bet of the last day is paid once.
 
 ## Seasons
 

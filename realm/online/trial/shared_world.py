@@ -12,13 +12,20 @@ import time
 
 from check import DATABASE, Proxy, Session, eventually, ids, listen, player, polling, run_tests, said, server, signed_in, sql, token, waits
 from link import Redis, bulk
+from outside import certified
 
 WHEEL = "/api/v1/casino/roulette/"
 CURRENT, RESOLVED = "roulette:current_round", "roulette:resolved_round"
 STAKES = ("red", "red", 100), ("black", "black", 100), ("straight", "7", 10)
+RED = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 PEOPLE = 1, 2, 3
 CLOCK = {"ONLINE_TRIAL": 0}
+GOOD, WRONG = "Sample-Only-4567", "Wrong-Only-4567"
 WEEK = 604_800_000
+# 1 January 1970 was a Thursday.
+MONDAY = (time.time_ns() // 1_000_000 - 4 * 86_400_000) // WEEK * WEEK + 4 * 86_400_000
+RAN, LOCK = (f"leaderboard:weekly_job_{key}:" + time.strftime("%Y-%m-%d", time.gmtime(MONDAY / 1000)) for key in ("ran", "lock"))
+MARK = "leaderboard:weekly_snapshot:permanent"
 
 
 class Table(Redis):
@@ -51,12 +58,16 @@ class Table(Redis):
             self.put(key, value, int(how[1]) / (1000 if how[0] == "PX" else 1))
             return bulk(old) if "GET" in how else b"+OK\r\n"
         if name == "TTL":
-            return b":%d\r\n" % (round(self.ends[rest[0]] - time.time()) if rest[0] in self.keys else -2)
-        if name == "EVAL" and "INCR" in rest[0]:
-            _, _, key, life = rest
-            count = int(self.keys.get(key, 0)) + 1
-            self.put(key, str(count), int(life) if count == 1 else self.ends[key] - time.time())
-            return b":%d\r\n" % count
+            return b":%d\r\n" % (round(self.ends[rest[0]] - time.time()) if rest[0] in self.ends else -1 if rest[0] in self.keys else -2)
+        if name == "EVAL" and rest[0].startswith("local n="):
+            script, _, key, life = rest
+            more = "INCR" in script
+            if not more and key not in self.keys:
+                return bulk(None)
+            self.keys[key] = str(int(self.keys.get(key, 0)) + more)
+            if more and self.keys[key] == "1" or "'TTL'" in script and key not in self.ends:
+                self.ends[key] = time.time() + int(life)
+            return b":%s\r\n" % self.keys[key].encode() if more else bulk(self.keys[key])
         if name == "EVAL" and rest[1] == "2":
             _, _, current, resolved, old, new = rest
             if self.keys.get(current) != old:
@@ -116,14 +127,22 @@ def stake(*servers):
     return round_
 
 
-def settled(round_):
-    """The number, if there is one. Then every bet must be paid exactly once. One statement, so no draw comes in between."""
-    (result, bets, paid, gold), = sql(f"""SELECT r.result,count(b.id),count(b.payout),
-        (SELECT string_agg(DISTINCT gold::text,' ') FROM players WHERE id IN ({ids(map(player, PEOPLE))}))
-        FROM roulette_rounds r JOIN roulette_bets b ON b.round_id=r.id WHERE r.id='{round_}' GROUP BY r.id""")
-    due = 0 if result in ("", "0") else 200 + 360 * (result == "7")
-    assert (bets, paid, gold) == ("9", "9" if result else "0", str(9790 + due)), (result, bets, paid, gold)
-    return int(result) if result else None
+def owed(kind, amount, result):
+    if kind == "straight":
+        return 36 * amount * (result == 7)
+    return 2 * amount * (result != 0 and (kind == "red") == (result in RED))
+
+
+def settled(round_, bets=9):
+    """The number, if there is one. Then every bet must be paid exactly once: the payouts are right, and the gold of everybody
+    is what all their bets have left of 10,000. One statement, so no draw comes in between."""
+    rows = sql(f"""SELECT coalesce(r.result,-1),b.bet_type,b.amount,coalesce(b.payout,-1),
+        p.gold-10000=(SELECT sum(coalesce(o.payout,0)-o.amount) FROM roulette_bets o WHERE o.player_id=p.id)
+        FROM roulette_rounds r JOIN roulette_bets b ON b.round_id=r.id JOIN players p ON p.id=b.player_id WHERE r.id='{round_}'""")
+    result = int(rows[0][0])
+    assert len(rows) == bets and all(right == "t" and int(payout) == (-1 if result < 0 else owed(kind, int(amount), result))
+                                     for _, kind, amount, payout, right in rows), rows
+    return None if result < 0 else result
 
 
 def openers(program):
@@ -143,6 +162,9 @@ def openers(program):
         assert json.loads(box.keys[CURRENT])["roundId"] == round_
         assert sql("SELECT r.id,count(b.id) FROM roulette_rounds r LEFT JOIN roulette_bets b ON b.round_id=r.id GROUP BY 1") \
             == [[round_, "20"]]
+        later(box, 61)
+        start(**CLOCK)
+        eventually(lambda: settled(round_, 20) is not None)
 
 
 def draw(program):
@@ -226,6 +248,9 @@ def late(program):
         status, body = job.result()
         assert (status, body["error"]["code"]) == (400, "BETTING_CLOSED"), body
         assert settled(round_) is None
+        later(box, 10)
+        number = page(one)[1]["result"]
+        assert number is not None and settled(round_) == number, number
 
 
 def stuck(program):
@@ -278,46 +303,94 @@ def forgotten(program):
         assert RESOLVED not in box.keys and json.loads(box.keys[CURRENT])["roundId"] == new, box.keys
 
 
+def absent(program):
+    """Nobody is there for most of a day. Then every unpaid round of this day is paid, one with each tick, the oldest first."""
+    with world(program) as (box, start):
+        one, rounds = start(), []
+        # In the end they are 25, 23, 13 and 3 hours old.
+        for hours in 2, 10, 10, 3:
+            rounds.append(stake(one))
+            box.drop()
+            later(box, hours * 3600)
+        too_old, *rounds = rounds
+        start(**CLOCK)
+        eventually(lambda: all(settled(round_) is not None for round_ in rounds), message="an old round stays unpaid")
+        paid = sql("SELECT id,extract(epoch FROM resolved_at) FROM roulette_rounds WHERE result IS NOT NULL ORDER BY resolved_at")
+        assert [round_ for round_, _ in paid] == rounds, "not the oldest first"
+        assert all(float(after[1]) - float(before[1]) > .5 for before, after in zip(paid, paid[1:])), paid
+        assert settled(too_old) is None and RESOLVED not in box.keys
+
+
 def away(program):
     """Without Redis the wheel waits, and everything else goes on."""
-    with world(program) as (box, start):
+    with world(program, range(1, 5)) as (box, start):
         one = start()
-        stake(one)
+        round_ = stake(one)
         box.close()
         for ask in (lambda: page(one)[:2], lambda: bet(one, 1)):
             begun = time.monotonic()
             status, body = ask()
             assert (status, body["error"]["code"]) == (503, "BUSY") and time.monotonic() - begun < 2, (status, body)
-        assert one.ask("POST", "/api/v1/casino/exchange", player(1), {"turns": 10})[0] == 200
+        assert one.ask("POST", "/api/v1/casino/exchange", player(4), {"turns": 10})[0] == 200
         assert sql("SELECT count(*) FROM roulette_rounds") == [["1"]]
         box.open()
         eventually(lambda: page(one)[0] == 200)
+        later(box, 61)
+        start(**CLOCK)
+        eventually(lambda: settled(round_) is not None)
+
+
+def register(one, name):
+    status, body, _ = one.ask("POST", "/api/v1/auth/register", None, {"username": name, "email": name + "@example.invalid", "password": GOOD})
+    assert status == 201, body
+    return sql(f"SELECT account_id FROM players WHERE id='{body['player']['id']}'")[0][0]
+
+
+def sign_in(one, turn, name, password):
+    return one.ask("POST", "/api/v1/auth/login", None, {"email": name + "@example.invalid", "password": password},
+                   headers={"x-forwarded-for": f"198.51.100.{turn}"})[0]
 
 
 def signing(program):
     """Wrong passwords count on all servers together, in Redis, and without it in the table."""
     with world(program) as (box, start):
         both = start(), start()
+        register(both[0], "sharedone")
 
         def login(turn, password):
-            return both[turn % 2].ask("POST", "/api/v1/auth/login", None, {"email": "shared@example.invalid", "password": password},
-                                      headers={"x-forwarded-for": f"198.51.100.{turn}"})[0]
-        good = "Sample-Only-4567"
-        status, body, _ = both[0].ask("POST", "/api/v1/auth/register", None,
-                                      {"username": "SharedOne", "email": "shared@example.invalid", "password": good})
-        assert status == 201, body
+            return sign_in(both[turn % 2], turn, "sharedone", password)
         for turn in (0, 10):
-            assert [login(turn + i, "Wrong-Only-4567") for i in range(5)] == [401] * 5
-            assert [login(turn + i, good) for i in (5, 6)] == [423, 423], turn
+            assert [login(turn + i, WRONG) for i in range(5)] == [401] * 5
+            assert [login(turn + i, GOOD) for i in (5, 6)] == [423, 423], turn
             assert sql("SELECT count(*) FROM rattle.attempts") == [["1" if turn else "0"]]
             box.drop()
             sql("DELETE FROM rattle.attempts")
             if turn:
                 break
-            assert login(7, good) == 200
-            assert (login(8, "Wrong-Only-4567"), login(9, good)) == (401, 200)
+            assert login(7, GOOD) == 200
+            assert (login(8, WRONG), login(9, GOOD)) == (401, 200)
             eventually(lambda: not box.keys)
             box.close()
+
+
+def endless(program):
+    """An original has stopped before it gave a count its end. Whoever asks here next gives it one, so nobody is locked out for good."""
+    with world(program) as (box, start), certified() as path:
+        one = start(RESEND_API_KEY="re_local_fixture", RESEND_URL="https://127.0.0.1:1/emails", SSL_CERT_FILE=path / "issuer.crt")
+        key = "login:lockout:" + register(one, "sharedtwo")
+        for turn, (password, answer) in enumerate(((GOOD, 423), (WRONG, 401))):
+            box.drop()
+            box.keys[key] = "5"
+            assert sign_in(one, turn, "sharedtwo", password) == answer
+            assert 890 < box.ends.get(key, 0) - time.time() <= 900, ("no end after", answer)
+        later(box, 901)
+        assert sign_in(one, 9, "sharedtwo", GOOD) == 200
+        sql("UPDATE accounts SET email_verified=true WHERE email='sharedtwo@example.invalid'")
+        letters = "password-reset:email:sharedtwo@example.invalid"
+        box.keys[letters] = "3"
+        assert one.ask("POST", "/api/v1/auth/forgot-password", None, {"email": "sharedtwo@example.invalid"})[0] == 200
+        eventually(lambda: box.keys[letters] == "4")
+        assert 3590 < box.ends.get(letters, 0) - time.time() <= 3600, "no end of the letters"
 
 
 def chatting(program):
@@ -367,36 +440,85 @@ def practice(program):
         assert fight(other)[0] == 429
 
 
+def finished():
+    return sql("SELECT count(*)>0 AND count(*)=count(earned) FROM rattle.week_jobs") == [["t"]]
+
+
+def work(start):
+    """One server does its part of this Monday and stops."""
+    one = start(**CLOCK)
+    eventually(finished, 60)
+    assert one.stop() == 0
+
+
+def first_scores(box, start):
+    sql("DELETE FROM player_crowns; DELETE FROM rattle.week_jobs; DELETE FROM rattle.week_scores; DELETE FROM rattle.cooldowns")
+    box.put(RAN, "1", 600)
+    work(start)
+    assert sql("SELECT count(*) FROM player_crowns") == [["0"]]
+
+
+def week_later(box):
+    """A week passes, and five players gain something. This Monday comes again, and older crowns move out of its way."""
+    box.drop(RAN)
+    sql(f"""DELETE FROM rattle.week_jobs; DELETE FROM rattle.week_scores WHERE monday<{MONDAY};
+            UPDATE rattle.week_scores SET monday=monday-{WEEK};
+            UPDATE player_crowns SET week_start=week_start-interval '7 days'*(SELECT 10+count(DISTINCT week_start) FROM player_crowns)
+            WHERE week_start>=TIMESTAMP 'epoch'+{(MONDAY - WEEK) // 86_400_000}*INTERVAL '1 day';
+            UPDATE players SET character_xp=character_xp+1000*right(id,1)::int,character_level=character_level+right(id,1)::int
+            WHERE id IN ({ids(map(player, range(1, 6)))})""")
+
+
+def their_crown():
+    sql(f"""INSERT INTO player_crowns(id,player_id,category,realm_id,rank,week_start,awarded_at) VALUES ('theirs','{player(1)}',
+            'character_level','permanent',1,TIMESTAMP 'epoch'+{(MONDAY - WEEK) // 86_400_000}*INTERVAL '1 day',now())""")
+
+
+def mondays(program):
+    """This server gives the crowns alone, and so the original has no marks on the next Monday. It runs first and gives none, and
+    this server gives them again. After that the original has its new marks, and the crowns are its own."""
+    def given():
+        """The crowns for experience, the last week first."""
+        weeks = {}
+        for week, rank, who in sql("""SELECT week_start,rank,player_id FROM player_crowns WHERE category='character_xp' AND realm_id='permanent'
+                                      ORDER BY 1 DESC,2"""):
+            weeks.setdefault(week, []).append((rank, who))
+        return list(weeks.values())
+    want = [(str(i + 1), player(5 - i)) for i in range(3)]
+    with world(program, range(1, 6)) as (box, start):
+        first_scores(box, start)
+        week_later(box)
+        box.put(MARK, "start scores of an original", 600)
+        work(start)
+        assert given() == [want] and MARK not in box.keys, given()
+        week_later(box)
+        box.put(RAN, "1", 600)
+        box.put(MARK, "its new start scores", 600)
+        work(start)
+        assert given() == [want, want], ("not once in each week", given())
+        assert MARK in box.keys and LOCK not in box.keys, box.keys
+        week_later(box)
+        box.put(RAN, "1", 600)
+        their_crown()
+        work(start)
+        assert given() == [want, want] and sql("SELECT count(*) FROM player_crowns WHERE week_start>now()-interval '30 days'") == [["1"]]
+        assert MARK in box.keys, box.keys
+
+
 def crowns(program):
     """Nobody decides about the week without Redis, and no category gets crowns twice, even if Redis has forgotten the first ones."""
-    # 1 January 1970 was a Thursday.
-    monday = (time.time_ns() // 1_000_000 - 4 * 86_400_000) // WEEK * WEEK + 4 * 86_400_000
-    ran = "leaderboard:weekly_job_ran:" + time.strftime("%Y-%m-%d", time.gmtime(monday / 1000))
-    mark = "leaderboard:weekly_snapshot:permanent"
-
-    def finished():
-        return sql("SELECT count(*)>0 AND count(*)=count(earned) FROM rattle.week_jobs") == [["t"]]
     with world(program, range(1, 6)) as (box, start):
-        sql("DELETE FROM player_crowns; DELETE FROM rattle.week_jobs; DELETE FROM rattle.week_scores; DELETE FROM rattle.cooldowns")
-        box.put(ran, "1", 600)
-        first = start(**CLOCK)
-        eventually(finished, 60)
-        assert first.stop() == 0 and sql("SELECT count(*) FROM player_crowns") == [["0"]]
-        # A week passes, and five players gain something.
-        sql(f"""DELETE FROM rattle.week_jobs; UPDATE rattle.week_scores SET monday=monday-{WEEK};
-                UPDATE players SET character_xp=character_xp+1000*right(id,1)::int,character_level=character_level+right(id,1)::int
-                WHERE id IN ({ids(map(player, range(1, 6)))})""")
-        box.drop()
-        box.put(mark, "start scores of an original", 600)
+        first_scores(box, start)
+        week_later(box)
+        box.put(MARK, "start scores of an original", 600)
         box.plan("GET", "close")
         second = start(**CLOCK)
         eventually(lambda: box.heard("GET"))
         time.sleep(1)
-        assert sql("SELECT count(*) FROM rattle.week_jobs") == [["0"]] and mark in box.keys
+        assert sql("SELECT count(*) FROM rattle.week_jobs") == [["0"]] and MARK in box.keys
         assert second.stop() == 0
         # Somebody has given one of the crowns, and nothing in Redis says so.
-        sql(f"""INSERT INTO player_crowns(id,player_id,category,realm_id,rank,week_start,awarded_at) VALUES ('theirs','{player(1)}',
-                'character_level','permanent',1,TIMESTAMP 'epoch'+{(monday - WEEK) // 86_400_000}*INTERVAL '1 day',now())""")
+        their_crown()
         start(**CLOCK)
         eventually(finished, 60)
         got = sql("""SELECT category,rank,player_id FROM player_crowns WHERE category IN ('character_level','character_xp')
@@ -405,7 +527,7 @@ def crowns(program):
         eventually(lambda: not box.keys)
 
 
-TESTS = openers, draw, lost, stranger, late, stuck, unheard, forgotten, away, signing, chatting, practice, crowns
+TESTS = openers, draw, lost, stranger, late, stuck, unheard, forgotten, absent, away, signing, endless, chatting, practice, crowns, mondays
 
 
 if __name__ == "__main__":
