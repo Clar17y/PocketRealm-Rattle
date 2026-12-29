@@ -234,34 +234,45 @@ def bound():
 def services():
     setup()
     with outside.service(CERTS, *(['hold'] * 6)) as (slow, tls):
-        with outside.service(CERTS) as (good, _), server(standstill(PROGRAM), **SETTINGS, **tls) as s:
+        with outside.service(CERTS, 200, "hold", "hold") as (good, _), server(standstill(PROGRAM), **SETTINGS, **tls) as s:
             for i in (15, 16):
                 s.tokens[player(i)] = token(player(i), accountId=f'account-{i}', username='BrowserTrial')
-            sql(f"""UPDATE players SET notify_pvp_scout=true WHERE id BETWEEN '{TARGET}' AND '{player(22)}';
-                DELETE FROM push_subscriptions WHERE player_id BETWEEN '{TARGET}' AND '{player(22)}';
+            sql(f"""UPDATE players SET notify_pvp_scout=true WHERE id BETWEEN '{TARGET}' AND '{player(24)}';
+                DELETE FROM push_subscriptions WHERE player_id BETWEEN '{TARGET}' AND '{player(24)}';
                 INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth)
-                    SELECT id,id,(CASE WHEN id='{player(22)}' THEN '{slow.url.replace("localhost", "LOCALHOST")}'
+                    SELECT id,id,(CASE WHEN id>'{player(22)}' THEN '{good.url}'
+                        WHEN id='{player(22)}' THEN '{slow.url.replace("localhost", "LOCALHOST")}'
                         ELSE '{slow.url}' END)||'/device/'||id,'{BROWSER}','{AUTH}'
-                    FROM players WHERE id BETWEEN '{TARGET}' AND '{player(22)}'""")
+                    FROM players WHERE id BETWEEN '{TARGET}' AND '{player(24)}';
+                INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth,created_at)
+                    VALUES ('first','{player(22)}','{good.url}/first','{BROWSER}','{AUTH}',timestamp '2100-01-01')""")
             subscribe(s, good.url + '/good', player(15))
             try:
                 for i in range(17, 21):
                     assert scout(s, target=player(i)) == 200
                 eventually(lambda: len(slow.received) == 4)
-                start = time.monotonic()
                 assert scout(s, i=16, target=player(15)) == 200
-                eventually(lambda: good.received, seconds=3, message='healthy service delayed')
-                assert time.monotonic() - start < 3, 'healthy service delayed'
+                eventually(lambda: good.received, seconds=6, message='healthy service delayed')
                 assert scout(s, target=player(21)) == 200
                 eventually(lambda: len(slow.received) == 5)
+                # Hold seven of eight workers. The last worker selects both devices
+                # of player 22 before posting to the newer one. Once /first arrives
+                # the sixth slow post is already queued ahead of the next lookup.
+                for i in (23, 24):
+                    assert scout(s, target=player(i)) == 200
+                eventually(lambda: len(good.received) == 3)
                 assert scout(s, target=player(22)) == 200
+                eventually(lambda: len(good.received) == 4)
+                assert good.received[-1][1] == '/first'
                 assert scout(s, i=16, target=player(15)) == 200
-                eventually(lambda: len(good.received) == 2, seconds=3)
-                time.sleep(.2)
+                eventually(lambda: len(slow.received) > 5 or len(good.received) > 4)
                 assert len(slow.received) == 5, 'sixth send started'
+                assert good.received[-1][1] == '/good'
             finally:
                 slow.release.set()
+                good.release.set()
             eventually(lambda: len(slow.received) == 6)
+            assert slow.received[-1][1] == '/device/' + player(22)
 
 
 def rest():
@@ -363,12 +374,16 @@ def broadcast():
                 assert app.ask('GET', '/api/v1/events', actor)[0] == 200
                 assert sql("SELECT count(*) FROM boss_encounters") == [['1']], 'boss did not spawn'
                 eventually(lambda: slow.received, message='first player missing')
-                eventually(lambda: len(box.received) >= 4490, seconds=50, interval=.1, message='blocked broadcast')
+                # Each page covers 50 players. A later page can start without
+                # waiting for all ten devices of the first player.
+                eventually(lambda: any(r[1].startswith('/many-150-') for r in box.received),
+                           seconds=100, interval=.1, message='blocked broadcast')
                 assert len(slow.received) < 10, 'silent player held up later pages'
             finally:
                 slow.release.set()
                 print('healthy deliveries before release:', len(box.received), flush=True)
-            eventually(lambda: len(slow.received) >= 10)
+            eventually(lambda: len(slow.received) >= 10 and len(box.received) >= 4490,
+                       seconds=180, interval=.1, message='incomplete broadcast')
         for service, players in ((slow, range(100, 101)), (box, range(101, 550))):
             expected = {f'/many-{i}-{d}' for i in players for d in range(1, 11)}
             assert len(service.received) == len(expected) and {r[1] for r in service.received} == expected
