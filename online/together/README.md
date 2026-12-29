@@ -29,11 +29,13 @@ The clock is the real one, because the casino, boss rounds and sessions of both 
 | --- | --- |
 | [wheel](scenarios/wheel.mjs) | Six players bet in three rounds at the casino, while both sites are asked again and again. Then all of them open a round in the same moment |
 | [boss](scenarios/boss.mjs) | Six fighters sign up at both sites for eight rounds. Both sites are asked at the moment when each round is due |
-| [raid](scenarios/raid.mjs) | Five members of a guild go through the start and six rounds of a raid in the same way |
+| [raid](scenarios/raid.mjs) | Five members of a guild go through the start and six rounds of a raid in the same way. Then both sites get the order to play a whole room at once |
 | [words](scenarios/words.mjs) | Chat of the world, a place and a guild, people who leave, notices, a new password, pinned notes and online numbers |
 | [caches](scenarios/caches.mjs) | New clothes, a new guild and a journey on one site, read on the other |
 | [crowd](scenarios/crowd.mjs) | Ten players sell each of 40 items on both sites at once and change turns into gold at both |
 | [week](scenarios/week.mjs) | Weekly crowns, with each server first and with both in the same moment |
+| [events](scenarios/events.mjs) | Both sites begin world events in the same moment, 25 times for each of three limits |
+| [rooms](scenarios/rooms.mjs) | A room fight by hand that begins on one site and goes on at the other |
 | [faults](scenarios/faults.mjs) | Redis stands still for 15 seconds, Redis loses everything, a server dies while bets are open, a lock is left behind |
 
 [formats.json](formats.json) holds what two originals say to each other through Redis, byte for byte. [formats.mjs](formats.mjs) recorded it with the original's own libraries.
