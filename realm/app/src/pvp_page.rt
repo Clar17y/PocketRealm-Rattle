@@ -141,10 +141,16 @@ impl View<'_> {
     }
 
     // The original hides these forms or leaves the refusal to the server.
-    fn action(&self, out: &mut String, path: &str, target: u32, label: &str, price: u32, turns: u64) {
+    fn action(&self, out: &mut String, path: &str, target: u32, label: &str, price: u32, v: &camp::View) {
         let town = atlas::town(world::zone(self.g));
-        if !town || self.level() < pvp::LEVEL || turns < price as u64 {
+        let fight = path == "/play/arena-fight";
+        if !town || self.g.play_lock.is_some() || self.g.raids.away || self.g.hero.recovery != 0 || self.level() < pvp::LEVEL
+            || (fight && v.hp == 0) || v.turns < price as u64 {
             let _ = write!(out, "<button disabled>{}</button>", if town { label } else { "Town Only" });
+        } else if fight && price == pvp::price(true) {
+            let _ = write!(out, r#"<form method="post" action="{}">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="target" value="{}">
+<input type="hidden" name="revenge" value="1"><button>{}</button></form>"#, path, self.g.version, target, escape_html(label));
         } else { gear_form(out, self.g.version, path, "target", target, label); }
     }
 
@@ -175,10 +181,16 @@ impl View<'_> {
     }
 
     fn ladder(&self, out: &mut String) -> Outcome<()> {
-        let turns = self.g.view(self.now)?.turns;
-        let _ = write!(out, r#"<section class="panel"><h2>Ladder</h2><p>You have {} turns.</p>"#, amount(turns));
-        if !atlas::town(world::zone(self.g)) {
+        let v = self.g.view(self.now)?;
+        let _ = write!(out, r#"<section class="panel"><h2>Ladder</h2><p>You have {} turns.</p>"#, amount(v.turns));
+        if let Some(code) = self.g.play_lock {
+            let _ = write!(out, "<p>{}</p>", page::reason(code, "/play/arena-fight"));
+        } else if !atlas::town(world::zone(self.g)) {
             out.push_str(r#"<p>You must be in a town to scout or fight. <a href="/map">Open the map</a></p>"#);
+        } else if self.g.hero.recovery != 0 {
+            out.push_str(r#"<p><a href="/rest">Recover at camp</a> before you scout or fight.</p>"#);
+        } else if v.hp == 0 {
+            out.push_str(r#"<p><a href="/rest">Rest at camp</a> before you fight.</p>"#);
         }
         let mut rows = opponents(self.state, self.all, self.actor, self.now)?;
         // A season still lists the levels of characters that have come home.
@@ -192,11 +204,11 @@ impl View<'_> {
                 self.title(id), self.state.standing(id)?.rating, self.all[id as usize - 1].level);
             self.known(out, id);
             out.push_str(r#"</div><div class="arena-actions">"#);
-            self.action(out, "/play/arena-scout", id, &format!("Scout ({} turns)", pvp::SCOUT), pvp::SCOUT, turns);
+            self.action(out, "/play/arena-scout", id, &format!("Scout ({} turns)", pvp::SCOUT), pvp::SCOUT, &v);
             let revenge = self.state.owed(self.actor, id, self.now);
             let price = pvp::price(revenge);
             let label = if revenge { "Revenge" } else { "Fight" };
-            self.action(out, "/play/arena-fight", id, &format!("{} ({} turns)", label, price), price, turns);
+            self.action(out, "/play/arena-fight", id, &format!("{} ({} turns)", label, price), price, &v);
             out.push_str("</div></li>");
         }
         out.push_str("</ul></section>");
@@ -333,7 +345,11 @@ impl View<'_> {
 <p>A friendly fight costs {} turns and nothing else. You fight with your current health, stamina and mana. {} is at full strength and gets a letter with the result.</p>
 <p>Your last spar replay can disappear when Arena history fills up.</p>"#,
             name, pvp::SPAR, name);
-        if turns < pvp::SPAR as u64 {
+        if self.g.play_lock == Some("GAME_PAUSED") {
+            out.push_str("<p>Resume play before sparring.</p>");
+        } else if self.g.hero.recovery != 0 {
+            out.push_str(r#"<p><a href="/rest">Recover at camp</a> before you spar.</p>"#);
+        } else if turns < pvp::SPAR as u64 {
             let _ = write!(out, "<p>You have {} turns.</p><button disabled>Spar ({} turns)</button>", amount(turns), pvp::SPAR);
         } else {
             let _ = write!(out, r#"<form method="post" action="/play/arena-spar"><input type="hidden" name="rev" value="{}"><input type="hidden" name="target" value="{}"><input type="hidden" name="friendship" value="{}"><button>Spar ({} turns)</button></form>"#,
@@ -517,6 +533,36 @@ mod tests {
     }
 
     #[test]
+    fn repair_ladder_distinguishes_recovery_from_zero_health() {
+        let group = group();
+        let at = group.created + 3_600_000;
+        let wild = fighter("Hazel", group.created);
+        let mut g = wild.change(wild.version, Action::Travel(0), at).unwrap().0;
+        let state = State::new(&group);
+        let ladder = |g: &Game| show(g, &state, &[12, 12, 9], "/arena", at).unwrap();
+        g.hero.hp = 0;
+        g.hero.recovery = 100;
+        let down = ladder(&g);
+        assert!(down.contains("Recover at camp") && !down.contains("/play/arena-"));
+        g.hero.recovery = 0;
+        g.hero.hp_at = at;
+        g.hero.cleared_at_zero = true;
+        let empty = ladder(&g);
+        assert!(empty.contains("/play/arena-scout") && !empty.contains("/play/arena-fight"));
+    }
+
+    #[test]
+    fn repair_ladder_waits_for_the_expedition() {
+        let group = group();
+        let at = group.created + 3_600_000;
+        let wild = fighter("Hazel", group.created);
+        let mut g = wild.change(wild.version, Action::Travel(0), at).unwrap().0;
+        g.raids.away = true;
+        let away = show(&g, &State::new(&group), &[12, 12, 9], "/arena", at).unwrap();
+        assert!(away.contains("You are on an expedition") && !away.contains("/play/arena-"));
+    }
+
+    #[test]
     fn the_ladder_offers_only_what_the_rules_allow() {
         let group = group();
         let born = group.created;
@@ -550,6 +596,7 @@ mod tests {
             let page = ladder(&poor, &owed, at);
             assert!(page.contains("Revenge (250 turns)"));
             assert_eq!(page.contains("/play/arena-fight"), turns == 250);
+            assert_eq!(page.contains(r#"name="revenge" value="1""#), turns == 250);
         }
         let end = at + 7 * 86_400_000;
         assert!(ladder(&g, &owed, end).contains("Revenge (250 turns)"));

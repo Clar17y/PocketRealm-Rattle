@@ -601,16 +601,23 @@ impl Screen<'_> {
         Ok(())
     }
 
+    fn active_members(&self, guild: u32) -> u32 {
+        self.hall.seats.iter().filter(|s| s.guild == guild && guildworks::active(s.active, self.v.now)).count() as u32
+    }
+
+    fn pending(&self, guild: u32) -> impl Iterator<Item = &guildhall::Request> {
+        self.hall.requests.iter().filter(move |r| r.guild == guild && r.state == PENDING)
+    }
+
     fn overview(&self, out: &mut String, own: &Guild) {
-        let seats = || self.hall.seats.iter().filter(|s| s.guild == own.id);
-        let active = seats().filter(|s| guildworks::active(s.active, self.v.now)).count();
+        let members = self.hall.members(own.id);
         out.push_str(r#"<section class="panel content"><dl class="guild-facts">"#);
         for (label, value) in [
             ("Level", own.level.to_string()),
-            ("Members", format!("{}/{}", seats().count(), guilds::room(own.level))),
+            ("Members", format!("{}/{}", members, guilds::room(own.level))),
             ("Treasury", format!("{}/{}", amount(own.treasury), amount(guildworks::vault(own.level)))),
             ("Tax Rate", format!("{}%", own.tax)),
-            ("Active Members", format!("{}/{}", active, seats().count())),
+            ("Active Members", format!("{}/{}", self.active_members(own.id), members)),
             ("Renown", amount(own.renown)),
         ] { let _ = write!(out, "<div><dt>{}</dt><dd>{}</dd></div>", label, value); }
         out.push_str("</dl>");
@@ -618,7 +625,7 @@ impl Screen<'_> {
             out.push_str("<p>The treasury is full. Any tax you pay is lost until the guild spends enough or raises its limit.</p>");
         }
         if own.mode == REQUEST && self.seat.role >= OFFICER {
-            let count = self.hall.requests.iter().filter(|r| r.guild == own.id && r.state == PENDING).count();
+            let count = self.pending(own.id).count();
             if count > 0 {
                 let _ = write!(out, r#"<p><a href="/guild/settings">{} pending join request{}</a></p>"#,
                     count, if count == 1 { "" } else { "s" });
@@ -662,9 +669,9 @@ impl Screen<'_> {
     }
 
     fn upgrades(&self, out: &mut String, own: &Guild, staff: bool) {
-        let active = self.hall.seats.iter().filter(|s| s.guild == own.id && guildworks::active(s.active, self.v.now)).count();
+        let active = self.active_members(own.id);
         let _ = write!(out, r#"<section class="panel content"><p>Each active member adds a tenth of the listed bonus, up to ten members. You get bonuses for 48 hours after joining or adding at least one turn of tax to the treasury.</p><p>Active members now: {}.</p></section>"#, active);
-        let scaled = |kind, tier| f64::from_bits(guildworks::bonus(guildworks::strength(kind, tier), active as u32, 0, 0).to_bits()) * 100.0;
+        let scaled = |kind, tier| f64::from_bits(guildworks::bonus(guildworks::strength(kind, tier), active, 0, 0).to_bits()) * 100.0;
         for kind in 0..5u32 {
             let running = own.running(kind, self.v.now);
             let _ = write!(out, r#"<section class="panel content"><div class="row"><div><h2>{}</h2><p>{}</p></div>"#,
@@ -707,7 +714,9 @@ impl Screen<'_> {
         }
         let ends = own.week + 604_800_000;
         let used = self.g.purchases.week == own.week && crate::wares::counts(self.g, tokens::REROLL).0 > 0;
-        if staff && used {
+        if staff && self.g.play_lock.is_some() {
+            out.push_str("<p>Contract rerolls are closed.</p>");
+        } else if staff && used {
             out.push_str("<p>You’ve used your weekly reroll across all guilds. Next reroll Monday at 00:00 UTC.</p>");
         }
         // As in the original, by the words for state and kind.
@@ -720,7 +729,7 @@ impl Screen<'_> {
             let _ = write!(out, "<p>{}</p>", contract_goal(o.kind));
             meter(out, "Progress", c.count as u64, o.target as u64);
             let _ = write!(out, "<p>+{} Guild XP · +{} Treasury · +{} Renown</p>", amount(o.xp as u64), amount(o.treasury as u64), o.renown);
-            if staff && !used && !c.done && self.g.version < u32::MAX {
+            if staff && self.g.play_lock.is_none() && !used && !c.done && self.g.version < u32::MAX {
                 if let Some(p) = tokens::product(tokens::REROLL) {
                     let _ = write!(out, r#"<details class="abandon"><summary aria-label="Reroll {}">Reroll</summary>
 <p>Replace this contract for {} of your quest tokens? Its progress is lost, and the new one brings no renown. You can do this once a week.</p>"#,
@@ -931,16 +940,15 @@ impl Screen<'_> {
         let rev = self.v.revision;
         if own.mode == REQUEST {
             out.push_str(r#"<section class="panel content"><h2>Join Requests</h2>"#);
-            let mut any = false;
-            for r in self.hall.requests.iter().filter(|r| r.guild == own.id && r.state == PENDING) {
-                any = true;
+            let mut requests = self.pending(own.id).peekable();
+            if requests.peek().is_none() { out.push_str("<p>No pending join requests.</p>"); }
+            for r in requests {
                 let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>Level {}</span></h3>"#, self.name(r.player)?,
                     self.v.levels[r.player as usize - 1]);
                 gear_form(out, rev, "/play/guild-accept", "target", r.player, "Accept");
                 gear_form(out, rev, "/play/guild-reject", "target", r.player, "Reject");
                 out.push_str("</div>");
             }
-            if !any { out.push_str("<p>No pending join requests.</p>"); }
             out.push_str("</section>");
         }
         out.push_str(r#"<section class="panel content"><h2>Guild Settings</h2>"#);

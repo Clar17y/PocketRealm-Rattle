@@ -390,9 +390,10 @@ impl Ledger {
             let edge = files.group.friendship(actor, target).ok_or("NOT_FOUND")?;
             if form.word("friendship=")? != edge.id { return Err("STALE_FORM"); }
         }
+        let revenge = path == "/play/arena-fight" && form.ticked("revenge=1")?;
         form.end()?;
-        // Every paid action changes the campaign, so no form can pay twice.
-        if rev != g.version { return Err("STALE_FORM"); }
+        // A discount can expire without changing the campaign revision.
+        if rev != g.version || (revenge && !self.state.owed(actor, target, now)) { return Err("STALE_FORM"); }
         let (what, page, shown) = match path {
             "/play/arena-fight" => (Command::Fight(actor, target), "/arena".to_string(), Shown::Result),
             "/play/arena-scout" => (Command::Scout(actor, target), "/arena".to_string(), Shown::Report(target)),
@@ -406,8 +407,13 @@ impl Ledger {
         refusal(&self.state, files.group, what, g, other.as_ref(), files.away, now)?;
         let theirs = slot.and_then(|i| files.members.get(i)).ok_or("NOT_FOUND")?.clone();
         let d = Decision { at:now, what, before:[files.members[actor as usize - 1].clone(), theirs] };
-        let s = self.prepare(files, &d)?;
-        let after = s.changes.iter().find(|c| c.actor == actor).ok_or("INVALID_STATE")?;
+        let mut s = self.prepare(files, &d)?;
+        let after = s.changes.iter_mut().find(|c| c.actor == actor).ok_or("INVALID_STATE")?;
+        // A friendly spar is allowed during an expedition. These flags are not saved.
+        after.game.raids.away = g.raids.away;
+        after.game.raids.boss_signup = g.raids.boss_signup;
+        after.game.play_lock = g.play_lock;
+        after.game.stopped = g.stopped;
         let html = pvp_page::render(files.group, &s.next, actor, &after.game, all, &page, now, shown)?;
         let html = characters::scoped(quest_page::notify(g, &after.game, html), Some(files.group.name(actor)?));
         Ok((html, self.commit(files, &d, s)?))
@@ -998,6 +1004,32 @@ pub mod tests {
         camp.close();
     }
 
+    #[test]
+    fn a_revenge_offer_never_charges_the_full_price() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        for late in [0, 1] {
+            let mut camp = Camp::new("revenge-expiry", &group, &members, &Mailbox::new(&group), None);
+            let mut ledger = camp.start(at).unwrap();
+            camp.act(&mut ledger, 1, "fight", 2, at).unwrap();
+            let end = at + 7 * 24 * HOUR;
+            let g = camp.game(2, end);
+            let page = ledger.page(&group, 2, &g, &camp.all(end), "/arena", end).unwrap();
+            assert!(page.contains(r#"name="revenge" value="1""#));
+            let form = format!("rev={}&target=1&revenge=1", g.version);
+            let before = camp.disk();
+            let result = camp.send(&mut ledger, 2, "/play/arena-fight", &form, end + late);
+            if late == 0 {
+                assert!(result.unwrap().contains("Spent 250 turns"));
+                assert_eq!(g.view(end).unwrap().turns - turns_of(&camp, 2, end), 250);
+            } else {
+                assert_eq!(result, Err("STALE_FORM"));
+                assert_eq!(camp.disk(), before);
+            }
+            camp.close();
+        }
+    }
+
     // Exact numbers, because the sides and the pools differ. Every hit wears three hundredths, weapons for the hits
     // dealt and shields for the hits taken.
     #[test]
@@ -1065,7 +1097,16 @@ pub mod tests {
         for round in 1..=2u32 {
             let old = camp.members.clone();
             let turns = turns_of(&camp, 1, at);
-            let html = camp.act(&mut ledger, 1, "spar", 2, at).unwrap();
+            let mut player = camp.game(1, at);
+            player.raids.away = round == 2;
+            if round == 2 { player.play_lock = Some("SEASON_ENDED"); }
+            let form = format!("player=Hazel&rev={}&target=2&friendship=1", player.version);
+            let all = camp.all(at);
+            assert!(ledger.page(&group, 1, &player, &all, "/arena/spar/2", at).unwrap().contains("/play/arena-spar"));
+            let mut files = camp.files();
+            files.away = player.raids.away;
+            let (html, _) = ledger.submit(&mut files, 1, &player, &all, "/play/arena-spar", &form, at).unwrap();
+            assert_eq!(html.contains("You are on an expedition"), player.raids.away);
             assert!(html.contains("Friendly Spar") && html.contains("Arena Replay"));
             assert_eq!(turns - turns_of(&camp, 1, at), 200);
             // Nothing else about either fighter changes.
@@ -1089,6 +1130,10 @@ pub mod tests {
             assert!(letter.body.starts_with(if won { "Hazel beat you" } else { "Hazel lost to you" }));
             camp.check(&ledger, at);
         }
+        let mut down = camp.game(1, at);
+        down.hero.hp = 0;
+        down.hero.recovery = 100;
+        assert!(!ledger.page(&group, 1, &down, &camp.all(at), "/arena/spar/2", at).unwrap().contains("/play/arena-spar"));
         let id = ledger.state.spars[0].id;
         // Only the player who started it can put it away.
         for (actor, left) in [(2, 1), (1, 0), (1, 0)] {

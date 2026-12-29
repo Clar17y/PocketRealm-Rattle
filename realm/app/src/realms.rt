@@ -375,16 +375,18 @@ impl Realms {
             };
             return Ok(characters::scoped(html, Some(self.name(actor)?)));
         }
-        if fields.is_some() && !calm(path) { self.seasons.book.guard(actor)?; }
+        let guard = self.seasons.book.guard(actor);
+        if fields.is_some() && !calm(path) { guard?; }
+        let paused = self.office.paused();
         let html = match self.seasons.book.playing(actor) {
-            0 => self.home.visit(save, actor, path, fields, time, hints)?,
+            0 => self.home.visit(save, actor, path, fields, time, hints, paused)?,
             number => {
                 let realm = self.open.iter_mut().find(|realm| realm.number == number).ok_or("INVALID_STATE")?;
-                realm.party.visit(&realm.store, actor, path, fields, time, hints)?
+                realm.party.visit(&realm.store, actor, path, fields, time, hints, paused)?
             }
         };
         let mut hint = if path == "/" { season_page::hint(&self.seasons.book, actor) } else { String::new() };
-        if matches!(path, "/" | "/guild") {
+        if !paused && guard.is_ok() && matches!(path, "/" | "/guild") {
             let party = self.playing(actor);
             crate::raid_page::recruiting(&mut hint, &party.raids.state, party.guilds.present.hall.seat(actor).guild, actor, time);
         }
@@ -1560,10 +1562,15 @@ mod tests {
             bosses.run(&mut files, crate::bosses::Job::Spawn(bossfight::ALPHA_WOLF, 2, 7), at)
         }).unwrap();
         f.supply(1, 1, at, |g| *g = hunter.clone());
+        f.rule(at, Deed::Pause);
+        assert!(!f.see(1, "/bosses/1", at).contains("/play/boss-join"));
+        f.rule(at, Deed::Resume);
         let form = "player=Moss&rev=1&fight=1&row=0";
         f.host(|r, s| r.member(s, 1, "/play/boss-join", Some(form), at, at, &mut 0)).unwrap();
+        assert!(f.see(1, "/bosses/1", at).contains("/play/boss-join"));
         let due = f.realms().fight(1).unwrap().deadline();
         f.host(|r, s| r.end(s, 1, at)).unwrap();
+        assert!(!f.see(1, "/bosses/1", at).contains("/play/boss-join"));
         f.rule(at, Deed::Pause);
         let before = f.disk();
         f.open(due).unwrap();
@@ -1864,6 +1871,21 @@ mod tests {
     }
 
     #[test]
+    fn repair_guild_rerolls_stop_when_the_season_ends() {
+        let mut f = Folder::new("closed-rerolls");
+        f.season("Winter", BORN);
+        f.join(1, 1, "Moss", BORN).unwrap();
+        f.play(1, "/play/tutorial", "step=14", BORN).unwrap();
+        f.guild(BORN);
+        let rev = f.realms().playing(1).guilds.revision();
+        let form = format!("player=Moss&rev={rev}&guild=1");
+        f.host(|r, s| r.member(s, 1, "/play/guild-contracts", Some(&form), BORN, BORN, &mut 0)).unwrap();
+        assert!(f.see(1, "/guild/contracts", BORN).contains("/play/guild-reroll"));
+        f.host(|r, s| r.end(s, 1, BORN)).unwrap();
+        assert!(!f.see(1, "/guild/contracts", BORN).contains("/play/guild-reroll"));
+    }
+
+    #[test]
     fn seasonal_forms_use_the_played_character_and_the_right_guard() {
         let mut f = Folder::new("forms");
         f.season("Winter", BORN);
@@ -1939,6 +1961,8 @@ mod tests {
         // A frozen character still reads its news, but it fights no more.
         f.host(|r, s| r.end(s, 1, BORN)).unwrap();
         assert_eq!(f.play(2, "/play/arena-fight", "target=1", BORN).err(), Some("SEASON_ENDED"));
+        let closed = f.see(2, "/arena", BORN);
+        assert!(!closed.contains("/play/arena-scout") && !closed.contains("/play/arena-fight"));
         let read = "player=Fern&rev=1&first=1";
         f.host(|r, s| r.member(s, 2, "/play/arena-read", Some(read), BORN, BORN, &mut 0)).unwrap();
         assert_eq!(f.realms().alerts(2), 0);
