@@ -1,6 +1,6 @@
 // Three rounds at the wheel with players of both sites. Whoever bets the same on red and on black gets the stake back,
 // so a round that is paid twice shows at once.
-import { both, check, heard, leave, live, one, player, redis, sql, until, wait } from '../world.mjs'
+import { both, check, gold, heard, leave, live, one, player, redis, sql, until, wait } from '../world.mjs'
 
 const red = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36])
 const STAKES = [['red', 'red', 100], ['black', 'black', 100], ['straight', '7', 10]]
@@ -25,7 +25,7 @@ export default async function () {
     for (const me of people) for (const [betType, betValue, amount] of STAKES) {
       bets.push((await me.ask(me.home, 'POST', '/casino/roulette/bet', { betType, betValue, amount })).status)
     }
-    const { gold: before } = await one('SELECT sum(gold)::int gold FROM players WHERE id = ANY($1)', people.map(me => me.id))
+    const before = await gold(people)
     // Both sites are asked again and again while the round ends. In the second round only site a is asked when the draw is due,
     // in the third one only site b, so each of them draws, unless the clock of our server is faster.
     const due = Date.parse(views[0].startedAt) + 60000
@@ -34,7 +34,7 @@ export default async function () {
       await Promise.all([...sites, ...sites].map(round))
       await wait(150)
     }
-    const { gold: after } = await one('SELECT sum(gold)::int gold FROM players WHERE id = ANY($1)', people.map(me => me.id))
+    const after = await gold(people)
     const row = await one('SELECT result FROM roulette_rounds WHERE id=$1', views[0].roundId)
     const paid = await one('SELECT count(*)::int bets, coalesce(sum(payout),0)::int payout FROM roulette_bets WHERE round_id=$1', views[0].roundId)
     const owed = people.length * STAKES.reduce((sum, stake) => sum + stake[2] * pays(stake, row.result), 0)

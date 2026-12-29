@@ -24,6 +24,7 @@ GOOD, WRONG = "Sample-Only-4567", "Wrong-Only-4567"
 WEEK = 604_800_000
 # 1 January 1970 was a Thursday.
 MONDAY = (time.time_ns() // 1_000_000 - 4 * 86_400_000) // WEEK * WEEK + 4 * 86_400_000
+LAST_WEEK = f"TIMESTAMP 'epoch'+{(MONDAY - WEEK) // 86_400_000}*INTERVAL '1 day'"
 RAN, LOCK = (f"leaderboard:weekly_job_{key}:" + time.strftime("%Y-%m-%d", time.gmtime(MONDAY / 1000)) for key in ("ran", "lock"))
 MARK = "leaderboard:weekly_snapshot:permanent"
 
@@ -464,14 +465,14 @@ def week_later(box):
     sql(f"""DELETE FROM rattle.week_jobs; DELETE FROM rattle.week_scores WHERE monday<{MONDAY};
             UPDATE rattle.week_scores SET monday=monday-{WEEK};
             UPDATE player_crowns SET week_start=week_start-interval '7 days'*(SELECT 10+count(DISTINCT week_start) FROM player_crowns)
-            WHERE week_start>=TIMESTAMP 'epoch'+{(MONDAY - WEEK) // 86_400_000}*INTERVAL '1 day';
+            WHERE week_start>={LAST_WEEK};
             UPDATE players SET character_xp=character_xp+1000*right(id,1)::int,character_level=character_level+right(id,1)::int
             WHERE id IN ({ids(map(player, range(1, 6)))})""")
 
 
 def their_crown():
     sql(f"""INSERT INTO player_crowns(id,player_id,category,realm_id,rank,week_start,awarded_at) VALUES ('theirs','{player(1)}',
-            'character_level','permanent',1,TIMESTAMP 'epoch'+{(MONDAY - WEEK) // 86_400_000}*INTERVAL '1 day',now())""")
+            'character_level','permanent',1,{LAST_WEEK},now())""")
 
 
 def mondays(program):

@@ -1,5 +1,5 @@
 // A guild raid with members of both sites. Each step comes due while both sites are asked for it.
-import { KINDS, both, check,forget, one, player, sql, until, wait, watch } from '../world.mjs'
+import { KINDS, both, check, forget, one, player, sql, until, wait, watch } from '../world.mjs'
 
 const STEPS = 7
 
@@ -78,8 +78,8 @@ export default async function () {
     const worn = await me.ask(there, 'POST', '/equipment/equip', { itemId: item, slot: hat.slot })
     for (const who of people) await who.ask(there, 'POST', `/expedition/${id}/signup`, {})
     await order(there, 'force-start')
-    const dressed = await score(there, me), seen = await score(here, me)
+    const dressed = await score(there, me), elsewhere = await score(here, me)
     check(`after a wipe new clothes count on both sites (${KINDS[here]} before it, then ${KINDS[there]})`,
-      status === 'recruiting' && worn.status === 200 && dressed > bare && seen === dressed, [status, worn.status, worn.json?.error, bare, dressed, seen])
+      status === 'recruiting' && worn.status === 200 && dressed > bare && elsewhere === dressed, [status, worn.status, worn.json?.error, bare, dressed, elsewhere])
   }
 }

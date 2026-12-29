@@ -165,7 +165,7 @@ impl Link {
             let queue = held(&self.queue);
             let pause = queue.pause(Instant::now());
             if queue.stopping { return pause.map(|_| true); }
-            if pause.is_some_and(|left| left.is_zero()) { return Some(false); }
+            if pause == Some(Duration::ZERO) { return Some(false); }
             drop(wait(&self.news, queue, pause.unwrap_or(SWEEP).min(SWEEP)));
         }
     }
@@ -179,7 +179,7 @@ impl Link {
             let (mut refused, mut trouble) = (Vec::new(), None);
             for words in batch.iter() {
                 match socket.next(end) {
-                    Err(Trouble::Refused(code)) => { refused.push(words.clone()); trouble = Some(Trouble::Refused(code)); }
+                    Err(no @ Trouble::Refused(_)) => { refused.push(words.clone()); trouble = Some(no); }
                     answer => { answer?; }
                 }
             }

@@ -113,6 +113,8 @@ fn given(desk: &mut Desk<'_>, monday: i64) -> Work<bool> {
     rowbase::flag(rows.get(0).ok_or(Fault::BadRow)?, 0)?.ok_or(Fault::BadRow)
 }
 
+fn take(store: &dyn Store, monday: i64) -> Result<bool, Away> { onlinewaits::claim(store, lock_key(monday).as_bytes(), b"1", JOB_SECONDS) }
+
 /// Gives the lock back. A transaction ends long before the life of this lock, so it is still ours.
 fn release(store: &dyn Store, monday: i64) {
     let _ = store.ask(&[b"DEL", lock_key(monday).as_bytes()], PATIENCE);
@@ -125,7 +127,7 @@ fn turn(store: &dyn Store, monday: i64, now: i64, known: &Known) -> Result<Optio
     if !known.scores { return Ok(Some(Turn::Scores)); }
     if now.saturating_sub(monday) < PATIENT_MS { return Ok(None); }
     if has_run(store, monday)? { return Ok(Some(Turn::Ran)); }
-    if !onlinewaits::claim(store, lock_key(monday).as_bytes(), b"1", JOB_SECONDS)? { return Ok(None); }
+    if !take(store, monday)? { return Ok(None); }
     // The original writes that it has finished before it gives the lock back, perhaps since the last question.
     if has_run(store, monday)? {
         release(store, monday);
@@ -144,7 +146,7 @@ fn turn(store: &dyn Store, monday: i64, now: i64, known: &Known) -> Result<Optio
 /// Its marks stay: it has just written them for the next Monday, and then it gives the crowns itself again.
 fn after(store: &dyn Store, monday: i64, given: bool) -> Result<Option<Turn>, Away> {
     if given { return Ok(Some(Turn::Scores)); }
-    Ok(onlinewaits::claim(store, lock_key(monday).as_bytes(), b"1", JOB_SECONDS)?.then_some(Turn::Crowns))
+    Ok(take(store, monday)?.then_some(Turn::Crowns))
 }
 
 /// The first available tick of a week may admit it, even after a missed Monday.

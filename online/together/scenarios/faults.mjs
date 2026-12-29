@@ -1,9 +1,8 @@
 // Redis stands still, Redis loses everything, a server dies. The laboratory does what `order` says.
-import { KINDS, PASSWORD, SITES, boss, check, heard, http, leave, live, one, order, player, redis, sql, until, wait } from '../world.mjs'
+import { KINDS, PASSWORD, alive, boss, check, gold, heard, http, leave, live, one, order, player, redis, sql, until, wait } from '../world.mjs'
 import { pays } from './wheel.mjs'
 
 const said = (me, site) => heard(me, site, 'chat:message').map(m => m.message)
-const alive = site => fetch(SITES[site] + '/health/ready').then(r => r.ok, () => false)
 
 export default async function () {
   const anna = await player('a', { name: 'Anna' }), bert = await player('b', { name: 'Bert' })
@@ -35,21 +34,18 @@ export default async function () {
       seen[0] === 423 && seen[2] === 401 && [seen[1], seen[3]].every(ttl => ttl > 890 && ttl <= 900), seen)
   }
 
-  const gold = async () => (await one('SELECT sum(gold)::int gold FROM players WHERE id = ANY($1)', gamblers.map(me => me.id))).gold
-  const atFirst = await gold()
+  const atFirst = await gold(gamblers)
   let accepted = 0
   const bets = async () => {
     await until(async () => (await gamblers[0].ask('a', 'GET', '/casino/roulette/round')).json?.phase === 'betting', 30)
-    const placed = []
     for (const me of gamblers) for (const color of ['red', 'black']) {
-      placed.push(await me.ask(me.home, 'POST', '/casino/roulette/bet', { betType: color, betValue: color, amount: 100 }))
+      const { status } = await me.ask(me.home, 'POST', '/casino/roulette/bet', { betType: color, betValue: color, amount: 100 })
+      if (status === 200) accepted++
     }
-    accepted += placed.filter(reply => reply.status === 200).length
   }
   // The gold decides. A second draw would write over the payouts of the first one, but its gold would come on top.
   // Each check counts all bets since the beginning, so it also sees a round before that somebody has paid again.
   const paid = async (what, seconds) => {
-    const known = accepted
     const all = () => sql(`SELECT b.bet_type kind, b.bet_value value, b.amount, b.payout, r.result FROM roulette_bets b JOIN roulette_rounds r ON r.id=b.round_id
       WHERE b.player_id = ANY($1)`, gamblers.map(me => me.id))
     await until(async () => {
@@ -57,8 +53,8 @@ export default async function () {
       return (await all()).every(bet => bet.payout !== null)
     }, seconds)
     const rows = await all(), owed = bet => bet.amount * pays([bet.kind, bet.value], bet.result)
-    const due = rows.reduce((sum, bet) => sum + owed(bet) - bet.amount, 0), gained = await gold() - atFirst
-    check(what, known > 0 && rows.length === known && rows.every(bet => bet.result !== null && bet.payout === owed(bet)) && gained === due,
+    const due = rows.reduce((sum, bet) => sum + owed(bet) - bet.amount, 0), gained = await gold(gamblers) - atFirst
+    check(what, accepted > 0 && rows.length === accepted && rows.every(bet => bet.result !== null && bet.payout === owed(bet)) && gained === due,
       { bets: rows.length, results: [...new Set(rows.map(bet => bet.result))], due, gained })
   }
   await meet('both sites hear each other before the faults')

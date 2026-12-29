@@ -183,7 +183,7 @@ def change(path, text):
     if path == "parts/office/src/wheel.rt":
         first = "onlinewaits::claim(store, CURRENT, text.as_bytes(), 70).map_err(away)?"
         text = replace(text, first, f'({first} || {switch("second_round")})')
-        text = either(text, "ten_minutes", "now.saturating_sub(DAY_MS)", "now.saturating_sub(600_000)")
+        text = either(text, "ten_minutes", "now.saturating_sub(MS_PER_DAY)", "now.saturating_sub(600_000)")
         lock = "take(store, &round.id)? { Seat::Ours"
         return replace(text, lock, f'{switch("any_draw")} || {lock}')
     if path == "works/src/act.rt":

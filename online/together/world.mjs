@@ -53,15 +53,17 @@ export async function http(site, method, path, body, token) {
   return { site, status: reply.status, json }
 }
 
+export const alive = site => fetch(SITES[site] + '/health/ready').then(r => r.ok, () => false)
+
 export async function ready() {
   await both(async site => {
-    const good = await until(() => fetch(SITES[site] + '/health/ready').then(r => r.ok, () => false), 60)
+    const good = await until(() => alive(site), 60)
     if (!good) throw Error(`site ${site} never became ready`)
   })
 }
 
 export const place = async name => (await one('SELECT id FROM zones WHERE name=$1 AND season_id IS NULL', name)).id
-/** After a change of the tables by hand, the servers have to read these players again. */
+export const gold = async people => (await one('SELECT sum(gold)::int gold FROM players WHERE id = ANY($1)', people.map(me => me.id))).gold
 // A strong boss at Forest Edge, made by an administrator.
 export async function boss(host) {
   await sql("UPDATE world_events SET status='expired' WHERE status='active'")
@@ -79,6 +81,7 @@ export async function watch(people, path) {
   }
 }
 
+/** After a change of the tables by hand, the servers have to read these players again. */
 export const forget = (...ids) => redis.del(...ids.flatMap(id => ['player:zone:', 'equipment:stats:', 'guild:member:', 'guild:modifiers:'].map(key => key + id)))
 
 // A grown player with a session on each site. `home` is the site where the account is made.

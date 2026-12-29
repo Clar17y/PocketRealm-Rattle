@@ -4,6 +4,7 @@
 //! The rules are in `realm/online/SHARED.md`. Nothing here asks Redis while rows are locked.
 
 use super::*;
+use super::admin::MS_PER_DAY;
 use onlinelink::{Answer, Away, PATIENCE, Store};
 use onlinewaits::{Desk, away};
 use onlineworks::{Live, Why};
@@ -34,8 +35,6 @@ const PAUSES: [u64; 9] = [50, 100, 150, 300, 480, 480, 480, 480, 480];
 const SHORT: usize = 3;
 const CHAIRS: usize = 2;
 static SEATED: AtomicUsize = AtomicUsize::new(0);
-/// How long the bets of a forgotten round are looked for, for example after Redis or all servers were away.
-const DAY_MS: i64 = 86_400_000;
 
 struct Chair;
 
@@ -235,6 +234,7 @@ fn pick(store: &dyn Store, due: Vec<Round>, now: i64) -> Result<Option<Draw>, Fa
 }
 
 // Rounds that nobody has drawn, although they have bets. The original forgets one whenever a newer round takes its place.
+// A whole day is looked through, for example after Redis or all servers were away.
 fn due(desk: &mut Desk<'_>) -> Work<Vec<Round>> {
     let now = desk.time();
     let rows = desk.ask("SELECT r.id, (extract(epoch from r.started_at)*1000)::bigint FROM roulette_rounds r
@@ -242,7 +242,7 @@ fn due(desk: &mut Desk<'_>) -> Work<Vec<Round>> {
         AND r.started_at <= timestamp 'epoch' + ($1::bigint - 60000) * interval '1 ms'
         AND r.started_at > timestamp 'epoch' + $2::bigint * interval '1 ms'
         AND EXISTS (SELECT 1 FROM roulette_bets b WHERE b.round_id=r.id) ORDER BY r.started_at LIMIT 5",
-        &[&now, &now.saturating_sub(DAY_MS)])?;
+        &[&now, &now.saturating_sub(MS_PER_DAY)])?;
     rowbase::map_rows(&rows, |row| Ok(Round {
         id: rowbase::text(row, 0)?.ok_or(Fault::BadRow)?, started: rowbase::big(row, 1)?.ok_or(Fault::BadRow)?,
     }))

@@ -74,6 +74,13 @@ impl World {
         self.sites.push(Site { name, hub, others, listens: true, answers: true });
     }
 
+    fn add_original(&mut self)
+        panics_only_if { ⊤ }
+    {
+        let hub = Hub::new(9, b"test".to_vec());
+        self.sites.push(Site { name: "orig", hub, others: Others::new(None), listens: true, answers: true });
+    }
+
     fn hub(&mut self, site: usize, input: Input)
         panics_only_if { ⊤ }
     {
@@ -648,8 +655,7 @@ fn a_server_that_starts_counts_who_was_there_before()
     assert_eq!(world.got(1), online(3, 2));
     // An original has no name in its answer. What it tells later replaces the same part.
     let mut world = World::new(&[]);
-    let hub = Hub::new(9, b"test".to_vec());
-    world.sites.push(Site { name: "orig", hub, others: Others::new(None), listens: true, answers: true });
+    world.add_original();
     world.arrive(0, 8, "s", "z", "");
     world.add("one");
     world.run();
@@ -712,8 +718,7 @@ fn a_server_that_is_too_slow_for_a_count_keeps_its_people()
     panics_only_if { ⊤ }
 {
     let mut world = World::new(&[]);
-    let hub = Hub::new(9, b"test".to_vec());
-    world.sites.push(Site { name: "orig", hub, others: Others::new(None), listens: true, answers: true });
+    world.add_original();
     world.arrive(0, 8, "s", "", "");
     world.add("one");
     world.arrive(1, 1, "p", "", "");

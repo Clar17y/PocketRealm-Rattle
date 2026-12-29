@@ -67,6 +67,11 @@ export default async function () {
   }
   await job(new Date(monday - WEEK + 60000))
 
+  // The crowns that it reports are the ones that it has judged.
+  const judged = async (what, also = true) => {
+    const now = await crowns()
+    check(what, also && right(now), now)
+  }
   await passes()
   await Promise.all([original(), original()])
   const first = await crowns()
@@ -74,12 +79,12 @@ export default async function () {
   await gain(people[0], 9000)
   if (!ours.length) {
     await original()
-    check('crowns once: two jobs of the original in the same moment', right(first) && right(await crowns()), await crowns())
+    await judged('crowns once: two jobs of the original in the same moment', right(first))
     return
   }
   await turned()
   await work()
-  check(`crowns once: the job of the original first, then ${us}`, right(first) && right(await crowns()), await crowns())
+  await judged(`crowns once: the job of the original first, then ${us}`, right(first))
   await gain(people[0], -9000)
 
   // Somebody else holds the lock. The scene hears how each of our servers asks for it.
@@ -105,13 +110,13 @@ export default async function () {
   await work()
   await gain(people[0], 9000)
   await original()
-  check(`crowns once: ${us} first, then the job of the original`, right(await crowns()), await crowns())
+  await judged(`crowns once: ${us} first, then the job of the original`)
   await gain(people[0], -9000)
 
   await passes()
   await turned()
   await work()
-  check(`crowns once: ${us} alone, and the marks of the original are gone`, right(await crowns()) && !await redis.exists(MARK), await crowns())
+  await judged(`crowns once: ${us} alone, and the marks of the original are gone`, !await redis.exists(MARK))
 
   // The original has missed that Monday. Now it is the first one again, but without marks it gives no crowns.
   await passes()
@@ -127,5 +132,5 @@ export default async function () {
   const again = await crowns()
   await turned()
   await work()
-  check('crowns once on the Monday after that: the job of the original has its marks again', right(again) && right(await crowns()), await crowns())
+  await judged('crowns once on the Monday after that: the job of the original has its marks again', right(again))
 }

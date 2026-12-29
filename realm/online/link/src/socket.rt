@@ -81,9 +81,9 @@ fn answer(value: Value) -> Result<Answer, Trouble> {
     })
 }
 
-/// The bytes of a command. Each word brings its length, so no word can turn into another command.
 pub fn within(time: Duration) -> Result<Instant, Trouble> { Instant::now().checked_add(time).ok_or(Trouble::Late) }
 
+/// The bytes of a command. Each word brings its length, so no word can turn into another command.
 pub fn command<T: AsRef<[u8]>>(words: &[T]) -> Vec<u8> {
     let words: Vec<&[u8]> = words.iter().map(|word| word.as_ref()).collect();
     redis::resp::command(&words)
@@ -296,6 +296,8 @@ mod tests {
         }
     }
 
+    fn soon(ms: u64) -> Instant { within(Duration::from_millis(ms)).unwrap() }
+
     #[test]
     fn a_silent_address_leaves_time_for_the_next_one() {
         let listeners = [(); 3].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
@@ -314,9 +316,8 @@ mod tests {
             listeners[2].set_nonblocking(true).unwrap();
             assert!(listeners[2].accept().is_err());
         });
-        let soon = || Instant::now().checked_add(Duration::from_secs(2)).unwrap();
-        assert!(source.first(vec![silent, open], SHORT, soon()).is_ok_and(|mut socket| socket.quiet()));
-        assert_eq!(source.first(vec![open, never], SHORT, soon()).err(), Some(Trouble::Password("WRONGPASS".to_string())));
+        assert!(source.first(vec![silent, open], SHORT, soon(2000)).is_ok_and(|mut socket| socket.quiet()));
+        assert_eq!(source.first(vec![open, never], SHORT, soon(2000)).err(), Some(Trouble::Password("WRONGPASS".to_string())));
         redis.join().unwrap();
     }
 
@@ -325,7 +326,6 @@ mod tests {
         let names = Arc::new(Names::default());
         let (release, gate) = channel::<()>();
         let address = SocketAddr::from(([127, 0, 0, 1], 6379));
-        let soon = |ms| Instant::now().checked_add(Duration::from_millis(ms)).unwrap();
         let since = Instant::now();
         assert_eq!(names.find(soon(50), move || { let _ = gate.recv(); vec![address] }), Err(Trouble::Late));
         // The first one still hangs, so this one is not even asked.
@@ -344,7 +344,6 @@ mod tests {
     fn a_lookup_that_came_too_late_helps_the_next_question() {
         let names = Arc::new(Names::default());
         let [old, new, newest] = [1, 2, 3].map(|port| SocketAddr::from(([127, 0, 0, 1], port)));
-        let soon = |ms| Instant::now().checked_add(Duration::from_millis(ms)).unwrap();
         let slow = |address| move || { thread::sleep(Duration::from_millis(600)); vec![address] };
         let done = || while held(&names.state).running { thread::sleep(Duration::from_millis(5)); };
         assert_eq!(names.find(soon(500), slow(old)), Err(Trouble::Late));
