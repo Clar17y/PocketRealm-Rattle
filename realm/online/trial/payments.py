@@ -219,8 +219,34 @@ def separate_checkouts(path):
             assert first.result(timeout=4)[0] == 500
 
 
+def checkout_deadline(path):
+    arrivals = []
+
+    def unavailable():
+        arrivals.append(time.monotonic())
+        if len(arrivals) == 1:
+            time.sleep(3)
+        return 503 if len(arrivals) < 3 else 'hold'
+
+    with service(path, unavailable, unavailable, unavailable) as (box, tls), TemporaryFile() as log:
+        options = dict(SETTINGS, **tls, APP_URL='https://app.invalid', WORKERS=1)
+        options['STRIPE_URL'] = box.url
+        with server(PROGRAM, log=log, **options) as app:
+            app.tokens[player(6)] = token(player(6), accountId='account-6')
+            try:
+                status, _, elapsed = app.ask('POST', CHECKOUT, player(6), {}, timeout=16)
+                assert status == 500 and 8 <= elapsed <= 11, (status, elapsed)
+                assert '500 INTERNAL_ERROR timeout' in logs(log)
+                a, b, c = arrivals
+                assert b - a >= 3.4 and c - b >= .9, arrivals
+                assert len({request[2]['Idempotency-Key'] for request in box.received}) == 1
+            finally:
+                box.release.set()
+
+
 def transport(path):
     separate_checkouts(path)
+    checkout_deadline(path)
 
     def slow_paid():
         time.sleep(8.5)
