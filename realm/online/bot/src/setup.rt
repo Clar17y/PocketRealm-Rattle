@@ -1,0 +1,222 @@
+//! Set up a guild in the order of the original host script.
+mod automod;
+mod local;
+mod plan;
+
+use crate::tools::*;
+use botgate::{Discord, get, text};
+use json::{Json, object};
+use plan::Access;
+use std::collections::BTreeMap;
+
+type Ids = BTreeMap<String, String>;
+const HOOK: &str = "PocketRealm Support";
+
+#[derive(Default)]
+struct Count { created: usize, existing: usize }
+
+struct Api<'a> { client: Discord, guild: &'a str }
+
+fn add(body: &mut Json, key: &str, value: Json) {
+    if let Json::Object(fields) = body { fields.push((key.to_string(), value)); }
+}
+
+fn named(row: &Json) -> ResultOf<(&str, &str)> {
+    let name = text(row, "name");
+    if name.is_empty() { return Err(INVALID); }
+    Ok((name, id(row)?))
+}
+
+fn lookup<'a>(ids: &'a Ids, name: &str) -> ResultOf<&'a str> {
+    ids.get(name).map(String::as_str).ok_or(INVALID)
+}
+
+fn permissions(access: &Access, guild: &str, bot: &str, roles: &Ids) -> ResultOf<Vec<Json>> {
+    if matches!(access, Access::Public) { return Ok(Vec::new()); }
+    let grant = |who: &str, kind: u32| object!{"id":who, "type":kind, "allow":"68608", "deny":"0"};
+    let mut list = if matches!(access, Access::ReadOnly) {
+        vec![object!{"id":guild, "type":0u32, "allow":"66560", "deny":"2048"}]
+    } else {
+        vec![object!{"id":guild, "type":0u32, "allow":"0", "deny":"3072"}, grant(bot, 1)]
+    };
+    for key in ["staff", "moderator", "triage"] {
+        if key == "triage" && matches!(access, Access::Moderators) { break; }
+        list.push(grant(lookup(roles, key)?, 0));
+    }
+    Ok(list)
+}
+
+fn posted(rows: &[Json], bot: &str, content: &str) -> ResultOf<bool> {
+    let title = content.lines().next().ok_or(INVALID)?;
+    let mut found = false;
+    for row in rows {
+        id(row)?;
+        let author = id(get(row, "author"))?;
+        found |= author == bot && text(row, "content").starts_with(title);
+    }
+    Ok(found)
+}
+
+fn webhook(row: &Json) -> ResultOf<Option<String>> {
+    let key = id(row)?;
+    let url = text(row, "url");
+    if !url.is_empty() { return Ok(Some(url.to_string())); }
+    let token = text(row, "token");
+    Ok((!token.is_empty()).then(|| format!("https://discord.com/api/webhooks/{key}/{token}")))
+}
+
+impl Api<'_> {
+    fn ask(&self, method: &'static str, path: &str, data: Option<Json>) -> ResultOf<Json> {
+        self.client.setup(method, path, data).map_err(refused)
+    }
+
+    fn list(&self, path: &str) -> ResultOf<Vec<Json>> {
+        match self.ask("GET", path, None)? {
+            Json::List(rows) => Ok(rows),
+            _ => Err(INVALID),
+        }
+    }
+
+    fn upsert(&self, path: &str, old: Option<&String>, body: Json, count: &mut Count) -> ResultOf<Json> {
+        if let Some(key) = old {
+            count.existing += 1;
+            self.ask("PATCH", &format!("{path}/{key}"), Some(body))
+        } else {
+            count.created += 1;
+            self.ask("POST", path, Some(body))
+        }
+    }
+
+    fn roles(&self, bot: &str, count: &mut Count) -> ResultOf<Ids> {
+        let path = format!("/guilds/{}/roles", self.guild);
+        let rows = self.list(&path)?;
+        let old = rows.iter().map(named).collect::<ResultOf<BTreeMap<_, _>>>()?;
+        let mut ids = Ids::new();
+        for &(key, name, color) in plan::ROLES {
+            let role = if let Some(value) = old.get(name) {
+                count.existing += 1;
+                value.to_string()
+            } else {
+                let body = object!{"name":name, "color":color, "mentionable":false, "hoist":false};
+                named(&self.upsert(&path, None, body, count)?)?.1.to_string()
+            };
+            ids.insert(key.to_string(), role);
+        }
+        let triage = lookup(&ids, "triage")?;
+        self.ask("PUT", &format!("/guilds/{}/members/{bot}/roles/{triage}", self.guild), None)?;
+        Ok(ids)
+    }
+
+    fn hook(&self, channel: &str) -> ResultOf<String> {
+        let path = format!("/channels/{channel}/webhooks");
+        let mut found = None;
+        for row in self.list(&path)? {
+            let url = webhook(&row)?;
+            if found.is_none() && text(&row, "name") == HOOK { found = url; }
+        }
+        if let Some(url) = found { return Ok(url); }
+        webhook(&self.ask("POST", &path, Some(object!{"name":HOOK}))?)?.ok_or(INVALID)
+    }
+
+    fn starter(&self, channel: &str, bot: &str, content: &str, count: &mut Count) -> ResultOf<()> {
+        let path = format!("/channels/{channel}/messages");
+        if posted(&self.list(&format!("{path}?limit=50"))?, bot, content)? {
+            count.existing += 1;
+        } else {
+            let message = self.upsert(&path, None, object!{"content":content}, count)?;
+            id(&message)?;
+            id(get(&message, "author"))?;
+        }
+        Ok(())
+    }
+
+    fn setup(&self, extra: &str) -> ResultOf<String> {
+        let user = self.ask("GET", "/users/@me", None)?;
+        let bot = id(&user)?;
+        let mut roles = Count::default();
+        let ids = self.roles(bot, &mut roles)?;
+        let path = format!("/guilds/{}/channels", self.guild);
+        let (mut categories, mut channels) = (Ids::new(), Ids::new());
+        for row in self.list(&path)? {
+            let (name, key) = named(&row)?;
+            let map = match botgate::number(&row, "type") {
+                Some(4) => &mut categories,
+                Some(0) => &mut channels,
+                _ => continue,
+            };
+            map.insert(name.to_string(), key.to_string());
+        }
+        let mut groups = Count::default();
+        let mut rooms = Count::default();
+        let mut messages = Count::default();
+        let mut last = "";
+        let mut url = String::new();
+        for &(group, name, ref access, content) in plan::CHANNELS {
+            if group != last {
+                last = group;
+                if categories.contains_key(group) {
+                    groups.existing += 1;
+                } else {
+                    let row = self.upsert(&path, None, object!{"name":group, "type":4u32}, &mut groups)?;
+                    categories.insert(group.to_string(), named(&row)?.1.to_string());
+                }
+            }
+            let parent = lookup(&categories, group)?;
+            let rules = permissions(access, self.guild, bot, &ids)?;
+            let old = channels.get(name);
+            let mut body = object!{"parent_id":parent};
+            if old.is_none() {
+                add(&mut body, "name", Json::from(name));
+                add(&mut body, "type", Json::from(0u32));
+            }
+            if old.is_none() || !rules.is_empty() { add(&mut body, "permission_overwrites", Json::List(rules)); }
+            let row = self.upsert(if old.is_some() { "/channels" } else { &path }, old, body, &mut rooms)?;
+            let key = named(&row)?.1;
+            channels.insert(name.to_string(), key.to_string());
+            self.starter(key, bot, content, &mut messages)?;
+            if name == "support-triage" { url = self.hook(key)?; }
+        }
+        let moderation = automod::apply(self, lookup(&channels, "mod-log")?, extra)?;
+        let line = local::save(&url)?;
+        let mut out = "Discord server setup complete.\n".to_string();
+        for (name, count) in [("Roles", roles), ("Categories", groups), ("Channels", rooms)] {
+            out.push_str(&format!("{name}: {} created, {} existing.\n", count.created, count.existing));
+            if name == "Channels" { out.push_str(&format!("Channel placement/permissions updated: {}.\n", count.existing)); }
+        }
+        out.push_str(&format!("Starter messages: {} posted, {} existing.\n", messages.created, messages.existing));
+        out.push_str(&format!("AutoMod rules: {} created, {} updated.\n\n", moderation.created, moderation.existing));
+        out.push_str(&format!("Set this on the API service if webhook mirroring is enabled:\n{line}\n\n"));
+        out.push_str("Set these on the Discord bot worker:\n");
+        out.push_str(&format!("DISCORD_SUPPORT_CATEGORY_ID={}\n", lookup(&categories, "Support")?));
+        for (key, name) in [("WELCOME", "welcome"), ("DUELS", "duels"), ("ANNOUNCEMENT", "announcements"),
+            ("SUPPORT_TRIAGE", "support-triage"), ("BOT_HEALTH", "bot-health")] {
+            out.push_str(&format!("DISCORD_{key}_CHANNEL_ID={}\n", lookup(&channels, name)?));
+        }
+        out.push_str(&format!("DISCORD_PLAYER_ROLE_ID={}\nDISCORD_VERIFIED_ROLE_ID={}\n", lookup(&ids, "player")?, lookup(&ids, "linked")?));
+        let mut levels = Vec::new();
+        for n in [5, 10, 20, 30, 50] { levels.push(format!("{n}:{}", lookup(&ids, &format!("level{n}"))?)); }
+        Ok(format!("{out}DISCORD_LEVEL_ROLE_MAP={}\n", levels.join(",")))
+    }
+}
+
+pub fn run(speed: u32) -> ResultOf<String> {
+    let (token, guild, words) = local::options()?;
+    Api { client: discord(speed, &token, "", &guild)?, guild: &guild }.setup(&words)
+}
+
+#[test]
+fn private_channels_and_starters() {
+    let roles = ["staff", "moderator", "triage"].iter().map(|s| (s.to_string(), s.to_string())).collect();
+    let bot = "1500000000000000001";
+    let rules = permissions(&Access::Private, "guild", bot, &roles).unwrap();
+    assert_eq!(rules.len(), 5);
+    assert_eq!(text(rules.first().unwrap(), "deny"), "3072");
+    assert!(rules.get(1) == Some(&object!{"id":bot,"type":1u32,"allow":"68608","deny":"0"}));
+    assert_eq!(permissions(&Access::Moderators, "guild", bot, &roles).unwrap().len(), 4);
+    let msg = object!{"id":bot, "author":object!{"id":bot}, "content":"**Welcome**\nold text"};
+    assert!(!posted(&[], bot, "**Welcome**").unwrap());
+    assert!(!posted(&[msg.clone()], "other", "**Welcome**").unwrap());
+    assert!(posted(&[msg], bot, "**Welcome**\nnew text").unwrap());
+    assert!(posted(&[Json::Null], bot, "**Welcome**").is_err());
+    assert!(webhook(&object!{"id":false}).is_err());
+}

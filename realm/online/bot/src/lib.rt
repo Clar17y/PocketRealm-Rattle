@@ -22,6 +22,8 @@ pub mod flows {
 }
 
 mod jobs;
+mod setup;
+mod tools;
 mod log;
 mod roles;
 mod welcome;
@@ -94,6 +96,7 @@ pub fn start(now: fn() -> u64, speed: u32) -> ExitCode {
     let arg = std::env::args().nth(1);
     if offline(arg.as_deref(), std::env::var("NODE_ENV").ok().as_deref()) { return ExitCode::SUCCESS; }
     if arg.as_deref() == Some("pure") { return pure::run(); }
+    if arg.as_deref() == Some("setup") { return tools::finish(setup::run(speed)); }
     match run(now, speed) {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {

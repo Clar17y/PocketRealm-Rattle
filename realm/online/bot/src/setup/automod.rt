@@ -1,0 +1,67 @@
+use super::*;
+
+const RULES: &[(&str, u32)] = &[
+    ("PocketRealm: spam protection", 3),
+    ("PocketRealm: mention protection", 5),
+    ("PocketRealm: preset safety", 4),
+    ("PocketRealm: private data guard", 1),
+];
+
+fn preflight(rows: &[Json]) -> ResultOf<Ids> {
+    let mut ids = Ids::new();
+    for row in rows {
+        let (name, id) = named(row)?;
+        let kind = botgate::number(row, "trigger_type").ok_or(INVALID)?;
+        if let Some((_, planned)) = RULES.iter().find(|(key, _)| name == *key) {
+            if *planned != kind { return Err("Delete the stale PocketRealm AutoMod rule before running setup."); }
+            ids.insert(name.to_string(), id.to_string());
+        } else if matches!(kind, 3..=5) {
+            return Err("Rename or remove the conflicting AutoMod rule before running setup.");
+        }
+    }
+    Ok(ids)
+}
+
+fn rule(name: &str, kind: u32, channel: &str, extra: &str, create: bool) -> Json {
+    let actions = vec![object!{"type":1u32}, object!{"type":2u32, "metadata":object!{"channel_id":channel}}];
+    let mut body = object!{"name":name, "event_type":1u32, "actions":Json::List(actions), "enabled":true,
+        "exempt_roles":Json::List(Vec::new()), "exempt_channels":Json::List(Vec::new())};
+    if create { add(&mut body, "trigger_type", Json::from(kind)); }
+    let metadata = match kind {
+        5 => object!{"mention_total_limit":8u32, "mention_raid_protection_enabled":true},
+        4 => object!{"presets":vec![1u32, 2u32, 3u32]},
+        1 => {
+            let mut words = vec!["Bearer *", "access_token=*", "refreshToken=*", "password=*"];
+            words.extend(extra.split(',').map(str::trim).filter(|s| !s.is_empty()));
+            object!{"keyword_filter":words}
+        }
+        _ => return body,
+    };
+    add(&mut body, "trigger_metadata", metadata);
+    body
+}
+
+pub fn apply(api: &Api, channel: &str, extra: &str) -> ResultOf<Count> {
+    let path = format!("/guilds/{}/auto-moderation/rules", api.guild);
+    let existing = preflight(&api.list(&path)?)?;
+    let mut counts = Count::default();
+    for &(name, kind) in RULES {
+        let old = existing.get(name);
+        let payload = rule(name, kind, channel, extra, old.is_none());
+        let response = api.upsert(&path, old, payload, &mut counts)?;
+        named(&response)?;
+    }
+    Ok(counts)
+}
+
+#[test]
+fn conflicts_and_updates() {
+    let row = |name: &str, kind: u32| object!{"id":"1500000000000000001", "name":name, "trigger_type":kind};
+    assert!(preflight(&[row("other", 1)]).is_ok());
+    for kind in [3, 4, 5] { assert!(preflight(&[row("other", kind)]).is_err()); }
+    assert!(preflight(&[row("PocketRealm: spam protection", 1)]).is_err());
+    let update = rule("guard", 1, "42", " ,gold spam, token leak,", false);
+    assert!(update.get("trigger_type").is_none());
+    assert_eq!(botgate::list(botgate::get(&update, "trigger_metadata"), "keyword_filter").len(), 6);
+    assert_eq!(botgate::number(&rule("guard", 1, "42", "", true), "trigger_type"), Some(1));
+}

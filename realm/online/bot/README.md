@@ -59,3 +59,23 @@ cases through the lab. With no selection it runs all cases. The log in the reque
 `faults.log` names each detector and its request numbers.
 Each build changes one source temporarily. Wait for restoration before committing.
 Rebuild the unchanged program before comparing the full suites.
+
+## Set up a Discord server
+
+In a private working folder set DISCORD_BOT_TOKEN and DISCORD_GUILD_ID and run
+`./discordbot setup`. Use a bot with View Channel, Send Messages, Read Message History,
+Use Application Commands, Manage Channels, Manage Roles, Create Public Threads,
+Create Private Threads, Manage Threads, Send Messages in Threads and Manage Server.
+Webhook creation also needs Manage Webhooks. No kick or ban access is needed.
+Keep the bot's role above the roles it assigns.
+
+The command reads `.discord-setup.env` two folders up and then in the working folder.
+Values in these files override the environment. To block extra words, set
+DISCORD_AUTOMOD_EXTRA_KEYWORDS to a comma-separated list. Setup creates missing roles
+and channels, restores channel placement and permissions, and checks the last 50 messages
+for each starter title. It updates the four AutoMod rules by name. Resolve any conflicts
+it reports and run it again.
+
+Copy the printed IDs to the bot settings. If the API mirrors reports, copy
+DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL from the working folder's `.discord-setup.env`
+to the API's private settings. Keep this file private. Setup replaces it with mode 0600.

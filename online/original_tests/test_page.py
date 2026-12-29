@@ -41,7 +41,10 @@ class Page(unittest.TestCase):
         for text in (f"cover the {served} tests", f"the {len(tests) - served} tests of the original's bot", f"these {len(tests)} tests"):
             self.assertIn(text, self.additions)
         outside = {test["file"] for test in tests if test["verdict"] == "outside"}
-        self.assertEqual(outside, {"apps/api/src/services/discordServerSetup.test.ts"})
+        self.assertFalse(outside)
+        setup = [test for test in tests if test["file"] == "apps/api/src/services/discordServerSetup.test.ts"]
+        self.assertEqual(len(setup), 13)
+        self.assertTrue(all(test["verdict"] in {"same", "named"} for test in setup))
         for test in tests:
             shown = test.get("shown_by", "")
             for path in re.findall(r"\b(?:online|realm)/[\w./-]+\.(?:json\.gz|mjs|py|rt)\b", shown):
@@ -56,7 +59,7 @@ class Page(unittest.TestCase):
                         self.assertIn(name.strip(" ."), steps(path))
 
     def check_table(self, page, tests, counts, verdicts):
-        self.assertEqual({test["verdict"] for test in tests}, set(verdicts))
+        self.assertEqual({test["verdict"] for test in tests}, set(verdicts) - {"outside"})
         self.assertEqual(len({(test["file"], test["line"], test["test"]) for test in tests}), len(tests))
         rows = re.findall(r"^\| \**([^|*]+?)\** \| \**([\d,]+)\** \|(.*)\|$", page, re.M)
         self.assertEqual({row[0] for row in rows}, {area for area, _ in counts})

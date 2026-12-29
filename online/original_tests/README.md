@@ -222,9 +222,9 @@ The current server and the [Discord bot](../bot/README.md) cover the 254 tests t
 | Area | Tests | Same | Known difference | New difference | Inner detail | Not built |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Payments and push messages | 34 | 31 | 1 | 1 | 1 | 0 |
-| Discord on the server | 220 | 198 | 6 | 1 | 2 | 13 |
+| Discord on the server | 220 | 211 | 6 | 1 | 2 | 0 |
 | Discord bot | 321 | 291 | 1 | 8 | 21 | 0 |
 
-An inner detail is, for example, which function a mock received or whether a source file imports Prisma. All 13 tests of the last column belong to the host's tool that sets up a new Discord server. We have not built it. [`additions.jsonl`](additions.jsonl) has one line for each test. Where known, `shown_by` names the recording, trial or unit test that shows the behaviour. A recording holds what the original did. The trials and unit tests ran only our programs.
+An inner detail is, for example, which function a mock received or whether a source file imports Prisma. The table now includes a later reading of the 13 tests of Discord server setup against the native host command. [`additions.jsonl`](additions.jsonl) has one line for each test. Where known, `shown_by` names the recording, trial or unit test that shows the behaviour. A recording holds what the original did. The trials and unit tests ran only our programs.
 
 Eight of the ten new differences are repaired: the bot now logs what seven of these tests expect, and its requests without a body carry no `content-type`. The other two tests give an inner function a value that neither a request nor the database can give it.
