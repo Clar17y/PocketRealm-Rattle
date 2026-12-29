@@ -46,11 +46,14 @@ pub fn mine(reports: &Reports, actor: u32, now: u64, notice: &str) -> String {
     let rows: Vec<&Report> = reports.rows.iter().rev().filter(|r| r.reporter == actor).collect();
     if !rows.is_empty() {
         out.push_str("<h2>Your reports</h2><ul>");
-        for r in rows {
+        for r in &rows {
             let _ = write!(out, "<li><b>{}</b> · {} · {} · {}</li>", report_store::title(r.serial), STATE_WORDS[r.state as usize],
                 age(now, r.updated), escape_html(&r.texts[TITLE]));
         }
-        out.push_str("</ul><p>A report that needs information waits for you. Write to the host, or send another report.</p>");
+        out.push_str("</ul>");
+        if rows.iter().any(|r| r.state == 1) {
+            out.push_str("<p>The host needs more information. Write to the host or send another report.</p>");
+        }
     }
     out.push_str("</section>");
     page::finish(&mut out);

@@ -54,7 +54,7 @@ A character from an earlier version keeps its place in the guide. If it has alre
 
 After the guide, some pages explain themselves the first time you open them, such as the Forge, the stash, talents, templates, sites, quests and the casino. Choose **Got it** to put an explanation away. Your browser remembers that for all characters of every PocketRealm game at this address. Another browser shows them again.
 
-Two of them depend on what happens. **Loot Overflow** stands in Storage while loot waits for your choice. **XP Rate** names the skill that earns less because you trained it a lot in the last twelve hours.
+Two of them depend on what happens. **Loot Overflow** stands in Storage while loot waits for your choice. **XP Rate** names the skill with the lowest rate. Each skill’s XP rate can fall to zero and resets to 100% at the end of its 12-hour period.
 
 ## Numbers to plan with
 

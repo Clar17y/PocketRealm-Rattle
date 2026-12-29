@@ -370,6 +370,36 @@ mod tests {
     }
 
     #[test]
+    fn players_monsters_require_a_win_outside_sites() {
+        let g = change(&Game::create(NOW, "Holly").unwrap(), Action::Tutorial(14));
+        let g = change(&change(&g, Action::Gather(0, 30)), Action::Room(3));
+        assert_eq!(g.hero.recovery, 0);
+        let mut g = template(&g, 7);
+        g.field.seed = START;
+        g.hero.hp = 125;
+        g.shop = Some(workshop::new_shop(NOW));
+        g.shop.as_mut().unwrap().stock[3] = 1;
+        g.hero.stamina = 0;
+        g.hero.mana = 0;
+        let draw = change(&g, Action::Fight(0));
+        let r = draw.direct.forest.as_ref().unwrap();
+        assert_eq!(r.replay(&draw.hunt.as_ref().unwrap().last).unwrap().fight.outcome, 3);
+        let town = change(&draw, Action::Travel(0));
+        let list = |g| crate::bestiary_page::render(g, "/bestiary", [0; 2]).unwrap();
+        let hint = crate::guide_page::hints(list(&town), &town, "/bestiary", NOW, 0);
+        assert!(hint.contains("Monsters 0/139"));
+        assert!(hint.contains("The Monsters tab counts wins in hunts and ambushes. Site fights do not count."));
+        let training = |g| crate::page::render(g, "/training", NOW, None).unwrap();
+        assert!(training(&town).contains(r#"Beat a monster in a hunt or ambush to train against it. <a href="/map">World map</a>"#));
+        let g = change(&town, Action::Travel(1));
+        let g = change(&g, Action::Template(Edit::Set(1, vec![plain(1)])));
+        let town = change(&change(&g, Action::Fight(0)), Action::Travel(0));
+        let name = roster::mob(0).unwrap().name;
+        assert!(list(&town).contains(name) && training(&town).contains(name));
+        assert!(training(&town).contains("Fight a creature you’ve beaten in a hunt or ambush with your own equipment, talents and"));
+    }
+
+    #[test]
     fn potion_draw_defeat_and_refusals() {
         let mut g = template(&forest(), 7);
         g.hero.stamina = 0;
