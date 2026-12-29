@@ -400,7 +400,7 @@ def grants(app):
             require(page.forms, "the member plays on")
             with guard(save):
                 html = expect(host.request("/do/undo", undo), 409).decode()
-                require("has played since" in html, "too late")
+                require("character has changed since" in html, "too late")
             with guard(save):
                 refusals(host)
         with party.server(app, save, RESUME) as live:

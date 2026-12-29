@@ -342,7 +342,7 @@ fn deed(action: &str, form: &mut Form) -> Outcome<Deed> {
         "tokens" => Deed::Tokens(form.word("amount=")?),
         "zones" => Deed::Zones,
         "teleport" => Deed::Teleport(form.word("zone=")?),
-        "undo" => Deed::Undo(form.word("entry=")? as u64),
+        "undo" => Deed::Undo(crate::state::number(form.value("entry=")?).ok_or("INVALID_FORM")?),
         "ban" => Deed::Ban,
         "unban" => Deed::Unban,
         "pause" => Deed::Pause,
@@ -1034,6 +1034,12 @@ mod tests {
     }
 
     #[test]
+    fn undo_reads_the_full_log_number() {
+        assert!(matches!(deed("undo", &mut Form::new("entry=4294967296")), Ok(Deed::Undo(4_294_967_296))));
+        assert!(deed("undo", &mut Form::new("entry=18446744073709551616")).is_err());
+    }
+
+    #[test]
     fn desk_undo_tracks_the_latest_grant_and_subsequent_play() {
         let (group, members, at) = hunters();
         let camp = Camp::new("desk-undo", &group, &members);
@@ -1043,6 +1049,10 @@ mod tests {
         let page = post(&mut p, &camp, "item", "item=19&rarity=1&quantity=1&player=Hazel&reason=", at).unwrap();
         assert!(page.contains(undo) && page.contains("adds zero turns"));
         let g = Game::decode(&p.home.admitted[0], at).unwrap();
+        let mut last = g.clone();
+        last.version = u32::MAX;
+        let full = host_page::member(&p.view(at, 0).unwrap(), 1, Some(&last), true, None, "").unwrap();
+        assert!(!full.contains(undo) && full.contains(host_page::why("REVISION_LIMIT")));
         let form = format!("player=Hazel&rev={}&item={}", g.version, crate::gear::list(&g).iter().find(|item| item.kind == 1 && item.rarity == 1 && !item.worn).unwrap().id);
         p.member(&camp.store, 1, "/play/equip", Some(&form), at, 0, &mut 0).unwrap();
         let page = p.look(&camp.store, "/member/Hazel", at, 0).unwrap();
@@ -1154,6 +1164,21 @@ mod tests {
         view.land = Some(crate::event_log::tests::land(&[(15, 0)], 2, view.now));
         let text = host_page::events(&view, "0").unwrap();
         assert!(text.contains("no free event slot") && text.contains("in 180 minutes"));
+        camp.close();
+    }
+
+    #[test]
+    fn boss_choices_follow_the_active_events() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("boss-choices", &group, &members);
+        let p = opened(&camp, at);
+        let mut view = p.view(at, 0).unwrap();
+        view.boss = None;
+        view.land = Some(crate::event_log::tests::land(&[(6, 0)], 2, at));
+        let zone = r#"<option value="2">"#;
+        assert!(!host_page::overview(&view, &[], "").contains(zone));
+        view.now += 5 * 3_600_000;
+        assert!(host_page::overview(&view, &[], "").contains(zone));
         camp.close();
     }
 
@@ -1318,7 +1343,7 @@ mod tests {
             id, before.reports.find(id).unwrap().reference());
         let body = format!("list={}", encoded(&[line(2), line(1)].join("\n")));
         let (status, html) = p.triage(&camp.store, false, &mut Form::new(&body), at, 0).unwrap();
-        assert!(status == 400 && html.contains("Decision 2: This member already has 20 reports waiting"));
+        assert!(status == 400 && html.contains("Decision 2: This member has at least 20 reports waiting"));
         assert!(p.office.state == before);
         let mut p = opened(&camp, at);
         assert!(p.office.state == before);

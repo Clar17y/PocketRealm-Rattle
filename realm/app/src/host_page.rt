@@ -77,10 +77,10 @@ pub fn why(code: &str) -> &'static str {
         "EXPEDITION_LOCKED" => "This character is on an expedition. Wait until it has ended.",
         "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" => "This character does not know that zone yet.",
         "ALREADY_IN_ZONE" => "This character is already there.",
-        "REPORT_LIMIT" => "This member already has 20 reports waiting. Answer one before reopening another.",
+        "REPORT_LIMIT" => "This member has at least 20 reports waiting. Reopen a report when fewer than 20 are marked New or Needs information.",
         "REPORTS_FULL" => "There is no room for that text. Close some reports first.",
         "NOTHING_TO_TAKE_BACK" => "There is nothing to take back.",
-        "PLAYED_SINCE" => "The member has played since that change, so it can no longer be taken back.",
+        "PLAYED_SINCE" => "The character has changed since then. You can no longer undo this.",
         "NOTHING_TO_CHANGE" => "That is already so.",
         "CLOCK_RANGE" => "The clock of this computer is behind the last change. Correct it, or wait until it has passed that moment.",
         "REVISION_LIMIT" => "This save has reached its last change.",
@@ -144,16 +144,17 @@ fn realm(v: &View, out: &mut String) {
     };
     let paused = v.state.paused.is_some();
     let shown = if paused { land } else { worldevents::active(land, v.now) };
-    let active: Vec<Event> = shown.events.into_iter().filter(|&e| e != NONE).collect();
-    if active.is_empty() { out.push_str("<p>No active events.</p>"); }
-    for e in &active {
-        let minutes = worldevents::left(*e, v.now).div_ceil(60_000);
+    let mut active = shown.events.iter().filter(|&&e| e != NONE).peekable();
+    if active.peek().is_none() { out.push_str("<p>No active events.</p>"); }
+    for e in active {
+        let left = worldevents::left(*e, v.now);
         if paused {
-            let time = if minutes == 0 { "Expired · clears when play resumes".to_string() }
-                else { crate::event_page::remaining(worldevents::left(*e, v.now)) };
+            let time = if left == 0 { "Expired · clears when play resumes".to_string() }
+                else { crate::event_page::remaining(left) };
             let _ = write!(out, "<p>{} ({}) · {}</p>", what(e), area(e.zone), time);
             continue;
         }
+        let minutes = left.div_ceil(60_000);
         let _ = write!(out, "<details><summary>{} ({}), {} h {} min left</summary>", what(e), area(e.zone), minutes / 60, minutes % 60);
         v.form(out, "end", None, &format!(r#"<input type="hidden" name="event" value="{}"><input type="hidden" name="start" value="{}">"#, code(e), e.start), "End this event now");
         out.push_str("</details>");
@@ -175,7 +176,7 @@ fn realm(v: &View, out: &mut String) {
     if paused { out.push_str("<p>No boss is here. Resume play to call one.</p>"); return; }
     let mut fields = String::from(r#"<label>Boss<select name="zone">"#);
     for zone in 0..atlas::ZONE_COUNT {
-        if places::boss(zone).is_some() { let _ = write!(fields, r#"<option value="{}">{} in {}</option>"#, zone, boss(zone), atlas::name(zone)); }
+        if places::boss(zone).is_some() && worldevents::hosts(&shown, zone) { let _ = write!(fields, r#"<option value="{}">{} in {}</option>"#, zone, boss(zone), atlas::name(zone)); }
     }
     fields.push_str("</select></label>");
     out.push_str("<p>No boss is here.</p><details><summary>Call a boss</summary>");
@@ -427,8 +428,10 @@ pub fn member(v: &View, actor: u32, g: Option<&Game>, unchanged: bool, search: O
         let _ = write!(out, "<p>Champion time: {}.</p>", v.champion(i).to_lowercase());
         let last = v.state.last.as_ref().filter(|(_, d)| d.entry.target == actor);
         out.push_str("<p>Only the latest character change across the group can be undone. Even a grant that adds zero turns replaces it.</p>");
-        if let Some((serial, d)) = last.filter(|_| unchanged) {
-            let _ = write!(out, "<details><summary>Take back the last change</summary><p>{}. This works until {} plays on.</p>", escape_html(&words(&d.entry)), name);
+        if last.is_some() && g.version == u32::MAX {
+            let _ = write!(out, "<p>{}</p>", why("REVISION_LIMIT"));
+        } else if let Some((serial, d)) = last.filter(|_| unchanged) {
+            let _ = write!(out, "<details><summary>Take back the last change</summary><p>{}. You can undo this until the character changes again.</p>", escape_html(&words(&d.entry)));
             v.form(&mut out, "undo", Some(name), &format!(r#"<input type="hidden" name="entry" value="{}">"#, serial), "Take it back");
             out.push_str("</details>");
         } else if last.is_some() {
