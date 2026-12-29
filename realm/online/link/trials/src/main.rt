@@ -1,0 +1,80 @@
+#![dialect(Rust)]
+
+//! Says to the Redis of REDIS_URL what standard input says, through the connections of a real server.
+//! Each line gets one line as its answer. What others say comes in lines that begin with `>`.
+
+use onlinelink::{Address, Answer, Away, Listener, Lock, Store};
+use std::env;
+use std::io::{self, BufRead};
+use std::process::ExitCode;
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn show(answer: &Answer) -> String {
+    match answer {
+        Answer::Nothing => "nothing".to_string(),
+        Answer::Number(number) => number.to_string(),
+        Answer::Text(bytes) => format!("'{}'", String::from_utf8_lossy(bytes)),
+        Answer::List(all) => format!("[{}]", all.iter().map(show).collect::<Vec<_>>().join(", ")),
+    }
+}
+
+struct Ear;
+
+impl Listener for Ear {
+    fn joined(&mut self) { println!("> joined"); }
+    fn heard(&mut self, channel: &str, body: Vec<u8>) { println!("> {channel} {}", String::from_utf8_lossy(&body)); }
+}
+
+fn names(text: &str) -> Vec<&str> { text.split(',').filter(|name| !name.is_empty()).collect() }
+
+fn ask(store: &dyn Store, within: &str, words: &[&str]) -> Result<Answer, Away> {
+    let words: Vec<&[u8]> = words.iter().map(|word| word.as_bytes()).collect();
+    store.ask(&words, Duration::from_millis(within.parse().unwrap()))
+}
+
+fn answer(store: &'static dyn Store, line: &str, held: &mut Vec<Lock>) -> String {
+    let words: Vec<&str> = line.split(' ').collect();
+    match words.as_slice() {
+        ["ask", within, words @ ..] => ask(store, within, words).as_ref().map_or("away".to_string(), show),
+        ["together", number, within, words @ ..] => {
+            let asking = |_| {
+                let (within, words) = (within.to_string(), words.iter().map(|word| word.to_string()).collect::<Vec<_>>());
+                thread::spawn(move || ask(store, &within, &words.iter().map(String::as_str).collect::<Vec<_>>()))
+            };
+            let all: Vec<_> = (0..number.parse::<usize>().unwrap()).map(asking).collect();
+            all.into_iter().map(|one| one.join().unwrap().as_ref().map_or("away".to_string(), show)).collect::<Vec<_>>().join(" ")
+        }
+        ["send", words @ ..] => {
+            store.send(words.iter().map(|word| word.as_bytes().to_vec()).collect());
+            "sent".to_string()
+        }
+        ["lock", key, seconds] => match onlinelink::lock(store, key.to_string(), seconds.parse().unwrap()) {
+            Ok(Some(lock)) => { held.push(lock); "held".to_string() }
+            Ok(None) => "taken".to_string(),
+            Err(Away) => "away".to_string(),
+        },
+        ["unlock"] => { onlinelink::unlock(store, held.pop().unwrap()); "free".to_string() }
+        ["token"] => store.token(),
+        ["listen", patterns, channels] => {
+            onlinelink::listen(&names(patterns), &names(channels), Ear).unwrap();
+            "listening".to_string()
+        }
+        ["stop"] => { onlinelink::stop(); "stopped".to_string() }
+        _ => panic!("unknown line"),
+    }
+}
+
+fn main() -> ExitCode {
+    let address = env::var("REDIS_URL").ok().and_then(|url| Address::read(&url)).unwrap();
+    if let Err(why) = onlinelink::start(&address, std::env::var("QUIET").is_err()) { eprintln!("{why}"); return ExitCode::from(2); }
+    let Some(store) = onlinelink::shared() else { return ExitCode::from(3) };
+    println!("started");
+    let mut held = Vec::new();
+    for line in io::stdin().lock().lines() {
+        let since = Instant::now();
+        let text = answer(store, &line.unwrap(), &mut held);
+        println!("{} {text}", since.elapsed().as_millis());
+    }
+    ExitCode::SUCCESS
+}

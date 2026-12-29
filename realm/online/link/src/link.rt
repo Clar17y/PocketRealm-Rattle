@@ -1,0 +1,266 @@
+//! What this server says to Redis: questions, whose answers somebody waits for, and notices, which nobody waits for.
+
+use crate::queue::{Queue, Words};
+use crate::socket::{Socket, Source, Trouble, command};
+use crate::{Address, Answer, Away, Store, held, wait};
+use std::io::{self, Write};
+use std::net::{Shutdown, TcpStream};
+use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Until then the start needs an answer.
+const START: Duration = Duration::from_secs(10);
+/// After a failure nobody asks for so long. Otherwise every request would wait for its own.
+const REST: Duration = Duration::from_secs(1);
+/// A connection that nobody uses is closed after this time.
+const IDLE: Duration = Duration::from_secs(60);
+const SWEEP: Duration = Duration::from_secs(10);
+/// For the notices that go out together, also for a new connection.
+const NOTICES: Duration = Duration::from_secs(2);
+/// The sending thread waits longer after each failure, but not until all messages are too old.
+const LONGEST: Duration = Duration::from_secs(4);
+/// For what still waits when the server stops.
+const FAREWELL: Duration = Duration::from_secs(1);
+
+pub struct Link {
+    pub(crate) source: Source,
+    pool: Mutex<Pool>,
+    queue: Mutex<Queue>,
+    news: Condvar,
+    ear: Mutex<Ear>,
+    secret: [u8; 32],
+    drawn: AtomicU64,
+    log: bool,
+}
+
+#[derive(Default)]
+struct Pool {
+    // The one that has waited longest comes first. The last one is used first, so the others grow old.
+    idle: Vec<(Socket, Instant)>,
+    rest: Option<Instant>,
+    away: bool,
+    refused: Option<Instant>,
+}
+
+/// The connection that listens, so that the stop can end it.
+#[derive(Default)]
+struct Ear { line: Option<TcpStream>, over: bool }
+
+fn version(info: &[u8]) -> Option<(u32, u32)> {
+    let text = std::str::from_utf8(info).ok()?;
+    let mut parts = text.lines().find_map(|line| line.strip_prefix("redis_version:"))?.split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// Its version, if this is a Redis that the server can use.
+fn greet(source: &Source, end: Instant) -> Result<(Socket, String), Trouble> {
+    let mut socket = source.open(end)?;
+    if socket.ask(&[b"PING"], end)? != Answer::Text(b"PONG".to_vec()) { return Err(Trouble::Broken); }
+    let Answer::Text(info) = socket.ask(&[b"INFO", b"server"], end)? else { return Err(Trouble::Broken) };
+    let (major, minor) = version(&info).ok_or(Trouble::Broken)?;
+    if (major, minor) < (6, 2) { return Err(Trouble::Old(major, minor)); }
+    Ok((socket, format!("{major}.{minor}")))
+}
+
+fn cannot(why: impl std::fmt::Display) -> String { format!("Cannot use the Redis of REDIS_URL. {why}") }
+
+/// Asks once.
+pub fn check(address: &Address) -> Result<String, String> {
+    let source = Source::new(address.clone()).map_err(cannot)?;
+    let end = Instant::now().checked_add(START).ok_or_else(|| cannot(Trouble::Late))?;
+    greet(&source, end).map(|(_, version)| version).map_err(cannot)
+}
+
+impl Link {
+    pub fn start(address: &Address, log: bool) -> Result<Self, String> {
+        let source = Source::new(address.clone()).map_err(cannot)?;
+        let secret = crypto::random::array::<32>().map_err(|_| cannot("The system has no random numbers."))?;
+        let end = Instant::now().checked_add(START).ok_or_else(|| cannot(Trouble::Late))?;
+        let pause = Duration::from_millis(500);
+        let socket = loop {
+            let trouble = match greet(&source, end) { Ok((socket, _)) => break socket, Err(trouble) => trouble };
+            // This Redis may begin just now, too.
+            let early = trouble == Trouble::Nobody || trouble == Trouble::Refused("LOADING".to_string());
+            if !early || end.saturating_duration_since(Instant::now()) <= pause { return Err(cannot(trouble)); }
+            thread::sleep(pause);
+        };
+        let pool = Pool { idle: vec![(socket, Instant::now())], ..Pool::default() };
+        Ok(Self { source, pool: Mutex::new(pool), queue: Mutex::default(), news: Condvar::new(), ear: Mutex::default(), secret, drawn: AtomicU64::new(0), log })
+    }
+
+    pub(crate) fn note(&self, text: &str) { if self.log { let _ = writeln!(io::stderr(), "{text}"); } }
+
+    fn take(&self, end: Instant) -> Result<Socket, Trouble> {
+        loop {
+            let mut pool = held(&self.pool);
+            let now = Instant::now();
+            if end <= now || pool.rest.is_some_and(|until| now < until) { return Err(Trouble::Resting); }
+            let Some((mut socket, _)) = pool.idle.pop() else { break };
+            drop(pool);
+            // Redis may have ended it, for example because it began anew.
+            if socket.quiet() { return Ok(socket); }
+        }
+        self.source.open(end)
+    }
+
+    /// Gives one connection to `talk`. Only after a complete answer somebody else gets it. After a refusal it ends too:
+    /// a Redis that has handed its work to another one refuses every change, and a new connection finds the other.
+    fn exchange<T>(&self, end: Instant, talk: impl FnOnce(&mut Socket) -> Result<T, Trouble>) -> Result<T, Trouble> {
+        let done = self.take(end).and_then(|mut socket| talk(&mut socket).map(|done| (done, socket)));
+        let mut pool = held(&self.pool);
+        let now = Instant::now();
+        match done {
+            Ok((done, socket)) => {
+                pool.idle.push((socket, now));
+                // Another connection can have failed in the meantime.
+                let back = pool.away && pool.rest.is_none_or(|until| until <= now);
+                if back { pool.away = false; }
+                drop(pool);
+                if back { self.note("Redis is back."); }
+                Ok(done)
+            }
+            Err(trouble) => {
+                let mut old = Vec::new();
+                let what = match &trouble {
+                    Trouble::Resting => None,
+                    // Redis is there and only refuses this command. Say so once a minute.
+                    Trouble::Refused(_) => {
+                        let new = pool.refused.is_none_or(|last| now.saturating_duration_since(last) >= IDLE);
+                        if new { pool.refused = Some(now); }
+                        new.then_some("A command to Redis failed.")
+                    }
+                    _ => {
+                        pool.rest = now.checked_add(REST);
+                        old = std::mem::take(&mut pool.idle);
+                        (!std::mem::replace(&mut pool.away, true)).then_some("Redis is away.")
+                    }
+                };
+                drop(pool);
+                drop(old);
+                if let Some(what) = what { self.note(&format!("{what} {trouble}")); }
+                Err(trouble)
+            }
+        }
+    }
+
+    fn sweep(&self) {
+        let now = Instant::now();
+        let mut pool = held(&self.pool);
+        let old = pool.idle.iter().take_while(|(_, since)| now.saturating_duration_since(*since) >= IDLE).count();
+        let old: Vec<_> = pool.idle.drain(..old).collect();
+        drop(pool);
+        drop(old);
+    }
+
+    /// Waits until there is something to send. False if the server stops and nothing is left.
+    fn work(&self) -> bool {
+        loop {
+            self.sweep();
+            let queue = held(&self.queue);
+            if !queue.is_empty() { return true; }
+            if queue.stopping { return false; }
+            drop(wait(&self.news, queue, SWEEP));
+        }
+    }
+
+    fn post(&self, batch: &mut Vec<Words>) -> Result<(), Trouble> {
+        let end = Instant::now().checked_add(NOTICES).ok_or(Trouble::Late)?;
+        self.exchange(end, |socket| {
+            *batch = held(&self.queue).batch(Instant::now());
+            socket.say(&batch.iter().flat_map(|words| command(words)).collect::<Vec<u8>>(), end)?;
+            for _ in 0..batch.len() { socket.next(end)?; }
+            Ok(())
+        })
+    }
+
+    /// The sending thread.
+    pub fn deliver(&self) {
+        let mut pause = REST;
+        while self.work() {
+            let mut batch = Vec::new();
+            let sent = self.post(&mut batch).is_ok();
+            let mut queue = held(&self.queue);
+            if sent {
+                pause = REST;
+                let lost = std::mem::take(&mut queue.lost);
+                drop(queue);
+                if lost > 0 { self.note(&format!("{lost} live messages may be missing on the other servers.")); }
+                continue;
+            }
+            queue.failed(batch);
+            if queue.stopping { break; }
+            let since = Instant::now();
+            while !queue.stopping {
+                let left = pause.saturating_sub(since.elapsed());
+                if left.is_zero() { break; }
+                queue = wait(&self.news, queue, left);
+            }
+            // Before the server stops, Redis may be back. So there is one more try.
+            queue.again(Instant::now());
+            pause = (pause * 2).min(LONGEST);
+        }
+        held(&self.queue).ended = true;
+        self.news.notify_all();
+    }
+
+    /// False if the server stops, so nobody listens any more.
+    pub(crate) fn hears(&self, socket: &Socket) -> bool {
+        let mut ear = held(&self.ear);
+        ear.line = socket.twin();
+        !ear.over
+    }
+
+    pub(crate) fn deaf(&self) -> bool { held(&self.ear).over }
+
+    /// The others wait for answers of everybody who listens. So that connection ends first.
+    pub fn stop(&self) {
+        let mut ear = held(&self.ear);
+        ear.over = true;
+        if let Some(line) = ear.line.take() { let _ = line.shutdown(Shutdown::Both); }
+        drop(ear);
+        let since = Instant::now();
+        let mut queue = held(&self.queue);
+        queue.stopping = true;
+        self.news.notify_all();
+        while !queue.ended {
+            let left = FAREWELL.saturating_sub(since.elapsed());
+            if left.is_zero() { break; }
+            queue = wait(&self.news, queue, left);
+        }
+    }
+}
+
+impl Store for Link {
+    fn ask(&self, words: &[&[u8]], within: Duration) -> Result<Answer, Away> {
+        let end = Instant::now().checked_add(within).ok_or(Away)?;
+        self.exchange(end, |socket| socket.ask(words, end)).map_err(|_| Away)
+    }
+
+    fn send(&self, words: Words) {
+        held(&self.queue).put(Instant::now(), words);
+        self.news.notify_all();
+    }
+
+    fn token(&self) -> String {
+        let drawn = self.drawn.fetch_add(1, Ordering::Relaxed);
+        let digest = crypto::sha2::sha256(&[&self.secret[..], &drawn.to_be_bytes()].concat());
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version;
+
+    #[test]
+    fn the_version_is_a_line_of_its_own() {
+        assert_eq!(version(b"# Server\r\nredis_version:7.2.4\r\nredis_mode:standalone\r\n"), Some((7, 2)));
+        assert_eq!(version(b"redis_version:6.2\n"), Some((6, 2)));
+        for text in ["", "redis_version:", "redis_version:7", "redis_version:a.b", "x_redis_version:7.2.4", "redis_version:7.-1", "redis_version:99999999999.1"] {
+            assert_eq!(version(text.as_bytes()), None, "{text}");
+        }
+        assert_eq!(version(b"redis_version:7.2\xff"), None);
+    }
+}

@@ -11,6 +11,15 @@ pub fn run() -> ExitCode {
         Ok(address) => address,
         Err(reason) => return complain(reason),
     };
+    let shared = match settings::shared() {
+        Ok(shared) => shared,
+        Err(reason) => return complain(reason),
+    };
+    // A Redis that does not answer must not hide what is wrong in the database.
+    let redis = shared.map_or(true, |address| match onlinelink::check(&address) {
+        Ok(version) => { println!("Redis {version} answers."); true }
+        Err(why) => { say(&why); false }
+    });
     let Some(source) = Source::new(&address, Limits { statement: 60_000, kept: 0, ..Limits::default() }) else {
         return complain("Cannot read trusted authorities for DATABASE_URL.");
     };
@@ -19,7 +28,7 @@ pub fn run() -> ExitCode {
         Err(why) => return complain(&format!("Cannot connect to DATABASE_URL for the check. {why}")),
     };
     match inspect(&mut base) {
-        Ok(true) => { println!("Database check passed."); ExitCode::SUCCESS }
+        Ok(true) => { println!("Database check passed."); if redis { ExitCode::SUCCESS } else { ExitCode::from(2) } }
         Ok(false) => ExitCode::from(1),
         Err(_) => complain("Database check incomplete. Check the schema and read permissions."),
     }
