@@ -497,6 +497,20 @@ fn staff_and_timer_skip_a_reserved_role_sweep() {
 }
 
 #[test]
+fn only_not_found_counts_as_a_missing_member() {
+    let links = vec![object!{"id":"a","discordUserId":"31"}];
+    for code in [404,429,403,503,0] {
+        let steps = vec![("/api/v1/discord/links/unsynced?guildId=2",200,object!{"links":links.clone()}),
+            refused("member",code)];
+        let (bot, _) = fixture(steps, 0, "");
+        let summary = roles::sync(&bot, "2").unwrap();
+        assert_eq!((summary.total, summary.synced), (1,0));
+        assert_eq!((summary.missing, summary.failed), if code == 404 { (1,0) } else { (0,1) });
+        finish(&bot);
+    }
+}
+
+#[test]
 fn staff_sweep_only_confirms_the_present_member() {
     let poll = "/api/v1/discord/links/unsynced?guildId=2";
     let links = vec![object!{"id":"a","discordUserId":"31"},object!{"id":"b","discordUserId":"32"}];

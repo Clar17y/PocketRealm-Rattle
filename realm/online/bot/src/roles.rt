@@ -61,9 +61,10 @@ fn batch(bot: &Bot, guild: &str) -> Option<Summary> {
         summary.total = summary.total.saturating_add(1);
         let user = text(link, "discordUserId");
         let id = text(link, "id");
-        if user.is_empty() || bot.discord.member(guild, user).is_err() {
+        let failure = if user.is_empty() { None } else { bot.discord.member(guild, user).err() };
+        if user.is_empty() || failure.as_ref().is_some_and(|e| e.status == Some(404)) {
             summary.missing = summary.missing.saturating_add(1);
-        } else if matches!(id, "" | "." | "..")
+        } else if failure.is_some() || matches!(id, "" | "." | "..")
             || bot.discord.add_role(guild, user, player, "").is_err()
             || (verified != player && bot.discord.add_role(guild, user, verified, "").is_err())
             || bot.game.post(&synced_path(id), object!{}).is_err() {
