@@ -151,8 +151,12 @@
     "beside.py": {
       "any_round": "boss",
       "early_room": "next_room",
+      "kept_clothes": "attempts",
       "old_bonus": "level",
+      "old_clothes": "attempts",
       "old_values": "caches",
+      "seen_number": "next_room",
+      "stray_round": "rooms",
       "two_fights": "rooms"
     },
     "check.py": {
@@ -285,6 +289,14 @@
       "works/src/lib.rt",
       "works/trials/src/main.rt"
     ],
+    "link.py": {
+      "held_messages": "unsaved",
+      "last_before_stop": "farewell",
+      "refused_ping": "alive",
+      "resting_farewell": "farewell",
+      "short_question": "late",
+      "stray_ear": "hearing"
+    },
     "mail.py": [
       "letter"
     ],
@@ -451,9 +463,14 @@
     ],
     "shared_world.py": {
       "any_draw": "stuck",
+      "double_credit": "absent",
+      "endless_count": "endless",
+      "endless_look": "endless",
+      "no_marks": "mondays",
       "own_count": "signing",
       "second_crowns": "crowns",
-      "second_round": "openers"
+      "second_round": "openers",
+      "ten_minutes": "absent"
     },
     "storm.py": [
       "boss",
@@ -1294,7 +1311,7 @@
       "steps": 301
     }
   },
-  "template": "9fd5ae11f328d680196348f5876ae85e402cfc85ed4ba0425c3dc5d2ef34af01",
+  "template": "08f8edf88ee305279161fb990a4bfb93d7d3a556260646210e33beb99c2ed57d",
   "tickets": 20,
   "website": "77c36f35131d435fb2538a6aa9d9156ba5aaf3efb8756f102f653ec22d01e789",
   "world": 20000

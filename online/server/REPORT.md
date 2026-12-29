@@ -145,20 +145,22 @@ A server without this setting opens no connection to Redis.
 
 A [laboratory](../together/README.md) starts two servers on one empty database and plays ten scenes on both at the same
 time, among them casino rounds, boss and raid rounds, chat, weekly crowns, a stopped Redis and a killed server.
-Two originals are its measure. It shows what [they do not manage](../together/README.md#what-two-originals-do-not-manage)
-and the [results](../together/README.md#results) of all pairs. The release script does not start this laboratory.
+Two originals are its measure. The page has the [results](../together/README.md#results), with the commit of the server that
+played, and the reasons for what [two originals do not manage](../together/README.md#what-two-originals-do-not-manage).
+The release script does not start this laboratory.
 
 The release script runs three trials against a small Redis of their own: [the connection](../../realm/online/trial/link.py),
 [the wheel, the week and the waits](../../realm/online/trial/shared_world.py) and
-[bosses, raids and remembered values](../../realm/online/trial/beside.py). Nine of the runtime faults below belong to the
-last two, and five of the proof faults to the [reader of live messages](../../realm/online/link/wire/CONTRACT.md). The rules
+[bosses, raids and remembered values](../../realm/online/trial/beside.py). Of the runtime faults below 24 belong to these
+three, and five of the proof faults to the [reader of live messages](../../realm/online/link/wire/CONTRACT.md). The rules
 for live messages have unit tests with messages that the original's libraries wrote, but no deliberate fault in the
 release script. The replay runs without `SHARED_WORLD`.
+Some of the rules are [tested only in part](../../realm/online/SHARED.md#how-it-is-checked).
 
 An original beside this server keeps its own weaknesses. It can pay a room twice if the same player ends a fight there
-and here within hundredths of a second. It counts only its own visitors and shows a pinned note to nobody who comes
-later. The [rules](../../realm/online/SHARED.md) name the rest. When an original forgets a roulette round with bets, this server draws
-and pays it.
+and here within hundredths of a second. It counts only its own visitors and shows a pinned note of another website to
+nobody who comes later. It has to be restarted after a longer absence of Redis. The [rules](../../realm/online/SHARED.md)
+name the rest. When an original forgets a roulette round with bets, this server draws and pays it within a day.
 
 ### Trials and faults
 
@@ -211,11 +213,11 @@ An older build returned busy errors at 200 players. Repeating a seed does not re
 | 200 | 202 | 9,048 | 5.914 |
 
 The [checks](controls.py) in the [saved plan](results/baseline.json) require 127 edits to fail at the intended proof clause,
-91 harmless edits to build and 73 runtime faults to be seen (5 by `beside.py`, 13 by `check.py`, 6 by `discord_desk.py`, 4 by `discord_links.py`, 6 by `faults.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 6 by `rounds.py`, 2 by `settle.py`, 4 by `shared_world.py`, 10 by `storm.py`).
+91 harmless edits to build and 88 runtime faults to be seen (9 by `beside.py`, 13 by `check.py`, 6 by `discord_desk.py`, 4 by `discord_links.py`, 6 by `faults.py`, 6 by `link.py`, 1 by `mail.py`, 6 by `payments.py`, 10 by `push.py`, 6 by `rounds.py`, 2 by `settle.py`, 9 by `shared_world.py`, 10 by `storm.py`).
 The runtime faults change locks, receipt recovery, read order, queue
 behaviour, visit times, letter delivery, payments, push messages and Discord notices.
-They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback
-and the handling of broken expeditions.
+They also change log lines, optional writes, skill choices, rewards, skill balances, ranking fallback,
+the handling of broken expeditions and the rules for a shared world.
 The [settlement trial](../../realm/online/trial/settle.py) must detect both a doubled treasury
 reward and a level change logged before the contract that earned it. The storm faults change
 stored rows after a clean check and roll back. No trial exhausts all inputs or interleavings.
