@@ -1,13 +1,14 @@
 """Payment checks in the disposable database with local TLS and a separate database proxy."""
 from concurrent.futures import ThreadPoolExecutor
 from tempfile import TemporaryFile
+from urllib.parse import parse_qs
 import hashlib
 import hmac
 import json
 import sys
 import time
 
-from check import Proxy, contend, logs, player, run_tests, server, sql, token
+from check import Proxy, contend, eventually, logs, player, run_tests, server, sql, token
 from outside import certified, service
 from rounds import refuse_insert
 
@@ -191,7 +192,36 @@ def causes(path):
         assert not any(word in logs(log) for word in (KEY, SECRET, 'hidden_email', '@example.invalid'))
 
 
+def separate_checkouts(path):
+    buyer = 'buyer+club@example.invalid'
+    reply = dict(id='cs_B', url='https://fixture.invalid/B')
+    with service(path, 'hold', 504, (200, dict(reply, error=None))) as (box, tls):
+        options = dict(SETTINGS, **tls, APP_URL='https://app.invalid', WORKERS=1)
+        options['STRIPE_URL'] = box.url + '/proxy/'
+        with server(PROGRAM, **options) as app, ThreadPoolExecutor(2) as pool:
+            for n in (6, 8):
+                app.tokens[player(n)] = token(player(n), accountId=f'account-{n}')
+            old, = sql("SELECT email FROM accounts WHERE id='account-8'")[0]
+            sql(f"UPDATE accounts SET email='{buyer}' WHERE id='account-8'")
+            try:
+                first = pool.submit(app.ask, 'POST', CHECKOUT, player(6), {})
+                eventually(lambda: box.received)
+                second = pool.submit(app.ask, 'POST', CHECKOUT, player(8), {})
+                assert second.result(timeout=4)[:2] == (200, reply) and not first.done()
+                assert [(m, p) for m, p, _, _ in box.received] == [('POST', '/proxy/v1/checkout/sessions')] * 3
+                a, b, retry = box.received
+                assert b[3] == retry[3] and parse_qs(b[3].decode())['customer_email'] == [buyer]
+                key = 'Idempotency-Key'
+                assert b[2][key] and a[2][key] != b[2][key] == retry[2][key]
+            finally:
+                box.release.set()
+                sql(f"UPDATE accounts SET email='{old}' WHERE id='account-8'")
+            assert first.result(timeout=4)[0] == 500
+
+
 def transport(path):
+    separate_checkouts(path)
+
     def slow_paid():
         time.sleep(8.5)
         return 200, signed(player(6), 'cs_slow')[3]['data']['object']
