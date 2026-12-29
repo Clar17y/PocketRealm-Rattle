@@ -43,6 +43,10 @@ def server(docker, kind, port, network, opt):
     return container(docker, lab.IMAGE, ["--init", *lab.env_args(env), "--entrypoint", entry], command, network=network, archive=files)
 
 
+def running(docker, cid):
+    return subprocess.run([*docker, "inspect", "--format", "{{.State.Running}}", cid], capture_output=True, timeout=60).stdout.strip() == b"true"
+
+
 def play(command, docker, containers):
     """Runs the scenarios. A line like `@b kill` is an order for one of the containers, everything else is for the reader."""
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", errors="replace") as run:
@@ -51,7 +55,9 @@ def play(command, docker, containers):
                 print(line, end="", flush=True)
                 continue
             name, verb = line[1:].split()
-            done = verb in VERBS and subprocess.run([*docker, verb, containers[name]], capture_output=True, timeout=60).returncode == 0
+            # A restart must not hide that a server has ended by itself before.
+            done = verb in VERBS and (verb != "restart" or running(docker, containers[name])) and subprocess.run(
+                [*docker, verb, containers[name]], capture_output=True, timeout=60).returncode == 0
             run.stdin.write("done\n" if done else "refused\n")
             run.stdin.flush()
     return run.returncode
@@ -96,8 +102,7 @@ def main(argv=None):
             said = subprocess.run([*docker, "logs", cid], capture_output=True, timeout=60)
             if opt.logs:
                 (opt.logs / f"{'-'.join(kinds.values())}-{'-'.join(names)}-{name}.log").write_bytes(said.stdout + said.stderr)
-            running = _run(*docker, "inspect", "--format", "{{.State.Running}}", cid)
-            if running != "true":
+            if not running(docker, cid):
                 print(f"Server {name} has ended by itself.", said.stderr.decode("utf-8", "replace")[-2000:], file=sys.stderr)
                 code = code or 1
         return code
