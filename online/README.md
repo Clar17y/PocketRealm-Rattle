@@ -15,8 +15,10 @@ how to check it and where it differs. The local game runs independently.
 The [route inventory](reference/recordings/routes.json) names 246 of the original's 278 routes under
 `included` and 32 under `excluded`: 30 for Discord, the callback of the payment service and an administrator's
 list of purchases. The first recordings ran without keys for these services and left the 32 out.
-Another 72 suites record all of them, and the eight addresses that the website uses for Discord, payments and push
+Another 72 suites record all of them, and the nine addresses that the website uses for Discord, payments and push
 messages, with [local stand-ins](reference/README.md#payments-push-messages-and-discord) in place of the real services.
-The new server answers the 32 once the host sets [the keys](../realm/online/HOSTING.md#payments), and 404 without them.
+The 30 Discord routes return 404 without the [internal key](../realm/online/HOSTING.md#discord-interface).
+Either [Stripe secret](../realm/online/HOSTING.md#payments) makes the other two routes visible.
+Processing the callback needs both secrets.
 See the [observation limits](reference/README.md#observation-limits)
 for what a match means. Use only disposable test data.
