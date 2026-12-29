@@ -410,22 +410,15 @@ impl Ledger {
     pub fn resume(&mut self, files: &mut Files, games: &[Game], decision: Option<Decision>) -> Outcome<Vec<Change>> {
         let guilds = &files.guilds.present;
         if self.state.runs.iter().any(|r| r.guild > guilds.hall.last) { return Err("SAVE_CONFLICT"); }
-        let settled = match &decision {
-            Some(d) => Some(settle(&self.state, files.group, guilds, d)?),
-            None => None,
-        };
         for (i, g) in games.iter().enumerate() {
             let actor = i as u32 + 1;
-            let read = decision.as_ref().and_then(|d| d.before.iter().find(|(id, _)| *id == actor));
-            let known = match read {
-                None => g.raids.mark == self.state.marks[i] && g.raids.joined >= self.state.places(actor),
-                Some((_, before)) => files.members[i] == *before || settled.as_ref().is_some_and(|s| {
-                    s.changes.iter().any(|c| c.actor == actor && c.bytes == files.members[i])
-                }),
-            };
-            if !known { return Err("SAVE_CONFLICT"); }
+            if decision.as_ref().is_some_and(|d| d.before.iter().any(|(id, _)| *id == actor)) { continue; }
+            if g.raids.mark != self.state.marks[i] || g.raids.joined < self.state.places(actor) { return Err("SAVE_CONFLICT"); }
         }
-        let Some(s) = settled else { return Ok(Vec::new()) };
+        let Some(d) = decision else { return Ok(Vec::new()) };
+        let before = d.before.iter().map(|(actor, bytes)| (*actor, bytes.as_slice()));
+        let s = bosses::recover(files.group, files.members, before,
+            |group| settle(&self.state, group, guilds, &d), |s| &s.changes)?;
         let last = admitted(files.group, &s.next, None)?;
         self.finish(files, s, last)
     }
@@ -973,6 +966,25 @@ pub mod tests {
         let result = (t.camp.group.clone(), t.ledger.state.clone());
         t.camp.close();
         result
+    }
+
+    #[test]
+    fn review_old_season_expedition() {
+        let mut t = Trip::new("season-expedition", 40);
+        let id = t.launch(1);
+        let mut member = t.camp.members[0].clone();
+        t.camp.group.old_season(&mut member, t.at);
+        t.camp.put(1, member);
+        let (d, old) = t.ledger.prepare(&mut t.camp.files(), Command::Join(1, id), t.at).unwrap();
+        let pending = t.ledger.state.encode(&t.camp.group, Some(&d));
+        publish(&mut t.camp.files(), pending).unwrap();
+        t.camp.put(1, old.changes[0].bytes.clone());
+        t.camp.group.champions = vec![t.at + DAY];
+        let finished = start(&mut t.camp, t.at + 1).unwrap();
+        assert!(t.camp.members[0] == old.changes[0].bytes);
+        assert_eq!(t.file(), Some(old.next.encode(&t.camp.group, None)));
+        check(&t.camp, &finished);
+        t.camp.close();
     }
 
     #[test]

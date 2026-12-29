@@ -309,22 +309,15 @@ impl Ledger {
             if old.checked_add(1) == Some(system) && old >= self.state.system && files.mailbox.post.revision == system);
         if !delivered && ((self.state.system != 0 && self.state.system != system)
             || (!self.state.spars.is_empty() && system == 0)) { return Err("SAVE_CONFLICT"); }
-        let settled = match &decision {
-            Some(d) => Some(settle(&self.state, files.group, d, &files.guilds.present)?),
-            None => None,
-        };
         for (i, g) in games.iter().enumerate() {
             let actor = i as u32 + 1;
-            let side = decision.as_ref().and_then(|d| d.what.actors().iter().position(|&a| a == actor).map(|s| &d.before[s]));
-            let known = match side {
-                None => self.state.knows(actor, g),
-                Some(before) => files.members[i] == *before || settled.as_ref().is_some_and(|s| {
-                    s.changes.iter().any(|c| c.actor == actor && c.bytes == files.members[i])
-                }),
-            };
-            if !known { return Err("SAVE_CONFLICT"); }
+            if decision.as_ref().is_some_and(|d| d.what.actors().contains(&actor)) { continue; }
+            if !self.state.knows(actor, g) { return Err("SAVE_CONFLICT"); }
         }
-        let (Some(d), Some(mut s)) = (decision, settled) else { return Ok(Vec::new()) };
+        let Some(d) = decision else { return Ok(Vec::new()) };
+        let before = d.what.actors().into_iter().zip(d.before.iter().map(Vec::as_slice));
+        let mut s = crate::bosses::recover(files.group, files.members, before,
+            |group| settle(&self.state, group, &d, &files.guilds.present), |s| &s.changes)?;
         let post = posted(files.mailbox, files.group, &d, &s)?;
         let last = self.completed(files, &mut s.next)?;
         self.finish(files, &d, s, post, last)
@@ -660,6 +653,43 @@ pub mod tests {
         let disk = camp.disk();
         assert!(camp.start(at).is_err());
         assert_eq!(camp.disk(), disk);
+        camp.close();
+    }
+
+    fn interrupted_season_attack() -> (Camp, Settled, u64) {
+        let mut group = circle();
+        let (mut members, at) = fighters(&group);
+        group.old_season(&mut members[0], at);
+        let mut camp = Camp::new("season-arena", &group, &members, &Mailbox::new(&group), None);
+        let ledger = camp.start(at).unwrap();
+        let d = Decision { at, what:Command::Fight(1, 2), before:[members[0].clone(), members[1].clone()] };
+        let old = ledger.prepare(&mut camp.files(), &d).unwrap();
+        let pending = ledger.state.encode(&group, Some(&d));
+        publish(&mut camp.files(), &d.what.actors(), pending).unwrap();
+        camp.put(1, &old.changes[0].game);
+        camp.group.champions = vec![at + HOUR];
+        (camp, old, at)
+    }
+
+    #[test]
+    fn review_old_season_attack() {
+        let (mut camp, old, at) = interrupted_season_attack();
+        let finished = camp.start(at + 1).unwrap();
+        for c in old.changes { assert!(camp.members[c.actor as usize - 1] == c.bytes); }
+        assert_eq!(finished.state.encode(&camp.group, None), old.next.encode(&camp.group, None));
+        camp.check(&finished, at + 1);
+        camp.close();
+    }
+
+    #[test]
+    fn review_neither_season_calculation_can_overwrite_another_file() {
+        let (mut camp, _, at) = interrupted_season_attack();
+        let mut other = camp.game(2, at);
+        other.hero.turns -= 1;
+        camp.put(2, &other);
+        let before = camp.disk();
+        assert_eq!(camp.start(at + 1).err(), Some("SAVE_CONFLICT"));
+        assert!(camp.disk() == before);
         camp.close();
     }
 

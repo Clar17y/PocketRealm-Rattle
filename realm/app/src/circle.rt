@@ -114,6 +114,17 @@ impl Circle {
             season:0, seats:Vec::new(), touched:Vec::new(), champions:Vec::new() }
     }
 
+    // Before shared decisions used desk benefits. Leave room for both rates.
+    #[cfg(test)]
+    pub fn old_season(&mut self, member: &mut Vec<u8>, at: u64) {
+        self.season = 1;
+        self.seats = self.members.iter().map(|name| Some(Seat { name:name.clone(), since:self.created })).collect();
+        let mut g = Game::decode(member, at).unwrap();
+        g.hero.turns = 10_000;
+        g.hero.turn_at = at - 1_000_000;
+        *member = g.encode();
+    }
+
     // At most 2 directional blocks (30 bytes) or 1 accepted relationship
     // (23 bytes) per pair. The largest 64-player graph fits the 64 KiB cap.
     pub fn encode(&self, preparing: bool) -> Vec<u8> {
