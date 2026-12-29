@@ -1,0 +1,123 @@
+//! What the other servers say. This connection only listens, because Redis takes no other commands on it.
+
+use crate::Answer;
+use crate::link::Link;
+use crate::socket::{Socket, Trouble, command};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Called in the listening thread. Neither function may wait, because Redis ends a connection that falls behind.
+pub trait Listener: Send {
+    /// A new connection hears everything from now on. What others have said before is lost.
+    fn joined(&mut self);
+    fn heard(&mut self, channel: &str, body: Vec<u8>);
+}
+
+/// For a new connection until it hears everything, and for a sign of life.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// If nobody says anything for so long, Redis has to show that it is still there.
+const SILENCE: Duration = Duration::from_secs(30);
+const SHORTEST: Duration = Duration::from_millis(200);
+const LONGEST: Duration = Duration::from_secs(5);
+
+#[derive(Debug, PartialEq, Eq)]
+enum Word { Heard(String, Vec<u8>), Joined(Vec<u8>), Alive }
+
+/// None for what a Redis never says to somebody who listens.
+fn read(answer: Answer) -> Option<Word> {
+    let Answer::List(items) = answer else { return (answer == Answer::Text(b"PONG".to_vec())).then_some(Word::Alive) };
+    let mut items = items.into_iter();
+    let Some(Answer::Text(kind)) = items.next() else { return None };
+    match (kind.as_slice(), items.next(), items.next(), items.next(), items.next()) {
+        (b"message", Some(Answer::Text(channel)), Some(Answer::Text(body)), None, None)
+        | (b"pmessage", Some(_), Some(Answer::Text(channel)), Some(Answer::Text(body)), None) =>
+            // None of our channels has a name that is no text.
+            Some(String::from_utf8(channel).map_or(Word::Alive, |channel| Word::Heard(channel, body))),
+        (b"subscribe" | b"psubscribe", Some(Answer::Text(name)), Some(Answer::Number(_)), None, None) => Some(Word::Joined(name)),
+        (b"pong", Some(Answer::Text(_)), None, None, None) => Some(Word::Alive),
+        _ => None,
+    }
+}
+
+fn within(time: Duration) -> Result<Instant, Trouble> { Instant::now().checked_add(time).ok_or(Trouble::Late) }
+
+fn hear(socket: &mut Socket, listener: &mut dyn Listener) -> Result<(), Trouble> {
+    let mut asked = false;
+    loop {
+        match socket.next(within(if asked { PATIENCE } else { SILENCE })?) {
+            Ok(answer) => {
+                asked = false;
+                if let Word::Heard(channel, body) = read(answer).ok_or(Trouble::Broken)? { listener.heard(&channel, body); }
+            }
+            Err(Trouble::Late) if !asked => {
+                asked = true;
+                socket.say(&command(&["PING"]), within(PATIENCE)?)?;
+            }
+            Err(trouble) => return Err(trouble),
+        }
+    }
+}
+
+impl Link {
+    fn join(&self, patterns: &[String], channels: &[String]) -> Result<Socket, Trouble> {
+        let end = within(PATIENCE)?;
+        let mut socket = self.source.open(end)?;
+        for (order, names) in [("PSUBSCRIBE", patterns), ("SUBSCRIBE", channels)] {
+            let words: Vec<&str> = [order].into_iter().chain(names.iter().map(String::as_str)).collect();
+            if !names.is_empty() { socket.say(&command(&words), end)?; }
+        }
+        let mut left: Vec<&String> = patterns.iter().chain(channels).collect();
+        while !left.is_empty() {
+            // A message that comes between the confirmations counts as said before.
+            if let Word::Joined(name) = read(socket.next(end)?).ok_or(Trouble::Broken)? { left.retain(|other| other.as_bytes() != name); }
+        }
+        Ok(socket)
+    }
+
+    /// The listening thread.
+    pub fn listen(&self, patterns: &[String], channels: &[String], listener: &mut dyn Listener) {
+        let (mut pause, mut deaf) = (SHORTEST, false);
+        loop {
+            let since = Instant::now();
+            let ended = self.join(patterns, channels).and_then(|mut socket| {
+                if std::mem::take(&mut deaf) { self.note("The other servers are heard again."); }
+                listener.joined();
+                hear(&mut socket, listener)
+            });
+            if let Err(trouble) = ended && !std::mem::replace(&mut deaf, true) {
+                self.note(&format!("The other servers can't be heard. {trouble}"));
+            }
+            if since.elapsed() > LONGEST { pause = SHORTEST; }
+            thread::sleep(pause);
+            pause = (pause * 2).min(LONGEST);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(items: &[&str]) -> Answer { Answer::List(items.iter().map(|item| Answer::Text(item.as_bytes().to_vec())).collect()) }
+
+    #[test]
+    fn a_listener_hears_only_messages() {
+        let heard = Some(Word::Heard("c".to_string(), b"body".to_vec()));
+        assert_eq!(read(list(&["message", "c", "body"])), heard);
+        assert_eq!(read(list(&["pmessage", "c*", "c", "body"])), heard);
+        assert_eq!(read(list(&["pong", ""])), Some(Word::Alive));
+        assert_eq!(read(Answer::Text(b"PONG".to_vec())), Some(Word::Alive));
+        for order in ["subscribe", "psubscribe"] {
+            let confirmed = [order, "c"].iter().map(|text| Answer::Text(text.as_bytes().to_vec())).chain([Answer::Number(1)]).collect();
+            assert_eq!(read(Answer::List(confirmed)), Some(Word::Joined(b"c".to_vec())));
+        }
+        let strange = Answer::List(vec![Answer::Text(b"message".to_vec()), Answer::Text(vec![255]), Answer::Text(Vec::new())]);
+        assert_eq!(read(strange), Some(Word::Alive));
+        for answer in [Answer::Nothing, Answer::Number(1), Answer::Text(b"OK".to_vec()), list(&[]), list(&["message"]), list(&["message", "c"]),
+                       list(&["message", "c", "body", "more"]), list(&["pmessage", "c", "body"]), list(&["pmessage", "c*", "c", "body", "more"]),
+                       list(&["subscribe", "c", "1"]), list(&["pong"]), list(&["unsubscribe", "c", "0"]), list(&["GET", "c", "body"]),
+                       Answer::List(vec![Answer::Number(1)]), Answer::List(vec![Answer::Text(b"message".to_vec()), Answer::Nothing, Answer::Nothing])] {
+            assert_eq!(read(answer.clone()), None, "{answer:?}");
+        }
+    }
+}

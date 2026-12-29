@@ -2,7 +2,18 @@
 
 //! The Redis that several servers of one world share. A server that is alone never starts it.
 
-use std::sync::OnceLock;
+mod address;
+mod link;
+mod listen;
+mod queue;
+mod socket;
+
+pub use address::Address;
+pub use link::check;
+pub use listen::Listener;
+use link::Link;
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::thread;
 use std::time::Duration;
 
 /// Redis did not answer in time, or it refused. Nobody knows whether it has done what was asked.
@@ -16,7 +27,8 @@ pub enum Answer { Nothing, Number(i64), Text(Vec<u8>), List(Vec<Answer>) }
 pub trait Store: Sync {
     /// One command and its answer. `within` is the whole time, also for a new connection.
     fn ask(&self, words: &[&[u8]], within: Duration) -> Result<Answer, Away>;
-    /// Puts a command into the queue of the sending thread, which keeps the order. It never waits for Redis.
+    /// Puts a notice (`PUBLISH` or `DEL`) into the queue of the sending thread, which keeps the order. It never waits
+    /// for Redis. While Redis is away, a message is dropped after 5 seconds. A key to delete stays.
     fn send(&self, words: Vec<Vec<u8>>);
     /// A text that nobody can guess.
     fn token(&self) -> String;
@@ -30,17 +42,43 @@ pub struct Lock { key: String, token: String }
 pub const PATIENCE: Duration = Duration::from_millis(500);
 const RELEASE: &[u8] = b"if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end";
 
-static STORE: OnceLock<Box<dyn Store + Send>> = OnceLock::new();
+static LINK: OnceLock<Link> = OnceLock::new();
 
 /// None if this server has the world for itself.
-pub fn shared() -> Option<&'static dyn Store> { STORE.get().map(|store| &**store as &dyn Store) }
+pub fn shared() -> Option<&'static dyn Store> { LINK.get().map(|link| link as &dyn Store) }
+
+/// Fails if Redis gives no usable answer within 10 seconds. The reason has no value of a setting.
+/// With `log` it says on stderr when Redis goes away and comes back.
+pub fn start(address: &Address, log: bool) -> Result<(), String> {
+    let link = Link::start(address, log)?;
+    LINK.set(link).map_err(|_| "The link to Redis exists already.")?;
+    let sending = || if let Some(link) = LINK.get() { link.deliver(); };
+    thread::Builder::new().spawn(sending).map_err(|_| "Cannot start the thread that sends to Redis.")?;
+    Ok(())
+}
+
+/// Starts the thread that listens to the other servers. Call it once. A server that is alone listens to nobody.
+/// `patterns` are names with a `*`, `channels` are whole names. No channel may fit two of them, or it is heard twice.
+pub fn listen(patterns: &[&str], channels: &[&str], mut listener: impl Listener + 'static) -> Result<(), &'static str> {
+    let Some(link) = LINK.get() else { return Ok(()) };
+    let all = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    let (patterns, channels) = (all(patterns), all(channels));
+    let listening = move || link.listen(&patterns, &channels, &mut listener);
+    thread::Builder::new().spawn(listening).map(drop).map_err(|_| "Cannot start the thread that listens to Redis.")
+}
+
+/// Gives the notices that still wait one second. The server is over after that.
+pub fn stop() { if let Some(link) = LINK.get() { link.stop(); } }
 
 /// None if another server holds this key.
 pub fn lock(store: &dyn Store, key: String, seconds: u32) -> Result<Option<Lock>, Away> {
     let token = store.token();
     let words = [&b"SET"[..], key.as_bytes(), token.as_bytes(), b"EX", &seconds.to_string().into_bytes(), b"NX"];
-    let answer = store.ask(&words, PATIENCE)?;
-    Ok((answer != Answer::Nothing).then_some(Lock { key, token }))
+    match store.ask(&words, PATIENCE)? {
+        Answer::Nothing => Ok(None),
+        Answer::Text(word) if word == b"OK" => Ok(Some(Lock { key, token })),
+        _ => Err(Away),
+    }
 }
 
 /// Only its owner removes a lock. If this fails, the lock ends with its time.
@@ -49,46 +87,12 @@ pub fn unlock(store: &dyn Store, lock: Lock) {
     let _ = store.ask(&words, PATIENCE);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Mutex;
+// A panic ends the whole process, so nobody ever finds a mutex in the middle of a change.
+fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> { mutex.lock().unwrap_or_else(|e| e.into_inner()) }
 
-    /// One key is enough here.
-    struct One(Mutex<Option<Vec<u8>>>);
-
-    impl Store for One {
-        fn ask(&self, words: &[&[u8]], _: Duration) -> Result<Answer, Away> {
-            let mut value = self.0.lock().map_err(|_| Away)?;
-            match words {
-                [b"SET", _, token, b"EX", b"30", b"NX"] if value.is_none() => {
-                    *value = Some(token.to_vec());
-                    Ok(Answer::Text(b"OK".to_vec()))
-                }
-                [b"SET", ..] => Ok(Answer::Nothing),
-                [b"EVAL", _, b"1", _, token] if value.as_deref() == Some(*token) => {
-                    *value = None;
-                    Ok(Answer::Number(1))
-                }
-                [b"EVAL", ..] => Ok(Answer::Number(0)),
-                _ => Err(Away),
-            }
-        }
-        fn send(&self, _: Vec<Vec<u8>>) {}
-        fn token(&self) -> String { "mine".into() }
-    }
-
-    #[test]
-    fn only_the_owner_removes_a_lock() {
-        let store = One(Mutex::new(None));
-        let held = lock(&store, "boss_resolve:1".into(), 30).unwrap().unwrap();
-        assert_eq!(lock(&store, "boss_resolve:1".into(), 30), Ok(None));
-        unlock(&store, Lock { key: "boss_resolve:1".into(), token: "other".into() });
-        assert_eq!(lock(&store, "boss_resolve:1".into(), 30), Ok(None));
-        unlock(&store, held);
-        assert!(lock(&store, "boss_resolve:1".into(), 30).unwrap().is_some());
-    }
-
-    #[test]
-    fn a_server_alone_has_no_store() { assert!(shared().is_none()); }
+fn wait<'a, T>(news: &Condvar, guard: MutexGuard<'a, T>, time: Duration) -> MutexGuard<'a, T> {
+    news.wait_timeout(guard, time).unwrap_or_else(|e| e.into_inner()).0
 }
+
+#[cfg(test)]
+mod tests;

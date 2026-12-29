@@ -1,0 +1,169 @@
+//! Notices that wait for the sending thread. They go out in their order, each at most once.
+//! Only what deletes a key may go out twice, and outlives the time in which Redis is away.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::time::{Duration, Instant};
+
+pub type Words = Vec<Vec<u8>>;
+
+const PLACES: usize = 4096;
+const BYTES: usize = 16 << 20;
+/// Keys to delete that are kept while Redis is away. What they hold ends by itself within ten minutes.
+const KEYS: usize = 65_536;
+/// Nobody wants to hear a message that is older.
+const FRESH: Duration = Duration::from_secs(5);
+/// What goes out at once.
+const BATCH: usize = 64;
+const BATCH_BYTES: usize = 1 << 20;
+const BATCH_KEYS: usize = 1000;
+
+#[derive(Default)]
+pub struct Queue {
+    waiting: VecDeque<(Instant, Words)>,
+    bytes: usize,
+    // These go out first.
+    keys: BTreeSet<Vec<u8>>,
+    pub lost: usize,
+    pub stopping: bool,
+    pub ended: bool,
+}
+
+// A word also costs memory of its own.
+fn size(words: &Words) -> usize { words.iter().fold(0, |sum, word| sum.saturating_add(word.len()).saturating_add(32)) }
+
+fn deletes(words: &Words) -> bool { words.first().is_some_and(|word| word == b"DEL") }
+
+impl Queue {
+    pub fn is_empty(&self) -> bool { self.waiting.is_empty() && self.keys.is_empty() }
+
+    pub fn put(&mut self, now: Instant, words: Words) {
+        let bytes = self.bytes.saturating_add(size(&words));
+        if self.waiting.len() >= PLACES || bytes > BYTES { return self.keep(words); }
+        self.bytes = bytes;
+        self.waiting.push_back((now, words));
+    }
+
+    fn keep(&mut self, words: Words) {
+        if !deletes(&words) { self.lost = self.lost.saturating_add(1); return; }
+        for key in words.into_iter().skip(1) {
+            if self.keys.len() < KEYS { self.keys.insert(key); }
+        }
+    }
+
+    fn take(&mut self) -> Option<(Instant, Words)> {
+        let (since, words) = self.waiting.pop_front()?;
+        self.bytes = self.bytes.saturating_sub(size(&words));
+        Some((since, words))
+    }
+
+    /// What goes out next, in one piece.
+    pub fn batch(&mut self, now: Instant) -> Vec<Words> {
+        let mut batch = Vec::new();
+        if !self.keys.is_empty() {
+            let mut words = vec![b"DEL".to_vec()];
+            while words.len() <= BATCH_KEYS && let Some(key) = self.keys.pop_first() { words.push(key); }
+            batch.push(words);
+            return batch;
+        }
+        let mut bytes = 0;
+        while batch.len() < BATCH && bytes < BATCH_BYTES && let Some((since, words)) = self.take() {
+            if !deletes(&words) && now.saturating_duration_since(since) > FRESH { self.keep(words); continue; }
+            bytes = bytes.saturating_add(size(&words));
+            batch.push(words);
+        }
+        batch
+    }
+
+    /// Nobody knows what has become of these. A message must not come twice, but a key can be deleted again.
+    pub fn failed(&mut self, batch: Vec<Words>) { for words in batch { self.keep(words); } }
+
+    /// Redis was away. Now each key counts once, and before everything else.
+    pub fn again(&mut self, now: Instant) {
+        for _ in 0..self.waiting.len() {
+            let Some((since, words)) = self.take() else { break };
+            if deletes(&words) || now.saturating_duration_since(since) > FRESH { self.keep(words); } else { self.put(since, words); }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(text: &str) -> Words { text.split(' ').map(|word| word.as_bytes().to_vec()).collect() }
+
+    fn text(batch: Vec<Words>) -> Vec<String> {
+        batch.iter().map(|words| words.iter().map(|w| String::from_utf8_lossy(w).into_owned()).collect::<Vec<_>>().join(" ")).collect()
+    }
+
+    fn filled(commands: &[&str]) -> (Queue, Instant) {
+        let (mut queue, now) = (Queue::default(), Instant::now());
+        for command in commands { queue.put(now, words(command)); }
+        (queue, now)
+    }
+
+    #[test]
+    fn notices_keep_their_order() {
+        let all = ["PUBLISH a 1", "DEL k", "PUBLISH b 2", "DEL k", "PUBLISH a 3"];
+        let (mut queue, now) = filled(&all);
+        assert_eq!(text(queue.batch(now)), all);
+        assert!(queue.is_empty() && queue.bytes == 0 && queue.lost == 0);
+    }
+
+    #[test]
+    fn after_an_outage_each_key_goes_out_once_and_first() {
+        let (mut queue, now) = filled(&["PUBLISH a 1", "DEL k m", "PUBLISH b 2", "DEL l k"]);
+        let batch = queue.batch(now);
+        queue.put(now, words("DEL z k"));
+        queue.put(now, words("PUBLISH c 3"));
+        queue.failed(batch);
+        queue.again(now);
+        assert_eq!(text(queue.batch(now)), ["DEL k l m z"]);
+        // Redis may have passed on the first two messages already.
+        assert_eq!(text(queue.batch(now)), ["PUBLISH c 3"]);
+        assert!(queue.is_empty() && queue.bytes == 0 && queue.lost == 2);
+    }
+
+    #[test]
+    fn old_messages_are_dropped_and_old_keys_are_not() {
+        let (mut queue, now) = filled(&["PUBLISH a 1", "DEL k"]);
+        let later = now.checked_add(Duration::from_millis(5001)).unwrap();
+        queue.put(later, words("PUBLISH a 2"));
+        assert_eq!(text(queue.batch(later)), ["DEL k", "PUBLISH a 2"]);
+        assert_eq!(queue.lost, 1);
+        let (mut queue, now) = filled(&["PUBLISH a 1", "DEL k"]);
+        let soon = now.checked_add(FRESH).unwrap();
+        queue.again(soon);
+        assert_eq!(text(queue.batch(soon)), ["DEL k"]);
+        assert_eq!(text(queue.batch(soon)), ["PUBLISH a 1"]);
+        let (mut queue, now) = filled(&["PUBLISH a 1", "DEL k"]);
+        queue.again(now.checked_add(Duration::from_secs(3600)).unwrap());
+        assert_eq!((text(queue.batch(now)), queue.is_empty(), queue.lost), (vec!["DEL k".to_string()], true, 1));
+    }
+
+    #[test]
+    fn a_full_queue_keeps_what_it_has_and_every_key() {
+        let (mut queue, now) = filled(&[]);
+        for i in 0..PLACES { queue.put(now, words(&format!("PUBLISH a {i}"))); }
+        queue.put(now, words("PUBLISH a late"));
+        queue.put(now, words("DEL k"));
+        assert_eq!((queue.waiting.len(), queue.lost), (PLACES, 1));
+        assert_eq!(text(queue.batch(now)), ["DEL k"]);
+        assert_eq!(text(queue.batch(now)).first().map(String::as_str), Some("PUBLISH a 0"));
+        let (mut queue, now) = filled(&[]);
+        for _ in 0..20 { queue.put(now, vec![b"PUBLISH".to_vec(), b"a".to_vec(), vec![0; 1 << 20]]); }
+        assert_eq!((queue.waiting.len(), queue.lost), (15, 5));
+        // A large message goes out alone.
+        assert_eq!(queue.batch(now).len(), 1);
+    }
+
+    #[test]
+    fn many_keys_go_out_in_pieces_before_the_rest() {
+        let (mut queue, now) = filled(&["PUBLISH a 1"]);
+        for i in 0..1500 { queue.put(now, words(&format!("DEL {i}"))); }
+        queue.again(now);
+        assert_eq!(queue.batch(now).first().map(Vec::len), Some(1001));
+        assert_eq!(queue.batch(now).first().map(Vec::len), Some(501));
+        assert_eq!(text(queue.batch(now)), ["PUBLISH a 1"]);
+    }
+}

@@ -6,6 +6,8 @@ use storageclient::Address;
 
 pub struct Config {
     pub address: Address,
+    /// The Redis of a world that several servers share.
+    pub shared: Option<onlinelink::Address>,
     pub host: IpAddr,
     pub port: u16,
     pub secret: String,
@@ -37,6 +39,7 @@ const KEYS: &[&str] = &[
     "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT",
     "RESEND_API_KEY", "EMAIL_FROM", "APP_URL", "RESEND_URL", "SSL_CERT_FILE",
     "HOST", "PORT", "NODE_ENV", "TRUST_PROXY", "CORS_ORIGINS", "CORS_ORIGIN", "DATABASE_URL", "ALLOW_INSECURE_DATABASE",
+    "SHARED_WORLD", "REDIS_URL", "ALLOW_INSECURE_REDIS",
     "JWT_SECRET", "WORKERS", "PASSWORD_THREADS", "CONNECTIONS", "PER_ADDRESS", "PLACES", "LIVE_OPENINGS",
     "KEPT_STATEMENTS", "RANKING_SECONDS", "LOG_LEVEL", "APP_VERSION",
     "ACCESS_TOKEN_TTL_MINUTES", "REFRESH_TOKEN_TTL_DAYS", "ONLINE_TRIAL", "REFERENCE_DEGRADED", "REFERENCE_DRAINING",
@@ -143,6 +146,24 @@ pub fn database(only: Option<&str>, serving: bool) -> Result<Address, &'static s
     Ok(address)
 }
 
+/// None if this server has the world for itself. Then nobody reads the other two settings.
+pub fn shared() -> Result<Option<onlinelink::Address>, &'static str> {
+    match read("SHARED_WORLD", "0")?.as_str() {
+        "0" => return Ok(None),
+        "1" => {}
+        _ => return Err("SHARED_WORLD needs 0 or 1."),
+    }
+    let address = onlinelink::Address::read(&read("REDIS_URL", "")?).ok_or(
+        "REDIS_URL needs the form rediss://:PASSWORD@HOST:PORT with no user but default and no database but 0. \
+         HOST has only letters, digits, dots and hyphens. Write special characters of the password as %XX.")?;
+    let private = read("ALLOW_INSECURE_REDIS", "0")?;
+    if !matches!(private.as_str(), "0" | "1") { return Err("ALLOW_INSECURE_REDIS needs 0 or 1."); }
+    if !address.secure && private != "1" {
+        return Err("REDIS_URL requires TLS, so it begins with rediss://. Only on a private network set ALLOW_INSECURE_REDIS=1.");
+    }
+    Ok(Some(address))
+}
+
 // The lab supplies the disposable database and asks the kernel for a free loopback port.
 fn fixture(address: &Address) -> bool {
     address.database == "pocketrealm_parity" && address.host == "127.0.0.1" &&
@@ -153,6 +174,7 @@ fn fixture(address: &Address) -> bool {
 pub fn load(only: Option<&str>) -> Result<Config, String> {
     names()?;
     let address = database(only, true)?;
+    let shared = shared()?;
     let secret = read("JWT_SECRET", "")?;
     if secret.trim().chars().count() < 32 { return Err("JWT_SECRET needs at least 32 characters.".into()); }
     let host = read("HOST", "127.0.0.1")?.parse().map_err(|_| "HOST needs an IP address, such as 0.0.0.0 in a container.")?;
@@ -185,7 +207,7 @@ pub fn load(only: Option<&str>) -> Result<Config, String> {
     number("LIVE_OPENINGS", "10", 1, u32::MAX as usize)?;
     let outside = Outside::load(only.is_some())?;
     Ok(Config {
-        host, port, address, secret, trial, outside,
+        host, port, address, shared, secret, trial, outside,
         workers: number("WORKERS", "8", 1, 256)?,
         hashes: number("PASSWORD_THREADS", "2", 1, 64)?,
         connections: number("CONNECTIONS", "4096", FEWEST_CONNECTIONS, 1_000_000)?,
