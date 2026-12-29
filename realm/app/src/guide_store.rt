@@ -158,11 +158,18 @@ pub mod tests {
     const HOUR: u64 = 3_600_000;
 
     // Follows the older steps and spends all attribute points.
-    pub fn pupil(mut g: Game, at: u64) -> Game {
+    pub fn pupil(g: Game, at: u64) -> Game {
+        let g = at_attributes(g, at);
+        let next = act(&g, Action::Allocate(0, g.field.attributes), at);
+        assert!(next.guide.is_none() && !crate::past::tests::older(&next).starts_with(b"PR50 "));
+        next
+    }
+
+    pub fn at_attributes(mut g: Game, at: u64) -> Game {
         for action in [Action::Tutorial(1), Action::Starter(0), Action::Tutorial(2)] { g = act(&g, action, at); }
-        let (weapon, points) = (crate::discipline::owned(&g).unwrap(), g.field.attributes);
+        let weapon = crate::discipline::owned(&g).unwrap();
         for action in [Action::Equip(weapon), Action::Tutorial(3), Action::Talent(0), Action::Tutorial(4),
-            Action::Template(Edit::New("First".to_string(), plain(1))), Action::Tutorial(5), Action::Allocate(0, points)] {
+            Action::Template(Edit::New("First".to_string(), plain(1))), Action::Tutorial(5)] {
             g = act(&g, action, at);
             assert!(g.guide.is_none() && !crate::past::tests::older(&g).starts_with(b"PR50 "));
         }

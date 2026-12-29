@@ -749,7 +749,7 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
     match step {
         0 => {
             out.push_str(r#"<h2>Welcome, Adventurer!</h2>
-<p>Your turn bank starts full at 64,800 turns. Spend them to explore, fight, gather and craft. You earn one turn per second until the bank fills again.</p>
+<p>Spend turns to explore, fight, gather and craft. The turn counter shows your balance, limit and refill rate.</p>
 <p>Learn how to choose and equip a weapon, or explore on your own.</p>"#);
         }
         1 | 2 => {
@@ -793,13 +793,9 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
 <p>Open <a href="/templates">Combat templates</a>, name your rotation and choose its first action. Your first template becomes active for <a href="/hunt">Hunt</a> and ambushes during exploration and travel. You can change the order and add conditions later.</p>"#);
             }
         }
-        _ => {
-            let Some(lesson) = tutorial::lesson(step) else { return };
-            let _ = write!(out, "<h2>{}</h2><p>{}</p>", escape_html(lesson.title), escape_html(lesson.body));
-            if !advance {
-                out.push_str(r#"<p>Open <a href="/character">Character</a> and spend all your points to continue.</p>"#);
-            }
-        }
+        5 if advance => out.push_str("<h2>Attribute points spent</h2>"),
+        5 => out.push_str(r#"<h2>Attribute Points</h2><p>Spend your remaining attribute points on <a href="/character">Character</a>.</p>"#),
+        _ => return,
     }
     guide_page::actions(out, step, g.version, advance);
     out.push_str("</section>");
@@ -1975,6 +1971,9 @@ fn attribute_rows(s: &attributes::Stats) -> [(&'static str, u32, &'static str, &
 }
 
 fn character(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+    if guide_page::current(g) == Some(5) && guide_page::bar(g).is_none() {
+        guide(out, g, "/character", 5);
+    }
     let balance = g.field.attributes;
     let _ = write!(out, r#"<section class="character"><div class="panel profile">
 <small>Adventurer · Level {}</small><div class="row"><h1>Character</h1><a href="/skills">Skills ›</a></div>"#,
