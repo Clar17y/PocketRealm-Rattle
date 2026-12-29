@@ -141,7 +141,8 @@ async function execute(lab, command, step) {
   clean(out+err)
   if (step.fault && !step.used) throw Error('Unused host command fault')
   if (step.offline && !lab.step.lanes.main?.length) throw Error('No connection attempt')
-  if (!native && code!==Number(!!step.reject)) throw Error('Unexpected original exit for '+step.name)
+  // A transport fault can be retried. Record the library's actual choice, including the exit.
+  if (!native && !step.fault && code!==Number(!!step.reject)) throw Error('Unexpected original exit for '+step.name)
   if (!native && !setup) {
     if (out && code===0) throw Error('Unexpected uploader output at silent log level')
     if (code===0) out = mapLine(readFileSync(generated,'utf8'))

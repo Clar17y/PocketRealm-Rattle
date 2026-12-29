@@ -13,8 +13,8 @@ plain = urlunsplit(db._replace(query='sslmode=disable'))
 
 def run(*args, error=None, url=plain):
     child = subprocess.run([sys.argv[1], 'tickets', *args], capture_output=True, timeout=25,
-                           env={'DATABASE_URL': url, 'ALLOW_INSECURE_DATABASE': '1'})
-    assert url.encode() not in child.stderr + child.stdout
+                           env={'DATABASE_URL': url, 'ALLOW_INSECURE_DATABASE': '1'} if url else {})
+    assert not url or url.encode() not in child.stderr + child.stdout
     assert child.returncode == (1 if error else 0), (args, child.returncode)
     if error:
         assert not child.stdout and error.encode() in child.stderr, args
@@ -51,6 +51,7 @@ assert run() == []
 for bad in ('--status=', '--status=new,unknown', '--limit=0', '--limit=-1', '--limit=1.1',
             '--format=', '--format=json', '--createdAfter=no'):
     run(bad, error=bad.split('=')[0])
+run(error='DATABASE_URL', url=None)
 run(error='DATABASE_URL', url='invalid-private-db')
 run(error='DATABASE_URL', url='postgresql://postgres@127.0.0.1:1/pocketrealm_parity')
 sql("""INSERT INTO support_tickets (id,public_id,source,privacy,category,area,title,description,

@@ -21,9 +21,9 @@ export default host('setup',[
   {name:'existing webhook URL',seed:{...mixed,hooks:[...mixed.hooks,
     {id:id(92),name:'PocketRealm Support',channel_id:id(83),direct:true}]}},
   {name:'offline',offline:true,reject:true},
-  {name:'interrupted',fault:403,reject:true},
+  {name:'interrupted',fault:403},
   {name:'continue after 403',resume:true},
-  ...[401,404,429,500,'broken','disconnect'].map(fault=>({name:'setup '+fault,fault,reject:true})),
+  ...[401,404,429,500,'broken','disconnect'].map(fault=>({name:'setup '+fault,fault})),
   ...['DISCORD_BOT_TOKEN','DISCORD_GUILD_ID'].flatMap(key=>[undefined,'   '].map(value=>({
     name:(value?'blank ':'missing ')+key,env:{[key]:value},reject:true,
   }))),

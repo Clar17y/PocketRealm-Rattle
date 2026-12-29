@@ -35,7 +35,8 @@ try {
       timeout:30000, maxBuffer:4*1024*1024, encoding:'utf8',
     })
     if (result.error || result.signal || ![0,1].includes(result.status)) throw Error(name + ' did not finish')
-    if (result.stdout.includes(database) || (native && result.stderr.includes(database))) throw Error('Database URL disclosed')
+    if (database && (result.stdout.includes(database) || (native && result.stderr.includes(database))))
+      throw Error('Database URL disclosed')
     const actual = {code:result.status, stdout:result.stdout, diagnostic:!!result.stderr}
     if (!native) {
       // The pinned CLI loops over a non-iterable page. Keep its real exit as well as
@@ -82,6 +83,7 @@ try {
   await check('empty flags', ['--limit=','--createdAfter='])
   for (const flag of ['--limit=0','--limit=-2','--limit=2.5','--limit=+1','--format=','--format=csv',
     '--status=,','--status=new,other','--createdAfter=no']) await check(flag, [flag], null)
+  await check('empty database setting', [], null, '')
   await check('bad database setting', [], null, 'invalid-private-db')
   await check('offline', [], null, url.replace(':5432/', ':1/'))
   assert(isDeepStrictEqual(before, await store.snapshot()), 'export changed rows')
