@@ -137,7 +137,9 @@ def openers(program):
         answers = [job.result() for job in jobs]
         assert {status for status, _ in answers} == {200}, answers
         assert sum(words[1] == CURRENT for words in box.heard("SET")) > 1, "nobody met"
-        round_, = {body["roundId"] for _, body in answers}
+        rounds = {body["roundId"] for _, body in answers}
+        assert len(rounds) == 1, "more than one round"
+        round_, = rounds
         assert json.loads(box.keys[CURRENT])["roundId"] == round_
         assert sql("SELECT r.id,count(b.id) FROM roulette_rounds r LEFT JOIN roulette_bets b ON b.round_id=r.id GROUP BY 1") \
             == [[round_, "20"]]
@@ -237,8 +239,9 @@ def stuck(program):
         time.sleep(.1)
         status, _, seconds = one.ask("GET", "/api/v1/turns", player(2))
         assert status == 200 and seconds < 2, (status, seconds)
-        assert {(job.result()[0], job.result()[1]["error"]["code"]) for job in jobs} == {(409, "LOCK_CONTENTION")}
-        assert settled(round_) is None
+        answers = [job.result() for job in jobs]
+        assert settled(round_) is None, "drawn without the lock"
+        assert {(status, body["error"]["code"]) for status, body, _ in answers} == {(409, "LOCK_CONTENTION")}
         start(**CLOCK)
         later(box, 31)
         eventually(lambda: settled(round_) is not None)

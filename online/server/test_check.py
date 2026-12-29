@@ -492,6 +492,15 @@ class Records(unittest.TestCase):
             "stop": "RemoteDisconnected('Remote end closed connection without response')",
             "visit": "AssertionError([['f']])",
             "undone": "AssertionError((409, {'error': {'code': 'CONCURRENT_MODIFICATION'}}))",
+            "second_round": "AssertionError('more than one round')",
+            "any_draw": "AssertionError('drawn without the lock')",
+            "second_crowns": "AssertionError([['character_level', '1', 'a'], ['character_level', '1', 'e'], ['character_xp', '1', 'e']])",
+            "own_count": "AssertionError(0)",
+            "any_round": "AssertionError((200, {'encounter': {'roundNumber': 1, 'id': 'a'}}))",
+            "two_fights": "AssertionError((200, {'roundNumber': 0}))",
+            "old_values": "AssertionError('old values stayed')",
+            "old_bonus": "AssertionError(([2, 0], {'guild:modifiers:b': 'old'}))",
+            "early_room": "AssertionError(('auto-resolve', 200, {'success': True}, [['1']]))",
         }
 
         def run(**changed):

@@ -77,6 +77,19 @@ CASES = {
         "signup": ("refused_renewal", r"AssertionError\(\(500, .*'INTERNAL_ERROR'.*\)\)"),
         "undone": ("undone_auto", r"AssertionError\(\(409, \{.*'CONCURRENT_MODIFICATION'.*\}\)\)"),
     },
+    "shared_world.py": {
+        "second_round": ("openers", r"AssertionError\('more than one round'\)"),
+        "any_draw": ("stuck", r"AssertionError\('drawn without the lock'\)"),
+        "second_crowns": ("crowns", r"AssertionError\(\[\['character_level', '1', .*\], \['character_level', .*\]\)"),
+        "own_count": ("signing", r"AssertionError\(0\)"),
+    },
+    "beside.py": {
+        "any_round": ("boss", r"AssertionError\(\(200, \{.*'roundNumber': 1,.*\}\)\)"),
+        "two_fights": ("rooms", r"AssertionError\(\(200, \{.*\}\)\)"),
+        "old_values": ("caches", r"AssertionError\('old values stayed'\)"),
+        "old_bonus": ("level", r"AssertionError\(\(\[2, 0.*\], \{.*'guild:modifiers:.*\}\)\)"),
+        "early_room": ("next_room", r"AssertionError\(\('auto-resolve', 200, \{.*\}, \[\['1'\]\]\)\)"),
+    },
 }
 
 
@@ -102,6 +115,12 @@ REPAIRS = {
     "parts/rounds/src/boss_json.rt": ("warning", "onlineworks::log::enabled(onlineworks::log::WARN)", "true"),
     "parts/rounds/src/raid.rt": ("deadline", "play == Play::Due && (room.is_none() || theme.is_none())", "false"),
     "parts/rounds/src/expedition.rt": ("status", '"failed"', 'e.status.as_str()'),
+    "parts/awards/src/weekly.rt": ("second_crowns", "Ok(!rows.is_empty())", "Ok(true)"),
+    "parts/entry/src/waits.rt": ("own_count", "failures >= 5", "false"),
+    "parts/rounds/src/turn.rt": ("any_round", "lock.is_some()", "true"),
+    "parts/battle/src/rooms.rt": ("two_fights", "self.elsewhere.get()", "false"),
+    "shared/settle/src/lib.rt": ("old_bonus", "book.risen && tx.shared()", "false"),
+    "parts/rounds/src/rest.rt": ("early_room", "self.fallen.take()", "None"),
 }
 
 
@@ -112,7 +131,13 @@ def change(path, text):
     if path == "parts/entry/src/starter.rt":
         link = "tx.aside(|tx| self.confirmation(tx, &a.id, &a.email, name))?;"
         return replace(text, link, "if " + switch("link") + " { self.confirmation(tx, &a.id, &a.email, name)?; } else { " + link + " }")
+    if path == "parts/office/src/wheel.rt":
+        first = "onlinewaits::claim(store, CURRENT, text.as_bytes(), 70).map_err(away)?"
+        text = replace(text, first, f'({first} || {switch("second_round")})')
+        lock = "take(store, &round.id)? { Seat::Ours"
+        return replace(text, lock, f'{switch("any_draw")} || {lock}')
     if path == "works/src/act.rt":
+        text = replace(text, "if keys.is_empty() { return; }", "if " + switch("old_values") + " || keys.is_empty() { return; }")
         text = replace(text, "if local_refusal(&error) =>", "if local_refusal(&error) && !(" + switch("signup") + ") =>")
         text = replace(text, "if crate::log::enabled(crate::log::ERROR)", "if " + switch("optional") +
                        " || crate::log::enabled(crate::log::ERROR)")

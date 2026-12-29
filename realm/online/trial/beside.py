@@ -241,7 +241,7 @@ def rooms(program):
         who, path, key = elsewhere(1)
         for _ in range(2):
             status, answer, _ = s.ask("POST", path + "start-room", who, {})
-            assert (status, answer["error"]["code"]) == (409, "COMBAT_SESSION_ELSEWHERE") and key in box.keys, (status, answer)
+            assert status == 409 and answer["error"]["code"] == "COMBAT_SESSION_ELSEWHERE" and key in box.keys, (status, answer)
         assert turns(who) == 1000 and not sql("SELECT 1 FROM rattle.room_fights") and not sql("SELECT 1 FROM activity_logs")
         # Auto-Resolve ends the other fight, and so does leaving the site.
         status, answer, _ = s.ask("POST", path + "auto-resolve", who, {})
@@ -316,7 +316,7 @@ def caches(program):
         def spend():
             return s.spend(a, 10)
 
-        assert kept(spend, a) == []
+        assert kept(spend, a) == [], "old values stayed"
         # The guild pays, so its other member's values go too.
         assert kept(lambda: s.ask("POST", "/api/v1/expedition/launch", a, {"tier": 1}), a, b) == []
         # The planned answer comes too late, and the small Redis does nothing for it.

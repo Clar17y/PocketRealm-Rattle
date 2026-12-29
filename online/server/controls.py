@@ -40,6 +40,13 @@ EDITS = {
     },
     "limits": {"remaining.exact": ("most.saturating_sub(count)", "count.saturating_sub(most)"),
                "seconds.exact": ("999", "998")},
+    "link/wire": {
+        "read_natural.shorter": ("_ => None", '_ => Some((0, &b"more than there was"[..]))'),
+        "read_text.shorter": ("?), rest)", '?), &b"more than there was"[..])'),
+        "read_list.shorter": ("(items), rest)", '(items), &b"more than there was"[..])'),
+        "read_map.shorter": ("(members), rest)", '(members), &b"more than there was"[..])'),
+        "read_value.shorter": ("(Json::Null, rest)", "(Json::Null, bytes)"),
+    },
     "live": {"delay.ping": ("INTERVAL", "TIMEOUT"), "delay.pong": ("TIMEOUT", "INTERVAL"),
              "fits.bounded": ("return false", "return true")},
     "mail/pure": {
@@ -181,7 +188,7 @@ def mutations():
         for path in sorted((ONLINE / crate / "src").rglob("*.rt"), key=Path.as_posix):
             text = path.read_text(encoding="utf8")
             for match in re.finditer(r"(?m)^\s*(ensures|requires)\s+(\w+)\s*\{", text):
-                function = re.findall(r"\bfn (\w+)\(", text[:match.start()])[-1]
+                function = re.findall(r"\bfn (\w+)[(<]", text[:match.start()])[-1]
                 key = function + "." + match[2]
                 if match[1] != "ensures" or (crate, key) not in pending:
                     raise ValueError(f"need a new control for {crate}/{key}")
@@ -264,7 +271,7 @@ def trial_edits():
     helper = trial_faults()
     outside = outside_edits(helper)
     paths = ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt",
-             "parts/entry/src/starter.rt", *helper.REPAIRS, *outside)
+             "parts/entry/src/starter.rt", "parts/office/src/wheel.rt", *helper.REPAIRS, *outside)
     for name in dict.fromkeys(paths):
         text = (ONLINE / name).read_text(encoding="utf8")
         changed = helper.change(name, text)
