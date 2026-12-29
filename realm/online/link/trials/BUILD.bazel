@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "link_trial",
+    deps = [
+        "//realm/online/link:onlinelink",
+        "@rattle//library/std",
+    ],
+)
