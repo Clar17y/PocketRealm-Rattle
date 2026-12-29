@@ -55,9 +55,9 @@ pub struct Change {
     pub game: Game,
 }
 
-/// Only for an interrupted decision. Older seasons did not borrow Champion
-/// time. A changed campaign must identify one result for the entire decision,
-/// even when different journey rolls leave no corresponding event today.
+/// Settle an interrupted decision. An older version may have begun it in a
+/// season without lending Champion time. All files already written must
+/// match the same one of the two results.
 pub fn recover<'a, T>(group: &Circle, members: &[Vec<u8>], before: impl Iterator<Item = (u32, &'a [u8])>,
     settle: impl Fn(&Circle) -> Outcome<T>, changes: impl Fn(&T) -> &[Change]) -> Outcome<T> {
     let current = settle(group);
@@ -74,13 +74,12 @@ pub fn recover<'a, T>(group: &Circle, members: &[Vec<u8>], before: impl Iterator
     });
     // Before the first write the decision itself can still rule out this replay.
     if current.as_ref().is_ok_and(matches) { return current; }
-    if group.season == 0 || !borrowed {
-        return Err(current.err().unwrap_or("SAVE_CONFLICT"));
-    }
+    let refused = current.err().unwrap_or("SAVE_CONFLICT");
+    if group.season == 0 || !borrowed { return Err(refused); }
     let mut old = group.clone();
     old.champions.clear();
     let result = settle(&old).map_err(|_| {
-        if written.is_empty() { current.err().unwrap_or("SAVE_CONFLICT") } else { "SAVE_CONFLICT" }
+        if written.is_empty() { refused } else { "SAVE_CONFLICT" }
     })?;
     if matches(&result) { Ok(result) } else { Err("SAVE_CONFLICT") }
 }

@@ -626,9 +626,8 @@ impl Scene<'_> {
             for (slot, place) in SLOTS.into_iter().enumerate() {
                 let item = i * SLOTS.len() + slot;
                 let (piece, stats) = PIECES[item];
-                let price = raids::price(slot as u32);
-                let _ = write!(out, "<li><strong>{} {}</strong> · {} · {} tokens<br>{}<br>", set, piece, place, price, stats);
-                out.push_str("Preview only</li>");
+                let _ = write!(out, "<li><strong>{} {}</strong> · {} · {} tokens<br>{}<br>Preview only</li>", set, piece, place,
+                    raids::price(slot as u32), stats);
             }
             out.push_str("</ul></section>");
         }

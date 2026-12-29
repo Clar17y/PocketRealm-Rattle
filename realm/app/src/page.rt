@@ -3871,7 +3871,8 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let pending = g.bag.pending.len();
     if let Some(code) = g.play_lock {
         if matches!(path, "/" | "/map" | "/equipment" | "/rest") || finds_page::is_places(path)
-            || recipe_path(path) || crate::vex_page::path(path) || path == "/explore" && code == "SEASON_ENDED" {
+            || recipe_path(path) || crate::vex_page::path(path)
+            || path == "/explore" && code == "SEASON_ENDED" && !guide_store::special(g) {
             let _ = write!(out, r#"<p class="notice">{}</p>"#, reason(code, path));
         }
     }
@@ -5842,6 +5843,16 @@ mod tests {
         g.hero.hp = 0;
         g.hero.recovery = 100;
         check_offer(&g, "/rest", "recover");
+    }
+
+    #[test]
+    fn a_guided_exploration_gives_the_reason_once_after_the_season() {
+        let g = crate::guide_store::tests::pupil(Game::create(NOW, "Hazel").unwrap(), NOW);
+        let mut g = g.change(g.version, Action::Tutorial(6), NOW).unwrap().0;
+        assert!(crate::guide_store::special(&g));
+        g.play_lock = Some("SEASON_ENDED");
+        let html = render(&g, "/explore", NOW, None).unwrap();
+        assert_eq!(html.matches("Your character is frozen pending merge").count(), 1);
     }
 
     #[test]

@@ -114,7 +114,7 @@ impl Circle {
             season:0, seats:Vec::new(), touched:Vec::new(), champions:Vec::new() }
     }
 
-    // Before shared decisions used desk benefits. Leave room for both rates.
+    // A season from before its decisions lent Champion time. Turns stay below the cap, so both refill rates show.
     #[cfg(test)]
     pub fn old_season(&mut self, member: &mut Vec<u8>, at: u64) {
         self.season = 1;
