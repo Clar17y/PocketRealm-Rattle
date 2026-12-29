@@ -1,0 +1,293 @@
+//! What an action says to Redis and to the database, in one list and in its order.
+use super::*;
+use onlinebase::Limits;
+use onlinelink::{Answer, Away, Lock, lock, unlock};
+use std::cell::Cell;
+use std::io::Read;
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU32, Ordering};
+use storageclient::Address;
+
+type Log = Arc<Mutex<Vec<String>>>;
+
+fn note(log: &Log, line: &str) { log.lock().unwrap().push(line.to_string()); }
+
+/// What becomes of the first COMMIT.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End { Saved, Clash, AnswerLost, Undone, Silence }
+
+fn message(kind: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![kind];
+    out.extend_from_slice(&(body.len() as u32 + 4).to_be_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+/// One text column.
+fn table(rows: &[&str]) -> Vec<u8> {
+    let mut out = message(b'T', b"\0\x01c\0\0\0\0\0\0\0\0\0\0\x19\xff\xff\xff\xff\xff\xff\0\0");
+    for row in rows {
+        let mut body = vec![0, 1];
+        body.extend_from_slice(&(row.len() as u32).to_be_bytes());
+        body.extend_from_slice(row.as_bytes());
+        out.extend(message(b'D', &body));
+    }
+    out
+}
+
+fn part(stream: &mut TcpStream) -> Option<Vec<u8>> {
+    let mut size = [0; 4];
+    stream.read_exact(&mut size).ok()?;
+    let mut body = vec![0; (u32::from_be_bytes(size) as usize).checked_sub(4)?];
+    stream.read_exact(&mut body).ok()?;
+    Some(body)
+}
+
+/// As much of PostgreSQL as an action of this file needs.
+struct Postgres { log: Log, end: End, commits: AtomicU32 }
+
+struct Session { status: u8, strict: bool, last: String }
+
+impl Postgres {
+    fn start(log: &Log, end: End) -> Source {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = Address {
+            host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), user: "u".into(), password: "p".into(),
+            database: "d".into(), secure: false, authorities: String::new(), bound: false,
+        };
+        let server = Arc::new(Self { log: log.clone(), end, commits: AtomicU32::new(0) });
+        thread::spawn(move || while let Ok((stream, _)) = listener.accept() {
+            let server = server.clone();
+            thread::spawn(move || server.serve(stream));
+        });
+        Source::new(&address, Limits { kept: 0, ..Limits::default() }).unwrap()
+    }
+
+    fn serve(&self, mut stream: TcpStream) -> Option<()> {
+        part(&mut stream)?;
+        // After this end of a COMMIT nobody can ask what has become of it.
+        if self.end == End::Silence && self.commits.load(Ordering::SeqCst) > 0 { return None; }
+        let mut out = message(b'R', &[0; 4]);
+        out.extend(message(b'Z', b"I"));
+        stream.write_all(&out).ok()?;
+        let (mut sql, mut session) = (String::new(), Session { status: b'I', strict: false, last: String::new() });
+        loop {
+            let mut kind = [0];
+            stream.read_exact(&mut kind).ok()?;
+            let body = part(&mut stream)?;
+            if kind[0] == b'P' { sql = String::from_utf8(body).ok()?.split('\0').nth(1)?.to_string(); }
+            if kind[0] != b'S' { continue; }
+            if !sql.starts_with("SELECT set_config") { note(&self.log, &sql); }
+            let (found, tag) = self.answer(&sql, &mut session)?;
+            let mut out = Vec::new();
+            match found {
+                Ok(rows) => {
+                    out.extend(message(b'1', b""));
+                    out.extend(message(b'2', b""));
+                    out.extend(rows);
+                    out.extend(message(b'C', format!("{tag}\0").as_bytes()));
+                }
+                Err(code) => {
+                    if session.status == b'T' { session.status = b'E'; }
+                    out.extend(message(b'E', format!("SERROR\0C{code}\0Mno\0\0").as_bytes()));
+                }
+            }
+            out.extend(message(b'Z', &[session.status]));
+            stream.write_all(&out).ok()?;
+            session.last = sql.clone();
+        }
+    }
+
+    /// None ends the connection.
+    fn answer(&self, sql: &str, session: &mut Session) -> Option<(Result<Vec<u8>, &'static str>, &'static str)> {
+        let none = message(b'n', b"");
+        Some(match sql {
+            BEGIN => { (session.status, session.strict) = (b'T', false); (Ok(none), "BEGIN") }
+            ROLLBACK => { session.status = b'I'; (Ok(none), "ROLLBACK") }
+            STRICT => {
+                session.strict |= session.last == BEGIN;
+                if session.strict { (Ok(none), "SET") } else { (Err("25001"), "") }
+            }
+            COMMIT => {
+                let first = self.commits.fetch_add(1, Ordering::SeqCst) == 0;
+                session.status = b'I';
+                match self.end {
+                    End::Clash if first => (Err("40001"), ""),
+                    End::AnswerLost | End::Undone | End::Silence if first => return None,
+                    _ => (Ok(none), "COMMIT"),
+                }
+            }
+            // The receipt is there if the lost COMMIT was saved, and then nothing can be inserted.
+            FIND => (Ok(table(if self.end == End::AnswerLost { &[] } else { &["free"] })), "INSERT 0 1"),
+            MEMBERS => (Ok(table(&["lead", "me"])), "SELECT 2"),
+            HOLD => (Ok(table(&["receipt"])), "SELECT 1"),
+            _ => (Ok(none), "SELECT 0"),
+        })
+    }
+}
+
+struct Redis { log: Log, away: bool, taken: bool }
+
+fn said(words: &[&[u8]]) -> String {
+    words.iter().map(|word| String::from_utf8(word.to_vec()).unwrap()).collect::<Vec<_>>().join(" ")
+}
+
+impl Store for Redis {
+    fn ask(&self, words: &[&[u8]], within: Duration) -> Result<Answer, Away> {
+        assert!(within <= onlinelink::PATIENCE);
+        note(&self.log, &if words[0] == b"EVAL" { "EVAL".to_string() } else { said(words) });
+        if self.away { return Err(Away); }
+        Ok(if self.taken { Answer::Nothing } else { Answer::Number(1) })
+    }
+    fn send(&self, words: Vec<Vec<u8>>) {
+        note(&self.log, &format!("later {}", said(&words.iter().map(|word| word.as_slice()).collect::<Vec<_>>())));
+    }
+    fn token(&self) -> String { "token".into() }
+}
+
+/// An action of the player `me` who is in the guild `hall`.
+struct Deed { redis: Redis, held: Cell<Option<Lock>>, locks: bool, strict: bool, guild: bool, status: u16, saves: bool, players: Vec<String> }
+
+impl Act for Deed {
+    fn players(&self) -> &[String] { &self.players }
+    fn mode(&self) -> Mode { Mode::Write }
+    fn seed(&self) -> u32 { 7 }
+    fn guilds(&self, _: &mut Base, _: &[String]) -> Work<Vec<String>> {
+        Ok(if self.guild { vec!["hall".to_string()] } else { Vec::new() })
+    }
+    fn enter(&self, _: &mut Option<Base>, _: &Source, _: &Clock, _: Instant) -> Result<Option<Done>, Failure> {
+        if !self.locks { return Ok(None); }
+        let held = lock(&self.redis, "boss_resolve:b".into(), 30).ok().flatten();
+        let mine = held.is_some();
+        self.held.set(held);
+        Ok((!mine).then(Done::default))
+    }
+    fn leave(&self, known: bool) {
+        if let Some(lock) = self.held.take() { if known { unlock(&self.redis, lock); } }
+    }
+    fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
+        let draw = tx.rng.unit();
+        assert_eq!(draw, Draw { x: 7, count: 0 }.unit());
+        if self.strict { tx.strict()?; }
+        tx.ask("SELECT deed", &[])?;
+        tx.forget("room:r".into());
+        let log = self.redis.log.clone();
+        tx.after_commit(move || note(&log, "told"))?;
+        Ok(Done { status: self.status, save_refusal: self.saves, ..Done::default() })
+    }
+}
+
+fn deed() -> Deed {
+    let redis = Redis { log: Log::default(), away: false, taken: false };
+    Deed { redis, held: Cell::new(None), locks: false, strict: false, guild: false, status: 200, saves: false, players: vec!["me".to_string()] }
+}
+
+/// What happens, and how it ends. A statement shows only its first word where the rest is the same for every action.
+fn play_for(deed: &Deed, end: End, shared: bool, left: Duration) -> (Vec<String>, Result<u16, Why>) {
+    let source = Postgres::start(&deed.redis.log, end);
+    let since = Instant::now().checked_sub(BUDGET.saturating_sub(left)).unwrap();
+    let world = shared.then_some(&deed.redis as &dyn Store);
+    let result = perform_in(world, deed, &mut None, &source, &|| 1_000, since);
+    let log = deed.redis.log.lock().unwrap().iter().map(|line| match line.as_str() {
+        BEGIN => "BEGIN".to_string(),
+        HOLD => "hold".to_string(),
+        GUILDS => "guilds".to_string(),
+        MEMBERS => "members".to_string(),
+        STRICT => "STRICT".to_string(),
+        FIND => "receipt?".to_string(),
+        other => other.to_string(),
+    }).collect();
+    (log, result.map(|done| done.status).map_err(|failure| failure.why))
+}
+
+fn play(deed: &Deed, end: End, shared: bool) -> (Vec<String>, Result<u16, Why>) { play_for(deed, end, shared, BUDGET) }
+
+fn keys(people: &[&str]) -> String {
+    let keys: Vec<String> = people.iter().flat_map(|id| {
+        ["equipment:stats", "guild:member", "guild:modifiers", "player:zone"].iter().map(move |kind| format!("{kind}:{id}"))
+    }).collect();
+    format!("DEL {} room:r", keys.join(" "))
+}
+
+#[test]
+fn a_server_alone_asks_what_it_always_asked() {
+    let me = Deed { strict: true, guild: true, ..deed() };
+    let (log, end) = play(&me, End::Saved, false);
+    assert_eq!((log.join(","), end), ("BEGIN,hold,guilds,SELECT deed,COMMIT,told".to_string(), Ok(200)));
+}
+
+#[test]
+fn others_forget_after_the_commit_and_before_the_answer() {
+    let (log, end) = play(&deed(), End::Saved, true);
+    assert_eq!((log.join(","), end), (format!("BEGIN,hold,SELECT deed,COMMIT,{},told", keys(&["me"])), Ok(200)));
+    // The whole guild, read while it is locked and before anybody can leave it. Each key once.
+    let (log, _) = play(&Deed { guild: true, ..deed() }, End::Saved, true);
+    assert_eq!(log.join(","), format!("BEGIN,hold,guilds,members,SELECT deed,COMMIT,{},told", keys(&["lead", "me"])));
+    // Nobody is touched, so nobody has to forget anything but the key that the action names.
+    let (log, _) = play(&Deed { players: Vec::new(), ..deed() }, End::Saved, true);
+    assert_eq!(log.join(","), "BEGIN,hold,SELECT deed,COMMIT,DEL room:r,told");
+}
+
+#[test]
+fn others_forget_only_what_is_saved() {
+    let (log, end) = play(&Deed { status: 400, ..deed() }, End::Saved, true);
+    assert_eq!((log.join(",").as_str(), end), ("BEGIN,hold,SELECT deed,ROLLBACK", Ok(400)));
+    // A refusal can be saved too. It has nobody to tell.
+    let (log, _) = play(&Deed { status: 400, saves: true, ..deed() }, End::Saved, true);
+    assert_eq!(log.join(","), format!("BEGIN,hold,SELECT deed,COMMIT,{}", keys(&["me"])));
+}
+
+#[test]
+fn without_redis_the_answer_goes_out_and_the_order_waits() {
+    let mut me = deed();
+    me.redis.away = true;
+    let (log, end) = play(&me, End::Saved, true);
+    let del = keys(&["me"]);
+    assert_eq!((log.join(","), end), (format!("BEGIN,hold,SELECT deed,COMMIT,{del},later {del},told"), Ok(200)));
+}
+
+#[test]
+fn a_lost_answer_is_cleared_up_first() {
+    let del = keys(&["me"]);
+    let (log, end) = play(&deed(), End::AnswerLost, true);
+    assert_eq!((log.join(","), end), (format!("BEGIN,hold,SELECT deed,COMMIT,BEGIN,receipt?,ROLLBACK,{del},told"), Ok(200)));
+    let (log, end) = play(&deed(), End::Undone, true);
+    let again = "BEGIN,hold,SELECT deed,COMMIT";
+    assert_eq!((log.join(","), end), (format!("{again},BEGIN,receipt?,ROLLBACK,{again},{del},told"), Ok(200)));
+}
+
+#[test]
+fn the_lock_is_around_all_tries() {
+    let me = || Deed { locks: true, ..deed() };
+    let (take, del) = ("SET boss_resolve:b token EX 30 NX", keys(&["me"]));
+    let (log, _) = play(&me(), End::Saved, true);
+    assert_eq!(log.join(","), format!("{take},BEGIN,hold,SELECT deed,COMMIT,{del},told,EVAL"));
+    let (log, _) = play(&me(), End::Clash, true);
+    assert_eq!(log.join(","), format!("{take},BEGIN,hold,SELECT deed,COMMIT,BEGIN,hold,SELECT deed,COMMIT,{del},told,EVAL"));
+    // Whoever does not get it asks the database nothing.
+    for (away, taken) in [(false, true), (true, false)] {
+        let mut late = me();
+        (late.redis.away, late.redis.taken) = (away, taken);
+        assert_eq!(play(&late, End::Saved, true).0.join(","), take);
+    }
+}
+
+#[test]
+fn nobody_knows_and_the_lock_stays() {
+    let me = Deed { locks: true, ..deed() };
+    let (log, end) = play_for(&me, End::Silence, true, Duration::from_secs(4));
+    // The change can be there, so the others forget. Nobody else may begin the same work before the lock ends.
+    assert_eq!((log.join(","), end), (format!("SET boss_resolve:b token EX 30 NX,BEGIN,hold,SELECT deed,COMMIT,{}", keys(&["me"])), Err(Why::Unknown)));
+}
+
+#[test]
+fn a_strict_transaction_is_strict_from_its_beginning() {
+    let me = || Deed { strict: true, ..deed() };
+    let (log, end) = play(&me(), End::Saved, true);
+    let (first, second) = ("BEGIN,hold,STRICT,ROLLBACK", "BEGIN,STRICT,hold,STRICT,SELECT deed,COMMIT");
+    assert_eq!((log.join(","), end), (format!("{first},{second},{},told", keys(&["me"])), Ok(200)));
+    // Somebody else was first. The next try is strict from the start and sees what they have saved.
+    let (log, end) = play(&me(), End::Clash, true);
+    assert_eq!((log.join(","), end), (format!("{first},{second},{second},{},told", keys(&["me"])), Ok(200)));
+}
