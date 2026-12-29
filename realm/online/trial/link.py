@@ -6,6 +6,7 @@ Only for the closed box. bin/link_trial says single commands through the connect
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from fnmatch import fnmatchcase
 import os
 import queue
 import re
@@ -29,7 +30,7 @@ INFO = "# Server\r\nredis_version:{}\r\nredis_mode:standalone\r\n"
 def bulk(text):
     if text is None:
         return b"$-1\r\n"
-    data = text if isinstance(text, bytes) else str(text).encode()
+    data = text if isinstance(text, bytes) else str(text).encode(errors="surrogateescape")
     return b"$%d\r\n%s\r\n" % (len(data), data)
 
 
@@ -109,7 +110,8 @@ class Redis:
                 words = []
                 for _ in range(int(head[1:])):
                     size = int(file.readline()[1:])
-                    words.append(file.read(size + 2)[:-2].decode())
+                    # Live messages are no text. This way their bytes come out again as they came in.
+                    words.append(file.read(size + 2)[:-2].decode(errors="surrogateescape"))
                 self.awake.wait()
                 with self.lock:
                     self.said.append((number, words))
@@ -144,7 +146,7 @@ class Redis:
 
     def publish(self, channel, body):
         """What another server says. The number of those who hear it."""
-        data = body if isinstance(body, bytes) else body.encode()
+        data = body if isinstance(body, bytes) else body.encode(errors="surrogateescape")
         with self.lock:
             heard = [(line, name) for line, names in self.ears.values() for name in names
                      if channel == name or name.endswith("*") and channel.startswith(name[:-1])]
@@ -181,6 +183,9 @@ class Redis:
             return b":%d\r\n" % (self.keys.get(key) == token and self.keys.pop(key) == token)
         if name == "PUBLISH":
             return b":%d\r\n" % self.publish(*rest)
+        if name == "PUBSUB" and rest[0] == "CHANNELS":
+            names = {one for _, names in self.ears.values() for one in names if not one.endswith("*")}
+            return listed(*sorted(one for one in names if fnmatchcase(one, rest[1])))
         if name == "MGET":
             return listed(*[self.keys.get(key) or "" for key in rest])
         return b"-ERR unknown command '" + name.encode() + b"', with args beginning with: " + repr(rest).encode() + b"\r\n"
@@ -616,10 +621,10 @@ def hearing(_):
             link(f"send PUBLISH {channel} {body}")
         said = ["room#1 a", "chat b", "room# ", "questions c", "room#1 d"]
         eventually(lambda: link.heard[1:] == said)
-        box.publish("chat", "x" * (1 << 20))
-        eventually(lambda: link.heard[-1] == "chat " + "x" * (1 << 20))
+        box.publish("chat", "x" * (8 << 20))
+        eventually(lambda: link.heard[-1] == "chat " + "x" * (8 << 20))
         # Redis begins anew, says something strange, or something too long.
-        for number, bad in enumerate((None, b"+OK\r\n", listed("message", "chat"), listed("message", "chat", "x" * (1 << 20) + "x")), 2):
+        for number, bad in enumerate((None, b"+OK\r\n", listed("message", "chat"), listed("message", "chat", "x" * (8 << 20) + "x")), 2):
             if bad is None:
                 box.close()
                 time.sleep(.5)
