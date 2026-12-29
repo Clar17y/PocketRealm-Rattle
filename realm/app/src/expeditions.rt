@@ -1583,7 +1583,9 @@ pub mod tests {
         let mut g = t.camp.game(4, t.at);
         g.raids.tokens = 80;
         t.camp.put(4, g.encode());
-        assert_eq!(t.press(4, "/expeditions/shop", "buy"), Err("NOT_IN_TOWN"));
+        let shop = t.page(4, "/expeditions/shop").unwrap();
+        assert!(shop.contains("80 Tokens") && !shop.contains("/play/expedition-buy"));
+        assert_eq!(t.submit(4, "buy", &format!("rev={}&item=0", g.version)), Err("NOT_IN_TOWN"));
         t.camp.close();
     }
 

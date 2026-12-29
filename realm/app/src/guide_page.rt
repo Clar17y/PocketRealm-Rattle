@@ -492,7 +492,8 @@ mod tests {
             g.hero.champion_until = until;
             let page = shown(&g, "/", NOW);
             assert!(page.contains("64,600") && page.contains(rate));
-            assert!(page.contains("The turn counter shows") && !page.contains("64,800 turns") && !page.contains("one turn per second"));
+            assert!(page.contains("The turn counter shows your balance, limit and refill rate.</p>") && !page.contains("one turn per second"));
+            assert_eq!(page.matches("64,800 turns").count(), if until > NOW { 1 } else { 0 });
         }
     }
 
