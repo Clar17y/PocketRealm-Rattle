@@ -5,14 +5,17 @@ use api::routes::{Method, Route};
 use api::{Input, Refusal};
 use json::{Json, object};
 use jwt::Claims;
+use onlinebase::{Base, Source};
 use onlinefighters as fighters;
 use onlinefoes::{self as foes, put, text};
 use onlineparts::{json, refused};
 use onlinesettle::Dues;
 use onlinetactics as tactics;
-use onlineworks::{Act, Done, Fault, Live, Mode, Tx, Work};
+use onlineworks::{Act, Clock, Done, Failure, Fault, Live, Mode, Tx, Work};
 use rows::Record;
 use rows::mob_templates::MobTemplate as Mob;
+use std::cell::Cell;
+use std::time::Instant;
 
 mod clear;
 mod history;
@@ -55,6 +58,8 @@ struct Battle {
     seed: u32,
     action: Action,
     order: Option<rooms::Order>,
+    /// The player is fighting by hand in this site on another website of a shared world.
+    elsewhere: Cell<bool>,
 }
 
 pub fn handles(route: &Route) -> bool {
@@ -107,6 +112,7 @@ pub fn route(route: &Route, input: &Input, claims: Option<&Claims>, id: &str, se
     };
     Ok(Some(Box::new(Battle {
         player: sender.player.clone(), username: sender.username.clone(), request: id.to_string(), seed, action, order,
+        elsewhere: Cell::new(false),
     })))
 }
 
@@ -139,6 +145,11 @@ impl Act for Battle {
     }
     fn seed(&self) -> u32 { self.seed }
 
+    fn enter(&self, _: &mut Option<Base>, _: &Source, _: &Clock, _: Instant) -> Result<Option<Done>, Failure> {
+        if let Some(store) = onlinelink::shared() { self.look(store); }
+        Ok(None)
+    }
+
     fn run(&self, tx: &mut Tx<'_>) -> Work<Done> {
         let mut dues = Dues::default();
         let mut done = match &self.action {
@@ -164,6 +175,13 @@ impl Act for Battle {
 }
 
 impl Battle {
+    /// Only the start of a fight by hand asks. Without Redis nobody sees the other fight, and the room still pays once.
+    fn look(&self, store: &dyn onlinelink::Store) {
+        let Action::Enter(id, true) = &self.action else { return };
+        let held = store.ask(&[b"EXISTS", rooms::abroad(&self.player, id).as_bytes()], onlinelink::PATIENCE);
+        self.elsewhere.set(matches!(held, Ok(onlinelink::Answer::Number(count)) if count > 0));
+    }
+
     fn guarded(&self, tx: &mut Tx<'_>, run: impl FnOnce(&mut Tx<'_>) -> Work<Done>) -> Work<Done> {
         let gate = onlineevents::check_activity(tx, &self.player)?;
         let mut done = if let Some(error) = gate.refusal { refused(&error, &self.request) } else { run(tx)? };

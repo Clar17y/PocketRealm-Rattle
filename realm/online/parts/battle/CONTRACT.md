@@ -70,6 +70,13 @@ If a login outlives its player, fresh entry returns 404. A manual start can stil
 Abandoning that site deletes the fight and reports zero sites. The original returns 500 on entry and abandonment
 because it cannot update the missing player.
 
+In a shared world a fight by hand ends on the website where it began. An original keeps it in Redis under
+`encounter-combat:PLAYER:SITE`. Before a new fight by hand this server asks once for that key. If it is there, the player gets 409
+`COMBAT_SESSION_ELSEWHERE`. Automatic play, the end of a fight here and abandoning the site delete the key after the COMMIT.
+An original cannot see our fights in PostgreSQL. If two fights go on in one room, the second one to end finds the room
+gone or its enemies dead, and nobody pays for it again. Only if both end in the same moment can an original pay twice, because
+it changes the site without a condition. Two of its own requests can do that too. If Redis is away, no other fight is seen.
+
 The original gives up with 409 `TURN_STATE_CHANGED` when somebody else changes the turn bank at each of its
 attempts to settle the last round. Here the bank is held, so the other one waits and the room is settled
 (recording `rooms`, `concurrent-round-3` and `concurrent-check`).

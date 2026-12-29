@@ -15,9 +15,7 @@ pub(super) fn lockout(tx: &mut Tx<'_>, player: &str, site: Option<&str>) -> Work
 }
 
 pub(super) fn abandon(tx: &mut Tx<'_>, player: &str, zone: &Option<String>, site: &Option<String>) -> Work<Done> {
-    if let Some(id) = site {
-        tx.ask("DELETE FROM rattle.room_fights WHERE player_id=$1::text AND site_id=$2::text", &[&player, id])?;
-    }
+    if let Some(id) = site { rooms::discard(tx, player, id)?; }
     let result = tx.ask("DELETE FROM encounter_sites WHERE player_id=$1::text AND ($2::text IS NULL OR zone_id=$2)
         AND ($3::text IS NULL OR id=$3)", &[&player, zone, site])?;
     if site.is_some() { lockout(tx, player, None)?; }

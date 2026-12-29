@@ -57,8 +57,13 @@ pub(super) fn find(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<Option<Encou
     rows.get(0).map(|r| EncounterSite::read(r)).transpose()
 }
 
-fn discard(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<()> {
+/// Where an original keeps a fight by hand. It never looks into our table.
+pub(super) fn abroad(player: &str, id: &str) -> String { format!("encounter-combat:{player}:{id}") }
+
+/// Ends the fight by hand in this site on every website.
+pub(super) fn discard(tx: &mut Tx<'_>, player: &str, id: &str) -> Work<()> {
     tx.ask("DELETE FROM rattle.room_fights WHERE player_id=$1::text AND site_id=$2::text", &[&player, &id])?;
+    tx.forget(abroad(player, id));
     Ok(())
 }
 
@@ -105,6 +110,10 @@ impl Battle {
         sites::lockout(tx, &self.player, Some(id))?;
         if manual {
             if let Some(room) = Room::read(tx, &self.player, id)? { return room.start_reply(); }
+            if self.elsewhere.get() && find(tx, &self.player, id)?.is_some() {
+                return Ok(self.error(409, "COMBAT_SESSION_ELSEWHERE",
+                    "You are fighting in this room on another website. Finish the fight there, or use Auto-Resolve here."));
+            }
         } else { discard(tx, &self.player, id)?; }
         let mut done = self.begin(tx, id, manual, dues)?;
         if !manual { sites::lockout(tx, &self.player, None)?; }
