@@ -227,11 +227,15 @@ pub fn render(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
     } else if g.quests.is_none() {
         out.push_str(r#"<p><a href="/quests">Open the quest board</a> and claim rewards before buying scrolls.</p>"#);
     }
-    if g.play_lock.is_none() && g.guild.tie.as_ref().is_some_and(|tie| tie.present.hall.seat(tie.actor).guild != 0) {
-        let product = tokens::product(tokens::REROLL).ok_or("INVALID_STATE")?;
-        let _ = write!(out, r#"<article class="panel"><b>{} tokens</b><h3>{}</h3>
+    if g.guild.tie.as_ref().is_some_and(|tie| tie.present.hall.seat(tie.actor).guild != 0) {
+        if g.play_lock.is_some() {
+            out.push_str(r#"<p><a href="/guild/contracts">View guild contracts</a></p>"#);
+        } else {
+            let product = tokens::product(tokens::REROLL).ok_or("INVALID_STATE")?;
+            let _ = write!(out, r#"<article class="panel"><b>{} tokens</b><h3>{}</h3>
 <p>Leaders and officers replace a contract on the <a href="/guild/contracts">contracts page of the guild</a>.</p></article>"#,
             product.cost, escape_html(product.name));
+        }
     }
     out.push_str("</div>");
     active(out, g);

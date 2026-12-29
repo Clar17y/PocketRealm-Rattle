@@ -172,7 +172,7 @@ impl View<'_> {
             icon, title, atlas::name(self.f.zone));
         // Later pages only hold older rounds.
         if page == 1 {
-            self.status(out, now, retry, g.stopped);
+            self.status(out, now, retry, g.stopped || (g.play_lock.is_some() && self.f.queue.is_empty()));
             if self.f.beaten() { self.victory(out)?; } else {
                 // After a defeat everybody starts again without threat.
                 if self.inside && !self.f.waiting() { self.threat(out)?; }

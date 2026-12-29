@@ -381,7 +381,9 @@ impl Scene<'_> {
         let _ = write!(out, "<p>{}</p><p>Participants {} / {} · Rooms: {}</p>", raidfight::theme(run.theme), count, LEAST,
             expedition::layout(run.tier - 1).size);
         let _ = write!(out, "<p>{}", needed(run));
-        if !self.g.stopped && count < LEAST as usize {
+        if self.g.play_lock.is_some() && !self.g.stopped && count < LEAST as usize {
+            out.push_str(" The expedition will be called off at the deadline.");
+        } else if self.g.play_lock.is_none() && count < LEAST as usize {
             out.push_str(" The expedition will be called off at the deadline unless enough people sign up or an officer starts it early.");
         }
         out.push_str("</p>");
