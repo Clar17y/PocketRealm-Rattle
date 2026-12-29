@@ -34,26 +34,30 @@ class Page(unittest.TestCase):
 
     def test_the_additions_are_counted(self):
         tests = lines("additions.jsonl")
-        verdicts = "same", "named", "different", "inner", "outside"
+        verdicts = "same", "named", "different", "inner"
         self.check_table(self.additions, tests, Counter((test["area"], test["verdict"]) for test in tests), verdicts)
         served = sum(test["file"].startswith("apps/api/") for test in tests)
         self.assertIn(f"The first comparison excluded {served} tests,", self.page)
         for text in (f"cover the {served} tests", f"the {len(tests) - served} tests of the original's bot", f"these {len(tests)} tests"):
             self.assertIn(text, self.additions)
-        outside = {test["file"] for test in tests if test["verdict"] == "outside"}
-        self.assertEqual(outside, {"apps/api/src/services/discordServerSetup.test.ts"})
+        setup = [test for test in tests if test["file"] == "apps/api/src/services/discordServerSetup.test.ts"]
+        self.assertIn(f"its {len(setup)} tests were read again", self.additions)
         for test in tests:
             shown = test.get("shown_by", "")
             for path in re.findall(r"\b(?:online|realm)/[\w./-]+\.(?:json\.gz|mjs|py|rt)\b", shown):
                 self.assertTrue((HERE.parents[1] / path).is_file(), path)
-            # A step of a recording follows with its number, its name or both.
-            for path, number, name in re.findall(
-                    r"(online/\S+?\.json\.gz)\W+(?:step |call )?(?:(\d+)(?![\d-]))?\W*([\w ./-]*)", shown):
-                with self.subTest(shown=shown):
-                    if number:
-                        self.assertTrue(name.startswith(steps(path)[int(number) - 1]))
+            # One entry names one recorded step: `PATH#NAME` or, where names repeat, `PATH #NUMBER NAME (remark)`.
+            for entry in shown.split(" | "):
+                if ".gz" not in entry:
+                    continue
+                with self.subTest(entry=entry):
+                    path, name = re.fullmatch(r"(online/\S+?\.json\.gz) ?#(.+)", entry).groups()
+                    if f"{path} " in entry:
+                        number, name = name.split(" ", 1)
+                        expected = steps(path)[int(number) - 1]
+                        self.assertRegex(name, rf"^{re.escape(expected)}( \([^()]+\))?$")
                     else:
-                        self.assertIn(name.strip(" ."), steps(path))
+                        self.assertIn(name, steps(path))
 
     def check_table(self, page, tests, counts, verdicts):
         self.assertEqual({test["verdict"] for test in tests}, set(verdicts))

@@ -1,0 +1,97 @@
+//! Run the staff JSONL export as one snapshot. Only a complete result goes to stdout.
+use super::*;
+use api::{Call, Input, Sender, routes};
+use json::{Json, object};
+use std::io::{self, Write};
+
+const FAILED: &str = "Cannot export tickets. Check DATABASE_URL and read permissions.";
+
+// The staff route expects UTC. Convert an ISO offset before passing it through the same validator.
+fn utc(raw: &str) -> Option<String> {
+    let Some((day, time)) = raw.split_once('T') else {
+        let stamp = format!("{raw}T00:00:00Z");
+        return api::text::is_date_time(&stamp).then_some(stamp);
+    };
+    let Some(at) = time.find(['+', '-']) else {
+        let stamp = format!("{day}T{}Z", time.strip_suffix('Z').unwrap_or(time));
+        return api::text::is_date_time(&stamp).then_some(stamp);
+    };
+    let clock = time.get(..at)?;
+    if !api::text::is_date_time(&format!("{day}T{clock}Z")) { return None; }
+    let zone = time.get(at.saturating_add(1)..)?;
+    let digits = if zone.len() == 5 && zone.get(2..3) == Some(":") { zone.replace(':', "") } else { zone.to_string() };
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    let hours = digits.get(..2)?.parse::<i32>().ok()?;
+    let minutes = digits.get(2..)?.parse::<i32>().ok()?;
+    if hours >= 24 || minutes >= 60 { return None; }
+    let offset = hours.checked_mul(60)?.checked_add(minutes)?;
+    let local = clock.get(..2)?.parse::<i32>().ok()?.checked_mul(60)?.checked_add(clock.get(3..5)?.parse().ok()?)?;
+    let total = if time.get(at..)?.starts_with('+') { local.checked_sub(offset)? } else { local.checked_add(offset)? };
+    let mut year = day.get(..4)?.parse::<i32>().ok()?;
+    let mut month = day.get(5..7)?.parse::<i32>().ok()?;
+    let mut date = day.get(8..)?.parse::<i32>().ok()?.checked_add(total.div_euclid(1440))?;
+    let valid = |y, m, d| api::text::is_date_time(&format!("{y:04}-{m:02}-{d:02}T00:00Z"));
+    if date == 0 {
+        if month == 1 { month = 12; year = year.checked_sub(1)?; } else { month = month.checked_sub(1)?; }
+        date = (28..=31).rev().find(|&d| valid(year, month, d))?;
+    } else if !valid(year, month, date) {
+        date = 1;
+        if month == 12 { month = 1; year = year.checked_add(1)?; } else { month = month.checked_add(1)?; }
+    }
+    let minute = total.rem_euclid(1440);
+    let stamp = format!("{year:04}-{month:02}-{date:02}T{:02}:{:02}{}Z", minute / 60, minute % 60, clock.get(5..)?);
+    api::text::is_date_time(&stamp).then_some(stamp)
+}
+
+fn options(args: &[String]) -> Result<(&'static routes::Route, Input), &'static str> {
+    let last = |prefix: &str| args.iter().rev().find_map(|arg| arg.strip_prefix(prefix));
+    if last("--format=").unwrap_or("jsonl") != "jsonl" { return Err("Only --format=jsonl is supported"); }
+    let (route, address) = routes::find(routes::Method::Get, "/api/v1/support/tickets/export").ok_or(FAILED)?;
+    let query = match last("--status=") {
+        Some(value) => object!{"status": value},
+        None => object!{},
+    };
+    let call = Call { sender: Sender::Admin, query, address, body: Json::Null };
+    let mut input = routes::check(route, &call).map_err(|_| "Expected --status to list support ticket statuses")?;
+    let Input::Tickets { limit, created_after, .. } = &mut input else { return Err(FAILED) };
+    if let Some(raw) = last("--limit=").filter(|s| !s.is_empty()) {
+        let bad = "Expected --limit to be a positive integer";
+        if !raw.bytes().all(|b| b.is_ascii_digit()) { return Err(bad); }
+        let n = raw.parse::<f64>().map_err(|_| bad)?;
+        if !n.is_finite() || n < 1.0 { return Err(bad); }
+        *limit = Some(n.min(500.0));
+    }
+    if let Some(raw) = last("--createdAfter=").filter(|s| !s.is_empty()) {
+        *created_after = Some(utc(raw).ok_or("Expected --createdAfter to be a valid ISO date")?);
+    }
+    Ok((route, input))
+}
+
+fn export(args: &[String]) -> Result<(), &'static str> {
+    let (route, input) = options(args)?;
+    let request = onlineoffice::route(route, &input, None, "tickets", 0).map_err(|_| FAILED)?.ok_or(FAILED)?;
+    if !matches!(request.mode(), onlineworks::Mode::Snapshot) { return Err(FAILED); }
+    let done = manual(request, FAILED)?;
+    if done.status != 200 { return Err(FAILED); }
+    io::stdout().write_all(done.body.as_bytes()).map_err(|_| "Cannot write tickets to stdout.")
+}
+
+pub fn run(args: Vec<String>) -> ExitCode {
+    match export(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(reason) => { say(reason); ExitCode::FAILURE }
+    }
+}
+
+#[test]
+fn filters_and_offsets() {
+    assert!(matches!(options(&["--limit=a".into(), "--limit=900".into(), "--status= new,, closed".into()]),
+        Ok((_, Input::Tickets { limit: Some(n), status: Some(names), .. })) if n == 500.0 && names == ["new", "closed"]));
+    for bad in ["--format=", "--status=,", "--status=a", "--limit=0", "--limit=+1", "--limit=2.0",
+        "--createdAfter=2025-01-01T00:00+24:00", "--createdAfter=x"] {
+        assert!(options(&[bad.into()]).is_err());
+    }
+    assert_eq!(utc("2024-03-01T01:15:02.123+02:30").as_deref(), Some("2024-02-29T22:45:02.123Z"));
+    assert_eq!(utc("2025-12-31T23:00-0100").as_deref(), Some("2026-01-01T00:00Z"));
+    assert_eq!(utc("2026-01-01").as_deref(), Some("2026-01-01T00:00:00Z"));
+}

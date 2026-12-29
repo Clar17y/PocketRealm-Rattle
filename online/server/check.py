@@ -213,7 +213,7 @@ def render(base, records):
               "UNKNOWN_ROUTE": website["unknown"][0], "DENIED": website["unknown"][1], "CLOSE": website["close"],
               "ROUTES": base["routes"], "SUITES": len(base["suites"]),
               "SERVICE_SUITES": sum(name.startswith(SERVICES) for name in base["suites"]),
-              "BOT_SUITES": len(base["bot"]), "RUN_STEPS": len(STEPS),
+              "BOT_SUITES": len(base["bot"]), "TICKET_STEPS": base["tickets"], "RUN_STEPS": len(STEPS),
               "OBSERVED_SUITES": len(observed["suites"]),
               "SERIES": observed["commit"], "SEEN": seen(observed["suites"]), "SAMPLE_COMMIT": failed["commit"],
               "TESTS": len(record.test_labels()), "RECOVERY": sum(map(len, RECOVERY.values())),

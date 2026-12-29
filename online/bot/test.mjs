@@ -11,6 +11,42 @@ import {discord} from './discord.mjs'
 import {env,id} from './fixtures.mjs'
 import {upgrade} from './gateway.mjs'
 import {http} from './wire.mjs'
+import {clean,handle,mapLine,state} from './host.mjs'
+import {difference} from './compare.mjs'
+
+function tools() {
+  const step = {name:'host',lanes:{main:[]},ids:[],exit:{code:0,signal:null}}
+  const lab = {step,log:r=>step.lanes.main.push(r)}
+  discord(lab,100)
+  const db = state()
+  const request = (method,path,body)=>({service:'discord',path:'/api/v10/'+path,method,body,query:{}})
+  const guild = 'guilds/'+id(2)
+  const setup = r=>handle(lab,db,r,'setup',{})
+  const room = setup(request('POST',guild+'/channels',{name:'duels',type:0})).body
+  const path = 'channels/'+room.id
+  setup(request('PATCH',path,{parent_id:id(88)}))
+  assert.equal(setup(request('GET',guild+'/channels')).body[0].parent_id,id(88))
+  setup(request('POST',path+'/messages',{content:'Hello'}))
+  assert.equal(setup(request('GET',path+'/messages')).body[0].author.id,id(1))
+  const fault = {fault:429}
+  const post = request('POST','applications/'+id(1)+'/emojis',{name:'ko',image:'data:image/png;base64,AA=='})
+  const send = ()=>handle(lab,db,post,'emojis',fault)
+  assert.equal(send().status,429)
+  assert.equal(db.items.length,0)
+  const key = send().body.id
+  const stdout = mapLine("  ko: '"+key+"',\n  hp_full: '"+id(33)+"',\n")
+  assert.equal(stdout,'DISCORD_EMOJI_MAP=hp_full=<:hp_full:'+id(33)+'>,ko=<:ko:'+key+'>\n')
+  lab.log({stdout,file:'$webhook/'+id(3)})
+  for (const change of [s=>s.exit.code++,s=>s.lanes.main.reverse(),s=>s.lanes.main.at(-1).file=null,
+    s=>s.lanes.main.at(-1).stdout='',s=>s.lanes.main.at(-2).body.image='different']) {
+    const other = structuredClone(step)
+    change(other)
+    assert(difference([step],[other]))
+  }
+  for (const secret of [env.DISCORD_BOT_TOKEN,env.DISCORD_INTERNAL_API_KEY,'https://discord.com/api/webhooks/'])
+    assert.throws(()=>clean(secret),/Secret/)
+  assert.throws(()=>setup(request('DELETE',path)),/Unexpected/)
+}
 
 async function rest() {
   const key = {'x-pocketrealm-bot-key':env.DISCORD_INTERNAL_API_KEY}
@@ -161,6 +197,7 @@ function exits(cwd) {
 }
 
 if (import.meta.url===pathToFileURL(process.argv[1]).href) {
+  test('host commands',tools)
   test('service credentials',rest)
   test('gateway',gateway)
   test('heartbeat',heartbeats)
@@ -174,6 +211,7 @@ function testExits() {
 }
 
 export async function testLab() {
+  tools()
   await rest()
   gateway()
   heartbeats()

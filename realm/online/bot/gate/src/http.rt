@@ -187,9 +187,17 @@ fn exchange(routes: &Routes, key: String, end: Instant, authorized: bool,
 
 impl Discord {
     pub fn new(trust: &Trust, token: &str, app: &str, guild: &str) -> Option<Self> {
+        Self::connect(trust, token, app, guild, "https://discord.com")
+    }
+
+    pub fn loopback(trust: &Trust, token: &str, app: &str, guild: &str, port: u16) -> Option<Self> {
+        Self::connect(trust, token, app, guild, &format!("https://127.0.0.1:{port}"))
+    }
+
+    fn connect(trust: &Trust, token: &str, app: &str, guild: &str, origin: &str) -> Option<Self> {
         let mut hosts = Vec::new();
         for _ in 0..DISCORD_HOSTS {
-            hosts.push(Mutex::new(host(trust, "https://discord.com")?));
+            hosts.push(Mutex::new(host(trust, origin)?));
         }
         Some(Self { routes: Routes::default(), hosts,
             authorization: format!("Bot {token}"), app: app.to_string(), cache: Mutex::new(Cache::new(guild)) })
@@ -200,6 +208,20 @@ impl Discord {
     }
 
     fn request(&self, method: &'static str, path: &str, data: Option<Json>, reason: &str, limit: Duration, key: String) -> Reply {
+        self.transmit(method, path, data, reason, limit, Some(key))
+    }
+
+    // Setup uses fetch once, even on 429 and 5xx. The emoji uploader uses the normal Discord retries.
+    pub fn setup(&self, method: &'static str, path: &str, data: Option<Json>) -> Reply {
+        self.transmit(method, path, data, "", LIMIT, None)
+    }
+
+    pub fn emojis(&self, data: Option<Json>) -> Reply {
+        let path = format!("/applications/{}/emojis", discord_id(&self.app)?);
+        self.call(if data.is_some() { "POST" } else { "GET" }, &path, data, "")
+    }
+
+    fn transmit(&self, method: &'static str, path: &str, data: Option<Json>, reason: &str, limit: Duration, key: Option<String>) -> Reply {
         if path.split('/').any(|part| matches!(part, "." | "..")) { return Err(absent()); }
         let end = Instant::now().checked_add(limit).ok_or_else(absent)?;
         let authorized = authorized(path);
@@ -208,13 +230,18 @@ impl Discord {
         if authorized { headers.push(("Authorization", self.authorization.as_str())); }
         let reason = escape(reason);
         if !reason.is_empty() { headers.push(("X-Audit-Log-Reason", reason.as_str())); }
-        if data.is_some() { headers.push(("Content-Type", "application/json")); }
+        if data.is_some() || key.is_none() { headers.push(("Content-Type", "application/json")); }
         let payload = data.as_ref().map(bytes).unwrap_or_default();
         let ask = Ask { method, path: &path, headers: &headers, body: &payload };
-        exchange(&self.routes, key, end, authorized, |left| {
+        let send = |left| {
             self.hosts.iter().find_map(|h| h.try_lock().ok()).ok_or_else(limited)?
                 .send(&ask, left).ok_or_else(absent)
-        })
+        };
+        if let Some(key) = key { return exchange(&self.routes, key, end, authorized, send); }
+        let answer = send(limit)?;
+        if !(200..300).contains(&answer.status) { return response(&answer); }
+        if answer.body.is_empty() { return Ok(Json::Null); }
+        json::read(&answer.body).ok_or(Refusal { status: Some(answer.status), code: None })
     }
 
     pub fn gateway(&self) -> Reply { self.call("GET", "/gateway/bot", None, "") }

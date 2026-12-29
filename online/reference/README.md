@@ -127,6 +127,21 @@ The answer belongs to the recorded step (`replies`), so a replay gives the same 
 A native server gets the service keys and the certificate path in `SSL_CERT_FILE`. To match the
 original's return URLs, pass `--server-env APP_URL=http://127.0.0.1:3002`.
 
+### Export of support tickets
+
+`tickets` compares a command and not requests, so it runs alone and stands outside the list of suites.
+
+```sh
+python -B -m online.reference.lab --game /path/to/PocketRealm record tickets
+python -B -m online.reference.lab --game /path/to/PocketRealm --server /path/to/online replay tickets
+```
+
+The original's script loops over the whole answer of its service and not over the tickets in it, so it ends with an
+error after every successful query. [The recording](recordings/tickets.cli.gz) keeps this and also the lines that the
+same service gives for each ticket. A native export must give these lines. One that stops after its first 128
+rows differs in the step `large`. For wrong options and failed connections the exit code and the output
+of the script count. Dates are ISO dates only.
+
 ## Compare another server
 
 ### Run a native program in the private lab

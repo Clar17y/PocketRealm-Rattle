@@ -13,7 +13,7 @@ import bot_replay
 import controls
 from steps import (ARCHIVES, COMPARE, CUTS, HERE, PROGRAMS, REALM, RECOVERY, RESULTS, ROOT, SERVER_TREES, STEPS, WITH_POSTGRES,
                    bot_catalogue, catalogue, digest, expected, inputs, named, read, sources, stated, statement_counts,
-                   trial_cases, trials)
+                   ticket_steps, trial_cases, trials)
 
 
 def encode(data):
@@ -87,6 +87,7 @@ def bot_results(text):
         else:
             status = "differences" if name.startswith("pair-") else "exceptions"
             wanted.append(f"{name} {counts['steps']} steps 0 {status}")
+    wanted.append(f"tickets {ticket_steps()} steps 0 different")
     found = Counter(text.splitlines())
     if found != Counter(wanted):
         missing = [line for line in wanted if found[line] != 1]
@@ -491,7 +492,7 @@ def baseline():
     return {"scale": read(RESULTS / "scale-sample.json"), "sample": sample, "world": int(world), "season": int(season), "capacity": int(capacity),
             "website": digest(RESULTS / "website-sample.json"), "bootstrap": bootstrap_expected(),
             "observations": digest(RESULTS / "observations.json"), "storm_history": list(map(list, prior)),
-            "client": sources(), "suites": suites, "bot": bot_catalogue(), "routes": route_count(routes),
+            "client": sources(), "suites": suites, "bot": bot_catalogue(), "tickets": ticket_steps(), "routes": route_count(routes),
             "differences": digest(named.DEFAULT), "fields": len(named.names(groups)), "changed": sum(bool(g["fields"]) for g in groups),
             "plan": controls.plan(), "template": digest(HERE / "REPORT.in.md")}
 

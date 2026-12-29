@@ -9,5 +9,8 @@ fn seed(id: &str) -> Option<u32> {
 
 // 17 June 2026, 12:00 UTC, as in the recordings of the original, and only on their database.
 fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("tickets") {
+        return onlineapp::trial_tickets();
+    }
     onlineapp::run(Arc::new(|| 1_781_697_600_000), seed, Some("pocketrealm_parity"))
 }

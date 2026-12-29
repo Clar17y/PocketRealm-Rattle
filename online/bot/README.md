@@ -14,6 +14,29 @@ Use `replay` without names to run every applicable suite. With `--bot`, supply a
 
 The standalone `test` checks the comparison, Discord requests and runner exits. The Python tests check both launchers without starting containers.
 
+## Host commands
+
+Run `python -m online.bot.lab --game game record setup emojis` in the same closed lab.
+Use `replay setup emojis` with the original and then with `--bot ./botstandstill`.
+Each step launches the command afresh. A repeat or continuation keeps the preceding
+Discord state and setup file. The other steps reset both.
+
+| Suite | Steps | Coverage |
+| --- | ---: | --- |
+| setup | 23 | Roles, permission overwrites, starter titles and authors, webhook creation and reuse, AutoMod conflicts, local settings and failures |
+| emojis | 49 | PNGs in both folders, existing names, upload bodies, required and optional settings, failures and retries |
+
+The main lane ends with stdout and the masked setup file. The comparison checks the exit code
+and keeps all requests in order. Only the original setup script uses plain fetch, so the library
+user agent check is skipped for that script. It stops on a rate limit. Emoji uploads wait and
+retry. A setup that sends a second welcome message or patches the trigger type differs.
+An uploader that omits the base64 padding or drops existing names differs.
+
+The setup file must have mode 0600 on the native side. The lab supplies a private umask for the
+original. The original uploader runs at silent log level. Its generated source entries become
+the expected DISCORD_EMOJI_MAP line, sorted by name. Diagnostic text on stderr is checked for
+fixture secrets and then discarded.
+
 ## Recordings
 
 Each file in `recordings` is a gzip compressed JSON array. Each entry is one step, in order. Cases live in `cases`. A wire suite starts a new bot and normally adds a ready step. A case supplies the event and game answers. It can schedule a Discord failure by method and route, reject a Redis operation or stop the bot. Unexpected requests, unused Discord faults and leftover game answers fail the run. Unused Redis faults do not.
@@ -39,11 +62,11 @@ Wall time is fixed. The original loads `time.mjs` to divide its three job interv
 
 Both labs check the bot token on Discord REST requests except interaction callbacks and webhooks. Discord bodies must contain JSON with media type `application/json`. The gateway requires `v=10` and `encoding=json` and checks the token on identify and resume. REST requests need a `User-Agent` of the form `DiscordBot (address, version)`. After sign-in a heartbeat must carry the number of an event, from the last acknowledged one to the latest one sent, or `null` while none is acknowledged. These checks happen before comparison. The gateway supports small masked client frames and JSON dispatch.
 
-The stand-ins cover the requests exercised by the bot. The standalone lab uses hand-written game answers, including incomplete and malformed replies. It tests client behavior against those answers. It does not check live authentication, Discord permissions or rendering, game persistence or the operator scripts for previews and emojis.
+The stand-ins cover the requests exercised by the bot. The standalone lab uses hand-written game answers, including incomplete and malformed replies. It tests client behavior against those answers. It does not check live authentication, Discord permissions or rendering, game persistence or the original's preview scripts for developers.
 
 ## Bot and game together
 
-The paired lab uses the same Discord stand-in. A local HTTPS relay forwards the bot's game requests to the running server with a repeatable request ID. It sends the original response bytes back to the bot and decodes a copy for comparison. The server has its own database and cache. The bot uses a separate in-memory cache. It talks to the server through the game API and inherits the lab's server settings. Outside services stay inside the lab.
+The paired lab uses the same Discord stand-in. A local HTTPS relay forwards the bot's game requests to the running server with a repeatable request ID and, as a proxy would, with an address. Each suite has its own, because a replacement server keeps running and counts the requests of each address. The relay sends the original response bytes back to the bot and decodes a copy for comparison. The server has its own database and cache. The bot uses a separate in-memory cache. It talks to the server through the game API and inherits the lab's server settings. Outside services stay inside the lab.
 
 Run from the root with the same game checkout and prepared images.
 

@@ -124,7 +124,7 @@ class Bot(unittest.TestCase):
         self.assertEqual(sum(name.startswith("pair-") for name in suites), 7)
         self.assertEqual(suites["malformed"], {"steps": 46})
         self.assertEqual(suites["malformed-duel"], {"steps": 10})
-        self.assertEqual(len(suites), 36)
+        self.assertEqual(len(suites), 38)
 
     def test_missing_cases_and_archives(self):
         trouble = steps.ROOT / "online/bot/pairs/recordings/pair-trouble.json.gz"
@@ -160,7 +160,8 @@ class Bot(unittest.TestCase):
 
     def test_only_complete_clean_summaries_count(self):
         suites = {"pure-xp": {"calls": 5}, "start": {"steps": 3}, "pair-link": {"steps": 8}}
-        lines = ["start 3 steps 0 exceptions", "pure-xp 5 calls 0 different", "pair-link 8 steps 0 differences"]
+        lines = ["start 3 steps 0 exceptions", "pure-xp 5 calls 0 different", "pair-link 8 steps 0 differences",
+                 f"tickets {steps.ticket_steps()} steps 0 different"]
         prefix = bot_replay.marker(bot_replay.expected(steps.ROOT / "online/bot")) + "\n"
         with patch.object(record, "bot_catalogue", return_value=suites):
             self.assertEqual(record.bot_results(prefix + "\n".join(lines)), suites)
@@ -176,7 +177,8 @@ class Bot(unittest.TestCase):
             lines.append("1"*64 + "  " + name)
         marker = bot_replay.marker(bot_replay.expected(steps.ROOT / "online/bot"))
         paired = "paired " + bot_replay.marker(bot_replay.paired(steps.ROOT / "online/bot"))
-        lines.extend([marker, paired])
+        with gzip.open(steps.ARCHIVES / "tickets.cli.gz") as archive:
+            lines.extend([marker, paired, f"tickets {len(json.load(archive))} steps 0 different"])
         expected = {}
         for folder in ("online/bot", "online/bot/pairs"):
             for path in (steps.ROOT / folder / "recordings").glob("*.json.gz"):

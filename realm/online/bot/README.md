@@ -40,7 +40,7 @@ Use `//realm/online/bot:botstandstill` only in the comparison lab. Its clock rea
 delays use real time. Both binaries use `SSL_CERT_FILE` and accept `pure` for local tests.
 Use only invented settings in these tests. Successful `parseBotConfig` replies include the bot token and
 game key.
-Keep the original preview and emoji upload scripts for operator work.
+The original's two preview scripts for developers have no counterpart here.
 
 ## Delivery and retries
 
@@ -59,3 +59,37 @@ cases through the lab. With no selection it runs all cases. The log in the reque
 `faults.log` names each detector and its request numbers.
 Each build changes one source temporarily. Wait for restoration before committing.
 Rebuild the unchanged program before comparing the full suites.
+
+## Set up a Discord server
+
+In a private working folder set DISCORD_BOT_TOKEN and DISCORD_GUILD_ID and run
+`./discordbot setup`. Use a bot with View Channel, Send Messages, Read Message History,
+Use Application Commands, Manage Channels, Manage Roles, Create Public Threads,
+Create Private Threads, Manage Threads, Send Messages in Threads and Manage Server.
+Webhook creation also needs Manage Webhooks. No kick or ban access is needed.
+Keep the bot's role above the roles it assigns.
+
+The command reads `.discord-setup.env` two folders up and then in the working folder.
+Values in these files override the environment. To block extra words, set
+DISCORD_AUTOMOD_EXTRA_KEYWORDS to a comma-separated list. Setup creates missing roles
+and channels, puts every channel under its category and restores the permissions of the read-only
+and private ones. An existing public channel keeps its permissions. Setup checks the last 50 messages
+for each starter title. It updates the four AutoMod rules by name. Resolve any conflicts
+it reports and run it again.
+
+Copy the printed IDs to the bot settings. Setup does not print the roles PocketRealm Staff, Moderator
+and Support Triage. Copy their IDs from Discord into DISCORD_SUPPORT_STAFF_ROLE_IDS, separated by commas,
+so that their members can use the staff commands. If the API mirrors reports, copy
+DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL from the working folder's `.discord-setup.env`
+to the API's private settings. Keep this file private. Setup replaces it with mode 0600.
+
+## Upload duel images
+
+With the bot settings above, run `./discordbot emojis FOLDER`. Put the PNG bars in
+that folder and action icons in its `icons` subfolder. The name before the extension
+is the Discord emoji name. Use two to 32 letters, digits or underscores.
+The command reuses names already in the application. If it stops, run it again.
+
+Copy the printed DISCORD_EMOJI_MAP value into the bot environment and restart the bot.
+Quote the value in a shell. Keep any other overrides you need in the same comma-separated
+list. Names without an override keep their built-in images.

@@ -72,6 +72,10 @@ pub fn emoji(key: &str, map: &Json) -> String {
     if let Json::Text(value) = get(map, key) { value.clone() } else { field(&defaults(), key).to_string() }
 }
 
+pub fn emoji_name(name: &str) -> bool {
+    name.len() >= 2 && name.len() <= 32 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 pub(super) fn emojis(s: &str) -> Option<Json> {
     let mut out: Vec<(String, Json)> = Vec::new();
     let allowed = defaults();
@@ -79,12 +83,12 @@ pub(super) fn emojis(s: &str) -> Option<Json> {
         for entry in s.split(',') {
             let (key, value) = entry.split_once('=')?;
             let key = trimmed(key);
-            allowed.get(key)?;
             let value = trimmed(value);
             let inner = value.strip_prefix("<:").or_else(|| value.strip_prefix("<a:"))?.strip_suffix('>')?;
             let (name, code) = inner.split_once(':')?;
-            if name.len() < 2 || name.len() > 32 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                || id(code)? != code { return None; }
+            // Uploaded application emojis use their own name as the setting key.
+            if name != key && allowed.get(key).is_none() { return None; }
+            if !emoji_name(name) || id(code)? != code { return None; }
             if let Some((_, item)) = out.iter_mut().find(|(k, _)| k.as_str() == key) {
                 *item = Json::from(value);
             } else { out.push((key.to_string(), Json::from(value))); }
@@ -93,41 +97,50 @@ pub(super) fn emojis(s: &str) -> Option<Json> {
     Some(Json::Object(out))
 }
 
-fn required<'a>(env: &'a Json, key: &str) -> Option<&'a str> {
+// An error is the name of the setting that is missing or malformed.
+type Setting<'a> = Result<&'a str, &'static str>;
+
+fn required<'a>(env: &'a Json, key: &'static str) -> Setting<'a> {
     let value = trimmed(field(env, key));
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() { Err(key) } else { Ok(value) }
 }
 
-fn url<'a>(env: &'a Json, key: &str) -> Option<&'a str> {
+fn url<'a>(env: &'a Json, key: &'static str) -> Setting<'a> {
     let value = required(env, key)?;
-    if is_url(value) { Some(value) } else { None }
+    if is_url(value) { Ok(value) } else { Err(key) }
 }
 
-pub fn config(env: &Json) -> Option<Json> {
+fn snowflake<'a>(env: &'a Json, key: &'static str) -> Setting<'a> { id(field(env, key)).ok_or(key) }
+
+fn snowflakes(env: &Json, key: &'static str) -> Result<Json, &'static str> { ids(field(env, key)).ok_or(key) }
+
+pub fn config(env: &Json) -> Option<Json> { checked_config(env).ok() }
+
+pub fn checked_config(env: &Json) -> Result<Json, &'static str> {
     let key = required(env, "DISCORD_INTERNAL_API_KEY")?;
-    if units(key) < 32 { return None; }
-    let welcome = trimmed(field(env, "DISCORD_WELCOME_CHANNEL_ID"));
-    let channel = if welcome.is_empty() { None } else { Some(id(welcome)?) };
-    Some(object!{
+    if units(key) < 32 { return Err("DISCORD_INTERNAL_API_KEY"); }
+    let welcome = "DISCORD_WELCOME_CHANNEL_ID";
+    let channel = if trimmed(field(env, welcome)).is_empty() { None } else { Some(snowflake(env, welcome)?) };
+    Ok(object!{
         "token": required(env, "DISCORD_BOT_TOKEN")?,
-        "clientId": id(field(env, "DISCORD_CLIENT_ID"))?,
-        "guildId": id(field(env, "DISCORD_GUILD_ID"))?,
+        "clientId": snowflake(env, "DISCORD_CLIENT_ID")?,
+        "guildId": snowflake(env, "DISCORD_GUILD_ID")?,
         "apiBaseUrl": url(env, "POCKETREALM_API_BASE_URL")?,
         "webBaseUrl": url(env, "POCKETREALM_WEB_BASE_URL")?,
         "redisUrl": url(env, "REDIS_URL")?,
         "internalApiKey": key,
-        "botHealthChannelId": id(field(env, "DISCORD_BOT_HEALTH_CHANNEL_ID"))?,
-        "announcementChannelId": id(field(env, "DISCORD_ANNOUNCEMENT_CHANNEL_ID"))?,
+        "botHealthChannelId": snowflake(env, "DISCORD_BOT_HEALTH_CHANNEL_ID")?,
+        "announcementChannelId": snowflake(env, "DISCORD_ANNOUNCEMENT_CHANNEL_ID")?,
         "welcomeChannelId": channel,
-        "supportTriageChannelId": id(field(env, "DISCORD_SUPPORT_TRIAGE_CHANNEL_ID"))?,
-        "supportCategoryId": id(field(env, "DISCORD_SUPPORT_CATEGORY_ID"))?,
-        "duelsChannelId": id(field(env, "DISCORD_DUELS_CHANNEL_ID"))?,
-        "playerRoleId": id(field(env, "DISCORD_PLAYER_ROLE_ID"))?,
-        "verifiedRoleId": id(field(env, "DISCORD_VERIFIED_ROLE_ID"))?,
-        "supportStaffRoleIds": ids(field(env, "DISCORD_SUPPORT_STAFF_ROLE_IDS"))?,
-        "xpIgnoredChannelIds": ids(field(env, "DISCORD_XP_IGNORED_CHANNEL_IDS"))?,
-        "xpEligibleChannelIds": ids(field(env, "DISCORD_XP_ELIGIBLE_CHANNEL_IDS"))?,
-        "levelRoleMap": levels(field(env, "DISCORD_LEVEL_ROLE_MAP"))?,
-        "emojiMap": emojis(field(env, "DISCORD_EMOJI_MAP"))?
+        "supportTriageChannelId": snowflake(env, "DISCORD_SUPPORT_TRIAGE_CHANNEL_ID")?,
+        "supportCategoryId": snowflake(env, "DISCORD_SUPPORT_CATEGORY_ID")?,
+        "duelsChannelId": snowflake(env, "DISCORD_DUELS_CHANNEL_ID")?,
+        "playerRoleId": snowflake(env, "DISCORD_PLAYER_ROLE_ID")?,
+        "verifiedRoleId": snowflake(env, "DISCORD_VERIFIED_ROLE_ID")?,
+        "supportStaffRoleIds": snowflakes(env, "DISCORD_SUPPORT_STAFF_ROLE_IDS")?,
+        "xpIgnoredChannelIds": snowflakes(env, "DISCORD_XP_IGNORED_CHANNEL_IDS")?,
+        "xpEligibleChannelIds": snowflakes(env, "DISCORD_XP_ELIGIBLE_CHANNEL_IDS")?,
+        "levelRoleMap": levels(field(env, "DISCORD_LEVEL_ROLE_MAP")).ok_or("DISCORD_LEVEL_ROLE_MAP")?,
+        "emojiMap": emojis(field(env, "DISCORD_EMOJI_MAP")).ok_or("DISCORD_EMOJI_MAP")?
     })
 }

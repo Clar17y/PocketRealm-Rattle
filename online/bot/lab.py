@@ -27,7 +27,8 @@ MARKER = "/tmp/bot-replay-differences"
 def original_files(game):
     """The bot of the pinned commit, never of a live working tree. The image already has its packages."""
     data = subprocess.check_output(["git", "-C", game, "archive", "--format=tar", schema.PINNED_COMMIT,
-                                    "apps/discord-bot/src", "apps/discord-bot/tsconfig.json"])
+                                    "apps/discord-bot/src", "apps/discord-bot/tsconfig.json",
+                                    "apps/api/scripts/setup-discord-server.ts", "apps/api/src/services/discordServerSetup.ts"])
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         return {m.name: archive.extractfile(m).read() for m in archive if m.isfile()}
 

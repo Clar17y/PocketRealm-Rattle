@@ -452,6 +452,26 @@ Services limited to TLS 1.2 fail with status zero because the sender requires TL
 tries to delete the subscription by ID. Other failures keep it. A restart discards waiting jobs. A full queue
 rejects new work and can cut a recipient list short.
 
+## Export support tickets
+
+Use the same database settings as for `./online check`. Keep the output private.
+For example, in a private folder with a new file name, run
+
+```sh
+umask 077
+./online tickets --status=new,needs_info --limit=200 --createdAfter=2026-01-01T00:00:00Z --format=jsonl > tickets.jsonl
+```
+
+The command reads one snapshot, oldest first, and writes one JSON object per line.
+With no options it returns up to 100 new and needs_info tickets. The maximum is 500.
+With as many lines as the limit there may be more tickets. Run it again with `--createdAfter` at the
+`createdAt` of the last line. That time is included, so leave out what you already have.
+Other statuses are duplicate, accepted, rejected, security, known_issue and closed.
+Use a date or ISO time with Z or a numeric offset.
+Private and not_sure reports omit the body. The reporter name is a pseudonym, but
+the Discord ID and context may still identify someone. Attachments and staff notes stay out.
+On exit 1 read the error on stderr and discard any incomplete file.
+
 ## Discord interface
 
 The API stores the links and game data. The next chapter sets up the separate process that talks to Discord.
@@ -502,7 +522,11 @@ bazel build //realm/online/bot:discordbot &&
    Use the application ID and the bot token. Enable **Server Members** and **Message Content** under
    [gateway intents](https://discord.com/developers/docs/events/gateway#gateway-intents).
    Install in your guild with `bot` and `applications.commands`.
-2. Create a health channel, announcement channel, duel channel, private staff triage channel and support category.
+2. Run [`./discordbot setup`](bot/README.md#set-up-a-discord-server) in a private folder to create the roles and channels.
+   It prints the IDs of the support category, of five channels and of the player, verified and level roles. Copy the
+   IDs of the staff roles from Discord. The other settings are in the table below.
+   To do this by hand, create a health channel, announcement channel, duel channel,
+   private staff triage channel and support category.
    Create player and verified roles. Give the bot permission to view the channels, read history, send messages,
    embed links, create and manage private threads, send in threads and manage roles.
    Put the bot role above every role it assigns. Review [Discord permissions](https://discord.com/developers/docs/topics/permissions).
@@ -528,7 +552,7 @@ bazel build //realm/online/bot:discordbot &&
 | `DISCORD_SUPPORT_STAFF_ROLE_IDS` | Comma-separated staff role IDs. Without them support buttons still appear, but ticket actions, `/staff` and `/announcement` are unavailable |
 | `DISCORD_XP_IGNORED_CHANNEL_IDS` / `DISCORD_XP_ELIGIBLE_CHANNEL_IDS` | Comma-separated channel IDs for exclusions and eligibility, both empty by default |
 | `DISCORD_LEVEL_ROLE_MAP` | Comma-separated level and role pairs such as `2:123456789012345678`. Use positive whole levels |
-| `DISCORD_EMOJI_MAP` | Comma-separated overrides such as `welcome=<:wave:123456789012345678>`. Otherwise use built-in emoji |
+| `DISCORD_EMOJI_MAP` | Comma-separated overrides such as `welcome=<:wave:123456789012345678>`. See [duel images](bot/README.md#upload-duel-images) for `./discordbot emojis FOLDER` |
 | `SSL_CERT_FILE` | Public PEM roots, default `/etc/ssl/certs/ca-certificates.crt` |
 | `NODE_ENV` | Use `production`. With `test` the bot exits without connecting on a normal start |
 | `LOG_LEVEL` | Defaults to `info` in production and `debug` otherwise. Only `silent` hides startup and fatal errors |

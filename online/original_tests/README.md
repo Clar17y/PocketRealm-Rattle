@@ -219,12 +219,12 @@ The last column names the [trial](../../realm/online/trial) and the case that ch
 
 The current server and the [Discord bot](../bot/README.md) cover the 254 tests that the first comparison left out, and the 321 tests of the original's bot. On 28 December 2026, 16 more automated readers asked the same question for these 575 tests. They read the sources at [`afe51ef3`](https://github.com/Clar17y/PocketRealm-Rattle/tree/afe51ef38727ce51bf9bad66328360d1fc6a2a40). Again nobody ran the tests against our programs, and no second reader checked the answers "same".
 
-| Area | Tests | Same | Known difference | New difference | Inner detail | Not built |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Payments and push messages | 34 | 31 | 1 | 1 | 1 | 0 |
-| Discord on the server | 220 | 198 | 6 | 1 | 2 | 13 |
-| Discord bot | 321 | 291 | 1 | 8 | 21 | 0 |
+| Area | Tests | Same | Known difference | New difference | Inner detail |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Payments and push messages | 34 | 31 | 1 | 1 | 1 |
+| Discord on the server | 220 | 211 | 6 | 1 | 2 |
+| Discord bot | 321 | 291 | 1 | 8 | 21 |
 
-An inner detail is, for example, which function a mock received or whether a source file imports Prisma. All 13 tests of the last column belong to the host's tool that sets up a new Discord server. We have not built it. [`additions.jsonl`](additions.jsonl) has one line for each test. Where known, `shown_by` names the recording, trial or unit test that shows the behaviour. A recording holds what the original did. The trials and unit tests ran only our programs.
+An inner detail is, for example, which function a mock received or whether a source file imports Prisma. The command that sets up a Discord server came a day later, and its 13 tests were read again then. [`additions.jsonl`](additions.jsonl) has one line for each test. Where known, `shown_by` names the recording, trial or unit test that shows the behaviour. A recording holds what the original did. The trials and unit tests ran only our programs.
 
 Eight of the ten new differences are repaired: the bot now logs what seven of these tests expect, and its requests without a body carry no `content-type`. The other two tests give an inner function a value that neither a request nor the database can give it.

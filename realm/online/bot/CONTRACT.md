@@ -9,6 +9,21 @@ Startup and registration read the process environment only. Export settings befo
 A local .env file is ignored. With NODE_ENV=test a normal launch exits before discovery.
 Registration and local comparison calls still run.
 
+## Host commands
+
+Setup reads the two local files described in the [guide](README.md#set-up-a-discord-server).
+It sends each request once, including on a rate limit. Like the original it can leave a partial
+setup. The AutoMod conflict check runs before any rule change, after roles and channels.
+The webhook is saved only after the last rule succeeds. Setup prints only its last four characters.
+Unlike the script it requires decimal Discord IDs, replaces the local file privately and omits
+remote error text. Only the comparison binary can use a trial listener on loopback.
+
+Emoji uploads use the bot's ordinary retry limits. The map goes to stdout in the bot setting
+format instead of a generated source file. Application emoji names are accepted as setting keys
+when they match the name in the value. Duel results and replays use those overrides.
+A missing or invalid list of application emojis stops the upload, and so does an image folder that exists
+but cannot be read. The original skips such a folder.
+
 ## Connections
 
 Discovery and the secure WebSocket belong to one thread. It checks the upgrade, masks outgoing

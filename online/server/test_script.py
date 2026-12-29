@@ -228,7 +228,7 @@ class Script(unittest.TestCase):
 
     def test_standalone_then_paired_bot(self):
         self.run_script(self.LAB + "uses_postgres bot\nanswer=0 step_bot")
-        single, pair = self.lab_calls()
+        single, pair, tickets = self.lab_calls()
         bot = f"--bot {self.box.as_posix()}/run/botstandstill"
         self.assertIn(f"-m online.server.bot_replay --game game {bot} replay", single)
         self.assertNotIn("--server", single)
@@ -238,7 +238,8 @@ class Script(unittest.TestCase):
         self.assertIn("--server-env APP_URL=http://127.0.0.1:3002", pair)
         self.assertIn("--server-env RANKING_SECONDS=0", pair)
         self.assertTrue(single.endswith(" replay") and pair.endswith(" replay"))
-        self.assertEqual((self.box / "log").read_text().count('{"row": 1}'), 2)
+        self.assertTrue(tickets.endswith(f"-m online.reference.lab --game game --server {self.box.as_posix()}/run/online replay tickets"))
+        self.assertEqual((self.box / "log").read_text().count('{"row": 1}'), 3)
 
     def test_failed_bot_comparison_stops_the_run(self):
         self.run_script(self.LAB + "answer=1 step_bot", code=1)
@@ -246,7 +247,7 @@ class Script(unittest.TestCase):
         self.assertIn("1 differences", (self.box / "log").read_text())
         (self.box / "calls").unlink()
         self.run_script(self.LAB + "answer=0 tag=changed step_bot", code=1)
-        self.assertEqual(len(self.lab_calls()), 2)
+        self.assertEqual(len(self.lab_calls()), 3)
 
     def test_bot_rechecks_the_pair(self):
         self.run_script(self.LAB + '''

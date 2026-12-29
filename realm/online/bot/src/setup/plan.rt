@@ -1,0 +1,69 @@
+pub const ROLES: &[(&str, &str, u32)] = &[
+    ("staff", "PocketRealm Staff", 0xd4a84b),
+    ("moderator", "Moderator", 0x4f8cff),
+    ("triage", "Support Triage", 0x9b59b6),
+    ("tester", "Tester", 0x2ecc71),
+    ("founder", "Founder", 0xf1c40f),
+    ("player", "PocketRealm Player", 0x95a5a6),
+    ("linked", "Linked Account", 0x2ecc71),
+    ("level5", "Realm Level 5", 0x95a5a6),
+    ("level10", "Realm Level 10", 0x3498db),
+    ("level20", "Realm Level 20", 0x9b59b6),
+    ("level30", "Realm Level 30", 0xe67e22),
+    ("level50", "Realm Level 50", 0xf1c40f),
+];
+
+pub enum Access { Public, ReadOnly, Private, Moderators }
+use Access::*;
+
+// Category, text channel, access and starter message, in creation order.
+pub const CHANNELS: &[(&str, &str, Access, &str)] = &[
+    ("Info", "welcome", ReadOnly, "**Welcome to PocketRealm**\n\n\
+        - This is the community hub for PocketRealm players, testers, and launch updates.\n\
+        - Use the in-game Help links for the current Wiki and Discord invite.\n\
+        - For bugs, prefer the in-game report flow so account context and privacy choices stay attached."),
+    ("Info", "rules", ReadOnly, "**Server rules**\n\n\
+        - Be direct, constructive, and respectful.\n\
+        - Do not post private account data, email addresses, access tokens, or payment details.\n\
+        - Keep bug details factual. Staff may move reports into private triage when they include account-specific information.\n\
+        - No spam, harassment, exploits-for-clout, or impersonation."),
+    ("Info", "announcements", ReadOnly, "**Announcements**\n\n\
+        - Patch notes, test windows, downtime notices, and launch updates will land here.\n\
+        - Discussion can continue in #general or #feedback so this channel stays easy to scan."),
+    ("Info", "known-issues", ReadOnly, "**Known issues**\n\n\
+        - Staff will keep broad-impact issues here once they are confirmed.\n\
+        - If you hit something listed here, avoid duplicate public reports unless you have new reproduction details.\n\
+        - Account-specific problems should still go through the in-game support report flow."),
+    ("Community", "general", Public, "**General chat**\n\n\
+        - Talk PocketRealm here: builds, progress, questions, and launch chat.\n\
+        - Use #help for gameplay questions and #bug-reports for public bug discussion."),
+    ("Community", "help", Public, "**Getting help**\n\n\
+        - For gameplay questions, include your character goal and what you already tried.\n\
+        - For bugs, use the in-game report flow first when possible. It gives staff better context than a chat message.\n\
+        - The Wiki is the first stop for mechanics, crafting, skills, and realm systems."),
+    ("Community", "duels", Public, "**Friendly duels**\n\n\
+        - Use /duel here for no-stakes simulations against linked players.\n\
+        - Duels do not spend turns, change ratings, damage gear, grant rewards, or alter character state.\n\
+        - Use the site to adjust equipment, skills, and combat templates before rematching."),
+    ("Community", "screenshots", Public, "**Screenshots**\n\n\
+        - Share progress, discoveries, UI oddities, and good moments here.\n\
+        - Avoid posting private account details or anything that exposes another player without consent."),
+    ("Community", "feedback", Public, "**Feedback**\n\n\
+        - Use this for balance, pacing, UX, onboarding, and content feedback.\n\
+        - The most useful posts explain what happened, what you expected, and why it mattered."),
+    ("Support", "bug-reports", Public, "**Public bug reports**\n\n\
+        - Use this for broad bugs that affect the game publicly and do not expose private account data.\n\
+        - For account-specific issues, emails, payments, moderation, or anything sensitive, use the in-game report flow.\n\
+        - Include steps to reproduce, expected behavior, actual behavior, browser/device, and screenshots when useful."),
+    ("Support", "support-triage", Private, "**Support triage queue**\n\n\
+        - Private intake from in-game reports lands here through the API webhook.\n\
+        - Codex triage should compare new reports against the backlog, group duplicates, and recommend GitHub issue updates, new issues, or rejection.\n\
+        - Do not repost sensitive player data into public channels."),
+    ("Staff", "staff-chat", Private, "**Staff chat**\n\n\
+        - Private coordination for moderation, launch operations, and support decisions.\n\
+        - Keep player-sensitive details here or in the triage queue, not in public channels."),
+    ("Staff", "bot-health", Private, "**Bot health**\n\n\
+        - PocketRealmBot startup, repair, and role-sync notices land here."),
+    ("Staff", "mod-log", Moderators, "**Moderation log**\n\n\
+        - Discord AutoMod alerts and staff moderation notes land here."),
+];
