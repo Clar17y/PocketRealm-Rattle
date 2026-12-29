@@ -1,6 +1,6 @@
 //! Whose turn it is to play the round of a boss, if several servers share one world. See realm/online/SHARED.md.
 //! PostgreSQL alone cannot say it, because the original writes the health of a boss before it checks the round.
-use onlinelink::{Answer, Lock, PATIENCE, Store};
+use onlinelink::{Lock, Store};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -43,8 +43,7 @@ impl Turn {
 
     /// For somebody who wants to join. Without Redis nobody plays a round, so there is nothing to miss.
     pub fn look(&self, store: &dyn Store, id: &str) {
-        let held = store.ask(&[b"EXISTS", key(id).as_bytes()], PATIENCE);
-        self.elsewhere.set(matches!(held, Ok(Answer::Number(count)) if count > 0));
+        self.elsewhere.set(onlinelink::exists(store, &key(id)));
     }
 
     /// Whether another server is playing the round that is next in the database. An original keeps the lock for a moment
@@ -57,7 +56,7 @@ impl Turn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use onlinelink::Away;
+    use onlinelink::{Answer, Away};
 
     /// A Redis with one lock.
     #[derive(Default)]

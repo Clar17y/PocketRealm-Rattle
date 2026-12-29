@@ -67,15 +67,6 @@ pub fn claim(store: &dyn Store, key: &[u8], value: &[u8], seconds: u32) -> Resul
     free(store.ask(&[b"SET", key, value, b"EX", life.as_bytes(), b"NX"], PATIENCE)?)
 }
 
-/// Only `OK` says that the key was free.
-fn free(answer: Answer) -> Result<bool, Away> {
-    match answer {
-        Answer::Nothing => Ok(false),
-        Answer::Text(word) if word == b"OK" => Ok(true),
-        _ => Err(Away),
-    }
-}
-
 /// Begins a wait unless it still runs.
 pub fn admits(store: &dyn Store, key: &str, ms: u32) -> Result<bool, Away> {
     let life = ms.to_string();

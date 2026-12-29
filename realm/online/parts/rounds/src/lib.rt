@@ -412,7 +412,7 @@ impl Rounds {
         let mut live = Vec::new();
         let mut awards = boss_resolve::Awards::default();
         // In a shared world only the clock's job has the lock for a round. `CatchUp` runs it before these pages.
-        let plays = matches!(self.action, Action::BossClock(_)) || onlinelink::shared().is_none();
+        let plays = matches!(self.action, Action::BossClock(_)) || !tx.shared();
         if plays && !self.saved.get() { boss_resolve::resolve(tx, id, &mut live, &mut awards)?; }
         let done = match &self.action {
             Action::BossDetail(id) => boss::detail(tx, id, &self.player, &self.request)?,

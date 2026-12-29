@@ -10,6 +10,6 @@ For servers that share one world, see [the page for all servers](../../SHARED.md
 | `claim` | `SET KEY VALUE EX SECONDS NX` | What only one server may do: a lock where the original writes 1, and the round on the table |
 
 - Values and lives are those of the original. Its counter needs two commands. Here one script does both, so no count can stay without an end.
-- Each call waits at most `PATIENCE`. On `Away` the caller uses its own table or memory.
+- Each call waits at most `PATIENCE`. On `Away` the limits use the own table or memory, while the wheel and the crowns wait.
 - `Desk` asks single statements before or after the transaction of an action. Each is saved at once. If the connection
   has ended, it asks a second time with a new one, so a statement must do no harm twice.

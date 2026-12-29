@@ -2,8 +2,9 @@ use crate::{Claims, Context, Effect, Json, Members, Membership, Packet, To, obje
 use core::num::casts::FloatCast;
 use std::collections::VecDeque;
 
-const ZONE: &str = "chat:zone:";
-const GUILD: &str = "chat:guild:";
+pub const WORLD: &str = "chat:world";
+pub const ZONE: &str = "chat:zone:";
+pub const GUILD: &str = "chat:guild:";
 
 /// Only the database knows who is still in the room of a zone or a guild.
 pub fn is_scoped(room: &str) -> bool { room.starts_with(ZONE) || room.starts_with(GUILD) }
@@ -63,7 +64,7 @@ impl Rooms {
     pub fn names<'a>(&'a self, socket: &'a str) -> [Option<&'a str>; 7] {
         let Some(actor) = &self.actor else { return [None; 7]; };
         [
-            Some(socket), Some(actor.account.as_str()), Some(actor.player.as_str()), Some("chat:world"),
+            Some(socket), Some(actor.account.as_str()), Some(actor.player.as_str()), Some(WORLD),
             if self.casino { Some("chat:casino") } else { None }, self.zone.as_deref(), self.guild.as_deref(),
         ]
     }
@@ -117,7 +118,7 @@ impl Rooms {
         self.actor = Some(actor);
         self.expires = expires;
         self.out.push(Packet::Connect(object! { "sid": socket }));
-        self.pinned("chat:world", ctx);
+        self.pinned(WORLD, ctx);
         self.enqueue(socket, Check::Refresh, ctx);
     }
 

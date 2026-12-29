@@ -183,7 +183,7 @@ impl Rounds {
     fn advance(&self, tx: &mut Tx<'_>, e: &mut Run, play: Play, credits: &mut Credits) -> Work<Done> {
         let auto = play == Play::Auto;
         let (here, last) = (e.current_room, e.round_number);
-        if ending(play, e.next_round_at, onlinelink::shared().is_some()) { return Ok(crate::empty()); }
+        if ending(play, e.next_round_at, tx.shared()) { return Ok(crate::empty()); }
         let mut party = expedition::members(tx, &e.id)?;
         if party.iter().any(|m| !tx.players.contains(&m.player_id)) { return Err(Fault::Replan); }
         let mut rooms = expedition::array(Some(&e.room_definitions));
@@ -239,7 +239,7 @@ impl Rounds {
         let mut team = expedition::members(tx, &e.id)?;
         let tokens = if cleared { raid_finish::clear(tx, e, &mut team, auto, credits)? } else { 0 };
         // Nobody may take the next room for this one.
-        if cleared && e.current_room != here && onlinelink::shared().is_some() { self.rest.begin(&e.id, last); }
+        if cleared && e.current_room != here && tx.shared() { self.rest.begin(&e.id, last); }
         if wiped { raid_finish::wipe(tx, e, &team)?; }
         orders::step(tx, orders::run(&e.id), e.round_number)?;
         if !auto { return Ok(crate::empty()); }

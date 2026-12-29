@@ -18,7 +18,8 @@ export default async function () {
   await Promise.all(people.map(async me => {
     const items = (await sql(`INSERT INTO items (id, template_id, owner_id, rarity, current_durability, max_durability, quantity)
       SELECT gen_random_uuid(), $1, $2, 'common', $3, $3, 1 FROM generate_series(1, $4::int) RETURNING id`, thing.id, me.id, thing.wear, STEPS)).map(row => row.id)
-    const start = await one('SELECT p.gold, b.current_turns turns, extract(epoch FROM now())::float8 at FROM players p JOIN turn_banks b ON b.player_id=p.id WHERE p.id=$1', me.id)
+    const purse = () => one('SELECT p.gold, b.current_turns turns, extract(epoch FROM now())::float8 at FROM players p JOIN turn_banks b ON b.player_id=p.id WHERE p.id=$1', me.id)
+    const start = await purse()
     let gold = start.gold, spent = 0
     for (let step = 0; step < STEPS; step++) {
       const [sales, swaps] = await Promise.all([
@@ -29,7 +30,7 @@ export default async function () {
       for (const reply of swaps) if (count('exchange', reply).status === 200) { gold += reply.json.goldGained; spent += reply.json.turnsSpent }
       if (sales.filter(reply => reply.status === 200).length > 1) wrong.push(`${me.username} sold item ${step} twice`)
     }
-    const end = await one('SELECT p.gold, b.current_turns turns, extract(epoch FROM now())::float8 at FROM players p JOIN turn_banks b ON b.player_id=p.id WHERE p.id=$1', me.id)
+    const end = await purse()
     const exact = start.turns - spent, least = exact - slack, most = exact + Math.ceil((end.at - start.at) * 1.1) + 2
     if (end.gold !== gold) wrong.push(`${me.username} has ${end.gold} gold instead of ${gold}`)
     if (end.turns < least || end.turns > most) wrong.push(`${me.username} has ${end.turns} turns instead of ${least} to ${most}`)

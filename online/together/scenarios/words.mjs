@@ -1,5 +1,5 @@
 // Chat, notices, online numbers and sign-outs with people on both sites.
-import { check, forget, heard, leave, live, one, place, player, signIn, sql, until, wait } from '../world.mjs'
+import { PASSWORD, check, forget, heard, leave, live, one, place, player, signIn, sql, until, wait } from '../world.mjs'
 
 const said = (me, site) => heard(me, site, 'chat:message').map(m => m.message)
 const online = (me, site, zone) => { const last = heard(me, site, 'chat:presence').at(-1); return zone ? last?.zoneOnline?.[zone] : last?.worldOnline }
@@ -65,7 +65,7 @@ export default async function () {
   check('a notice reaches the windows on both sites once', traded.status === 200 && notices[0] > 0 && notices[0] === notices[1], [traded.status, traded.json?.error, notices])
 
   // A new password ends the sessions everywhere.
-  const changed = await cleo.ask('a', 'POST', '/auth/change-password', { currentPassword: 'Sample-Only-4567', newPassword: 'Sample-Only-7654' })
+  const changed = await cleo.ask('a', 'POST', '/auth/change-password', { currentPassword: PASSWORD, newPassword: 'Sample-Only-7654' })
   await until(() => ['a', 'b'].every(site => heard(cleo, site, 'disconnect').length), 5)
   const ended = ['a', 'b'].map(site => [heard(cleo, site, 'session:revoked').map(e => e.reason), heard(cleo, site, 'disconnect').length])
   check('a new password closes the windows of both sites', changed.status === 200 && ended.every(([why, gone]) => why.join() === 'password_changed' && gone === 1), [changed.status, ended])

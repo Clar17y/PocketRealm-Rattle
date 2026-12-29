@@ -2,7 +2,7 @@
 
 use crate::Answer;
 use crate::link::Link;
-use crate::socket::{LONG, Socket, Trouble, command};
+use crate::socket::{LONG, Socket, Trouble, command, within};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -38,8 +38,6 @@ fn read(answer: Answer) -> Option<Word> {
         _ => None,
     }
 }
-
-fn within(time: Duration) -> Result<Instant, Trouble> { Instant::now().checked_add(time).ok_or(Trouble::Late) }
 
 fn hear(socket: &mut Socket, listener: &mut dyn Listener) -> Result<(), Trouble> {
     let mut asked = false;

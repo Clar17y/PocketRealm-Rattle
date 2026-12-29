@@ -1,16 +1,12 @@
 // A boss with fighters of both sites. Each round comes due while both sites are asked for it.
-import { both, check, one, place, player, sql, until, wait } from '../world.mjs'
+import { boss, check, one, player, sql, until, wait, watch } from '../world.mjs'
 
 const ROUNDS = 8
 
 export default async function () {
-  const zone = await place('Forest Edge'), host = await player('a', { name: 'Host', role: 'admin' }), fighters = []
+  const host = await player('a', { name: 'Host', role: 'admin' }), fighters = []
   for (let i = 0; i < 6; i++) fighters.push(await player(i % 2 ? 'b' : 'a', { name: 'Fighter', zone: 'Forest Edge' }))
-  await sql("UPDATE world_events SET status='expired' WHERE status='active'")
-  const mob = await one('SELECT id FROM mob_templates WHERE season_id IS NULL AND boss_base_hp IS NOT NULL ORDER BY level DESC LIMIT 1')
-  const spawned = await host.ask('a', 'POST', '/admin/boss/spawn', { mobTemplateId: mob.id, zoneId: zone })
-  const id = spawned.json?.encounter?.id
-  if (!id) throw Error(`no boss: ${spawned.status} ${JSON.stringify(spawned.json)}`)
+  const id = await boss(host)
   const signed = []
   for (const me of fighters) signed.push(await me.ask(me.home, 'POST', `/boss/${id}/signup`, { autoSignUp: true }))
   check('fighters of both sites sign up', signed.every(r => r.status === 200), signed.map(r => [r.status, r.json?.error?.code]))
@@ -22,10 +18,7 @@ export default async function () {
     const joined = (await one('SELECT count(*)::int n FROM boss_participants WHERE encounter_id=$1 AND round_number=$2', id, round)).n
     const before = await state()
     await sql("UPDATE boss_encounters SET next_round_at=now()+interval '250 milliseconds' WHERE id=$1", id)
-    for (let i = 0; i < 14; i++) {
-      await both(site => Promise.all([0, 1].map(k => fighters[k].ask(site, 'GET', '/boss/' + id))))
-      await wait(60)
-    }
+    await watch(fighters, '/boss/' + id)
     const after = await until(async () => { const now = await state(); return now.round >= round && now }, 8) ?? await state()
     await wait(400)
     const { n: turns, damage } = await one('SELECT count(*)::int n, coalesce(sum(total_damage),0)::int damage FROM boss_participants WHERE encounter_id=$1 AND round_number=$2', id, round)

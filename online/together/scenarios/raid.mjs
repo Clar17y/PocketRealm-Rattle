@@ -1,5 +1,5 @@
 // A guild raid with members of both sites. Each step comes due while both sites are asked for it.
-import { both, check, forget, one, player, sql, until, wait } from '../world.mjs'
+import { both, check, forget, one, player, sql, until, wait, watch } from '../world.mjs'
 
 const STEPS = 7
 
@@ -27,10 +27,7 @@ export default async function () {
     const before = await state()
     if (!before.waits) break
     await sql("UPDATE guild_expeditions SET next_round_at=now()+interval '250 milliseconds' WHERE id=$1", id)
-    for (let i = 0; i < 14; i++) {
-      await both(site => Promise.all([0, 1].map(k => people[k].ask(site, 'GET', '/expedition/active'))))
-      await wait(60)
-    }
+    await watch(people, '/expedition/active')
     await until(async () => { const now = await state(); return now.round > before.round || now.status !== before.status }, 8)
     await wait(400)
     seen.push([before, await state()])

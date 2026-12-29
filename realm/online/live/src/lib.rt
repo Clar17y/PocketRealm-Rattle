@@ -11,6 +11,7 @@ mod transport;
 mod tests;
 
 use json::{Json, object};
+pub use chat::{GUILD, ZONE};
 pub use handshake::{Method, handshake};
 use jwt::Claims;
 use linkwire::Person;
@@ -342,7 +343,7 @@ impl Hub {
             } else {
                 let (world, zones) = self.numbers().json();
                 let event = object! { "worldOnline": world, "zoneOnline": zones };
-                self.publish(&To::room("chat:world"), "chat:presence".to_string(), vec![event], &Members::new());
+                self.publish(&To::room(chat::WORLD), "chat:presence".to_string(), vec![event], &Members::new());
             }
         }
     }

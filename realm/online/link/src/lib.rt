@@ -74,11 +74,21 @@ pub fn stop() { if let Some(link) = LINK.get() { link.stop(); } }
 pub fn lock(store: &dyn Store, key: String, seconds: u32) -> Result<Option<Lock>, Away> {
     let token = store.token();
     let words = [&b"SET"[..], key.as_bytes(), token.as_bytes(), b"EX", &seconds.to_string().into_bytes(), b"NX"];
-    match store.ask(&words, PATIENCE)? {
-        Answer::Nothing => Ok(None),
-        Answer::Text(word) if word == b"OK" => Ok(Some(Lock { key, token })),
+    Ok(if free(store.ask(&words, PATIENCE)?)? { Some(Lock { key, token }) } else { None })
+}
+
+/// The answer to `SET` with `NX`. Only `OK` says that the key was free.
+pub fn free(answer: Answer) -> Result<bool, Away> {
+    match answer {
+        Answer::Nothing => Ok(false),
+        Answer::Text(word) if word == b"OK" => Ok(true),
         _ => Err(Away),
     }
+}
+
+/// Whether somebody holds this key. False also without Redis.
+pub fn exists(store: &dyn Store, key: &str) -> bool {
+    matches!(store.ask(&[b"EXISTS", key.as_bytes()], PATIENCE), Ok(Answer::Number(count)) if count > 0)
 }
 
 /// Only its owner removes a lock. If this fails, the lock ends with its time.

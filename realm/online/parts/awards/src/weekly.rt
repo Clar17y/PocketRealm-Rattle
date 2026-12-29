@@ -109,7 +109,8 @@ fn release(store: &dyn Store, monday: i64) {
     let _ = store.ask(&[b"DEL", lock_key(monday).as_bytes()], PATIENCE);
 }
 
-/// Whose turn it is. None means to look again with the next tick.
+/// Whose turn it is. None means to look again with the next tick. If Redis fails after the claim, the lock ends with its time.
+/// Giving it back then would let an original go first that finds no marks and gives no crowns.
 fn turn(store: &dyn Store, monday: i64, now: i64, known: &Known) -> Result<Option<Turn>, Away> {
     if known.admitted { return Ok(Some(Turn::Continue)); }
     if !known.scores { return Ok(Some(Turn::Scores)); }

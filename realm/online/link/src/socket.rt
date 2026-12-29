@@ -77,6 +77,8 @@ fn answer(value: Value) -> Result<Answer, Trouble> {
 }
 
 /// The bytes of a command. Each word brings its length, so no word can turn into another command.
+pub fn within(time: Duration) -> Result<Instant, Trouble> { Instant::now().checked_add(time).ok_or(Trouble::Late) }
+
 pub fn command<T: AsRef<[u8]>>(words: &[T]) -> Vec<u8> {
     let words: Vec<&[u8]> = words.iter().map(|word| word.as_ref()).collect();
     redis::resp::command(&words)

@@ -28,7 +28,6 @@ const SERVERS: usize = 64;
 const ZONES: usize = 1_000;
 const CROWD: f64 = 1e6;
 
-const WORLD: &str = "chat:world";
 const PRESENCE: &str = "chat:presence";
 
 #[derive(Drop)]
@@ -147,7 +146,7 @@ impl Numbers {
         let mut sum = self.world.abs_diff(other.world);
         for (id, count) in &self.zones { sum = sum.saturating_add(count.abs_diff(other.at(id))); }
         for (id, count) in &other.zones {
-            if self.at(id) == 0 { sum = sum.saturating_add(*count); }
+            if !self.zones.iter().any(|(own, _)| own == id) { sum = sum.saturating_add(*count); }
         }
         sum
     }

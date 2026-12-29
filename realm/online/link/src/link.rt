@@ -1,7 +1,7 @@
 //! What this server says to Redis: questions, whose answers somebody waits for, and notices, which nobody waits for.
 
 use crate::queue::{Queue, Words};
-use crate::socket::{SHORT, Socket, Source, Trouble, command};
+use crate::socket::{SHORT, Socket, Source, Trouble, command, within as deadline};
 use crate::{Address, Answer, Away, Store, held, wait};
 use std::io::{self, Write};
 use std::net::{Shutdown, TcpStream};
@@ -69,7 +69,7 @@ fn cannot(why: impl std::fmt::Display) -> String { format!("Cannot use the Redis
 /// Asks once.
 pub fn check(address: &Address) -> Result<String, String> {
     let source = Source::new(address.clone()).map_err(cannot)?;
-    let end = Instant::now().checked_add(START).ok_or_else(|| cannot(Trouble::Late))?;
+    let end = deadline(START).map_err(cannot)?;
     greet(&source, end).map(|(_, version)| version).map_err(cannot)
 }
 
@@ -77,7 +77,7 @@ impl Link {
     pub fn start(address: &Address, log: bool) -> Result<Self, String> {
         let source = Source::new(address.clone()).map_err(cannot)?;
         let secret = crypto::random::array::<32>().map_err(|_| cannot("The system has no random numbers."))?;
-        let end = Instant::now().checked_add(START).ok_or_else(|| cannot(Trouble::Late))?;
+        let end = deadline(START).map_err(cannot)?;
         let pause = Duration::from_millis(500);
         let socket = loop {
             let trouble = match greet(&source, end) { Ok((socket, _)) => break socket, Err(trouble) => trouble };
@@ -166,7 +166,7 @@ impl Link {
     }
 
     fn post(&self, batch: &mut Vec<Words>) -> Result<(), Trouble> {
-        let end = Instant::now().checked_add(NOTICES).ok_or(Trouble::Late)?;
+        let end = deadline(NOTICES)?;
         self.exchange(end, |socket| {
             *batch = held(&self.queue).batch(Instant::now());
             socket.say(&batch.iter().flat_map(|words| command(words)).collect::<Vec<u8>>(), end)?;

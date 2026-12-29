@@ -62,6 +62,23 @@ export async function ready() {
 
 export const place = async name => (await one('SELECT id FROM zones WHERE name=$1 AND season_id IS NULL', name)).id
 /** After a change of the tables by hand, the servers have to read these players again. */
+// A strong boss at Forest Edge, made by an administrator.
+export async function boss(host) {
+  await sql("UPDATE world_events SET status='expired' WHERE status='active'")
+  const mob = await one('SELECT id FROM mob_templates WHERE season_id IS NULL AND boss_base_hp IS NOT NULL ORDER BY level DESC LIMIT 1')
+  const made = await host.ask('a', 'POST', '/admin/boss/spawn', { mobTemplateId: mob.id, zoneId: await place('Forest Edge') })
+  if (!made.json?.encounter) throw Error(`no boss: ${made.status} ${JSON.stringify(made.json)}`)
+  return made.json.encounter.id
+}
+
+// Two players look at the page on both sites again and again while a round comes due.
+export async function watch(people, path) {
+  for (let i = 0; i < 14; i++) {
+    await both(site => Promise.all([0, 1].map(k => people[k].ask(site, 'GET', path))))
+    await wait(60)
+  }
+}
+
 export const forget = (...ids) => redis.del(...ids.flatMap(id => ['player:zone:', 'equipment:stats:', 'guild:member:', 'guild:modifiers:'].map(key => key + id)))
 
 // A grown player with a session on each site. `home` is the site where the account is made.

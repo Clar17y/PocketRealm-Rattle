@@ -29,7 +29,7 @@ impl Act for Scan {
             Some(Check::Events) if !onlineevents::schedule::scheduler_due(tx)? => return Ok(crate::empty()),
             _ => {}
         }
-        let now = tx.now.saturating_sub(self.patience(onlinelink::shared().is_some()));
+        let now = tx.now.saturating_sub(self.patience(tx.shared()));
         let rows = tx.ask(due(self.bosses), &[&now])?;
         let mut ids = self.ids.lock().map_err(|_| Fault::BadRow)?;
         for row in &rows { ids.insert(rowbase::text(row, 0)?.ok_or(Fault::BadRow)?); }

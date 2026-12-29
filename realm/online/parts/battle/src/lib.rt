@@ -182,8 +182,7 @@ impl Battle {
     fn look(&self, store: &dyn onlinelink::Store) {
         match &self.action {
             Action::Enter(id, true) => {
-                let held = store.ask(&[b"EXISTS", rooms::abroad(&self.player, id).as_bytes()], onlinelink::PATIENCE);
-                self.elsewhere.set(matches!(held, Ok(onlinelink::Answer::Number(count)) if count > 0));
+                self.elsewhere.set(onlinelink::exists(store, &rooms::abroad(&self.player, id)));
             }
             Action::Train(..) | Action::Cooldown =>
                 self.wait.set(onlinewaits::left(store, &training::key(&self.player)).unwrap_or(0)),

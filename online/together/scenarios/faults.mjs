@@ -1,5 +1,5 @@
 // Redis stands still, Redis loses everything, a server dies. The laboratory does what `order` says.
-import { KINDS, SITES, check, heard, leave, live, one, order, place, player, redis, sql, until, wait } from '../world.mjs'
+import { KINDS, SITES, boss, check, heard, leave, live, one, order, player, redis, sql, until, wait } from '../world.mjs'
 
 const said = (me, site) => heard(me, site, 'chat:message').map(m => m.message)
 const alive = site => fetch(SITES[site] + '/health/ready').then(r => r.ok, () => false)
@@ -59,15 +59,13 @@ export default async function () {
 
   // A server that died keeps its lock. The others wait until it runs out.
   const host = await player('a', { name: 'Host', role: 'admin' }), fighter = await player('b', { name: 'Fighter', zone: 'Forest Edge' })
-  await sql("UPDATE world_events SET status='expired' WHERE status='active'")
-  const mob = await one('SELECT id FROM mob_templates WHERE season_id IS NULL AND boss_base_hp IS NOT NULL ORDER BY level DESC LIMIT 1')
-  const boss = (await host.ask('a', 'POST', '/admin/boss/spawn', { mobTemplateId: mob.id, zoneId: await place('Forest Edge') })).json.encounter.id
-  await fighter.ask('b', 'POST', `/boss/${boss}/signup`, {})
-  await redis.set('boss_resolve:' + boss, 'a server that died', 'EX', 30)
-  await sql("UPDATE boss_encounters SET next_round_at=now() WHERE id=$1", boss)
-  const from = Date.now(), round = () => one('SELECT round_number round FROM boss_encounters WHERE id=$1', boss)
+  const enemy = await boss(host)
+  await fighter.ask('b', 'POST', `/boss/${enemy}/signup`, {})
+  await redis.set('boss_resolve:' + enemy, 'a server that died', 'EX', 30)
+  await sql("UPDATE boss_encounters SET next_round_at=now() WHERE id=$1", enemy)
+  const from = Date.now(), round = () => one('SELECT round_number round FROM boss_encounters WHERE id=$1', enemy)
   const played = await until(async () => {
-    await Promise.all(['a', 'b'].map(site => fighter.ask(site, 'GET', '/boss/' + boss)))
+    await Promise.all(['a', 'b'].map(site => fighter.ask(site, 'GET', '/boss/' + enemy)))
     return (await round()).round === 1 && Date.now() - from
   }, 60)
   check('the round of a dead server is played when its lock has run out', played > 24000 && played < 45000, played)

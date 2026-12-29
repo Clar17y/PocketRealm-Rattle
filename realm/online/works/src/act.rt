@@ -211,7 +211,7 @@ pub trait Act {
     /// what is saved. From then on it only reads.
     fn as_saved(&self) -> bool { false }
     /// Runs once before all tries, outside of a transaction, and takes what other servers must leave alone meanwhile.
-    /// With an answer or a failure the action ends here, and `enter` itself has given everything back.
+    /// With an answer or a failure the action ends here, and `enter` itself has given back what it could. The rest ends with its time.
     fn enter(&self, _base: &mut Option<Base>, _source: &Source, _clock: &Clock, _end: Instant) -> Result<Option<Done>, Failure> { Ok(None) }
     /// Runs once after the last try. `known` is false if nobody knows whether the changes are saved.
     fn leave(&self, _known: bool) {}

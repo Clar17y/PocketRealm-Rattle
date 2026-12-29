@@ -28,7 +28,7 @@ class Laboratory(unittest.TestCase):
         plays = json.loads(results.PLAYS.read_text(encoding="utf8"))
         page = results.PAGE.read_text(encoding="utf8")
         self.assertEqual(results.filled(page, plays), page)
-        self.assertEqual({len(p) for p in plays["pairs"].values()}, {len(list((HERE / "scenarios").glob("*.mjs")))})
+        self.assertEqual({len(p) for p in plays["pairs"].values()}, {len(lab.scenarios())})
 
     def test_every_scenario_is_explained(self):
         page = (HERE / "README.md").read_text(encoding="utf-8")

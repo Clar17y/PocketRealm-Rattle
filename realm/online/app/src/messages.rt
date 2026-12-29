@@ -36,9 +36,9 @@ enum Read { Player(String), Zone(String, Vec<String>), Guild(String, Vec<String>
 
 impl Read {
     fn room(room: &str, players: Vec<String>) -> Self {
-        match room.strip_prefix("chat:zone:") {
+        match room.strip_prefix(onlinelive::ZONE) {
             Some(id) => Self::Zone(id.to_string(), players),
-            None => Self::Guild(room.strip_prefix("chat:guild:").unwrap_or_default().to_string(), players),
+            None => Self::Guild(room.strip_prefix(onlinelive::GUILD).unwrap_or_default().to_string(), players),
         }
     }
 }
