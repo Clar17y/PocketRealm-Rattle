@@ -14,7 +14,7 @@ These 8 libraries read requests, check credentials and write replies and live me
 | Library | Proved | Compared | Limits of the check |
 | --- | --- | --- | --- |
 | [JSON](../../realm/json/CONTRACT.md) | Reading, writing, termination and last matching name | 65,297 cases against Node and the stated input limits | The request code's ordering of numeric and repeated names is tested |
-| [Requests](../../realm/api/CONTRACT.md) | No panics, refinement after type errors and a length condition for Discord codes | 278 routes, 7,197 recorded requests before exclusions and 2,265 generated cases | Routing, field checks, defaults and error order are tested |
+| [Requests](../../realm/api/CONTRACT.md) | No panics, refinement after type errors and a length condition for Discord codes | 278 routes, 7,236 recorded requests before exclusions and 2,265 generated cases | Routing, field checks, defaults and error order are tested |
 | [Tokens](../../realm/jwt/CONTRACT.md) | Signed bytes, claims and expiry in both directions within the size limits | Node HMAC and JavaScript, 20,000 tokens issued, 140,006 checks and 20,000 UUIDs | UUID spelling is tested. Revocation belongs to the caller |
 | [Passwords](../../realm/bcrypt/CONTRACT.md) | Hash and match against the specified algorithm | 1,506 cases for 303 passwords using system crypt | Embedded zeros use equivalent byte streams. The 1,042 starting words agree with an integer calculation whose real-number error bound is unproved |
 | [Base64](../../realm/base64/CONTRACT.md) | Exact output and acceptance of canonical text for distinct alphabets | 1,026 encodings and round trips against Node with alphabet substitution | The comparison samples valid inputs |
@@ -23,7 +23,7 @@ These 8 libraries read requests, check credentials and write replies and live me
 | [Packets](../../realm/packets/CONTRACT.md) | Type marks, separator and appending a JSON body | 1,067 cases including 853 recorded deliveries | The recordings hold decoded events, so their text was rebuilt, read and written again. Event formatting, parsing and joining batches are tested. No session ran |
 
 The [records](results/) show no differences among the cases checked. Of the recorded requests, 2,103
-matched the exact refusal status and JSON. For 4,888 the check compared the route and input variant or
+matched the exact refusal status and JSON. For 4,927 the check compared the route and input variant or
 confirmed that no route matched. For 163 the answer depended on state. In 4 of these
 the probe checked that a field error waited for the game to check the player's locks. Another 43
 were handled before field checks. No later game answer was compared.

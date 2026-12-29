@@ -258,8 +258,9 @@ on the older version.
 | Random players | An address that nobody can decode was refused before the session was asked for. | `8008ff5f`, `5f2bac51` | `check.py`, case `admission`, and suite `found-odd` |
 | Random players | A fight plan with a place above 2,147,483,647 was refused before its other faults. | `e41a0c64` | Suite `found-odd` |
 | Random players | Nodes that were found at the same moment came in another order. | `e40e0e4c` | Suite `found-trade` |
-| History | A stamina potion from before 21 June 2026 in the bag ended every fight whose plan drinks potions with `500`. In an expedition it gave today's amount. | `108d9712` | Suite `found-old`, `old_bottles` in [`battle.py`](../../realm/online/trial/battle.py), `preflight` in [`hosted.py`](../../realm/online/trial/hosted.py) |
+| History | A minor or plain stamina potion from before 21 June 2026 in the bag ended every fight whose plan drinks potions with `500`. In an expedition all three old ones gave today's amount. | `108d9712` | Suite `found-old`, `old_bottles` in [`battle.py`](../../realm/online/trial/battle.py), `preflight` in [`hosted.py`](../../realm/online/trial/hosted.py) |
 | History | In a zone that a season had copied without tiers, a fight without a chosen monster ended with `500`. | `108d9712` | `season_tiers` in [`battle.py`](../../realm/online/trial/battle.py) |
+| Review | Of two equal potions, one ordinary and one a season's copy, only one kind left the bag when a hero drank both. A walk could end with `500`. | `f7d206f2` | Suite `found-twins` |
 | History | Players with equal crowns came in another order if their names differ in case or have an underscore. | `108d9712` | Suite `found-old` |
 
 [office]: ../../realm/online/trial/office.py
@@ -297,8 +298,9 @@ recordings of 150 steps each. Our separate tally shows three without a differenc
 one of these, `walk-guild-26`, our tenth published suite. In the other 35 we counted one to 15 differing steps
 each for reasons of the same kinds. In three we also found the Death Mark fault.
 
-The four `found-*` suites keep short examples of faults from the walks. We saw each suite differ at the affected
-steps on `a8626e42`, which lacks those repairs.
+Four of the `found-*` suites keep short examples of faults from the walks. We saw each of them differ at the affected
+steps on `a8626e42`, which lacks those repairs. `found-old` belongs to [an older world](#an-older-world) and `found-twins`
+to a review. Five of its twelve steps differ on `b29753d7`.
 
 The recordings of the other walks are unpublished, and so are the logs of all walks, also those of the evening that found
 the faults above.
