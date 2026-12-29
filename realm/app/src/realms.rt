@@ -1284,7 +1284,11 @@ mod tests {
         }
         // A form with a wrong field changes nothing, so its refusal says who looked first.
         for action in offered {
-            let refused = f.play(1, &format!("/play/{action}"), "x=1", BORN).err() == Some("SEASON_ENDED");
+            let path = format!("/play/{action}");
+            // The season notice links to the switch form. It has its own handler.
+            let error = if Realms::turns(&path) { f.turn(1, &path, "rev=1&x=1", BORN).err() }
+                else { f.play(1, &path, "x=1", BORN).err() };
+            let refused = error == Some("SEASON_ENDED");
             assert_eq!(refused, guarded(&action), "{action}");
         }
     }
