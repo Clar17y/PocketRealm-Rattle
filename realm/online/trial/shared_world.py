@@ -163,6 +163,8 @@ def lost(program):
             one, other = start(proxy.url), start()
             round_ = stake(one, other)
             later(box, 60)
+            # On the table for longer than nobody knows the end. So Redis hears nothing only if the server keeps quiet.
+            box.ends[CURRENT] += 30
             proxy.plan = plan
             job = pool.submit(page, one)
             eventually(lambda: proxy.plan != plan)
