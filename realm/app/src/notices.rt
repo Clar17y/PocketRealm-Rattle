@@ -117,7 +117,7 @@ pub fn seasons(mut all: Vec<Notice>, book: &crate::season_store::Book, actor: u3
                 pays |= d.points != 0 || d.turns != 0 || d.item != 0;
             }
             // The season book does not know what the player has claimed since.
-            if pays { let _ = write!(text, " Unclaimed rewards wait with {} under Achievements.", home); }
+            if pays { let _ = write!(text, " {} can claim the rewards once, under Achievements.", home); }
             // Merging moves crowns into the permanent totals and clears this tally.
             let crowns: u64 = s.tally.groups(actor).iter().map(|&n| n as u64).sum();
             if crowns > 0 {

@@ -696,7 +696,7 @@ def edges(app):
             for _ in range(2):
                 with writes(save, BRIAR):
                     require(play(b, "gather", node=0, turns=60) == 34, "the whole tax")
-                require(facts(a)["treasury"] == 215_000 and "Contributed 1 turns" in look(a, "/guild/members").html, "one turn fits")
+                require(facts(a)["treasury"] == 215_000 and "Contributed 1 turn in tax" in look(a, "/guild/members").html, "one turn fits")
             with writes(save, CEDAR):
                 require(play(c, "fight", mob=1) == 50, "a fight without tax")
             require(look(a, "/guild/contracts").html.count("<span>Complete</span>") == 1, "a contract by one victory")
@@ -938,7 +938,7 @@ def full_campaign(app):
                 if ordinary:
                     require(play(b, "gather", node=0, turns=60) == 34, "one taxed action")
                 else:
-                    press(b, "/guild/projects", "turns", "Contributed 1 turns", amount=1)
+                    press(b, "/guild/projects", "turns", "Contributed 1 turn", amount=1)
                 after = party.snapshot(save)
                 changed = {p.name for p in after if before.get(p) != after.get(p)}
                 require(changed in ({BRIAR}, {BRIAR, HALL}), "written files")

@@ -137,8 +137,9 @@ pub fn hall(book: &Book, wanted: Option<u32>) -> Result<String, &'static str> {
         let _ = write!(out, r#"<section class="panel" data-category="{}"><h2>{}</h2>"#, slug(c), category(c));
         for (place, actor, value) in rows {
             let name = s.seat(actor).map_or("", |seat| seat.name.as_str());
-            let _ = write!(out, r#"<article data-place="{}" data-value="{}"><strong class="rank-place">#{}</strong><div><h3><bdi>{}</bdi></h3>{} points</div><div class="rank-score">Legend</div></article>"#,
-                place, value, place, escape_html(name), score(c, value));
+            let points = score(c, value);
+            let _ = write!(out, r#"<article data-place="{}" data-value="{}"><strong class="rank-place">#{}</strong><div><h3><bdi>{}</bdi></h3>{} point{}</div><div class="rank-score">Legend</div></article>"#,
+                place, value, place, escape_html(name), points, if points == "1" { "" } else { "s" });
         }
         out.push_str("</section>");
     }

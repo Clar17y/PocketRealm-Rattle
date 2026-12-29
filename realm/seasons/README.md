@@ -34,7 +34,7 @@ Then the host merges the season. Your first character gets
 
 - all gold, character experience and skill experience, with the levels and attribute points that follow from the new totals
 - achievements, crowns, bestiary kills and recipes
-- the off-hand that you started with, in storage.
+- the off-hand that you started with, in storage, if the seasonal character still owns it.
 
 Everything else that you found or made stays behind, with the talents, templates and statistics of the season. **Seasons** keeps name, level and experience of the old character.
 

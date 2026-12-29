@@ -352,7 +352,7 @@ fn rooms_count_landed_strikes_instead_of_weapon_wear() {
 /// Shown on every page while the fight keeps the player from other actions.
 pub fn banner(out: &mut String, g: &Game, now: u64) {
     if site_fight::locked(g, now) {
-        out.push_str(r#"<div class="notice"><a href="/site-fight">A site fight is in progress</a> · Travel, hunts, journeys, gathering and crafting have to wait until it ends.</div>"#);
+        out.push_str(r#"<div class="notice"><a href="/site-fight">A site fight is in progress</a> · Travel, hunts, journeys, gathering and crafting have to wait until it ends. Rest afterwards, because its end replaces your health, stamina and mana.</div>"#);
     }
 }
 

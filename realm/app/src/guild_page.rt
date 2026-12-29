@@ -301,7 +301,7 @@ pub fn notice(g: &Game, actor: u32, receipt: &Receipt) -> Outcome<String> {
     let paid = amount(*paid as u64);
     Ok(match act {
         Act::Found { .. } => format!("Guild created · Spent {} turns", paid),
-        Act::Turns { .. } => format!("Contributed {} turns", paid),
+        Act::Turns { .. } => format!("Contributed {} turn{}", paid, if paid == "1" { "" } else { "s" }),
         Act::Goods { material, .. } => format!("Contributed {} {}", paid, words::material(*material)),
         Act::Reroll { .. } => {
             let hall = &g.guild.tie.as_ref().ok_or("INVALID_STATE")?.present.hall;
@@ -424,7 +424,10 @@ fn reduced_gift(g: &Game, guild: &Guild, actor: u32, act: &Act, item: u32, balan
     let mine = p.share(actor);
     let (action, asked, limit, label) = match *act {
         Act::Turns { project, amount } if p.key == project =>
-            ("turns", amount, turn_limit(p, mine.map_or(0, |s| s.turns)), "turns"),
+            {
+                let limit = turn_limit(p, mine.map_or(0, |s| s.turns));
+                ("turns", amount, limit, if limit == 1 { "turn" } else { "turns" })
+            }
         Act::Goods { project, amount, material } if p.key == project && material < 7 => {
             let stack = production::stack(g, item);
             let limit = material_limit(p, mine, material, stack.carried + stack.stored);
@@ -657,9 +660,9 @@ impl Screen<'_> {
         out.push_str("<p>Contributions show tax received by the treasury. Project gifts appear in Projects. Fixed costs round up and tax rounds down.</p>");
         for (player, s) in list {
             let name = self.name(player)?;
-            let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>{}{}</span></h3><p>Level {} · Contributed {} turns in tax</p>"#,
+            let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>{}{}</span></h3><p>Level {} · Contributed {} turn{} in tax</p>"#,
                 name, role(s.role), if guildworks::active(s.active, self.v.now) { " · Active" } else { "" },
-                self.v.levels[player as usize - 1], amount(s.given));
+                self.v.levels[player as usize - 1], amount(s.given), if s.given == 1 { "" } else { "s" });
             if player != self.v.actor && self.seat.role != MEMBER && s.role != LEADER {
                 if leader && s.role == MEMBER { gear_form(out, rev, "/play/guild-promote", "target", player, "Promote"); }
                 if leader && s.role == OFFICER { gear_form(out, rev, "/play/guild-demote", "target", player, "Demote"); }
@@ -866,7 +869,7 @@ impl Screen<'_> {
         let open_kinds: Vec<u32> = (0..7).filter(|&m| p.goods[m as usize] < guildworks::need(p.key, m)).collect();
         if open_kinds.is_empty() { return; }
         out.push_str("<h3>Contribute Materials</h3>");
-        let mut found = false;
+        let (mut found, mut full) = (false, false);
         for i in 0..artisan::PARTS {
             let key = artisan::part_key(i);
             let Some(label) = artisan::part(key).map(|p| p.name) else { continue };
@@ -874,6 +877,8 @@ impl Screen<'_> {
             let s = production::stack(self.g, key);
             let owned = s.carried + s.stored;
             let limit = material_limit(p, mine, m, owned);
+            // The project still needs this kind, so only the member's own share is full.
+            full |= limit == 0 && owned != 0;
             if limit == 0 || self.g.version == u32::MAX { continue; }
             found = true;
             let choice = format!(r#"{}<p>{} ({}) — {} owned</p>"#, field("item", key), escape_html(label),
@@ -881,8 +886,8 @@ impl Screen<'_> {
             self.contribute(out, "materials", self.g.version, p.key, limit, &choice);
         }
         if !found {
-            out.push_str("<p>No matching materials in your inventory.</p>");
-            return;
+            out.push_str(if full { "<p>You have nothing left to give here. One member can give 200 of each material.</p>" } else { "<p>No matching materials in your inventory.</p>" });
+            if !full { return; }
         }
         for &m in &open_kinds {
             let _ = write!(out, "<p>You: {} / 200 {}</p>", mine.map_or(0, |s| s.goods[m as usize]), words::material(m));
@@ -1118,6 +1123,17 @@ mod tests {
             assert_eq!(confirm, path);
             assert!(reduced.contains(&format!("&amount={expected}&")));
             assert!(submitted(&g, 2, &path, &reduced, camp.now).unwrap().confirmation.is_none());
+        }
+        // Whoever gave the most reads that, not that the pack is empty.
+        for (given, full) in [(199, false), (200, true)] {
+            camp.supply(|h| {
+                let p = h.guilds[0].project.as_mut().unwrap();
+                for m in 0..7 { if guildworks::need(p.key, m) != 0 { p.goods[m as usize] = given; } }
+                p.shares[0].goods = p.goods;
+            });
+            let html = show(&camp, 2, "/guild/projects").unwrap();
+            assert_eq!(html.contains("You have nothing left to give here."), full);
+            assert!(html.contains(&format!("You: {} / 200 ore", given)) && !html.contains("No matching materials"));
         }
         camp.close();
     }

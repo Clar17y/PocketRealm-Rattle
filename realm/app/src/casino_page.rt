@@ -61,7 +61,7 @@ fn seconds(ms: u32) -> u32 { ms.div_ceil(1000) }
 /// Seconds that run down while the page stays open.
 fn clock(ms: u32) -> String { format!(r#"<span class="clock" style="--left:{}ms"><i>{}</i></span>"#, ms, seconds(ms)) }
 
-fn spinning(ms: u32) -> String { format!(r#"<b class="disc spin">{}</b> seconds left · Spinning..."#, clock(ms)) }
+fn spinning(ms: u32) -> String { format!(r#"<b class="disc spin">{}</b> s left · Spinning..."#, clock(ms)) }
 
 fn choice(out: &mut String, place: u32, class: &str, text: &str, chips: &str) {
     let _ = write!(out, r#"<label class="{}"><input type="radio" name="place" value="{}" required><span>{}</span>{}</label>"#,
@@ -146,9 +146,9 @@ fn board(out: &mut String, g: &Game, spin: u32, closed: Option<&str>, closing: b
     let _ = write!(out, "<p><small>Bets: {}/{} · Max per bet: 1,000g</small></p>", open, BETS);
 }
 
-fn crowd(out: &mut String, bets: &[(&str, &[Bet])], result: Option<u32>) {
+fn crowd(out: &mut String, bets: &[(&str, &[Bet])], result: Option<u32>, over: bool) {
     let count: usize = bets.iter().map(|(_, b)| b.len()).sum();
-    let _ = write!(out, r#"<section class="panel" data-live="{}"><h2>Live Bets ({})</h2>"#, count, count);
+    let _ = write!(out, r#"<section class="panel" data-live="{}"><h2>{} ({})</h2>"#, count, if over && count != 0 { "Last Round" } else { "Live Bets" }, count);
     if count == 0 { out.push_str("<p>No bets in this round.</p>"); }
     out.push_str("<ul>");
     for (name, placed) in bets {
@@ -256,16 +256,17 @@ pub fn render(g: &Game, hall: &Hall, now: u64, view: View) -> Outcome<String> {
         let _ = write!(out, "<p>{}</p>", why);
     }
     let (state, left) = match phase {
-        1 => (format!(r#"<div class="turn"><p class="till"><b class="disc">{}</b> seconds until betting closes</p><p class="after">{}</p></div>"#,
+        1 if !locked => (format!(r#"<div class="turn"><p class="till"><b class="disc">{}</b> s until betting closes</p><p class="after">{}</p></div>"#,
             clock(CLOSE - at), spinning(SPIN - at)), seconds(SPIN - at)),
-        2 => (format!("<p>{}</p>", spinning(SPIN - at)), seconds(SPIN - at)),
+        1 | 2 => (format!("<p>{}</p>", spinning(SPIN - at)), seconds(SPIN - at)),
+        3 if locked => ("<p>Result</p>".to_string(), seconds(NEXT - at)),
         3 => (format!("<p>Result · The next round can start in {}s</p>", clock(NEXT - at)), seconds(NEXT - at)),
         _ if locked => ("<p>Idle</p>".to_string(), 0),
         _ if idle => (format!(r#"<p>Waiting for the next round. This page looks at the table every {} seconds. <a href="/casino">Place a bet</a></p>"#, LOOK), LOOK),
         _ if hall.group => (r#"<p>Idle · The next bet starts a round · <a href="/casino/wait">Wait for the next round</a></p>"#.to_string(), 0),
         _ => ("<p>Idle · The next bet starts a round</p>".to_string(), 0),
     };
-    let close = if phase == 1 { format!(r#" style="--left:{}ms""#, CLOSE - at) } else { String::new() };
+    let close = if phase == 1 && !locked { format!(r#" style="--left:{}ms""#, CLOSE - at) } else { String::new() };
     let _ = write!(out, r#"</div><section class="panel" data-round="{}" data-phase="{}"{}><h2>Roulette</h2>{}"#, t.number, phase, close, state);
     let mine = g.casino.chips();
     let playing = t.number != 0 && mine.round == t.number;
@@ -307,7 +308,7 @@ pub fn render(g: &Game, hall: &Hall, now: u64, view: View) -> Outcome<String> {
     out.push_str(r#"<p><a href="/casino">Look at the table again</a></p></section>"#);
     let mut bets: Vec<(&str, &[Bet])> = hall.crowd.iter().map(|(name, bets)| (name.as_str(), bets.as_slice())).collect();
     if playing { bets.push(("You", mine.bets.as_slice())); }
-    crowd(&mut out, &bets, result);
+    crowd(&mut out, &bets, result, phase == 0);
     // The table can be in a later round by now. What the action itself unlocked has a notice of its own.
     let before = if let View::Reply(before, _) = view { before } else { g };
     own(&mut out, g, waiting, &crate::honors::fresh(before));
@@ -466,7 +467,7 @@ mod tests {
             assert_eq!(html.matches(r#"<div class="till"><div class="row">"#).count(), if at < 50_000 { 3 } else { 0 });
             assert_eq!(html.matches(r#"<p class="after">"#).count(), if at < 50_000 { 4 } else { 0 });
             assert_eq!(html.contains(&format!(r#"data-phase="1" style="--left:{}ms">"#, 50_000 - at.min(50_000))), at < 50_000);
-            assert!(html.contains(&format!(r#"<b class="disc spin"><span class="clock" style="--left:{}ms"><i>{}</i></span></b> seconds left"#, 60_000 - at, wait)));
+            assert!(html.contains(&format!(r#"<b class="disc spin"><span class="clock" style="--left:{}ms"><i>{}</i></span></b> s left"#, 60_000 - at, wait)));
         }
         let html = see(&crate::casino_log::paid(&g, NOW + 60_000).unwrap(), 60_000);
         for text in [r#"data-number="36""#, r#"<label class="red won"><input type="radio" name="place" value="36""#, "Big win! You staked 100 and get 3,600 gold.", "+3,500 g", "-7 g", "Spin #1: 36 Red", "1 red · 0 black"] {
@@ -490,6 +491,12 @@ mod tests {
             g.play_lock = Some("SEASON_ENDED");
             let see = |g: &Game, ms| render(g, &hall, NOW + ms, View::Table).unwrap();
             assert!(!see(&g, 59_999).contains("The season is over."));
+            // A closed table promises neither time for a bet nor another round.
+            for (ms, state, bets) in [(0, r#"<p><b class="disc spin">"#, "Live Bets (1)"), (50_000, r#"<p><b class="disc spin">"#, "Live Bets (1)"),
+                (60_000, "<p>Result</p>", "Live Bets (1)"), (65_000, "<p>Idle</p>", "Last Round (1)")] {
+                let html = see(&g, ms);
+                assert!(html.contains(&format!("<h2>Roulette</h2>{}", state)) && html.contains(bets), "{}", ms);
+            }
             let html = see(&g, 60_000);
             assert!(!html.contains("when play resumes"));
             if place == 36 { assert!(html.contains("3,600 gold") && html.contains("next merge")); }

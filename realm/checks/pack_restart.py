@@ -507,7 +507,6 @@ def forms(binary, assets):
                 ("deposit", deposit[1:]), ("deposit", deposit + [("quantity", 1)]),
                 ("withdraw", deposit[:-1]), ("withdraw", deposit + [("item", 9)]),
                 ("discard", deposit), ("discard", deposit + [("stash", 2)]),
-                ("deposit-batch", [("rev", 37)]),
                 ("withdraw-batch", [("rev", 37)] + [("item", 6)]*51),
                 ("use-stored", dict(rev=37, item=9)),
                 ("claim", claim[1:]), ("claim", claim + [("rev", 37)]),
@@ -516,6 +515,7 @@ def forms(binary, assets):
                 ("claim", claim + [("pick", 2**32)]),
             ]:
                 reject(port, save, "/play/"+path, form, 400, "INVALID_FORM")
+            reject(port, save, "/play/deposit-batch", [("rev", 37)], 400, "NOTHING_SELECTED")
             for path, item, quantity, code in [
                 ("deposit", 9, 0, "INVALID_QUANTITY"), ("deposit", 9, 4, "INVALID_QUANTITY"),
                 ("withdraw", 6, 4, "INVALID_QUANTITY"), ("withdraw", 9, 1, "NOT_STASHED"),

@@ -23,6 +23,8 @@ pub struct Bar {
     rev: u32,
     ready: bool,
     find_site: bool,
+    fight: bool,
+    armed: bool,
     town: bool,
     recovery: bool,
 }
@@ -61,12 +63,14 @@ pub fn ready(g: &Game, step: u32) -> bool {
 pub fn bar(g: &Game) -> Option<Bar> {
     let step = current(g).filter(|_| !played(g))?;
     let recovery = g.hero.recovery != 0 && !matches!(step, 1 | 3..=5 | tutorial::DONE);
-    Some(Bar { step, rev:g.version, ready:ready(g, step), find_site:false, town:in_town(g), recovery })
+    Some(Bar { step, rev:g.version, ready:ready(g, step), find_site:false, fight:false, armed:discipline::owned(g).is_some(), town:in_town(g), recovery })
 }
 
-/// A timed character page knows which local sites have survived decay.
+/// A timed character page knows which local sites have survived decay and
+/// whether a site fight waits.
 pub fn local_bar(g: &Game, time: u64) -> Outcome<Option<Bar>> {
     let Some(mut b) = bar(g) else { return Ok(None) };
+    b.fight = site_fight::locked(g, time);
     if b.step == 7 && !b.town && !b.recovery { b.find_site = !site_open(g, time)?; }
     Ok(Some(b))
 }
@@ -139,6 +143,8 @@ pub fn frame(html: String, bar: Option<Bar>, path: &str, name: Option<&str>) -> 
     let Some(lesson) = lesson(b.step) else { return html };
     let (next, message) = match b.step {
         _ if b.recovery => (Some(("/rest", "Recover at camp", "", "")), "Recover at camp first."),
+        2 if !b.armed => (place(1), "Choose another weapon from Kessa."),
+        6 | 8..=11 if b.fight => (Some(("/site-fight", "Site fight", "", "")), "Finish your site fight first."),
         6..=8 if b.town => (place(9), "Leave town and choose a wild place."),
         7 if b.find_site => (place(6), "No site is left here. Explore to find another one."),
         1..=5 if b.ready => (place(b.step), "Step complete."),
@@ -459,6 +465,13 @@ mod tests {
         (steps, tab)
     }
 
+    // The first steps stand in the origin until the guide has a record of its own.
+    fn early(g: &Game, step: u32) -> Game {
+        let mut g = at_step(g, step);
+        if let Some(o) = &mut g.origin { o.tutorial = step; }
+        g
+    }
+
     fn at_step(g: &Game, step: u32) -> Game {
         let mut g = g.clone();
         if let Some(r) = &mut g.guide { r.step = step; }
@@ -573,6 +586,16 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_starter_weapon_leads_back_to_kessa() {
+        let g = Game::create(NOW, "Hazel").unwrap();
+        for (game, lost) in [(act(&g, Action::Starter(0), NOW), false), (g, true)] {
+            let page = shown(&early(&game, 2), "/equipment", NOW);
+            assert_eq!(page.contains("Equip the weapon Kessa gave you!"), !lost);
+            assert_eq!(page.contains(r#"Choose another weapon from Kessa. <a href="/weapons">Kessa Ironweld ›</a>"#), lost);
+        }
+    }
+
+    #[test]
     fn repair_guide_returns_to_a_site_after_the_last_enemy_decays() {
         let g = act(&pupil(Game::create(NOW, "Rowan_01").unwrap(), NOW), Action::Tutorial(6), NOW);
         let fight = act(&g, Action::SiteStart(true, 3), NOW);
@@ -658,7 +681,12 @@ mod tests {
         }
         // A fight by hand holds up everything else, so each step leads back to it.
         let fight = act(&g, Action::SiteStart(true, 3), NOW);
-        for step in 6..12 { assert!(home(&at_step(&fight, step)).contains(r#"<a href="/site-fight">Return to it</a> first."#)); }
+        for step in 6..12 {
+            assert!(home(&at_step(&fight, step)).contains(r#"<a href="/site-fight">Return to it</a> first."#));
+            let page = shown(&at_step(&fight, step), "/rest", NOW);
+            assert_eq!(page.contains(r#"Finish your site fight first. <a href="/site-fight">Site fight ›</a>"#), step != 7);
+            assert!(page.contains("Rest afterwards"));
+        }
         let mut away = g.clone();
         away.raids.away = true;
         for step in 6..12 {
@@ -691,8 +719,7 @@ mod tests {
         let page = frame(plain.clone(), bar(&g), "/mail", Some("Rowan_01"));
         assert!(page.contains(r#"Welcome! Let’s learn the basics. <a href="/c/Rowan_01/">Open guide ›</a></p></section>"#));
         assert!(!page.contains("<form") && !page.contains("guide-next"));
-        let mut two = g.clone();
-        if let Some(o) = &mut two.origin { o.tutorial = 2; }
+        let two = early(&act(&g, Action::Starter(0), NOW), 2);
         let page = frame(plain.clone(), bar(&two), "/mail", Some("Rowan_01"));
         assert!(page.contains(r#"<a class="guide-next" href="/c/Rowan_01/inventory">Inventory<span"#));
         assert!(frame(page.clone(), bar(&two), "/mail", Some("Rowan_01")) == page);

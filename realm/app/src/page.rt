@@ -4168,6 +4168,7 @@ pub fn reason(code: &str, path: &str) -> &'static str {
         "PAYMENT_WAITING" => r#"Your last winnings wait until they fit below the gold limit. Spend some gold first. <a href="/casino">Look at the table</a>."#,
         "PROGRESS_LIMIT" => "That action would exceed the progress limit for this save.",
         "INVALID_FORM" | "INVALID_TURNS" => "Check the values on the form and use whole numbers within the allowed range.",
+        "NOTHING_SELECTED" => "Select at least one item first.",
         "INSUFFICIENT_TURNS" => "You need more turns for this action.",
         "TAXED_OFFER" => "Not enough turns after guild tax. Increase your turn investment.",
         "MISSING_TARGET_CONTRACT" => "Choose a contract on your guild’s contracts page.",
