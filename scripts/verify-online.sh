@@ -41,6 +41,7 @@ compare() {
     printf 'Matched %s\n' "$name"
 }
 
+node --test realm/checks/live_compare.test.mjs
 compare pi_words node realm/checks/pi_words.mjs
 for area in "${areas[@]}"; do
     probe="bazel-bin/realm/$area/probe/probe"
