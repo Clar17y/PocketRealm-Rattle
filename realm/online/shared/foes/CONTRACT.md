@@ -9,10 +9,13 @@ The world and the battles call this package with rows that they have read. It as
 - `display` puts the prefix before the name and capitalizes an ASCII initial. If the first character
   takes several bytes, only that character remains of the prefix. An unknown prefix can still be shown.
 - `kind` finds a carried potion among the kinds of the fight by its type and stored amount, see [the hand](../hand/CONTRACT.md#potions).
-  `stock` counts them by kind and keeps the ID and name of the first of each kind. An unknown amount is a broken row.
+  `stock` counts them by kind and lists the stacks in the order of the bag. An unknown amount is a broken row.
+  A potion and a season's copy of it have two templates. `dose` takes equal potions in the order of the bag,
+  and `drunk` says so for each step of a fight. `known` also compares the strength and length of a buff with the rules.
 - `render` writes one entry for each event of the fight, in its order. It never repeats a strike or draws a random
   number. `fighters::map_log` adds the fields that depend on the actor.
 
 One unit test checks fight statistics, log length and parts of the first, third and last
-entries against the original recording. Another fills the bags of an older and of a new world. `negative_xp` in `trial/world.py`
+entries against the original recording. Another fills the bags of an older and of a new world, and
+two check the order of equal potions and what `known` accepts. `negative_xp` in `trial/world.py`
 and `trial/battle.py` tries a negative reward in both callers.

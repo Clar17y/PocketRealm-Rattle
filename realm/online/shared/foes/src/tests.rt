@@ -49,3 +49,31 @@ fn a_stored_amount_gives_the_kind_of_a_potion() {
     // The sums of these depend on no stored amount.
     assert!(kind(&bottle("Cleansing Potion", "cleanse", 0.0)).unwrap() == Some(9));
 }
+
+#[test]
+fn only_a_potion_as_the_rules_have_it_is_known() {
+    let buff = |kind: &str, value: f64, rounds: f64| object! {
+        "healAmount": 0.0, "potionType": kind, "buffValue": value, "buffDuration": rounds
+    };
+    let plain = |kind: &str, amount: f64| object! { "healAmount": amount, "potionType": kind };
+    for (potion, expected) in [(plain("hp", 50.0), true), (plain("hp", 0.0), false), (plain("stamina", 61.0), false),
+        (plain("cleanse", 0.0), true), (buff("buff_defence", 15.0, 5.0), true), (buff("buff_defence", 20.0, 5.0), false),
+        (buff("buff_attack", 0.25, 5.0), true), (buff("buff_attack", 0.25, 4.0), false), (plain("buff_attack", 0.0), false)]
+    {
+        assert_eq!(known(&potion).unwrap(), expected);
+    }
+}
+
+#[test]
+fn equal_potions_go_in_the_order_of_the_bag() {
+    let bottle = |id: &str, amount: f64| object! {
+        "templateId": id, "name": format!("Potion {id}"), "healAmount": amount, "potionType": "stamina"
+    };
+    // A season's copy lies between two stacks of the ordinary one.
+    let bag = ["own", "season", "season", "own"].map(|id| bottle(id, 75.0));
+    let (stock, bottles) = stock(&[&bag[..], &[bottle("strong", 150.0)]].concat()).unwrap();
+    assert_eq!((stock[1], stock[11]), (4, 1));
+    let order = (0..5).map(|n| dose(&bottles, 1, n).ok().map(|b| b.name.as_str())).collect::<Vec<_>>();
+    assert_eq!(order, [Some("Potion own"), Some("Potion season"), Some("Potion season"), Some("Potion own"), None]);
+    assert!(dose(&bottles, 11, 0).unwrap().id == "strong" && dose(&bottles, 10, 0).is_err());
+}

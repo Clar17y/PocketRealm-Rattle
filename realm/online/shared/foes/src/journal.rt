@@ -92,7 +92,7 @@ fn drink(row: &mut Json, s: &Step, e: &Event, who: &str, name: &str, details: Ve
     format!("{who} drinks a {name}! +{} {label}", e.gain)
 }
 
-fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottles: &[Bottle]) -> Work<Json> {
+fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottle: Option<&Bottle>) -> Work<Json> {
     let [hp, enemy] = e.hp;
     let (who, target) = if e.enemy { (mob, player) } else { (player, mob) };
     let action = rotations::action(s.action).ok_or(Fault::BadRow)?;
@@ -158,10 +158,7 @@ fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottles: &[Bottle]) -> Wo
             if !details.is_empty() { text.push_str(&format!(" \u{2014} {}", details.join(", "))); }
             text
         }
-        Kind::Potion => {
-            let bottle = bottles.iter().find(|b| b.index == s.potion).ok_or(Fault::BadRow)?;
-            drink(&mut row, s, e, who, &bottle.name, details)
-        }
+        Kind::Potion => drink(&mut row, s, e, who, &bottle.ok_or(Fault::BadRow)?.name, details),
         Kind::Sick => format!("{who} tries to drink a potion but is still sick!"),
         Kind::NoTarget => format!("{who} tries to cleanse but has no debuffs to remove!"),
         Kind::NoPotion => {
@@ -173,12 +170,13 @@ fn entry(e: &Event, s: &Step, player: &str, mob: &str, bottles: &[Bottle]) -> Wo
     Ok(row)
 }
 
-pub fn render(battle: &Battle, player: &str, mob: &str, bottles: &[Bottle]) -> Work<Vec<Json>> {
+/// `drunk` has what each step drinks.
+pub fn render(battle: &Battle, player: &str, mob: &str, drunk: &[Option<&Bottle>]) -> Work<Vec<Json>> {
     let mut log = Vec::with_capacity(battle.events.len());
     for e in &battle.events {
         let index = e.round.checked_sub(1).ok_or(Fault::BadRow)? as usize;
         let step = battle.steps.get(index).ok_or(Fault::BadRow)?;
-        log.push(entry(e, step, player, mob, bottles)?);
+        log.push(entry(e, step, player, mob, drunk.get(index).copied().flatten())?);
     }
     fighters::map_log(&log)
 }

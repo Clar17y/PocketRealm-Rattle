@@ -108,11 +108,7 @@ impl Room {
         }
         if tx.rng.x != f.seed { return Err(Fault::BadRow); }
         let row = f.log.last().ok_or(Fault::BadRow)?;
-        if row.potion != data::NO_POTION {
-            let bottle = list(&self.base, "bottles")?.iter().find(|b| uint(b, "index").ok() == Some(row.potion))
-                .ok_or(Fault::BadRow)?;
-            self.consumed.push(text(bottle, "id")?.to_string());
-        }
+        if row.potion != data::NO_POTION { self.consumed.push(bottle(&self.base, f, row.potion)?.id); }
         let log = journal(&self.base, f, row, before, &cures)?;
         let state = player(f);
         if f.by_hand {
@@ -122,6 +118,16 @@ impl Room {
             Ok(object! { "roundNumber": f.rounds, "playerState": state, "log": log, "mobStates": self.states()? })
         }
     }
+}
+
+/// What the latest round has drunk. A room that an earlier version saved knows one potion of each kind and no counts.
+fn bottle(base: &Json, f: &Fight, kind: u32) -> Work<foes::Bottle> {
+    let bag = list(base, "bottles")?.iter().map(|b| Ok(foes::Bottle {
+        index: uint(b, "index")?, id: text(b, "id")?.to_string(), name: text(b, "name")?.to_string(),
+        count: uint(b, "count").unwrap_or(u32::MAX),
+    })).collect::<Work<Vec<_>>>()?;
+    let drunk = f.consumed.get(kind as usize).and_then(|n| n.checked_sub(1)).ok_or(Fault::BadRow)?;
+    foes::dose(&bag, kind, drunk).cloned()
 }
 
 /// What a Cleansing Potion takes away: first what weakens the hero, then poison, each name with its number.
@@ -242,11 +248,9 @@ fn journal(base: &Json, f: &Fight, row: &siteplay::Row, initial: usize, cures: &
         let lifts = row.reason != siteplay::REPLACED && tactics::effect(row.action).is_some_and(|e| !e.debuff && e.heal == 0);
         (row.healed > 0 || lifts).then(|| a.name.to_string())
     } else {
-        let bottle = list(base, "bottles")?.iter().find(|b| uint(b, "index").ok() == Some(row.potion)).ok_or(Fault::BadRow)?;
-        let name = text(bottle, "name")?;
+        let name = bottle(base, f, row.potion)?.name;
         // Potions for body and mind are named only when they heal.
-        onlinefighters::potion_label(name, tactics::draught(row.potion), cures)
-            .or_else(|| (row.healed > 0).then(|| name.to_string()))
+        onlinefighters::potion_label(&name, tactics::draught(row.potion), cures).or_else(|| (row.healed > 0).then_some(name))
     };
     if let Some(label) = label {
         healing.push(object! { "playerId": id, "username": user, "actionLabel": label,
@@ -334,7 +338,7 @@ mod tests {
         for index in [4, 5, 9] { *stock.get_mut(index).unwrap() = 1; }
         put(&mut base, "stock", stock);
         put(&mut base, "bottles", [(4u32, "Resist Potion"), (5, "Elixir of Power"), (9, "Cleansing Potion")].into_iter()
-            .map(|(i, name)| object! { "index": i, "name": name }).collect::<Vec<_>>());
+            .map(|(i, name)| object! { "index": i, "id": name, "name": name }).collect::<Vec<_>>());
         let play = |setup: fn(&mut Fight), slot: rotations::Slot| {
             let mut room = Room::open(base.clone(), 42, true).unwrap();
             let f = &mut room.fight;
@@ -367,6 +371,22 @@ mod tests {
         // Without a debuff the potion stays in the bag. The other action's lift comes too late to count, and the log doesn't name it.
         let (_, healing) = play(rested, rotations::Slot { normal: 16, condition: 1, resource: 0, threshold: 100, then: 9, ..rotations::plain(0) });
         assert!(healing.is_empty());
+    }
+
+    #[test]
+    fn a_room_remembers_the_order_of_equal_potions() {
+        let mut base = fixture(0);
+        let potion = |id: &str, count: u32| object! { "index": 1u32, "id": id, "name": id, "count": count };
+        put(&mut base, "bottles", vec![potion("own", 1), potion("season", 2)]);
+        let mut fight = Room::open(base.clone(), 42, true).unwrap().fight;
+        let mut order = |base: &Json| [1, 2, 3, 4].map(|n| {
+            fight.consumed[1] = n;
+            bottle(base, &fight, 1).map_or(String::new(), |b| b.id)
+        });
+        assert_eq!(order(&base), ["own", "season", "season", ""]);
+        // The version before this one saved the first potion of each kind and no counts.
+        put(&mut base, "bottles", vec![object! { "index": 1u32, "id": "own", "name": "own" }]);
+        assert_eq!(order(&base), ["own"; 4]);
     }
 
     #[test]

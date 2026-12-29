@@ -124,12 +124,12 @@ fn item(row: &Row) -> Work<Option<&'static str>> {
 }
 
 // Nobody can drink an unknown kind of effect. A potion with an unknown amount would stop the fights of every plan that
-// drinks potions, as long as it is in the bag.
+// drinks potions, as long as it is in the bag. A buff of another strength or length would give that of the rules.
 // A share of HP differs from hero to hero. Here it is a share of 0 HP, which no known potion heals.
 fn bottle(row: &Row) -> Work<Option<&'static str>> {
     let Some(potion) = json::read(text(row, 1)?.as_bytes())
         .and_then(|effect| onlinefighters::potion(String::new(), String::new(), &effect, 0)) else { return Ok(None) };
-    Ok(onlinefoes::kind(&potion)?.is_none().then_some("item_templates.consumable_effect"))
+    Ok((!onlinefoes::known(&potion)?).then_some("item_templates.consumable_effect"))
 }
 
 fn recipe(row: &Row) -> Work<Option<&'static str>> {

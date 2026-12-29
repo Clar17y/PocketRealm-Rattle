@@ -338,7 +338,9 @@ def preflight():
         for effect, *wrong in (('{"type":"restore_stamina","value":60}',), ('{"type":"restore_stamina","value":100}',),
                                ('{"type":"unknown","value":61}',),
                                ('{"type":"restore_stamina","value":61}', "item_templates.consumable_effect"),
-                               ('{"type":"heal_flat","value":50}',),
+                               ('{"type":"heal_flat","value":50}',), ('{"type":"cleanse_magic_dot"}',),
+                               ('{"type":"buff_attack","value":0.25,"duration":5}',),
+                               ('{"type":"buff_defence","value":20,"duration":5}', "item_templates.consumable_effect"),
                                ('{"type":"heal_percent","value":0.05}', "item_templates.consumable_effect")):
             sql(f"UPDATE item_templates SET consumable_effect='{effect}' WHERE id='bottle';")
             only(*wrong)

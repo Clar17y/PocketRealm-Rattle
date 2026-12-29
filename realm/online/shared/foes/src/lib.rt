@@ -14,7 +14,9 @@ mod tests;
 
 pub use journal::render;
 
-pub struct Bottle { pub index: u32, pub id: String, pub name: String }
+/// Equal potions that come next to each other in the bag. A season has its own copy of each potion under another ID.
+#[derive(Clone)]
+pub struct Bottle { pub index: u32, pub id: String, pub name: String, pub count: u32 }
 
 pub const PREFIXES: [&str; 11] = [
     "", "weak", "frail", "tough", "gigantic", "swift", "ferocious", "shaman", "venomous", "ancient", "spectral",
@@ -75,9 +77,44 @@ pub fn stock(items: &[Json]) -> Work<([u32; 17], Vec<Bottle>)> {
         let index = kind(item)?.ok_or(Fault::BadRow)?;
         let count = quantities.get_mut(index as usize).ok_or(Fault::BadRow)?;
         *count = count.checked_add(1).ok_or(Fault::BadRow)?;
-        if *count == 1 { bottles.push(Bottle { index, name: name.to_string(), id: id.to_string() }); }
+        match bottles.iter_mut().rev().find(|b: &&mut Bottle| b.index == index) {
+            Some(last) if last.id == id => last.count = last.count.saturating_add(1),
+            _ => bottles.push(Bottle { index, name: name.to_string(), id: id.to_string(), count: 1 }),
+        }
     }
     Ok((quantities, bottles))
+}
+
+/// The potion that follows `drunk` others of its kind. They go in the order of the bag.
+pub fn dose(bottles: &[Bottle], kind: u32, drunk: u32) -> Work<&Bottle> {
+    let mut left = drunk;
+    for bottle in bottles.iter().filter(|b| b.index == kind) {
+        if left < bottle.count { return Ok(bottle); }
+        left = left.saturating_sub(bottle.count);
+    }
+    Err(Fault::BadRow)
+}
+
+/// What each step of a fight drinks.
+pub fn drunk<'a>(steps: &[tactics::Step], bottles: &'a [Bottle]) -> Work<Vec<Option<&'a Bottle>>> {
+    let mut before = [0u32; 17];
+    steps.iter().map(|s| {
+        if s.potion == tactics::NO_POTION { return Ok(None); }
+        let count = before.get_mut(s.potion as usize).ok_or(Fault::BadRow)?;
+        let bottle = dose(bottles, s.potion, *count)?;
+        *count = count.saturating_add(1);
+        Ok(Some(bottle))
+    }).collect()
+}
+
+/// Does a fight give what this potion stores? Only the health, stamina and mana potions of a kind differ in their amount.
+pub fn known(potion: &Json) -> Work<bool> {
+    let Some(kind) = kind(potion)? else { return Ok(false) };
+    let (action, amount, rounds) = tactics::draught(kind);
+    let stored = |key| match potion.get(key) { Some(Json::Number(n)) => *n, _ => 0.0 };
+    // An Elixir of Power stores a share, and the rules count percentage points.
+    let unit = if action == 11 { 100.0 } else { 1.0 };
+    Ok(action < 10 || stored("buffValue") * unit == f64::from(amount) && stored("buffDuration") == f64::from(rounds))
 }
 
 /// Replace the field, or add it at the end.

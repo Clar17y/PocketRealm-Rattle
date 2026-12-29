@@ -111,16 +111,13 @@ pub fn update_room(tx: &mut Tx<'_>, room: &mut Json, theme: u32, foes: &[Foe]) -
 pub struct Load {
     pub names: Vec<(String, String)>,
     pub fighters: Vec<raid::Member>,
-    supplies: Vec<Vec<(u32, String)>>,
-    /// What the potions in the bags are called in this world.
-    pub bottles: Vec<(u32, String)>,
+    pub bags: Vec<Vec<onlinefoes::Bottle>>,
 }
 
 pub fn load(tx: &mut Tx<'_>, party: &[Member], foes: &[Foe], room: u32, first: bool) -> Work<Load> {
     let mut names = Vec::new();
     let mut fighters = Vec::new();
-    let mut supplies = Vec::new();
-    let mut bottles: Vec<(u32, String)> = Vec::new();
+    let mut bags = Vec::new();
     let mut players = crate::usernames(tx, party.iter().map(|m| m.player_id.clone()).collect())?;
     for m in party {
         names.push((m.player_id.clone(), players.remove(&m.player_id).ok_or(Fault::BadRow)?));
@@ -129,16 +126,10 @@ pub fn load(tx: &mut Tx<'_>, party: &[Member], foes: &[Foe], room: u32, first: b
             .map(|f| f.id).unwrap_or(raid::NOBODY);
         let ally = party.iter().position(|p| Some(&p.player_id) == m.heal_target_player_id.as_ref())
             .map(|i| i as u32).unwrap_or(raid::NOBODY);
-        let mut stock = [0u32; 17];
-        let mut supply = Vec::new();
-        for potion in &potions {
-            let Some(kind) = onlinefoes::kind(potion)? else { continue };
-            let count = stock.get_mut(kind as usize).ok_or(Fault::BadRow)?;
-            *count = count.saturating_add(1);
-            if bottles.iter().all(|b| b.0 != kind) { bottles.push((kind, text(potion, "name")?.to_string())); }
-            supply.push((kind, text(potion, "templateId")?.to_string()));
-        }
-        supplies.push(supply);
+        let mut known = Vec::new();
+        for potion in potions { if onlinefoes::kind(&potion)?.is_some() { known.push(potion); } }
+        let (stock, bag) = onlinefoes::stock(&known)?;
+        bags.push(bag);
         fighters.push(raid::Member {
             fighter, slots: combat::slots(&template), stock, target, ally, hp: (m.current_hp.max(0) as u32).min(900 + outfit::MAX_HEALTH),
             stamina: MaybeNan::new(f64::from(m.current_stamina.clamp(0, 1000))), mana: MaybeNan::new(f64::from(m.current_mana.clamp(0, 1000))),
@@ -146,7 +137,7 @@ pub fn load(tx: &mut Tx<'_>, party: &[Member], foes: &[Foe], room: u32, first: b
             active: active(json::read(m.active_effects.as_bytes()).as_ref())?, dealt: 0, healed: 0,
         });
     }
-    Ok(Load { names, fighters, supplies, bottles })
+    Ok(Load { names, fighters, bags })
 }
 
 impl Load {
@@ -173,12 +164,11 @@ impl Load {
                     &[&id,&mob,&theme,&now])?;
             }
         }
-        for (((id, _), m), supply) in self.names.iter().zip(&self.fighters).zip(&self.supplies) {
-            let mut remaining = m.stock;
+        for (((id, _), m), bag) in self.names.iter().zip(&self.fighters).zip(&self.bags) {
             let mut used = Vec::new();
-            for (kind, template) in supply {
-                let count = remaining.get_mut(*kind as usize).ok_or(Fault::BadRow)?;
-                if *count == 0 { used.push(template.clone()); } else { *count = count.saturating_sub(1); }
+            for (kind, left) in (0..).zip(m.stock) {
+                let held = bag.iter().filter(|b| b.index == kind).fold(0u32, |sum, b| sum.saturating_add(b.count));
+                for drunk in 0..held.saturating_sub(left) { used.push(onlinefoes::dose(bag, kind, drunk)?.id.clone()); }
             }
             if !used.is_empty() { onlinebag::deduct_potions(tx, id, &used)?; }
         }

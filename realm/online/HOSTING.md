@@ -589,6 +589,9 @@ docker logs --tail 5 realm
 docker rm realm
 ```
 
+Earlier versions of this server cannot continue a manual room fight that this one has saved. Finish such fights before
+you go back.
+
 Check whether your host starts the replacement before stopping the old process. Pause player requests and
 drain the old process before routing traffic to the new one. Two processes can accept the same automatic room
 order and spend turns in two rooms. Presence, live messages and address limits also split between processes.
@@ -618,14 +621,15 @@ Other records exist only in the original's Redis, and this server starts without
   has paid the crowns of the week before. It begins to pay them at 00:00 UTC.
 - **The standings of an ended season** whose rewards are not evaluated yet or that is not merged yet. This server
   ranks its characters again.
-- **The last roulette round.** The original never pays a round that nobody visits between 60 and 70 seconds after its
-  start. This server pays the newest round, however old it is.
 - Sign-in lockouts and the short waits for training, chat and mail.
 
+Both servers keep roulette rounds in PostgreSQL. The original never pays a round that nobody visits between 60 and
+70 seconds after its start. This server pays the newest round, however old it is.
+
 When taking over a database, run `./online check` on a copy first. It also names bosses other than Alpha Wolf or
-Ancient Spirit, more than 64 signups in a boss round, missing or unknown expedition themes and potions with an
-amount that the fight rules don't know. With such a potion in the bag, a hero whose fight plan drinks potions
-cannot fight.
+Ancient Spirit, more than 64 signups in a boss round, missing or unknown expedition themes and potions that the fight
+rules don't know. With another amount or a share of the health in the bag, a hero whose fight plan drinks potions
+cannot fight. A buff of another strength or length gives that of the rules.
 An unsupported boss or too many signups can stall a fight and block the next boss. Ask an administrator to cancel affected events.
 When a round falls due in an active expedition, the run fails if the room or its monster list is missing, or the theme is missing or unknown.
 The original can finish with an unknown theme. If a defeat would reopen recruitment, it gives `NO_THEMES` instead.

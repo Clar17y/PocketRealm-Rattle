@@ -32,7 +32,8 @@ On 21 June 2026 the seed raised the stamina potions from 30, 60 and 100 to 75, 1
 the rows of a running world. `bottles.sed` therefore adds two kinds to the rules as this server builds them, for 30 and 60.
 The build applies it to `tactics`, to the rooms in `../../parts/battle/siteplay` and to `raidfight`, with their proofs and tests.
 `../foes` finds the kind by type and amount. The names in a log and the bottles to pay come from the bag.
-An unknown amount refuses a fight and is left in the bag in an expedition. `online check` reports it.
+An unknown amount refuses a fight and is left in the bag in an expedition. A buff counts by its type, so a fight gives
+the strength and length of the rules. `online check` reports an unknown amount and any other buff.
 
 ## Tests
 
