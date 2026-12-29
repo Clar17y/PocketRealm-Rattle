@@ -377,13 +377,15 @@ def crowns(program):
     def finished():
         return sql("SELECT count(*)>0 AND count(*)=count(earned) FROM rattle.week_jobs") == [["t"]]
     with world(program, range(1, 6)) as (box, start):
+        sql("DELETE FROM player_crowns; DELETE FROM rattle.week_jobs; DELETE FROM rattle.week_scores; DELETE FROM rattle.cooldowns")
         box.put(ran, "1", 600)
         first = start(**CLOCK)
         eventually(finished, 60)
         assert first.stop() == 0 and sql("SELECT count(*) FROM player_crowns") == [["0"]]
         # A week passes, and five players gain something.
         sql(f"""DELETE FROM rattle.week_jobs; UPDATE rattle.week_scores SET monday=monday-{WEEK};
-                UPDATE players SET character_xp=character_xp+1000*right(id,1)::int WHERE id IN ({ids(map(player, range(1, 6)))})""")
+                UPDATE players SET character_xp=character_xp+1000*right(id,1)::int,character_level=character_level+right(id,1)::int
+                WHERE id IN ({ids(map(player, range(1, 6)))})""")
         box.drop()
         box.put(mark, "start scores of an original", 600)
         box.plan("GET", "close")

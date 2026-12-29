@@ -288,7 +288,7 @@ def trial_edits():
     write = "write(tx, book, members, &before)?;"
     changes = ('if ' + helper.switch("twice") + ' { book.sums.treasury = book.sums.treasury.saturating_mul(2); }\n'
                '        if ' + helper.switch("reverse") + ' { book.log.reverse(); }\n        ')
-    yield name, helper.replace((ONLINE / name).read_text(encoding="utf8"), write, changes + write)
+    yield name, helper.replace(helper.change(name, (ONLINE / name).read_text(encoding="utf8")), write, changes + write)
 
 
 def harmless(targets):
