@@ -99,6 +99,39 @@ def recovery():
     print('title rollback, retry and lost grant replies passed', flush=True)
 
 
+def siblings(a, b):
+    first, other = player(20), player(1001)
+    prefix = 'cs_' + 'x' * 29
+    start = '2099-01-01 18:30:00.123'
+    title = 'support_pocketrealm_title'
+    sql(f"""INSERT INTO players(id,username,account_id) VALUES ('{other}','Sibling','account-20');
+        INSERT INTO turn_banks(player_id,current_turns,regen_progress,last_regen_at) VALUES ('{other}',60000,0,now());
+        UPDATE accounts SET premium_expires_at='{start}' WHERE id='account-20';
+        INSERT INTO player_achievements(player_id,achievement_id,unlocked_at,reward_claimed)
+        VALUES ('{first}','{title}','2020-01-01',true)""")
+    try:
+        owners = [(first, prefix + 'A'), (other, prefix + 'B')]
+        sends = [lambda app=app, who=who, ref=ref: app.ask(*signed(who, ref))[0]
+                 for app, (who, ref) in zip((a, b), owners)]
+        assert contend("SELECT 1 FROM accounts WHERE id='account-20' FOR NO KEY UPDATE", *sends) == (200, 200)
+        assert [send() for send in sends] == [200, 200]
+        rows = sql(f"""SELECT player_id,provider_session_id,provider_payment_intent_id,granted_from,granted_until
+            FROM premium_purchases WHERE player_id IN ('{first}','{other}') ORDER BY granted_from""")
+        assert sorted(row[:3] for row in rows) == [[p,r,'intent-'+r] for p,r in owners]
+        middle, end = '2099-01-31 18:30:00.123', '2099-03-02 18:30:00.123'
+        assert [row[3:] for row in rows] == [[start, middle], [middle, end]], 'overlapping grants'
+        assert sql("SELECT premium_expires_at FROM accounts WHERE id='account-20'") == [[end]]
+        a.tokens[first] = token(first, accountId='account-20')
+        assert a.ask('GET', '/api/v1/premium/status', first)[1]['premium']['premiumExpiresAt'] == '2099-03-02T18:30:00.123Z'
+        assert sql(f"""SELECT reward_claimed AND unlocked_at='2020-01-01' FROM player_achievements
+                       WHERE player_id='{first}' AND achievement_id='{title}'""") == [['t']]
+    finally:
+        sql(f"""DELETE FROM premium_purchases WHERE provider_session_id IN ('{prefix}A','{prefix}B');
+            DELETE FROM player_achievements WHERE player_id IN ('{first}','{other}') AND achievement_id='{title}';
+            DELETE FROM turn_banks WHERE player_id='{other}'; DELETE FROM players WHERE id='{other}';
+            UPDATE accounts SET premium_expires_at='2100-01-01' WHERE id='account-20'""")
+
+
 def concurrent():
     # Both accounts get past the first lookup before the competing unique inserts.
     sql("""CREATE SEQUENCE contenders;
@@ -118,6 +151,7 @@ def concurrent():
            FOR EACH ROW EXECUTE FUNCTION pause_payment();""")
     try:
         with server(PROGRAM, **SETTINGS) as a, server(PROGRAM, **SETTINGS) as b, ThreadPoolExecutor(2) as pool:
+            siblings(a, b)
             # The same player serializes before the insert. Hold that row until both servers reach it.
             same = [lambda app=app: app.ask(*signed(player(3), 'same')) for app in (a, b)]
             replies = contend(f"SELECT 1 FROM players WHERE id='{player(3)}' FOR NO KEY UPDATE", *same)

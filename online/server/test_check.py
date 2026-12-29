@@ -431,6 +431,7 @@ class Records(unittest.TestCase):
             "expired": "AssertionError(('character_level', 500, {'code': 'INTERNAL_ERROR'}, 0.01))",
             "link": "AssertionError(500)",
             "double_grant": "AssertionError('second grant')",
+            "siblings": "AssertionError('overlapping grants')",
             "wrong_owner": "AssertionError('wrong owner')",
             "changed_bytes": "AssertionError('valid signature rejected')",
             "bot_key": "AssertionError('bot key ignored')",

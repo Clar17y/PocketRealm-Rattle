@@ -204,6 +204,9 @@ def outside_edits(helper):
     guard = "provided.is_empty() || !crypto::ct::eq(expected, &crypto::sha2::sha256(provided.as_bytes()))"
     return {
         "shared/champion/src/lib.rt": [
+            ("let accounts = tx.ask(", f'let accounts = tx.ask(if {switch("siblings")} {{ '
+             '"SELECT (extract(epoch FROM premium_expires_at)*1000)::bigint FROM accounts WHERE id = $1::text" } else { '),
+            ('FROM accounts WHERE id = $1::text FOR UPDATE",', 'FROM accounts WHERE id = $1::text FOR UPDATE" },'),
             ("if let Some(saved) = previous(tx, input)? { return", "if let Some(saved) = previous(tx, input)? { "
              f'if {switch("double_grant")} {{ tx.ask("UPDATE accounts SET premium_expires_at=premium_expires_at'
              " + interval '30 days' WHERE id=$1\", &[&account_id])?; } return"),

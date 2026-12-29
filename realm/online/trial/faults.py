@@ -36,6 +36,7 @@ CASES = {
         "link": ("registration", r"AssertionError\(500\)"),
     },
     "payments.py": {
+        "siblings": ("concurrent", r"AssertionError\('overlapping grants'\)"),
         "double_grant": ("ownership", r"AssertionError\('second grant'\)"),
         "wrong_owner": ("ownership", r"AssertionError\('wrong owner'\)"),
         "changed_bytes": ("ownership", r"AssertionError\('valid signature rejected'\)"),
