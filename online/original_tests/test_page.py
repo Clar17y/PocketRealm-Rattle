@@ -68,7 +68,7 @@ class Page(unittest.TestCase):
         played = listed.partition("\n### In normal play\n")[2].partition("\n### ")[0].count("\n- **")
         report = " ".join((HERE.parent / "server/REPORT.in.md").read_text(encoding="utf-8").split())
         for sentence in (f"[{len(entries)} more differences](../original_tests/README.md)", f"{better} of them are better in the original.",
-                         f"A player can meet {played} of the {len(entries)} in normal play."):
+                         f"A player can meet {played} of the {len(entries)} in normal play on that first version."):
             self.assertIn(sentence, report)
 
 
