@@ -30,8 +30,15 @@ fn icons(keys: &[&str]) -> Json {
     result
 }
 
-fn style(key: &str) -> Json { object!{ "full": icon(key, ""), "empty": icon("bar_empty", "⬛") } }
-fn bars() -> Json { object!{ "hp": style("hp_full"), "mp": style("mp_full"), "sta": style("sta_full") } }
+fn mapped(map: &Json, key: &str, fallback: &str) -> String {
+    if let Json::Text(value) = get(map, key) { return value.clone(); }
+    icon(key, fallback)
+}
+
+fn bars(map: &Json) -> Json {
+    let style = |key: &str| object!{"full":mapped(map, key, ""), "empty":mapped(map, "bar_empty", "\u{2b1b}")};
+    object!{"hp":style("hp_full"), "mp":style("mp_full"), "sta":style("sta_full")}
+}
 
 fn rounded(n: f64) -> f64 {
     if n <= -4503599627370496.0 { return n; }
@@ -99,19 +106,19 @@ fn summary(v: &Json) -> String {
     parts.join(" · ")
 }
 
-fn result(v: &Json) -> Json {
+fn result(v: &Json, map: &Json) -> Json {
     let duel = field(v, "id");
     let first = field(v, "challengerUsername");
     let second = field(v, "targetUsername");
     let mut body = vec!["⚔️ **Friendly Simulation Complete**".to_string()];
     if yes(get(v, "isDraw")) {
-        for name in [first, second] { body.push(format!("{} **{name}**", icon("draw", "🤝"))); }
+        for name in [first, second] { body.push(format!("{} **{name}**", mapped(map, "draw", "🤝"))); }
     } else {
         let winner = get(v, "winnerUsername");
         let name = if matches!(winner, Json::Null) { "A player" } else { text(winner) };
-        body.push(format!("{} **{name}**", icon("victory", "🏆")));
-        if winner == get(v, "challengerUsername") { body.push(format!("{} {second}", icon("loss", "☠️"))); }
-        else if winner == get(v, "targetUsername") { body.push(format!("{} {first}", icon("loss", "☠️"))); }
+        body.push(format!("{} **{name}**", mapped(map, "victory", "🏆")));
+        if winner == get(v, "challengerUsername") { body.push(format!("{} {second}", mapped(map, "loss", "☠️"))); }
+        else if winner == get(v, "targetUsername") { body.push(format!("{} {first}", mapped(map, "loss", "☠️"))); }
     }
     let details = summary(get(v, "summary"));
     if !details.is_empty() { body.push(details); }
@@ -124,7 +131,7 @@ pub(super) fn call(name: &str, a: &Json, b: &Json, c: &Json, d: &Json) -> Option
     Some(match name {
         "DUEL_CUSTOM_EMOJI" => custom(),
         "DEFAULT_DUEL_BAR_WIDTH" => Json::from(DEFAULT_BAR_WIDTH),
-        "DEFAULT_DUEL_EMOJI" => bars(),
+        "DEFAULT_DUEL_EMOJI" => bars(&Json::Null),
         "DEFAULT_DUEL_ACTION_ICONS" => icons(&["physical", "magic", "crit", "miss", "heal_hp", "heal_sta", "heal_mp",
             "defend", "counter", "ward", "potion", "cleanse", "ko"]),
         "DEFAULT_DUEL_RESULT_ICONS" => icons(&["victory", "draw", "loss"]),
@@ -142,8 +149,8 @@ pub(super) fn call(name: &str, a: &Json, b: &Json, c: &Json, d: &Json) -> Option
             let s = format!("🚫 Friendly simulation declined by {}.", field(a, "declinerMention"));
             card(vec![display(&s)], &Json::from(0xc0392bu32), &Json::Null, false)
         }
-        "buildResultCard" => result(a),
-        "buildReplayCard" => replay(a, b),
+        "buildResultCard" => result(a, b),
+        "buildReplayCard" => replay(a, b, c),
         _ => return None,
     })
 }
@@ -236,7 +243,7 @@ fn remaining(used: usize) -> usize
     3800usize.saturating_sub(used)
 }
 
-fn replay(v: &Json, styles: &Json) -> Json {
+fn replay(v: &Json, styles: &Json, map: &Json) -> Json {
     let page = count(number(get(v, "page")));
     let size = count(number(get(v, "pageSize")));
     let more = yes(get(v, "hasMore"));
@@ -245,7 +252,7 @@ fn replay(v: &Json, styles: &Json) -> Json {
     let entries: Vec<(usize, &Json)> = list(get(v, "entries")).iter().take(size).enumerate()
         .filter(|(_, e)| !redundant(e)).collect();
     if let Some((_, last)) = entries.last() {
-        let resources = if matches!(styles, Json::Null) { fighters(last, get(v, "summary"), &bars()) }
+        let resources = if matches!(styles, Json::Null) { fighters(last, get(v, "summary"), &bars(map)) }
             else { fighters(last, get(v, "summary"), styles) };
         if !resources.is_empty() {
             parts.push(display(&resources));
@@ -255,8 +262,8 @@ fn replay(v: &Json, styles: &Json) -> Json {
         let mut log = Vec::new();
         for (index, e) in entries {
             let n = page.saturating_sub(1).saturating_mul(size).saturating_add(index).saturating_add(1);
-            let mut line = format!("{} **#{n}** {}", icon(action(e), ""), entry(e));
-            if knockout(e) { line.push(' '); line.push_str(&icon("ko", "💀")); }
+            let mut line = format!("{} **#{n}** {}", mapped(map, action(e), ""), entry(e));
+            if knockout(e) { line.push(' '); line.push_str(&mapped(map, "ko", "💀")); }
             let length = units(&line);
             if length > remaining(used) {
                 log.push("_Replay page truncated for Discord._".to_string());

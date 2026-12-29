@@ -130,7 +130,11 @@ def setup():
 def emojis():
     box.received.clear()
     invoke('emojis', 'absent', error='PNG')
-    invoke('emojis', '.', DISCORD_CLIENT_ID='bad', error='DISCORD_CLIENT_ID')
+    for key in ENV:
+        invoke('emojis', '.', error=key, **{key: ''})
+    for key in ('DISCORD_WELCOME_CHANNEL_ID', 'DISCORD_SUPPORT_STAFF_ROLE_IDS', 'DISCORD_XP_IGNORED_CHANNEL_IDS',
+                'DISCORD_XP_ELIGIBLE_CHANNEL_IDS', 'DISCORD_LEVEL_ROLE_MAP', 'DISCORD_EMOJI_MAP', 'LOG_LEVEL'):
+        invoke('emojis', '.', error=key, **{key: 'bad'})
     assert not box.received
     (folder / 'icons').mkdir()
     (folder / 'icons/ko.PNG').write_bytes(b'abc')

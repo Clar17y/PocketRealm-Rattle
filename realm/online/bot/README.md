@@ -79,3 +79,14 @@ it reports and run it again.
 Copy the printed IDs to the bot settings. If the API mirrors reports, copy
 DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL from the working folder's `.discord-setup.env`
 to the API's private settings. Keep this file private. Setup replaces it with mode 0600.
+
+## Upload duel images
+
+With the bot settings above, run `./discordbot emojis FOLDER`. Put the PNG bars in
+that folder and action icons in its `icons` subfolder. The name before the extension
+is the Discord emoji name. Use two to 32 letters, digits or underscores.
+The command reuses names already in the application. If it stops, run it again.
+
+Copy the printed DISCORD_EMOJI_MAP value into the bot environment and restart the bot.
+Quote the value in a shell. Keep any other overrides you need in the same comma-separated
+list. Names without an override keep their built-in images.

@@ -24,6 +24,7 @@ pub mod flows {
 mod jobs;
 mod setup;
 mod tools;
+mod emojis;
 mod log;
 mod roles;
 mod welcome;
@@ -45,7 +46,7 @@ fn log_line(severity: &str, message: &str) {
     println!("{{\"level\":\"{severity}\",\"msg\":\"{message}\"}}");
 }
 
-fn settings() -> Option<Json> {
+fn settings() -> Result<Json, &'static str> {
     let mut vars = Vec::new();
     for key in [
         "DISCORD_BOT_TOKEN", "DISCORD_CLIENT_ID", "DISCORD_GUILD_ID", "POCKETREALM_API_BASE_URL",
@@ -57,12 +58,12 @@ fn settings() -> Option<Json> {
     ] {
         if let Ok(value) = std::env::var(key) { vars.push((key.to_string(), Json::Text(value))); }
     }
-    botrules::config(&Json::Object(vars))
+    botrules::checked_config(&Json::Object(vars))
 }
 
 fn run(now: fn() -> u64, speed: u32) -> Result<(), &'static str> {
     let signals = Signals::new(&[Signal::Interrupt, Signal::Terminate]).map_err(|_| "Cannot receive stop signals.")?;
-    let mut settings = settings().ok_or("Invalid or missing bot settings.")?;
+    let mut settings = settings().map_err(|_| "Invalid or missing bot settings.")?;
     let trust = Trust::load().ok_or("Cannot read SSL_CERT_FILE.")?;
     let token = text(&settings, "token").to_string();
     let guild = text(&settings, "guildId");
@@ -76,7 +77,7 @@ fn run(now: fn() -> u64, speed: u32) -> Result<(), &'static str> {
             discord.register(guild, botcards::commands()).map_err(|_| "Cannot register Discord commands.")?;
             return Ok(());
         }
-        Some(_) => return Err("Expected register or no arguments."),
+        Some(_) => return Err("Expected setup, emojis FOLDER, register or no arguments."),
         None => {}
     }
     let game = Game::new(&trust, text(&settings, "apiBaseUrl"), text(&settings, "internalApiKey"))
@@ -97,6 +98,7 @@ pub fn start(now: fn() -> u64, speed: u32) -> ExitCode {
     if offline(arg.as_deref(), std::env::var("NODE_ENV").ok().as_deref()) { return ExitCode::SUCCESS; }
     if arg.as_deref() == Some("pure") { return pure::run(); }
     if arg.as_deref() == Some("setup") { return tools::finish(setup::run(speed)); }
+    if arg.as_deref() == Some("emojis") { return tools::finish(emojis::run(speed)); }
     match run(now, speed) {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {

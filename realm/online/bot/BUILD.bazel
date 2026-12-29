@@ -1,6 +1,7 @@
 load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
 
 BOT_DEPS = [
+    "//realm/base64:base64",
     "//realm/json:json",
     "//realm/online/bot/rules:botrules",
     "//realm/online/bot/cards:botcards",

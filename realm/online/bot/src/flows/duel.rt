@@ -131,7 +131,7 @@ fn replay(bot: &Bot, i: &Interaction, id: &str, page: &Json) -> Done {
     let page = botcards::show(page);
     let path = format!("{API}/duels/{id}/replay?page={page}");
     if let Some(replay) = bot.game.get(&path).ok().and_then(|value| replay_data(&value).cloned()) {
-        if let Ok(data) = card("discord/duelCard", "buildReplayCard", &[replay]) {
+        if let Ok(data) = card("discord/duelCard", "buildReplayCard", &[replay, Json::Null, get(&bot.settings, "emojiMap").clone()]) {
             if edit(bot, i, data).is_ok() { return Ok(()); }
         }
     }
@@ -165,7 +165,7 @@ pub fn run(bot: &Bot, i: &Interaction) -> Done {
     match bot.game.post(&format!("{API}/duels/{id}/resolve"), body) {
         Err(error) => follow(bot, i, resolution_error(bot, &error)),
         Ok(value) => match resolved(&value) {
-            Some(duel) => apply(bot, i, card("discord/duelCard", "buildResultCard", &[duel.clone()])?, true),
+            Some(duel) => apply(bot, i, card("discord/duelCard", "buildResultCard", &[duel.clone(), get(&bot.settings, "emojiMap").clone()])?, true),
             // The button is already acknowledged. Leave the public challenge intact.
             None => Ok(()),
         },
@@ -220,6 +220,9 @@ fn draw_without_winner_and_replay_icons() {
     let duel = resolved(&response).unwrap();
     let result = botcards::show(&card("discord/duelCard", "buildResultCard", &[duel.clone()]).unwrap());
     assert_eq!(result.matches("<:draw:").count(), 2);
+    let map = object!{"draw":"<:draw:1500000000000000001>"};
+    let custom = card("discord/duelCard", "buildResultCard", &[duel.clone(), map]).unwrap();
+    assert_eq!(botcards::show(&custom).matches("<:draw:1500000000000000001>").count(), 2);
     assert!(result.contains("duel:replay:d1:1") && !result.contains("duel:accept:") && !result.contains("duel:decline:"));
     let entries = vec![object!{"action":"spell","spellName":"Mend","healAmount":7u32},
         object!{"action":"spell","spellName":"Spark","isCritical":true,"targetMagicDefence":2u32,"damage":9u32}];

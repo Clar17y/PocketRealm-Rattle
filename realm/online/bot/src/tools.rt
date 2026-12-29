@@ -10,7 +10,11 @@ pub fn finish(output: ResultOf<String>) -> ExitCode {
         Ok(_) => "Cannot write to stdout.",
         Err(reason) => reason,
     };
-    let _ = writeln!(io::stderr(), "{error}");
+    if error.contains('_') && !error.contains(' ') {
+        let _ = writeln!(io::stderr(), "Check {error}.");
+    } else {
+        let _ = writeln!(io::stderr(), "{error}");
+    }
     ExitCode::FAILURE
 }
 
