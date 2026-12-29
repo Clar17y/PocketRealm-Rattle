@@ -1,6 +1,6 @@
 use super::*;
 
-pub fn triage(ticket: &Json, map: &Json) -> Json {
+pub fn triage(ticket: &Json, map: &Json) -> Option<Json> {
     let id = field(ticket, "publicId");
     let action = |key: &str, label: &str, style: u32| button(components::support(key, id), label, style);
     let rows = vec![
@@ -10,9 +10,10 @@ pub fn triage(ticket: &Json, map: &Json) -> Json {
     ];
     let summary = field(ticket, "summary");
     let realm = match get(ticket, "realmLabel") { Json::Text(s) => s.as_str(), _ => "Unknown" };
-    let flags = strings(get(ticket, "sensitivityFlags"));
+    let Json::List(items) = ticket.get("sensitivityFlags")? else { return None; };
+    let flags: Vec<_> = items.iter().map(text).collect();
     let sensitivity = if flags.is_empty() { "none".to_string() } else { flags.join(", ") };
-    lines("support", &format!("{id} - {}", field(ticket, "title")), &[
+    Some(lines("support", &format!("{id} - {}", field(ticket, "title")), &[
         if summary.is_empty() { "No summary provided.".to_string() } else { summary.to_string() },
         format!("Status: `{}`", field(ticket, "status")),
         format!("Privacy: `{}`", field(ticket, "privacy")),
@@ -21,7 +22,7 @@ pub fn triage(ticket: &Json, map: &Json) -> Json {
         format!("Realm: {realm}"),
         format!("Sensitivity: {sensitivity}"),
         format!("Created: {}", timestamp(field(ticket, "createdAt"), "f", "<t:NaN:f>")),
-    ], map, &object!{ "accentColor": 0x2f80edu32, "actionRows": rows })
+    ], map, &object!{ "accentColor": 0x2f80edu32, "actionRows": rows }))
 }
 
 pub(super) fn rows(preferences: &Json) -> Vec<Json> {

@@ -1,0 +1,32 @@
+// Only fixed descriptions, counts and validated identifiers belong here.
+fn level(name: &str) -> u8 {
+    match name {
+        "trace" => 0, "debug" => 1, "info" => 2, "warn" => 3, "error" => 4, "fatal" => 5, "silent" => 6,
+        _ => 2,
+    }
+}
+
+pub fn write(severity: &str, message: &str) {
+    let minimum = std::env::var("LOG_LEVEL").unwrap_or_else(|_| {
+        if std::env::var("NODE_ENV").ok().as_deref() == Some("production") { "info".into() } else { "debug".into() }
+    });
+    if level(severity) >= level(&minimum) {
+        println!("{{\"level\":\"{severity}\",\"msg\":\"{message}\"}}");
+    }
+}
+
+pub fn warn(message: &'static str) { write("warn", message); }
+pub fn debug(message: &'static str) { write("debug", message); }
+
+pub fn id(value: &str) -> &str {
+    if !value.is_empty() && value.len() <= 20 && value.bytes().all(|b| b.is_ascii_digit()) { value } else { "unknown" }
+}
+
+#[test]
+fn log_filter_and_ids() {
+    for pair in ["debug","info","warn","error","fatal","silent"].windows(2) {
+        assert!(level(pair[0]) < level(pair[1]));
+    }
+    assert_eq!(id("123"), "123");
+    for bad in ["", "123\n", "123\"", "text"] { assert_eq!(id(bad), "unknown"); }
+}

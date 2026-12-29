@@ -21,6 +21,14 @@ fn finish(receipt: Done, register: impl FnOnce()) -> Done {
     receipt
 }
 
+fn public_message_id(message: &Json) -> Option<&str> {
+    let id = match message.get("id") {
+        Some(Json::Text(id)) => id.as_str(),
+        _ => field(get(get(message, "resource"), "message"), "id"),
+    };
+    (!id.is_empty()).then_some(id)
+}
+
 fn challenge_id(result: &Json) -> Option<&str> {
     let id = field(get(result, "duel"), "id");
     (!id.trim().is_empty() && !id.contains(':')).then_some(id)
@@ -84,8 +92,8 @@ fn challenge(bot: &Bot, i: &Interaction) -> Done {
     let receipt = edit(bot, i, status(bot, "success", "Posted", "Friendly simulation challenge posted."));
     finish(receipt, || {
         // Only the public message can be registered. The private receipt has a separate ID.
-        if let Some(Json::Text(message_id)) = message.get("id").or_else(|| get(get(&message, "resource"), "message").get("id")) {
-            let _ = bot.game.post(&format!("{API}/duels/{}/message", encoded(id)), object!{"messageId": message_id.as_str()});
+        if let Some(message_id) = public_message_id(&message) {
+            let _ = bot.game.post(&format!("{API}/duels/{}/message", encoded(id)), object!{"messageId": message_id});
         }
     })
 }
@@ -193,5 +201,14 @@ fn malformed_resolution() {
 fn malformed_replay() {
     for data in [Json::from("<html>"), object!{}, object!{"replay":Json::Null}, object!{"replay":object!{}}] {
         assert!(replay_data(&data).is_none());
+    }
+}
+
+#[test]
+fn public_message_prefers_outer_string_even_when_empty() {
+    let nested = object!{"message":object!{"id":"nested"}};
+    assert_eq!(public_message_id(&object!{"resource":nested.clone()}), Some("nested"));
+    for (id, expected) in [(Json::Null, Some("nested")), ("".into(), None), ("outer".into(), Some("outer"))] {
+        assert_eq!(public_message_id(&object!{"id":id,"resource":nested.clone()}), expected);
     }
 }

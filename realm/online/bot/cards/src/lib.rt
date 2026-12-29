@@ -90,14 +90,25 @@ pub fn call(path: &str, name: &str, args: &[Json]) -> Option<Json> {
     Some(match (path, name) {
         ("commands/definitions", "buildCommandDefinitions") => commands(),
         ("discord/components", _) => return components::call(name, s, b),
+        ("utils", "isRecord") => Json::Flag(matches!(a, Json::Object(_))),
+        ("utils", "compactStrings") => Json::from(strings(a)),
+        ("utils", "formatPercent") => Json::from(duel::percent(number(a))),
+        ("utils", "readNumber") => duel::num(a, text(b)).map_or(Json::Null, Json::Number),
+        ("utils", "readString") => {
+            let value = field(a, text(b));
+            if botrules::trimmed(value).is_empty() { Json::Null } else { value.into() }
+        }
         ("utils", "escapeDiscordText") => Json::from(escape(s)),
         ("utils", "truncateText") => Json::from(truncate(s, count(number(b)))),
         ("utils", "formatDiscordTimestamp") => Json::from(timestamp(s, text(b), text(c))),
         ("discord/messageFormat", "compactLines") => Json::from(strings(a).join("\n")),
         ("discord/messageFormat", "botHeadline") => Json::from(headline(s, text(b), c)),
         ("discord/messageFormat", "botStatus") => Json::from(format!("{} - {}", headline(s, text(b), d), text(c))),
-        ("discord/v2Card", "textCard") =>
-            lines(field(a, "emojiKey"), field(a, "title"), &strings(get(a, "lines")), get(a, "emojiMap"), a),
+        ("discord/v2Card", "textCard") => {
+            let rows = get(a, "lines");
+            if list(rows).contains(&Json::Null) { return None; }
+            lines(field(a, "emojiKey"), field(a, "title"), &strings(rows), get(a, "emojiMap"), a)
+        }
         ("discord/v2Card", "statusCard") => lines(s, text(b), &[text(c).to_string()], d, arg(args, 4)),
         ("discord/welcome", "buildWelcomeCard") => welcome(s, b),
         ("discord/welcome", "shouldWelcomeAfterMemberUpdate") =>
@@ -107,7 +118,7 @@ pub fn call(path: &str, name: &str, args: &[Json]) -> Option<Json> {
         ("interactions/reportCommand", "isReportModalCustomId") => Json::Flag(s.starts_with("report:")),
         ("interactions/reportCommand", "buildReportModal") => components::report_form(s),
         ("interactions/playerCommands", _) => return player::build(name, a, b),
-        ("support/triageCards", "buildTriageCard") => triage(a, b),
+        ("support/triageCards", "buildTriageCard") => return triage(a, b),
         ("interactions/notifyCommand", "buildPreferenceCard") => preference(a, b),
         ("interactions/notifyCommand", "buildPreferenceComponents") => Json::List(notices::rows(a)),
         ("notifications/notificationPoll", "buildNotificationCard") => notification(a, text(b), c),
