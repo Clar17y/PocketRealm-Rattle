@@ -586,6 +586,39 @@ mod tests {
     }
 
     #[test]
+    fn comfort_reset_reports_a_weak_password_before_an_expired_code() {
+        use crate::sign_in::{Answer, Desk};
+        use crate::account_page::Door;
+        let group = crate::circle::Circle::fixture(&["Alder", "Briar"], 0, Vec::new());
+        let camp = crate::bosses::tests::Camp::new("reset-reason", &group, &[]);
+        let mut shared = crate::shared_files::tests::seen(&camp.store);
+        let mut desk = Desk::open(&shared, &group).unwrap();
+        desk.sessions.members[0].recovery = Some(("example".to_string(), Ticket { unused:true, issued:0 }));
+        let mut ask = |at, password: &str, confirm: &str| {
+            let body = format!("name=Alder&code=example&password={password}&confirm={confirm}");
+            match desk.door(&camp.store, &group, &mut shared, Door::Reset, &body, at).unwrap() {
+                Answer::Page(status, html) => (status, html),
+                _ => panic!("expected a reset page"),
+            }
+        };
+        let good = "correct-horse";
+        for (at, password, confirm, reason) in [
+            (HOUR + 1, "PASSWORD123", "PASSWORD123", "too common"),
+            (HOUR + 1, good, good, "Invalid or expired recovery code"),
+            (HOUR + 1, good, "other", "Invalid or expired recovery code"),
+            (HOUR, "short", "short", "at least 10"),
+            (HOUR, good, "other", "Passwords do not match"),
+        ] {
+            let (status, html) = ask(at, password, confirm);
+            assert!(status == 400 && html.contains(reason));
+        }
+        assert!(desk.sessions.recoverable(Some(1), "example", HOUR));
+        assert_eq!(desk.sessions.redeem(1, "example", HOUR), Ok(true));
+        assert_eq!(desk.sessions.redeem(1, "example", HOUR), Ok(false));
+        camp.close();
+    }
+
+    #[test]
     fn a_recovery_code_works_once_and_a_newer_one_replaces_it() {
         let mut s = Sessions::new(&[true, true]).unwrap();
         assert!(!s.recoverable(Some(1), "", 0));

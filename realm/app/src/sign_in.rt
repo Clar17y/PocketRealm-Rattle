@@ -33,14 +33,17 @@ fn find(group: &Circle, name: &str) -> Option<u32> {
 
 /// The original's order and messages for a new password. Its account page has
 /// other words for two different entries.
-fn refused(password: &str, confirm: &str, mismatch: &'static str) -> Option<&'static str> {
+fn password_issue(password: &str) -> Option<&'static str> {
     match accounts::password(password) {
         accounts::SHORT => Some("Password must be at least 10 characters"),
         accounts::LONG => Some("Password must be at most 100 characters"),
         accounts::COMMON => Some("That password is too common — please choose something less guessable"),
-        _ if password != confirm => Some(mismatch),
         _ => None,
     }
+}
+
+fn refused(password: &str, confirm: &str, mismatch: &'static str) -> Option<&'static str> {
+    password_issue(password).or_else(|| (password != confirm).then_some(mismatch))
 }
 
 struct Fields {
@@ -127,16 +130,16 @@ impl Desk {
                 let message = "If that name has an account, a recovery code should now be on the host's terminal.";
                 Ok(Answer::Page(200, account_page::door(Door::Reset, message, false, &f.name)))
             }
-            Door::Reset => match actor.filter(|_| self.sessions.recoverable(actor, &f.code, now)) {
-                None => refuse(400, "Invalid or expired recovery code"),
-                Some(actor) => {
-                    if let Some(message) = refused(&f.password, &f.confirm, MISMATCH) { return refuse(400, message); }
-                    if !self.sessions.redeem(actor, &f.code, now)? { return Err("INVALID_STATE"); }
-                    self.renew(store, group, shared, actor, &f.password, now)?;
-                    let message = "Password reset successfully. Please log in with your new password.";
-                    Ok(Answer::Page(200, account_page::door(Door::SignIn, message, false, &f.name)))
-                }
-            },
+            Door::Reset => {
+                let ready = actor.filter(|_| self.sessions.recoverable(actor, &f.code, now));
+                if let Some(message) = password_issue(&f.password) { return refuse(400, message); }
+                let Some(actor) = ready else { return refuse(400, "Invalid or expired recovery code"); };
+                if f.password != f.confirm { return refuse(400, MISMATCH); }
+                if !self.sessions.redeem(actor, &f.code, now)? { return Err("INVALID_STATE"); }
+                self.renew(store, group, shared, actor, &f.password, now)?;
+                let message = "Password reset successfully. Please log in with your new password.";
+                Ok(Answer::Page(200, account_page::door(Door::SignIn, message, false, &f.name)))
+            }
         }
     }
 
