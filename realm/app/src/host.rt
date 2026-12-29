@@ -312,7 +312,7 @@ fn listed(code: &str) -> &'static str {
     match code {
         "NOT_FOUND" => "There is no report with this id.",
         "STALE_FORM" => "Its reference does not belong to this report. Export the reports again.",
-        "REPORTS_FULL" => host_page::why(code),
+        "REPORT_LIMIT" | "REPORTS_FULL" => host_page::why(code),
         _ => "One of its values is outside its limits.",
     }
 }
@@ -1240,6 +1240,40 @@ mod tests {
     }
 
     fn encoded(text: &str) -> String { text.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{:02X}", b) }).collect() }
+
+    #[test]
+    fn reopening_reports_respects_the_limit_in_both_forms() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("reopen-limit", &group, &members);
+        let mut p = opened(&camp, at);
+        let send = |p: &mut Realms, actor, i| {
+            let report = report_store::tests::report(actor, &format!("Missing item {}", i), at);
+            let after = p.office.state.reports.written;
+            p.office.hear(&mut p.home.parts(&camp.store).0, report, after).unwrap();
+        };
+        let change = |p: &mut Realms, id, state| {
+            let body = format!("report={}&state={}&note=&duplicates=&flags=", id, state);
+            p.triage(&camp.store, true, &mut Form::new(&body), at, 0)
+        };
+        send(&mut p, 1, 1);
+        change(&mut p, 1, 7).unwrap();
+        for id in 2..=21 { send(&mut p, 1, id); }
+        send(&mut p, 2, 22);
+        change(&mut p, 22, 7).unwrap();
+        let before = p.office.state.clone();
+        assert_eq!(change(&mut p, 1, 1).err(), Some("REPORT_LIMIT"));
+        let line = |id| format!(r#"{{"id":"SUP-{}","reference":"{}","status":"needs_info"}}"#,
+            id, before.reports.find(id).unwrap().reference());
+        let body = format!("list={}", encoded(&[line(2), line(1)].join("\n")));
+        let (status, html) = p.triage(&camp.store, false, &mut Form::new(&body), at, 0).unwrap();
+        assert!(status == 400 && html.contains("Decision 2: This member already has 20 reports waiting"));
+        assert!(p.office.state == before);
+        let mut p = opened(&camp, at);
+        assert!(p.office.state == before);
+        for (id, state) in [(2, 1), (22, 1), (2, 7), (1, 1)] { change(&mut p, id, state).unwrap(); }
+        assert_eq!(opened(&camp, at).office.state.reports.find(1).unwrap().state, 1);
+        camp.close();
+    }
 
     #[test]
     fn reports_reach_the_host_and_nobody_else() {

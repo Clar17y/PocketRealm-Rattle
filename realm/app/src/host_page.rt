@@ -77,6 +77,7 @@ pub fn why(code: &str) -> &'static str {
         "EXPEDITION_LOCKED" => "This character is on an expedition. Wait until it has ended.",
         "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" => "This character does not know that zone yet.",
         "ALREADY_IN_ZONE" => "This character is already there.",
+        "REPORT_LIMIT" => "This member already has 20 reports waiting. Answer one before reopening another.",
         "REPORTS_FULL" => "There is no room for that text. Close some reports first.",
         "NOTHING_TO_TAKE_BACK" => "There is nothing to take back.",
         "PLAYED_SINCE" => "The member has played since that change, so it can no longer be taken back.",
