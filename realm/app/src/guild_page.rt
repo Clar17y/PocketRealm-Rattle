@@ -637,9 +637,10 @@ impl Screen<'_> {
         let leader = self.seat.role == LEADER;
         let rev = self.v.revision;
         out.push_str(r#"<section class="panel content"><h2>Members</h2>"#);
+        out.push_str("<p>Contributions show tax received by the treasury. Project gifts appear in Projects. Fixed costs round up and tax rounds down.</p>");
         for (player, s) in list {
             let name = self.name(player)?;
-            let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>{}{}</span></h3><p>Level {} · Contributed {} turns</p>"#,
+            let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>{}{}</span></h3><p>Level {} · Contributed {} turns in tax</p>"#,
                 name, role(s.role), if guildworks::active(s.active, self.v.now) { " · Active" } else { "" },
                 self.v.levels[player as usize - 1], amount(s.given));
             if player != self.v.actor && self.seat.role != MEMBER && s.role != LEADER {
@@ -662,7 +663,7 @@ impl Screen<'_> {
 
     fn upgrades(&self, out: &mut String, own: &Guild, staff: bool) {
         let active = self.hall.seats.iter().filter(|s| s.guild == own.id && guildworks::active(s.active, self.v.now)).count();
-        let _ = write!(out, r#"<section class="panel content"><p>Each active member adds a tenth of the listed bonus, up to ten members. Only active members receive it.</p><p>Active members now: {}.</p></section>"#, active);
+        let _ = write!(out, r#"<section class="panel content"><p>Each active member adds a tenth of the listed bonus, up to ten members. You get bonuses for 48 hours after joining or adding at least one turn of tax to the treasury.</p><p>Active members now: {}.</p></section>"#, active);
         let scaled = |kind, tier| f64::from_bits(guildworks::bonus(guildworks::strength(kind, tier), active as u32, 0, 0).to_bits()) * 100.0;
         for kind in 0..5u32 {
             let running = own.running(kind, self.v.now);
@@ -963,11 +964,11 @@ fn contract_goal(kind: u32) -> &'static str {
     match kind {
         0 => "Defeat monsters.",
         1 => "Defeat monsters of any family.",
-        2 => "Sign up for world boss rounds.",
+        2 => "Each manual boss sign-up or press of “Save choice” counts, even without changes. Automatic sign-ups do not count.",
         3 => "Craft items.",
         4 => "Craft rare, epic or legendary items.",
-        5 => "Gather resources.",
-        6 => "Spend turns exploring.",
+        5 => "Each gathering action counts once, regardless of yield.",
+        6 => "Only turns spent exploring after the board opens count. Tax is excluded.",
         _ => "Win Arena fights as the defender.",
     }
 }
@@ -1329,7 +1330,9 @@ mod tests {
         let mut camp = crate::guild::tests::officers("goals", 11);
         assert_eq!(camp.decide(1, Act::Draw), 0);
         let page = show(&camp, 2, "/guild/contracts").unwrap();
-        assert!(page.contains("Spend turns exploring."));
+        assert!(page.contains("Only turns spent exploring after the board opens count. Tax is excluded."));
+        assert!(contract_goal(2).contains("Save choice") && contract_goal(2).contains("Automatic sign-ups do not count"));
+        assert!(contract_goal(5).contains("once, regardless of yield"));
         for c in &camp.guilds.present.hall.guilds[0].contracts {
             assert!(page.contains(contract_goal(c.offer.kind)));
         }
@@ -1343,6 +1346,10 @@ mod tests {
         camp.guild(5);
         camp.raise(0);
         let page = show(&camp, 2, "/guild/upgrades").unwrap();
+        assert!(page.contains("48 hours after joining or adding at least one turn of tax"));
+        let members = show(&camp, 2, "/guild/members").unwrap();
+        assert!(members.contains("tax received by the treasury") && members.contains("Project gifts appear in Projects"));
+        assert!(members.contains("Contributed 0 turns in tax"));
         assert!(page.contains("Active members now: 3") && page.contains("Now +4.5%"));
         assert!(page.contains("With current members: +1.5%"));
         camp.now += 3 * 86_400_000;
