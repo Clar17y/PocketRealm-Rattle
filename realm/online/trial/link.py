@@ -227,6 +227,13 @@ class Link:
     def __call__(self, line):
         return self.say(line)[1]
 
+    def noted(self, *lines):
+        """These are all of its notes. They take a way of their own, so they can come a moment after the answer."""
+        try:
+            eventually(lambda: self.notes == [*lines], 2)
+        except AssertionError:
+            raise AssertionError(self.notes) from None
+
 
 @contextmanager
 def linked(url, **env):
@@ -461,7 +468,7 @@ def late(_):
             assert answer == "away" and taken < 50 and len(box.heard("GET")) == 1, (answer, taken)
             time.sleep(1.1)
             assert link("ask 1000 GET b") == "'B'"
-            assert link.notes == ["Redis is away. There was no answer in time.\n", "Redis is back.\n"], link.notes
+            link.noted("Redis is away. There was no answer in time.\n", "Redis is back.\n")
 
 
 def halves(_):
@@ -502,7 +509,7 @@ def refused(_):
         for _ in range(3):
             assert link("ask 500 WRITE private-key private-value") == "away"
             assert link("ask 500 GET b") == "'B'"
-        assert link.notes == ["A command to Redis failed. It refuses with the code ERR.\n"], link.notes
+        link.noted("A command to Redis failed. It refuses with the code ERR.\n")
 
 
 def restart(_):
@@ -529,8 +536,8 @@ def patience(_):
         box.close()
         taken, answer = link.say("ask 500 GET b")
         assert answer == "away" and taken < 100, (answer, taken)
-        assert link.notes == ["Redis is away. There was no answer in time.\n", "Redis is back.\n",
-                              "Redis is away. Nobody answers at its host and port, or nobody knows the name of the host.\n"], link.notes
+        link.noted("Redis is away. There was no answer in time.\n", "Redis is back.\n",
+                   "Redis is away. Nobody answers at its host and port, or nobody knows the name of the host.\n")
     # A server that logs less says nothing about it.
     with redis() as box, linked(box.url, QUIET="1") as link:
         box.plan("GET", "close")
@@ -627,8 +634,8 @@ def hearing(_):
             eventually(lambda: link.heard.count("joined") == number, 8)
             box.publish("room#2", str(number))
             eventually(lambda: link.heard[-1] == f"room#2 {number}")
-        assert link.notes[-2:] == ["No messages come from Redis. The connection broke, or its host and port don't answer as Redis does.\n",
-                                   "Messages come from Redis again.\n"], link.notes
+        eventually(lambda: link.notes[-2:] == ["No messages come from Redis. The connection broke, or its host and port don't answer as Redis does.\n",
+                                               "Messages come from Redis again.\n"])
 
 
 def changed(_):
@@ -639,7 +646,8 @@ def changed(_):
         box.open()
         for _ in range(10):
             assert link("ask 500 GET b") == "away"
-        assert len(box.heard("AUTH")) == 2 and link.notes == ["Redis is away. It refuses the password with the code WRONGPASS.\n"], link.notes
+        assert len(box.heard("AUTH")) == 2, box.heard()
+        link.noted("Redis is away. It refuses the password with the code WRONGPASS.\n")
 
 
 def idle(_):
