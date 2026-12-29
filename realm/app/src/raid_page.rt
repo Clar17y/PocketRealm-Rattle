@@ -102,7 +102,7 @@ fn needed(run: &Run) -> String {
 pub fn recruiting(out: &mut String, state: &State, guild: u32, actor: u32, now: u64) {
     let Some(run) = state.open(guild).filter(|r| r.step.status == RECRUITING) else { return };
     let _ = write!(out, r#"<div class="notice"><a href="/expeditions">Tier {} expedition</a> is recruiting. "#, run.tier);
-    let paid = run.party.iter().any(|m| m.actor == actor);
+    let paid = run.mate(actor).is_some();
     if paid { out.push_str("You’re signed up for this attempt. "); }
     else if run.step.wipes > 0 { out.push_str("After a defeat you must sign up again. "); }
     if run.step.next > now {
@@ -227,9 +227,13 @@ fn attempts_so_far(out: &mut String, run: &Run) {
     if run.step.wipes > 0 { let _ = write!(out, "<p>Attempt {}/3</p>", run.step.wipes + 1); }
 }
 
-// A recall can leave an empty retry after the last fight.
+fn contributed(sides: &[(u32, u64, i64)]) -> bool {
+    sides.iter().any(|s| s.1 != 0 || s.2 != 0)
+}
+
+// A recall can leave an empty retry. Contributions survive a pruned log.
 fn reached(run: &Run) -> Option<usize> {
-    run.tries.iter().rposition(|t| !t.recalled || !t.bouts.is_empty() || t.room > 0)
+    run.tries.iter().rposition(|t| !t.recalled || !t.bouts.is_empty() || t.room > 0 || contributed(&t.sides))
 }
 
 fn attempt(run: &Run, number: u32) -> Option<Attempt<'_>> {
@@ -277,8 +281,12 @@ impl Scene<'_> {
         if run.step.status == COMPLETED {
             let _ = write!(out, "<p>Tier {} expedition complete!</p>", run.tier);
             if last.is_some_and(|t| t.sides.iter().any(|s| s.0 == self.actor)) {
-                let bonus: u32 = run.rooms().0.iter().map(|f| raids::tokens(f.0, run.tier)).sum();
-                let _ = write!(out, "<p>You earned {} extra tokens for finishing. No items dropped.</p>", bonus);
+                if self.g.raids.tokens == u32::MAX {
+                    out.push_str("<p>Your token balance is at its limit. No items dropped.</p>");
+                } else {
+                    let bonus: u32 = run.rooms().0.iter().map(|f| raids::tokens(f.0, run.tier)).sum();
+                    let _ = write!(out, "<p>You earned {} extra tokens for finishing. No items dropped.</p>", bonus);
+                }
             }
         } else if run.step.wipes == 3 {
             out.push_str("<p>Expedition failed after 3 attempts.</p>");
@@ -298,6 +306,7 @@ impl Scene<'_> {
         out.push_str(r#"<section class="panel"><h1>Expeditions</h1><p>Embark on multi-room dungeon raids with your guild. Each launch selects a random dungeon theme with unique enemies and bosses. Clear rooms and defeat bosses to earn expedition tokens.</p></section>"#);
         let last = self.state.past(self.guild()).next();
         if let Some(run) = last { self.last_result(out, run); }
+        if self.g.play_lock.is_some() { return; }
         if !self.officer() {
             out.push_str(r#"<section class="panel"><p>Only officers and the guild leader can launch expeditions.</p></section>"#);
             return;
@@ -324,10 +333,12 @@ impl Scene<'_> {
 
     // Everything that names an expedition also names the round it was made for.
     fn order(&self, out: &mut String, run: &Run, verb: &str, confirm: &str, label: &str) {
+        if self.g.play_lock.is_some() { return; }
         button(out, verb, &[("rev", position(run)), ("run", run.id)], confirm, label);
     }
 
     fn choice(&self, out: &mut String, run: &Run, verb: &str, choice: u32, label: &str) {
+        if self.g.play_lock.is_some() { return; }
         button(out, verb, &[("rev", position(run)), ("run", run.id), ("choice", choice)], "", label);
     }
 
@@ -338,6 +349,7 @@ impl Scene<'_> {
     }
 
     fn next(&self, out: &mut String, run: &Run, label: &str) {
+        if self.g.stopped { return; }
         if let Some(actor) = self.held {
             out.push_str(r#"<p class="wear-alert">The next step is delayed. "#);
             if let Ok(name) = self.group.name(actor) { let _ = write!(out, "The save file of {} cannot be read right now. ", name); }
@@ -369,13 +381,14 @@ impl Scene<'_> {
         let _ = write!(out, "<p>{}</p><p>Participants {} / {} · Rooms: {}</p>", raidfight::theme(run.theme), count, LEAST,
             expedition::layout(run.tier - 1).size);
         let _ = write!(out, "<p>{}", needed(run));
-        if count < LEAST as usize {
+        if !self.g.stopped && count < LEAST as usize {
             out.push_str(" The expedition will be called off at the deadline unless enough people sign up or an officer starts it early.");
         }
         out.push_str("</p>");
-        self.next(out, run, "Starts");
+        self.next(out, run, "Sign-up check");
         let code = registration(Some(run), true, self.actor, self.g, self.now)?;
         match code {
+            _ if self.g.play_lock.is_some() && code != 13 => (),
             0 => self.order(out, run, "join", "", &format!("Sign Up ({} turns)", raids::TURNS)),
             12 => { let _ = write!(out, "<p>Level {} Required</p>", raids::least_level(run.tier)); }
             13 => out.push_str("<p><strong>Signed Up</strong></p>"),
@@ -392,7 +405,7 @@ impl Scene<'_> {
             out.push_str("</ul>");
         }
         out.push_str("</section>");
-        Ok(code == 0)
+        Ok(code == 0 && self.g.play_lock.is_none())
     }
 
     fn fighting(&self, out: &mut String, run: &Run) -> Outcome<()> {
@@ -447,9 +460,8 @@ impl Scene<'_> {
         let me = run.mate(self.actor).filter(|m| m.pools[0] > 0);
         let _ = write!(out, r#"<section class="panel"><h2>Participants ({})</h2>"#, run.party.len());
         // The first of equals has the enemies' attention.
-        let mut table: Vec<_> = run.party.iter().filter(|m| m.pools[0] > 0 && m.threat > 0).collect();
-        table.sort_by_key(|m| -m.threat);
-        if let Some(first) = table.first() { let _ = write!(out, "<p>{} has aggro</p>", self.name(first.actor)?); }
+        let first = run.party.iter().filter(|m| m.pools[0] > 0 && m.threat > 0).min_by_key(|m| -m.threat);
+        if let Some(m) = first { let _ = write!(out, "<p>{} has aggro</p>", self.name(m.actor)?); }
         out.push_str("<ul>");
         for m in self.participants(run) {
             let _ = write!(out, "<li><strong>{}</strong>", self.participant(m.actor)?);
@@ -489,12 +501,14 @@ impl Scene<'_> {
     fn attempt(&self, out: &mut String, run: &Run, a: &Attempt, page: u32) -> Outcome<()> {
         let (from, to, pages) = window(a.bouts.len(), page)?;
         let names = a.sides.iter().map(|side| self.name(side.0)).collect::<Outcome<Vec<String>>>()?;
-        let _ = write!(out, r#"<section class="panel"><h2>Attempt {}</h2><p>Reached room {} · {} round{} retained</p>"#, a.number,
-            a.room + 1, a.bouts.len(), plural(a.bouts.len() as u64));
-        if a.bouts.first().is_some_and(|b| b.room != 0 || b.round > 1) {
-            out.push_str("<p>Older rounds are no longer kept.</p>");
-        } else if a.bouts.is_empty() {
-            out.push_str("<p>No rounds recorded for this attempt.</p>");
+        let _ = write!(out, r#"<section class="panel"><h2>Attempt {}</h2>"#, a.number);
+        if a.bouts.is_empty() && a.room == 0 && !contributed(&a.sides) {
+            out.push_str("<p>No rounds retained for this attempt.</p>");
+        } else {
+            let _ = write!(out, "<p>Reached room {} · {} round{} retained</p>", a.room + 1, a.bouts.len(), plural(a.bouts.len() as u64));
+            if a.bouts.first().is_none_or(|b| b.room != 0 || b.round > 1) {
+                out.push_str("<p>Older rounds are no longer kept.</p>");
+            }
         }
         self.contributions(out, &a.sides)?;
         if !a.bouts.is_empty() { out.push_str("<h3>Round Log</h3>"); }
@@ -506,8 +520,9 @@ impl Scene<'_> {
 
     // Links to all attempts but the one that is shown.
     fn attempts(&self, out: &mut String, run: &Run, shown: u32) {
-        let others: Vec<u32> = (1..).take_while(|&n| attempt(run, n).is_some()).filter(|&n| n != shown).collect();
-        if others.is_empty() { return; }
+        let count = run.tries.len() as u32 + run.open() as u32;
+        let others = (1..=count).filter(|&n| n != shown);
+        if count <= 1 { return; }
         out.push_str(r#"<section class="panel"><h2>Other Attempts</h2><div class="row tools">"#);
         for n in others { let _ = write!(out, r#"<a href="/expeditions/{}/{}">Attempt {}</a>"#, run.id, n, n); }
         out.push_str("</div></section>");
@@ -524,7 +539,7 @@ impl Scene<'_> {
             if let Some(a) = attempt(run, number) { self.attempt(out, run, &a, 1)?; }
         }
         self.attempts(out, run, number);
-        Ok(if choosing { None } else { Some(page::pause(run.step.next, self.now, 30)) })
+        Ok(if choosing || self.g.stopped { None } else { Some(page::pause(run.step.next, self.now, 30)) })
     }
 
     fn summary(&self, out: &mut String, run: &Run) {
@@ -592,7 +607,8 @@ impl Scene<'_> {
                 let (piece, stats) = PIECES[item];
                 let price = raids::price(slot as u32);
                 let _ = write!(out, "<li><strong>{} {}</strong> · {} · {} tokens<br>{}<br>", set, piece, place, price, stats);
-                if tokens >= price { page::gear_form(out, self.g.version, "/play/expedition-buy", "item", item as u32, "Purchase"); }
+                if self.g.play_lock.is_some() { out.push_str("Preview only"); }
+                else if tokens >= price { page::gear_form(out, self.g.version, "/play/expedition-buy", "item", item as u32, "Purchase"); }
                 else { out.push_str("Not enough tokens"); }
                 out.push_str("</li>");
             }
@@ -606,8 +622,11 @@ impl Scene<'_> {
 /// comes first.
 pub fn banner(out: &mut String, g: &Game, now: u64) {
     if g.raids.away && !site_fight::locked(g, now) {
-        out.push_str(r#"<div class="notice"><a href="/expeditions">You are on an expedition</a> · Travel, fights, journeys, gathering, crafting and training have to wait until the attempt ends."#);
-        if g.raids.boss_signup { out.push_str(" You can still sign up for a world boss."); }
+        out.push_str(r#"<div class="notice"><a href="/expeditions">You are on an expedition</a> · Travel, hunts, journeys, gathering, crafting, training, Arena challenges and scouting have to wait until all your expedition attempts end. The expedition does not block friendly spars."#);
+        if g.raids.boss_signup && g.version < u32::MAX &&
+            g.projected_hero(now).and_then(|p| camp::view(&p, now)).is_ok_and(|v| v.turns >= crate::boss_log::PLACE as u64) {
+            out.push_str(" You can still sign up for a world boss.");
+        }
         out.push_str("</div>");
     }
 }
@@ -626,9 +645,10 @@ pub fn render(s: &Scene, path: &str, notice: &str) -> Outcome<String> {
     }
     out.push_str(r#"</nav><a href="/guild">Guild</a><a href="/">Back to game</a></div>"#);
     if !notice.is_empty() { let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(notice)); }
+    if let Some(code) = s.g.play_lock { let _ = write!(out, r#"<p class="notice">{}</p>"#, page::reason(code, path)); }
     if matches!(route, Route::Active) && s.state.runs.iter().any(|run|
         run.guild != guild && s.hall.guild(run.guild).is_some() && raids::engaged(run.step.status, run.mate(s.actor).is_some())) {
-        out.push_str(r#"<p class="notice">You still fight for a guild you left. Travel and other fights must wait until all your expedition attempts end. A defeat ends an attempt.</p>"#);
+        out.push_str(r#"<p class="notice">You still fight for a guild you left. Travel and hunts must wait until all your expedition attempts end. A defeat ends an attempt.</p>"#);
     }
     let mut again = None;
     match route {
@@ -657,6 +677,24 @@ pub fn render(s: &Scene, path: &str, notice: &str) -> Outcome<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rest_can_spend_the_turns_for_a_boss() {
+        let now = 1_700_000_000_000;
+        let mut g = Game::create(now, "Hazel").unwrap();
+        g.raids.away = true;
+        g.raids.boss_signup = true;
+        g.hero.turns = crate::boss_log::PLACE as u64;
+        g.hero.hp = 1;
+        let offers = |g: &Game| {
+            let mut html = String::new();
+            banner(&mut html, g, now);
+            html.contains("sign up for a world boss")
+        };
+        assert!(offers(&g));
+        let (rested, _) = g.change(g.version, crate::state::Action::Rest(0, 20), now).unwrap();
+        assert!(!offers(&rested));
+    }
 
     // The shared record checks only the kinds of these lines.
     #[test]

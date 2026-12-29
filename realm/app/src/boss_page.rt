@@ -172,25 +172,25 @@ impl View<'_> {
             icon, title, atlas::name(self.f.zone));
         // Later pages only hold older rounds.
         if page == 1 {
-            self.status(out, now, retry);
+            self.status(out, now, retry, g.stopped);
             if self.f.beaten() { self.victory(out)?; } else {
                 // After a defeat everybody starts again without threat.
                 if self.inside && !self.f.waiting() { self.threat(out)?; }
                 // Whoever can still sign up is not interrupted.
-                if !self.signup(out, g, now)? && !self.f.queue.is_empty() { again = Some(page::pause(if retry > 0 { now + retry } else { self.f.deadline() }, now, 60)); }
+                if !self.signup(out, g, now)? && !g.stopped && !self.f.queue.is_empty() { again = Some(page::pause(if retry > 0 { now + retry } else { self.f.deadline() }, now, 60)); }
             }
         }
         self.rounds(out, page)?;
         Ok(again)
     }
 
-    fn status(&self, out: &mut String, now: u64, retry: u64) {
+    fn status(&self, out: &mut String, now: u64, retry: u64, stopped: bool) {
         let f = self.f;
         out.push_str(r#"<section class="panel">"#);
         health(out, f, "Boss HP");
         let _ = write!(out, "<p>Round {} — {}</p>", f.round, phase(f));
         if let Some(p) = f.past.last().filter(|_| f.waiting()) { self.defeat(out, f.round, p); }
-        if !f.beaten() {
+        if !f.beaten() && !stopped {
             if f.hp() == 0 {
                 out.push_str("<p>The boss has no health left. It falls when somebody is still standing after a round.</p>");
             }
@@ -257,6 +257,10 @@ impl View<'_> {
         let f = self.f;
         let mut open = false;
         let place = f.place(self.actor);
+        if let Some(code) = g.play_lock {
+            let _ = write!(out, "<p>{}</p>", page::reason(code, "/play/boss-join"));
+            return Ok(false);
+        }
         let code = bosses::registration(f, self.actor, g, now)?;
         out.push_str(r#"<section class="panel"><h2>Sign up for next round</h2>"#);
         if let Some(p) = place {

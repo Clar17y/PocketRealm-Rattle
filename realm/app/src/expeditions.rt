@@ -994,6 +994,17 @@ pub mod tests {
             let mut party = reopen(due - 1);
             party.jobs(save, due - 1).unwrap();
             assert_eq!(party.raids.state.run(id).unwrap().step.status, RECRUITING);
+            if count == 4 {
+                assert!(t.page(5, "/expeditions").unwrap().contains("/play/expedition-join"));
+                let closed = party.visit(save, 5, "/expeditions", None, due - 1, &mut 0, false).unwrap();
+                assert!(!closed.contains("/play/expedition-join") && closed.contains("season has ended"));
+                assert!(closed.contains("Sign-up check in"));
+                party.pace = Pace::Still;
+                let frozen = party.visit(save, 1, "/expeditions", None, due - 1, &mut 0, false).unwrap();
+                assert!(frozen.contains("Signed Up") && !frozen.contains("/play/expedition-"));
+                assert!(!frozen.contains("Sign-up check in") && !frozen.contains("http-equiv=\"refresh\""));
+                party.pace = Pace::Quiet;
+            }
             party.jobs(save, due).unwrap();
             let revision = party.raids.state.revision;
             assert_eq!(revision, t.ledger.state.revision + 1);
@@ -1108,7 +1119,10 @@ pub mod tests {
         let page = t.page(3, "/expeditions").unwrap();
         assert_eq!(page.matches("Last expedition").count(), 1);
         assert!(page.contains(&format!("You earned {} extra tokens for finishing. No items dropped.", bonus)));
-        assert!(!t.page(6, "/expeditions").unwrap().contains("You earned"));
+        let mut capped = t.camp.game(3, t.at);
+        capped.raids.tokens = u32::MAX;
+        let full = t.ledger.page(&t.camp.group, &t.hall(), 3, &capped, "/expeditions", t.at).unwrap();
+        assert!(full.contains("token balance is at its limit") && !full.contains("You earned"));
         owed += bonus;
         // However many of its members fought, the guild learns once.
         assert_eq!((t.guild().xp - first, t.guild().level), (25 * rooms + 100, 40));
@@ -1122,6 +1136,10 @@ pub mod tests {
         assert!(t.stopped.as_ref().unwrap().len() >= 6, "{:?}", t.stopped);
         assert_eq!(t.due(t.at + 30 * DAY), None);
         assert!(t.ledger.prepare(&mut t.camp.files(), Command::Round(id), t.at).is_err());
+        t.alter(|hall| hall.guilds[0].mode = guilds::OPEN);
+        t.decree(6, Act::Join { guild:GUILD });
+        let spectator = t.page(6, "/expeditions").unwrap();
+        assert!(spectator.contains("Last expedition") && !spectator.contains("You earned"));
         t.camp.close();
     }
 
@@ -1435,7 +1453,13 @@ pub mod tests {
                 assert!(first.contains(&format!(r#"/expeditions/{id}/2">Attempt 2"#)));
                 t.page(3, &format!("/expeditions/{id}/2")).unwrap()
             } else { first };
-            assert!(empty.contains("No rounds recorded for this attempt."));
+            assert!(empty.contains("No rounds retained for this attempt.") && !empty.contains("Reached room 1"));
+            if !fought {
+                // A recalled first room after its rounds have fallen out of history.
+                t.ledger.state.runs[0].tries[0].sides.push((3, 10, 0));
+                let pruned = t.page(3, &format!("/expeditions/{id}/1")).unwrap();
+                assert!(pruned.contains("Reached room 1") && pruned.contains("Older rounds are no longer kept"));
+            }
             t.camp.close();
         }
     }
@@ -1464,6 +1488,8 @@ pub mod tests {
         let mut t = Trip::new("few", 10);
         let id = t.launch(1);
         for actor in 1..=4 { t.join(actor, id); }
+        let signup = t.page(3, "/expeditions").unwrap();
+        assert!(signup.contains("Sign-up check in") && !signup.contains("Starts in"));
         assert_eq!(t.wait(id), [(raid_hall::DESERTED, 1, 4)]);
         let run = t.run(id);
         assert_eq!((run.step.status, run.tries.len(), run.party.len(), run.ended), (FAILED, 0, 0, t.at));

@@ -464,22 +464,24 @@ impl Party {
     }
 
     /// The pages and actions of one character, after the jobs.
-    pub fn visit(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32) -> Outcome<String> {
+    pub fn visit(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32, paused: bool) -> Outcome<String> {
         let terms = |party: &Party| characters::terms(&party.guilds.tie(actor, time).boon,
             party.land(), party.standings[actor as usize - 1].zone);
         let fields = fields.map(|body| characters::checked(body, || terms(self))).transpose()?;
-        let html = self.visit_page(save, actor, path, fields.as_deref(), time, hints)?;
+        let html = self.visit_page(save, actor, path, fields.as_deref(), time, hints, paused)?;
         if !html.contains(r#"name="rev""#) { return Ok(html); }
         Ok(characters::scoped_with(html, None, Some(&terms(self)?)))
     }
 
-    fn visit_page(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32) -> Outcome<String> {
+    fn visit_page(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32, paused: bool) -> Outcome<String> {
         let key = member_key(actor);
         let slot = actor as usize - 1;
         let (mut g, raw) = self.character(save, actor, time)?;
         if fields.is_some() { guide_page::begin(&g, hints); }
         g.raids.away = self.raids.engaged(&self.guilds.present.hall, actor);
-        g.raids.boss_signup = g.raids.away && g.version < u32::MAX && self.bosses.state.open()
+        g.play_lock = if paused { Some("GAME_PAUSED") } else if self.pace != Pace::Live { Some("SEASON_ENDED") } else { None };
+        g.stopped = paused || self.pace == Pace::Still;
+        g.raids.boss_signup = g.play_lock.is_none() && g.raids.away && g.version < u32::MAX && self.bosses.state.open()
             .is_some_and(|f| f.waiting() && bosses::registration(f, actor, &g, time) == Ok(0));
         if path == "/events" {
             self.shared.intact(save, Shared::Events)?;
@@ -888,7 +890,7 @@ impl Party {
 
     fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64, hints: &mut u32) -> Outcome<String> {
         self.jobs(save, time)?;
-        self.visit(save, actor, path, fields, time, hints)
+        self.visit(save, actor, path, fields, time, hints, false)
     }
 }
 
@@ -1256,18 +1258,18 @@ mod tests {
         p.bosses.state.fights.clear();
         let hint = "You can still sign up for a world boss";
         for path in ["/", "/arena", "/bosses", "/casino"] {
-            let html = p.visit(&camp.store, 3, path, None, at, &mut 0).unwrap();
+            let html = p.visit(&camp.store, 3, path, None, at, &mut 0, false).unwrap();
             assert_eq!(html.matches("You are on an expedition").count(), 1, "{path}");
             assert!(!html.contains(hint));
         }
         let zone = world::zone(&camp.game(3, at));
         p.bosses.state.begin(bossfight::ALPHA_WOLF, zone, 0, at);
-        assert!(p.visit(&camp.store, 3, "/", None, at, &mut 0).unwrap().contains(hint));
+        assert!(p.visit(&camp.store, 3, "/", None, at, &mut 0, false).unwrap().contains(hint));
         p.pace = Pace::Quiet;
-        assert!(!p.visit(&camp.store, 3, "/", None, at, &mut 0).unwrap().contains(hint));
+        assert!(!p.visit(&camp.store, 3, "/", None, at, &mut 0, false).unwrap().contains(hint));
         p.pace = Pace::Live;
         p.bosses.state.fights.last_mut().unwrap().zone = zone + 1;
-        assert!(!p.visit(&camp.store, 3, "/", None, at, &mut 0).unwrap().contains(hint));
+        assert!(!p.visit(&camp.store, 3, "/", None, at, &mut 0, false).unwrap().contains(hint));
         camp.close();
     }
 
