@@ -17,6 +17,7 @@ import { run } from './runner.mjs'
 const host = process.env.BOT_ADDRESS
 const native = process.env.REFERENCE_NATIVE === '1'
 const dir = 'bot/pairs/recordings'
+const decode = {identity:b=>b,gzip:gunzipSync,br:brotliDecompressSync,deflate:inflateSync,zstd:zstdDecompressSync}
 
 // Keep the original query, bytes and headers. Only the request id comes from the lab.
 async function relay(req, bytes, requestId) {
@@ -64,7 +65,6 @@ async function play(action,name,store,users,suite) {
         const forward = ()=>relay(req,bytes,requestId)
         const reply = !poll && lab.current.onRequest ? await lab.current.onRequest(r,requestId,forward) : await forward()
         const encoding = reply.headers['content-encoding']??'identity'
-        const decode = {identity:b=>b,gzip:gunzipSync,br:brotliDecompressSync,deflate:inflateSync,zstd:zstdDecompressSync}
         const text = decode[encoding](reply.raw).toString()
         let body
         try { body = parse(text) } catch { body = text }

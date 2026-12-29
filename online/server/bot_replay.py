@@ -88,8 +88,9 @@ def retained_cards(rows):
 
 def paired(source):
     check_paired(json.loads(DIFFERENCES.read_text(encoding="utf8")), CONTRACT.read_text(encoding="utf8"))
-    with gzip.open(source / "pairs/recordings/pair-trouble.json.gz") as stream:
-        return {"pair-trouble": retained_cards(json.load(stream))}
+    name = TROUBLE["suite"]
+    with gzip.open(source / f"pairs/recordings/{name}.json.gz") as stream:
+        return {name: retained_cards(json.load(stream))}
 
 
 def reply(number, content):
@@ -102,7 +103,7 @@ def reply(number, content):
 
 
 def apply_replies(suites, changes, contract):
-    """Change expected messages only. The lab still checks all events, order and generated IDs."""
+    """Apply the documented reply edits, additions and omission to the standalone suites."""
     check_paired(changes, contract)
     references = {line for line in contract.splitlines() if line.startswith("| malformed | ")}
     if STATUS not in " ".join(contract.split()):
@@ -111,7 +112,7 @@ def apply_replies(suites, changes, contract):
     seen = set()
     for group in changes:
         suite = group["suite"]
-        if suite == "pair-trouble":
+        if suite == TROUBLE["suite"]:
             continue
         steps = group["steps"]
         reference = group["reference"]
