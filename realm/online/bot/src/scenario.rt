@@ -138,6 +138,32 @@ fn ok(path: &'static str) -> Step { (path, 200, Json::Null) }
 fn refused(path: &'static str, status: u16) -> Step { (path, status, Json::Null) }
 
 #[test]
+fn searches_trim_before_deciding_whether_to_query_the_game() {
+    let query = |value: &str| Json::List(vec![object!{"name":"query","value":value}]);
+    for kind in ["item","mob","resource"] {
+        let (bot, mut event) = fixture(vec![ok("answer"),ok("edit")], 2, kind);
+        event.options = query("\u{feff}");
+        router::run(&bot, &event).unwrap();
+        assert!(botcards::show(&finish(&bot)[1]).contains(&format!("No {kind} found")));
+    }
+    let empty = object!{"results":Json::List(vec![])};
+    let steps = vec![ok("answer"),("/api/v1/discord/wiki/search?q=%C2%85turns",200,empty),ok("edit")];
+    let (bot, mut event) = fixture(steps, 2, "wiki");
+    event.options = query("\u{85}turns");
+    router::run(&bot, &event).unwrap();
+    assert!(botcards::show(&finish(&bot)[2]).contains("No wiki results"));
+    for (category, valid) in [("boss\u{feff}damage",true),("boss\u{85}damage",false)] {
+        let mut steps = vec![ok("answer")];
+        if valid { steps.push(refused("/api/v1/discord/users/20/rank/boss_damage?guildId=2",503)); }
+        steps.push(ok("edit"));
+        let (bot, mut event) = fixture(steps, 2, "rank");
+        event.options = Json::List(vec![object!{"name":"category","value":category}]);
+        router::run(&bot, &event).unwrap();
+        assert_eq!(botcards::show(finish(&bot).last().unwrap()).contains("Unknown rank"), !valid);
+    }
+}
+
+#[test]
 fn report_is_sent_once() {
     let report = "/api/v1/discord/reports";
     for (save, edit, fallback) in [(200,400,true),(200,0,false),(503,400,false),(200,200,false)] {
@@ -156,35 +182,51 @@ fn report_is_sent_once() {
 }
 
 #[test]
-fn adjustments_and_deletions_survive_a_rejected_edit() {
+fn adjustments_survive_a_rejected_edit() {
     let adjust = "/api/v1/discord/xp/adjustments";
-    for (adjustment, expected) in [(object!{"newXp":-5.0f64,"newLevel":1u32}, "-5 XP"), (object!{}, "balance is unavailable")] {
-        let steps = vec![ok("answer"), (adjust,200,object!{"adjustment":adjustment}), refused("edit",400), ok("edit")];
+    let signed = object!{"newXp":-5.0f64,"newLevel":1u32};
+    for (adjustment, edit, expected) in [(signed.clone(),400,"-5 XP"), (object!{},400,"balance is unavailable"), (signed,0,"")] {
+        let mut steps = vec![ok("answer"), (adjust,200,object!{"adjustment":adjustment}), refused("edit",edit)];
+        if edit == 400 { steps.push(ok("edit")); }
         let (bot, mut event) = fixture(steps, 2, "staff");
         let options = vec![object!{"name":"amount","value":-5.0f64},object!{"name":"reason","value":"\u{feff}"}];
         event.options = Json::List(vec![object!{"name":"xp-adjust","options":options}]);
-        router::run(&bot, &event).unwrap();
+        assert_eq!(router::run(&bot, &event).is_ok(), edit == 400);
         let sent = finish(&bot);
         assert_eq!(field(&sent[1], "reason"), "staff adjustment");
-        assert!(field(&sent[3], "content").contains(expected));
+        if edit == 400 { assert!(field(&sent[3], "content").contains(expected)); }
     }
-    let row = |id: &str, author: &str| object!{"id":id,"author":object!{"id":author},"content":"New support ticket SUP-A"};
-    for confirm in [true,false] {
-        for (filter, matching) in [("\u{85}",false),("\u{feff}",false),("\u{feff}sup-a",true),("",true)] {
-            let rows = vec![row("9","42"),row("12","42"),row("11","41"),row("13","41")];
-            let mut steps = vec![ok("answer"),("channel",200,object!{"type":0u32}),("messages",200,Json::List(rows))];
-            if confirm && matching { steps.push(ok("delete")); }
-            if confirm { steps.push(refused("edit",400)); }
-            steps.push(ok("edit"));
+}
+
+#[test]
+fn cleanup_deletes_only_the_previewed_messages_once() {
+    let row = |id: &str, author: &str, code: &str| object!{"id":id,"author":object!{"id":author},
+        "content":format!("New support ticket SUP-{code}")};
+    let hint = object!{"content":"News about support ticketSUP-A"};
+    let announcement = object!{"id":"15","author":object!{"id":"42"},"components":vec![hint]};
+    let rows = vec![row("9","42","A"),row("12","42","A"),row("10","42","B"),row("14","42","B"),
+        row("11","41","A"),row("13","41","A"),announcement];
+    for (confirm, edit) in [(false,200),(true,200),(true,400),(true,0)] {
+        for (filter, ids) in [(Some("\u{85}"),vec![]),(Some("\u{feff}"),vec![]),(Some("\u{feff}sup-a"),vec!["9"]),(None,vec!["9","10"])] {
+            let mut steps = vec![ok("answer"),("channel",200,object!{"type":0u32}),("messages",200,Json::List(rows.clone()))];
+            if confirm { steps.extend(ids.iter().map(|_| ok("delete"))); }
+            steps.push(("edit",edit,Json::Null));
+            if edit == 400 { steps.push(ok("edit")); }
             let (bot, mut event) = fixture(steps, 2, "staff");
-            let options = vec![object!{"name":"confirm","value":confirm},object!{"name":"public_id","value":filter}];
+            let mut options = vec![object!{"name":"confirm","value":confirm}];
+            if let Some(id) = filter { options.push(object!{"name":"public_id","value":id}); }
             event.options = Json::List(vec![object!{"name":"cleanup-triage","options":options}]);
-            router::run(&bot, &event).unwrap();
+            assert_eq!(router::run(&bot, &event).is_ok(), edit != 0);
             let sent = finish(&bot);
-            if confirm && matching {
-                assert!(sent[3] == Json::from("9"));
-                assert!(field(&sent[5], "content").contains("deleted 1 duplicate"));
+            if confirm {
+                for (index, id) in ids.iter().enumerate() { assert!(sent[3+index] == Json::from(*id)); }
             }
+            let summary = botcards::show(sent.last().unwrap());
+            let count = ids.len();
+            let expected = if count == 0 { "no duplicate".to_string() } else if confirm {
+                format!("deleted {count} duplicate")
+            } else { format!("{count} duplicate") };
+            assert!(summary.contains(&expected));
         }
     }
 }
@@ -297,6 +339,25 @@ fn retry_a_ticket_only_after_confirmed_removal() {
 }
 
 #[test]
+fn padded_ticket_notifies_only_the_matching_thread() {
+    let write = "/api/v1/discord/support/tickets/%20SUP-A%20/status";
+    let read = "/api/v1/discord/support/tickets/%20SUP-A%20/action-context";
+    for (id, matched) in [("SUP-A",true),("SUP-OTHER",false)] {
+        let context = object!{"ticket":object!{"publicId":id,"threadId":"5"}};
+        let mut steps = vec![ok("answer"),ok(write),(read,200,context)];
+        if matched { steps.push(ok("send")); }
+        steps.push(ok("edit"));
+        let (bot, mut event) = fixture(steps, 3, "support:accepted: SUP-A ");
+        event.raw = object!{"channel":object!{"type":12u32}};
+        router::run(&bot, &event).unwrap();
+        let sent = finish(&bot);
+        assert_eq!(field(&sent[1], "status"), "accepted");
+        if matched { assert!(botcards::show(&sent[3]).contains("Ticket status update")); }
+        assert!(botcards::show(sent.last().unwrap()).contains(if matched { "Status updated" } else { "Action failed" }));
+    }
+}
+
+#[test]
 fn thread_intro_warning_precedes_the_rejected_receipt_fallback() {
     let info = object!{"ticket":object!{"publicId":"SUP-A","reporterDiscordUserId":"21"}};
     let steps = vec![ok("answer"),("/api/v1/discord/support/tickets/SUP-A/action-context",200,info),
@@ -368,6 +429,22 @@ fn refused_interactions_warn_once_without_reposting() {
         let count = if level == "silent" { 0 } else { 3 };
         assert_eq!(diagnostics(), vec!["warn Failed to handle Discord interaction"; count]);
     }
+}
+
+#[test]
+fn skipped_members_log_the_reason_without_fetching_a_channel() {
+    let member = |guild: &str, bot: bool, pending: bool| object!{"guild_id":guild,"user":object!{"id":"21","bot":bot},"pending":pending};
+    let (mut bot, _) = fixture(vec![("channel",200,object!{"type":0u32}),ok("send")], 0, "");
+    bot.settings = object!{"guildId":"2","welcomeChannelId":"4"};
+    capture("debug");
+    welcome::run(&bot, &member("3",true,true));
+    welcome::run(&bot, &member("2",true,true));
+    welcome::run(&bot, &member("2",false,true));
+    assert_eq!(diagnostics(), vec!["debug Welcome skipped: guild_mismatch","debug Welcome skipped: bot_user",
+        "debug Welcome skipped: membership_screening_pending"]);
+    welcome::run(&bot, &member("2",false,false));
+    let sent = finish(&bot);
+    assert!(sent[0] == Json::from("4") && botcards::show(&sent[1]).contains("<@21>"));
 }
 
 #[test]
@@ -464,6 +541,13 @@ fn duel_mapping_and_replay_rejection() {
 
 #[test]
 fn direct_announcement_checks_the_formatted_limit_before_posting() {
+    let (bot, mut event) = fixture(vec![ok("answer")], 5, "announcement:1");
+    event.fields = object!{"message":"\u{feff}"};
+    router::run(&bot, &event).unwrap();
+    let sent = finish(&bot);
+    let refusal = get(&sent[0], "data");
+    assert_eq!(field(refusal, "content"), "Announcement message cannot be empty.");
+    assert_eq!(botgate::number(refusal, "flags").unwrap() & 64, 64);
     let options = |body: &str| Json::List(vec![object!{"name":"message","value":body},object!{"name":"everyone","value":true}]);
     for (body, kind, text) in [("\u{feff}".to_string(),9,"announcement:1"),("x".repeat(3869),4,"message is too long"),
         ("# Announcement".to_string(),4,"message cannot be empty")] {
