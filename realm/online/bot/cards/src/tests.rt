@@ -53,7 +53,15 @@ fn announcement_limits()
     let literal = "# A\u{2028}B\n## C\u{2029}D\n- E\u{2028}F";
     assert!(content(&announcement(literal, false, &Json::Null).expect("card")).ends_with(literal));
     assert!(content(&announcement("#\u{2028}Title", false, &Json::Null).expect("card")).ends_with("**Title**"));
-    assert!(announcement("# Announcement", false, &Json::Null).is_err());
+    let full = announcement(&"x".repeat(3868), true, &Json::Null).expect("fits");
+    assert_eq!(units(content(&full)), 3900);
+    assert!(content(&full).starts_with("@everyone\n\n"));
+    assert_eq!(text(arg(list(get(get(&full, "allowedMentions"), "parse")), 0)), "everyone");
+    assert_eq!(announcement(&"x".repeat(3869), true, &Json::Null).err(),
+        Some("Announcement message is too long. Shorten it and try again."));
+    assert_eq!(announcement("# Announcement", false, &Json::Null).err(), Some("Announcement message cannot be empty."));
+    let fenced = announcement("```\n- literal\n```\n- bullet", false, &Json::Null).expect("posted");
+    assert!(content(&fenced).ends_with("```\n- literal\n```\n\u{2022} bullet"));
     assert!(announcement(&"x".repeat(3879), false, &Json::Null).is_ok());
     assert!(announcement(&"x".repeat(3880), false, &Json::Null).is_err());
 }
@@ -170,5 +178,29 @@ fn triage_privacy_flags_and_date()
     }
     for ticket in [object!{}, build(Json::Null)] {
         assert!(call("support/triageCards", "buildTriageCard", &[ticket]).is_none());
+    }
+}
+
+#[test]
+fn item_limits_and_expedition_location()
+    panics_only_if { ⊤ }
+{
+    let mats: Vec<_> = (1..=17).map(|n| object!{"name":format!("Ore{n:02}"), "quantity":1u32}).collect();
+    let craft = object!{"skillType":"smithing","requiredLevel":1u32,"turnCost":2u32,"materials":mats};
+    let stats = vec![object!{"key":"attack","value":-1.0f64},object!{"key":"armor","value":5u32}];
+    let item = object!{"name":"Quartz Axe","itemType":"weapon","tier":2u32,"requiredLevel":2u32,"requiredSkill":Json::Null,
+        "stats":stats,"sources":object!{"craft":craft},"flavorText":format!("{}\u{1f3b5}xyz","a".repeat(296))};
+    let card = call("discord/lookupCard", "buildItemCard", &[item]).expect("item");
+    let body = content(&card);
+    for part in ["**Requires:** Level 2", "attack: -1", "armor: 5", "Ore15", "\u{fffd}\\.\\.\\._"] {
+        assert!(body.contains(part));
+    }
+    assert!(!body.contains("Ore16"));
+    assert_eq!(body.matches("\u{2026}and 2 more").count(), 1);
+    for expedition in [true, false] {
+        let mob = object!{"name":"Quartz Bat","isExpeditionMob":expedition,"zones":vec!["New Mine"]};
+        let card = call("discord/lookupCard", "buildMobCard", &[mob]).expect("mob");
+        assert_eq!(content(&card).contains("**Found in:** Expeditions (expedition only)"), expedition);
+        assert_eq!(content(&card).contains("New Mine"), !expedition);
     }
 }

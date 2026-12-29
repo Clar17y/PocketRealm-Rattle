@@ -207,3 +207,27 @@ fn connected_identity_and_buttons() {
         assert_eq!(cache.interaction(object!{"type":3u32,"data":data}).is_some(), kind == 2);
     }
 }
+
+#[test]
+fn update_full_cache_and_leave() {
+    let mut cache = Cache::new("g");
+    let user = object!{"id":"u"};
+    let member = object!{"user":user.clone(),"pending":true};
+    let thread = object!{"id":"t","type":11u32,"name":"chat"};
+    cache.apply("GUILD_CREATE", &object!{"id":"g","members":vec![member],"threads":vec![thread]});
+    for i in 1..LIMIT {
+        cache.members.insert(i.to_string(), Json::Null);
+        cache.channels.insert(i.to_string(), Json::Null);
+    }
+    let approved = object!{"guild_id":"g","user":user,"pending":false};
+    assert!(cache.apply("GUILD_MEMBER_UPDATE", &approved));
+    assert!(!cache.apply("GUILD_MEMBER_UPDATE", &approved));
+    cache.apply("THREAD_UPDATE", &object!{"guild_id":"g","id":"t","type":11u32,"name":"guild-support"});
+    assert_eq!(cache.members.len(), LIMIT);
+    assert_eq!(cache.channels.len(), LIMIT);
+    cache.apply("GUILD_DELETE", &object!{"id":"other"});
+    assert!(cache.present);
+    assert_eq!(text(cache.channels.get("t").unwrap(), "name"), "guild-support");
+    cache.apply("GUILD_DELETE", &object!{"id":"g"});
+    assert!(!cache.present && cache.members.is_empty() && cache.users.is_empty() && cache.channels.is_empty());
+}

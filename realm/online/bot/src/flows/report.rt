@@ -102,3 +102,19 @@ fn uncertain_privacy_stays_withheld() {
     assert!(data.get("reproductionSteps").is_none());
     assert_eq!(normalized("public\u{feff}candidate"), "public_candidate");
 }
+
+#[test]
+fn payments_need_a_full_receipt() {
+    let fields = object!{"area":"  PAYMENTS ","privacy":"private","title":"Missing purchase",
+        "description":"Receipt arrived without reward"};
+    let data = report(&fields, "g", "u");
+    assert_eq!(field(&data, "area"), "payments");
+    assert_eq!(field(&data, "category"), "bug");
+    assert_eq!(field(&data, "privacy"), "private");
+    let id = "SUP-ABCD1234";
+    assert!(created(&object!{"ticket":object!{"publicId":id,"status":"new"}}));
+    for ticket in [object!{"publicId":id},object!{"status":"new"},
+        object!{"publicId":id,"status":""},object!{"publicId":"","status":"new"}] {
+        assert!(!created(&object!{"ticket":ticket}));
+    }
+}

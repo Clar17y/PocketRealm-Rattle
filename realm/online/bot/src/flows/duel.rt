@@ -212,3 +212,18 @@ fn public_message_prefers_outer_string_even_when_empty() {
         assert_eq!(public_message_id(&object!{"id":id,"resource":nested.clone()}), expected);
     }
 }
+
+#[test]
+fn draw_without_winner_and_replay_icons() {
+    let response = object!{"duel":object!{"id":"d1","challengerUsername":"Red","targetUsername":"Blue",
+        "isDraw":true,"winnerUsername":Json::Null}};
+    let duel = resolved(&response).unwrap();
+    let result = botcards::show(&card("discord/duelCard", "buildResultCard", &[duel.clone()]).unwrap());
+    assert_eq!(result.matches("<:draw:").count(), 2);
+    assert!(result.contains("duel:replay:d1:1") && !result.contains("duel:accept:") && !result.contains("duel:decline:"));
+    let entries = vec![object!{"action":"spell","spellName":"Mend","healAmount":7u32},
+        object!{"action":"spell","spellName":"Spark","isCritical":true,"targetMagicDefence":2u32,"damage":9u32}];
+    let replay = object!{"id":"d1","page":1u32,"pageSize":10u32,"entries":entries,"hasMore":false};
+    let result = botcards::show(&card("discord/duelCard", "buildReplayCard", &[replay]).unwrap());
+    for token in ["<:heal_hp:", "#1", "<:crit:", "#2"] { assert!(result.contains(token)); }
+}

@@ -44,6 +44,12 @@ fn evaluation()
     assert_eq!(field(&result, "fingerprint"), "7e8f19530980414e20487038f6a1b4f399849a40930206ef749ac08723ce8170");
     let ignored = object!{ "xpEligibleChannelIds": vec!["3"], "xpIgnoredChannelIds": vec!["3"] };
     assert_eq!(field(&evaluate(&message, &ignored), "reason"), "ignored_channel");
+    assert_eq!(normalize("https://x\n\u{1d400}b\u{f6} e\u{301}\u{323}"), "<url> ab\u{f6} \u{1eb9}");
+    assert_eq!(normalize("http://y ab\u{f6} e\u{323}\u{301}"), "<url> ab\u{f6} \u{1eb9}");
+    assert_eq!(normalize("https://x\tNorth"), "<url> north");
+    let slash = object!{"guildId":"2","channelId":"3","author":object!{"id":"20"},"id":"30",
+        "content":"\u{feff}/command long enough for XP"};
+    assert_eq!(field(&evaluate(&slash, &Json::Null), "reason"), "command");
     let command = object!{ "content": " /go" };
     assert_eq!(field(&evaluate(&command, &ignored), "reason"), "command");
     assert_eq!(field(&evaluate(&Json::Null, &Json::Null), "reason"), "too_short");
@@ -54,6 +60,12 @@ fn evaluation()
 fn role_threshold()
     panics_only_if { ⊤ }
 {
+    let replaced = settings::levels("2:1500000000000000017,5:1500000000000000018,02:1500000000000000019").expect("roles");
+    assert_eq!(list(&replaced).len(), 2);
+    assert_eq!(text(arg(list(arg(list(&replaced), 0)), 1)), "1500000000000000019");
+    assert_eq!(text(arg(list(arg(list(&replaced), 1)), 1)), "1500000000000000018");
+    for n in [2.0, 4.0] { assert_eq!(highest_role(&replaced, n), Some("1500000000000000019")); }
+    assert_eq!(highest_role(&replaced, 5.0), Some("1500000000000000018"));
     let map = settings::levels("8:10000000000000000, 2:10000000000000001, 02:10000000000000002").expect("roles");
     assert_eq!(highest_role(&map, 1.0), None);
     assert_eq!(highest_role(&map, 2.0), Some("10000000000000002"));
@@ -101,4 +113,28 @@ fn eligible_rooms_still_have_exclusions()
     }
     check(0, "chat", "7", vec!["3","4"], vec!["8","3"], false);
     check(0, "guild-support", "7", vec![], vec![], false);
+}
+
+#[test]
+fn operator_settings()
+    panics_only_if { ⊤ }
+{
+    let id = "1500000000000000040";
+    let env = |announcement: &str, emoji: &str| object!{
+        "DISCORD_BOT_TOKEN":"test","DISCORD_INTERNAL_API_KEY":"x".repeat(32),
+        "DISCORD_CLIENT_ID":id,"DISCORD_GUILD_ID":id,"POCKETREALM_API_BASE_URL":"https://game.invalid",
+        "POCKETREALM_WEB_BASE_URL":"https://play.example.invalid:65535","REDIS_URL":"redis://lab:sample@cache.invalid:6379/0",
+        "DISCORD_BOT_HEALTH_CHANNEL_ID":id,"DISCORD_ANNOUNCEMENT_CHANNEL_ID":announcement,
+        "DISCORD_SUPPORT_TRIAGE_CHANNEL_ID":id,"DISCORD_SUPPORT_CATEGORY_ID":id,"DISCORD_DUELS_CHANNEL_ID":id,
+        "DISCORD_PLAYER_ROLE_ID":id,"DISCORD_VERIFIED_ROLE_ID":id,"DISCORD_EMOJI_MAP":emoji,
+        "DISCORD_XP_ELIGIBLE_CHANNEL_IDS":"1500000000000000014,1500000000000000015"};
+    let icon = format!("<:{}:{id}>", "a".repeat(32));
+    let parsed = config(&env(id, &format!("duel={icon}"))).expect("valid");
+    assert_eq!(field(&parsed, "webBaseUrl"), "https://play.example.invalid:65535");
+    assert_eq!(field(&parsed, "redisUrl"), "redis://lab:sample@cache.invalid:6379/0");
+    assert_eq!(field(get(&parsed, "emojiMap"), "duel"), icon);
+    assert_eq!(list(get(&parsed, "xpEligibleChannelIds")).len(), 2);
+    assert!(config(&env("150000000000000000a", "")).is_none());
+    assert!(config(&env(id, "duel=<:ok:1500000000000000040>")).is_some());
+    assert!(config(&env(id, "unknown=<:ok:1500000000000000040>")).is_none());
 }
