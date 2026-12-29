@@ -279,6 +279,10 @@ fn place_card(out: &mut String, g: &Game, v: &View, p: &Place, full: bool, asked
         let _ = write!(out, r#"<a href="/map#place-{}">Travel to {}</a></article>"#, r.zone, atlas::name(r.zone));
         return Ok(());
     }
+    if g.play_lock == Some("GAME_PAUSED") {
+        out.push_str("</article>");
+        return Ok(());
+    }
     if let Some(why) = page::withheld(g, v, r, unit, full, now) {
         out.push_str(&why);
         out.push_str("</article>");
@@ -294,11 +298,14 @@ fn place_card(out: &mut String, g: &Game, v: &View, p: &Place, full: bool, asked
     let _ = write!(out, "<p>Estimated turns to clear this spot · {}. Skill and scroll bonuses can finish it sooner. You pay for the actions taken.</p>", amount(full_cost as u64));
     let path = if p.forest { "gather" } else { "gather-world" };
     let key = 2 * p.id as u64 + !p.forest as u64;
-    let _ = write!(out, r#"<form method="post" action="/play/{}">
+    let prefix = if g.play_lock.is_some() { "estimate-" } else { "" };
+    let _ = write!(out, r#"<form method="post" action="/play/{}{}">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="node" value="{}">
 <label>Turns to spend<input type="number" name="turns" list="turns-{}" min="{}" max="{}" value="{}" required></label>
-<button formaction="/play/estimate-{}">Estimate</button><button aria-label="Gather {}">Gather</button></form>"#,
-        path, g.version, p.id, key, unit, available, turns, path, label);
+<button formaction="/play/estimate-{}">Estimate</button>"#,
+        prefix, path, g.version, p.id, key, unit, available, turns, path);
+    if g.play_lock.is_none() { let _ = write!(out, r#"<button aria-label="Gather {}">Gather</button>"#, label); }
+    out.push_str("</form>");
     let offers = [1, 2, 3, 4].map(|n| gross(journeys::suggested(n, cost, p.left, each, available)));
     estimates::presets(out, &format!("turns-{}", key), offers, estimates::QUARTERS);
     estimates::gathering(out, p, turns, level, &marks, g.guild.tax(), &hint);
@@ -427,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn a_place_shows_what_its_turns_would_bring() {
+    fn realm_offers_show_what_a_place_would_bring() {
         let mut first = Game::create(NOW, "Hazel").unwrap();
         first.field.skills[0].xp = progression::threshold(6);
         first.field.nodes[0].remaining = 6;
@@ -454,6 +461,14 @@ mod tests {
         let Receipt::Estimate(draft) = &receipt else { panic!() };
         let path = crate::estimates::page(&same, *draft, at).unwrap();
         assert_eq!(path, "/gathering/mining/2/1");
+        for lock in [None, Some("SEASON_ENDED"), Some("GAME_PAUSED")] {
+            let mut player = same.clone();
+            player.play_lock = lock;
+            let html = read(&player, &path);
+            assert_eq!(html.contains("/play/gather-world"), lock.is_none());
+            assert_eq!(html.contains("/play/estimate-gather-world"), lock != Some("GAME_PAUSED"));
+            if let Some(code) = lock { assert!(html.contains(page::reason(code, &path))); }
+        }
         let html = render(&same, &path, at, Some(receipt)).unwrap();
         assert!(html.contains(r#"value="89" required"#) && html.contains("<b>6</b> · 2 actions x 1 base x 3.0"));
         // The first place of Forest Edge is in the list of all zones.

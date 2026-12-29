@@ -1240,7 +1240,7 @@ mod tests {
     // Every other form that the pages of a frozen character show has to work,
     // so this follows their links, up to eight pages of each kind.
     #[test]
-    fn frozen_pages_refuse_only_what_the_season_guard_covers() {
+    fn realm_offers_and_stale_forms_follow_the_season_guard() {
         use crate::host_act::Deed;
         use crate::state::Action;
         use std::collections::BTreeSet;
@@ -1278,9 +1278,17 @@ mod tests {
                 offered.extend(html.split(&form).skip(1).map(ends));
             }
         }
-        for action in ["claim", "claim-all", "claim-group", "deposit-batch", "discard", "equip", "gather", "guild-settings", "repair-all",
-            "respec", "salvage", "sell-gear", "settings", "starter-weapon", "template-new", "travel", "tutorial", "withdraw"] {
+        for action in ["claim", "claim-all", "claim-group", "deposit-batch", "discard", "equip", "guild-settings", "repair-all",
+            "respec", "sell-gear", "settings", "starter-weapon", "template-new", "tutorial", "withdraw"] {
             assert!(offered.contains(action), "{action} is not in {offered:?}");
+        }
+        for action in ["travel", "gather", "gather-world", "explore", "craft", "salvage", "salvage-batch", "train", "train-creature",
+            "fight", "room", "world-room", "site-start", "abandon", "abandon-world", "rest", "recover", "quest-open", "quest-claim",
+            "quest-bonus", "quest-reroll", "casino-exchange", "forge-upgrade", "forge-reroll", "buy-scroll", "review-trade",
+            "site-round", "site-template"] {
+            assert!(!offered.contains(action), "{action} is still offered");
+            // Also test the guard for a form opened before the season ended.
+            offered.insert(action.to_string());
         }
         // A form with a wrong field changes nothing, so its refusal says who looked first.
         for action in offered {
@@ -1614,7 +1622,7 @@ mod tests {
     }
 
     #[test]
-    fn frozen_estimates_leave_the_character_unchanged() {
+    fn realm_offers_leave_the_character_unchanged_after_frozen_estimates() {
         let mut f = Folder::new("frozen-estimate");
         f.season("Winter", BORN);
         f.join(1, 1, "Moss", BORN).unwrap();
@@ -1629,7 +1637,9 @@ mod tests {
                 // No world discovery here. The request still reaches the resource check.
                 assert_eq!(result.err(), Some("NODE_NOT_FOUND"));
             } else {
-                assert!(result.unwrap().contains(r#"class="estimate""#));
+                let html = result.unwrap();
+                assert!(html.contains(r#"class="estimate""#));
+                assert!(!html.contains(&format!("/play/{verb}")));
             }
             assert_eq!(f.play(1, &format!("/play/{verb}"), form, BORN).err(), Some("SEASON_ENDED"));
         }

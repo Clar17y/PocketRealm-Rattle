@@ -1119,7 +1119,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_friendly_fight_costs_turns_and_sends_a_letter() {
+    fn realm_orders_allow_friendly_fights_and_letters_until_the_host_pauses() {
         let group = circle();
         let (members, at) = fighters(&group);
         let mut camp = Camp::new("spar", &group, &members, &Mailbox::new(&group), None);
@@ -1164,6 +1164,13 @@ pub mod tests {
         down.hero.hp = 0;
         down.hero.recovery = 100;
         assert!(!ledger.page(&group, 1, &down, &camp.all(at), "/arena/spar/2", at).unwrap().contains("/play/arena-spar"));
+        for lock in [None, Some("SEASON_ENDED"), Some("GAME_PAUSED")] {
+            let mut player = camp.game(1, at);
+            player.play_lock = lock;
+            let html = ledger.page(&group, 1, &player, &camp.all(at), "/arena/spar/2", at).unwrap();
+            assert_eq!(html.contains("/play/arena-dismiss"), lock != Some("GAME_PAUSED"));
+            assert_eq!(html.contains("/play/arena-spar"), lock != Some("GAME_PAUSED"));
+        }
         let id = ledger.state.spars[0].id;
         // Only the player who started it can put it away.
         for (actor, left) in [(2, 1), (1, 0), (1, 0)] {

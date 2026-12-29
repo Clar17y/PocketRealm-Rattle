@@ -83,7 +83,7 @@ fn template(out: &mut String, g: &Game, round: u32) {
     let _ = write!(out, " · <b>{}</b>", action_label(slot.normal));
     if slot.condition != 0 { let _ = write!(out, "<br>When its condition is met · <b>{}</b>", action_label(slot.then)); }
     out.push_str(r#" · <a href="/templates">Templates</a></p>"#);
-    if g.templates.items.len() < 2 { return; }
+    if g.play_lock.is_some() || g.version == u32::MAX || g.templates.items.len() < 2 { return; }
     let _ = write!(out, r#"<form method="post" action="/play/site-template" class="row"><input type="hidden" name="rev" value="{}">
 <label>Switch template <select name="template">"#, g.version);
     for t in &g.templates.items {
@@ -137,8 +137,13 @@ pub fn fight(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
     let foes = |out: &mut String, chosen: Option<u32>| {
         for (i, foe) in f.foes.iter().enumerate() { enemy(out, &names[i + 1], &f, i as u32 + 1, foe, chosen); }
     };
-    let ready = g.version < u32::MAX && g.hero.recovery == 0;
-    if g.hero.recovery != 0 {
+    let ready = g.play_lock.is_none() && g.version < u32::MAX && g.hero.recovery == 0;
+    if g.play_lock.is_some() || g.version == u32::MAX {
+        let why = g.play_lock.map_or(crate::page::SAVE_LIMIT, |code| crate::page::reason(code, "/play/site-round"));
+        let _ = write!(out, r#"<p class="notice">{}</p><div class="foes">"#, why);
+        foes(out, None);
+        out.push_str("</div>");
+    } else if g.hero.recovery != 0 {
         // Nothing else reaches a character in the middle of a room.
         out.push_str(r#"<p class="notice">A world boss knocked you out. This fight waits as it is until you have recovered.</p><div class="foes">"#);
         foes(out, None);
@@ -161,7 +166,7 @@ pub fn fight(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
             out.push_str(r#"<p class="hint">Starts over against the current occupants with your active template. Automatic rooms improve the chest.</p>"#);
         }
     }
-    if world::current(g, room.zone) {
+    if g.play_lock.is_none() && world::current(g, room.zone) {
         abandon(out, g.version, room.id, if room.forest() { "/play/abandon" } else { "/play/abandon-world" });
     }
     history(out, &names, &f, true, false);

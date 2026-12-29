@@ -63,6 +63,10 @@ fn card(out: &mut String, g: &Game, id: u32, o: &Offer, choices: &[Choice], free
         goods::label(trophy), amount(held as u64), needed, escape_html(o.summary));
     for line in o.details.iter().filter(|line| !line.is_empty()) { let _ = write!(out, "<span>{}</span> ", line); }
     out.push_str("</p>");
+    if g.play_lock.is_some() {
+        out.push_str("</article>");
+        return;
+    }
     let missing;
     let reason = match vex::blocked(id, g.field.gold, held, targets.len() as u32, fresh) {
         0 if g.version == u32::MAX => page::SAVE_LIMIT,
@@ -204,6 +208,18 @@ mod tests {
         let paid = crate::Server::plan(&g, "/play/trade", &form, at, &hall, None).unwrap();
         assert_eq!(paid.next.field.gold + 1000, g.field.gold);
         assert_eq!(crate::Server::plan(&paid.next, "/play/trade", &form, at, &hall, None).err(), Some("STALE_FORM"));
+    }
+
+    #[test]
+    fn realm_orders_gate_funded_trades() {
+        let (mut g, at) = trader([1, 1]);
+        g.field.gold = 2999;
+        for lock in [None, Some("SEASON_ENDED"), Some("GAME_PAUSED")] {
+            g.play_lock = lock;
+            let html = page::render(&g, "/vex", at, None).unwrap();
+            assert_eq!(cards(&html).len(), 6);
+            assert_eq!(html.contains(r#"">Review trade</button>"#), lock.is_none());
+        }
     }
 
     #[test]

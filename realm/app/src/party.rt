@@ -112,6 +112,19 @@ fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, mes
     page
 }
 
+// Member buttons submit a POST. Sign out is added afterwards and stays available.
+fn paused_page(html: &str) -> String {
+    let mut parts = html.split("<button");
+    let mut out = parts.next().unwrap_or("").to_string();
+    for part in parts {
+        out.push_str("<button");
+        let tag = part.split('>').next().unwrap_or("");
+        if !tag.split_whitespace().any(|word| word == "disabled") { out.push_str(" disabled"); }
+        out.push_str(part);
+    }
+    out
+}
+
 fn denied(stream: &mut Client, office: &host::Office, why: &str) {
     let _ = reply(stream, 403, HTML, office.page(account_page::door(Door::SignIn, why, true, "")).as_bytes());
 }
@@ -862,6 +875,7 @@ impl Realms {
             }
         };
         let html = guide_page::refresh_from(path, html);
+        let html = if self.office.paused() { paused_page(&html) } else { html };
         let body = member_page(&html, &self.desk.sessions.world, &owner, self.desk.sessions.csrf(caller)?,
             self.home.mailbox.post.unread(actor), self.unread_chat(actor, time).iter().sum(), self.unseen(actor, time), self.alerts(actor),
             self.home.group.rows.iter().filter(|r| r.kind == friends::PENDING && r.to == actor).count(), self.fight(actor));
@@ -963,7 +977,7 @@ mod tests {
     }
 
     #[test]
-    fn comfort_pause_reaches_public_host_and_member_pages() {
+    fn realm_offers_during_a_pause_keep_sign_out_available() {
         let at = 1_700_000_000_000;
         let dir = crate::shared_files::tests::folder("paused-pages");
         let store = &Store::open_party(&dir).unwrap();
@@ -978,6 +992,10 @@ mod tests {
                 let (ok, page) = request(&mut p, store, at, path, &cookie, None);
                 assert!(ok.is_ok());
                 assert_eq!(page.contains(notice), paused, "{path}");
+                if path.ends_with("/reports") {
+                    assert_eq!(page.contains("<button disabled class=\"primary\">Send the report"), paused);
+                    assert!(page.contains("<button>Sign out"));
+                }
                 if paused { assert!(page.find(notice).unwrap() < page.find("<header>").unwrap()); }
             }
         }

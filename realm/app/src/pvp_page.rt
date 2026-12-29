@@ -278,7 +278,7 @@ impl View<'_> {
         out.push_str("</ul>");
         // Older fights than these come up once these are read.
         let newest = fights.iter().map(|m| m.id).chain(scouts.iter().map(|n| n.id)).max();
-        if let Some(id) = newest {
+        if let Some(id) = newest.filter(|_| self.g.play_lock != Some("GAME_PAUSED")) {
             let _ = write!(out, r#"<form method="post" action="/play/arena-read"><input type="hidden" name="rev" value="{}"><input type="hidden" name="first" value="{}"><button>Mark all as read</button></form>"#,
                 id, fights.last().map_or(0, |m| m.id));
         }
@@ -339,7 +339,10 @@ impl View<'_> {
             let _ = write!(out, r#"<section class="panel arena-result" role="status"><h1>Friendly Spar</h1><h2>{}</h2><p>{} vs {}{}</p>"#,
                 self.verdict(m), self.name(self.actor)?, name, self.limit(m, "--"));
             self.log(out, m, &m.replay().map_err(|_| "INVALID_STATE")?)?;
-            let _ = write!(out, r#"<form method="post" action="/play/arena-dismiss"><input type="hidden" name="rev" value="{}"><button>Dismiss</button></form></section>"#, m.id);
+            if self.g.play_lock != Some("GAME_PAUSED") {
+                let _ = write!(out, r#"<form method="post" action="/play/arena-dismiss"><input type="hidden" name="rev" value="{}"><button>Dismiss</button></form>"#, m.id);
+            }
+            out.push_str("</section>");
         }
         let _ = write!(out, r#"<section class="panel"><h2>Spar with {}</h2>
 <p>A friendly fight costs {} turns and nothing else. You fight with your current health, stamina and mana. {} is at full strength and gets a letter with the result.</p>
@@ -635,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn the_alerts_name_the_oldest_fight_that_they_list() {
+    fn realm_orders_allow_reading_alerts_until_the_host_pauses() {
         let mut state = State::new(&group());
         let g = fighter("Hazel", group().created);
         let mut at = group().created;
@@ -644,6 +647,12 @@ mod tests {
             bout(&mut state, 2, 1, at);
         }
         let page = show(&g, &state, &[12, 12, 12], "/arena/alerts", at).unwrap();
+        let mut player = g.clone();
+        for lock in [None, Some("SEASON_ENDED"), Some("GAME_PAUSED")] {
+            player.play_lock = lock;
+            let html = show(&player, &state, &[12, 12, 12], "/arena/alerts", at).unwrap();
+            assert_eq!(html.contains("/play/arena-read"), lock != Some("GAME_PAUSED"));
+        }
         assert!(page.contains("Alerts (60)") && page.matches("View fight").count() == 50);
         assert!(page.contains(r#"name="rev" value="60"><input type="hidden" name="first" value="11">"#));
     }

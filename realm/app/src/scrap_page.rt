@@ -113,7 +113,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
 <p>Take spare weapons and armor apart to get part of their materials back. You receive 60% of each material in the recipe, rounded down, and at least one unit. Rarity, bonus stats and wear make no difference. The materials go to where the item was.</p>
 <p>One item costs 50 turns. Each level above the recipe saves 10, once you know the recipe. <b>{} turns available</b></p>"##,
         page::here(g), amount(v.turns));
-    let lock = crate::production::work_lock(g, time);
+    let lock = page::action_lock(g, time);
     let open = lock.is_none() && scrap::facility(g) && g.version < u32::MAX;
     if g.version == u32::MAX {
         let _ = write!(out, r#"<p class="notice">{}</p>"#, page::SAVE_LIMIT);
@@ -193,6 +193,19 @@ mod tests {
             *kept = stored;
         }
         (Game::decode(&g.encode(), at).unwrap(), at)
+    }
+
+    #[test]
+    fn realm_offers_keep_salvage_previews() {
+        let (mut g, at) = supplied(&[(29, 1, 1, 0)]);
+        for lock in [None, Some("SEASON_ENDED"), Some("GAME_PAUSED")] {
+            g.play_lock = lock;
+            for path in ["/equipment", "/salvage", "/salvage/all"] {
+                let html = render(&g, path, at, None).unwrap();
+                assert_eq!(html.contains("/play/salvage"), lock.is_none(), "{path}");
+                if path != "/equipment" { assert!(html.contains("Returns ")); }
+            }
+        }
     }
 
     #[test]

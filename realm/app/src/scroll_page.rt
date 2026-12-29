@@ -132,7 +132,7 @@ fn card(out: &mut String, g: &Game, balance: u32, id: u32, now: u64) -> Outcome<
         }
     }
     let _ = write!(out, "<p>Lifetime purchases · {}</p>", amount(bought as u64));
-    if g.quests.is_some() && g.version < u32::MAX {
+    if g.play_lock.is_none() && g.quests.is_some() && g.version < u32::MAX {
         let offered = scrolls::offered(g, balance, id).and_then(|left| {
             wares::ready(g, id, now)?;
             if id == TOME && choices(g, id).is_empty() { return Err("MISSING_TARGET_MOB"); }
@@ -191,7 +191,7 @@ fn prestige(out: &mut String, g: &Game, balance: u32) -> Outcome<()> {
         if owned {
             out.push_str(r#"<a href="/achievements">Owned · Manage titles</a>"#);
         }
-        if g.version < u32::MAX && g.seasons.bought(&r.book, badges::prestige_id(id)) == 0 {
+        if g.play_lock.is_none() && g.version < u32::MAX && g.seasons.bought(&r.book, badges::prestige_id(id)) == 0 {
             if owned {
                 out.push_str("<p>You already have this title from a season. Paying for it here gives no additional benefit.</p>");
             }
@@ -222,7 +222,9 @@ pub fn render(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
 <a href="/talents">Talents</a><a href="/forge">Forge ›</a></div>
 <p>Weekly purchase counts reset Monday at 00:00 UTC. Tokens and unused charges carry over. Use up each scroll before buying another of its kind.</p>
 <p>You can also reset talents for {} turns on the Talents page.</p>"#, amount(talents::RESET_COST));
-    if g.version == u32::MAX {
+    if let Some(code) = g.play_lock {
+        let _ = write!(out, "<p>{}</p>", crate::page::reason(code, "/play/buy-scroll"));
+    } else if g.version == u32::MAX {
         let _ = write!(out, r#"<p class="wear-alert">{}</p>"#, SAVE_LIMIT);
     } else if g.quests.is_none() {
         out.push_str(r#"<p><a href="/quests">Open the quest board</a> and claim rewards before buying scrolls.</p>"#);
@@ -352,6 +354,19 @@ mod tests {
         }
         let (spent, _) = loaded.change(loaded.version, Action::Allocate(1, 5), NOW).unwrap();
         assert_eq!((spent.stats.strength, spent.field.attributes), (5, 0));
+    }
+
+    #[test]
+    fn realm_orders_gate_funded_scrolls_and_titles() {
+        let g = funded(true, 0);
+        let g = g.change(g.version, Action::Host(crate::host_act::Deed::Tokens(500)), NOW).unwrap().0;
+        let mut g = g.change(g.version, Action::Track, NOW).unwrap().0;
+        for lock in [None, Some("SEASON_ENDED"), Some("GAME_PAUSED")] {
+            g.play_lock = lock;
+            let html = view(&g, NOW, None);
+            assert_eq!(html.contains("Review title purchase"), lock.is_none());
+            assert_eq!(html.contains("/play/buy-scroll"), lock.is_none());
+        }
     }
 
     #[test]

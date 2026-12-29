@@ -308,10 +308,15 @@ fn paths(out: &mut String, g: &Game, v: &View, blocked: bool, on_map: bool, time
     out.push_str("</section>");
 }
 
+/// A turn-spending offer also needs a realm that accepts play.
+pub fn action_lock(g: &Game, time: u64) -> Option<&'static str> {
+    g.play_lock.or_else(|| production::work_lock(g, time))
+}
+
 // The button that starts a trip, or why there is none. A longer way asks for
 // its next fare only.
 fn departure(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool, fare: u32, field: &str, target: u32, label: &str) {
-    if production::work_lock(g, time).is_some() { return; }
+    if action_lock(g, time).is_some() { return; }
     if g.hero.recovery > 0 {
         out.push_str(r#"<a class="primary" href="/rest">Visit camp to recover</a>"#);
     } else if v.hp == 0 {
@@ -548,6 +553,8 @@ fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Reso
     let _ = write!(out, "<br>{} remaining{}</p></div>", remaining, hint);
     if remaining == 0 {
         out.push_str(if id < 3 { "<strong>Depleted</strong>" } else { "<strong>Expired</strong>" });
+    } else if g.play_lock.is_some() {
+        out.push_str(r#"<a href="/gathering">View resources</a>"#);
     } else if let Some(why) = withheld(g, v, &r, cost, full, time) {
         out.push_str(&why);
     } else {
@@ -566,7 +573,7 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
 <div class="row tools"><a href="/">‹ {}</a><a href="/forge">Forge</a><a href="/recipes">All {} recipes</a><a href="/inventory">Inventory ›</a></div>"#, here(g), here(g), artisan::COUNT);
     production_page::batch_note(out, g);
     let budget = production::budget(time, v, space);
-    let locked = if let Some(code) = production::work_lock(g, time) {
+    let locked = if let Some(code) = action_lock(g, time) {
         reason(code, "/play/craft")
     } else if g.version == u32::MAX {
         SAVE_LIMIT
@@ -1215,7 +1222,7 @@ fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
 }
 
 fn equipment(out: &mut String, g: &Game, v: &View, used: u32, slots: u32, time: u64) -> Outcome<()> {
-    let salvage = production::work_lock(g, time).is_none();
+    let salvage = action_lock(g, time).is_none();
     let _ = write!(out, r##"<section class="equipment"><small>{} · Melee {} · Ranged {} · Magic {}</small><h1>Equipment</h1>
 <div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a><a href="/storage">Storage</a><a href="/catalog">Gear catalog</a><a href="/forge">Forge</a><a href="/salvage">Salvage</a><a href="/character">Character</a><a href="/skills">Skills ›</a></div>
 <div class="panel loadout"><h2>Combat stats</h2>
@@ -2225,7 +2232,11 @@ fn rest(out: &mut String, g: &Game, v: &View, time: u64, draft: Option<Draft>) -
     let title = if g.hero.recovery > 0 { "Recovery" } else if full { "Fully rested" } else { "Rest" };
     let _ = write!(out, r#"<section class="panel content"><small>{} · Camp</small><h1>{}</h1>"#, here(g), title);
     resource_preview(out, g, time)?;
-    if g.version == u32::MAX {
+    let estimate_only = g.play_lock == Some("SEASON_ENDED") && g.hero.recovery == 0;
+    if g.play_lock.is_some() && !estimate_only {
+        out.push_str("</section>");
+        return Ok(());
+    } else if g.version == u32::MAX {
         let _ = write!(out, "<p>{}</p>", SAVE_LIMIT);
     } else if g.hero.recovery > 0 {
         let _ = write!(out, r#"<p>You were knocked out. Your other resources keep regenerating.</p>
@@ -2241,8 +2252,8 @@ fn rest(out: &mut String, g: &Game, v: &View, time: u64, draft: Option<Draft>) -
     } else {
         tax_note(out, g, &format!("Of 100 turns you offer, {} restore your resources", guildworks::lowered(100, g.guild.tax())));
         let _ = write!(out, r#"<p>Rest all three pools together and pay for the one that needs the most turns, or focus on a single resource. {} turns available.</p>
-<form method="post" action="/play/rest"><input type="hidden" name="rev" value="{}">
-<label>Recover<select name="pool">"#, amount(v.turns), g.version);
+<form method="post" action="/play/{}"><input type="hidden" name="rev" value="{}">
+<label>Recover<select name="pool">"#, amount(v.turns), if estimate_only { "estimate-rest" } else { "rest" }, g.version);
         let (start, offers) = estimates::rest_turns(g, v, time)?;
         let (pool, turns) = match draft { Some(Draft::Rest(pool, turns)) => (pool, turns), _ => (0, start) };
         for (id, label) in ["All resources", "Stamina only", "Mana only"].into_iter().enumerate() {
@@ -2250,7 +2261,9 @@ fn rest(out: &mut String, g: &Game, v: &View, time: u64, draft: Option<Draft>) -
         }
         let _ = write!(out, r#"</select></label>
 <label>Turns to offer<input type="number" name="turns" list="rest-turns" min="1" max="95042" value="{}" required></label>
-<button formaction="/play/estimate-rest">Estimate</button><button>Rest at camp</button></form>"#, turns);
+<button formaction="/play/estimate-rest">Estimate</button>"#, turns);
+        if !estimate_only { out.push_str("<button>Rest at camp</button>"); }
+        out.push_str("</form>");
         if v.hp < v.max_hp { estimates::presets(out, "rest-turns", offers, estimates::QUARTERS); }
         estimates::resting(out, g, pool, turns, time)?;
     }
@@ -2344,7 +2357,7 @@ fn hunt(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outco
     preview(out, g, if g.templates.current().is_empty() { "Light Attack" } else { "Weapon skill" }, false);
     carried_potions(out, g, uses_potions(g));
     out.push_str(r#"<p>Your active template applies to Hunt, training, site rooms and ambushes during exploration and travel.</p></div></div>"#);
-    let locked = if let Some(code) = production::work_lock(g, time) {
+    let locked = if let Some(code) = action_lock(g, time) {
         reason(code, "/play/fight")
     } else if g.version == u32::MAX {
         SAVE_LIMIT
@@ -2508,7 +2521,9 @@ fn site_actions(out: &mut String, g: &Game, v: &View, id: u32, plan: &sitegate::
             missing, if missing == 1 { "" } else { "s" });
     }
     if ready { site_page::offer(out, g, v, forest, id, plan, time); }
-    abandon(out, g.version, id, if forest { "/play/abandon" } else { "/play/abandon-world" });
+    if g.play_lock.is_none() {
+        abandon(out, g.version, id, if forest { "/play/abandon" } else { "/play/abandon-world" });
+    }
     out.push_str("</article>");
 }
 
@@ -2545,7 +2560,7 @@ pub fn site_rules(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool
 <p>Every 4 hours, one living opponent leaves in discovery order. Empty rooms are skipped. The room and price can change before you enter.</p>
 <p>Survivors start each fight at full health. You target the lowest HP first, breaking ties in fight order.</p>");
     preview(out, g, "Automatic rooms", true);
-    let locked = if let Some(code) = production::work_lock(g, time) {
+    let locked = if let Some(code) = action_lock(g, time) {
         reason(code, "/play/room")
     } else if g.version == u32::MAX {
         SAVE_LIMIT
@@ -2648,7 +2663,10 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool, draft
     }
     ambush_preview(out, g, "Ambushes");
     event_page::active(out, &event_page::around(g), false);
-    let locked = if let Some(code) = production::work_lock(g, time) {
+    // The ordinary form can still estimate a journey after the season ends.
+    let estimate_only = !guided && g.play_lock == Some("SEASON_ENDED");
+    let lock = if estimate_only { production::work_lock(g, time) } else { action_lock(g, time) };
+    let locked = if let Some(code) = lock {
         reason(code, "/play/explore")
     } else if g.version == u32::MAX {
         SAVE_LIMIT
@@ -2674,8 +2692,9 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool, draft
             _ => (v.turns.min(g.settings.get(accounts::EXPLORE_TURNS) as u64) as u32, journeys::aim(highest, travels::remembered(g))),
         };
         let (chosen, focus) = journeys::split(aim);
-        let _ = write!(out, r#"<form method="post" action="/play/explore">
-<input type="hidden" name="rev" value="{}"><label>Tier<select name="tier">"#, g.version);
+        let action = if estimate_only { "estimate-explore" } else { "explore" };
+        let _ = write!(out, r#"<form method="post" action="/play/{}">
+<input type="hidden" name="rev" value="{}"><label>Tier<select name="tier">"#, action, g.version);
         for tier in 1..=highest {
             let pick = if tier == chosen { " selected" } else { "" };
             let _ = write!(out, r#"<option value="{}"{}>Tier {} · {}</option>"#, tier, pick, tier, estimates::tier_name(tier));
@@ -2687,7 +2706,7 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool, draft
 <label>Turns to offer<input type="number" name="turns" min="100" max="{}" value="{}" required list="explore-turns"></label>
 <button formaction="/play/estimate-explore">Estimate</button>
 "#, most, turns);
-        settings::start_button(out, g, v, "Start journey", "Start journey");
+        if !estimate_only { settings::start_button(out, g, v, "Start journey", "Start journey"); }
         out.push_str("</form>");
         estimates::presets(out, "explore-turns", [100, 500, 1_000, 2_500].map(|n: u64| n.min(most)), ["100", "500", "1K", "Max"]);
         estimates::exploring(out, g, turns, aim)?;
@@ -3129,7 +3148,7 @@ fn training(out: &mut String, g: &Game, v: &View, time: u64) {
         let _ = write!(out, "<p>{}</p></section>", SAVE_LIMIT);
         return;
     }
-    if let Some(code) = production::work_lock(g, time) {
+    if let Some(code) = action_lock(g, time) {
         let _ = write!(out, "<p>{}</p></section>", reason(code, "/play/train"));
         return;
     }
@@ -3844,6 +3863,12 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let (used, space) = cargo::occupancy(g, time);
     let blocked = space.blocked != 0;
     let pending = g.bag.pending.iter().filter(|s| pack::active(s.at, time)).count();
+    if let Some(code) = g.play_lock {
+        if matches!(path, "/" | "/map" | "/equipment" | "/rest") || finds_page::is_places(path)
+            || recipe_path(path) || crate::vex_page::path(path) || path == "/explore" && code == "SEASON_ENDED" {
+            let _ = write!(out, r#"<p class="notice">{}</p>"#, reason(code, path));
+        }
+    }
     let draft = match &receipt { Some(Receipt::Estimate(draft)) => Some(*draft), _ => None };
     if let Some(r) = receipt { notice(&mut out, r, g, &v); }
     if template_path(path) {
@@ -3863,7 +3888,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         }
         out.push_str("</div>");
     }
-    if path == "/" { settings::quick_rest(&mut out, g, &v, time)?; }
+    if path == "/" && g.play_lock.is_none() { settings::quick_rest(&mut out, g, &v, time)?; }
     out.push_str(r#"<div class="layout">"#);
     match path {
         "/settings" => settings::page(&mut out, g),
@@ -5742,6 +5767,67 @@ mod tests {
         let journey = render(&g, "/journey", NOW, None).unwrap();
         assert!(journey.contains("Bank charge 150 · 143 effective turns · 30 played · Net debit 37"));
         assert!(journey.contains("Guild tax (5%) · 7 turns") && !journey.contains("Fare rounding"));
+    }
+
+    #[test]
+    fn realm_offers_follow_the_lock_on_travel_and_combat() {
+        let g = Game::create(NOW, "Hazel").unwrap();
+        let fight = g.change(g.version, Action::SiteStart(true, 3), NOW).unwrap().0;
+        let town = g.change(g.version, Action::Travel(0), NOW).unwrap().0;
+        for (game, path, action) in [(&g, "/", "travel"), (&g, "/map", "travel"), (&town, "/training", "train"),
+            (&g, "/hunt", "fight"), (&g, "/sites", "room"), (&g, "/sites", "site-start"), (&g, "/sites", "abandon"),
+            (&fight, "/site-fight", "site-round"), (&fight, "/site-fight", "abandon"), (&fight, "/site-fight", "room")] {
+            check_offer(game, path, action);
+        }
+    }
+
+    fn check_offer(game: &Game, path: &str, action: &str) {
+        let mut g = game.clone();
+        for lock in [None, Some("SEASON_ENDED"), Some("GAME_PAUSED")] {
+            g.play_lock = lock;
+            let html = render(&g, path, NOW, None).unwrap();
+            assert_eq!(html.contains(&format!("/play/{action}")), lock.is_none(), "{path} {action} {lock:?}");
+            if let Some(code) = lock { assert!(html.contains(super::reason(code, path)), "{path}"); }
+        }
+    }
+
+    #[test]
+    fn realm_offers_keep_only_estimates_after_the_season() {
+        let mut g = crate::guide_store::tests::skipped(Game::create(NOW, "Hazel").unwrap());
+        g.hero.hp = 1;
+        for lock in [None, Some("SEASON_ENDED"), Some("GAME_PAUSED")] {
+            g.play_lock = lock;
+            let home = render(&g, "/", NOW, None).unwrap();
+            assert_eq!(home.contains("/play/gather"), lock.is_none());
+            assert_eq!(home.contains("/play/rest"), lock.is_none());
+            for (path, action) in [("/explore", "explore"), ("/gathering", "gather"), ("/rest", "rest")] {
+                let html = render(&g, path, NOW, None).unwrap();
+                assert_eq!(html.contains(&format!("/play/{action}")), lock.is_none(), "{path}");
+                let estimate = format!("/play/estimate-{action}");
+                assert_eq!(html.contains(&estimate), lock != Some("GAME_PAUSED"), "{path}");
+                if lock == Some("SEASON_ENDED") {
+                    assert!(html.contains(&format!(r#" action="{}""#, estimate)), "{path}");
+                }
+            }
+        }
+        g.hero.hp = 0;
+        g.hero.recovery = 100;
+        check_offer(&g, "/rest", "recover");
+    }
+
+    #[test]
+    fn realm_offers_close_the_forge_and_workshop() {
+        let mut g = mapped(7, 6, 7);
+        g.journey.as_mut().unwrap().gear[0] = 2;
+        check_offer(&g, "/forge/1", "forge-upgrade");
+        let mut g = mapped(0, 1, 0);
+        let stock = goods::piece(7, 5);
+        g.world.as_mut().unwrap().goods.carried[(stock - goods::BASE) as usize] = 100;
+        check_offer(&g, &format!("/forge/{}", stock), "forge-reroll");
+        let mut town = with_gloves(0);
+        town.field.stock[0] = 10;
+        check_offer(&town, "/recipes", "craft");
+        check_offer(&town, "/workshop", "craft");
     }
 
     #[test]
