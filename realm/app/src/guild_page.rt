@@ -247,8 +247,11 @@ pub fn submitted(g: &Game, actor: u32, path: &str, body: &str) -> Outcome<Order>
             let place = form.word("contract=")?;
             let offer = guildworks::Offer { kind:form.word("kind=")?, target:form.word("target=")?,
                 xp:form.word("xp=")?, treasury:form.word("treasury=")?, renown:form.word("renown=")? };
+            // The draw cursor survives checkpoints and replay. Progress alone
+            // never moves it, even when it completes another contract.
+            let draw = form.word("draw=").map_err(|_| "STALE_FORM")?;
             // An absent offer must still pass through the shop and role checks.
-            let same = hall.own(actor).filter(|g| g.id == guild && g.week == week)
+            let same = hall.own(actor).filter(|g| g.id == guild && g.week == week && hall.seed == draw)
                 .and_then(|g| g.contracts.get(place as usize)).is_some_and(|c| c.offer == offer);
             let contract = if same { place } else { u32::MAX };
             (Act::Reroll { contract }, "/guild/contracts")
@@ -724,6 +727,7 @@ impl Screen<'_> {
                                           ("xp", o.xp), ("treasury", o.treasury), ("renown", o.renown)] {
                         out.push_str(&field(name, value));
                     }
+                    out.push_str(&field("draw", self.hall.seed));
                     out.push_str("<button>Reroll contract</button></form></details>");
                 }
             }
@@ -1188,6 +1192,36 @@ mod tests {
         assert_eq!(replace(&mut camp, 1, &saved), Err("INVALID_CONTRACT"));
         assert_eq!(crate::scrolls::balance(&camp.game(1)), 45);
         assert!(camp.reopen().is_ok());
+        camp.close();
+    }
+
+    #[test]
+    fn a_replacement_with_identical_terms_needs_a_fresh_confirmation() {
+        let mut camp = crate::guild::tests::officers("same-offer", 1_523_143_807);
+        assert_eq!(camp.decide(1, Act::Draw), 0);
+        let at = camp.now;
+        // Supply a board with one replacement already drawn.
+        camp.supply(|hall| hall.apply(1, at, &Act::Reroll { contract:2 }));
+        let saved = reroll_form(&camp, 1, 2);
+        let offer = camp.guilds.present.hall.guilds[0].contracts[2].offer;
+        for actor in [2, 3] {
+            let form = reroll_form(&camp, actor, 2);
+            replace(&mut camp, actor, &form).unwrap();
+        }
+        camp.guilds = camp.reopen().unwrap();
+        assert!(camp.guilds.present.hall.guilds[0].contracts[2].offer == offer);
+        let fresh = reroll_form(&camp, 1, 2);
+        camp.supply(|hall| hall.apply(2, at, &Act::Work(guildhall::Work { crafts:1, ..Default::default() })));
+        camp.guilds = camp.reopen().unwrap();
+        let before = camp.members.clone();
+        assert_eq!(replace(&mut camp, 1, &saved), Err("INVALID_CONTRACT"));
+        assert_eq!(replace(&mut camp, 1, fresh.split("&draw=").next().unwrap()), Err("STALE_FORM"));
+        assert!(camp.members == before);
+        assert_eq!(camp.guilds.present.hall.guilds[0].contracts[2].count, 1);
+        assert_eq!(crate::scrolls::balance(&camp.game(1)), 45);
+        replace(&mut camp, 1, &fresh).unwrap();
+        camp.guilds = camp.reopen().unwrap();
+        assert_eq!(crate::scrolls::balance(&camp.game(1)), 25);
         camp.close();
     }
 
