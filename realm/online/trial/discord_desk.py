@@ -8,7 +8,7 @@ from contextlib import closing
 import outside
 import rounds
 import rows
-from check import Proxy, Session, contend, receipts, recording, run_tests, server, soon, sql, standstill
+from check import Proxy, Session, contend, eventually, logs, receipts, recording, run_tests, server, soon, sql, standstill
 
 ON = dict(DISCORD_INTERNAL_API_KEY=outside.BOT_KEY)
 GUILD, USER, OTHER = ("12345678901234567" + str(i) for i in range(3))
@@ -70,6 +70,28 @@ def messages(program):
         bot(s, "xp/role-sync", role)
         assert sql(f"SELECT level,last_role_sync_at=last_xp_granted_at FROM {PROFILES}") == [["2", "t"]]
 
+    rows.load(rows.tables())
+    with server(standstill(program), **ON) as s:
+        def draw(suffix, **patch):
+            headers = {"x-pocketrealm-bot-key": outside.BOT_KEY, "x-request-id": "49b2bb4e-0000-4000-8000-" + suffix}
+            status, reply, _ = s.ask("POST", outside.DISCORD + "xp/messages", body={**message, **patch}, headers=headers)
+            assert status == 200
+            return reply["result"]
+
+        first = draw("0000c5d60fe5")
+        assert first["xpGranted"] == 6
+        sql(f"UPDATE {PROFILES} SET daily_xp=494,daily_xp_date='2026-06-17'")
+        balance = f"SELECT xp,daily_xp,(SELECT count(*) FROM discord_xp_events) FROM {PROFILES}"
+        assert draw("000000000001", channelId=GUILD, messageId=OTHER)["reason"] == "duplicate_fingerprint"
+        assert sql(balance) == [["6", "494", "1"]]
+        assert draw("000026f5b720", messageId=GUILD, messageFingerprint="b" * 64)["xpGranted"] == 6
+        assert sql(balance) == [["12", "500", "2"]]
+        for fraction, millis in (("", "000"), (".12", "120")):
+            at = "2026-06-17T12:00:05"
+            role = dict(**MEMBER, profileId=first["profileId"], roleId=OTHER, level=1, syncedAt=at + fraction + "Z")
+            assert bot(s, "xp/role-sync", role)["roleSync"]["lastRoleSyncAt"] == at + "." + millis + "Z"
+            assert sql(f"SELECT last_role_sync_at=TIMESTAMP '{at}.{millis}' FROM {PROFILES}") == [["t"]]
+
 
 def adjustments(program):
     rows.load(rows.tables())
@@ -89,6 +111,17 @@ def adjustments(program):
         assert sql(f"SELECT xp,daily_xp,level FROM {PROFILES}") == [["0", "0", "1"]]
         assert sql(f"SELECT error_code,metadata->>'reason' FROM {audit} WHERE status='failed'") == [
             ["DISCORD_STAFF_XP_ADJUST_FAILED", "prize"]]
+        sql(f"UPDATE {PROFILES} SET xp=1600,level=1,daily_xp=17")
+        debit = adjust(-600)["adjustment"]
+        expected = dict(previousXp=1600, previousLevel=5, newXp=1000, newLevel=4)
+        assert expected.items() <= debit.items()
+        saved, = sql(f"SELECT metadata FROM {audit} WHERE status='success' AND metadata->>'amount'='-600'")
+        assert dict(**expected, appliedAmount=-600).items() <= json.loads(saved[0]).items()
+        adjust(4294967295, 500)
+        assert sql(f"SELECT status,error_code FROM {audit} WHERE metadata->>'amount'='4294967295'") == [
+            ["failed", "DISCORD_STAFF_XP_ADJUST_FAILED"]]
+        assert sql(f"SELECT xp,level,daily_xp FROM {PROFILES}") == [["1000", "4", "17"]]
+        assert not sql("SELECT id FROM discord_xp_events")
 
 
 def race(program):
@@ -156,6 +189,22 @@ def tickets(program):
         assert sql("SELECT count(*) FROM support_ticket_events") == [["4"]]
         staff_pages(s, rounds.login(s)[-1])
 
+    rows.load(rows.tables())
+    link()
+    sql("""INSERT INTO seasons(id,name,status,starts_at,ends_at)
+           VALUES ('s1','Winter','active',now()-interval '1 day',now()+interval '1 day');
+           UPDATE players SET season_id='s1' WHERE id IN
+           (SELECT a.active_player_id FROM accounts a JOIN discord_account_links l ON l.account_id=a.id)""")
+    with server(program, **ON) as s:
+        report = dict(REPORT, expectedBehavior="Door opens", actualBehavior="Door jams", title=" ".join(["a@b.co"] * 6))
+        public = bot(s, "reports", report, 201)["ticket"]["publicId"]
+        assert sql(f"""SELECT expected_behavior,actual_behavior,season_id,realm_label FROM support_tickets
+            WHERE public_id='{public}'""") == [["Door opens", "Door jams", "s1", "Winter"]]
+        view, = bot(s, TICKETS + "unposted")["tickets"]
+        assert view["publicId"] == public and view["realmLabel"] == "Winter"
+        assert view["title"] == " ".join(["[redacted-email]"] * 6)[:77].rstrip() + "..."
+        assert len(view["title"]) == 80 and view["summary"].startswith("Private report body withheld.")
+
 
 def staff_pages(s, admin):
     # Even a short page would exceed the database reply limit with its unused attachments.
@@ -215,6 +264,17 @@ def notices(program):
         assert not bot(s, pending)["events"]
         assert ack([b], []) == dict(delivered=1, failed=0)
         assert sql(f"SELECT attempts FROM {EVENTS} WHERE failed_at IS NOT NULL AND delivered_at IS NOT NULL") == [["5"]]
+        batch = sql(f"""WITH added AS (INSERT INTO {EVENTS}(id,discord_guild_id,type,payload,created_at)
+            SELECT gen_random_uuid()::text,'{GUILD}','boss_appeared','{{}}',now()+i*interval '1 ms'
+            FROM generate_series(1,100) i RETURNING id,created_at)
+            SELECT id FROM added ORDER BY created_at""")
+        ids = [row[0] for row in batch]
+        assert [e["id"] for e in bot(s, pending + "?limit=50")["events"]] == ids[:50]
+        assert ack(ids, []) == dict(delivered=100, failed=0)
+        assert not bot(s, pending)["events"]
+        assert ack(ids, []) == dict(delivered=0, failed=0)
+        assert sql(f"""SELECT count(*) FROM {EVENTS} WHERE id NOT IN ('{a}','{b}')
+            AND delivered_at IS NOT NULL AND attempts=0""") == [["100"]]
 
 
 def webhook(program):
@@ -250,6 +310,25 @@ def webhook(program):
         lines = log.read()
         assert "private failure" not in lines and "/trial/secret" not in lines and REPORT["title"] not in lines
         assert lines.count("warning support triage delivery failed") == 4
+
+    rows.load(rows.tables())
+    ticket = dict(privacy="private", category="bug", area="other", title="A lost map", description="The map disappeared.")
+    with outside.certified() as path, tempfile.TemporaryFile() as log, outside.service(path, 302, 204) as (box, settings):
+        with server(program, log=log, DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL=box.url + "/reports", **settings) as s:
+            actor = rounds.login(s)[0]
+            ids = []
+            for _ in range(2):
+                status, body, _ = s.ask("POST", "/api/v1/support/tickets", actor, ticket)
+                assert status == 201
+                ids.append(body["ticket"]["publicId"])
+            assert len(set(ids)) == 2 and sql("SELECT count(*) FROM support_tickets") == [["2"]]
+            bot(s, TICKETS + "unposted", expected=404)
+            eventually(lambda: len(box.received) >= 2)
+        assert len(box.received) == 2 and logs(log).count("warning support triage delivery failed") == 1
+        for public, (method, target, _, data) in zip(ids, box.received):
+            assert (method, target) == ("POST", "/reports")
+            assert json.loads(data)["embeds"][0]["title"] == public + ": A lost map"
+            assert ticket["description"].encode() not in data
 
 
 def delivery(program):
@@ -325,6 +404,43 @@ def clocks(program):
     with server(program, ONLINE_TRIAL=0, **ON):
         soon(f"SELECT count(*) FROM {EVENTS} WHERE type='turns_capped'", [["3"]])
     assert all(p["currentTurns"] == p["bankCap"] == 64800 for who, p in events("turns_capped"))
+    held_preference(program, a)
+
+
+def held_preference(program, player):
+    rows.load(rows.tables())
+    link("a", USER, ["turns_capped"])
+    sql(f"""UPDATE accounts SET is_premium=false;
+        UPDATE turn_banks SET current_turns=64800,last_regen_at=TIMESTAMP '2026-06-17 12:00:00'
+        WHERE player_id='{player}'""")
+    with closing(Session()) as holder:
+        pid, = holder.ask(f"BEGIN; SELECT pg_backend_pid() FROM {PREFS} FOR UPDATE;")
+        with server(program, ONLINE_TRIAL=0, WORKERS=4, **ON):
+            try:
+                blocked = f"""SELECT pid,xact_start FROM pg_stat_activity
+                    WHERE {int(pid)}=ANY(pg_blocking_pids(pid)) AND query LIKE '%FOR UPDATE OF n%'"""
+                eventually(lambda: sql(blocked), seconds=5, message="no waiting preference check")
+                (worker, start), = sql(blocked)
+                holder.ask(f"UPDATE {PREFS} SET enabled=false; COMMIT;")
+                soon(f"SELECT pid FROM pg_stat_activity WHERE pid={worker} AND xact_start='{start}'", [])
+            finally:
+                holder.ask("ROLLBACK;")
+    assert not events("turns_capped")
+    assert sql(f"SELECT enabled,armed,last_fired_at IS NULL FROM {PREFS}") == [["f", "t", "t"]]
+    name = sql(f"SELECT username FROM players WHERE id='{player}'")[0][0]
+    assert name != player
+    previous = "new"
+    keys = set()
+    for _ in range(3):
+        sql(f"UPDATE {PREFS} SET enabled=true,armed=true")
+        with server(program, ONLINE_TRIAL=0, **ON):
+            soon(f"SELECT armed FROM {PREFS}", [["f"]])
+        keys.add(f"turns_capped:{player}:1781697600000:{previous}")
+        assert {row[0] for row in sql(f"SELECT dedup_key FROM {EVENTS} WHERE type='turns_capped'")} == keys
+        fired = sql(f"SELECT (extract(epoch FROM last_fired_at)*1000)::bigint FROM {PREFS}")[0][0]
+        assert len(fired) == 13 and (previous == "new" or fired > previous)
+        previous = fired
+    assert events("turns_capped") == [(USER, dict(username=name, currentTurns=64800, bankCap=64800))] * 3
 
 
 def episodes(program):

@@ -7,7 +7,7 @@ import hmac
 import re
 import time
 
-from check import Session, contend, player, run_tests, server, sql, token, waits
+from check import Session, contend, player, run_tests, server, soon, sql, token, waits
 from outside import BOT_KEY as KEY, DISCORD as ROOT, bot_request as bot
 from rounds import refuse_insert
 
@@ -83,6 +83,49 @@ def links(program):
                        AND achievement_id='discord_linked'""") == [["1"]]
         assert sql(f"""SELECT count(*) FROM activity_logs WHERE player_id='{player(winner)}'
                        AND result->>'achievementId'='discord_linked'""") == [["1"]]
+    skill_snapshot(program)
+
+
+def skill_snapshot(program):
+    who = player(1)
+    with prepared(program, KEPT_STATEMENTS=0) as app, closing(Session()) as holder:
+        status, result = claim(app, 1, issue(app, USER))
+        assert status == 201
+        key = result["link"]["id"]
+        sql(f"UPDATE discord_account_links SET linked_at=now()-interval '1 hour' WHERE id='{key}'")
+        status, result = bot(app, f"links/{key}/synced", {})
+        assert status == 200 and result["link"]["roleSyncedAt"] > result["link"]["linkedAt"]
+        assert sql(f"SELECT role_synced_at=updated_at FROM discord_account_links WHERE id='{key}'") == [["t"]]
+        holder.ask(f"""BEGIN;
+            INSERT INTO seasons(id,name,status,starts_at,ends_at)
+                VALUES ('skills','Winter','active',now()-interval '1 day',now()+interval '1 day');
+            INSERT INTO players(id,account_id,season_id,username) VALUES ('winter','account-1','skills','WinterOne');
+            CREATE TEMP TABLE saved_skills AS SELECT * FROM player_skills WHERE player_id='{who}';
+            DELETE FROM player_skills WHERE player_id='{who}';
+            INSERT INTO player_skills(id,player_id,skill_type,level,xp)
+                VALUES ('mine','{who}','mining',2,80),('fight','winter','melee',8,800);
+            COMMIT;""")
+        path = f"users/{USER}/skills?guildId={GUILD}"
+        try:
+            with ThreadPoolExecutor(1) as pool:
+                pid, = holder.ask("BEGIN; LOCK TABLE player_skills IN ACCESS EXCLUSIVE MODE; SELECT pg_backend_pid();")
+                try:
+                    reading = pool.submit(bot, app, path)
+                    soon(f"""SELECT count(*) FROM pg_stat_activity a JOIN pg_locks l USING(pid)
+                        WHERE {int(pid)}=ANY(pg_blocking_pids(a.pid)) AND a.query LIKE '%FROM player_skills%'
+                        AND l.relation='discord_account_links'::regclass AND l.granted AND l.mode='AccessShareLock'""",
+                         [["1"]], seconds=2)
+                    holder.ask("""UPDATE accounts SET active_player_id='winter' WHERE id='account-1';
+                                  UPDATE player_skills SET level=3 WHERE id='mine'; COMMIT;""")
+                finally:
+                    holder.ask("ROLLBACK;")
+                assert reading.result() == (200, dict(skills=[dict(skillType="mining", level=2, xp=80)]))
+                assert bot(app, path) == (200, dict(skills=[dict(skillType="melee", level=8, xp=800)]))
+        finally:
+            holder.ask(f"""UPDATE accounts SET active_player_id='{who}' WHERE id='account-1';
+                DELETE FROM player_skills WHERE id IN ('mine','fight');
+                INSERT INTO player_skills SELECT * FROM saved_skills;
+                DELETE FROM players WHERE id='winter'; DELETE FROM seasons WHERE id='skills';""")
 
 
 def code_lifetime(program):
