@@ -308,7 +308,7 @@ impl Server {
 
     /// Adds the guide, and the hints that this browser has not confirmed.
     fn finish(html: String, game: &Game, path: &str, time: u64, hints: u32) -> Outcome<String> {
-        let html = guide_page::frame(html, guide_page::bar(game), path, None);
+        let html = guide_page::frame(html, guide_page::local_bar(game, time)?, path, None);
         let html = guide_page::hints(html, game, path, time, hints);
         characters::character_page(html, game, time)
     }

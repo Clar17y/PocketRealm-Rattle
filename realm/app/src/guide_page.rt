@@ -22,6 +22,8 @@ pub struct Bar {
     step: u32,
     rev: u32,
     ready: bool,
+    find_site: bool,
+    town: bool,
 }
 
 /// The active step of a character that can still change.
@@ -57,7 +59,14 @@ pub fn ready(g: &Game, step: u32) -> bool {
 
 pub fn bar(g: &Game) -> Option<Bar> {
     let step = current(g).filter(|_| !played(g))?;
-    Some(Bar { step, rev:g.version, ready:ready(g, step) })
+    Some(Bar { step, rev:g.version, ready:ready(g, step), find_site:false, town:in_town(g) })
+}
+
+/// A timed character page knows which local sites have survived decay.
+pub fn local_bar(g: &Game, time: u64) -> Outcome<Option<Bar>> {
+    let Some(mut b) = bar(g) else { return Ok(None) };
+    if b.step == 7 && !b.town { b.find_site = !site_open(g, time)?; }
+    Ok(Some(b))
 }
 
 /// Everybody can finish, so the last step has nothing left to skip.
@@ -96,6 +105,16 @@ fn lesson(step: u32) -> Option<tutorial::Lesson> {
     match step {
         0 => text.banner = "Welcome! Let’s learn the basics.",
         5 => text.banner = "Spend your remaining attribute points on Character.",
+        7 => text.banner = "Clear an encounter site.",
+        8 => text.banner = "Gather materials for two crafting orders.",
+        10 => {
+            text.banner = "Make one Oak Plank or Copper Ingot.";
+            text.body = "Make another in a separate order for the next step.";
+        }
+        11 => {
+            text.banner = "Make one more crafting order.";
+            text.body = "Any recipe counts.";
+        }
         tutorial::EXPLORE => {
             text.banner = "Choose “Spend 100 turns exploring”.";
             text.body = "You can choose the amount on later trips.";
@@ -111,9 +130,13 @@ fn lesson(step: u32) -> Option<tutorial::Lesson> {
 pub fn frame(html: String, bar: Option<Bar>, path: &str, name: Option<&str>) -> String {
     let Some(b) = bar.filter(|_| !html.contains(BAR)) else { return html };
     let Some(lesson) = lesson(b.step) else { return html };
-    let next = place(b.step);
+    let (next, message) = match b.step {
+        7 if b.town => (place(9), "Leave town to find a site."),
+        7 if b.find_site => (place(6), "No site is left here. Explore to find another one."),
+        1..=5 if b.ready => (place(b.step), "Step complete."),
+        _ => (place(b.step), lesson.banner),
+    };
     let finish = b.ready && b.step == tutorial::DONE;
-    let message = if b.ready && (1..=5).contains(&b.step) { "Step complete." } else { lesson.banner };
     let mut top = format!("{}<p>{}", BAR, escape_html(message));
     let link = if name.is_some() { Some(("/", "Open guide")) }
         else { next.map(|p| (p.0, p.1)).filter(|p| p.0 != path && !finish) };
@@ -204,7 +227,7 @@ fn advice(g: &Game, v: &View, time: u64, step: u32) -> Outcome<String> {
         7 if !site_open(g, time)? => r#"No site is left here. <a href="/explore">Explore</a> to find another one."#,
         7 => r#"Open <a href="/sites">Sites</a> and clear every room of one site. An automatic fight follows your <a href="/templates">template</a>. By hand you choose a target before each round."#,
         8 if !deposit_open(g, time)? => r#"You cannot gather anything here right now. <a href="/explore">Explore</a> to find another deposit."#,
-        8 if world::zone(g) == atlas::FOREST_EDGE => r#"Choose a deposit under <a href="/#gather">Gathering</a>. Four Oak Logs are enough for both crafting lessons."#,
+        8 if world::zone(g) == atlas::FOREST_EDGE => r#"Gather four Oak Logs or four Copper Ore for two separate orders. <a href="/#gather">Gathering</a>."#,
         8 => r#"Choose a deposit under <a href="/#gather">Gathering</a>."#,
         9 if town => return Ok(format!(r#"You are already in {}. The step counts a journey that ends in a town. Open the <a href="/map">World map</a>, step outside and come back."#, page::here(g))),
         9 => r#"Open the <a href="/map">World map</a> and follow a path to a town."#,
@@ -212,9 +235,9 @@ fn advice(g: &Game, v: &View, time: u64, step: u32) -> Outcome<String> {
         _ => match bench(g, v, time) {
             Some("INSUFFICIENT_TURNS") => "You need more turns to craft.",
             Some("BACKPACK_FULL" | "OVER_ENCUMBERED") => r#"Your backpack is full. Make room in <a href="/storage">Storage</a> first."#,
-            Some(_) => r#"You have no materials for a recipe. Gather two Oak Logs at Forest Edge for an Oak Plank. Open the <a href="/map">World map</a>."#,
+            Some(_) => r#"You have no materials for a recipe. Gather two Oak Logs or two Copper Ore at Forest Edge. Open the <a href="/map">World map</a>."#,
             None if step == 10 => r#"Open the <a href="/workshop">Workshop</a>."#,
-            None => r#"Open the <a href="/workshop">Workshop</a> or look through <a href="/recipes">all recipes</a>. Any recipe counts."#,
+            None => r#"Open the <a href="/workshop">Workshop</a> or look through <a href="/recipes">all recipes</a>."#,
         },
     };
     Ok(text.to_string())
@@ -415,7 +438,7 @@ mod tests {
     const PAGES: [&str; 14] = ["/", "/map", "/hunt", "/sites", "/inventory", "/workshop", "/skills", "/rest", "/training",
         "/log", "/explore", "/quests", "/achievements", "/recipes/0"];
 
-    fn shown(g: &Game, path: &str, at: u64) -> String { frame(render(g, path, at, None).unwrap(), bar(g), path, None) }
+    fn shown(g: &Game, path: &str, at: u64) -> String { frame(render(g, path, at, None).unwrap(), super::local_bar(g, at).unwrap(), path, None) }
 
     // Steps offered on a page, and the label and place of its marked tab.
     fn offers(page: &str) -> (Vec<u32>, String) {
@@ -550,7 +573,7 @@ mod tests {
         };
         let town = act(&at_step(&g, 6), Action::Travel(0), NOW);
         for (step, wild, inside) in [(6, "costs exactly 100 turns", "Leave town first"), (7, "clear every room", "Leave town first"),
-            (8, "Four Oak Logs", "Leave town first"), (9, "follow a path to a town", "You are already in Millbrook"),
+            (8, "four Oak Logs or four Copper Ore", "Leave town first"), (9, "follow a path to a town", "You are already in Millbrook"),
             (10, "only craft in a town", "no materials for a recipe"), (11, "only craft in a town", "no materials for a recipe")] {
             for (g, text) in [(&g, wild), (&town, inside)] {
                 let part = home(&at_step(g, step));
@@ -569,6 +592,15 @@ mod tests {
         for step in 6..12 { assert!(home(&at_step(&poor, step)).contains(r#"<a href="/rest">Recover at camp</a>"#)); }
         let mut empty = g.clone();
         if let Some(j) = &mut empty.journey { j.sites.clear(); }
+        for (game, link, message) in [
+            (&empty, "/explore", "No site is left here"),
+            (&town, "/map", "Leave town"),
+            (&g, "/sites", "Clear an encounter site"),
+        ] {
+            let page = shown(&at_step(game, 7), "/rest", NOW);
+            let banner = page.split_once(super::BAR).unwrap().1.split_once("</section>").unwrap().0;
+            assert!(banner.contains(message) && banner.contains(&format!(r#"href="{}""#, link)));
+        }
         for node in &mut empty.field.nodes { node.remaining = 0; }
         for (step, text) in [(7, "No site is left here"), (8, "cannot gather anything here")] {
             assert!(home(&at_step(&empty, step)).contains(text));
@@ -585,6 +617,10 @@ mod tests {
         both.raids.away = true;
         assert!(home(&both).contains(r#"<a href="/site-fight">Return to it</a>"#));
         let mut rich = town.clone();
+        let mut ore = at_step(&town, 10);
+        ore.field.stock[0] = 4;
+        assert!(home(&ore).contains("separate order") && shown(&ore, "/rest", NOW).contains("Copper Ingot"));
+        assert!(home(&at_step(&ore, 11)).contains("Any recipe counts."));
         rich.field.stock[1] = 2;
         for step in [10, 11] { assert!(home(&at_step(&rich, step)).contains(r#"Open the <a href="/workshop">Workshop</a>"#)); }
         // The title needs tracked achievements, so the choice comes first.
@@ -712,7 +748,7 @@ mod tests {
         g.journey.as_mut().unwrap().gear[0] = 23;
         g.bag.pending.push(crate::cargo::Session { id:1, at:NOW, items:vec![crate::cargo::Drop { code:1, quantity:2 }] });
         for free in [0, 1] {
-            if free == 1 { g = act(&g, Action::Equip(id), NOW); }
+            if free == 1 { crate::gear::put_on(&mut g, id).unwrap(); }
             let page = hints(shown(&g, "/storage", NOW), &g, "/storage", NOW, 0);
             assert!(page.contains(&format!("Free slots · {}", free)));
             assert!(page.contains("Walking discards pending loot") && page.contains("Hearthstone or Teleport Scroll"));

@@ -363,6 +363,12 @@ pub mod tests {
         assert_eq!(world::zone(&g), 0);
         claims(&g, at);
         // The deposit may have decayed on the way here, so the logs are supplied.
+        let mut ore = g.clone();
+        ore.field.stock[0] = 4;
+        let batch = act(&ore, Action::Craft(0, 2), at);
+        assert_eq!(step(&batch), Some(11));
+        let one = act(&ore, Action::Craft(0, 1), at);
+        assert_eq!(step(&act(&one, Action::Craft(0, 1), at)), Some(12));
         g.field.stock[1] = 6;
         for wanted in [11, 12] {
             g = until(g, &mut at, wanted, |_| Action::Craft(1, 1));
