@@ -7,7 +7,7 @@ import time
 import outside
 import rounds
 import rows
-from check import Proxy, contend, recording, run_tests, server, soon, sql, standstill
+from check import Proxy, contend, receipts, recording, run_tests, server, soon, sql, standstill
 
 ON = dict(DISCORD_INTERNAL_API_KEY=outside.BOT_KEY)
 GUILD, USER, OTHER = ("12345678901234567" + str(i) for i in range(3))
@@ -187,6 +187,11 @@ def notices(program):
                      SELECT gen_random_uuid()::text,'{GUILD}','boss_appeared','{{}}' FROM generate_series(1,2) RETURNING id""")]
         def ack(delivered, failed):
             return bot(s, "notifications/ack", dict(deliveredIds=delivered, failedIds=failed))["result"]
+        before = receipts()
+        assert ack([], []) == dict(delivered=0, failed=0)
+        assert receipts() == before, "empty acknowledgement used the board"
+        bot(s, "notifications/ack", dict(deliveredIds=[]), 400)
+        assert s.ask("POST", outside.DISCORD + "notifications/ack", body=dict(deliveredIds=[], failedIds=[]))[0] == 401
         pending = "notifications/pending"
         assert len(bot(s, pending + "?limit=1")["events"]) == 1
         assert len(bot(s, pending)["events"]) == 2
@@ -271,14 +276,26 @@ def clocks(program):
     with server(program, ONLINE_TRIAL=0):
         soon("SELECT subject FROM rattle.cooldowns WHERE subject='desk-test'", [])
     assert sql(f"SELECT count(*) FROM {EVENTS}") == [["2"]]
-    with server(program, ONLINE_TRIAL=0, **ON):
-        soon(f"SELECT discord_user_id,armed FROM {PREFS} ORDER BY 1", [[USER, "f"], [OTHER, "t"]])
+    # The second bank fills after the scan starts but before its individual job.
+    sql(f"""CREATE FUNCTION rattle.refill() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN UPDATE turn_banks SET current_turns=64799,last_regen_at=clock_timestamp() WHERE player_id<>'{a}';
+        PERFORM pg_sleep(1.2); RETURN OLD; END $$;
+        CREATE TRIGGER refill BEFORE DELETE ON {EVENTS} FOR EACH ROW EXECUTE FUNCTION rattle.refill()""")
+    try:
+        with server(program, ONLINE_TRIAL=0, **ON):
+            soon(f"SELECT discord_user_id,armed FROM {PREFS} ORDER BY 1", [[USER, "f"], [OTHER, "t"]])
+            soon(f"SELECT last_fired_at < updated_at FROM {PREFS} WHERE discord_user_id='{USER}'", [["t"]])
+    finally:
+        sql(f"DROP TRIGGER refill ON {EVENTS}; DROP FUNCTION rattle.refill()")
     assert sql(f"SELECT id FROM {EVENTS} WHERE delivered_at IS NOT NULL") == [["young"]]
     assert sql(f"SELECT dedup_key LIKE 'turns_capped:{a}:%:new' FROM {EVENTS} WHERE type='turns_capped'") == [["t"]]
-    sql(f"UPDATE {PREFS} SET armed=true")
     with server(program, ONLINE_TRIAL=0, **ON):
         soon(f"SELECT count(*) FROM {EVENTS} WHERE type='turns_capped'", [["2"]])
-    assert all(who == USER and p["currentTurns"] == p["bankCap"] == 64800 for who, p in events("turns_capped"))
+    assert sorted(who for who, _ in events("turns_capped")) == [USER, OTHER]
+    sql(f"UPDATE {PREFS} SET armed=true WHERE discord_user_id='{USER}'")
+    with server(program, ONLINE_TRIAL=0, **ON):
+        soon(f"SELECT count(*) FROM {EVENTS} WHERE type='turns_capped'", [["3"]])
+    assert all(p["currentTurns"] == p["bankCap"] == 64800 for who, p in events("turns_capped"))
 
 
 def episodes(program):
@@ -299,12 +316,16 @@ def episodes(program):
     before = sql(banks)
     state = f"SELECT discord_user_id,armed FROM {PREFS} ORDER BY 1"
     with tempfile.TemporaryFile("w+") as log, rounds.refuse_insert(EVENTS, f"NEW.discord_user_id='{USER}'"):
-        with server(program, ONLINE_TRIAL=0, log=log, **ON):
+        with server(program, ONLINE_TRIAL=0, LOG_LEVEL="info", log=log, **ON):
             soon(state, [[USER, "t"], [OTHER, "f"], [third, "t"], [fourth, "t"]])
             stop = time.monotonic() + 5
-            while "discord-turns 500" not in os.pread(log.fileno(), 65536, 0).decode():
-                assert time.monotonic() < stop
+            while True:
+                lines = os.pread(log.fileno(), 65536, 0).decode()
+                if "discord-turns 500" in lines and "discord-turns checked" in lines:
+                    break
+                assert time.monotonic() < stop, lines
                 time.sleep(.05)
+        assert "discord-turns checked 4 fired 1 rearmed 0 skipped 3" in lines, lines
     assert [(who, p["bankCap"]) for who, p in events("turns_capped")] == [(OTHER, 64800)]
     with server(program, ONLINE_TRIAL=0, **ON):
         soon(state, [[USER, "f"], [OTHER, "f"], [third, "t"], [fourth, "t"]])

@@ -329,6 +329,7 @@ For optional services look for these lines as well.
 | `Push dropped COUNT` (warning on shutdown) | Jobs refused or discarded from the queue. One job can cover many players. |
 | `warning support triage delivery failed` (standard error) | Check the webhook, certificates and staff channel. The ticket remains saved. This warning bypasses the log level. |
 | `background discord-scan` or `background discord-turns` (error) | Check the database and the next five-minute scan. |
+| `discord-turns checked … fired … rearmed … skipped …` (info) | A completed scan fired or rearmed at least one preference. Skips include missing characters and failed checks. |
 | `STRIPE_NOT_CONFIGURED` or `STRIPE_WEBHOOK_NOT_CONFIGURED` in a 503 | Check which runtime secret is absent. |
 | `500 INTERNAL_ERROR database` at checkout | The server could not read the account email from the database. |
 | `500 INTERNAL_ERROR answer` during payment | There was no connection or an unusable reply from Stripe. Other payment errors name `signature`, `timeout` or `refused`. |

@@ -39,12 +39,14 @@ mapping status without clearing the archive time. Repeated ticket status leaves 
 Preferences belong to the linked guild and user, with no character requirement. Enabling always re-arms.
 Reading up to 50 pending events leaves them unchanged. An acknowledgement takes two lists of up to 100 IDs each.
 Repeated IDs within a list count once. Any overlap between lists fails validation before a write.
+Two empty lists return zero counts after validation without a board job.
 The action locks both sets in ID order, then records
 deliveries before failures. A permanent failure of the second step preserves deliveries. A lost connection
 before commit can undo both groups together. The fifth failure ends polling. Late delivery still counts.
 
 With a bot key the live scheduler checks delivered events older than 30 days and enabled turn preferences
-on startup and every five minutes. Each scan deletes at most 10,000 old delivered notices and skips locked rows.
+on startup and at five-minute intervals from startup. Each scan deletes at most 10,000 old delivered notices and skips locked rows.
+The scan time determines the retention cutoff, premium status, regenerated turns and last firing time for every preference.
 Each preference has its own transaction. It rechecks the link and active
 character and projects the turn bank without writing it. Firing and disarming commit together. Below cap the
 preference arms again. A full board defers remaining work to the next scan.

@@ -405,6 +405,13 @@ impl Game {
         }
         if broken { return Err(internal().into()); }
         let input = routes::check(a.route, &a.call)?;
+        if let Input::DiscordAck { delivered_ids, failed_ids } = &input {
+            if delivered_ids.is_empty() && failed_ids.is_empty() {
+                return Ok(Dispatch::Say(onlineparts::json(200, &object! {
+                    "result": object! { "delivered": 0u32, "failed": 0u32 }
+                })));
+            }
+        }
         if let ("/api/v1/guild/:id/log", Input::Refused(error)) = (a.route.path, &input) {
             let Some(Json::Text(guild)) = a.call.address.get("id") else { return Err(internal().into()); };
             let sender = a.claims.as_ref().ok_or_else(internal)?;

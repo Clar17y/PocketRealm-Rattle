@@ -97,7 +97,16 @@ fn reached(last: &mut Option<u64>, slot: u64) -> bool {
 
 impl Schedule {
     fn notices_due(&mut self, now: u64, enabled: bool) -> bool {
-        enabled && reached(&mut self.discord, now / onlinediscord::sweep::interval())
+        if !enabled { return false; }
+        let interval = onlinediscord::sweep::interval();
+        if let Some(last) = self.discord {
+            let elapsed = now.saturating_sub(last);
+            if elapsed < interval { return false; }
+            self.discord = Some(now.saturating_sub(elapsed % interval));
+        } else {
+            self.discord = Some(now);
+        }
+        true
     }
 
     fn due(&mut self, now: u64, mut run: impl FnMut(Slot)) {
@@ -155,11 +164,16 @@ type Job = Box<dyn Act + Send>;
 // A later scan finds pending weekly work and enabled Discord preferences again.
 struct Batch {
     slot: Slot,
+    at: u64,
+    summary: Summary,
     board: Arc<Board>,
     publish: Publish,
     bell: Bell,
     pieces: std::collections::VecDeque<Job>,
 }
+
+#[derive(Default)]
+struct Summary { checked: usize, fired: usize, rearmed: usize, skipped: usize }
 
 impl Batch {
     fn enqueue(mut self, job: Job, plan: bool) {
@@ -173,19 +187,32 @@ impl Batch {
         let trace = Trace::background("-", name);
         let own = trace.clone();
         if board.put(job, move |result| {
+            if self.slot == Slot::Discord && !plan {
+                self.summary.checked += 1;
+                match result.as_ref().ok().map(|done| done.body.as_str()) {
+                    Some("fired") => self.summary.fired += 1,
+                    Some("rearmed") => self.summary.rearmed += 1,
+                    Some("unchanged") => {}
+                    _ => self.summary.skipped += 1,
+                }
+            }
             match result {
                 Ok(done) => {
                     own.answered(done.status, &done.body, None);
                     if plan {
                         self.pieces.extend(if self.slot == Slot::Discord {
-                            onlinediscord::sweep::pieces(&done)
+                            onlinediscord::sweep::pieces(&done, self.at)
                         } else { onlineawards::weekly_pieces(&done) });
                     }
                     messages::send(&self.publish, &self.bell, done.live);
                 }
                 Err(failure) => own.failed(&failure),
             }
-            if let Some(next) = self.pieces.pop_front() { self.enqueue(next, false); }
+            if let Some(next) = self.pieces.pop_front() { return self.enqueue(next, false); }
+            let Summary { checked, fired, rearmed, skipped } = self.summary;
+            if (fired > 0 || rearmed > 0) && crate::log::enabled(crate::log::INFO) {
+                crate::log::say(&format!("discord-turns checked {checked} fired {fired} rearmed {rearmed} skipped {skipped}"));
+            }
         }).is_err() { trace.crowded(); }
     }
 }
@@ -205,8 +232,9 @@ pub fn periodic(board: &Arc<Board>, publish: &Publish, bell: &Bell, slot: Slot, 
         Slot::Roulette => ("roulette", onlineoffice::due_roulette),
         Slot::Spawns => ("events", onlinerounds::spawn_job),
         Slot::Weekly | Slot::Discord => {
-            let batch = Batch { slot, board: board.clone(), publish: publish.clone(), bell: bell.clone(), pieces: Default::default() };
-            let plan = if slot == Slot::Discord { onlinediscord::sweep::scan() } else { onlineawards::weekly_tick(now) };
+            let batch = Batch { slot, at: now, summary: Summary::default(), board: board.clone(), publish: publish.clone(),
+                bell: bell.clone(), pieces: Default::default() };
+            let plan = if slot == Slot::Discord { onlinediscord::sweep::scan(now) } else { onlineawards::weekly_tick(now) };
             batch.enqueue(plan, true);
             return;
         }
@@ -255,10 +283,13 @@ mod tests {
     fn discord_requires_a_key_and_runs_once_per_five_minute_slot() {
         let mut schedule = Schedule::default();
         assert!(!schedule.notices_due(0, false));
-        assert!(schedule.notices_due(0, true));
-        assert!(!schedule.notices_due(299_999, true));
-        assert!(schedule.notices_due(300_000, true));
+        assert!(schedule.notices_due(270_000, true));
+        assert!(!schedule.notices_due(300_000, true));
+        assert!(!schedule.notices_due(569_999, true));
+        assert!(schedule.notices_due(570_000, true));
         assert!(schedule.notices_due(1_500_000, true));
+        assert!(!schedule.notices_due(1_500_000, true));
+        assert!(schedule.notices_due(1_770_000, true));
         assert!(!schedule.notices_due(300_000, true));
     }
 
