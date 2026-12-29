@@ -754,7 +754,7 @@ class Records(unittest.TestCase):
                     check.measured("a")
 
     def test_complete_report(self):
-        self.base["bot"]["pair-trouble"] = {"steps": 13, "named": 4}
+        self.assertEqual(self.base["bot"], steps.bot_catalogue())
         groups = expected()
         replay = {name: dict(steps=item["steps"], fields=0, changed=0) for name, item in self.base["suites"].items()}
         for group in groups:
