@@ -2,7 +2,7 @@
 
 Use scripts/verify-server.sh faults on Linux. Its controls.py runtime RUN_DIRECTORY
 builds the copy with every caller linked to the same modified worker.
-Run python3 -B faults.py check in the trial database with the two copies in bin/faulty and bin/standstill.
+Run python3 -B faults.py check in the trial database with the copies in bin/faulty, bin/standstill and bin/faulty_link.
 """
 import os
 import re
@@ -82,6 +82,12 @@ CASES = {
         "any_draw": ("stuck", r"AssertionError\('drawn without the lock'\)"),
         "second_crowns": ("crowns", r"AssertionError\(\[\['character_level', '1', .*\], \['character_level', .*\]\)"),
         "own_count": ("signing", r"AssertionError\(0\)"),
+        "no_marks": ("mondays", r"AssertionError\(\('not once in each week', .*\)\)"),
+        "ten_minutes": ("absent", r"AssertionError\('an old round stays unpaid'\)"),
+        "endless_look": ("endless", r"AssertionError\(\('no end after', 423\)\)"),
+        "endless_count": ("endless", r"AssertionError\(\('no end after', 401\)\)"),
+        # Nobody wins if the number is 0. This case draws three numbers.
+        "double_credit": ("absent", r"AssertionError\(\[\[.*'f'\].*\]\)"),
     },
     "beside.py": {
         "any_round": ("boss", r"AssertionError\(\(200, \{.*'roundNumber': 1,.*\}\)\)"),
@@ -89,6 +95,18 @@ CASES = {
         "old_values": ("caches", r"AssertionError\('old values stayed'\)"),
         "old_bonus": ("level", r"AssertionError\(\(\[2, 0.*\], \{.*'guild:modifiers:.*\}\)\)"),
         "early_room": ("next_room", r"AssertionError\(\('auto-resolve', 200, \{.*\}, \[\['1'\]\]\)\)"),
+        "old_clothes": ("attempts", r"AssertionError\(\('old clothes', (\d+), \1\)\)"),
+        "kept_clothes": ("attempts", r"AssertionError\(\('an original keeps old clothes', \[.*\]\)\)"),
+        "stray_round": ("rooms", r"AssertionError\(\('stray round', 400, \{.*'NO_COMBAT_SESSION'.*\}\)\)"),
+        "seen_number": ("next_room", r"AssertionError\(\('two rounds behind', \[\['1'\]\]\)\)"),
+    },
+    "link.py": {
+        "held_messages": ("unsaved", r"AssertionError\('a message waits for refused keys', \[.*\]\)"),
+        "resting_farewell": ("farewell", r"AssertionError\(\('no last try during the rest', \d+, \[.*\]\)\)"),
+        "last_before_stop": ("farewell", r"AssertionError\(\('no try after the stop', \d+, \[.*\]\)\)"),
+        "short_question": ("late", r"AssertionError\('a short question sent everybody to rest: away'\)"),
+        "stray_ear": ("hearing", r"AssertionError\('a connection that was given up still listens'\)"),
+        "refused_ping": ("alive", r"AssertionError\(\('the listener gave up a living connection', \['joined', 'chat first', 'joined'\], \[.*\]\)\)"),
     },
 }
 
@@ -101,6 +119,11 @@ def replace(text, old, new):
     if text.count(old) != 1:
         raise ValueError(f"fault site changed: {old}")
     return text.replace(old, new)
+
+
+def either(text, fault, old, new):
+    """The new expression while the fault is on, and otherwise the old one."""
+    return replace(text, old, f'(if {switch(fault)} {{ {new} }} else {{ {old} }})')
 
 
 # Each switch changes just one expression in the disposable copy.
@@ -121,19 +144,46 @@ REPAIRS = {
     "parts/battle/src/rooms.rt": ("two_fights", "self.elsewhere.get()", "false"),
     "shared/settle/src/lib.rt": ("old_bonus", "book.risen && tx.shared()", "false"),
     "parts/rounds/src/rest.rt": ("early_room", "self.fallen.take()", "None"),
+    "parts/office/src/casino.rt": ("double_credit", "amount.to_string()", "(2 * amount).to_string()"),
 }
 
 
 def change(path, text):
     if path in REPAIRS:
         fault, old, new = REPAIRS[path]
-        return replace(text, old, f'(if {switch(fault)} {{ {new} }} else {{ {old} }})')
+        text = either(text, fault, old, new)
+    if path == "parts/awards/src/weekly.rt":
+        return replace(text, "if given {", f'if given || {switch("no_marks")} {{')
+    if path == "parts/battle/src/rooms.rt":
+        return replace(text, "self.occupied() { return Ok(refusal); }",
+                       f'self.occupied().filter(|_| !({switch("stray_round")})) {{ return Ok(refusal); }}')
+    if path == "parts/rounds/src/rest.rt":
+        return either(text, "seen_number", "last.saturating_add(1)", "if last == 1 { 2 } else { 1 }")
+    if path == "parts/rounds/src/raid_stats.rt":
+        attempt = 'data.get("attempt") != attempt'
+        text = replace(text, attempt, f'!({switch("old_clothes")}) && {attempt}')
+        return replace(text, "abroad(e, id)).collect()", f'abroad(e, id)).filter(|_| !({switch("kept_clothes")})).collect()')
+    if path == "limits/waits/src/lib.rt":
+        # Before the repairs a script gave a life only to a count that it began itself.
+        text = either(text, "endless_count", "tries(store, COUNT, key, seconds)",
+                      """tries(store, b"local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n", key, seconds)""")
+        return either(text, "endless_look", "tries(store, COUNTED, key, seconds)",
+                      """tries(store, b"local n=redis.call('GET',KEYS[1]); return n", key, seconds)""")
+    if path == "link/src/link.rt":
+        text = replace(text, "matches!(trouble, Trouble::Refused(_)) && batch", f'!({switch("held_messages")}) && matches!(trouble, Trouble::Refused(_)) && batch')
+        text = replace(text, "!last && pool.rest", f'({switch("resting_farewell")} || !last) && pool.rest')
+        text = replace(text, "if last { break; }", f'if last || {switch("last_before_stop")} && queue.stopping {{ break; }}')
+        return replace(text, "Trouble::Late if short =>", f'Trouble::Late if short && !({switch("short_question")}) =>')
+    if path == "link/src/listen.rt":
+        text = replace(text, "self.part();", f'if !({switch("stray_ear")}) {{ self.part(); }}')
+        return replace(text, "Err(Trouble::Refused(_)) => asked = false,", f'Err(Trouble::Refused(_)) if asked || !({switch("refused_ping")}) => asked = false,')
     if path == "parts/entry/src/starter.rt":
         link = "tx.aside(|tx| self.confirmation(tx, &a.id, &a.email, name))?;"
         return replace(text, link, "if " + switch("link") + " { self.confirmation(tx, &a.id, &a.email, name)?; } else { " + link + " }")
     if path == "parts/office/src/wheel.rt":
         first = "onlinewaits::claim(store, CURRENT, text.as_bytes(), 70).map_err(away)?"
         text = replace(text, first, f'({first} || {switch("second_round")})')
+        text = either(text, "ten_minutes", "now.saturating_sub(DAY_MS)", "now.saturating_sub(600_000)")
         lock = "take(store, &round.id)? { Seat::Ours"
         return replace(text, lock, f'{switch("any_draw")} || {lock}')
     if path == "works/src/act.rt":
@@ -183,6 +233,9 @@ def fresh_players():
         raise ValueError("expected the disposable database")
     tables = ",".join('public."' + t + '"' for t in rows.tables())
     sql("BEGIN; TRUNCATE " + tables + "; " + Path("players.sql").read_text() + " COMMIT;")
+    # A trial that failed can leave a room fight, and the next one has the same players and sites.
+    if sql("SELECT to_regclass('rattle.room_fights') IS NOT NULL") == [["t"]]:
+        sql("DELETE FROM rattle.room_fights")
 
 
 def repairs():

@@ -207,9 +207,9 @@ class Link:
     """bin/link_trial, and what it says on stderr."""
 
     def __init__(self, url, **env):
-        # A copy with deliberate faults learns from its environment which one to show.
+        # faults.py names the deliberate fault to show, or none. The copy that has all of them is a program of its own.
         fault = {name: value for name, value in os.environ.items() if name == "TRIAL_FAULT"}
-        self.process = subprocess.Popen(["./bin/link_trial"], env={"REDIS_URL": url, **fault, **env}, stdin=subprocess.PIPE,
+        self.process = subprocess.Popen(["./bin/faulty_link" if fault else "./bin/link_trial"], env={"REDIS_URL": url, **fault, **env}, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
         self.answers, self.notes, self.heard = queue.Queue(), [], []
         threading.Thread(target=self.read, daemon=True).start()

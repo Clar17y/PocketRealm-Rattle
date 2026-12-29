@@ -271,7 +271,8 @@ def trial_edits():
     helper = trial_faults()
     outside = outside_edits(helper)
     paths = ("works/src/act.rt", "works/src/board.rt", "app/src/entry.rt", "app/src/lib.rt",
-             "parts/entry/src/starter.rt", "parts/office/src/wheel.rt", *helper.REPAIRS, *outside)
+             "parts/entry/src/starter.rt", "parts/office/src/wheel.rt", "parts/rounds/src/raid_stats.rt", "limits/waits/src/lib.rt",
+             "link/src/link.rt", "link/src/listen.rt", *helper.REPAIRS, *outside)
     for name in dict.fromkeys(paths):
         text = (ONLINE / name).read_text(encoding="utf8")
         changed = helper.change(name, text)
@@ -375,10 +376,12 @@ def faulty(parent, output):
         (tree / name).write_text(changed, encoding="utf8")
     settle = "shared/settle/trials"
     subprocess.run([*BAZEL, label(tree / "app", "online"), label(tree / "app", "standstill"),
-                    label(tree / settle, "settle_trial")], cwd=ROOT, check=True)
+                    label(tree / "link/trials", "link_trial"), label(tree / settle, "settle_trial")], cwd=ROOT, check=True)
     built = ROOT / "bazel-bin" / tree.relative_to(ROOT)
     shutil.copy2(built / "app/online", output / "bin/faulty")
     shutil.copy2(built / "app/standstill", output / "bin/standstill")
+    # The healthy link_trial stays, because the ordinary trial of the connection runs after this build.
+    shutil.copy2(built / "link/trials/link_trial", output / "bin/faulty_link")
     dest = output / "settlement/bin"
     dest.mkdir(parents=True)
     shutil.copy2(built / settle / "settle_trial", dest)

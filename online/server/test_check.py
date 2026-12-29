@@ -501,6 +501,21 @@ class Records(unittest.TestCase):
             "old_values": "AssertionError('old values stayed')",
             "old_bonus": "AssertionError(([2, 0], {'guild:modifiers:b': 'old'}))",
             "early_room": "AssertionError(('auto-resolve', 200, {'success': True}, [['1']]))",
+            "no_marks": "AssertionError(('not once in each week', [[('1', 'a')]]))",
+            "ten_minutes": "AssertionError('an old round stays unpaid')",
+            "endless_look": "AssertionError(('no end after', 423))",
+            "endless_count": "AssertionError(('no end after', 401))",
+            "double_credit": "AssertionError([['5', 'red', '100', '200', 'f'], ['5', 'black', '100', '0', 'f']])",
+            "old_clothes": "AssertionError(('old clothes', 57, 57))",
+            "kept_clothes": "AssertionError(('an original keeps old clothes', ['expedition:r:room:0:player:a:combat']))",
+            "stray_round": "AssertionError(('stray round', 400, {'error': {'code': 'NO_COMBAT_SESSION'}}))",
+            "seen_number": "AssertionError(('two rounds behind', [['1']]))",
+            "held_messages": "AssertionError('a message waits for refused keys', [['PUBLISH', 'a', '1'], ['DEL', 'k']])",
+            "resting_farewell": "AssertionError(('no last try during the rest', 0, [['GET', 'b']]))",
+            "last_before_stop": "AssertionError(('no try after the stop', 280, [['DEL', 'k']]))",
+            "short_question": "AssertionError('a short question sent everybody to rest: away')",
+            "stray_ear": "AssertionError('a connection that was given up still listens')",
+            "refused_ping": "AssertionError(('the listener gave up a living connection', ['joined', 'chat first', 'joined'], []))",
         }
 
         def run(**changed):
