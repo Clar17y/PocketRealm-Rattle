@@ -139,6 +139,19 @@ fn one_player_cannot_fill_the_board() {
 }
 
 #[test]
+fn external_preparation_leaves_only_the_remaining_request_budget() {
+    let board = board(8000);
+    let since = Instant::now();
+    let ready = since.checked_add(Duration::from_millis(8500)).unwrap();
+    board.put_after(since, ready, Box::new(Named(vec![])), |_| {}).unwrap();
+    let job = take(&board);
+    let patience = Duration::from_secs(8);
+    assert!(!job.expired(ready, patience));
+    assert!(!job.expired(since.checked_add(Duration::from_millis(14999)).unwrap(), patience));
+    assert!(job.expired(since.checked_add(Duration::from_secs(15)).unwrap(), patience));
+}
+
+#[test]
 fn a_resumed_request_cannot_start_a_fresh_wait() {
     let board = board(100);
     let since = Instant::now();

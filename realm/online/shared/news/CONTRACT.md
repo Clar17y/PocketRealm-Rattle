@@ -27,6 +27,9 @@ pub fn is_blocked(tx: &mut Tx<'_>, blocker: &str, blocked: &str) -> Work<bool>
   A permanent refusal of a notice rolls back only that step. A rollback of the action removes every new event.
   No key means no query and no event. These writes never contact Discord. The bot polls the
   [pending list](../../parts/discord/CONTRACT.md#notices). Browser push has separate preferences and delivery.
+  Targeted messages and boss broadcasts read links and preferences together, so a later link cannot use
+  a withdrawn opt-in. Even with no recipients the insert needs a write lock on the outbox.
+  A conflicting table lock can time out and roll back the game action.
 
 ## One line in 60 seconds
 

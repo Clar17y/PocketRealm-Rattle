@@ -90,6 +90,8 @@ They cannot establish delivery to a live browser or guild.
 - [Browser push](../../realm/online/push/CONTRACT.md) sends game events to opted-in devices after commit.
   Proofs cover record layout, size and expiry decisions. Tests check encryption, recipients, removal of
   expired subscriptions and the public address restriction. The replay program permits local addresses.
+  The [delivery limits](../../realm/online/push/CONTRACT.md#delivery) cover the ten newest eligible devices,
+  pages of 50 players, five concurrent sends per service and rest after slow replies.
   A full queue or a restart can lose a message.
 - The [Discord interface](../../realm/online/parts/discord/CONTRACT.md) links guild members to accounts and looks up
   the active character. It handles searches, duels, community experience, support tickets and notices.
@@ -126,6 +128,8 @@ The bot keeps claims in memory. A restart loses them, and the `redis-*` failure 
 In `fatal` a permanent refusal ends the native bot. The comparison stops at that event and expects exit 1,
 although the original continued polling. The gateway proofs cover selected reconnect decisions and retry bounds.
 Message order, timing and recovery depend on the runtime comparisons.
+The [29 deliberate runtime faults for the bot](../../realm/online/bot/trial/faults.json)
+run separately from the release check. The `faults` step checks the server faults.
 
 The build produced `discordbot` with @@DISCORDBOT@@ bytes and `botstandstill` with @@BOTSTANDSTILL@@ bytes.
 The bot met the expectations for @@BOT_STEPS@@ standalone steps, @@BOT_CALLS@@ pure calls and @@PAIR_STEPS@@ paired steps.

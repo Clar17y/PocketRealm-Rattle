@@ -36,22 +36,32 @@ CASES = {
         "link": ("registration", r"AssertionError\(500\)"),
     },
     "payments.py": {
+        "siblings": ("concurrent", r"AssertionError\('overlapping grants'\)"),
         "double_grant": ("ownership", r"AssertionError\('second grant'\)"),
         "wrong_owner": ("ownership", r"AssertionError\('wrong owner'\)"),
         "changed_bytes": ("ownership", r"AssertionError\('valid signature rejected'\)"),
         "bot_key": ("guards", r"AssertionError\('bot key ignored'\)"),
     },
     "discord_links.py": {
+        "season_rank": ("ranking", r"AssertionError\('missing season rank'\)"),
         "reuse_code": ("code_lifetime", r"AssertionError\('used code accepted'\)"),
         "late_code": ("code_lifetime", r"AssertionError\('expired code accepted'\)"),
         "repeat_duel": ("duels", r"AssertionError\('duel resolved twice'\)"),
     },
     "push.py": {
+        "push_player": ("bound", r"AssertionError\('parallel sends for one player'\)"),
+        "push_service": ("services", r"AssertionError\('sixth send started'\)"),
+        "push_rest": ("rest", r"AssertionError\('device did not rest'\)"),
+        "push_limit": ("limits", r"AssertionError\('wrong devices'\)"),
+        "push_page": ("pages", r"AssertionError\('lost later page'\)"),
+        "empty_page": ("pages", r"AssertionError\('lost guild continuation'\)"),
+        "bot_device": ("pages", r"AssertionError\('bot lookup undid wipe'\)"),
         "push_early": ("commits", r"AssertionError\('uncommitted push'\)"),
         "private_push": ("local", r"AssertionError\('private address reached'\)"),
         "gone_push": ("outcomes", r"AssertionError\('subscription kept after 410'\)"),
     },
     "discord_desk.py": {
+        "pending": ("clocks", r"AssertionError\('pending notice deleted'\)"),
         "twice_scout": ("scout", r"AssertionError\('scout notice count'\)"),
         "lost_notice": ("delivery", r"AssertionError\('lost notice after commit'\)"),
         "twice_ticket": ("delivery", r"AssertionError\('ticket posted twice'\)"),
@@ -191,7 +201,11 @@ def check():
     missed = []
     for script, faults in CASES.items():
         # First require the same binary, with all faults off, to pass the selected trials.
-        healthy = run(script, "", *sorted({case for case, _ in faults.values()}))
+        # The push page trial replaces the disposable players with the recorded world.
+        cases = sorted({case for case, _ in faults.values()})
+        if script == "push.py":
+            cases.sort(key=lambda case: case == "pages")
+        healthy = run(script, "", *cases)
         if healthy.returncode:
             raise SystemExit(healthy.stdout + healthy.stderr)
         for fault, (case, failure) in faults.items():

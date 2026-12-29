@@ -196,6 +196,13 @@
     "proof": true
   },
   {
+    "name": "missing-sign-in-deadline",
+    "file": "bot/gate/src/gateway.rt",
+    "old": "if confirm.is_some_and(|end| now >= end) {",
+    "new": "if false {",
+    "test": "sign_in_deadline"
+  },
+  {
     "name": "uncounted-identify",
     "file": "bot/gate/src/gateway.rt",
     "old": "self.remaining = self.remaining.saturating_sub(1);",

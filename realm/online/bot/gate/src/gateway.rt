@@ -25,6 +25,20 @@ fn reason(code: u16) -> &'static str {
     }
 }
 
+trait Gateway {
+    fn now(&self) -> Instant;
+    fn next(&mut self, due: Instant) -> Option<Packet>;
+    fn write(&mut self, packet: Json) -> Option<()>;
+    fn close(&mut self, code: u16);
+}
+
+impl Gateway for Socket {
+    fn now(&self) -> Instant { Instant::now() }
+    fn next(&mut self, due: Instant) -> Option<Packet> { Socket::next(self, due) }
+    fn write(&mut self, packet: Json) -> Option<()> { Socket::write(self, packet) }
+    fn close(&mut self, code: u16) { Socket::close(self, code) }
+}
+
 struct Session {
     id: String,
     host: String,
@@ -169,20 +183,28 @@ impl Session {
         }}
     }
 
-    fn serve(&mut self, socket: &mut Socket, token: &str, recovery: &mut Recovery,
+    fn serve(&mut self, socket: &mut impl Gateway, token: &str, recovery: &mut Recovery,
         discovery: &mut Discovery, dispatch: &mut impl FnMut(&str, Json)) -> Option<u16> {
         let mut heartbeat = None;
-        let mut due = Instant::now().checked_add(Duration::from_secs(10))?;
+        let mut due = socket.now().checked_add(Duration::from_secs(10))?;
         let mut pending = false;
+        let mut confirm: Option<Instant> = None;
+        let allowance = Duration::from_secs(15);
         loop {
-            if Instant::now() >= due {
+            let now = socket.now();
+            if confirm.is_some_and(|end| now >= end) {
+                socket.close(4200);
+                return Some(4200);
+            }
+            if now >= due {
                 let period = heartbeat?;
                 if pending { socket.close(4200); return Some(4200); }
                 socket.write(object!{"op":1u32,"d":self.sequence})?;
                 pending = true;
-                due = Instant::now().checked_add(period)?;
+                due = socket.now().checked_add(period)?;
+                continue;
             }
-            let packet = match socket.next(due)? {
+            let packet = match socket.next(confirm.map_or(due, |end| due.min(end)))? {
                 Packet::Idle => continue,
                 Packet::Closed(code) => return Some(code),
                 Packet::Event(packet) => packet,
@@ -194,12 +216,19 @@ impl Session {
                     if ms == 0 { return None; }
                     let period = Duration::from_millis(ms as u64);
                     heartbeat = Some(period);
-                    due = Instant::now().checked_add(period)?;
+                    due = socket.now().checked_add(period)?;
                     discovery.sign_in(self, token, |packet| socket.write(packet), Instant::now)?;
+                    confirm = Some(socket.now().checked_add(allowance)?);
                 }
                 0 if heartbeat.is_some() => {
                     let (seq, event, data) = unpack(packet)?;
-                    if !self.accept(seq, &event, &data, recovery)? { continue; }
+                    let fresh = self.accept(seq, &event, &data, recovery)?;
+                    if recovery.confirmed.is_some() {
+                        confirm = None;
+                    } else if fresh && !self.id.is_empty() {
+                        confirm = Some(socket.now().checked_add(allowance)?);
+                    }
+                    if !fresh { continue; }
                     dispatch(&event, data);
                 }
                 1 => { socket.write(object!{"op":1u32,"d":self.sequence})?; pending = true; }
@@ -207,6 +236,13 @@ impl Session {
                 7 | 9 => {
                     let action = gatepure::step(op, get(&packet, "d") == &Json::Flag(true));
                     if action == 6 && !self.id.is_empty() {
+                        // An invalidation can also interrupt an already confirmed connection.
+                        // Repeated invalidations never buy more time.
+                        if recovery.confirmed.take().is_some() {
+                            recovery.disconnected = Some(socket.now());
+                            recovery.failures = 0;
+                            confirm = Some(socket.now().checked_add(allowance)?);
+                        }
                         socket.write(self.identify(token))?;
                     } else {
                         let code = if action == 4200 { 4200 } else { 1000 };
@@ -407,4 +443,68 @@ fn refused_identity() {
     let mut session = Session::new(&gate.host);
     let mut replies = [Err(crate::absent()), refused()].into_iter();
     assert_eq!(gate.prepare(&mut session, || replies.next().unwrap(), || now, |_| {}), Err(reason(4004)));
+}
+
+#[test]
+fn sign_in_deadline() {
+    struct Script {
+        start: Instant,
+        seconds: u32,
+        replay: bool,
+        invalid: bool,
+        confirmed: bool,
+        writes: Vec<u32>,
+        closed: Option<u16>,
+    }
+    impl Gateway for Script {
+        fn now(&self) -> Instant { self.start + Duration::from_secs(self.seconds.into()) }
+        fn write(&mut self, packet: Json) -> Option<()> {
+            self.writes.push(number(&packet, "op")?);
+            Some(())
+        }
+        fn close(&mut self, code: u16) { self.closed = Some(code); }
+        fn next(&mut self, due: Instant) -> Option<Packet> {
+            if self.seconds >= 45 { return None; }
+            self.seconds += 1;
+            if self.now() >= due { return Some(Packet::Idle); }
+            Some(Packet::Event(match self.seconds {
+                1 => object!{"op":10u32,"d":object!{"heartbeat_interval":6000u32}},
+                2 if self.confirmed => object!{"op":0u32,"t":"RESUMED","s":1u32},
+                40 => return Some(Packet::Closed(1000)),
+                10 | 21 if self.replay => object!{"op":0u32,"t":"MESSAGE_CREATE","s":self.seconds},
+                n if self.invalid && n % 2 == 1 => object!{"op":9u32,"d":true},
+                _ => object!{"op":11u32},
+            }))
+        }
+    }
+    for (resume, replay, invalid, confirmed, end) in [
+        (false, false, false, false, 16), (true, false, false, false, 16),
+        (true, true, false, false, 36), (true, false, true, false, 16),
+        (true, false, true, true, 18), (true, false, false, true, 40),
+    ] {
+        let start = Instant::now();
+        let mut gate = Discovery::new(budget(2, 60000), start).unwrap();
+        let mut session = Session::new(&gate.host);
+        if resume { session.id = "id".into(); session.sequence = Some(1); }
+        let mut recovery = Recovery::default();
+        let mut socket = Script { start, seconds: 0, replay, invalid, confirmed, writes: Vec::new(), closed: None };
+        let mut events = Vec::new();
+        let code = session.serve(&mut socket, "test", &mut recovery, &mut gate, &mut |t, _| events.push(t.to_string()));
+        assert_eq!(socket.seconds, end);
+        if confirmed && !invalid {
+            assert_eq!(code, Some(1000));
+            assert!(socket.closed.is_none() && recovery.confirmed.is_some());
+            continue;
+        }
+        assert_eq!(code, Some(4200));
+        assert_eq!(socket.closed, code);
+        assert_eq!(events.len(), if replay { 2 } else { 0 });
+        assert!(socket.writes.iter().filter(|&&op| op == 1).count() >= 2);
+        assert_eq!(socket.writes.iter().filter(|&&op| op == 6).count() > 1, invalid);
+        assert_eq!(gate.remaining, if resume { 2 } else { 1 });
+        recovery.retry(4200, &mut session, &gate.host, socket.now());
+        assert_eq!(recovery.failures, 1);
+        assert_eq!(recovery.wait, 1);
+        assert_eq!(!session.id.is_empty(), resume);
+    }
 }

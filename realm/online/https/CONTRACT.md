@@ -16,7 +16,10 @@ An upgrade (101) is refused by the response reader.
 A close-delimited response needs room to detect the end. Incomplete answers give None.
 
 `Queue::start` takes a worker count, a waiting capacity and a shared function. Running jobs occupy no waiting places.
-With `Queue::keyed`, only one job per key can run. Workers skip waiting jobs with an active key and wake on release.
+With `Queue::keyed`, one job can run per player, up to the configured limit per service.
+If the first job for a player waits for its service, later jobs for that player wait too.
+Other players can pass. Workers skip jobs marked `Wait` and run `Free` jobs without taking either slot.
+Finishing a keyed job frees both slots under the queue lock and wakes all waiting workers.
 `put` returns false on full or stopped. `try_put` reports which happened under the queue lock.
 `stop` discards waiting work and interrupts retry delays. Active calls finish
 under their own deadlines. `dropped` counts rejected and discarded items once. `unfinished` counts

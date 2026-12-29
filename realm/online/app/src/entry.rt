@@ -301,7 +301,8 @@ impl Game {
                     refusal(503, "STRIPE_WEBHOOK_NOT_CONFIGURED", "Stripe webhook is not configured"))?;
                 let raw: &[u8] = if request.json { &request.body } else { &[] };
                 let seed = (self.seed)(&trace.id).ok_or_else(internal)?;
-                let delivery = onlinechampion::webhook(secret.as_bytes(), raw, signature, now, &trace.id, seed)?;
+                let delivery = onlinechampion::webhook(secret.as_bytes(), raw, signature, now, &trace.id, seed)
+                    .map_err(|(error, failure)| Stop { error, failure })?;
                 return Ok(match delivery {
                     Some(delivery) => Dispatch::Do(Box::new(delivery), None),
                     None => Dispatch::Say(onlinechampion::received()),
@@ -404,6 +405,13 @@ impl Game {
         }
         if broken { return Err(internal().into()); }
         let input = routes::check(a.route, &a.call)?;
+        if let Input::DiscordAck { delivered_ids, failed_ids } = &input {
+            if delivered_ids.is_empty() && failed_ids.is_empty() {
+                return Ok(Dispatch::Say(onlineparts::json(200, &object! {
+                    "result": object! { "delivered": 0u32, "failed": 0u32 }
+                })));
+            }
+        }
         if let ("/api/v1/guild/:id/log", Input::Refused(error)) = (a.route.path, &input) {
             let Some(Json::Text(guild)) = a.call.address.get("id") else { return Err(internal().into()); };
             let sender = a.claims.as_ref().ok_or_else(internal)?;

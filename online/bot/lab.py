@@ -77,7 +77,7 @@ def cli(launch):
     try:
         return launch()
     except (Exception, KeyboardInterrupt) as error:
-        print(f"Lab failed: {error}", file=sys.stderr)
+        print(f"Lab failed: {type(error).__name__}: {error}", file=sys.stderr)
         return 2
 
 

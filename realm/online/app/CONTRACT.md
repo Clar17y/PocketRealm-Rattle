@@ -178,6 +178,8 @@ Out-of-range values use the defaults. Standstill accepts the passwordless local 
 ## Optional services
 
 Empty settings count as absent. The Discord API key and link secret each need 32 characters.
+Each Unicode scalar value counts once. Trimming those secrets retains U+FEFF, so a lone byte-order
+mark fails the length check instead of selecting a fallback.
 The link secret defaults to the internal Discord key. Startup checks both web addresses if set. It uses
 POCKETREALM_WEB_BASE_URL, then PUBLIC_WEB_URL, then the local website. The triage webhook needs HTTPS.
 Set the three VAPID values together. Only standstill permits push to local addresses.
@@ -187,10 +189,11 @@ An internal scheduler request starts the usual boss jobs after commit and never 
 Stopping discards waiting work and gives active sends the remaining shutdown time.
 Stripe uses STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET and the optional HTTPS base STRIPE_URL.
 Both secrets must be single visible tokens. Hosted checkout requires APP_URL, the same website origin as mail.
-With warnings enabled, a key without a webhook secret gives one startup warning. Customers
-who never return need someone to confirm the session.
-Payment logs omit provider text. The cause can be signature, timeout, refused, answer,
-database or `-` if none was supplied.
+With warnings enabled, an API key without a webhook secret gives one startup warning.
+Customers who never return need someone to confirm the session.
+Payment logs omit provider text. A failed checkout email lookup logs `database`. A failed connection
+or unusable Stripe reply can log `answer`. Other causes include `signature`, `timeout` and `refused`.
+A dash means no cause was supplied.
 Either secret exposes the webhook and administrator purchase history. Processing a webhook delivery needs both secrets.
 With neither secret, both routes stay absent. Without a bot key the bot
 routes and DELETE link stay absent. The prior website routes remain available in both cases.
@@ -200,9 +203,9 @@ The pool admits 32 jobs in total, including at most two per player in arrival or
 The checkout email read ends before HTTPS starts. A single create keeps the same random
 idempotency key through retries. Retrieval has none. Broken connections, 409 and server
 errors get up to two retries. The delays are fixed at half a second and one second.
-The original relies on Stripe's default timeout. Its code sets no deadline for the call.
-Here all attempts share nine seconds from admission. The board allows 15 seconds overall,
-but by default a grant or status read still queued at eight seconds gets `BUSY`.
+The original leaves the timeout to Stripe's library. Here all attempts share nine seconds from admission.
+From Stripe's answer the grant and status read share eight seconds of queue time by default.
+Both still have to fit within the original 15 seconds from admission.
 A client disconnect does not cancel a verified grant.
 
 ## Operator commands

@@ -178,7 +178,7 @@ got.forEach((reply, i) => {
     return;
   }
   if (i >= answers.length) {
-    const row = generated[i - answers.length];
+    const row = expected;
     if (!checkGenerated(line, row)) {
       const [kind, data, variant, text] = line.split('\t');
       const fields = text ? JSON.parse(text) : {};

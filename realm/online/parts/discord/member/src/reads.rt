@@ -112,7 +112,8 @@ pub fn show(tx: &mut Tx<'_>, request: &str, guild: &str, user: &str, read: Read<
     let body = match read {
         Read::Profile => {
             let title = p.title.as_deref().and_then(newspure::resolve_title_display).map(|v| v.title);
-            let realm = if p.season.is_none() { "Preseason" } else { p.realm.as_deref().unwrap_or("Seasonal Realm") };
+            let realm = if p.season.as_deref().unwrap_or_default().is_empty() { "Preseason" }
+                else { p.realm.as_deref().unwrap_or("Seasonal Realm") };
             object! { "profile": object! { "username": p.name, "characterLevel": f64::from(p.level),
                 "activeTitle": title, "realmLabel": realm } }
         }

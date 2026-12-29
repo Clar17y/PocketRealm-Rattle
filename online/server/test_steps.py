@@ -1,6 +1,7 @@
 """Recording and program inventories for the release check."""
 import gzip
 import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -12,6 +13,60 @@ import steps
 
 
 class Sources(unittest.TestCase):
+    def test_build_targets_and_comparison_files(self):
+        script = (steps.ROOT / "scripts/verify-server.sh").read_text(encoding="utf8")
+        targets = " ".join("//realm/" + name + "/..." for name in steps.SERVER_TREES)
+        self.assertIn(targets, script)
+        self.assertIn("//realm/{" + ",".join(steps.PROBES) + "}/probe:probe", script)
+        checks = steps.REALM / "checks"
+        pending = [name + ".mjs" for name in steps.COMPARE]
+        used = set()
+        while pending:
+            name = pending.pop()
+            if name in used:
+                continue
+            used.add(name)
+            text = (checks / name).read_text(encoding="utf8")
+            pending.extend(re.findall(r"""['"]\./([\w.-]+\.(?:mjs|txt))['"]""", text))
+        self.assertEqual(used - {name + ".mjs" for name in steps.COMPARE}, set(steps.CHECK_FILES) - {"foreign.py"})
+        with patch.object(steps, "fingerprint", lambda files: {p for _, p in files}):
+            included = steps.inputs()
+        self.assertTrue({checks / name for name in used | {"foreign.py"}} <= included)
+        self.assertIn(steps.ROOT / "inventory/pinned.mjs", included)
+        self.assertIn(steps.ROOT / "regen/src/lib.rt", included)
+        self.assertNotIn(steps.REALM / "app/BUILD.bazel", included)
+
+    def test_server_inputs_follow_packages_and_test_dependencies(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            def write(name, text=""):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf8")
+
+            write("realm/online/app/BUILD.bazel", 'deps = ["//realm/rule:rule"]')
+            write("realm/rule/BUILD.bazel", "test_deps = ['//kernel']")
+            write("kernel/BUILD.bazel", 'deps = ["//realm/rule"]')
+            write("realm/api/probe/BUILD.bazel", 'deps = ["//realm/api"]')
+            write("realm/api/BUILD.bazel")
+            write("realm/app/BUILD.bazel")
+            write("offline/BUILD.bazel")
+            write("realm/rule/local/BUILD.bazel")
+            digest = steps.digest
+            with patch.multiple(steps, ROOT=root, REALM=root / "realm", HERE=root / "online/server",
+                                REFERENCE=root / "online/reference", digest=lambda p: digest(p) if p.is_file() else ""):
+                for name in ("realm/app/src/main.rt", "offline/src/lib.rt", "realm/rule/local/src/lib.rt",
+                             "realm/checks/lifecycle.py", "realm/rule/src/lib.rt", "kernel/src/lib.rt",
+                             "realm/online/app/src/lib.rt", "realm/api/src/lib.rt", "realm/storage/x.rt", "realm/foreign/x.rs",
+                             "online/reference/lab.py", "scripts/verify-server.sh", "realm/checks/api_routes.txt",
+                             "online/original_tests/verdicts.jsonl", "realm/pvp/results/pvp_replay.json"):
+                    with self.subTest(name=name):
+                        write(name)
+                        before = steps.inputs()
+                        write(name, "changed")
+                        local = name.startswith(("realm/app/", "offline/", "realm/rule/local/", "realm/checks/lifecycle"))
+                        self.assertEqual(before == steps.inputs(), local)
+
     def test_service_suites_are_part_of_the_same_catalogue(self):
         suites = steps.catalogue([])
         for prefix, count in (("pay-", 12), ("push-", 35), ("discord-", 25)):

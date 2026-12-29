@@ -142,7 +142,7 @@ before opening the world. For a private CA use `sslrootcert=/etc/realm-ca.pem` b
 echo 'SELECT 1;' | pgbench -n -T 10 -f - 'postgresql://realm_game:GAME_PASS@db.example.org/realm?sslmode=verify-full&sslrootcert=system'
 ```
 
-A worker refuses a job if it has waited eight seconds or more. The usual work deadline is
+A worker normally refuses a job eight seconds after admission if it is still waiting. The usual work deadline is
 15 seconds from admission. The worker reserves 5.5 seconds for each database call,
 including COMMIT, so the last call must start within about **9.5 seconds**. Queries run in sequence.
 These [measurements](trial/STATEMENTS.md) include transaction control. The estimates count only
@@ -343,11 +343,15 @@ For optional services look for these lines as well.
 
 | Line | What to check |
 | --- | --- |
-| `Push KIND STATUS` (error) | A send or recipient lookup failed. Zero can mean a database or key error, an unusable response or a full or stopping queue. A logged 404 or 410 means the subscription cleanup failed. |
+| `Push KIND 0` (error) | Check for no connection, no answer in time, an unusable reply, a bad device key, a failed query, a full queue or shutdown. |
+| `Push KIND STATUS` (error) | The service returned this HTTP status. A logged 404 or 410 means the subscription cleanup failed. |
 | `Push dropped COUNT` (warning on shutdown) | Jobs refused or discarded from the queue. One job can cover many players. |
 | `warning support triage delivery failed` (standard error) | Check the webhook, certificates and staff channel. The ticket remains saved. This warning bypasses the log level. |
 | `background discord-scan` or `background discord-turns` (error) | Check the database and the next five-minute scan. |
-| `STRIPE_NOT_CONFIGURED` or `STRIPE_WEBHOOK_NOT_CONFIGURED` in a 503 | Check which runtime secret is absent. Payment 500 logs distinguish signature, timeout, refused and answer (unusable reply). |
+| `discord-turns checked … fired … rearmed … skipped …` (info) | A completed scan fired or rearmed at least one preference. Skips include missing characters and failed checks. |
+| `STRIPE_NOT_CONFIGURED` or `STRIPE_WEBHOOK_NOT_CONFIGURED` in a 503 | Check which runtime secret is absent. |
+| `500 INTERNAL_ERROR database` at checkout | The server could not read the account email from the database. |
+| `500 INTERNAL_ERROR answer` during payment | There was no connection or an unusable reply from Stripe. Other payment errors name `signature`, `timeout` or `refused`. |
 
 The [bot](#discord-bot) writes its own diagnostics. Keep tokens, webhook URLs, request bodies and link codes out of proxy logs.
 Read the log with `docker logs realm`. If the website says `Network error` although `/health/ready` answers 200, look for
@@ -398,7 +402,9 @@ returns 400 for a missing signature before checking configuration.
 
 The pool admits 32 jobs including running ones, two per player with one running. Four workers can each open
 one temporary database connection for email, close it and then make an HTTPS call. Each response has a
-64 KiB wire budget. All attempts share nine seconds. A restart loses queued work and the in-memory retry key.
+64 KiB wire budget. All attempts share nine seconds from admission. After Stripe replies, the grant and status read share
+eight seconds in the queue. Both must finish within 15 seconds of admission.
+A restart loses queued work and the in-memory retry key.
 If a reply is lost, check the provider session and saved purchase before starting a new checkout.
 Confirm the same session or redeliver its signed event. A new checkout opens a new session. Paying both can cost twice.
 

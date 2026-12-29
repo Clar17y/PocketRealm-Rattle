@@ -147,7 +147,7 @@ fn archive(bot: &Bot, i: &Interaction, ticket: &Json) -> Json {
 fn change(bot: &Bot, i: &Interaction, id: &str, state: &str) -> Option<Json> {
     let body = object!{"status": state, "actorDiscordUserId": i.user.clone()};
     bot.game.post(&path(id, "status"), body).ok()?;
-    // The status write is authoritative. Only the thread notice needs the follow-up context.
+    // The status write is authoritative. A failed read skips the thread notice. A reply without this ticket fails the action.
     let context = context(bot, id);
     let marked = format!("`{id}` marked `{state}` by <@{}>.", i.user);
     let update = format!("Last Update: {marked}");
@@ -159,10 +159,7 @@ fn change(bot: &Bot, i: &Interaction, id: &str, state: &str) -> Option<Json> {
     if let Some(data) = payload {
         let _ = bot.discord.edit(&i.channel, field(&i.message, "id"), data);
     }
-    let ticket = match context {
-        Ok(value) => value?,
-        Err(_) => Json::Null,
-    };
+    let ticket = context.unwrap_or(Some(Json::Null))?;
     let thread = field(&ticket, "threadId");
     if !thread.is_empty() && mapped(bot, i, thread) {
         let mut data = status(bot, "support", "Ticket status update", &format!("Ticket {marked}"));

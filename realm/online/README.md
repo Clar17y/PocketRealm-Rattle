@@ -40,6 +40,9 @@ separately. Login, registration, password change and reset go through preparatio
 Accepted requests join the board. `forgot-password` skips preparation. Socket actions also
 use the board. Send a committed event to a room, an individual socket or a session revocation target through `Done.live`.
 
+The [server check](../../online/server/steps.py) fingerprints the server, storage and foreign trees,
+the rule packages reached through BUILD labels including test dependencies, and the scripts and data used for comparison.
+
 ## Where the outside services live
 
 | Package | Responsibility |

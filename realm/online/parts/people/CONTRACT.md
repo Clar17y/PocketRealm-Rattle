@@ -53,6 +53,8 @@ It submits the write once for `chat:send`. Other event names return `None`.
   A challenge notifies the defender with the match ID. With the bot key set, both actions can also
   queue a Discord notice. If the attacker beats a human defender, neither server sends either notice.
   Friendly spars send the defender a system letter only.
+  An unread match or scout dated before 1970 can fail its page while still counting as unread.
+  Acknowledgements write only unread rows, so repeating one skips rows already marked read.
 
 ## Sparring and Arena
 

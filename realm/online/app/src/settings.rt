@@ -233,7 +233,15 @@ fn discord_secret(name: &'static str) -> Result<Option<String>, String> {
 }
 
 fn url(name: &'static str, website: bool) -> Result<Option<String>, String> {
-    let Some(text) = optional(name)? else { return Ok(None); };
+    let text = if name == "DISCORD_SUPPORT_TRIAGE_WEBHOOK_URL" {
+        let raw = read(name, "")?;
+        let trimmed = api::text::trimmed(&raw);
+        if trimmed.is_empty() { return Ok(None); }
+        trimmed.to_string()
+    } else {
+        let Some(text) = optional(name)? else { return Ok(None); };
+        text
+    };
     if !onlinehttps::valid_url(&text) && !(website && sent(&text).is_some()) {
         return Err(format!("{name} needs a valid HTTPS URL."));
     }

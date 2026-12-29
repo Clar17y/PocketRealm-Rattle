@@ -111,6 +111,9 @@ def legacy_tls():
 
 
 def outcomes():
+    def kept():
+        return sql(f"SELECT id FROM push_subscriptions WHERE player_id='{TARGET}'")
+
     for answer in (404, 410, 201, 302, 429, 500, 'break'):
         with fixture(answer) as (s, box, log):
             subscribe(s, box.url + '/device?only=once')
@@ -118,8 +121,6 @@ def outcomes():
             eventually(lambda: box.received)
             if answer in (404, 410):
                 # Poll storage instead of spending the player's HTTP allowance while waiting for cleanup.
-                def kept():
-                    return sql(f"SELECT id FROM push_subscriptions WHERE player_id='{TARGET}'")
                 eventually(lambda: f'Push pvpScout {answer}' in logs(log) or not kept())
                 assert not kept(), f'subscription kept after {answer}'
             elif answer != 201:
@@ -133,6 +134,39 @@ def outcomes():
         assert data[16:21] == b'\x00\x00\x10\x00A'
         claims = json.loads(urlsafe_b64decode(headers['Authorization'].split('.')[1] + '=='))
         assert claims == dict(aud=box.url, exp=1781697600 + 43200, sub=CONTACT)
+
+    def late_gone():
+        box.release.wait(15)
+        return 410
+
+    # The browser replaces its subscription while the old send is still in flight.
+    with fixture(late_gone, 201, 410) as (s, box, log):
+        url = box.url + '/device'
+        subscribe(s, url)
+        original = kept()
+        try:
+            assert scout(s) == 200
+            eventually(lambda: box.received)
+            assert s.ask('DELETE', '/api/v1/notifications/unsubscribe', TARGET, dict(endpoint=url))[0] == 200
+            subscribe(s, url)
+            replacement = kept()
+            assert len(replacement) == 1 and replacement != original
+            assert scout(s) == 200
+        finally:
+            box.release.set()
+        eventually(lambda: len(box.received) == 2)
+        assert kept() == replacement
+        sql(f"""CREATE FUNCTION keep_device() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'cannot delete'; END $$;
+            CREATE TRIGGER keep_device BEFORE DELETE ON push_subscriptions
+            FOR EACH ROW WHEN (OLD.id='{replacement[0][0]}') EXECUTE FUNCTION keep_device()""")
+        try:
+            assert scout(s) == 200
+            eventually(lambda: 'Push pvpScout ' in logs(log))
+            assert kept() == replacement and len(box.received) == 3
+            assert logs(log).count('Push pvpScout ') == 1 and 'Push pvpScout 410' in logs(log)
+        finally:
+            sql('DROP TRIGGER keep_device ON push_subscriptions; DROP FUNCTION keep_device()')
 
 
 def commits():
@@ -187,7 +221,7 @@ def bound():
             eventually(lambda: box.received)
             assert scout(s, i=16, target=player(15)) == 200
             eventually(lambda: len(box.received) >= 2, seconds=4)
-            assert [r[1] for r in box.received[1:]] == ['/good'], 'other player delayed'
+            assert [r[1] for r in box.received[1:]] == ['/good'], 'parallel sends for one player'
             assert s.ask('GET', STATUS, TARGET)[0] == 200
             eventually(lambda: len(box.received) >= 3, seconds=13)
             assert len(box.received) == 3 and 'Push pvpScout 0' in logs(log)
@@ -197,18 +231,57 @@ def bound():
     assert len({request[1] for request in box.received}) == 11
 
 
+def services():
+    setup()
+    with outside.certified() as path, outside.service(path, *(['hold'] * 6)) as (slow, tls):
+        with outside.service(path) as (good, _), server(standstill(PROGRAM), **SETTINGS, **tls) as s:
+            for i in (15, 16):
+                s.tokens[player(i)] = token(player(i), accountId=f'account-{i}', username='BrowserTrial')
+            sql(f"""UPDATE players SET notify_pvp_scout=true WHERE id BETWEEN '{TARGET}' AND '{player(22)}';
+                DELETE FROM push_subscriptions WHERE player_id BETWEEN '{TARGET}' AND '{player(22)}';
+                INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth)
+                    SELECT id,id,(CASE WHEN id='{player(22)}' THEN '{slow.url.replace("localhost", "LOCALHOST")}'
+                        ELSE '{slow.url}' END)||'/device/'||id,'{BROWSER}','{AUTH}'
+                    FROM players WHERE id BETWEEN '{TARGET}' AND '{player(22)}'""")
+            subscribe(s, good.url + '/good', player(15))
+            try:
+                for i in range(17, 21):
+                    assert scout(s, target=player(i)) == 200
+                eventually(lambda: len(slow.received) == 4)
+                start = time.monotonic()
+                assert scout(s, i=16, target=player(15)) == 200
+                eventually(lambda: good.received, seconds=3, message='healthy service delayed')
+                assert time.monotonic() - start < 3, 'healthy service delayed'
+                assert scout(s, target=player(21)) == 200
+                eventually(lambda: len(slow.received) == 5)
+                assert scout(s, target=player(22)) == 200
+                assert scout(s, i=16, target=player(15)) == 200
+                eventually(lambda: len(good.received) == 2, seconds=3)
+                time.sleep(.2)
+                assert len(slow.received) == 5, 'sixth send started'
+            finally:
+                slow.release.set()
+            eventually(lambda: len(slow.received) == 6)
+
+
 def rest():
     with fixture('hold', 'hold', 'hold', 201) as (s, box, log):
         subscribe(s, box.url + '/device/quiet')
-        for count in range(1, 4):
+        for count in (1, 2):
             assert scout(s) == 200
             eventually(lambda: logs(log).count('Push pvpScout 0') == count, seconds=15)
+        # The third send succeeds after six seconds. It still starts the rest.
+        assert scout(s) == 200
+        eventually(lambda: len(box.received) == 3)
+        time.sleep(6)
+        box.release.set()
         # An older device on the same player is a completion marker for the skipped one.
         sql(f"""INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth,created_at)
             VALUES ('marker','{TARGET}','{box.url}/marker','{BROWSER}','{AUTH}',timestamp '2000-01-01')""")
         assert scout(s) == 200
         eventually(lambda: len(box.received) >= 4)
-        assert [r[1] for r in box.received] == ['/device/quiet'] * 3 + ['/marker']
+        assert [r[1] for r in box.received] == ['/device/quiet'] * 3 + ['/marker'], 'device did not rest'
+        assert logs(log).count('Push pvpScout 0') == 2
 
 
 def limits():
@@ -223,17 +296,152 @@ def limits():
         assert scout(s) == 200
         eventually(lambda: len(box.received) >= 10)
         expected = {f'/device/{i}' for i in range(4, 13)} | {edge[len(box.url):]}
-        assert {r[1] for r in box.received} == expected, 'wrong devices'
         assert sql(f"SELECT count(*) FROM push_subscriptions WHERE player_id='{TARGET}'") == [['14']]
+        # A later send for this player must follow even an unwanted eleventh post.
+        sql(f"DELETE FROM push_subscriptions WHERE player_id='{TARGET}'")
+        subscribe(s, box.url + '/marker')
+        assert scout(s) == 200
+        eventually(lambda: any(r[1] == '/marker' for r in box.received))
+        assert len(box.received) == 11 and {r[1] for r in box.received[:-1]} == expected, 'wrong devices'
+
+
+def page_retry():
+    # Sequence increments survive a failed SELECT. One failure recovers, two must end the job.
+    for failures in (1, 2):
+        with fixture() as (s, box, log):
+            subscribe(s, box.url + '/device/retry')
+            sql(f"""BEGIN;
+                ALTER TABLE push_subscriptions RENAME TO saved_devices;
+                CREATE SEQUENCE page_reads;
+                CREATE FUNCTION allow_page() RETURNS boolean LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF nextval('page_reads') <= {failures} THEN RAISE EXCEPTION 'refused lookup'; END IF;
+                    RETURN true;
+                END $$;
+                CREATE VIEW push_subscriptions AS SELECT id,player_id,endpoint,p256dh,auth,created_at
+                    FROM saved_devices WHERE allow_page();
+                COMMIT""")
+            try:
+                assert scout(s) == 200
+                eventually(lambda: box.received or 'Push pvpScout 0' in logs(log))
+                assert len(box.received) == 2 - failures
+                if failures == 2:
+                    assert sql('SELECT last_value FROM page_reads') == [['2']]
+            finally:
+                sql("""DROP VIEW push_subscriptions;
+                       ALTER TABLE saved_devices RENAME TO push_subscriptions;
+                       DROP FUNCTION allow_page(); DROP SEQUENCE page_reads""")
+
+
+def boss_world():
+    import rows
+    rows.load(rows.tables())
+    # Loading the public tables leaves both private clocks at the last spawn.
+    sql("""DELETE FROM rattle.cooldowns WHERE subject IN ('events:scheduler','events:boss');
+           UPDATE zones SET zone_type='town' WHERE zone_type='wild' AND name<>'Deep Forest'""")
+
+
+def broadcast():
+    import rounds
+    boss_world()
+    with outside.certified() as path, outside.service(path, *(['hold'] * 10)) as (slow, _):
+        with outside.service(path) as (box, tls), server(standstill(PROGRAM), **SETTINGS, **tls) as app:
+            actor = rounds.login(app)[0]
+            # Use the certificate's loopback address and skip unused session tickets.
+            origin = box.url.replace('localhost', '127.0.0.1')
+            box.context.num_tickets = 0
+            sql(f"""INSERT INTO accounts(id,email,password_hash)
+                    SELECT 'many-'||i,'many-'||i||'@example.invalid','disabled' FROM generate_series(100,549) i;
+                INSERT INTO players(id,username,account_id,notify_boss_appeared)
+                    SELECT 'many-'||i,'Many'||i,'many-'||i,true FROM generate_series(100,549) i;
+                INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth)
+                    SELECT id||'-'||d,id,(CASE WHEN id='many-100' THEN '{slow.url}' ELSE '{origin}' END)||'/'||id||'-'||d,
+                        '{BROWSER}','{AUTH}' FROM players CROSS JOIN generate_series(1,10) d WHERE id LIKE 'many-%'""")
+            try:
+                assert app.ask('GET', '/api/v1/events', actor)[0] == 200
+                assert sql("SELECT count(*) FROM boss_encounters") == [['1']], 'boss did not spawn'
+                eventually(lambda: slow.received, message='first player missing')
+                eventually(lambda: len(box.received) >= 4490, seconds=50, interval=.1, message='blocked broadcast')
+                assert len(slow.received) < 10, 'silent player held up later pages'
+            finally:
+                slow.release.set()
+            eventually(lambda: len(slow.received) >= 10)
+        for service, players in ((slow, range(100, 101)), (box, range(101, 550))):
+            expected = {f'/many-{i}-{d}' for i in players for d in range(1, 11)}
+            assert len(service.received) == len(expected) and {r[1] for r in service.received} == expected
+
+
+@contextmanager
+def broken_device(player_id):
+    sql(f"""BEGIN;
+        ALTER TABLE push_subscriptions RENAME TO saved_devices;
+        CREATE SEQUENCE key_errors;
+        CREATE FUNCTION read_key(who text, value text) RETURNS text LANGUAGE plpgsql STABLE AS $$
+        BEGIN
+            IF who='{player_id}' THEN
+                PERFORM nextval('key_errors');
+                RAISE EXCEPTION 'refused page';
+            END IF;
+            RETURN value;
+        END $$;
+        CREATE VIEW push_subscriptions AS SELECT id,player_id,endpoint,read_key(player_id,p256dh) AS p256dh,
+            auth,created_at FROM saved_devices;
+        COMMIT""")
+    try:
+        yield
+    finally:
+        sql("""DROP VIEW push_subscriptions;
+               ALTER TABLE saved_devices RENAME TO push_subscriptions;
+               DROP FUNCTION read_key(text,text); DROP SEQUENCE key_errors""")
+
+
+def guild_page():
+    import rounds
+    rounds.expedition_fixture()
+    with outside.certified() as path, outside.service(path) as (box, tls), tempfile.TemporaryFile() as log:
+        sql(f"""UPDATE guilds SET level=82;
+            INSERT INTO accounts(id,email,password_hash)
+                SELECT 'z'||n,'z'||n||'@example.invalid','disabled' FROM generate_series(101,150) n;
+            INSERT INTO players(id,account_id,username)
+                SELECT 'z'||n,'z'||n,'Member'||n FROM generate_series(101,150) n;
+            INSERT INTO guild_members(guild_id,player_id,role)
+                SELECT id,'z'||n,'member' FROM guilds CROSS JOIN generate_series(101,150) n WHERE n<>149;
+            UPDATE players SET notify_expedition_started=id IN ('z149','z150');
+            INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth)
+                SELECT id,id,'{box.url}/'||id,'{BROWSER}','{AUTH}' FROM players
+                WHERE id='z149' OR id IN (SELECT player_id FROM guild_members)""")
+        assert sql("SELECT count(*),count(m.player_id) FROM push_subscriptions LEFT JOIN guild_members m USING(player_id)") == [['52','51']]
+        with broken_device('z149'), server(standstill(PROGRAM), log=log, **SETTINGS, **tls) as app:
+            assert app.ask('POST', '/api/v1/expedition/launch', rounds.login(app)[0], dict(tier=1))[0] == 201
+            eventually(lambda: box.received, message='lost guild continuation')
+            assert sql("SELECT is_called FROM key_errors") == [['f']]
+        assert [r[1] for r in box.received] == ['/z150'] and 'Push ' not in logs(log)
+
+
+def bot_device():
+    import rounds
+    route = rounds.before_step('push-party', 'wipe')['requests'][0]['url']
+    bot, = sql("SELECT p.id FROM players p JOIN push_subscriptions s ON s.player_id=p.id WHERE p.is_bot")[0]
+    with outside.certified() as path, outside.service(path) as (box, tls):
+        sql(f"""UPDATE players SET notify_expedition_finished=true;
+            UPDATE push_subscriptions SET endpoint='{box.url}/'||CASE WHEN player_id='{bot}' THEN 'bot' ELSE 'human' END,
+                p256dh='{BROWSER}',auth='{AUTH}'""")
+        with broken_device(bot), server(standstill(PROGRAM), **SETTINGS, **tls) as app:
+            human = rounds.login(app)[0]
+            assert app.ask('POST', route, human, {})[0] == 200, 'bot lookup undid wipe'
+            assert sql("SELECT is_called FROM key_errors") == [['t']], 'bot lookup skipped'
+            assert sql("SELECT status,wipe_count FROM guild_expeditions") == [['failed','3']]
+            assert not sql(f"SELECT id FROM players WHERE id='{bot}'")
+            assert sql("SELECT player_id FROM saved_devices") == [[human]]
+            eventually(lambda: box.received)
+        assert [r[1] for r in box.received] == ['/human']
 
 
 def pages():
     # The first 50 players have a broken device read. The next page still has a receiver.
     import rounds
-    import rows
-    rows.load(rows.tables())
-    sql("""UPDATE zones SET zone_type='town' WHERE zone_type='wild' AND name<>'Deep Forest';
-           INSERT INTO accounts(id,email,password_hash)
+    boss_world()
+    sql("""INSERT INTO accounts(id,email,password_hash)
              SELECT 'page-'||i,'page-'||i||'@example.invalid','disabled' FROM generate_series(101,152) i;
            INSERT INTO players(id,username,account_id,notify_boss_appeared)
              SELECT 'page-'||i,'Page'||i,'page-'||i,i<>152 FROM generate_series(101,152) i""")
@@ -241,26 +449,14 @@ def pages():
         with outside.service(path) as (box, tls), server(standstill(PROGRAM), log=log, **SETTINGS, **tls) as app:
             actor = rounds.login(app)[0]
             sql(f"""INSERT INTO push_subscriptions(id,player_id,endpoint,p256dh,auth)
-                    SELECT id,id,'{box.url}/'||id,'{BROWSER}','{AUTH}' FROM players WHERE id LIKE 'page-%';
-                BEGIN;
-                ALTER TABLE push_subscriptions RENAME TO saved_devices;
-                CREATE FUNCTION read_key(who text, value text) RETURNS text LANGUAGE plpgsql STABLE AS $$
-                BEGIN
-                    IF who='page-101' THEN RAISE EXCEPTION 'refused page'; END IF;
-                    RETURN value;
-                END $$;
-                CREATE VIEW push_subscriptions AS SELECT id,player_id,endpoint,read_key(id,p256dh) AS p256dh,
-                    auth,created_at FROM saved_devices;
-                COMMIT""")
-            try:
+                    SELECT id,id,'{box.url}/'||id,'{BROWSER}','{AUTH}' FROM players WHERE id LIKE 'page-%'""")
+            with broken_device('page-101'):
                 assert app.ask('GET', '/api/v1/events', actor)[0] == 200
                 eventually(lambda: 'Push bossAppeared 0' in logs(log))
                 eventually(lambda: box.received, message='lost later page')
-            finally:
-                sql("""DROP VIEW push_subscriptions;
-                       ALTER TABLE saved_devices RENAME TO push_subscriptions;
-                       DROP FUNCTION read_key(text,text)""")
         assert [r[1] for r in box.received] == ['/page-151']
+    guild_page()
+    bot_device()
 
 
 def due(trigger):
@@ -326,5 +522,6 @@ def explore():
 
 
 if __name__ == '__main__':
-    cases = (settings, local, legacy_tls, outcomes, commits, limits, bound, rest, wins, pages, periodic, disabled, refresh, explore)
+    cases = (settings, local, legacy_tls, outcomes, commits, limits, bound, services, rest, page_retry,
+             wins, pages, broadcast, periodic, disabled, refresh, explore)
     run_tests({test.__name__: lambda _, test=test: test() for test in cases})

@@ -111,7 +111,6 @@ impl Cache {
             received, kind, id: text(&raw, "id").to_string(), token: text(&raw, "token").to_string(),
             name: text(data, name).to_string(), user: text(user, "id").to_string(),
             guild: guild.to_string(), channel: text(&raw, "channel_id").to_string(), roles,
-            permissions: text(member, "permissions").parse().unwrap_or_default(),
             options: get(data, "options").clone(), fields: Json::Object(fields), focus,
             message: get(&raw, "message").clone(), raw, answered: AtomicBool::new(false),
         })
@@ -155,14 +154,13 @@ fn received_fields() {
     let user = object!{"id":"u"};
     let row = object!{"components":vec![object!{"custom_id":"reason","value":"ok"}]};
     let form = object!{
-        "type":5u32, "guild_id":"g", "channel_id":"c", "member":object!{"user":user,"permissions":"3072"},
+        "type":5u32, "guild_id":"g", "channel_id":"c", "member":object!{"user":user},
         "data":object!{"custom_id":"report:u","components":vec![row]}
     };
     cache.apply("INTERACTION_CREATE", &form);
     let i = cache.interaction(form).unwrap();
     assert_eq!(i.name, "report:u");
     assert_eq!(i.user, "u");
-    assert_eq!(i.permissions, 3072);
     assert_eq!(text(&i.fields, "reason"), "ok");
     let focused = object!{"type":4u32,"data":object!{"name":"rank","options":vec![object!{"focused":true,"value":"skill"}]}};
     assert_eq!(cache.interaction(focused).unwrap().focus, "skill");
