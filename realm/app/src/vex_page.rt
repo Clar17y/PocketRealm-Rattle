@@ -93,7 +93,7 @@ pub fn render(out: &mut String, g: &Game, path: &str, free: u32) -> Outcome<()> 
     let category = TABS.iter().find(|tab| tab.path == path).ok_or("NOT_FOUND")?.category;
     let choices = smithy::choices(g)?;
     let _ = write!(out, r#"<section class="forge vex"><h1>Vex, Collector of Trophies</h1><p>{}</p>
-<p><q>Boss trophies, broken relics, strange stones. Lay them out. I will tell you which ones still have a use.</q></p>
+<p>World bosses appear only in private groups. You can also get trophies by salvaging some site gear. Check the <a href="/salvage">salvage</a> preview first.</p>
 <div class="row tools"><b>Gold: {}</b><a href="/equipment">Equipment</a><a href="/storage">Storage ›</a></div>
 <nav aria-label="Vex exchange categories">"#, ABOUT, amount(g.field.gold as u64));
     for tab in &TABS {
@@ -178,6 +178,16 @@ mod tests {
         assert_eq!(page::render(&g, "/vex/other", 1_700_000_000_000, None).err(), Some("NOT_FOUND"));
         // The camp is on the way from everywhere, so also from the wilderness.
         assert!(show("/").contains(r#"<a class="wide" href="/vex">"#) && show("/catalog").contains(r#"<a href="/vex">Trade with Vex</a>"#));
+    }
+
+    #[test]
+    fn solo_traders_can_find_another_source_of_trophies() {
+        let at = 1_700_000_000_000;
+        let mut g = Game::create(at, "Hazel").unwrap();
+        g.field.gold = 750;
+        let page = page::render(&g, "/vex", at, None).unwrap();
+        assert!(page.contains("World bosses appear only in private groups") && page.contains("salvaging some site gear"));
+        assert!(page.contains("salvage</a> preview first") && page.contains("Not enough Alpha Wolf Fang"));
     }
 
     #[test]
